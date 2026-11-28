@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Execute the real Termux installer offline across an existing repository setup."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+INSTALLER = ROOT / 'Tools/Codespaces/install_termux_commands.sh'
+REPOSITORY = 'Aaris-khan-don/aariskgdhaa'
+SHA = 'a' * 40
+SOURCE_LINE = 'source "$HOME/.local/share/aaris-termux/repos/1475691077/current/Tools/Codespaces/termux_functions.sh"'
+
+
+class InstallerMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='aaris-installer-migration-', dir='/tmp')
+        self.root = Path(self.temporary.name)
+        self.home = self.root / 'home'
+        self.bin = self.root / 'bin'
+        self.tmp = self.root / 'tmp'
+        for directory in (self.home, self.bin, self.tmp):
+            directory.mkdir()
+        self.log = self.root / 'commands.jsonl'
+        self.runtime = self.home / '.local/share/aaris-termux/repos/1475691077'
+        old_release = self.home / '.local/share/aaris-termux/releases' / ('f' * 40)
+        self.old_files = {
+            old_release / 'Tools/Codespaces/termux_functions.sh':
+                b'export OLD_SOURCE_READ=1\nCF() { echo OLD_FUNCTION_INVOKED; }\n'
+                b'CD() { echo OLD_FUNCTION_INVOKED; }\n',
+            self.home / '.config/aaris-ai/control.json':
+                b'{"canonical":"sundamunda289-art/Unity-Game-Aris","operation":"old-operation"}\n',
+            self.home / '.config/aaris-ai/master-gh/hosts.yml': b'PRIVATE_OLD_MASTER_CREDENTIAL\n',
+            self.home / '.config/aaris-ai/codespace-gh/hosts.yml': b'PRIVATE_OLD_HOST_CREDENTIAL\n',
+            self.home / '.local/share/aaris-cf-runner/current-profile.json':
+                b'{"operation_id":"old-cloudflare-operation"}\n',
+            self.home / '.local/share/aaris-cf-runner/operations/old/profile/credential':
+                b'PRIVATE_OLD_CLOUDFLARE_CREDENTIAL\n',
+        }
+        for path, content in self.old_files.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        self.old_current = self.home / '.local/share/aaris-termux/current'
+        self.old_current.symlink_to(old_release)
+        self.old_target = os.readlink(self.old_current)
+        self.old_rc = (
+            '# Existing owner shell settings\nexport OWNER_SETTING=preserved\n'
+            'source "$HOME/.local/share/aaris-termux/current/Tools/Codespaces/termux_functions.sh"\n'
+            + ''.join("alias " + command + "='echo OLD_ALIAS_INVOKED'\n"
+                      for command in ('CCF', 'CF', 'cf', 'CD', 'cd'))
+        )
+        (self.home / '.bashrc').write_text(self.old_rc)
+        self.environment = {key: value for key, value in os.environ.items()
+                            if not key.startswith(('AARIS_', 'GH_', 'GITHUB_', 'BASH_FUNC_'))
+                            and key not in ('BASH_ENV', 'ENV', 'CDPATH')}
+        self.environment.update({
+            'HOME': str(self.home), 'TMPDIR': str(self.tmp), 'PREFIX': str(self.root / 'prefix'),
+            'PATH': str(self.bin) + os.pathsep + os.environ.get('PATH', '/usr/bin:/bin'),
+            'HISTFILE': '/dev/null', 'TEST_SOURCE_ROOT': str(ROOT),
+            'TEST_COMMAND_LOG': str(self.log), 'TEST_SOURCE_SHA': SHA,
+        })
+        self.write_tool('pkg', """
+import json, os, sys
+with open(os.environ['TEST_COMMAND_LOG'], 'a') as output:
+    output.write(json.dumps({'tool':'pkg', 'args':sys.argv[1:]})+'\\n')
+""")
+        self.write_tool('gh', """
+raise SystemExit('Unexpected GitHub account operation in installation/status test')
+""")
+        self.write_tool('curl', """
+import json, os, pathlib, re, sys
+args=sys.argv[1:]
+url=next(value for value in args if value.startswith('https://'))
+target=pathlib.Path(args[args.index('-o')+1])
+with open(os.environ['TEST_COMMAND_LOG'], 'a') as output:
+    output.write(json.dumps({'tool':'curl', 'url':url})+'\\n')
+repo='Aaris-khan-don/aariskgdhaa'
+if url=='https://api.github.com/repos/'+repo:
+    target.write_text(json.dumps({'id':int(os.environ.get('TEST_REPOSITORY_ID','1475691077')),
+        'owner':{'id':272844593}, 'full_name':repo}))
+elif url=='https://api.github.com/repos/'+repo+'/git/ref/heads/main':
+    target.write_text(json.dumps({'object':{'sha':os.environ['TEST_SOURCE_SHA']}}))
+elif url=='https://raw.githubusercontent.com/'+repo+'/main/Tools/Codespaces/install_termux_commands.sh':
+    target.write_bytes((pathlib.Path(os.environ['TEST_SOURCE_ROOT'])/'Tools/Codespaces/install_termux_commands.sh').read_bytes())
+else:
+    prefix='https://raw.githubusercontent.com/'+repo+'/'+os.environ['TEST_SOURCE_SHA']+'/'
+    if not url.startswith(prefix): raise SystemExit('Unexpected canonical download destination')
+    relative=url[len(prefix):]
+    if not re.fullmatch(r'Tools/(Codespaces|Turbo)/[A-Za-z0-9_]+\\.(py|sh)',relative):
+        raise SystemExit('Unexpected runtime path')
+    if relative==os.environ.get('TEST_FAIL_DOWNLOAD'): raise SystemExit(22)
+    target.write_bytes((pathlib.Path(os.environ['TEST_SOURCE_ROOT'])/relative).read_bytes())
+""")
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def write_tool(self, name, source):
+        path = self.bin / name
+        path.write_text('#!' + sys.executable + '\n' + source)
+        path.chmod(0o700)
+
+    def install(self, **environment):
+        return subprocess.run(['bash', str(INSTALLER)], env={**self.environment, **environment},
+                              text=True, capture_output=True, timeout=30)
+
+    def assert_old_state_preserved(self):
+        for path, content in self.old_files.items():
+            self.assertEqual(path.read_bytes(), content, str(path))
+        self.assertEqual(os.readlink(self.old_current), self.old_target)
+
+    def commands(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def test_real_install_preserves_old_profiles_and_replaces_only_selected_shortcuts(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_old_state_preserved()
+        self.assertTrue((self.home / '.bashrc').read_text().startswith(self.old_rc))
+        self.assertEqual((self.home / '.bashrc').read_text().splitlines().count(SOURCE_LINE), 1)
+        backups = list((self.home / '.config/aaris-ai/repos/1475691077/install-backups').iterdir())
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_text(), self.old_rc)
+        release = self.runtime / 'releases' / SHA
+        self.assertEqual((self.runtime / 'current').resolve(), release)
+        self.assertEqual((release / 'SOURCE_SHA').read_text().strip(), SHA)
+        script = '''
+source "$HOME/.bashrc"
+[[ "$OWNER_SETTING" == preserved && "$OLD_SOURCE_READ" == 1 ]] || exit 81
+CCF --status
+CF --status
+cf --status
+CD --status
+cd --status
+cd "$TMPDIR"
+[[ "$PWD" == "$TMPDIR" ]] || exit 82
+builtin cd
+[[ "$PWD" == "$HOME" ]] || exit 83
+'''
+        launched = subprocess.run(['bash', '--noprofile', '--norc', '-ic', script],
+                                  env=self.environment, text=True, capture_output=True, timeout=30)
+        self.assertEqual(launched.returncode, 0, launched.stdout + launched.stderr)
+        self.assertEqual(launched.stdout.count('"canonical": "' + REPOSITORY + '"'), 5)
+        self.assertNotIn('OLD_ALIAS_INVOKED', launched.stdout)
+        self.assertNotIn('OLD_FUNCTION_INVOKED', launched.stdout)
+        self.assertNotIn('PRIVATE_OLD_', result.stdout + result.stderr + launched.stdout + launched.stderr)
+        self.assert_old_state_preserved()
+        normal = subprocess.run(['bash', '--noprofile', '--norc', '-c',
+                                 'source "$1"; [[ "$(type -t cd)" == builtin ]]',
+                                 'test', str(release / 'Tools/Codespaces/termux_functions.sh')],
+                                env=self.environment, text=True, capture_output=True, timeout=10)
+        self.assertEqual(normal.returncode, 0, normal.stdout + normal.stderr)
+
+    def test_reinstallation_is_idempotent_without_rewriting_immutable_release(self):
+        self.assertEqual(self.install().returncode, 0)
+        controller = self.runtime / 'releases' / SHA / 'Tools/Codespaces/switch_controller.py'
+        before = (controller.stat().st_ino, controller.read_bytes())
+        repeated = self.install()
+        self.assertEqual(repeated.returncode, 0, repeated.stdout + repeated.stderr)
+        self.assertEqual((controller.stat().st_ino, controller.read_bytes()), before)
+        self.assertEqual((self.home / '.bashrc').read_text().splitlines().count(SOURCE_LINE), 1)
+        self.assertEqual(len(list((self.home / '.config/aaris-ai/repos/1475691077/install-backups').iterdir())), 1)
+        self.assert_old_state_preserved()
+
+    def test_wrong_numeric_repository_identity_stops_before_runtime_downloads(self):
+        result = self.install(TEST_REPOSITORY_ID='1443109769')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.runtime / 'current').exists())
+        self.assertEqual((self.home / '.bashrc').read_text(), self.old_rc)
+        self.assertFalse(any('raw.githubusercontent.com' in call.get('url', '') for call in self.commands()))
+        self.assert_old_state_preserved()
+
+    def test_download_failure_preserves_previously_selected_release(self):
+        self.assertEqual(self.install().returncode, 0)
+        before = os.readlink(self.runtime / 'current')
+        rc = (self.home / '.bashrc').read_bytes()
+        result = self.install(TEST_SOURCE_SHA='b' * 40,
+                              TEST_FAIL_DOWNLOAD='Tools/Codespaces/provision_codespace.py')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(os.readlink(self.runtime / 'current'), before)
+        self.assertEqual((self.home / '.bashrc').read_bytes(), rc)
+        self.assertFalse((self.runtime / 'releases' / ('b' * 40)).exists())
+        self.assertEqual(list((self.runtime / 'releases').glob('.staging-*')), [])
+        self.assert_old_state_preserved()
+
+    def test_common_switch_lock_blocks_installation_before_downloads(self):
+        lock = self.home / '.config/aaris-ai/switch.lock'
+        with lock.open('w') as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.install()
+        self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+        self.assertFalse(any(call['tool'] == 'curl' for call in self.commands()))
+        self.assertFalse(any(call['tool'] == 'pkg' for call in self.commands()))
+        self.assertEqual((self.home / '.bashrc').read_text(), self.old_rc)
+        self.assert_old_state_preserved()
+
+    def test_standalone_compatibility_wrappers_bootstrap_and_select_new_controller(self):
+        standalone = self.root / 'standalone'
+        standalone.mkdir()
+        for name in ('termux_cloudflare_switch.sh', 'termux_switch.sh', 'termux_move_next_codespace.sh'):
+            with self.subTest(wrapper=name):
+                path = standalone / name
+                path.write_bytes((ROOT / 'Tools/Codespaces' / name).read_bytes())
+                result = subprocess.run(['bash', str(path), '--status'], env=self.environment,
+                                        text=True, capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('"canonical": "' + REPOSITORY + '"', result.stdout)
+                self.assertNotIn('PRIVATE_OLD_', result.stdout + result.stderr)
+                self.assert_old_state_preserved()
+        bootstrap = [call for call in self.commands()
+                     if call.get('url', '').endswith('/main/Tools/Codespaces/install_termux_commands.sh')]
+        self.assertEqual(len(bootstrap), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

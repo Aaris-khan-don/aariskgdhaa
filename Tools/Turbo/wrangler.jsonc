@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "aaris-turbo-terminal",
+  "name": "aaris-turbo-aariskgdhaa",
   "main": "./worker.mjs",
   "compatibility_date": "2026-11-10",
   "durable_objects": {

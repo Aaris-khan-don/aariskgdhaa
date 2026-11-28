@@ -4,13 +4,13 @@
 set -euo pipefail
 umask 077
 
-TARGET="git@github.com:sundamunda289-art/Unity-Game-Aris.git"
-PUBLIC="https://github.com/sundamunda289-art/Unity-Game-Aris.git"
-REMOTE="aaris-master"
-PROJECT="$PWD"
-if [[ -d /workspaces/Unity-Game-Aris/.git ]]; then
-  PROJECT="/workspaces/Unity-Game-Aris"
-fi
+TARGET="git@github-aaris-master-1475691077:Aaris-khan-don/aariskgdhaa.git"
+PUBLIC="https://github.com/Aaris-khan-don/aariskgdhaa.git"
+REMOTE="aaris-master-1475691077"
+TRACKING_REF="refs/remotes/$REMOTE/main"
+# The controller supplies a discovered, verified checkout. Standalone use is
+# relative to the caller's current checkout, never a preferred historical path.
+PROJECT="${AARIS_PROJECT_DIR:-$PWD}"
 ROOT="$(git -C "$PROJECT" rev-parse --show-toplevel 2>/dev/null)" || {
   echo "AARIS_SYNC_NOT_A_GIT_CHECKOUT"; exit 20;
 }
@@ -32,7 +32,9 @@ else
 fi
 
 export GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1
-KEY_FILE="$HOME/.config/aaris-ai/canonical-deploy-key"
+OWNER_HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
+[[ -n "$OWNER_HOME" && -d "$OWNER_HOME" ]] || { echo AARIS_SYNC_OWNER_HOME_UNAVAILABLE; exit 23; }
+KEY_FILE="$OWNER_HOME/.config/aaris-ai/canonical-deploy-key-1475691077"
 
 set_push_auth() {
   if [[ ! -f "$KEY_FILE" || -L "$KEY_FILE" || ! -s "$KEY_FILE" ]]; then
@@ -46,13 +48,13 @@ set_push_auth() {
     echo "AARIS_SYNC_UNSAFE_PRIVATE_DEPLOY_KEY"; exit 24
   fi
   printf -v quoted_key '%q' "$KEY_FILE"
-  export GIT_SSH_COMMAND="ssh -F /dev/null -i $quoted_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+  export GIT_SSH_COMMAND="ssh -F /dev/null -i $quoted_key -o HostName=github.com -o HostKeyAlias=github.com -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
 }
 
 fetch_main() {
   # Public fetch works even without push credentials. Never hydrate LFS here.
   git -c credential.helper= fetch --no-tags "$PUBLIC" main
-  git update-ref refs/remotes/aaris-master/main "$(git rev-parse FETCH_HEAD)"
+  git update-ref "$TRACKING_REF" "$(git rev-parse FETCH_HEAD)"
   echo "AARIS_SYNC_CANONICAL_MAIN_FETCHED=$(git rev-parse --short FETCH_HEAD)"
 }
 
@@ -75,7 +77,9 @@ if (( $# > 0 )); then mode="$1"; shift; fi
 case "$mode" in
   status)
     echo "AARIS_SYNC_PROJECT=$ROOT"
-    echo "AARIS_SYNC_BRANCH=$(current_branch)"
+    # A fresh Codespace may be checked out at the immutable runtime SHA.
+    # Inspection is valid there; mutation modes still require a named branch.
+    echo "AARIS_SYNC_BRANCH=$(git symbolic-ref --quiet --short HEAD || printf '%s' DETACHED)"
     echo "AARIS_SYNC_HEAD=$(git rev-parse --short HEAD)"
     echo "AARIS_SYNC_CANONICAL_REMOTE=$TARGET"
     echo "AARIS_SYNC_AUTH=$([[ -s "$KEY_FILE" ]] && echo deploy_key_installed || echo not_installed)"
@@ -92,7 +96,7 @@ case "$mode" in
       echo "AARIS_SYNC_DIRTY_TRACKED_WORK: fetched only; no merge to protect other agents"
       exit 27
     fi
-    if git merge --ff-only refs/remotes/aaris-master/main; then
+    if git merge --ff-only --no-overwrite-ignore "$TRACKING_REF"; then
       echo "AARIS_SYNC_FAST_FORWARD_OK"
     else
       echo "AARIS_SYNC_DIVERGED: no reset/rebase/force merge; review conflicts or use a PR"
@@ -116,7 +120,7 @@ case "$mode" in
     ref="refs/heads/codespace-sync/$machine/$branch_safe"
     git -c credential.helper= push "$REMOTE" "HEAD:$ref"
     echo "AARIS_SYNC_PUBLISHED_BRANCH=$ref"
-    echo "AARIS_SYNC_PR_LINK=https://github.com/sundamunda289-art/Unity-Game-Aris/compare/main...codespace-sync/$machine/$branch_safe?expand=1"
+    echo "AARIS_SYNC_PR_LINK=https://github.com/Aaris-khan-don/aariskgdhaa/compare/main...codespace-sync/$machine/$branch_safe?expand=1"
     ;;
   push-main)
     branch="$(current_branch)"
@@ -127,7 +131,7 @@ case "$mode" in
       echo "AARIS_SYNC_UNCOMMITTED_WORK: refusing push-main"; exit 31
     fi
     fetch_main
-    if ! git merge-base --is-ancestor refs/remotes/aaris-master/main HEAD; then
+    if ! git merge-base --is-ancestor "$TRACKING_REF" HEAD; then
       echo "AARIS_SYNC_MAIN_DIVERGED: refusing non-fast-forward push"; exit 32
     fi
     set_push_auth
@@ -162,3 +166,4 @@ case "$mode" in
     exit 2
     ;;
 esac
+

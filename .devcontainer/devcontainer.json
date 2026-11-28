@@ -2,9 +2,10 @@
   "name": "Aaris Unity AI Codespace",
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu-22.04",
   "remoteUser": "vscode",
-  "workspaceFolder": "/workspaces/Unity-Game-Aris",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
   "containerEnv": {
-    "DISPLAY": ":99"
+    "DISPLAY": ":99",
+    "GIT_LFS_SKIP_SMUDGE": "1"
   },
   "postCreateCommand": "bash .devcontainer/finalize.sh",
   "postStartCommand": "bash .devcontainer/start_screen.sh",
@@ -15,3 +16,4 @@
   },
   "onCreateCommand": "bash .devcontainer/prebuild.sh"
 }
+

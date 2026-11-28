@@ -2,6 +2,12 @@
 # Canonical main synchronization. Sent over SSH stdin by an owner-only Actions
 # workflow; does not create a worktree, reset, clean, stash, or alter origin.
 set -euo pipefail
+# Retired during the explicitly authorized repository migration. Preserve the
+# historical implementation below for review, but never let an old AGENTS
+# command fetch its predecessor repository or operate on a guessed checkout.
+echo 'AARIS_SYNC_RETIRED: use Termux CD / CD --resume and Docs/TERMUX_ACCOUNT_SWITCH.md for Aaris-khan-don/aariskgdhaa.'
+exit 64
+
 MODE="${1:-status}"
 case "$MODE" in status|sync|fetch) ;; *) echo AARIS_SYNC_ERROR=invalid_mode; exit 2 ;; esac
 PROJECT=/workspaces/Unity-Game-Aris
