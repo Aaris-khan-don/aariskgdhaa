@@ -3,10 +3,11 @@
 # The master account's token NEVER enters a Codespace. No new worktree.
 set -euo pipefail
 umask 077
-REPO="sundamunda289-art/Unity-Game-Aris"
-BASE="$HOME/.config/aaris-ai"
-MASTER="$BASE/master-gh"
-WORKER="$BASE/codespace-gh"
+REPO="Aaris-khan-don/aariskgdhaa"
+BASE="$HOME/.config/aaris-ai/repos/1475691077"
+MASTER="${AARIS_MASTER_AUTH_DIR:-$BASE/master-gh}"
+WORKER="${AARIS_CODESPACE_AUTH_DIR:-$BASE/codespace-gh}"
+PROJECT="${AARIS_PROJECT_DIR:-}"
 
 command -v pkg >/dev/null || { echo "AARIS_GIT_BRIDGE_TERMUX_REQUIRED"; exit 2; }
 for tool in gh curl jq base64; do
@@ -15,24 +16,33 @@ done
 # Prove that both saved profiles actually authenticate to the GitHub
 # API. gh auth status can report a credential-helper warning even though
 # gh api user and Codespaces list succeeded in the account switch.
-OWNER="$(GH_CONFIG_DIR="$MASTER" gh api user --jq .login 2>/dev/null)" || {
+OWNER="$(env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$MASTER" gh api user --jq .login 2>/dev/null)" || {
   echo "AARIS_GIT_BRIDGE_MAIN_ACCOUNT_LOGIN_REQUIRED"; exit 4;
 }
-CS_LOGIN="$(GH_CONFIG_DIR="$WORKER" gh api user --jq .login 2>/dev/null)" || {
+CS_LOGIN="$(env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$WORKER" gh api user --jq .login 2>/dev/null)" || {
   echo "AARIS_GIT_BRIDGE_CODESPACE_ACCOUNT_LOGIN_REQUIRED"; exit 5;
 }
 [[ "$CS_LOGIN" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ ]] || {
   echo "AARIS_GIT_BRIDGE_INVALID_CODESPACE_ACCOUNT"; exit 5;
 }
-[[ "$OWNER" == sundamunda289-art ]] || {
+[[ "$OWNER" == Aaris-khan-don ]] || {
   echo "AARIS_GIT_BRIDGE_WRONG_MAIN_ACCOUNT"; exit 6;
 }
-PERM="$(GH_CONFIG_DIR="$MASTER" gh repo view "$REPO" --json viewerPermission -q .viewerPermission)"
+OWNER_ID="$(env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$MASTER" gh api user --jq .id)"
+REPO_ID="$(env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$MASTER" gh api "repos/$REPO" --jq .id)"
+REPO_OWNER_ID="$(env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$MASTER" gh api "repos/$REPO" --jq .owner.id)"
+[[ "$OWNER_ID" == 272844593 && "$REPO_ID" == 1475691077 && "$REPO_OWNER_ID" == 272844593 ]] || {
+  echo "AARIS_GIT_BRIDGE_REPOSITORY_IDENTITY_MISMATCH"; exit 6;
+}
+PERM="$(env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$MASTER" gh repo view "$REPO" --json viewerPermission -q .viewerPermission)"
 [[ "$PERM" == ADMIN ]] || {
   echo "AARIS_GIT_BRIDGE_DEPLOY_KEY_REQUIRES_REPO_ADMIN"; exit 7;
 }
 
-SOURCE_SHA="$(GH_CONFIG_DIR="$MASTER" gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)"
+SOURCE_SHA="${AARIS_SOURCE_SHA:-}"
+if [[ -z "$SOURCE_SHA" ]]; then
+  SOURCE_SHA="$(env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$MASTER" gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)"
+fi
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 8
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -41,50 +51,49 @@ curl -fsSL --retry 3 \
   -o "$TMP/canonical_git.sh"
 bash -n "$TMP/canonical_git.sh" || exit 9
 
-# Exactly one available Codespace under the currently chosen hosting account.
-MACHINE=""
-for attempt in $(seq 1 18); do
-  GH_CONFIG_DIR="$WORKER" gh codespace list --limit 100 --json name,state,repository > "$TMP/machines.json" || {
-    echo "AARIS_GIT_BRIDGE_CANNOT_LIST_CODESPACES"; exit 10;
+# The shared controller passes its exact verified identity. Legacy manual usage
+# may select only a single unambiguous Available machine; never newest/first.
+MACHINE="${AARIS_CODESPACE_NAME:-}"
+env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$WORKER" gh codespace list --limit 100 --json name,state,repository > "$TMP/machines.json"
+if [[ -n "$MACHINE" ]]; then
+  [[ "$MACHINE" =~ ^[A-Za-z0-9][A-Za-z0-9-]{2,119}$ ]] || { echo AARIS_GIT_BRIDGE_INVALID_MACHINE; exit 10; }
+  jq -e --arg m "$MACHINE" --arg r "$CS_LOGIN/aariskgdhaa" --arg canonical "$REPO" '[.[]|select(.name==$m and .state=="Available" and (.repository==$r or .repository==$canonical))]|length==1' "$TMP/machines.json" >/dev/null || {
+    echo AARIS_GIT_BRIDGE_EXACT_MACHINE_NOT_READY; exit 11;
   }
-  count="$(jq '[.[] | select(.state == "Available" and ((.repository // "") | endswith("/Unity-Game-Aris")))] | length' "$TMP/machines.json")"
-  if [[ "$count" == 1 ]]; then
-    MACHINE="$(jq -r '.[] | select(.state == "Available" and ((.repository // "") | endswith("/Unity-Game-Aris"))) | .name' "$TMP/machines.json")"
-    break
-  fi
-  if [[ "$count" -gt 1 ]]; then
-    echo "AARIS_GIT_BRIDGE_AMBIGUOUS_CODESPACE: refusing to select the wrong machine"
-    exit 11
-  fi
-  if [[ "$attempt" -lt 18 ]]; then
-    echo "AARIS_GIT_BRIDGE_WAITING_FOR_CODESPACE attempt=$attempt"
-    sleep 10
-  fi
-done
-[[ "$MACHINE" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{2,119}$ ]] || {
-  echo "AARIS_GIT_BRIDGE_CODESPACE_NOT_YET_AVAILABLE"
-  echo 'After bootstrap retry: bash "$HOME/aaris-git-bridge.sh"'
-  exit 12
-}
+else
+  count="$(jq --arg r "$CS_LOGIN/aariskgdhaa" --arg canonical "$REPO" '[.[]|select(.state=="Available" and (.repository==$r or .repository==$canonical))]|length' "$TMP/machines.json")"
+  [[ "$count" == 1 ]] || { echo AARIS_GIT_BRIDGE_EXACT_MACHINE_REQUIRED; exit 11; }
+  MACHINE="$(jq -r --arg r "$CS_LOGIN/aariskgdhaa" --arg canonical "$REPO" '.[]|select(.state=="Available" and (.repository==$r or .repository==$canonical))|.name' "$TMP/machines.json")"
+fi
 
 # SSH generates/stores a brand-new private key ONLY inside that Codespace.
 # The canonical helper (public source) is sent over SSH stdin; no password/token.
 REMOTE_INSTALL="$(cat <<'PY'
 import base64
+import json
 import os
 import pathlib
+import pwd
 import subprocess
 import sys
 import tempfile
 
 encoded = sys.stdin.readline().strip()
 script = base64.b64decode(encoded, validate=True)
+requested_project = json.loads(sys.stdin.readline())
 if not script.startswith(b"#!/usr/bin/env bash\n"):
     raise SystemExit("AARIS_GIT_BRIDGE_UNEXPECTED_SCRIPT")
 subprocess.run(["bash", "-n"], input=script, check=True)
+project = pathlib.Path(requested_project or pathlib.Path.cwd()).resolve(strict=True)
+root = subprocess.run(["git", "-C", str(project), "rev-parse", "--show-toplevel"],
+                      check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+project = pathlib.Path(root).resolve(strict=True)
+if not (project / "ProjectSettings/ProjectVersion.txt").is_file() or not (project / "Assets").is_dir():
+    raise SystemExit("AARIS_GIT_BRIDGE_NOT_UNITY_PROJECT")
 
-private = pathlib.Path.home() / ".config" / "aaris-ai"
-bin_dir = pathlib.Path.home() / ".local" / "share" / "aaris-git"
+owner_home = pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)
+private = owner_home / ".config" / "aaris-ai"
+bin_dir = owner_home / ".local" / "share" / "aaris-git" / "repos" / "1475691077"
 for folder in (private, bin_dir):
     if folder.is_symlink():
         raise SystemExit("AARIS_GIT_BRIDGE_UNSAFE_SYMLINK_DIR")
@@ -104,14 +113,14 @@ def save_atomic(dest, data, mode):
             os.unlink(tmpname)
 
 save_atomic(bin_dir / "canonical_git.sh", script, 0o700)
-key = private / "canonical-deploy-key"
-public = private / "canonical-deploy-key.pub"
+key = private / "canonical-deploy-key-1475691077"
+public = private / "canonical-deploy-key-1475691077.pub"
 if key.is_symlink() or public.is_symlink():
     raise SystemExit("AARIS_GIT_BRIDGE_UNSAFE_KEY_SYMLINK")
 if not key.exists() and not public.exists():
     subprocess.run(
         ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key),
-         "-C", "aaris-canonical-repo-only"], check=True,
+         "-C", "aaris-repo-1475691077-only"], check=True,
         stdout=subprocess.DEVNULL
     )
 elif not key.is_file() or not public.is_file():
@@ -123,21 +132,27 @@ if len(parts) < 2 or parts[0] != "ssh-ed25519":
 # No private key/token is ever included in stdout.
 print("AARIS_GIT_DEPLOY_PUBLIC_KEY " + parts[0] + " " + parts[1])
 print("AARIS_GIT_BRIDGE_PRIVATE_KEY_READY")
+print("AARIS_GIT_BRIDGE_PROJECT_JSON " + json.dumps(str(project)))
 PY
 )"
 REMOTE_INSTALL_B64="$(printf '%s' "$REMOTE_INSTALL" | base64 -w0)"
 {
   base64 -w0 "$TMP/canonical_git.sh"
   printf '\n'
-} | GH_CONFIG_DIR="$WORKER" gh codespace ssh -c "$MACHINE" -- \
+  jq -cn --arg project "$PROJECT" '$project'
+} | env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$WORKER" gh codespace ssh -c "$MACHINE" -- \
   "python3 -c 'import base64;exec(base64.b64decode(\"$REMOTE_INSTALL_B64\"))'" > "$TMP/install.log"
 
 PUBLIC_KEY="$(sed -nE 's/^AARIS_GIT_DEPLOY_PUBLIC_KEY (ssh-ed25519 [A-Za-z0-9+\/=]+)$/\1/p' "$TMP/install.log" | tail -1)"
+REMOTE_PROJECT_JSON="$(sed -n 's/^AARIS_GIT_BRIDGE_PROJECT_JSON //p' "$TMP/install.log")"
+printf '%s\n' "$REMOTE_PROJECT_JSON" | jq -e 'type == "string" and startswith("/")' >/dev/null || {
+  echo "AARIS_GIT_BRIDGE_PROJECT_UNCONFIRMED"; exit 13;
+}
 [[ "$PUBLIC_KEY" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]] || {
   echo "AARIS_GIT_BRIDGE_NO_VERIFIED_PUBLIC_KEY"; exit 13;
 }
 
-GH_CONFIG_DIR="$MASTER" gh api "repos/$REPO/keys?per_page=100" > "$TMP/keys.json"
+env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$MASTER" gh api "repos/$REPO/keys?per_page=100" > "$TMP/keys.json"
 READ_ONLY="$(jq -r --arg key "$PUBLIC_KEY" '[.[] | select((.key | split(" ") | .[0:2] | join(" ")) == $key) | .read_only] | if length == 0 then "absent" else .[0] | tostring end' "$TMP/keys.json")"
 case "$READ_ONLY" in
   false)
@@ -148,8 +163,8 @@ case "$READ_ONLY" in
     exit 14
     ;;
   absent)
-    GH_CONFIG_DIR="$MASTER" gh api --method POST "repos/$REPO/keys" \
-      -f "title=aaris-codespace-$MACHINE" \
+    env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$MASTER" gh api --method POST "repos/$REPO/keys" \
+      -f "title=aaris-repo-1475691077-codespace-$MACHINE" \
       -f "key=$PUBLIC_KEY" -F read_only=false \
       --jq '.read_only' > "$TMP/key-created.txt"
     [[ "$(cat "$TMP/key-created.txt")" == false ]] || {
@@ -163,8 +178,16 @@ case "$READ_ONLY" in
 esac
 
 echo "AARIS_GIT_BRIDGE_SELECTED_MACHINE=$MACHINE"
-GH_CONFIG_DIR="$WORKER" gh codespace ssh -c "$MACHINE" -- \
-  'bash "$HOME/.local/share/aaris-git/canonical_git.sh" status'
-GH_CONFIG_DIR="$WORKER" gh codespace ssh -c "$MACHINE" -- \
-  'bash "$HOME/.local/share/aaris-git/canonical_git.sh" verify'
+VERIFY_REMOTE_B64="$(cat <<'PY' | base64 -w0
+import json,os,pathlib,pwd,subprocess,sys
+owner_home=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)
+script=owner_home/'.local/share/aaris-git/repos/1475691077/canonical_git.sh'
+project=json.loads(sys.stdin.readline())
+for mode in ('status','verify'):
+    subprocess.run(['bash',str(script),mode],check=True,env={**os.environ,'AARIS_PROJECT_DIR':project})
+PY
+)"
+printf '%s\n' "$REMOTE_PROJECT_JSON" | env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$WORKER" gh codespace ssh -c "$MACHINE" -- \
+  "python3 -c 'import base64;exec(base64.b64decode(\"$VERIFY_REMOTE_B64\"))'"
 echo "AARIS_GIT_BRIDGE_READY: canonical fetch/pull/commit/publish/push-main available via Turbo terminal"
+

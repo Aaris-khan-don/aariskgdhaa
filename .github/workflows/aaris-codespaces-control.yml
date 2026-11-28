@@ -1,3 +1,4 @@
+# Historical Issue 77 execution is retired. Keep all native/static validation.
 name: Aaris Codespaces AI Terminal and Screenshots
 on:
   push:
@@ -19,25 +20,8 @@ on:
       - 'Docs/CODESPACES_FAST_START.md'
       - 'AGENTS.md'
       - 'Assets/AarisWorld/Editor/AarisCodespaceSceneProbe.cs'
-  issue_comment:
-    types: [created]
-  workflow_dispatch:
-    inputs:
-      operation:
-        description: 'Safe Codespaces task'
-        type: choice
-        required: true
-        default: machines
-        options: [machines, info, quota, start, fresh, fresh_ssh, fresh_minimal, rebuild, full_rebuild, status, logs, sync, recovery_sync, lfs, lfs_report, changes, preserve_assets, retry_assets, install, bootstrap, deps, cli_diag, editor, editor_diag, editor_isolate, tmp_audit, license, auth, probe, shot, accept_terms, safe_mode, compile_report, refresh, close_editor, editor_process, editor_recover, scene_render, scene_play, drop_video, drop_frames, map_verify, photo, play_diag, foliage_diag, tree_audit, tree_preview, tree_publish, tree_report, test, stop]
-      machine:
-        description: 'Optional exact machine name, from machines result'
-        type: string
-        required: false
-        default: ''
 permissions:
   contents: read
-  issues: write
-  id-token: write
 jobs:
   static-check:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
@@ -67,16 +51,16 @@ jobs:
           python3 -m py_compile Tools/Codespaces/recover_verified_tree_lfs.py
           python3 -m py_compile Tools/Codespaces/verify_tree_lfs_remote.py
           python3 Tools/Codespaces/test_protocol.py
-          # Regression: long-lived Codespace commands must never block PR CI.
+          # This historical workflow now runs validation only. New account
+          # operations use the owner/ID-bound Turbo transaction workflow.
           python3 - <<'PYCONCURRENCY'
           from pathlib import Path
           workflow = Path('.github/workflows/aaris-codespaces-control.yml').read_text()
-          assert '\nconcurrency:\n  group: aaris-codespace-control' not in workflow
-          assert ('  control:\n    # Serialize only remote machine operations; do not block PR static CI.\n'
-                  '    concurrency:\n      group: aaris-codespace-control\n'
-                  '      cancel-in-progress: false') in workflow
-          assert '  static-check:\n' in workflow and '  control:\n' in workflow
-          print('AARIS_CODESPACE_JOB_SCOPED_CONCURRENCY_PASS')
+          assert '\n  issue_comment:\n' not in workflow
+          assert '\n  workflow_dispatch:\n' not in workflow
+          assert '\n  control:\n' not in workflow
+          assert '\n  static-check:\n' in workflow
+          print('AARIS_LEGACY_CONTROL_RETIRED_STATIC_CHECKS_PRESERVED')
           PYCONCURRENCY
           python3 Tools/Codespaces/test_scene_probe.py
           python3 Tools/Validation/check_saved_ambient.py
@@ -104,48 +88,3 @@ jobs:
             # from the repository's authenticated GitHub LFS endpoint.
             python3 Tools/Codespaces/verify_tree_lfs_remote.py
           fi
-  control:
-    # Serialize only remote machine operations; do not block PR static CI.
-    concurrency:
-      group: aaris-codespace-control
-      cancel-in-progress: false
-    permissions:
-      contents: write
-      issues: write
-      actions: read
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'issue_comment' &&
-       github.event.issue.number == 77 &&
-       github.event.comment.user.login == 'sundamunda289-art' &&
-       startsWith(github.event.comment.body, 'CS '))
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          lfs: false
-      - name: Execute reviewed Codespace task
-        env:
-          GH_TOKEN: ${{ secrets.CODESPACE_PAT }}
-          AARIS_ISSUE_REPLY_TOKEN: ${{ github.token }}
-          ISSUE_COMMAND: ${{ github.event_name == 'issue_comment' && github.event.comment.body || '' }}
-          REQUEST_OPERATION: ${{ inputs.operation }}
-          REQUEST_MACHINE: ${{ inputs.machine }}
-        run: bash Tools/Codespaces/controller.sh
-      - name: Upload bounded outputs and screen
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: aaris-codespace-${{ github.run_id }}
-          path: codespace-results/
-          if-no-files-found: warn
-          retention-days: 2
-      - name: Reply to owner control issue
-        if: always() && github.event_name == 'issue_comment'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 Tools/Codespaces/issue_response.py codespace-results/ > /tmp/aaris-response.md
-          printf '\n[Run details and screenshot artifact](https://github.com/%s/actions/runs/%s)\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> /tmp/aaris-response.md
-          gh issue comment 77 -R "$GITHUB_REPOSITORY" -F /tmp/aaris-response.md

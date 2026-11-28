@@ -1,3 +1,14 @@
+> **Current migration policy — 2026-11-28:** The owner selected
+> `Aaris-khan-don/aariskgdhaa` (repository ID `1475691077`). Use
+> [TERMUX_ACCOUNT_SWITCH.md](TERMUX_ACCOUNT_SWITCH.md) for the current one-time
+> Termux installation, `CCF` / `CF` / `cf`, `CD`, and `CD --status`. The legacy
+> Issue #77/manual Codespaces execution path is retired; its workflow retains
+> validation checks only. The historical instructions below are preserved as
+> reference, not current commands. They do not authorize old account selection,
+> fixed workspace paths, LFS-before-Editor setup or copied Unity credentials.
+> Current setup verifies the Editor first, then hydrates canonical source and
+> completes same-machine licensing, while preserving existing files and keys.
+
 # Aaris AI Codespaces control (mobile-first)
 
 Canonical repo: `sundamunda289-art/Unity-Game-Aris`. This system is separate from the existing GitHub Actions Unity desktop and MAP protocol. Reference scripts: `.github/workflows/aaris-codespaces-control.yml`, `Tools/Codespaces/controller.sh`, `Tools/Codespaces/remote.sh`, `.devcontainer/`.

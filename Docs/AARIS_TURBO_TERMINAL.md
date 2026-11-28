@@ -1,9 +1,39 @@
 # Aaris Turbo: dynamic low-latency Codespace terminal
 
+## Current account switching: 2026-11-28
+
+The owner-selected canonical repository is **`Aaris-khan-don/aariskgdhaa`**,
+repository ID **1475691077**, owner/actor ID **272844593**. The current Worker
+name is **`aaris-turbo-aariskgdhaa`**, isolated from the predecessor Worker's
+name and namespace. Use its verified endpoint and namespace from the selected
+Cloudflare account; an old example URL is not proof of a new deployment.
+Phone state and runtime are scoped under `repos/1475691077`, while the shared
+`~/.config/aaris-ai/switch.lock` prevents old and new switch commands from
+mutating concurrently. Existing old repository resources remain preserved.
+
+Use [TERMUX_ACCOUNT_SWITCH.md](TERMUX_ACCOUNT_SWITCH.md) for the current
+one-time phone installer, `CCF` / `CF` / `cf`, `CD`, safe resume/status and
+Editor-first provisioning. The current
+[AGENTS.md policy](../AGENTS.md) supersedes older account-switch snippets.
+The compatibility `termux_switch.sh` and `termux_cloudflare_switch.sh`
+entry points delegate to one locked, receipt-based controller.
+
+The new controller prepares and verifies a candidate before explicit remote
+commit and active-configuration publication. It can save
+`CF_READY_CODESPACE_PENDING` plus `AARIS_NEXT_BROKER_URL` while preserving the
+old active selection until a Codespace is connected. A green Action or
+public health response alone does not prove the handover. Retain receipts
+when a remote outcome is uncertain; do not dispatch duplicate bootstraps or
+promise instant rollback. The dated Issue/direct-bootstrap examples below
+describe the predecessor system; they are not migration instructions. The
+old Issue/manual control workflow and `canonical_safe_sync.sh` are not
+dependencies of the current CCF/CD path.
+
 This is an opt-in, private terminal connection independent of existing Unity and
 APK workflows. It controls Codespaces visible to the currently configured
-CODESPACE_PAT account. It does not create/delete/reset workspaces, touch native
-Unity scenes, or publish command logs in a public GitHub repository.
+CODESPACE_PAT account. The authorized CD selection may create a new minimal
+Codespace; it preserves existing workspaces, native Unity scenes and private
+command output.
 
 ## Architecture
 
@@ -13,28 +43,39 @@ over outbound HTTPS -> durable output chunks -> Cloudflare account API.
 
 No new GitHub Actions runner is launched for each terminal command.
 
-## Initial start and recovery
+## Historical direct initial start and recovery
+
+These predecessor examples do not select a new-repository migration target.
+For the current repository, use the controller's exact-machine selection,
+stable-identity checks, transaction receipt and explicit commit.
 
 Owner-only Issue #77: TURBO START <exact-codespace-name>
 Or: TURBO START (only when exactly one Codespace is eligible).
 The workflow_dispatch machine input accepts the exact machine name.
 
-The isolated .github/workflows/aaris-turbo-bootstrap.yml starts an existing
+The isolated .github/workflows/aaris-turbo-bootstrap.yml can start an existing
 stopped Codespace if necessary, obtains GitHub Actions OIDC credentials,
 authenticates to the Cloudflare Worker, and installs/detaches Python agent
-through one SSH session. A new start revokes the old token. Credentials remain
-in owner-only Codespace home, not Git or public logs; they expire in 7 days.
+through SSH. The current CCF/CD transaction path stages a candidate and
+requires its verified explicit commit; do not apply a legacy immediate
+token-rotation assumption to that path. Credentials remain in owner-only
+Codespace storage, not Git or public logs; agent grants expire in 7 days.
 
 The Codespace agent uses Python standard library only (no pip); it makes outbound
 HTTPS requests. It maintains the session after Actions finishes. A stopped
-Codespace cannot answer commands and needs a new bootstrap after restart.
+Codespace cannot answer commands. On an updated minimal container, the
+startup hook can reconnect an unexpired installed grant; an absent or
+expired grant requires the authorized bootstrap/recovery path.
 Changing Codespace accounts still requires the right CODESPACE_PAT permission.
 
 ## Command submission from the existing connected Cloudflare account
 
-Cloudflare Worker name: aaris-turbo-terminal
-Namespace name: aaris-turbo-terminal_TurboMachine
-Endpoint: https://aaris-turbo-terminal.aaris-game-control-6f9c.workers.dev/health
+Cloudflare Worker name: `aaris-turbo-aariskgdhaa`
+Namespace name: `aaris-turbo-aariskgdhaa_TurboMachine`
+Endpoint template: `https://aaris-turbo-aariskgdhaa.<selected-account-subdomain>.workers.dev/health`
+
+Resolve the real namespace ID and verified endpoint from the selected account;
+the template is not an existing deployment claim.
 
 Read current machines using Cloudflare REST management API:
 POST /accounts/{account_id}/workers/durable_objects/namespaces/{namespace_id}/query/v2
@@ -52,7 +93,7 @@ To submit a command to a specific machine use the same endpoint with:
  "jurisdiction":"none",
  "queries":[{
    "sql":"INSERT INTO commands(id,argv_json,cwd,max_seconds,expires_at,status) VALUES(?,?,?,?,unixepoch()+600,'queued')",
-   "params":["unique-job-id","[\"pwd\"]","/workspaces/Unity-Game-Aris",30]
+   "params":["unique-job-id","[\"pwd\"]","/workspaces",30]
  }]
 }
 
@@ -93,33 +134,37 @@ timing; no fixed end-to-end latency is guaranteed.
 
 ## One Termux command for future account switches
 
-The reviewed `Tools/Codespaces/termux_switch.sh` script now rotates the
-selected account's `CODESPACE_PAT` and dispatches just ONE
-`aaris-turbo-bootstrap.yml` GitHub workflow with `machine=auto`.
-No manual Codespaces list/start commands or second workflow dispatch.
+Install the reviewed command bundle once using the
+[current Termux guide](TERMUX_ACCOUNT_SWITCH.md#install-the-commands-once-in-android-termux).
+Use `CCF` for Cloudflare, `CD` for the Codespace hosting account plus complete
+setup, `CD --resume` to reuse a saved hosting profile, and `CD --status` to
+read the recorded/current state. The old downloaded
+`bash "$HOME/aaris-switch.sh"` entry point remains a compatibility wrapper
+when refreshed from canonical main; it is no longer an independent switch
+implementation.
 
-Install/refresh the phone helper from the canonical public repository:
+The shared controller stages the hosting profile and bootstrap credentials,
+records one operation, and reconciles matching workflow and remote receipts
+before repeating a request. It publishes `CODESPACE_PAT` and active broker
+state after verified connection commit. Multiple eligible Codespaces
+require explicit selection; a stopped/multiple-machine menu also offers
+`0` for a new minimal Codespace while preserving old machines. With no
+eligible machine, the authorized bootstrap creates a minimal Codespace
+within the selected account's quota. Creation uses that hosting user's
+token directly on the canonical public repository at the reviewed runtime
+SHA, so a new fork is unnecessary. An older stopped machine with unverified
+startup hooks requires explicit review/migration before automatic start.
+The canonical codebase is `Aaris-khan-don/aariskgdhaa`, even when
+an existing selected Codespace was originally created from a fork.
+The controller discovers and verifies the actual Unity project root under
+`/workspaces`; a retained old folder name is supported without renaming or
+assuming that it belongs to this repository.
 
-```bash
-pkg install -y gh curl jq
-curl -fsSL https://raw.githubusercontent.com/sundamunda289-art/Unity-Game-Aris/main/Tools/Codespaces/termux_switch.sh -o "$HOME/aaris-switch.sh"
-bash "$HOME/aaris-switch.sh"
-```
-
-The user authorizes a new Codespaces GitHub account in the browser once per
-switch; the main account login is reused. To reuse both saved identities
-and launch the same one-workflow bootstrap without a second browser login:
-
-```bash
-bash "$HOME/aaris-switch.sh" --resume
-```
-
-Bootstrap `auto` uses only the currently selected Codespaces token. If a
-unique machine is visible it reuses that machine, including a stopped machine.
-If none exists it creates one minimal Ubuntu SSH Codespace under the account's
-own quota, then installs the private Cloudflare agent. If the account owns
-multiple ambiguous Codespaces it fails closed, never chooses randomly.
-Use an explicit exact machine instead when selection is ambiguous.
+The same `CD` operation then verifies/installs the Editor first, starts
+single-stream canonical LFS hydration, and runs the four-step same-machine
+Unity login in parallel with that hydration. See the current guide for
+dirty-file preservation, disk checks, secure-storage consent and the
+distinction between project readiness and a rendered scene.
 
 It cannot bypass GitHub Codespaces monthly quotas, temporary GitHub
 provisioning delays, account permissions, or an absent Unity Personal license.
@@ -152,10 +197,13 @@ This is NOT a continuous WebRTC/video feed, and the chat does not run a
 background process indefinitely. A trusted assistant requests an action and
 reads the new frame from the Cloudflare Durable Object private command output.
 
-The owner-only Turbo bootstrap installs gui.py and gui_setup.sh in the private
-~/.local/share/aaris-turbo directory. The basic desktop dependencies
-(Xvfb, Fluxbox, xterm, scrot, xdotool, xclip, Python Pillow) are provisioned
-non-blockingly after the terminal handshake. An existing Unity DISPLAY is
+The owner-only Turbo bootstrap stages gui.py and gui_setup.sh in private
+Codespace storage. In the current CCF/CD transaction path it does not start
+a detached GUI package install at the terminal handshake: the sequential
+Codespace provisioner owns its dependency setup to avoid competing package
+operations. A legacy direct bootstrap may have different dependency
+handling; a terminal handshake alone does not certify GUI dependencies.
+An existing Unity DISPLAY is
 reused when set; otherwise the helper creates its own 1280x720 Xvfb :99
 virtual display. No native Unity scene changes are made.
 
@@ -205,7 +253,12 @@ are never pruned mid-run. Cleanup checks are throttled to hourly intervals
 and require a valid authenticated agent ping. Avoid sensitive on-screen content
 and never publish base64 frames to GitHub issues or Actions logs.
 
-## AUTHORITATIVE FRESH CODESPACE REDEPLOYMENT (same private terminal and screen in any new account)
+## Historical predecessor redeployment notes
+
+This section preserves the previous repository's implementation/evidence.
+Its old Worker name, live-deployment statements and direct secret/bootstrap
+order are superseded by the current CCF/CD controller and runbook. They do
+not establish that the new repository/account has been deployed or licensed.
 
 If user says the old Codespace has exhausted quota, do NOT try to revive it. The
 agent in a new Codespace requires its own token; the Cloudflare Worker and
@@ -314,7 +367,10 @@ A single, stable, mobile-friendly Worker URL is now the browser display for
 the **same private X11 screen and terminal activity the ChatGPT Cloudflare
 bridge uses**:
 
-`https://aaris-turbo-terminal.aaris-game-control-6f9c.workers.dev/watch`
+Historical predecessor example:
+`https://aaris-turbo-terminal.aaris-game-control-6f9c.workers.dev/watch`.
+For the current repository, append `/watch` to the verified selected
+`aaris-turbo-aariskgdhaa` endpoint; do not reuse an old account's secret bookmark.
 
 The user's **secret bookmark** adds `#key=<64-hex-access-key>` as an URL
 **fragment**, not `?key=` as a query. Browser JS obtains the fragment and
@@ -387,3 +443,4 @@ Viewer-generated `watch_*` snapshots do **not** count toward the last 20
 terminal command history, so continuous screenshots do not hide ChatGPT's
 real commands. The last mirrored JPEG is retained privately for up to 24
 hours and is replaced when the next authenticated capture succeeds.
+

@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""Offline failure/recovery tests; no accounts, deployment or Unity license used."""
+import io
+import base64
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import switch_controller as control
+
+OLD = "https://aaris-turbo-aariskgdhaa.old-account.workers.dev"
+NEW = "https://aaris-turbo-aariskgdhaa.new-account.workers.dev"
+TXN = "a" * 32
+SHA = "b" * 40
+
+
+class ControllerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.output = io.StringIO()
+        self.c = control.Controller(self.base / "config", control.Reporter(self.output))
+        self.c.op = {"id": TXN, "command": "cf", "canonical": control.CANONICAL,
+                     "source_sha": SHA, "project_sha": "c" * 40,
+                     "status": "RUNNING", "committed": False}
+        self.c.config["operation"] = TXN
+        self.c.save()
+
+    def tearDown(self):
+        self.c.close()
+        self.tmp.cleanup()
+
+    def pre_agent_failure_fixture(self, *, unknown=False, conclusion="failure", changes=None, metadata_changes=None):
+        profile=self.c.base/"operations"/TXN/"github-staging"
+        profile.mkdir(parents=True,exist_ok=True)
+        (profile/"hosts.yml").write_text("fixture-private-host-token")
+        self.c.op.update(command="codespace",machine="new",hosting_login="hosting-account",hosting_profile=str(profile),
+                         dispatch_sent=True,credential_staged=True,credential_secret="AARIS_STAGE_"+TXN.upper())
+        self.c.credentials();self.c.save()
+        receipt={"version":1,"canonical":control.CANONICAL,"repository_id":control.REPOSITORY_ID,
+                 "actor_id":control.OWNER_ID,"transaction_id":TXN,"source_sha":SHA,
+                 "hosting_login":"hosting-account","machine":None,"agent_prepare_sent":False,
+                 "create_outcome":"UNKNOWN" if unknown else "REJECTED","start_outcome":"NOT_REQUESTED",
+                 "retry_safe":not unknown,"error":"TURBO_PROVIDER_REQUEST_REJECTED","http_status":403,
+                 **(changes or {})}
+        encoded=base64.urlsafe_b64encode(json.dumps(receipt).encode()).decode().rstrip("=")
+        logs="runner TURBO_PRE_AGENT_FAILURE="+encoded+"\nrunner TURBO_PROVIDER_REQUEST_REJECTED\nrunner TURBO_HTTP_STATUS=403\n"
+        metadata={"id":123,"event":"workflow_dispatch","head_branch":"main",
+                  "path":".github/workflows/aaris-turbo-bootstrap.yml","repository":{"id":control.REPOSITORY_ID},
+                  "actor":{"id":control.OWNER_ID},**(metadata_changes or {})}
+        self.c.stage_credential=Mock()
+        self.c.find_run=Mock(return_value={"databaseId":123,"status":"completed","conclusion":conclusion})
+        self.c.gh=Mock(return_value=(0,logs))
+        self.c.gh_json=Mock(return_value=metadata)
+        self.c.remote_transaction=Mock(side_effect=AssertionError("No agent grant was requested"))
+        return logs,profile
+
+    def test_definite_quota_failure_allows_next_cd_to_reselect_without_duplicate_dispatch(self):
+        logs,profile=self.pre_agent_failure_fixture()
+        self.c.config["active"]={"machine":"preserved-machine","broker_url":OLD}
+        with self.assertRaisesRegex(control.SetupError,"TURBO_PROVIDER_REQUEST_REJECTED"):
+            self.c.prepare_agent(NEW)
+        self.assertEqual(self.c.op["status"],"CANCELLED")
+        self.assertEqual(self.c.config["active"]["machine"],"preserved-machine")
+        self.assertFalse(profile.exists())
+        self.assertFalse(self.c.secrets_file().exists())
+        calls=list(self.c.gh.call_args_list)
+        self.assertFalse(any(c.args[0][:2] in (["workflow","run"],["run","cancel"]) for c in calls))
+        self.c.load_operation("codespace")
+        self.assertNotEqual(self.c.op["id"],TXN)
+        self.c.auth=Mock(return_value="different-host")
+        self.c.machines=Mock(return_value=[])
+        self.c.select_host()
+        self.assertEqual(self.c.op["hosting_login"],"different-host")
+        self.assertEqual(self.c.op["machine"],"new")
+
+    def test_unknown_create_receipt_cannot_clear_or_replay_on_cancel(self):
+        logs,profile=self.pre_agent_failure_fixture(unknown=True)
+        private=self.c.secrets_file().read_bytes()
+        with self.assertRaises(control.SetupError):
+            self.c.prepare_agent(NEW)
+        self.assertEqual(self.c.op["status"],"RECONCILE_REQUIRED")
+        before=self.c.gh.call_count
+        self.c.cancel()
+        self.assertEqual(self.c.gh.call_count,before)
+        self.assertEqual(self.c.op["status"],"RECONCILE_REQUIRED")
+        self.assertEqual(self.c.secrets_file().read_bytes(),private)
+        self.assertTrue(profile.is_dir())
+        self.assertFalse(any(c.args[0][:2]==["workflow","run"] for c in self.c.gh.call_args_list))
+
+    def test_wrong_failure_receipt_or_workflow_cannot_authorize_cleanup(self):
+        cases=[({"transaction_id":"d"*32},None),({"source_sha":"e"*40},None),
+               ({"hosting_login":"other-host"},None),({"repository_id":1},None),
+               ({"agent_prepare_sent":True},None),({"retry_safe":True,"create_outcome":"UNKNOWN"},None),
+               (None,{"actor":{"id":1}}),(None,{"repository":{"id":1}}),
+               (None,{"path":".github/workflows/untrusted.yml"}),(None,{"event":"issue_comment"})]
+        for changes,metadata in cases:
+            with self.subTest(changes=changes,metadata=metadata):
+                logs,profile=self.pre_agent_failure_fixture(changes=changes,metadata_changes=metadata)
+                with self.assertRaises(control.SetupError):
+                    self.c.prepare_agent(NEW)
+                self.assertNotIn("pre_agent_failure_safe",self.c.op)
+                self.assertTrue(profile.exists())
+                self.assertTrue(self.c.secrets_file().exists())
+
+    def test_cancelled_workflow_does_not_make_receipt_authoritative(self):
+        logs,profile=self.pre_agent_failure_fixture(conclusion="cancelled")
+        with self.assertRaises(control.SetupError):
+            self.c.prepare_agent(NEW)
+        self.c.gh_json.assert_not_called()
+        self.assertTrue(profile.exists())
+        self.assertNotIn("pre_agent_failure_safe",self.c.op)
+
+    def test_cf_pre_agent_denial_saves_broker_pending_without_switching_old_agent(self):
+        logs,profile=self.pre_agent_failure_fixture()
+        self.c.op.update(command="cf",candidate={"broker_url":NEW})
+        self.c.config["active"]={"machine":"old-machine","broker_url":OLD}
+        variables={"AARIS_BROKER_URL":OLD}
+        def gh(args,profile=None,**kwargs):
+            if args[:2]==["variable","get"]: return 0,variables.get(args[2],"")
+            if args[:2]==["variable","set"]:
+                variables[args[2]]=args[-1];return 0,""
+            if args[:2]==["run","view"]: return 0,logs
+            if args[:2]==["secret","delete"]: return 0,""
+            raise AssertionError(args)
+        self.c.gh=Mock(side_effect=gh)
+        self.c.cf_prepare=Mock()
+        self.c.cf_existing_machine=Mock(return_value=True)
+        self.c.commit_agent=Mock(side_effect=AssertionError("No commit for denied preparation"))
+        self.c.runner.run=Mock(return_value=(0,""))
+        self.c.do_cf()
+        self.assertEqual(self.c.op["status"],"COMPLETE")
+        self.assertEqual(self.c.config["active"]["machine"],"old-machine")
+        self.assertEqual(variables["AARIS_BROKER_URL"],OLD)
+        self.assertEqual(variables["AARIS_NEXT_BROKER_URL"],NEW)
+        self.assertEqual(self.c.config["desired_broker"]["state"],"CF_READY_CODESPACE_PENDING")
+        self.c.commit_agent.assert_not_called()
+
+    def test_atomic_state_rejects_symlink_and_preserves_previous(self):
+        target = self.base / "untouched.json"
+        target.write_text('{"active":"old"}')
+        link = self.base / "config" / "unsafe.json"
+        link.symlink_to(target)
+        with self.assertRaises(control.SetupError):
+            control.atomic_json(link, {"active": "new"})
+        self.assertEqual(json.loads(target.read_text()), {"active": "old"})
+        control.atomic_json(self.c.config_file, self.c.config)
+        self.assertEqual(self.c.config_file.stat().st_mode & 0o777, 0o600)
+
+    def test_lock_is_exclusive_released_and_not_inherited(self):
+        first = control.Lock(self.base / "switch.lock")
+        second = control.Lock(self.base / "switch.lock")
+        try:
+            self.assertTrue(first.acquire())
+            self.assertFalse(os.get_inheritable(first.fd))
+            self.assertFalse(second.acquire())
+            first.close()
+            self.assertTrue(second.acquire())
+            self.assertTrue((self.base / "switch.lock").exists())
+        finally:
+            first.close()
+            second.close()
+
+    def test_error_box_contains_only_safe_events_not_oauth_or_raw_logs(self):
+        self.c.runner_event("AARIS_CF_BROWSER_LOGIN_STARTED")
+        self.c.runner_event("AARIS_CF_AUTH_URL=https://dash.cloudflare.com/oauth2/device?user_code=SECRET-CODE")
+        self.c.runner_event("AARIS_CF_SECRETACCESSTOKEN")
+        self.c.runner_event("\x1b[31mPASSWORD=private")
+        self.c.reporter.error(control.SetupError("NETWORK_RETRY_REQUIRED", rc=1, http=503))
+        box = self.output.getvalue().split("--- COPY FOR CHATGPT ---", 1)[1]
+        self.assertIn("http_status=503", box)
+        self.assertIn("AARIS_CF_BROWSER_LOGIN_STARTED", box)
+        for secret in ("SECRET-CODE", "SECRETACCESSTOKEN", "PASSWORD", "https://", "\x1b"):
+            self.assertNotIn(secret, box)
+
+    def test_profiles_do_not_inherit_alternate_host_or_global_token(self):
+        with patch.dict(os.environ, {"GH_HOST": "other.example", "GH_ENTERPRISE_TOKEN": "private", "GH_TOKEN": "private"}):
+            env = self.c.profile_env("staged")
+        self.assertEqual(env["GH_HOST"], "github.com")
+        self.assertEqual(env["GH_CONFIG_DIR"], "staged")
+        self.assertNotIn("GH_TOKEN", env)
+        self.assertNotIn("GH_ENTERPRISE_TOKEN", env)
+
+    def test_authenticated_redirect_is_not_followed(self):
+        handler = control.NoRedirect()
+        request = control.urllib.request.Request(OLD, headers={"Authorization": "Bearer private"})
+        self.assertIsNone(handler.redirect_request(request, None, 302, "Found", {}, "https://other.example"))
+
+    def test_pending_cloudflare_preserves_active_connection_and_host_secret(self):
+        self.c.config["active"] = {"broker_url": OLD, "machine": "old-machine"}
+        variables, secrets = {"AARIS_BROKER_URL": OLD}, {}
+        def gh(args, profile=None, **kwargs):
+            if args[:2] == ["variable", "get"]:
+                return (0, variables.get(args[2], ""))
+            if args[:2] == ["variable", "set"]:
+                variables[args[2]] = args[-1]
+                return 0, ""
+            if args[:2] == ["secret", "set"]:
+                secrets[args[2]] = kwargs.get("data")
+            return 0, ""
+        self.c.gh = gh
+        self.c.runner.run = Mock(return_value=(0, ""))
+        self.c.publish_connection(NEW, pending=True)
+        self.assertEqual(variables["AARIS_BROKER_URL"], OLD)
+        self.assertEqual(variables["AARIS_NEXT_BROKER_URL"], NEW)
+        self.assertEqual(self.c.config["active"]["machine"], "old-machine")
+        self.assertEqual(self.c.config["desired_broker"]["state"], "CF_READY_CODESPACE_PENDING")
+        self.assertNotIn("CODESPACE_PAT", secrets)
+        self.assertTrue(self.c.op["committed"])
+
+    def test_first_cd_without_cloudflare_does_not_block_following_ccf(self):
+        self.c.op["status"] = "CANCELLED"
+        self.c.save()
+        self.c.load_operation("codespace")
+        first_cd = self.c.op["id"]
+        self.c.read_broker_variable = Mock(return_value="")
+        self.c.select_host = Mock()
+        self.c.prepare_agent = Mock()
+        with self.assertRaisesRegex(control.SetupError, "RUN_CCF_ONCE_TO_SAVE_CLOUDFLARE"):
+            self.c.do_codespace()
+        self.assertEqual(self.c.op["status"], "CANCELLED")
+        self.c.select_host.assert_not_called()
+        self.c.prepare_agent.assert_not_called()
+        self.c.close()
+        self.c = control.Controller(self.base / "config", control.Reporter(self.output))
+        self.c.load_operation("cf")
+        self.assertEqual(self.c.op["command"], "cf")
+        self.assertNotEqual(self.c.op["id"], first_cd)
+
+    def test_missing_broker_does_not_discard_an_existing_remote_transaction(self):
+        self.c.op.update(command="codespace", dispatch_sent=True, machine="existing-machine")
+        self.c.read_broker_variable = Mock(return_value="")
+        with self.assertRaisesRegex(control.SetupError, "SAVED_BROKER_IDENTITY_MISSING_RECONCILE_REQUIRED"):
+            self.c.do_codespace()
+        self.assertEqual(self.c.op["status"], "RECONCILE_REQUIRED")
+        self.assertTrue(self.c.op["dispatch_sent"])
+
+    def test_probe_from_other_deployment_does_not_change_active(self):
+        self.c.config["active"] = {"broker_url": OLD}
+        self.c.credentials()
+        self.c.request_json = lambda url, **kw: {
+            "nonce": kw["data"]["nonce"], "storage_ready": True, "service": "aaris-turbo",
+            "transaction_protocol": 1, "source_sha": SHA, "deployment_operation": "d" * 32}
+        with self.assertRaisesRegex(control.SetupError, "CF_DURABLE_OBJECT_PROBE_FAILED"):
+            self.c.verify_broker_candidate({"broker_url": NEW})
+        self.assertEqual(self.c.config["active"]["broker_url"], OLD)
+        self.assertFalse(self.c.op["committed"])
+
+    def test_failed_current_broker_read_does_not_authorize_overwrite(self):
+        self.c.gh = Mock(return_value=(1, "network unavailable"))
+        with self.assertRaisesRegex(control.SetupError, "CANONICAL_CONFIG_READ_UNCONFIRMED"):
+            self.c.set_broker_variable(NEW)
+        self.assertFalse(any(call.args[0][:2] == ["variable", "set"] for call in self.c.gh.call_args_list))
+
+    def test_unknown_cloudflare_abort_preserves_probe_key_and_operation(self):
+        self.c.op["cf_preparation_started"] = True
+        credentials = self.c.credentials()
+        self.c.runner.run = Mock(return_value=(76, "AARIS_CF_ABORT_REQUIRES_REMOTE_RECONCILIATION"))
+        self.c.cancel()
+        self.assertEqual(self.c.op["status"], "RECONCILE_REQUIRED")
+        self.assertEqual(control.read_json(self.c.secrets_file()), credentials)
+        self.assertNotIn("CANCELLED", self.output.getvalue())
+
+    def test_cancel_before_dispatch_removes_only_owned_staging(self):
+        self.c.op["cf_preparation_started"] = True
+        self.c.credentials()
+        owned = self.c.base / "operations" / TXN / "github-staging"
+        owned.mkdir()
+        (owned / "hosts.yml").write_text("private")
+        old = self.c.base / "codespace-gh"
+        old.mkdir()
+        (old / "hosts.yml").write_text("keep")
+        self.c.runner.run = Mock(return_value=(0, ""))
+        self.c.cancel()
+        self.assertEqual(self.c.op["status"], "CANCELLED")
+        self.assertFalse(owned.exists())
+        self.assertFalse(self.c.secrets_file().exists())
+        self.assertEqual((old / "hosts.yml").read_text(), "keep")
+
+    def test_cancel_after_commit_does_not_revert_or_cancel_remote(self):
+        self.c.op["committed"] = True
+        self.c.gh = Mock(side_effect=AssertionError("No remote mutation after committed monitor cancellation"))
+        self.c.cancel()
+        self.assertTrue(self.c.op["committed"])
+        self.assertNotEqual(self.c.op["status"], "CANCELLED")
+
+    def test_commit_uncertainty_keeps_receipt_for_reconciliation(self):
+        self.c.op["commit_requested"] = True
+        credentials = self.c.credentials()
+        self.c.cancel()
+        self.assertEqual(self.c.op["status"], "RECONCILE_REQUIRED")
+        self.assertEqual(control.read_json(self.c.secrets_file()), credentials)
+
+    def test_real_commit_markers_are_followed_by_authoritative_json_status(self):
+        self.c.op["machine"] = "exact-codespace"
+        called = []
+        def gh(args, *rest, **kwargs):
+            called.append(args)
+            return 0, "TURBO_TRANSACTION_READY\n" + json.dumps({"transaction_id": TXN, "state": "READY"})
+        self.c.gh = gh
+        result = self.c.remote_transaction("commit")
+        self.assertEqual(result["state"], "READY")
+        self.assertIn("--commit", called[0][-1])
+        self.assertIn("--status", called[0][-1])
+        self.assertIn(TXN, called[0][-1])
+        self.assertIn("pwd.getpwuid", called[0][-1])
+        self.assertEqual(called[0][3], "exact-codespace")
+
+    def test_other_transaction_ready_is_not_accepted(self):
+        self.c.op["machine"] = "exact-codespace"
+        self.c.gh = Mock(return_value=(0, json.dumps({"transaction_id": "d" * 32, "state": "READY"})))
+        with self.assertRaises(control.SetupError):
+            self.c.remote_transaction("status")
+
+    def test_reconcile_required_does_not_poll_forever(self):
+        self.c.remote_transaction = Mock(return_value={"transaction_id": TXN, "state": "RECONCILE_REQUIRED"})
+        with patch.object(control.time, "sleep", side_effect=AssertionError("must not poll terminal state")):
+            with self.assertRaisesRegex(control.SetupError, "AGENT_HANDOVER_NOT_COMMITTED"):
+                self.c.commit_agent()
+
+    def test_exact_workflow_identity_not_latest_run(self):
+        self.c.gh_json = Mock(return_value=[
+            {"databaseId": 1, "displayTitle": "Aaris switch " + "f" * 32},
+            {"databaseId": 2, "displayTitle": "Aaris switch " + TXN},
+        ])
+        self.assertEqual(self.c.find_run()["databaseId"], 2)
+
+    def test_provider_failure_survives_without_raw_logs_or_false_missing_machine(self):
+        logs = "runner step 2026-11-28 TURBO_PROVIDER_REQUEST_REJECTED\nrunner step TURBO_HTTP_STATUS=403\nprivate ghp_supersecret\nTURBO_SECRETACCESSTOKEN\n"
+        result = self.c.workflow_failure(logs)
+        self.assertEqual((result.code, result.http), ("TURBO_PROVIDER_REQUEST_REJECTED", 403))
+        self.c.reporter.error(result)
+        self.assertNotIn("ghp_supersecret", self.output.getvalue())
+        self.assertNotIn("SECRETACCESSTOKEN", self.output.getvalue())
+
+    def test_failed_optional_cleanup_is_queued_and_retried(self):
+        self.c.op.update(committed=True, credential_staged=True, credential_secret="AARIS_STAGE_" + TXN.upper())
+        self.c.gh = Mock(return_value=(1, "network unavailable"))
+        self.c.cleanup_secret()
+        self.c.retry_cleanup()
+        self.assertEqual(len(self.c.config["cleanup"]), 1)
+        self.assertTrue(self.c.op["committed"])
+        self.c.gh = Mock(return_value=(0, ""))
+        self.c.retry_cleanup()
+        self.assertEqual(self.c.config["cleanup"], [])
+        self.assertNotIn("❌", self.output.getvalue())
+
+    def test_runtime_and_project_sources_are_distinct_immutable_values(self):
+        commands = []
+        def gh(args, *rest, **kwargs):
+            commands.append(args[-1])
+            return 0, json.dumps({"operation": TXN, "source_sha": "c" * 40, "phase": "STARTING"})
+        self.c.gh = gh
+        self.c.op["machine"] = "exact-codespace"
+        self.c.op["project_dir"] = "/workspaces/aariskgdhaa"
+        self.c.provision("start")
+        self.assertIn("--source-sha", commands[0])
+        self.assertIn("c" * 40, commands[0])
+        self.assertNotIn(SHA, commands[0])
+        self.assertIn("/workspaces/aariskgdhaa", commands[0])
+
+    def test_new_repository_state_leaves_old_profile_and_pending_operation_untouched(self):
+        old = self.base / ".config/aaris-ai/control.json"
+        old.parent.mkdir(parents=True)
+        original = b'{"canonical":"sundamunda289-art/Unity-Game-Aris","operation":"old-pending"}'
+        old.write_bytes(original)
+        with patch.object(Path, "home", return_value=self.base):
+            other = control.Controller(reporter=control.Reporter(self.output))
+            try:
+                self.assertEqual(other.base, old.parent / "repos/1475691077")
+                self.assertEqual(other.config["canonical"], control.CANONICAL)
+                self.assertNotIn("operation", other.config)
+                other.save()
+                self.assertEqual(old.read_bytes(), original)
+                legacy_lock = control.Lock(old.parent / "switch.lock")
+                try:
+                    self.assertTrue(legacy_lock.acquire())
+                    self.assertFalse(other.lock.acquire())
+                finally:
+                    legacy_lock.close()
+            finally:
+                other.close()
+
+    def test_recycled_repository_name_is_rejected_before_saving_master_profile(self):
+        self.c.auth = Mock()
+        self.c.config["master_profile"] = str(self.c.base / "master-gh")
+        Path(self.c.config["master_profile"]).mkdir()
+        self.c.gh_json = Mock(side_effect=[{"viewerPermission":"ADMIN"},
+            {"id":42,"full_name":control.CANONICAL,"owner":{"id":control.OWNER_ID}},
+            {"id":control.OWNER_ID}])
+        with self.assertRaisesRegex(control.SetupError,"CANONICAL_NUMERIC_IDENTITY_MISMATCH"):
+            self.c.ensure_master()
+
+    def test_project_discovery_preserves_retained_path_and_rejects_ambiguity(self):
+        self.c.op.update(machine="exact-machine", hosting_login="host-owner")
+        def reply(paths):
+            return (0, json.dumps({"canonical":control.CANONICAL,"projects":paths}))
+        self.c.gh = Mock(return_value=reply(["/workspaces/Unity-Game-Aris"]))
+        self.assertEqual(self.c.discover_project(), "/workspaces/Unity-Game-Aris")
+        self.c.gh = Mock(return_value=reply(["/workspaces/aariskgdhaa"]))
+        with self.assertRaisesRegex(control.SetupError,"CANONICAL_PROJECT_PATH_CHANGED"):
+            self.c.discover_project()
+        self.c.gh = Mock(return_value=reply(["/workspaces/a","/workspaces/b"]))
+        with self.assertRaisesRegex(control.SetupError,"CANONICAL_PROJECT_SELECTION_UNCONFIRMED"):
+            self.c.discover_project()
+
+    def test_project_discovery_refuses_paths_outside_workspace_root(self):
+        self.c.op.update(machine="exact-machine", hosting_login="host-owner")
+        self.c.gh = Mock(return_value=(0,json.dumps({"canonical":control.CANONICAL,"projects":["/workspaces/../home/private"]})))
+        with self.assertRaisesRegex(control.SetupError,"CANONICAL_PROJECT_SELECTION_UNCONFIRMED"):
+            self.c.discover_project()
+
+    def test_cf_can_follow_committed_cd_without_losing_remote_setup_receipt(self):
+        self.c.op.update(command="codespace", committed=True, status="WAITING_FOR_UNITY_LOGIN", machine="same-codespace")
+        self.c.save()
+        self.c.load_operation("cf")
+        self.assertEqual(self.c.op["command"], "cf")
+        self.assertNotEqual(self.c.op["id"], TXN)
+        self.assertEqual(self.c.config["project_operation"], TXN)
+        self.c.op["status"] = "COMPLETE"
+        self.c.config["active"] = {"machine": "same-codespace"}
+        self.c.config["desired_broker"] = {"state": "CONNECTED"}
+        self.c.save()
+        self.c.load_operation("codespace")
+        self.assertEqual(self.c.op["id"], TXN)
+        self.assertEqual(self.c.op["status"], "WAITING_FOR_UNITY_LOGIN")
+
+    def test_broker_pending_cd_selects_new_host_instead_of_resuming_old_setup(self):
+        project = {**self.c.op, "command": "codespace", "committed": True,
+                   "status": "PROVISIONING", "machine": "stopped-codespace"}
+        control.atomic_json(self.c.base / "operations" / TXN / "operation.json", project)
+        self.c.config.update(project_operation=TXN, operation="d" * 32,
+                             active={"machine": "stopped-codespace"},
+                             desired_broker={"state": "CF_READY_CODESPACE_PENDING"})
+        control.atomic_json(self.c.base / "operations" / ("d" * 32) / "operation.json", {"status": "COMPLETE", "command": "cf"})
+        self.c.load_operation("codespace")
+        self.assertNotEqual(self.c.op["id"], TXN)
+        self.assertNotIn("machine", self.c.op)
+
+    def test_shell_shortcuts_preserve_directory_arguments(self):
+        script = Path(__file__).with_name("termux_functions.sh")
+        code = 'source "$1"; _aaris_control() { printf "CONTROL:%s\\n" "$*"; }; cd "$2"; pwd; CCF; CD --status; cd --status; cd; cd ..; pwd'
+        result = subprocess.run(["bash", "--noprofile", "--norc", "-ic", code, "aaris-test", str(script), str(self.base)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+        self.assertIn(str(self.base), result.stdout)
+        self.assertIn("CONTROL:cf", result.stdout)
+        self.assertEqual(result.stdout.count("CONTROL:codespace --status"), 2)
+        self.assertIn("CONTROL:codespace\n", result.stdout)
+
+    def test_shortcuts_install_over_old_aliases_without_bash_parse_error(self):
+        script = Path(__file__).with_name("termux_functions.sh")
+        code = 'alias cf="echo OLD"; alias cd="echo OLD"; source "$1"; _aaris_control() { printf "CONTROL:%s\\n" "$*"; }; cf; cd "$2"; pwd'
+        result = subprocess.run(["bash", "--noprofile", "--norc", "-ic", code, "aaris-test", str(script), str(self.base)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+        self.assertIn("CONTROL:cf", result.stdout)
+        self.assertNotIn("syntax error", result.stderr)
+        self.assertIn(str(self.base), result.stdout)
+
+
+class ProcessOwnershipTests(unittest.TestCase):
+    def test_transport_cancel_stops_owned_process_but_leaves_unrelated_alive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = control.Runner(Path(directory), control.Reporter(io.StringIO()))
+            unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
+            try:
+                with self.assertRaisesRegex(control.SetupError, "TRANSPORT_OUTCOME_UNCONFIRMED"):
+                    runner.run([sys.executable, "-c", "import time; time.sleep(30)"], transport_limit=0.2)
+                self.assertFalse(runner.children)
+                self.assertIsNone(unrelated.poll())
+            finally:
+                unrelated.terminate()
+                unrelated.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    unittest.main()
