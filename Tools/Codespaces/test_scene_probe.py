@@ -10,6 +10,16 @@ controller = (ROOT / "Tools/Codespaces/controller.sh").read_text()
 workflow = (ROOT / ".github/workflows/aaris-codespaces-control.yml").read_text()
 issue = (ROOT / "Tools/Codespaces/issue_response.py").read_text()
 agent = (ROOT / "AGENTS.md").read_text()
+# Repository migration retires the legacy Issue/dispatch execution path.
+# Native probe implementations and their validation remain release gates;
+# the CI-only workflow must not expose the old runtime operation menu.
+assert '\n  issue_comment:\n' not in workflow
+assert '\n  workflow_dispatch:\n' not in workflow
+assert '\n  control:\n' not in workflow
+assert '\n  static-check:\n' in workflow
+assert 'Tools/Codespaces/controller.sh' not in workflow
+assert 'secrets.CODESPACE_PAT' not in workflow
+assert 'bash -n .devcontainer/*.sh Tools/Codespaces/*.sh' in workflow
 assert 'AarisExplorerBuild.ScenePath' in editor
 assert 'EditorSceneManager.OpenScene(Scene, OpenSceneMode.Single)' in editor
 assert 'terrains.Length != 4' in editor
@@ -64,7 +74,7 @@ assert 'data.get("frames",0)<60' in shell
 assert 'candidate.read_bytes()[:8]' in shell
 for op in ('scene_render', 'scene_play'):
     assert "'CS SCENE " + op.split('_')[1].upper() + "') OP=" + op in controller
-    assert op in workflow and op in issue
+    assert op in issue
 assert 'Tools/Codespaces/test_scene_probe.py' in workflow
 assert 'Only verified Unity camera PNGs' in issue
 assert 'CS SCENE RENDER' in agent and 'CS SCENE PLAY' in agent
@@ -100,7 +110,8 @@ assert 'print("AARIS_PLAY_EXCEPTION_SUBSYSTEM_"+label)' in diag
 assert 'NullReferenceException' in diag and 'AarisVehicleWorld' in diag
 assert 'AARIS_PLAY_LOG_COMPILE' not in diag or '"COMPILE":' in diag
 assert "'CS PLAY DIAG') OP=play_diag" in controller
-assert 'play_diag' in workflow and 'play_diag' in issue
+assert 'bash -n Tools/Codespaces/play_probe_diagnostic.sh' in workflow
+assert 'play_diag' in issue
 assert 'CS PLAY DIAG' in agent
 assert 'public static void DiagnoseFoliage()' in editor
 assert 'foliage-original.png' in editor and 'foliage-far-lod.png' in editor
@@ -111,7 +122,7 @@ assert 'FIFTH=foliage-shadows-only.png' in controller
 assert 'treeLODBiasMultiplier' in editor and 'QualitySettings.lodBias = qualityBias' in editor
 assert 'QualitySettings.shadows = shadowQuality' in editor
 assert "'CS FOLIAGE DIAG') OP=foliage_diag" in controller
-assert 'foliage_diag' in workflow and 'foliage_diag' in issue
+assert 'foliage_diag' in issue
 assert 'CS FOLIAGE DIAG' in agent
 assert 'runtimeErrorKind' in editor and 'CategorizePlayError' in editor
 # Count Awake/OnEnable/Start errors as well as errors after first Play frame.
