@@ -2,15 +2,16 @@
 # Bash expands aliases while parsing the next compound command. Remove only
 # these explicitly installed names before parsing their function definitions.
 if [[ $- == *i* ]]; then
-  unalias CCF CF cf CD cd 2>/dev/null || true
+  unalias CCF CF cf MAIN CD cd 2>/dev/null || true
 fi
 if [[ $- == *i* ]]; then
   _aaris_control() {
-    bash "$HOME/.local/share/aaris-termux/repos/1475691077/current/Tools/Codespaces/termux_controller.sh" "$@"
+    bash "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_controller.sh" "$@"
   }
   CCF() { _aaris_control cf "$@"; }
   CF() { _aaris_control cf "$@"; }
   cf() { _aaris_control cf "$@"; }
+  MAIN() { _aaris_control main "$@"; }
   CD() { _aaris_control codespace "$@"; }
   cd() {
     if [[ $# -eq 0 ]]; then

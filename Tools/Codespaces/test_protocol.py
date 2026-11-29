@@ -67,8 +67,8 @@ for validation in ('python3 Tools/Codespaces/test_protocol.py',
                    'python3 Tools/Codespaces/verify_tree_lfs_remote.py'):
     assert validation in wf
 turbo=(r/'.github/workflows/aaris-turbo-bootstrap.yml').read_text()
-assert "github.repository_id == '1475691077'" in turbo
-assert "github.actor_id == '272844593'" in turbo
+assert "github.repository_id == '1476186335'" in turbo
+assert "github.actor_id == '362433507'" in turbo
 assert 'secrets.CODESPACE_PAT' in turbo
 controller=(r/'Tools/Codespaces/controller.sh').read_text()
 response=(r/'Tools/Codespaces/issue_response.py').read_text()
@@ -419,14 +419,14 @@ exact_line=next(line for line in direct.splitlines()
 exact_selector=exact_line.rsplit(chr(39),2)[1]
 # A hosting account can contain unrelated forks and stopped machines.
 # Match the production jq selectors' repository and availability constraints.
-repo = "codespace-owner/aariskgdhaa"
+repo = "codespace-owner/Unity-Game-Aris"
 old={"displayName":"aaris-ai-ubuntu-fallback-2","name":"old-fallback",
      "repository":repo,"state":"Available"}
 new={"displayName":"aaris-ai-ubuntu-minimal","name":"new-clean-ubuntu",
      "repository":repo,"state":"Available"}
 stopped={**new,"state":"Shutdown"}
 foreign={**new,"repository":"unrelated/Other-Project"}
-canonical={**new,"repository":"Aaris-khan-don/aariskgdhaa"}
+canonical={**new,"repository":"sundamunda299-rok/Unity-Game-Aris"}
 old_repository={**new,"repository":"sundamunda289-art/Unity-Game-Aris"}
 for candidates, requested, expected in (
     ([old,new],"new-clean-ubuntu","new-clean-ubuntu"),
@@ -440,7 +440,7 @@ for candidates, requested, expected in (
     ([canonical],"new-clean-ubuntu","new-clean-ubuntu"),
     ([old_repository],"new-clean-ubuntu",""),
 ):
-    matched=subprocess.run(["jq","-r","--arg","canonical","Aaris-khan-don/aariskgdhaa","--arg","hosting",repo,"--arg","machine",requested,exact_selector],
+    matched=subprocess.run(["jq","-r","--arg","canonical","sundamunda299-rok/Unity-Game-Aris","--arg","hosting",repo,"--arg","machine",requested,exact_selector],
                             input=json.dumps(candidates),
                             capture_output=True,text=True,check=True).stdout.strip()
     selected=requested if matched=='true' else ''
@@ -456,11 +456,11 @@ for candidates, expected in (([old],"old-fallback"),([new],"new-clean-ubuntu"),
                              ([old,new],""),([], ""),([stopped],""),
                              ([foreign],""),([new,foreign],"new-clean-ubuntu"),
                              ([canonical],"new-clean-ubuntu"),([old_repository],"")):
-    count=subprocess.run(["jq","-r","--arg","canonical","Aaris-khan-don/aariskgdhaa","--arg","hosting",repo,default_selector],input=json.dumps(candidates),
+    count=subprocess.run(["jq","-r","--arg","canonical","sundamunda299-rok/Unity-Game-Aris","--arg","hosting",repo,default_selector],input=json.dumps(candidates),
                          capture_output=True,text=True,check=True).stdout.strip()
     selected=''
     if count=='1':
-        selected=subprocess.run(["jq","-r","--arg","canonical","Aaris-khan-don/aariskgdhaa","--arg","hosting",repo,name_selector],input=json.dumps(candidates),
+        selected=subprocess.run(["jq","-r","--arg","canonical","sundamunda299-rok/Unity-Game-Aris","--arg","hosting",repo,name_selector],input=json.dumps(candidates),
                                 capture_output=True,text=True,check=True).stdout.strip()
     assert selected==expected, (selected,expected)
 # Exercise the maintained ordering contract, not merely its source strings.

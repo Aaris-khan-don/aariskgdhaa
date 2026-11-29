@@ -1,35 +1,29 @@
-# Termux CCF / CD: one active Cloudflare connection and automatic Codespace setup
+# Termux CF, MAIN and CD
 
-This is the current account-switch runbook for
-`Aaris-khan-don/aariskgdhaa`, branch `main`. It describes the repository
-implementation, not a claim that the commands have already been installed on
-the owner's phone or run successfully against a live account. The
-[current AGENTS.md policy](../AGENTS.md) takes precedence over historical
-account-switch examples elsewhere in the repository.
+The default project repository is **sundamunda299-rok/Unity-Game-Aris**, branch
+**main**. Its GitHub repository ID is **1476186335** and the owner's ID is
+**362433507**. The Termux installer and signed bootstrap verify these
+identities for the reviewed runtime.
 
-## Repository migration and separate state
+On a phone with newly installed commands, run:
 
-The current canonical repository is **`Aaris-khan-don/aariskgdhaa`**, repository
-ID **`1475691077`**. Its authorized owner/actor is **`Aaris-khan-don`**, numeric
-ID **`272844593`**. The controller and installer verify stable identities;
-the standalone Git bridge checks the owner and repository IDs before
-registering a key. An old repository name, matching fork name or ADMIN
-permission alone does not establish this authority.
+```bash
+CF
+MAIN
+CD
+CD --status
+```
 
-This installation has its own phone state and runtime release directory and
-uses Cloudflare Worker **`aaris-turbo-aariskgdhaa`**. It preserves the
-predecessor repository's phone profiles, receipts, deploy keys and Worker.
-It does not copy the old selected connection into the new repository. The
-shared phone switch lock still excludes simultaneous old/new controllers.
-Dated old-account/Issue #77 instructions in repository history are not
-migration steps; use this guide. The old Issue/manual control workflow and
-`canonical_safe_sync.sh` are not used by CCF/CD.
+Run each command after the previous one returns. In the Cloudflare approval,
+use the account for the Worker. In the GitHub approvals, use the project
+owner for `MAIN` and the desired Codespace owner for `CD`. GitHub may reuse an
+already verified login for `MAIN`. Start `CD` to choose or create the Codespace
+and provision Unity. `MAIN --status` shows the saved project on the phone.
 
-The phone keeps one selected active Cloudflare connection. `CCF` prepares a
-Cloudflare account and connects the current Codespace when possible. `CD`
-selects the Codespace hosting account, verifies the private bridge, then runs
-the Editor-first source and license setup. Official browser approval is still
-required when GitHub, Cloudflare or Unity needs a new authorization.
+The current runtime uses Worker **aaris-turbo-unity-game-aris**. The phone
+stores its state and releases under repository ID **1476186335** and
+shares the retained-inode switch lock with earlier installations. Review
+[AGENTS.md](../AGENTS.md) for preservation and recovery instructions.
 
 ## Install the commands once in Android Termux
 
@@ -42,7 +36,7 @@ Run this block after this implementation is available on canonical `main`:
   AARIS_INSTALLER_PATH="$(mktemp "${TMPDIR:-$PREFIX/tmp}/aaris-install.XXXXXXXX")"
   trap 'rm -f -- "$AARIS_INSTALLER_PATH"' EXIT
   curl -fsSL --retry 3 \
-    https://raw.githubusercontent.com/Aaris-khan-don/aariskgdhaa/main/Tools/Codespaces/install_termux_commands.sh \
+    https://raw.githubusercontent.com/sundamunda299-rok/Unity-Game-Aris/main/Tools/Codespaces/install_termux_commands.sh \
     -o "$AARIS_INSTALLER_PATH"
   bash -n "$AARIS_INSTALLER_PATH"
   bash "$AARIS_INSTALLER_PATH"
@@ -69,6 +63,8 @@ Codespace. Subsequent invocations reuse that guest and verified tooling.
 | --- | --- |
 | `CCF` | Start a Cloudflare account switch, or resume its unfinished operation. |
 | `CF` or `cf` | Exactly the same controller as `CCF`. |
+| `MAIN [OWNER/REPO] [BRANCH]` | Verify and save the project GitHub repository and branch. |
+| `MAIN --status` | Show the saved project selection locally. |
 | `CD` | Start a Codespace hosting-account selection and full setup, or resume its unfinished operation. |
 | `CD --resume` | Resume a pending Codespace operation, or reuse the saved current hosting profile. |
 | `CD --status` | Show saved operation state and attempt to read remote provisioning state. |
@@ -92,13 +88,30 @@ If `CCF` instead recorded `CF_READY_CODESPACE_PENDING`, `CD` can select a new
 hosting destination. Do not delete receipts or start duplicate bootstraps
 to force these transitions.
 
-## What CCF verifies before changing the active connection
+## Change the project repository
 
-1. Verify the canonical owner GitHub profile and stage any new account
-   credentials separately from the active profiles.
-2. Authorize Cloudflare through the phone flow and deploy the candidate from
-   the operation's immutable source. If the authorized identity has several
-   Cloudflare accounts, select the intended account explicitly.
+`MAIN` verifies the saved repo and branch. With an explicit repo and branch,
+it verifies the new GitHub owner, repository ID, branch and Unity version file
+before saving the selection. Omit the branch to use `main` for a different repo.
+To explicitly restore the default, run:
+
+```bash
+MAIN sundamunda299-rok/Unity-Game-Aris main
+```
+
+The next `CD` uses the new selection. To reuse the last Codespace owner and
+machine, use `CD --resume`. An in-progress operation finishes against its
+recorded revision. The new selection applies to the next new operation.
+Choose a backup that can fast-forward the current Unity checkout.
+The existing signed bootstrap and minimal devcontainer use the reviewed
+runtime repository above.
+
+## What CF verifies before changing the active connection
+
+1. Authorize Cloudflare through the phone flow. Select the intended account
+   when the authorization exposes several accounts.
+2. Deploy the candidate from the installed immutable runtime.
+
 3. Check the authenticated broker protocol, random challenge, deployment
    operation and source revision. An HTTP 200 from `/health` alone is not a
    working command-channel proof.
@@ -124,11 +137,11 @@ specific same-machine handover, not global cleanup across accounts.
 
 `CCF` can prepare Cloudflare even if the old Codespace is stopped, unavailable
 or cannot be reached using the current hosting account. Its recorded result
-is then `CF_READY_CODESPACE_PENDING`. The controller saves the desired
-`AARIS_NEXT_BROKER_URL`; it leaves the active `AARIS_BROKER_URL` and active
-machine configuration unchanged.
+is then `CF_READY_CODESPACE_PENDING`. With a saved runtime-owner login, the controller publishes the desired
+`AARIS_NEXT_BROKER_URL`. On a fresh phone it saves the verified candidate
+locally and publishes it when `CD` connects the machine.
 
-Run `CD` to choose the authorized destination and complete the connection.
+Run `MAIN` to verify the project account and `CD` to connect the destination.
 The pending result proves a prepared Cloudflare endpoint, not an online
 Codespace, Unity installation or licensed project.
 
@@ -137,8 +150,8 @@ Codespace, Unity installation or licensed project.
 The controller keeps canonical-owner and Codespace-hosting GitHub credentials
 in separate phone profiles. It stages the new hosting login instead of
 logging out the working profile first. It selects an exact eligible
-`Aaris-khan-don/aariskgdhaa` machine or the selected hosting account's
-`aariskgdhaa` fork. A single Available machine is reused. When the
+`sundamunda299-rok/Unity-Game-Aris` machine or the selected hosting account's
+`Unity-Game-Aris` fork. A single Available machine is reused. When the
 existing choice is stopped, or multiple machines exist, the selection menu
 offers numbered machines and **0 = create a new minimal Codespace**. Existing
 Codespaces are preserved. If the selected account has no eligible machine,
@@ -159,21 +172,17 @@ selection when a fresh minimal machine is intended. Reusing a stopped
 legacy machine requires deliberate startup review/migration rather than
 bypassing this gate or deleting its source.
 
-The hosting repository can differ from the canonical game repository.
-Project source always comes from
-`Aaris-khan-don/aariskgdhaa/main`. The canonical deploy private key is
-generated inside the selected Codespace; only its public key is registered
-with canonical GitHub. The master account token stays on the phone.
-The new key is `~/.config/aaris-ai/canonical-deploy-key-1475691077`, with
-remote `aaris-master-1475691077` and SSH alias
-`github-aaris-master-1475691077`. The scoped helper is
-`~/.local/share/aaris-git/repos/1475691077/canonical_git.sh`; the old
-repository's key/helper/remote remain unchanged.
+The Codespace starts from the reviewed runtime, and the project source comes
+from the repo and branch saved by `MAIN`. The deploy private key is generated
+inside the selected Codespace. The phone registers only its public key with
+the selected repository and retains the project-owner token. The key, remote,
+SSH alias, and installed Git helper are scoped by repository ID. For the
+default repo, the helper is
+`~/.local/share/aaris-git/repos/1476186335/canonical_git.sh`.
 
 Before installing that bridge, the controller discovers exactly one matching
 Unity checkout under `/workspaces`, verifies its repository remote, and passes
-its actual root explicitly. A retained `/workspaces/Unity-Game-Aris` and a
-fresh `/workspaces/aariskgdhaa` are both valid when verified. No automatic
+its actual root explicitly. A verified Unity checkout can use any eligible directory name. No automatic
 folder rename or historical-folder preference is used. Read-only Git status
 and deploy-key verification also work on the detached immutable checkout
 created by a SHA-pinned Codespace.
@@ -281,8 +290,8 @@ module/build validation need their own subsequent evidence.
 ## State, versions and interruptions
 
 The phone stores private operation receipts under
-`~/.config/aaris-ai/repos/1475691077/operations`. Installed command releases live under
-`~/.local/share/aaris-termux/repos/1475691077/releases/<SOURCE_SHA>`. All mutating aliases
+`~/.config/aaris-ai/repos/1476186335/operations`. Installed command releases live under
+`~/.local/share/aaris-termux/repos/1476186335/releases/<SOURCE_SHA>`. All mutating aliases
 share `~/.config/aaris-ai/switch.lock`; the lock inode is retained. A busy invocation does
 not kill another process or remove its lock.
 
@@ -291,7 +300,7 @@ There are two distinct pinned revisions:
 | Field | Meaning |
 | --- | --- |
 | Runtime `source_sha` / installed `SOURCE_SHA` | Reviewed controller, Worker and helper implementation used by this operation. |
-| Operation `project_sha` | Canonical `main` game revision resolved at operation creation. |
+| Operation `project_sha` | Game revision of the repo and branch pinned by the operation. |
 | Provisioner's `--source-sha` / state `source_sha` | The game revision passed from `project_sha`, not the runtime release SHA. |
 
 Resuming an operation reuses its installed runtime even if a newer phone

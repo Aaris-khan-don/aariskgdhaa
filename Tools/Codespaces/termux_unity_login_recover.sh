@@ -2,8 +2,8 @@
 # Four-step private Unity login, with one reattachable session on the exact host.
 set -Eeuo pipefail
 umask 077
-REPO="Aaris-khan-don/aariskgdhaa"
-PROFILE="${AARIS_CODESPACE_AUTH_DIR:-$HOME/.config/aaris-ai/repos/1475691077/codespace-gh}"
+REPO="sundamunda299-rok/Unity-Game-Aris"
+PROFILE="${AARIS_CODESPACE_AUTH_DIR:-$HOME/.config/aaris-ai/repos/1476186335/codespace-gh}"
 CS="${AARIS_CODESPACE_NAME:-}"
 SOURCE_SHA="${AARIS_SOURCE_SHA:-}"
 INSECURE="${AARIS_UNITY_INSECURE_STORAGE:-0}"
@@ -27,16 +27,16 @@ CS_LOGIN="$(ghc api user --jq .login 2>"$TMP/gh.err")" ||
   fail 5 'The selected Codespace GitHub account is not authorized.'
 REPOSITORY_ID="$(ghc api "repos/$REPO" --jq .id 2>"$TMP/gh.err")" ||
   fail 5 'Cannot verify the selected repository identity.'
-[[ "$REPOSITORY_ID" == 1475691077 ]] || fail 5 'Repository identity mismatch.'
+[[ "$REPOSITORY_ID" == 1476186335 ]] || fail 5 'Repository identity mismatch.'
 ghc codespace list --limit 100 --json name,state,repository >"$TMP/machines.json" 2>"$TMP/gh.err" ||
   fail 5 'Cannot list Codespaces for the selected GitHub profile.'
 if [[ -z "$CS" ]]; then
-  COUNT="$(jq --arg canonical "$REPO" --arg hosting "$CS_LOGIN/aariskgdhaa" '[.[] | select(.state=="Available" and (.repository==$canonical or .repository==$hosting))] | length' "$TMP/machines.json")"
+  COUNT="$(jq --arg canonical "$REPO" --arg hosting "$CS_LOGIN/Unity-Game-Aris" '[.[] | select(.state=="Available" and (.repository==$canonical or .repository==$hosting))] | length' "$TMP/machines.json")"
   [[ "$COUNT" == 1 ]] || fail 5 'Choose the exact Available Codespace; multiple or zero eligible machines were found.'
-  CS="$(jq -r --arg canonical "$REPO" --arg hosting "$CS_LOGIN/aariskgdhaa" '.[] | select(.state=="Available" and (.repository==$canonical or .repository==$hosting)) | .name' "$TMP/machines.json")"
+  CS="$(jq -r --arg canonical "$REPO" --arg hosting "$CS_LOGIN/Unity-Game-Aris" '.[] | select(.state=="Available" and (.repository==$canonical or .repository==$hosting)) | .name' "$TMP/machines.json")"
 fi
 [[ "$CS" =~ ^[A-Za-z0-9][A-Za-z0-9-]{2,119}$ ]] || fail 2 'Invalid Codespace name.'
-jq -e --arg machine "$CS" --arg canonical "$REPO" --arg hosting "$CS_LOGIN/aariskgdhaa" '[.[] | select(.name==$machine and .state=="Available" and (.repository==$canonical or .repository==$hosting))] | length == 1' \
+jq -e --arg machine "$CS" --arg canonical "$REPO" --arg hosting "$CS_LOGIN/Unity-Game-Aris" '[.[] | select(.name==$machine and .state=="Available" and (.repository==$canonical or .repository==$hosting))] | length == 1' \
   "$TMP/machines.json" >/dev/null || fail 5 'The exact requested Codespace is not Available for this account.'
 if [[ -z "$SOURCE_SHA" ]]; then
   SOURCE_SHA="$(ghc api "repos/$REPO/git/ref/heads/main" --jq .object.sha 2>"$TMP/gh.err")" ||

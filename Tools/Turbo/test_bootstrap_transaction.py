@@ -171,12 +171,12 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue()),{"transaction_id":TX,"state":"NOT_FOUND"})
 
     def test_migrated_identity_requires_exact_new_owner_ids_and_dispatch(self):
-        env={"GITHUB_REPOSITORY":bootstrap.CANONICAL,"GITHUB_REPOSITORY_ID":"1475691077",
-             "GITHUB_ACTOR":"Aaris-khan-don","GITHUB_ACTOR_ID":"272844593",
+        env={"GITHUB_REPOSITORY":bootstrap.CANONICAL,"GITHUB_REPOSITORY_ID":"1476186335",
+             "GITHUB_ACTOR":"sundamunda299-rok","GITHUB_ACTOR_ID":"362433507",
              "GITHUB_EVENT_NAME":"workflow_dispatch","INPUT_TRANSACTION_ID":TX,
              "INPUT_CREDENTIAL_SECRET":"AARIS_STAGE_"+TX.upper(),
              "AARIS_CANDIDATE_CREDENTIAL":json.dumps({"hosting_token":"gho_"+"x"*40,"agent_token":"1"*64}),
-             "INPUT_BROKER":"https://aaris-turbo-aariskgdhaa.example.workers.dev","EXPECTED_HOST_LOGIN":"hosting-account"}
+             "INPUT_BROKER":"https://aaris-turbo-unity-game-aris.example.workers.dev","EXPECTED_HOST_LOGIN":"hosting-account"}
         with patch.dict(os.environ,{},clear=True), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(bootstrap.identities(env)[0],TX)
         for key,wrong in (("GITHUB_REPOSITORY","sundamunda289-art/Unity-Game-Aris"),
@@ -190,7 +190,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_oidc_claims_reject_previous_repository_actor_and_issue_trigger(self):
         claims={"iss":"https://token.actions.githubusercontent.com","aud":"aaris-turbo-bootstrap-v1",
-                "repository":bootstrap.CANONICAL,"repository_id":"1475691077","actor_id":"272844593",
+                "repository":bootstrap.CANONICAL,"repository_id":"1476186335","actor_id":"362433507",
                 "ref":"refs/heads/main","workflow_ref":bootstrap.CANONICAL+"/.github/workflows/aaris-turbo-bootstrap.yml@refs/heads/main",
                 "event_name":"workflow_dispatch","exp":int(time.time())+300}
         def token_for(values):
@@ -207,7 +207,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_old_repository_basename_is_not_an_eligible_migration_target(self):
         values=[{"login":"hosting-account"},{"codespaces":[{"name":MACHINE,
-                "repository":{"full_name":"hosting-account/Unity-Game-Aris"}}]}]
+                "repository":{"full_name":"hosting-account/aariskgdhaa"}}]}]
         with patch.object(bootstrap,"api",side_effect=values) as api, contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(bootstrap.Failure,"EXACT_MACHINE_NOT_FOUND"):
                 bootstrap.choose_machine(TX,"hosting-account",MACHINE,SOURCE)
@@ -244,7 +244,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(sum(len(c.args)>1 and c.args[1]=="POST" for c in api.call_args_list),1)
 
     def test_main_does_not_issue_safe_receipt_after_grant_request(self):
-        with patch.object(bootstrap,"identities",return_value=(TX,True,"1"*64,"https://aaris-turbo-aariskgdhaa.example.workers.dev","hosting-account")), \
+        with patch.object(bootstrap,"identities",return_value=(TX,True,"1"*64,"https://aaris-turbo-unity-game-aris.example.workers.dev","hosting-account")), \
              patch.object(bootstrap,"validate_source",return_value=SOURCE), \
              patch.object(bootstrap,"request",side_effect=[{"service":"aaris-turbo","transaction_protocol":1},bootstrap.Failure("TURBO_HTTP_REQUEST_FAILED",503)]), \
              patch.object(bootstrap,"choose_machine",return_value=MACHINE),patch.object(bootstrap,"wait_available"), \
@@ -255,7 +255,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertNotIn("fixture-private-oidc",output.getvalue())
 
     def test_main_failure_receipt_binds_operation_and_retained_machine(self):
-        with patch.object(bootstrap,"identities",return_value=(TX,True,"1"*64,"https://aaris-turbo-aariskgdhaa.example.workers.dev","hosting-account")), \
+        with patch.object(bootstrap,"identities",return_value=(TX,True,"1"*64,"https://aaris-turbo-unity-game-aris.example.workers.dev","hosting-account")), \
              patch.object(bootstrap,"validate_source",return_value=SOURCE), \
              patch.object(bootstrap,"request",return_value={"service":"aaris-turbo","transaction_protocol":1}) as request, \
              patch.object(bootstrap,"choose_machine",return_value=MACHINE), \

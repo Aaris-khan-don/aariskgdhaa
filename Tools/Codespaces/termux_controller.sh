@@ -8,7 +8,7 @@ PINNED_DIR="$(python3 - "$SCRIPT_DIR" <<'PY'
 import json, os, re, sys
 from pathlib import Path
 current=Path(sys.argv[1]).resolve()
-base=Path.home()/'.config/aaris-ai/repos/1475691077'
+base=Path.home()/'.config/aaris-ai/repos/1476186335'
 try:
     state=json.loads((base/'control.json').read_text())
     operation=state.get('operation','')
@@ -16,8 +16,8 @@ try:
     receipt=json.loads((base/'operations'/operation/'operation.json').read_text())
     source=receipt.get('source_sha','')
     if receipt.get('status') not in ('COMPLETE','CANCELLED') and re.fullmatch(r'[0-9a-f]{40}',source):
-        candidate=Path.home()/'.local/share/aaris-termux/repos/1475691077/releases'/source/'Tools/Codespaces'
-        if (candidate/'switch_controller.py').is_file() and candidate.resolve().is_relative_to((Path.home()/'.local/share/aaris-termux/repos/1475691077/releases').resolve()):
+        candidate=Path.home()/'.local/share/aaris-termux/repos/1476186335/releases'/source/'Tools/Codespaces'
+        if (candidate/'switch_controller.py').is_file() and candidate.resolve().is_relative_to((Path.home()/'.local/share/aaris-termux/repos/1476186335/releases').resolve()):
             current=candidate.resolve()
 except (OSError,ValueError,KeyError):
     pass

@@ -19,12 +19,12 @@ import time
 import urllib.error
 import urllib.request
 
-CANONICAL = "Aaris-khan-don/aariskgdhaa"
-REPOSITORY_ID = "1475691077"
-OWNER = "Aaris-khan-don"
-ACTOR_ID = "272844593"
+CANONICAL = "sundamunda299-rok/Unity-Game-Aris"
+REPOSITORY_ID = "1476186335"
+OWNER = "sundamunda299-rok"
+ACTOR_ID = "362433507"
 REPO_NAME = CANONICAL.rsplit("/", 1)[1]
-BROKER_RE = re.compile(r"https://aaris-turbo-aariskgdhaa\.[a-z0-9-]+\.workers\.dev\Z")
+BROKER_RE = re.compile(r"https://aaris-turbo-unity-game-aris\.[a-z0-9-]+\.workers\.dev\Z")
 MACHINE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{2,119}\Z")
 LOGIN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}\Z")
 SOURCE_RE = re.compile(r"[0-9a-f]{40}\Z")

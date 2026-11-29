@@ -60,8 +60,8 @@ const fixtureKeys=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",modu
   publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"},true,["sign","verify"]);
 const fixtureJwk={...await crypto.subtle.exportKey("jwk",fixtureKeys.publicKey),kid:"migration-fixture",alg:"RS256",use:"sig"};
 const claims={iss:"https://token.actions.githubusercontent.com",aud:"aaris-turbo-bootstrap-v1",
-  repository:"Aaris-khan-don/aariskgdhaa",repository_id:"1475691077",actor_id:"272844593",
-  ref:"refs/heads/main",workflow_ref:"Aaris-khan-don/aariskgdhaa/.github/workflows/aaris-turbo-bootstrap.yml@refs/heads/main",
+  repository:"sundamunda299-rok/Unity-Game-Aris",repository_id:"1476186335",actor_id:"362433507",
+  ref:"refs/heads/main",workflow_ref:"sundamunda299-rok/Unity-Game-Aris/.github/workflows/aaris-turbo-bootstrap.yml@refs/heads/main",
   event_name:"workflow_dispatch",iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+300};
 const encoded=value=>Buffer.from(JSON.stringify(value)).toString("base64url");
 async function signedFixture(payload) {
@@ -83,7 +83,7 @@ try {
   assert.equal((await bootstrap(claims)).status,200);
   for (const [field,value] of [["repository","sundamunda289-art/Unity-Game-Aris"],
       ["repository_id","1443109769"],["actor_id","353065137"],["event_name","issue_comment"],
-      ["ref","refs/heads/other"],["workflow_ref","Aaris-khan-don/aariskgdhaa/.github/workflows/untrusted.yml@refs/heads/main"]]) {
+      ["ref","refs/heads/other"],["workflow_ref","sundamunda299-rok/Unity-Game-Aris/.github/workflows/untrusted.yml@refs/heads/main"]]) {
     assert.equal((await bootstrap({...claims,[field]:value})).status,401,field);
   }
 } finally {

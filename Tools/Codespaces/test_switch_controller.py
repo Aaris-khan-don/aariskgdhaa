@@ -15,8 +15,8 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import switch_controller as control
 
-OLD = "https://aaris-turbo-aariskgdhaa.old-account.workers.dev"
-NEW = "https://aaris-turbo-aariskgdhaa.new-account.workers.dev"
+OLD = "https://aaris-turbo-unity-game-aris.old-account.workers.dev"
+NEW = "https://aaris-turbo-unity-game-aris.new-account.workers.dev"
 TXN = "a" * 32
 SHA = "b" * 40
 
@@ -132,6 +132,7 @@ class ControllerTests(unittest.TestCase):
             raise AssertionError(args)
         self.c.gh=Mock(side_effect=gh)
         self.c.cf_prepare=Mock()
+        self.c.ensure_master=Mock(return_value=True)
         self.c.cf_existing_machine=Mock(return_value=True)
         self.c.commit_agent=Mock(side_effect=AssertionError("No commit for denied preparation"))
         self.c.runner.run=Mock(return_value=(0,""))
@@ -192,6 +193,94 @@ class ControllerTests(unittest.TestCase):
         handler = control.NoRedirect()
         request = control.urllib.request.Request(OLD, headers={"Authorization": "Bearer private"})
         self.assertIsNone(handler.redirect_request(request, None, 302, "Found", {}, "https://other.example"))
+
+    def test_first_cf_saves_verified_broker_before_github_sign_in(self):
+        self.c.op["candidate"] = {"broker_url": NEW, "account_id": "f" * 32}
+        self.c.cf_prepare = Mock()
+        self.c.runner.run = Mock(return_value=(0, ""))
+        self.c.gh = Mock(side_effect=AssertionError("CF must work before GitHub login"))
+        self.c.do_cf()
+        self.assertEqual(self.c.config["desired_broker"]["broker_url"], NEW)
+        self.assertEqual(self.c.config["desired_broker"]["state"], "CF_READY_CODESPACE_PENDING")
+        self.assertEqual(self.c.main_selection(), control.DEFAULT_MAIN)
+        self.c.gh.assert_not_called()
+
+    def test_main_selection_keeps_cloudflare_and_host_profiles(self):
+        target = control.MainRepository("backup-owner/Game", 765, 456, "project/recovery")
+        active = {"broker_url": OLD, "hosting_profile": "keep-this-host", "machine": "active-machine"}
+        desired = {"broker_url": NEW, "state": "CF_READY_CODESPACE_PENDING"}
+        self.c.config.update(active=active, desired_broker=desired)
+        self.c.op["status"] = "COMPLETE"
+        self.c.save()
+        self.c.auth = Mock()
+        profiles = [
+            {"viewerPermission": "ADMIN"},
+            {"full_name": target.repository, "id": target.repository_id, "owner": {"id": target.owner_id}},
+            {"id": target.owner_id, "login": target.owner},
+        ]
+        self.c.gh_json = Mock(side_effect=profiles)
+        self.c.gh = Mock(return_value=(0, SHA))
+        self.c.execute("main", repository=target.repository, branch=target.branch)
+        restored = control.read_json(self.c.config_file)
+        self.assertEqual(restored["main_selection"], target.receipt())
+        self.assertEqual(restored["active"], active)
+        self.assertEqual(restored["desired_broker"], desired)
+        profile = self.c.main_profile(target.repository)
+        self.assertNotEqual(profile, self.c.master())
+        self.c.auth.assert_called_once_with(profile, owner=target.owner)
+        self.c.gh.assert_any_call(["api", "repos/backup-owner/Game/git/ref/heads/project/recovery",
+                                  "--jq", ".object.sha"], profile)
+
+    def test_failed_main_verification_keeps_saved_default(self):
+        self.c.op["status"] = "COMPLETE"
+        self.c.save()
+        self.c.auth = Mock()
+        self.c.gh_json = Mock(side_effect=[
+            {"viewerPermission": "ADMIN"},
+            {"full_name": "backup-owner/Game", "id": 765, "owner": {"id": 456}},
+            {"id": 123, "login": "another-user"},
+        ])
+        self.c.gh = Mock()
+        with self.assertRaisesRegex(control.SetupError, "CANONICAL_NUMERIC_IDENTITY_MISMATCH"):
+            self.c.execute("main", repository="backup-owner/Game", branch="release")
+        self.assertEqual(self.c.main_selection(), control.DEFAULT_MAIN)
+        self.assertNotIn("main_selection", control.read_json(self.c.config_file))
+        self.c.gh.assert_not_called()
+
+    def test_cd_pins_main_branch_and_prompts_for_host_before_setup(self):
+        target = control.MainRepository("backup-owner/Game", 765, 456, "release")
+        self.c.config.update(main_selection=target.receipt(), desired_broker={"broker_url": NEW})
+        self.c.op["status"] = "COMPLETE"
+        self.c.save()
+        self.c.load_operation("codespace")
+        self.c.op["source_sha"] = SHA
+        order = []
+        self.c.request_json = Mock(return_value={"transaction_protocol": 1})
+        def select_host():
+            order.append("hosting")
+            self.c.op.update(machine="target-machine", hosting_login="hosting-user",
+                             hosting_profile=str(self.base / "hosting"))
+        self.c.select_host = Mock(side_effect=select_host)
+        self.c.ensure_master = Mock(side_effect=lambda: order.append("bootstrap-owner"))
+        self.c.remember_broker_variables = Mock()
+        self.c.auth = Mock(side_effect=lambda *args, **kw: order.append("project-owner"))
+        self.c.verify_main_access = Mock()
+        self.c.latest_sha = Mock(return_value="e" * 40)
+        self.c.prepare_agent = Mock()
+        self.c.commit_agent = Mock()
+        self.c.publish_connection = Mock()
+        self.c.discover_project = Mock(side_effect=lambda: self.c.op.update(project_dir="/workspaces/game"))
+        self.c.runner.run = Mock()
+        self.c.provision_watch = Mock()
+        self.c.do_codespace()
+        self.assertEqual(order, ["hosting", "bootstrap-owner", "project-owner"])
+        self.assertEqual(self.c.op["project_target"], target.receipt())
+        self.assertEqual(self.c.op["project_sha"], "e" * 40)
+        env = self.c.runner.run.call_args.kwargs["env"]
+        self.assertEqual(env["AARIS_MAIN_REPOSITORY"], target.repository)
+        self.assertEqual(env["AARIS_MAIN_BRANCH"], target.branch)
+        self.assertEqual(env["AARIS_MAIN_REPOSITORY_ID"], str(target.repository_id))
+        self.assertEqual(env["AARIS_MASTER_AUTH_DIR"], self.c.main_profile(target.repository))
 
     def test_pending_cloudflare_preserves_active_connection_and_host_secret(self):
         self.c.config["active"] = {"broker_url": OLD, "machine": "old-machine"}
@@ -359,12 +448,12 @@ class ControllerTests(unittest.TestCase):
             return 0, json.dumps({"operation": TXN, "source_sha": "c" * 40, "phase": "STARTING"})
         self.c.gh = gh
         self.c.op["machine"] = "exact-codespace"
-        self.c.op["project_dir"] = "/workspaces/aariskgdhaa"
+        self.c.op["project_dir"] = "/workspaces/Unity-Game-Aris"
         self.c.provision("start")
         self.assertIn("--source-sha", commands[0])
         self.assertIn("c" * 40, commands[0])
         self.assertNotIn(SHA, commands[0])
-        self.assertIn("/workspaces/aariskgdhaa", commands[0])
+        self.assertIn("/workspaces/Unity-Game-Aris", commands[0])
 
     def test_new_repository_state_leaves_old_profile_and_pending_operation_untouched(self):
         old = self.base / ".config/aaris-ai/control.json"
@@ -374,7 +463,7 @@ class ControllerTests(unittest.TestCase):
         with patch.object(Path, "home", return_value=self.base):
             other = control.Controller(reporter=control.Reporter(self.output))
             try:
-                self.assertEqual(other.base, old.parent / "repos/1475691077")
+                self.assertEqual(other.base, old.parent / "repos/1476186335")
                 self.assertEqual(other.config["canonical"], control.CANONICAL)
                 self.assertNotIn("operation", other.config)
                 other.save()

@@ -609,10 +609,10 @@ import base64,json,os,re,sys
 args=sys.argv[1:]
 if args[:2]==['api','user']:
     print('hosting-user')
-elif args[:2]==['api','repos/Aaris-khan-don/aariskgdhaa']:
-    print(os.environ.get('TEST_REPOSITORY_ID','1475691077'))
+elif args[:2]==['api','repos/sundamunda299-rok/Unity-Game-Aris']:
+    print(os.environ.get('TEST_REPOSITORY_ID','1476186335'))
 elif args[:2]==['codespace','list']:
-    print(json.dumps([{'name':'test-machine'+('-extra' if i else ''),'state':'Available','repository':os.environ.get('TEST_HOST_REPO','hosting-user/aariskgdhaa')} for i in range(int(os.environ['TEST_MACHINE_COUNT']))]))
+    print(json.dumps([{'name':'test-machine'+('-extra' if i else ''),'state':'Available','repository':os.environ.get('TEST_HOST_REPO','hosting-user/Unity-Game-Aris')} for i in range(int(os.environ['TEST_MACHINE_COUNT']))]))
 elif args[:2]==['codespace','ssh']:
     code=base64.b64decode(re.search(r'b64decode\("([^\"]+)"\)',args[-1]).group(1)).decode()
     if 'AARIS_SSH_PYTHON_OK' in code: print('AARIS_SSH_PYTHON_OK')

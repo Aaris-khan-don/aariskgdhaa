@@ -15,7 +15,7 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-CANONICAL = 'Aaris-khan-don/aariskgdhaa'
+CANONICAL = 'sundamunda299-rok/Unity-Game-Aris'
 SOURCE = 'b' * 40
 MACHINE = 'canonical-direct-codespace'
 OWNER_TOKEN = 'gho_OWNER_ONLY_TEST_CANARY_9e583be2'
@@ -50,11 +50,13 @@ if tool=='git':
  if args[:2]==['lfs','version']:
   print('git-lfs/offline-fixture');raise SystemExit(0)
  if args and args[0]=='ls-remote':
-  key=config['remote_home']+'/.config/aaris-ai/canonical-deploy-key-1475691077'
+  key=config['remote_home']+'/.config/aaris-ai/canonical-deploy-key-'+str(config.get('repo_id',1476186335))
   if key not in os.environ.get('GIT_SSH_COMMAND',''): fail('repository-only key was not used')
   if 'HostName=github.com' not in os.environ.get('GIT_SSH_COMMAND','') or 'HostKeyAlias=github.com' not in os.environ.get('GIT_SSH_COMMAND',''): fail('scoped alias is not bound to GitHub')
   if any(name in os.environ for name in ('GH_TOKEN','GITHUB_TOKEN','GH_CONFIG_DIR')): fail('phone authentication entered remote Git')
-  print(config['source']+'\trefs/heads/main');raise SystemExit(0)
+  ref='refs/heads/'+config.get('branch','main')
+  if args[-1]!=ref: fail('Git verified the wrong branch')
+  print(config['source']+'\t'+ref);raise SystemExit(0)
  os.execv(config['real_git'],['git',*args])
 if tool!='gh': fail('unknown fake provider')
 if any(name in os.environ for name in ('GH_TOKEN','GITHUB_TOKEN')): fail('ambient token overrode saved profile')
@@ -63,11 +65,11 @@ identity=json.loads((profile/'fixture-credential.json').read_text())
 login=identity['login']
 record({'tool':'gh','args':args,'login':login})
 if args[:2]==['api','user']:
- print(config.get('owner_id',272844593) if args[-1]=='.id' else login);raise SystemExit(0)
-if args[:2]==['api','repos/'+config['canonical']]:
- print(config.get('repo_owner_id',272844593) if args[-1]=='.owner.id' else config.get('repo_id',1475691077));raise SystemExit(0)
+ print(config.get('owner_id',362433507) if args[-1]=='.id' else login);raise SystemExit(0)
+if args[:2]==['api','repos/'+config.get('main_repository',config['canonical'])]:
+ print(config.get('repo_owner_id',362433507) if args[-1]=='.owner.id' else config.get('repo_id',1476186335));raise SystemExit(0)
 if args[:2]==['repo','view']:
- if login!='Aaris-khan-don' or args[2]!=config['canonical']: fail('repository authority mismatch')
+ if login!=config.get('main_owner','sundamunda299-rok') or args[2]!=config.get('main_repository',config['canonical']): fail('repository authority mismatch')
  print('ADMIN');raise SystemExit(0)
 if args[:2]==['codespace','list']:
  if login!='hosting-secondary': fail('owner authentication used to select Codespace')
@@ -97,7 +99,9 @@ if args[:2]==['codespace','ssh']:
  sys.stdout.write(result.stdout);sys.stderr.write(result.stderr)
  raise SystemExit(result.returncode)
 if args and args[0]=='api' and any('/keys' in arg for arg in args):
- if login!='Aaris-khan-don': fail('hosting token used for canonical deploy-key registration')
+ if login!=config.get('main_owner','sundamunda299-rok'): fail('hosting token used for deploy-key registration')
+ if not any(arg.startswith('repos/'+config.get('main_repository',config['canonical'])+'/keys') for arg in args):
+  fail('registered on the wrong repo')
  path=root/'registered-keys.json'
  keys=json.loads(path.read_text()) if path.exists() else []
  if '--method' in args:
@@ -130,7 +134,7 @@ class GitBridgeIntegrationTests(unittest.TestCase):
         self.host = self.home / 'hosting-profile'
         for folder in (self.bin, self.home, self.remote, self.wrong_home, self.project, self.master, self.host):
             folder.mkdir(parents=True, mode=0o700, exist_ok=True)
-        for folder, login, token in ((self.master, 'Aaris-khan-don', OWNER_TOKEN),
+        for folder, login, token in ((self.master, 'sundamunda299-rok', OWNER_TOKEN),
                                      (self.host, 'hosting-secondary', HOST_TOKEN)):
             path = folder / 'fixture-credential.json'
             path.write_text(json.dumps({'login': login, 'token': token}))
@@ -183,6 +187,26 @@ class GitBridgeIntegrationTests(unittest.TestCase):
                 self.assertIn('AARIS_SYNC_RETIRED', result.stdout)
         self.assertEqual(self.calls(), [])
 
+    def test_alternate_main_repo_and_branch_use_a_separate_deploy_key(self):
+        first = self.invoke()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        old_helper = self.remote / '.local/share/aaris-git/repos/1476186335/canonical_git.sh'
+        old_key = self.remote / '.config/aaris-ai/canonical-deploy-key-1476186335'
+        old_bytes = old_helper.read_bytes(), old_key.read_bytes()
+        selected = 'backup-owner/Unity-Recovery'
+        self.config.update(main_repository=selected, main_owner='backup-owner', repo_id=931,
+                           owner_id=762, repo_owner_id=762, branch='release/recovery')
+        self.fixture.write_text(json.dumps(self.config))
+        (self.master / 'fixture-credential.json').write_text(
+            json.dumps({'login': 'backup-owner', 'token': OWNER_TOKEN}))
+        self.env.update(AARIS_MAIN_REPOSITORY=selected, AARIS_MAIN_REPOSITORY_ID='931',
+                        AARIS_MAIN_OWNER_ID='762', AARIS_MAIN_BRANCH='release/recovery')
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('AARIS_SYNC_CANONICAL_BRANCH=release/recovery', result.stdout)
+        self.assertIn('AARIS_SYNC_CANONICAL_REMOTE=git@github-aaris-master-931:'+selected+'.git', result.stdout)
+        self.assertEqual((old_helper.read_bytes(), old_key.read_bytes()), old_bytes)
+
     def test_immutable_detached_codespace_can_verify_without_branch_mutations(self):
         head = subprocess.run([self.real_git, '-C', str(self.project), 'rev-parse', 'HEAD'],
                               capture_output=True, text=True, check=True).stdout.strip()
@@ -194,7 +218,7 @@ class GitBridgeIntegrationTests(unittest.TestCase):
         self.assertIn('AARIS_SYNC_HEAD=' + head[:7], result.stdout)
         self.assertIn('AARIS_SYNC_CANONICAL_DEPLOY_KEY_VERIFIED', result.stdout)
         self.assertNotIn('AARIS_SYNC_DETACHED_HEAD_REFUSED', result.stdout)
-        helper = self.remote / '.local/share/aaris-git/repos/1475691077/canonical_git.sh'
+        helper = self.remote / '.local/share/aaris-git/repos/1476186335/canonical_git.sh'
         remote_env = {key: value for key, value in self.env.items()
                       if key not in ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_CONFIG_DIR')}
         for mode in ('pull', 'publish', 'push-main'):
@@ -223,20 +247,20 @@ class GitBridgeIntegrationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('AARIS_GIT_BRIDGE_READY', result.stdout)
         self.assertIn('AARIS_SYNC_CANONICAL_DEPLOY_KEY_VERIFIED', result.stdout)
-        key = self.remote / '.config/aaris-ai/canonical-deploy-key-1475691077'
+        key = self.remote / '.config/aaris-ai/canonical-deploy-key-1476186335'
         self.assertTrue(key.is_file())
         self.assertEqual(key.stat().st_mode & 0o777, 0o600)
         self.assertFalse(any(self.wrong_home.iterdir()))
-        self.assertEqual((self.remote / '.local/share/aaris-git/repos/1475691077/canonical_git.sh').read_bytes(),
+        self.assertEqual((self.remote / '.local/share/aaris-git/repos/1476186335/canonical_git.sh').read_bytes(),
                          (HERE / 'canonical_git.sh').read_bytes())
         for path, data in old_files.items():
             self.assertEqual(path.read_bytes(), data)
         self.assertEqual(subprocess.run([self.real_git,'-C',str(self.project),'remote','get-url','aaris-master'],
                                         capture_output=True,text=True,check=True).stdout.strip(),
                          'git@github.com:sundamunda289-art/Unity-Game-Aris.git')
-        self.assertEqual(subprocess.run([self.real_git,'-C',str(self.project),'remote','get-url','aaris-master-1475691077'],
+        self.assertEqual(subprocess.run([self.real_git,'-C',str(self.project),'remote','get-url','aaris-master-1476186335'],
                                         capture_output=True,text=True,check=True).stdout.strip(),
-                         'git@github-aaris-master-1475691077:Aaris-khan-don/aariskgdhaa.git')
+                         'git@github-aaris-master-1476186335:sundamunda299-rok/Unity-Game-Aris.git')
         events = self.calls()
         ssh = [event for event in events if event['tool'] == 'ssh-boundary']
         self.assertEqual(len(ssh), 2)
@@ -250,7 +274,7 @@ class GitBridgeIntegrationTests(unittest.TestCase):
             self.assertFalse(any(name in event['environment'] for name in ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_CONFIG_DIR')))
         registrations = [event for event in events if event['tool'] == 'gh' and '--method' in event['args']]
         self.assertEqual(len(registrations), 1)
-        self.assertEqual(registrations[0]['login'], 'Aaris-khan-don')
+        self.assertEqual(registrations[0]['login'], 'sundamunda299-rok')
         self.assertFalse(any(event['tool'] == 'git' and ('fetch' in event['args'] or 'pull' in event['args']) for event in events))
         first_key = key.read_bytes()
         rerun = self.invoke()
@@ -261,13 +285,13 @@ class GitBridgeIntegrationTests(unittest.TestCase):
         self.assertEqual(len(registrations), 1, 'resume must not register another key')
 
     def test_unrelated_same_name_repository_stops_before_ssh(self):
-        self.config['machines'][0]['repository'] = 'unrelated-owner/aariskgdhaa'
+        self.config['machines'][0]['repository'] = 'unrelated-owner/Unity-Game-Aris'
         self.fixture.write_text(json.dumps(self.config))
         result = self.invoke()
         self.assertEqual(result.returncode, 11)
         self.assertIn('AARIS_GIT_BRIDGE_EXACT_MACHINE_NOT_READY', result.stdout)
         self.assertFalse(any(event['tool'] == 'ssh-boundary' for event in self.calls()))
-        self.assertFalse((self.remote / '.config/aaris-ai/canonical-deploy-key-1475691077').exists())
+        self.assertFalse((self.remote / '.config/aaris-ai/canonical-deploy-key-1476186335').exists())
 
     def test_repository_numeric_identity_mismatch_stops_before_ssh(self):
         for field in ('owner_id', 'repo_id', 'repo_owner_id'):
@@ -284,7 +308,7 @@ class GitBridgeIntegrationTests(unittest.TestCase):
         other = self.root / 'old-project'
         other.mkdir()
         self.config['ssh_cwd'] = str(other)
-        self.config['machines'][0]['repository'] = 'hosting-secondary/aariskgdhaa'
+        self.config['machines'][0]['repository'] = 'hosting-secondary/Unity-Game-Aris'
         self.fixture.write_text(json.dumps(self.config))
         result = self.invoke()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -13,9 +13,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / 'Tools/Codespaces/install_termux_commands.sh'
-REPOSITORY = 'Aaris-khan-don/aariskgdhaa'
+REPOSITORY = 'sundamunda299-rok/Unity-Game-Aris'
 SHA = 'a' * 40
-SOURCE_LINE = 'source "$HOME/.local/share/aaris-termux/repos/1475691077/current/Tools/Codespaces/termux_functions.sh"'
+SOURCE_LINE = 'source "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_functions.sh"'
 
 
 class InstallerMigrationTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class InstallerMigrationTests(unittest.TestCase):
         for directory in (self.home, self.bin, self.tmp):
             directory.mkdir()
         self.log = self.root / 'commands.jsonl'
-        self.runtime = self.home / '.local/share/aaris-termux/repos/1475691077'
+        self.runtime = self.home / '.local/share/aaris-termux/repos/1476186335'
         old_release = self.home / '.local/share/aaris-termux/releases' / ('f' * 40)
         self.old_files = {
             old_release / 'Tools/Codespaces/termux_functions.sh':
@@ -53,7 +53,7 @@ class InstallerMigrationTests(unittest.TestCase):
             '# Existing owner shell settings\nexport OWNER_SETTING=preserved\n'
             'source "$HOME/.local/share/aaris-termux/current/Tools/Codespaces/termux_functions.sh"\n'
             + ''.join("alias " + command + "='echo OLD_ALIAS_INVOKED'\n"
-                      for command in ('CCF', 'CF', 'cf', 'CD', 'cd'))
+                      for command in ('CCF', 'CF', 'cf', 'MAIN', 'CD', 'cd'))
         )
         (self.home / '.bashrc').write_text(self.old_rc)
         self.environment = {key: value for key, value in os.environ.items()
@@ -80,10 +80,10 @@ url=next(value for value in args if value.startswith('https://'))
 target=pathlib.Path(args[args.index('-o')+1])
 with open(os.environ['TEST_COMMAND_LOG'], 'a') as output:
     output.write(json.dumps({'tool':'curl', 'url':url})+'\\n')
-repo='Aaris-khan-don/aariskgdhaa'
+repo='sundamunda299-rok/Unity-Game-Aris'
 if url=='https://api.github.com/repos/'+repo:
-    target.write_text(json.dumps({'id':int(os.environ.get('TEST_REPOSITORY_ID','1475691077')),
-        'owner':{'id':272844593}, 'full_name':repo}))
+    target.write_text(json.dumps({'id':int(os.environ.get('TEST_REPOSITORY_ID','1476186335')),
+        'owner':{'id':362433507}, 'full_name':repo}))
 elif url=='https://api.github.com/repos/'+repo+'/git/ref/heads/main':
     target.write_text(json.dumps({'object':{'sha':os.environ['TEST_SOURCE_SHA']}}))
 elif url=='https://raw.githubusercontent.com/'+repo+'/main/Tools/Codespaces/install_termux_commands.sh':
@@ -124,7 +124,7 @@ else:
         self.assert_old_state_preserved()
         self.assertTrue((self.home / '.bashrc').read_text().startswith(self.old_rc))
         self.assertEqual((self.home / '.bashrc').read_text().splitlines().count(SOURCE_LINE), 1)
-        backups = list((self.home / '.config/aaris-ai/repos/1475691077/install-backups').iterdir())
+        backups = list((self.home / '.config/aaris-ai/repos/1476186335/install-backups').iterdir())
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].read_text(), self.old_rc)
         release = self.runtime / 'releases' / SHA
@@ -136,6 +136,7 @@ source "$HOME/.bashrc"
 CCF --status
 CF --status
 cf --status
+MAIN --status
 CD --status
 cd --status
 cd "$TMPDIR"
@@ -146,7 +147,7 @@ builtin cd
         launched = subprocess.run(['bash', '--noprofile', '--norc', '-ic', script],
                                   env=self.environment, text=True, capture_output=True, timeout=30)
         self.assertEqual(launched.returncode, 0, launched.stdout + launched.stderr)
-        self.assertEqual(launched.stdout.count('"canonical": "' + REPOSITORY + '"'), 5)
+        self.assertEqual(launched.stdout.count('"canonical": "' + REPOSITORY + '"'), 6)
         self.assertNotIn('OLD_ALIAS_INVOKED', launched.stdout)
         self.assertNotIn('OLD_FUNCTION_INVOKED', launched.stdout)
         self.assertNotIn('PRIVATE_OLD_', result.stdout + result.stderr + launched.stdout + launched.stderr)
@@ -165,7 +166,7 @@ builtin cd
         self.assertEqual(repeated.returncode, 0, repeated.stdout + repeated.stderr)
         self.assertEqual((controller.stat().st_ino, controller.read_bytes()), before)
         self.assertEqual((self.home / '.bashrc').read_text().splitlines().count(SOURCE_LINE), 1)
-        self.assertEqual(len(list((self.home / '.config/aaris-ai/repos/1475691077/install-backups').iterdir())), 1)
+        self.assertEqual(len(list((self.home / '.config/aaris-ai/repos/1476186335/install-backups').iterdir())), 1)
         self.assert_old_state_preserved()
 
     def test_wrong_numeric_repository_identity_stops_before_runtime_downloads(self):

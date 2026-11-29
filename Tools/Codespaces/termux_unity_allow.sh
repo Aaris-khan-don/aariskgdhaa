@@ -2,15 +2,15 @@
 # Compatibility entry: the maintained four-step recovery owns login/activation.
 set -Eeuo pipefail
 umask 077
-REPO="Aaris-khan-don/aariskgdhaa"
-PROFILE="${AARIS_CODESPACE_AUTH_DIR:-$HOME/.config/aaris-ai/repos/1475691077/codespace-gh}"
+REPO="sundamunda299-rok/Unity-Game-Aris"
+PROFILE="${AARIS_CODESPACE_AUTH_DIR:-$HOME/.config/aaris-ai/repos/1476186335/codespace-gh}"
 SOURCE_SHA="${AARIS_SOURCE_SHA:-}"
 for tool in gh curl timeout; do
   command -v "$tool" >/dev/null || { printf 'Required Termux tool missing: %s\n' "$tool"; exit 2; }
 done
 REPOSITORY_ID="$(timeout 60 env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$PROFILE" \
   gh api "repos/$REPO" --jq .id 2>/dev/null)" || { echo 'Cannot verify the selected repository.'; exit 5; }
-[[ "$REPOSITORY_ID" == 1475691077 ]] || { echo 'Repository identity mismatch.'; exit 5; }
+[[ "$REPOSITORY_ID" == 1476186335 ]] || { echo 'Repository identity mismatch.'; exit 5; }
 if [[ -z "$SOURCE_SHA" ]]; then
   SOURCE_SHA="$(timeout 60 env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$PROFILE" \
     gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha 2>/dev/null)" || {

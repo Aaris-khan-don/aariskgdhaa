@@ -1,9 +1,9 @@
 import { renderWatchPage } from "./watch_page.mjs";
 // Aaris Turbo Broker. No public command submission endpoint.
 // Only owner-authorized Cloudflare Durable Object SQL API may enqueue commands.
-const REPO = "Aaris-khan-don/aariskgdhaa";
-const REPO_ID = "1475691077";
-const ACTOR_ID = "272844593";
+const REPO = "sundamunda299-rok/Unity-Game-Aris";
+const REPO_ID = "1476186335";
+const ACTOR_ID = "362433507";
 const WORKFLOW = REPO + "/.github/workflows/aaris-turbo-bootstrap.yml@refs/heads/main";
 const AUDIENCE = "aaris-turbo-bootstrap-v1";
 const TRANSACTION_PROTOCOL = 1;

@@ -5,7 +5,7 @@ set -euo pipefail
 # Retired during the explicitly authorized repository migration. Preserve the
 # historical implementation below for review, but never let an old AGENTS
 # command fetch its predecessor repository or operate on a guessed checkout.
-echo 'AARIS_SYNC_RETIRED: use Termux CD / CD --resume and Docs/TERMUX_ACCOUNT_SWITCH.md for Aaris-khan-don/aariskgdhaa.'
+echo 'AARIS_SYNC_RETIRED: use Termux CD / CD --resume and Docs/TERMUX_ACCOUNT_SWITCH.md for sundamunda299-rok/Unity-Game-Aris.'
 exit 64
 
 MODE="${1:-status}"

@@ -28,9 +28,9 @@ NODE_RELEASES = {
     'x86_64': ('x64', 'fb870226119d47378fa9c92c4535389c72dae14fcc7b47e6fdcc82c43de5a547'),
     'aarch64': ('arm64', '1725602e9fb150eb8b8220a899085190e1c04d1a5f3862b01c3dc1dfce0157f9'),
 }
-REPOSITORY = 'Aaris-khan-don/aariskgdhaa'
-REPOSITORY_ID = '1475691077'
-WORKER_NAME = 'aaris-turbo-aariskgdhaa'
+REPOSITORY = 'sundamunda299-rok/Unity-Game-Aris'
+REPOSITORY_ID = '1476186335'
+WORKER_NAME = 'aaris-turbo-unity-game-aris'
 WRANGLER_VERSION = '4.119.0'
 OP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{7,79}\Z')
 HEX40 = re.compile(r'[0-9a-f]{40}\Z')

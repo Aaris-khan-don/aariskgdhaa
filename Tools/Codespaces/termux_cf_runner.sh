@@ -33,10 +33,10 @@ OP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{7,79}\Z')
 HEX40 = re.compile(r'[0-9a-f]{40}\Z')
 HEX64 = re.compile(r'[0-9a-f]{64}\Z')
 HEX32 = re.compile(r'[0-9a-f]{32}\Z')
-GUEST = 'aaris-cf-1475691077'
-REPOSITORY = 'Aaris-khan-don/aariskgdhaa'
-REPOSITORY_ID = '1475691077'
-WORKER_NAME = 'aaris-turbo-aariskgdhaa'
+GUEST = 'aaris-cf-1476186335'
+REPOSITORY = 'sundamunda299-rok/Unity-Game-Aris'
+REPOSITORY_ID = '1476186335'
+WORKER_NAME = 'aaris-turbo-unity-game-aris'
 
 class RunnerError(Exception):
     def __init__(self, category, code=1):

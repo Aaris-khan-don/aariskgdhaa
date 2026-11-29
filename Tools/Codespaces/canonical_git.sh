@@ -4,10 +4,14 @@
 set -euo pipefail
 umask 077
 
-TARGET="git@github-aaris-master-1475691077:Aaris-khan-don/aariskgdhaa.git"
-PUBLIC="https://github.com/Aaris-khan-don/aariskgdhaa.git"
-REMOTE="aaris-master-1475691077"
-TRACKING_REF="refs/remotes/$REMOTE/main"
+MAIN_REPOSITORY="sundamunda299-rok/Unity-Game-Aris"
+MAIN_REPOSITORY_ID="1476186335"
+MAIN_BRANCH="main"
+# AARIS_MAIN_SELECTION
+REMOTE="aaris-master-$MAIN_REPOSITORY_ID"
+TARGET="git@github-$REMOTE:$MAIN_REPOSITORY.git"
+PUBLIC="https://github.com/$MAIN_REPOSITORY.git"
+TRACKING_REF="refs/remotes/$REMOTE/$MAIN_BRANCH"
 # The controller supplies a discovered, verified checkout. Standalone use is
 # relative to the caller's current checkout, never a preferred historical path.
 PROJECT="${AARIS_PROJECT_DIR:-$PWD}"
@@ -34,7 +38,7 @@ fi
 export GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1
 OWNER_HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
 [[ -n "$OWNER_HOME" && -d "$OWNER_HOME" ]] || { echo AARIS_SYNC_OWNER_HOME_UNAVAILABLE; exit 23; }
-KEY_FILE="$OWNER_HOME/.config/aaris-ai/canonical-deploy-key-1475691077"
+KEY_FILE="$OWNER_HOME/.config/aaris-ai/canonical-deploy-key-$MAIN_REPOSITORY_ID"
 
 set_push_auth() {
   if [[ ! -f "$KEY_FILE" || -L "$KEY_FILE" || ! -s "$KEY_FILE" ]]; then
@@ -52,8 +56,14 @@ set_push_auth() {
 }
 
 fetch_main() {
-  # Public fetch works even without push credentials. Never hydrate LFS here.
-  git -c credential.helper= fetch --no-tags "$PUBLIC" main
+  # Use only the repository-scoped key when present. Public projects can
+  # still be fetched for inspection before the bridge is installed.
+  local source="$PUBLIC"
+  if [[ -e "$KEY_FILE" || -L "$KEY_FILE" ]]; then
+    set_push_auth
+    source="$REMOTE"
+  fi
+  git -c credential.helper= fetch --no-tags "$source" "refs/heads/$MAIN_BRANCH"
   git update-ref "$TRACKING_REF" "$(git rev-parse FETCH_HEAD)"
   echo "AARIS_SYNC_CANONICAL_MAIN_FETCHED=$(git rev-parse --short FETCH_HEAD)"
 }
@@ -82,6 +92,7 @@ case "$mode" in
     echo "AARIS_SYNC_BRANCH=$(git symbolic-ref --quiet --short HEAD || printf '%s' DETACHED)"
     echo "AARIS_SYNC_HEAD=$(git rev-parse --short HEAD)"
     echo "AARIS_SYNC_CANONICAL_REMOTE=$TARGET"
+    echo "AARIS_SYNC_CANONICAL_BRANCH=$MAIN_BRANCH"
     echo "AARIS_SYNC_AUTH=$([[ -s "$KEY_FILE" ]] && echo deploy_key_installed || echo not_installed)"
     echo "AARIS_SYNC_LFS=$(git lfs version 2>/dev/null | head -1 || echo unavailable)"
     git status --short --untracked-files=no | head -40 || :
@@ -105,7 +116,7 @@ case "$mode" in
     ;;
   verify)
     set_push_auth
-    git ls-remote --exit-code --heads "$REMOTE" main >/dev/null
+    git ls-remote --exit-code --heads "$REMOTE" "refs/heads/$MAIN_BRANCH" >/dev/null
     echo "AARIS_SYNC_CANONICAL_DEPLOY_KEY_VERIFIED"
     ;;
   publish)
@@ -120,11 +131,11 @@ case "$mode" in
     ref="refs/heads/codespace-sync/$machine/$branch_safe"
     git -c credential.helper= push "$REMOTE" "HEAD:$ref"
     echo "AARIS_SYNC_PUBLISHED_BRANCH=$ref"
-    echo "AARIS_SYNC_PR_LINK=https://github.com/Aaris-khan-don/aariskgdhaa/compare/main...codespace-sync/$machine/$branch_safe?expand=1"
+    echo "AARIS_SYNC_PR_LINK=https://github.com/$MAIN_REPOSITORY/compare/$MAIN_BRANCH...codespace-sync/$machine/$branch_safe?expand=1"
     ;;
   push-main)
     branch="$(current_branch)"
-    [[ "$branch" == main ]] || {
+    [[ "$branch" == "$MAIN_BRANCH" ]] || {
       echo "AARIS_SYNC_NOT_MAIN_BRANCH: use publish then review PR instead"; exit 30;
     }
     if ! git diff --quiet || ! git diff --cached --quiet; then
@@ -135,7 +146,7 @@ case "$mode" in
       echo "AARIS_SYNC_MAIN_DIVERGED: refusing non-fast-forward push"; exit 32
     fi
     set_push_auth
-    git -c credential.helper= push "$REMOTE" HEAD:refs/heads/main
+    git -c credential.helper= push "$REMOTE" "HEAD:refs/heads/$MAIN_BRANCH"
     echo "AARIS_SYNC_MAIN_FAST_FORWARD_PUSH_OK"
     ;;
   commit)

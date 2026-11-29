@@ -29,13 +29,10 @@ import threading
 import time
 
 import verify_lfs
+from main_repository import DEFAULT_MAIN, MainRepository
 
 VERSION = "6000.3.26f1"
-CANONICAL = "Aaris-khan-don/aariskgdhaa"
-REPOSITORY_ID = "1475691077"
-PUBLIC = "https://github.com/Aaris-khan-don/aariskgdhaa.git"
-SSH_REMOTE = "git@github-aaris-master-1475691077:Aaris-khan-don/aariskgdhaa.git"
-REMOTE = "aaris-master-1475691077"
+PUBLIC = DEFAULT_MAIN.public_url
 GIB = 1024 ** 3
 HERE = Path(__file__).resolve().parent
 ACTIVE_PHASES = {"STARTING", "PREFLIGHT", "DEPENDENCIES", "UNITY_INSTALL",
@@ -391,10 +388,11 @@ def classify_failure(path: Path) -> str:
 
 
 class Context:
-    def __init__(self, project: Path, operation: str, source_sha: str):
+    def __init__(self, project: Path, operation: str, source_sha: str, target=DEFAULT_MAIN):
         self.project = project.resolve(strict=True)
         self.operation = operation
         self.source_sha = source_sha
+        self.target = target
         self.gitdir = Path(verify_lfs.git(self.project, "rev-parse", "--absolute-git-dir").decode().strip()).resolve()
         self.root = private_dir(self.gitdir / "aaris-provision")
         self.directory = private_dir(self.root / operation)
@@ -417,13 +415,21 @@ class Context:
         current = read_json(self.state_path)
         if current and any(current.get(key) != value for key, value in
                            (("operation", operation), ("source_sha", source_sha),
-                            ("project", str(self.project)), ("machine", self.machine))):
+                            ("project", str(self.project)), ("machine", self.machine),
+                            ("repository", target.repository), ("repository_id", str(target.repository_id)))):
             raise Blocked("OPERATION_IDENTITY_MISMATCH")
+        if current and current.get("branch", DEFAULT_MAIN.branch) != target.branch:
+            raise Blocked("OPERATION_IDENTITY_MISMATCH")
+
+    @property
+    def public_url(self):
+        return PUBLIC if self.target.repository == DEFAULT_MAIN.repository else self.target.public_url
 
     def update(self, **values) -> dict:
         with self.mutex:
             state = read_json(self.state_path)
-            state.update({"schema": 1, "repository": CANONICAL, "repository_id": REPOSITORY_ID,
+            state.update({"schema": 1, "repository": self.target.repository,
+                          "repository_id": str(self.target.repository_id), "branch": self.target.branch,
                           "operation": self.operation, "source_sha": self.source_sha,
                           "project": str(self.project), "machine": self.machine, "version": VERSION,
                           "updated_at": int(time.time()), **values})
@@ -610,12 +616,33 @@ class Provisioner:
                         lfs_download_bytes=sum(missing.values()), lfs_hydration_bytes=hydration,
                         lfs_concurrent_transfers=1)
 
+    def source_remote(self):
+        target = self.ctx.target
+        result = subprocess.run(self.git("remote", "get-url", target.remote),
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        if result.returncode:
+            return self.ctx.public_url, False
+        remote_url = result.stdout.strip()
+        if remote_url == self.ctx.public_url:
+            return target.remote, True
+        if remote_url != target.ssh_url:
+            raise Blocked("CANONICAL_REMOTE_MISMATCH")
+        key = self.ctx.home / ".config/aaris-ai" / target.key_name
+        if (key.is_symlink() or not key.is_file() or key.stat().st_uid != os.getuid()
+                or stat.S_IMODE(key.stat().st_mode) != 0o600):
+            raise Blocked("CANONICAL_DEPLOY_KEY_REQUIRED")
+        self.ctx.env["GIT_SSH_COMMAND"] = (
+            "ssh -F /dev/null -i " + shlex.quote(str(key)) +
+            " -o HostName=github.com -o HostKeyAlias=github.com -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new")
+        return target.remote, True
+
     def source(self, manifest: dict) -> None:
         self.require_source_idle()
         verify_preserved(self.ctx.project, manifest)
         self.ctx.update(phase="SOURCE_FETCH", source_ready=False)
+        source, configured = self.source_remote()
         self.command(self.git("-c", "credential.helper=", "fetch", "--no-tags", "--no-recurse-submodules",
-                              PUBLIC, self.ctx.source_sha), "git-fetch", timeout=1800, retry=True)
+                              source, self.ctx.source_sha), "git-fetch", timeout=1800, retry=True)
         resolved = verify_lfs.commit_sha(self.ctx.project, self.ctx.source_sha)
         if resolved != self.ctx.source_sha:
             raise Blocked("SOURCE_SHA_MISMATCH")
@@ -654,27 +681,14 @@ class Provisioner:
             self.require_source_idle()
             verify_preserved(self.ctx.project, manifest)
             if items:
-                key = self.ctx.home / ".config/aaris-ai/canonical-deploy-key-1475691077"
-                existing = subprocess.run(self.git("remote", "get-url", REMOTE), stdout=subprocess.PIPE,
-                                          stderr=subprocess.DEVNULL, check=False)
-                if existing.returncode:
-                    remote_url = SSH_REMOTE if key.is_file() else PUBLIC
-                    self.command(self.git("remote", "add", REMOTE, remote_url), "canonical-remote", timeout=30)
-                else:
-                    remote_url = existing.stdout.decode().strip()
-                    if remote_url not in (SSH_REMOTE, PUBLIC):
-                        raise Blocked("CANONICAL_REMOTE_MISMATCH")
-                if remote_url == SSH_REMOTE:
-                    if (key.is_symlink() or not key.is_file() or key.stat().st_uid != os.getuid()
-                            or stat.S_IMODE(key.stat().st_mode) != 0o600):
-                        raise Blocked("CANONICAL_DEPLOY_KEY_REQUIRED")
-                    self.ctx.env["GIT_SSH_COMMAND"] = (
-                        "ssh -F /dev/null -i " + shlex.quote(str(key)) +
-                        " -o HostName=github.com -o HostKeyAlias=github.com -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new")
+                remote = self.ctx.target.remote
+                if not configured:
+                    self.command(self.git("remote", "add", remote, self.ctx.public_url),
+                                 "canonical-remote", timeout=30)
                 self.ctx.update(phase="LFS_FETCH")
                 self.command(self.git("-c", "lfs.concurrenttransfers=1", "-c", "lfs.transfer.maxretries=3",
                                       "-c", "lfs.transfer.maxretrydelay=10", "lfs", "fetch",
-                                      "--include=", "--exclude=", REMOTE, resolved),
+                                      "--include=", "--exclude=", remote, resolved),
                              "lfs-fetch", timeout=14400, retry=True)
             # Keep the old checked-out source until every target object has
             # downloaded. A network failure above cannot leave a partial merge.
@@ -764,14 +778,17 @@ def start(context: Context, args) -> dict:
                 state = read_json(previous_dir / "state.json")
                 state["running"] = True
                 state["attached"] = True
-                if state.get("source_sha") != context.source_sha or state.get("project") != str(context.project):
+                if (state.get("source_sha") != context.source_sha or state.get("project") != str(context.project)
+                        or state.get("repository") != context.target.repository
+                        or state.get("branch", DEFAULT_MAIN.branch) != context.target.branch):
                     state["error"] = "ANOTHER_PROVISION_TARGET_IS_RUNNING"
                 return state
         context.update(phase="STARTING", error=None, ready_to_open=False)
         atomic_json(context.root / "active.json", {"operation": context.operation})
         argv = [sys.executable, str(Path(__file__).resolve()), "run",
                 "--operation", context.operation, "--source-sha", context.source_sha,
-                "--project", str(context.project), "--license-wait", str(args.license_wait)]
+                "--project", str(context.project), "--license-wait", str(args.license_wait),
+                "--main-repository", json.dumps(context.target.receipt())]
         with (context.logs / "supervisor.log").open("ab") as output:
             subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
                              start_new_session=True, close_fds=True)
@@ -792,6 +809,7 @@ def main() -> int:
     parser.add_argument("--operation", required=True)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--project", required=True)
+    parser.add_argument("--main-repository", default=json.dumps(DEFAULT_MAIN.receipt()))
     parser.add_argument("--license-wait", type=int, default=600)
     args = parser.parse_args()
     if (not SAFE_ID.fullmatch(args.operation) or not re.fullmatch(r"[0-9a-f]{40}", args.source_sha)
@@ -801,7 +819,11 @@ def main() -> int:
         project = Path(args.project).resolve(strict=True)
         if not workspace_path(project) or project == Path("/workspaces"):
             raise Blocked("PROJECT_MUST_BE_IN_WORKSPACES")
-        context = Context(project, args.operation, args.source_sha)
+        try:
+            target = MainRepository(**json.loads(args.main_repository))
+        except (TypeError, ValueError):
+            raise Blocked("MAIN_REPOSITORY_IDENTITY_INVALID") from None
+        context = Context(project, args.operation, args.source_sha, target)
         if args.mode == "status":
             print(json.dumps(context.status(), sort_keys=True))
             return 0

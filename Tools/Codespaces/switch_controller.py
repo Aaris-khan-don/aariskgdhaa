@@ -27,11 +27,16 @@ import time
 import urllib.error
 import urllib.request
 
-CANONICAL = "Aaris-khan-don/aariskgdhaa"
-REPOSITORY_ID = 1475691077
-OWNER_ID = 272844593
-BRANCH = "main"
-BROKER_RE = re.compile(r"https://aaris-turbo-aariskgdhaa\.[a-z0-9-]+\.workers\.dev\Z")
+from main_repository import DEFAULT_MAIN, LOGIN_RE, MainRepository, validate_ref
+
+# GitHub Actions and the Worker trust the installed runtime. The project source
+# selected by MAIN is independently pinned per Codespace operation.
+CANONICAL = DEFAULT_MAIN.repository
+REPOSITORY_ID = DEFAULT_MAIN.repository_id
+OWNER_ID = DEFAULT_MAIN.owner_id
+BRANCH = DEFAULT_MAIN.branch
+HOST_REPO_NAME = CANONICAL.split("/")[1]
+BROKER_RE = re.compile(r"https://aaris-turbo-unity-game-aris\.[a-z0-9-]+\.workers\.dev\Z")
 MACHINE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{2,119}\Z")
 SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 OP_RE = re.compile(r"[0-9a-f]{32}\Z")
@@ -295,7 +300,7 @@ class Runner:
 
 class Controller:
     def __init__(self, base=None, reporter=None):
-        self.base = private_dir(base or Path.home() / ".config/aaris-ai/repos/1475691077")
+        self.base = private_dir(base or Path.home() / ".config/aaris-ai/repos/1476186335")
         self.reporter = reporter or Reporter()
         self.config_file = self.base / "control.json"
         self.config = read_json(self.config_file, {"schema": 1, "canonical": CANONICAL, "branch": BRANCH})
@@ -342,51 +347,114 @@ class Controller:
         except ValueError:
             raise SetupError("GITHUB_RESPONSE_UNCONFIRMED") from None
 
-    def auth(self, profile, *, master=False, fresh=False):
+    def auth(self, profile, *, owner=None, fresh=False):
         profile = private_dir(profile)
         rc, out = self.gh(["api", "user", "--jq", ".login"], profile, check=False) if not fresh else (1, "")
-        if master and rc == 0 and out.strip() != "Aaris-khan-don":
-            rc = 1  # A prior wrong-account approval is recoverable by logging in again.
+        if owner and out.strip().lower() != owner.lower():
+            rc = 1
         if rc:
-            self.reporter.note("GitHub browser में " + ("Aaris-khan-don repository owner" if master else "चुने हुए Codespace hosting account") + " से login करें।")
+            self.reporter.note("GitHub browser में " + (owner or "चुने हुए Codespace hosting account") + " से login करें।")
             env = self.profile_env(profile)
             env.pop("GH_PROMPT_DISABLED", None)
-            self.runner.run(["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w", "-s", "repo,workflow" if master else "codespace,repo"], env=env, interactive=True)
+            self.runner.run(["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w",
+                             "-s", "repo,workflow" if owner else "codespace,repo"], env=env, interactive=True)
             _, out = self.gh(["api", "user", "--jq", ".login"], profile)
         login = out.strip()
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", login):
+        if not LOGIN_RE.fullmatch(login):
             raise SetupError("GITHUB_LOGIN_IDENTITY_INVALID")
-        if master and login != "Aaris-khan-don":
+        if owner and login.lower() != owner.lower():
             raise SetupError("CANONICAL_OWNER_LOGIN_REQUIRED")
         return login
 
-    def ensure_master(self):
+    def verify_main_access(self, repository, branch, profile, expected=None):
+        permission = self.gh_json(["repo", "view", repository, "--json", "viewerPermission"], profile)
+        if permission.get("viewerPermission") != "ADMIN":
+            raise SetupError("CANONICAL_REPOSITORY_ADMIN_REQUIRED")
+        repo = self.gh_json(["api", "repos/" + repository], profile)
+        user = self.gh_json(["api", "user"], profile)
+        try:
+            target = MainRepository(repo["full_name"], repo["id"], repo["owner"]["id"], branch)
+            if (target.repository.lower() != repository.lower()
+                    or (user.get("login") or "").lower() != target.owner.lower()
+                    or user.get("id") != target.owner_id or (expected and target != expected)):
+                raise ValueError()
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise SetupError("CANONICAL_NUMERIC_IDENTITY_MISMATCH") from None
+        return target
+
+    def ensure_master(self, *, allow_login=True):
         profile = self.master()
+        if not allow_login and not Path(profile).is_dir():
+            return False
         if not Path(profile).exists():
             legacy = Path.home() / ".config/gh"
             if legacy.exists():
                 rc, out = self.gh(["api", "user", "--jq", ".login"], legacy, check=False)
-                if rc == 0 and out.strip() == "Aaris-khan-don":
+                if rc == 0 and out.strip().lower() == DEFAULT_MAIN.owner:
                     profile = str(legacy)
-        self.auth(profile, master=True)
-        permission = self.gh_json(["repo", "view", CANONICAL, "--json", "viewerPermission"] , profile).get("viewerPermission")
-        if permission != "ADMIN":
-            raise SetupError("CANONICAL_REPOSITORY_ADMIN_REQUIRED")
-        repository = self.gh_json(["api", "repos/" + CANONICAL], profile)
-        user = self.gh_json(["api", "user"], profile)
-        if (repository.get("id") != REPOSITORY_ID
-                or repository.get("owner", {}).get("id") != OWNER_ID
-                or repository.get("full_name", "").lower() != CANONICAL.lower()
-                or user.get("id") != OWNER_ID):
-            raise SetupError("CANONICAL_NUMERIC_IDENTITY_MISMATCH")
+        if allow_login:
+            self.auth(profile, owner=DEFAULT_MAIN.owner)
+        else:
+            rc, out = self.gh(["api", "user", "--jq", ".login"], profile, check=False)
+            if rc or out.strip().lower() != DEFAULT_MAIN.owner:
+                return False
+        self.verify_main_access(CANONICAL, BRANCH, profile, DEFAULT_MAIN)
         self.config["master_profile"] = str(profile)
         self.save()
+        return True
 
-    def latest_sha(self):
-        _, out = self.gh(["api", "repos/" + CANONICAL + "/git/ref/heads/main", "--jq", ".object.sha"])
+    def main_selection(self):
+        value = self.config.get("main_selection")
+        return MainRepository(**value) if value is not None else DEFAULT_MAIN
+
+    def project_target(self):
+        if self.op and self.op.get("command") == "codespace":
+            value = self.op.get("project_target")
+            return MainRepository(**value) if value is not None else DEFAULT_MAIN
+        return self.main_selection()
+
+    def main_profile(self, repository):
+        if repository.lower() == CANONICAL.lower():
+            return self.master()
+        owner, name = repository.lower().split("/")
+        return str(self.base / "main-gh" / owner / name)
+
+    def latest_sha(self, target):
+        _, out = self.gh(["api", f"repos/{target.repository}/git/ref/heads/{target.branch}",
+                          "--jq", ".object.sha"], self.main_profile(target.repository))
         if not SHA_RE.fullmatch(out.strip()):
             raise SetupError("CANONICAL_MAIN_SHA_INVALID")
         return out.strip()
+
+    def change_main(self, repository=None, branch=None):
+        current = self.main_selection()
+        repository = repository or current.repository
+        branch = branch or (current.branch if current.repository.lower() == repository.lower() else BRANCH)
+        try:
+            validate_ref(repository, branch)
+        except ValueError:
+            raise SetupError("MAIN_INVALID_OWNER_REPOSITORY_OR_BRANCH", rc=2) from None
+        changed = (repository.lower(), branch) != (current.repository.lower(), current.branch)
+
+        if repository.lower() == CANONICAL.lower():
+            self.ensure_master()
+            target = MainRepository(CANONICAL, REPOSITORY_ID, OWNER_ID, branch)
+        else:
+            profile = self.main_profile(repository)
+            self.auth(profile, owner=repository.split("/")[0])
+            target = self.verify_main_access(repository, branch, profile, current if not changed else None)
+        sha = self.latest_sha(target)
+        self.gh(["api", f"repos/{target.repository}/contents/ProjectSettings/ProjectVersion.txt?ref={sha}",
+                 "--jq", ".sha"], self.main_profile(target.repository))
+        self.config["main_selection"] = target.receipt()
+        self.save()
+        self.reporter.event("MAIN_SELECTED", f"Main GitHub: {target.repository} / {target.branch}", passed=True)
+        if changed:
+            ident = self.config.get("project_operation", self.config.get("operation", ""))
+            if OP_RE.fullmatch(ident):
+                previous = read_json(self.base / "operations" / ident / "operation.json")
+                if previous and previous.get("command") == "codespace" and previous.get("status") not in ("COMPLETE", "CANCELLED"):
+                    self.reporter.note("अधूरा CD अपने तय Git revision से जारी रहेगा। नई selection अगले नए CD पर लगेगी।")
 
     def installed_sha(self):
         receipt = ROOT.parent.parent / "SOURCE_SHA"
@@ -400,7 +468,7 @@ class Controller:
         source = self.op.get("source_sha")
         if not source or source == self.installed_sha():
             return
-        releases = Path.home() / ".local/share/aaris-termux/repos/1475691077/releases"
+        releases = Path.home() / ".local/share/aaris-termux/repos/1476186335/releases"
         release = releases / source
         script = release / "Tools/Codespaces/switch_controller.py"
         if (not script.is_file() or not script.resolve().is_relative_to(releases.resolve())
@@ -445,6 +513,8 @@ class Controller:
             raise SetupError("NO_PENDING_OPERATION")
         ident = secrets.token_hex(16)
         self.op = {"id": ident, "command": command, "canonical": CANONICAL, "created": int(time.time()), "phase": "START", "status": "RUNNING", "committed": False}
+        if command == "codespace":
+            self.op["project_target"] = self.main_selection().receipt()
         if reuse:
             self.op.update({key: reuse[key] for key in ("hosting_profile", "hosting_login", "machine") if key in reuse})
         self.config["operation"] = ident
@@ -456,6 +526,11 @@ class Controller:
             raise SetupError("OPERATION_IDENTITY_INVALID")
         if "source_sha" in self.op and not SHA_RE.fullmatch(str(self.op["source_sha"])):
             raise SetupError("OPERATION_SOURCE_SHA_INVALID")
+        if "project_target" in self.op:
+            try:
+                self.project_target()
+            except (TypeError, ValueError):
+                raise SetupError("OPERATION_PROJECT_IDENTITY_INVALID") from None
         if "project_sha" in self.op and not SHA_RE.fullmatch(str(self.op["project_sha"])):
             raise SetupError("OPERATION_PROJECT_SHA_INVALID")
         if self.op.get("machine") not in (None, "auto", "new") and not MACHINE_RE.fullmatch(str(self.op["machine"])):
@@ -575,7 +650,7 @@ class Controller:
         result = self.gh_json(["codespace", "list", "--limit", "100", "--json", "name,state,repository,displayName"], profile)
         if not isinstance(result, list) or len(result) >= 100:
             raise SetupError("CODESPACE_LIST_REQUIRES_REVIEW")
-        allowed = {CANONICAL, str(login) + "/aariskgdhaa"}
+        allowed = {CANONICAL, f"{login}/{HOST_REPO_NAME}"}
         return [m for m in result if m.get("repository") in allowed and MACHINE_RE.fullmatch(str(m.get("name", "")))]
 
     def select_host(self, fresh=True):
@@ -641,7 +716,7 @@ try:
   print('AARIS_OLD_AGENT_ABSENT')
  else:
   endpoint=(folder/'endpoint').read_text().strip(); token=(folder/'token').read_text().strip()
-  assert re.fullmatch(r'https://aaris-turbo-aariskgdhaa\.[a-z0-9-]+\.workers\.dev/agent/[A-Za-z0-9-]+',endpoint)
+  assert re.fullmatch(r'https://aaris-turbo-unity-game-aris\.[a-z0-9-]+\.workers\.dev/agent/[A-Za-z0-9-]+',endpoint)
   payload=json.dumps({'operation':'status','transaction_id':TRANSACTION}).encode()
   req=urllib.request.Request(endpoint+'/control',data=payload,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json','User-Agent':'Mozilla/5.0'})
   opener=urllib.request.build_opener(NoRedirect)
@@ -846,6 +921,13 @@ except Exception:
         self.save()
         self.phase("AGENT_READY", "Codespace agent का verified handover पूरा", passed=True)
 
+    def remember_broker_variables(self):
+        for key, variable in (("original_broker", "AARIS_BROKER_URL"),
+                              ("original_next_broker", "AARIS_NEXT_BROKER_URL")):
+            if key not in self.op:
+                self.op[key] = self.read_broker_variable(variable)
+                self.save()
+
     def set_broker_variable(self, broker, *, desired=False):
         variable = "AARIS_NEXT_BROKER_URL" if desired else "AARIS_BROKER_URL"
         original_key = "original_next_broker" if desired else "original_broker"
@@ -871,13 +953,14 @@ except Exception:
             raise SetupError("CANONICAL_BROKER_VARIABLE_INVALID")
         return value
 
-    def publish_connection(self, broker, pending=False):
+    def publish_connection(self, broker, pending=False, *, publish_remote=True):
         if self.op.get("committed"):
             return
         self.phase("SAVE_CONNECTION", "सत्यापित configuration सेव हो रही है")
         # A verified broker with no reachable agent is desired state. Keep the
         # actually active broker untouched, including from other clients.
-        self.set_broker_variable(broker, desired=True)
+        if publish_remote:
+            self.set_broker_variable(broker, desired=True)
         if not pending:
             _, token = self.gh(["auth", "token", "-h", "github.com"], self.hosting_profile())
             self.gh(["secret", "set", "CODESPACE_PAT", "-R", CANONICAL], data=token.strip())
@@ -891,7 +974,11 @@ except Exception:
                     "retirement": "AGENT_HANDOVER_VERIFIED" if old_active.get("machine") == self.op.get("machine") else "PENDING",
                 }
             self.config["active"] = {"broker_url": broker, "machine": self.op["machine"], "hosting_login": self.op["hosting_login"], "hosting_profile": self.hosting_profile(), "operation": self.op["id"]}
-        self.config["desired_broker"] = {"broker_url": broker, "account_id": self.op.get("candidate", {}).get("account_id"), "operation": self.op["id"], "state": "CF_READY_CODESPACE_PENDING" if pending else "CONNECTED"}
+        previous_desired = self.config.get("desired_broker") or {}
+        account_id = self.op.get("candidate", {}).get("account_id")
+        if account_id is None and previous_desired.get("broker_url") == broker:
+            account_id = previous_desired.get("account_id")
+        self.config["desired_broker"] = {"broker_url": broker, "account_id": account_id, "operation": self.op["id"], "state": "CF_READY_CODESPACE_PENDING" if pending else "CONNECTED"}
         self.op["committed"] = True
         self.op["status"] = "COMPLETE" if self.op["command"] == "cf" else "PROVISIONING"
         if self.op["command"] == "codespace":
@@ -939,6 +1026,11 @@ except Exception:
             self.cleanup_secret()
             self.retry_cleanup()
             return
+        if not self.ensure_master(allow_login=False):
+            self.publish_connection(broker, pending=True, publish_remote=False)
+            self.phase("CF_READY_CODESPACE_PENDING", "Cloudflare सेव है। अब MAIN, फिर CD चलाएँ।", passed=True)
+            return
+        self.remember_broker_variables()
         reachable = bool(self.op.get("machine") and self.op.get("remote_prepared")) or self.cf_existing_machine()
         if reachable:
             reachable = self.prepare_agent(broker) is not False
@@ -951,7 +1043,7 @@ except Exception:
             self.phase("CF_READY_CODESPACE_PENDING", "Cloudflare सेव है; Codespace जोड़ने के लिए अब CD चलाएँ", passed=True)
 
     def source_bundle(self):
-        required = ["auto_provision_codespace.sh", "provision_codespace.py", "install_unity.sh", "verify_lfs.py", "unity_gui_deps.sh"]
+        required = ["auto_provision_codespace.sh", "provision_codespace.py", "main_repository.py", "install_unity.sh", "verify_lfs.py", "unity_gui_deps.sh"]
         archive = self.scratch / "provision.tar"
         with tarfile.open(archive, "w") as tar:
             for name in required:
@@ -970,7 +1062,7 @@ except Exception:
 base=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)/'.local/share/aaris-provision'/OPERATION
 if base.is_symlink(): raise SystemExit('UNSAFE_PROVISION_HELPER_PATH')
 base.mkdir(parents=True,exist_ok=True,mode=0o700);base.chmod(0o700)
-allowed={'auto_provision_codespace.sh','provision_codespace.py','install_unity.sh','verify_lfs.py','unity_gui_deps.sh'}
+allowed={'auto_provision_codespace.sh','provision_codespace.py','main_repository.py','install_unity.sh','verify_lfs.py','unity_gui_deps.sh'}
 seen=set()
 with tarfile.open(fileobj=sys.stdin.buffer,mode='r|') as archive:
  for entry in archive:
@@ -998,7 +1090,8 @@ print('AARIS_PROVISION_HELPER_VERIFIED')
     def discover_project(self):
         # Codespaces names its checkout after the repository. A retained machine
         # may use another folder; verify remotes and Unity markers over exact SSH.
-        allowed = [CANONICAL.lower(), (self.op["hosting_login"] + "/aariskgdhaa").lower()]
+        target = self.project_target()
+        allowed = [CANONICAL.lower(), target.repository.lower(), f"{self.op['hosting_login']}/{HOST_REPO_NAME}".lower()]
         program = r'''import json,pathlib,re,subprocess
 allowed=ALLOWED
 projects=[]
@@ -1011,7 +1104,7 @@ for path in pathlib.Path('/workspaces').iterdir():
  matched=False
  for line in result.stdout.splitlines():
   url=line.split(' ',1)[-1].strip()
-  match=re.fullmatch(r'(?:https://github\.com/|git@github(?:\.com|-aaris-master-1475691077):)([^/]+/[^/]+?)(?:\.git)?',url,re.I)
+  match=re.fullmatch(r'(?:https://github\.com/|git@github(?:\.com|-aaris-master-[0-9]+):)([^/]+/[^/]+?)(?:\.git)?',url,re.I)
   if match and match.group(1).lower() in allowed: matched=True
  if matched: projects.append(str(path.resolve()))
 print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
@@ -1041,6 +1134,8 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
         if not project:
             raise SetupError("CANONICAL_PROJECT_SELECTION_REQUIRED")
         arguments = [mode, "--operation", self.op["id"], "--source-sha", self.op["project_sha"], "--project", project]
+        if "project_target" in self.op:
+            arguments += ["--main-repository", json.dumps(self.project_target().receipt())]
         program = ("import os,pathlib,pwd,subprocess,sys\n"
                    "home=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)\n"
                    "script=home/'.local/share/aaris-provision'/" + repr(self.op["id"]) + "/'auto_provision_codespace.sh'\n"
@@ -1117,10 +1212,8 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
 
     def do_codespace(self):
         broker = self.op.get("broker_url") or (self.config.get("desired_broker") or {}).get("broker_url")
-        if not broker:
-            broker = self.read_broker_variable("AARIS_NEXT_BROKER_URL")
-        if not broker:
-            broker = self.read_broker_variable("AARIS_BROKER_URL")
+        if not broker and self.ensure_master(allow_login=False):
+            broker = self.read_broker_variable("AARIS_NEXT_BROKER_URL") or self.read_broker_variable("AARIS_BROKER_URL")
         if not broker or not BROKER_RE.fullmatch(broker):
             # No hosting login, VM creation, or handover has started. Finish this
             # prerequisite-only attempt so the instructed CCF command is usable.
@@ -1141,12 +1234,24 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
             if health.get("transaction_protocol") != 1:
                 raise SetupError("BROKER_UPGRADE_REQUIRED_RUN_CCF")
             self.select_host()
+        self.ensure_master()
+        self.remember_broker_variables()
+        self.retry_cleanup()
+        target = self.project_target()
+        if target.repository != CANONICAL:
+            profile = self.main_profile(target.repository)
+            self.auth(profile, owner=target.owner)
+            self.verify_main_access(target.repository, target.branch, profile, target)
+        if "project_sha" not in self.op:
+            self.op["project_sha"] = self.latest_sha(target)
+            self.save()
+        if not self.op.get("committed"):
             self.prepare_agent(broker)
             self.commit_agent()
             self.publish_connection(broker)
         self.discover_project()
         if self.op.get("git_bridge_ready"):
-            probe = "import os,pathlib,pwd,sys; p=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)/'.config/aaris-ai/canonical-deploy-key-1475691077'; sys.exit(0 if p.is_file() and not p.is_symlink() and p.stat().st_size else 1)"
+            probe = "import os,pathlib,pwd,sys; p=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)/'.config/aaris-ai'/" + repr(target.key_name) + "; sys.exit(0 if p.is_file() and not p.is_symlink() and p.stat().st_size else 1)"
             rc, _ = self.gh(["codespace", "ssh", "-c", self.op["machine"], "--",
                              "python3 -c " + shlex.quote(probe)], self.hosting_profile(), check=False)
             if rc:
@@ -1154,7 +1259,11 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
                 self.save()
         if not self.op.get("git_bridge_ready"):
             env = self.profile_env(self.hosting_profile())
-            env.update(AARIS_MASTER_AUTH_DIR=self.master(), AARIS_CODESPACE_AUTH_DIR=self.hosting_profile(), AARIS_CODESPACE_NAME=self.op["machine"], AARIS_SOURCE_SHA=self.op["source_sha"], AARIS_PROJECT_DIR=self.op["project_dir"])
+            env.update(AARIS_MASTER_AUTH_DIR=self.main_profile(target.repository),
+                       AARIS_CODESPACE_AUTH_DIR=self.hosting_profile(), AARIS_CODESPACE_NAME=self.op["machine"],
+                       AARIS_SOURCE_SHA=self.op["source_sha"], AARIS_PROJECT_DIR=self.op["project_dir"],
+                       AARIS_MAIN_REPOSITORY=target.repository, AARIS_MAIN_REPOSITORY_ID=str(target.repository_id),
+                       AARIS_MAIN_OWNER_ID=str(target.owner_id), AARIS_MAIN_BRANCH=target.branch)
             self.runner.run(["bash", str(ROOT / "termux_git_bridge.sh")], env=env)
             self.op["git_bridge_ready"] = True
             self.save()
@@ -1165,10 +1274,16 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
         ident = self.config.get("operation")
         op = read_json(self.base / "operations" / ident / "operation.json") if ident and OP_RE.fullmatch(ident) else {}
         self.op = op or None
-        result = {"canonical": CANONICAL, "branch": BRANCH, "operation": ident,
+        target = self.main_selection()
+        result = {"canonical": target.repository, "branch": target.branch, "repository_id": target.repository_id,
+                  "operation": ident,
                   "phase": op.get("phase", "NOT_CONFIGURED"), "status": op.get("status"),
                   "committed": bool(op.get("committed")), "cloudflare": (self.config.get("desired_broker") or {}).get("state"),
                   "machine": op.get("machine")}
+        if op.get("command") == "codespace":
+            applied = self.project_target()
+            result["operation_project"] = {"repository": applied.repository, "branch": applied.branch,
+                                           "commit": op.get("project_sha")}
         if self.config.get("previous_connection"):
             result["previous_connection"] = self.config["previous_connection"]
         if remote and op.get("provision_installed"):
@@ -1249,24 +1364,19 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
             self.save()
             self.reporter.note("ℹ️ Remote cancellation की पुष्टि बाकी है; सुरक्षित receipt रखी है। वही command दोबारा चलाएँ।")
 
-    def execute(self, command, *, resume=False):
+    def execute(self, command, *, resume=False, repository=None, branch=None):
         if command == "status":
             return self.status()
         if not self.lock.acquire():
             self.reporter.note("⏳ पहले से एक switch चल रहा है। दूसरा switch शुरू नहीं किया गया।")
             return self.status(remote=False)
+        self.config = read_json(self.config_file, self.config)
+        if command == "main":
+            return self.change_main(repository, branch)
         self.load_operation(command, resume=resume)
         self.resume_pinned_runtime(command, resume)
-        self.ensure_master()
-        self.retry_cleanup()
-        if "original_broker" not in self.op:
-            self.op["original_broker"] = self.read_broker_variable("AARIS_BROKER_URL")
-            self.save()
         if "source_sha" not in self.op:
             self.op["source_sha"] = self.installed_sha()
-            self.save()
-        if "project_sha" not in self.op:
-            self.op["project_sha"] = self.latest_sha()
             self.save()
         if self.op.get("status") == "CANCEL_PENDING_RECONCILIATION":
             self.cancel()
@@ -1281,11 +1391,17 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Aaris CCF/CD safe account and Codespace setup")
-    parser.add_argument("command", choices=("cf", "codespace", "status"))
+    parser = argparse.ArgumentParser(description="Aaris CF / MAIN / CD account and Codespace setup")
+    parser.add_argument("command", choices=("cf", "main", "codespace", "status"))
+    parser.add_argument("repository", nargs="?")
+    parser.add_argument("branch", nargs="?")
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args(argv)
+    if args.repository and args.command != "main":
+        parser.error("repository and branch are supported only by MAIN")
+    if args.command == "main" and args.resume:
+        parser.error("MAIN does not use --resume")
     os.umask(0o077)
     controller = Controller()
     previous = {}
@@ -1294,7 +1410,11 @@ def main(argv=None):
     for sig in (signal.SIGINT, signal.SIGTERM):
         previous[sig] = signal.signal(sig, interrupted)
     try:
-        controller.execute("status" if args.status else args.command, resume=args.resume)
+        if args.command == "main" and args.status:
+            controller.status(remote=False)
+        else:
+            controller.execute("status" if args.status else args.command, resume=args.resume,
+                               repository=args.repository, branch=args.branch)
         return 0
     except Cancelled as exc:
         for sig in previous:

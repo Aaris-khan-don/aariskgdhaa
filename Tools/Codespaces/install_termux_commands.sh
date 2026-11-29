@@ -2,9 +2,9 @@
 # One-time command installation. Credentials and account selection are separate.
 set -Eeuo pipefail
 umask 077
-REPO='Aaris-khan-don/aariskgdhaa'
+REPO='sundamunda299-rok/Unity-Game-Aris'
 command -v pkg >/dev/null || { echo 'Run this installer in Android Termux.'; exit 2; }
-ROOT_DIR="$HOME/.local/share/aaris-termux/repos/1475691077"
+ROOT_DIR="$HOME/.local/share/aaris-termux/repos/1476186335"
 mkdir -p "$ROOT_DIR/releases" "$HOME/.config/aaris-ai"
 chmod 700 "$ROOT_DIR" "$ROOT_DIR/releases" "$HOME/.config/aaris-ai"
 # Existing installations already provide flock. Bootstrap only that primitive
@@ -22,8 +22,8 @@ curl --fail --silent --show-error --retry 3 \
 python3 - "$TEMP_DIR/repository.json" <<'PY'
 import json,sys
 repo=json.load(open(sys.argv[1]))
-if (repo.get('id')!=1475691077 or repo.get('owner',{}).get('id')!=272844593
-        or repo.get('full_name','').lower()!='aaris-khan-don/aariskgdhaa'):
+if (repo.get('id')!=1476186335 or repo.get('owner',{}).get('id')!=362433507
+        or repo.get('full_name','').lower()!='sundamunda299-rok/unity-game-aris'):
     raise SystemExit('Canonical repository identity changed; installation stopped.')
 PY
 SOURCE_SHA="${AARIS_INSTALL_SHA:-}"
@@ -42,6 +42,7 @@ FILES=(
   Tools/Codespaces/termux_controller.sh
   Tools/Codespaces/termux_functions.sh
   Tools/Codespaces/switch_controller.py
+  Tools/Codespaces/main_repository.py
   Tools/Codespaces/termux_cf_runner.sh
   Tools/Codespaces/termux_git_bridge.sh
   Tools/Codespaces/canonical_git.sh
@@ -86,11 +87,11 @@ python3 - <<'PY'
 from pathlib import Path
 import os,tempfile,time
 rc=Path.home()/'.bashrc'
-line='source "$HOME/.local/share/aaris-termux/repos/1475691077/current/Tools/Codespaces/termux_functions.sh"'
+line='source "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_functions.sh"'
 old=rc.read_text() if rc.exists() else ''
 if line not in old.splitlines():
     if rc.is_symlink(): raise SystemExit('Symlinked .bashrc preserved; add the printed source line manually.')
-    backup=Path.home()/'.config/aaris-ai/repos/1475691077/install-backups'
+    backup=Path.home()/'.config/aaris-ai/repos/1476186335/install-backups'
     backup.mkdir(parents=True,exist_ok=True,mode=0o700)
     if rc.exists():
         dest=backup/('bashrc-'+str(time.time_ns()))
@@ -102,5 +103,5 @@ if line not in old.splitlines():
         f.flush();os.fsync(f.fileno())
     os.chmod(name,mode);os.replace(name,rc)
 PY
-printf '%s\n' '✅ CCF / CF / cf और CD commands install हो गए। Accounts अभी नहीं बदले गए।'
-printf '%s\n' 'अब चलाएँ: source "$HOME/.bashrc"' 'Cloudflare: CCF' 'Codespace + Unity setup: CD' 'स्थिति: CD --status'
+printf '%s\n' '✅ CF / MAIN / CD commands install हो गए। Accounts अभी नहीं बदले गए।'
+printf '%s\n' 'अब चलाएँ: source "$HOME/.bashrc"' 'क्रम: CF → MAIN → CD' 'Main चयन: MAIN [OWNER/REPO] [BRANCH]' 'स्थिति: CD --status'

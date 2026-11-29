@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "aaris-turbo-aariskgdhaa",
+  "name": "aaris-turbo-unity-game-aris",
   "main": "./worker.mjs",
   "compatibility_date": "2026-11-10",
   "durable_objects": {

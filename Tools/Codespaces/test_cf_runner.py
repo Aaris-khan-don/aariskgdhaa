@@ -70,11 +70,11 @@ class Fixture(unittest.TestCase):
         runner.node = lambda: setattr(runner, 'wrangler', ['mock-wrangler'])
         def download(url, target, expected=None):
             runner.downloads.append(url)
-            value = {'name': 'aaris-turbo-aariskgdhaa', 'main': './worker.mjs'}
+            value = {'name': 'aaris-turbo-unity-game-aris', 'main': './worker.mjs'}
             target.write_text(json.dumps(value) if target.name == 'wrangler.jsonc' else '// fixture')
         runner.download = download
         runner.auth = lambda: setattr(runner, 'account', 'd' * 32)
-        runner.resolve_broker = lambda: setattr(runner, 'broker_url', 'https://aaris-turbo-aariskgdhaa.example.workers.dev')
+        runner.resolve_broker = lambda: setattr(runner, 'broker_url', 'https://aaris-turbo-unity-game-aris.example.workers.dev')
         runner.health_matches = lambda: health
         def run(stage, argv, **kwargs):
             runner.calls.append((stage, argv, kwargs))
@@ -160,7 +160,7 @@ class DeploymentTests(Fixture):
 
     def test_health_requires_exact_operation_and_source(self):
         runner = self.fake_linux()
-        runner.broker_url = 'https://aaris-turbo-aariskgdhaa.example.workers.dev'
+        runner.broker_url = 'https://aaris-turbo-unity-game-aris.example.workers.dev'
         original = LINUX.LinuxRunner.health_matches.__get__(runner, LINUX.LinuxRunner)
         valid = dict(service='aaris-turbo', status='ready', transaction_protocol=1,
                      deployment_operation=runner.operation, source_sha=runner.source)
@@ -338,8 +338,8 @@ class PrivacyTests(Fixture):
 
 class PhoneFlowTests(Fixture):
     def test_both_proot_generations_have_explicit_owned_guest_name(self):
-        self.assertEqual(PHONE.guest_install_command('--name NAME'), ['proot-distro', 'install', 'ubuntu:24.04', '--name', 'aaris-cf-1475691077'])
-        self.assertEqual(PHONE.guest_install_command('--override-alias alias'), ['proot-distro', 'install', '--override-alias', 'aaris-cf-1475691077', 'ubuntu'])
+        self.assertEqual(PHONE.guest_install_command('--name NAME'), ['proot-distro', 'install', 'ubuntu:24.04', '--name', 'aaris-cf-1476186335'])
+        self.assertEqual(PHONE.guest_install_command('--override-alias alias'), ['proot-distro', 'install', '--override-alias', 'aaris-cf-1476186335', 'ubuntu'])
 
     def test_worker_prepare_has_no_codespace_dependency(self):
         runner = self.phone()
@@ -351,7 +351,7 @@ class PhoneFlowTests(Fixture):
             PHONE.atomic_json(runner.op / 'result.json', {
                 'operation_id': runner.args.operation, 'source_sha': runner.args.source_sha,
                 'state': 'CF_DEPLOYED_DO_PROBE_PENDING', 'account_id': 'd' * 32,
-                'broker_url': 'https://aaris-turbo-aariskgdhaa.example.workers.dev',
+                'broker_url': 'https://aaris-turbo-unity-game-aris.example.workers.dev',
                 'watch_key_installed': False,
             })
         runner.command = command
@@ -382,7 +382,7 @@ class PhoneFlowTests(Fixture):
         PHONE.atomic_json(runner.op / 'result.json', {
             'operation_id': runner.args.operation, 'source_sha': runner.args.source_sha,
             'state': 'CF_DEPLOYED_DO_PROBE_PENDING', 'account_id': 'd' * 32,
-            'broker_url': 'https://aaris-turbo-aariskgdhaa.example.workers.dev',
+            'broker_url': 'https://aaris-turbo-unity-game-aris.example.workers.dev',
         })
         runner.commit()
         self.assertEqual(json.loads((runner.base / 'current-profile.json').read_text())['operation_id'], runner.args.operation)
@@ -419,7 +419,7 @@ class RepositoryIsolationTests(Fixture):
         with mock.patch.dict(os.environ, {}, clear=True):
             phone = PHONE.PhoneRunner(argparse.Namespace(operation='operation_test_0123'), ROOT / 'Tools/Codespaces')
         linux = LINUX.LinuxRunner(environment)
-        expected = previous / 'repos/1475691077'
+        expected = previous / 'repos/1476186335'
         self.assertEqual(phone.base, expected)
         self.assertEqual(linux.base, expected)
         self.assertTrue(linux.profile.is_relative_to(expected))
@@ -460,8 +460,8 @@ class RepositoryIsolationTests(Fixture):
         self.assertEqual(phone.op, linux.op)
         receipt = self.base / 'repository.json'
         self.assertEqual(json.loads(receipt.read_text()), {
-            'repository': 'Aaris-khan-don/aariskgdhaa', 'repository_id': '1475691077',
-            'worker_name': 'aaris-turbo-aariskgdhaa',
+            'repository': 'sundamunda299-rok/Unity-Game-Aris', 'repository_id': '1476186335',
+            'worker_name': 'aaris-turbo-unity-game-aris',
         })
         self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
         self.phone(resume=True)
@@ -494,10 +494,10 @@ class RepositoryIsolationTests(Fixture):
                 mock.patch.object(PHONE.shutil, 'which', side_effect=lambda name: '/mock/' + name), \
                 mock.patch.object(PHONE.os, 'uname', return_value=types.SimpleNamespace(machine='aarch64')):
             runner.ensure_guest()
-        self.assertIn(('LINUX_RUNNER_INSTALL', ['proot-distro', 'install', 'ubuntu:24.04', '--name', 'aaris-cf-1475691077']), calls)
+        self.assertIn(('LINUX_RUNNER_INSTALL', ['proot-distro', 'install', 'ubuntu:24.04', '--name', 'aaris-cf-1476186335']), calls)
         for _, argv in calls:
             if argv[:2] == ['proot-distro', 'login']:
-                self.assertEqual(argv[2], 'aaris-cf-1475691077')
+                self.assertEqual(argv[2], 'aaris-cf-1476186335')
                 self.assertIn(str(self.base) + ':/aaris-cf-state', argv)
             self.assertNotIn('uninstall', argv)
             self.assertNotIn('reset', argv)
@@ -507,7 +507,7 @@ class RepositoryIsolationTests(Fixture):
     def test_worker_downloads_use_only_pinned_migrated_canonical_repository(self):
         runner = self.fake_linux()
         runner.prepare()
-        prefix = 'https://raw.githubusercontent.com/Aaris-khan-don/aariskgdhaa/' + 'a' * 40 + '/Tools/Turbo/'
+        prefix = 'https://raw.githubusercontent.com/sundamunda299-rok/Unity-Game-Aris/' + 'a' * 40 + '/Tools/Turbo/'
         self.assertEqual(runner.downloads, [prefix + name for name in ('worker.mjs', 'watch_page.mjs', 'wrangler.jsonc')])
 
     def test_old_worker_configuration_is_rejected_before_authorization(self):
