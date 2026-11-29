@@ -59,18 +59,22 @@ Termux dependencies include Python, GitHub CLI, curl, jq, coreutils,
 util-linux and proot-distro. The first `CCF` also prepares a reusable PRoot
 Linux guest for Cloudflare tooling. This initial Linux/package download can
 take time and phone storage. Later invocations reuse the guest packages, Node
-and the pinned Wrangler executable. On Android, CF starts Wrangler's browser
-OAuth with the callback on the phone's loopback address. It shows the official
-approval link once the listener is ready. If the callback cannot start, CF
-tries the device-code flow. If the browser callback times out, repeating CF
-tries the device flow for that paused operation. When Android cannot open the
-browser, open the fresh Termux link in Chrome on the same phone.
+and the pinned Wrangler executable. After a completed switch, another `CF`
+starts a fresh Cloudflare approval. Sign in to the account you want to use.
+On Android, the registered loopback address forwards the current OAuth reply
+to Wrangler and closes that request after the response. The console shows
+when the browser reply reaches Termux. It waits up to 90 seconds for that
+reply and up to 22 seconds for the token exchange after the reply arrives.
+If the callback listener cannot start, CF tries the official device flow. A
+missing browser reply also enables the device flow on the next `CF` attempt.
+When Android cannot open the browser, open the fresh Termux link in Chrome on
+the same phone.
 
-CF checks the authorized account before downloading the Worker scripts or
-running the dry run. It reuses verified files and preflight for the same
-source revision. The shareable error box can distinguish TLS errors, provider
-HTTP errors, expired approval, and token exchange errors. URLs, codes and raw
-Wrangler logs stay private.
+CF reads the list of accounts authorized by the new approval directly from
+Cloudflare before staging the Worker. It reuses verified files and preflight
+for the same source revision. The shareable error box reports browser reply,
+token exchange, account verification and deployment failures by stage. URLs,
+codes and raw Wrangler logs stay private.
 Worker source downloads can also fall back to the GitHub Contents API.
 
 ## Everyday commands
@@ -122,7 +126,7 @@ Choose a backup that can fast-forward the current Unity checkout.
 The existing signed bootstrap and minimal devcontainer use the reviewed
 runtime repository above.
 
-## What CF verifies before changing the active connection
+## What CF verifies before saving the Cloudflare account
 
 1. Authorize Cloudflare through the phone flow. Select the intended account
    when the authorization exposes several accounts.
@@ -132,13 +136,10 @@ runtime repository above.
 3. Check the deployed version through the authenticated broker probe, including
    the random challenge, Durable Object storage, operation and source revision.
    If the version is still reaching Cloudflare's HTTPS endpoint, retry this
-   check against the same deployment.
-4. When an exact existing Codespace is reachable, prepare its candidate agent,
-   verify the restricted candidate command path, request explicit commit and
-   reconcile the remote transaction receipt. Publish the active connection
-   only after the remote handover is confirmed.
-5. Record any optional cleanup still needed and retry it later. A cleanup
-   failure does not automatically undo a verified connection.
+   check against the same deployment for up to 45 seconds. A later `CF`
+   rechecks the recorded deployment if HTTPS verification is still pending.
+4. Save the verified Cloudflare account on the phone. `CD` handles the GitHub
+   variables and the Codespace agent handover when the owner chooses to run it.
 
 A candidate can exist while the old connection remains selected. This is a
 staging and recovery mechanism, not a three-account rotation system. There
@@ -153,15 +154,11 @@ specific same-machine handover, not global cleanup across accounts.
 
 ### Cloudflare ready while Codespace is unavailable
 
-`CCF` can prepare Cloudflare even if the old Codespace is stopped, unavailable
-or cannot be reached using the current hosting account. Its recorded result
-is then `CF_READY_CODESPACE_PENDING`. With a saved runtime-owner login, the controller publishes the desired
-`AARIS_NEXT_BROKER_URL`. On a fresh phone it saves the verified candidate
-locally and publishes it when `CD` connects the machine.
-
-Run `MAIN` to verify the project account and `CD` to connect the destination.
-The pending result proves a prepared Cloudflare endpoint, not an online
-Codespace, Unity installation or licensed project.
+`CF_READY_CODESPACE_PENDING` records the new, verified Cloudflare endpoint on
+the phone. `MAIN` can verify the project account independently. When the owner
+runs `CD`, it verifies the selected Codespace and publishes its broker settings
+to GitHub after the handover. The previous Codespace connection stays selected
+until that handover succeeds.
 
 ## What CD does, in the required order
 
@@ -371,11 +368,11 @@ diagnosis; do not paste private logs or authorization links into chat,
 GitHub Issues, public Actions logs or commits.
 
 The upgrade resumes supported older CF operations that stopped during guest
-package setup, device login, or the GitHub Actions variable read immediately
-after broker verification. A resumed operation keeps its original ID and
-pinned Worker source. For a saved deployment, the controller repeats the
-authenticated broker check and reads the variables through the GitHub REST
-API before continuing the handover. The verified deployment is reused.
+package setup, Cloudflare approval, or the GitHub Actions variable read
+immediately after broker verification. A resumed operation keeps its original
+ID and pinned Worker source. When a deployment was recorded, the controller
+repeats its authenticated check. GitHub Actions variable reads use the REST API
+when `CD` continues the Codespace handover.
 
 An uncertain workflow dispatch or remote commit is reconciled using its
 operation ID before another request. Optional cleanup has its own pending

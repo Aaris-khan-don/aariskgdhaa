@@ -51,7 +51,11 @@ CF_PREPARATION_RELEASES = {
     "ab7067b6bbcaba06e58e3f639cc5438b02d17dc6",
 }
 CF_CONFIG_READ_RELEASE = "afe39ddbc3397e8aab571944eab5a77077b21465"
-CF_EDGE_WAIT_SECONDS = 170
+CF_BROWSER_CALLBACK_RELEASES = {
+    CF_CONFIG_READ_RELEASE,
+    "8ff95725ed64672e0ddd7b65a7dba298f9c7ad06",
+}
+CF_EDGE_WAIT_SECONDS = 45
 CF_RETRYABLE_EDGE_STATUSES = (401, 404, 408, 429, 500, 502, 503, 504)
 CF_FAILURES = {
     "AARIS_CF_LOGIN_ACCESS_DENIED": "CF_LOGIN_ACCESS_DENIED",
@@ -65,6 +69,11 @@ CF_FAILURES = {
     "AARIS_CF_LOGIN_INVALID_RESPONSE": "CF_LOGIN_INVALID_RESPONSE",
     "AARIS_CF_LOGIN_TOKEN_EXCHANGE_FAILED": "CF_LOGIN_TOKEN_EXCHANGE_FAILED",
     "AARIS_CF_LOGIN_WRANGLER_FAILED": "CF_LOGIN_WRANGLER_FAILED",
+    "AARIS_CF_LOGIN_PROMPT_TIMEOUT": "CF_LOGIN_PROMPT_TIMEOUT",
+    "AARIS_CF_LOGIN_CALLBACK_NOT_RECEIVED": "CF_LOGIN_CALLBACK_NOT_RECEIVED",
+    "AARIS_CF_LOGIN_TOKEN_EXCHANGE_TIMEOUT": "CF_LOGIN_TOKEN_EXCHANGE_TIMEOUT",
+    "AARIS_CF_LOGIN_DEVICE_CONFIRMATION_TIMEOUT": "CF_LOGIN_DEVICE_CONFIRMATION_TIMEOUT",
+    "AARIS_CF_LOGIN_TOKEN_REJECTED": "CF_LOGIN_TOKEN_REJECTED",
     "AARIS_CF_IDENTITY_VERIFY_FAILED": "CF_IDENTITY_VERIFY_FAILED",
     "AARIS_CF_NO_AUTHORIZED_CLOUDFLARE_ACCOUNT": "CF_NO_AUTHORIZED_ACCOUNT",
     "AARIS_CF_ACCOUNT_NOT_AUTHORIZED": "CF_ACCOUNT_NOT_AUTHORIZED",
@@ -96,6 +105,15 @@ CF_EVENTS = {"AARIS_CF_" + stage + "_" + outcome for stage in CF_EVENT_STAGES
     "LOGIN_CONNECTION_RETRY", "LOGIN_DEVICE_FALLBACK",
     "DEPLOYED_AUTHENTICATED_STORAGE_CHECK_REQUIRED", "OPEN_OFFICIAL_URL_MANUALLY",
     "PROFILE_SELECTED", "LOCAL_ABORT_RECEIPTS_PRESERVED")} | CF_FAILURES.keys()
+CF_PROGRESS = {
+    "AARIS_CF_LOGIN_WAITING_CALLBACK": "Cloudflare में Allow करें। फ़ोन पर ब्राउज़र का जवाब आने की प्रतीक्षा है",
+    "AARIS_CF_CALLBACK_RECEIVED": "ब्राउज़र का जवाब मिला। Cloudflare token की पुष्टि हो रही है",
+    "AARIS_CF_LOGIN_WAITING_DEVICE": "Cloudflare device approval की पुष्टि बाकी है",
+    "AARIS_CF_IDENTITY_VERIFY_STARTED": "अभी अधिकृत Cloudflare खातों की जाँच हो रही है",
+    "AARIS_CF_IDENTITY_VERIFY_PASSED": "Cloudflare खाते की अनुमति सत्यापित",
+    "AARIS_CF_DEPLOY_STARTED": "चुने हुए Cloudflare खाते में Worker deploy हो रहा है",
+    "AARIS_CF_DEPLOY_PASSED": "Cloudflare Worker deploy हो गया",
+}
 BOOTSTRAP_ERRORS = frozenset("""
 TURBO_BROKER_UPGRADE_REQUIRED_RUN_CCF TURBO_CANDIDATE_CREDENTIAL_INVALID
 TURBO_CANDIDATE_CREDENTIAL_MISSING TURBO_CANDIDATE_EXPIRY_INVALID
@@ -292,7 +310,7 @@ class Runner:
                         raise SetupError("TRANSPORT_OUTCOME_UNCONFIRMED", rc=75)
                     if on_line:
                         offset, remainder = self._events(raw_path, offset, remainder, on_line)
-                    if not interactive and time.monotonic() - last_notice > 30:
+                    if not interactive and not on_line and time.monotonic() - last_notice > 30:
                         self.reporter.note("⏳ काम जारी है; दूसरी copy शुरू करने की जरूरत नहीं।")
                         last_notice = time.monotonic()
                     time.sleep(0.1)
@@ -541,14 +559,16 @@ class Controller:
         raise SetupError("IMMUTABLE_RELEASE_RECEIPT_MISSING_RUN_INSTALLER")
 
     def can_upgrade_cf_preparation(self, runtime):
-        # These releases journal before every Cloudflare write. Only migrate
-        # a proven failure before account pinning, with the Worker SHA intact.
+        # These releases journal before every Cloudflare write. Keep the
+        # operation, any pinned account and Worker SHA on a pre-deploy upgrade.
         last_error = str(self.op.get("last_error", ""))
-        if (runtime not in CF_PREPARATION_RELEASES
+        browser_release = runtime in CF_BROWSER_CALLBACK_RELEASES
+        if (runtime not in CF_PREPARATION_RELEASES and not browser_release
                 or self.op.get("command") != "cf" or self.op.get("phase") != "CF_PREPARE"
                 or self.op.get("status") != "PAUSED"
                 or not (last_error.startswith("CF_LOGIN_") or last_error in (
-                    "CF_PREPARATION_FAILED", "CF_GITHUB_SOURCE_DOWNLOAD_FAILED", "CF_LINUX_PACKAGE_NETWORK_FAILED"))
+                    "CF_PREPARATION_FAILED", "CF_GITHUB_SOURCE_DOWNLOAD_FAILED", "CF_LINUX_PACKAGE_NETWORK_FAILED")
+                        or (browser_release and not last_error))
                 or not self.op.get("cf_preparation_started")
                 or any(self.op.get(key) for key in ("candidate", "committed", "dispatch_sent", "commit_requested"))):
             return False
@@ -557,9 +577,14 @@ class Controller:
         directory = state / "operations" / self.op["id"]
         phone = self.base / "operations" / self.op["id"]
         if (os.path.lexists(phone / "cf-candidate.json")
-                or any(os.path.lexists(directory / name) for name in ("phase.json", "result.json", "account.json", "abort.json"))):
+                or any(os.path.lexists(directory / name) for name in ("phase.json", "result.json", "abort.json"))):
             return False
         try:
+            account_path = directory / "account.json"
+            if os.path.lexists(account_path):
+                account = read_json(account_path).get("account_id", "")
+                if not browser_release or not isinstance(account, str) or not OP_RE.fullmatch(account):
+                    return False
             deploy_log = directory / "linux_deploy.private.log"
             if not os.path.lexists(deploy_log):
                 return (not os.path.lexists(directory / "plan.json")
@@ -573,6 +598,8 @@ class Controller:
             return False
         local_failures = {"AARIS_CF_BROWSER_LOGIN_FAILED", "AARIS_CF_CALLBACK_LOGIN_FAILED",
                           "AARIS_CF_DOWNLOAD_NETWORK_FAILED"}
+        if browser_release:
+            local_failures.add("AARIS_CF_CALLBACK_LOGIN_STARTED")
         return bool(local_failures & events) and "AARIS_CF_DEPLOY_STARTED" not in events
 
     def can_upgrade_cf_config_read(self, runtime):
@@ -715,11 +742,11 @@ class Controller:
             code = line.split("=", 1)[1]
             if re.fullmatch(r"[A-Za-z0-9_-]{4,40}", code):
                 self.reporter.note("Cloudflare device code: " + code)
-        elif line in CF_EVENTS:
+        elif line in CF_EVENTS or line in CF_PROGRESS:
             if line == "AARIS_CF_OPEN_OFFICIAL_URL_MANUALLY":
                 self.reporter.note("ऊपर दी गई Cloudflare लिंक Chrome में खोलें।")
             else:
-                self.reporter.event(line, line, passed=line.endswith(("_PASSED", "_REUSED")))
+                self.reporter.event(line, CF_PROGRESS.get(line, line), passed=line.endswith(("_PASSED", "_REUSED")))
 
     def cf_prepare(self):
         if "candidate" in self.op:
@@ -776,6 +803,8 @@ class Controller:
                     http_status = int(status_match.group(1))
                 if line in CF_FAILURES:
                     self.reporter.step = line
+                    if line == "AARIS_CF_LOGIN_CALLBACK_NOT_RECEIVED":
+                        self.reporter.note("ब्राउज़र callback की समय-सीमा पूरी हुई। CF फिर चलाने पर Cloudflare device code मिलेगा।")
                     raise SetupError(CF_FAILURES[line], rc=rc, http=http_status)
             raise SetupError("CF_PREPARATION_FAILED", rc=rc)
         self.accept_cf_candidate(result)
@@ -807,16 +836,21 @@ class Controller:
         token = self.credentials()["probe_token"]
         while True:
             nonce = secrets.token_hex(16)
+            probe_timeout = min(6, max(0.1, deadline - time.monotonic())) if awaiting_edge else 6
             try:
                 probe = self.request_json(result["broker_url"] + "/broker/check", bearer=token,
-                                          data={"nonce": nonce}, timeout=6, attempts=1 if awaiting_edge else 3)
+                                          data={"nonce": nonce}, timeout=probe_timeout, attempts=1 if awaiting_edge else 3)
             except SetupError as error:
                 remaining = deadline - time.monotonic()
-                if remaining <= 0 or (error.http not in CF_RETRYABLE_EDGE_STATUSES
-                                      and error.code != "BROKER_NETWORK_OR_RESPONSE_UNCONFIRMED"):
+                if (error.http not in CF_RETRYABLE_EDGE_STATUSES
+                        and error.code != "BROKER_NETWORK_OR_RESPONSE_UNCONFIRMED"):
+                    raise
+                if remaining <= delay:
+                    if awaiting_edge:
+                        raise SetupError("CF_EDGE_VERIFICATION_PENDING", rc=75, http=error.http) from None
                     raise
                 self.reporter.event("AARIS_CF_HTTPS_PROPAGATION_PENDING", "Cloudflare HTTPS और broker की पुष्टि बाकी है")
-                time.sleep(min(delay, remaining))
+                time.sleep(delay)
                 delay = min(delay * 2, 5)
                 continue
             if (not isinstance(probe, dict) or probe.get("nonce") != nonce or probe.get("storage_ready") is not True
@@ -859,75 +893,6 @@ class Controller:
                 machine = choices[int(selection) - 1]["name"]
         self.op.update(hosting_profile=str(profile), hosting_login=login, machine=machine)
         self.save()
-
-    def cf_existing_machine(self):
-        profile = self.hosting_profile()
-        if not Path(profile).exists():
-            return False
-        rc, out = self.gh(["api", "user", "--jq", ".login"], profile, check=False)
-        if rc:
-            self.reporter.note("Cloudflare तैयार है; saved Codespace login अभी उपलब्ध नहीं है।")
-            return False
-        login = out.strip()
-        try:
-            choices = self.machines(profile, login)
-        except SetupError as exc:
-            self.op["codespace_pending_reason"] = exc.code
-            self.save()
-            return False
-        current = (self.config.get("active") or {}).get("machine")
-        selected = [m for m in choices if m["name"] == current] if current else choices
-        if len(selected) > 1:
-            live = [m for m in selected if m.get("state") == "Available"]
-            selected = live if len(live) == 1 else []
-        if len(selected) != 1 or selected[0].get("state") != "Available":
-            return False
-        try:
-            rc, probe = self.gh(["codespace", "ssh", "-c", selected[0]["name"], "--", "printf AARIS_SSH_AVAILABLE"], profile,
-                                check=False, transport_limit=90)
-            if rc or probe.strip() != "AARIS_SSH_AVAILABLE":
-                return False
-        except SetupError:
-            return False
-        # A live SSH host can still be attached to a quota-blocked old broker.
-        # Check its authenticated, read-only control path privately before
-        # scheduling a handover that would have to wait for that old broker.
-        probe_code = r'''import base64, json, pathlib, pwd, re, urllib.error, urllib.request
-class NoRedirect(urllib.request.HTTPRedirectHandler):
- def redirect_request(self,*args,**kwargs): return None
-folder=pathlib.Path(pwd.getpwuid(__import__('os').geteuid()).pw_dir)/'.config/aaris-turbo'
-try:
- if not (folder/'endpoint').exists() and not (folder/'token').exists():
-  print('AARIS_OLD_AGENT_ABSENT')
- else:
-  endpoint=(folder/'endpoint').read_text().strip(); token=(folder/'token').read_text().strip()
-  assert re.fullmatch(r'https://aaris-turbo-unity-game-aris\.[a-z0-9-]+\.workers\.dev/agent/[A-Za-z0-9-]+',endpoint)
-  payload=json.dumps({'operation':'status','transaction_id':TRANSACTION}).encode()
-  req=urllib.request.Request(endpoint+'/control',data=payload,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json','User-Agent':'Mozilla/5.0'})
-  opener=urllib.request.build_opener(NoRedirect)
-  try:
-   with opener.open(req,timeout=30) as response: result=json.load(response)
-  except urllib.error.HTTPError as error:
-   if error.code!=403: raise
-   base,machine=endpoint.rsplit('/agent/',1)
-   req=urllib.request.Request(base+'/health',headers={'User-Agent':'Mozilla/5.0','X-Aaris-Op':'control','X-Aaris-Machine':machine,'X-Aaris-Token':token,'X-Aaris-Payload':base64.urlsafe_b64encode(payload).decode().rstrip('=')})
-   with opener.open(req,timeout=30) as response: result=json.load(response)
-  print('AARIS_OLD_BROKER_READY' if result.get('ok') is True else 'AARIS_OLD_BROKER_UNAVAILABLE')
-except Exception:
- print('AARIS_OLD_BROKER_UNAVAILABLE')
-'''.replace("TRANSACTION", repr(self.op["id"]))
-        try:
-            rc, probe = self.gh(["codespace", "ssh", "-c", selected[0]["name"], "--", "python3 -c " + shlex.quote(probe_code)], profile,
-                                check=False, transport_limit=90)
-            if rc or probe.strip() not in ("AARIS_OLD_AGENT_ABSENT", "AARIS_OLD_BROKER_READY"):
-                self.op["codespace_pending_reason"] = "PREVIOUS_BROKER_UNAVAILABLE_OR_UPGRADE_REQUIRED"
-                self.save()
-                return False
-        except SetupError:
-            return False
-        self.op.update(hosting_profile=str(profile), hosting_login=login, machine=selected[0]["name"])
-        self.save()
-        return True
 
     def stage_credential(self):
         if self.op.get("credential_staged"):
@@ -1194,7 +1159,7 @@ except Exception:
             self.config.setdefault("cleanup", []).append({"kind": "cf_receipt", "operation": self.op["id"]})
             self.save()
         self.cleanup_secret()
-        self.retry_cleanup()
+        self.retry_cleanup(cloudflare_only=self.op["command"] == "cf")
 
     def cleanup_secret(self):
         name = self.op.get("credential_secret")
@@ -1206,9 +1171,12 @@ except Exception:
             self.op["credential_staged"] = False
             self.save()
 
-    def retry_cleanup(self):
+    def retry_cleanup(self, *, cloudflare_only=False):
         pending = []
         for item in self.config.get("cleanup", []):
+            if cloudflare_only and item.get("kind") != "cf_receipt":
+                pending.append(item)
+                continue
             try:
                 if item.get("kind") == "secret" and re.fullmatch(r"AARIS_STAGE_[0-9A-F]{32}", str(item.get("name", ""))):
                     rc, output = self.gh(["secret", "delete", item["name"], "-R", CANONICAL], check=False, transport_limit=30)
@@ -1222,39 +1190,18 @@ except Exception:
                 pending.append(item)
         self.config["cleanup"] = pending
         self.save()
-        if pending:
+        if pending and not cloudflare_only:
             self.reporter.note("ℹ️ Connection की स्थिति नहीं बदली। बाकी temporary cleanup अगली command पर फिर चलेगा।")
 
     def do_cf(self):
         self.cf_prepare()
         broker = self.op["candidate"]["broker_url"]
         if self.op.get("committed"):
-            self.cleanup_secret()
-            self.retry_cleanup()
+            self.retry_cleanup(cloudflare_only=True)
             return
-        try:
-            owner_ready = self.ensure_master(allow_login=False)
-        except SetupError as error:
-            if (error.code not in ("GITHUB_LOGIN_NETWORK_RETRY", "NETWORK_RETRY_REQUIRED")
-                    and error.http not in (408, 429, 500, 502, 503, 504)):
-                raise
-            self.op["codespace_pending_reason"] = error.code
-            owner_ready = False
-        if not owner_ready:
-            self.publish_connection(broker, pending=True, publish_remote=False)
-            self.phase("CF_READY_CODESPACE_PENDING", "Cloudflare सेव है। Codespace जोड़ने के लिए CD चलाएँ।", passed=True)
-            return
-        self.remember_broker_variables()
-        reachable = bool(self.op.get("machine") and self.op.get("remote_prepared")) or self.cf_existing_machine()
-        if reachable:
-            reachable = self.prepare_agent(broker) is not False
-            if reachable:
-                self.commit_agent()
-        self.publish_connection(broker, pending=not reachable)
-        if reachable:
-            self.phase("CF_COMPLETE", "Cloudflare और Codespace दोनों verified और सेव", passed=True)
-        else:
-            self.phase("CF_READY_CODESPACE_PENDING", "Cloudflare सेव है; Codespace जोड़ने के लिए अब CD चलाएँ", passed=True)
+        # The GitHub publication and any machine handover belong to CD.
+        self.publish_connection(broker, pending=True, publish_remote=False)
+        self.phase("CF_READY_CODESPACE_PENDING", "Cloudflare खाता सत्यापित और सेव है", passed=True)
 
     def source_bundle(self):
         required = ["auto_provision_codespace.sh", "provision_codespace.py", "main_repository.py", "install_unity.sh", "verify_lfs.py", "unity_gui_deps.sh"]

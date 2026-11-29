@@ -128,31 +128,23 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(profile.exists())
         self.assertNotIn("pre_agent_failure_safe",self.c.op)
 
-    def test_cf_pre_agent_denial_saves_broker_pending_without_switching_old_agent(self):
-        logs,profile=self.pre_agent_failure_fixture()
-        self.c.op.update(command="cf",candidate={"broker_url":NEW})
-        self.c.config["active"]={"machine":"old-machine","broker_url":OLD}
-        variables={"AARIS_BROKER_URL":OLD}
-        def gh(args,profile=None,**kwargs):
-            if args[:2]==["api","--include"]: return variable_api_response(args, variables)
-            if args[:2]==["variable","set"]:
-                variables[args[2]]=args[-1];return 0,""
-            if args[:2]==["run","view"]: return 0,logs
-            if args[:2]==["secret","delete"]: return 0,""
-            raise AssertionError(args)
-        self.c.gh=Mock(side_effect=gh)
-        self.c.cf_prepare=Mock()
-        self.c.ensure_master=Mock(return_value=True)
-        self.c.cf_existing_machine=Mock(return_value=True)
-        self.c.commit_agent=Mock(side_effect=AssertionError("No commit for denied preparation"))
-        self.c.runner.run=Mock(return_value=(0,""))
+    def test_cf_saves_new_account_without_contacting_old_codespace_or_github(self):
+        self.c.op["candidate"] = {"broker_url": NEW, "account_id": "f" * 32}
+        self.c.config["active"] = {"machine": "old-machine", "broker_url": OLD}
+        old_cleanup = {"kind": "secret", "name": "AARIS_STAGE_" + TXN.upper()}
+        self.c.config["cleanup"] = [old_cleanup]
+        self.c.gh = Mock(side_effect=AssertionError("CF must be independent of GitHub"))
+        self.c.cf_prepare = Mock()
+        self.c.prepare_agent = Mock(side_effect=AssertionError("Agent handover belongs to CD"))
+        self.c.runner.run = Mock(return_value=(0, ""))
         self.c.do_cf()
-        self.assertEqual(self.c.op["status"],"COMPLETE")
-        self.assertEqual(self.c.config["active"]["machine"],"old-machine")
-        self.assertEqual(variables["AARIS_BROKER_URL"],OLD)
-        self.assertEqual(variables["AARIS_NEXT_BROKER_URL"],NEW)
-        self.assertEqual(self.c.config["desired_broker"]["state"],"CF_READY_CODESPACE_PENDING")
-        self.c.commit_agent.assert_not_called()
+        self.assertEqual(self.c.op["status"], "COMPLETE")
+        self.assertEqual(self.c.config["active"]["machine"], "old-machine")
+        self.assertEqual(self.c.config["desired_broker"]["broker_url"], NEW)
+        self.assertEqual(self.c.config["desired_broker"]["state"], "CF_READY_CODESPACE_PENDING")
+        self.assertEqual(self.c.config["cleanup"], [old_cleanup])
+        self.c.gh.assert_not_called()
+        self.c.prepare_agent.assert_not_called()
 
     def test_atomic_state_rejects_symlink_and_preserves_previous(self):
         target = self.base / "untouched.json"
@@ -269,6 +261,34 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.c.op["runtime_sha"], "c" * 40)
         self.assertEqual(self.c.op["source_sha"], SHA)
 
+    def test_update_can_resume_interrupted_browser_callback_before_remote_writes(self):
+        previous = "8ff95725ed64672e0ddd7b65a7dba298f9c7ad06"
+        self.c.op.update(source_sha=previous, phase="CF_PREPARE", status="PAUSED",
+                         cf_preparation_started=True)
+        directory = self.base / "runner" / "operations" / TXN
+        directory.mkdir(parents=True)
+        control.atomic_json(directory / "plan.json", {"source_sha": previous, "operation_id": TXN})
+        (directory / "linux_deploy.private.log").write_text("AARIS_CF_CALLBACK_LOGIN_STARTED\n")
+        self.c.installed_sha = Mock(return_value=SHA)
+        with patch.dict(os.environ, {"AARIS_CF_RUNNER_STATE": str(self.base / "runner")}):
+            self.c.resume_pinned_runtime("cf", False)
+            control.atomic_json(directory / "account.json", {"account_id": "f" * 32})
+            self.assertTrue(self.c.can_upgrade_cf_preparation(previous))
+            control.atomic_json(directory / "phase.json", {"state": "SUBDOMAIN_REGISTER_REQUESTED"})
+            self.assertFalse(self.c.can_upgrade_cf_preparation(previous))
+        self.assertEqual(self.c.op["id"], TXN)
+        self.assertEqual(self.c.op["source_sha"], previous)
+        self.assertEqual(self.c.op["runtime_sha"], SHA)
+
+    def test_cf_after_completion_starts_fresh_switch_operation(self):
+        self.c.op["status"] = "COMPLETE"
+        self.c.config["desired_broker"] = {"broker_url": OLD, "operation": TXN}
+        self.c.save()
+        self.c.load_operation("cf")
+        self.assertNotEqual(self.c.op["id"], TXN)
+        self.assertNotIn("candidate", self.c.op)
+        self.assertNotIn("cf_account", self.c.op)
+
     def test_resuming_completed_runner_requires_fresh_authenticated_probe_without_deploy(self):
         receipt = {"state": "CF_DEPLOYED_DO_PROBE_PENDING", "operation_id": TXN,
                    "source_sha": SHA, "account_id": "f" * 32, "broker_url": NEW}
@@ -295,23 +315,12 @@ class ControllerTests(unittest.TestCase):
         self.c.config["active"] = {"broker_url": OLD, "machine": "old-machine"}
         self.c.save()
         self.c.installed_sha = Mock(return_value=SHA)
-        self.c.ensure_master = Mock(return_value=True)
-        self.c.cf_existing_machine = Mock(return_value=False)
         self.c.runner.run = Mock(return_value=(0, ""))
         self.c.request_json = Mock(side_effect=lambda _, **options: {
             "nonce": options["data"]["nonce"], "storage_ready": True, "service": "aaris-turbo",
             "transaction_protocol": 1, "source_sha": worker_source, "deployment_operation": TXN,
         })
-        values = {"AARIS_BROKER_URL": OLD}
-
-        def gh(args, **kwargs):
-            if args[:2] == ["api", "--include"]:
-                return variable_api_response(args, values)
-            self.assertEqual(args[:3], ["variable", "set", "AARIS_NEXT_BROKER_URL"])
-            values[args[2]] = args[-1]
-            return 0, ""
-
-        self.c.gh = Mock(side_effect=gh)
+        self.c.gh = Mock(side_effect=AssertionError("CF must be independent of GitHub"))
         self.c.execute("cf")
         self.assertEqual(self.c.op["status"], "COMPLETE")
         self.assertEqual(self.c.op["source_sha"], worker_source)
@@ -319,7 +328,8 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.c.op["id"], TXN)
         self.assertEqual(self.c.config["active"]["broker_url"], OLD)
         self.assertEqual(self.c.config["desired_broker"]["state"], "CF_READY_CODESPACE_PENDING")
-        self.assertEqual(values, {"AARIS_BROKER_URL": OLD, "AARIS_NEXT_BROKER_URL": NEW})
+        self.assertEqual(self.c.config["desired_broker"]["broker_url"], NEW)
+        self.c.gh.assert_not_called()
         self.c.request_json.assert_called_once()
         self.c.runner.run.assert_called_once()
         self.assertEqual(self.c.runner.run.call_args.args[0][-4:], ["--mode", "commit", "--operation", TXN])

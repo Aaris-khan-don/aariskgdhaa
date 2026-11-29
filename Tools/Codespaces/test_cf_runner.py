@@ -4,6 +4,8 @@ import argparse
 import contextlib
 import fcntl
 import hashlib
+import http.client
+import http.server
 import io
 import json
 import os
@@ -107,14 +109,19 @@ class Fixture(unittest.TestCase):
         return runner
 
 class DeploymentTests(Fixture):
-    def test_android_begins_with_browser_callback_and_uses_ipv4_loopback(self):
+    def test_android_begins_with_browser_callback_behind_loopback_relay(self):
         runner = LINUX.LinuxRunner({**self.environment, 'AARIS_CF_LOCAL_BROWSER': '1'})
         runner.wrangler = ['mock-wrangler']
         runner.run = mock.Mock()
-        with mock.patch.object(LINUX.socket, 'socket'):
+        with mock.patch.object(LINUX.CallbackRelay, 'serve', return_value=contextlib.nullcontext()):
             runner.login()
-        runner.run.assert_called_once_with('CALLBACK_LOGIN',
-            ['mock-wrangler', 'login', '--browser=false', '--callback-host=127.0.0.1'], oauth='callback')
+        runner.run.assert_called_once()
+        stage, argv = runner.run.call_args.args
+        relay = runner.run.call_args.kwargs['callback']
+        self.assertEqual(stage, 'CALLBACK_LOGIN')
+        self.assertEqual(argv, ['mock-wrangler', 'login', '--browser=false', '--callback-host=127.0.0.1',
+                               '--callback-port=' + str(relay.address[1])])
+        self.assertTrue(runner.run.call_args.kwargs['oauth'])
 
     def test_busy_callback_does_not_open_a_browser_and_tries_device_flow_once(self):
         runner = LINUX.LinuxRunner({**self.environment, 'AARIS_CF_LOCAL_BROWSER': '1'})
@@ -141,7 +148,7 @@ class DeploymentTests(Fixture):
 
     def test_next_cf_uses_device_after_callback_timeout(self):
         runner = LINUX.LinuxRunner({**self.environment, 'AARIS_CF_LOCAL_BROWSER': '1', 'AARIS_CF_RESUME': '1'})
-        (runner.logs / 'callback_login.log').write_text('Timed out waiting for authorization code, please try again.')
+        (runner.logs / 'callback_login.log').write_text('AARIS_CF_LOGIN_CALLBACK_NOT_RECEIVED\n')
         runner.login_device = mock.Mock()
         runner.login_callback = mock.Mock()
         runner.login()
@@ -179,10 +186,74 @@ class DeploymentTests(Fixture):
             "connection,peer=listener.accept();connection.close();listener.close();"
         )
         stream = io.StringIO()
-        with mock.patch.object(LINUX, 'CALLBACK_ADDRESS', address), contextlib.redirect_stdout(stream):
-            runner.run('CALLBACK_LOGIN', [sys.executable, '-c', child], oauth='callback')
+        callback = LINUX.CallbackRelay(address)
+        with contextlib.redirect_stdout(stream):
+            runner.run('CALLBACK_LOGIN', [sys.executable, '-c', child], oauth=True, callback=callback)
         self.assertIn('AARIS_CF_AUTH_URL=' + url + '\n', stream.getvalue())
         self.assertNotIn('AARIS_CF_AUTH_CODE=', stream.getvalue())
+        self.assertEqual(callback.state, 's' * 32)
+
+    def test_browser_relay_forwards_only_current_callback_with_connection_close(self):
+        calls = []
+        consent = 'https://welcome.developers.workers.dev/wrangler-oauth-consent-granted'
+
+        class Wrangler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                calls.append((self.path, self.headers.get('Connection')))
+                self.send_response(307)
+                self.send_header('Location', consent)
+                self.end_headers()
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Wrangler)
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        relay = LINUX.CallbackRelay(server.server_address)
+        relay.state = 'fixture-state'
+        stream = io.StringIO()
+        with mock.patch.object(LINUX, 'CALLBACK_ADDRESS', ('127.0.0.1', 0)), \
+                contextlib.redirect_stdout(stream), relay.serve() as port:
+            def browser(path):
+                with contextlib.closing(http.client.HTTPConnection('127.0.0.1', port, timeout=2)) as connection:
+                    connection.request('GET', path, headers={'Host': f'localhost:{port}'})
+                    with connection.getresponse() as response:
+                        return response.status, response.getheader('Location')
+
+            with socket.create_connection(('127.0.0.1', port), timeout=2):
+                self.assertEqual(browser('/favicon.ico')[0], 404)
+                self.assertEqual(browser('/oauth/callback?code=fixture&state=other')[0], 400)
+                self.assertIsNone(relay.received_at)
+                path = '/oauth/callback?code=fixture&state=fixture-state'
+                self.assertEqual(browser(path), (307, consent))
+                self.assertEqual(browser(path)[0], 409)
+        self.assertEqual(calls, [(path, 'close')])
+        self.assertIn('AARIS_CF_CALLBACK_RECEIVED', stream.getvalue())
+        self.assertNotIn('fixture-state', stream.getvalue())
+
+    def test_callback_wait_reports_missing_browser_or_stalled_token_exchange(self):
+        runner = LINUX.LinuxRunner(self.environment)
+        runner.tmp = self.root
+        runner.wrangler = [sys.executable]
+        program = "import time;print('Visit this link to authenticate: ' + " + repr(callback_link()) + ",flush=True);time.sleep(20)"
+        for arrived, expected in ((False, 'LOGIN_CALLBACK_NOT_RECEIVED'), (True, 'LOGIN_TOKEN_EXCHANGE_TIMEOUT')):
+            with self.subTest(arrived=arrived):
+                relay = LINUX.CallbackRelay(('127.0.0.1', 0))
+                def listener(_):
+                    if arrived:
+                        relay.received_at = time.monotonic()
+                with mock.patch.object(runner, 'await_callback_listener', side_effect=listener), \
+                        mock.patch.object(LINUX, 'CALLBACK_WAIT_SECONDS', 0.15), \
+                        mock.patch.object(LINUX, 'CALLBACK_EXCHANGE_SECONDS', 0.15), \
+                        contextlib.redirect_stdout(io.StringIO()), self.assertRaises(LINUX.RunnerError) as caught:
+                    runner.login_attempt('CALLBACK_LOGIN', ['-c', program], callback=relay)
+                self.assertEqual(caught.exception.category, expected)
+                self.assertIsNotNone(runner.child.returncode)
+                if not arrived:
+                    self.assertIn('AARIS_CF_LOGIN_CALLBACK_NOT_RECEIVED', (runner.logs / 'callback_login.log').read_text())
 
     def test_truncated_worker_response_retries_via_pinned_github_contents(self):
         runner = LINUX.LinuxRunner(self.environment)
@@ -502,69 +573,99 @@ class DeploymentTests(Fixture):
         self.assertEqual(LINUX.NODE_RELEASES['x86_64'][1], 'fb870226119d47378fa9c92c4535389c72dae14fcc7b47e6fdcc82c43de5a547')
 
 class PrivacyTests(Fixture):
-    def resumed_auth_fixture(self, failure=None, identity=None, failure_output=None):
+    def resumed_auth_fixture(self, first=None, second=None):
         runner = LINUX.LinuxRunner({**self.environment, 'AARIS_CF_RESUME': '1'})
-        runner.wrangler = ['mock-wrangler']
         auth_path = runner.profile / '.wrangler/config/default.toml'
-        auth_path.parent.mkdir(parents=True)
-        auth_path.write_text('oauth_token = "PRIVATE_TEST_TOKEN"\n')
+        auth_path.parent.mkdir(parents=True, exist_ok=True)
+        auth_path.write_text('oauth_token = "PRIVATE_OLD_TEST_TOKEN"\n')
         LINUX.atomic_json(runner.op / 'account.json', {'account_id': 'd' * 32})
         calls = []
-        def run(stage, argv, **kwargs):
-            calls.append(stage)
-            if stage == 'BROWSER_LOGIN':
-                return ''
-            if calls.count('IDENTITY_VERIFY') == 1:
-                if failure:
-                    (runner.logs / 'identity_verify.log').write_text(failure_output or 'PRIVATE_PROVIDER_DETAIL\n')
-                    Path(runner.environment['WRANGLER_LOG_PATH']).write_text(failure)
-                    raise LINUX.RunnerError('IDENTITY_VERIFY_FAILED', 1)
-                return json.dumps({'loggedIn': False})
-            return json.dumps(identity or {'loggedIn': True, 'accounts': [{'id': 'd' * 32}]})
-        runner.run = run
+
+        def login():
+            calls.append('LOGIN')
+            auth_path.write_text('oauth_token = "PRIVATE_NEW_TEST_TOKEN"\n')
+
+        def accounts(endpoint):
+            self.assertEqual(endpoint, '/accounts?per_page=50&page=1')
+            calls.append('ACCOUNTS')
+            if calls.count('ACCOUNTS') == 1:
+                if isinstance(first, Exception):
+                    raise first
+                return first or {'success': False, '_http_status': 401}
+            self.assertEqual(runner.oauth_token, 'PRIVATE_NEW_TEST_TOKEN')
+            return second or {'success': True, 'result': [{'id': 'd' * 32}]}
+
+        runner.login = mock.Mock(side_effect=login)
+        runner.provider_request = mock.Mock(side_effect=accounts)
+        runner.run = mock.Mock(side_effect=AssertionError('Fresh account verification uses the Cloudflare API'))
         return runner, calls
 
     def test_resumed_logged_out_profile_reauthorizes_once(self):
         runner, calls = self.resumed_auth_fixture()
         runner.auth()
-        self.assertEqual(calls, ['IDENTITY_VERIFY', 'BROWSER_LOGIN', 'IDENTITY_VERIFY'])
+        self.assertEqual(calls, ['ACCOUNTS', 'LOGIN', 'ACCOUNTS'])
         self.assertEqual(runner.account, 'd' * 32)
 
-    def test_nonzero_wrangler_logged_out_json_reauthorizes_once(self):
-        runner, calls = self.resumed_auth_fixture(failure='whoami unauthenticated',
-                                                  failure_output='{"loggedIn":false}\n')
+    def test_valid_staged_approval_resumes_directly_from_account_api(self):
+        runner, calls = self.resumed_auth_fixture(first={'success': True, 'result': [{'id': 'd' * 32}]})
         runner.auth()
-        self.assertEqual(calls, ['IDENTITY_VERIFY', 'BROWSER_LOGIN', 'IDENTITY_VERIFY'])
+        self.assertEqual(calls, ['ACCOUNTS'])
+        self.assertEqual(runner.environment['CLOUDFLARE_ACCOUNT_ID'], 'd' * 32)
 
     def test_confirmed_refresh_rejection_reauthorizes_without_disclosing_log(self):
-        runner, calls = self.resumed_auth_fixture(failure='Token refresh failed: OAuth error: invalid_grant PRIVATE_TOKEN')
+        runner, calls = self.resumed_auth_fixture(first={
+            'success': False, '_http_status': 403, 'errors': [{'code': 10000, 'message': 'PRIVATE_PROVIDER_DETAIL'}],
+        })
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             runner.auth()
-        self.assertEqual(calls.count('BROWSER_LOGIN'), 1)
-        self.assertNotIn('PRIVATE_TOKEN', output.getvalue())
+        self.assertEqual(calls.count('LOGIN'), 1)
+        self.assertNotIn('PRIVATE_NEW_TEST_TOKEN', output.getvalue())
         self.assertNotIn('PRIVATE_PROVIDER_DETAIL', output.getvalue())
 
     def test_refresh_network_failure_does_not_trigger_reauthorization(self):
-        runner, calls = self.resumed_auth_fixture(failure='Token refresh failed: fetch failed: ECONNRESET')
+        runner, calls = self.resumed_auth_fixture(first=LINUX.RunnerError('NETWORK_REQUEST_FAILED'))
         (runner.logs / 'old-identity.log').write_text('OAuth error: invalid_grant')
         with self.assertRaises(LINUX.RunnerError):
             runner.auth()
-        self.assertNotIn('BROWSER_LOGIN', calls)
+        self.assertNotIn('LOGIN', calls)
 
     def test_reauthorization_cannot_change_pinned_account(self):
-        runner, calls = self.resumed_auth_fixture(identity={'loggedIn': True, 'accounts': [{'id': 'e' * 32}]})
+        runner, calls = self.resumed_auth_fixture(second={'success': True, 'result': [{'id': 'e' * 32}]})
         with self.assertRaises(LINUX.RunnerError) as raised:
             runner.auth()
         self.assertEqual(raised.exception.category, 'OPERATION_ACCOUNT_CHANGED')
-        self.assertEqual(calls.count('BROWSER_LOGIN'), 1)
+        self.assertEqual(calls.count('LOGIN'), 1)
         self.assertEqual(json.loads((runner.op / 'account.json').read_text())['account_id'], 'd' * 32)
 
     def test_reauthorization_is_not_repeated_when_new_login_stays_invalid(self):
-        runner, calls = self.resumed_auth_fixture(identity={'loggedIn': False})
+        runner, calls = self.resumed_auth_fixture(second={'success': False, '_http_status': 401})
         with self.assertRaises(LINUX.RunnerError):
             runner.auth()
-        self.assertEqual(calls.count('BROWSER_LOGIN'), 1)
+        self.assertEqual(calls.count('LOGIN'), 1)
+
+    def test_new_switch_gets_fresh_approval_and_verifies_selected_account(self):
+        runner = LINUX.LinuxRunner(self.environment)
+        auth_path = runner.profile / '.wrangler/config/default.toml'
+        auth_path.parent.mkdir(parents=True)
+        auth_path.write_text('oauth_token = "fixture-preexisting"\n')
+
+        def login():
+            auth_path.write_text('oauth_token = "fixture-new-approval"\n')
+
+        runner.login = mock.Mock(side_effect=login)
+        runner.provider_request = mock.Mock(side_effect=[
+            {'success': True, 'result': [{'id': 'd' * 32}], 'result_info': {'total_pages': 2}},
+            {'success': True, 'result': [{'id': 'e' * 32}], 'result_info': {'total_pages': 2}},
+        ])
+        runner.account = 'e' * 32
+        runner.auth()
+        runner.login.assert_called_once()
+        self.assertEqual(runner.oauth_token, 'fixture-new-approval')
+        self.assertEqual(runner.environment['CLOUDFLARE_ACCOUNT_ID'], 'e' * 32)
+        self.assertEqual(runner.provider_request.call_args_list, [
+            mock.call('/accounts?per_page=50&page=1'), mock.call('/accounts?per_page=50&page=2'),
+        ])
 
     def test_resuming_operation_cannot_change_its_authorized_account(self):
         env = {**self.environment, 'AARIS_CF_RESUME': '1', 'AARIS_CF_ACCOUNT_ID': 'd' * 32}
@@ -572,13 +673,11 @@ class PrivacyTests(Fixture):
         auth_path = runner.profile / '.wrangler/config/default.toml'
         auth_path.parent.mkdir(parents=True)
         auth_path.write_text('oauth_token = "PRIVATE_TEST_TOKEN"\n')
-        identity = json.dumps({'loggedIn': True, 'accounts': [{'id': 'd' * 32}, {'id': 'e' * 32}]})
-        runner.wrangler = ['mock-wrangler']
-        runner.run = lambda *args, **kwargs: identity
+        identity = {'success': True, 'result': [{'id': 'd' * 32}, {'id': 'e' * 32}]}
+        runner.provider_request = mock.Mock(return_value=identity)
         runner.auth()
         other = LINUX.LinuxRunner({**env, 'AARIS_CF_ACCOUNT_ID': 'e' * 32})
-        other.wrangler = ['mock-wrangler']
-        other.run = lambda *args, **kwargs: identity
+        other.provider_request = mock.Mock(return_value=identity)
         with self.assertRaises(LINUX.RunnerError) as raised:
             other.auth()
         self.assertEqual(raised.exception.category, 'OPERATION_ACCOUNT_CHANGED')
