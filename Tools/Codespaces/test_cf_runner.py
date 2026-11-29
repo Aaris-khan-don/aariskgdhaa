@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -98,11 +99,13 @@ class DeploymentTests(Fixture):
         self.assertEqual(LINUX.device_authorization(prompt),
                          ('https://dash.cloudflare.com/oauth2/device?user_code=AbCd-1234', 'AbCd-1234'))
         self.assertIsNone(LINUX.device_authorization(prompt.replace('dash.cloudflare.com', 'bad.example')))
+        self.assertEqual(LINUX.device_authorization(prompt.replace('/device\n', '/device/verify\n')),
+                         ('https://dash.cloudflare.com/oauth2/device/verify?user_code=AbCd-1234', 'AbCd-1234'))
         runner = LINUX.LinuxRunner(self.environment)
         runner.wrangler = ['mock-wrangler']
         (runner.logs / 'browser_login.log').write_text(prompt + '\nETIMEDOUT')
         runner.run = mock.Mock(side_effect=LINUX.RunnerError('BROWSER_LOGIN_FAILED', 1))
-        with self.assertRaises(LINUX.RunnerError):
+        with self.assertRaisesRegex(LINUX.RunnerError, 'LOGIN_APPROVAL_UNCONFIRMED'):
             runner.login_device()
         runner.run.assert_called_once()
 
@@ -116,7 +119,7 @@ class DeploymentTests(Fixture):
         self.assertEqual(runner.run.call_count, 2)
         sleep.assert_called_once_with(1)
 
-    def test_second_switch_uses_pinned_wrangler_without_running_npx(self):
+    def test_legacy_wrangler_cache_is_adopted_and_warm_switch_skips_npx_and_version(self):
         package = self.home / '.npm/_npx/fixture/node_modules/wrangler'
         entry = package / 'bin/wrangler.js'
         entry.parent.mkdir(parents=True)
@@ -127,17 +130,115 @@ class DeploymentTests(Fixture):
         root = self.base / 'node-fixture'
         node = str(root / 'bin/node')
         first = LINUX.LinuxRunner(self.environment)
-        first.run = mock.Mock(side_effect=['npm warning\n' + str(entry) + '\n', 'version'])
+        first.run = mock.Mock(return_value='version')
         first.use_wrangler(root, node)
-        self.assertEqual(first.run.call_args_list[0].args[0], 'WRANGLER_PREPARE')
-        self.assertIn('--prefer-offline', first.run.call_args_list[0].args[1])
+        first.run.assert_called_once_with('WRANGLER_VERIFY', [node, str(entry), '--version'])
 
         self.environment['AARIS_CF_OPERATION_ID'] = 'operation_test_next'
         second = LINUX.LinuxRunner(self.environment)
         second.run = mock.Mock()
         second.use_wrangler(root, node)
-        second.run.assert_called_once_with('WRANGLER_VERIFY', [node, str(entry), '--version'])
+        second.run.assert_not_called()
+        self.assertEqual(second.wrangler, [node, str(entry)])
         self.assertNotEqual(first.profile, second.profile)
+
+    def test_login_runs_before_worker_downloads_and_dry_run(self):
+        runner = self.fake_linux()
+        auth = runner.auth
+        def login():
+            self.assertEqual([url.rsplit('/', 1)[-1] for url in runner.downloads], ['wrangler.jsonc'])
+            self.assertEqual(runner.calls, [])
+            auth()
+        runner.auth = login
+        runner.prepare()
+        self.assertEqual(runner.calls[0][0], 'DEPLOY_PREFLIGHT')
+
+    def test_interrupted_node_download_resumes_from_partial_archive(self):
+        name = 'node-package-fixture'
+        data = b'partial-finished'
+        checksum = hashlib.sha256(data).hexdigest()
+        first = LINUX.LinuxRunner(self.environment)
+        archive = self.base / (name + '.tar.gz.partial')
+
+        def interrupted(stage, argv):
+            self.assertEqual(stage, 'NODE_ARCHIVE_FETCH')
+            self.assertEqual(argv[argv.index('--continue-at') + 1], '-')
+            archive.write_bytes(b'partial-')
+            raise LINUX.Interrupted('CANCELLED', 130)
+
+        first.run = interrupted
+        with self.assertRaises(LINUX.Interrupted):
+            first.node_archive(name, checksum)
+        self.assertEqual(archive.read_bytes(), b'partial-')
+
+        def finish(stage, argv):
+            self.assertEqual(archive.read_bytes(), b'partial-')
+            self.assertEqual(argv[argv.index('-o') + 1], str(archive))
+            with archive.open('ab') as output:
+                output.write(b'finished')
+
+        resumed = LINUX.LinuxRunner(self.environment)
+        resumed.run = mock.Mock(side_effect=finish)
+        self.assertEqual(resumed.node_archive(name, checksum).read_bytes(), data)
+        self.assertEqual(resumed.node_archive(name, checksum), archive)
+        resumed.run.assert_called_once()
+
+    def test_transient_cloudflare_reads_retry_without_replaying_a_write(self):
+        runner = LINUX.LinuxRunner(self.environment)
+        runner.account = 'a' * 32
+        runner.oauth_token = 'test-token'
+        responses = [LINUX.RunnerError('NETWORK_REQUEST_FAILED'), {'_http_status': 503}, {'success': True}]
+        with mock.patch.object(LINUX, 'request_json', side_effect=responses) as request, \
+                mock.patch.object(LINUX.time, 'sleep') as sleep:
+            self.assertTrue(runner.api('/workers/subdomain')['success'])
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
+        with mock.patch.object(LINUX, 'request_json', return_value={'_http_status': 503}) as request:
+            self.assertEqual(runner.api('/workers/subdomain', method='PUT')['_http_status'], 503)
+        request.assert_called_once()
+
+    def test_workers_subdomain_is_registered_for_the_authorized_account_when_missing(self):
+        runner = LINUX.LinuxRunner(self.environment)
+        runner.account = 'd' * 32
+        calls = []
+        def api(path, **kwargs):
+            calls.append((path, kwargs))
+            if len(calls) == 1:
+                return {'success': False, '_http_status': 404, 'errors': [{'code': 10007}]}
+            if len(calls) == 2:
+                self.assertEqual(json.loads(runner.receipt.read_text())['state'], 'SUBDOMAIN_REGISTER_REQUESTED')
+                self.assertEqual(kwargs, {'method': 'PUT', 'body': {'subdomain': 'aaris-' + 'd' * 12}})
+            return {'success': True, 'result': {'subdomain': 'aaris-' + 'd' * 12}}
+        runner.api = api
+        runner.resolve_broker()
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(runner.broker_url, 'https://aaris-turbo-unity-game-aris.aaris-dddddddddddd.workers.dev')
+
+    def test_real_pipe_waits_for_complete_device_code_before_showing_link(self):
+        runner = LINUX.LinuxRunner(self.environment)
+        runner.tmp = self.root
+        script = (
+            "import sys,time;"
+            "sys.stdout.write(' https://dash.cloudflare.com/oauth2/device\\n\\nand enter the code:\\n ABCD');"
+            "sys.stdout.flush();time.sleep(0.1);print('-1234')"
+        )
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream):
+            runner.run('BROWSER_LOGIN', [sys.executable, '-c', script], oauth=True)
+        self.assertIn('AARIS_CF_AUTH_CODE=ABCD-1234\n', stream.getvalue())
+        self.assertNotIn('AARIS_CF_AUTH_CODE=ABCD\n', stream.getvalue())
+
+    def test_oauth_classifies_denial_and_expiry_without_retrying(self):
+        for line, category in (('Error: access_denied', 'LOGIN_ACCESS_DENIED'),
+                               ('Error: expired_token', 'LOGIN_CODE_EXPIRED')):
+            with self.subTest(category=category):
+                runner = LINUX.LinuxRunner(self.environment)
+                runner.wrangler = ['mock-wrangler']
+                (runner.logs / 'browser_login.log').write_text(line)
+                runner.run = mock.Mock(side_effect=LINUX.RunnerError('BROWSER_LOGIN_FAILED', 1))
+                with self.assertRaisesRegex(LINUX.RunnerError, category):
+                    runner.login_device()
+                runner.run.assert_called_once()
 
     def test_verified_worker_inputs_reused_across_operations(self):
         first = self.fake_linux()
@@ -158,7 +259,8 @@ class DeploymentTests(Fixture):
         self.environment['AARIS_CF_OPERATION_ID'] = 'operation_test_after'
         repaired = self.fake_linux()
         repaired.prepare()
-        self.assertEqual(len(repaired.downloads), 3)
+        self.assertEqual([url.rsplit('/', 1)[-1] for url in repaired.downloads],
+                         ['worker.mjs', 'watch_page.mjs'])
         self.assertEqual(cached_source.read_text(), '// fixture')
 
     def test_propagation_checks_again_after_one_second(self):
@@ -190,7 +292,7 @@ class DeploymentTests(Fixture):
 
     def test_unknown_deploy_does_not_retry_or_change_secrets(self):
         runner = self.fake_linux(health=False, deploy_failure=LINUX.RunnerError('NETWORK', 1))
-        with self.assertRaises(LINUX.RunnerError) as raised:
+        with mock.patch.object(LINUX.time, 'sleep'), self.assertRaises(LINUX.RunnerError) as raised:
             runner.prepare()
         self.assertEqual(raised.exception.code, 76)
         self.assertEqual(sum(c[0] == 'DEPLOY' for c in runner.calls), 1)
@@ -200,7 +302,7 @@ class DeploymentTests(Fixture):
     def test_resuming_unknown_deploy_checks_receipt_before_redeploy(self):
         runner = self.fake_linux(resumed=True, health=False)
         runner.phase('DEPLOY_REQUESTED')
-        with self.assertRaises(LINUX.RunnerError) as raised:
+        with mock.patch.object(LINUX.time, 'sleep'), self.assertRaises(LINUX.RunnerError) as raised:
             runner.prepare()
         self.assertEqual(raised.exception.code, 76)
         self.assertNotIn('DEPLOY', [c[0] for c in runner.calls])
@@ -208,7 +310,10 @@ class DeploymentTests(Fixture):
     def test_confirmed_remote_deploy_resumes_without_redeploy(self):
         runner = self.fake_linux(resumed=True, health=True)
         runner.phase('DEPLOY_REQUESTED')
-        runner.prepare()
+        runner.health_matches = mock.Mock(side_effect=[False, True])
+        with mock.patch.object(LINUX.time, 'sleep') as sleep:
+            runner.prepare()
+        sleep.assert_called_once_with(1)
         self.assertNotIn('DEPLOY', [c[0] for c in runner.calls])
 
     def test_stale_confirmed_operation_never_overwrites_changed_deployment(self):
@@ -217,7 +322,7 @@ class DeploymentTests(Fixture):
             with self.subTest(phase=phase):
                 runner = self.fake_linux(resumed=True, health=False)
                 runner.phase(phase)
-                with self.assertRaises(LINUX.RunnerError) as raised:
+                with mock.patch.object(LINUX.time, 'sleep'), self.assertRaises(LINUX.RunnerError) as raised:
                     runner.prepare()
                 self.assertEqual(raised.exception.code, 76)
                 self.assertNotIn('DEPLOY', [call[0] for call in runner.calls])
@@ -421,6 +526,54 @@ class PhoneFlowTests(Fixture):
         self.assertEqual(PHONE.guest_install_command('--name NAME'), ['proot-distro', 'install', 'ubuntu:24.04', '--name', 'aaris-cf-1476186335'])
         self.assertEqual(PHONE.guest_install_command('--override-alias alias'), ['proot-distro', 'install', '--override-alias', 'aaris-cf-1476186335', 'ubuntu'])
 
+    def test_owned_guest_shell_failure_recovers_once_and_reuses_prepared_guest(self):
+        runner = self.phone()
+        prefix = self.root / 'termux'
+        containers = prefix / 'var/lib/proot-distro/containers'
+        old_root = containers / PHONE.GUEST / 'rootfs'
+        old_root.mkdir(parents=True)
+        preserved = old_root / 'existing-data'
+        preserved.write_text('preserve')
+        PHONE.atomic_json(self.base / 'guest-owner.json', {'owner': 'aaris-cf-runner', 'guest': PHONE.GUEST})
+        commands = []
+
+        def command(stage, argv, **kwargs):
+            commands.append((stage, argv))
+            if stage == 'RUNNER_CAPABILITIES':
+                return '--name NAME'
+            if stage == 'LINUX_RUNNER_INSTALL':
+                (containers / argv[-1] / 'rootfs').mkdir(parents=True)
+            if stage == 'LINUX_PACKAGES' and argv[2] == PHONE.GUEST:
+                raise PHONE.RunnerError('LINUX_GUEST_SHELL_UNAVAILABLE')
+            return ''
+
+        with mock.patch.dict(os.environ, {'PREFIX': str(prefix)}), \
+                mock.patch.object(PHONE.shutil, 'which', return_value='/mock/bin'):
+            runner.command = command
+            runner.ensure_guest()
+            self.assertEqual(runner.guest, PHONE.RECOVERY_GUEST)
+            self.assertEqual([stage for stage, _ in commands].count('LINUX_RUNNER_INSTALL'), 1)
+            self.assertEqual(preserved.read_text(), 'preserve')
+            warm = self.phone()
+            warm.command = mock.Mock()
+            warm.ensure_guest()
+            warm.command.assert_not_called()
+            self.assertEqual(warm.guest, PHONE.RECOVERY_GUEST)
+
+    def test_interrupted_dpkg_is_configured_in_the_owned_guest_then_retried(self):
+        runner = self.phone()
+        prefix = self.root / 'termux'
+        (prefix / 'var/lib/proot-distro/containers' / PHONE.GUEST / 'rootfs').mkdir(parents=True)
+        PHONE.atomic_json(self.base / 'guest-owner.json', {'owner': 'aaris-cf-runner', 'guest': PHONE.GUEST})
+        runner.command = mock.Mock(side_effect=[PHONE.RunnerError('LINUX_PACKAGE_DPKG_INTERRUPTED'), '', ''])
+        with mock.patch.dict(os.environ, {'PREFIX': str(prefix)}), \
+                mock.patch.object(PHONE.shutil, 'which', return_value='/mock/bin'):
+            runner.ensure_guest()
+        self.assertEqual([call.args[0] for call in runner.command.call_args_list],
+                         ['LINUX_PACKAGES', 'LINUX_PACKAGES_RECOVER', 'LINUX_PACKAGES'])
+        self.assertEqual(runner.command.call_args_list[1].args[1][-3:], ['/usr/bin/dpkg', '--configure', '-a'])
+        self.assertTrue((self.base / 'guest-ready.json').is_file())
+
     def test_worker_prepare_has_no_codespace_dependency(self):
         runner = self.phone()
         runner.ensure_guest = lambda: None
@@ -588,7 +741,7 @@ class RepositoryIsolationTests(Fixture):
         runner = self.fake_linux()
         runner.prepare()
         prefix = 'https://raw.githubusercontent.com/sundamunda299-rok/Unity-Game-Aris/' + 'a' * 40 + '/Tools/Turbo/'
-        self.assertEqual(runner.downloads, [prefix + name for name in ('worker.mjs', 'watch_page.mjs', 'wrangler.jsonc')])
+        self.assertEqual(runner.downloads, [prefix + name for name in ('wrangler.jsonc', 'worker.mjs', 'watch_page.mjs')])
 
     def test_old_worker_configuration_is_rejected_before_authorization(self):
         runner = self.fake_linux()

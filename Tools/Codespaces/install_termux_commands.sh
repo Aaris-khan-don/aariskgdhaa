@@ -3,7 +3,10 @@
 set -Eeuo pipefail
 umask 077
 REPO='sundamunda299-rok/Unity-Game-Aris'
-command -v pkg >/dev/null || { echo 'Run this installer in Android Termux.'; exit 2; }
+if ! command -v pkg >/dev/null || [[ -n "${PD_CONTAINER:-}" || "$HOME" == /root ]]; then
+  echo 'Run this installer in Android Termux. If you are inside PRoot, run exit first.'
+  exit 2
+fi
 ROOT_DIR="$HOME/.local/share/aaris-termux/repos/1476186335"
 mkdir -p "$ROOT_DIR/releases" "$HOME/.config/aaris-ai"
 chmod 700 "$ROOT_DIR" "$ROOT_DIR/releases" "$HOME/.config/aaris-ai"
@@ -15,7 +18,7 @@ flock -n 8 || { echo 'An account switch is running; finish or resume it before i
 exec 9>"$ROOT_DIR/install.lock"
 flock -n 9 || { echo 'An Aaris command installation is already running.'; exit 75; }
 missing_packages=()
-for requirement in python3:python gh:gh curl:curl jq:jq mktemp:coreutils proot-distro:proot-distro; do
+for requirement in python3:python gh:gh curl:curl jq:jq sha256sum:coreutils proot-distro:proot-distro; do
   if ! command -v "${requirement%:*}" >/dev/null; then
     missing_packages+=("${requirement#*:}")
   fi
@@ -42,10 +45,6 @@ if [[ -z "$SOURCE_SHA" ]]; then
 fi
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Canonical source SHA could not be verified.'; exit 3; }
 RELEASE="$ROOT_DIR/releases/$SOURCE_SHA"
-STAGE="$ROOT_DIR/releases/.staging-$SOURCE_SHA-$$"
-mkdir -p "$STAGE/Tools/Codespaces" "$STAGE/Tools/Turbo"
-cleanup() { rm -rf "$TEMP_DIR" "$STAGE"; }
-trap cleanup EXIT
 FILES=(
   Tools/Codespaces/termux_controller.sh
   Tools/Codespaces/termux_functions.sh
@@ -65,40 +64,65 @@ FILES=(
   Tools/Turbo/device_oauth_parse.py
   Tools/Turbo/wrangler_auth_diag.py
 )
-for FILE in "${FILES[@]}"; do
-  curl --fail --silent --show-error --retry 3 \
-    "https://raw.githubusercontent.com/$REPO/$SOURCE_SHA/$FILE" -o "$STAGE/$FILE"
-  test -s "$STAGE/$FILE"
-  case "$FILE" in
-    *.sh) bash -n "$STAGE/$FILE" ;;
-    *.py) python3 - "$STAGE/$FILE" <<'PY'
+verified_release() (
+  [[ -d "$RELEASE" && ! -L "$RELEASE" && -f "$RELEASE/CHECKSUMS" && ! -L "$RELEASE/CHECKSUMS" ]] || exit 1
+  builtin cd -- "$RELEASE"
+  [[ -f SOURCE_SHA && ! -L SOURCE_SHA && "$(cat SOURCE_SHA)" == "$SOURCE_SHA" ]] || exit 1
+  for FILE in "${FILES[@]}"; do
+    [[ -s "$FILE" && ! -L "$FILE" ]] || exit 1
+  done
+  sha256sum "${FILES[@]}" | cmp -s - CHECKSUMS
+)
+if ! verified_release; then
+  STAGE="$ROOT_DIR/releases/.staging-$SOURCE_SHA-$$"
+  mkdir -p "$STAGE/Tools/Codespaces" "$STAGE/Tools/Turbo"
+  cleanup() { rm -rf "$TEMP_DIR" "$STAGE"; }
+  trap cleanup EXIT
+  downloads=()
+  for FILE in "${FILES[@]}"; do
+    downloads+=("https://raw.githubusercontent.com/$REPO/$SOURCE_SHA/$FILE" -o "$STAGE/$FILE")
+  done
+  curl --parallel --parallel-max 4 --fail-early --fail --silent --show-error --retry 3 \
+    --proto '=https' --connect-timeout 15 --max-time 60 "${downloads[@]}"
+  for FILE in "${FILES[@]}"; do
+    test -s "$STAGE/$FILE"
+    case "$FILE" in
+      *.sh) bash -n "$STAGE/$FILE" ;;
+      *.py) python3 - "$STAGE/$FILE" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); compile(p.read_bytes(), str(p), 'exec')
 PY
-      ;;
-  esac
-  chmod 700 "$STAGE/$FILE"
-done
-printf '%s\n' "$SOURCE_SHA" > "$STAGE/SOURCE_SHA"
-if [[ -e "$RELEASE" ]]; then
-  # Never mutate an installed immutable release in place.
-  for FILE in "${FILES[@]}"; do
-    cmp -s "$STAGE/$FILE" "$RELEASE/$FILE" || { echo 'Installed release differs; preserved for review.'; exit 4; }
+        ;;
+    esac
+    chmod 700 "$STAGE/$FILE"
   done
-  rm -rf "$STAGE"
-else
-  mv "$STAGE" "$RELEASE"
+  printf '%s\n' "$SOURCE_SHA" > "$STAGE/SOURCE_SHA"
+  (builtin cd -- "$STAGE" && sha256sum "${FILES[@]}" > CHECKSUMS)
+  if [[ -e "$RELEASE" || -L "$RELEASE" ]]; then
+    # Earlier releases have no checksum receipt. Verify by exact comparison.
+    [[ -d "$RELEASE" && ! -L "$RELEASE" ]] || exit 4
+    for FILE in SOURCE_SHA "${FILES[@]}"; do
+      [[ ! -L "$RELEASE/$FILE" ]] && cmp -s "$STAGE/$FILE" "$RELEASE/$FILE" \
+        || { echo 'Installed release differs; preserved for review.'; exit 4; }
+    done
+  else
+    mv "$STAGE" "$RELEASE"
+  fi
 fi
-ln -s "$RELEASE" "$ROOT_DIR/.current-$$"
-mv -Tf "$ROOT_DIR/.current-$$" "$ROOT_DIR/current"
+if [[ "$(readlink "$ROOT_DIR/current")" != "$RELEASE" ]]; then
+  ln -s "$RELEASE" "$ROOT_DIR/.current-$$"
+  mv -Tf "$ROOT_DIR/.current-$$" "$ROOT_DIR/current"
+fi
 python3 - <<'PY'
 from pathlib import Path
 import os,tempfile,time
 rc=Path.home()/'.bashrc'
 line='source "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_functions.sh"'
 old=rc.read_text() if rc.exists() else ''
-if line not in old.splitlines():
-    if rc.is_symlink(): raise SystemExit('Symlinked .bashrc preserved; add the printed source line manually.')
+if line not in old.splitlines() and rc.is_symlink():
+    print('Add this line to your shell startup file to load the shortcuts in new Termux sessions:')
+    print(line)
+elif line not in old.splitlines():
     backup=Path.home()/'.config/aaris-ai/repos/1476186335/install-backups'
     backup.mkdir(parents=True,exist_ok=True,mode=0o700)
     if rc.exists():
@@ -111,5 +135,5 @@ if line not in old.splitlines():
         f.flush();os.fsync(f.fileno())
     os.chmod(name,mode);os.replace(name,rc)
 PY
-printf '%s\n' '✅ CF / MAIN / CD commands install हो गए। Accounts अभी नहीं बदले गए।'
-printf '%s\n' 'अब चलाएँ: source "$HOME/.bashrc"' 'क्रम: CF → MAIN → CD' 'Main चयन: MAIN [OWNER/REPO] [BRANCH]' 'स्थिति: CD --status'
+printf '%s\n' '✅ CF / MAIN / CD commands तैयार हैं।' \
+  'Cloudflare के लिए CF, Codespace के लिए CD। Project repo बदलने के लिए MAIN OWNER/REPO [BRANCH]।'

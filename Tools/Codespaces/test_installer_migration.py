@@ -77,26 +77,29 @@ raise SystemExit('Unexpected GitHub account operation in installation/status tes
         self.write_tool('curl', """
 import json, os, pathlib, re, sys
 args=sys.argv[1:]
-url=next(value for value in args if value.startswith('https://'))
-target=pathlib.Path(args[args.index('-o')+1])
-with open(os.environ['TEST_COMMAND_LOG'], 'a') as output:
-    output.write(json.dumps({'tool':'curl', 'url':url})+'\\n')
 repo='sundamunda299-rok/Unity-Game-Aris'
-if url=='https://api.github.com/repos/'+repo:
-    target.write_text(json.dumps({'id':int(os.environ.get('TEST_REPOSITORY_ID','1476186335')),
-        'owner':{'id':362433507}, 'full_name':repo}))
-elif url=='https://api.github.com/repos/'+repo+'/git/ref/heads/main':
-    target.write_text(json.dumps({'object':{'sha':os.environ['TEST_SOURCE_SHA']}}))
-elif url=='https://raw.githubusercontent.com/'+repo+'/main/Tools/Codespaces/install_termux_commands.sh':
-    target.write_bytes((pathlib.Path(os.environ['TEST_SOURCE_ROOT'])/'Tools/Codespaces/install_termux_commands.sh').read_bytes())
-else:
-    prefix='https://raw.githubusercontent.com/'+repo+'/'+os.environ['TEST_SOURCE_SHA']+'/'
-    if not url.startswith(prefix): raise SystemExit('Unexpected canonical download destination')
-    relative=url[len(prefix):]
-    if not re.fullmatch(r'Tools/(Codespaces|Turbo)/[A-Za-z0-9_]+\\.(py|sh)',relative):
-        raise SystemExit('Unexpected runtime path')
-    if relative==os.environ.get('TEST_FAIL_DOWNLOAD'): raise SystemExit(22)
-    target.write_bytes((pathlib.Path(os.environ['TEST_SOURCE_ROOT'])/relative).read_bytes())
+def fetch(url, target):
+    with open(os.environ['TEST_COMMAND_LOG'], 'a') as output:
+        output.write(json.dumps({'tool':'curl', 'url':url, 'parallel':'--parallel' in args})+'\\n')
+    if url=='https://api.github.com/repos/'+repo:
+        target.write_text(json.dumps({'id':int(os.environ.get('TEST_REPOSITORY_ID','1476186335')),
+            'owner':{'id':362433507}, 'full_name':repo}))
+    elif url=='https://api.github.com/repos/'+repo+'/git/ref/heads/main':
+        target.write_text(json.dumps({'object':{'sha':os.environ['TEST_SOURCE_SHA']}}))
+    elif url=='https://raw.githubusercontent.com/'+repo+'/main/Tools/Codespaces/install_termux_commands.sh':
+        target.write_bytes((pathlib.Path(os.environ['TEST_SOURCE_ROOT'])/'Tools/Codespaces/install_termux_commands.sh').read_bytes())
+    else:
+        prefix='https://raw.githubusercontent.com/'+repo+'/'+os.environ['TEST_SOURCE_SHA']+'/'
+        if not url.startswith(prefix): raise SystemExit('Unexpected canonical download destination')
+        relative=url[len(prefix):]
+        if not re.fullmatch(r'Tools/(Codespaces|Turbo)/[A-Za-z0-9_]+\\.(py|sh)',relative):
+            raise SystemExit('Unexpected runtime path')
+        if relative==os.environ.get('TEST_FAIL_DOWNLOAD'): raise SystemExit(22)
+        target.write_bytes((pathlib.Path(os.environ['TEST_SOURCE_ROOT'])/relative).read_bytes())
+for i, arg in enumerate(args):
+    if arg.startswith('https://'):
+        assert args[i+1] == '-o'
+        fetch(arg, pathlib.Path(args[i+2]))
 """)
 
     def tearDown(self):
@@ -163,9 +166,12 @@ builtin cd
         self.assertEqual(self.install().returncode, 0)
         controller = self.runtime / 'releases' / SHA / 'Tools/Codespaces/switch_controller.py'
         before = (controller.stat().st_ino, controller.read_bytes())
+        prior_commands = len(self.commands())
         repeated = self.install()
         self.assertEqual(repeated.returncode, 0, repeated.stdout + repeated.stderr)
         self.assertEqual((controller.stat().st_ino, controller.read_bytes()), before)
+        self.assertTrue(all(call['url'].startswith('https://api.github.com/')
+                            for call in self.commands()[prior_commands:]))
         self.assertEqual((self.home / '.bashrc').read_text().splitlines().count(SOURCE_LINE), 1)
         self.assertEqual(len(list((self.home / '.config/aaris-ai/repos/1476186335/install-backups').iterdir())), 1)
         self.assert_old_state_preserved()
@@ -195,6 +201,27 @@ builtin cd
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(any(call['tool'] == 'pkg' for call in self.commands()))
+        self.assertTrue(all(call['parallel'] for call in self.commands()
+                            if call.get('url', '').startswith('https://raw.githubusercontent.com/')))
+
+    def test_install_from_inside_proot_stops_without_downloads(self):
+        result = self.install(PD_CONTAINER='fixture')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('Android Termux', result.stdout)
+        self.assertEqual(self.commands(), [])
+        self.assert_old_state_preserved()
+
+    def test_documented_single_paste_loads_shortcuts_and_launches_installed_controller(self):
+        guide = (ROOT / 'Docs/TERMUX_ACCOUNT_SWITCH.md').read_text()
+        block = guide.split('```bash\n', 1)[1].split('```', 1)[0]
+        self.assertTrue(block.rstrip().endswith('/termux_controller.sh" cf'))
+        commands = block.rstrip() + ' --status\n' + 'declare -F CF MAIN CD >/dev/null\n'
+        result = subprocess.run(['bash', '--noprofile', '--norc', '-ic', commands],
+                                env=self.environment, text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('"canonical": "' + REPOSITORY + '"', result.stdout)
+        self.assertNotIn('OLD_FUNCTION_INVOKED', result.stdout)
+        self.assert_old_state_preserved()
 
     def test_common_switch_lock_blocks_installation_before_downloads(self):
         lock = self.home / '.config/aaris-ai/switch.lock'

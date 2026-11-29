@@ -189,6 +189,21 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("GH_TOKEN", env)
         self.assertNotIn("GH_ENTERPRISE_TOKEN", env)
 
+    def test_github_web_login_has_a_writable_profile_local_git_config(self):
+        profile = self.base / "github-profile"
+        self.c.github_user = Mock(return_value={"id": control.OWNER_ID, "login": control.DEFAULT_MAIN.owner})
+        def login(args, *, env, interactive):
+            self.assertTrue(interactive)
+            self.assertEqual(Path(env["GIT_CONFIG_GLOBAL"]), profile / "gitconfig")
+            subprocess.run(["git", "config", "--global", "credential.helper", "test-fixture"],
+                           env=env, check=True, capture_output=True)
+            return 0, ""
+        self.c.runner.run = Mock(side_effect=login)
+        with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": "/dev/null"}):
+            self.c.auth(profile, owner=control.DEFAULT_MAIN.owner, fresh=True)
+        self.assertIn("test-fixture", (profile / "gitconfig").read_text())
+        self.assertEqual((profile / "gitconfig").stat().st_mode & 0o777, 0o600)
+
     def test_authenticated_redirect_is_not_followed(self):
         handler = control.NoRedirect()
         request = control.urllib.request.Request(OLD, headers={"Authorization": "Bearer private"})
@@ -204,15 +219,113 @@ class ControllerTests(unittest.TestCase):
         (directory / "linux_deploy.private.log").write_text(
             "AARIS_CF_DEPLOY_PREFLIGHT_PASSED\nAARIS_CF_BROWSER_LOGIN_FAILED\n")
         with patch.dict(os.environ, {"AARIS_CF_RUNNER_STATE": str(self.base / "runner")}):
-            self.assertTrue(self.c.can_upgrade_failed_cf_login(old_sha))
+            self.assertTrue(self.c.can_upgrade_cf_preparation(old_sha))
             control.atomic_json(directory / "phase.json", {"state": "DEPLOY_REQUESTED"})
-            self.assertFalse(self.c.can_upgrade_failed_cf_login(old_sha))
+            self.assertFalse(self.c.can_upgrade_cf_preparation(old_sha))
             (directory / "phase.json").unlink()
             self.c.installed_sha = Mock(return_value=SHA)
             self.c.resume_pinned_runtime("cf", False)
         self.assertEqual(self.c.op["id"], TXN)
         self.assertEqual(self.c.op["source_sha"], old_sha)
         self.assertEqual(self.c.op["runtime_sha"], SHA)
+
+    def test_upgrade_recovers_pre_deploy_guest_failure_of_previous_speed_release(self):
+        old_sha = "69bdf4b44017dad0aa8944802f5b799a9ea3fb2a"
+        self.c.op.update(source_sha=old_sha, phase="CF_PREPARE", status="PAUSED",
+                         last_error="CF_PREPARATION_FAILED", cf_preparation_started=True)
+        directory = self.base / "runner" / "operations" / TXN
+        directory.mkdir(parents=True)
+        (directory / "linux_packages.private.log").write_text("fixture shell unavailable")
+        with patch.dict(os.environ, {"AARIS_CF_RUNNER_STATE": str(self.base / "runner")}):
+            self.assertTrue(self.c.can_upgrade_cf_preparation(old_sha))
+            control.atomic_json(directory / "result.json", {"state": "CF_DEPLOYED_DO_PROBE_PENDING"})
+            self.assertFalse(self.c.can_upgrade_cf_preparation(old_sha))
+
+    def test_resuming_completed_runner_requires_fresh_authenticated_probe_without_deploy(self):
+        receipt = {"state": "CF_DEPLOYED_DO_PROBE_PENDING", "operation_id": TXN,
+                   "source_sha": SHA, "account_id": "f" * 32, "broker_url": NEW}
+        control.atomic_json(self.c.base / "operations" / TXN / "cf-candidate.json", receipt)
+        self.c.verify_broker_candidate = Mock()
+        self.c.runner.run = Mock(side_effect=AssertionError("Runner already completed"))
+        self.c.cf_prepare()
+        self.c.verify_broker_candidate.assert_called_once_with(receipt)
+        self.c.runner.run.assert_not_called()
+        self.assertEqual(self.c.op["candidate"], receipt)
+
+    def test_saved_deployment_for_other_source_is_never_accepted(self):
+        wrong = {"state": "CF_DEPLOYED_DO_PROBE_PENDING", "operation_id": TXN,
+                 "source_sha": "c" * 40, "account_id": "f" * 32, "broker_url": NEW}
+        control.atomic_json(self.c.base / "operations" / TXN / "cf-candidate.json", wrong)
+        self.c.verify_broker_candidate = Mock()
+        with self.assertRaisesRegex(control.SetupError, "CF_PREPARATION_RECEIPT_MISMATCH"):
+            self.c.cf_prepare()
+        self.c.verify_broker_candidate.assert_not_called()
+
+    def test_login_failure_reports_fixed_reason_without_private_output(self):
+        self.c.runner.run = Mock(return_value=(1, "PRIVATE_TEST_SENTINEL\n"
+            "AARIS_CF_LOGIN_CODE_EXPIRED\nAARIS_CF_LINUX_DEPLOY_FAILED\n"))
+        with self.assertRaisesRegex(control.SetupError, "CF_LOGIN_CODE_EXPIRED") as raised:
+            self.c.cf_prepare()
+        self.c.reporter.error(raised.exception)
+        self.assertIn("failed_step=AARIS_CF_LOGIN_CODE_EXPIRED", self.output.getvalue())
+        self.assertNotIn("PRIVATE_TEST_SENTINEL", self.output.getvalue())
+
+    def test_cf_cli_ctrl_c_keeps_operation_keys_for_same_command(self):
+        self.c.installed_sha = Mock(return_value=SHA)
+        self.c.op["cf_preparation_started"] = True
+        self.c.save()
+        private_before = self.c.credentials()
+        self.c.do_cf = Mock(side_effect=control.Cancelled(signal.SIGINT))
+        self.c.gh = Mock(side_effect=AssertionError("Pause cannot cancel a remote process"))
+        with patch.object(control, "Controller", return_value=self.c):
+            self.assertEqual(control.main(["cf"]), 130)
+        self.assertIn("CF चलाएँ", self.output.getvalue())
+        self.assertEqual(self.c.credentials(), private_before)
+        resumed = control.Controller(self.c.base, control.Reporter(self.output))
+        try:
+            resumed.load_operation("cf")
+            self.assertEqual(resumed.op["id"], TXN)
+            self.assertEqual(resumed.op["status"], "PAUSED")
+            self.assertTrue(resumed.op["cf_preparation_started"])
+        finally:
+            resumed.close()
+
+    def test_network_retry_keeps_saved_github_login_and_skips_another_browser_prompt(self):
+        profile = self.base / "github-profile"
+        self.c.gh = Mock(return_value=(1, "dial tcp: lookup api.github.com: no such host"))
+        self.c.runner.run = Mock()
+        with self.assertRaisesRegex(control.SetupError, "GITHUB_LOGIN_NETWORK_RETRY"):
+            self.c.auth(profile)
+        self.c.runner.run.assert_not_called()
+
+    def test_cd_resume_reuses_the_login_already_cached_for_that_operation(self):
+        self.c.op["command"] = "codespace"
+        profile = self.c.base / "operations" / TXN / "github-staging"
+        profile.mkdir()
+        (profile / "hosts.yml").write_text("test-owner-profile")
+        self.c.auth = Mock(return_value="hosting-owner")
+        self.c.machines = Mock(return_value=[{"name": "exact-machine", "state": "Available"}])
+        self.c.select_host()
+        self.c.auth.assert_called_once_with(profile, fresh=False)
+        self.assertEqual(self.c.op["machine"], "exact-machine")
+
+    def test_interrupted_workflow_discovery_stops_with_receipt_and_never_dispatches_again(self):
+        self.c.op.update(dispatch_sent=True, machine="existing-machine")
+        self.c.stage_credential = Mock()
+        self.c.find_run = Mock(return_value=None)
+        self.c.gh = Mock(side_effect=AssertionError("A second workflow would duplicate the transaction"))
+        with patch.object(control.time, "sleep") as sleep:
+            with self.assertRaisesRegex(control.SetupError, "WORKFLOW_DISPATCH_OUTCOME_UNCONFIRMED"):
+                self.c.prepare_agent(NEW)
+        self.assertEqual(sleep.call_count, 7)
+        self.assertTrue(self.c.op["dispatch_sent"])
+        self.c.gh.assert_not_called()
+
+    def test_matching_published_broker_is_not_written_again(self):
+        self.c.read_broker_variable = Mock(return_value=NEW)
+        self.c.gh = Mock()
+        self.c.set_broker_variable(NEW, desired=True)
+        self.c.gh.assert_not_called()
 
     def test_first_cf_saves_verified_broker_before_github_sign_in(self):
         self.c.op["candidate"] = {"broker_url": NEW, "account_id": "f" * 32}

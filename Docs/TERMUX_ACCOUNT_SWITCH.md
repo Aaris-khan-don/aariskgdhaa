@@ -5,63 +5,53 @@ The default project repository is **sundamunda299-rok/Unity-Game-Aris**, branch
 **362433507**. The Termux installer and signed bootstrap verify these
 identities for the reviewed runtime.
 
-On a phone with newly installed commands, run:
-
-```bash
-CF
-MAIN
-CD
-CD --status
-```
-
-Run each command after the previous one returns. In the Cloudflare approval,
-use the account for the Worker. In the GitHub approvals, use the project
-owner for `MAIN` and the desired Codespace owner for `CD`. GitHub may reuse an
-already verified login for `MAIN`. Start `CD` to choose or create the Codespace
-and provision Unity. `MAIN --status` shows the saved project on the phone.
+The setup block below installs the commands and starts or resumes `CF`. In the
+Cloudflare approval, use the account for the Worker. Run `CD` when adding or
+switching a Codespace. Its GitHub prompts identify the hosting account and,
+when required, the saved project owner. Use `MAIN OWNER/REPO [BRANCH]` when you
+want to change the project selection.
 
 The current runtime uses Worker **aaris-turbo-unity-game-aris**. The phone
 stores its state and releases under repository ID **1476186335** and
 shares the retained-inode switch lock with earlier installations. Review
 [AGENTS.md](../AGENTS.md) for preservation and recovery instructions.
 
-## Install the commands once in Android Termux
+## Install or update and start CF
 
-Run this block after this implementation is available on canonical `main`:
+Paste this block once in Bash in **Android Termux**. If you are in the Linux
+guest at a `root@localhost` prompt, run `exit` first.
 
 ```bash
 (
   set -e
   command -v curl >/dev/null || pkg install -y curl coreutils
-  AARIS_INSTALLER_PATH="$(mktemp "${TMPDIR:-$PREFIX/tmp}/aaris-install.XXXXXXXX")"
-  trap 'rm -f -- "$AARIS_INSTALLER_PATH"' EXIT
-  curl -fsSL --retry 3 \
+  aaris_installer="$(mktemp "${TMPDIR:-$PREFIX/tmp}/aaris-install.XXXXXXXX")"
+  trap 'rm -f -- "$aaris_installer"' EXIT
+  curl -fsS --proto '=https' --retry 3 \
     https://raw.githubusercontent.com/sundamunda299-rok/Unity-Game-Aris/main/Tools/Codespaces/install_termux_commands.sh \
-    -o "$AARIS_INSTALLER_PATH"
-  bash -n "$AARIS_INSTALLER_PATH"
-  bash "$AARIS_INSTALLER_PATH"
-) && source "$HOME/.bashrc"
+    -o "$aaris_installer"
+  bash -n "$aaris_installer"
+  bash "$aaris_installer"
+) && source "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_functions.sh" &&
+  bash "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_controller.sh" cf
 ```
 
-The installer downloads a named set of scripts from one resolved canonical
-commit, validates shell/Python syntax, records `SOURCE_SHA`, and switches its
-`current` link only after the release is complete. It adds the interactive
-functions to `.bashrc` once and keeps a private backup before editing that
-file. A symlinked `.bashrc` is preserved and requires the printed source line
-to be added manually. Installing the commands does not change an account,
-deploy a Worker or prove a Codespace is ready.
+The installer downloads the scripts from one canonical commit with up to four
+concurrent transfers, validates their shell and Python syntax, and switches
+`current` after the release is complete. It reuses a release whose saved
+checksums match. It adds the interactive functions to `.bashrc` once and
+keeps a private backup before editing it. The paste block loads the functions
+directly, so it also works with a symlinked `.bashrc`.
 
 Termux dependencies include Python, GitHub CLI, curl, jq, coreutils,
 util-linux and proot-distro. The first `CCF` also prepares a reusable PRoot
 Linux guest for Cloudflare tooling. This initial Linux/package download can
-take time and phone storage; it does not require an already-running
-Codespace. Subsequent invocations reuse the guest, Node and the pinned
-Wrangler executable. The same source revision also reuses its verified Worker
-files and dry-run result. The command installer checks for missing Termux
-packages before calling the package manager. The phone can present the device
-approval link even when Wrangler gives the Cloudflare URL and code on
-separate lines. A confirmed transient network failure before the approval
-code can retry once inside the same operation.
+take time and phone storage. Later invocations reuse the guest packages, Node
+and the pinned Wrangler executable. CF presents the Cloudflare device approval
+before downloading the Worker scripts or running the dry run. It reuses
+verified files and preflight for the same source revision. If Android cannot
+open the browser, open the fresh link shown in Termux in Chrome. A transient
+network failure before a code appears gets one retry within the same operation.
 
 ## Everyday commands
 
@@ -69,7 +59,7 @@ code can retry once inside the same operation.
 | --- | --- |
 | `CCF` | Start a Cloudflare account switch, or resume its unfinished operation. |
 | `CF` or `cf` | Exactly the same controller as `CCF`. |
-| `MAIN [OWNER/REPO] [BRANCH]` | Verify and save the project GitHub repository and branch. |
+| `MAIN [OWNER/REPO] [BRANCH]` | Verify or change the saved project GitHub repository and branch. |
 | `MAIN --status` | Show the saved project selection locally. |
 | `CD` | Start a Codespace hosting-account selection and full setup, or resume its unfinished operation. |
 | `CD --resume` | Resume a pending Codespace operation, or reuse the saved current hosting profile. |
@@ -329,12 +319,13 @@ A rebuilt machine must still revalidate its current environment,
 bridge, license and runtime; persistence is not a claim of a tested live
 rebuild or transferable Unity authorization.
 
-Ctrl+C stops the phone's current operation/monitor and performs scoped
-cleanup where the outcome is known. Detached provisioning and login can
-survive a phone disconnect. If a remote commit may already have happened,
-the controller retains the receipt and reconciles it instead of claiming
-an instant rollback. After a confirmed connection commit, stopping the
-phone monitor does not undo the verified connection.
+Ctrl+C stops the phone monitor and saves its operation. Run the same `CF`
+or `CD` command to resume. Detached provisioning can continue during the
+pause. The controller reuses the same operation, approved profile and
+verified setup, and can resume an interrupted Node download. It checks the
+original deployment or workflow before taking another action if a remote
+reply was lost. A Cloudflare approval code may expire while the phone is
+paused. The next CF issues a fresh code if authorization is still needed.
 
 `CD --status` reads the recorded result and attempts a remote status query.
 It is not a second installer. If the remote query fails, its last saved
@@ -357,11 +348,11 @@ in the owner's phone login flow, outside that box. Share the safe box for
 diagnosis; do not paste private logs or authorization links into chat,
 GitHub Issues, public Actions logs or commits.
 
-The upgrade can resume an original, paused CF operation that recorded a
-successful preflight and a failed device login before it attempted to
-change the Worker. It uses the new local runner with the saved operation
-ID and pinned Worker source. Later stages continue with their pinned
-runtime.
+The upgrade resumes supported older CF operations that stopped during guest
+package setup or device login. It uses the new local runner with the original
+operation ID and pinned Worker source. When a receipt confirms deployment and
+secret staging, the controller tries a fresh authenticated broker check before
+publishing the connection.
 
 An uncertain workflow dispatch or remote commit is reconciled using its
 operation ID before another request. Optional cleanup has its own pending

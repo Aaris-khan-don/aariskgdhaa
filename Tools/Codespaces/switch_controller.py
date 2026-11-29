@@ -42,21 +42,41 @@ MACHINE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{2,119}\Z")
 SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 OP_RE = re.compile(r"[0-9a-f]{32}\Z")
 ROOT = Path(__file__).resolve().parent
+CF_PREPARATION_RELEASES = {
+    "2c81c2853955ee47a6b26414c7ab0d277665a100",
+    "69bdf4b44017dad0aa8944802f5b799a9ea3fb2a",
+}
+CF_FAILURES = {
+    "AARIS_CF_LOGIN_ACCESS_DENIED": "CF_LOGIN_ACCESS_DENIED",
+    "AARIS_CF_LOGIN_CODE_EXPIRED": "CF_LOGIN_CODE_EXPIRED",
+    "AARIS_CF_LOGIN_CONNECTION_FAILED": "CF_LOGIN_CONNECTION_FAILED",
+    "AARIS_CF_LOGIN_PROVIDER_REJECTED": "CF_LOGIN_PROVIDER_REJECTED",
+    "AARIS_CF_LOGIN_APPROVAL_UNCONFIRMED": "CF_LOGIN_APPROVAL_UNCONFIRMED",
+    "AARIS_CF_LINUX_GUEST_SHELL_UNAVAILABLE": "CF_LINUX_GUEST_SHELL_UNAVAILABLE",
+    "AARIS_CF_LINUX_PACKAGE_DISK_FULL": "CF_LINUX_PACKAGE_DISK_FULL",
+    "AARIS_CF_LINUX_PACKAGE_DPKG_INTERRUPTED": "CF_LINUX_PACKAGE_DPKG_INTERRUPTED",
+    "AARIS_CF_LINUX_PACKAGE_LOCKED": "CF_LINUX_PACKAGE_LOCKED",
+    "AARIS_CF_LINUX_PACKAGE_NETWORK_FAILED": "CF_LINUX_PACKAGE_NETWORK_FAILED",
+    "AARIS_CF_NODE_ARCHIVE_FETCH_FAILED": "CF_NODE_DOWNLOAD_FAILED",
+    "AARIS_CF_TERMUX_REQUIRED": "RUN_IN_ANDROID_TERMUX",
+    "AARIS_CF_DEPLOY_OUTCOME_UNKNOWN_RETRY_STATUS": "CF_DEPLOY_OUTCOME_UNCONFIRMED",
+}
 CF_EVENT_STAGES = {
     "LINUX_RUNNER_PACKAGE_INSTALL", "RUNNER_CAPABILITIES", "LINUX_RUNNER_INSTALL",
-    "LINUX_PACKAGES", "LINUX_RUNNER_VERIFY", "LINUX_DEPLOY", "NODE_VERIFY",
+    "LINUX_PACKAGES", "LINUX_PACKAGES_RECOVER", "LINUX_RUNNER_VERIFY", "LINUX_DEPLOY",
+    "NODE_VERIFY", "NODE_ARCHIVE_FETCH",
     "WRANGLER_PREPARE", "WRANGLER_VERIFY", "BROWSER_LOGIN", "IDENTITY_VERIFY", "DEPLOY_PREFLIGHT",
+    "LINUX_GUEST_RECOVERY",
     "DEPLOY", "SECRET_NAMES_VERIFY", "WATCH_KEY_INSTALL", "PROBE_KEY_INSTALL",
 }
 CF_EVENTS = {"AARIS_CF_" + stage + "_" + outcome for stage in CF_EVENT_STAGES
              for outcome in ("STARTED", "PASSED", "FAILED")} | {
-    "AARIS_CF_" + name for name in ("DOWNLOAD_RETRY", "NODE_DOWNLOAD_STARTED",
-    "NODE_SHA256_VERIFIED", "WRANGLER_CACHE_REUSED", "WORKER_PREFLIGHT_REUSED",
-    "HTTPS_PROPAGATION_PENDING", "EXISTING_WATCH_KEY_PRESERVED",
-    "LOGIN_CONNECTION_RETRY", "LOGIN_CONNECTION_FAILED", "LOGIN_PROVIDER_REJECTED",
-    "LOGIN_APPROVAL_UNCONFIRMED",
+    "AARIS_CF_" + name for name in ("DOWNLOAD_RETRY", "NODE_DOWNLOAD_STARTED", "NODE_DOWNLOAD_RESUMING",
+    "NODE_SHA256_VERIFIED", "WRANGLER_CACHE_REUSED", "WORKER_PREFLIGHT_REUSED", "LINUX_PACKAGES_CACHE_REUSED",
+    "HTTPS_PROPAGATION_PENDING", "API_READ_RETRY", "EXISTING_WATCH_KEY_PRESERVED",
+    "LOGIN_CONNECTION_RETRY",
     "DEPLOYED_AUTHENTICATED_STORAGE_CHECK_REQUIRED", "OPEN_OFFICIAL_URL_MANUALLY",
-    "PROFILE_SELECTED", "LOCAL_ABORT_RECEIPTS_PRESERVED")}
+    "PROFILE_SELECTED", "LOCAL_ABORT_RECEIPTS_PRESERVED")} | CF_FAILURES.keys()
 BOOTSTRAP_ERRORS = frozenset("""
 TURBO_BROKER_UPGRADE_REQUIRED_RUN_CCF TURBO_CANDIDATE_CREDENTIAL_INVALID
 TURBO_CANDIDATE_CREDENTIAL_MISSING TURBO_CANDIDATE_EXPIRY_INVALID
@@ -337,6 +357,7 @@ class Controller:
         env["GH_CONFIG_DIR"] = str(profile)
         env["GH_HOST"] = "github.com"
         env["GH_PROMPT_DISABLED"] = "1"
+        env["GH_NO_UPDATE_NOTIFIER"] = "1"
         return env
 
     def gh(self, args, profile=None, **kwargs):
@@ -355,6 +376,9 @@ class Controller:
     def github_user(self, profile):
         rc, out = self.gh(["api", "user"], profile, check=False)
         if rc:
+            if re.search(r"no such host|could not resolve|timed out|timeout|network is unreachable|"
+                         r"connection (?:refused|reset)|HTTP (?:429|50[0-4])", out, re.I):
+                raise SetupError("GITHUB_LOGIN_NETWORK_RETRY", rc=rc)
             return {}
         try:
             user = json.loads(out)
@@ -371,6 +395,15 @@ class Controller:
             self.reporter.note("GitHub browser में " + (owner or "चुने हुए Codespace hosting account") + " से login करें।")
             env = self.profile_env(profile)
             env.pop("GH_PROMPT_DISABLED", None)
+            # gh may configure its Git credential helper after saving the
+            # login. Give that write a real private file, even after a prior
+            # installer exported GIT_CONFIG_GLOBAL=/dev/null.
+            git_config = profile / "gitconfig"
+            if git_config.is_symlink() or (git_config.exists() and not git_config.is_file()):
+                raise SetupError("UNSAFE_GITHUB_PROFILE_GIT_CONFIG")
+            fd = os.open(git_config, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            os.close(fd)
+            env["GIT_CONFIG_GLOBAL"] = str(git_config)
             self.runner.run(["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w",
                              "-s", "repo,workflow" if owner else "codespace,repo"], env=env, interactive=True)
             user = self.github_user(profile)
@@ -488,10 +521,10 @@ class Controller:
                 return value
         raise SetupError("IMMUTABLE_RELEASE_RECEIPT_MISSING_RUN_INSTALLER")
 
-    def can_upgrade_failed_cf_login(self, runtime):
-        # This release reads the original controller's pre-deploy journal.
-        # Keep the Worker source pinned while using the faster local toolchain.
-        if (runtime != "2c81c2853955ee47a6b26414c7ab0d277665a100"
+    def can_upgrade_cf_preparation(self, runtime):
+        # These releases journal before every Cloudflare write. Only migrate
+        # a proven failure before account pinning, with the Worker SHA intact.
+        if (runtime not in CF_PREPARATION_RELEASES
                 or self.op.get("command") != "cf" or self.op.get("phase") != "CF_PREPARE"
                 or self.op.get("status") != "PAUSED" or self.op.get("last_error") != "CF_PREPARATION_FAILED"
                 or not self.op.get("cf_preparation_started")
@@ -501,19 +534,22 @@ class Controller:
                      Path.home() / ".local/share/aaris-cf-runner/repos/1476186335")
         directory = state / "operations" / self.op["id"]
         phone = self.base / "operations" / self.op["id"]
-        if ((phone / "cf-candidate.json").exists()
-                or any((directory / name).exists() for name in ("phase.json", "result.json", "account.json", "abort.json"))):
+        if (os.path.lexists(phone / "cf-candidate.json")
+                or any(os.path.lexists(directory / name) for name in ("phase.json", "result.json", "account.json", "abort.json"))):
             return False
         try:
+            deploy_log = directory / "linux_deploy.private.log"
+            if not os.path.lexists(deploy_log):
+                return (not os.path.lexists(directory / "plan.json")
+                        and (directory / "linux_packages.private.log").is_file())
             plan = read_json(directory / "plan.json")
             if (plan.get("source_sha") != self.op.get("source_sha")
                     or plan.get("operation_id") != self.op["id"]):
                 return False
-            events = set((directory / "linux_deploy.private.log").read_text(errors="replace").splitlines())
+            events = set(deploy_log.read_text(errors="replace").splitlines())
         except (OSError, ValueError, TypeError, AttributeError, SetupError):
             return False
-        return ({"AARIS_CF_DEPLOY_PREFLIGHT_PASSED", "AARIS_CF_BROWSER_LOGIN_FAILED"} <= events
-                and "AARIS_CF_DEPLOY_STARTED" not in events)
+        return "AARIS_CF_BROWSER_LOGIN_FAILED" in events and "AARIS_CF_DEPLOY_STARTED" not in events
 
     def resume_pinned_runtime(self, command, resume):
         source = self.op.get("runtime_sha") or self.op.get("source_sha")
@@ -522,7 +558,7 @@ class Controller:
         installed = self.installed_sha()
         if source == installed:
             return
-        if command == "cf" and self.can_upgrade_failed_cf_login(source):
+        if command == "cf" and self.can_upgrade_cf_preparation(source):
             self.op["runtime_sha"] = installed
             self.save()
             self.reporter.note("Cloudflare लॉगिन उसी रुके हुए रन में नए updater से फिर शुरू होगा।")
@@ -636,20 +672,28 @@ class Controller:
         # These two values are for the owner's phone ONLY, never Reporter.events.
         if line.startswith("AARIS_CF_AUTH_URL="):
             url = line.split("=", 1)[1]
-            if re.fullmatch(r"https://dash\.cloudflare\.com/oauth2/device(?:/verify)?(?:\?[A-Za-z0-9_=%&.-]+)?", url):
+            if re.fullmatch(r"https://dash\.cloudflare\.com/oauth2/device(?:/verify)?\?user_code=[A-Za-z0-9_-]{4,40}", url):
                 self.reporter.note("Cloudflare की official login link (इसे error box में न भेजें):\n" + url)
         elif line.startswith("AARIS_CF_AUTH_CODE="):
             code = line.split("=", 1)[1]
-            if re.fullmatch(r"[A-Za-z0-9-]{4,32}", code):
+            if re.fullmatch(r"[A-Za-z0-9_-]{4,40}", code):
                 self.reporter.note("Cloudflare device code: " + code)
         elif line in CF_EVENTS:
-            self.reporter.event(line, line, passed=line.endswith("_PASSED"))
+            if line == "AARIS_CF_OPEN_OFFICIAL_URL_MANUALLY":
+                self.reporter.note("ऊपर दी गई Cloudflare लिंक Chrome में खोलें।")
+            else:
+                self.reporter.event(line, line, passed=line.endswith(("_PASSED", "_REUSED")))
 
     def cf_prepare(self):
         if "candidate" in self.op:
             self.verify_broker_candidate(self.op["candidate"])
             return
         self.phase("CF_PREPARE", "Cloudflare login और deployment तैयार हो रहे हैं")
+        result_path = self.base / "operations" / self.op["id"] / "cf-candidate.json"
+        saved = read_json(result_path)
+        if saved.get("state") == "CF_DEPLOYED_DO_PROBE_PENDING":
+            self.accept_cf_candidate(saved)
+            return
         key_path = self.base / "cloudflare-watch.key"
         if not key_path.exists():
             fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -660,7 +704,6 @@ class Controller:
         key = key_path.read_text().strip()
         if not re.fullmatch(r"[0-9a-f]{64}", key):
             raise SetupError("INVALID_WATCH_KEY_FILE")
-        result_path = self.base / "operations" / self.op["id"] / "cf-candidate.json"
         args = ["bash", str(ROOT / "termux_cf_runner.sh"), "--operation", self.op["id"], "--source-sha", self.op["source_sha"],
                 "--watch-hash", hashlib.sha256(key.encode()).hexdigest(), "--probe-hash", hashlib.sha256(self.credentials()["probe_token"].encode()).hexdigest(), "--output", str(result_path)]
         if self.op.get("cf_account"):
@@ -669,7 +712,7 @@ class Controller:
             args += ["--resume"]
         self.op["cf_preparation_started"] = True
         self.save()
-        rc, _ = self.runner.run(args, check=False, on_line=self.runner_event)
+        rc, output = self.runner.run(args, check=False, on_line=self.runner_event)
         result = read_json(result_path)
         if rc == 42 and result.get("state") == "CF_ACCOUNT_SELECTION_REQUIRED":
             options = result.get("account_options", [])
@@ -685,10 +728,20 @@ class Controller:
             self.save()
             return self.cf_prepare()
         if rc:
-            state = result.get("state", "")
-            category = "CF_DEPLOY_OUTCOME_UNCONFIRMED" if "UNKNOWN" in str(state) or "UNCONFIRMED" in str(state) else "CF_PREPARATION_FAILED"
-            raise SetupError(category, rc=rc)
-        if result.get("operation_id") != self.op["id"] or result.get("source_sha") != self.op["source_sha"] or not BROKER_RE.fullmatch(result.get("broker_url", "")):
+            for line in reversed(output.splitlines()):
+                if line in CF_FAILURES:
+                    self.reporter.step = line
+                    raise SetupError(CF_FAILURES[line], rc=rc)
+            raise SetupError("CF_PREPARATION_FAILED", rc=rc)
+        self.accept_cf_candidate(result)
+
+    def accept_cf_candidate(self, result):
+        if (result.get("state") != "CF_DEPLOYED_DO_PROBE_PENDING"
+                or result.get("operation_id") != self.op["id"]
+                or result.get("source_sha") != self.op["source_sha"]
+                or not BROKER_RE.fullmatch(result.get("broker_url", ""))
+                or not re.fullmatch(r"[0-9a-f]{32}", result.get("account_id", ""))
+                or self.op.get("cf_account", result["account_id"]) != result["account_id"]):
             raise SetupError("CF_PREPARATION_RECEIPT_MISMATCH")
         self.verify_broker_candidate(result)
         self.op["candidate"] = result
@@ -718,7 +771,9 @@ class Controller:
         if self.op.get("hosting_profile") and self.op.get("hosting_login"):
             return
         profile = self.base / "operations" / self.op["id"] / "github-staging"
-        login = self.auth(profile, fresh=fresh)
+        # A new operation has an empty profile. If approval finished before
+        # interruption or a failed list, reuse that operation's own login.
+        login = self.auth(profile, fresh=fresh and not (profile / "hosts.yml").is_file())
         choices = self.machines(profile, login)
         machine = "new"
         if len(choices) == 1 and choices[0].get("state") == "Available":
@@ -843,14 +898,16 @@ except Exception:
                 "-f", "credential_secret=" + self.op["credential_secret"], "-f", "source_sha=" + self.op["source_sha"]], check=False)
             self.op["dispatch_exit"] = rc
             self.save()
-        delay = 1
-        while run_info is None:
-            self.reporter.note("⏳ उसी operation का GitHub run खोज रहे हैं; दूसरा bootstrap नहीं भेजा जाएगा।")
+        for delay in (1, 2, 4, 5, 5, 5, 5):
+            if run_info is not None:
+                break
+            self.reporter.note("⏳ उसी operation का GitHub run खोज रहे हैं।")
             time.sleep(delay)
-            delay = min(5, delay * 2)
             run_info = self.find_run()
-            if self.op.get("dispatch_exit", 0) and run_info is None:
-                raise SetupError("WORKFLOW_DISPATCH_OUTCOME_UNCONFIRMED", rc=self.op["dispatch_exit"])
+            if self.op.get("dispatch_exit", 0):
+                break
+        if run_info is None:
+            raise SetupError("WORKFLOW_DISPATCH_OUTCOME_UNCONFIRMED", rc=self.op.get("dispatch_exit") or 75)
         self.op["run_id"] = run_info["databaseId"]
         self.save()
         delay = 2
@@ -1002,6 +1059,8 @@ except Exception:
             self.save()
         elif before and before not in (self.op[original_key], broker):
             raise SetupError("BROKER_CHANGED_BY_ANOTHER_OPERATION")
+        if before == broker:
+            return
         rc, _ = self.gh(["variable", "set", variable, "-R", CANONICAL, "--body", broker], check=False)
         if rc:
             if self.read_broker_variable(variable) != broker:
@@ -1091,9 +1150,17 @@ except Exception:
             self.cleanup_secret()
             self.retry_cleanup()
             return
-        if not self.ensure_master(allow_login=False):
+        try:
+            owner_ready = self.ensure_master(allow_login=False)
+        except SetupError as error:
+            if (error.code not in ("GITHUB_LOGIN_NETWORK_RETRY", "NETWORK_RETRY_REQUIRED")
+                    and error.http not in (408, 429, 500, 502, 503, 504)):
+                raise
+            self.op["codespace_pending_reason"] = error.code
+            owner_ready = False
+        if not owner_ready:
             self.publish_connection(broker, pending=True, publish_remote=False)
-            self.phase("CF_READY_CODESPACE_PENDING", "Cloudflare सेव है। अब MAIN, फिर CD चलाएँ।", passed=True)
+            self.phase("CF_READY_CODESPACE_PENDING", "Cloudflare सेव है। Codespace जोड़ने के लिए CD चलाएँ।", passed=True)
             return
         self.remember_broker_variables()
         reachable = bool(self.op.get("machine") and self.op.get("remote_prepared")) or self.cf_existing_machine()
@@ -1375,6 +1442,18 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
         self.reporter.note(json.dumps(result, ensure_ascii=False, indent=2))
         return result
 
+    def pause(self):
+        self.runner.stop_owned()
+        if self.lock.fd is None or not self.op or self.op.get("status") in ("COMPLETE", "CANCELLED"):
+            return
+        self.validate_operation()
+        if not self.op.get("committed") and self.op.get("status") not in (
+                "RECONCILE_REQUIRED", "CANCEL_PENDING_RECONCILIATION"):
+            self.op["status"] = "PAUSED"
+            self.save()
+        command = "CF" if self.op["command"] == "cf" else "CD"
+        self.reporter.note(f"⏸️ प्रगति सेव है। इसी operation को जारी रखने के लिए {command} चलाएँ।")
+
     def cancel(self):
         if not self.op:
             return
@@ -1488,7 +1567,7 @@ def main(argv=None):
         for sig in previous:
             signal.signal(sig, signal.SIG_IGN)
         with contextlib.suppress(SetupError, OSError):
-            controller.cancel()
+            controller.pause()
         return 128 + exc.signum
     except SetupError as exc:
         if controller.op:

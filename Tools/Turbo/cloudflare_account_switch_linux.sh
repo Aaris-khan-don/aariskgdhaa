@@ -128,20 +128,35 @@ def json_document(raw, expected_type):
 
 def device_authorization(raw):
     clean = ANSI.sub('', raw)
-    for candidate in re.findall(r'https://dash\.cloudflare\.com/oauth2/device\?[^\s<>"\x1b]+', clean):
-        parsed = urllib.parse.urlsplit(candidate)
-        code = urllib.parse.parse_qs(parsed.query).get('user_code', [''])[0]
-        if parsed.hostname == 'dash.cloudflare.com' and re.fullmatch(r'[A-Za-z0-9-]{4,40}', code):
-            return 'https://dash.cloudflare.com/oauth2/device?user_code=' + urllib.parse.quote(code), code
-    # --browser=false can emit the official URL and code on separate lines.
+    prefilled = re.search(
+        r'https://dash\.cloudflare\.com(/oauth2/device(?:/verify)?)\?user_code='
+        r'([A-Za-z0-9_-]{4,40})(?=\s|$)', clean)
+    if prefilled:
+        path, code = prefilled.groups()
+        return 'https://dash.cloudflare.com' + path + '?user_code=' + code, code
     split_prompt = re.search(
-        r'^[ \t]*https://dash\.cloudflare\.com/oauth2/device[ \t]*\r?$'
-        r'\s+and enter the code:\s+([A-Za-z0-9-]{4,40})(?=[ \t]*\r?$)',
+        r'^[ \t]*https://dash\.cloudflare\.com(/oauth2/device(?:/verify)?)[ \t]*\r?$'
+        r'\s+and enter the code:\s+([A-Za-z0-9_-]{4,40})(?=[ \t]*\r?$)',
         clean, re.M | re.I)
     if split_prompt:
-        code = split_prompt.group(1)
-        return 'https://dash.cloudflare.com/oauth2/device?user_code=' + urllib.parse.quote(code), code
+        path, code = split_prompt.groups()
+        return 'https://dash.cloudflare.com' + path.lower() + '?user_code=' + code, code
     return None
+
+def login_failure(raw):
+    text = ANSI.sub('', raw)
+    if re.search(r'\b(?:access_denied|authorization was denied|user denied)\b', text, re.I):
+        return 'LOGIN_ACCESS_DENIED'
+    if re.search(r'\b(?:expired_token|device authorization timed out|authorization.*expired)\b', text, re.I):
+        return 'LOGIN_CODE_EXPIRED'
+    if device_authorization(raw):
+        return 'LOGIN_APPROVAL_UNCONFIRMED'
+    if re.search(
+            r'\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|UND_ERR_CONNECT_TIMEOUT)\b|'
+            r'\b(?:fetch failed|failed to fetch|could not resolve)\b|'
+            r'\b(?:HTTP|status(?: code)?)\s*[:= ]\s*(?:429|500|502|503|504)\b', text, re.I):
+        return 'LOGIN_CONNECTION_FAILED'
+    return 'LOGIN_PROVIDER_REJECTED'
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
@@ -195,9 +210,13 @@ class LinuxRunner:
         self.plan = {'operation_id': self.operation, 'source_sha': self.source,
                      'watch_hash': self.watch_hash, 'probe_hash': self.probe_hash}
         plan_path = self.op / 'plan.json'
-        if plan_path.exists() and json.loads(plan_path.read_text()) != self.plan:
-            raise RunnerError('OPERATION_INPUT_CHANGED', 24)
-        atomic_json(plan_path, self.plan)
+        if plan_path.is_symlink():
+            raise RunnerError('UNSAFE_RECEIPT_FILE', 20)
+        if plan_path.exists():
+            if json.loads(plan_path.read_text()) != self.plan:
+                raise RunnerError('OPERATION_INPUT_CHANGED', 24)
+        else:
+            atomic_json(plan_path, self.plan)
         self.child, self.tmp, self.broker_url = None, None, None
         self.resume = env.get('AARIS_CF_RESUME', '0') == '1'
         self.environment = dict(env)
@@ -279,8 +298,10 @@ class LinuxRunner:
                     captured.extend(chunk)
                     if len(captured) > 2 * 1024 * 1024:
                         del captured[:-1024 * 1024]
-                    if oauth:
-                        details = device_authorization(captured.decode('utf-8', 'replace'))
+                    if oauth and b'\n' in chunk:
+                        # Do not publish a partial code if the pipe splits it.
+                        complete = captured[:captured.rfind(b'\n') + 1]
+                        details = device_authorization(complete.decode('utf-8', 'replace'))
                         if details and details[1] not in seen_auth:
                             seen_auth.add(details[1])
                             # Phone-only, never included in shareable event tails.
@@ -303,21 +324,51 @@ class LinuxRunner:
         event(stage + '_PASSED')
         return captured.decode('utf-8', 'replace')
 
-    def download(self, url, target, expected=None):
+    def download(self, url, target):
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(url, timeout=45) as response, open(target, 'wb') as out:
                     if urllib.parse.urlsplit(response.url).scheme != 'https':
                         raise RunnerError('INSECURE_DOWNLOAD_REDIRECT', 26)
                     shutil.copyfileobj(response, out)
-                if expected and hashlib.sha256(Path(target).read_bytes()).hexdigest() != expected:
-                    raise RunnerError('DOWNLOAD_CHECKSUM_FAILED', 26)
                 return
             except (OSError, urllib.error.URLError):
                 if attempt == 2:
                     raise RunnerError('DOWNLOAD_NETWORK_FAILED', 23) from None
                 event('DOWNLOAD_RETRY')
                 time.sleep(2 ** (attempt + 1))
+
+    def node_archive(self, name, checksum):
+        archive = self.base / (name + '.tar.gz.partial')
+        if archive.is_symlink() or (archive.exists() and not archive.is_file()):
+            raise RunnerError('UNSAFE_NODE_ARCHIVE', 26)
+        url = 'https://nodejs.org/dist/v' + NODE_VERSION + '/' + name + '.tar.gz'
+        for attempt in range(2):
+            if archive.is_file():
+                with archive.open('rb') as source:
+                    if hashlib.file_digest(source, 'sha256').hexdigest() == checksum:
+                        return archive
+                event('NODE_DOWNLOAD_RESUMING')
+            try:
+                self.run('NODE_ARCHIVE_FETCH', [
+                    'curl', '--fail', '--silent', '--show-error', '--location',
+                    '--proto', '=https', '--proto-redir', '=https',
+                    '--connect-timeout', '15', '--speed-limit', '128', '--speed-time', '30',
+                    '--retry', '2', '--continue-at', '-', '-o', str(archive), url,
+                ])
+            except Interrupted:
+                raise
+            except RunnerError as error:
+                # A server can reject a resume range. Retry once from zero
+                # using only our own partial archive.
+                if not (error.code in (33, 36) and archive.is_file() and not attempt):
+                    raise
+            else:
+                with archive.open('rb') as source:
+                    if hashlib.file_digest(source, 'sha256').hexdigest() == checksum:
+                        return archive
+            archive.unlink(missing_ok=True)
+        raise RunnerError('DOWNLOAD_CHECKSUM_FAILED', 26)
 
     def node(self):
         architecture = os.uname().machine
@@ -326,16 +377,17 @@ class LinuxRunner:
         arch, checksum = NODE_RELEASES[architecture]
         root = self.base / ('node-' + NODE_VERSION + '-' + arch)
         if not (root / 'bin/node').is_file():
-            archive = self.tmp / 'node.tar.gz'
             event('NODE_DOWNLOAD_STARTED')
-            self.download('https://nodejs.org/dist/v' + NODE_VERSION + '/node-v' + NODE_VERSION + '-linux-' + arch + '.tar.gz', archive, checksum)
+            name = 'node-v' + NODE_VERSION + '-linux-' + arch
+            archive = self.node_archive(name, checksum)
             with tarfile.open(archive) as package:
                 package.extractall(self.tmp / 'unpack', filter='data')
             staging = self.base / ('.node-' + self.operation)
             if staging.exists():
                 shutil.rmtree(staging)
-            shutil.move(str(self.tmp / 'unpack' / ('node-v' + NODE_VERSION + '-linux-' + arch)), staging)
+            shutil.move(str(self.tmp / 'unpack' / name), staging)
             os.replace(staging, root)
+            archive.unlink()
             event('NODE_SHA256_VERIFIED')
         self.environment['PATH'] = str(root / 'bin') + ':' + self.environment.get('PATH', '/usr/bin:/bin')
         node = str(root / 'bin/node')
@@ -369,8 +421,16 @@ class LinuxRunner:
                 entry = self.cached_wrangler(json.loads(receipt.read_text()).get('entry', ''), cache)
             except (ValueError, OSError, AttributeError):
                 pass
-        reused = entry is not None
-        if not reused:
+        if entry:
+            self.wrangler = [node, str(entry)]
+            event('WRANGLER_CACHE_REUSED')
+            return
+        # Earlier releases populated npm's cache without an entry receipt.
+        for candidate in sorted(cache.glob('_npx/*/node_modules/wrangler/bin/wrangler.js')):
+            entry = self.cached_wrangler(candidate, cache)
+            if entry:
+                break
+        if entry is None:
             result = self.run('WRANGLER_PREPARE', [
                 str(root / 'bin/npx'), '--yes', '--prefer-offline', '--cache', str(cache),
                 '--package=wrangler@' + WRANGLER_VERSION, '--call', 'command -v wrangler',
@@ -384,41 +444,48 @@ class LinuxRunner:
                 raise RunnerError('WRANGLER_PINNED_ENTRY_UNAVAILABLE', 27)
         self.wrangler = [node, str(entry)]
         self.run('WRANGLER_VERIFY', self.wrangler + ['--version'])
-        if reused:
-            event('WRANGLER_CACHE_REUSED')
-        else:
-            atomic_json(receipt, {'entry': str(entry)})
+        atomic_json(receipt, {'entry': str(entry)})
 
-    def stage_worker(self):
+    def stage_worker_config(self):
         cache = private_directory(private_directory(self.base / 'worker-sources') / self.source)
         receipt = cache / f'preflight-{NODE_VERSION}-{WRANGLER_VERSION}.json'
-        expected = None
+        expected = {}
         if receipt.is_file() and not receipt.is_symlink():
             try:
-                expected = json.loads(receipt.read_text())
+                value = json.loads(receipt.read_text())
+                if isinstance(value, dict):
+                    expected = value
             except (OSError, ValueError):
                 pass
+        name = 'wrangler.jsonc'
+        config_path = self.tmp / name
+        candidate = cache / name
+        if (candidate.is_file() and not candidate.is_symlink()
+                and hashlib.sha256(candidate.read_bytes()).hexdigest() == expected.get(name)):
+            shutil.copyfile(candidate, config_path)
+        else:
+            self.download(f'https://raw.githubusercontent.com/{REPOSITORY}/{self.source}/Tools/Turbo/{name}', config_path)
+        config = json.loads(config_path.read_text())
+        if (not isinstance(config, dict) or config.get('name') != WORKER_NAME
+                or config.get('main') != './worker.mjs'):
+            raise RunnerError('CANONICAL_WORKER_CONFIG_MISMATCH', 31)
+        return cache, receipt, expected
 
-        hashes = {}
-        for name in WORKER_FILES:
+    def stage_worker(self, cache, receipt, expected):
+        config_path = self.tmp / 'wrangler.jsonc'
+        hashes = {config_path.name: hashlib.sha256(config_path.read_bytes()).hexdigest()}
+        scripts = ('worker.mjs', 'watch_page.mjs')
+        for name in scripts:
             candidate = cache / name
             if candidate.is_file() and not candidate.is_symlink():
                 hashes[name] = hashlib.sha256(candidate.read_bytes()).hexdigest()
-        reused = len(hashes) == len(WORKER_FILES) and hashes == expected
-        for name in WORKER_FILES:
-            target = self.tmp / name
-            if reused:
-                shutil.copyfile(cache / name, target)
-            else:
-                url = f'https://raw.githubusercontent.com/{REPOSITORY}/{self.source}/Tools/Turbo/{name}'
-                self.download(url, target)
-        config_path = self.tmp / 'wrangler.jsonc'
-        config = json.loads(config_path.read_text())
-        if config.get('name') != WORKER_NAME or config.get('main') != './worker.mjs':
-            raise RunnerError('CANONICAL_WORKER_CONFIG_MISMATCH', 31)
-        if reused:
+        if len(hashes) == len(WORKER_FILES) and hashes == expected:
+            for name in scripts:
+                shutil.copyfile(cache / name, self.tmp / name)
             event('WORKER_PREFLIGHT_REUSED')
             return
+        for name in scripts:
+            self.download(f'https://raw.githubusercontent.com/{REPOSITORY}/{self.source}/Tools/Turbo/{name}', self.tmp / name)
         self.run('DEPLOY_PREFLIGHT', self.wrangler + ['deploy', '--dry-run', '--config', str(config_path)])
         with tempfile.TemporaryDirectory(prefix='.source-', dir=cache) as stage:
             for name in WORKER_FILES:
@@ -443,16 +510,9 @@ class LinuxRunner:
                     raw = (self.logs / 'browser_login.log').read_text(errors='replace')
                 except OSError:
                     raise error
-                if device_authorization(raw):
-                    event('LOGIN_APPROVAL_UNCONFIRMED')
-                    raise
-                transient = re.search(
-                    r'\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT)\b|'
-                    r'\b(?:HTTP|status(?: code)?)\s*[:= ]\s*(?:429|502|503|504)\b',
-                    raw, re.I)
-                if not transient or attempt:
-                    event('LOGIN_CONNECTION_FAILED' if transient else 'LOGIN_PROVIDER_REJECTED')
-                    raise
+                reason = login_failure(raw)
+                if reason != 'LOGIN_CONNECTION_FAILED' or attempt:
+                    raise RunnerError(reason, error.code) from None
                 event('LOGIN_CONNECTION_RETRY')
                 time.sleep(1)
 
@@ -523,8 +583,19 @@ class LinuxRunner:
             raise RunnerError('STAGED_OAUTH_CREDENTIAL_UNAVAILABLE', 29)
 
     def api(self, suffix, **kwargs):
-        return request_json('https://api.cloudflare.com/client/v4/accounts/' + self.account + suffix,
-                            token=self.oauth_token, **kwargs)
+        url = 'https://api.cloudflare.com/client/v4/accounts/' + self.account + suffix
+        delays = (1, 2, 0) if kwargs.get('method', 'GET') == 'GET' else (0,)
+        for delay in delays:
+            try:
+                result = request_json(url, token=self.oauth_token, **kwargs)
+            except RunnerError as error:
+                if not delay or error.category != 'NETWORK_REQUEST_FAILED':
+                    raise
+            else:
+                if not delay or result.get('_http_status') not in (408, 429, 500, 502, 503, 504):
+                    return result
+            event('API_READ_RETRY')
+            time.sleep(delay)
 
     def resolve_broker(self):
         data = self.api('/workers/subdomain')
@@ -550,6 +621,15 @@ class LinuxRunner:
                 and data.get('deployment_operation') == self.operation
                 and data.get('source_sha') == self.source)
 
+    def wait_for_deployment(self, delays=PROPAGATION_DELAYS):
+        for delay in delays:
+            if self.health_matches():
+                return
+            if delay:
+                event('HTTPS_PROPAGATION_PENDING')
+                time.sleep(delay)
+        raise RunnerError('DEPLOY_OUTCOME_UNKNOWN_RETRY_STATUS', 76)
+
     def prepare(self):
         self.lock_fd = os.open(self.base / 'linux-runner.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
@@ -560,19 +640,18 @@ class LinuxRunner:
         self.tmp = Path(tempfile.mkdtemp(prefix='aaris-cf-' + self.operation + '-', dir='/tmp'))
         try:
             self.node()
-            self.stage_worker()
+            worker_inputs = self.stage_worker_config()
             self.auth()
+            self.stage_worker(*worker_inputs)
             self.resolve_broker()
             previous = json.loads(self.receipt.read_text()) if self.receipt.exists() else {}
             deploy_started = previous.get('state') in {
                 'DEPLOY_REQUESTED', 'DEPLOY_CONFIRMED', 'WATCH_SECRET_REQUESTED',
                 'PROBE_SECRET_REQUESTED', 'CF_DEPLOYED_DO_PROBE_PENDING'}
-            already_deployed = (self.resume or deploy_started) and self.health_matches()
-            # A failed later step must not let an old operation overwrite a
-            # newer deployment, or blindly replay a write whose outcome is lost.
-            if deploy_started and not already_deployed:
-                raise RunnerError('DEPLOY_OUTCOME_UNKNOWN_RETRY_STATUS', 76)
-            if not already_deployed:
+            if deploy_started:
+                # Reconcile lost replies and propagation without a second write.
+                self.wait_for_deployment((1, 2, 4, 0))
+            elif not (self.resume and self.health_matches()):
                 self.phase('DEPLOY_REQUESTED')
                 try:
                     self.run('DEPLOY', self.wrangler + ['deploy', '--config', str(self.tmp / 'wrangler.jsonc'),
@@ -581,15 +660,9 @@ class LinuxRunner:
                 except Interrupted:
                     raise
                 except RunnerError:
-                    if not self.health_matches():
-                        raise RunnerError('DEPLOY_OUTCOME_UNKNOWN_RETRY_STATUS', 76) from None
-            for delay in PROPAGATION_DELAYS:
-                if self.health_matches():
-                    break
-                if delay == 0:
-                    raise RunnerError('DEPLOY_OUTCOME_UNKNOWN_RETRY_STATUS', 76)
-                event('HTTPS_PROPAGATION_PENDING')
-                time.sleep(delay)
+                    self.wait_for_deployment((1, 2, 4, 0))
+                else:
+                    self.wait_for_deployment()
             self.phase('DEPLOY_CONFIRMED')
             secrets = json_document(self.run('SECRET_NAMES_VERIFY', self.wrangler + ['secret', 'list', '--format', 'json', '--config', str(self.tmp / 'wrangler.jsonc')]), list)
             names = {item.get('name') for item in secrets if isinstance(item, dict)}

@@ -34,6 +34,7 @@ HEX40 = re.compile(r'[0-9a-f]{40}\Z')
 HEX64 = re.compile(r'[0-9a-f]{64}\Z')
 HEX32 = re.compile(r'[0-9a-f]{32}\Z')
 GUEST = 'aaris-cf-1476186335'
+RECOVERY_GUEST = GUEST + '-recovery'
 REPOSITORY = 'sundamunda299-rok/Unity-Game-Aris'
 REPOSITORY_ID = '1476186335'
 WORKER_NAME = 'aaris-turbo-unity-game-aris'
@@ -105,11 +106,11 @@ def bind_repository_state(base):
     finally:
         os.close(fd)
 
-def guest_install_command(help_text):
+def guest_install_command(help_text, guest=GUEST):
     if '--name' in help_text:
-        return ['proot-distro', 'install', 'ubuntu:24.04', '--name', GUEST]
+        return ['proot-distro', 'install', 'ubuntu:24.04', '--name', guest]
     if '--override-alias' in help_text:
-        return ['proot-distro', 'install', '--override-alias', GUEST, 'ubuntu']
+        return ['proot-distro', 'install', '--override-alias', guest, 'ubuntu']
     raise RunnerError('PROOT_VERSION_UNSUPPORTED', 21)
 
 def safe_auth_url(text):
@@ -117,10 +118,10 @@ def safe_auth_url(text):
         parsed = urllib.parse.urlsplit(text)
         code = urllib.parse.parse_qs(parsed.query).get('user_code', [''])[0]
         if (parsed.scheme == 'https' and parsed.hostname == 'dash.cloudflare.com'
-                and parsed.path == '/oauth2/device' and not parsed.username
+                and parsed.path in ('/oauth2/device', '/oauth2/device/verify') and not parsed.username
                 and not parsed.password and parsed.port in (None, 443)
-                and re.fullmatch(r'[A-Za-z0-9-]{4,40}', code)):
-            return 'https://dash.cloudflare.com/oauth2/device?user_code=' + urllib.parse.quote(code)
+                and re.fullmatch(r'[A-Za-z0-9_-]{4,40}', code)):
+            return 'https://dash.cloudflare.com' + parsed.path + '?user_code=' + code
     except ValueError:
         pass
     return None
@@ -133,6 +134,7 @@ class PhoneRunner:
         self.base = private_directory(os.environ.get('AARIS_CF_RUNNER_STATE', str(Path.home() / '.local/share/aaris-cf-runner/repos' / REPOSITORY_ID)))
         bind_repository_state(self.base)
         self.op = private_directory(self.base / 'operations' / args.operation)
+        self.guest = RECOVERY_GUEST if (self.base / 'guest-recovery-owner.json').is_file() else GUEST
         self.child = None
 
     def stop_child(self):
@@ -197,15 +199,8 @@ class PhoneRunner:
                         url = safe_auth_url(value.partition('=')[2])
                         if url:
                             print('AARIS_CF_AUTH_URL=' + url, flush=True)
-                            opener = shutil.which('termux-open-url')
-                            if opener:
-                                try:
-                                    subprocess.run([opener, url], stdin=subprocess.DEVNULL,
-                                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                                   timeout=20, check=False)
-                                except (OSError, subprocess.TimeoutExpired):
-                                    event('OPEN_OFFICIAL_URL_MANUALLY')
-                    elif guest_events and re.fullmatch(r'AARIS_CF_AUTH_CODE=[A-Za-z0-9-]{4,40}', value):
+                            self.open_auth_url(url)
+                    elif guest_events and re.fullmatch(r'AARIS_CF_AUTH_CODE=[A-Za-z0-9_-]{4,40}', value):
                         print(value, flush=True)
                 status = self.child.wait()
                 self.child = None
@@ -216,52 +211,120 @@ class PhoneRunner:
             if process is not None and process.stdout is not None:
                 process.stdout.close()
         if status:
-            event(stage + '_FAILED')
-            raise RunnerError(stage + '_FAILED', status if 0 < status < 256 else (128 - status if -127 < status < 0 else 1))
+            raw = ''.join(captured)
+            category = stage + '_FAILED'
+            if argv[:2] == ['proot-distro', 'login'] and re.search(
+                    r"^Error: shell '/bin/(?:sh|bash)' is not available in container '"
+                    + re.escape(self.guest) + "'", raw, re.M):
+                category = 'LINUX_GUEST_SHELL_UNAVAILABLE'
+            elif stage == 'LINUX_PACKAGES':
+                for pattern, reason in (
+                        (r'no space left|not enough free space', 'LINUX_PACKAGE_DISK_FULL'),
+                        (r'dpkg was interrupted', 'LINUX_PACKAGE_DPKG_INTERRUPTED'),
+                        (r'could not get lock|unable to acquire .*lock', 'LINUX_PACKAGE_LOCKED'),
+                        (r'could not resolve|temporary failure resolving|connection timed out',
+                         'LINUX_PACKAGE_NETWORK_FAILED')):
+                    if re.search(pattern, raw, re.I):
+                        category = reason
+                        break
+            raise RunnerError(category, status if 0 < status < 256 else (128 - status if -127 < status < 0 else 1))
         event(stage + '_PASSED')
         return ''.join(captured)
 
+    @staticmethod
+    def open_auth_url(url):
+        opener = shutil.which('termux-open-url')
+        if opener:
+            try:
+                if subprocess.run([opener, url], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  timeout=4, check=False).returncode == 0:
+                    return
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        event('OPEN_OFFICIAL_URL_MANUALLY')
+
     def guest_command(self, command):
-        return ['proot-distro', 'login', GUEST, '--bind', str(self.base) + ':/aaris-cf-state',
+        return ['proot-distro', 'login', self.guest, '--bind', str(self.base) + ':/aaris-cf-state',
                 '--', *command]
 
     def ensure_guest(self):
-        if not shutil.which('pkg'):
+        if not shutil.which('pkg') or os.environ.get('PD_CONTAINER') or Path.home() == Path('/root'):
             raise RunnerError('TERMUX_REQUIRED', 20)
         if os.uname().machine not in ('aarch64', 'x86_64'):
             raise RunnerError('PHONE_ARCHITECTURE_UNSUPPORTED', 22)
         if not shutil.which('proot-distro'):
             self.command('LINUX_RUNNER_PACKAGE_INSTALL', ['pkg', 'install', '-y', 'proot-distro'])
+        try:
+            self.prepare_guest()
+        except RunnerError as error:
+            self.recover_guest(error)
+
+    def recover_guest(self, error):
+        if error.category != 'LINUX_GUEST_SHELL_UNAVAILABLE' or self.guest != GUEST:
+            raise error
+        event('LINUX_GUEST_RECOVERY_STARTED')
+        self.guest = RECOVERY_GUEST
+        self.prepare_guest()
+        event('LINUX_GUEST_RECOVERY_PASSED')
+
+    def prepare_guest(self):
         prefix = Path(os.environ.get('PREFIX', '/data/data/com.termux/files/usr'))
         root = prefix / 'var/lib/proot-distro'
-        exists = ((root / 'containers' / GUEST / 'rootfs').is_dir()
-                  or (root / 'installed-rootfs' / GUEST).is_dir())
-        owner_path = self.base / 'guest-owner.json'
-        if exists and not owner_path.is_file():
+        exists = ((root / 'containers' / self.guest / 'rootfs').is_dir()
+                  or (root / 'installed-rootfs' / self.guest).is_dir())
+        tag = 'guest' if self.guest == GUEST else 'guest-recovery'
+        owner_path = self.base / (tag + '-owner.json')
+        if owner_path.is_symlink():
             raise RunnerError('EXISTING_RUNNER_NOT_OWNED', 23)
+        if exists or owner_path.exists():
+            try:
+                owner = json.loads(owner_path.read_text())
+            except (OSError, ValueError):
+                raise RunnerError('EXISTING_RUNNER_NOT_OWNED', 23) from None
+            if not isinstance(owner, dict) or owner.get('owner') != 'aaris-cf-runner' or owner.get('guest') != self.guest:
+                raise RunnerError('EXISTING_RUNNER_NOT_OWNED', 23)
         if not exists:
             help_text = self.command('RUNNER_CAPABILITIES', ['proot-distro', 'install', '--help'])
-            install = guest_install_command(help_text)
-            atomic_json(owner_path, {'owner': 'aaris-cf-runner', 'guest': GUEST, 'install_requested': True})
+            install = guest_install_command(help_text, self.guest)
+            atomic_json(owner_path, {'owner': 'aaris-cf-runner', 'guest': self.guest, 'install_requested': True})
             self.command('LINUX_RUNNER_INSTALL', install)
-        else:
-            owner = json.loads(owner_path.read_text())
-            if owner.get('owner') != 'aaris-cf-runner' or owner.get('guest') != GUEST:
-                raise RunnerError('EXISTING_RUNNER_NOT_OWNED', 23)
-        ready_path = self.base / 'guest-ready.json'
-        if not ready_path.is_file():
-            self.command('LINUX_PACKAGES', self.guest_command([
-                '/bin/bash', '-c',
-                'set -euo pipefail; export DEBIAN_FRONTEND=noninteractive; '
-                'apt-get update -qq; apt-get install -y -qq ca-certificates python3 curl tar coreutils libstdc++6 libgcc-s1; '
-                'python3 -c "import sys; assert sys.version_info >= (3,11)"'
+        ready_path = self.base / (tag + '-ready.json')
+        expected = {'guest': self.guest, 'packages_ready': True}
+        if exists and ready_path.is_file() and not ready_path.is_symlink():
+            try:
+                if json.loads(ready_path.read_text()) == expected:
+                    event('LINUX_PACKAGES_CACHE_REUSED')
+                    return
+            except (OSError, ValueError):
+                pass
+        packages = self.guest_command([
+            '/bin/bash', '-c', """
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+missing=()
+for package in ca-certificates python3 curl tar coreutils libstdc++6 libgcc-s1; do
+    if [[ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]]; then
+        missing+=("$package")
+    fi
+done
+if ((${#missing[@]})); then
+    apt-get -o Acquire::Retries=1 update -qq
+    apt-get -o Acquire::Retries=1 install -y -qq "${missing[@]}"
+fi
+/usr/bin/python3 -c 'import platform,sys; assert sys.version_info >= (3,11); name,version=platform.libc_ver(); assert name=="glibc" and tuple(map(int,version.split(".")[:2])) >= (2,35)'
+"""
+        ])
+        try:
+            self.command('LINUX_PACKAGES', packages)
+        except RunnerError as error:
+            if error.category != 'LINUX_PACKAGE_DPKG_INTERRUPTED':
+                raise
+            self.command('LINUX_PACKAGES_RECOVER', self.guest_command([
+                '/usr/bin/env', 'DEBIAN_FRONTEND=noninteractive', '/usr/bin/dpkg', '--configure', '-a',
             ]))
-            atomic_json(ready_path, {'guest': GUEST, 'packages_ready': True})
-        self.command('LINUX_RUNNER_VERIFY', self.guest_command([
-            '/usr/bin/python3', '-c',
-            'import platform,sys; assert sys.version_info >= (3,11); '
-            'name,version=platform.libc_ver(); assert name=="glibc" and tuple(map(int,version.split(".")[:2])) >= (2,35)'
-        ]))
+            self.command('LINUX_PACKAGES', packages)
+        atomic_json(ready_path, expected)
 
     def copy_source(self):
         local = self.script_dir.parent / 'Turbo/cloudflare_account_switch_linux.sh'
@@ -281,6 +344,8 @@ class PhoneRunner:
                 raise RunnerError('RUNNER_SOURCE_DOWNLOAD_FAILED', 24) from None
         if not source.startswith(b'#!/usr/bin/env bash') or b'AARIS_CF_LINUX_PY' not in source:
             raise RunnerError('UNSUPPORTED_CANONICAL_RUNNER', 24)
+        if target.is_file() and not target.stat().st_mode & 0o077 and target.read_bytes() == source:
+            return
         fd, tmp = tempfile.mkstemp(prefix='.runner-', dir=self.op)
         with os.fdopen(fd, 'wb') as output:
             os.fchmod(output.fileno(), 0o600)
@@ -304,11 +369,14 @@ class PhoneRunner:
             'AARIS_CF_RESUME=' + ('1' if a.resume else '0'),
         ]
         result = self.op / 'result.json'
+        command = ['/usr/bin/env', *child_environment, '/bin/bash',
+                   '/aaris-cf-state/operations/' + a.operation + '/linux-runner.sh']
         try:
-            self.command('LINUX_DEPLOY', self.guest_command([
-                '/usr/bin/env', *child_environment, '/bin/bash',
-                '/aaris-cf-state/operations/' + a.operation + '/linux-runner.sh',
-            ]), guest_events=True)
+            try:
+                self.command('LINUX_DEPLOY', self.guest_command(command), guest_events=True)
+            except RunnerError as error:
+                self.recover_guest(error)
+                self.command('LINUX_DEPLOY', self.guest_command(command), guest_events=True)
         except RunnerError:
             if result.is_file():
                 atomic_json(a.output, json.loads(result.read_text()))
