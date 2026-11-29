@@ -7,9 +7,10 @@ identities for the reviewed runtime.
 
 The setup block below installs the commands and starts or resumes `CF`. In the
 Cloudflare approval, use the account for the Worker. Run `CD` when adding or
-switching a Codespace. Its GitHub prompts identify the hosting account and,
-when required, the saved project owner. Use `MAIN OWNER/REPO [BRANCH]` when you
-want to change the project selection.
+switching the Codespace hosting account. `CD` opens GitHub approval and
+saves the confirmed Codespace. Use `CD --resume` later for the project setup
+on that machine. Use `MAIN OWNER/REPO [BRANCH]` when you want to change the
+project selection.
 
 The current runtime uses Worker **aaris-turbo-unity-game-aris**. The phone
 stores its state and releases under repository ID **1476186335** and
@@ -85,9 +86,9 @@ Worker source downloads can also fall back to the GitHub Contents API.
 | `CF` or `cf` | Exactly the same controller as `CCF`. |
 | `MAIN [OWNER/REPO] [BRANCH]` | Verify or change the saved project GitHub repository and branch. |
 | `MAIN --status` | Show the saved project selection locally. |
-| `CD` | Start a Codespace hosting-account selection and full setup, or resume its unfinished operation. |
-| `CD --resume` | Resume a pending Codespace operation, or reuse the saved current hosting profile. |
-| `CD --status` | Show saved operation state and attempt to read remote provisioning state. |
+| `CD` | Open GitHub approval, then reuse or create a Codespace and save the hosting selection. Repeat to finish an unfinished selection. |
+| `CD --resume` | Continue an unfinished selection or start or resume the separate agent and project setup for the saved machine. |
+| `CD --status` | Show the saved hosting selection and any project setup status. |
 | `cd` | In interactive Bash, run the same Codespace operation as `CD`. |
 | `cd --status` / `cd --resume` | Interactive lowercase equivalents of the corresponding `CD` options. |
 | `cd path`, `cd ..`, `cd ~`, `cd -` | Normal Bash directory navigation. |
@@ -96,17 +97,12 @@ The `cd` function is installed only in interactive Bash and is not exported.
 Noninteractive scripts keep the shell builtin. Use `cd ~` or `builtin cd`
 when you want Bash's original no-argument home navigation.
 
-After a completed `CD`, another plain `CD` starts a new hosting-account
-selection. While an operation is unfinished, repeat its original command;
-the controller uses the recorded operation and source revision. A different
-kind of switch is refused while its connection outcome needs reconciliation.
-There is one deliberate exception: once `CD` has committed its connection,
-`CCF` can run while detached Unity/LFS setup is still pending. That setup is
-retained as a separate `project_operation`. A later `CD` resumes it when it
-belongs to the same active machine and the desired broker is `CONNECTED`.
-If `CCF` instead recorded `CF_READY_CODESPACE_PENDING`, `CD` can select a new
-hosting destination. Do not delete receipts or start duplicate bootstraps
-to force these transitions.
+After a completed `CD`, another plain `CD` opens a fresh hosting-account
+approval. A paused selection keeps its verified account and any submitted
+create request. `CD --resume` handles agent and Unity/LFS setup separately.
+The phone retains a started handover's original machine and source revision
+until its outcome can be reconciled. Detached Unity/LFS setup can keep
+running while `CF` saves a new broker or `CD` selects a hosting account.
 
 ## Change the project repository
 
@@ -119,9 +115,9 @@ To explicitly restore the default, run:
 MAIN sundamunda299-rok/Unity-Game-Aris main
 ```
 
-The next `CD` uses the new selection. To reuse the last Codespace owner and
-machine, use `CD --resume`. An in-progress operation finishes against its
-recorded revision. The new selection applies to the next new operation.
+The next project setup started with `CD --resume` uses the saved game-source
+selection. It reuses the Codespace owner and machine that `CD` saved. An
+in-progress project setup finishes against its recorded revision.
 Choose a backup that can fast-forward the current Unity checkout.
 The existing signed bootstrap and minimal devcontainer use the reviewed
 runtime repository above.
@@ -138,8 +134,8 @@ runtime repository above.
    If the version is still reaching Cloudflare's HTTPS endpoint, retry this
    check against the same deployment for up to 45 seconds. A later `CF`
    rechecks the recorded deployment if HTTPS verification is still pending.
-4. Save the verified Cloudflare account on the phone. `CD` handles the GitHub
-   variables and the Codespace agent handover when the owner chooses to run it.
+4. Save the verified Cloudflare account on the phone. `CD --resume` handles
+   the GitHub variables and Codespace agent handover when the owner requests it.
 
 A candidate can exist while the old connection remains selected. This is a
 staging and recovery mechanism, not a three-account rotation system. There
@@ -156,36 +152,41 @@ specific same-machine handover, not global cleanup across accounts.
 
 `CF_READY_CODESPACE_PENDING` records the new, verified Cloudflare endpoint on
 the phone. `MAIN` can verify the project account independently. When the owner
-runs `CD`, it verifies the selected Codespace and publishes its broker settings
-to GitHub after the handover. The previous Codespace connection stays selected
-until that handover succeeds.
+runs `CD --resume`, it verifies the selected Codespace and publishes its
+broker settings to GitHub after the handover. The previous Codespace connection
+stays selected until that handover succeeds.
 
 ## What CD does, in the required order
 
-The controller keeps canonical-owner and Codespace-hosting GitHub credentials
-in separate phone profiles. It stages the new hosting login instead of
-logging out the working profile first. It selects an exact eligible
-`sundamunda299-rok/Unity-Game-Aris` machine or the selected hosting account's
-`Unity-Game-Aris` fork. A single Available machine is reused. When the
-existing choice is stopped, or multiple machines exist, the selection menu
-offers numbered machines and **0 = create a new minimal Codespace**. Existing
-Codespaces are preserved. If the selected account has no eligible machine,
-the bootstrap creates a minimal one subject to that account's quota.
+Plain `CD` first opens GitHub's official device approval page in the Android
+browser. Use the GitHub account that should host the Codespace. Enter the
+one-time code from Termux when GitHub asks for it. The hosting login has its
+own private phone profile. The canonical repo owner's GitHub profile is used
+later during the project setup.
 
-New creation uses the **hosting user's token** against the canonical public
-repository and its reviewed minimal devcontainer pinned to runtime
-`SOURCE_SHA`. Codespace ownership follows the hosting user; it does not
-require creating a fork or running a stale fork's startup hooks. The game
-revision is subsequently advanced safely to the separately pinned
-`project_sha` by the provisioner.
+`CD` lists the authorized user's machines and verifies ownership. It selects
+an eligible Codespace on the canonical repository or the hosting account's
+verified `Unity-Game-Aris` fork. Available machines take priority, with the
+most recently used machine first within that group. The success message
+includes the actual GitHub state, including when a selected machine is stopped.
 
-An already-Available authorized machine can be reused without a restart.
-An older stopped machine is not automatically started when the bootstrap
-cannot prove its startup configuration safe; it returns
-`TURBO_EXISTING_STARTUP_REVIEW_REQUIRED`. Choose **0** during destination
-selection when a fresh minimal machine is intended. Reusing a stopped
-legacy machine requires deliberate startup review/migration rather than
-bypassing this gate or deleting its source.
+If there is no eligible machine, `CD` calls GitHub once to create a minimally
+configured Codespace owned by the hosting account. It uses the reviewed
+canonical devcontainer at the installed immutable revision and a unique
+`aaris-setup-<random>` display name. When GitHub returns a verified creation,
+plain `CD` saves the account and exact machine and displays Codespaces account
+connected. The saved phase is `CODESPACE_ACCOUNT_CONNECTED`. A new machine can be `Provisioning` at this
+point. If the create response was lost, rerunning `CD` checks the existing
+request by its saved display name before reporting success.
+
+### Continue with CD --resume
+
+Run `CD --resume` when you want the Cloudflare agent and Unity project setup.
+It uses the saved hosting profile and machine. If the hosting selection is
+still unfinished, it completes that step first. It keeps the saved selection
+available even when a subsequent setup step needs recovery. When a stopped
+legacy machine's on-disk startup cannot be verified, the bootstrap returns
+`TURBO_EXISTING_STARTUP_REVIEW_REQUIRED` before starting it.
 
 The Codespace starts from the reviewed runtime, and the project source comes
 from the repo and branch saved by `MAIN`. The deploy private key is generated
@@ -288,7 +289,7 @@ Codespace**. Only an affirmative answer enables
 selected machine. It is not silently applied to a different Codespace.
 
 If approval or activation remains incomplete, state is
-`WAITING_FOR_UNITY_LOGIN`. Repeating `CD` resumes the same operation. The
+`WAITING_FOR_UNITY_LOGIN`. Repeating `CD --resume` resumes the same setup. The
 remote source step may already be finished. No password/serial vault, copied
 license file or authorization bypass is used. Fresh auth **and** license
 checks on the selected machine are required for success.
@@ -321,7 +322,7 @@ There are two distinct pinned revisions:
 Resuming an operation reuses its installed runtime even if a newer phone
 release was installed meanwhile. It does not silently mix helper versions
 or move the target game revision halfway through a download. This also
-applies when `CD` returns to an older separate `project_operation` after a
+applies when `CD --resume` returns to an older separate `project_operation` after a
 Cloudflare switch: the controller reexecutes that operation's pinned
 installed release.
 
@@ -338,8 +339,9 @@ A rebuilt machine must still revalidate its current environment,
 bridge, license and runtime; persistence is not a claim of a tested live
 rebuild or transferable Unity authorization.
 
-Ctrl+C stops the phone monitor and saves its operation. Run the same `CF`
-or `CD` command to resume. Detached provisioning can continue during the
+Ctrl+C stops the phone monitor and saves its operation. Reissue `CF` for
+Cloudflare, `CD` for hosting selection, or `CD --resume` for project setup.
+Detached provisioning can continue during the
 pause. The controller reuses the same operation, approved profile and
 verified setup, and can resume an interrupted Node download. It checks the
 original deployment or workflow before taking another action if a remote
@@ -372,7 +374,7 @@ package setup, Cloudflare approval, or the GitHub Actions variable read
 immediately after broker verification. A resumed operation keeps its original
 ID and pinned Worker source. When a deployment was recorded, the controller
 repeats its authenticated check. GitHub Actions variable reads use the REST API
-when `CD` continues the Codespace handover.
+when `CD --resume` continues the Codespace handover.
 
 An uncertain workflow dispatch or remote commit is reconciled using its
 operation ID before another request. Optional cleanup has its own pending
@@ -383,10 +385,8 @@ If a completed bootstrap fails before requesting any agent grant, a
 trusted receipt from the exact owner-authorized workflow can prove that a
 Codespace create/start request was rejected (for example, an HTTP 403 quota
 denial) or resolved to a known machine. The controller then closes that
-failed `CD` attempt, so running `CD` again can select a hosting account
-again; any confirmed created Codespace is preserved. During `CCF`, the same
-proven pre-agent failure saves the verified broker as ready with Codespace
-setup pending and preserves the old active connection. If create, start or
+failed setup attempt and keeps the verified hosting selection. Another plain
+`CD` can select a new hosting account. If create, start or
 grant acceptance is uncertain, the operation remains in recovery with its
 receipts and credentials intact. Missing output, a cancelled workflow or an
 uncorrelated log marker cannot authorize cleanup or another create request.

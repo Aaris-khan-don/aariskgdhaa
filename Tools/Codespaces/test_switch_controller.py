@@ -206,6 +206,170 @@ class ControllerTests(unittest.TestCase):
         self.assertIn("test-fixture", (profile / "gitconfig").read_text())
         self.assertEqual((profile / "gitconfig").stat().st_mode & 0o777, 0o600)
 
+    def test_cd_auth_opens_official_device_page_and_keeps_approval_in_browser(self):
+        profile = self.base / "github-host"
+        self.c.github_user = Mock(return_value={"id": 12345, "login": "hosting-owner"})
+
+        def gh_login(args, *, env, on_line):
+            self.assertEqual(args[:3], ["gh", "auth", "login"])
+            self.assertIn("codespace,repo", args)
+            self.assertEqual(env["GH_PROMPT_DISABLED"], "1")
+            self.assertEqual(env["GH_CONFIG_DIR"], str(profile))
+            self.assertNotIn("GH_TOKEN", env)
+            self.assertNotIn("GH_DEBUG", env)
+            on_line("! First copy your one-time code: TEST-1234")
+            on_line("Open this URL to continue in your web browser: https://example.org/login/device")
+            on_line("token=private-fixture")
+            on_line("Open this URL to continue in your web browser: " + control.GITHUB_DEVICE_URL)
+            return 0, ""
+
+        self.c.runner.run = Mock(side_effect=gh_login)
+        with patch.dict(os.environ, {"GH_TOKEN": "current-main-session", "GH_DEBUG": "api"}), \
+                patch.object(control.shutil, "which", return_value="/termux/bin/termux-open-url"), \
+                patch.object(control.subprocess, "run") as opener:
+            self.assertEqual(self.c.auth(profile, fresh=True, automatic_browser=True), "hosting-owner")
+        opener.assert_called_once()
+        self.assertEqual(opener.call_args.args[0], ["/termux/bin/termux-open-url", control.GITHUB_DEVICE_URL])
+        self.assertIn("TEST-1234", self.output.getvalue())
+        self.assertNotIn("private-fixture", self.output.getvalue())
+        self.assertNotIn("example.org", self.output.getvalue())
+
+    def mock_codespaces_login(self):
+        self.c.installed_sha = Mock(return_value=SHA)
+        self.c.do_codespace = Mock(side_effect=AssertionError("Separate setup requires CD --resume"))
+        self.c.request_json = Mock(side_effect=AssertionError("CD selection does not contact Cloudflare"))
+
+        def login(profile, *, fresh, automatic_browser):
+            self.assertTrue(automatic_browser)
+            profile.mkdir(parents=True, exist_ok=True)
+            (profile / "hosts.yml").write_text("private fixture")
+            self.c.verified_users[str(profile)] = {"id": 12345, "login": "hosting-owner"}
+            return "hosting-owner"
+
+        self.c.auth = Mock(side_effect=login)
+
+    def codespace_fixture(self, name="exact-machine", state="Available", **fields):
+        return {"id": 987, "name": name, "state": state, "owner": {"id": 12345, "login": "hosting-owner"},
+                "repository": {"id": control.REPOSITORY_ID, "full_name": control.CANONICAL}, **fields}
+
+    def test_cd_selects_existing_codespace_across_pages_before_provisioning(self):
+        self.mock_codespaces_login()
+        self.c.config["active"] = {"machine": "keep-old-machine", "broker_url": OLD}
+        self.c.save()
+        stopped = self.codespace_fixture("stopped-machine", "Shutdown", last_used_at="2026-11-28T12:00:00Z")
+        running = self.codespace_fixture("available-machine", last_used_at="2026-11-26T12:00:00Z")
+
+        def gh(args, profile, **kwargs):
+            self.c.auth.assert_called_once()
+            self.assertEqual(args[:4], ["api", "--paginate", "user/codespaces?per_page=100", "--jq"])
+            self.assertEqual(profile, self.c.auth.call_args.args[0])
+            return 0, json.dumps([stopped]) + "\n" + json.dumps([running]) + "\n"
+
+        self.c.gh = Mock(side_effect=gh)
+        self.c.execute("codespace")
+        selection = self.c.read_codespace_selection("codespace_selected")
+        self.assertEqual(selection["machine"], "available-machine")
+        self.assertEqual(selection["hosting_login"], "hosting-owner")
+        self.assertEqual(selection["phase"], "CODESPACE_ACCOUNT_CONNECTED")
+        self.assertFalse(selection["created_codespace"])
+        self.assertEqual(self.c.config["active"]["machine"], "keep-old-machine")
+        self.assertEqual(self.c.config["operation"], TXN)
+        self.assertFalse(self.c.selection_path(selection["id"]).with_name("operation.json").exists())
+        self.assertIn("Codespaces account connected", self.output.getvalue())
+        self.c.gh.assert_called_once()
+        self.c.do_codespace.assert_not_called()
+
+    def test_cd_creates_one_codespace_and_succeeds_while_github_is_provisioning(self):
+        self.mock_codespaces_login()
+
+        def gh(args, profile, **kwargs):
+            self.assertEqual(profile, self.c.auth.call_args.args[0])
+            if "--paginate" in args:
+                return 0, "[]\n"
+            if ".sha" in args:
+                self.assertIn("?ref=" + SHA, args[1])
+                return 0, control.MINIMAL_DEVCONTAINER_BLOB + "\n"
+            self.assertEqual(args, ["api", "--method", "POST", "--include", "user/codespaces", "--input", "-"])
+            request = json.loads(kwargs["data"])
+            self.assertEqual(request["repository_id"], control.REPOSITORY_ID)
+            self.assertEqual(request["ref"], SHA)
+            self.assertEqual(request["devcontainer_path"], control.MINIMAL_DEVCONTAINER)
+            self.assertRegex(request["display_name"], r"^aaris-setup-[0-9a-f]{16}$")
+            journal = control.read_json(self.c.selection_path(self.c.op["id"]))
+            self.assertEqual(journal["create_display_name"], request["display_name"])
+            created = self.codespace_fixture("fresh-machine", "Provisioning")
+            return 0, "HTTP/2.0 201 Created\nContent-Type: application/json\r\n\r\n" + json.dumps(created)
+
+        self.c.gh = Mock(side_effect=gh)
+        self.c.execute("codespace")
+        selection = self.c.read_codespace_selection("codespace_selected")
+        self.assertEqual(selection["machine"], "fresh-machine")
+        self.assertEqual(selection["machine_state"], "Provisioning")
+        self.assertTrue(selection["created_codespace"])
+        self.assertEqual(self.c.gh.call_count, 3)
+        self.c.do_codespace.assert_not_called()
+
+    def test_cd_reconciles_one_lost_creation_reply_on_the_same_account(self):
+        self.mock_codespaces_login()
+        created = None
+        listed = []
+
+        def gh(args, profile, **kwargs):
+            nonlocal created
+            if "--paginate" in args:
+                return 0, json.dumps(listed)
+            if ".sha" in args:
+                return 0, control.MINIMAL_DEVCONTAINER_BLOB
+            self.assertIsNone(created)
+            display = json.loads(kwargs["data"])["display_name"]
+            created = self.codespace_fixture("accepted-machine", "Provisioning", display_name=display)
+            raise control.SetupError("TRANSPORT_OUTCOME_UNCONFIRMED", rc=75)
+
+        self.c.gh = Mock(side_effect=gh)
+        with self.assertRaisesRegex(control.SetupError, "CODESPACE_CREATE_CONFIRMATION_PENDING"):
+            self.c.execute("codespace")
+        attempt = self.c.read_codespace_selection("codespace_selection_operation")
+        self.assertEqual(attempt["phase"], "CODESPACE_CREATE_REQUESTED")
+        self.assertNotIn("codespace_selected", self.c.config)
+        self.c.lock.close()
+        listed.append(created)
+        self.c.execute("codespace")
+        selection = self.c.read_codespace_selection("codespace_selected")
+        self.assertEqual(selection["id"], attempt["id"])
+        self.assertEqual(selection["machine"], "accepted-machine")
+        self.assertTrue(selection["created_codespace"])
+        self.assertFalse(self.c.auth.call_args.kwargs["fresh"])
+        self.assertEqual(sum("POST" in call.args[0] for call in self.c.gh.call_args_list), 1)
+
+    def test_cd_rejects_codespace_inventory_from_another_owner(self):
+        self.mock_codespaces_login()
+        wrong = self.codespace_fixture(owner={"id": 99999, "login": "someone-else"})
+        self.c.gh = Mock(return_value=(0, json.dumps([wrong])))
+        with self.assertRaisesRegex(control.SetupError, "CODESPACE_OWNER_OR_IDENTITY_UNCONFIRMED"):
+            self.c.execute("codespace")
+        self.c.gh.assert_called_once()
+        self.assertNotIn("codespace_selected", self.c.config)
+
+    def test_cd_resume_uses_the_saved_selection_and_keeps_it_after_setup_failure(self):
+        self.mock_codespaces_login()
+        self.c.op["status"] = "COMPLETE"
+        self.c.save()
+        self.c.gh = Mock(return_value=(0, json.dumps([self.codespace_fixture()])))
+        self.c.execute("codespace")
+        selected = self.c.read_codespace_selection("codespace_selected")
+        self.c.lock.close()
+        self.c.do_codespace.side_effect = control.SetupError("FIXTURE_SETUP_FAILED")
+        with self.assertRaisesRegex(control.SetupError, "FIXTURE_SETUP_FAILED"):
+            self.c.execute("codespace", resume=True)
+        self.assertEqual(self.c.op["command"], "codespace")
+        self.assertEqual(self.c.op["id"], selected["id"])
+        self.assertEqual(self.c.op["machine"], selected["machine"])
+        self.assertEqual(self.c.op["hosting_profile"], selected["hosting_profile"])
+        self.c.cancel()
+        self.assertEqual(self.c.read_codespace_selection("codespace_selected"), selected)
+        self.assertTrue((Path(selected["hosting_profile"]) / "hosts.yml").is_file())
+        self.c.auth.assert_called_once()
+
     def test_authenticated_redirect_is_not_followed(self):
         handler = control.NoRedirect()
         request = control.urllib.request.Request(OLD, headers={"Authorization": "Bearer private"})

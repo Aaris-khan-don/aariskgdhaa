@@ -44,6 +44,14 @@ BROKER_RE = re.compile(r"https://aaris-turbo-unity-game-aris\.[a-z0-9-]+\.worker
 MACHINE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{2,119}\Z")
 SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 OP_RE = re.compile(r"[0-9a-f]{32}\Z")
+HOST_SELECTION_COMMAND = "codespace_selection"
+CODESPACE_OPEN_STATES = {
+    "Available", "Created", "Provisioning", "Queued", "Starting", "Shutdown",
+    "Stopped", "ShuttingDown", "Rebuilding", "Updating", "Awaiting",
+}
+MINIMAL_DEVCONTAINER = ".devcontainer/minimal-ubuntu/devcontainer.json"
+MINIMAL_DEVCONTAINER_BLOB = "e2d51687c2dd7ac89f2561aeef25b941492c1023"
+GITHUB_DEVICE_URL = "https://github.com/login/device"
 CF_PREPARATION_RELEASES = {
     "2c81c2853955ee47a6b26414c7ab0d277665a100",
     "69bdf4b44017dad0aa8944802f5b799a9ea3fb2a",
@@ -380,6 +388,10 @@ class Controller:
         shutil.rmtree(self.scratch, ignore_errors=True)
 
     def save(self):
+        if self.op and self.op.get("command") == HOST_SELECTION_COMMAND:
+            atomic_json(self.selection_path(self.op["id"]), self.op)
+            atomic_json(self.config_file, self.config)
+            return
         atomic_json(self.config_file, self.config)
         if self.op:
             atomic_json(self.base / "operations" / self.op["id"] / "operation.json", self.op)
@@ -425,7 +437,7 @@ class Controller:
             raise SetupError("GITHUB_LOGIN_IDENTITY_INVALID") from None
         return user
 
-    def auth(self, profile, *, owner=None, fresh=False):
+    def auth(self, profile, *, owner=None, fresh=False, automatic_browser=False):
         profile = private_dir(profile)
         user = self.github_user(profile) if not fresh else {}
         if not user or (owner and user["login"].lower() != owner.lower()):
@@ -441,8 +453,17 @@ class Controller:
             fd = os.open(git_config, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             os.close(fd)
             env["GIT_CONFIG_GLOBAL"] = str(git_config)
-            self.runner.run(["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w",
-                             "-s", "repo,workflow" if owner else "codespace,repo"], env=env, interactive=True)
+            command = ["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w",
+                       "-s", "repo,workflow" if owner else "codespace,repo"]
+            if automatic_browser:
+                # In noninteractive mode the official CLI prints its code and
+                # URL without prompting for Enter. Open only GitHub's device page.
+                env.update(GH_PROMPT_DISABLED="1", NO_COLOR="1")
+                env.pop("GH_DEBUG", None)
+                env.pop("DEBUG", None)
+                self.runner.run(command, env=env, on_line=self.open_github_device_login)
+            else:
+                self.runner.run(command, env=env, interactive=True)
             user = self.github_user(profile)
         if not user:
             raise SetupError("GITHUB_LOGIN_IDENTITY_INVALID")
@@ -451,6 +472,21 @@ class Controller:
             raise SetupError("CANONICAL_OWNER_LOGIN_REQUIRED")
         self.verified_users[str(profile)] = user
         return login
+
+    def open_github_device_login(self, line):
+        code = re.fullmatch(r"!?[ \t]*First copy your one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})", line)
+        if code:
+            self.reporter.note("GitHub का one-time code " + code[1])
+        if line != "Open this URL to continue in your web browser: " + GITHUB_DEVICE_URL:
+            return
+        self.reporter.note("GitHub login " + GITHUB_DEVICE_URL)
+        opener = shutil.which("termux-open-url")
+        if opener:
+            try:
+                subprocess.run([opener, GITHUB_DEVICE_URL], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
 
     def verify_main_access(self, repository, branch, profile, expected=None):
         repo = self.gh_json(["api", "repos/" + repository], profile)
@@ -655,11 +691,13 @@ class Controller:
                     self.validate_operation()
                     self.reporter.note("अधूरा operation resume हो रहा है; नया duplicate switch नहीं बनेगा।")
                     return
+        selection = self.read_codespace_selection("codespace_selected") if resume and command == "codespace" else {}
         project_id = self.config.get("project_operation", "")
         if command == "codespace" and OP_RE.fullmatch(project_id):
             project = read_json(self.base / "operations" / project_id / "operation.json")
             if (project.get("status") not in (None, "COMPLETE", "CANCELLED") and project.get("committed")
                     and project.get("machine") == (self.config.get("active") or {}).get("machine")
+                    and (not selection or project.get("machine") == selection.get("machine"))
                     and (self.config.get("desired_broker") or {}).get("state") == "CONNECTED"):
                 self.op = project
                 self.validate_operation()
@@ -667,15 +705,25 @@ class Controller:
                 self.save()
                 self.reporter.note("इसी Codespace का अधूरा Unity/LFS setup resume हो रहा है।")
                 return
-        reuse = (self.config.get("active") or {}) if resume and command == "codespace" else {}
+        reuse = (selection or self.config.get("active") or {}) if resume and command == "codespace" else {}
         if resume and not reuse:
             raise SetupError("NO_PENDING_OPERATION")
-        ident = secrets.token_hex(16)
+        prior_setup = read_json(self.selection_path(selection["id"]).with_name("operation.json")) if selection else {}
+        if not isinstance(prior_setup, dict):
+            raise SetupError("CODESPACE_SETUP_RECEIPT_INVALID")
+        first_setup = bool(selection) and (not prior_setup or (
+            prior_setup.get("status") == "CANCELLED" and prior_setup.get("phase") == "CLOUDFLARE_REQUIRED"
+            and not prior_setup.get("dispatch_sent")))
+        ident = selection["id"] if first_setup else secrets.token_hex(16)
         self.op = {"id": ident, "command": command, "canonical": CANONICAL, "created": int(time.time()), "phase": "START", "status": "RUNNING", "committed": False}
         if command == "codespace":
             self.op["project_target"] = self.main_selection().receipt()
         if reuse:
             self.op.update({key: reuse[key] for key in ("hosting_profile", "hosting_login", "machine") if key in reuse})
+        if selection:
+            self.op.update(codespace_selection_id=selection["id"], hosting_user_id=selection["hosting_user_id"])
+        if first_setup:
+            self.op["source_sha"] = selection["source_sha"]
         self.config["operation"] = ident
         private_dir(self.base / "operations" / ident)
         self.save()
@@ -698,6 +746,29 @@ class Controller:
             raise SetupError("OPERATION_MACHINE_INVALID")
         if self.op.get("credential_secret") not in (None, "AARIS_STAGE_" + self.op["id"].upper()):
             raise SetupError("OPERATION_SECRET_IDENTITY_INVALID")
+
+    def selection_path(self, ident):
+        return self.base / "operations" / ident / "codespace_selection.json"
+
+    def read_codespace_selection(self, pointer):
+        ident = self.config.get(pointer)
+        if ident is None:
+            return {}
+        if not OP_RE.fullmatch(str(ident)):
+            raise SetupError("CODESPACE_SELECTION_RECEIPT_INVALID")
+        selection = read_json(self.selection_path(ident))
+        if (not isinstance(selection, dict) or selection.get("id") != ident
+                or selection.get("command") != HOST_SELECTION_COMMAND or selection.get("canonical") != CANONICAL):
+            raise SetupError("CODESPACE_SELECTION_RECEIPT_INVALID")
+        if pointer == "codespace_selected" and (
+                selection.get("status") != "COMPLETE"
+                or not isinstance(selection.get("machine"), str) or not MACHINE_RE.fullmatch(selection["machine"])
+                or not SHA_RE.fullmatch(str(selection.get("source_sha", "")))
+                or not isinstance(selection.get("hosting_login"), str) or not LOGIN_RE.fullmatch(selection["hosting_login"])
+                or type(selection.get("hosting_user_id")) is not int
+                or selection.get("hosting_profile") != str(self.selection_path(ident).parent / "github-staging")):
+            raise SetupError("CODESPACE_SELECTION_RECEIPT_INVALID")
+        return selection
 
     def secrets_file(self):
         return self.base / "operations" / self.op["id"] / "credentials.json"
@@ -862,6 +933,175 @@ class Controller:
 
     def hosting_profile(self):
         return self.op.get("hosting_profile") or (self.config.get("active") or {}).get("hosting_profile") or str(self.base / "codespace-gh")
+
+    def load_codespace_selection(self, latest):
+        if latest and latest.get("status") not in ("COMPLETE", "CANCELLED"):
+            self.op = latest
+            self.validate_operation()
+            self.reporter.note("अधूरा Codespaces चयन इसी GitHub खाते के लिए जारी है।")
+            return
+        if latest.get("status") == "COMPLETE" and self.config.get("codespace_selected") != latest["id"]:
+            # Recover a completed receipt if the phone stopped before saving
+            # the pointer. A new login can start after reporting this result.
+            self.op = latest
+            self.validate_operation()
+            self.config["codespace_selected"] = latest["id"]
+            self.save()
+            return
+        ident = secrets.token_hex(16)
+        self.op = {
+            "id": ident, "command": HOST_SELECTION_COMMAND, "canonical": CANONICAL,
+            "created": int(time.time()), "phase": "START", "status": "RUNNING",
+            "source_sha": self.installed_sha(),
+        }
+        self.config["codespace_selection_operation"] = ident
+        self.save()
+
+    def host_codespaces(self, profile):
+        # gh versions without --slurp emit a JSON document per page. Keep only
+        # the fields needed to verify and display the hosting selection.
+        fields = ("[.codespaces[] | {id,name,state,display_name,last_used_at,"
+                  "owner:{id:.owner.id,login:.owner.login},"
+                  "repository:{id:.repository.id,full_name:.repository.full_name}}]")
+        _, output = self.gh(["api", "--paginate", "user/codespaces?per_page=100", "--jq", fields],
+                           profile, transport_limit=35)
+        remaining = output.lstrip()
+        decoder = json.JSONDecoder()
+        records = []
+        try:
+            if not remaining:
+                raise ValueError()
+            while remaining:
+                page, end = decoder.raw_decode(remaining)
+                if not isinstance(page, list):
+                    raise ValueError()
+                records.extend(page)
+                remaining = remaining[end:].lstrip()
+        except ValueError:
+            raise SetupError("CODESPACE_LIST_UNCONFIRMED") from None
+        for item in records:
+            self.verify_codespace_owner(item)
+        if len({item["name"] for item in records}) != len(records):
+            raise SetupError("CODESPACE_LIST_UNCONFIRMED")
+        return records
+
+    def verify_codespace_owner(self, item):
+        owner = item.get("owner") if isinstance(item, dict) else None
+        repo = item.get("repository") if isinstance(item, dict) else None
+        if (not isinstance(owner, dict) or not isinstance(repo, dict)
+                or owner.get("id") != self.op["hosting_user_id"]
+                or str(owner.get("login", "")).lower() != self.op["hosting_login"].lower()
+                or type(repo.get("id")) is not int or not isinstance(repo.get("full_name"), str)
+                or type(item.get("id")) is not int or not isinstance(item.get("name"), str)
+                or not MACHINE_RE.fullmatch(item["name"]) or not isinstance(item.get("state"), str)
+                or not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,39}", item["state"])):
+            raise SetupError("CODESPACE_OWNER_OR_IDENTITY_UNCONFIRMED")
+        return item
+
+    def existing_codespace(self, records, profile):
+        eligible = [item for item in records if item["repository"]["id"] == REPOSITORY_ID
+                    and item["repository"]["full_name"].lower() == CANONICAL.lower()]
+        fork = f'{self.op["hosting_login"]}/{HOST_REPO_NAME}'
+        fork_items = [item for item in records if item["repository"]["full_name"].lower() == fork.lower()
+                      and item["repository"]["id"] != REPOSITORY_ID]
+        if fork_items:
+            repo = self.gh_json(["api", "repos/" + fork], profile, transport_limit=20)
+            origins = [(repo.get(key) or {}).get("id") for key in ("parent", "source")]
+            if (repo.get("fork") is True and REPOSITORY_ID in origins
+                    and (repo.get("owner") or {}).get("id") == self.op["hosting_user_id"]):
+                eligible.extend(item for item in fork_items if item["repository"]["id"] == repo.get("id"))
+        usable = [item for item in eligible if item["state"] in CODESPACE_OPEN_STATES]
+        if eligible and not usable:
+            raise SetupError("CODESPACE_EXISTING_STATE_REQUIRES_REVIEW")
+        return max(usable, key=lambda item: (item["state"] == "Available",
+                                             str(item.get("last_used_at") or ""), item["name"]), default=None)
+
+    def confirmed_codespace_creation(self, records):
+        display = self.op["create_display_name"]
+        matches = [item for item in records if item.get("display_name") == display
+                   and item["repository"]["id"] == REPOSITORY_ID
+                   and item["repository"]["full_name"].lower() == CANONICAL.lower()]
+        if len(matches) > 1:
+            raise SetupError("CODESPACE_CREATION_RECEIPT_AMBIGUOUS")
+        return matches[0] if matches else None
+
+    def create_host_codespace(self, profile):
+        source = self.op["source_sha"]
+        _, blob = self.gh(["api", f"repos/{CANONICAL}/contents/{MINIMAL_DEVCONTAINER}?ref={source}",
+                           "--jq", ".sha"], profile, transport_limit=20)
+        if blob.strip() != MINIMAL_DEVCONTAINER_BLOB:
+            raise SetupError("CODESPACE_MINIMAL_DEVCONTAINER_UNCONFIRMED")
+        display = "aaris-setup-" + self.op["id"][:16]
+        body = {"repository_id": REPOSITORY_ID, "ref": source, "machine": "standardLinux32gb",
+                "devcontainer_path": MINIMAL_DEVCONTAINER, "display_name": display, "idle_timeout_minutes": 240}
+        self.op["create_display_name"] = display
+        self.phase("CODESPACE_CREATE_REQUESTED", f"GitHub में नया Codespace {display} बन रहा है")
+        http = 0
+        try:
+            rc, output = self.gh(["api", "--method", "POST", "--include", "user/codespaces", "--input", "-"],
+                                 profile, data=json.dumps(body), check=False, transport_limit=35)
+        except SetupError as error:
+            if error.code != "TRANSPORT_OUTCOME_UNCONFIRMED":
+                raise
+        else:
+            headers, _, payload = output.replace("\r\n", "\n").partition("\n\n")
+            status = re.match(r"HTTP/\S+ ([1-5][0-9]{2})(?:\s|$)", headers)
+            http = int(status[1]) if status else 0
+            if http in (400, 401, 403, 404, 422, 429):
+                self.op["create_rejected"] = True
+                self.op["status"] = "CANCELLED"
+                self.save()
+                raise SetupError("CODESPACE_CREATE_REJECTED", rc=rc or 1, http=http)
+            if not rc and http == 201:
+                try:
+                    created = self.verify_codespace_owner(json.loads(payload))
+                except (ValueError, SetupError):
+                    pass
+                else:
+                    repo = created["repository"]
+                    if (repo["id"] == REPOSITORY_ID and repo["full_name"].lower() == CANONICAL.lower()
+                            and created.get("display_name") in (None, "", display)):
+                        return created
+        # A 202, timeout or lost reply concerns this exact request. Reconcile
+        # from GitHub's list before reporting success, and never repeat its POST.
+        created = self.confirmed_codespace_creation(self.host_codespaces(profile))
+        if created is None:
+            raise SetupError("CODESPACE_CREATE_CONFIRMATION_PENDING", rc=75, http=http)
+        return created
+
+    def codespace_selection_ready(self):
+        action = "नया Codespace बना" if self.op["created_codespace"] else "मौजूदा Codespace चुना"
+        self.phase("CODESPACE_ACCOUNT_CONNECTED",
+                   f'Codespaces account connected। GitHub {self.op["hosting_login"]}। '
+                   f'{action} {self.op["machine"]} ({self.op["machine_state"]})', passed=True)
+
+    def do_codespace_selection(self):
+        if self.op["status"] == "COMPLETE":
+            self.codespace_selection_ready()
+            return
+        profile = self.selection_path(self.op["id"]).parent / "github-staging"
+        self.phase("CODESPACE_HOST_LOGIN", "Codespaces के लिए GitHub login तैयार हो रहा है")
+        fresh = (not (profile / "hosts.yml").is_file()
+                 or self.op.get("last_error") == "CODESPACE_HOST_ACCOUNT_CHANGED")
+        login = self.auth(profile, fresh=fresh, automatic_browser=True)
+        user_id = self.verified_users[str(profile)]["id"]
+        if (self.op.get("hosting_user_id", user_id) != user_id
+                or self.op.get("hosting_login", login).lower() != login.lower()):
+            raise SetupError("CODESPACE_HOST_ACCOUNT_CHANGED")
+        self.op.update(hosting_login=login, hosting_user_id=user_id, hosting_profile=str(profile))
+        self.phase("CODESPACE_HOST_VERIFIED", f"GitHub hosting account सत्यापित {login}", passed=True)
+        listing = self.host_codespaces(profile)
+        if self.op.get("create_display_name"):
+            selected = self.confirmed_codespace_creation(listing)
+            if selected is None:
+                raise SetupError("CODESPACE_CREATE_CONFIRMATION_PENDING", rc=75)
+        else:
+            selected = self.existing_codespace(listing, profile) or self.create_host_codespace(profile)
+        self.op.update(machine=selected["name"], machine_id=selected["id"], machine_state=selected["state"],
+                       machine_repository=selected["repository"]["full_name"],
+                       created_codespace=bool(self.op.get("create_display_name")), status="COMPLETE")
+        self.config["codespace_selected"] = self.op["id"]
+        self.codespace_selection_ready()
 
     def machines(self, profile, login=None):
         result = self.gh_json(["codespace", "list", "--limit", "100", "--json", "name,state,repository,displayName"], profile)
@@ -1382,11 +1622,13 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
             # No hosting login, VM creation, or handover has started. Finish this
             # prerequisite-only attempt so the instructed CCF command is usable.
             # A real remote transaction must still retain its recovery receipt.
-            if not any(self.op.get(key) for key in ("dispatch_sent", "committed", "machine", "hosting_profile")):
+            remote_started = any(self.op.get(key) for key in ("dispatch_sent", "committed", "commit_requested"))
+            if not remote_started and (self.op.get("codespace_selection_id") or not any(
+                    self.op.get(key) for key in ("machine", "hosting_profile"))):
                 self.op["status"] = "CANCELLED"
                 self.op["phase"] = "CLOUDFLARE_REQUIRED"
                 self.save()
-                self.reporter.note("पहले CCF चलाकर Cloudflare सेव करें; फिर CD चलाएँ। कोई Codespace बदलाव शुरू नहीं हुआ।")
+                self.reporter.note("Cloudflare सेव करने के लिए CF चलाएँ। फिर CD --resume से setup जारी रखें।")
                 raise SetupError("RUN_CCF_ONCE_TO_SAVE_CLOUDFLARE")
             self.op["status"] = "RECONCILE_REQUIRED"
             self.save()
@@ -1398,6 +1640,11 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
             if health.get("transaction_protocol") != 1:
                 raise SetupError("BROKER_UPGRADE_REQUIRED_RUN_CCF")
             self.select_host()
+            if self.op.get("hosting_user_id"):
+                user = self.github_user(self.hosting_profile())
+                if (user.get("id") != self.op["hosting_user_id"]
+                        or user.get("login", "").lower() != self.op["hosting_login"].lower()):
+                    raise SetupError("CODESPACE_HOST_ACCOUNT_CHANGED")
         self.ensure_master()
         self.remember_broker_variables()
         self.retry_cleanup()
@@ -1444,6 +1691,14 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
                   "phase": op.get("phase", "NOT_CONFIGURED"), "status": op.get("status"),
                   "committed": bool(op.get("committed")), "cloudflare": (self.config.get("desired_broker") or {}).get("state"),
                   "machine": op.get("machine")}
+        selected = self.read_codespace_selection("codespace_selected")
+        if selected:
+            result["codespace_selected"] = {key: selected.get(key) for key in (
+                "phase", "status", "hosting_login", "machine", "machine_state", "machine_repository", "created_codespace")}
+        attempt = self.read_codespace_selection("codespace_selection_operation")
+        if attempt and attempt["id"] != selected.get("id"):
+            result["codespace_selection_attempt"] = {key: attempt.get(key) for key in (
+                "hosting_login", "phase", "status", "last_error", "create_display_name")}
         if op.get("command") == "codespace":
             applied = self.project_target()
             result["operation_project"] = {"repository": applied.repository, "branch": applied.branch,
@@ -1480,7 +1735,7 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
                 "RECONCILE_REQUIRED", "CANCEL_PENDING_RECONCILIATION"):
             self.op["status"] = "PAUSED"
             self.save()
-        command = "CF" if self.op["command"] == "cf" else "CD"
+        command = {"cf": "CF", "codespace": "CD --resume", HOST_SELECTION_COMMAND: "CD"}[self.op["command"]]
         self.reporter.note(f"⏸️ प्रगति सेव है। इसी operation को जारी रखने के लिए {command} चलाएँ।")
 
     def cancel(self):
@@ -1528,7 +1783,8 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
             self.cleanup_secret()
             self.retry_cleanup()
             staging = self.base / "operations" / self.op["id"] / "github-staging"
-            if staging.exists() and not staging.is_symlink():
+            if (self.op.get("codespace_selection_id") != self.op["id"]
+                    and staging.exists() and not staging.is_symlink()):
                 shutil.rmtree(staging)
             with contextlib.suppress(FileNotFoundError):
                 self.secrets_file().unlink()
@@ -1549,6 +1805,15 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
         self.config = read_json(self.config_file, self.config)
         if command == "main":
             return self.change_main(repository, branch)
+        if command == "codespace":
+            latest = self.read_codespace_selection("codespace_selection_operation")
+            pending = latest and (latest.get("status") not in ("COMPLETE", "CANCELLED")
+                                  or (latest["status"] == "COMPLETE" and
+                                      latest["id"] != self.config.get("codespace_selected")))
+            if not resume or pending:
+                self.load_codespace_selection(latest)
+                self.resume_pinned_runtime("codespace", False)
+                return self.do_codespace_selection()
         self.load_operation(command, resume=resume)
         self.resume_pinned_runtime(command, resume)
         if "source_sha" not in self.op:
