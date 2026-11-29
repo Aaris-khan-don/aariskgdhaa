@@ -1,0 +1,51 @@
+name: Sync Unity backup
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - '**'
+  create:
+  delete:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      audit_lfs:
+        description: Check backup LFS availability even when the Git refs match
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unity-repository-backup
+  queue: max
+
+jobs:
+  sync:
+    if: github.repository_id == '1476186335'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Read the sync script from main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/sundamunda299-rok/Unity-Game-Aris/contents/Tools/Codespaces/sync_github_backup.py' \
+            --method GET -f ref=main --header 'Accept: application/vnd.github.raw+json' \
+            > "$RUNNER_TEMP/sync_github_backup.py"
+          test -s "$RUNNER_TEMP/sync_github_backup.py"
+
+      - name: Sync branches, tags, and Git LFS
+        shell: bash
+        env:
+          AARIS_BACKUP_DEPLOY_KEY: ${{ secrets.AARIS_BACKUP_DEPLOY_KEY }}
+          PUSH_REF: ${{ github.event_name == 'push' && github.event.ref || '' }}
+          PUSH_SHA: ${{ github.event_name == 'push' && github.event.after || '' }}
+          PUSH_PREVIOUS_SHA: ${{ github.event_name == 'push' && (github.event.deleted || github.event.forced) && github.event.before || '' }}
+          AUDIT_LFS: ${{ inputs.audit_lfs || false }}
+        run: python3 "$RUNNER_TEMP/sync_github_backup.py"
