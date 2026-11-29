@@ -194,6 +194,26 @@ class ControllerTests(unittest.TestCase):
         request = control.urllib.request.Request(OLD, headers={"Authorization": "Bearer private"})
         self.assertIsNone(handler.redirect_request(request, None, 302, "Found", {}, "https://other.example"))
 
+    def test_upgrade_keeps_failed_predeploy_operation_and_worker_sha(self):
+        old_sha = "2c81c2853955ee47a6b26414c7ab0d277665a100"
+        self.c.op.update(source_sha=old_sha, phase="CF_PREPARE", status="PAUSED",
+                         last_error="CF_PREPARATION_FAILED", cf_preparation_started=True)
+        directory = self.base / "runner" / "operations" / TXN
+        directory.mkdir(parents=True)
+        control.atomic_json(directory / "plan.json", {"source_sha": old_sha, "operation_id": TXN})
+        (directory / "linux_deploy.private.log").write_text(
+            "AARIS_CF_DEPLOY_PREFLIGHT_PASSED\nAARIS_CF_BROWSER_LOGIN_FAILED\n")
+        with patch.dict(os.environ, {"AARIS_CF_RUNNER_STATE": str(self.base / "runner")}):
+            self.assertTrue(self.c.can_upgrade_failed_cf_login(old_sha))
+            control.atomic_json(directory / "phase.json", {"state": "DEPLOY_REQUESTED"})
+            self.assertFalse(self.c.can_upgrade_failed_cf_login(old_sha))
+            (directory / "phase.json").unlink()
+            self.c.installed_sha = Mock(return_value=SHA)
+            self.c.resume_pinned_runtime("cf", False)
+        self.assertEqual(self.c.op["id"], TXN)
+        self.assertEqual(self.c.op["source_sha"], old_sha)
+        self.assertEqual(self.c.op["runtime_sha"], SHA)
+
     def test_first_cf_saves_verified_broker_before_github_sign_in(self):
         self.c.op["candidate"] = {"broker_url": NEW, "account_id": "f" * 32}
         self.c.cf_prepare = Mock()
@@ -212,14 +232,10 @@ class ControllerTests(unittest.TestCase):
         self.c.config.update(active=active, desired_broker=desired)
         self.c.op["status"] = "COMPLETE"
         self.c.save()
-        self.c.auth = Mock()
-        profiles = [
-            {"viewerPermission": "ADMIN"},
-            {"full_name": target.repository, "id": target.repository_id, "owner": {"id": target.owner_id}},
-            {"id": target.owner_id, "login": target.owner},
-        ]
-        self.c.gh_json = Mock(side_effect=profiles)
-        self.c.gh = Mock(return_value=(0, SHA))
+        user = {"id": target.owner_id, "login": target.owner}
+        repo = {"full_name": target.repository, "id": target.repository_id,
+                "owner": {"id": target.owner_id}, "permissions": {"admin": True}}
+        self.c.gh = Mock(side_effect=[(0, json.dumps(user)), (0, json.dumps(repo)), (0, SHA)])
         self.c.execute("main", repository=target.repository, branch=target.branch)
         restored = control.read_json(self.c.config_file)
         self.assertEqual(restored["main_selection"], target.receipt())
@@ -227,19 +243,21 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(restored["desired_broker"], desired)
         profile = self.c.main_profile(target.repository)
         self.assertNotEqual(profile, self.c.master())
-        self.c.auth.assert_called_once_with(profile, owner=target.owner)
-        self.c.gh.assert_any_call(["api", "repos/backup-owner/Game/git/ref/heads/project/recovery",
-                                  "--jq", ".object.sha"], profile)
+        self.assertEqual(self.c.gh.call_count, 3)
+        self.c.gh.assert_any_call(["api", "user"], Path(profile), check=False)
+        self.c.gh.assert_any_call(["api",
+            "repos/backup-owner/Game/contents/ProjectSettings/ProjectVersion.txt?ref=refs%2Fheads%2Fproject%2Frecovery",
+            "--jq", ".sha"], profile)
 
     def test_failed_main_verification_keeps_saved_default(self):
         self.c.op["status"] = "COMPLETE"
         self.c.save()
         self.c.auth = Mock()
-        self.c.gh_json = Mock(side_effect=[
-            {"viewerPermission": "ADMIN"},
-            {"full_name": "backup-owner/Game", "id": 765, "owner": {"id": 456}},
-            {"id": 123, "login": "another-user"},
-        ])
+        self.c.gh_json = Mock(return_value={
+            "full_name": "backup-owner/Game", "id": 765, "owner": {"id": 456},
+            "permissions": {"admin": True},
+        })
+        self.c.github_user = Mock(return_value={"id": 123, "login": "another-user"})
         self.c.gh = Mock()
         with self.assertRaisesRegex(control.SetupError, "CANONICAL_NUMERIC_IDENTITY_MISMATCH"):
             self.c.execute("main", repository="backup-owner/Game", branch="release")
@@ -481,9 +499,9 @@ class ControllerTests(unittest.TestCase):
         self.c.auth = Mock()
         self.c.config["master_profile"] = str(self.c.base / "master-gh")
         Path(self.c.config["master_profile"]).mkdir()
-        self.c.gh_json = Mock(side_effect=[{"viewerPermission":"ADMIN"},
-            {"id":42,"full_name":control.CANONICAL,"owner":{"id":control.OWNER_ID}},
-            {"id":control.OWNER_ID}])
+        self.c.gh_json = Mock(return_value={"id": 42, "full_name": control.CANONICAL,
+            "owner": {"id": control.OWNER_ID}, "permissions": {"admin": True}})
+        self.c.github_user = Mock(return_value={"id": control.OWNER_ID, "login": control.DEFAULT_MAIN.owner})
         with self.assertRaisesRegex(control.SetupError,"CANONICAL_NUMERIC_IDENTITY_MISMATCH"):
             self.c.ensure_master()
 

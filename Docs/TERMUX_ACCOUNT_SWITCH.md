@@ -55,7 +55,13 @@ Termux dependencies include Python, GitHub CLI, curl, jq, coreutils,
 util-linux and proot-distro. The first `CCF` also prepares a reusable PRoot
 Linux guest for Cloudflare tooling. This initial Linux/package download can
 take time and phone storage; it does not require an already-running
-Codespace. Subsequent invocations reuse that guest and verified tooling.
+Codespace. Subsequent invocations reuse the guest, Node and the pinned
+Wrangler executable. The same source revision also reuses its verified Worker
+files and dry-run result. The command installer checks for missing Termux
+packages before calling the package manager. The phone can present the device
+approval link even when Wrangler gives the Cloudflare URL and code on
+separate lines. A confirmed transient network failure before the approval
+code can retry once inside the same operation.
 
 ## Everyday commands
 
@@ -350,6 +356,12 @@ private JSON and OAuth links are excluded. Login URLs are displayed only
 in the owner's phone login flow, outside that box. Share the safe box for
 diagnosis; do not paste private logs or authorization links into chat,
 GitHub Issues, public Actions logs or commits.
+
+The upgrade can resume an original, paused CF operation that recorded a
+successful preflight and a failed device login before it attempted to
+change the Worker. It uses the new local runner with the saved operation
+ID and pinned Worker source. Later stages continue with their pinned
+runtime.
 
 An uncertain workflow dispatch or remote commit is reconciled using its
 operation ID before another request. Optional cleanup has its own pending

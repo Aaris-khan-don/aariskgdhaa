@@ -14,7 +14,15 @@ exec 8>"$HOME/.config/aaris-ai/switch.lock"
 flock -n 8 || { echo 'An account switch is running; finish or resume it before installing commands.'; exit 75; }
 exec 9>"$ROOT_DIR/install.lock"
 flock -n 9 || { echo 'An Aaris command installation is already running.'; exit 75; }
-pkg install -y python gh curl jq coreutils util-linux proot-distro
+missing_packages=()
+for requirement in python3:python gh:gh curl:curl jq:jq mktemp:coreutils proot-distro:proot-distro; do
+  if ! command -v "${requirement%:*}" >/dev/null; then
+    missing_packages+=("${requirement#*:}")
+  fi
+done
+if (( ${#missing_packages[@]} )); then
+  pkg install -y "${missing_packages[@]}"
+fi
 TEMP_DIR="$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/aaris-command-install.XXXXXXXX")"
 trap 'rm -rf "$TEMP_DIR"' EXIT
 curl --fail --silent --show-error --retry 3 \

@@ -32,6 +32,9 @@ REPOSITORY = 'sundamunda299-rok/Unity-Game-Aris'
 REPOSITORY_ID = '1476186335'
 WORKER_NAME = 'aaris-turbo-unity-game-aris'
 WRANGLER_VERSION = '4.119.0'
+WORKER_FILES = ('worker.mjs', 'watch_page.mjs', 'wrangler.jsonc')
+# Check early for the common case and keep the original 170-second wait budget.
+PROPAGATION_DELAYS = (1, 2, 4, 8) + (10,) * 15 + (5, 0)
 OP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{7,79}\Z')
 HEX40 = re.compile(r'[0-9a-f]{40}\Z')
 HEX64 = re.compile(r'[0-9a-f]{64}\Z')
@@ -130,6 +133,14 @@ def device_authorization(raw):
         code = urllib.parse.parse_qs(parsed.query).get('user_code', [''])[0]
         if parsed.hostname == 'dash.cloudflare.com' and re.fullmatch(r'[A-Za-z0-9-]{4,40}', code):
             return 'https://dash.cloudflare.com/oauth2/device?user_code=' + urllib.parse.quote(code), code
+    # --browser=false can emit the official URL and code on separate lines.
+    split_prompt = re.search(
+        r'^[ \t]*https://dash\.cloudflare\.com/oauth2/device[ \t]*\r?$'
+        r'\s+and enter the code:\s+([A-Za-z0-9-]{4,40})(?=[ \t]*\r?$)',
+        clean, re.M | re.I)
+    if split_prompt:
+        code = split_prompt.group(1)
+        return 'https://dash.cloudflare.com/oauth2/device?user_code=' + urllib.parse.quote(code), code
     return None
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -327,17 +338,129 @@ class LinuxRunner:
             os.replace(staging, root)
             event('NODE_SHA256_VERIFIED')
         self.environment['PATH'] = str(root / 'bin') + ':' + self.environment.get('PATH', '/usr/bin:/bin')
-        self.wrangler = [str(root / 'bin/npx'), '--yes', 'wrangler@' + WRANGLER_VERSION]
-        version = self.run('NODE_VERIFY', [str(root / 'bin/node'), '--version']).strip()
+        node = str(root / 'bin/node')
+        version = self.run('NODE_VERIFY', [node, '--version']).strip()
         if version != 'v' + NODE_VERSION:
             raise RunnerError('NODE_VERSION_MISMATCH', 27)
+        self.use_wrangler(root, node)
+
+    @staticmethod
+    def cached_wrangler(path, cache):
+        try:
+            entry = Path(path).resolve(strict=True)
+            if (not entry.is_file() or not entry.is_relative_to(cache.resolve())
+                    or entry.parts[-4:] != ('node_modules', 'wrangler', 'bin', 'wrangler.js')):
+                return None
+            package = json.loads((entry.parent.parent / 'package.json').read_text())
+            if package.get('name') == 'wrangler' and package.get('version') == WRANGLER_VERSION:
+                return entry
+        except (OSError, ValueError, RuntimeError, TypeError, AttributeError):
+            pass
+        return None
+
+    def use_wrangler(self, root, node):
+        # The dedicated Ubuntu guest already holds npm's package cache.
+        # Resolve its pinned entry point once, then invoke it directly.
+        cache = Path.home() / '.npm'
+        receipt = self.base / f'wrangler-{WRANGLER_VERSION}-{root.name}.json'
+        entry = None
+        if receipt.is_file() and not receipt.is_symlink():
+            try:
+                entry = self.cached_wrangler(json.loads(receipt.read_text()).get('entry', ''), cache)
+            except (ValueError, OSError, AttributeError):
+                pass
+        reused = entry is not None
+        if not reused:
+            result = self.run('WRANGLER_PREPARE', [
+                str(root / 'bin/npx'), '--yes', '--prefer-offline', '--cache', str(cache),
+                '--package=wrangler@' + WRANGLER_VERSION, '--call', 'command -v wrangler',
+            ])
+            for line in reversed(result.splitlines()):
+                if line.startswith('/'):
+                    entry = self.cached_wrangler(line.strip(), cache)
+                    if entry:
+                        break
+            if entry is None:
+                raise RunnerError('WRANGLER_PINNED_ENTRY_UNAVAILABLE', 27)
+        self.wrangler = [node, str(entry)]
         self.run('WRANGLER_VERIFY', self.wrangler + ['--version'])
+        if reused:
+            event('WRANGLER_CACHE_REUSED')
+        else:
+            atomic_json(receipt, {'entry': str(entry)})
+
+    def stage_worker(self):
+        cache = private_directory(private_directory(self.base / 'worker-sources') / self.source)
+        receipt = cache / f'preflight-{NODE_VERSION}-{WRANGLER_VERSION}.json'
+        expected = None
+        if receipt.is_file() and not receipt.is_symlink():
+            try:
+                expected = json.loads(receipt.read_text())
+            except (OSError, ValueError):
+                pass
+
+        hashes = {}
+        for name in WORKER_FILES:
+            candidate = cache / name
+            if candidate.is_file() and not candidate.is_symlink():
+                hashes[name] = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        reused = len(hashes) == len(WORKER_FILES) and hashes == expected
+        for name in WORKER_FILES:
+            target = self.tmp / name
+            if reused:
+                shutil.copyfile(cache / name, target)
+            else:
+                url = f'https://raw.githubusercontent.com/{REPOSITORY}/{self.source}/Tools/Turbo/{name}'
+                self.download(url, target)
+        config_path = self.tmp / 'wrangler.jsonc'
+        config = json.loads(config_path.read_text())
+        if config.get('name') != WORKER_NAME or config.get('main') != './worker.mjs':
+            raise RunnerError('CANONICAL_WORKER_CONFIG_MISMATCH', 31)
+        if reused:
+            event('WORKER_PREFLIGHT_REUSED')
+            return
+        self.run('DEPLOY_PREFLIGHT', self.wrangler + ['deploy', '--dry-run', '--config', str(config_path)])
+        with tempfile.TemporaryDirectory(prefix='.source-', dir=cache) as stage:
+            for name in WORKER_FILES:
+                target = Path(stage) / name
+                shutil.copyfile(self.tmp / name, target)
+                hashes[name] = hashlib.sha256(target.read_bytes()).hexdigest()
+                os.replace(target, cache / name)
+        atomic_json(receipt, hashes)
+
+    def login_device(self):
+        argv = self.wrangler + ['login', '--device', '--browser=false']
+        for attempt in range(2):
+            try:
+                self.run('BROWSER_LOGIN', argv, oauth=True)
+                return
+            except Interrupted:
+                raise
+            except RunnerError as error:
+                if error.category != 'BROWSER_LOGIN_FAILED':
+                    raise
+                try:
+                    raw = (self.logs / 'browser_login.log').read_text(errors='replace')
+                except OSError:
+                    raise error
+                if device_authorization(raw):
+                    event('LOGIN_APPROVAL_UNCONFIRMED')
+                    raise
+                transient = re.search(
+                    r'\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT)\b|'
+                    r'\b(?:HTTP|status(?: code)?)\s*[:= ]\s*(?:429|502|503|504)\b',
+                    raw, re.I)
+                if not transient or attempt:
+                    event('LOGIN_CONNECTION_FAILED' if transient else 'LOGIN_PROVIDER_REJECTED')
+                    raise
+                event('LOGIN_CONNECTION_RETRY')
+                time.sleep(1)
 
     def auth(self):
         auth_path = self.profile / '.wrangler/config/default.toml'
         resumed_profile = self.resume and auth_path.is_file()
         if not resumed_profile:
-            self.run('BROWSER_LOGIN', self.wrangler + ['login', '--device', '--browser=false'], oauth=True)
+            self.login_device()
         for attempt in range(2):
             # Wrangler returns nonzero for {"loggedIn":false}; refresh rejection
             # details may only be in its private debug log. Use a fresh log so
@@ -371,7 +494,7 @@ class LinuxRunner:
                     else:
                         self.environment[key] = value
             if resumed_profile and attempt == 0 and identity.get('loggedIn') is False:
-                self.run('BROWSER_LOGIN', self.wrangler + ['login', '--device', '--browser=false'], oauth=True)
+                self.login_device()
                 continue
             break
         accounts = [a for a in identity.get('accounts', []) if isinstance(a, dict) and HEX32.fullmatch(str(a.get('id', '')))]
@@ -437,12 +560,7 @@ class LinuxRunner:
         self.tmp = Path(tempfile.mkdtemp(prefix='aaris-cf-' + self.operation + '-', dir='/tmp'))
         try:
             self.node()
-            for name in ('worker.mjs', 'watch_page.mjs', 'wrangler.jsonc'):
-                self.download('https://raw.githubusercontent.com/' + REPOSITORY + '/' + self.source + '/Tools/Turbo/' + name, self.tmp / name)
-            config = json.loads((self.tmp / 'wrangler.jsonc').read_text())
-            if config.get('name') != WORKER_NAME or config.get('main') != './worker.mjs':
-                raise RunnerError('CANONICAL_WORKER_CONFIG_MISMATCH', 31)
-            self.run('DEPLOY_PREFLIGHT', self.wrangler + ['deploy', '--dry-run', '--config', str(self.tmp / 'wrangler.jsonc')])
+            self.stage_worker()
             self.auth()
             self.resolve_broker()
             previous = json.loads(self.receipt.read_text()) if self.receipt.exists() else {}
@@ -465,13 +583,13 @@ class LinuxRunner:
                 except RunnerError:
                     if not self.health_matches():
                         raise RunnerError('DEPLOY_OUTCOME_UNKNOWN_RETRY_STATUS', 76) from None
-            for attempt in range(18):
+            for delay in PROPAGATION_DELAYS:
                 if self.health_matches():
                     break
-                if attempt == 17:
+                if delay == 0:
                     raise RunnerError('DEPLOY_OUTCOME_UNKNOWN_RETRY_STATUS', 76)
                 event('HTTPS_PROPAGATION_PENDING')
-                time.sleep(10)
+                time.sleep(delay)
             self.phase('DEPLOY_CONFIRMED')
             secrets = json_document(self.run('SECRET_NAMES_VERIFY', self.wrangler + ['secret', 'list', '--format', 'json', '--config', str(self.tmp / 'wrangler.jsonc')]), list)
             names = {item.get('name') for item in secrets if isinstance(item, dict)}

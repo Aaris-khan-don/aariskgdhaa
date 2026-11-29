@@ -25,6 +25,7 @@ import tarfile
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from main_repository import DEFAULT_MAIN, LOGIN_RE, MainRepository, validate_ref
@@ -44,13 +45,16 @@ ROOT = Path(__file__).resolve().parent
 CF_EVENT_STAGES = {
     "LINUX_RUNNER_PACKAGE_INSTALL", "RUNNER_CAPABILITIES", "LINUX_RUNNER_INSTALL",
     "LINUX_PACKAGES", "LINUX_RUNNER_VERIFY", "LINUX_DEPLOY", "NODE_VERIFY",
-    "WRANGLER_VERIFY", "BROWSER_LOGIN", "IDENTITY_VERIFY", "DEPLOY_PREFLIGHT",
+    "WRANGLER_PREPARE", "WRANGLER_VERIFY", "BROWSER_LOGIN", "IDENTITY_VERIFY", "DEPLOY_PREFLIGHT",
     "DEPLOY", "SECRET_NAMES_VERIFY", "WATCH_KEY_INSTALL", "PROBE_KEY_INSTALL",
 }
 CF_EVENTS = {"AARIS_CF_" + stage + "_" + outcome for stage in CF_EVENT_STAGES
              for outcome in ("STARTED", "PASSED", "FAILED")} | {
     "AARIS_CF_" + name for name in ("DOWNLOAD_RETRY", "NODE_DOWNLOAD_STARTED",
-    "NODE_SHA256_VERIFIED", "HTTPS_PROPAGATION_PENDING", "EXISTING_WATCH_KEY_PRESERVED",
+    "NODE_SHA256_VERIFIED", "WRANGLER_CACHE_REUSED", "WORKER_PREFLIGHT_REUSED",
+    "HTTPS_PROPAGATION_PENDING", "EXISTING_WATCH_KEY_PRESERVED",
+    "LOGIN_CONNECTION_RETRY", "LOGIN_CONNECTION_FAILED", "LOGIN_PROVIDER_REJECTED",
+    "LOGIN_APPROVAL_UNCONFIRMED",
     "DEPLOYED_AUTHENTICATED_STORAGE_CHECK_REQUIRED", "OPEN_OFFICIAL_URL_MANUALLY",
     "PROFILE_SELECTED", "LOCAL_ABORT_RECEIPTS_PRESERVED")}
 BOOTSTRAP_ERRORS = frozenset("""
@@ -302,6 +306,7 @@ class Controller:
     def __init__(self, base=None, reporter=None):
         self.base = private_dir(base or Path.home() / ".config/aaris-ai/repos/1476186335")
         self.reporter = reporter or Reporter()
+        self.verified_users = {}
         self.config_file = self.base / "control.json"
         self.config = read_json(self.config_file, {"schema": 1, "canonical": CANONICAL, "branch": BRANCH})
         if self.config.get("canonical") != CANONICAL or self.config.get("branch") != BRANCH:
@@ -347,31 +352,46 @@ class Controller:
         except ValueError:
             raise SetupError("GITHUB_RESPONSE_UNCONFIRMED") from None
 
+    def github_user(self, profile):
+        rc, out = self.gh(["api", "user"], profile, check=False)
+        if rc:
+            return {}
+        try:
+            user = json.loads(out)
+            if not LOGIN_RE.fullmatch(user.get("login", "")) or type(user.get("id")) is not int:
+                raise ValueError()
+        except (ValueError, TypeError, AttributeError):
+            raise SetupError("GITHUB_LOGIN_IDENTITY_INVALID") from None
+        return user
+
     def auth(self, profile, *, owner=None, fresh=False):
         profile = private_dir(profile)
-        rc, out = self.gh(["api", "user", "--jq", ".login"], profile, check=False) if not fresh else (1, "")
-        if owner and out.strip().lower() != owner.lower():
-            rc = 1
-        if rc:
+        user = self.github_user(profile) if not fresh else {}
+        if not user or (owner and user["login"].lower() != owner.lower()):
             self.reporter.note("GitHub browser में " + (owner or "चुने हुए Codespace hosting account") + " से login करें।")
             env = self.profile_env(profile)
             env.pop("GH_PROMPT_DISABLED", None)
             self.runner.run(["gh", "auth", "login", "-h", "github.com", "-p", "https", "-w",
                              "-s", "repo,workflow" if owner else "codespace,repo"], env=env, interactive=True)
-            _, out = self.gh(["api", "user", "--jq", ".login"], profile)
-        login = out.strip()
-        if not LOGIN_RE.fullmatch(login):
+            user = self.github_user(profile)
+        if not user:
             raise SetupError("GITHUB_LOGIN_IDENTITY_INVALID")
+        login = user["login"]
         if owner and login.lower() != owner.lower():
             raise SetupError("CANONICAL_OWNER_LOGIN_REQUIRED")
+        self.verified_users[str(profile)] = user
         return login
 
     def verify_main_access(self, repository, branch, profile, expected=None):
-        permission = self.gh_json(["repo", "view", repository, "--json", "viewerPermission"], profile)
-        if permission.get("viewerPermission") != "ADMIN":
-            raise SetupError("CANONICAL_REPOSITORY_ADMIN_REQUIRED")
         repo = self.gh_json(["api", "repos/" + repository], profile)
-        user = self.gh_json(["api", "user"], profile)
+        permissions = repo.get("permissions") or {}
+        is_admin = permissions.get("admin")
+        if is_admin is None:
+            permission = self.gh_json(["repo", "view", repository, "--json", "viewerPermission"], profile)
+            is_admin = permission.get("viewerPermission") == "ADMIN"
+        if is_admin is not True:
+            raise SetupError("CANONICAL_REPOSITORY_ADMIN_REQUIRED")
+        user = self.verified_users.get(str(profile)) or self.github_user(profile)
         try:
             target = MainRepository(repo["full_name"], repo["id"], repo["owner"]["id"], branch)
             if (target.repository.lower() != repository.lower()
@@ -389,15 +409,16 @@ class Controller:
         if not Path(profile).exists():
             legacy = Path.home() / ".config/gh"
             if legacy.exists():
-                rc, out = self.gh(["api", "user", "--jq", ".login"], legacy, check=False)
-                if rc == 0 and out.strip().lower() == DEFAULT_MAIN.owner:
+                user = self.github_user(legacy)
+                if user.get("login", "").lower() == DEFAULT_MAIN.owner:
                     profile = str(legacy)
         if allow_login:
             self.auth(profile, owner=DEFAULT_MAIN.owner)
         else:
-            rc, out = self.gh(["api", "user", "--jq", ".login"], profile, check=False)
-            if rc or out.strip().lower() != DEFAULT_MAIN.owner:
+            user = self.github_user(profile)
+            if user.get("login", "").lower() != DEFAULT_MAIN.owner:
                 return False
+            self.verified_users[str(profile)] = user
         self.verify_main_access(CANONICAL, BRANCH, profile, DEFAULT_MAIN)
         self.config["master_profile"] = str(profile)
         self.save()
@@ -443,9 +464,12 @@ class Controller:
             profile = self.main_profile(repository)
             self.auth(profile, owner=repository.split("/")[0])
             target = self.verify_main_access(repository, branch, profile, current if not changed else None)
-        sha = self.latest_sha(target)
-        self.gh(["api", f"repos/{target.repository}/contents/ProjectSettings/ProjectVersion.txt?ref={sha}",
-                 "--jq", ".sha"], self.main_profile(target.repository))
+        ref = urllib.parse.quote("refs/heads/" + target.branch, safe="")
+        _, project_file_sha = self.gh(["api",
+            f"repos/{target.repository}/contents/ProjectSettings/ProjectVersion.txt?ref={ref}",
+            "--jq", ".sha"], self.main_profile(target.repository))
+        if not SHA_RE.fullmatch(project_file_sha.strip()):
+            raise SetupError("CANONICAL_PROJECT_VERSION_FILE_UNCONFIRMED")
         self.config["main_selection"] = target.receipt()
         self.save()
         self.reporter.event("MAIN_SELECTED", f"Main GitHub: {target.repository} / {target.branch}", passed=True)
@@ -464,9 +488,44 @@ class Controller:
                 return value
         raise SetupError("IMMUTABLE_RELEASE_RECEIPT_MISSING_RUN_INSTALLER")
 
+    def can_upgrade_failed_cf_login(self, runtime):
+        # This release reads the original controller's pre-deploy journal.
+        # Keep the Worker source pinned while using the faster local toolchain.
+        if (runtime != "2c81c2853955ee47a6b26414c7ab0d277665a100"
+                or self.op.get("command") != "cf" or self.op.get("phase") != "CF_PREPARE"
+                or self.op.get("status") != "PAUSED" or self.op.get("last_error") != "CF_PREPARATION_FAILED"
+                or not self.op.get("cf_preparation_started")
+                or any(self.op.get(key) for key in ("candidate", "committed", "dispatch_sent", "commit_requested"))):
+            return False
+        state = Path(os.environ.get("AARIS_CF_RUNNER_STATE") or
+                     Path.home() / ".local/share/aaris-cf-runner/repos/1476186335")
+        directory = state / "operations" / self.op["id"]
+        phone = self.base / "operations" / self.op["id"]
+        if ((phone / "cf-candidate.json").exists()
+                or any((directory / name).exists() for name in ("phase.json", "result.json", "account.json", "abort.json"))):
+            return False
+        try:
+            plan = read_json(directory / "plan.json")
+            if (plan.get("source_sha") != self.op.get("source_sha")
+                    or plan.get("operation_id") != self.op["id"]):
+                return False
+            events = set((directory / "linux_deploy.private.log").read_text(errors="replace").splitlines())
+        except (OSError, ValueError, TypeError, AttributeError, SetupError):
+            return False
+        return ({"AARIS_CF_DEPLOY_PREFLIGHT_PASSED", "AARIS_CF_BROWSER_LOGIN_FAILED"} <= events
+                and "AARIS_CF_DEPLOY_STARTED" not in events)
+
     def resume_pinned_runtime(self, command, resume):
-        source = self.op.get("source_sha")
-        if not source or source == self.installed_sha():
+        source = self.op.get("runtime_sha") or self.op.get("source_sha")
+        if not source:
+            return
+        installed = self.installed_sha()
+        if source == installed:
+            return
+        if command == "cf" and self.can_upgrade_failed_cf_login(source):
+            self.op["runtime_sha"] = installed
+            self.save()
+            self.reporter.note("Cloudflare लॉगिन उसी रुके हुए रन में नए updater से फिर शुरू होगा।")
             return
         releases = Path.home() / ".local/share/aaris-termux/repos/1476186335/releases"
         release = releases / source
@@ -526,6 +585,8 @@ class Controller:
             raise SetupError("OPERATION_IDENTITY_INVALID")
         if "source_sha" in self.op and not SHA_RE.fullmatch(str(self.op["source_sha"])):
             raise SetupError("OPERATION_SOURCE_SHA_INVALID")
+        if "runtime_sha" in self.op and not SHA_RE.fullmatch(str(self.op["runtime_sha"])):
+            raise SetupError("OPERATION_RUNTIME_SHA_INVALID")
         if "project_target" in self.op:
             try:
                 self.project_target()
@@ -782,16 +843,20 @@ except Exception:
                 "-f", "credential_secret=" + self.op["credential_secret"], "-f", "source_sha=" + self.op["source_sha"]], check=False)
             self.op["dispatch_exit"] = rc
             self.save()
+        delay = 1
         while run_info is None:
             self.reporter.note("⏳ उसी operation का GitHub run खोज रहे हैं; दूसरा bootstrap नहीं भेजा जाएगा।")
-            time.sleep(5)
+            time.sleep(delay)
+            delay = min(5, delay * 2)
             run_info = self.find_run()
             if self.op.get("dispatch_exit", 0) and run_info is None:
                 raise SetupError("WORKFLOW_DISPATCH_OUTCOME_UNCONFIRMED", rc=self.op["dispatch_exit"])
         self.op["run_id"] = run_info["databaseId"]
         self.save()
+        delay = 2
         while run_info.get("status") != "completed":
-            time.sleep(10)
+            time.sleep(delay)
+            delay = min(10, delay * 2)
             run_info = self.gh_json(["run", "view", str(self.op["run_id"]), "-R", CANONICAL, "--json", "status,conclusion"])
             self.reporter.note("⏳ GitHub bootstrap जारी है; पुराने active endpoint को नहीं बदला गया।")
         _, logs = self.gh(["run", "view", str(self.op["run_id"]), "-R", CANONICAL, "--log"], check=False)
@@ -1176,12 +1241,14 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
         self.install_provision()
         state = self.provision("start")
         previous = None
+        delay = 2
         license_tried = False
         while True:
             phase = state.get("phase", "UNKNOWN")
             if phase != previous:
                 self.reporter.note("⏳ Codespace setup: " + re.sub(r"[^A-Z0-9_]", "", str(phase))[:80])
                 previous = phase
+                delay = 2
             if state.get("phase") == "COMPLETE" and state.get("source_ready") and state.get("license_ready") and state.get("editor_ready"):
                 self.op["status"] = "COMPLETE"
                 self.op["provision_result"] = {k: state.get(k) for k in ("phase", "editor_ready", "source_ready", "license_ready", "ready_to_open", "project_opened")}
@@ -1207,7 +1274,8 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
                 self.op["status"] = "PAUSED"
                 self.save()
                 raise SetupError(reason)
-            time.sleep(10)
+            time.sleep(delay)
+            delay = min(10, delay * 2)
             state = self.provision("status")
 
     def do_codespace(self):

@@ -89,6 +89,86 @@ class Fixture(unittest.TestCase):
         return runner
 
 class DeploymentTests(Fixture):
+    def test_device_login_links_split_prompt_and_does_not_retry_after_code(self):
+        prompt = (
+            "To authorize Wrangler, please visit:\n\n"
+            "  https://dash.cloudflare.com/oauth2/device\n\n"
+            "and enter the code:\n\n  AbCd-1234\n"
+        )
+        self.assertEqual(LINUX.device_authorization(prompt),
+                         ('https://dash.cloudflare.com/oauth2/device?user_code=AbCd-1234', 'AbCd-1234'))
+        self.assertIsNone(LINUX.device_authorization(prompt.replace('dash.cloudflare.com', 'bad.example')))
+        runner = LINUX.LinuxRunner(self.environment)
+        runner.wrangler = ['mock-wrangler']
+        (runner.logs / 'browser_login.log').write_text(prompt + '\nETIMEDOUT')
+        runner.run = mock.Mock(side_effect=LINUX.RunnerError('BROWSER_LOGIN_FAILED', 1))
+        with self.assertRaises(LINUX.RunnerError):
+            runner.login_device()
+        runner.run.assert_called_once()
+
+    def test_device_login_retries_one_confirmed_network_failure_before_code(self):
+        runner = LINUX.LinuxRunner(self.environment)
+        runner.wrangler = ['mock-wrangler']
+        (runner.logs / 'browser_login.log').write_text('request failed: EAI_AGAIN')
+        runner.run = mock.Mock(side_effect=[LINUX.RunnerError('BROWSER_LOGIN_FAILED', 1), ''])
+        with mock.patch.object(LINUX.time, 'sleep') as sleep:
+            runner.login_device()
+        self.assertEqual(runner.run.call_count, 2)
+        sleep.assert_called_once_with(1)
+
+    def test_second_switch_uses_pinned_wrangler_without_running_npx(self):
+        package = self.home / '.npm/_npx/fixture/node_modules/wrangler'
+        entry = package / 'bin/wrangler.js'
+        entry.parent.mkdir(parents=True)
+        entry.write_text('// cached package')
+        (package / 'package.json').write_text(json.dumps({
+            'name': 'wrangler', 'version': LINUX.WRANGLER_VERSION,
+        }))
+        root = self.base / 'node-fixture'
+        node = str(root / 'bin/node')
+        first = LINUX.LinuxRunner(self.environment)
+        first.run = mock.Mock(side_effect=['npm warning\n' + str(entry) + '\n', 'version'])
+        first.use_wrangler(root, node)
+        self.assertEqual(first.run.call_args_list[0].args[0], 'WRANGLER_PREPARE')
+        self.assertIn('--prefer-offline', first.run.call_args_list[0].args[1])
+
+        self.environment['AARIS_CF_OPERATION_ID'] = 'operation_test_next'
+        second = LINUX.LinuxRunner(self.environment)
+        second.run = mock.Mock()
+        second.use_wrangler(root, node)
+        second.run.assert_called_once_with('WRANGLER_VERIFY', [node, str(entry), '--version'])
+        self.assertNotEqual(first.profile, second.profile)
+
+    def test_verified_worker_inputs_reused_across_operations(self):
+        first = self.fake_linux()
+        first.prepare()
+        self.assertEqual(len(first.downloads), 3)
+        self.assertIn('DEPLOY_PREFLIGHT', [call[0] for call in first.calls])
+
+        self.environment['AARIS_CF_OPERATION_ID'] = 'operation_test_next'
+        second = self.fake_linux()
+        second.prepare()
+        self.assertEqual(second.downloads, [])
+        stages = [call[0] for call in second.calls]
+        self.assertNotIn('DEPLOY_PREFLIGHT', stages)
+        self.assertIn('DEPLOY', stages)
+
+        cached_source = self.base / 'worker-sources' / second.source / 'worker.mjs'
+        cached_source.write_text('// damaged cache')
+        self.environment['AARIS_CF_OPERATION_ID'] = 'operation_test_after'
+        repaired = self.fake_linux()
+        repaired.prepare()
+        self.assertEqual(len(repaired.downloads), 3)
+        self.assertEqual(cached_source.read_text(), '// fixture')
+
+    def test_propagation_checks_again_after_one_second(self):
+        runner = self.fake_linux()
+        runner.health_matches = mock.Mock(side_effect=[False, True])
+        with mock.patch.object(LINUX.time, 'sleep') as sleep:
+            runner.prepare()
+        sleep.assert_called_once_with(1)
+        self.assertEqual(sum(LINUX.PROPAGATION_DELAYS), 170)
+
     def test_existing_watch_key_is_preserved(self):
         runner = self.fake_linux()
         result = runner.prepare()

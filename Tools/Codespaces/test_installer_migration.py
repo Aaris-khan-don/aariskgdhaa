@@ -70,6 +70,7 @@ import json, os, sys
 with open(os.environ['TEST_COMMAND_LOG'], 'a') as output:
     output.write(json.dumps({'tool':'pkg', 'args':sys.argv[1:]})+'\\n')
 """)
+        self.write_tool('proot-distro', "raise SystemExit('Unexpected guest command')\n")
         self.write_tool('gh', """
 raise SystemExit('Unexpected GitHub account operation in installation/status test')
 """)
@@ -189,6 +190,11 @@ builtin cd
         self.assertFalse((self.runtime / 'releases' / ('b' * 40)).exists())
         self.assertEqual(list((self.runtime / 'releases').glob('.staging-*')), [])
         self.assert_old_state_preserved()
+
+    def test_existing_tools_skip_package_manager_refresh(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any(call['tool'] == 'pkg' for call in self.commands()))
 
     def test_common_switch_lock_blocks_installation_before_downloads(self):
         lock = self.home / '.config/aaris-ai/switch.lock'
