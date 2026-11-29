@@ -4,13 +4,37 @@ Repository: sundamunda299-rok/Unity-Game-Aris. Branch: main. Repository ID: 1476
 
 ## 2026-11-29: CURRENT TERMUX ACCOUNT SELECTION
 
-- Use the [one-paste Termux setup](Docs/TERMUX_ACCOUNT_SWITCH.md#install-or-update-and-start-cf) to install the commands and start or resume **CF** in Android Termux. After setup, use **CF** to switch Cloudflare and **CD** to add or switch a Codespace. CD verifies the saved project and its GitHub owner when needed. Use **MAIN** when selecting or explicitly verifying a project repository.
+- Use the [verified one-paste Termux installer below](#verified-android-termux-release) to install the commands and start or resume **CF** in Android Termux. See the [operating guide](Docs/TERMUX_ACCOUNT_SWITCH.md) for command behavior and recovery. After setup, use **CF** to switch Cloudflare and **CD** to add or switch a Codespace. CD verifies the saved project and its GitHub owner when needed. Use **MAIN** when selecting or explicitly verifying a project repository.
 - The saved game-source default is **`sundamunda299-rok/Unity-Game-Aris` / `main`**. To change it explicitly, use `MAIN OWNER/REPO [BRANCH]`. With no arguments, `MAIN` verifies the saved choice. Each Codespace operation pins the verified repository and branch IDs and its game commit. Use `MAIN --status` or `CD --status` to check the saved selection.
 - The phone authenticates the project owner and Codespace owner in separate profiles. Project Git fetch, LFS, and publication use the selected repository. The bootstrap workflow and Worker OIDC trust remain bound to the reviewed runtime repository and owner IDs above. Existing checkouts advance only when a safe fast-forward to the selected Unity revision is possible.
 - Runtime releases live under `~/.local/share/aaris-termux/repos/1476186335/releases/<SOURCE_SHA>`. Phone state lives under `~/.config/aaris-ai/repos/1476186335`. All phone commands share the retained-inode `~/.config/aaris-ai/switch.lock`. Preserve the predecessor profiles and receipts.
 - The Worker is `aaris-turbo-unity-game-aris`. Git bridges use a deploy key, remote, and SSH alias scoped to the selected repository ID. Generate the deploy private key inside the selected Codespace and register only its public key. The project-owner GitHub token stays on the phone.
 - Discover exactly one eligible Unity checkout under `/workspaces` and pass its actual root as `AARIS_PROJECT_DIR` and `--project`. Preserve existing folders, modified files, and untracked files. Detached immutable-SHA checkouts support inspection with Git publication guards enforced.
 - Older account names, Worker URLs, and Issue #77 examples below are historical. Follow [Docs/TERMUX_ACCOUNT_SWITCH.md](Docs/TERMUX_ACCOUNT_SWITCH.md) for current commands.
+
+### Verified Android Termux release
+
+- On 2026-11-29 the owner used runtime `3f68ead451443d26849510f53a8a56aafb75664b` in Android Termux. The updater resumed the saved `CF` operation and retained Worker source `8ff95725ed64672e0ddd7b65a7dba298f9c7ad06`. Cloudflare listed the new Wrangler deployment at 15:57:37 IST with 100% of Worker traffic and the `MACHINES` Durable Object binding. The phone verified the authenticated Worker and Durable Object and saved the configuration at **101.7 s**.
+- The phone received the browser callback at 37.0 s. The elapsed time from callback receipt to saved configuration was **64.7 s**. Token exchange took 8.4 s, Worker preflight took 16.5 s, and Worker deployment took 24.4 s. These timings describe the observed run.
+- `CF`, `CCF`, and `cf` start fresh Cloudflare approval after a completed switch. Repeat `CF` to resume an unfinished switch with its saved operation. `CF_READY_CODESPACE_PENDING` means the verified Cloudflare account was saved and is ready for a later `CD`. `MAIN` selects or verifies the game-source repository. `CD` handles GitHub hosting login and Codespace handover when the owner requests it.
+- For an install or update, give the owner the pinned one-paste Bash block below. It downloads `Tools/Codespaces/install_termux_commands.sh` at the verified runtime, checks its SHA-256, installs that same revision, loads `termux_functions.sh`, and invokes `termux_controller.sh cf`. Run it at the Android Termux prompt. With the verified release already installed, use `CF` directly. Keep the OAuth link, callback parameters, and private logs on the phone.
+
+```bash
+(
+  repo=sundamunda299-rok/Unity-Game-Aris
+  sha=3f68ead451443d26849510f53a8a56aafb75664b
+  path=Tools/Codespaces/install_termux_commands.sh
+  f=$(mktemp "${TMPDIR:-$PREFIX/tmp}/aaris-update.XXXXXXXX") || exit
+  trap 'rm -f -- "$f"' EXIT
+  opts=(-fsS --http1.1 --proto '=https' --connect-timeout 10 --max-time 35 --retry 1 --retry-all-errors)
+  verify() { printf '%s  %s\n' a952a4f86abcf4ceb9bc21b6754c240c3008d549d1bd78a8b87388c8ac1fd4ce "$f" | sha256sum -c --status; }
+  { curl "${opts[@]}" -H 'Accept: application/vnd.github.raw+json' \
+      "https://api.github.com/repos/$repo/contents/$path?ref=$sha" -o "$f" && verify; } ||
+  { curl "${opts[@]}" "https://raw.githubusercontent.com/$repo/$sha/$path" -o "$f" && verify; } || exit
+  bash -n "$f" && AARIS_INSTALL_SHA="$sha" bash "$f"
+) && source "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_functions.sh" &&
+  bash "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_controller.sh" cf
+```
 
 ## Current account switching and Unity-first provisioning
 
