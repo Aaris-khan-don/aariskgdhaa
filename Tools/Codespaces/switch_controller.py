@@ -63,6 +63,10 @@ CF_BROWSER_CALLBACK_RELEASES = {
     CF_CONFIG_READ_RELEASE,
     "8ff95725ed64672e0ddd7b65a7dba298f9c7ad06",
 }
+CD_COMPATIBLE_RESUME_RELEASES = {
+    "583c261603e2a658b0749b0588948687d7621887",
+    "44cf1258c233efc6c170fe712d5f54edb2cb4e74",
+}
 CF_EDGE_WAIT_SECONDS = 45
 CF_RETRYABLE_EDGE_STATUSES = (401, 404, 408, 429, 500, 502, 503, 504)
 CF_FAILURES = {
@@ -255,15 +259,20 @@ class Reporter:
     def note(self, text):
         print(text, file=self.stream, flush=True)
 
-    def error(self, failure):
+    def error(self, failure, *, terminal_verified=False):
         # Never interpolate provider stderr, URLs, arbitrary exception text or env.
         code = failure.code if re.fullmatch(r"[A-Z][A-Z0-9_]{1,119}", failure.code) else "UNCLASSIFIED_SETUP_FAILURE"
-        print("\n❌ Setup रुका; पूरा setup दोबारा शुरू न करें। वही command resume करेगी.", file=self.stream)
+        if terminal_verified:
+            print("\n❌ आगे का setup रुका। Cloudflare terminal का verified handover सेव है। CD --resume से आगे बढ़ें।", file=self.stream)
+        else:
+            print("\n❌ Setup रुका; पूरा setup दोबारा शुरू न करें। वही command resume करेगी.", file=self.stream)
         print("--- COPY FOR CHATGPT ---", file=self.stream)
         print("canonical=" + CANONICAL + " branch=" + BRANCH, file=self.stream)
         print("failed_step=" + self.step, file=self.stream)
         print("reason=" + code, file=self.stream)
         print("exit_code=" + str(int(failure.rc)) + " http_status=" + str(int(failure.http)), file=self.stream)
+        if terminal_verified:
+            print("terminal_handover=VERIFIED", file=self.stream)
         for event in self.events:
             print(event, file=self.stream)
         print("--- END COPY ---", file=self.stream, flush=True)
@@ -662,6 +671,14 @@ class Controller:
             self.op["runtime_sha"] = installed
             self.save()
             self.reporter.note("सहेजा हुआ Cloudflare switch नए updater से जारी है।")
+            return
+        if (command == "codespace" and resume and self.op.get("command") == "codespace"
+                and source in CD_COMPATIBLE_RESUME_RELEASES):
+            # These releases use the same SSH transaction and project helper
+            # bundle. Update the phone controller while preserving both SHAs.
+            self.op["runtime_sha"] = installed
+            self.save()
+            self.reporter.note("इसी Codespace का setup नए Termux controller से जारी है।")
             return
         releases = Path.home() / ".local/share/aaris-termux/repos/1476186335/releases"
         release = releases / source
@@ -1314,8 +1331,8 @@ class Controller:
                 self.save()
             raise SetupError("AGENT_HANDOVER_NOT_COMMITTED")
         self.op["agent_ready"] = True
-        self.save()
-        self.phase("AGENT_READY", "Codespace agent का verified handover पूरा", passed=True)
+        self.op["agent_verified_at"] = int(time.time())
+        self.phase("AGENT_READY", "Cloudflare terminal तैयार है। इसी Codespace पर commands चल सकती हैं", passed=True)
 
     def remember_broker_variables(self):
         for key, variable in (("original_broker", "AARIS_BROKER_URL"),
@@ -1599,7 +1616,7 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
                 except SetupError:
                     self.op["status"] = "WAITING_FOR_UNITY_LOGIN"
                     self.save()
-                    self.reporter.note("ℹ️ Remote setup सुरक्षित है। Unity approval बाकी है; CD दोबारा चलाएँ।")
+                    self.reporter.note("ℹ️ Remote setup सुरक्षित है। Unity approval बाकी है। CD --resume चलाएँ।")
                     return
                 state = self.provision("start")
                 continue
@@ -1635,10 +1652,13 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
             raise SetupError("SAVED_BROKER_IDENTITY_MISSING_RECONCILE_REQUIRED")
         self.op["broker_url"] = broker
         self.save()
+        if self.op.get("agent_ready"):
+            self.reporter.note("ℹ️ इसी Codespace का Cloudflare terminal handover सत्यापित और सेव है।")
         if not self.op.get("committed"):
-            health = self.request_json(broker + "/health")
-            if health.get("transaction_protocol") != 1:
-                raise SetupError("BROKER_UPGRADE_REQUIRED_RUN_CCF")
+            if not self.op.get("agent_ready"):
+                health = self.request_json(broker + "/health")
+                if health.get("transaction_protocol") != 1:
+                    raise SetupError("BROKER_UPGRADE_REQUIRED_RUN_CCF")
             self.select_host()
             if self.op.get("hosting_user_id"):
                 user = self.github_user(self.hosting_profile())
@@ -1646,8 +1666,15 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
                         or user.get("login", "").lower() != self.op["hosting_login"].lower()):
                     raise SetupError("CODESPACE_HOST_ACCOUNT_CHANGED")
         self.ensure_master()
-        self.remember_broker_variables()
-        self.retry_cleanup()
+        if not self.op.get("committed"):
+            if not self.op.get("agent_ready"):
+                self.prepare_agent(broker)
+                self.commit_agent()
+            self.remember_broker_variables()
+            self.publish_connection(broker)
+        else:
+            self.retry_cleanup()
+        self.phase("PROJECT_SETUP", "Project repository और Git access तैयार हो रहे हैं")
         target = self.project_target()
         if target.repository != CANONICAL:
             profile = self.main_profile(target.repository)
@@ -1656,10 +1683,6 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
         if "project_sha" not in self.op:
             self.op["project_sha"] = self.latest_sha(target)
             self.save()
-        if not self.op.get("committed"):
-            self.prepare_agent(broker)
-            self.commit_agent()
-            self.publish_connection(broker)
         self.discover_project()
         if self.op.get("git_bridge_ready"):
             probe = "import os,pathlib,pwd,sys; p=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)/'.config/aaris-ai'/" + repr(target.key_name) + "; sys.exit(0 if p.is_file() and not p.is_symlink() and p.stat().st_size else 1)"
@@ -1679,6 +1702,7 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
             self.op["git_bridge_ready"] = True
             self.save()
             self.phase("GIT_ACCESS_READY", "Canonical repository की इसी Codespace के लिए Git access तैयार", passed=True)
+        self.phase("PROJECT_PROVISION", "Unity project setup जारी है")
         self.provision_watch()
 
     def status(self, remote=True):
@@ -1705,14 +1729,25 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
                                            "commit": op.get("project_sha")}
         if self.config.get("previous_connection"):
             result["previous_connection"] = self.config["previous_connection"]
+        project_id = self.config.get("project_operation", "")
+        project = read_json(self.base / "operations" / project_id / "operation.json") if (
+            project_id != ident and OP_RE.fullmatch(project_id)) else {}
+        terminal_op = op if op.get("command") == "codespace" else project
+        if selected and terminal_op.get("machine") != selected["machine"]:
+            terminal_op = selected
+        machine = terminal_op.get("machine")
+        if machine and machine not in ("auto", "new"):
+            result["terminal"] = {
+                "machine": machine,
+                "handover_verified": terminal_op.get("agent_ready") is True,
+                "verified_at": terminal_op.get("agent_verified_at"),
+            }
         if remote and op.get("provision_installed"):
             try:
                 result["provision"] = self.provision("status")
             except SetupError as exc:
                 result["remote_status"] = exc.code
-        elif self.config.get("project_operation") and self.config["project_operation"] != ident:
-            project_id = self.config["project_operation"]
-            project = read_json(self.base / "operations" / project_id / "operation.json") if OP_RE.fullmatch(project_id) else {}
+        elif project:
             result["project_setup"] = {k: project.get(k) for k in ("machine", "status", "phase")}
             if remote and project.get("provision_installed"):
                 try:
@@ -1742,7 +1777,7 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
         if not self.op:
             return
         self.runner.stop_owned()
-        if self.op.get("committed"):
+        if self.op.get("agent_ready") or self.op.get("committed"):
             self.reporter.note("ℹ️ Connection पहले ही सुरक्षित सेव है। केवल phone monitor रुका; remote setup की स्थिति CD --status में मिलेगी।")
             return
         if self.op.get("commit_requested"):
@@ -1863,19 +1898,18 @@ def main(argv=None):
         with contextlib.suppress(SetupError, OSError):
             controller.pause()
         return 128 + exc.signum
-    except SetupError as exc:
-        if controller.op:
-            if controller.op.get("committed"):
+    except (SetupError, OSError, ValueError, KeyError, EOFError) as exc:
+        terminal_verified = (controller.op or {}).get("agent_ready") is True
+        if isinstance(exc, SetupError) and controller.op:
+            if controller.op.get("committed") and not terminal_verified:
                 controller.reporter.note("ℹ️ Connection सेव है; नीचे वाला कारण अगले setup चरण का है।")
             controller.op["last_error"] = exc.code
             if controller.op.get("status") not in ("CANCELLED", "CANCEL_PENDING_RECONCILIATION", "RECONCILE_REQUIRED"):
                 controller.op["status"] = "PAUSED"
             controller.save()
-        controller.reporter.error(exc)
-        return exc.rc
-    except (OSError, ValueError, KeyError, EOFError):
-        controller.reporter.error(SetupError("LOCAL_STATE_OR_PROVIDER_RESPONSE_REQUIRES_REVIEW"))
-        return 1
+        failure = exc if isinstance(exc, SetupError) else SetupError("LOCAL_STATE_OR_PROVIDER_RESPONSE_REQUIRES_REVIEW")
+        controller.reporter.error(failure, terminal_verified=terminal_verified)
+        return failure.rc
     finally:
         controller.close()
         for sig, handler in previous.items():

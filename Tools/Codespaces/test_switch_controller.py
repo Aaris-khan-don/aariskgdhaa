@@ -678,18 +678,19 @@ class ControllerTests(unittest.TestCase):
                              hosting_profile=str(self.base / "hosting"))
         self.c.select_host = Mock(side_effect=select_host)
         self.c.ensure_master = Mock(side_effect=lambda: order.append("bootstrap-owner"))
-        self.c.remember_broker_variables = Mock()
+        self.c.remember_broker_variables = Mock(side_effect=lambda: order.append("broker-config"))
         self.c.auth = Mock(side_effect=lambda *args, **kw: order.append("project-owner"))
         self.c.verify_main_access = Mock()
         self.c.latest_sha = Mock(return_value="e" * 40)
-        self.c.prepare_agent = Mock()
-        self.c.commit_agent = Mock()
+        self.c.prepare_agent = Mock(side_effect=lambda broker: order.append("agent-probe"))
+        self.c.commit_agent = Mock(side_effect=lambda: order.append("terminal-ready"))
         self.c.publish_connection = Mock()
         self.c.discover_project = Mock(side_effect=lambda: self.c.op.update(project_dir="/workspaces/game"))
         self.c.runner.run = Mock()
         self.c.provision_watch = Mock()
         self.c.do_codespace()
-        self.assertEqual(order, ["hosting", "bootstrap-owner", "project-owner"])
+        self.assertEqual(order, ["hosting", "bootstrap-owner", "agent-probe", "terminal-ready",
+                                 "broker-config", "project-owner"])
         self.assertEqual(self.c.op["project_target"], target.receipt())
         self.assertEqual(self.c.op["project_sha"], "e" * 40)
         env = self.c.runner.run.call_args.kwargs["env"]
@@ -697,6 +698,60 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(env["AARIS_MAIN_BRANCH"], target.branch)
         self.assertEqual(env["AARIS_MAIN_REPOSITORY_ID"], str(target.repository_id))
         self.assertEqual(env["AARIS_MASTER_AUTH_DIR"], self.c.main_profile(target.repository))
+
+    def test_cd_resume_preserves_terminal_across_configuration_and_project_failures(self):
+        self.c.op.update(command="codespace", machine="exact-machine", hosting_login="hosting-user",
+                         hosting_profile=str(self.base / "hosting"))
+        self.c.config["desired_broker"] = {"broker_url": NEW}
+        self.c.save()
+        self.c.installed_sha = Mock(return_value=SHA)
+        self.c.request_json = Mock(return_value={"transaction_protocol": 1})
+        self.c.ensure_master = Mock()
+        self.c.prepare_agent = Mock()
+        self.c.remote_transaction = Mock(return_value={"transaction_id": TXN, "state": "READY"})
+        self.c.remember_broker_variables = Mock(side_effect=control.SetupError("CANONICAL_CONFIG_READ_UNCONFIRMED"))
+        self.c.publish_connection = Mock()
+        self.c.discover_project = Mock(side_effect=control.SetupError("CANONICAL_PROJECT_SELECTION_REQUIRED"))
+        with patch.object(control, "Controller", return_value=self.c), patch.object(control.time, "time", return_value=1234):
+            self.assertEqual(control.main(["codespace", "--resume"]), 1)
+        self.c.publish_connection.assert_not_called()
+        self.c.discover_project.assert_not_called()
+        first = self.c.status(remote=False)
+        self.assertEqual(first["status"], "PAUSED")
+        self.assertFalse(first["committed"])
+        self.assertEqual(first["terminal"], {"machine": "exact-machine", "handover_verified": True, "verified_at": 1234})
+        log = self.output.getvalue()
+        self.assertLess(log.index("Cloudflare terminal तैयार है"), log.index("reason=CANONICAL_CONFIG_READ_UNCONFIRMED"))
+        self.assertIn("terminal_handover=VERIFIED", log)
+
+        self.c.remember_broker_variables.side_effect = None
+        def publish(broker):
+            self.c.op["committed"] = True
+            self.c.save()
+        self.c.publish_connection.side_effect = publish
+        with patch.object(control, "Controller", return_value=self.c):
+            self.assertEqual(control.main(["codespace", "--resume"]), 1)
+        self.c.prepare_agent.assert_called_once_with(NEW)
+        self.c.remote_transaction.assert_called_once_with("commit")
+        self.c.request_json.assert_called_once()
+        self.c.discover_project.assert_called_once()
+        later = self.c.status(remote=False)
+        self.assertTrue(later["committed"])
+        self.assertEqual(later["terminal"], first["terminal"])
+        self.assertIn("reason=CANONICAL_PROJECT_SELECTION_REQUIRED", self.output.getvalue())
+        self.assertEqual(self.output.getvalue().count("terminal_handover=VERIFIED"), 2)
+
+    def test_cd_terminal_first_update_keeps_machine_handover_and_pinned_sources(self):
+        self.c.op.update(command="codespace", machine="exact-machine", agent_ready=True, dispatch_sent=True,
+                         source_sha="583c261603e2a658b0749b0588948687d7621887", status="PAUSED")
+        self.c.save()
+        original = self.c.op.copy()
+        self.c.installed_sha = Mock(return_value="f" * 40)
+        with patch.object(control.os, "execv", side_effect=AssertionError("must use compatible installed controller")):
+            self.c.resume_pinned_runtime("codespace", resume=True)
+        expected = {**original, "runtime_sha": "f" * 40}
+        self.assertEqual(self.c.op, expected)
+        self.assertEqual(control.read_json(self.c.base / "operations" / TXN / "operation.json"), expected)
 
     def test_pending_cloudflare_preserves_active_connection_and_host_secret(self):
         self.c.config["active"] = {"broker_url": OLD, "machine": "old-machine"}

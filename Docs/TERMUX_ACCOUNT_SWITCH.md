@@ -181,12 +181,21 @@ request by its saved display name before reporting success.
 
 ### Continue with CD --resume
 
-Run `CD --resume` when you want the Cloudflare agent and Unity project setup.
-It uses the saved hosting profile and machine. If the hosting selection is
-still unfinished, it completes that step first. It keeps the saved selection
-available even when a subsequent setup step needs recovery. When a stopped
-legacy machine's on-disk startup cannot be verified, the bootstrap returns
-`TURBO_EXISTING_STARTUP_REVIEW_REQUIRED` before starting it.
+Run `CD --resume` to connect the Cloudflare terminal and continue project
+setup. It uses the saved hosting profile and machine. If hosting selection is
+unfinished, it completes that step first. The signed bootstrap verifies the
+exact machine's command path and saves `AGENT_READY` before any GitHub broker
+variable publication or project-specific authentication, Git bridge, Unity,
+and LFS setup. A stopped legacy machine with unverified startup scripts may
+return `TURBO_EXISTING_STARTUP_REVIEW_REQUIRED` before startup.
+
+After the terminal handover, the same command continues project setup. The
+handover receipt survives project failures and is visible in `CD --status` as
+`terminal.handover_verified` for the exact machine. Subsequent setup errors
+include `terminal_handover=VERIFIED` in the copy box. The Cloudflare management
+connector checks the current heartbeat and command result independently.
+Rerun `CD --resume` to retry the saved setup. A compatible controller update
+keeps the operation ID, machine and pinned bootstrap and project commits.
 
 The Codespace starts from the reviewed runtime, and the project source comes
 from the repo and branch saved by `MAIN`. The deploy private key is generated
