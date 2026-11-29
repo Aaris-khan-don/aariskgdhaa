@@ -23,15 +23,14 @@ guest at a `root@localhost` prompt, run `exit` first.
 
 ```bash
 (
-  set -e
-  command -v curl >/dev/null || pkg install -y curl coreutils
-  aaris_installer="$(mktemp "${TMPDIR:-$PREFIX/tmp}/aaris-install.XXXXXXXX")"
+  command -v curl >/dev/null || pkg install -y curl coreutils || exit
+  aaris_installer="$(mktemp "${TMPDIR:-$PREFIX/tmp}/aaris-install.XXXXXXXX")" || exit
   trap 'rm -f -- "$aaris_installer"' EXIT
   curl -fsS --proto '=https' --retry 3 \
     https://raw.githubusercontent.com/sundamunda299-rok/Unity-Game-Aris/main/Tools/Codespaces/install_termux_commands.sh \
-    -o "$aaris_installer"
-  bash -n "$aaris_installer"
-  bash "$aaris_installer"
+    -o "$aaris_installer" &&
+    bash -n "$aaris_installer" &&
+    bash "$aaris_installer"
 ) && source "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_functions.sh" &&
   bash "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_controller.sh" cf
 ```

@@ -87,6 +87,7 @@ def fetch(url, target):
     elif url=='https://api.github.com/repos/'+repo+'/git/ref/heads/main':
         target.write_text(json.dumps({'object':{'sha':os.environ['TEST_SOURCE_SHA']}}))
     elif url=='https://raw.githubusercontent.com/'+repo+'/main/Tools/Codespaces/install_termux_commands.sh':
+        if os.environ.get('TEST_FAIL_BOOTSTRAP'): raise SystemExit(22)
         target.write_bytes((pathlib.Path(os.environ['TEST_SOURCE_ROOT'])/'Tools/Codespaces/install_termux_commands.sh').read_bytes())
     else:
         prefix='https://raw.githubusercontent.com/'+repo+'/'+os.environ['TEST_SOURCE_SHA']+'/'
@@ -222,6 +223,18 @@ builtin cd
         self.assertIn('"canonical": "' + REPOSITORY + '"', result.stdout)
         self.assertNotIn('OLD_FUNCTION_INVOKED', result.stdout)
         self.assert_old_state_preserved()
+
+    def test_failed_bootstrap_download_does_not_start_an_older_installed_controller(self):
+        self.assertEqual(self.install().returncode, 0)
+        prior_current = os.readlink(self.runtime / 'current')
+        guide = (ROOT / 'Docs/TERMUX_ACCOUNT_SWITCH.md').read_text()
+        block = guide.split('```bash\n', 1)[1].split('```', 1)[0]
+        result = subprocess.run(['bash', '--noprofile', '--norc', '-ic', block.rstrip() + ' --status\n'],
+                                env={**self.environment, 'TEST_FAIL_BOOTSTRAP': '1'},
+                                text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 22, result.stdout + result.stderr)
+        self.assertNotIn('"canonical"', result.stdout)
+        self.assertEqual(os.readlink(self.runtime / 'current'), prior_current)
 
     def test_common_switch_lock_blocks_installation_before_downloads(self):
         lock = self.home / '.config/aaris-ai/switch.lock'
