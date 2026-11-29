@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -17,8 +18,10 @@ import time
 import types
 import unittest
 from unittest import mock
+from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'Tools/Turbo'))
 
 def embedded_module(path, marker, name):
     text = path.read_text()
@@ -29,6 +32,14 @@ def embedded_module(path, marker, name):
 
 LINUX = embedded_module(ROOT / 'Tools/Turbo/cloudflare_account_switch_linux.sh', 'AARIS_CF_LINUX_PY', 'linux_runner_under_test')
 PHONE = embedded_module(ROOT / 'Tools/Codespaces/termux_cf_runner.sh', 'AARIS_CF_PHONE_PY', 'phone_runner_under_test')
+
+def callback_link(**overrides):
+    parameters = {
+        'response_type': 'code', 'client_id': '54d11594-84e4-41aa-b438-e81b8fa78ee7',
+        'redirect_uri': 'http://localhost:8976/oauth/callback', 'scope': 'account:read offline_access',
+        'state': 's' * 32, 'code_challenge': 'c' * 43, 'code_challenge_method': 'S256',
+    }
+    return 'https://dash.cloudflare.com/oauth2/auth?' + urlencode({**parameters, **overrides})
 
 class Fixture(unittest.TestCase):
     def setUp(self):
@@ -90,6 +101,83 @@ class Fixture(unittest.TestCase):
         return runner
 
 class DeploymentTests(Fixture):
+    def test_android_begins_with_browser_callback_and_uses_ipv4_loopback(self):
+        runner = LINUX.LinuxRunner({**self.environment, 'AARIS_CF_LOCAL_BROWSER': '1'})
+        runner.wrangler = ['mock-wrangler']
+        runner.run = mock.Mock()
+        with mock.patch.object(LINUX.socket, 'socket'):
+            runner.login()
+        runner.run.assert_called_once_with('CALLBACK_LOGIN',
+            ['mock-wrangler', 'login', '--browser=false', '--callback-host=127.0.0.1'], oauth='callback')
+
+    def test_busy_callback_does_not_open_a_browser_and_tries_device_flow_once(self):
+        runner = LINUX.LinuxRunner({**self.environment, 'AARIS_CF_LOCAL_BROWSER': '1'})
+        runner.wrangler = ['mock-wrangler']
+        runner.run = mock.Mock()
+        with socket.socket() as occupied:
+            occupied.bind(('127.0.0.1', 0))
+            occupied.listen()
+            with mock.patch.object(LINUX, 'CALLBACK_ADDRESS', occupied.getsockname()):
+                runner.login()
+        runner.run.assert_called_once_with('BROWSER_LOGIN',
+            ['mock-wrangler', 'login', '--device', '--browser=false'], oauth=True)
+
+    def test_no_second_login_prompt_after_callback_shown_in_current_run(self):
+        runner = LINUX.LinuxRunner({**self.environment, 'AARIS_CF_LOCAL_BROWSER': '1'})
+        def user_timed_out():
+            runner.login_prompt_sent = True
+            raise LINUX.RunnerError('LOGIN_CODE_EXPIRED')
+        runner.login_callback = mock.Mock(side_effect=user_timed_out)
+        runner.login_device = mock.Mock()
+        with self.assertRaisesRegex(LINUX.RunnerError, 'LOGIN_CODE_EXPIRED'):
+            runner.login()
+        runner.login_device.assert_not_called()
+
+    def test_next_cf_uses_device_after_callback_timeout(self):
+        runner = LINUX.LinuxRunner({**self.environment, 'AARIS_CF_LOCAL_BROWSER': '1', 'AARIS_CF_RESUME': '1'})
+        (runner.logs / 'callback_login.log').write_text('Timed out waiting for authorization code, please try again.')
+        runner.login_device = mock.Mock()
+        runner.login_callback = mock.Mock()
+        runner.login()
+        runner.login_device.assert_called_once_with()
+        runner.login_callback.assert_not_called()
+
+    def test_private_wrangler_diagnostic_provides_http_status(self):
+        runner = LINUX.LinuxRunner(self.environment)
+        runner.wrangler = ['mock-wrangler']
+        def provider_error(stage, argv, **kwargs):
+            (runner.logs / 'browser_login.log').write_text('Private output from Wrangler')
+            debug = Path(runner.environment['WRANGLER_LOG_PATH'])
+            debug.write_text('OAuth error: HTTP 403 Forbidden\nprivate data')
+            raise LINUX.RunnerError('BROWSER_LOGIN_FAILED')
+        runner.run = mock.Mock(side_effect=provider_error)
+        with self.assertRaisesRegex(LINUX.RunnerError, 'LOGIN_HTTP_REJECTED') as failure:
+            runner.login_device()
+        self.assertEqual(failure.exception.http_status, 403)
+        self.assertEqual(list(runner.logs.glob('login-*.log')), [])
+        runner.run.assert_called_once()
+
+    def test_callback_url_is_emitted_after_child_opens_loopback(self):
+        runner = LINUX.LinuxRunner(self.environment)
+        runner.tmp = self.root
+        url = callback_link()
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            address = probe.getsockname()
+        child = (
+            "import socket,time;"
+            f"print('Visit this link to authenticate: ' + {url!r}, flush=True);"
+            "time.sleep(0.1);"
+            "listener=socket.socket();"
+            f"listener.bind({address!r});listener.listen();listener.settimeout(4);"
+            "connection,peer=listener.accept();connection.close();listener.close();"
+        )
+        stream = io.StringIO()
+        with mock.patch.object(LINUX, 'CALLBACK_ADDRESS', address), contextlib.redirect_stdout(stream):
+            runner.run('CALLBACK_LOGIN', [sys.executable, '-c', child], oauth='callback')
+        self.assertIn('AARIS_CF_AUTH_URL=' + url + '\n', stream.getvalue())
+        self.assertNotIn('AARIS_CF_AUTH_CODE=', stream.getvalue())
+
     def test_truncated_worker_response_retries_via_pinned_github_contents(self):
         runner = LINUX.LinuxRunner(self.environment)
         prefix = f'https://raw.githubusercontent.com/{LINUX.REPOSITORY}/{runner.source}/Tools/Turbo/'
@@ -254,7 +342,10 @@ class DeploymentTests(Fixture):
 
     def test_oauth_classifies_denial_and_expiry_without_retrying(self):
         for line, category in (('Error: access_denied', 'LOGIN_ACCESS_DENIED'),
-                               ('Error: expired_token', 'LOGIN_CODE_EXPIRED')):
+                               ('Consent denied. You must grant consent to Wrangler.', 'LOGIN_ACCESS_DENIED'),
+                               ('Device code expired before the request was approved.', 'LOGIN_CODE_EXPIRED'),
+                               ('Error: expired_token', 'LOGIN_CODE_EXPIRED'),
+                               ('self-signed certificate in certificate chain', 'LOGIN_TLS_FAILED')):
             with self.subTest(category=category):
                 runner = LINUX.LinuxRunner(self.environment)
                 runner.wrangler = ['mock-wrangler']
@@ -531,6 +622,15 @@ class PrivacyTests(Fixture):
                     'https://dash.cloudflare.com/oauth2/device?user_code=x%0Asecret'):
             self.assertIsNone(PHONE.safe_auth_url(bad))
         self.assertEqual(LINUX.device_authorization('\x1b[31m' + good + '\x1b[0m')[1], 'AbCd1234')
+
+    def test_browser_approval_requires_first_party_pkce_and_registered_loopback(self):
+        good = callback_link()
+        self.assertEqual(PHONE.safe_auth_url(good), good)
+        for url in (callback_link(redirect_uri='https://example.invalid/oauth/callback'),
+                    callback_link(redirect_uri='http://localhost:8160/oauth/callback'),
+                    callback_link(code_challenge_method='plain'), callback_link(client_id='unknown'),
+                    good + '&state=duplicated', good.replace('dash.cloudflare.com', 'dash.cloudflare.com.example.com')):
+            self.assertIsNone(PHONE.safe_auth_url(url))
 
     def test_receipt_rejects_symlink_target(self):
         target = self.root / 'real'

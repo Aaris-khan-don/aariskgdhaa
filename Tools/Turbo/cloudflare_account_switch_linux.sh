@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tarfile
@@ -41,11 +42,13 @@ HEX40 = re.compile(r'[0-9a-f]{40}\Z')
 HEX64 = re.compile(r'[0-9a-f]{64}\Z')
 HEX32 = re.compile(r'[0-9a-f]{32}\Z')
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+CALLBACK_ADDRESS = ('127.0.0.1', 8976)
 
 class RunnerError(Exception):
-    def __init__(self, category, code=1):
+    def __init__(self, category, code=1, *, http_status=0):
         super().__init__(category)
         self.category, self.code = category, code
+        self.http_status = http_status
 
 class Interrupted(RunnerError):
     pass
@@ -144,20 +147,49 @@ def device_authorization(raw):
         return 'https://dash.cloudflare.com' + path.lower() + '?user_code=' + code, code
     return None
 
-def login_failure(raw):
+def callback_authorization(raw):
+    match = re.search(
+        r'Visit this link to authenticate:[ \t]+'
+        r'(https://dash\.cloudflare\.com/oauth2/auth\?[A-Za-z0-9_=%&.+~-]{1,4096})(?=\s|$)',
+        ANSI.sub('', raw))
+    return match.group(1) if match else None
+
+def login_http_status(raw):
+    matches = re.findall(
+        r'\b(?:HTTP[ :]+|status(?: code)?[ :=]+|Failed to fetch auth token:[ \t]+)([1-5][0-9]{2})\b',
+        ANSI.sub('', raw), re.I)
+    return int(matches[-1]) if matches else 0
+
+def login_failure(raw, prompt_sent=False):
     text = ANSI.sub('', raw)
-    if re.search(r'\b(?:access_denied|authorization was denied|user denied)\b', text, re.I):
+    if re.search(r'\b(?:access_denied|consent denied|authorization was denied|user denied)\b', text, re.I):
         return 'LOGIN_ACCESS_DENIED'
-    if re.search(r'\b(?:expired_token|device authorization timed out|authorization.*expired)\b', text, re.I):
+    if re.search(r'\b(?:expired_token|device code expired|device authorization timed out|'
+                 r'timed out waiting for authorization code|authorization.*expired)\b', text, re.I):
         return 'LOGIN_CODE_EXPIRED'
-    if device_authorization(raw):
+    if re.search(r'\b(?:EADDRINUSE|callback server could not bind|port is already in use)\b', text, re.I):
+        return 'LOGIN_CALLBACK_UNAVAILABLE'
+    if re.search(r'\b(?:ERR_TLS_[A-Z_]+|CERT_HAS_EXPIRED|UNABLE_TO_VERIFY_LEAF_SIGNATURE|'
+                 r'SELF_SIGNED_CERT_IN_CHAIN|self[- ]signed certificate|certificate verify failed)\b',
+                 text, re.I):
+        return 'LOGIN_TLS_FAILED'
+    if re.search(r'\b(?:failed to exchange the authori[sz]ation code|missing authori[sz]ation code|'
+                 r'no authori[sz]ation code|invalid returned state)\b', text, re.I):
+        return 'LOGIN_TOKEN_EXCHANGE_FAILED'
+    if re.search(r'\b(?:response that could not be interpreted|invalid JSON in response)\b', text, re.I):
+        return 'LOGIN_INVALID_RESPONSE'
+    http_status = login_http_status(text)
+    if 400 <= http_status < 500 and http_status not in (408, 429):
+        return 'LOGIN_HTTP_REJECTED'
+    if prompt_sent or device_authorization(raw):
         return 'LOGIN_APPROVAL_UNCONFIRMED'
     if re.search(
             r'\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|UND_ERR_CONNECT_TIMEOUT)\b|'
-            r'\b(?:fetch failed|failed to fetch|could not resolve)\b|'
-            r'\b(?:HTTP|status(?: code)?)\s*[:= ]\s*(?:429|500|502|503|504)\b', text, re.I):
+            r'\b(?:fetch failed|failed to fetch|could not resolve|socket hang up|'
+            r'connection reset|unexpected eof|server_error|temporarily_unavailable)\b', text, re.I
+    ) or http_status in (408, 429) or http_status >= 500:
         return 'LOGIN_CONNECTION_FAILED'
-    return 'LOGIN_PROVIDER_REJECTED'
+    return 'LOGIN_WRANGLER_FAILED'
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
@@ -220,6 +252,8 @@ class LinuxRunner:
             atomic_json(plan_path, self.plan)
         self.child, self.tmp, self.broker_url = None, None, None
         self.resume = env.get('AARIS_CF_RESUME', '0') == '1'
+        self.local_browser = env.get('AARIS_CF_LOCAL_BROWSER') == '1'
+        self.login_prompt_sent = False
         self.prefer_github_contents = False
         self.environment = dict(env)
         # 4.119.0 has no WRANGLER_HOME override. Legacy ~/.wrangler wins over
@@ -227,13 +261,9 @@ class LinuxRunner:
         if (Path.home() / '.wrangler').exists():
             raise RunnerError('LEGACY_WRANGLER_PROFILE_REQUIRES_PRIVATE_RUNNER', 25)
         for name in list(self.environment):
-            if name.startswith(('GH_', 'GITHUB_', 'UNITY_')):
+            if (name.startswith(('GH_', 'GITHUB_', 'UNITY_', 'CLOUDFLARE_', 'CF_', 'WRANGLER_'))
+                    or name == 'NODE_OPTIONS'):
                 self.environment.pop(name, None)
-        for name in ('CLOUDFLARE_API_TOKEN', 'CF_API_TOKEN', 'CLOUDFLARE_API_KEY', 'CF_API_KEY',
-                     'CLOUDFLARE_EMAIL', 'CF_EMAIL', 'CLOUDFLARE_ACCOUNT_ID', 'CF_ACCOUNT_ID',
-                     'CLOUDFLARE_API_BASE_URL', 'WRANGLER_API_ENVIRONMENT', 'CLOUDFLARE_PROFILE',
-                     'CF_PROFILE', 'NODE_OPTIONS', 'WRANGLER_HOME'):
-            self.environment.pop(name, None)
         self.environment.update({'XDG_CONFIG_HOME': str(self.profile),
                                  'XDG_CACHE_HOME': str(private_directory(self.base / 'cache')),
                                  'WRANGLER_LOG_PATH': str(self.logs / 'wrangler.log'),
@@ -303,12 +333,21 @@ class LinuxRunner:
                     if oauth and b'\n' in chunk:
                         # Do not publish a partial code if the pipe splits it.
                         complete = captured[:captured.rfind(b'\n') + 1]
-                        details = device_authorization(complete.decode('utf-8', 'replace'))
-                        if details and details[1] not in seen_auth:
-                            seen_auth.add(details[1])
+                        output = complete.decode('utf-8', 'replace')
+                        if oauth == 'callback':
+                            url = callback_authorization(output)
+                            code = None
+                        else:
+                            url, code = device_authorization(output) or (None, None)
+                        if url and url not in seen_auth:
+                            if oauth == 'callback':
+                                self.await_callback_listener()
+                            self.login_prompt_sent = True
+                            seen_auth.add(url)
                             # Phone-only, never included in shareable event tails.
-                            print('AARIS_CF_AUTH_URL=' + details[0], flush=True)
-                            print('AARIS_CF_AUTH_CODE=' + details[1], flush=True)
+                            print('AARIS_CF_AUTH_URL=' + url, flush=True)
+                            if code:
+                                print('AARIS_CF_AUTH_CODE=' + code, flush=True)
                 status = self.child.wait()
                 self.child = None
         except BaseException:
@@ -517,32 +556,101 @@ class LinuxRunner:
                 os.replace(target, cache / name)
         atomic_json(receipt, hashes)
 
+    def await_callback_listener(self):
+        for attempt in range(10):
+            try:
+                with socket.create_connection(CALLBACK_ADDRESS, timeout=0.1):
+                    return
+            except OSError:
+                if attempt < 9:
+                    time.sleep(0.05)
+        raise RunnerError('LOGIN_CALLBACK_UNAVAILABLE')
+
+    def login_attempt(self, stage, args, *, callback=False):
+        self.login_prompt_sent = False
+        fd, diagnostic = tempfile.mkstemp(prefix='login-', suffix='.log', dir=self.logs)
+        os.close(fd)
+        names = ('WRANGLER_LOG_PATH', 'WRANGLER_WRITE_LOGS')
+        saved = {name: self.environment.get(name) for name in names}
+        self.environment.update(WRANGLER_LOG_PATH=diagnostic, WRANGLER_WRITE_LOGS='true')
+        try:
+            self.run(stage, self.wrangler + args, oauth='callback' if callback else True)
+        except RunnerError as error:
+            if error.category != stage + '_FAILED' or error.code in (130, 143):
+                raise
+            output = self.logs / (stage.lower() + '.log')
+            raw = output.read_text(errors='replace') if output.is_file() else ''
+            debug_log = Path(diagnostic)
+            if debug_log.is_file():
+                raw += '\n' + debug_log.read_text(errors='replace')
+            raise RunnerError(login_failure(raw, self.login_prompt_sent), error.code,
+                              http_status=login_http_status(raw)) from None
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    self.environment.pop(name, None)
+                else:
+                    self.environment[name] = value
+            Path(diagnostic).unlink(missing_ok=True)
+
     def login_device(self):
-        argv = self.wrangler + ['login', '--device', '--browser=false']
         for attempt in range(2):
             try:
-                self.run('BROWSER_LOGIN', argv, oauth=True)
+                self.login_attempt('BROWSER_LOGIN', ['login', '--device', '--browser=false'])
                 return
             except Interrupted:
                 raise
             except RunnerError as error:
-                if error.category != 'BROWSER_LOGIN_FAILED':
+                if error.category != 'LOGIN_CONNECTION_FAILED' or self.login_prompt_sent or attempt:
                     raise
-                try:
-                    raw = (self.logs / 'browser_login.log').read_text(errors='replace')
-                except OSError:
-                    raise error
-                reason = login_failure(raw)
-                if reason != 'LOGIN_CONNECTION_FAILED' or attempt:
-                    raise RunnerError(reason, error.code) from None
                 event('LOGIN_CONNECTION_RETRY')
                 time.sleep(1)
 
+    def login_callback(self):
+        self.login_prompt_sent = False
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                probe.bind(CALLBACK_ADDRESS)
+        except OSError:
+            raise RunnerError('LOGIN_CALLBACK_UNAVAILABLE') from None
+        self.login_attempt('CALLBACK_LOGIN', [
+            'login', '--browser=false', '--callback-host=127.0.0.1',
+        ], callback=True)
+
+    def login(self):
+        if not self.local_browser:
+            self.login_device()
+            return
+        previous = self.logs / 'callback_login.log'
+        device_log = self.logs / 'browser_login.log'
+        if self.resume and previous.is_file():
+            try:
+                callback_was_last = not device_log.is_file() or previous.stat().st_mtime_ns > device_log.stat().st_mtime_ns
+                browser_timed_out = 'timed out waiting for authorization code' in previous.read_text(errors='replace').lower()
+            except OSError:
+                callback_was_last = browser_timed_out = False
+            if callback_was_last and browser_timed_out:
+                event('LOGIN_DEVICE_FALLBACK')
+                self.login_device()
+                return
+        try:
+            self.login_callback()
+        except Interrupted:
+            raise
+        except RunnerError as error:
+            if self.login_prompt_sent or error.category not in ('LOGIN_CALLBACK_UNAVAILABLE', 'LOGIN_WRANGLER_FAILED'):
+                raise
+            event('LOGIN_DEVICE_FALLBACK')
+            self.login_device()
+
     def auth(self):
         auth_path = self.profile / '.wrangler/config/default.toml'
+        if auth_path.is_symlink():
+            raise RunnerError('UNSAFE_AUTH_PROFILE', 29)
         resumed_profile = self.resume and auth_path.is_file()
         if not resumed_profile:
-            self.login_device()
+            self.login()
         for attempt in range(2):
             # Wrangler returns nonzero for {"loggedIn":false}; refresh rejection
             # details may only be in its private debug log. Use a fresh log so
@@ -576,7 +684,7 @@ class LinuxRunner:
                     else:
                         self.environment[key] = value
             if resumed_profile and attempt == 0 and identity.get('loggedIn') is False:
-                self.login_device()
+                self.login()
                 continue
             break
         accounts = [a for a in identity.get('accounts', []) if isinstance(a, dict) and HEX32.fullmatch(str(a.get('id', '')))]
@@ -727,6 +835,8 @@ def main():
         return 0
     except RunnerError as exc:
         event(exc.category)
+        if exc.http_status:
+            print('AARIS_CF_LOGIN_HTTP_STATUS=' + str(exc.http_status), flush=True)
         return exc.code
     except Exception:
         event('PRIVATE_RUNNER_FAILED')

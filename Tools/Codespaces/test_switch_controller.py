@@ -242,9 +242,9 @@ class ControllerTests(unittest.TestCase):
             self.assertFalse(self.c.can_upgrade_cf_preparation(old_sha))
 
     def test_upgrade_recovers_previous_typed_login_failure_without_retargeting_worker(self):
-        previous = "030f57edff82bed9f593e81fc337115885f98644"
+        previous = "ab7067b6bbcaba06e58e3f639cc5438b02d17dc6"
         self.c.op.update(source_sha=SHA, runtime_sha=previous, phase="CF_PREPARE",
-                         status="PAUSED", last_error="CF_LOGIN_CODE_EXPIRED", cf_preparation_started=True)
+                         status="PAUSED", last_error="CF_LOGIN_PROVIDER_REJECTED", cf_preparation_started=True)
         directory = self.base / "runner" / "operations" / TXN
         directory.mkdir(parents=True)
         control.atomic_json(directory / "plan.json", {"source_sha": SHA, "operation_id": TXN})
@@ -287,6 +287,24 @@ class ControllerTests(unittest.TestCase):
         self.c.reporter.error(raised.exception)
         self.assertIn("failed_step=AARIS_CF_LOGIN_CODE_EXPIRED", self.output.getvalue())
         self.assertNotIn("PRIVATE_TEST_SENTINEL", self.output.getvalue())
+
+    def test_cf_login_reports_http_status_without_including_oauth_link(self):
+        url = ("https://dash.cloudflare.com/oauth2/auth?response_type=code"
+               "&client_id=54d11594-84e4-41aa-b438-e81b8fa78ee7"
+               "&redirect_uri=http%3A%2F%2Flocalhost%3A8976%2Foauth%2Fcallback"
+               "&scope=account%3Aread%20offline_access&state=" + "s" * 32
+               + "&code_challenge=" + "c" * 43 + "&code_challenge_method=S256")
+        self.c.runner_event("AARIS_CF_AUTH_URL=" + url)
+        self.assertIn(url, self.output.getvalue())
+        self.c.runner.run = Mock(return_value=(1, "AARIS_CF_LOGIN_HTTP_REJECTED\n"
+            "AARIS_CF_LOGIN_HTTP_STATUS=403\nAARIS_CF_LINUX_DEPLOY_FAILED\n"))
+        with self.assertRaisesRegex(control.SetupError, "CF_LOGIN_HTTP_REJECTED") as failure:
+            self.c.cf_prepare()
+        self.c.reporter.error(failure.exception)
+        box = self.output.getvalue().split("--- COPY FOR CHATGPT ---")[1]
+        self.assertIn("http_status=403", box)
+        self.assertNotIn("oauth2", box)
+        self.assertNotIn("code_challenge", box)
 
     def test_cf_cli_ctrl_c_keeps_operation_keys_for_same_command(self):
         self.c.installed_sha = Mock(return_value=SHA)

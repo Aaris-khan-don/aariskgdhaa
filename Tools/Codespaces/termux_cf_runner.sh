@@ -29,6 +29,10 @@ import time
 import urllib.parse
 import urllib.request
 
+if __name__ == '__main__':
+    sys.path.insert(0, str(Path(sys.argv[1]).parent / 'Turbo'))
+from device_oauth_parse import safe_auth_url
+
 OP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{7,79}\Z')
 HEX40 = re.compile(r'[0-9a-f]{40}\Z')
 HEX64 = re.compile(r'[0-9a-f]{64}\Z')
@@ -113,19 +117,6 @@ def guest_install_command(help_text, guest=GUEST):
         return ['proot-distro', 'install', '--override-alias', guest, 'ubuntu']
     raise RunnerError('PROOT_VERSION_UNSUPPORTED', 21)
 
-def safe_auth_url(text):
-    try:
-        parsed = urllib.parse.urlsplit(text)
-        code = urllib.parse.parse_qs(parsed.query).get('user_code', [''])[0]
-        if (parsed.scheme == 'https' and parsed.hostname == 'dash.cloudflare.com'
-                and parsed.path in ('/oauth2/device', '/oauth2/device/verify') and not parsed.username
-                and not parsed.password and parsed.port in (None, 443)
-                and re.fullmatch(r'[A-Za-z0-9_-]{4,40}', code)):
-            return 'https://dash.cloudflare.com' + parsed.path + '?user_code=' + code
-    except ValueError:
-        pass
-    return None
-
 class PhoneRunner:
     def __init__(self, args, script_dir):
         self.args, self.script_dir = args, Path(script_dir)
@@ -176,8 +167,7 @@ class PhoneRunner:
         env = dict(os.environ)
         # Unrelated provider credentials never go to package-manager/PRoot children.
         for key in list(env):
-            if (key.startswith(('GH_', 'GITHUB_', 'CLOUDFLARE_', 'CF_', 'UNITY_'))
-                    or key in ('NODE_OPTIONS', 'WRANGLER_HOME', 'WRANGLER_API_ENVIRONMENT')):
+            if key.startswith(('GH_', 'GITHUB_', 'CLOUDFLARE_', 'CF_', 'UNITY_', 'WRANGLER_')) or key == 'NODE_OPTIONS':
                 env.pop(key, None)
         captured = []
         process = None
@@ -201,6 +191,8 @@ class PhoneRunner:
                             print('AARIS_CF_AUTH_URL=' + url, flush=True)
                             self.open_auth_url(url)
                     elif guest_events and re.fullmatch(r'AARIS_CF_AUTH_CODE=[A-Za-z0-9_-]{4,40}', value):
+                        print(value, flush=True)
+                    elif guest_events and re.fullmatch(r'AARIS_CF_LOGIN_HTTP_STATUS=[1-5][0-9]{2}', value):
                         print(value, flush=True)
                 status = self.child.wait()
                 self.child = None
@@ -367,6 +359,7 @@ fi
             'AARIS_SOURCE_SHA=' + a.source_sha, 'AARIS_WATCH_HASH=' + a.watch_hash,
             'AARIS_PROBE_HASH=' + a.probe_hash, 'AARIS_CF_ACCOUNT_ID=' + (a.account or ''),
             'AARIS_CF_RESUME=' + ('1' if a.resume else '0'),
+            'AARIS_CF_LOCAL_BROWSER=1',
         ]
         result = self.op / 'result.json'
         command = ['/usr/bin/env', *child_environment, '/bin/bash',

@@ -7,11 +7,42 @@ locally on the owner's Termux phone only.
 import pathlib
 import re
 import sys
+import urllib.parse
 
 DOMAIN = "https://dash.cloudflare.com/oauth2/device"
 URL = re.compile(r"https://dash\.cloudflare\.com/oauth2/device(?:/verify)?(?:\?user_code=[A-Za-z0-9_-]+)?")
 CODE = re.compile(r"and\s+enter\s+the\s+code\s*:\s*([A-Za-z0-9_-]{6,20})\b", re.I)
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+WRANGLER_CLIENT = "54d11594-84e4-41aa-b438-e81b8fa78ee7"
+CALLBACK = "http://localhost:8976/oauth/callback"
+
+
+def safe_auth_url(value):
+    """Accept only the Wrangler device or first-party browser approval URL."""
+    if not re.fullmatch(r"https://dash\.cloudflare\.com/oauth2/[A-Za-z/?0-9_=%&.+~-]{1,4096}", value):
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        fields = urllib.parse.parse_qs(parsed.query, strict_parsing=True, max_num_fields=10)
+    except ValueError:
+        return None
+    if parsed.path in ("/oauth2/device", "/oauth2/device/verify") and set(fields) == {"user_code"}:
+        if len(fields["user_code"]) == 1 and re.fullmatch(r"[A-Za-z0-9_-]{4,40}", fields["user_code"][0]):
+            return "https://dash.cloudflare.com" + parsed.path + "?user_code=" + fields["user_code"][0]
+    if parsed.path != "/oauth2/auth" or not all(len(items) == 1 for items in fields.values()):
+        return None
+    params = {key: items[0] for key, items in fields.items()}
+    if (set(params) == {"response_type", "client_id", "redirect_uri", "scope", "state",
+                        "code_challenge", "code_challenge_method"}
+            and params["response_type"] == "code"
+            and params["client_id"] == WRANGLER_CLIENT
+            and params["redirect_uri"] == CALLBACK
+            and params["code_challenge_method"] == "S256"
+            and re.fullmatch(r"[A-Za-z0-9._~-]{16,160}", params["state"])
+            and re.fullmatch(r"[A-Za-z0-9_-]{43}", params["code_challenge"])
+            and re.fullmatch(r"[A-Za-z0-9:._ -]{1,1600}", params["scope"])):
+        return value
+    return None
 
 
 def extract(payload: bytes):

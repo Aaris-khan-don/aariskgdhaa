@@ -28,6 +28,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent / "Turbo"))
+from device_oauth_parse import safe_auth_url
 from main_repository import DEFAULT_MAIN, LOGIN_RE, MainRepository, validate_ref
 
 # GitHub Actions and the Worker trust the installed runtime. The project source
@@ -41,11 +44,11 @@ BROKER_RE = re.compile(r"https://aaris-turbo-unity-game-aris\.[a-z0-9-]+\.worker
 MACHINE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{2,119}\Z")
 SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 OP_RE = re.compile(r"[0-9a-f]{32}\Z")
-ROOT = Path(__file__).resolve().parent
 CF_PREPARATION_RELEASES = {
     "2c81c2853955ee47a6b26414c7ab0d277665a100",
     "69bdf4b44017dad0aa8944802f5b799a9ea3fb2a",
     "030f57edff82bed9f593e81fc337115885f98644",
+    "ab7067b6bbcaba06e58e3f639cc5438b02d17dc6",
 }
 CF_FAILURES = {
     "AARIS_CF_LOGIN_ACCESS_DENIED": "CF_LOGIN_ACCESS_DENIED",
@@ -53,6 +56,16 @@ CF_FAILURES = {
     "AARIS_CF_LOGIN_CONNECTION_FAILED": "CF_LOGIN_CONNECTION_FAILED",
     "AARIS_CF_LOGIN_PROVIDER_REJECTED": "CF_LOGIN_PROVIDER_REJECTED",
     "AARIS_CF_LOGIN_APPROVAL_UNCONFIRMED": "CF_LOGIN_APPROVAL_UNCONFIRMED",
+    "AARIS_CF_LOGIN_HTTP_REJECTED": "CF_LOGIN_HTTP_REJECTED",
+    "AARIS_CF_LOGIN_TLS_FAILED": "CF_LOGIN_TLS_FAILED",
+    "AARIS_CF_LOGIN_CALLBACK_UNAVAILABLE": "CF_LOGIN_CALLBACK_UNAVAILABLE",
+    "AARIS_CF_LOGIN_INVALID_RESPONSE": "CF_LOGIN_INVALID_RESPONSE",
+    "AARIS_CF_LOGIN_TOKEN_EXCHANGE_FAILED": "CF_LOGIN_TOKEN_EXCHANGE_FAILED",
+    "AARIS_CF_LOGIN_WRANGLER_FAILED": "CF_LOGIN_WRANGLER_FAILED",
+    "AARIS_CF_IDENTITY_VERIFY_FAILED": "CF_IDENTITY_VERIFY_FAILED",
+    "AARIS_CF_NO_AUTHORIZED_CLOUDFLARE_ACCOUNT": "CF_NO_AUTHORIZED_ACCOUNT",
+    "AARIS_CF_ACCOUNT_NOT_AUTHORIZED": "CF_ACCOUNT_NOT_AUTHORIZED",
+    "AARIS_CF_STAGED_OAUTH_CREDENTIAL_UNAVAILABLE": "CF_LOGIN_PROFILE_MISSING",
     "AARIS_CF_LINUX_GUEST_SHELL_UNAVAILABLE": "CF_LINUX_GUEST_SHELL_UNAVAILABLE",
     "AARIS_CF_LINUX_PACKAGE_DISK_FULL": "CF_LINUX_PACKAGE_DISK_FULL",
     "AARIS_CF_LINUX_PACKAGE_DPKG_INTERRUPTED": "CF_LINUX_PACKAGE_DPKG_INTERRUPTED",
@@ -67,7 +80,7 @@ CF_EVENT_STAGES = {
     "LINUX_RUNNER_PACKAGE_INSTALL", "RUNNER_CAPABILITIES", "LINUX_RUNNER_INSTALL",
     "LINUX_PACKAGES", "LINUX_PACKAGES_RECOVER", "LINUX_RUNNER_VERIFY", "LINUX_DEPLOY",
     "NODE_VERIFY", "NODE_ARCHIVE_FETCH",
-    "WRANGLER_PREPARE", "WRANGLER_VERIFY", "BROWSER_LOGIN", "IDENTITY_VERIFY", "DEPLOY_PREFLIGHT",
+    "WRANGLER_PREPARE", "WRANGLER_VERIFY", "BROWSER_LOGIN", "CALLBACK_LOGIN", "IDENTITY_VERIFY", "DEPLOY_PREFLIGHT",
     "LINUX_GUEST_RECOVERY",
     "DEPLOY", "SECRET_NAMES_VERIFY", "WATCH_KEY_INSTALL", "PROBE_KEY_INSTALL",
 }
@@ -76,7 +89,7 @@ CF_EVENTS = {"AARIS_CF_" + stage + "_" + outcome for stage in CF_EVENT_STAGES
     "AARIS_CF_" + name for name in ("DOWNLOAD_RETRY", "GITHUB_CONTENTS_USED", "NODE_DOWNLOAD_STARTED", "NODE_DOWNLOAD_RESUMING",
     "NODE_SHA256_VERIFIED", "WRANGLER_CACHE_REUSED", "WORKER_PREFLIGHT_REUSED", "LINUX_PACKAGES_CACHE_REUSED",
     "HTTPS_PROPAGATION_PENDING", "API_READ_RETRY", "EXISTING_WATCH_KEY_PRESERVED",
-    "LOGIN_CONNECTION_RETRY",
+    "LOGIN_CONNECTION_RETRY", "LOGIN_DEVICE_FALLBACK",
     "DEPLOYED_AUTHENTICATED_STORAGE_CHECK_REQUIRED", "OPEN_OFFICIAL_URL_MANUALLY",
     "PROFILE_SELECTED", "LOCAL_ABORT_RECEIPTS_PRESERVED")} | CF_FAILURES.keys()
 BOOTSTRAP_ERRORS = frozenset("""
@@ -554,7 +567,8 @@ class Controller:
             events = set(deploy_log.read_text(errors="replace").splitlines())
         except (OSError, ValueError, TypeError, AttributeError, SetupError):
             return False
-        local_failures = {"AARIS_CF_BROWSER_LOGIN_FAILED", "AARIS_CF_DOWNLOAD_NETWORK_FAILED"}
+        local_failures = {"AARIS_CF_BROWSER_LOGIN_FAILED", "AARIS_CF_CALLBACK_LOGIN_FAILED",
+                          "AARIS_CF_DOWNLOAD_NETWORK_FAILED"}
         return bool(local_failures & events) and "AARIS_CF_DEPLOY_STARTED" not in events
 
     def resume_pinned_runtime(self, command, resume):
@@ -677,8 +691,8 @@ class Controller:
     def runner_event(self, line):
         # These two values are for the owner's phone ONLY, never Reporter.events.
         if line.startswith("AARIS_CF_AUTH_URL="):
-            url = line.split("=", 1)[1]
-            if re.fullmatch(r"https://dash\.cloudflare\.com/oauth2/device(?:/verify)?\?user_code=[A-Za-z0-9_-]{4,40}", url):
+            url = safe_auth_url(line.split("=", 1)[1])
+            if url:
                 self.reporter.note("Cloudflare की official login link (इसे error box में न भेजें):\n" + url)
         elif line.startswith("AARIS_CF_AUTH_CODE="):
             code = line.split("=", 1)[1]
@@ -734,10 +748,14 @@ class Controller:
             self.save()
             return self.cf_prepare()
         if rc:
+            http_status = 0
             for line in reversed(output.splitlines()):
+                status_match = re.fullmatch(r"AARIS_CF_LOGIN_HTTP_STATUS=([1-5][0-9]{2})", line)
+                if status_match and not http_status:
+                    http_status = int(status_match.group(1))
                 if line in CF_FAILURES:
                     self.reporter.step = line
-                    raise SetupError(CF_FAILURES[line], rc=rc)
+                    raise SetupError(CF_FAILURES[line], rc=rc, http=http_status)
             raise SetupError("CF_PREPARATION_FAILED", rc=rc)
         self.accept_cf_candidate(result)
 

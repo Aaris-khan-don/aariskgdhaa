@@ -59,11 +59,18 @@ Termux dependencies include Python, GitHub CLI, curl, jq, coreutils,
 util-linux and proot-distro. The first `CCF` also prepares a reusable PRoot
 Linux guest for Cloudflare tooling. This initial Linux/package download can
 take time and phone storage. Later invocations reuse the guest packages, Node
-and the pinned Wrangler executable. CF presents the Cloudflare device approval
-before downloading the Worker scripts or running the dry run. It reuses
-verified files and preflight for the same source revision. If Android cannot
-open the browser, open the fresh link shown in Termux in Chrome. A transient
-network failure before a code appears gets one retry within the same operation.
+and the pinned Wrangler executable. On Android, CF starts Wrangler's browser
+OAuth with the callback on the phone's loopback address. It shows the official
+approval link once the listener is ready. If the callback cannot start, CF
+tries the device-code flow. If the browser callback times out, repeating CF
+tries the device flow for that paused operation. When Android cannot open the
+browser, open the fresh Termux link in Chrome on the same phone.
+
+CF checks the authorized account before downloading the Worker scripts or
+running the dry run. It reuses verified files and preflight for the same
+source revision. The shareable error box can distinguish TLS errors, provider
+HTTP errors, expired approval, and token exchange errors. URLs, codes and raw
+Wrangler logs stay private.
 Worker source downloads can also fall back to the GitHub Contents API.
 
 ## Everyday commands
