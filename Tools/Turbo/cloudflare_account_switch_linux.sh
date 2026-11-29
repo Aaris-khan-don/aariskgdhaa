@@ -7,6 +7,7 @@ exec python3 - "$@" <<'AARIS_CF_LINUX_PY'
 import argparse
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -219,6 +220,7 @@ class LinuxRunner:
             atomic_json(plan_path, self.plan)
         self.child, self.tmp, self.broker_url = None, None, None
         self.resume = env.get('AARIS_CF_RESUME', '0') == '1'
+        self.prefer_github_contents = False
         self.environment = dict(env)
         # 4.119.0 has no WRANGLER_HOME override. Legacy ~/.wrangler wins over
         # XDG, so refuse it instead of touching an unrelated current login.
@@ -325,18 +327,38 @@ class LinuxRunner:
         return captured.decode('utf-8', 'replace')
 
     def download(self, url, target):
-        for attempt in range(3):
-            try:
-                with urllib.request.urlopen(url, timeout=45) as response, open(target, 'wb') as out:
-                    if urllib.parse.urlsplit(response.url).scheme != 'https':
-                        raise RunnerError('INSECURE_DOWNLOAD_REDIRECT', 26)
-                    shutil.copyfileobj(response, out)
+        prefix = f'https://raw.githubusercontent.com/{REPOSITORY}/{self.source}/Tools/Turbo/'
+        name = url.removeprefix(prefix)
+        if name not in WORKER_FILES:
+            raise RunnerError('INVALID_WORKER_SOURCE_URL', 26)
+        contents = f'https://api.github.com/repos/{REPOSITORY}/contents/Tools/Turbo/{name}?ref={self.source}'
+        endpoints = [(url, {}), (contents, {'Accept': 'application/vnd.github.raw+json'})]
+        if self.prefer_github_contents:
+            endpoints.reverse()
+        size_limit = 2 * 1024 * 1024
+        for attempt in range(2):
+            for endpoint, headers in endpoints:
+                req = urllib.request.Request(endpoint, headers={'User-Agent': 'aaris-cf-switch/1', **headers})
+                try:
+                    with urllib.request.urlopen(req, timeout=15) as response:
+                        final = urllib.parse.urlsplit(response.url)
+                        if final.scheme != 'https' or final.hostname not in ('raw.githubusercontent.com', 'api.github.com'):
+                            raise RunnerError('INSECURE_DOWNLOAD_REDIRECT', 26)
+                        data = response.read(size_limit + 1)
+                        length = response.headers.get('Content-Length')
+                        if not data or len(data) > size_limit or (length is not None and length != str(len(data))):
+                            raise OSError('Incomplete Worker source response')
+                except (OSError, http.client.HTTPException):
+                    continue
+                target.write_bytes(data)
+                self.prefer_github_contents = endpoint == contents
+                if self.prefer_github_contents:
+                    event('GITHUB_CONTENTS_USED')
                 return
-            except (OSError, urllib.error.URLError):
-                if attempt == 2:
-                    raise RunnerError('DOWNLOAD_NETWORK_FAILED', 23) from None
+            if attempt == 0:
                 event('DOWNLOAD_RETRY')
-                time.sleep(2 ** (attempt + 1))
+                time.sleep(1)
+        raise RunnerError('DOWNLOAD_NETWORK_FAILED', 23)
 
     def node_archive(self, name, checksum):
         archive = self.base / (name + '.tar.gz.partial')

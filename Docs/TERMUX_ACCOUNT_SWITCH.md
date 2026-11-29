@@ -26,21 +26,34 @@ guest at a `root@localhost` prompt, run `exit` first.
   command -v curl >/dev/null || pkg install -y curl coreutils || exit
   aaris_installer="$(mktemp "${TMPDIR:-$PREFIX/tmp}/aaris-install.XXXXXXXX")" || exit
   trap 'rm -f -- "$aaris_installer"' EXIT
-  curl -fsS --proto '=https' --retry 3 \
-    https://raw.githubusercontent.com/sundamunda299-rok/Unity-Game-Aris/main/Tools/Codespaces/install_termux_commands.sh \
-    -o "$aaris_installer" &&
+  aaris_http=(-fsS --http1.1 --proto '=https' --connect-timeout 10 --max-time 35 --retry 1 --retry-all-errors)
+  {
+    curl "${aaris_http[@]}" \
+      https://raw.githubusercontent.com/sundamunda299-rok/Unity-Game-Aris/main/Tools/Codespaces/install_termux_commands.sh \
+      -o "$aaris_installer" ||
+    { : > "$aaris_installer"; curl "${aaris_http[@]}" -H 'Accept: application/vnd.github.raw+json' \
+      'https://api.github.com/repos/sundamunda299-rok/Unity-Game-Aris/contents/Tools/Codespaces/install_termux_commands.sh?ref=main' \
+      -o "$aaris_installer"; }
+  } &&
+    test -s "$aaris_installer" &&
     bash -n "$aaris_installer" &&
     bash "$aaris_installer"
 ) && source "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_functions.sh" &&
   bash "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_controller.sh" cf
 ```
 
-The installer downloads the scripts from one canonical commit with up to four
-concurrent transfers, validates their shell and Python syntax, and switches
-`current` after the release is complete. It reuses a release whose saved
+The installer downloads scripts from one canonical commit over HTTPS. It
+retries connection resets, switches to the GitHub Contents API if needed,
+and saves complete, syntax-checked downloads for the next attempt. It switches
+`current` after the release is complete and reuses releases whose saved
 checksums match. It adds the interactive functions to `.bashrc` once and
 keeps a private backup before editing it. The paste block loads the functions
 directly, so it also works with a symlinked `.bashrc`.
+
+A pinned local recovery package can install the same scripts from its bundled
+files. It verifies the repository identity, revision and file checksums before
+selecting the release. Cloudflare authorization and deployment use the phone's
+network after installation.
 
 Termux dependencies include Python, GitHub CLI, curl, jq, coreutils,
 util-linux and proot-distro. The first `CCF` also prepares a reusable PRoot
@@ -51,6 +64,7 @@ before downloading the Worker scripts or running the dry run. It reuses
 verified files and preflight for the same source revision. If Android cannot
 open the browser, open the fresh link shown in Termux in Chrome. A transient
 network failure before a code appears gets one retry within the same operation.
+Worker source downloads can also fall back to the GitHub Contents API.
 
 ## Everyday commands
 

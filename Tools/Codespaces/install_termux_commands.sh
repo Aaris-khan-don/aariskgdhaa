@@ -27,9 +27,17 @@ if (( ${#missing_packages[@]} )); then
   pkg install -y "${missing_packages[@]}"
 fi
 TEMP_DIR="$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/aaris-command-install.XXXXXXXX")"
-trap 'rm -rf "$TEMP_DIR"' EXIT
-curl --fail --silent --show-error --retry 3 \
-  "https://api.github.com/repos/$REPO" -o "$TEMP_DIR/repository.json"
+partial=''
+trap 'if [[ -n "$partial" ]]; then rm -f -- "$partial"; fi; rm -rf -- "$TEMP_DIR"' EXIT
+BUNDLE="${AARIS_INSTALL_BUNDLE_DIR:-}"
+HTTP=(--fail --silent --show-error --http1.1 --proto '=https' --connect-timeout 10
+      --max-time 35 --retry 1 --retry-all-errors --retry-delay 1)
+if [[ -n "$BUNDLE" ]]; then
+  [[ "$BUNDLE" == /* && -d "$BUNDLE" ]] || { echo 'Invalid local release directory.'; exit 3; }
+  cp -- "$BUNDLE/repository.json" "$TEMP_DIR/repository.json"
+else
+  curl "${HTTP[@]}" "https://api.github.com/repos/$REPO" -o "$TEMP_DIR/repository.json"
+fi
 python3 - "$TEMP_DIR/repository.json" <<'PY'
 import json,sys
 repo=json.load(open(sys.argv[1]))
@@ -38,9 +46,11 @@ if (repo.get('id')!=1476186335 or repo.get('owner',{}).get('id')!=362433507
     raise SystemExit('Canonical repository identity changed; installation stopped.')
 PY
 SOURCE_SHA="${AARIS_INSTALL_SHA:-}"
-if [[ -z "$SOURCE_SHA" ]]; then
-  curl --fail --silent --show-error --retry 3 \
-    "https://api.github.com/repos/$REPO/git/ref/heads/main" -o "$TEMP_DIR/ref.json"
+if [[ -n "$BUNDLE" ]]; then
+  [[ -n "$SOURCE_SHA" && "$(cat "$BUNDLE/SOURCE_SHA")" == "$SOURCE_SHA" ]] \
+    || { echo 'Local release revision could not be verified.'; exit 3; }
+elif [[ -z "$SOURCE_SHA" ]]; then
+  curl "${HTTP[@]}" "https://api.github.com/repos/$REPO/git/ref/heads/main" -o "$TEMP_DIR/ref.json"
   SOURCE_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["object"]["sha"])' "$TEMP_DIR/ref.json")"
 fi
 [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Canonical source SHA could not be verified.'; exit 3; }
@@ -65,39 +75,83 @@ FILES=(
   Tools/Turbo/wrangler_auth_diag.py
 )
 verified_release() (
-  [[ -d "$RELEASE" && ! -L "$RELEASE" && -f "$RELEASE/CHECKSUMS" && ! -L "$RELEASE/CHECKSUMS" ]] || exit 1
-  builtin cd -- "$RELEASE"
+  local release="$1"
+  [[ -d "$release" && ! -L "$release" && -f "$release/CHECKSUMS" && ! -L "$release/CHECKSUMS" ]] || exit 1
+  builtin cd -- "$release"
   [[ -f SOURCE_SHA && ! -L SOURCE_SHA && "$(cat SOURCE_SHA)" == "$SOURCE_SHA" ]] || exit 1
   for FILE in "${FILES[@]}"; do
     [[ -s "$FILE" && ! -L "$FILE" ]] || exit 1
   done
   sha256sum "${FILES[@]}" | cmp -s - CHECKSUMS
 )
-if ! verified_release; then
-  STAGE="$ROOT_DIR/releases/.staging-$SOURCE_SHA-$$"
-  mkdir -p "$STAGE/Tools/Codespaces" "$STAGE/Tools/Turbo"
-  cleanup() { rm -rf "$TEMP_DIR" "$STAGE"; }
-  trap cleanup EXIT
-  downloads=()
-  for FILE in "${FILES[@]}"; do
-    downloads+=("https://raw.githubusercontent.com/$REPO/$SOURCE_SHA/$FILE" -o "$STAGE/$FILE")
+if [[ -n "$BUNDLE" ]] && ! verified_release "$BUNDLE"; then
+  echo 'Local release checksums do not match.'
+  exit 4
+fi
+download_host=raw
+fetch_file() {
+  local file="$1" output="$2" host
+  local order=(raw api)
+  if [[ "$download_host" == api ]]; then
+    order=(api raw)
+  fi
+  for host in "${order[@]}"; do
+    : > "$output"
+    if [[ "$host" == raw ]]; then
+      if ! curl "${HTTP[@]}" "https://raw.githubusercontent.com/$REPO/$SOURCE_SHA/$file" -o "$output"; then
+        continue
+      fi
+    elif ! curl "${HTTP[@]}" -H 'Accept: application/vnd.github.raw+json' \
+        "https://api.github.com/repos/$REPO/contents/$file?ref=$SOURCE_SHA" -o "$output"; then
+      continue
+    fi
+    if [[ -s "$output" ]]; then
+      download_host="$host"
+      return
+    fi
   done
-  curl --parallel --parallel-max 4 --fail-early --fail --silent --show-error --retry 3 \
-    --proto '=https' --connect-timeout 15 --max-time 60 "${downloads[@]}"
+  echo "Download paused at $file. The current installation and complete downloads are saved." >&2
+  return 1
+}
+if ! verified_release "$RELEASE"; then
+  STAGE="$ROOT_DIR/releases/.download-$SOURCE_SHA"
+  for directory in "$STAGE" "$STAGE/Tools" "$STAGE/Tools/Codespaces" "$STAGE/Tools/Turbo"; do
+    [[ ! -L "$directory" ]] || exit 4
+  done
+  [[ ! -L "$STAGE/SOURCE_SHA" && ! -L "$STAGE/CHECKSUMS" ]] || exit 4
+  mkdir -p "$STAGE/Tools/Codespaces" "$STAGE/Tools/Turbo"
   for FILE in "${FILES[@]}"; do
-    test -s "$STAGE/$FILE"
+    target="$STAGE/$FILE"
+    checksum="$target.sha256"
+    if [[ -z "$BUNDLE" && -s "$target" && ! -L "$target" && -f "$checksum" && ! -L "$checksum" ]] \
+        && sha256sum "$target" | cmp -s - "$checksum"; then
+      continue
+    fi
+    partial="$(mktemp "$STAGE/.script.XXXXXXXX")"
+    if [[ -n "$BUNDLE" ]]; then
+      cp -- "$BUNDLE/$FILE" "$partial"
+    else
+      fetch_file "$FILE" "$partial"
+    fi
     case "$FILE" in
-      *.sh) bash -n "$STAGE/$FILE" ;;
-      *.py) python3 - "$STAGE/$FILE" <<'PY'
+      *.sh) bash -n "$partial" ;;
+      *.py) python3 - "$partial" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); compile(p.read_bytes(), str(p), 'exec')
 PY
         ;;
     esac
-    chmod 700 "$STAGE/$FILE"
+    chmod 700 "$partial"
+    mv -Tf -- "$partial" "$target"
+    partial=''
+    [[ ! -L "$checksum" ]] || exit 4
+    sha256sum "$target" > "$checksum"
   done
   printf '%s\n' "$SOURCE_SHA" > "$STAGE/SOURCE_SHA"
   (builtin cd -- "$STAGE" && sha256sum "${FILES[@]}" > CHECKSUMS)
+  if [[ -n "$BUNDLE" ]]; then
+    cmp -s "$STAGE/CHECKSUMS" "$BUNDLE/CHECKSUMS" || exit 4
+  fi
   if [[ -e "$RELEASE" || -L "$RELEASE" ]]; then
     # Earlier releases have no checksum receipt. Verify by exact comparison.
     [[ -d "$RELEASE" && ! -L "$RELEASE" ]] || exit 4
@@ -106,8 +160,15 @@ PY
         || { echo 'Installed release differs; preserved for review.'; exit 4; }
     done
   else
+    for FILE in "${FILES[@]}"; do
+      rm -f -- "$STAGE/$FILE.sha256"
+    done
     mv "$STAGE" "$RELEASE"
   fi
+fi
+if [[ -n "$BUNDLE" ]] && ! cmp -s "$RELEASE/CHECKSUMS" "$BUNDLE/CHECKSUMS"; then
+  echo 'Installed release differs; preserved for review.'
+  exit 4
 fi
 if [[ "$(readlink "$ROOT_DIR/current")" != "$RELEASE" ]]; then
   ln -s "$RELEASE" "$ROOT_DIR/.current-$$"

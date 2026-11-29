@@ -90,6 +90,30 @@ class Fixture(unittest.TestCase):
         return runner
 
 class DeploymentTests(Fixture):
+    def test_truncated_worker_response_retries_via_pinned_github_contents(self):
+        runner = LINUX.LinuxRunner(self.environment)
+        prefix = f'https://raw.githubusercontent.com/{LINUX.REPOSITORY}/{runner.source}/Tools/Turbo/'
+        api = f'https://api.github.com/repos/{LINUX.REPOSITORY}/contents/Tools/Turbo/'
+
+        def response(url, content, declared_length):
+            body = io.BytesIO(content)
+            body.url = url
+            body.headers = {'Content-Length': str(declared_length)}
+            return body
+
+        raw = prefix + 'wrangler.jsonc'
+        fallback = api + 'wrangler.jsonc?ref=' + runner.source
+        next_file = api + 'worker.mjs?ref=' + runner.source
+        supplied = [response(raw, b'part', 8), response(fallback, b'complete', 8),
+                    response(next_file, b'next', 4)]
+        config = self.root / 'wrangler.jsonc'
+        with mock.patch.object(LINUX.urllib.request, 'urlopen', side_effect=supplied) as request:
+            runner.download(raw, config)
+            runner.download(prefix + 'worker.mjs', self.root / 'worker.mjs')
+        self.assertEqual(config.read_bytes(), b'complete')
+        self.assertEqual([call.args[0].full_url for call in request.call_args_list], [raw, fallback, next_file])
+        self.assertEqual(request.call_args_list[1].args[0].get_header('Accept'), 'application/vnd.github.raw+json')
+
     def test_device_login_links_split_prompt_and_does_not_retry_after_code(self):
         prompt = (
             "To authorize Wrangler, please visit:\n\n"

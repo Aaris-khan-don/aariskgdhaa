@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Execute the real Termux installer offline across an existing repository setup."""
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -80,22 +81,36 @@ args=sys.argv[1:]
 repo='sundamunda299-rok/Unity-Game-Aris'
 def fetch(url, target):
     with open(os.environ['TEST_COMMAND_LOG'], 'a') as output:
-        output.write(json.dumps({'tool':'curl', 'url':url, 'parallel':'--parallel' in args})+'\\n')
+        output.write(json.dumps({'tool':'curl', 'url':url, 'retry_transport':'--retry-all-errors' in args,
+            'http1':'--http1.1' in args})+'\\n')
     if url=='https://api.github.com/repos/'+repo:
         target.write_text(json.dumps({'id':int(os.environ.get('TEST_REPOSITORY_ID','1476186335')),
             'owner':{'id':362433507}, 'full_name':repo}))
     elif url=='https://api.github.com/repos/'+repo+'/git/ref/heads/main':
         target.write_text(json.dumps({'object':{'sha':os.environ['TEST_SOURCE_SHA']}}))
-    elif url=='https://raw.githubusercontent.com/'+repo+'/main/Tools/Codespaces/install_termux_commands.sh':
-        if os.environ.get('TEST_FAIL_BOOTSTRAP'): raise SystemExit(22)
+    elif url in ('https://raw.githubusercontent.com/'+repo+'/main/Tools/Codespaces/install_termux_commands.sh',
+                 'https://api.github.com/repos/'+repo+'/contents/Tools/Codespaces/install_termux_commands.sh?ref=main'):
+        mode=os.environ.get('TEST_FAIL_BOOTSTRAP')
+        if mode=='both' or (mode=='raw' and url.startswith('https://raw.')):
+            target.write_bytes(b'#!/bin/bash\\n')
+            raise SystemExit(56)
         target.write_bytes((pathlib.Path(os.environ['TEST_SOURCE_ROOT'])/'Tools/Codespaces/install_termux_commands.sh').read_bytes())
     else:
         prefix='https://raw.githubusercontent.com/'+repo+'/'+os.environ['TEST_SOURCE_SHA']+'/'
-        if not url.startswith(prefix): raise SystemExit('Unexpected canonical download destination')
-        relative=url[len(prefix):]
+        api='https://api.github.com/repos/'+repo+'/contents/'
+        if url.startswith(prefix):
+            relative=url[len(prefix):]
+        elif url.startswith(api) and url.endswith('?ref='+os.environ['TEST_SOURCE_SHA']):
+            assert 'Accept: application/vnd.github.raw+json' in args
+            relative=url[len(api):].split('?')[0]
+        else:
+            raise SystemExit('Unexpected canonical download destination')
         if not re.fullmatch(r'Tools/(Codespaces|Turbo)/[A-Za-z0-9_]+\\.(py|sh)',relative):
             raise SystemExit('Unexpected runtime path')
-        if relative==os.environ.get('TEST_FAIL_DOWNLOAD'): raise SystemExit(22)
+        if (relative==os.environ.get('TEST_FAIL_DOWNLOAD')
+                or (url.startswith(prefix) and relative==os.environ.get('TEST_FAIL_RAW'))):
+            target.write_bytes(b'partial transfer\\n')
+            raise SystemExit(56)
         target.write_bytes((pathlib.Path(os.environ['TEST_SOURCE_ROOT'])/relative).read_bytes())
 for i, arg in enumerate(args):
     if arg.startswith('https://'):
@@ -195,15 +210,60 @@ builtin cd
         self.assertEqual(os.readlink(self.runtime / 'current'), before)
         self.assertEqual((self.home / '.bashrc').read_bytes(), rc)
         self.assertFalse((self.runtime / 'releases' / ('b' * 40)).exists())
-        self.assertEqual(list((self.runtime / 'releases').glob('.staging-*')), [])
+        partial = self.runtime / 'releases' / ('.download-' + 'b' * 40)
+        already_downloaded = partial / 'Tools/Codespaces/termux_controller.sh'
+        self.assertEqual(already_downloaded.read_bytes(), (ROOT / 'Tools/Codespaces/termux_controller.sh').read_bytes())
+        self.assertFalse((partial / 'Tools/Codespaces/provision_codespace.py').exists())
+        count = len(self.commands())
+        self.assertEqual(self.install(TEST_SOURCE_SHA='b' * 40).returncode, 0)
+        self.assertFalse(any('/termux_controller.sh' in call.get('url','') for call in self.commands()[count:]))
+        self.assertFalse(partial.exists())
         self.assert_old_state_preserved()
 
     def test_existing_tools_skip_package_manager_refresh(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(any(call['tool'] == 'pkg' for call in self.commands()))
-        self.assertTrue(all(call['parallel'] for call in self.commands()
+        self.assertTrue(all(call['http1'] and call['retry_transport'] for call in self.commands()
                             if call.get('url', '').startswith('https://raw.githubusercontent.com/')))
+
+    def test_ssl_eof_switches_remaining_downloads_to_github_contents(self):
+        result = self.install(TEST_FAIL_RAW='Tools/Codespaces/termux_functions.sh')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        urls = [call['url'] for call in self.commands()]
+        first = 'https://raw.githubusercontent.com/' + REPOSITORY + '/' + SHA + '/'
+        alternate = 'https://api.github.com/repos/' + REPOSITORY + '/contents/'
+        self.assertIn(first + 'Tools/Codespaces/termux_functions.sh', urls)
+        self.assertIn(alternate + 'Tools/Codespaces/termux_functions.sh?ref=' + SHA, urls)
+        self.assertIn(alternate + 'Tools/Codespaces/switch_controller.py?ref=' + SHA, urls)
+        self.assertNotIn(first + 'Tools/Codespaces/switch_controller.py', urls)
+        self.assert_old_state_preserved()
+
+    def test_local_package_installs_with_curl_down_and_checks_all_source_bytes(self):
+        bundle = self.root / 'bundle'
+        bundle.mkdir()
+        names = INSTALLER.read_text().split('\nFILES=(\n', 1)[1].split('\n)', 1)[0].split()
+        checksums = []
+        for name in names:
+            data = (ROOT / name).read_bytes()
+            target = bundle / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            checksums.append(hashlib.sha256(data).hexdigest() + '  ' + name)
+        (bundle / 'SOURCE_SHA').write_text(SHA + '\n')
+        (bundle / 'repository.json').write_text(json.dumps(
+            {'id':1476186335, 'owner':{'id':362433507}, 'full_name':REPOSITORY}))
+        (bundle / 'CHECKSUMS').write_text('\n'.join(checksums) + '\n')
+        options = {'AARIS_INSTALL_BUNDLE_DIR': str(bundle), 'AARIS_INSTALL_SHA': SHA}
+        result = self.install(**options)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.commands(), [])
+        self.assertEqual((self.runtime / 'current/SOURCE_SHA').read_text().strip(), SHA)
+        (bundle / names[0]).write_bytes(b'tampered package')
+        self.assertEqual(self.install(**options).returncode, 4)
+        self.assertEqual(self.commands(), [])
+        self.assertEqual((self.runtime / 'current/SOURCE_SHA').read_text().strip(), SHA)
+        self.assert_old_state_preserved()
 
     def test_install_from_inside_proot_stops_without_downloads(self):
         result = self.install(PD_CONTAINER='fixture')
@@ -218,7 +278,8 @@ builtin cd
         self.assertTrue(block.rstrip().endswith('/termux_controller.sh" cf'))
         commands = block.rstrip() + ' --status\n' + 'declare -F CF MAIN CD >/dev/null\n'
         result = subprocess.run(['bash', '--noprofile', '--norc', '-ic', commands],
-                                env=self.environment, text=True, capture_output=True, timeout=30)
+                                env={**self.environment, 'TEST_FAIL_BOOTSTRAP': 'raw'},
+                                text=True, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('"canonical": "' + REPOSITORY + '"', result.stdout)
         self.assertNotIn('OLD_FUNCTION_INVOKED', result.stdout)
@@ -230,9 +291,9 @@ builtin cd
         guide = (ROOT / 'Docs/TERMUX_ACCOUNT_SWITCH.md').read_text()
         block = guide.split('```bash\n', 1)[1].split('```', 1)[0]
         result = subprocess.run(['bash', '--noprofile', '--norc', '-ic', block.rstrip() + ' --status\n'],
-                                env={**self.environment, 'TEST_FAIL_BOOTSTRAP': '1'},
+                                env={**self.environment, 'TEST_FAIL_BOOTSTRAP': 'both'},
                                 text=True, capture_output=True, timeout=20)
-        self.assertEqual(result.returncode, 22, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 56, result.stdout + result.stderr)
         self.assertNotIn('"canonical"', result.stdout)
         self.assertEqual(os.readlink(self.runtime / 'current'), prior_current)
 

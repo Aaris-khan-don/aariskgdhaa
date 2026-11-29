@@ -241,6 +241,24 @@ class ControllerTests(unittest.TestCase):
             control.atomic_json(directory / "result.json", {"state": "CF_DEPLOYED_DO_PROBE_PENDING"})
             self.assertFalse(self.c.can_upgrade_cf_preparation(old_sha))
 
+    def test_upgrade_recovers_previous_typed_login_failure_without_retargeting_worker(self):
+        previous = "030f57edff82bed9f593e81fc337115885f98644"
+        self.c.op.update(source_sha=SHA, runtime_sha=previous, phase="CF_PREPARE",
+                         status="PAUSED", last_error="CF_LOGIN_CODE_EXPIRED", cf_preparation_started=True)
+        directory = self.base / "runner" / "operations" / TXN
+        directory.mkdir(parents=True)
+        control.atomic_json(directory / "plan.json", {"source_sha": SHA, "operation_id": TXN})
+        (directory / "linux_deploy.private.log").write_text("AARIS_CF_BROWSER_LOGIN_FAILED\n")
+        with patch.dict(os.environ, {"AARIS_CF_RUNNER_STATE": str(self.base / "runner")}):
+            self.assertTrue(self.c.can_upgrade_cf_preparation(previous))
+            control.atomic_json(directory / "account.json", {"account_id": "f" * 32})
+            self.assertFalse(self.c.can_upgrade_cf_preparation(previous))
+            (directory / "account.json").unlink()
+            self.c.installed_sha = Mock(return_value="c" * 40)
+            self.c.resume_pinned_runtime("cf", False)
+        self.assertEqual(self.c.op["runtime_sha"], "c" * 40)
+        self.assertEqual(self.c.op["source_sha"], SHA)
+
     def test_resuming_completed_runner_requires_fresh_authenticated_probe_without_deploy(self):
         receipt = {"state": "CF_DEPLOYED_DO_PROBE_PENDING", "operation_id": TXN,
                    "source_sha": SHA, "account_id": "f" * 32, "broker_url": NEW}

@@ -45,6 +45,7 @@ ROOT = Path(__file__).resolve().parent
 CF_PREPARATION_RELEASES = {
     "2c81c2853955ee47a6b26414c7ab0d277665a100",
     "69bdf4b44017dad0aa8944802f5b799a9ea3fb2a",
+    "030f57edff82bed9f593e81fc337115885f98644",
 }
 CF_FAILURES = {
     "AARIS_CF_LOGIN_ACCESS_DENIED": "CF_LOGIN_ACCESS_DENIED",
@@ -58,6 +59,7 @@ CF_FAILURES = {
     "AARIS_CF_LINUX_PACKAGE_LOCKED": "CF_LINUX_PACKAGE_LOCKED",
     "AARIS_CF_LINUX_PACKAGE_NETWORK_FAILED": "CF_LINUX_PACKAGE_NETWORK_FAILED",
     "AARIS_CF_NODE_ARCHIVE_FETCH_FAILED": "CF_NODE_DOWNLOAD_FAILED",
+    "AARIS_CF_DOWNLOAD_NETWORK_FAILED": "CF_GITHUB_SOURCE_DOWNLOAD_FAILED",
     "AARIS_CF_TERMUX_REQUIRED": "RUN_IN_ANDROID_TERMUX",
     "AARIS_CF_DEPLOY_OUTCOME_UNKNOWN_RETRY_STATUS": "CF_DEPLOY_OUTCOME_UNCONFIRMED",
 }
@@ -71,7 +73,7 @@ CF_EVENT_STAGES = {
 }
 CF_EVENTS = {"AARIS_CF_" + stage + "_" + outcome for stage in CF_EVENT_STAGES
              for outcome in ("STARTED", "PASSED", "FAILED")} | {
-    "AARIS_CF_" + name for name in ("DOWNLOAD_RETRY", "NODE_DOWNLOAD_STARTED", "NODE_DOWNLOAD_RESUMING",
+    "AARIS_CF_" + name for name in ("DOWNLOAD_RETRY", "GITHUB_CONTENTS_USED", "NODE_DOWNLOAD_STARTED", "NODE_DOWNLOAD_RESUMING",
     "NODE_SHA256_VERIFIED", "WRANGLER_CACHE_REUSED", "WORKER_PREFLIGHT_REUSED", "LINUX_PACKAGES_CACHE_REUSED",
     "HTTPS_PROPAGATION_PENDING", "API_READ_RETRY", "EXISTING_WATCH_KEY_PRESERVED",
     "LOGIN_CONNECTION_RETRY",
@@ -524,9 +526,12 @@ class Controller:
     def can_upgrade_cf_preparation(self, runtime):
         # These releases journal before every Cloudflare write. Only migrate
         # a proven failure before account pinning, with the Worker SHA intact.
+        last_error = str(self.op.get("last_error", ""))
         if (runtime not in CF_PREPARATION_RELEASES
                 or self.op.get("command") != "cf" or self.op.get("phase") != "CF_PREPARE"
-                or self.op.get("status") != "PAUSED" or self.op.get("last_error") != "CF_PREPARATION_FAILED"
+                or self.op.get("status") != "PAUSED"
+                or not (last_error.startswith("CF_LOGIN_") or last_error in (
+                    "CF_PREPARATION_FAILED", "CF_GITHUB_SOURCE_DOWNLOAD_FAILED", "CF_LINUX_PACKAGE_NETWORK_FAILED"))
                 or not self.op.get("cf_preparation_started")
                 or any(self.op.get(key) for key in ("candidate", "committed", "dispatch_sent", "commit_requested"))):
             return False
@@ -549,7 +554,8 @@ class Controller:
             events = set(deploy_log.read_text(errors="replace").splitlines())
         except (OSError, ValueError, TypeError, AttributeError, SetupError):
             return False
-        return "AARIS_CF_BROWSER_LOGIN_FAILED" in events and "AARIS_CF_DEPLOY_STARTED" not in events
+        local_failures = {"AARIS_CF_BROWSER_LOGIN_FAILED", "AARIS_CF_DOWNLOAD_NETWORK_FAILED"}
+        return bool(local_failures & events) and "AARIS_CF_DEPLOY_STARTED" not in events
 
     def resume_pinned_runtime(self, command, resume):
         source = self.op.get("runtime_sha") or self.op.get("source_sha")
