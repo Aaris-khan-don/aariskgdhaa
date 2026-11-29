@@ -87,11 +87,17 @@ class Fixture(unittest.TestCase):
         runner.download = download
         runner.auth = lambda: setattr(runner, 'account', 'd' * 32)
         runner.resolve_broker = lambda: setattr(runner, 'broker_url', 'https://aaris-turbo-unity-game-aris.example.workers.dev')
+        runner.api = mock.Mock(return_value=(
+            {'success': True, 'result': [{'name': 'WATCH_TOKEN_HASH'}]} if existing_watch else
+            {'success': False, '_http_status': 404, 'errors': [{'code': 10007}]}))
         runner.health_matches = lambda: health
         def run(stage, argv, **kwargs):
             runner.calls.append((stage, argv, kwargs))
             if stage == 'DEPLOY':
                 self.assertEqual(json.loads(runner.receipt.read_text())['state'], 'DEPLOY_REQUESTED')
+                keys_file = Path(argv[argv.index('--secrets-file') + 1])
+                runner.deploy_keys = json.loads(keys_file.read_text())
+                self.assertEqual(keys_file.stat().st_mode & 0o777, 0o600)
                 if deploy_failure:
                     raise deploy_failure
             if stage == 'SECRET_NAMES_VERIFY':
@@ -378,32 +384,41 @@ class DeploymentTests(Fixture):
                          ['worker.mjs', 'watch_page.mjs'])
         self.assertEqual(cached_source.read_text(), '// fixture')
 
-    def test_propagation_checks_again_after_one_second(self):
+    def test_successful_upload_leaves_edge_verification_to_the_phone(self):
         runner = self.fake_linux()
-        runner.health_matches = mock.Mock(side_effect=[False, True])
+        runner.health_matches = mock.Mock(side_effect=AssertionError('No separate public health wait'))
         with mock.patch.object(LINUX.time, 'sleep') as sleep:
-            runner.prepare()
-        sleep.assert_called_once_with(1)
-        self.assertEqual(sum(LINUX.PROPAGATION_DELAYS), 170)
+            result = runner.prepare()
+        sleep.assert_not_called()
+        self.assertEqual(result['state'], 'CF_DEPLOYED_DO_PROBE_PENDING')
 
     def test_existing_watch_key_is_preserved(self):
         runner = self.fake_linux()
         result = runner.prepare()
         self.assertFalse(result['watch_key_installed'])
-        self.assertNotIn('WATCH_KEY_INSTALL', [call[0] for call in runner.calls])
-        self.assertIn('PROBE_KEY_INSTALL', [call[0] for call in runner.calls])
+        self.assertEqual(runner.deploy_keys, {'BROKER_PROBE_HASH': 'c' * 64})
+        self.assertFalse(any('KEY_INSTALL' in call[0] for call in runner.calls))
         self.assertEqual(result['state'], 'CF_DEPLOYED_DO_PROBE_PENDING')
         self.assertFalse((self.base / 'current-profile.json').exists())
 
-    def test_new_worker_gets_watch_and_probe_hashes_via_stdin(self):
+    def test_new_worker_gets_watch_and_probe_hashes_in_one_deployment(self):
         runner = self.fake_linux(existing_watch=False)
         result = runner.prepare()
         self.assertTrue(result['watch_key_installed'])
-        secrets = [call for call in runner.calls if call[0].endswith('KEY_INSTALL')]
-        self.assertEqual(secrets[0][2]['stdin'], b'b' * 64)
-        self.assertEqual(secrets[1][2]['stdin'], b'c' * 64)
-        self.assertNotIn('b' * 64, ' '.join(secrets[0][1]))
-        self.assertNotIn('c' * 64, ' '.join(secrets[1][1]))
+        self.assertEqual(runner.deploy_keys, {'BROKER_PROBE_HASH': 'c' * 64, 'WATCH_TOKEN_HASH': 'b' * 64})
+        [deploy] = [call for call in runner.calls if call[0] == 'DEPLOY']
+        self.assertNotIn('b' * 64, ' '.join(deploy[1]))
+        self.assertNotIn('c' * 64, ' '.join(deploy[1]))
+        self.assertFalse(any('KEY_INSTALL' in call[0] for call in runner.calls))
+
+    def test_unconfirmed_secret_names_block_the_deployment(self):
+        runner = self.fake_linux()
+        runner.api.return_value = {'success': False, '_http_status': 403}
+        with self.assertRaisesRegex(LINUX.RunnerError, 'SECRET_NAMES_VERIFY_FAILED') as raised:
+            runner.prepare()
+        self.assertEqual(raised.exception.http_status, 403)
+        self.assertNotIn('DEPLOY', [call[0] for call in runner.calls])
+        self.assertFalse(runner.receipt.exists())
 
     def test_unknown_deploy_does_not_retry_or_change_secrets(self):
         runner = self.fake_linux(health=False, deploy_failure=LINUX.RunnerError('NETWORK', 1))
@@ -412,11 +427,13 @@ class DeploymentTests(Fixture):
         self.assertEqual(raised.exception.code, 76)
         self.assertEqual(sum(c[0] == 'DEPLOY' for c in runner.calls), 1)
         self.assertFalse(any('KEY_INSTALL' in c[0] for c in runner.calls))
-        self.assertEqual(json.loads(runner.receipt.read_text())['state'], 'DEPLOY_REQUESTED')
+        phase = json.loads(runner.receipt.read_text())
+        self.assertEqual(phase['state'], 'DEPLOY_REQUESTED')
+        self.assertTrue(phase['secrets_with_deploy'])
 
     def test_resuming_unknown_deploy_checks_receipt_before_redeploy(self):
         runner = self.fake_linux(resumed=True, health=False)
-        runner.phase('DEPLOY_REQUESTED')
+        runner.phase('DEPLOY_REQUESTED', secrets_with_deploy=True)
         with mock.patch.object(LINUX.time, 'sleep'), self.assertRaises(LINUX.RunnerError) as raised:
             runner.prepare()
         self.assertEqual(raised.exception.code, 76)
@@ -424,12 +441,14 @@ class DeploymentTests(Fixture):
 
     def test_confirmed_remote_deploy_resumes_without_redeploy(self):
         runner = self.fake_linux(resumed=True, health=True)
-        runner.phase('DEPLOY_REQUESTED')
+        runner.phase('DEPLOY_REQUESTED', secrets_with_deploy=True, watch_key_installed=True)
         runner.health_matches = mock.Mock(side_effect=[False, True])
         with mock.patch.object(LINUX.time, 'sleep') as sleep:
-            runner.prepare()
+            result = runner.prepare()
         sleep.assert_called_once_with(1)
         self.assertNotIn('DEPLOY', [c[0] for c in runner.calls])
+        self.assertFalse(any('KEY_INSTALL' in c[0] for c in runner.calls))
+        self.assertTrue(result['watch_key_installed'])
 
     def test_stale_confirmed_operation_never_overwrites_changed_deployment(self):
         for phase in ('DEPLOY_CONFIRMED', 'WATCH_SECRET_REQUESTED',

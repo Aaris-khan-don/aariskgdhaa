@@ -35,8 +35,6 @@ REPOSITORY_ID = '1476186335'
 WORKER_NAME = 'aaris-turbo-unity-game-aris'
 WRANGLER_VERSION = '4.119.0'
 WORKER_FILES = ('worker.mjs', 'watch_page.mjs', 'wrangler.jsonc')
-# Check early for the common case and keep the original 170-second wait budget.
-PROPAGATION_DELAYS = (1, 2, 4, 8) + (10,) * 15 + (5, 0)
 OP_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{7,79}\Z')
 HEX40 = re.compile(r'[0-9a-f]{40}\Z')
 HEX64 = re.compile(r'[0-9a-f]{64}\Z')
@@ -195,11 +193,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
         raise RunnerError('UNEXPECTED_HTTP_REDIRECT', 22)
 
-def request_json(url, *, token=None, method='GET', body=None):
+def request_json(url, *, token=None, method='GET', body=None, timeout=30):
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != 'https' or parsed.username or parsed.password:
         raise RunnerError('UNSAFE_HTTPS_ENDPOINT', 22)
-    headers = {'Accept': 'application/json', 'User-Agent': 'aaris-cf-switch/1'}
+    headers = {'Accept': 'application/json',
+               'User-Agent': 'aaris-cf-switch/1' if token else 'Mozilla/5.0 Aaris-Termux'}
     if token:
         if parsed.hostname != 'api.cloudflare.com':
             raise RunnerError('UNSAFE_CREDENTIAL_DESTINATION', 22)
@@ -210,7 +209,7 @@ def request_json(url, *, token=None, method='GET', body=None):
         headers['Content-Type'] = 'application/json'
     req = urllib.request.Request(url, encoded, headers, method=method)
     try:
-        with urllib.request.build_opener(NoRedirect()).open(req, timeout=30) as response:
+        with urllib.request.build_opener(NoRedirect()).open(req, timeout=timeout) as response:
             return json.load(response)
     except urllib.error.HTTPError as exc:
         try:
@@ -741,7 +740,7 @@ class LinuxRunner:
 
     def health_matches(self):
         try:
-            data = request_json(self.broker_url + '/health')
+            data = request_json(self.broker_url + '/health', timeout=6)
         except Interrupted:
             raise
         except RunnerError:
@@ -751,14 +750,77 @@ class LinuxRunner:
                 and data.get('deployment_operation') == self.operation
                 and data.get('source_sha') == self.source)
 
-    def wait_for_deployment(self, delays=PROPAGATION_DELAYS):
-        for delay in delays:
+    def reconcile_deployment(self):
+        for delay in (1, 2, 4, 0):
             if self.health_matches():
                 return
             if delay:
                 event('HTTPS_PROPAGATION_PENDING')
                 time.sleep(delay)
         raise RunnerError('DEPLOY_OUTCOME_UNKNOWN_RETRY_STATUS', 76)
+
+    def deployment_keys(self):
+        event('SECRET_NAMES_VERIFY_STARTED')
+        try:
+            reply = self.api('/workers/scripts/' + WORKER_NAME + '/secrets')
+        except Interrupted:
+            raise
+        except RunnerError as error:
+            raise RunnerError('SECRET_NAMES_VERIFY_FAILED', error.code, http_status=error.http_status) from None
+        http = reply.get('_http_status', 0)
+        entries = reply.get('result')
+        if reply.get('success') is True and isinstance(entries, list) and all(
+                isinstance(entry, dict) and isinstance(entry.get('name'), str) for entry in entries):
+            names = {entry['name'] for entry in entries}
+        elif http == 404 and any(entry.get('code') == 10007 for entry in reply.get('errors', [])
+                                 if isinstance(entry, dict)):
+            names = set()
+        else:
+            raise RunnerError('SECRET_NAMES_VERIFY_FAILED', 31, http_status=http)
+        event('SECRET_NAMES_VERIFY_PASSED')
+        keys = {'BROKER_PROBE_HASH': self.probe_hash}
+        if 'WATCH_TOKEN_HASH' in names:
+            event('EXISTING_WATCH_KEY_PRESERVED')
+        else:
+            keys['WATCH_TOKEN_HASH'] = self.watch_hash
+        return keys
+
+    def deploy_with_keys(self, config):
+        keys = self.deployment_keys()
+        keys_file = self.tmp / 'deploy-secrets.json'
+        atomic_json(keys_file, keys)
+        fields = {'secrets_with_deploy': True, 'watch_key_installed': 'WATCH_TOKEN_HASH' in keys}
+        self.phase('DEPLOY_REQUESTED', **fields)
+        try:
+            # Upload code and its keys in one deployment. The phone checks the
+            # deployed version through the authenticated storage probe.
+            self.run('DEPLOY', self.wrangler + ['deploy', '--config', config, '--keep-vars',
+                     '--secrets-file', str(keys_file), '--var', 'AARIS_DEPLOY_OPERATION:' + self.operation,
+                     '--var', 'AARIS_SOURCE_SHA:' + self.source])
+        except Interrupted:
+            raise
+        except RunnerError:
+            self.reconcile_deployment()
+        self.phase('DEPLOY_CONFIRMED', **fields)
+        return fields['watch_key_installed']
+
+    def stage_legacy_keys(self, config, previous):
+        self.phase('DEPLOY_CONFIRMED')
+        entries = json_document(self.run('SECRET_NAMES_VERIFY', self.wrangler +
+                                ['secret', 'list', '--format', 'json', '--config', config]), list)
+        names = {item.get('name') for item in entries if isinstance(item, dict)}
+        watch_installed = bool(previous.get('watch_key_installed')) and 'WATCH_TOKEN_HASH' in names
+        if 'WATCH_TOKEN_HASH' not in names:
+            self.phase('WATCH_SECRET_REQUESTED')
+            self.run('WATCH_KEY_INSTALL', self.wrangler + ['secret', 'put', 'WATCH_TOKEN_HASH', '--config', config],
+                     stdin=self.watch_hash.encode())
+            watch_installed = True
+        else:
+            event('EXISTING_WATCH_KEY_PRESERVED')
+        self.phase('PROBE_SECRET_REQUESTED', watch_key_installed=watch_installed)
+        self.run('PROBE_KEY_INSTALL', self.wrangler + ['secret', 'put', 'BROKER_PROBE_HASH', '--config', config],
+                 stdin=self.probe_hash.encode())
+        return watch_installed
 
     def prepare(self):
         self.lock_fd = os.open(self.base / 'linux-runner.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -774,42 +836,30 @@ class LinuxRunner:
             self.auth()
             self.stage_worker(*worker_inputs)
             self.resolve_broker()
+            config = str(self.tmp / 'wrangler.jsonc')
             previous = json.loads(self.receipt.read_text()) if self.receipt.exists() else {}
-            deploy_started = previous.get('state') in {
+            state = previous.get('state')
+            secrets_with_deploy = previous.get('secrets_with_deploy') is True
+            if state in {
                 'DEPLOY_REQUESTED', 'DEPLOY_CONFIRMED', 'WATCH_SECRET_REQUESTED',
-                'PROBE_SECRET_REQUESTED', 'CF_DEPLOYED_DO_PROBE_PENDING'}
-            if deploy_started:
-                # Reconcile lost replies and propagation without a second write.
-                self.wait_for_deployment((1, 2, 4, 0))
-            elif not (self.resume and self.health_matches()):
-                self.phase('DEPLOY_REQUESTED')
-                try:
-                    self.run('DEPLOY', self.wrangler + ['deploy', '--config', str(self.tmp / 'wrangler.jsonc'),
-                             '--keep-vars', '--var', 'AARIS_DEPLOY_OPERATION:' + self.operation,
-                             '--var', 'AARIS_SOURCE_SHA:' + self.source])
-                except Interrupted:
-                    raise
-                except RunnerError:
-                    self.wait_for_deployment((1, 2, 4, 0))
-                else:
-                    self.wait_for_deployment()
-            self.phase('DEPLOY_CONFIRMED')
-            secrets = json_document(self.run('SECRET_NAMES_VERIFY', self.wrangler + ['secret', 'list', '--format', 'json', '--config', str(self.tmp / 'wrangler.jsonc')]), list)
-            names = {item.get('name') for item in secrets if isinstance(item, dict)}
-            watch_installed = bool(previous.get('watch_key_installed')) and 'WATCH_TOKEN_HASH' in names
-            if 'WATCH_TOKEN_HASH' not in names:
-                self.phase('WATCH_SECRET_REQUESTED')
-                self.run('WATCH_KEY_INSTALL', self.wrangler + ['secret', 'put', 'WATCH_TOKEN_HASH', '--config', str(self.tmp / 'wrangler.jsonc')], stdin=self.watch_hash.encode())
-                watch_installed = True
+                'PROBE_SECRET_REQUESTED', 'CF_DEPLOYED_DO_PROBE_PENDING',
+            }:
+                # Reconcile a lost upload response without issuing another write.
+                if state == 'DEPLOY_REQUESTED' or not secrets_with_deploy:
+                    self.reconcile_deployment()
+                watch_installed = (previous.get('watch_key_installed') is True if secrets_with_deploy
+                                   else self.stage_legacy_keys(config, previous))
+            elif self.resume and self.health_matches():
+                watch_installed = self.stage_legacy_keys(config, previous)
             else:
-                event('EXISTING_WATCH_KEY_PRESERVED')
-            self.phase('PROBE_SECRET_REQUESTED', watch_key_installed=watch_installed)
-            self.run('PROBE_KEY_INSTALL', self.wrangler + ['secret', 'put', 'BROKER_PROBE_HASH', '--config', str(self.tmp / 'wrangler.jsonc')], stdin=self.probe_hash.encode())
+                watch_installed = self.deploy_with_keys(config)
+                secrets_with_deploy = True
             result = {'operation_id': self.operation, 'source_sha': self.source, 'account_id': self.account,
                       'broker_url': self.broker_url, 'state': 'CF_DEPLOYED_DO_PROBE_PENDING',
                       'watch_key_installed': watch_installed, 'runner': 'termux-proot', 'transaction_protocol': 1}
             atomic_json(self.result, result)
-            self.phase('CF_DEPLOYED_DO_PROBE_PENDING', watch_key_installed=watch_installed)
+            self.phase('CF_DEPLOYED_DO_PROBE_PENDING', watch_key_installed=watch_installed,
+                       secrets_with_deploy=secrets_with_deploy)
             event('DEPLOYED_AUTHENTICATED_STORAGE_CHECK_REQUIRED')
             return result
         finally:
@@ -836,7 +886,7 @@ def main():
     except RunnerError as exc:
         event(exc.category)
         if exc.http_status:
-            print('AARIS_CF_LOGIN_HTTP_STATUS=' + str(exc.http_status), flush=True)
+            print('AARIS_CF_HTTP_STATUS=' + str(exc.http_status), flush=True)
         return exc.code
     except Exception:
         event('PRIVATE_RUNNER_FAILED')

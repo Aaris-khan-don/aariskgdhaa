@@ -21,6 +21,16 @@ TXN = "a" * 32
 SHA = "b" * 40
 
 
+def variable_api_response(args, values):
+    endpoint = f"repos/{control.CANONICAL}/actions/variables/"
+    assert args[2].startswith(endpoint)
+    name = args[2].removeprefix(endpoint)
+    if name not in values:
+        return 1, "HTTP/2.0 404 Not Found\nContent-Type: application/json\r\n\r\n{}gh: Not Found (HTTP 404)\n"
+    body = json.dumps({"name": name, "value": values[name]})
+    return 0, "HTTP/2.0 200 OK\nContent-Type: application/json\r\n\r\n" + body
+
+
 class ControllerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -124,7 +134,7 @@ class ControllerTests(unittest.TestCase):
         self.c.config["active"]={"machine":"old-machine","broker_url":OLD}
         variables={"AARIS_BROKER_URL":OLD}
         def gh(args,profile=None,**kwargs):
-            if args[:2]==["variable","get"]: return 0,variables.get(args[2],"")
+            if args[:2]==["api","--include"]: return variable_api_response(args, variables)
             if args[:2]==["variable","set"]:
                 variables[args[2]]=args[-1];return 0,""
             if args[:2]==["run","view"]: return 0,logs
@@ -268,6 +278,71 @@ class ControllerTests(unittest.TestCase):
         self.c.cf_prepare()
         self.c.verify_broker_candidate.assert_called_once_with(receipt)
         self.c.runner.run.assert_not_called()
+        self.assertEqual(self.c.op["candidate"], receipt)
+
+    def test_config_read_upgrade_finishes_saved_switch_without_redeploying(self):
+        worker_source = "2c81c2853955ee47a6b26414c7ab0d277665a100"
+        previous_runtime = control.CF_CONFIG_READ_RELEASE
+        receipt = {"state": "CF_DEPLOYED_DO_PROBE_PENDING", "operation_id": TXN,
+                   "source_sha": worker_source, "account_id": "f" * 32, "broker_url": NEW}
+        self.c.op.update(source_sha=worker_source, runtime_sha=previous_runtime, status="PAUSED",
+                         phase="CF_BROKER_VERIFIED", last_error="CANONICAL_CONFIG_READ_UNCONFIRMED",
+                         candidate=receipt)
+        with patch.dict(self.c.op, {"commit_requested": True}):
+            self.assertFalse(self.c.can_upgrade_cf_config_read(previous_runtime))
+        with patch.dict(self.c.op, {"candidate": {**receipt, "source_sha": SHA}}):
+            self.assertFalse(self.c.can_upgrade_cf_config_read(previous_runtime))
+        self.c.config["active"] = {"broker_url": OLD, "machine": "old-machine"}
+        self.c.save()
+        self.c.installed_sha = Mock(return_value=SHA)
+        self.c.ensure_master = Mock(return_value=True)
+        self.c.cf_existing_machine = Mock(return_value=False)
+        self.c.runner.run = Mock(return_value=(0, ""))
+        self.c.request_json = Mock(side_effect=lambda _, **options: {
+            "nonce": options["data"]["nonce"], "storage_ready": True, "service": "aaris-turbo",
+            "transaction_protocol": 1, "source_sha": worker_source, "deployment_operation": TXN,
+        })
+        values = {"AARIS_BROKER_URL": OLD}
+
+        def gh(args, **kwargs):
+            if args[:2] == ["api", "--include"]:
+                return variable_api_response(args, values)
+            self.assertEqual(args[:3], ["variable", "set", "AARIS_NEXT_BROKER_URL"])
+            values[args[2]] = args[-1]
+            return 0, ""
+
+        self.c.gh = Mock(side_effect=gh)
+        self.c.execute("cf")
+        self.assertEqual(self.c.op["status"], "COMPLETE")
+        self.assertEqual(self.c.op["source_sha"], worker_source)
+        self.assertEqual(self.c.op["runtime_sha"], SHA)
+        self.assertEqual(self.c.op["id"], TXN)
+        self.assertEqual(self.c.config["active"]["broker_url"], OLD)
+        self.assertEqual(self.c.config["desired_broker"]["state"], "CF_READY_CODESPACE_PENDING")
+        self.assertEqual(values, {"AARIS_BROKER_URL": OLD, "AARIS_NEXT_BROKER_URL": NEW})
+        self.c.request_json.assert_called_once()
+        self.c.runner.run.assert_called_once()
+        self.assertEqual(self.c.runner.run.call_args.args[0][-4:], ["--mode", "commit", "--operation", TXN])
+
+    def test_new_broker_retries_edge_errors_before_accepting_storage_proof(self):
+        receipt = {"state": "CF_DEPLOYED_DO_PROBE_PENDING", "operation_id": TXN,
+                   "source_sha": SHA, "account_id": "f" * 32, "broker_url": NEW}
+        nonces = []
+
+        def probe(url, **options):
+            self.assertEqual(url, NEW + "/broker/check")
+            self.assertNotIn("candidate", self.c.op)
+            nonces.append(options["data"]["nonce"])
+            if len(nonces) < 3:
+                raise control.SetupError("BROKER_HTTP_FAILED", http=(401, 404)[len(nonces) - 1])
+            return {"nonce": nonces[-1], "storage_ready": True, "service": "aaris-turbo",
+                    "transaction_protocol": 1, "source_sha": SHA, "deployment_operation": TXN}
+
+        self.c.request_json = Mock(side_effect=probe)
+        with patch.object(control.time, "sleep") as sleep:
+            self.c.accept_cf_candidate(receipt)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+        self.assertEqual(len(set(nonces)), 3)
         self.assertEqual(self.c.op["candidate"], receipt)
 
     def test_saved_deployment_for_other_source_is_never_accepted(self):
@@ -453,8 +528,8 @@ class ControllerTests(unittest.TestCase):
         self.c.config["active"] = {"broker_url": OLD, "machine": "old-machine"}
         variables, secrets = {"AARIS_BROKER_URL": OLD}, {}
         def gh(args, profile=None, **kwargs):
-            if args[:2] == ["variable", "get"]:
-                return (0, variables.get(args[2], ""))
+            if args[:2] == ["api", "--include"]:
+                return variable_api_response(args, variables)
             if args[:2] == ["variable", "set"]:
                 variables[args[2]] = args[-1]
                 return 0, ""
@@ -510,10 +585,18 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(self.c.op["committed"])
 
     def test_failed_current_broker_read_does_not_authorize_overwrite(self):
-        self.c.gh = Mock(return_value=(1, "network unavailable"))
-        with self.assertRaisesRegex(control.SetupError, "CANONICAL_CONFIG_READ_UNCONFIRMED"):
-            self.c.set_broker_variable(NEW)
-        self.assertFalse(any(call.args[0][:2] == ["variable", "set"] for call in self.c.gh.call_args_list))
+        for reply, http in (
+            ((1, "network unavailable, HTTP 404 is not a real response"), 0),
+            ((1, "HTTP/2.0 403 Forbidden\nContent-Type: application/json\r\n\r\n{}"), 403),
+            ((0, "HTTP/2.0 200 OK\nContent-Type: application/json\r\n\r\n{}"), 200),
+        ):
+            with self.subTest(http=http):
+                self.c.gh = Mock(return_value=reply)
+                with self.assertRaisesRegex(control.SetupError, "CANONICAL_CONFIG_READ_UNCONFIRMED") as failure:
+                    self.c.set_broker_variable(NEW)
+                self.assertEqual(failure.exception.http, http)
+                self.c.gh.assert_called_once()
+                self.assertEqual(self.c.gh.call_args.args[0][:2], ["api", "--include"])
 
     def test_unknown_cloudflare_abort_preserves_probe_key_and_operation(self):
         self.c.op["cf_preparation_started"] = True

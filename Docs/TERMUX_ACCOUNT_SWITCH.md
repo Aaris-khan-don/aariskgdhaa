@@ -126,11 +126,13 @@ runtime repository above.
 
 1. Authorize Cloudflare through the phone flow. Select the intended account
    when the authorization exposes several accounts.
-2. Deploy the candidate from the installed immutable runtime.
-
-3. Check the authenticated broker protocol, random challenge, deployment
-   operation and source revision. An HTTP 200 from `/health` alone is not a
-   working command-channel proof.
+2. Deploy the candidate from the installed immutable runtime. Upload the
+   broker probe key hash and any missing watch key hash with the Worker code
+   in one deployment. Preserve an existing watch key.
+3. Check the deployed version through the authenticated broker probe, including
+   the random challenge, Durable Object storage, operation and source revision.
+   If the version is still reaching Cloudflare's HTTPS endpoint, retry this
+   check against the same deployment.
 4. When an exact existing Codespace is reachable, prepare its candidate agent,
    verify the restricted candidate command path, request explicit commit and
    reconcile the remote transaction receipt. Publish the active connection
@@ -369,10 +371,11 @@ diagnosis; do not paste private logs or authorization links into chat,
 GitHub Issues, public Actions logs or commits.
 
 The upgrade resumes supported older CF operations that stopped during guest
-package setup or device login. It uses the new local runner with the original
-operation ID and pinned Worker source. When a receipt confirms deployment and
-secret staging, the controller tries a fresh authenticated broker check before
-publishing the connection.
+package setup, device login, or the GitHub Actions variable read immediately
+after broker verification. A resumed operation keeps its original ID and
+pinned Worker source. For a saved deployment, the controller repeats the
+authenticated broker check and reads the variables through the GitHub REST
+API before continuing the handover. The verified deployment is reused.
 
 An uncertain workflow dispatch or remote commit is reconciled using its
 operation ID before another request. Optional cleanup has its own pending

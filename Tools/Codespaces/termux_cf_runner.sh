@@ -192,7 +192,7 @@ class PhoneRunner:
                             self.open_auth_url(url)
                     elif guest_events and re.fullmatch(r'AARIS_CF_AUTH_CODE=[A-Za-z0-9_-]{4,40}', value):
                         print(value, flush=True)
-                    elif guest_events and re.fullmatch(r'AARIS_CF_LOGIN_HTTP_STATUS=[1-5][0-9]{2}', value):
+                    elif guest_events and re.fullmatch(r'AARIS_CF_(?:LOGIN_)?HTTP_STATUS=[1-5][0-9]{2}', value):
                         print(value, flush=True)
                 status = self.child.wait()
                 self.child = None

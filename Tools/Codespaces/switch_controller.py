@@ -50,6 +50,9 @@ CF_PREPARATION_RELEASES = {
     "030f57edff82bed9f593e81fc337115885f98644",
     "ab7067b6bbcaba06e58e3f639cc5438b02d17dc6",
 }
+CF_CONFIG_READ_RELEASE = "afe39ddbc3397e8aab571944eab5a77077b21465"
+CF_EDGE_WAIT_SECONDS = 170
+CF_RETRYABLE_EDGE_STATUSES = (401, 404, 408, 429, 500, 502, 503, 504)
 CF_FAILURES = {
     "AARIS_CF_LOGIN_ACCESS_DENIED": "CF_LOGIN_ACCESS_DENIED",
     "AARIS_CF_LOGIN_CODE_EXPIRED": "CF_LOGIN_CODE_EXPIRED",
@@ -75,6 +78,7 @@ CF_FAILURES = {
     "AARIS_CF_DOWNLOAD_NETWORK_FAILED": "CF_GITHUB_SOURCE_DOWNLOAD_FAILED",
     "AARIS_CF_TERMUX_REQUIRED": "RUN_IN_ANDROID_TERMUX",
     "AARIS_CF_DEPLOY_OUTCOME_UNKNOWN_RETRY_STATUS": "CF_DEPLOY_OUTCOME_UNCONFIRMED",
+    "AARIS_CF_SECRET_NAMES_VERIFY_FAILED": "CF_SECRET_NAMES_UNCONFIRMED",
 }
 CF_EVENT_STAGES = {
     "LINUX_RUNNER_PACKAGE_INSTALL", "RUNNER_CAPABILITIES", "LINUX_RUNNER_INSTALL",
@@ -571,6 +575,18 @@ class Controller:
                           "AARIS_CF_DOWNLOAD_NETWORK_FAILED"}
         return bool(local_failures & events) and "AARIS_CF_DEPLOY_STARTED" not in events
 
+    def can_upgrade_cf_config_read(self, runtime):
+        # This release can stop after the broker proof and before handover.
+        # Update the local reader while retaining the proven deployment identity.
+        return (runtime == CF_CONFIG_READ_RELEASE
+                and self.op.get("command") == "cf"
+                and self.op.get("phase") == "CF_BROKER_VERIFIED"
+                and self.op.get("status") == "PAUSED"
+                and self.op.get("last_error") == "CANONICAL_CONFIG_READ_UNCONFIRMED"
+                and not any(self.op.get(key) for key in
+                            ("committed", "dispatch_sent", "remote_prepared", "commit_requested", "agent_ready"))
+                and self.cf_candidate_matches(self.op.get("candidate")))
+
     def resume_pinned_runtime(self, command, resume):
         source = self.op.get("runtime_sha") or self.op.get("source_sha")
         if not source:
@@ -578,10 +594,11 @@ class Controller:
         installed = self.installed_sha()
         if source == installed:
             return
-        if command == "cf" and self.can_upgrade_cf_preparation(source):
+        if command == "cf" and (self.can_upgrade_cf_preparation(source)
+                                or self.can_upgrade_cf_config_read(source)):
             self.op["runtime_sha"] = installed
             self.save()
-            self.reporter.note("Cloudflare लॉगिन उसी रुके हुए रन में नए updater से फिर शुरू होगा।")
+            self.reporter.note("सहेजा हुआ Cloudflare switch नए updater से जारी है।")
             return
         releases = Path.home() / ".local/share/aaris-termux/repos/1476186335/releases"
         release = releases / source
@@ -669,22 +686,22 @@ class Controller:
             atomic_json(self.secrets_file(), data)
         return data
 
-    def request_json(self, url, *, bearer=None, data=None):
+    def request_json(self, url, *, bearer=None, data=None, timeout=90, attempts=3):
         headers = {"User-Agent": "Mozilla/5.0 Aaris-Termux", "Accept": "application/json"}
         if bearer:
             headers["Authorization"] = "Bearer " + bearer
         if data is not None:
             headers["Content-Type"] = "application/json"
-        for attempt in range(3):
+        for attempt in range(attempts):
             try:
                 req = urllib.request.Request(url, data=json.dumps(data).encode() if data is not None else None, headers=headers)
-                with urllib.request.build_opener(NoRedirect).open(req, timeout=90) as response:
+                with urllib.request.build_opener(NoRedirect).open(req, timeout=timeout) as response:
                     return json.load(response)
             except urllib.error.HTTPError as exc:
-                if exc.code not in (408, 429, 500, 502, 503, 504) or attempt == 2:
+                if exc.code not in (408, 429, 500, 502, 503, 504) or attempt == attempts - 1:
                     raise SetupError("BROKER_HTTP_FAILED", http=exc.code) from None
             except (OSError, ValueError):
-                if attempt == 2:
+                if attempt == attempts - 1:
                     raise SetupError("BROKER_NETWORK_OR_RESPONSE_UNCONFIRMED") from None
             time.sleep(2 ** (attempt + 1))
 
@@ -706,7 +723,11 @@ class Controller:
 
     def cf_prepare(self):
         if "candidate" in self.op:
-            self.verify_broker_candidate(self.op["candidate"])
+            candidate = self.op["candidate"]
+            if not self.cf_candidate_matches(candidate):
+                raise SetupError("CF_PREPARATION_RECEIPT_MISMATCH")
+            self.verify_broker_candidate(candidate)
+            self.reporter.event("CF_BROKER_VERIFIED", "सहेजा हुआ Cloudflare Worker और Durable Object सत्यापित", passed=True)
             return
         self.phase("CF_PREPARE", "Cloudflare login और deployment तैयार हो रहे हैं")
         result_path = self.base / "operations" / self.op["id"] / "cf-candidate.json"
@@ -750,7 +771,7 @@ class Controller:
         if rc:
             http_status = 0
             for line in reversed(output.splitlines()):
-                status_match = re.fullmatch(r"AARIS_CF_LOGIN_HTTP_STATUS=([1-5][0-9]{2})", line)
+                status_match = re.fullmatch(r"AARIS_CF_(?:LOGIN_)?HTTP_STATUS=([1-5][0-9]{2})", line)
                 if status_match and not http_status:
                     http_status = int(status_match.group(1))
                 if line in CF_FAILURES:
@@ -759,13 +780,20 @@ class Controller:
             raise SetupError("CF_PREPARATION_FAILED", rc=rc)
         self.accept_cf_candidate(result)
 
+    def cf_candidate_matches(self, result):
+        if not isinstance(result, dict):
+            return False
+        account = result.get("account_id")
+        broker = result.get("broker_url")
+        return (result.get("state") == "CF_DEPLOYED_DO_PROBE_PENDING"
+                and result.get("operation_id") == self.op["id"]
+                and result.get("source_sha") == self.op["source_sha"]
+                and isinstance(broker, str) and BROKER_RE.fullmatch(broker) is not None
+                and isinstance(account, str) and OP_RE.fullmatch(account) is not None
+                and self.op.get("cf_account", account) == account)
+
     def accept_cf_candidate(self, result):
-        if (result.get("state") != "CF_DEPLOYED_DO_PROBE_PENDING"
-                or result.get("operation_id") != self.op["id"]
-                or result.get("source_sha") != self.op["source_sha"]
-                or not BROKER_RE.fullmatch(result.get("broker_url", ""))
-                or not re.fullmatch(r"[0-9a-f]{32}", result.get("account_id", ""))
-                or self.op.get("cf_account", result["account_id"]) != result["account_id"]):
+        if not self.cf_candidate_matches(result):
             raise SetupError("CF_PREPARATION_RECEIPT_MISMATCH")
         self.verify_broker_candidate(result)
         self.op["candidate"] = result
@@ -773,13 +801,30 @@ class Controller:
         self.phase("CF_BROKER_VERIFIED", "Cloudflare Worker और authenticated Durable Object सत्यापित", passed=True)
 
     def verify_broker_candidate(self, result):
-        nonce = secrets.token_hex(16)
-        probe = self.request_json(result["broker_url"] + "/broker/check", bearer=self.credentials()["probe_token"], data={"nonce": nonce})
-        if (probe.get("nonce") != nonce or probe.get("storage_ready") is not True
-                or probe.get("transaction_protocol") != 1 or probe.get("service") != "aaris-turbo"
-                or probe.get("source_sha") != self.op["source_sha"]
-                or probe.get("deployment_operation") != self.op["id"]):
-            raise SetupError("CF_DURABLE_OBJECT_PROBE_FAILED")
+        awaiting_edge = "candidate" not in self.op
+        deadline = time.monotonic() + CF_EDGE_WAIT_SECONDS if awaiting_edge else 0
+        delay = 1
+        token = self.credentials()["probe_token"]
+        while True:
+            nonce = secrets.token_hex(16)
+            try:
+                probe = self.request_json(result["broker_url"] + "/broker/check", bearer=token,
+                                          data={"nonce": nonce}, timeout=6, attempts=1 if awaiting_edge else 3)
+            except SetupError as error:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or (error.http not in CF_RETRYABLE_EDGE_STATUSES
+                                      and error.code != "BROKER_NETWORK_OR_RESPONSE_UNCONFIRMED"):
+                    raise
+                self.reporter.event("AARIS_CF_HTTPS_PROPAGATION_PENDING", "Cloudflare HTTPS और broker की पुष्टि बाकी है")
+                time.sleep(min(delay, remaining))
+                delay = min(delay * 2, 5)
+                continue
+            if (not isinstance(probe, dict) or probe.get("nonce") != nonce or probe.get("storage_ready") is not True
+                    or probe.get("transaction_protocol") != 1 or probe.get("service") != "aaris-turbo"
+                    or probe.get("source_sha") != self.op["source_sha"]
+                    or probe.get("deployment_operation") != self.op["id"]):
+                raise SetupError("CF_DURABLE_OBJECT_PROBE_FAILED")
+            return
 
     def hosting_profile(self):
         return self.op.get("hosting_profile") or (self.config.get("active") or {}).get("hosting_profile") or str(self.base / "codespace-gh")
@@ -1093,10 +1138,23 @@ except Exception:
     def read_broker_variable(self, name):
         if name not in ("AARIS_BROKER_URL", "AARIS_NEXT_BROKER_URL"):
             raise ValueError(name)
-        rc, found = self.gh(["variable", "get", name, "-R", CANONICAL], check=False)
-        if rc and not re.search(r"HTTP 404|variable not found|could not find variable", found, re.I):
-            raise SetupError("CANONICAL_CONFIG_READ_UNCONFIRMED", rc=rc)
-        value = "" if rc else found.strip()
+        self.reporter.step = "CANONICAL_CONFIG_READ"
+        rc, found = self.gh(["api", "--include", f"repos/{CANONICAL}/actions/variables/{name}"],
+                            check=False, transport_limit=25)
+        headers, _, body = found.replace("\r\n", "\n").partition("\n\n")
+        status = re.match(r"HTTP/\S+ ([1-5][0-9]{2})(?:\s|$)", headers)
+        http = int(status[1]) if status else 0
+        if rc and http == 404:
+            return ""
+        if rc or http != 200:
+            raise SetupError("CANONICAL_CONFIG_READ_UNCONFIRMED", rc=rc or 1, http=http)
+        try:
+            variable = json.loads(body)
+        except ValueError:
+            raise SetupError("CANONICAL_CONFIG_READ_UNCONFIRMED", http=http) from None
+        if not isinstance(variable, dict) or variable.get("name") != name or not isinstance(variable.get("value"), str):
+            raise SetupError("CANONICAL_CONFIG_READ_UNCONFIRMED", http=http)
+        value = variable["value"].strip()
         if value and not BROKER_RE.fullmatch(value):
             raise SetupError("CANONICAL_BROKER_VARIABLE_INVALID")
         return value
