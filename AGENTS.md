@@ -37,6 +37,31 @@ Repository: sundamunda299-rok/Unity-Game-Aris. Branch: main. Repository ID: 1476
   bash "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_controller.sh" cf
 ```
 
+### Verified Android Codespace selection and Cloudflare command check
+
+- The owner tested `583c261603e2a658b0749b0588948687d7621887` in Android Termux on 2026-11-29. GitHub device approval verified the hosting account at **67.2 s**. The controller requested a new Codespace at **69.0 s** and saved the exact machine at **72.0 s** in `Provisioning`. The `CODESPACE_ACCOUNT_CONNECTED` milestone confirmed the GitHub selection **4.8 s** after hosting-account verification.
+- In the follow-up live check, the connected Cloudflare account returned the Worker's `MACHINES` binding and an empty agent registry. The exact machine had no registered heartbeat, so the Cloudflare command test remained pending. `Tools/Turbo/ensure_agent.sh` resumes an existing approved session on startup. A new Codespace needs its initial verified agent handover via `CD --resume`.
+- After a successful `CD`, use `CD --status` to read the saved selection and setup progress. To attach the agent, run `CD --resume` in the same Android Termux installation with the saved hosting profile. Look for `AGENT_READY` and then check the exact active machine in Cloudflare. The resume command also continues the Git bridge and Unity project setup. For a later handover error, retain the account selection and resume the same operation.
+- Follow the [Cloudflare command procedure](#how-chatgpts-connected-cloudflare-tool-actually-sends-commands) below to check the exact machine. Start with a bounded `pwd`. Record the job as successful once the exact machine returns `completed`, exit code `0`, and the expected working directory. Keep machine names, device approval codes, and raw phone logs in private diagnostics.
+- For a fresh hosting selection, the block below reproduces the verified Android `CD` release. Paste it in Termux Bash. It checks the installer SHA-256, loads the `CF`, `MAIN`, and `CD` shortcuts for the current shell, and opens GitHub device approval. Once the shortcuts are installed, use `CD` for future hosting-account changes.
+
+```bash
+(
+  repo=sundamunda299-rok/Unity-Game-Aris
+  sha=583c261603e2a658b0749b0588948687d7621887
+  path=Tools/Codespaces/install_termux_commands.sh
+  f=$(mktemp "${TMPDIR:-$PREFIX/tmp}/aaris-update.XXXXXXXX") || exit
+  trap 'rm -f -- "$f"' EXIT
+  opts=(-fsS --http1.1 --proto '=https' --connect-timeout 10 --max-time 35 --retry 1 --retry-all-errors)
+  verify() { printf '%s  %s\n' a952a4f86abcf4ceb9bc21b6754c240c3008d549d1bd78a8b87388c8ac1fd4ce "$f" | sha256sum -c --status; }
+  { curl "${opts[@]}" -H 'Accept: application/vnd.github.raw+json' \
+      "https://api.github.com/repos/$repo/contents/$path?ref=$sha" -o "$f" && verify; } ||
+  { curl "${opts[@]}" "https://raw.githubusercontent.com/$repo/$sha/$path" -o "$f" && verify; } || exit
+  bash -n "$f" && AARIS_INSTALL_SHA="$sha" bash "$f"
+) && source "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_functions.sh" &&
+  bash "$HOME/.local/share/aaris-termux/repos/1476186335/current/Tools/Codespaces/termux_controller.sh" codespace
+```
+
 ## Current account switching and Unity-first provisioning
 
 **Read this section first.** The operating guide is [Docs/TERMUX_ACCOUNT_SWITCH.md](Docs/TERMUX_ACCOUNT_SWITCH.md). This section supersedes conflicting historical instructions below about account switching, logout-first helpers, fixed Codespace names, parallel Editor/LFS installation, short login deadlines, and default file-based Unity credential storage. Historical live results remain evidence only for the machine, date and scope explicitly recorded. The current source implementation and offline tests do **not** prove a new phone installation, successful live account switch, fresh Unity activation, GUI render or APK build.
@@ -270,9 +295,9 @@ security notes live in `Docs/AARIS_TURBO_TERMINAL.md`.
 
 ### How ChatGPT's connected Cloudflare tool actually sends commands
 
-The ChatGPT Cloudflare connector has an authenticated management API. In a new chat, discover its `mcp__Cloudflare__execute` action through the available connector tools (Code Mode exposes it as `tools.mcp__Cloudflare__execute({code:"async () => { ... }"})` when installed), not the public Worker URL. The action supports `cloudflare.request({method:"POST",path:"/accounts/"+accountId+"/workers/durable_objects/namespaces/"+namespaceId+"/query/v2",body:{...}})`. Discover/confirm the current account and namespace ID from the connected Cloudflare account; previously verified namespace ID `14f5c66e402c4c0e94614293423f5630` is a **hint, not a universal constant**. Never paste a Cloudflare API token into chat or GitHub. The Worker /health endpoint is for broker/agent health, **not** a public shell execution API.
+Use the connected Cloudflare management tool (`mcp__codex_apps__cloudflare_execute` in Code Mode). Read the current Worker's settings in the connected account and resolve the `MACHINES` Durable Object binding. Use its `namespace_id` for `POST /accounts/{account_id}/workers/durable_objects/namespaces/{namespace_id}/query/v2`. `/health` verifies broker health. The authenticated management endpoint handles private command jobs. Keep Cloudflare credentials private.
 
-**Get the machine registry:** send the following JSON body to that *private management query/v2 API*:
+**Get the machine registry:** read the exact machine from the current `CD --status` selection. Use the following request with the private management `query/v2` API.
 
 ```json
 {
@@ -280,13 +305,17 @@ The ChatGPT Cloudflare connector has an authenticated management API. In a new c
   "jurisdiction": "none",
   "queries": [
     {
-      "sql": "SELECT name,stage,last_seen,unixepoch()-last_seen AS age_seconds FROM machines ORDER BY last_seen DESC LIMIT 20"
+      "sql": "SELECT name,stage,unixepoch()-last_seen AS age_seconds FROM machines WHERE name=?",
+      "params": ["<EXACT_MACHINE_NAME>"]
+    },
+    {
+      "sql": "SELECT json_extract(value,'$.machine') AS active_machine FROM config WHERE key='active_target'"
     }
   ]
 }
 ```
 
-A matching current heartbeat is necessary, not sufficient. The most recently *verified* 2026-11-11 active minimal Codespace was `aaris-ai-ubuntu-minimal-4qr6v94w9rwvhjgp6` for Codespaces account `cgfdgvhvg-ship-it`, but this is **historical test evidence**, not a fixed future destination.
+For a `CD --resume` handover, queue the test only when the exact machine is the active target, its stage is `connected`, and its heartbeat is at most 90 seconds old. A missing row, stale heartbeat, or different active target leaves the command check pending. Check the saved handover in `CD --status` and continue that operation as needed.
 
 **Send a non-destructive command:** create a fresh unique alphanumeric/underscore/hyphen job ID per request; for example:
 
