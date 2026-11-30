@@ -498,7 +498,10 @@ namespace Aaris.MapReview
             foreach (MeshFilter filter in filters)
             {
                 if (filter.name.EndsWith("_Markings", StringComparison.Ordinal)) continue;
-                Mesh mesh = filter.sharedMesh;
+                // Static batching replaces sharedMesh with a combined render buffer.
+                // The catalog retains each road's readable local-space placement data.
+                Mesh mesh = catalog.ResolveRoadReservationMesh(filter.name);
+                if (mesh == null) mesh = filter.sharedMesh;
                 if (mesh == null || !mesh.isReadable || mesh.vertexCount < 3 ||
                     mesh.vertexCount > 65536 || mesh.subMeshCount != 1 ||
                     mesh.GetTopology(0) != MeshTopology.Triangles || mesh.GetIndexCount(0) < 3 ||
@@ -562,11 +565,12 @@ namespace Aaris.MapReview
                 const string suffix = "_Apron";
                 if (!filter.name.StartsWith("VehicleSpawnPoint_", StringComparison.Ordinal) ||
                     !filter.name.EndsWith(suffix, StringComparison.Ordinal)) continue;
-                Mesh mesh = filter.sharedMesh;
+                filter.TryGetComponent(out MeshRenderer renderer);
                 string markerName = filter.name.Substring(0, filter.name.Length - suffix.Length);
                 Transform marker = bays.transform.Find(markerName);
-                Bounds world = mesh == null ? default : TransformBounds(filter.transform.localToWorldMatrix, mesh.bounds);
-                if (mesh == null || marker == null || !Finite(world.center) || !Finite(world.size) ||
+                // Renderer.bounds stays in world space for this individual apron.
+                Bounds world = renderer != null ? renderer.bounds : default;
+                if (renderer == null || marker == null || !Finite(world.center) || !Finite(world.size) ||
                     world.size.x < 2f || world.size.z < 2f ||
                     marker.position.x < world.min.x || marker.position.x > world.max.x ||
                     marker.position.z < world.min.z || marker.position.z > world.max.z ||

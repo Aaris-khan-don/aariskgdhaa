@@ -487,6 +487,42 @@ class ExpansionIntegrity(unittest.TestCase):
         self.assertNotIn("if (n >= obstacles.Length) return true;", script)
         self.assertTrue((ROOT / "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity").is_file())
 
+    def test_road_reservations_use_exact_authored_meshes_under_static_batching(self):
+        surfaces = ROOT / "Assets/AarisWorld/Surfaces"
+        road_guids = {meta_guid(self, path) for path in surfaces.glob("Road_*.asset.meta")}
+        self.assertEqual(len(road_guids), 39)
+
+        scene = (ROOT / "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity").read_text()
+        blocks = re.findall(r"(?ms)^--- !u!(\d+) &(-?\d+)\n(.*?)(?=^--- !u!|\Z)", scene)
+        objects = {object_id: body for kind, object_id, body in blocks if kind == "1"}
+        authored = {}
+        for kind, _, body in blocks:
+            if kind != "33":
+                continue
+            mesh = re.search(r"(?m)^  m_Mesh: \{fileID: 4300000, guid: ([0-9a-f]{32}), type: 2\}$", body)
+            if mesh is None or mesh[1] not in road_guids:
+                continue
+            obj = re.search(r"(?m)^  m_GameObject: \{fileID: (-?\d+)\}$", body)
+            self.assertIsNotNone(obj)
+            name = re.search(r"(?m)^  m_Name: ([A-Za-z0-9_]+)$", objects[obj[1]])
+            self.assertIsNotNone(name)
+            self.assertNotIn(name[1], authored)
+            authored[name[1]] = mesh[1]
+
+        references = re.findall(
+            r"(?m)^  - roadName: ([A-Za-z0-9_]+)\n"
+            r"    mesh: \{fileID: 4300000, guid: ([0-9a-f]{32}), type: 2\}$",
+            CATALOG.read_text(),
+        )
+        self.assertEqual(len(references), 39)
+        self.assertEqual(dict(references), authored)
+        self.assertEqual({guid for _, guid in references}, road_guids)
+
+        prepare = csharp_block(SCRIPT.read_text(), "private IEnumerator BuildReservationsAcrossFrames(")
+        self.assertLess(prepare.index("catalog.ResolveRoadReservationMesh(filter.name)"),
+                        prepare.index("TryReadRoad(mesh, vertices, indices)"))
+        self.assertIn("Bounds world = renderer != null ? renderer.bounds : default;", prepare)
+
     def test_reservations_are_prepared_once_and_missing_sources_block_placement(self):
         source = SCRIPT.read_text()
         placement = csharp_block(source, "private IEnumerator PlaceSitesAcrossFrames(")

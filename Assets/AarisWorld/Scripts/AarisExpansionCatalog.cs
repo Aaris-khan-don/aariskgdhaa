@@ -19,6 +19,23 @@ namespace Aaris.MapReview
             public Vector3[] groundProfile;
         }
 
+        [Serializable] public sealed class RoadReservationSource
+        {
+            public string roadName;
+            public Mesh mesh;
+        }
+
+        public RoadReservationSource[] roadReservationSources = Array.Empty<RoadReservationSource>();
+
+        internal Mesh ResolveRoadReservationMesh(string roadName)
+        {
+            if (roadReservationSources == null) return null;
+            foreach (var source in roadReservationSources)
+                if (source != null && string.Equals(source.roadName, roadName, StringComparison.Ordinal))
+                    return source.mesh;
+            return null;
+        }
+
         // Baked per-site footprints. The small array is resolved only once during
         // paced settlement startup; meshes and materials are shared asset references.
         public ArchitectureSite[] architectureSites = Array.Empty<ArchitectureSite>();
