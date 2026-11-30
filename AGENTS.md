@@ -62,6 +62,41 @@ from an acknowledged request alone.
 Keep the original saved-work and idle checks before STOP. Verify terminal
 recovery with a fresh heartbeat and a completed bounded `pwd` after startup.
 
+### Latest live power cycle and terminal blocker — 2026-11-30
+
+[RESTART #31](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/31#issuecomment-7284089671)
+(run `46457143872`, reviewed main `20947e170ee5e2ffa7b6cd7d67af71b6b48cb176`)
+acknowledged `ShuttingDown` at 16:02:23.131 UTC and attempted START at
+16:02:23.309 UTC: approximately 0.18 seconds later. Five definite conflicts
+were followed by an uncertain sixth START response. The controller then used
+reads only and ended at its deadline with observed `Shutdown`; it did not prove
+a complete successful restart in that one run.
+
+After that completed outcome and a fresh private preflight, the new guarded
+[START #32](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/32#issuecomment-7284163135)
+(run `46458166917`) observed `Shutdown`, requested START at 16:07:23.625 UTC,
+and confirmed `Available` at 16:07:41.230 UTC. The actual stop/start cycle is
+therefore verified. Do not repeat STOP simply to manufacture another test.
+
+Saved-agent recovery returned `AGENT_BACKEND_UNCONFIRMED`, before its deferred
+public-mode correction or launch. Cloudflare observability during the same
+startup/recovery window, at 16:07:39/44/50 UTC, showed HTTP 500 with the runtime error
+`Exceeded allowed volume of requests in Durable Objects free tier.` This is a
+provider request-quota blocker, not evidence of a bad hosting token or a failed
+Codespace START. These events do not establish three helper attempts; startup
+hook traffic may also be present. No fresh completed terminal command has yet
+been obtained.
+
+The [official Durable Objects documentation](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+lists 100,000 requests/day on Free and daily reset at 00:00 UTC (05:30 India
+time). Do not retry RESUME/bootstrap repeatedly while the observed quota
+blocker remains. After service returns, rediscover the active target and repeat
+the normal readiness/idle checks before saved-session recovery; require a fresh
+heartbeat and completed exit-0 `pwd` before claiming terminal restoration.
+Do not alter credentials, generations, pause flags or billing to mask this
+failure. A polling improvement must be installed through the supported reviewed
+agent lifecycle; do not weaken source-hash checks to accept changed code.
+
 Live lifecycle evidence from this restart: [STOP issue #19](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/19#issuecomment-7282651200)
 reported `OUTCOME_PENDING state=ShuttingDown`; subsequent guarded START attempts
 eventually produced [START issue #25](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/25#issuecomment-7282880928)

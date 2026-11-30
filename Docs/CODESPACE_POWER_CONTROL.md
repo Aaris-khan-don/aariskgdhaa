@@ -112,6 +112,41 @@ the fresh heartbeat and completed bounded `pwd` described above. Offline tests
 cover the ordering and safety contract; a real same-machine power cycle and
 completed command are separate acceptance evidence.
 
+## Live acceptance evidence — 2026-11-30
+
+The deployed controller at main `20947e170ee5e2ffa7b6cd7d67af71b6b48cb176`
+passed 43 lifecycle/recovery tests and 15 saved-session diagnostic/permission
+tests before the live test. Three relevant pull-request workflows passed.
+
+| Check | Observed result |
+| --- | --- |
+| Immediate transition attempt | [RESTART #31](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/31#issuecomment-7284089671) acknowledged `ShuttingDown` and issued START approximately 0.18 seconds later. |
+| Bounded uncertainty | Five definite conflicts, then one uncertain START response; reads only afterward, ending within the lifecycle deadline with `Shutdown`. That run was not a complete successful restart. |
+| Actual subsequent startup | [START #32](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/32#issuecomment-7284163135) started from freshly observed `Shutdown` and confirmed `Available` about 18 seconds after its START request. |
+| Saved agent | `AGENT_BACKEND_UNCONFIRMED`; no completed terminal-command proof. |
+| Concrete backend failure | During the same startup/recovery window, Cloudflare runtime events at 16:07:39, 16:07:44 and 16:07:50 UTC reported HTTP 500 and `Exceeded allowed volume of requests in Durable Objects free tier.` These events are not evidence of three helper attempts. |
+
+This establishes a real same-machine stop/start cycle and prompt advancement
+after the shutdown acknowledgement. Provider availability and terminal
+connectivity remain separate results. This backend refusal occurred before
+the helper's deferred startup-file mode correction and saved-agent launch.
+
+Cloudflare documents a Free-plan allowance of 100,000 Durable Object requests
+per day and a daily reset at 00:00 UTC (05:30 India time). See the
+[official limits and pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
+Repeated power cycles, credential rotation and bootstrap requests do not fix
+an exhausted provider request allowance. Keep the selected connection intact
+and use the usual guarded recovery only after service is available again.
+
+Audit idle polling as part of long-term recovery: the current agent sleeps one
+second between main-loop iterations, and a `next` request makes separate
+registry and machine Durable Object calls. The heartbeat also has its own
+fanout. HTTP request count, Durable Object invocations and SQL row usage are
+different budgets. The runtime quota error proves exhaustion; the exact share
+caused by any single caller still requires usage evidence. A pacing change
+must be reviewed and installed through the supported agent lifecycle, because
+saved-session recovery deliberately verifies the installed source hash.
+
 ## Resume an already approved saved agent
 
 `AARIS POWER RESUME` is a fixed maintenance action for the selected, already
