@@ -702,7 +702,7 @@ class Controller:
                     or receipt.read_text().strip() != source):
                 return None
             data = script.read_bytes()
-            return hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + b"\\0" + data).hexdigest()
+            return hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + bytes([0]) + data).hexdigest()
         except (OSError, ValueError):
             return None
 
