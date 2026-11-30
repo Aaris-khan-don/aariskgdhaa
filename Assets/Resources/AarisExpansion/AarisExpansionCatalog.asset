@@ -12,6 +12,85 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: be61c347c5ad47ab9e1512e30c32a1a2, type: 3}
   m_Name: AarisExpansionCatalog
   m_EditorClassIdentifier:
+  roadReservationSources:
+  - roadName: CanalMarket_Entry
+    mesh: {fileID: 4300000, guid: 9970b18694a85e2bb7509b0ecf19f658, type: 2}
+  - roadName: CanalMarket_Street
+    mesh: {fileID: 4300000, guid: e8ae4512d2c55ac1be3aad0770bc249f, type: 2}
+  - roadName: ClockTowerTown_Entry
+    mesh: {fileID: 4300000, guid: f0836fe45cc65f9d8714719ce95f136d, type: 2}
+  - roadName: ClockTowerTown_Street
+    mesh: {fileID: 4300000, guid: 57fb6ec8b5ad51d2ab975017622d7d43, type: 2}
+  - roadName: ClockTowerTown__FreightDistrict
+    mesh: {fileID: 4300000, guid: 26890f5ba00a5bb69703da3b540ac8a2, type: 2}
+  - roadName: ClockTowerTown__NorthernRidgeTown
+    mesh: {fileID: 4300000, guid: b1df6a86507f58dbb99e83bb1e692aa2, type: 2}
+  - roadName: CoastalHamlet_Entry
+    mesh: {fileID: 4300000, guid: 65ee6157b3b05c588302a2e47dc3d698, type: 2}
+  - roadName: CoastalHamlet_Street
+    mesh: {fileID: 4300000, guid: 1a979df21bb8599998137ba0a5277648, type: 2}
+  - roadName: CoastalHamlet__EasternPort
+    mesh: {fileID: 4300000, guid: 50e1214bc19856908147cdd4ea58f4fd, type: 2}
+  - roadName: EasternPort_Entry
+    mesh: {fileID: 4300000, guid: 1e82152a798e5a3d8c5e61955c561750, type: 2}
+  - roadName: EasternPort_Street
+    mesh: {fileID: 4300000, guid: ae7abf48981f5b9982156023db19d737, type: 2}
+  - roadName: ForestLookout_Entry
+    mesh: {fileID: 4300000, guid: 1de4099238095c52b8fed64eea8de498, type: 2}
+  - roadName: ForestLookout_Street
+    mesh: {fileID: 4300000, guid: ae2897eeea5154b581582b5f7d3213bd, type: 2}
+  - roadName: ForestLookout__LakesideHamlet
+    mesh: {fileID: 4300000, guid: c04382c9270852a38bbcc88c2eb40d34, type: 2}
+  - roadName: FreightDistrict_Entry
+    mesh: {fileID: 4300000, guid: ba956b37139f5a29a97c25152d1fa698, type: 2}
+  - roadName: FreightDistrict_Street
+    mesh: {fileID: 4300000, guid: 3889adf81a0d52b5a723ccd67835c9f9, type: 2}
+  - roadName: FreightDistrict__SouthernAirfield
+    mesh: {fileID: 4300000, guid: a773eed01a065e7ebcf624a89a56a9ec, type: 2}
+  - roadName: HighlandObservatory_Entry
+    mesh: {fileID: 4300000, guid: 5af695cdd4b15686b3d927dc3c36d200, type: 2}
+  - roadName: HighlandObservatory_Street
+    mesh: {fileID: 4300000, guid: 0d6272c8855153c6802cccd497426f93, type: 2}
+  - roadName: HighlandObservatory__SoutheastLighthouse
+    mesh: {fileID: 4300000, guid: bd884b3552c9581eb130deadbd338761, type: 2}
+  - roadName: LakesideHamlet_Entry
+    mesh: {fileID: 4300000, guid: fbda0a56f71456e398d3915f3b338d26, type: 2}
+  - roadName: LakesideHamlet_Street
+    mesh: {fileID: 4300000, guid: 80283f5fed5653ccaae8a21b22f2e4bc, type: 2}
+  - roadName: NorthernRidgeTown_Entry
+    mesh: {fileID: 4300000, guid: 856c3489b27057119e41d9997e475030, type: 2}
+  - roadName: NorthernRidgeTown_Street
+    mesh: {fileID: 4300000, guid: 106cce7c3ac15ee49a0b7a0bd529925b, type: 2}
+  - roadName: NorthernRidgeTown__CanalMarket
+    mesh: {fileID: 4300000, guid: e9a6128ad1365c02ad4b97e50685269d, type: 2}
+  - roadName: NorthernRidgeTown__CoastalHamlet
+    mesh: {fileID: 4300000, guid: b7162095ef9e5ade9db5a19736266b6a, type: 2}
+  - roadName: OldVillage_Entry
+    mesh: {fileID: 4300000, guid: a5c41a5532a05a14bd4949be76deb4bf, type: 2}
+  - roadName: OldVillage_Street
+    mesh: {fileID: 4300000, guid: 6cad6a50833c56f8a4ed7d0237bed59a, type: 2}
+  - roadName: SoutheastLighthouse_Entry
+    mesh: {fileID: 4300000, guid: ac459afc6a8e53e0a8864d70088af329, type: 2}
+  - roadName: SoutheastLighthouse_Street
+    mesh: {fileID: 4300000, guid: 04204ce3b19c5fcf8a8a48543862313e, type: 2}
+  - roadName: SouthernAirfield_Entry
+    mesh: {fileID: 4300000, guid: 1f365287c1c35874b3e2f37447aae6f6, type: 2}
+  - roadName: SouthernAirfield_Street
+    mesh: {fileID: 4300000, guid: 4fc0a1527b5e5ddebbb0e1632afb2d32, type: 2}
+  - roadName: SouthernAirfield__HighlandObservatory
+    mesh: {fileID: 4300000, guid: 77f4bf32d0065571821f29c038109dac, type: 2}
+  - roadName: SouthernAirfield__OldVillage
+    mesh: {fileID: 4300000, guid: 5de8d826081e502da8280e52670ff307, type: 2}
+  - roadName: SouthernAirfield__ValleySettlement
+    mesh: {fileID: 4300000, guid: 67db8c03a32c523a8243de303cbe4361, type: 2}
+  - roadName: ValleySettlement_Entry
+    mesh: {fileID: 4300000, guid: b6a5f800427f5c6387a3938ec689124c, type: 2}
+  - roadName: ValleySettlement_Street
+    mesh: {fileID: 4300000, guid: 49ffed9215cd55de97832fe24cf3a953, type: 2}
+  - roadName: ValleySettlement__ForestLookout
+    mesh: {fileID: 4300000, guid: 9b29abb497a05304979d48860183c757, type: 2}
+  - roadName: ValleySettlement__OldVillage
+    mesh: {fileID: 4300000, guid: ce541c6daee85c77998dc83e2c6d985e, type: 2}
   architectureSites:
   - siteName: ARX_01_OldVillage_detached
     prefab: {fileID: 857425695859404151, guid: 0cd1a98d30ec78f22ac8e681d3697496, type: 3}
