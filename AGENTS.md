@@ -8,6 +8,23 @@ Repository: sundamunda299-rok/Unity-Game-Aris. Branch: main. Repository ID: 1476
 - Rediscover the exact active machine and current Worker through the Cloudflare management connector. Send only SHA-256 selectors of that broker origin and exact machine in an owner-created AARIS POWER STATUS, AARIS POWER START or AARIS POWER STOP issue as documented. Read the actual result; do not guess or reuse a historical target. Account switches are committed by CD --resume at SAVE_CONNECTION.
 - Stop only after explicit owner authorization, saved work and private queue/idle checks. Start only the selected machine; verify its heartbeat and bounded pwd after GitHub reports Available. If the agent session expired, use the existing signed bootstrap. Never create/delete/rebuild/reset a machine as a power-control fallback.
 
+### Owner restart preference — 2026-11-30
+
+When the owner explicitly requests STOP followed by START, a STOP result that
+reports `ShuttingDown` is sufficient acknowledgement to submit one guarded
+`AARIS POWER START` request promptly. Do not make the owner wait through repeated
+STATUS issues before attempting START, and do not request the same permission
+again. The owner specifically asked for this sequence after observing the
+Codespace as stopped in their UI.
+
+This preference changes when to **attempt START**, not the provider state names:
+`ShuttingDown` remains an in-progress transition, not a verified `Shutdown`.
+The existing START workflow must read the current state and retain its checks.
+If it returns `TRANSITION_PENDING` before sending a start, a bounded delayed
+retry is appropriate; never bypass the guard or claim that startup succeeded.
+Keep the original saved-work and idle checks before STOP. Verify terminal
+recovery with a fresh heartbeat and a completed bounded `pwd` after startup.
+
 ### Reuse the saved token first — verified 2026-11-30
 
 For an owner-requested Codespace start, use the existing encrypted repository
