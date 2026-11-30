@@ -180,6 +180,32 @@ patch against that version, and run the appropriate dry-run/check. Verify
 the expected target still matches before applying. Uploading a valid patch
 does not authorize overwriting another person's or process's newer work.
 
+## Verified live acceptance
+
+On 2026-11-30 at 23:28 IST, the current selected Codespace passed the complete
+writer workflow through the existing Cloudflare command queue. The reviewed
+public helper at commit `10860b9addb76535a8bfb82eb8c974c9ad2cb416` was
+installed separately with SHA-256
+`b38c162d5245c71956cb11ffd56ece27baa493ed4441c8f36f56fe2e6954fdad`.
+
+| Live check | Observed result |
+| --- | --- |
+| Validated small command | Completed, exit 0, observed STARTED/EXIT and complete output. |
+| OPEN | Empty private writer returned OPEN. |
+| Three APPEND pieces | 8,192 + 8,192 + 8,192 = 24,576 exact bytes. |
+| Duplicate first piece | `replayed=true`; size remained 8,192 bytes and sequence remained 1. |
+| Resume after second piece | Remote status proved sequence 2 / 16,384 bytes; the saved pending receipt reconciled without another append. |
+| SAVE | READY with the local mirror's exact size and whole SHA-256. |
+| Separate RUN | `AARIS_LARGE_WRITER_PASS`, exit 0, complete output. |
+| Preservation | Artifact mode `0600`, original project checkout clean, persistent Editor executable present. |
+
+The test file included Hindi/Urdu text and retained its exact bytes. The
+23 client and 20 transfer/writer tests also passed, with independent reviewer
+reruns and a separate filesystem reopen/CRLF/split-UTF-8 fixture. See
+[PR #39](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/39).
+This establishes terminal and file-writing behavior on the selected machine;
+it is not a Unity scene import, C#/shader compilation or handset FPS result.
+
 ## Recovery boundaries
 
 These helpers add validation, resumable file transport and clearer evidence

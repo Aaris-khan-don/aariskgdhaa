@@ -51,6 +51,22 @@ claim exactly-once execution or automatically replay `agent_lease_expired`
 work. Known quota observations from an older account are not current-account
 usage measurements.
 
+Live acceptance completed at 2026-11-30 23:28 IST on the same selected
+Codespace through the current Cloudflare connection. The public helper from
+commit `10860b9addb76535a8bfb82eb8c974c9ad2cb416` was installed in its
+separate checksum-named runtime directory. One writer received three 8 KiB
+pieces (24,576 bytes). Replaying the first piece returned `replayed=true`
+while retaining 8,192 bytes; a later saved receipt resumed from remote status
+at sequence 2 without appending the second piece twice. SAVE returned READY
+with the expected whole-file SHA, then the separate RUN completed with exit 0
+and `AARIS_LARGE_WRITER_PASS`. The finalized file was `0600`; the project
+checkout remained clean and the persistent Editor executable was present.
+The installed agent/generation and pinned project setup were not replaced.
+The two focused suites passed 43 tests (23 client, 20 transfer/writer), with
+independent reviewer reruns. See [PR #39](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/39)
+and the terminal control guide. This acceptance is terminal/file transport
+evidence, not a Unity compile or handset performance result.
+
 ## Project setup: preserve existing Git hooks — 2026-11-30
 
 After the new Cloudflare handover, the same selected Codespace completed a
