@@ -904,6 +904,9 @@ class Controller:
             raise SetupError("OPERATION_SOURCE_SHA_INVALID")
         if "runtime_sha" in self.op and not SHA_RE.fullmatch(str(self.op["runtime_sha"])):
             raise SetupError("OPERATION_RUNTIME_SHA_INVALID")
+        if "provision_runtime_sha" in self.op and (not isinstance(self.op["provision_runtime_sha"], str)
+                                                  or not SHA_RE.fullmatch(self.op["provision_runtime_sha"])):
+            raise SetupError("OPERATION_PROVISION_RUNTIME_SHA_INVALID")
         if "project_target" in self.op:
             try:
                 self.project_target()
@@ -1801,20 +1804,31 @@ class Controller:
 
     def install_provision(self):
         op = self.op["id"]
+        runtime = self.installed_sha()
+        if (not isinstance(op, str) or not OP_RE.fullmatch(op)
+                or not isinstance(runtime, str) or not SHA_RE.fullmatch(runtime)
+                or ("provision_runtime_sha" in self.op
+                    and (not isinstance(self.op["provision_runtime_sha"], str)
+                         or not SHA_RE.fullmatch(self.op["provision_runtime_sha"])))):
+            raise SetupError("OPERATION_PROVISION_RUNTIME_SHA_INVALID")
         # The bundle is our own named public scripts, no auth material or project files.
-        # Re-validate/recreate the small immutable helper after a Codespace
-        # rebuild; the project/runtime journal remains under /workspaces.
+        # Each reviewed runtime gets its own immutable helper. Keep the legacy
+        # bundle and the independent project/op journal when upgrading readers.
+        parts = [".local", "share", "aaris-provision", op, "releases", runtime]
         program = r'''import os,pathlib,pwd,sys,tarfile,tempfile
-base=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)/'.local/share/aaris-provision'/OPERATION
-if base.is_symlink(): raise SystemExit('UNSAFE_PROVISION_HELPER_PATH')
-base.mkdir(parents=True,exist_ok=True,mode=0o700);base.chmod(0o700)
+base=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)
+for part in PARTS:
+ base=base/part
+ if base.is_symlink() or (base.exists() and not base.is_dir()): raise SystemExit('UNSAFE_PROVISION_HELPER_PATH')
+ base.mkdir(exist_ok=True,mode=0o700)
+base.chmod(0o700)
 allowed={'auto_provision_codespace.sh','provision_codespace.py','main_repository.py','install_unity.sh','verify_lfs.py','unity_gui_deps.sh'}
 seen=set()
 with tarfile.open(fileobj=sys.stdin.buffer,mode='r|') as archive:
  for entry in archive:
   if entry.name not in allowed or not entry.isfile() or entry.name in seen: raise SystemExit('INVALID_HELPER_BUNDLE')
   seen.add(entry.name); data=archive.extractfile(entry).read(); target=base/entry.name
-  if target.is_symlink(): raise SystemExit('UNSAFE_PROVISION_HELPER_PATH')
+  if target.is_symlink() or (target.exists() and not target.is_file()): raise SystemExit('UNSAFE_PROVISION_HELPER_PATH')
   if target.exists():
    if target.read_bytes()!=data: raise SystemExit('PROVISION_HELPER_SOURCE_CHANGED')
   else:
@@ -1827,9 +1841,12 @@ with tarfile.open(fileobj=sys.stdin.buffer,mode='r|') as archive:
     if os.path.exists(name): os.unlink(name)
 if seen!=allowed: raise SystemExit('INCOMPLETE_HELPER_BUNDLE')
 print('AARIS_PROVISION_HELPER_VERIFIED')
-'''.replace("OPERATION", repr(op))
+'''.replace("PARTS", repr(parts))
         remote = "python3 -c " + shlex.quote(program)
-        self.gh(["codespace", "ssh", "-c", self.op["machine"], "--", remote], self.hosting_profile(), data=self.source_bundle())
+        _, out = self.gh(["codespace", "ssh", "-c", self.op["machine"], "--", remote], self.hosting_profile(), data=self.source_bundle())
+        if "AARIS_PROVISION_HELPER_VERIFIED" not in out.splitlines():
+            raise SetupError("PROVISION_HELPER_INSTALL_UNCONFIRMED")
+        self.op["provision_runtime_sha"] = runtime
         self.op["provision_installed"] = True
         self.save()
 
@@ -1879,12 +1896,24 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
         project = self.op.get("project_dir")
         if not project:
             raise SetupError("CANONICAL_PROJECT_SELECTION_REQUIRED")
+        if not isinstance(self.op.get("id"), str) or not OP_RE.fullmatch(self.op["id"]):
+            raise SetupError("OPERATION_IDENTITY_INVALID")
+        parts = [".local", "share", "aaris-provision", self.op["id"]]
+        if "provision_runtime_sha" in self.op:
+            runtime = self.op["provision_runtime_sha"]
+            if not isinstance(runtime, str) or not SHA_RE.fullmatch(runtime):
+                raise SetupError("OPERATION_PROVISION_RUNTIME_SHA_INVALID")
+            parts += ["releases", runtime]
         arguments = [mode, "--operation", self.op["id"], "--source-sha", self.op["project_sha"], "--project", project]
         if "project_target" in self.op:
             arguments += ["--main-repository", json.dumps(self.project_target().receipt())]
         program = ("import os,pathlib,pwd,subprocess,sys\n"
-                   "home=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)\n"
-                   "script=home/'.local/share/aaris-provision'/" + repr(self.op["id"]) + "/'auto_provision_codespace.sh'\n"
+                   "base=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)\n"
+                   "for part in " + repr(parts) + ":\n"
+                   " base=base/part\n"
+                   " if base.is_symlink() or not base.is_dir(): raise SystemExit('UNSAFE_PROVISION_HELPER_PATH')\n"
+                   "script=base/'auto_provision_codespace.sh'\n"
+                   "if script.is_symlink() or not script.is_file(): raise SystemExit('UNSAFE_PROVISION_HELPER_PATH')\n"
                    "sys.exit(subprocess.call(['bash',str(script)]+" + repr(arguments) + "))\n")
         cmd = "python3 -c " + shlex.quote(program)
         rc, out = self.gh(["codespace", "ssh", "-c", self.op["machine"], "--", cmd], self.hosting_profile(), check=False)
