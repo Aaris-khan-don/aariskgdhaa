@@ -8,10 +8,13 @@ Only exact verified GitHub account/repo/machine identities can be mutated.
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
+import resource
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -26,7 +29,8 @@ STOPPED = {"Shutdown", "Stopped"}
 STARTING = {"Starting", "Queued", "Provisioning", "Created", "Awaiting", "Updating", "Rebuilding"}
 STATES = STOPPED | STARTING | {"Available", "ShuttingDown"}
 MINIMAL = ".devcontainer/minimal-ubuntu/devcontainer.json"
-COMMANDS = {"AARIS POWER STATUS": "status", "AARIS POWER START": "start", "AARIS POWER STOP": "stop"}
+COMMANDS = {"AARIS POWER STATUS": "status", "AARIS POWER START": "start", "AARIS POWER STOP": "stop",
+            "AARIS POWER RESUME": "resume"}
 
 
 def digest(text):
@@ -232,12 +236,71 @@ def idle(name):
         return False
 
 
-def control(api, action, selector, idle_check=idle, sleep=time.sleep, polls=24):
+def resume_agent(name, broker):
+    """One fixed, bounded SSH call; no hosting credential leaves Actions."""
+    from resume_agent import REFUSALS, SUCCESS
+    root = Path(__file__).resolve().parent
+    turbo = root.parent / "Turbo"
+    if not MACHINE_RE.fullmatch(name) or not BROKER_RE.fullmatch(broker or ""):
+        raise Refusal("AGENT_INVALID_REQUEST", "Available")
+    request = {"machine": name, "broker": broker}
+    for key, filename in (("ensure_sha256", "ensure_agent.sh"),
+                          ("installer_sha256", "transaction_install.py"), ("agent_sha256", "agent.py")):
+        request[key] = hashlib.sha256((turbo / filename).read_bytes()).hexdigest()
+    payload = (root / "resume_agent.py").read_text() + "\nif __name__ == '__main__':\n"
+    payload += "    raise SystemExit(main(json.loads(" + repr(json.dumps(request)) + ")))\n"
+
+    def bound_output():
+        # Even SSH/provider diagnostics stay in bounded, private temporary files.
+        resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536))
+
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        try:
+            result = subprocess.run(
+                ["gh", "codespace", "ssh", "-c", name, "--", "python3 -I -"],
+                input=payload.encode(), stdout=stdout, stderr=stderr, timeout=65,
+                check=False, env={**os.environ, "GH_PROMPT_DISABLED": "1"}, preexec_fn=bound_output,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            # SSH may have disconnected after launch. Never automatically replay.
+            raise Refusal("AGENT_RESUME_OUTCOME_PENDING", "Available") from None
+        stdout.seek(0)
+        lines = stdout.read(65537).decode("utf-8", "replace").splitlines()
+    # No raw stdout/stderr/provider exceptions are ever reported. A zero exit,
+    # unrecognized output or duplicate/conflicting markers is not success.
+    if len(lines) != 1 or not lines[0].startswith("AARIS_POWER_"):
+        raise Refusal("AGENT_UNCONFIRMED", "Available")
+    marker = lines[0][len("AARIS_POWER_"):]
+    if marker in SUCCESS and result.returncode == 0:
+        return marker
+    if marker in REFUSALS:
+        raise Refusal(marker, "Available")
+    raise Refusal("AGENT_UNCONFIRMED", "Available")
+
+
+def control(api, action, selector, idle_check=idle, sleep=time.sleep, polls=24,
+            broker=None, resume_check=resume_agent):
     path, name, read = resolve(api, selector)
     info = read()
     state = state_of(info)
     if action == "status":
         return "STATUS", state
+    if action == "resume":
+        if state != "Available":
+            raise Refusal("TRANSITION_PENDING", state)
+        if info.get("devcontainer_path") != MINIMAL:
+            raise Refusal("STARTUP_REVIEW_REQUIRED", state)
+        if not BROKER_RE.fullmatch(broker or ""):
+            raise Refusal("BROKER_NOT_PUBLISHED", state)
+        # Recheck provider identity/state immediately before SSH. RESUME never
+        # enters the lifecycle POST path or starts a stopped machine.
+        latest = read()
+        state = state_of(latest)
+        if state != "Available":
+            raise Refusal("TRANSITION_PENDING", state)
+        if latest.get("devcontainer_path") != MINIMAL:
+            raise Refusal("STARTUP_REVIEW_REQUIRED", state)
+        return resume_check(name, broker), state
     desired = {"Available"} if action == "start" else STOPPED
     if state in desired:
         return "ALREADY_IN_STATE", state
@@ -293,7 +356,7 @@ def main():
         token = os.environ.get("GH_TOKEN", "").strip()
         if not token:
             raise Refusal("HOST_CREDENTIAL_NOT_PUBLISHED")
-        code, state = control(GitHub(token), action, selector)
+        code, state = control(GitHub(token), action, selector, broker=os.environ.get("AARIS_BROKER", ""))
         ok = True
     except Refusal as exc:
         code, state = exc.code, exc.state
