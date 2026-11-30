@@ -6,6 +6,7 @@ on the Codespace. Its caller supplies only verified target names and source
 digests; public requests contain the existing opaque power selectors.
 """
 import contextlib
+import errno
 import fcntl
 import hashlib
 import io
@@ -31,6 +32,14 @@ REFUSALS = {
     "AGENT_BUSY", "AGENT_RECONCILIATION_REQUIRED", "AGENT_BACKEND_UNCONFIRMED",
     "AGENT_SESSION_REJECTED", "AGENT_RESUME_OUTCOME_PENDING", "AGENT_UNCONFIRMED",
 }
+UNSAFE_CONTEXTS = {
+    "PRIVATE_LAYOUT", "INSTALL_LOCK", "GENERATION", "TRANSACTION_LOCK",
+    "JOURNAL", "STARTUP_SOURCE", "INSTALLED_SOURCE", "SESSION_FILE",
+    "AGENT_STATUS", "AGENT_LOG", "AGENT_LOCK",
+}
+UNSAFE_REASONS = {"SYMLINK_OR_TYPE", "OWNER", "PERMISSIONS", "TOO_LARGE", "OPEN_DENIED", "OUTSIDE_HOME"}
+REFUSALS.update("AGENT_SESSION_UNSAFE_" + context + "_" + reason
+                for context in UNSAFE_CONTEXTS for reason in UNSAFE_REASONS)
 
 
 class ResumeRefusal(Exception):
@@ -39,40 +48,59 @@ class ResumeRefusal(Exception):
         super().__init__(code)
 
 
-def private_directory(path, home):
+def unsafe(context, reason):
+    # Fixed enums only: no path, ownership ID, credential or exception text.
+    if context not in UNSAFE_CONTEXTS or reason not in UNSAFE_REASONS:
+        return ResumeRefusal("AGENT_UNCONFIRMED")
+    return ResumeRefusal("AGENT_SESSION_UNSAFE_" + context + "_" + reason)
+
+
+def validate_stat(info, context, forbidden, *, directory=False, limit=None):
+    if not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)):
+        raise unsafe(context, "SYMLINK_OR_TYPE")
+    if info.st_uid != os.geteuid():
+        raise unsafe(context, "OWNER")
+    if info.st_mode & forbidden:
+        raise unsafe(context, "PERMISSIONS")
+    if limit is not None and info.st_size > limit:
+        raise unsafe(context, "TOO_LARGE")
+
+
+def private_directory(path, home, context="PRIVATE_LAYOUT"):
     """Validate existing storage; never create it or change permissions."""
     try:
         info = path.lstat()
-        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
-                or info.st_mode & 0o077 or not path.resolve().is_relative_to(home)):
-            raise ResumeRefusal("AGENT_SESSION_UNSAFE")
+        validate_stat(info, context, 0o077, directory=True)
+        if not path.resolve().is_relative_to(home):
+            raise unsafe(context, "OUTSIDE_HOME")
     except FileNotFoundError:
         raise ResumeRefusal("AGENT_SESSION_MISSING") from None
+    except OSError:
+        raise unsafe(context, "OPEN_DENIED") from None
     return path
 
 
-def read_file(path, *, private=True, limit=512 * 1024):
+def read_file(path, *, private=True, limit=512 * 1024, context="SESSION_FILE"):
     """No symlinks, special files, broad permissions, or unbounded reads."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         raise ResumeRefusal("AGENT_SESSION_MISSING") from None
-    except OSError:
-        raise ResumeRefusal("AGENT_SESSION_UNSAFE") from None
+    except OSError as exc:
+        raise unsafe(context, "SYMLINK_OR_TYPE" if exc.errno == errno.ELOOP else "OPEN_DENIED") from None
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         forbidden = 0o077 if private else 0o022
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-                or info.st_mode & forbidden or info.st_size > limit):
-            raise ResumeRefusal("AGENT_SESSION_UNSAFE")
+        validate_stat(info, context, forbidden, limit=limit)
         content = stream.read(limit + 1)
         if len(content) > limit:
-            raise ResumeRefusal("AGENT_SESSION_UNSAFE")
+            raise unsafe(context, "TOO_LARGE")
         return content
 
 
 def verified_source(path, expected, *, private=True):
-    source = read_file(path, private=private)
+    source = read_file(path, private=private,
+                       context="INSTALLED_SOURCE" if private else "STARTUP_SOURCE")
     if hashlib.sha256(source).hexdigest() != expected:
         raise ResumeRefusal("AGENT_SOURCE_MISMATCH")
     return source
@@ -83,12 +111,11 @@ def check_log(path):
         return
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
-        raise ResumeRefusal("AGENT_SESSION_UNSAFE") from None
+    except OSError as exc:
+        raise unsafe("AGENT_LOG", "SYMLINK_OR_TYPE" if exc.errno == errno.ELOOP else "OPEN_DENIED") from None
     with os.fdopen(descriptor, "rb") as log:
         info = os.fstat(log.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            raise ResumeRefusal("AGENT_SESSION_UNSAFE")
+        validate_stat(info, "AGENT_LOG", 0o077)
 
 
 def load_module(name, path, source):
@@ -101,24 +128,23 @@ def load_module(name, path, source):
 
 
 def read_json(path):
-    result = json.loads(read_file(path, limit=128 * 1024))
+    result = json.loads(read_file(path, limit=128 * 1024, context="JOURNAL"))
     if not isinstance(result, dict):
         raise ResumeRefusal("AGENT_RECONCILIATION_REQUIRED")
     return result
 
 
 @contextlib.contextmanager
-def retained_lock(path):
+def retained_lock(path, context="INSTALL_LOCK"):
     try:
         descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         raise ResumeRefusal("AGENT_SESSION_MISSING") from None
-    except OSError:
-        raise ResumeRefusal("AGENT_SESSION_UNSAFE") from None
+    except OSError as exc:
+        raise unsafe(context, "SYMLINK_OR_TYPE" if exc.errno == errno.ELOOP else "OPEN_DENIED") from None
     with os.fdopen(descriptor, "r+b") as held:
         info = os.fstat(held.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            raise ResumeRefusal("AGENT_SESSION_UNSAFE")
+        validate_stat(info, context, 0o077)
         try:
             fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -165,7 +191,7 @@ def resume(request, *, home=None, project=PROJECT, clock=time.time):
         current = pointer.resolve(strict=True)
         if current.parent != generations.resolve() or not TX_RE.fullmatch(current.name):
             raise ResumeRefusal("AGENT_CONTEXT_MISMATCH")
-        private_directory(current, home)
+        private_directory(current, home, context="GENERATION")
         txn = current.name
         recorded = None
         for directory in sorted(transactions.iterdir()):
@@ -176,7 +202,7 @@ def resume(request, *, home=None, project=PROJECT, clock=time.time):
             # install.lock. Retain both locks through launch to close that race.
             request_lock = directory / "request.lock"
             if request_lock.exists() or request_lock.is_symlink() or (directory / "commit.request").exists() or directory.name == txn:
-                requests.enter_context(retained_lock(request_lock))
+                requests.enter_context(retained_lock(request_lock, context="TRANSACTION_LOCK"))
             journal = read_json(directory / "state.json")
             if journal.get("transaction_id") != directory.name:
                 raise ResumeRefusal("AGENT_CONTEXT_MISMATCH")
@@ -221,7 +247,7 @@ def resume(request, *, home=None, project=PROJECT, clock=time.time):
         layout.install_lock = config / "install.lock"
         for status_file in (config / "agent.pid", current / "agent-status.json"):
             if status_file.exists() or status_file.is_symlink():
-                read_file(status_file, limit=16384)
+                read_file(status_file, limit=16384, context="AGENT_STATUS")
         check_log(config / "agent.log")
         try:
             identity = layout.active_agent()
@@ -234,7 +260,7 @@ def resume(request, *, home=None, project=PROJECT, clock=time.time):
         singleton = contextlib.ExitStack()
         requests.callback(singleton.close)
         if not identity:
-            singleton.enter_context(retained_lock(config / "agent.lock"))
+            singleton.enter_context(retained_lock(config / "agent.lock", context="AGENT_LOCK"))
 
         bridge = agent.Bridge(endpoint, token)
         try:
@@ -264,7 +290,7 @@ def resume(request, *, home=None, project=PROJECT, clock=time.time):
         if identity and installer.same_process(identity):
             return "AGENT_ALREADY_RUNNING"
         if identity:
-            singleton.enter_context(retained_lock(config / "agent.lock"))
+            singleton.enter_context(retained_lock(config / "agent.lock", context="AGENT_LOCK"))
         # Recheck executable bytes after the network reads. The installer and
         # startup hook share our held lock, so no generation switch can race it.
         verified_source(agent_path, request["agent_sha256"])
