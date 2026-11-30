@@ -1006,10 +1006,13 @@ for guard in (
     'transitioningLowStance && authoredProne &&',
     'leftThigh != null && rightThigh != null',
     'float proneTransition = Mathf.SmoothStep(0f, 1f,',
-    'kneeSideAxis, 0.23f, transitionKneeSideTurn);',
+    'kneeSideAxis, 0.23f, transitionKneeSideTurn,',
 ):
     assert guard in visual, guard
-assert visual.count('kneeSideAxis, 0.23f, transitionKneeSideTurn);') == 2
+assert visual.count('kneeSideAxis, 0.23f, transitionKneeSideTurn,') == 2
+assert 'quietCrouchEntry, leftSupportNormal, leftClearance' in visual
+assert 'quietCrouchEntry, rightSupportNormal, rightClearance' in visual
+assert "Vector3.Dot(preferredKnee, supportNormal) >= minimumKneeSupportDistance" in visual
 # Both limbs share the same anatomical axis, and zero means no control.
 assert visual.index('Vector3 kneeSideAxis = leftThigh') > visual.index(
     'float pronePoleStrength = proneKneeShare')
@@ -1042,7 +1045,7 @@ for anchor in (
     'Mathf.InverseLerp(0.025f, 0.11f, lowPose));',
 ):
     assert anchor in visual, anchor
-assert visual.count('kneeSideAxis, 0.23f, transitionKneeSideTurn);') == 2
+assert visual.count('kneeSideAxis, 0.23f, transitionKneeSideTurn,') == 2
 print('PASS: crouch/prone entry and exit knee circle limit and foot recovery')
 
 print('PASS: pose-aware knee clearance and prone pelvis')

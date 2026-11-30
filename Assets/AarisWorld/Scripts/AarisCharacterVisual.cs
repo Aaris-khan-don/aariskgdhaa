@@ -1261,7 +1261,9 @@ namespace Aaris.MapReview
             Transform foot, Vector3 desiredFootWorld, Vector3 forward, float weight,
             float minimumKneeWorldY = -10000f, float kneePoleStrength = 0.90f,
             Vector3 anatomicalSideAxis = default(Vector3),
-            float maximumKneeSideMetres = 0f, float maximumSideTurnDegrees = 0f)
+            float maximumKneeSideMetres = 0f, float maximumSideTurnDegrees = 0f,
+            float forwardKneeWeight = 0f, Vector3 supportNormal = default(Vector3),
+            float minimumKneeSupportDistance = 0f)
         {
             if (thigh == null || shin == null || foot == null || weight <= 0f) return;
             Vector3 hip = thigh.position;
@@ -1442,6 +1444,36 @@ namespace Aaris.MapReview
                     }
                 }
             }
+            if (forwardKneeWeight > .001f && across > .005f &&
+                forwardBend.sqrMagnitude > .0001f && Vector3.Dot(bend, forwardBend) < 0f)
+            {
+                // After the clearance and side limits, the standing-to-crouch
+                // blend can still pick the rear half of the bend circle.
+                // Find the closest forward bend that clears the actual
+                // support plane, without moving the foot or stretching bones.
+                Vector3 centre = hip + axis * along;
+                Vector3 pole = forwardBend.normalized;
+                Vector3 raisedSide = Vector3.Cross(axis, pole);
+                if (Vector3.Dot(raisedSide, supportNormal) < 0f) raisedSide = -raisedSide;
+                float poleHeight = Vector3.Dot(pole, supportNormal);
+                float sideHeight = Vector3.Dot(raisedSide, supportNormal);
+                float requiredHeight = (minimumKneeSupportDistance -
+                    Vector3.Dot(centre, supportNormal)) / across;
+                float angle = 0f;
+                if (poleHeight < requiredHeight)
+                {
+                    float maxHeight = Mathf.Sqrt(poleHeight * poleHeight + sideHeight * sideHeight);
+                    float highestAngle = Mathf.Atan2(sideHeight, poleHeight);
+                    angle = highestAngle - Mathf.Acos(Mathf.Clamp(
+                        requiredHeight / Mathf.Max(.0001f, maxHeight), -1f, 1f));
+                }
+                angle = Mathf.Clamp(angle, 0f, 75f * Mathf.Deg2Rad);
+                Vector3 forwardSector = pole * Mathf.Cos(angle) + raisedSide * Mathf.Sin(angle);
+                float turn = Vector3.SignedAngle(bend, forwardSector, axis) * forwardKneeWeight;
+                Vector3 preferredKnee = centre + (Quaternion.AngleAxis(turn, axis) * bend) * across;
+                if (Vector3.Dot(preferredKnee, supportNormal) >= minimumKneeSupportDistance - .002f)
+                    kneeGoal = preferredKnee;
+            }
             Vector3 oldUpper = shin.position - thigh.position;
             Vector3 newUpper = kneeGoal - thigh.position;
             if (oldUpper.sqrMagnitude < 0.0001f ||
@@ -1535,7 +1567,8 @@ namespace Aaris.MapReview
             Transform foot, float ankleWorldY, Vector3 forward, float weight,
             Vector3 resolvedFootWorld, float kneeClearance,
             float kneePoleStrength, Vector3 anatomicalSideAxis,
-            float kneeLateralMaxMetres, float maxKneeSideTurnDegrees)
+            float kneeLateralMaxMetres, float maxKneeSideTurnDegrees,
+            float forwardKneeWeight, Vector3 supportNormal, float ankleClearance)
         {
             if (foot == null || float.IsNaN(ankleWorldY) || weight <= 0.005f)
                 return;
@@ -1544,9 +1577,12 @@ namespace Aaris.MapReview
             Vector3 targetFoot = resolvedFootWorld;
             targetFoot.y = ankleWorldY;
             float kneeFloor = ankleWorldY + kneeClearance;
+            Vector3 supportPoint = targetFoot - Vector3.up * ankleClearance;
+            float kneePadClearance = Vector3.Dot(supportPoint, supportNormal) + .12f;
             PlantLegToTarget(thigh, shin, foot, targetFoot, forward, weight,
                 kneeFloor, kneePoleStrength, anatomicalSideAxis,
-                kneeLateralMaxMetres, maxKneeSideTurnDegrees);
+                kneeLateralMaxMetres, maxKneeSideTurnDegrees,
+                forwardKneeWeight, supportNormal, kneePadClearance);
         }
 
         // Crouching should keep feet within a compact, balanced footprint;
@@ -2726,13 +2762,15 @@ namespace Aaris.MapReview
                     PlantCrouchLeg(leftThigh, leftShin, leftFootBone,
                         leftAnkleY, kneeForward, ankleRigWeight,
                         leftFootGoal, kneeClearance, kneePoleStrength,
-                        kneeSideAxis, 0.23f, transitionKneeSideTurn);
+                        kneeSideAxis, 0.23f, transitionKneeSideTurn,
+                        quietCrouchEntry, leftSupportNormal, leftClearance);
                 else leftLowPlantLocked = false;
                 if (!float.IsNaN(rightAnkleY))
                     PlantCrouchLeg(rightThigh, rightShin, rightFootBone,
                         rightAnkleY, kneeForward, ankleRigWeight,
                         rightFootGoal, kneeClearance, kneePoleStrength,
-                        kneeSideAxis, 0.23f, transitionKneeSideTurn);
+                        kneeSideAxis, 0.23f, transitionKneeSideTurn,
+                        quietCrouchEntry, rightSupportNormal, rightClearance);
                 else rightLowPlantLocked = false;
                 // Crouch/prone used to correct only ankle height, leaving the
                 // sole visually cutting through a sloped road or bridge deck.
