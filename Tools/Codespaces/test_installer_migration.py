@@ -83,7 +83,12 @@ def fetch(url, target):
     with open(os.environ['TEST_COMMAND_LOG'], 'a') as output:
         output.write(json.dumps({'tool':'curl', 'url':url, 'retry_transport':'--retry-all-errors' in args,
             'http1':'--http1.1' in args})+'\\n')
-    if url=='https://api.github.com/repos/'+repo:
+    if url=='https://raw.githubusercontent.com/'+repo+'/main/Tools/Codespaces/termux_release.json':
+        manifest=os.environ.get('TEST_RELEASE_MANIFEST')
+        if not manifest:
+            raise SystemExit(56)
+        target.write_text(manifest)
+    elif url=='https://api.github.com/repos/'+repo:
         target.write_text(json.dumps({'id':int(os.environ.get('TEST_REPOSITORY_ID','1476186335')),
             'owner':{'id':362433507}, 'full_name':repo}))
     elif url=='https://api.github.com/repos/'+repo+'/git/ref/heads/main':
@@ -296,6 +301,37 @@ builtin cd
         self.assertEqual(result.returncode, 56, result.stdout + result.stderr)
         self.assertNotIn('"canonical"', result.stdout)
         self.assertEqual(os.readlink(self.runtime / 'current'), prior_current)
+
+    def test_resume_updates_only_reviewed_release_and_uses_new_controller(self):
+        self.assertEqual(self.install().returncode, 0)
+        release = self.runtime / 'releases' / SHA
+        command = release / 'Tools/Codespaces/termux_controller.sh'
+        # Stub Python only at the controller boundary; execute the actual
+        # installer, checksum checks, manifest parser and shortcut launcher.
+        self.write_tool('python3', """
+import os, sys
+if len(sys.argv)>1 and sys.argv[1].endswith('/switch_controller.py'):
+    print('CONTROLLER:' + sys.argv[1] + ':' + ' '.join(sys.argv[2:]))
+    raise SystemExit(0)
+os.execv(sys.executable,[sys.executable,*sys.argv[1:]])
+""")
+        new_sha='b' * 40
+        manifest=json.dumps({'schema':1,'repository_id':1476186335,'owner_id':362433507,
+            'source_sha':new_sha,'installer_sha256':hashlib.sha256(INSTALLER.read_bytes()).hexdigest()})
+        result=subprocess.run(['bash',str(command),'codespace','--resume'],
+            env={**self.environment,'TEST_SOURCE_SHA':new_sha,'TEST_RELEASE_MANIFEST':manifest},
+            text=True,capture_output=True,timeout=40)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual((self.runtime/'current/SOURCE_SHA').read_text().strip(),new_sha)
+        self.assertIn('/releases/'+new_sha+'/',str((self.runtime/'current').resolve())+'/')
+        self.assertIn('CONTROLLER:'+str(self.runtime/'current/Tools/Codespaces/switch_controller.py')+':codespace --resume',result.stdout)
+        self.assert_old_state_preserved()
+        before=len(self.commands())
+        repeat=subprocess.run(['bash',str(self.runtime/'current/Tools/Codespaces/termux_controller.sh'),'codespace','--resume'],
+            env={**self.environment,'TEST_SOURCE_SHA':new_sha,'TEST_RELEASE_MANIFEST':manifest},
+            text=True,capture_output=True,timeout=15)
+        self.assertEqual(repeat.returncode,0,repeat.stdout+repeat.stderr)
+        self.assertEqual(len(self.commands()[before:]),1)
 
     def test_common_switch_lock_blocks_installation_before_downloads(self):
         lock = self.home / '.config/aaris-ai/switch.lock'
