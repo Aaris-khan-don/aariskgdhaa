@@ -58,7 +58,7 @@ class DormantFarProximityTests(unittest.TestCase):
         self.assertIn("now < nextDormantProximityProbe && now < nextCameraProbe) return;", UPDATE)
         for part in ("!dormantOutOfVisualRange", "!lastCameraRelevant && virtualBody",
                      "(capsule == null || !capsule.enabled)",
-                     "(visualRoot == null || !visualRoot.activeSelf)",
+                     "!HasDetailedBody",
                      "(farVisualRoot == null || !farVisualRoot.activeSelf)"):
             self.assertIn(part, UPDATE)
         self.assertIn("if (simulationDue && carriedGun == null && now >= nextLootAt)", UPDATE)

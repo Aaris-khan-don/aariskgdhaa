@@ -92,8 +92,9 @@ class FarRivalBudget(unittest.TestCase):
         self.assertIn("skin.updateWhenOffscreen = false;", bot)
         self.assertIn("animator.cullingMode = AnimatorCullingMode.CullCompletely;", bot)
         self.assertIn("playerDistanceSqr < 55f * 55f || cameraRelevant", update)
-        self.assertIn("if (visible) SetDetailedRenderVisibility(cameraRelevant);", update)
-        self.assertIn("if (!visible && hasAnimations && graph.IsValid()) graph.Stop();", update)
+        self.assertIn("SetDetailedPresentation(withinDetailedDistance, visible, cameraRelevant);", update)
+        presentation = csharp_block(bot, "private void SetDetailedPresentation(")
+        self.assertIn("else if (hasAnimations && graph.IsValid()) graph.Stop();", presentation)
         # A 4x-visible, 300m bot needs a stationary physical hit receiver,
         # but MUST remain a math-only combat agent (no capsule.Move).
         self.assertIn("bool shouldVirtualize = playerDistanceSqr >= DetailedDistance * DetailedDistance ||", update)
@@ -205,9 +206,13 @@ class FarRivalBudget(unittest.TestCase):
         update = csharp_block(bot, "private void TickRival(float now, Vector3 playerPosition)")
         exit_block = csharp_block(update, "if (!cameraRelevant && playerDistanceSqr >= 55f * 55f)")
         self.assertIn("if (!cameraRelevant && playerDistanceSqr >= 55f * 55f)", update)
-        self.assertIn("playerDistanceSqr >= 55f * 55f", exit_block)
-        self.assertIn("visualRoot.SetActive(false);", exit_block)
-        self.assertIn("if (hasAnimations && graph.IsValid()) graph.Stop();", exit_block)
+        self.assertIn("SetDetailedPresentation(playerDistanceSqr <", exit_block)
+        self.assertIn("DetailedDistance * DetailedDistance, false, false);", exit_block)
+        presentation = csharp_block(bot, "private void SetDetailedPresentation(")
+        self.assertIn("detailedBodySuppressed = !gameplayVisible;", presentation)
+        self.assertIn("inDetailedBand && (gameplayVisible || canRetainPassiveRig)", presentation)
+        self.assertIn("SetDetailedRenderVisibility(gameplayVisible && cameraRelevant);", presentation)
+        self.assertIn("else if (hasAnimations && graph.IsValid()) graph.Stop();", presentation)
         self.assertIn("farVisualRoot.SetActive(false);", exit_block)
         self.assertIn("if (virtualBody && capsule != null && capsule.enabled)", exit_block)
         self.assertIn("capsule.enabled = false;", exit_block)
@@ -231,8 +236,7 @@ class FarRivalBudget(unittest.TestCase):
         for required in (
             "cameraRelevant = false;",
             "if (lastCameraRelevant) nextVisualCheck = now;",
-            "visualRoot.SetActive(false);",
-            "graph.Stop();",
+            "SetDetailedPresentation(false, false, false);",
             "farVisualRoot.SetActive(false);",
             "SetSimulationBody(true);",
             "capsule.enabled = false;",
@@ -303,11 +307,11 @@ class FarRivalBudget(unittest.TestCase):
         self.assertNotIn("capsule.enabled = false", cache)
         self.assertNotIn("visualRoot.SetActive(false)", cache)
         self.assertIn("if (playerDistanceSqr < 55f * 55f)", update)
-        self.assertIn("SetDetailedRenderVisibility(cameraRelevant);", update)
+        self.assertIn("SetDetailedPresentation(true, true, cameraRelevant);", update)
         self.assertLess(
-            update.index("SetDetailedRenderVisibility(cameraRelevant);"),
+            update.index("SetDetailedPresentation(true, true, cameraRelevant);"),
             update.index("bool farSimulation = playerDistanceSqr >="))
-        self.assertIn("if (visible) SetDetailedRenderVisibility(cameraRelevant);", update)
+        self.assertIn("SetDetailedPresentation(withinDetailedDistance, visible, cameraRelevant);", update)
         self.assertIn("!detailedRenderingSuppressed", update)
         self.assertIn("bool needsPhysicalReceiver = !virtualBody ||", update)
         self.assertIn("capsule.Move(", update)

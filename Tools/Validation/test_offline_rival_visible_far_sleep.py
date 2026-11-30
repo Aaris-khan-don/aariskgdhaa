@@ -14,7 +14,7 @@ class VisibleFarCentralSleepTests(unittest.TestCase):
             "SetCentralDormancy(", 1)[0]
         for token in ("!dormantOutOfVisualRange", "lastCameraRelevant",
                       "virtualBody", "playerDistanceSqr >= DetailedDistance * DetailedDistance",
-                      "visualRoot == null || !visualRoot.activeSelf",
+                      "!HasDetailedBody",
                       "nextDormantProximityProbe = nextCameraProbe;"):
             self.assertIn(token, eligible)
         self.assertIn("dormantVisibleFarVirtual);", u)

@@ -3041,6 +3041,11 @@ namespace Aaris.MapReview
         private Animator detailedAnimator;
         private bool authoredAnimatorEnabled;
         private bool detailedRenderingSuppressed;
+        // Residency, rendering and combat eligibility are separate. A passive
+        // resident rig can sleep behind the camera without rebuilding its
+        // native hierarchy, while a close rear attacker remains targetable.
+        private bool detailedBodySuppressed;
+        private bool canRetainPassiveRig;
         private bool virtualBody;
         private bool lastCameraRelevant;
         private bool wasWithinDetailedDistance;
@@ -3146,8 +3151,10 @@ namespace Aaris.MapReview
         public bool IsAlive => health != null && !health.IsDead;
         // The physical collider may spawn before its streamed visual. Do not
         // permit invisible opponents to claim player attack slots or Red-Lock.
+        private bool HasDetailedBody =>
+            visualRoot != null && visualRoot.activeInHierarchy && !detailedBodySuppressed;
         internal bool HasVisibleBody =>
-            (visualRoot != null && visualRoot.activeInHierarchy) ||
+            HasDetailedBody ||
             (farVisualRoot != null && farVisualRoot.activeInHierarchy);
         // Only centrally dormant, off-camera bots can trust their cached
         // coordinates for early aim rejection. Live/visible actors may be
@@ -3159,7 +3166,7 @@ namespace Aaris.MapReview
         {
             if (centrallyDormant) sample.dormant++;
             if (virtualBody) sample.virtualBodies++;
-            if (visualRoot != null && visualRoot.activeInHierarchy)
+            if (HasDetailedBody)
                 sample.detailedRigs++;
             if (farVisualRoot != null && farVisualRoot.activeInHierarchy)
                 sample.farMeshes++;
@@ -3295,6 +3302,33 @@ namespace Aaris.MapReview
                 authoredRendererForcedOff[i] = detailedRenderers[i] != null &&
                     detailedRenderers[i].forceRenderingOff;
             detailedRenderingSuppressed = false;
+            detailedBodySuppressed = false;
+            // Cache eligibility once. Custom behaviours/effects or native
+            // physics must retain their existing activation lifecycle.
+            canRetainPassiveRig = true;
+            foreach (Component component in visualRoot.GetComponentsInChildren<Component>(true))
+            {
+                if (component is Transform || component is MeshFilter ||
+                    component is MeshRenderer || component is SkinnedMeshRenderer ||
+                    component is LODGroup || component == detailedAnimator && component is Animator)
+                    continue;
+                // Imported colliders are already disabled and await the end
+                // of this frame's Destroy; they cannot produce physics work.
+                if (component is Collider collider && !collider.enabled) continue;
+                canRetainPassiveRig = false;
+                break;
+            }
+        }
+
+        private void SetDetailedPresentation(bool inDetailedBand,
+            bool gameplayVisible, bool cameraRelevant)
+        {
+            if (visualRoot == null) return;
+            detailedBodySuppressed = !gameplayVisible;
+            bool active = inDetailedBand && (gameplayVisible || canRetainPassiveRig);
+            if (visualRoot.activeSelf != active) visualRoot.SetActive(active);
+            if (active) SetDetailedRenderVisibility(gameplayVisible && cameraRelevant);
+            else if (hasAnimations && graph.IsValid()) graph.Stop();
         }
 
         // Called at most on the existing camera/visual transition ticks.
@@ -3370,11 +3404,11 @@ namespace Aaris.MapReview
                 if (changed) renderer.sharedMaterials = materials;
             }
             }
-            CacheDetailedRenderers();
             var animator = visual.GetComponentInChildren<Animator>(true);
             if (animator == null) animator = visual.AddComponent<Animator>();
             detailedAnimator = animator;
             authoredAnimatorEnabled = animator.enabled;
+            CacheDetailedRenderers();
             if (animator.avatar == null || !animator.avatar.isValid || !animator.avatar.isHuman)
                 animator.avatar = cachedAvatar;
             // Native skinning must not continue while the rig is off-screen.
@@ -3473,6 +3507,8 @@ namespace Aaris.MapReview
             authoredRendererForcedOff = null;
             detailedAnimator = null;
             detailedRenderingSuppressed = false;
+            detailedBodySuppressed = false;
+            canRetainPassiveRig = false;
             rigFarSince = -1f;
             if (owner == null || !owner.RecycleRetiredRivalRig(retired))
             {
@@ -3664,18 +3700,14 @@ namespace Aaris.MapReview
                     // physically simulated even behind the camera; only
                     // renderer/shadow and animation submissions go to zero.
                     if (playerDistanceSqr < 55f * 55f)
-                        SetDetailedRenderVisibility(cameraRelevant);
+                        SetDetailedPresentation(true, true, cameraRelevant);
                     if (!cameraRelevant && playerDistanceSqr >= 55f * 55f)
                     {
-                        // Evict offscreen visuals and remote hit receivers on
-                        // this 120ms camera probe, NOT the slower 350ms AI tick.
-                        // Keep close (<55m) enemies fully simulated and visible.
-                        if (playerDistanceSqr >= 55f * 55f &&
-                            visualRoot != null && visualRoot.activeSelf)
-                        {
-                            visualRoot.SetActive(false);
-                            if (hasAnimations && graph.IsValid()) graph.Stop();
-                        }
+                        // Hide submissions on this 120ms probe, retaining a
+                        // passive detailed hierarchy throughout its distance
+                        // band. Camera turns never rebuild that native tree.
+                        SetDetailedPresentation(playerDistanceSqr <
+                            DetailedDistance * DetailedDistance, false, false);
                         if (farVisualRoot != null && farVisualRoot.activeSelf)
                             farVisualRoot.SetActive(false);
                         // Offscreen midrange AI no longer needs a PhysX body.
@@ -3696,11 +3728,7 @@ namespace Aaris.MapReview
                 // 550ms visual tick after a vehicle move or player teleport.
                 cameraRelevant = false;
                 if (lastCameraRelevant) nextVisualCheck = now;
-                if (visualRoot != null && visualRoot.activeSelf)
-                {
-                    visualRoot.SetActive(false);
-                    if (hasAnimations && graph.IsValid()) graph.Stop();
-                }
+                SetDetailedPresentation(false, false, false);
                 if (farVisualRoot != null && farVisualRoot.activeSelf)
                     farVisualRoot.SetActive(false);
                 // Enter abstract-body mode without executing an extra AI or
@@ -3714,7 +3742,7 @@ namespace Aaris.MapReview
             dormantOffscreenVirtual = !dormantOutOfVisualRange &&
                 playerDistanceSqr >= FarSimulationDistance * FarSimulationDistance &&
                 !lastCameraRelevant && virtualBody &&
-                (visualRoot == null || !visualRoot.activeSelf) &&
+                !HasDetailedBody &&
                 (farVisualRoot == null || !farVisualRoot.activeSelf) &&
                 (capsule == null || !capsule.enabled);
             // On-camera actors beyond the detailed band are still abstract fighters.
@@ -3725,7 +3753,7 @@ namespace Aaris.MapReview
             bool dormantVisibleFarVirtual = !dormantOutOfVisualRange &&
                 lastCameraRelevant && virtualBody &&
                 playerDistanceSqr >= DetailedDistance * DetailedDistance &&
-                (visualRoot == null || !visualRoot.activeSelf);
+                !HasDetailedBody;
             // One in-range probe checks both distance and camera. Independent
             // repeating clocks previously woke the same body twice in 120ms.
             if (dormantOffscreenVirtual || dormantVisibleFarVirtual)
@@ -3834,12 +3862,7 @@ namespace Aaris.MapReview
                     // Camera entry forces an immediate visual check above.
                     bool visible = withinDetailedDistance &&
                         (playerDistanceSqr < 55f * 55f || cameraRelevant);
-                    if (visualRoot.activeSelf != visible)
-                    {
-                        visualRoot.SetActive(visible);
-                        if (!visible && hasAnimations && graph.IsValid()) graph.Stop();
-                    }
-                    if (visible) SetDetailedRenderVisibility(cameraRelevant);
+                    SetDetailedPresentation(withinDetailedDistance, visible, cameraRelevant);
                 }
                 // The real rig is never replaced inside its current 155 m
                 // quality band. Beyond it, a single shared unskinned mesh
@@ -3847,7 +3870,7 @@ namespace Aaris.MapReview
                 // Keep this check on the existing 0.55 s staggered visual tick.
                 bool farBand = cameraRelevant &&
                     playerDistanceSqr < FarVisualDistance * FarVisualDistance &&
-                    (visualRoot == null || !visualRoot.activeSelf);
+                    !HasDetailedBody;
                 if (farBand && farVisualRoot == null)
                 {
 #if UNITY_ANDROID && !UNITY_EDITOR

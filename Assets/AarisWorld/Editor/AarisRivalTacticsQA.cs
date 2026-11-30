@@ -83,6 +83,493 @@ namespace Aaris.MapReview.Editor
             Finish("rival-tactics.txt", exit);
         }
 
+        // Isolated native regression for camera turns; no asset or scene save.
+        // The first assertion exercises TickRival and fails on the former
+        // camera-driven hierarchy deactivation, before any new helper is bound.
+        public static void RunPresentationResidency()
+        {
+            Report.Clear(); checks = 0;
+            Report.AppendLine("Unity " + Application.unityVersion + " native rival presentation residency");
+            int exit = 0;
+            try
+            {
+                if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling)
+                    throw new InvalidOperationException("EDITOR_BUSY");
+                VerifyCameraTurnResidency();
+                VerifyBundledRigResidency();
+                Report.AppendLine("RESULT=PASS checks=" + checks);
+                Report.AppendLine("Native lifecycle and managed-allocation checks are not Android FPS measurements.");
+            }
+            catch (Exception ex) { exit = 1; Report.AppendLine("RESULT=FAIL " + ex); }
+            Finish("rival-presentation-residency.txt", exit);
+        }
+
+        private static void VerifyCameraTurnResidency()
+        {
+            var active = Field(typeof(AarisOfflineBRDirector), "activeDirector");
+            var lastRetire = Field(Bot, "lastRigRetireFrame");
+            object previousDirector = active.GetValue(null), previousRetire = lastRetire.GetValue(null);
+            var root = new GameObject("Isolated resident rival camera QA");
+            PlayableGraph graph = default;
+            try
+            {
+                root.transform.position = Origin;
+                var playerHealth = root.AddComponent<AarisOfflineHealth>();
+                Set(playerHealth, "current", 200f);
+                var end = root.AddComponent<AarisOfflineMatchEnd>();
+                var director = root.AddComponent<AarisOfflineBRDirector>();
+                director.enabled = false;
+                Set(director, "player", root.transform);
+                Set(director, "playerHealth", playerHealth);
+                Set(director, "matchEnd", end);
+                Set(director, "started", true);
+                Set(director, "activeRivals", 1);
+                var cameraNode = new GameObject("Camera turn observer");
+                cameraNode.transform.SetParent(root.transform, false);
+                cameraNode.transform.localPosition = Vector3.up * .95f;
+                var camera = cameraNode.AddComponent<Camera>();
+                camera.aspect = 1f; camera.fieldOfView = 50f; camera.farClipPlane = 600f;
+                Set(director, "cachedRivalCamera", camera);
+                Set(director, "nextRivalCameraLookup", float.MaxValue);
+
+                var actor = new GameObject("Resident 100m rival");
+                actor.transform.SetParent(root.transform, false);
+                actor.transform.localPosition = Vector3.forward * 100f;
+                var health = actor.AddComponent<AarisOfflineHealth>();
+                Set(health, "current", 200f);
+                var bot = actor.AddComponent(Bot);
+                Bot.GetMethod("Initialize", Instance).Invoke(bot,
+                    new object[] { director, health, root.transform, playerHealth, 0 });
+                ((Array)Field(typeof(AarisOfflineBRDirector), "rivals").GetValue(director)).SetValue(bot, 0);
+                typeof(AarisOfflineBRDirector).GetMethod("TrackRivalPosition", Instance).Invoke(director,
+                    new object[] { 0, bot, actor.transform.position });
+
+                var rig = new GameObject("Passive resident skinned rig");
+                rig.transform.SetParent(actor.transform, false);
+                var skin = rig.AddComponent<SkinnedMeshRenderer>();
+                var hiddenPart = new GameObject("Authored hidden part");
+                hiddenPart.transform.SetParent(rig.transform, false);
+                var authoredHidden = hiddenPart.AddComponent<MeshRenderer>();
+                authoredHidden.forceRenderingOff = true;
+                var animator = rig.AddComponent<Animator>();
+                Set(bot, "visualRoot", rig);
+                Set(bot, "visualBuilt", true);
+                Set(bot, "detailedAnimator", animator);
+                Set(bot, "authoredAnimatorEnabled", true);
+                var cache = Bound<Action>(bot, "CacheDetailedRenderers");
+                cache();
+                graph = PlayableGraph.Create("Resident rival turn QA graph");
+                graph.Play();
+                Set(bot, "graph", graph);
+                Set(bot, "hasAnimations", true);
+                const float combatDeadline = 10000f;
+                Set(bot, "nextFarSimulation", combatDeadline);
+                Set(bot, "lastSimulationTime", -1f);
+                Set(bot, "nextCameraProbe", 0f);
+                Set(bot, "nextVisualCheck", 0f);
+                Set(bot, "staggeredVisualDelay", 0f);
+                Set(bot, "lastCameraRelevant", true);
+                var tick = Bound<Action<float, Vector3>>(bot, "TickRival");
+                var wake = Bound<Action<Vector3, float>>(director, "WakeRivalsOnCameraChange");
+                var hasBody = Bound<Func<bool>>(bot, "get_HasVisibleBody");
+                var body = actor.GetComponent<CharacterController>();
+                Check(body != null && body.enabled, "100m on-camera fixture has a native hit receiver");
+
+                camera.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+                wake(Origin, 1f);
+                tick(1f, Origin);
+                Check(rig.activeInHierarchy,
+                    "100m camera exit retains the same passive rig hierarchy");
+                Check(skin.forceRenderingOff && authoredHidden.forceRenderingOff &&
+                    !animator.enabled && !graph.IsPlaying() && !hasBody(),
+                    "Hidden midrange rig submits no rendering or animation and no logical visible body");
+                Check((bool)Field(Bot, "centrallyDormant").GetValue(bot) &&
+                    (bool)Field(Bot, "virtualBody").GetValue(bot) && !body.enabled &&
+                    !((Behaviour)bot).enabled,
+                    "Retained hidden hierarchy still enters central dormancy and releases the receiver");
+                Check((float)Field(Bot, "nextFarSimulation").GetValue(bot) == combatDeadline &&
+                    (float)Field(Bot, "lastSimulationTime").GetValue(bot) == -1f,
+                    "Camera exit does not advance the combat clock");
+
+                camera.transform.localRotation = Quaternion.identity;
+                wake(Origin, 1.01f);
+                director.TickDormantRivals(1.01f);
+                Check(rig.activeInHierarchy && !skin.forceRenderingOff &&
+                    authoredHidden.forceRenderingOff && animator.enabled && graph.IsPlaying() &&
+                    hasBody() && body.enabled,
+                    "Director camera wake restores the same rig and receiver with authored flags intact");
+                Check((float)Field(Bot, "nextFarSimulation").GetValue(bot) == combatDeadline &&
+                    (float)Field(Bot, "lastSimulationTime").GetValue(bot) == -1f,
+                    "Camera reentry cannot spend an extra movement, loot or attack tick");
+
+                // Only the real production presentation helper is in the measured
+                // interval. Reflection, setup, report strings and allocations
+                // from cold mesh/Animator construction are deliberately outside.
+                var present = Bound<Action<bool, bool, bool>>(bot, "SetDetailedPresentation");
+                int rigId = rig.GetInstanceID(), skinId = skin.GetInstanceID(), animatorId = animator.GetInstanceID();
+                for (int i = 0; i < 32; i++) present(true, (i & 1) == 0, (i & 1) == 0);
+                bool wasActive = rig.activeSelf, identitiesStable = true, statesCorrect = true;
+                int activationTransitions = 0;
+                long startedBytes = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 200; i++)
+                {
+                    bool visible = (i & 1) == 0;
+                    present(true, visible, visible);
+                    bool activeNow = rig.activeSelf;
+                    if (activeNow != wasActive) activationTransitions++;
+                    wasActive = activeNow;
+                    identitiesStable &= rig.GetInstanceID() == rigId && skin.GetInstanceID() == skinId &&
+                        animator.GetInstanceID() == animatorId;
+                    statesCorrect &= activeNow && skin.forceRenderingOff == !visible &&
+                        authoredHidden.forceRenderingOff && animator.enabled == visible &&
+                        graph.IsPlaying() == visible && hasBody() == visible;
+                }
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - startedBytes;
+                Report.AppendLine("MEASURE camera_presentation_transitions=200 hierarchy_active_transitions=" +
+                    activationTransitions + " warmed_helper_managed_bytes=" + allocated);
+                Check(identitiesStable && statesCorrect && activationTransitions == 0,
+                    "200 camera presentation transitions preserve native identity without hierarchy activation changes");
+                Check(allocated == 0, "Warmed camera presentation helper allocates zero managed bytes");
+
+                // Nearby rear threats remain logically visible to combat even
+                // while their GPU/Animator submissions are suppressed.
+                Bound<Action<bool>>(bot, "SetSimulationBody")(false);
+                present(true, true, false);
+                Check(hasBody() && body.enabled && rig.activeInHierarchy &&
+                    skin.forceRenderingOff && !animator.enabled && !graph.IsPlaying(),
+                    "Close rear threat keeps gameplay body while renderer and animation sleep");
+
+                // Unknown scripts and native physics retain their previous
+                // activation lifecycle, rather than being kept alive unseen.
+                present(true, true, true);
+                var custom = rig.AddComponent<AarisOfflineHealth>();
+                cache();
+                present(true, false, false);
+                Check(!rig.activeSelf && !hasBody(), "Custom-behaviour rig uses conservative hierarchy deactivation");
+                present(true, true, true);
+                Object.DestroyImmediate(custom);
+                var collider = rig.AddComponent<BoxCollider>();
+                cache();
+                present(true, false, false);
+                Check(!rig.activeSelf && !hasBody(), "Active-collider rig uses conservative hierarchy deactivation");
+                present(true, true, true);
+                Object.DestroyImmediate(collider);
+                cache();
+
+                // A 300m scoped opponent remains a low-detail visual with a
+                // stationary hit receiver and independent slow simulation.
+                actor.transform.localPosition = Vector3.forward * 300f;
+                var far = new GameObject("Existing shared distant LOD");
+                far.transform.SetParent(actor.transform, false);
+                far.AddComponent<MeshRenderer>();
+                Set(bot, "farVisualRoot", far);
+                Set(bot, "nextCameraProbe", 0f);
+                Set(bot, "nextVisualCheck", 0f);
+                tick(2f, Origin);
+                tick(2.01f, Origin);
+                Check(!rig.activeSelf && far.activeInHierarchy && hasBody() && body.enabled &&
+                    (bool)Field(Bot, "virtualBody").GetValue(bot) &&
+                    (float)Field(Bot, "nextFarSimulation").GetValue(bot) == combatDeadline,
+                    "Distant scoped target keeps its LOD and receiver without full-rate combat or resident detail");
+
+                // Preserve the existing distance/dwell retirement and bounded
+                // passive-rig pool; camera residency does not grow it forever.
+                actor.transform.localPosition = Vector3.forward * 191f;
+                Set(bot, "rigFarSince", 0f);
+                lastRetire.SetValue(null, -1);
+                Bound<Action<float, float>>(bot, "RetireHiddenRig")(10f, 191f * 191f);
+                Check(Field(Bot, "visualRoot").GetValue(bot) == null,
+                    "191m hidden rig still retires after its original dwell");
+                if (SystemInfo.systemMemorySize >= 3072)
+                {
+                    var take = Bound<Func<Transform, GameObject>>(director, "TakeRetiredRivalRig");
+                    GameObject reused = take(actor.transform);
+                    Check(reused == rig && reused.GetInstanceID() == rigId &&
+                        reused.activeInHierarchy && !skin.forceRenderingOff &&
+                        authoredHidden.forceRenderingOff && animator.enabled,
+                        "Retired passive rig reuses its native hierarchy with original renderer and Animator flags");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                if (graph.IsValid()) graph.Destroy();
+                active.SetValue(null, previousDirector);
+                lastRetire.SetValue(null, previousRetire);
+            }
+        }
+
+        private static void VerifyBundledRigResidency()
+        {
+            var active = Field(typeof(AarisOfflineBRDirector), "activeDirector");
+            object previousDirector = active.GetValue(null);
+            var root = new GameObject("Actual bundled rival residency QA");
+            AarisOfflineBRDirector director = null;
+            try
+            {
+                root.transform.position = Origin;
+                director = root.AddComponent<AarisOfflineBRDirector>();
+                director.enabled = false;
+                var actor = new GameObject("Real production BuildVisual actor");
+                actor.transform.SetParent(root.transform, false);
+                var bot = actor.AddComponent(Bot);
+                ((Behaviour)bot).enabled = false;
+                Set(bot, "owner", director);
+                Bound<Action>(bot, "BuildVisual")();
+
+                var primary = Resources.Load<GameObject>(
+                    "AarisCharacters/Primary/RealisticSoldier/RealisticSoldier");
+                var rig = Field(Bot, "visualRoot").GetValue(bot) as GameObject;
+                Check(primary != null &&
+                    (Field(typeof(AarisOfflineBRDirector), "rivalPrefab").GetValue(director) as GameObject) == primary &&
+                    rig != null && rig.GetComponentInChildren<SkinnedMeshRenderer>(true) != null,
+                    "Production BuildVisual uses the actual bundled soldier, not a substitute fixture");
+                Check((bool)Field(Bot, "canRetainPassiveRig").GetValue(bot),
+                    "Actual bundled soldier qualifies for passive camera-turn residency");
+                var animator = Field(Bot, "detailedAnimator").GetValue(bot) as Animator;
+                var graph = (PlayableGraph)Field(Bot, "graph").GetValue(bot);
+                bool authoredAnimator = (bool)Field(Bot, "authoredAnimatorEnabled").GetValue(bot);
+                var renderers = (Renderer[])Field(Bot, "detailedRenderers").GetValue(bot);
+                var authoredFlags = (bool[])Field(Bot, "authoredRendererForcedOff").GetValue(bot);
+                Check(animator != null && authoredAnimator && graph.IsValid() &&
+                    (bool)Field(Bot, "hasAnimations").GetValue(bot) && renderers.Length > 0,
+                    "Real soldier retains its imported Animator, clips and renderer cache");
+                int rigId = rig.GetInstanceID(), animatorId = animator.GetInstanceID();
+                var present = Bound<Action<bool, bool, bool>>(bot, "SetDetailedPresentation");
+                present(true, true, true);
+                present(true, false, false);
+                bool allSuppressed = true;
+                foreach (Renderer renderer in renderers)
+                    allSuppressed &= renderer != null && renderer.forceRenderingOff;
+                Check(rig.activeInHierarchy && rig.GetInstanceID() == rigId && allSuppressed &&
+                    !animator.enabled && !graph.IsPlaying(),
+                    "Camera exit sleeps actual soldier rendering and animation without hierarchy teardown");
+                present(true, true, true);
+                bool flagsRestored = true;
+                for (int i = 0; i < renderers.Length; i++)
+                    flagsRestored &= renderers[i] != null &&
+                        renderers[i].forceRenderingOff == authoredFlags[i];
+                Check(rig.activeInHierarchy && rig.GetInstanceID() == rigId &&
+                    animator.GetInstanceID() == animatorId && animator.enabled == authoredAnimator &&
+                    graph.IsPlaying() && flagsRestored,
+                    "Actual soldier resumes its same native rig, authored renderer flags and animation graph");
+                Report.AppendLine("MEASURE actual_soldier_renderers=" + renderers.Length +
+                    " passive_residency_qualified=true");
+            }
+            finally
+            {
+                // The conversion cache owns copies only. Its normal Play Mode
+                // teardown is deferred; this isolated Edit Mode fixture cleans
+                // those copies immediately before destroying its director.
+                if (director != null)
+                {
+                    var cache = (System.Collections.IDictionary)Field(typeof(AarisOfflineBRDirector),
+                        "rivalMaterialCache").GetValue(director);
+                    foreach (object material in cache.Values)
+                        if (material is Material m) Object.DestroyImmediate(m);
+                    cache.Clear();
+                }
+                Object.DestroyImmediate(root);
+                active.SetValue(null, previousDirector);
+            }
+        }
+
+        public static void RunLootRetirement()
+        {
+            Report.Clear(); checks = 0;
+            Report.AppendLine("Unity " + Application.unityVersion + " native loot retirement policy");
+            int exit = 0;
+            try
+            {
+                if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling)
+                    throw new InvalidOperationException("EDITOR_BUSY");
+                VerifyLootRetirement();
+                Report.AppendLine("RESULT=PASS checks=" + checks);
+                Report.AppendLine("Native object/state regression; not Android pooling or frame-time measurement.");
+            }
+            catch (Exception ex) { exit = 1; Report.AppendLine("RESULT=FAIL " + ex); }
+            Finish("loot-retirement.txt", exit);
+        }
+
+        private static AarisWeaponPickup RetirementPickup(Transform parent,
+            AarisWeaponState state, int id, float metres)
+        {
+            var node = new GameObject("Native retirement pickup " + id);
+            node.transform.SetParent(parent, false);
+            node.transform.localPosition = Vector3.forward * metres;
+            var pickup = node.AddComponent<AarisWeaponPickup>();
+            Set(pickup, "state", state);
+            Set(pickup, "candidateIndex", id);
+            var model = new GameObject("Owned passive model hierarchy", typeof(MeshRenderer));
+            model.transform.SetParent(node.transform, false);
+            Set(pickup, "model", model.transform);
+            return pickup;
+        }
+
+        private static void VerifyLootRetirement()
+        {
+            var root = new GameObject("Isolated native loot retirement QA");
+            float previousScale = Time.timeScale;
+            try
+            {
+                Time.timeScale = 1f;
+                root.transform.position = Origin;
+                var player = new GameObject("Retirement observer");
+                player.transform.SetParent(root.transform, false);
+                var inventory = player.AddComponent<AarisWeaponInventory>();
+                var world = root.AddComponent<AarisWeaponLootWorld>();
+                world.enabled = false;
+                Set(world, "player", player.transform);
+                Set(world, "inventory", inventory);
+                Set(world, "starterLootSettled", true);
+                Set(world, "allowInitialAutoPickup", false);
+                var candidateType = typeof(AarisWeaponLootWorld).Assembly.GetType(
+                    "Aaris.MapReview.AarisLootCandidate", true);
+                Set(world, "candidates", Array.CreateInstance(candidateType, 0));
+                Set(world, "choices", Array.Empty<AarisWeaponSpec>());
+                var consumed = new bool[8];
+                Set(world, "consumed", consumed);
+                var live = (System.Collections.IList)Field(typeof(AarisWeaponLootWorld), "active").GetValue(world);
+                var drops = (System.Collections.IList)Field(typeof(AarisWeaponLootWorld), "dropped").GetValue(world);
+                var state = new AarisWeaponState(new AarisWeaponSpec {
+                    id = "qa-retained-state", magazineSize = 30, reserveAmmo = 90
+                }, 7, 23, 123f, 124f, true, 0x2468u);
+                var near = RetirementPickup(root.transform, state, 6, 10f);
+                live.Add(near);
+                var planned = new AarisWeaponPickup[6];
+                for (int i = 0; i < planned.Length; i++)
+                {
+                    planned[i] = RetirementPickup(root.transform, state, i, 100f + i);
+                    live.Add(planned[i]);
+                }
+                var droppedPickup = RetirementPickup(root.transform, state, -42, 120f);
+                live.Add(droppedPickup);
+                var dropType = typeof(AarisWeaponLootWorld).Assembly.GetType(
+                    "Aaris.MapReview.AarisDroppedWeapon", true);
+                object record = Activator.CreateInstance(dropType);
+                Set(record, "id", -42);
+                Set(record, "state", state);
+                Set(record, "position", droppedPickup.transform.position);
+                Set(record, "blockedUntil", 250f);
+                Set(record, "nextVisualAttemptAt", 77f);
+                Set(record, "visible", droppedPickup);
+                drops.Add(record);
+
+                // The old Editor-compiled runtime has no policy field. Still
+                // run its real RefreshPickups, so the first regression fails
+                // on six immediate retirements, not a missing helper binding.
+                typeof(AarisWeaponLootWorld).GetField("budgetAndroidLootStreaming", Instance)?.SetValue(world, true);
+                var refresh = Bound<Func<Vector3, float, bool>>(world, "RefreshPickups");
+                refresh(player.transform.position, 1f);
+                Check(live.Count == 8 && droppedPickup != null && near != null,
+                    "Constrained refresh queues distance cleanup without retiring six native gun roots at once");
+                var retire = Bound<Func<Vector3, float, bool>>(world, "TryRetireFarPickup");
+                Check((int)Field(typeof(AarisWeaponLootWorld), "pendingFarRetirements").GetValue(world) == 6 &&
+                    (Field(dropType, "visible").GetValue(record) as AarisWeaponPickup) == droppedPickup,
+                    "Deferred allowance is six while the dropped gun keeps its live visual reference");
+
+                player.transform.localPosition = Vector3.forward * 61f;
+                Check(!retire(player.transform.position, 1.01f) && live.Count == 8 &&
+                    (int)Field(typeof(AarisWeaponLootWorld), "pendingFarRetirements").GetValue(world) == 0 &&
+                    (Field(dropType, "visible").GetValue(record) as AarisWeaponPickup) == droppedPickup,
+                    "Returning inside 69m cancels stale retirement before touching a gun or its drop record");
+                player.transform.localPosition = Vector3.zero;
+                refresh(player.transform.position, 2f);
+                Set(world, "lastPickupCommitFrame", Time.frameCount);
+                Check(!retire(player.transform.position, 2f) && live.Count == 8,
+                    "An essential pickup commit owns its frame ahead of optional far cleanup");
+                Set(world, "lastPickupCommitFrame", -1);
+                Check(retire(player.transform.position, 2f) && live.Count == 7 && droppedPickup == null &&
+                    Field(dropType, "visible").GetValue(record) == null,
+                    "One actual retirement releases one native hierarchy and only then clears drop.visible");
+                refresh(player.transform.position, 2.34f);
+                Check((int)Field(typeof(AarisWeaponLootWorld), "pendingFarRetirements").GetValue(world) == 5,
+                    "A slow-frame refresh preserves a partly spent allowance instead of refilling teardown work");
+                Check(!retire(player.transform.position, 2.34f) && live.Count == 7 &&
+                    (int)Field(typeof(AarisWeaponLootWorld), "pendingFarRetirements").GetValue(world) == 5,
+                    "Repeated calls in the same real Time.frameCount cannot retire a second hierarchy");
+
+                // Edit Mode does not advance a rendered player frame here.
+                // Release the already-verified frame latch between calls only
+                // to exhaust and verify the production six-item allowance.
+                for (int i = 0; i < 5; i++)
+                {
+                    Set(world, "lastFarRetirementFrame", -1);
+                    Check(retire(player.transform.position, 2.35f + i * .01f),
+                        "Remaining bounded retirement allowance progresses " + (i + 1));
+                }
+                Set(world, "lastFarRetirementFrame", -1);
+                Check(live.Count == 2 && near != null && planned[0] != null &&
+                    !retire(player.transform.position, 2.45f) &&
+                    (int)Field(typeof(AarisWeaponLootWorld), "pendingFarRetirements").GetValue(world) == 0,
+                    "Six-item allowance stops with the seventh distant gun and nearby gun still intact");
+                Check((int)Field(typeof(AarisWeaponLootWorld), "nextFarRetirementFrame").GetValue(world) ==
+                    Time.frameCount + 3,
+                    "Completed batch reserves a settle frame and a build opportunity before more retirement");
+                bool untouched = true;
+                foreach (bool wasConsumed in consumed) untouched &= !wasConsumed;
+                Check(untouched && drops.Count == 1 && drops.Contains(record) &&
+                    ReferenceEquals(Field(dropType, "state").GetValue(record), state) &&
+                    ReferenceEquals(near.State, state) && !near.IsConsumed &&
+                    state.Magazine == 7 && state.Reserve == 23 && state.Reloading &&
+                    state.ReloadUntil == 123f && state.NextShotAt == 124f && state.SpreadSeed == 0x2468u &&
+                    (float)Field(dropType, "blockedUntil").GetValue(record) == 250f &&
+                    (float)Field(dropType, "nextVisualAttemptAt").GetValue(record) == 77f,
+                    "Streaming retirement preserves loot identity, consumption, ammunition and reload state");
+                refresh(player.transform.position, 3f);
+                refresh(player.transform.position, 3.1f);
+                Check((int)Field(typeof(AarisWeaponLootWorld), "pendingFarRetirements").GetValue(world) == 6,
+                    "Refresh keeps a capped allowance instead of accumulating a backlog");
+                Set(world, "lastFarRetirementFrame", -1);
+                Check(!retire(player.transform.position, 3.1f) && live.Count == 2 &&
+                    (int)Field(typeof(AarisWeaponLootWorld), "pendingFarRetirements").GetValue(world) == 6,
+                    "New refresh cannot bypass batch cooldown even with the per-frame latch released");
+                // Release only the verified frame deadline for the remaining
+                // synchronous Edit Mode state checks; no elapsed FPS is claimed.
+                Set(world, "nextFarRetirementFrame", Time.frameCount);
+
+                var update = Bound<Action>(world, "Update");
+                Set(world, "nextRefresh", float.MaxValue);
+                Time.timeScale = 0f;
+                update();
+                Check(live.Count == 2 && planned[0] != null,
+                    "Paused Update leaves queued far and nearby gun hierarchies intact");
+                Time.timeScale = 1f;
+                inventory.enabled = false;
+                update();
+                Check(live.Count == 2 && planned[0] != null,
+                    "Suspended inventory stops optional retirement during vehicle input transitions");
+                inventory.enabled = true;
+                var drop = player.AddComponent<AarisOfflineDrop>();
+                Set(drop, "controlsSuspended", true);
+                Set(world, "drop", drop);
+                update();
+                Check(live.Count == 2 && planned[0] != null,
+                    "Airborne ground-loot deferral also suspends optional retirement");
+                Set(drop, "controlsSuspended", false);
+                Set(world, "drop", null);
+                Object.DestroyImmediate(drop);
+                update();
+                Check(live.Count == 1 && near != null && planned[0] == null &&
+                    Field(dropType, "visible").GetValue(record) == null,
+                    "Resumed Update drains a still-distant gun and preserves all nearby loot");
+
+                Set(world, "budgetAndroidLootStreaming", false);
+                for (int i = 0; i < 7; i++)
+                    live.Add(RetirementPickup(root.transform, state, i, 100f + i));
+                refresh(player.transform.position, 4f);
+                Check(live.Count == 2 && near != null,
+                    "Ordinary non-budget policy retains its existing six-per-refresh release behavior");
+                Report.AppendLine("MEASURE constrained_refresh_immediate_retirements=0 " +
+                    "same_native_frame_retirements=1 allowance_retirements=6 next_batch_frame_gap=3");
+            }
+            finally
+            {
+                Time.timeScale = previousScale;
+                Object.DestroyImmediate(root);
+            }
+        }
+
         public static void RunShaderVariants()
         {
             Report.Clear(); checks = 0;

@@ -59,9 +59,22 @@ class AndroidIdleLootVisualReuse(unittest.TestCase):
         far = WORLD.split("private bool RefreshPickups(", 1)[1].split(
             "private bool StreamNearby(", 1)[0]
         self.assertIn("if (unloaded >= MaximumUnloadsPerRefresh) continue;", far)
+        self.assertIn("if (budgetAndroidLootStreaming)", far)
+        self.assertIn("else if (pendingFarRetirements == 0)", far)
+        self.assertIn("pendingFarRetirements = MaximumUnloadsPerRefresh;", far)
+        self.assertIn("frame == lastFarRetirementFrame", far)
+        self.assertIn("frame == lastPickupCommitFrame", far)
+        self.assertIn("frame < nextFarRetirementFrame", far)
+        self.assertIn("lastFarRetirementFrame + 3);", far)
+        self.assertIn("if (pendingFarRetirements == 0) FinishFarRetirementBatch();", far)
+        self.assertIn("pendingFarRetirements--;", far)
         self.assertIn("if (!TryRecycleFarVisual(pickup, now))", far)
         self.assertIn("Destroy(pickup.gameObject);", far)
-        self.assertIn("active.RemoveAt(i);", far)
+        retire = far.split("private void RetireFarPickupAt(", 1)[1]
+        self.assertIn("active.RemoveAt(index);", retire)
+        self.assertIn("if (rec != null) rec.visible = null;", retire)
+        self.assertNotIn("CommitConsumed", retire)
+        self.assertNotIn("consumed[", retire)
         self.assertIn("MaximumUnloadsPerRefresh", far)
         self.assertIn("ReserveNativeTeardownFrame();", far)
         take = WORLD.split("private bool TryTake(", 1)[1].split(

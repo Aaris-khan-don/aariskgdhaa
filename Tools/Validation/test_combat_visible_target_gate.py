@@ -9,7 +9,8 @@ SOURCE = (Path(__file__).resolve().parents[2] /
 
 class StreamedRivalTargetGates(unittest.TestCase):
     def test_visual_readiness_is_not_equivalent_to_physics_spawn(self):
-        self.assertIn("(visualRoot != null && visualRoot.activeInHierarchy) ||", SOURCE)
+        self.assertIn("visualRoot != null && visualRoot.activeInHierarchy && !detailedBodySuppressed;", SOURCE)
+        self.assertIn("HasDetailedBody ||", SOURCE)
         self.assertIn("(farVisualRoot != null && farVisualRoot.activeInHierarchy);", SOURCE)
         # IsAlive remains separate: unseen rivals continue distant world simulation.
         self.assertIn("public bool IsAlive => health != null && !health.IsDead;", SOURCE)
@@ -21,7 +22,7 @@ class StreamedRivalTargetGates(unittest.TestCase):
         self.assertIn("bool visible = withinDetailedDistance &&", SOURCE)
         self.assertIn("(playerDistanceSqr < 55f * 55f || cameraRelevant);", SOURCE)
         self.assertIn("playerDistanceSqr < FarVisualDistance * FarVisualDistance", SOURCE)
-        self.assertIn("(visualRoot == null || !visualRoot.activeSelf)", SOURCE)
+        self.assertIn("!HasDetailedBody", SOURCE)
         self.assertIn("if (farVisualRoot != null && farVisualRoot.activeSelf != farBand)", SOURCE)
         self.assertIn("BuildDistantVisual();", SOURCE)
         self.assertIn("sharedFarVisualMesh", SOURCE)

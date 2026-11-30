@@ -116,8 +116,8 @@ namespace Aaris.MapReview
         private const int MaximumActiveLoot = 40;
         private const int StreamFramesPerRefresh = 3;
         private const int MaximumBuildAttemptsPerFrame = 2;
-        // Destroying up to 40 streamed weapon meshes in one teleport frame
-        // can spike frame time on 2 GB Android devices. Retire them in batches.
+        // Bound each 330 ms release window; constrained phones spread this
+        // allowance across rendered frames instead of retiring six rigs at once.
         private const int MaximumUnloadsPerRefresh = 6;
         private const int MaximumCandidateProbesPerFrame = 6;
         private const float RetryDelaySeconds = 3f;
@@ -191,11 +191,15 @@ namespace Aaris.MapReview
         private float nextRefresh, requestPickupUntil, nextStarterRetryAt;
         private float starterUnarmedSince = -1f;
         private int streamFramesRemaining;
-#if UNITY_ANDROID && !UNITY_EDITOR
         // GPU/RAM classification is checked once during match initialization;
         // never allocate device-name strings from the streaming hot path.
+        // Only Android sets this in production; native Editor QA can exercise
+        // the same retirement policy without spoofing SystemInfo.
         private bool budgetAndroidLootStreaming;
-#endif
+        private int pendingFarRetirements;
+        private int lastFarRetirementFrame = -1;
+        private int nextFarRetirementFrame;
+        private int lastPickupCommitFrame = -1;
         private int nextDropId = -1;
         // Only the one match-start fallback may auto-equip like authored loot.
         // Never auto-pick player-dropped or exchanged negative-ID guns.
@@ -1202,6 +1206,7 @@ namespace Aaris.MapReview
                 DeleteDrop(id);
             pickup.CommitConsumed();
             active.Remove(pickup);
+            lastPickupCommitFrame = Time.frameCount;
 #if UNITY_ANDROID && !UNITY_EDITOR
             // The pickup transaction is already committed. Defer only other
             // OPTIONAL native models/snapshots during the floor visual's
@@ -1254,6 +1259,7 @@ namespace Aaris.MapReview
                 acquired = pickup.State;
                 pickup.CommitConsumed();
                 active.RemoveAt(i);
+                lastPickupCommitFrame = Time.frameCount;
 #if UNITY_ANDROID && !UNITY_EDITOR
                 AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
 #endif
@@ -1304,6 +1310,17 @@ namespace Aaris.MapReview
                 nextRefresh = now + .33f;
                 streamFramesRemaining = RefreshPickups(playerPosition, now) ? 0 : StreamFramesPerRefresh;
             }
+            // A pickup transaction already integrates the held weapon and
+            // removes its floor model. Optional distance cleanup waits for a
+            // different frame, while planned loot remains available.
+            if (budgetAndroidLootStreaming &&
+                TryRetireFarPickup(playerPosition, now))
+            {
+                // Teardown fences optional builds in this frame and the next.
+                // Keep the third retry alive, even when all 40 slots were full.
+                streamFramesRemaining = Mathf.Max(streamFramesRemaining,
+                    StreamFramesPerRefresh);
+            }
             if (streamFramesRemaining > 0)
             {
                 streamFramesRemaining--;
@@ -1336,6 +1353,7 @@ namespace Aaris.MapReview
             float bestDistance = pickupSquared;
             float bestAutomaticDistance = pickupSquared;
             int unloaded = 0;
+            bool hasDeferredFarPickup = false;
 
             // Unload far visuals, never their planned match state.
             for (int i = active.Count - 1; i >= 0; i--)
@@ -1349,26 +1367,15 @@ namespace Aaris.MapReview
                 float d2 = (pickup.transform.position - playerPosition).sqrMagnitude;
                 if (d2 > releaseSquared)
                 {
+                    if (budgetAndroidLootStreaming)
+                    {
+                        hasDeferredFarPickup = true;
+                        continue;
+                    }
                     // Already too far for interaction. Delay excess visual
                     // teardown to later 330 ms polls instead of stalling a frame.
                     if (unloaded >= MaximumUnloadsPerRefresh) continue;
-                    if (pickup.CandidateIndex < 0)
-                    {
-                        var rec = FindDrop(pickup.CandidateIndex);
-                        if (rec != null) rec.visible = null;
-                    }
-                    active.RemoveAt(i);
-#if UNITY_ANDROID && !UNITY_EDITOR
-                    // Retiring up to six imported gun hierarchies is native
-                    // teardown work. Reserve once before first Destroy so
-                    // optional new models/diagnostics avoid this render frame
-                    // and the following Unity reclamation frame.
-                    // Planned loot, pickup range and original art are unchanged.
-                    if (unloaded == 0)
-                        AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
-#endif
-                    if (!TryRecycleFarVisual(pickup, now))
-                        Destroy(pickup.gameObject);
+                    RetireFarPickupAt(i, pickup, now);
                     unloaded++;
                     continue;
                 }
@@ -1390,9 +1397,81 @@ namespace Aaris.MapReview
                     bestAutomaticDistance = d2;
                 }
             }
+            // Finish the previous allowance before opening another one;
+            // repeated polls must not refill a partly spent teardown batch.
+            if (budgetAndroidLootStreaming)
+            {
+                if (!hasDeferredFarPickup) FinishFarRetirementBatch();
+                else if (pendingFarRetirements == 0)
+                    pendingFarRetirements = MaximumUnloadsPerRefresh;
+            }
             HasPickupInRange = mayPickup && bestPickup != null;
             AarisWeaponPickup selected = explicitPickup ? bestPickup : bestAutomaticPickup;
             return selected != null && TryTake(selected);
+        }
+
+        private bool TryRetireFarPickup(Vector3 playerPosition, float now)
+        {
+            int frame = Time.frameCount;
+            if (pendingFarRetirements <= 0 || frame == lastFarRetirementFrame ||
+                frame == lastPickupCommitFrame || frame < nextFarRetirementFrame) return false;
+            float releaseSquared = ReleaseMetres * ReleaseMetres;
+            for (int i = active.Count - 1; i >= 0; i--)
+            {
+                AarisWeaponPickup pickup = active[i];
+                if (pickup == null)
+                {
+                    active.RemoveAt(i);
+                    continue;
+                }
+                // The player may have turned back since the 330 ms poll.
+                // Recheck current distance before releasing a live model or
+                // clearing a dropped weapon's visible reference.
+                if ((pickup.transform.position - playerPosition).sqrMagnitude <=
+                    releaseSquared) continue;
+                RetireFarPickupAt(i, pickup, now);
+                lastFarRetirementFrame = frame;
+                pendingFarRetirements--;
+                if (pendingFarRetirements == 0) FinishFarRetirementBatch();
+                return true;
+            }
+            FinishFarRetirementBatch();
+            return false;
+        }
+
+        private void FinishFarRetirementBatch()
+        {
+            pendingFarRetirements = 0;
+            // Last teardown at n settles at n+1; allow an optional model
+            // build at n+2 before another batch can retire at n+3. Include
+            // batches that ended early because the player returned nearby.
+            if (lastFarRetirementFrame >= 0)
+                nextFarRetirementFrame = Mathf.Max(nextFarRetirementFrame,
+                    lastFarRetirementFrame + 3);
+        }
+
+        private void RetireFarPickupAt(int index, AarisWeaponPickup pickup, float now)
+        {
+            if (pickup.CandidateIndex < 0)
+            {
+                var rec = FindDrop(pickup.CandidateIndex);
+                if (rec != null) rec.visible = null;
+            }
+            active.RemoveAt(index);
+#if UNITY_ANDROID && !UNITY_EDITOR
+            AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
+#endif
+            if (!TryRecycleFarVisual(pickup, now))
+            {
+#if UNITY_EDITOR
+                if (!Application.isPlaying)
+                {
+                    DestroyImmediate(pickup.gameObject);
+                    return;
+                }
+#endif
+                Destroy(pickup.gameObject);
+            }
         }
 
         private bool StreamNearby(Vector3 playerPosition, float now)
