@@ -749,9 +749,88 @@ class ControllerTests(unittest.TestCase):
         self.c.installed_sha = Mock(return_value="f" * 40)
         with patch.object(control.os, "execv", side_effect=AssertionError("must use compatible installed controller")):
             self.c.resume_pinned_runtime("codespace", resume=True)
-        expected = {**original, "runtime_sha": "f" * 40}
+        expected = {**original, "runtime_sha": "f" * 40, "cd_runtime_contract": control.CD_RUNTIME_CONTRACT}
         self.assertEqual(self.c.op, expected)
         self.assertEqual(control.read_json(self.c.base / "operations" / TXN / "operation.json"), expected)
+
+    def test_cd_migrates_game_only_commit_by_reviewed_controller_blob(self):
+        self.c.op.update(command="codespace", source_sha="d" * 40, project_sha="e" * 40,
+                         machine="exact-machine", commit_requested=True, status="PAUSED")
+        self.c.save()
+        self.c.installed_sha = Mock(return_value="f" * 40)
+        self.c.saved_controller_blob = Mock(return_value="11670654d40cda8b0456ce74ab182a25fe3d2bf6")
+        with patch.object(control.os, "execv", side_effect=AssertionError("must not downgrade")):
+            self.c.resume_pinned_runtime("codespace", True)
+        self.assertEqual(self.c.op["runtime_sha"], "f" * 40)
+        self.assertEqual(self.c.op["source_sha"], "d" * 40)
+        self.assertEqual(self.c.op["project_sha"], "e" * 40)
+        self.assertTrue(self.c.op["commit_requested"])
+
+    def test_cd_unknown_runtime_stops_instead_of_executing_obsolete_code(self):
+        self.c.op.update(command="codespace", source_sha="d" * 40, status="PAUSED")
+        self.c.installed_sha = Mock(return_value="f" * 40)
+        self.c.saved_controller_blob = Mock(return_value="0" * 40)
+        with patch.object(control.os, "execv", side_effect=AssertionError("must not downgrade")):
+            with self.assertRaisesRegex(control.SetupError, "CD_SAVED_RUNTIME_MIGRATION_REVIEW_REQUIRED"):
+                self.c.resume_pinned_runtime("codespace", True)
+        self.assertNotIn("runtime_sha", self.c.op)
+
+    def test_cd_receipt_contract_accepts_next_reviewed_runtime(self):
+        self.c.op.update(command="codespace", source_sha="d" * 40, runtime_sha="e" * 40,
+                         cd_runtime_contract=control.CD_RUNTIME_CONTRACT)
+        self.c.installed_sha = Mock(return_value="f" * 40)
+        self.c.saved_controller_blob = Mock(side_effect=AssertionError("known contract"))
+        self.c.resume_pinned_runtime("codespace", True)
+        self.assertEqual(self.c.op["runtime_sha"], "f" * 40)
+
+    def test_saved_controller_blob_uses_git_object_bytes(self):
+        release = self.base / ".local/share/aaris-termux/repos/1476186335/releases" / SHA
+        target = release / "Tools/Codespaces/switch_controller.py"
+        target.parent.mkdir(parents=True)
+        (release / "SOURCE_SHA").write_text(SHA + "\n")
+        target.write_bytes(b"abc")
+        with patch.object(control.Path, "home", return_value=self.base):
+            self.assertEqual(self.c.saved_controller_blob(SHA), "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f")
+
+    def test_cd_resume_finishes_pending_selection_then_starts_setup_in_same_call(self):
+        self.mock_codespaces_login()
+        self.c.op["status"] = "COMPLETE"
+        self.c.save()
+        self.c.load_codespace_selection({})
+        self.c.gh = Mock(return_value=(0, json.dumps([self.codespace_fixture()])))
+        self.c.do_codespace = Mock()
+        self.c.execute("codespace", resume=True)
+        self.c.do_codespace.assert_called_once()
+        self.assertEqual(self.c.op["machine"], "exact-machine")
+        self.assertEqual(self.c.op["command"], "codespace")
+        self.c.auth.assert_called_once()
+
+    def test_cd_new_saved_selection_skips_old_committed_project_monitor(self):
+        self.mock_codespaces_login()
+        self.c.op.update(command="codespace", committed=True, machine="old-machine", status="PROVISIONING")
+        self.c.save()
+        self.c.gh = Mock(return_value=(0, json.dumps([self.codespace_fixture()])))
+        self.c.execute("codespace")
+        self.c.lock.close()
+        self.c.do_codespace = Mock()
+        self.c.execute("codespace", resume=True)
+        self.assertEqual(self.c.op["machine"], "exact-machine")
+        self.assertEqual(self.c.config["project_operation"], TXN)
+        self.c.do_codespace.assert_called_once()
+
+    def test_cd_new_saved_selection_keeps_uncertain_predecessor(self):
+        self.mock_codespaces_login()
+        self.c.op.update(command="codespace", machine="old-machine", commit_requested=True, status="PAUSED")
+        self.c.save()
+        self.c.gh = Mock(return_value=(0, json.dumps([self.codespace_fixture()])))
+        self.c.execute("codespace")
+        self.c.lock.close()
+        self.c.do_codespace = Mock(side_effect=control.SetupError("HANDOVER_UNCERTAIN"))
+        with self.assertRaisesRegex(control.SetupError, "HANDOVER_UNCERTAIN"):
+            self.c.execute("codespace", resume=True)
+        self.assertEqual(self.c.op["machine"], "old-machine")
+        self.assertTrue(self.c.op["commit_requested"])
+        self.assertEqual(self.c.read_codespace_selection("codespace_selected")["machine"], "exact-machine")
 
     def test_pending_cloudflare_preserves_active_connection_and_host_secret(self):
         self.c.config["active"] = {"broker_url": OLD, "machine": "old-machine"}
