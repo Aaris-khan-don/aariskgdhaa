@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 ROOT=Path.cwd();sys.path.insert(0,str(ROOT/'Tools/MapBuild'))
 from ground_review import documents
+from check_explorer import refs,visual_stage_ids
 from world_review import HOMES,SCENE,SKY,fit_layout,segment_box_distance
 
 class ClearanceTests(unittest.TestCase):
@@ -24,7 +25,6 @@ def check(native=False):
     for name,model in layout['models'].items():
         objects=documents(ROOT/f'Assets/AarisWorld/Models/{name}/{name}.prefab');ids={i for c,i,n,d in objects}
         assert len(ids)==len(objects),(name,'Duplicate prefab ID')
-        from check_explorer import refs
         for c,i,n,d in objects:
             for r in refs(d):
                 if r['fileID'] and not r.get('guid'):assert r['fileID']in ids,(name,'Missing prefab reference',r)
@@ -48,10 +48,11 @@ def check(native=False):
     streamed_names=set()
     for cell_path in all_cells:
         detail=documents(cell_path)
+        stage_ids=visual_stage_ids(detail)
         detail_names={i:d['m_Name'] for c,i,n,d in detail if n=='GameObject'}
         detail_transforms={
             detail_names[d['m_GameObject']['fileID']]:d
-            for c,i,n,d in detail if n=='Transform'
+            for c,i,n,d in detail if n=='Transform' and d['m_GameObject']['fileID'] not in stage_ids
         }
         assert set(transforms).isdisjoint(detail_transforms),\
             ('Duplicate full-detail building in persistent/bootstrap or another chunk',cell_path)
