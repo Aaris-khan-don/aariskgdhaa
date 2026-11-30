@@ -8,6 +8,83 @@ Repository: sundamunda299-rok/Unity-Game-Aris. Branch: main. Repository ID: 1476
 - Rediscover the exact active machine and current Worker through the Cloudflare management connector. Send only SHA-256 selectors of that broker origin and exact machine in an owner-created AARIS POWER STATUS, AARIS POWER START or AARIS POWER STOP issue as documented. Read the actual result; do not guess or reuse a historical target. Account switches are committed by CD --resume at SAVE_CONNECTION.
 - Stop only after explicit owner authorization, saved work and private queue/idle checks. Start only the selected machine; verify its heartbeat and bounded pwd after GitHub reports Available. If the agent session expired, use the existing signed bootstrap. Never create/delete/rebuild/reset a machine as a power-control fallback.
 
+### Reuse the saved token first — verified 2026-11-30
+
+For an owner-requested Codespace start, use the existing encrypted repository
+secret `CODESPACE_PAT` and published `AARIS_BROKER_URL` through the existing
+[power workflow](.github/workflows/aaris-codespace-power.yml) before asking the
+owner to do anything in Termux. The GitHub connector authorizes the control issue;
+the workflow consumes the hosting token privately. The Cloudflare connector
+discovers the selected target and checks the terminal. Its management
+credential and the terminal agent's scoped token are not substitutes for the
+GitHub Codespaces hosting credential.
+
+**Do not require a new PAT, a `Paste your secret:` prompt, another GitHub login,
+or `CD --resume` merely to check or start an already configured connection.**
+A disconnected terminal alone does not establish that the hosting token is
+missing or invalid. Never retrieve or print the secret to prove access.
+
+1. Confirm the connected GitHub identity is the canonical owner
+   `sundamunda299-rok` / ID `362433507`, and the repository ID is
+   `1476186335`. Use the owner's connected Cloudflare account.
+2. Rediscover the current `aaris-turbo-unity-game-aris` Worker settings,
+   account Workers subdomain and `MACHINES` namespace. Query the registry
+   through `POST /accounts/{account_id}/workers/durable_objects/namespaces/{id}/query/v2`
+   with `durable_object_name=registry`, `jurisdiction=none`, and:
+   `SELECT json_extract(value,'$.machine') AS active_machine FROM config WHERE key='active_target'`.
+   Require one exact selected machine. A stale heartbeat does not block
+   lifecycle status/start of that selected stopped machine.
+3. Compute lowercase SHA-256 hex for the verified Worker origin and exact,
+   case-sensitive machine name. Open one owner-authored issue titled
+   `AARIS POWER STATUS`; its entire body is
+   `v1 <broker_sha256> <machine_sha256>`. Read the workflow result comment.
+   Keep machine names, broker URLs, tokens and raw diagnostics out of issues.
+4. If the selected machine is stopped and starting it is authorized, open one
+   `AARIS POWER START` issue with the same freshly verified selectors.
+   `AARIS_POWER_CONFIRMED state=Available` confirms provider availability.
+   `AARIS_POWER_ALREADY_IN_STATE state=Available` means it was already
+   running; report that honestly and do not stop/restart it to manufacture a
+   transition. For `AARIS_POWER_OUTCOME_PENDING` or an unknown outcome, use
+   STATUS to reconcile rather than submitting another START blindly.
+   Automatic startup requires the known
+   `.devcontainer/minimal-ubuntu/devcontainer.json` configuration; respect
+   `AARIS_POWER_STARTUP_REVIEW_REQUIRED` for other configurations.
+   `AARIS_POWER_QUOTA_OR_BILLING_BLOCKED` is a provider quota/billing failure,
+   not a reason to request another token or select a different machine.
+5. Verify terminal access separately: fresh heartbeat on the same selected
+   machine, then a bounded `pwd` job that actually reaches `completed`,
+   exit code `0`, and the expected project directory. A queued job, fresh
+   ping, GitHub `Available`, or green Action alone does not prove command
+   execution. If an unfinished handover is `draining` or dispatch is paused,
+   inspect and reconcile the existing transaction; never clear pause flags,
+   rewrite generations, or start competing bootstraps to force access.
+6. Only an actual credential/publication failure justifies credential
+   recovery. `AARIS_POWER_HOST_CREDENTIAL_NOT_PUBLISHED` means the workflow
+   received no hosting token; use the existing Termux publication flow.
+   `AARIS_POWER_HOST_AUTHORIZATION_REQUIRED` means GitHub rejected access;
+   diagnose expiration, revocation or permissions before requesting official
+   device/browser authorization. Keep the hosting and repository-owner
+   profiles separate. `CD --resume` publishes the selected connection at
+   `SAVE_CONNECTION`; it is a recovery/account-handover path, not a routine
+   prerequisite for every power action.
+
+**Live evidence, not a permanently pinned target:** on 2026-11-30,
+[STATUS issue #7](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/7#issuecomment-7269866904)
+returned `AARIS_POWER_STATUS state=Available` (run `46360964365`), and
+[START issue #8](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/8#issuecomment-7269872695)
+returned `AARIS_POWER_ALREADY_IN_STATE state=Available` (run `46361006385`),
+using the existing saved credential without a new phone login or token paste.
+These checks verified authentication, exact-target lookup, status reads and
+the already-running path. No lifecycle POST was needed; stopped-machine
+start/stop permission and an actual stop/start round trip remain untested. At that
+observation the separate terminal probe remained queued during a draining
+handover with dispatch paused. Rediscover current state on the next request;
+do not carry that pause, machine name, or selector forward as a current fact.
+
+STOP still requires explicit owner authorization, saved work and the private
+queue/idle checks in the power-control guide. Preserve all tracked/untracked
+work; never create, delete, rebuild or reset a Codespace as a power fallback.
+
 ## 2026-11-29: CURRENT TERMUX ACCOUNT SELECTION
 
 - Install or update the current Termux shortcuts with `Tools/Codespaces/install_termux_commands.sh`. See the [operating guide](Docs/TERMUX_ACCOUNT_SWITCH.md) for the install block. **CF** switches Cloudflare, **CD** selects the hosting GitHub account and its Codespace, and **MAIN** selects or verifies the game-source repository. **CD --resume** begins or resumes the later agent and project setup.
