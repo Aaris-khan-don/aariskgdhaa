@@ -11,6 +11,10 @@ namespace Aaris.MapReview
     [DisallowMultipleComponent]
     public sealed class AarisArchitecturalTraversal : MonoBehaviour
     {
+        // V5's authored domestic escape windows have a .70 m sill. This is
+        // metadata admission only: the unchanged full-height capsule arc,
+        // swept collision, support, and landing occupancy checks remain required.
+        public const float MaximumAuthoredWindowSill = .70f;
         [Serializable]
         public struct Route
         {
@@ -173,7 +177,7 @@ namespace Aaris.MapReview
                 if (!Finite(inside) || !Finite(outside) || !Finite(centre) || Mathf.Abs(normal.y) > .001f ||
                     width < 1.2f || height < 2f || height > 3f || Mathf.Abs(inside.y - outside.y) > .251f ||
                     difference.sqrMagnitude < 1.9f * 1.9f || difference.sqrMagnitude > 2.5f * 2.5f ||
-                    sill < .25f || sill > .65f) return;
+                    sill < .25f || sill > MaximumAuthoredWindowSill + .015f) return;
                 cache[i] = new PreparedVault { inside = inside, outside = outside, centre = centre,
                     normal = normal, width = width, top = centre.y + height * .5f };
             }

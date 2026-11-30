@@ -6,6 +6,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using UnityEditor;
+using UnityEditor.Compilation;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -149,7 +150,8 @@ namespace Aaris.MapReview.Editor
         static CameraPlan plan;
         static int cursor;
         static double nextPoll, began;
-        static bool busy;
+        static bool busy, ownsReloadLock;
+        static readonly HashSet<object> compilationContexts = new HashSet<object>();
         static Scene previousActive;
         static readonly List<Scene> addedScenes = new List<Scene>();
         static readonly Dictionary<Renderer, bool> rendererStates = new Dictionary<Renderer, bool>();
@@ -163,17 +165,30 @@ namespace Aaris.MapReview.Editor
             Application.logMessageReceived += OnLog;
             AssemblyReloadEvents.beforeAssemblyReload += BeforeReload;
             EditorApplication.quitting += BeforeReload;
+            CompilationPipeline.compilationStarted += context => compilationContexts.Add(context);
+            CompilationPipeline.compilationFinished += context => compilationContexts.Remove(context);
         }
 
         // Suitable for -executeMethod; the request remains the only operation input.
         [MenuItem("Aaris/World Art/Process private review request")]
         public static void Begin() { Tick(); }
 
+        [MenuItem("Aaris/World Art/Cancel current native review")]
+        public static void Cancel() { if (busy) Finish("failed", "OPERATOR_CANCELLED_CAPTURE"); }
+
         // Finite cold-start entry point for this project's private native review.
         // A software SceneView can hold Editor.update inside a very expensive draw
         // before the request watcher runs. Close only those editor views before
         // loading Main; the actual evidence still uses the unchanged native cameras.
         // No source scene, quality asset, renderer or material is saved here.
+        // Claims an already queued, validated house review before other Editor
+        // watchers run. No status is invented and every Start guard still applies.
+        public static void PrepareSavedMainAndBeginReview()
+        {
+            PrepareSavedMainForReview();
+            Tick();
+        }
+
         public static void PrepareSavedMainForReview()
         {
             Require(!Application.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode && !busy,
@@ -210,7 +225,19 @@ namespace Aaris.MapReview.Editor
 
         static void Tick()
         {
-            if (EditorApplication.isCompiling || EditorApplication.isUpdating ||
+            // Check the finite deadline even while another change is compiling
+            // or importing. Deferred assembly reload must never outlive this task.
+            if (busy && EditorApplication.timeSinceStartup - began >= 1800)
+            {
+                Finish("failed", "CAPTURE_DEADLINE_REACHED");
+                return;
+            }
+            // Start only from the ordinary idle compiler state. Once this task
+            // owns the reload lock, use actual pipeline events: isCompiling can
+            // include a pending request whose reload this task itself defers.
+            // Events only set state; all capture work stays on Editor.update.
+            bool compilerBusy = busy && ownsReloadLock ? compilationContexts.Count > 0 : EditorApplication.isCompiling;
+            if (compilerBusy || EditorApplication.isUpdating ||
                 EditorApplication.isPlayingOrWillChangePlaymode) return;
             if (EditorApplication.timeSinceStartup < nextPoll) return;
             nextPoll = EditorApplication.timeSinceStartup + .5;
@@ -225,6 +252,7 @@ namespace Aaris.MapReview.Editor
                 }
                 catch (Exception error)
                 {
+                    RecordPrivateException(error);
                     if (busy) Finish("failed", SafeFailure(error));
                     else WriteRejected(SafeFailure(error));
                 }
@@ -255,7 +283,7 @@ namespace Aaris.MapReview.Editor
                 // An unlit/empty old room is still useful baseline evidence.
                 // Keep its failed validation visible and continue the other views.
             }
-            catch (Exception error) { Finish("failed", SafeFailure(error)); }
+            catch (Exception error) { RecordPrivateException(error); Finish("failed", SafeFailure(error)); }
         }
 
         static void Start(Request incoming)
@@ -310,6 +338,15 @@ namespace Aaris.MapReview.Editor
             previousActive = SceneManager.GetActiveScene();
             sourceHashes.Clear(); rendererStates.Clear(); addedScenes.Clear(); homes.Clear(); frames.Clear();
             cursor = 0; busy = true; began = EditorApplication.timeSinceStartup;
+            if (request.operation != "inventory")
+            {
+                // One validated finite request owns exactly one reload lock.
+                // Other agents may still edit/compile; their changes are neither
+                // discarded nor hidden. Loading new assemblies waits for Finish.
+                Require(!ownsReloadLock, "CAPTURE_RELOAD_LOCK_ALREADY_OWNED");
+                EditorApplication.LockReloadAssemblies();
+                ownsReloadLock = true;
+            }
             Directory.CreateDirectory(output);
             WriteStatus();
             Require(SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null, "NO_REAL_GRAPHICS_DEVICE");
@@ -758,11 +795,18 @@ namespace Aaris.MapReview.Editor
             camera.transform.SetPositionAndRotation(shot.position, Quaternion.Euler(shot.rotation));
             RenderTexture previous = RenderTexture.active;
             RenderTexture target = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32);
-            var image = new Texture2D(Width, Height, TextureFormat.RGB24, false);
+            Texture2D image = null;
             try
             {
                 camera.targetTexture = target;
                 camera.Render();
+                // Rendering can import assets and unload unused native objects.
+                // A managed local alone does not keep a Texture2D alive through
+                // that cleanup. Allocate readback afterwards and retain it until
+                // this capture's finally block releases its native ownership.
+                image = new Texture2D(Width, Height, TextureFormat.RGB24, false) {
+                    hideFlags = HideFlags.HideAndDontSave
+                };
                 RenderTexture.active = target;
                 image.ReadPixels(new Rect(0, 0, Width, Height), 0, 0, false); image.Apply(false);
                 byte[] png = image.EncodeToPNG();
@@ -791,44 +835,61 @@ namespace Aaris.MapReview.Editor
             }
             finally
             {
-                camera.targetTexture = null; RenderTexture.active = previous;
-                UnityEngine.Object.DestroyImmediate(image); RenderTexture.ReleaseTemporary(target);
-                UnityEngine.Object.DestroyImmediate(go);
+                if (camera != null) camera.targetTexture = null;
+                RenderTexture.active = previous;
+                if (image != null) UnityEngine.Object.DestroyImmediate(image);
+                RenderTexture.ReleaseTemporary(target);
+                if (go != null) UnityEngine.Object.DestroyImmediate(go);
             }
         }
 
         static void Finish(string status, string reason)
         {
             if (!busy) return;
-            report.status = status; report.reason = reason;
-            bool restored = true, unchanged = true;
             try
             {
-                foreach (var state in rendererStates) if (state.Key != null) state.Key.enabled = state.Value;
-                for (int i = addedScenes.Count - 1; i >= 0; i--)
+                report.status = status; report.reason = reason;
+                bool restored = true, unchanged = true;
+                try
                 {
-                    Scene scene = addedScenes[i];
-                    if (!scene.IsValid() || !scene.isLoaded) continue;
-                    // A user could edit during a long capture. Never discard that new work.
-                    if (scene.isDirty) { restored = false; continue; }
-                    if (!EditorSceneManager.CloseScene(scene, true)) restored = false;
+                    foreach (var state in rendererStates) if (state.Key != null) state.Key.enabled = state.Value;
+                    for (int i = addedScenes.Count - 1; i >= 0; i--)
+                    {
+                        Scene scene = addedScenes[i];
+                        if (!scene.IsValid() || !scene.isLoaded) continue;
+                        // A user could edit during a long capture. Never discard that new work.
+                        if (scene.isDirty) { restored = false; continue; }
+                        if (!EditorSceneManager.CloseScene(scene, true)) restored = false;
+                    }
+                    if (previousActive.IsValid() && previousActive.isLoaded) SceneManager.SetActiveScene(previousActive);
+                    foreach (var source in sourceHashes)
+                        if (!File.Exists(source.Key) || HashFile(source.Key) != source.Value) unchanged = false;
                 }
-                if (previousActive.IsValid() && previousActive.isLoaded) SceneManager.SetActiveScene(previousActive);
-                foreach (var source in sourceHashes)
-                    if (!File.Exists(source.Key) || HashFile(source.Key) != source.Value) unchanged = false;
+                catch (Exception) { restored = false; unchanged = false; }
+                report.sourceSceneBytesUnchanged = unchanged; report.sceneStateRestored = restored;
+                if (!unchanged || !restored)
+                {
+                    report.status = "failed";
+                    report.reason = !unchanged ? "SOURCE_SCENE_CHANGE_OBSERVED_REVIEW_REQUIRED" : "SCENE_RESTORE_INCOMPLETE_PRESERVED_UNSAVED_WORK";
+                }
+                report.activeShot = "";
+                report.settingsAtFinish = CurrentSettings();
+                if (!SameSettings(report.settingsAtStart, report.settingsAtFinish)) report.captureSettingsVaried = true;
+                WriteStatus();
             }
-            catch (Exception) { restored = false; unchanged = false; }
-            report.sourceSceneBytesUnchanged = unchanged; report.sceneStateRestored = restored;
-            if (!unchanged || !restored)
+            finally
             {
-                report.status = "failed";
-                report.reason = !unchanged ? "SOURCE_SCENE_CHANGE_OBSERVED_REVIEW_REQUIRED" : "SCENE_RESTORE_INCOMPLETE_PRESERVED_UNSAVED_WORK";
+                // Clear operation state before releasing: a pending domain reload
+                // may begin immediately. Release only this request's one lock,
+                // even if restoration/settings/readback/report I/O threw.
+                busy = false; plan = null;
+                rendererStates.Clear(); addedScenes.Clear(); homes.Clear(); sourceHashes.Clear();
+                if (ownsReloadLock)
+                {
+                    ownsReloadLock = false;
+                    EditorApplication.UnlockReloadAssemblies();
+                }
             }
-            report.activeShot = "";
-            report.settingsAtFinish = CurrentSettings();
-            if (!SameSettings(report.settingsAtStart, report.settingsAtFinish)) report.captureSettingsVaried = true;
-            WriteStatus(); busy = false; plan = null;
-            rendererStates.Clear(); addedScenes.Clear(); homes.Clear(); sourceHashes.Clear();
         }
         static RenderEnvironment ReadRenderEnvironment()
         {
@@ -893,6 +954,21 @@ namespace Aaris.MapReview.Editor
         static string HashBytes(byte[] data) { using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "").ToLowerInvariant(); }
         static string HashFile(string path) { using (var sha = SHA256.Create()) using (var input = File.OpenRead(path)) return BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "").ToLowerInvariant(); }
         static void Require(bool condition, string reason) { if (!condition) throw new InvalidOperationException(reason); }
+        static void RecordPrivateException(Exception error)
+        {
+            // A bounded private diagnostic preserves the cause without exposing
+            // arbitrary exception text in the public-friendly status receipt.
+            try
+            {
+                string output = busy && report != null && !string.IsNullOrEmpty(report.outputDirectory)
+                    ? report.outputDirectory : Folder;
+                Directory.CreateDirectory(output);
+                File.AppendAllText(Path.Combine(output, "capture-exceptions.private.log"),
+                    DateTime.UtcNow.ToString("O") + "\n" + error + "\n");
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
         static string SafeFailure(Exception error)
         {
             // Keep the finite diagnostic code when a private exception also names

@@ -29,6 +29,7 @@ namespace Aaris.MapReview.Editor
         const string PreviewFile = WorkFolder + "/house-preview.json";
         const string RequestFile = WorkFolder + "/house-apply-request.json";
         const string ReceiptFile = WorkFolder + "/house-apply-receipt.json";
+        const string DurableReceiptFile = AssetFolder + "/AuthoringManifest.json";
         const string OpenMeshGuid = "54220d323b5b8c210a866d77e95144b7";
         static readonly string[] HouseTypes = { "a_frame_cabin", "bungalow_house", "pitched_roof_cottage", "detached_two_storey_house", "garage_apartment", "two_bedroom_garage_house", "row_three_townhouses" };
         static readonly Regex ChunkName = new Regex("^Aaris_(District_[A-Za-z]+|ForestLookout)_Detail\\.unity$");
@@ -109,6 +110,51 @@ namespace Aaris.MapReview.Editor
             using (var digest = SHA256.Create()) return BitConverter.ToString(digest.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();
         }
         static string FileHash(string path) { return Hash(File.ReadAllBytes(path)); }
+        static Manifest PreviousReceipt()
+        {
+            // A present failed/interrupted private receipt remains authoritative.
+            // Never hide it behind an older successful checkpoint. The durable
+            // recipe is used only when ephemeral session storage is absent;
+            // every existing Inspect identity/provenance gate still runs.
+            string path = File.Exists(ReceiptFile) ? ReceiptFile : DurableReceiptFile;
+            return File.Exists(path) ? JsonUtility.FromJson<Manifest>(File.ReadAllText(path)) : null;
+        }
+        static void WriteAtomic(string path, string contents)
+        {
+            string absolute = Path.GetFullPath(path);
+            string parent = Path.GetDirectoryName(absolute);
+            Directory.CreateDirectory(parent);
+            // A hidden sibling keeps the rename on one filesystem and prevents
+            // Unity from importing an incomplete temporary JSON asset.
+            string temporary = Path.Combine(parent,"." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                byte[] bytes = new UTF8Encoding(false).GetBytes(contents);
+                using (var file = new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                { file.Write(bytes,0,bytes.Length); file.Flush(true); }
+                if (File.Exists(absolute)) File.Replace(temporary,absolute,null);
+                else File.Move(temporary,absolute);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
+        static void WriteSuccessfulReceipt(Manifest manifest)
+        {
+            Require(manifest.status == "authored_pending_native_visual_and_traversal_review", "only a saved authoring result may become a durable recipe");
+            string metaPath = DurableReceiptFile + ".meta", originalGuid = null;
+            if (File.Exists(metaPath))
+            {
+                Match match = Regex.Match(File.ReadAllText(metaPath),@"(?m)^guid:\s*([0-9a-f]{32})\s*$");
+                Require(match.Success,"existing authoring manifest metadata is invalid"); originalGuid = match.Groups[1].Value;
+            }
+            string json = JsonUtility.ToJson(manifest,true);
+            WriteAtomic(ReceiptFile,json);
+            WriteAtomic(DurableReceiptFile,json);
+            AssetDatabase.ImportAsset(DurableReceiptFile,ImportAssetOptions.ForceSynchronousImport);
+            string guid = AssetDatabase.AssetPathToGUID(DurableReceiptFile);
+            Require(!string.IsNullOrEmpty(guid) && (originalGuid == null || guid == originalGuid),
+                "authoring manifest import changed its existing metadata GUID");
+            Require(FileHash(ReceiptFile) == FileHash(DurableReceiptFile),"durable authoring manifest bytes differ from saved receipt");
+        }
         static string[] ScenePaths()
         {
             var chunks = Directory.GetFiles(ChunkFolder,"*.unity").Where(p => ChunkName.IsMatch(Path.GetFileName(p))).Select(p => p.Replace('\\','/')).OrderBy(p => p,StringComparer.Ordinal).ToArray();
@@ -215,7 +261,7 @@ namespace Aaris.MapReview.Editor
                 AarisNearbyColliders nearby = context.main.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<AarisNearbyColliders>(true)).Single();
                 var obstacles = new SerializedObject(nearby).FindProperty("obstacles");
                 Require(obstacles != null && obstacles.isArray,"persistent obstacle array missing");
-                Manifest last = File.Exists(ReceiptFile) ? JsonUtility.FromJson<Manifest>(File.ReadAllText(ReceiptFile)) : null;
+                Manifest last = PreviousReceipt();
                 foreach (string path in ScenePaths().Where(p => p != MainScene))
                 {
                     Scene scene = Open(context,path);
@@ -353,7 +399,10 @@ namespace Aaris.MapReview.Editor
                         Require(stairGround >= -.34f && stairGround <= .25f,"exterior stair terrain clearance requires custom review " + entry.row.name);
                     }
                     Vector3 origin = entry.root.transform.InverseTransformPoint(new Vector3(centre.x,floorY,centre.z));
-                    var spec = new AarisBattleRoyaleHouseGeometry.Specification { style = style, width = width, depth = depth, scale = scale, localOrigin = origin, frontGround = frontY-floorY, backGround = backY-floorY, stairGround = stairGround };
+                    // Appearance varies by persistent house identity, never by
+                    // frame timing, Unity Random state or neighboring load order.
+                    int variant = (int)(StableHash(entry.row.scene + "/" + entry.row.name) % 6u);
+                    var spec = new AarisBattleRoyaleHouseGeometry.Specification { style = style, variant = variant, width = width, depth = depth, scale = scale, localOrigin = origin, frontGround = frontY-floorY, backGround = backY-floorY, stairGround = stairGround };
                     entry.row.style = AarisBattleRoyaleHouseGeometry.Styles[style]; entry.row.floors = style < 5 ? 1 : 2; entry.row.specification = spec;
                     entry.row.geometryKey = Hash(Encoding.UTF8.GetBytes(JsonUtility.ToJson(spec) + AarisBattleRoyaleHouseGeometry.Revision)).Substring(0,20);
                     assigned.Add(entry);
@@ -399,6 +448,7 @@ namespace Aaris.MapReview.Editor
                 + FileHash("Assets/AarisWorld/Editor/AarisArchitectureAmbientVisibility.cs")
                 + FileHash("Assets/AarisWorld/Surfaces/AarisWeatheredArchitecture.shader")
                 + FileHash("Assets/AarisWorld/Editor/AarisArchitecturalVaultBaker.cs")
+                + FileHash("Assets/AarisWorld/Scripts/AarisArchitecturalTraversal.cs")
                 + FileHash("Assets/AarisWorld/Editor/AarisArchitectureFoundationMargins.cs");
         }
         static void ValidateOpenings(Entry entry, AarisBattleRoyaleHouseGeometry.Result geometry)
@@ -407,7 +457,22 @@ namespace Aaris.MapReview.Editor
             foreach (var opening in geometry.apertures)
             {
                 float width = opening.size.x * entry.row.scale.x, height = opening.size.y * entry.row.scale.x;
-                Require(width >= 1.55f && height >= (opening.kind == "window" ? 2.25f : 2.55f),"aperture clearance failed " + entry.row.name);
+                // Art proportions are a versioned design contract, independent
+                // of stair widths. Native traversal still exercises the full
+                // 1.80 m / .31 m capsule and its +/- .30 m shoulder offsets.
+                bool domestic = opening.kind == "doorway" || opening.kind == "balcony_exit";
+                bool passage = opening.kind == "interior_passage";
+                bool window = opening.kind == "window";
+                bool stair = opening.kind == "stair_exit" || opening.kind == "roof_exit";
+                bool breach = opening.kind == "ruin_breach";
+                Require(domestic || passage || window || stair || breach,"unrecognized aperture contract " + entry.row.name);
+                float expectedWidth = passage ? AarisBattleRoyaleHouseGeometry.InteriorDoorWidth :
+                    domestic ? AarisBattleRoyaleHouseGeometry.DoorWidth : stair ? 1.72f : breach ? 1.90f : 0f;
+                float expectedHeight = domestic || passage ? AarisBattleRoyaleHouseGeometry.DoorHeight :
+                    window ? AarisBattleRoyaleHouseGeometry.WindowHeight : stair ? 2.70f : AarisBattleRoyaleHouseGeometry.FloorHeight;
+                Require((window ? width >= 1.399f && width <= 1.501f : Mathf.Abs(width-expectedWidth) < .001f) &&
+                    Mathf.Abs(height-expectedHeight) < .001f,"aperture design dimensions failed " + entry.row.name);
+                Require(width + .001f >= .62f + .60f && height + .001f >= 1.80f + .30f,"standing capsule clearance failed " + entry.row.name);
                 if (opening.kind == "doorway") groundExits++;
                 foreach (float across in new[] { -.40f,0f,.40f })
                     for (int vertical = 0; vertical < 11; vertical++)
@@ -564,13 +629,13 @@ namespace Aaris.MapReview.Editor
                         if (scene.IsValid() && scene.isLoaded && scene.isDirty) Require(EditorSceneManager.SaveScene(scene),"scene save failed " + path);
                     }
                     current.status = "authored_pending_native_visual_and_traversal_review";
-                    File.WriteAllText(ReceiptFile,JsonUtility.ToJson(current,true));
+                    WriteSuccessfulReceipt(current);
                     Debug.Log("AARIS_HOUSE_APPLY_SAVED homes=83 single=50 two=33; native visual, traversal and shader review still required");
                 }
                 catch (Exception)
                 {
                     current.status = "interrupted_inspect_unsaved_scenes_and_private_backup";
-                    File.WriteAllText(ReceiptFile,JsonUtility.ToJson(current,true));
+                    WriteAtomic(ReceiptFile,JsonUtility.ToJson(current,true));
                     throw;
                 }
                 finally { foreach (var geometry in cache.Values) AarisBattleRoyaleHouseGeometry.Destroy(geometry); }

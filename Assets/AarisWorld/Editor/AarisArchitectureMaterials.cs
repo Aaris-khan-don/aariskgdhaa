@@ -28,9 +28,9 @@ namespace Aaris.MapReview.Editor
                 ConfigureTexture(surface + "_diff_1k.jpg", false);
                 ConfigureTexture(surface + "_nor_gl_1k.png", true);
             }
-            CreateMaterial("Wall", "plastered_wall", shader, Color.white, .62f, .08f, .018f, .5f);
-            CreateMaterial("Roof", "roof_tiles", shader, new Color(.92f,.87f,.80f), .90f, .12f, .024f, .5f);
-            CreateMaterial("Trim", "plastered_wall", shader, new Color(.76f,.78f,.77f), .42f, .10f, .025f, .5f);
+            CreateMaterial("Wall", "plastered_wall", shader, Color.white, .62f, .08f, .018f, .5f, .32f);
+            CreateMaterial("Roof", "roof_tiles", shader, new Color(.90f,.90f,.90f), .90f, .12f, .024f, .5f, .35f);
+            CreateMaterial("Trim", "plastered_wall", shader, new Color(.80f,.82f,.81f), .42f, .10f, .025f, .5f, .25f);
             CreateMaterial("Timber", "weathered_planks", shader, new Color(1.30f,1.27f,1.19f), .75f, .12f, .032f, .5f);
             CreateMaterial("Brick", "damaged_plaster", shader, Color.white, .78f, .06f, .016f, 1f / 1.9f);
             AssetDatabase.SaveAssets();
@@ -79,7 +79,7 @@ namespace Aaris.MapReview.Editor
         }
 
         static void CreateMaterial(string name, string surface, Shader shader, Color tint,
-            float normal, float smoothness, float specular, float tileScale)
+            float normal, float smoothness, float specular, float tileScale, float saturation = 1f)
         {
             string path = Root + "/" + name + ".mat";
             Material material = AssetDatabase.LoadAssetAtPath<Material>(path);
@@ -95,6 +95,7 @@ namespace Aaris.MapReview.Editor
             material.SetFloat("_Smoothness", smoothness);
             material.SetFloat("_SpecularStrength", specular);
             material.SetFloat("_AmbientFloor", .09f);
+            material.SetFloat("_AlbedoSaturation", saturation);
             material.enableInstancing = true;
             material.doubleSidedGI = false;
             if (created) AssetDatabase.CreateAsset(material, path);

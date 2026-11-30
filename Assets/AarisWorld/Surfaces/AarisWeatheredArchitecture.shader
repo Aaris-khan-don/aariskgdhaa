@@ -9,6 +9,7 @@ Shader "Aaris/Mobile Weathered Architecture"
         _Smoothness("Broad highlight", Range(0,1)) = 0.12
         _SpecularStrength("Highlight strength", Range(0,0.15)) = 0.025
         _AmbientFloor("Minimum diffuse fill", Range(0,0.3)) = 0.09
+        _AlbedoSaturation("Scanned pigment saturation", Range(0,1)) = 1
     }
     SubShader
     {
@@ -25,6 +26,7 @@ Shader "Aaris/Mobile Weathered Architecture"
             half _Smoothness;
             half _SpecularStrength;
             half _AmbientFloor;
+            half _AlbedoSaturation;
         CBUFFER_END
         TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
         TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
@@ -95,9 +97,22 @@ Shader "Aaris/Mobile Weathered Architecture"
             {
                 UNITY_SETUP_INSTANCE_ID(input);
                 half3 n = ArchitectureNormal(input);
-                half3 albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv).rgb * _BaseColor.rgb * input.color.rgb;
+                half3 surface = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv).rgb;
+                // Painted plaster keeps the scanned wear/roughness while its
+                // shared vertex pigment, rather than the scan's beige cast,
+                // determines the facade colour. No extra texture lookup.
+                half luminance = dot(surface, half3(0.2126h, 0.7152h, 0.0722h));
+                half3 albedo = lerp(luminance.xxx, surface, _AlbedoSaturation) * _BaseColor.rgb * input.color.rgb;
                 Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS), input.positionWS, half4(1,1,1,1));
-                half direct = saturate(dot(n, sun.direction)) * sun.distanceAttenuation * sun.shadowAttenuation;
+                // Baked structural visibility confines direct-light leakage at
+                // enclosed wall/ceiling joints when mobile shadow filtering spans
+                // outside the shell. Exposed surfaces keep the realtime sunlight.
+                // This is authored contact occlusion, not a directional-light bake.
+                // Upward floors, stair treads and pitched roofs retain realtime sunlight.
+                // Use the geometric normal so surface grain cannot move this guard.
+                half upFacing = smoothstep(0.5h, 0.75h, normalize(input.normalWS).y);
+                half contactVisibility = lerp(smoothstep(0.65h, 0.92h, saturate(input.color.a)), 1.0h, upFacing);
+                half direct = saturate(dot(n, sun.direction)) * sun.distanceAttenuation * sun.shadowAttenuation * contactVisibility;
                 half3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
                 half3 h = SafeNormalize(sun.direction + view);
                 half shine = pow(saturate(dot(n, h)), lerp(12.0h, 64.0h, _Smoothness)) * _SpecularStrength * direct;
