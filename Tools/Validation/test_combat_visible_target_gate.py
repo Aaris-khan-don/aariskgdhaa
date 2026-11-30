@@ -60,7 +60,7 @@ class StreamedRivalTargetGates(unittest.TestCase):
             "if (visualRoot != null)", 1)[0]
         self.assertIn("if (playerDistanceSqr < 55f * 55f || cameraRelevant)", gate)
         self.assertLess(gate.index("if (playerDistanceSqr < 55f * 55f || cameraRelevant)"),
-                        gate.index("if (permitted) BuildVisual();"))
+                        gate.index("BuildVisual();"))
         for distance, on_camera, expected in (
             (30, False, True), (60, False, False), (100, False, False),
             (60, True, True), (100, True, True), (110, True, False),

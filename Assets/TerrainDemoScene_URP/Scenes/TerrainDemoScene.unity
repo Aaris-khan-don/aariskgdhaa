@@ -45470,6 +45470,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_OldVillage_Detail.unity
+  stagedVisualName: OldVillage_garage_apartment_06
   silhouetteRenderers:
   - {fileID: 1667579622}
 --- !u!64 &22519173
@@ -45797,6 +45798,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ValleySettlement_Detail.unity
+  stagedVisualName: ValleySettlement_OpenDetached_Random_01
   silhouetteRenderers:
   - {fileID: 18099633}
 --- !u!64 &29866889
@@ -46009,6 +46011,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_OldVillage_Detail.unity
+  stagedVisualName: OldVillage_two_bedroom_garage_house_02
   silhouetteRenderers:
   - {fileID: 215381587}
 --- !u!64 &31984651
@@ -46376,6 +46379,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_NorthernRidgeTown_Detail.unity
+  stagedVisualName: NorthernRidgeTown_detached_two_storey_house_01
   silhouetteRenderers:
   - {fileID: 317242687}
 --- !u!64 &45112725
@@ -46706,6 +46710,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_FreightDistrict_Detail.unity
+  stagedVisualName: FreightDistrict_OpenDetached_Random_01
   silhouetteRenderers:
   - {fileID: 948522490}
 --- !u!64 &52153434
@@ -47257,6 +47262,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_LakesideHamlet_Detail.unity
+  stagedVisualName: LakesideHamlet_pitched_roof_cottage_04
   silhouetteRenderers:
   - {fileID: 2046213028}
 --- !u!64 &80079266
@@ -47523,6 +47529,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_NorthernRidgeTown_Detail.unity
+  stagedVisualName: NorthernRidgeTown_OpenDetached_Random_01
   silhouetteRenderers:
   - {fileID: 2091476635}
 --- !u!64 &82664045
@@ -47795,6 +47802,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_NorthernRidgeTown_Detail.unity
+  stagedVisualName: NorthernRidgeTown_OpenDetached_07
   silhouetteRenderers:
   - {fileID: 1248560103}
 --- !u!64 &104931932
@@ -48162,6 +48170,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CanalMarket_Detail.unity
+  stagedVisualName: CanalMarket_OpenDetached_Random_01
   silhouetteRenderers:
   - {fileID: 2118645454}
 --- !u!64 &124358936
@@ -48529,6 +48538,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CanalMarket_Detail.unity
+  stagedVisualName: CanalMarket_OpenDetached_Random_02
   silhouetteRenderers:
   - {fileID: 500912053}
 --- !u!64 &147044291
@@ -48893,6 +48903,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_EasternPort_Detail.unity
+  stagedVisualName: EasternPort_two_bedroom_garage_house_03
   silhouetteRenderers:
   - {fileID: 725390928}
 --- !u!64 &165835906
@@ -49317,6 +49328,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CanalMarket_Detail.unity
+  stagedVisualName: CanalMarket_garage_apartment_03
   silhouetteRenderers:
   - {fileID: 1492226763}
 --- !u!64 &215092450
@@ -49759,6 +49771,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_LakesideHamlet_Detail.unity
+  stagedVisualName: LakesideHamlet_bungalow_house_03
   silhouetteRenderers:
   - {fileID: 1401303957}
 --- !u!64 &224032319
@@ -50034,6 +50047,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_OldVillage_Detail.unity
+  stagedVisualName: OldVillage_row_three_townhouses_03
   silhouetteRenderers:
   - {fileID: 44381735}
 --- !u!64 &224058722
@@ -50472,6 +50486,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_HighlandObservatory_Detail.unity
+  stagedVisualName: HighlandObservatory_observatory_dome_01
   silhouetteRenderers:
   - {fileID: 1448036330}
 --- !u!64 &228355288
@@ -50545,6 +50560,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_HighlandObservatory_Detail.unity
+  stagedVisualName: HighlandObservatory_OpenDetached_Random_03
   silhouetteRenderers:
   - {fileID: 978706879}
 --- !u!64 &239399755
@@ -50868,6 +50884,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CanalMarket_Detail.unity
+  stagedVisualName: CanalMarket_OpenDetached_Random_03
   silhouetteRenderers:
   - {fileID: 1315377848}
 --- !u!64 &263118657
@@ -51191,6 +51208,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CanalMarket_Detail.unity
+  stagedVisualName: CanalMarket_detached_two_storey_house_02
   silhouetteRenderers:
   - {fileID: 451680872}
 --- !u!64 &288394055
@@ -51710,6 +51728,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ClockTowerTown_Detail.unity
+  stagedVisualName: ClockTowerTown_OpenDetached_08
   silhouetteRenderers:
   - {fileID: 1360425794}
 --- !u!64 &301490488
@@ -52198,6 +52217,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ClockTowerTown_Detail.unity
+  stagedVisualName: ClockTowerTown_bungalow_house_03
   silhouetteRenderers:
   - {fileID: 286177886}
 --- !u!64 &354183820
@@ -52468,6 +52488,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_SoutheastLighthouse_Detail.unity
+  stagedVisualName: SoutheastLighthouse_lighthouse_01
   silhouetteRenderers:
   - {fileID: 516860548}
 --- !u!64 &354703204
@@ -52541,6 +52562,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_SouthernAirfield_Detail.unity
+  stagedVisualName: SouthernAirfield_garage_apartment_03
   silhouetteRenderers:
   - {fileID: 496412177}
 --- !u!64 &356053059
@@ -53360,6 +53382,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_OldVillage_Detail.unity
+  stagedVisualName: OldVillage_OpenDetached_Random_02
   silhouetteRenderers:
   - {fileID: 1598146194}
 --- !u!64 &477087720
@@ -53820,6 +53843,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ValleySettlement_Detail.unity
+  stagedVisualName: ValleySettlement_detached_two_storey_house_03
   silhouetteRenderers:
   - {fileID: 165880726}
 --- !u!64 &481909017
@@ -54165,6 +54189,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_HighlandObservatory_Detail.unity
+  stagedVisualName: HighlandObservatory_garage_apartment_04
   silhouetteRenderers:
   - {fileID: 1836498210}
 --- !u!64 &483898826
@@ -54768,6 +54793,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_EasternPort_Detail.unity
+  stagedVisualName: EasternPort_garage_apartment_02
   silhouetteRenderers:
   - {fileID: 1168543659}
 --- !u!64 &509958178
@@ -55286,6 +55312,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_FreightDistrict_Detail.unity
+  stagedVisualName: FreightDistrict_warehouse_loading_dock_03
   silhouetteRenderers:
   - {fileID: 294271723}
 --- !u!64 &554601305
@@ -55451,6 +55478,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_HighlandObservatory_Detail.unity
+  stagedVisualName: HighlandObservatory_two_bedroom_garage_house_05
   silhouetteRenderers:
   - {fileID: 775308343}
 --- !u!64 &573437920
@@ -55783,6 +55811,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ValleySettlement_Detail.unity
+  stagedVisualName: ValleySettlement_pitched_roof_cottage_02
   silhouetteRenderers:
   - {fileID: 632887514}
 --- !u!64 &617855994
@@ -56138,6 +56167,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_NorthernRidgeTown_Detail.unity
+  stagedVisualName: NorthernRidgeTown_row_three_townhouses_04
   silhouetteRenderers:
   - {fileID: 797608079}
 --- !u!64 &690508415
@@ -56486,6 +56516,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ClockTowerTown_Detail.unity
+  stagedVisualName: ClockTowerTown_OpenDetached_Random_02
   silhouetteRenderers:
   - {fileID: 1195968667}
 --- !u!64 &702365284
@@ -56891,6 +56922,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_LakesideHamlet_Detail.unity
+  stagedVisualName: LakesideHamlet_detached_two_storey_house_05
   silhouetteRenderers:
   - {fileID: 1667665484}
 --- !u!64 &745426309
@@ -57696,6 +57728,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_HighlandObservatory_Detail.unity
+  stagedVisualName: HighlandObservatory_OpenDetached_06
   silhouetteRenderers:
   - {fileID: 1371790068}
 --- !u!64 &813180175
@@ -57906,6 +57939,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_SouthernAirfield_Detail.unity
+  stagedVisualName: SouthernAirfield_Airfield_01
   silhouetteRenderers:
   - {fileID: 1661916957}
 --- !u!64 &828801485
@@ -58071,6 +58105,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CoastalHamlet_Detail.unity
+  stagedVisualName: CoastalHamlet_OpenDetached_Random_03
   silhouetteRenderers:
   - {fileID: 565652483}
 --- !u!64 &843028291
@@ -58416,6 +58451,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_OldVillage_Detail.unity
+  stagedVisualName: OldVillage_OpenDetached_Random_01
   silhouetteRenderers:
   - {fileID: 224298804}
 --- !u!64 &843127677
@@ -58744,6 +58780,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_HighlandObservatory_Detail.unity
+  stagedVisualName: HighlandObservatory_pitched_roof_cottage_02
   silhouetteRenderers:
   - {fileID: 365296242}
 --- !u!64 &874318981
@@ -59191,6 +59228,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_OldVillage_Detail.unity
+  stagedVisualName: OldVillage_a_frame_cabin_04
   silhouetteRenderers:
   - {fileID: 137443204}
 --- !u!64 &901189774
@@ -59454,6 +59492,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_EasternPort_Detail.unity
+  stagedVisualName: EasternPort_a_frame_cabin_05
   silhouetteRenderers:
   - {fileID: 1473382912}
 --- !u!64 &904066000
@@ -59717,6 +59756,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_FreightDistrict_Detail.unity
+  stagedVisualName: FreightDistrict_OpenDetached_Random_03
   silhouetteRenderers:
   - {fileID: 594436741}
 --- !u!64 &915519236
@@ -60085,6 +60125,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_LakesideHamlet_Detail.unity
+  stagedVisualName: LakesideHamlet_OpenDetached_Random_03
   silhouetteRenderers:
   - {fileID: 252311107}
 --- !u!64 &918354007
@@ -60729,6 +60770,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CoastalHamlet_Detail.unity
+  stagedVisualName: CoastalHamlet_OpenDetached_Random_01
   silhouetteRenderers:
   - {fileID: 1990821075}
 --- !u!64 &954374358
@@ -60958,6 +61000,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_ForestLookout_Detail.unity
+  stagedVisualName: ForestLookout_watchtower_01
   silhouetteRenderers:
   - {fileID: 1327105878}
 --- !u!64 &973823073
@@ -61123,6 +61166,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ClockTowerTown_Detail.unity
+  stagedVisualName: ClockTowerTown_detached_two_storey_house_05
   silhouetteRenderers:
   - {fileID: 2016615174}
 --- !u!64 &985125923
@@ -61560,6 +61604,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ValleySettlement_Detail.unity
+  stagedVisualName: ValleySettlement_OpenDetached_Random_02
   silhouetteRenderers:
   - {fileID: 1043037339}
 --- !u!64 &1056434694
@@ -61835,6 +61880,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CoastalHamlet_Detail.unity
+  stagedVisualName: CoastalHamlet_row_three_townhouses_02
   silhouetteRenderers:
   - {fileID: 301372068}
 --- !u!64 &1072797635
@@ -62556,6 +62602,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_OldVillage_Detail.unity
+  stagedVisualName: OldVillage_bungalow_house_05
   silhouetteRenderers:
   - {fileID: 2018114959}
 --- !u!64 &1114223416
@@ -62828,6 +62875,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_NorthernRidgeTown_Detail.unity
+  stagedVisualName: NorthernRidgeTown_two_bedroom_garage_house_03
   silhouetteRenderers:
   - {fileID: 793625454}
 --- !u!64 &1125804635
@@ -63103,6 +63151,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ClockTowerTown_Detail.unity
+  stagedVisualName: ClockTowerTown_TownHall_01
   silhouetteRenderers:
   - {fileID: 898959160}
 --- !u!64 &1135311666
@@ -63756,6 +63805,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_NorthernRidgeTown_Detail.unity
+  stagedVisualName: NorthernRidgeTown_a_frame_cabin_05
   silhouetteRenderers:
   - {fileID: 1230632788}
 --- !u!64 &1183139789
@@ -64111,6 +64161,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_EasternPort_Detail.unity
+  stagedVisualName: EasternPort_OpenDetached_Random_02
   silhouetteRenderers:
   - {fileID: 1281940095}
 --- !u!64 &1225095918
@@ -64475,6 +64526,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CoastalHamlet_Detail.unity
+  stagedVisualName: CoastalHamlet_pitched_roof_cottage_05
   silhouetteRenderers:
   - {fileID: 344555963}
 --- !u!64 &1231265453
@@ -64739,6 +64791,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_FreightDistrict_Detail.unity
+  stagedVisualName: FreightDistrict_ParcelDepot_01
   silhouetteRenderers:
   - {fileID: 472364948}
 --- !u!64 &1235667838
@@ -64812,6 +64865,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ValleySettlement_Detail.unity
+  stagedVisualName: ValleySettlement_garage_apartment_04
   silhouetteRenderers:
   - {fileID: 442792884}
 --- !u!64 &1242131543
@@ -65234,6 +65288,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_HighlandObservatory_Detail.unity
+  stagedVisualName: HighlandObservatory_OpenDetached_Random_02
   silhouetteRenderers:
   - {fileID: 2114663938}
 --- !u!64 &1256548332
@@ -65564,6 +65619,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ValleySettlement_Detail.unity
+  stagedVisualName: ValleySettlement_two_bedroom_garage_house_05
   silhouetteRenderers:
   - {fileID: 1943412720}
 --- !u!64 &1256977565
@@ -65837,6 +65893,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_SouthernAirfield_Detail.unity
+  stagedVisualName: SouthernAirfield_warehouse_loading_dock_02
   silhouetteRenderers:
   - {fileID: 872566356}
 --- !u!64 &1266726589
@@ -65908,6 +65965,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_EasternPort_Detail.unity
+  stagedVisualName: EasternPort_Harbour_01
   silhouetteRenderers:
   - {fileID: 1361322877}
 --- !u!64 &1275061423
@@ -66073,6 +66131,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_HighlandObservatory_Detail.unity
+  stagedVisualName: HighlandObservatory_detached_two_storey_house_03
   silhouetteRenderers:
   - {fileID: 6049158}
 --- !u!64 &1292030288
@@ -66441,6 +66500,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_LakesideHamlet_Detail.unity
+  stagedVisualName: LakesideHamlet_OpenDetached_Random_01
   silhouetteRenderers:
   - {fileID: 477705861}
 --- !u!64 &1297482499
@@ -66960,6 +67020,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ClockTowerTown_Detail.unity
+  stagedVisualName: ClockTowerTown_garage_apartment_06
   silhouetteRenderers:
   - {fileID: 488199915}
 --- !u!64 &1337617849
@@ -67479,6 +67540,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_NorthernRidgeTown_Detail.unity
+  stagedVisualName: NorthernRidgeTown_OpenDetached_Random_02
   silhouetteRenderers:
   - {fileID: 1854151061}
 --- !u!64 &1364440770
@@ -67710,6 +67772,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ClockTowerTown_Detail.unity
+  stagedVisualName: ClockTowerTown_a_frame_cabin_02
   silhouetteRenderers:
   - {fileID: 189813202}
 --- !u!64 &1370327816
@@ -68065,6 +68128,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CoastalHamlet_Detail.unity
+  stagedVisualName: CoastalHamlet_a_frame_cabin_03
   silhouetteRenderers:
   - {fileID: 117635307}
 --- !u!64 &1380036720
@@ -68420,6 +68484,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_NorthernRidgeTown_Detail.unity
+  stagedVisualName: NorthernRidgeTown_garage_apartment_02
   silhouetteRenderers:
   - {fileID: 951016536}
 --- !u!64 &1409237648
@@ -68770,6 +68835,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CanalMarket_Detail.unity
+  stagedVisualName: CanalMarket_row_three_townhouses_05
   silhouetteRenderers:
   - {fileID: 1082716318}
 --- !u!64 &1432363773
@@ -69306,6 +69372,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_LakesideHamlet_Detail.unity
+  stagedVisualName: LakesideHamlet_pitched_roof_cottage_01
   silhouetteRenderers:
   - {fileID: 149408590}
 --- !u!64 &1456650237
@@ -69753,6 +69820,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_EasternPort_Detail.unity
+  stagedVisualName: EasternPort_OpenDetached_Random_03
   silhouetteRenderers:
   - {fileID: 397420908}
 --- !u!64 &1498114115
@@ -70119,6 +70187,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CanalMarket_Detail.unity
+  stagedVisualName: CanalMarket_CanalTown_01
   silhouetteRenderers:
   - {fileID: 1157837939}
 --- !u!64 &1504410877
@@ -70284,6 +70353,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_FreightDistrict_Detail.unity
+  stagedVisualName: FreightDistrict_garage_apartment_04
   silhouetteRenderers:
   - {fileID: 73185831}
 --- !u!64 &1509468048
@@ -70611,6 +70681,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_LakesideHamlet_Detail.unity
+  stagedVisualName: LakesideHamlet_OpenDetached_Random_02
   silhouetteRenderers:
   - {fileID: 1682529004}
 --- !u!64 &1552050351
@@ -70821,6 +70892,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_FreightDistrict_Detail.unity
+  stagedVisualName: FreightDistrict_warehouse_loading_dock_02
   silhouetteRenderers:
   - {fileID: 1088585922}
 --- !u!64 &1555731361
@@ -70894,6 +70966,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_EasternPort_Detail.unity
+  stagedVisualName: EasternPort_OpenDetached_Random_01
   silhouetteRenderers:
   - {fileID: 1609097690}
 --- !u!64 &1575197456
@@ -71169,6 +71242,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ClockTowerTown_Detail.unity
+  stagedVisualName: ClockTowerTown_OpenDetached_Random_01
   silhouetteRenderers:
   - {fileID: 517042505}
 --- !u!64 &1578415582
@@ -71499,6 +71573,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_NorthernRidgeTown_Detail.unity
+  stagedVisualName: NorthernRidgeTown_garage_apartment_06
   silhouetteRenderers:
   - {fileID: 837484968}
 --- !u!64 &1597711358
@@ -71918,6 +71993,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CoastalHamlet_Detail.unity
+  stagedVisualName: CoastalHamlet_bungalow_house_04
   silhouetteRenderers:
   - {fileID: 1943405661}
 --- !u!64 &1600012021
@@ -72193,6 +72269,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CanalMarket_Detail.unity
+  stagedVisualName: CanalMarket_two_bedroom_garage_house_04
   silhouetteRenderers:
   - {fileID: 340807438}
 --- !u!64 &1601865133
@@ -72617,6 +72694,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ValleySettlement_Detail.unity
+  stagedVisualName: ValleySettlement_row_three_townhouses_01
   silhouetteRenderers:
   - {fileID: 884786044}
 --- !u!64 &1654344981
@@ -73437,6 +73515,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ValleySettlement_Detail.unity
+  stagedVisualName: ValleySettlement_OpenDetached_07
   silhouetteRenderers:
   - {fileID: 1684914325}
 --- !u!64 &1707842034
@@ -73668,6 +73747,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_NorthernRidgeTown_Detail.unity
+  stagedVisualName: NorthernRidgeTown_OpenDetached_Random_03
   silhouetteRenderers:
   - {fileID: 1442776323}
 --- !u!64 &1719912428
@@ -73899,6 +73979,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_FreightDistrict_Detail.unity
+  stagedVisualName: FreightDistrict_OpenDetached_Random_02
   silhouetteRenderers:
   - {fileID: 1785572640}
 --- !u!64 &1747140616
@@ -74171,6 +74252,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ValleySettlement_Detail.unity
+  stagedVisualName: ValleySettlement_OpenDetached_Random_03
   silhouetteRenderers:
   - {fileID: 1077935232}
 --- !u!64 &1769809377
@@ -74443,6 +74525,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_OldVillage_Detail.unity
+  stagedVisualName: OldVillage_OpenDetached_Random_03
   silhouetteRenderers:
   - {fileID: 2029857723}
 --- !u!64 &1774902609
@@ -74718,6 +74801,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_LakesideHamlet_Detail.unity
+  stagedVisualName: LakesideHamlet_a_frame_cabin_02
   silhouetteRenderers:
   - {fileID: 1094580128}
 --- !u!64 &1780442938
@@ -75073,6 +75157,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ClockTowerTown_Detail.unity
+  stagedVisualName: ClockTowerTown_OpenDetached_Random_03
   silhouetteRenderers:
   - {fileID: 934285678}
 --- !u!64 &1804952071
@@ -75348,6 +75433,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_EasternPort_Detail.unity
+  stagedVisualName: EasternPort_row_three_townhouses_04
   silhouetteRenderers:
   - {fileID: 765207178}
 --- !u!64 &1818685384
@@ -75880,6 +75966,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CoastalHamlet_Detail.unity
+  stagedVisualName: CoastalHamlet_OpenDetached_Random_02
   silhouetteRenderers:
   - {fileID: 1506718017}
 --- !u!64 &1852209723
@@ -76340,6 +76427,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_CoastalHamlet_Detail.unity
+  stagedVisualName: CoastalHamlet_bungalow_house_01
   silhouetteRenderers:
   - {fileID: 799339881}
 --- !u!64 &1882843689
@@ -76612,6 +76700,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ClockTowerTown_Detail.unity
+  stagedVisualName: ClockTowerTown_pitched_roof_cottage_04
   silhouetteRenderers:
   - {fileID: 1842246531}
 --- !u!64 &1904571478
@@ -76873,6 +76962,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_OldVillage_Detail.unity
+  stagedVisualName: OldVillage_HanokVillage_01
   silhouetteRenderers:
   - {fileID: 718734864}
 --- !u!64 &1908184625
@@ -77130,6 +77220,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_FreightDistrict_Detail.unity
+  stagedVisualName: FreightDistrict_two_bedroom_garage_house_05
   silhouetteRenderers:
   - {fileID: 68785273}
 --- !u!64 &1984487324
@@ -77370,6 +77461,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_HighlandObservatory_Detail.unity
+  stagedVisualName: HighlandObservatory_OpenDetached_Random_01
   silhouetteRenderers:
   - {fileID: 1604861699}
 --- !u!64 &1985960210
@@ -78013,6 +78105,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ValleySettlement_Detail.unity
+  stagedVisualName: ValleySettlement_garage_apartment_06
   silhouetteRenderers:
   - {fileID: 1167243694}
 --- !u!64 &2041913622
@@ -78731,6 +78824,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkFallbackVisibility
   chunkScenePath: Assets/AarisWorld/Scenes/Chunks/Aaris_District_ClockTowerTown_Detail.unity
+  stagedVisualName: ClockTowerTown_OpenDetached_07
   silhouetteRenderers:
   - {fileID: 70672646}
 --- !u!64 &2138551863
@@ -78913,6 +79007,2920 @@ MonoBehaviour:
   - center: {x: -1.9466498, y: 1.1999998, z: -9.360001}
     size: {x: 0.2, y: 2.65, z: 0.2}
     rotation: {x: 0, y: 0, z: 0, w: 1}
+--- !u!1 &5816196
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 5816197}
+  m_Layer: 0
+  m_Name: Region 1 2
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &5816197
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5816196}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1915639518}
+  - {fileID: 512911541}
+  m_Father: {fileID: 265832838}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &60626755
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 60626756}
+  m_Layer: 0
+  m_Name: Region 1 0
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &60626756
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 60626755}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1477694213}
+  - {fileID: 1119289618}
+  m_Father: {fileID: 265832838}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &86131148
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 86131149}
+  m_Layer: 0
+  m_Name: Region 1 1
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &86131149
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 86131148}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1078158048}
+  - {fileID: 1079725240}
+  - {fileID: 1291930220}
+  m_Father: {fileID: 265832838}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &265832837
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 265832838}
+  m_Layer: 0
+  m_Name: Aaris Baked District HLOD
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &265832838
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 265832837}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1256821942}
+  - {fileID: 751816981}
+  - {fileID: 630593216}
+  - {fileID: 598003305}
+  - {fileID: 848995686}
+  - {fileID: 2021926959}
+  - {fileID: 452500233}
+  - {fileID: 282383202}
+  - {fileID: 674122731}
+  - {fileID: 60626756}
+  - {fileID: 86131149}
+  - {fileID: 5816197}
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &282383201
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 282383202}
+  m_Layer: 0
+  m_Name: Region 0 2
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &282383202
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 282383201}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1731624177}
+  - {fileID: 1130522276}
+  m_Father: {fileID: 265832838}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &285867838
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 285867839}
+  - component: {fileID: 285867842}
+  - component: {fileID: 285867841}
+  - component: {fileID: 285867840}
+  m_Layer: 0
+  m_Name: DistrictHlod_02
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &285867839
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 285867838}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -50, y: 0, z: 650}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 1256821942}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &285867840
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 285867838}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 285867841}
+  members:
+  - {fileID: 124358935}
+  - {fileID: 263118656}
+  - {fileID: 215092449}
+  - {fileID: 1432363772}
+--- !u!23 &285867841
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 285867838}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &285867842
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 285867838}
+  m_Mesh: {fileID: 4300000, guid: d4bcb3b2f5ceec8678e6d1a9a95f40e3, type: 2}
+--- !u!1 &300813678
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 300813679}
+  - component: {fileID: 300813682}
+  - component: {fileID: 300813681}
+  - component: {fileID: 300813680}
+  m_Layer: 0
+  m_Name: DistrictHlod_08
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &300813679
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 300813678}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 550, y: 0, z: -250}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 848995686}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &300813680
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 300813678}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 300813681}
+  members:
+  - {fileID: 52153433}
+  - {fileID: 1747140615}
+--- !u!23 &300813681
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 300813678}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &300813682
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 300813678}
+  m_Mesh: {fileID: 4300000, guid: 4dddbbaaba61934239d9664031109679, type: 2}
+--- !u!1 &346426077
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 346426078}
+  - component: {fileID: 346426081}
+  - component: {fileID: 346426080}
+  - component: {fileID: 346426079}
+  m_Layer: 0
+  m_Name: DistrictHlod_15
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &346426078
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 346426077}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 350, y: 0, z: 650}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 674122731}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &346426079
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 346426077}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 346426080}
+  members:
+  - {fileID: 1183139788}
+  - {fileID: 1597711357}
+  - {fileID: 1125804634}
+--- !u!23 &346426080
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 346426077}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 79990957b477a91b096f2b6d27bb5a74, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &346426081
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 346426077}
+  m_Mesh: {fileID: 4300000, guid: 90c6131fd88134353b91b28b77369cb1, type: 2}
+--- !u!1 &452500232
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 452500233}
+  m_Layer: 0
+  m_Name: Region 4 0
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &452500233
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 452500232}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1258273675}
+  m_Father: {fileID: 265832838}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &512911540
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 512911541}
+  - component: {fileID: 512911544}
+  - component: {fileID: 512911543}
+  - component: {fileID: 512911542}
+  m_Layer: 0
+  m_Name: DistrictHlod_22
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &512911541
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 512911540}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -350, y: 0, z: -150}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 5816197}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &512911542
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 512911540}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 512911543}
+  members:
+  - {fileID: 1769809376}
+  - {fileID: 481909016}
+--- !u!23 &512911543
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 512911540}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &512911544
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 512911540}
+  m_Mesh: {fileID: 4300000, guid: dfa1466a370c09ea2b68982361f2155f, type: 2}
+--- !u!1 &598003304
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 598003305}
+  m_Layer: 0
+  m_Name: Region 4 3
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &598003305
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 598003304}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1803959873}
+  m_Father: {fileID: 265832838}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &630593215
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 630593216}
+  m_Layer: 0
+  m_Name: Region 4 4
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &630593216
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 630593215}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1119891984}
+  m_Father: {fileID: 265832838}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &674122730
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 674122731}
+  m_Layer: 0
+  m_Name: Region 3 4
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &674122731
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 674122730}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1851993810}
+  - {fileID: 346426078}
+  m_Father: {fileID: 265832838}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &751816980
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 751816981}
+  m_Layer: 0
+  m_Name: Region 3 3
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &751816981
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 751816980}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 964238187}
+  - {fileID: 2062163571}
+  - {fileID: 2134399092}
+  m_Father: {fileID: 265832838}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &848995685
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 848995686}
+  m_Layer: 0
+  m_Name: Region 3 1
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &848995686
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 848995685}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 300813679}
+  - {fileID: 1326514016}
+  m_Father: {fileID: 265832838}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &964238186
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 964238187}
+  - component: {fileID: 964238190}
+  - component: {fileID: 964238189}
+  - component: {fileID: 964238188}
+  m_Layer: 0
+  m_Name: DistrictHlod_03
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &964238187
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 964238186}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 250, y: 0, z: 250}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 751816981}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &964238188
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 964238186}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 964238189}
+  members:
+  - {fileID: 1578415581}
+  - {fileID: 1370327815}
+--- !u!23 &964238189
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 964238186}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  - {fileID: 2100000, guid: 79990957b477a91b096f2b6d27bb5a74, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &964238190
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 964238186}
+  m_Mesh: {fileID: 4300000, guid: 32bd21e4c476fe0b89c528dfea07e111, type: 2}
+--- !u!1 &1002076899
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1002076900}
+  - component: {fileID: 1002076903}
+  - component: {fileID: 1002076902}
+  - component: {fileID: 1002076901}
+  m_Layer: 0
+  m_Name: DistrictHlod_01
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1002076900
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1002076899}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -150, y: 0, z: 650}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 1256821942}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1002076901
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1002076899}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1002076902}
+  members:
+  - {fileID: 1504410876}
+  - {fileID: 147044290}
+  - {fileID: 288394054}
+  - {fileID: 1601865132}
+--- !u!23 &1002076902
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1002076899}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 5c46b83582e05efeb493824cc6da5d26, type: 2}
+  - {fileID: 2100000, guid: cd253a8ad0c25605a5476f8c0d8b41d4, type: 2}
+  - {fileID: 2100000, guid: dde3dc8a32ba55efbd74ee006375e492, type: 2}
+  - {fileID: 2100000, guid: c833256bd83952919eb41713214c5be2, type: 2}
+  - {fileID: 2100000, guid: 23ecd5f62d68504093e71d9a953229db, type: 2}
+  - {fileID: 2100000, guid: 5c92ffb46a4c55038e00dc16391d1de5, type: 2}
+  - {fileID: 2100000, guid: 41cc75d363025bed9717a77ed4ebdb1e, type: 2}
+  - {fileID: 2100000, guid: 1dc5e975048e5fb9b11087187157864c, type: 2}
+  - {fileID: 2100000, guid: 2d33552d2770593b95651dd7fc5534e2, type: 2}
+  - {fileID: 2100000, guid: 805bf7a433e655a299df0872774cdce1, type: 2}
+  - {fileID: 2100000, guid: d6c90a8ff26553f2a438596c1becca57, type: 2}
+  - {fileID: 2100000, guid: 20727fd6eee05fa2a0a703317f32d82d, type: 2}
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1002076903
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1002076899}
+  m_Mesh: {fileID: 4300000, guid: 253f4cca763b77abe88f8356c32fab1d, type: 2}
+--- !u!1 &1078158047
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1078158048}
+  - component: {fileID: 1078158051}
+  - component: {fileID: 1078158050}
+  - component: {fileID: 1078158049}
+  m_Layer: 0
+  m_Name: DistrictHlod_17
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1078158048
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1078158047}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -550, y: 0, z: -550}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 86131149}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1078158049
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1078158047}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1078158050}
+  members:
+  - {fileID: 1908184624}
+  - {fileID: 477087719}
+  - {fileID: 31984650}
+--- !u!23 &1078158050
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1078158047}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 077ff9e3ab1e57159b6f25f9ed220cdd, type: 2}
+  - {fileID: 2100000, guid: 02f8ddadbef25594b657fafe9a68a8eb, type: 2}
+  - {fileID: 2100000, guid: 65fe0253e4165bcfac6e9f96c238fd7d, type: 2}
+  - {fileID: 2100000, guid: 958d63dec0155486bfe5b68320f8ee11, type: 2}
+  - {fileID: 2100000, guid: c2c20ac0cb9058e9890a9459b310da6d, type: 2}
+  - {fileID: 2100000, guid: 1b74fbb55d0052a4a9272199578513dd, type: 2}
+  - {fileID: 2100000, guid: b854ede6c4025be79448d1b818e43667, type: 2}
+  - {fileID: 2100000, guid: 6bd9e5c374d55196a20f8588a8a43144, type: 2}
+  - {fileID: 2100000, guid: 3c0aad7d321b54eb8df23e39646eb7bc, type: 2}
+  - {fileID: 2100000, guid: 43d897c3e44b5b64bf63e9ee791e6695, type: 2}
+  - {fileID: 2100000, guid: 9c068e16f91855db8abf910ab9df48fb, type: 2}
+  - {fileID: 2100000, guid: a97dea6659295cbd95e02c7e323dbb6b, type: 2}
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1078158051
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1078158047}
+  m_Mesh: {fileID: 4300000, guid: 6e06d25e69ab80f14b9e88123bedfded, type: 2}
+--- !u!1 &1079725239
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1079725240}
+  - component: {fileID: 1079725243}
+  - component: {fileID: 1079725242}
+  - component: {fileID: 1079725241}
+  m_Layer: 0
+  m_Name: DistrictHlod_19
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1079725240
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1079725239}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -450, y: 0, z: -250}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 86131149}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1079725241
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1079725239}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1079725242}
+  members:
+  - {fileID: 29866888}
+  - {fileID: 1242131542}
+  - {fileID: 2041913621}
+--- !u!23 &1079725242
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1079725239}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 3e0fd2a54b7c488d2a995e573495bdcf, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1079725243
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1079725239}
+  m_Mesh: {fileID: 4300000, guid: c5bfe234790bb5abd9135eaf6ff858c8, type: 2}
+--- !u!1 &1119289617
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1119289618}
+  - component: {fileID: 1119289621}
+  - component: {fileID: 1119289620}
+  - component: {fileID: 1119289619}
+  m_Layer: 0
+  m_Name: DistrictHlod_18
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1119289618
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1119289617}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -450, y: 0, z: -650}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 60626756}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1119289619
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1119289617}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1119289620}
+  members:
+  - {fileID: 1774902608}
+  - {fileID: 1114223415}
+--- !u!23 &1119289620
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1119289617}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1119289621
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1119289617}
+  m_Mesh: {fileID: 4300000, guid: 53bb4ccc0c67088eea989ce49a134b8e, type: 2}
+--- !u!1 &1119891983
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1119891984}
+  - component: {fileID: 1119891987}
+  - component: {fileID: 1119891986}
+  - component: {fileID: 1119891985}
+  m_Layer: 0
+  m_Name: DistrictHlod_06
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1119891984
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1119891983}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 650, y: 0, z: 650}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 630593216}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1119891985
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1119891983}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1119891986}
+  members:
+  - {fileID: 954374357}
+  - {fileID: 1852209722}
+  - {fileID: 843028290}
+  - {fileID: 1380036719}
+  - {fileID: 1882843688}
+  - {fileID: 1600012020}
+  - {fileID: 1231265452}
+  - {fileID: 1072797634}
+--- !u!23 &1119891986
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1119891983}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  - {fileID: 2100000, guid: 79990957b477a91b096f2b6d27bb5a74, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1119891987
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1119891983}
+  m_Mesh: {fileID: 4300000, guid: 40b0ef9143986779186f0ded90748966, type: 2}
+--- !u!1 &1130522275
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1130522276}
+  - component: {fileID: 1130522279}
+  - component: {fileID: 1130522278}
+  - component: {fileID: 1130522277}
+  m_Layer: 0
+  m_Name: DistrictHlod_13
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1130522276
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1130522275}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -650, y: 0, z: 50}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 282383202}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1130522277
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1130522275}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1130522278}
+  members:
+  - {fileID: 224032318}
+  - {fileID: 745426308}
+--- !u!23 &1130522278
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1130522275}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1130522279
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1130522275}
+  m_Mesh: {fileID: 4300000, guid: 56a85d3a5cc4dc2259b183a121aefc12, type: 2}
+--- !u!1 &1256821941
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1256821942}
+  m_Layer: 0
+  m_Name: Region 2 4
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1256821942
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1256821941}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1002076900}
+  - {fileID: 285867839}
+  m_Father: {fileID: 265832838}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &1258273674
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1258273675}
+  - component: {fileID: 1258273678}
+  - component: {fileID: 1258273677}
+  - component: {fileID: 1258273676}
+  m_Layer: 0
+  m_Name: DistrictHlod_11
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1258273675
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1258273674}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 650, y: 0, z: -650}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 452500233}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1258273676
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1258273674}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1258273677}
+  members:
+  - {fileID: 1292030287}
+  - {fileID: 573437919}
+--- !u!23 &1258273677
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1258273674}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1258273678
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1258273674}
+  m_Mesh: {fileID: 4300000, guid: 548c3ab7be58bb445a2ac477474fa875, type: 2}
+--- !u!1 &1291930219
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1291930220}
+  - component: {fileID: 1291930223}
+  - component: {fileID: 1291930222}
+  - component: {fileID: 1291930221}
+  m_Layer: 0
+  m_Name: DistrictHlod_21
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1291930220
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1291930219}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -350, y: 0, z: -250}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 86131149}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1291930221
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1291930219}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1291930222}
+  members:
+  - {fileID: 1707842033}
+  - {fileID: 1256977564}
+--- !u!23 &1291930222
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1291930219}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1291930223
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1291930219}
+  m_Mesh: {fileID: 4300000, guid: 70b9fce9276c6321a9fc6d8f573676d2, type: 2}
+--- !u!1 &1316861275
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1316861276}
+  - component: {fileID: 1316861279}
+  - component: {fileID: 1316861278}
+  - component: {fileID: 1316861277}
+  m_Layer: 0
+  m_Name: DistrictHlod_09
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1316861276
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1316861275}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 550, y: 0, z: -650}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 2021926959}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1316861277
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1316861275}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1316861278}
+  members:
+  - {fileID: 813180174}
+  - {fileID: 1256548331}
+  - {fileID: 483898825}
+  - {fileID: 228355287}
+  - {fileID: 874318980}
+--- !u!23 &1316861278
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1316861275}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 3e0fd2a54b7c488d2a995e573495bdcf, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 7ff76234f45552ec8508251af3c02393, type: 2}
+  - {fileID: 2100000, guid: 317caf6e502a5477ae759f07f5457078, type: 2}
+  - {fileID: 2100000, guid: 31d54d5a39a55b8f93b318df3de834cd, type: 2}
+  - {fileID: 2100000, guid: cb918feb75035dcbba64250cbc7267e3, type: 2}
+  - {fileID: 2100000, guid: 1b606524d0e95b62acdf77db4e4b4669, type: 2}
+  - {fileID: 2100000, guid: a4930d24b48f54fa9556e0156ae70226, type: 2}
+  - {fileID: 2100000, guid: 26c371c658af5aa1b942aaea46ba5b57, type: 2}
+  - {fileID: 2100000, guid: c120e854a65d59bfa836789d7f6bb33e, type: 2}
+  - {fileID: 2100000, guid: caec358bfbb15d00aa4c88c8922d1f0c, type: 2}
+  - {fileID: 2100000, guid: b363ab17b207508f87c142d600a0b65a, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1316861279
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1316861275}
+  m_Mesh: {fileID: 4300000, guid: 13e1289e4b54ed890978a7f51261e4c3, type: 2}
+--- !u!1 &1326514015
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1326514016}
+  - component: {fileID: 1326514019}
+  - component: {fileID: 1326514018}
+  - component: {fileID: 1326514017}
+  m_Layer: 0
+  m_Name: DistrictHlod_10
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1326514016
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1326514015}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 550, y: 0, z: -550}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 848995686}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1326514017
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1326514015}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1326514018}
+  members:
+  - {fileID: 1985960209}
+  - {fileID: 239399754}
+--- !u!23 &1326514018
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1326514015}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1326514019
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1326514015}
+  m_Mesh: {fileID: 4300000, guid: 57feb6e102afc482ca6825b063c6ed90, type: 2}
+--- !u!1 &1477694212
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1477694213}
+  - component: {fileID: 1477694216}
+  - component: {fileID: 1477694215}
+  - component: {fileID: 1477694214}
+  m_Layer: 0
+  m_Name: DistrictHlod_16
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1477694213
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1477694212}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -550, y: 0, z: -650}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 60626756}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1477694214
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1477694212}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1477694215}
+  members:
+  - {fileID: 901189773}
+  - {fileID: 22519172}
+--- !u!23 &1477694215
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1477694212}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 79990957b477a91b096f2b6d27bb5a74, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1477694216
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1477694212}
+  m_Mesh: {fileID: 4300000, guid: 1a8894336cca33d5ab7e0d1d5c90e13d, type: 2}
+--- !u!1 &1731624176
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1731624177}
+  - component: {fileID: 1731624180}
+  - component: {fileID: 1731624179}
+  - component: {fileID: 1731624178}
+  m_Layer: 0
+  m_Name: DistrictHlod_12
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1731624177
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1731624176}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -750, y: 0, z: 50}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 282383202}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1731624178
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1731624176}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1731624179}
+  members:
+  - {fileID: 1297482498}
+  - {fileID: 1552050350}
+  - {fileID: 918354006}
+  - {fileID: 1780442937}
+  - {fileID: 1456650236}
+  - {fileID: 80079265}
+--- !u!23 &1731624179
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1731624176}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  - {fileID: 2100000, guid: 3e0fd2a54b7c488d2a995e573495bdcf, type: 2}
+  - {fileID: 2100000, guid: 79990957b477a91b096f2b6d27bb5a74, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1731624180
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1731624176}
+  m_Mesh: {fileID: 4300000, guid: 2b8099b5eabb92078b4e55f0f9df35ff, type: 2}
+--- !u!1 &1803959872
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1803959873}
+  - component: {fileID: 1803959876}
+  - component: {fileID: 1803959875}
+  - component: {fileID: 1803959874}
+  m_Layer: 0
+  m_Name: DistrictHlod_07
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1803959873
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1803959872}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 850, y: 0, z: 350}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 598003305}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1803959874
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1803959872}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1803959875}
+  members:
+  - {fileID: 1275061422}
+  - {fileID: 1575197455}
+  - {fileID: 904065999}
+  - {fileID: 165835905}
+--- !u!23 &1803959875
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1803959872}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 09a6d1d4d3d9588792cf8d86eca3b596, type: 2}
+  - {fileID: 2100000, guid: 075064f8deb75982bb3ea0cf711deda2, type: 2}
+  - {fileID: 2100000, guid: d0bd02763ca0556ba870d15a82a7e33d, type: 2}
+  - {fileID: 2100000, guid: c8e430003a115f4aa9b98bf5787a7b92, type: 2}
+  - {fileID: 2100000, guid: 1df19a7b55865d1598ae126d308d4761, type: 2}
+  - {fileID: 2100000, guid: 667529b28ed25952a348a8da883745d4, type: 2}
+  - {fileID: 2100000, guid: 88e7fc256f415b67bf1f7af3bf2f1deb, type: 2}
+  - {fileID: 2100000, guid: b9badaedffd65e2b94f88ceab7112be5, type: 2}
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  - {fileID: 2100000, guid: 79990957b477a91b096f2b6d27bb5a74, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1803959876
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1803959872}
+  m_Mesh: {fileID: 4300000, guid: 33f0d5b58e50ed4b6b40f53bb052a53c, type: 2}
+--- !u!1 &1851993809
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1851993810}
+  - component: {fileID: 1851993813}
+  - component: {fileID: 1851993812}
+  - component: {fileID: 1851993811}
+  m_Layer: 0
+  m_Name: DistrictHlod_14
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1851993810
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1851993809}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 250, y: 0, z: 650}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 674122731}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1851993811
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1851993809}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1851993812}
+  members:
+  - {fileID: 104931931}
+  - {fileID: 1364440769}
+  - {fileID: 45112724}
+  - {fileID: 1409237647}
+  - {fileID: 690508414}
+--- !u!23 &1851993812
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1851993809}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1851993813
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1851993809}
+  m_Mesh: {fileID: 4300000, guid: c27df72681b4543a2a0f3def38c04080, type: 2}
+--- !u!1 &1915639517
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1915639518}
+  - component: {fileID: 1915639521}
+  - component: {fileID: 1915639520}
+  - component: {fileID: 1915639519}
+  m_Layer: 0
+  m_Name: DistrictHlod_20
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1915639518
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1915639517}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -450, y: 0, z: -150}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 5816197}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1915639519
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1915639517}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 1915639520}
+  members:
+  - {fileID: 1056434693}
+  - {fileID: 617855993}
+  - {fileID: 1654344980}
+--- !u!23 &1915639520
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1915639517}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &1915639521
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1915639517}
+  m_Mesh: {fileID: 4300000, guid: ddd0cda1eae00f1d5ad00b9ea5bfb4c6, type: 2}
+--- !u!1 &2021926958
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 2021926959}
+  m_Layer: 0
+  m_Name: Region 3 0
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &2021926959
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2021926958}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 1316861276}
+  m_Father: {fileID: 265832838}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &2062163570
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 2062163571}
+  - component: {fileID: 2062163574}
+  - component: {fileID: 2062163573}
+  - component: {fileID: 2062163572}
+  m_Layer: 0
+  m_Name: DistrictHlod_04
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &2062163571
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2062163570}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 350, y: 0, z: 250}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 751816981}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &2062163572
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2062163570}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 2062163573}
+  members:
+  - {fileID: 2138551862}
+  - {fileID: 301490487}
+  - {fileID: 1135311665}
+--- !u!23 &2062163573
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2062163570}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  - {fileID: 2100000, guid: 3e0fd2a54b7c488d2a995e573495bdcf, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &2062163574
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2062163570}
+  m_Mesh: {fileID: 4300000, guid: dab72b52b5417fa2fa49ccc5982febd0, type: 2}
+--- !u!1 &2134399091
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 2134399092}
+  - component: {fileID: 2134399095}
+  - component: {fileID: 2134399094}
+  - component: {fileID: 2134399093}
+  m_Layer: 0
+  m_Name: DistrictHlod_05
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &2134399092
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2134399091}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 450, y: 0, z: 250}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 751816981}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &2134399093
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2134399091}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c2a532e3b0244461bde18ed046ec2646, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisChunkHlodGroup
+  proxy: {fileID: 2134399094}
+  members:
+  - {fileID: 1804952070}
+  - {fileID: 354183819}
+--- !u!23 &2134399094
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2134399091}
+  m_Enabled: 0
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 4d52d6074c99ee56dbf0a5869f249693, type: 2}
+  - {fileID: 2100000, guid: 61dbd97180689c7d58b4847c024d95e7, type: 2}
+  - {fileID: 2100000, guid: 151f720bd567f05d39093ca0c664d082, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!33 &2134399095
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2134399091}
+  m_Mesh: {fileID: 4300000, guid: f86b18534672ca5858c61b05023358e1, type: 2}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -78924,3 +81932,4 @@ SceneRoots:
   - {fileID: 201697}
   - {fileID: 400001}
   - {fileID: 401393}
+  - {fileID: 265832838}

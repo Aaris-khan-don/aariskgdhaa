@@ -337,7 +337,8 @@ namespace Aaris.MapReview.Editor
             Check(buildSceneMatches == 1, "additive-scene-build-configuration");
 
             Scene cell = EditorSceneManager.OpenScene(ChunkPath, OpenSceneMode.Additive);
-            GameObject originalTower = GameObject.Find("ForestLookout_watchtower_01");
+            GameObject originalTower = Array.Find(cell.GetRootGameObjects(),
+                root => root.name == "ForestLookout_watchtower_01");
             Check(cell.IsValid() && cell.isLoaded && originalTower != null &&
                   originalTower.scene == cell && originalTower.transform.parent == null,
                   "authored-tower-not-in-cell");

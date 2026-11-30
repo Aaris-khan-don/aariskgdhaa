@@ -370,6 +370,7 @@ namespace Aaris.MapReview.Editor
                 Scene authored = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
                 foreach (GameObject root in authored.GetRootGameObjects())
                 {
+                    if (root.TryGetComponent<AarisChunkVisualStage>(out _)) continue;
                     var lod = root.GetComponent<LODGroup>();
                     Check(lod != null && root.GetComponent<MeshCollider>() == null,
                           "authored-lod-or-collision-" + root.name);

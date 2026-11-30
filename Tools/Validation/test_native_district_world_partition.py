@@ -133,8 +133,11 @@ class NativeDistrictPartitionTests(unittest.TestCase):
                 self.assertTrue(persistent)
                 path = CHUNKS / f"Aaris_District_{name}_Detail.unity"
                 cell = WorldScene(path.read_text())
-                self.assertEqual(len(cell.names), 3 * len(persistent))
-                for root in (x for x in cell.names if cell.parent_go[x] is None):
+                stage = cell.find_unique("Aaris Staged Visuals")
+                self.assertIsNotNone(stage)
+                self.assertEqual(cell.component_types[stage], {114})
+                self.assertEqual(len(cell.names), 3 * len(persistent) + 1)
+                for root in (x for x in cell.names if cell.parent_go[x] is None and x != stage):
                     self.assertEqual(cell.component_types[root], {33, 23, 205})
                     self.assertEqual(len(cell.descendants(root)), 3)
                 meta = (path.parent / (path.name + ".meta"))

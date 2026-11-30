@@ -395,6 +395,8 @@ namespace Aaris.MapReview
             if (muzzleLight != null) muzzleLight.enabled = true;
         }
 
+        internal static Material SharedCasingWarmupMaterial(bool shotgun) => CasingMaterial(shotgun);
+
         private static Material CasingMaterial(bool shotgun)
         {
             Material cached = shotgun ? sharedShotgunShellMaterial : sharedBrassMaterial;
@@ -1069,6 +1071,10 @@ namespace Aaris.MapReview
             // Consume exactly one cartridge per trigger event, including
             // multi-pellet shotguns; reload and cooldown live in weapon state.
             magazine--;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Shot);
+#endif
             float interval = spec.ShotInterval;
             // Carry frame lateness during a held burst so the rate doesn't
             // round down to whole frames. Discard debt older than two shots.

@@ -2,6 +2,8 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace Aaris.MapReview
 {
@@ -38,9 +40,8 @@ namespace Aaris.MapReview
 
     /// <summary>
     /// Android-only shader residency scheduling for budget tile-based GPUs.
-    /// This never strips variants or changes materials. It only bounds how many
-    /// decompressed shader chunks Unity may retain and spreads common Shader
-    /// object resolution across otherwise clean rendered frames.
+    /// Keep a bounded shader cache and submit selected shared combat
+    /// mesh/material pairs to the driver before ground combat begins.
     /// </summary>
     internal sealed class AarisMobileShaderResidency : MonoBehaviour
     {
@@ -57,6 +58,11 @@ namespace Aaris.MapReview
 
 #if UNITY_ANDROID && !UNITY_EDITOR
         private static bool booted;
+        private Camera warmupCamera;
+        private MeshRenderer warmupRenderer;
+        private MeshFilter warmupFilter;
+        private RenderTexture warmupTarget;
+        private UniversalRenderPipeline.SingleCameraRequest warmupRequest;
 #endif
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -108,16 +114,46 @@ namespace Aaris.MapReview
         private IEnumerator Start()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            // Opening terrain/character frames are more important than optional
-            // lookups. Start only after two rendered frames, then share the
-            // global cross-system admission gate one shader at a time.
             yield return null;
             yield return null;
 
+            AarisOfflineDrop drop = FindFirstObjectByType<AarisOfflineDrop>();
+            if (drop != null)
+            {
+                try
+                {
+                    float deadline = Time.unscaledTime + 0.75f;
+                    for (int i = 0; i < 3; i++)
+                    {
+                        while (!drop.HasLanded && !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                            AarisMobileStreamingFrameGate.Work.ShaderDraw,
+                            Time.unscaledTime >= deadline))
+                            yield return null;
+                        if (drop.HasLanded) break;
+
+                        long startedAt = AarisMobileStreamingFrameGate.Timestamp();
+                        Mesh mesh = i == 0 ? AarisEquippedGun.SharedMuzzleFlameMesh() :
+                            AarisEquippedGun.SharedCasingMesh();
+                        Material material = i == 0 ? AarisEquippedGun.SharedGunfireGlowMaterial() :
+                            AarisEquippedGun.SharedCasingWarmupMaterial(i == 2);
+                        DrawOffscreen(mesh, material);
+                        AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                            AarisMobileStreamingFrameGate.Work.ShaderDraw, startedAt);
+                        yield return null;
+                    }
+                }
+                finally { ReleaseDrawTargets(); }
+            }
+
+            // Existing bounded shader lookups handle the rest of the common
+            // materials. End the batch at landing so it never races first use
+            // during a ground fight or allocates after the match begins.
             for (int i = 0; i < CommonRuntimeShaders.Length; i++)
             {
-                while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                while ((drop == null || !drop.HasLanded) &&
+                    !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
                     yield return null;
+                if (drop != null && drop.HasLanded) yield break;
                 AarisShaderCache.Find(CommonRuntimeShaders[i]);
                 yield return null;
             }
@@ -125,5 +161,83 @@ namespace Aaris.MapReview
             yield break;
 #endif
         }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private void DrawOffscreen(Mesh mesh, Material material)
+        {
+            if (mesh == null || material == null || !material.shader.isSupported ||
+                material.passCount == 0 || mesh.subMeshCount == 0)
+                return;
+
+            if (warmupCamera == null && !CreateDrawTargets()) return;
+
+            Bounds bounds = mesh.bounds;
+            float scale = 0.75f / Mathf.Max(0.01f, bounds.extents.magnitude);
+            Transform display = warmupRenderer.transform;
+            display.localScale = Vector3.one * scale;
+            display.localPosition = Vector3.forward * 2f - bounds.center * scale;
+            warmupFilter.sharedMesh = mesh;
+            warmupRenderer.sharedMaterial = material;
+            warmupRenderer.enabled = true;
+            try { RenderPipeline.SubmitRenderRequest(warmupCamera, warmupRequest); }
+            finally { warmupRenderer.enabled = false; }
+        }
+
+        private bool CreateDrawTargets()
+        {
+            var cameraObject = new GameObject("Aaris Combat Warmup Camera");
+            cameraObject.transform.SetParent(transform, false);
+            // Outside the authored world and every gameplay camera's clip range.
+            cameraObject.transform.position = new Vector3(0f, -10000f, 0f);
+            warmupCamera = cameraObject.AddComponent<Camera>();
+            warmupCamera.enabled = false;
+            warmupCamera.clearFlags = CameraClearFlags.SolidColor;
+            warmupCamera.backgroundColor = Color.clear;
+            warmupCamera.nearClipPlane = 0.1f;
+            warmupCamera.farClipPlane = 5f;
+            warmupCamera.fieldOfView = 50f;
+            warmupCamera.useOcclusionCulling = false;
+            warmupCamera.allowHDR = false;
+            warmupCamera.GetUniversalAdditionalCameraData().renderPostProcessing = false;
+
+            var display = new GameObject("Aaris Combat Warmup Mesh");
+            display.transform.SetParent(cameraObject.transform, false);
+            warmupFilter = display.AddComponent<MeshFilter>();
+            warmupRenderer = display.AddComponent<MeshRenderer>();
+            warmupRenderer.enabled = false;
+            warmupRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            warmupRenderer.receiveShadows = false;
+
+            var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            warmupTarget = new RenderTexture(48, 48, 24, RenderTextureFormat.Default)
+            {
+                name = "Aaris Combat Shader Warmup",
+                antiAliasing = pipeline != null ? pipeline.msaaSampleCount : 1
+            };
+            warmupCamera.targetTexture = warmupTarget;
+            warmupRequest = new UniversalRenderPipeline.SingleCameraRequest { destination = warmupTarget };
+            if (warmupTarget.Create() && RenderPipeline.SupportsRenderRequest(warmupCamera, warmupRequest))
+                return true;
+            ReleaseDrawTargets();
+            return false;
+        }
+
+        private void ReleaseDrawTargets()
+        {
+            if (warmupCamera != null)
+            {
+                warmupCamera.targetTexture = null;
+                Destroy(warmupCamera.gameObject);
+                warmupCamera = null;
+            }
+            warmupRequest = null;
+            if (warmupTarget == null) return;
+            warmupTarget.Release();
+            Destroy(warmupTarget);
+            warmupTarget = null;
+        }
+
+        private void OnDestroy() { ReleaseDrawTargets(); }
+#endif
     }
 }

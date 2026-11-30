@@ -24,6 +24,7 @@ namespace Aaris.MapReview
         private const double BytesPerMiB = 1048576.0;
         private const int CaptureBuckets = 4001;
         private const float CaptureWarmupSeconds = 20f;
+        private const int HitchCapacity = 48;
 
         private static AarisMobilePerfOverlay instance;
         private readonly float[] recentFramesMs = new float[SampleCapacity];
@@ -36,13 +37,24 @@ namespace Aaris.MapReview
         private bool gestureConsumed, overlayVisible, recording, writerFailed;
         private string csvPath, display = "";
         private GUIStyle overlayStyle;
-        private ProfilerRecorder mainThreadRecorder, gcAllocRecorder;
+        private ProfilerRecorder mainThreadRecorder, gcAllocRecorder, drawsRecorder, batchesRecorder;
+        private readonly HitchSample[] hitches = new HitchSample[HitchCapacity];
+        private struct HitchSample
+        {
+            internal int sample, activity, streamingWork;
+            internal long gcBytes;
+            internal float durationMs;
+        }
+        private int hitchCount;
+        private int drawCount, batchCount, gcCount;
+        private double drawTotal, batchTotal, gcTotal;
+        private long gcPeak;
         private Task writeTask;
         private FrameTiming[] frameTiming;
         private AarisVehicleWorld vehicleWorld;
         private int[] captureHistogram;
         private bool capturing, captureStarted, skipCaptureFrame;
-        private float captureStartsAt, captureEndsAt, capturePausedAt = -1f;
+        private float captureStartsAt, captureEndsAt, nextCaptureSampleAt, capturePausedAt = -1f;
         private int captureFrames, captureStalls, captureLongStalls;
         private int captureFreshAtStart, captureReusedAtStart;
         private int captureCpuCount, captureRenderCount, captureGpuCount;
@@ -81,6 +93,7 @@ namespace Aaris.MapReview
         private void Update()
         {
             HandleControls();
+            if (capturing) AarisMobileStreamingFrameGate.BeginBudgetFrame();
             if (!overlayVisible && !recording && !capturing)
             {
                 if (pendingCsv.Length > 0 || writeTask != null) TryFlushCsv();
@@ -104,6 +117,15 @@ namespace Aaris.MapReview
                 else if (skipCaptureFrame) skipCaptureFrame = false;
                 else if (ms > 0f && ms < 120000f) RecordCaptureFrame(ms);
             }
+            if (capturing && captureStarted && capturePausedAt < 0f && now >= nextCaptureSampleAt)
+            {
+                nextCaptureSampleAt = now + RefreshIntervalSeconds;
+                capturePeakReservedMiB = Math.Max(capturePeakReservedMiB,
+                    Profiler.GetTotalReservedMemoryLong() / BytesPerMiB);
+                SampleCaptureTimings();
+                if (now >= captureEndsAt) FinishCapture();
+            }
+            if (!overlayVisible && !recording) return;
             if (ms >= 0f && ms < 120000f)
             {
                 recentFramesMs[nextFrameIndex] = ms;
@@ -140,12 +162,6 @@ namespace Aaris.MapReview
             long gcBytes = ReadGcAllocatedBytes(gcAllocRecorder);
             double monoMiB = Profiler.GetMonoUsedSizeLong() / BytesPerMiB;
             double unityReservedMiB = Profiler.GetTotalReservedMemoryLong() / BytesPerMiB;
-            if (capturing && now >= captureStartsAt && capturePausedAt < 0f)
-            {
-                capturePeakReservedMiB = Math.Max(capturePeakReservedMiB, unityReservedMiB);
-                SampleCaptureTimings();
-                if (now >= captureEndsAt) FinishCapture();
-            }
 
             display = string.Format(CultureInfo.InvariantCulture,
                 "AARIS PERF  |  F8 / 3 fingers: overlay\n" +
@@ -206,16 +222,21 @@ namespace Aaris.MapReview
         {
             if (captureHistogram == null) captureHistogram = new int[CaptureBuckets];
             else Array.Clear(captureHistogram, 0, captureHistogram.Length);
-            captureFrames = captureStalls = captureLongStalls = 0;
+            captureFrames = captureStalls = captureLongStalls = hitchCount = 0;
+            drawCount = batchCount = gcCount = 0;
+            drawTotal = batchTotal = gcTotal = 0d;
+            gcPeak = -1;
             captureCpuCount = captureRenderCount = captureGpuCount = 0;
             captureFrameSum = captureCpuSum = captureRenderSum = captureGpuSum = 0d;
             capturePeakReservedMiB = captureWorstMs = 0f;
             captureStartsAt = Time.unscaledTime + CaptureWarmupSeconds;
             captureEndsAt = captureStartsAt + seconds;
+            nextCaptureSampleAt = captureStartsAt;
             capturePausedAt = -1f;
             captureStarted = skipCaptureFrame = false;
             captureReport = "";
             capturing = true;
+            UpdateRecorders();
         }
 
         private void RecordCaptureFrame(float ms)
@@ -229,11 +250,41 @@ namespace Aaris.MapReview
             captureWorstMs = Mathf.Max(captureWorstMs, ms);
             if (ms > 1000f / 30f) captureStalls++;
             if (ms >= 100f) captureLongStalls++;
+
+            ObserveCount(drawsRecorder, ref drawTotal, ref drawCount);
+            ObserveCount(batchesRecorder, ref batchTotal, ref batchCount);
+            long gcBytes = ReadGcAllocatedBytes(gcAllocRecorder);
+            if (gcBytes >= 0)
+            {
+                gcTotal += gcBytes;
+                gcCount++;
+                gcPeak = Math.Max(gcPeak, gcBytes);
+            }
+            if (ms >= 2000f / Math.Max(1, Application.targetFrameRate))
+            {
+                hitches[hitchCount++ % HitchCapacity] = new HitchSample
+                {
+                    sample = captureFrames,
+                    durationMs = ms,
+                    gcBytes = gcBytes,
+                    activity = (int)AarisMobileStreamingFrameGate.PreviousFrameActivity,
+                    streamingWork = AarisMobileStreamingFrameGate.PreviousFrameWorkMask
+                };
+            }
         }
 
-        private string CaptureP99()
+        private static void ObserveCount(ProfilerRecorder recorder, ref double total, ref int count)
         {
-            int rank = (int)Math.Ceiling(captureFrames * 0.99);
+            if (!recorder.Valid || recorder.Count == 0) return;
+            long value = recorder.LastValue;
+            if (value < 0) return;
+            total += value;
+            count++;
+        }
+
+        private string CapturePercentile(double fraction)
+        {
+            int rank = (int)Math.Ceiling(captureFrames * fraction);
             int cumulative = 0;
             for (int i = 0; i < CaptureBuckets - 1; i++)
             {
@@ -271,6 +322,7 @@ namespace Aaris.MapReview
         private void FinishCapture()
         {
             capturing = false;
+            UpdateRecorders();
             if (captureFrames == 0) return;
             string vehicleSummary = vehicleWorld == null ? "n/a" :
                 string.Format(CultureInfo.InvariantCulture, "{0} built, {1} reused, {2} currently cached",
@@ -286,10 +338,32 @@ namespace Aaris.MapReview
                 "Vehicles {16}",
                 Application.version, SystemInfo.graphicsDeviceType, SystemInfo.graphicsDeviceName,
                 captureFrameSum / 1000d, captureFrames, captureFrames * 1000d / captureFrameSum,
-                CaptureP99(), captureWorstMs, captureStalls, captureLongStalls,
+                CapturePercentile(0.99), captureWorstMs, captureStalls, captureLongStalls,
                 capturePeakReservedMiB, FormatAverage(captureCpuSum, captureCpuCount),
                 FormatAverage(captureRenderSum, captureRenderCount), FormatAverage(captureGpuSum, captureGpuCount),
                 captureThermalStart, AarisAndroidThermalGovernor.ThermalStatus, vehicleSummary);
+
+            int activeRenderers = 0;
+            foreach (Renderer renderer in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+                if (renderer.enabled && !renderer.forceRenderingOff) activeRenderers++;
+            var report = new StringBuilder(captureReport);
+            report.AppendFormat(CultureInfo.InvariantCulture,
+                "\np95 frame {0} ms | mean draws {1} | mean batches {2} | enabled renderers at end {3}" +
+                "\nGC mean {4} B | GC max {5} B | hitches >= 2 target frames {6}",
+                CapturePercentile(0.95), FormatAverage(drawTotal, drawCount),
+                FormatAverage(batchTotal, batchCount), activeRenderers,
+                FormatAverage(gcTotal, gcCount), gcPeak >= 0 ? gcPeak.ToString(CultureInfo.InvariantCulture) : "n/a",
+                hitchCount);
+            for (int i = Math.Max(0, hitchCount - HitchCapacity); i < hitchCount; i++)
+            {
+                HitchSample hitch = hitches[i % HitchCapacity];
+                report.AppendFormat(CultureInfo.InvariantCulture,
+                    "\nFrame {0}, {1:F2} ms, GC {2} B, signals {3}, streaming mask {4:X}",
+                    hitch.sample, hitch.durationMs,
+                    hitch.gcBytes >= 0 ? hitch.gcBytes.ToString(CultureInfo.InvariantCulture) : "n/a",
+                    (AarisMobileStreamingFrameGate.FrameActivity)hitch.activity, hitch.streamingWork);
+            }
+            captureReport = report.ToString();
         }
 
         private string CaptureStatus(float now)
@@ -370,7 +444,7 @@ namespace Aaris.MapReview
 
         private void UpdateRecorders()
         {
-            bool needed = overlayVisible || recording;
+            bool needed = overlayVisible || recording || capturing;
             if (needed && !mainThreadRecorder.Valid)
             {
                 try { mainThreadRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "CPU Main Thread Frame Time"); }
@@ -383,11 +457,29 @@ namespace Aaris.MapReview
                 try { gcAllocRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame"); }
                 catch (Exception) { /* No fabricated zero when unavailable. */ }
             }
+            if (capturing)
+            {
+                if (!drawsRecorder.Valid)
+                    drawsRecorder = TryStartCounter(ProfilerCategory.Render, "Draw Calls Count");
+                if (!batchesRecorder.Valid)
+                    batchesRecorder = TryStartCounter(ProfilerCategory.Render, "Batches Count");
+            }
+            else
+            {
+                if (drawsRecorder.Valid) drawsRecorder.Dispose();
+                if (batchesRecorder.Valid) batchesRecorder.Dispose();
+            }
             if (!needed)
             {
                 if (mainThreadRecorder.Valid) mainThreadRecorder.Dispose();
                 if (gcAllocRecorder.Valid) gcAllocRecorder.Dispose();
             }
+        }
+
+        private static ProfilerRecorder TryStartCounter(ProfilerCategory category, string name)
+        {
+            try { return ProfilerRecorder.StartNew(category, name); }
+            catch (Exception) { return default; }
         }
 
         internal static long ReadGcAllocatedBytes(ProfilerRecorder recorder)
@@ -450,7 +542,7 @@ namespace Aaris.MapReview
             else
             {
                 if (GUI.Button(new Rect(14f, 193f, 70f, 30f), "2 min")) StartCapture(120);
-                if (GUI.Button(new Rect(90f, 193f, 70f, 30f), "15 min")) StartCapture(900);
+                if (GUI.Button(new Rect(90f, 193f, 70f, 30f), "20 min")) StartCapture(1200);
                 if (captureReport.Length > 0 &&
                     GUI.Button(new Rect(166f, 193f, 110f, 30f), "Copy report"))
                     GUIUtility.systemCopyBuffer = captureReport;
@@ -462,6 +554,8 @@ namespace Aaris.MapReview
             if (instance == this) instance = null;
             if (mainThreadRecorder.Valid) mainThreadRecorder.Dispose();
             if (gcAllocRecorder.Valid) gcAllocRecorder.Dispose();
+            if (drawsRecorder.Valid) drawsRecorder.Dispose();
+            if (batchesRecorder.Valid) batchesRecorder.Dispose();
             TryFlushCsv();
         }
     }

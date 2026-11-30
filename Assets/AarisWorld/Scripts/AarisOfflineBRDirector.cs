@@ -1031,6 +1031,10 @@ namespace Aaris.MapReview
             return true;
         }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private AarisRivalVisibilityJob cameraVisibilityJob;
+#endif
+
         private void WakeRivalsOnCameraChange(Vector3 playerPosition, float now)
         {
             if (activeRivals == 0) return;
@@ -1038,10 +1042,25 @@ namespace Aaris.MapReview
             bool hasCamera = !ReferenceEquals(camera, null);
             Quaternion rotation = hasCamera ? camera.transform.rotation : Quaternion.identity;
             Matrix4x4 projection = hasCamera ? camera.projectionMatrix : default;
-            if (ReferenceEquals(camera, lastRivalWakeCamera) &&
+            bool sameView = ReferenceEquals(camera, lastRivalWakeCamera) &&
                 (!hasCamera || (projection == lastRivalWakeProjection &&
-                 Mathf.Abs(Quaternion.Dot(rotation, lastRivalWakeRotation)) >= 0.997564f)))
-                return;
+                 Mathf.Abs(Quaternion.Dot(rotation, lastRivalWakeRotation)) >= 0.997564f));
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (cameraVisibilityJob != null && cameraVisibilityJob.TryComplete() && sameView && hasCamera)
+            {
+                for (int i = 0; i < RivalCount; i++)
+                {
+                    byte visibility = cameraVisibilityJob.At(i);
+                    if (visibility == 0 || !rivalSpatialRegistered[i]) continue;
+                    if (rivals[i].RequestCameraProbe(visibility == 2, now))
+                        ScheduleDormantRival(i, now);
+                }
+            }
+            // Retain the last scheduled view until a free snapshot is ready.
+            // Dropping a camera is handled synchronously to keep combat safe.
+            if (hasCamera && cameraVisibilityJob != null && cameraVisibilityJob.Pending) return;
+#endif
+            if (sameView) return;
 
             // Camera cuts, scope changes and accumulated pans of eight degrees
             // can change which bodies matter before their normal 120ms probe.
@@ -1055,6 +1074,15 @@ namespace Aaris.MapReview
             }
             const float rangeSqr = AarisOfflineRival.FarVisualDistance *
                 AarisOfflineRival.FarVisualDistance;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (hasCamera && AarisMobileStreamingFrameGate.IsConstrainedDevice())
+            {
+                if (cameraVisibilityJob == null) cameraVisibilityJob = new AarisRivalVisibilityJob(RivalCount);
+                cameraVisibilityJob.Schedule(rivalSpatialPositions, rivalSpatialRegistered,
+                    rivalFrustum, playerPosition, rangeSqr);
+                return;
+            }
+#endif
             for (int i = 0; i < RivalCount; i++)
             {
                 if (!rivalSpatialRegistered[i]) continue;
@@ -2535,6 +2563,9 @@ namespace Aaris.MapReview
 
         private void OnDestroy()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            cameraVisibilityJob?.Dispose();
+#endif
             Application.lowMemory -= ClearRetiredRivalRigPool;
             ClearRetiredRivalRigPool();
             if (activeDirector == this) activeDirector = null;
@@ -3099,6 +3130,10 @@ namespace Aaris.MapReview
         private const float PhysicalReturnDistance = 145f;
         private bool visualBuilt;
         private float nextVisualCheck, staggeredVisualDelay;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private float rigAdmissionDeadline = -1f;
+        private float proxyAdmissionDeadline = -1f;
+#endif
         // A hidden close Humanoid still retains its skinned meshes and
         // PlayableGraph. Retire it after sustained distance and rebuild the
         // SAME authored rig on return; the shared far LOD stays visible.
@@ -3822,9 +3857,19 @@ namespace Aaris.MapReview
                     {
                         bool permitted = true;
 #if UNITY_ANDROID && !UNITY_EDITOR
-                        permitted = AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild();
+                        if (rigAdmissionDeadline < 0f) rigAdmissionDeadline = now + 0.50f;
+                        permitted = AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                            AarisMobileStreamingFrameGate.Work.RivalRig,
+                            playerDistanceSqr < 55f * 55f || now >= rigAdmissionDeadline);
+                        if (permitted) rigAdmissionDeadline = -1f;
 #endif
-                        if (permitted) BuildVisual();
+                        if (permitted)
+                        {
+                            long startedAt = AarisMobileStreamingFrameGate.Timestamp();
+                            BuildVisual();
+                            AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                                AarisMobileStreamingFrameGate.Work.RivalRig, startedAt);
+                        }
                     }
                 }
                 if (visualRoot != null)
@@ -3852,8 +3897,16 @@ namespace Aaris.MapReview
                 {
 #if UNITY_ANDROID && !UNITY_EDITOR
                     // Never contend with an essential loot/player native build.
-                    if (AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                    if (proxyAdmissionDeadline < 0f) proxyAdmissionDeadline = now + 0.36f;
+                    if (AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                        AarisMobileStreamingFrameGate.Work.RivalProxy, now >= proxyAdmissionDeadline))
+                    {
+                        proxyAdmissionDeadline = -1f;
+                        long startedAt = AarisMobileStreamingFrameGate.Timestamp();
                         BuildDistantVisual();
+                        AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                            AarisMobileStreamingFrameGate.Work.RivalProxy, startedAt);
+                    }
 #else
                     BuildDistantVisual();
 #endif
@@ -3893,7 +3946,10 @@ namespace Aaris.MapReview
                 if (lastReceiverBuildFrame != Time.frameCount)
                 {
                     lastReceiverBuildFrame = Time.frameCount;
+                    long startedAt = AarisMobileStreamingFrameGate.Timestamp();
                     EnsurePhysicalReceiver();
+                    AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                        AarisMobileStreamingFrameGate.Work.RivalReceiver, startedAt);
                 }
 #else
                 EnsurePhysicalReceiver();

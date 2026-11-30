@@ -10,6 +10,143 @@ namespace Aaris.MapReview
     /// </summary>
     internal static class AarisMobileStreamingFrameGate
     {
+        internal enum Work
+        {
+            General, SceneLoad, SceneUnload, VisualIn, VisualOut,
+            ShaderDraw, RivalRig, RivalProxy, RivalReceiver, Index, Count
+        }
+
+        [System.Flags]
+        internal enum FrameActivity
+        {
+            None = 0, Turn = 1, Shot = 2, Scope = 4, Physics = 8,
+            AssetCleanup = 16, SceneIntegration = 32, Input = 64
+        }
+
+        private static long frameStartTicks;
+        private static int timingFrame = -1;
+        private static int protectedThroughFrame = -1;
+        private static FrameActivity protectedActivity;
+        private static FrameActivity activity, priorActivity;
+        private static int currentWorkMask, priorWorkMask;
+        private static float recentCpuMs, recentGpuMs;
+        private static readonly float[] initialCostMs =
+            { 1.0f, 1.35f, 1.35f, 0.55f, 0.50f, 1.20f, 1.8f, 0.55f, 0.65f, 0.50f };
+        private static readonly float[] typicalCostMs = new float[(int)Work.Count];
+        private static readonly float[] tailCostMs = new float[(int)Work.Count];
+
+        internal static FrameActivity PreviousFrameActivity => priorActivity;
+        internal static int PreviousFrameWorkMask => priorWorkMask;
+
+        internal static void BeginBudgetFrame()
+        {
+            int frame = Time.frameCount;
+            if (timingFrame == frame) return;
+            timingFrame = frame;
+            frameStartTicks = Timestamp();
+            priorActivity = activity;
+            priorWorkMask = currentWorkMask;
+            activity = FrameActivity.None;
+            currentWorkMask = 0;
+        }
+
+        internal static long Timestamp() => System.Diagnostics.Stopwatch.GetTimestamp();
+
+        internal static float ElapsedMs(long start)
+        {
+            return (float)((Timestamp() - start) * (1000d / System.Diagnostics.Stopwatch.Frequency));
+        }
+
+        internal static void MarkActivity(FrameActivity cause)
+        {
+            BeginBudgetFrame();
+            activity |= cause;
+        }
+
+        internal static void ProtectInteraction(FrameActivity cause, int tailFrames = 1)
+        {
+            MarkActivity(cause);
+            if (Time.frameCount > protectedThroughFrame) protectedActivity = FrameActivity.None;
+            protectedActivity |= cause;
+            protectedThroughFrame = System.Math.Max(protectedThroughFrame, Time.frameCount + tailFrames);
+        }
+
+        internal static bool IsInteractionFrame
+        {
+            get
+            {
+                if (Time.frameCount > protectedThroughFrame) return false;
+                MarkActivity(protectedActivity);
+                return true;
+            }
+        }
+
+        internal static void ObserveFrameTiming(double cpuMs, double gpuMs)
+        {
+            if (cpuMs > 0d && cpuMs < 180d)
+                recentCpuMs = SmoothTiming(recentCpuMs, (float)cpuMs);
+            if (gpuMs > 0d && gpuMs < 180d)
+                recentGpuMs = SmoothTiming(recentGpuMs, (float)gpuMs);
+        }
+
+        private static float SmoothTiming(float previous, float observed)
+        {
+            return previous <= 0f ? observed : previous + (observed - previous) *
+                (observed > previous ? 0.36f : 0.18f);
+        }
+
+        internal static float EstimateMs(Work work)
+        {
+            int index = (int)work;
+            return System.Math.Max(initialCostMs[index],
+                System.Math.Max(typicalCostMs[index] * 1.20f, tailCostMs[index]));
+        }
+
+        internal static void RecordMeasuredWork(Work work, long startedAt)
+        {
+            BeginBudgetFrame();
+            int index = (int)work;
+            currentWorkMask |= 1 << index;
+            float ms = ElapsedMs(startedAt);
+            if (!(ms > 0f) || ms > 250f) return;
+            typicalCostMs[index] = SmoothTiming(typicalCostMs[index], ms);
+            tailCostMs[index] = System.Math.Max(tailCostMs[index] * 0.90f, ms * 1.10f);
+        }
+
+        // The small normal allowance protects work later in Update and rendering.
+        // A due visual/native transition can use extra real slack on quiet frames.
+        // Neither class spends discretionary CPU on an interaction frame.
+        internal static float RemainingWorkMs(bool due)
+        {
+            if (IsInteractionFrame) return 0f;
+            BeginBudgetFrame();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            float targetMs = CurrentPacedFrameBudgetSeconds() * 1000f;
+#else
+            const float targetMs = 1000f / 30f;
+#endif
+            float occupied = System.Math.Max(ElapsedMs(frameStartTicks) + targetMs * 0.24f,
+                System.Math.Max(recentCpuMs, recentGpuMs));
+            return System.Math.Max(0f, System.Math.Min(due ? 6f : 2f,
+                targetMs - occupied - 2.0f));
+        }
+
+        private static bool FitsMeasuredBudget(Work work, bool due)
+        {
+            // Tests and pre-PlayerLoop initialization use the existing fences.
+            if (timingFrame != Time.frameCount && !IsInteractionFrame) return true;
+            float remaining = RemainingWorkMs(due);
+            // An oversized historical sample must not permanently strand a
+            // sliced operation. Only a due item and a quiet frame can retry it.
+            float estimate = EstimateMs(work);
+            if (due) estimate = System.Math.Min(6f, estimate);
+            return remaining >= estimate;
+        }
+
+        internal static bool TryClaimMeasuredWork(Work work, bool due = false)
+        {
+            return TryClaimOptionalModelBuild(false, work, due);
+        }
 #if UNITY_ANDROID && !UNITY_EDITOR
         private static int claimedFrame = -1;
         // Native model/import admission is spaced during actual OS thermal
@@ -128,6 +265,7 @@ namespace Aaris.MapReview
         internal static void DeferOptionalWorkDuringAssetCleanup(AsyncOperation cleanup)
         {
             if (cleanup == null) return;
+            MarkActivity(FrameActivity.AssetCleanup);
             // Unity can finish UnloadUnusedAssets synchronously on the frame
             // that starts it. That frame still belongs to native cleanup and
             // must not accept an optional FBX/material import or hierarchy.
@@ -192,6 +330,7 @@ namespace Aaris.MapReview
                 }
                 additiveSceneOperations.RemoveAt(i);
                 additiveIntegrationFrame = Time.frameCount;
+                MarkActivity(FrameActivity.SceneIntegration);
             }
             return waiting || additiveIntegrationFrame == Time.frameCount;
         }
@@ -451,6 +590,13 @@ namespace Aaris.MapReview
         private static void Reset()
         {
             claimedFrame = -1;
+            frameStartTicks = 0;
+            timingFrame = protectedThroughFrame = -1;
+            protectedActivity = activity = priorActivity = FrameActivity.None;
+            currentWorkMask = priorWorkMask = 0;
+            recentCpuMs = recentGpuMs = 0f;
+            System.Array.Clear(typicalCostMs, 0, typicalCostMs.Length);
+            System.Array.Clear(tailCostMs, 0, tailCostMs.Length);
             lastThermalModelAdmissionFrame = -1;
             ThermalSpacingDeferredAttempts = 0;
             nativeTeardownSettleFrame = -1;
@@ -576,6 +722,7 @@ namespace Aaris.MapReview
             }
             consecutivePhysicsCatchupDeferrals++;
             PhysicsCatchupDeferredFrames++;
+            MarkActivity(FrameActivity.Physics);
             claimedFrame = frame;
 #endif
         }
@@ -712,7 +859,8 @@ namespace Aaris.MapReview
             if (IsOptionalImportBusy()) return false;
             // Use the existing bounded 2-frame pressure recovery. A long
             // sequence of slow frames must not suppress telemetry forever.
-            if (ShouldDeferForFramePressure(frame)) return false;
+            if (ShouldDeferForFramePressure(frame) ||
+                !FitsMeasuredBudget(Work.General, false)) return false;
             claimedFrame = frame;
 #endif
             return true;
@@ -742,17 +890,18 @@ namespace Aaris.MapReview
         // remain identical; predicted-only cells must use normal admission.
         internal static bool TryClaimUrgentSceneLoad()
         {
-            return TryClaimOptionalModelBuild(true);
+            return TryClaimOptionalModelBuild(true, Work.SceneLoad);
         }
 
         // Distance-based retirement frees residency. Give it the same native
         // fences and thermal-spacing exemption as a required scene load.
         internal static bool TryClaimSceneRetirement()
         {
-            return TryClaimOptionalModelBuild(true);
+            return TryClaimOptionalModelBuild(true, Work.SceneUnload);
         }
 
-        private static bool TryClaimOptionalModelBuild(bool urgentScene)
+        private static bool TryClaimOptionalModelBuild(bool urgentScene, Work work = Work.General,
+            bool due = false)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (IsEssentialJsonParseFrame()) return false;
@@ -794,7 +943,8 @@ namespace Aaris.MapReview
                     SameFrameDeferredAttempts++;
                     return false;
                 }
-                if (ShouldDeferForFramePressure(frame)) return false;
+                if (ShouldDeferForFramePressure(frame) ||
+                    !FitsMeasuredBudget(work, urgentScene || due)) return false;
                 // Android's thermal signal is cached by a separate 5-second
                 // sampler: zero JNI, reflection, allocations or OS reads here.
                 // A 2/4-frame minimum interval amortizes optional native
@@ -810,6 +960,7 @@ namespace Aaris.MapReview
                     return false;
                 }
                 claimedFrame = frame;
+                currentWorkMask |= 1 << (int)work;
                 lastThermalModelAdmissionFrame = frame;
             }
 #endif
