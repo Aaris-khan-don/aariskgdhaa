@@ -5,25 +5,69 @@ Repository: sundamunda299-rok/Unity-Game-Aris. Branch: main. Repository ID: 1476
 ## Codespace power control (current)
 
 - Follow [Docs/CODESPACE_POWER_CONTROL.md](Docs/CODESPACE_POWER_CONTROL.md) for owner-only power actions independent of the live terminal agent. The GitHub Actions workflow uses the existing Termux-published CODESPACE_PAT and AARIS_BROKER_URL, never a second credential vault.
-- Rediscover the exact active machine and current Worker through the Cloudflare management connector. Send only SHA-256 selectors of that broker origin and exact machine in an owner-created AARIS POWER STATUS, AARIS POWER START or AARIS POWER STOP issue as documented. Read the actual result; do not guess or reuse a historical target. Account switches are committed by CD --resume at SAVE_CONNECTION.
-- Stop only after explicit owner authorization, saved work and private queue/idle checks. Start only the selected machine; verify its heartbeat and bounded pwd after GitHub reports Available. If the agent session expired, use the existing signed bootstrap. Never create/delete/rebuild/reset a machine as a power-control fallback.
+- Rediscover the exact active machine and current Worker through the Cloudflare management connector. Send only SHA-256 selectors of that broker origin and exact machine in an owner-created AARIS POWER STATUS, START, STOP, RESTART or RESUME issue as documented. Read the actual result; do not guess or reuse a historical target. Account switches are committed by CD --resume at SAVE_CONNECTION.
+- The owner explicitly authorized autonomous start, saved/idle stop and restart on 2026-11-30 for the project's authorized work. This is standing session authorization: do not ask again for the same lifecycle operation. Preserve work and check the private queue/processes before STOP. Start only the selected machine; verify its heartbeat and bounded pwd after GitHub reports Available. If the agent session expired, use the existing signed bootstrap. Never create/delete/rebuild/reset a machine as a power-control fallback.
+
+### Autonomous setup and one restart intent — 2026-11-30
+
+For an authorized STOP followed by START, use **one `AARIS POWER RESTART`
+issue**, not separate STOP, repeated STATUS and START issues. Follow that
+existing run's fixed progress markers and final result. New STATUS issues can
+replace another pending run in the shared Actions concurrency group. During
+an active request, inspect its existing result/progress and the private bridge.
+
+The combined controller pins the target once, checks saved/idle state before
+STOP, and advances promptly from observed `ShuttingDown` to an official START
+attempt. Only a definite provider `409` permits a bounded retry (six total
+START attempts). Accepted or uncertain writes are reconciled through reads.
+Never rerun a mutating workflow after an unknown outcome: rerun attempts are
+refused before any machine action. Preserve the literal provider state names.
+
+The lifecycle has one 180-second monotonic deadline, including discovery,
+HTTP, idle checks and sleeps; each HTTP call is at most 10 seconds and the
+remaining budget. Saved-agent recovery has a separate 75-second limit. These
+bound the controller after it begins; they do not guarantee GitHub queue or
+machine transition times. START and RESTART automatically attempt the same
+verified saved-session recovery after provider availability.
+
+Keep three evidence levels separate: provider `Available`, the saved agent's
+process result, and a fresh authenticated heartbeat plus a **completed**, exit
+0 `pwd` at `/workspaces/Unity-Game-Aris`. Only the last proves that the terminal
+works. Before recovery, require the selected committed transaction to be ready,
+`dispatch_pause` clear, `handoff_pause` absent/clear and no uncertain active jobs.
+
+Saved-agent recovery may clear only the world-write bit on the exact reviewed
+public `Tools/Turbo/ensure_agent.sh`, after all private-session/readiness checks.
+It retains and revalidates that file's content hash and identity, preserves its
+other bits, and refuses redirected or hardlinked repair targets. This is a
+specific startup-file correction, not permission to change private credentials,
+generation pointers, journals or pause flags. An outcome after a possible mode
+write or process launch must be reconciled before another mutating request.
 
 ### Owner restart preference — 2026-11-30
 
-When the owner explicitly requests STOP followed by START, a STOP result that
-reports `ShuttingDown` is sufficient acknowledgement to submit one guarded
-`AARIS POWER START` request promptly. Do not make the owner wait through repeated
-STATUS issues before attempting START, and do not request the same permission
-again. The owner specifically asked for this sequence after observing the
-Codespace as stopped in their UI.
+When the owner requests STOP followed by START, a STOP result that reports
+`ShuttingDown` is sufficient acknowledgement to advance the combined RESTART
+controller to its START phase promptly. Do not make the owner wait through
+repeated STATUS issues before attempting START, and do not request the same
+permission again. The owner specifically asked for this sequence after
+observing the Codespace as stopped in their UI.
 
 This preference changes when to **attempt START**, not the provider state names:
 `ShuttingDown` remains an in-progress transition, not a verified `Shutdown`.
-The existing START workflow must read the current state and retain its checks.
-If it returns `TRANSITION_PENDING` before sending a start, a bounded delayed
-retry is appropriate; never bypass the guard or claim that startup succeeded.
+The combined RESTART intent makes the transition attempt explicitly and lets
+GitHub accept it or return a conflict. Standalone START retains its transition
+guard. Keep identity, configuration and provider checks; never claim success
+from an acknowledged request alone.
 Keep the original saved-work and idle checks before STOP. Verify terminal
 recovery with a fresh heartbeat and a completed bounded `pwd` after startup.
+
+Live lifecycle evidence from this restart: [STOP issue #19](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/19#issuecomment-7282651200)
+reported `OUTCOME_PENDING state=ShuttingDown`; subsequent guarded START attempts
+eventually produced [START issue #25](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/25#issuecomment-7282880928)
+with `CONFIRMED state=Available` (run `46449302841`). This confirms the actual
+stop/start path with the saved credential. Terminal recovery still requires
+its own fresh command result; lifecycle availability alone is insufficient.
 
 ### Reuse the saved token first — verified 2026-11-30
 
@@ -52,8 +96,9 @@ missing or invalid. Never retrieve or print the secret to prove access.
    Require one exact selected machine. A stale heartbeat does not block
    lifecycle status/start of that selected stopped machine.
 3. Compute lowercase SHA-256 hex for the verified Worker origin and exact,
-   case-sensitive machine name. Open one owner-authored issue titled
-   `AARIS POWER STATUS`; its entire body is
+   case-sensitive machine name. For an authorized cycle, open one owner-authored
+   `AARIS POWER RESTART` issue directly. Use `AARIS POWER STATUS` when a separate
+   state read is needed and no power request is already active. The entire body is
    `v1 <broker_sha256> <machine_sha256>`. Read the workflow result comment.
    Keep machine names, broker URLs, tokens and raw diagnostics out of issues.
 4. If the selected machine is stopped and starting it is authorized, open one
@@ -62,7 +107,10 @@ missing or invalid. Never retrieve or print the secret to prove access.
    `AARIS_POWER_ALREADY_IN_STATE state=Available` means it was already
    running; report that honestly and do not stop/restart it to manufacture a
    transition. For `AARIS_POWER_OUTCOME_PENDING` or an unknown outcome, use
-   STATUS to reconcile rather than submitting another START blindly.
+   the completed request's result and a fresh state read to reconcile rather
+   than submitting another START blindly. Do not create a STATUS issue while
+   a mutating run is active. START and RESTART report provider and saved-agent
+   results separately; neither process marker alone proves terminal access.
    Automatic startup requires the known
    `.devcontainer/minimal-ubuntu/devcontainer.json` configuration; respect
    `AARIS_POWER_STARTUP_REVIEW_REQUIRED` for other configurations.
@@ -93,12 +141,12 @@ returned `AARIS_POWER_ALREADY_IN_STATE state=Available` (run `46361006385`),
 using the existing saved credential without a new phone login or token paste.
 These checks verified authentication, exact-target lookup, status reads and
 the already-running path. No lifecycle POST was needed; stopped-machine
-start/stop permission and an actual stop/start round trip remain untested. At that
+start/stop permission and an actual stop/start round trip were untested then. At that
 observation the separate terminal probe remained queued during a draining
 handover with dispatch paused. Rediscover current state on the next request;
 do not carry that pause, machine name, or selector forward as a current fact.
 
-STOP still requires explicit owner authorization, saved work and the private
+STOP still requires the owner's authorization (including the standing grant above), saved work and the private
 queue/idle checks in the power-control guide. Preserve all tracked/untracked
 work; never create, delete, rebuild or reset a Codespace as a power fallback.
 

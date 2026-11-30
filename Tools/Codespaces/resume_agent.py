@@ -4,6 +4,11 @@
 This file is streamed from the reviewed Actions checkout. Credentials remain
 on the Codespace. Its caller supplies only verified target names and source
 digests; public requests contain the existing opaque power selectors.
+
+After every saved-session/READY/idle check passes, the sole reviewed public
+startup anchor may have its world-write bit cleared. Retained descriptors,
+source hashes and namespace identities bind that correction to the same file;
+all private permissions and all other source bytes remain unchanged.
 """
 import contextlib
 import errno
@@ -31,6 +36,7 @@ REFUSALS = {
     "AGENT_SESSION_EXPIRED", "AGENT_SOURCE_MISMATCH", "AGENT_CONTEXT_MISMATCH",
     "AGENT_BUSY", "AGENT_RECONCILIATION_REQUIRED", "AGENT_BACKEND_UNCONFIRMED",
     "AGENT_SESSION_REJECTED", "AGENT_RESUME_OUTCOME_PENDING", "AGENT_UNCONFIRMED",
+    "AGENT_STARTUP_SOURCE_CHANGED", "AGENT_STARTUP_REPAIR_REVIEW_REQUIRED",
 }
 UNSAFE_CONTEXTS = {
     "PRIVATE_LAYOUT", "INSTALL_LOCK", "GENERATION", "TRANSACTION_LOCK",
@@ -108,6 +114,110 @@ def verified_source(path, expected, *, private=True):
     if hashlib.sha256(source).hexdigest() != expected:
         raise ResumeRefusal("AGENT_SOURCE_MISMATCH")
     return source
+
+
+class StartupAnchor:
+    """One retained, reviewed public file; this is not a generic chmod path."""
+    LIMIT = 512 * 1024
+
+    def __init__(self, path, descriptor, parents, expected):
+        self.path, self.descriptor, self.parents = path, descriptor, parents
+        self.expected = expected
+        self.identity = None
+        self.write_attempted = False
+
+    @staticmethod
+    def identity_of(info):
+        return info.st_dev, info.st_ino, info.st_uid
+
+    def check_namespace(self):
+        try:
+            for path, expected in self.parents:
+                current = path.lstat()
+                if not stat.S_ISDIR(current.st_mode) or self.identity_of(current) != expected:
+                    raise ResumeRefusal("AGENT_STARTUP_SOURCE_CHANGED")
+            current = self.path.lstat()
+            if not stat.S_ISREG(current.st_mode) or self.identity_of(current) != self.identity:
+                raise ResumeRefusal("AGENT_STARTUP_SOURCE_CHANGED")
+        except OSError:
+            raise ResumeRefusal("AGENT_STARTUP_SOURCE_CHANGED") from None
+
+    def inspect(self):
+        info = os.fstat(self.descriptor)
+        # World-write admission exists only for this fixed hash anchor so that
+        # it can be removed after authorization checks. read_file() keeps its
+        # original world-write and owner-private rejection masks.
+        validate_stat(info, "STARTUP_SOURCE", 0, limit=self.LIMIT)
+        if self.identity is None:
+            self.identity = self.identity_of(info)
+        elif self.identity_of(info) != self.identity:
+            raise ResumeRefusal("AGENT_STARTUP_SOURCE_CHANGED")
+        self.check_namespace()
+        source = os.pread(self.descriptor, self.LIMIT + 1, 0)
+        latest = os.fstat(self.descriptor)
+        validate_stat(latest, "STARTUP_SOURCE", 0, limit=self.LIMIT)
+        if (self.identity_of(latest) != self.identity or len(source) != latest.st_size
+                or hashlib.sha256(source).hexdigest() != self.expected):
+            raise ResumeRefusal("AGENT_SOURCE_MISMATCH")
+        if latest.st_mode & 0o002 and latest.st_nlink != 1:
+            # A chmod on a hardlink would change permissions of other aliases.
+            raise ResumeRefusal("AGENT_STARTUP_REPAIR_REVIEW_REQUIRED")
+        self.check_namespace()
+        return latest
+
+    def secure(self):
+        # Use fresh bits after the backend reads, not the preflight mode. A
+        # concurrent removal of world-write requires no write from us.
+        latest = self.inspect()
+        if not latest.st_mode & 0o002:
+            return False
+        corrected = stat.S_IMODE(latest.st_mode) & ~0o002
+        self.write_attempted = True
+        try:
+            os.fchmod(self.descriptor, corrected)
+            checked = self.inspect()
+            if stat.S_IMODE(checked.st_mode) != corrected or checked.st_nlink != 1:
+                raise ResumeRefusal("AGENT_RESUME_OUTCOME_PENDING")
+        except Exception:
+            # The permission write may already have happened. Never report a
+            # preflight/no-write refusal or proceed with an uncertain launch.
+            raise ResumeRefusal("AGENT_RESUME_OUTCOME_PENDING") from None
+        return True
+
+
+@contextlib.contextmanager
+def reviewed_startup_anchor(project, expected):
+    path = project / "Tools/Turbo/ensure_agent.sh"
+    if not path.is_absolute() or ".." in path.parts:
+        raise ResumeRefusal("AGENT_INVALID_REQUEST")
+    with contextlib.ExitStack() as descriptors:
+        parents = []
+        directory = None
+        current_path = Path("/")
+        # Walk from the filesystem root with directory descriptors. O_NOFOLLOW
+        # on the final file alone would not reject a redirected Tools/Turbo.
+        for component in ("/",) + path.parent.parts[1:]:
+            try:
+                opened = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                 dir_fd=directory)
+            except OSError as exc:
+                raise unsafe("STARTUP_SOURCE", "SYMLINK_OR_TYPE" if exc.errno in (errno.ELOOP, errno.ENOTDIR)
+                             else "OPEN_DENIED") from None
+            descriptors.callback(os.close, opened)
+            directory = opened
+            if component != "/":
+                current_path = current_path / component
+            parents.append((current_path, StartupAnchor.identity_of(os.fstat(opened))))
+        try:
+            descriptor = os.open("ensure_agent.sh", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        except FileNotFoundError:
+            raise ResumeRefusal("AGENT_SESSION_MISSING") from None
+        except OSError as exc:
+            raise unsafe("STARTUP_SOURCE", "SYMLINK_OR_TYPE" if exc.errno == errno.ELOOP else "OPEN_DENIED") from None
+        descriptors.callback(os.close, descriptor)
+        anchor = StartupAnchor(path, descriptor, parents, expected)
+        anchor.inspect()
+        yield anchor
 
 
 def check_log(path):
@@ -224,7 +334,7 @@ def resume(request, *, home=None, project=PROJECT, clock=time.time):
                 or recorded.get("candidate") != str(current)):
             raise ResumeRefusal("AGENT_CONTEXT_MISMATCH")
 
-        verified_source(project / "Tools/Turbo/ensure_agent.sh", request["ensure_sha256"], private=False)
+        anchor = requests.enter_context(reviewed_startup_anchor(project, request["ensure_sha256"]))
         installer_path = binary / "transaction_install.py"
         installer_source = verified_source(installer_path, request["installer_sha256"])
         verified_source(current / "transaction_install.py", request["installer_sha256"])
@@ -291,15 +401,19 @@ def resume(request, *, home=None, project=PROJECT, clock=time.time):
 
         if expiry <= clock() + 60:
             raise ResumeRefusal("AGENT_SESSION_EXPIRED")
-        if identity and installer.same_process(identity):
-            return "AGENT_ALREADY_RUNNING"
-        if identity:
+        already_running = bool(identity and installer.same_process(identity))
+        if identity and not already_running:
             singleton.enter_context(retained_lock(config / "agent.lock", context="AGENT_LOCK"))
         # Recheck executable bytes after the network reads. The installer and
         # startup hook share our held lock, so no generation switch can race it.
         verified_source(agent_path, request["agent_sha256"])
-        singleton.close()  # The child must acquire this lock itself.
+        # Every local/private/backend/expiry/lock check has now passed. Secure
+        # only the retained public anchor; never execute it or rewrite bytes.
+        anchor.secure()
+        if already_running:
+            return "AGENT_ALREADY_RUNNING"
         try:
+            singleton.close()  # The child must acquire this lock itself.
             launched = installer.launch_agent(layout, current)
             if not launched or str(agent_path) not in launched["argv"] or not installer.same_process(launched):
                 raise ResumeRefusal("AGENT_RESUME_OUTCOME_PENDING")

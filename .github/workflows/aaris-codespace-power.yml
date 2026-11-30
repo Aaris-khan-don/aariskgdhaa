@@ -8,6 +8,7 @@ on:
       - '.github/workflows/aaris-codespace-power.yml'
       - 'Tools/Codespaces/power_control.py'
       - 'Tools/Codespaces/test_power_control.py'
+      - 'Tools/Codespaces/test_resume_diagnostics.py'
       - 'Tools/Codespaces/resume_agent.py'
       - 'Tools/Turbo/ensure_agent.sh'
       - 'Tools/Turbo/transaction_install.py'
@@ -26,7 +27,9 @@ jobs:
           sparse-checkout: |
             Tools/Codespaces
             Tools/Turbo
-      - run: python3 Tools/Codespaces/test_power_control.py
+      - run: |
+          python3 Tools/Codespaces/test_power_control.py
+          python3 Tools/Codespaces/test_resume_diagnostics.py
   power:
     if: >-
       github.event_name == 'issues' &&
@@ -39,9 +42,12 @@ jobs:
       (github.event.issue.title == 'AARIS POWER STATUS' ||
        github.event.issue.title == 'AARIS POWER START' ||
        github.event.issue.title == 'AARIS POWER STOP' ||
-       github.event.issue.title == 'AARIS POWER RESUME')
+       github.event.issue.title == 'AARIS POWER RESUME' ||
+       github.event.issue.title == 'AARIS POWER RESTART')
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    # Checkout <=60s, controller <=180s lifecycle +75s agent setup, publication
+    # <=30s. Keep a further margin before the runner's hard job timeout.
+    timeout-minutes: 6
     concurrency:
       group: aaris-codespace-power
       cancel-in-progress: false
@@ -50,6 +56,7 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 1
         with:
           persist-credentials: false
           lfs: false
@@ -69,14 +76,23 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           RESULT: ${{ steps.power.outputs.result }}
           STATE: ${{ steps.power.outputs.state }}
+          AGENT_RESULT: ${{ steps.power.outputs.agent_result }}
+          AGENT_STATE: ${{ steps.power.outputs.agent_state }}
+          PHASE: ${{ steps.power.outputs.phase }}
         run: |
-          case "$RESULT" in
-            AARIS_POWER_[A-Z_]*) ;;
-            *) RESULT=AARIS_POWER_UNCONFIRMED ;;
-          esac
+          [[ "$RESULT" =~ ^AARIS_POWER_[A-Z_]+$ ]] || RESULT=AARIS_POWER_UNCONFIRMED
+          [[ "$AGENT_RESULT" =~ ^AARIS_POWER_[A-Z_]+$ ]] || AGENT_RESULT=AARIS_POWER_NOT_REQUESTED
+          [[ "$PHASE" =~ ^[A-Z_]+$ ]] || PHASE=UNCONFIRMED
           case "$STATE" in
             Available|Shutdown|Stopped|Starting|ShuttingDown|Provisioning|Queued|Rebuilding|Updating|Awaiting|Created|Unknown) ;;
             *) STATE=Unknown ;;
           esac
-          gh issue comment "$ISSUE_NUMBER" --repo sundamunda299-rok/Unity-Game-Aris --body "$RESULT state=$STATE (run $GITHUB_RUN_ID)"
-          gh issue close "$ISSUE_NUMBER" --repo sundamunda299-rok/Unity-Game-Aris
+          case "$AGENT_STATE" in
+            Available|Shutdown|Stopped|Starting|ShuttingDown|Provisioning|Queued|Rebuilding|Updating|Awaiting|Created|Unknown) ;;
+            *) AGENT_STATE=Unknown ;;
+          esac
+          printf 'Provider: %s state=%s\nSaved agent: %s state=%s\nPhase: %s (run %s)\nTerminal recovery requires the private completed command check.\n' \
+            "$RESULT" "$STATE" "$AGENT_RESULT" "$AGENT_STATE" "$PHASE" "$GITHUB_RUN_ID" \
+            > "$RUNNER_TEMP/aaris-power-result.txt"
+          timeout 20s gh issue comment "$ISSUE_NUMBER" --repo sundamunda299-rok/Unity-Game-Aris --body-file "$RUNNER_TEMP/aaris-power-result.txt"
+          timeout 10s gh issue close "$ISSUE_NUMBER" --repo sundamunda299-rok/Unity-Game-Aris

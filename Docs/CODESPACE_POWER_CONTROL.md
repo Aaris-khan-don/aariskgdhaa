@@ -36,24 +36,81 @@ copy a hosting token into Cloudflare, an issue, a command, or a Git commit.
    The GitHub issue must contain only these opaque selectors. No private names,
    tokens, URLs, Unity details, logs or terminal output are needed.
 4. Create **one** issue in the canonical repository with the exact title
-   `AARIS POWER STATUS`, `AARIS POWER START` or `AARIS POWER STOP`. For saved-agent
+   `AARIS POWER STATUS`, `AARIS POWER START`, `AARIS POWER STOP` or
+   `AARIS POWER RESTART`. Use RESTART when the owner authorizes STOP followed
+   by START. For saved-agent
    recovery use `AARIS POWER RESUME` only after the additional checks below. Its whole
    body is `v1 <broker_sha256> <machine_sha256>` (no Markdown backticks).
    This is an owner-only trigger. The workflow verifies the repository, owner,
    current published broker, hosting token identity and exact Codespace ID.
    No name guessing, creating, deleting, rebuilding or other machines.
 5. Read the workflow's result comment on that issue. It reports fixed
-   `AARIS_POWER_*` and provider state only; the issue is closed after reporting.
+   `AARIS_POWER_*` classifications for the provider and saved-agent process
+   separately, their observed states and the final phase. The issue is closed after reporting.
    A created issue or green workflow badge is not proof of a state change.
    `AARIS_POWER_CONFIRMED state=Available` or `state=Shutdown/Stopped` proves
    the provider state only. Already-in-state is a successful idempotent no-op.
-   On pending/unknown outcome check STATUS; never blindly repeat a mutation.
-6. After a successful start, verify the same Cloudflare machine heartbeat and
+   `AARIS_POWER_STOP_ACKNOWLEDGED state=ShuttingDown` acknowledges shutdown in
+   progress; it does not mean `Shutdown`. On pending/unknown outcome reconcile
+   the completed request; never blindly repeat a mutation or submit competing
+   control issues while its run is active.
+6. START and RESTART automatically attempt the same guarded saved-agent recovery
+   after provider availability is confirmed. Verify the same Cloudflare machine heartbeat and
    a bounded pwd command per AGENTS.md. The minimal devcontainer postStart
    hook reuses the committed agent generation. If that process did not return,
    use the limited saved-agent recovery below. Expired/revoked agent credentials
    or missing startup files may still require the existing signed bootstrap
    (CD --resume); never claim terminal access from GitHub Available alone.
+
+## One bounded restart request
+
+An owner-authorized `AARIS POWER RESTART` uses one issue and one run. Resolve the
+target only once: its numeric machine, hosting-owner and repository identities
+remain pinned through the STOP, START and agent-recovery phases. The original
+saved-work and private queue/idle preflight still applies before STOP.
+
+For an initially `Available` target, the workflow sends at most one STOP after
+the idle check. It does not wait for repeated full shutdown polling windows.
+When GitHub reports the literal `ShuttingDown` state, it records
+`STOP_ACKNOWLEDGED` and promptly attempts START against that same verified
+machine. This START-during-transition permission is limited to the explicit
+RESTART intent; `ShuttingDown` is never treated as an alias for `Shutdown`.
+Standalone STOP also returns the acknowledgement promptly once observed.
+
+A definite START HTTP `409` permits a delayed retry after another identity,
+state and minimal-devcontainer check. There are at most **six total START
+attempts**, including the first. A successful or uncertain START response,
+including a transport timeout, `408`, `429` or server failure, permits reads
+only afterward. An observed `Starting` transition also permits reads only.
+Unknown STOP responses are reconciled with reads and never cause a second STOP.
+Hard quota, authorization and missing-target failures return immediately.
+
+An old `Available` response after STOP cannot complete RESTART or trigger agent
+recovery. The workflow must observe the stop transition, then an accepted or
+uncertain START or an actual starting transition before accepting availability.
+If RESTART begins with a stopped machine, it performs start-only and reports
+`STARTED_FROM_STOPPED`. If a transition is already underway, it reports
+`STARTED_FROM_TRANSITION`; neither claims a new stop/start round trip.
+
+The lifecycle has one **180-second monotonic deadline**, including discovery,
+API reads/writes, the idle probe and sleeps. Each HTTP operation is limited to
+10 seconds or the remaining budget, whichever is smaller, with a wall-clock
+guard for blocking operations. Agent recovery has a separate maximum
+75-second budget. The workflow reserves time for publishing the two results;
+it does not run an unbounded status loop or create a STATUS issue per poll.
+Action queue time and GitHub's own transition duration are outside our control.
+
+GitHub workflow reruns (`GITHUB_RUN_ATTEMPT > 1`) cannot replay START, STOP,
+RESTART or RESUME. They return `MUTATION_REPLAY_REFUSED` before resolving or
+operating on a machine. STATUS may still read. After an unknown outcome, use
+fresh evidence to decide the next authorized request rather than rerunning the
+old mutation event.
+
+Provider availability remains visible even if saved-agent recovery fails or
+times out. A process marker alone never means the terminal is restored: require
+the fresh heartbeat and completed bounded `pwd` described above. Offline tests
+cover the ordering and safety contract; a real same-machine power cycle and
+completed command are separate acceptance evidence.
 
 ## Resume an already approved saved agent
 
@@ -64,7 +121,7 @@ It never starts a stopped Codespace, changes accounts, creates a grant, installs
 software or dispatches another bootstrap. A disconnected terminal is not evidence
 that the saved hosting token needs replacement.
 
-Immediately before submitting RESUME, rediscover the active target through
+Immediately before submitting RESUME, START or RESTART, rediscover the active target through
 Cloudflare. Require its committed transaction to be `ready` with the selected
 generation, `dispatch_pause` empty and `handoff_pause` absent or empty. Inspect
 queued/running work; preserve and reconcile any uncertain prior operation.
@@ -89,7 +146,15 @@ devcontainer before one bounded SSH operation. The fixed remote helper:
 - Calls the byte-verified existing `launch_agent` while holding those locks.
   It deliberately does not call the whole `--ensure` path, which can resume a
   pending handover. No generation pointer, journal or pause flag is rewritten;
-  only the approved process's normal PID/log/status files may change.
+  the approved process's normal PID/log/status files may change.
+- After every readiness, source, private-session and lock check passes, it may
+  remove only the world-write bit (`0o002`) from the exact reviewed public
+  `Tools/Turbo/ensure_agent.sh`. This corrects the observed startup-source
+  permission failure without overwriting its bytes or changing other mode bits.
+  A retained file descriptor, exact hash, owner, type, size, inode and parent
+  identity checks constrain the correction to that one file. Hardlinked repair
+  targets and changed paths are refused. Private credential and installed-code
+  permission checks remain owner-only; no private-file mode is repaired.
 
 The broker's existing status endpoint retains its own idempotent reconciliation
 behavior; this maintenance action does not change that protocol or its trust
@@ -105,14 +170,16 @@ Refusals are fixed classifications only: missing/expired/rejected session,
 unsafe or changed source, context mismatch, busy, reconciliation required, or
 unconfirmed backend. Even a zero SSH exit with a missing/unknown marker is a
 failure. `AARIS_POWER_AGENT_RESUME_OUTCOME_PENDING` means the call may have ended
-after launch; reconcile heartbeat/process evidence instead of blindly replaying
+after the public permission correction or process launch; reconcile the existing
+request and heartbeat/process evidence instead of blindly replaying
 it. Keep raw SSH output, runtime files, tokens and endpoint values private.
 An expired saved agent session uses the existing signed recovery path; RESUME
 does not extend its lifetime or weaken its checks.
 
 ## Stop safety and limitations
 
-Only stop on explicit owner authorization after work is saved. Inspect the
+Only stop on the owner's authorization, including the standing project-work
+authorization recorded in AGENTS.md, after work is saved. Inspect the
 selected machine's authenticated command queue for queued/running non-watch
 jobs. Do not stop while Unity Editor, project provisioning, LFS, builds or
 agent jobs are active. The workflow also checks the exact available machine
@@ -126,5 +193,6 @@ GitHub quota/billing, credential revocation, permissions and transitions may
 prevent a start. There is no always-on restart loop or idle-timeout override.
 
 The workflow exists on main only after review/merge. Offline unit tests do
-not prove a live start/stop. First run read-only STATUS; only perform an
-explicitly authorized stop/start round trip after ensuring all work is saved.
+not prove a live start/stop. Use STATUS for a separate state-only request when
+no power run is active. For an authorized stop/start round trip, preserve work,
+check the private queue, and submit one RESTART intent directly.
