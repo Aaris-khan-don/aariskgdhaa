@@ -14,8 +14,9 @@ import types
 import unittest
 from unittest.mock import patch
 import resume_agent as remote_resume
+import power_control as power
 from power_control import (
-    APIError, BROKER_RE, MINIMAL, REPO, REPO_ID, OWNER_ID, Refusal,
+    APIError, BROKER_RE, MINIMAL, REPO, REPO_ID, OWNER_ID, Refusal, MAX_START_ATTEMPTS,
     control, digest, parse_event, resume_agent,
 )
 
@@ -36,7 +37,7 @@ class Fake:
         self.rejection = None
         self.change_after_write = True
 
-    def __call__(self, path, method="GET"):
+    def __call__(self, path, method="GET", *, timeout=10):
         if path == "/user":
             return HOST.copy()
         if path.startswith("/user/codespaces?"):
@@ -58,9 +59,25 @@ class Fake:
         raise AssertionError((path, method))
 
 
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
 def run(fake, action, **kwargs):
-    return control(fake, action, digest(MACHINE), idle_check=kwargs.pop("idle_check", lambda _: True),
-                   sleep=lambda _: None, polls=2, **kwargs)
+    clock = Clock()
+    result = control(fake, action, digest(MACHINE), idle_check=kwargs.pop("idle_check", lambda _, **__: True),
+                     sleep=clock.sleep, clock=clock, broker=kwargs.pop("broker", BROKER),
+                     resume_check=kwargs.pop("resume_check", lambda *_, **__: "AGENT_PROCESS_STARTED"), **kwargs)
+    if result.agent not in {"NOT_REQUESTED", "AGENT_PROCESS_STARTED", "AGENT_ALREADY_RUNNING"}:
+        raise Refusal(result.agent, result.agent_state)
+    return (result.agent if action == "resume" else result.provider), result.state
 
 
 def event(title="AARIS POWER STATUS", body=None):
@@ -101,7 +118,7 @@ class TestPower(unittest.TestCase):
     def test_stop_guard_and_idempotence(self):
         fake = Fake("Available")
         with self.assertRaisesRegex(Refusal, "STOP_IDLE_NOT_CONFIRMED"):
-            run(fake, "stop", idle_check=lambda _: False)
+            run(fake, "stop", idle_check=lambda _, **__: False)
         self.assertFalse(fake.writes)
         self.assertEqual(run(fake, "stop"), ("CONFIRMED", "Shutdown"))
         self.assertEqual(run(fake, "stop"), ("ALREADY_IN_STATE", "Shutdown"))
@@ -141,7 +158,7 @@ class TestPower(unittest.TestCase):
             run(fake, "start")
         self.assertEqual(len(fake.writes), 1)
         fake = Fake("Starting")
-        with self.assertRaisesRegex(Refusal, "OUTCOME_PENDING"):
+        with self.assertRaisesRegex(Refusal, "DEADLINE_EXCEEDED"):
             run(fake, "start")
         self.assertFalse(fake.writes)
 
@@ -164,7 +181,7 @@ class TestPower(unittest.TestCase):
         fake = Fake("Available")
         calls = []
         result = run(fake, "resume", broker=BROKER,
-                     resume_check=lambda name, broker: calls.append((name, broker)) or "AGENT_PROCESS_STARTED")
+                     resume_check=lambda name, broker, **_: calls.append((name, broker)) or "AGENT_PROCESS_STARTED")
         self.assertEqual(result, ("AGENT_PROCESS_STARTED", "Available"))
         self.assertEqual(calls, [(MACHINE, BROKER)])
         self.assertFalse(fake.writes)
@@ -184,12 +201,12 @@ class TestPower(unittest.TestCase):
             reads = 0
             change = None
 
-            def __call__(self, path, method="GET"):
+            def __call__(self, path, method="GET", *, timeout=10):
                 if path == "/user/codespaces/" + MACHINE:
                     self.reads += 1
                     if self.reads == 2:
                         self.info.update(self.change)
-                return super().__call__(path, method)
+                return super().__call__(path, method, timeout=timeout)
 
         for change in ({"id": 8}, {"state": "ShuttingDown"}, {"devcontainer_path": "unknown"}):
             fake = Changing("Available")
@@ -227,6 +244,262 @@ class TestPower(unittest.TestCase):
         with patch("power_control.subprocess.run", side_effect=subprocess.TimeoutExpired("private", 65)), \
                 self.assertRaisesRegex(Refusal, "AGENT_RESUME_OUTCOME_PENDING"):
             resume_agent(MACHINE, BROKER)
+
+
+class Scripted(Fake):
+    """Provider responses with an injected monotonic clock, never real waits."""
+    def __init__(self, clock, state="Available", stop=(None, ("ShuttingDown",)), starts=None, cost=0):
+        super().__init__(state)
+        self.clock, self.stop_script = clock, stop
+        self.start_scripts = list(starts or [(None, ("Starting", "Available"))])
+        self.read_queue, self.calls = [], []
+        self.cost = cost
+
+    def __call__(self, path, method="GET", *, timeout=10):
+        self.calls.append((path, method, timeout, self.clock()))
+        self.clock.sleep(min(self.cost, timeout))
+        if self.cost > timeout:
+            raise APIError()
+        if method == "POST":
+            self.writes.append(path)
+            error, states = self.stop_script if path.endswith("/stop") else self.start_scripts.pop(0)
+            self.read_queue = list(states)
+            if error is not None:
+                raise APIError(error)
+            return {}
+        if path == "/user/codespaces/" + MACHINE and self.read_queue:
+            value = self.read_queue.pop(0)
+            if callable(value):
+                value = value(self)
+            if isinstance(value, Exception):
+                raise value
+            self.info.update(value if isinstance(value, dict) else {"state": value})
+        return super().__call__(path, method, timeout=timeout)
+
+
+class TestRestart(unittest.TestCase):
+    def invoke(self, fake, action="restart", **kwargs):
+        return control(fake, action, digest(MACHINE), clock=fake.clock, sleep=fake.clock.sleep,
+                       broker=BROKER, idle_check=kwargs.pop("idle_check", lambda *_, **__: True),
+                       resume_check=kwargs.pop("resume_check", lambda *_, **__: "AGENT_PROCESS_STARTED"), **kwargs)
+
+    def test_restart_acknowledges_stop_and_starts_without_waiting_for_shutdown(self):
+        clock = Clock()
+        fake = Scripted(clock, stop=(None, ("Available", "ShuttingDown")))
+        phases = []
+        result = self.invoke(fake, progress=lambda phase, state: phases.append((phase, state)))
+        self.assertEqual((result.provider, result.state, result.agent),
+                         ("RESTART_CONFIRMED", "Available", "AGENT_PROCESS_STARTED"))
+        self.assertEqual([p.rsplit("/", 1)[1] for p in fake.writes], ["stop", "start"])
+        self.assertIn(("STOP_ACKNOWLEDGED", "ShuttingDown"), phases)
+        self.assertIn(("START_REQUESTED", "ShuttingDown"), phases)
+        self.assertLess(clock(), 10)
+        self.assertEqual(sum(path == "/user" for path, *_ in fake.calls), 1)
+        self.assertEqual(sum(path.startswith("/user/codespaces?") for path, *_ in fake.calls), 1)
+
+    def test_stop_returns_acknowledgement_promptly(self):
+        fake = Scripted(Clock())
+        result = self.invoke(fake, "stop", resume_check=lambda *_, **__: self.fail("RESUME called"))
+        self.assertEqual((result.provider, result.state), ("STOP_ACKNOWLEDGED", "ShuttingDown"))
+        self.assertEqual(len(fake.writes), 1)
+        self.assertLess(fake.clock(), 2)
+
+    def test_lost_stop_response_never_replays_or_accepts_old_available(self):
+        fake = Scripted(Clock(), stop=(0, ("Available",)))
+        with self.assertRaisesRegex(Refusal, "OUTCOME_PENDING"):
+            self.invoke(fake, resume_check=lambda *_, **__: self.fail("RESUME called"))
+        self.assertEqual(fake.writes, ["/user/codespaces/" + MACHINE + "/stop"])
+        self.assertEqual(fake.clock(), 180)
+        fake = Scripted(Clock(), stop=(0, ("ShuttingDown",)))
+        self.assertEqual(self.invoke(fake).provider, "RESTART_CONFIRMED")
+        self.assertEqual(len(fake.writes), 2)
+
+    def test_definite_conflict_retries_after_fresh_state(self):
+        fake = Scripted(Clock(), starts=[(409, ("Available", "ShuttingDown")), (None, ("Available",))])
+        result = self.invoke(fake)
+        self.assertEqual(result.provider, "RESTART_CONFIRMED")
+        self.assertEqual([p.rsplit("/", 1)[1] for p in fake.writes], ["stop", "start", "start"])
+        posts = [index for index, (_, method, *_rest) in enumerate(fake.calls) if method == "POST"]
+        self.assertTrue(all(fake.calls[index - 1][1] == "GET" for index in posts))
+
+    def test_conflict_then_starting_switches_to_reads_only(self):
+        fake = Scripted(Clock(), state="ShuttingDown", starts=[(409, ("Starting", "Available"))])
+        result = self.invoke(fake, idle_check=lambda *_, **__: self.fail("idle called"))
+        self.assertEqual(result.provider, "STARTED_FROM_TRANSITION")
+        self.assertEqual(fake.writes, ["/user/codespaces/" + MACHINE + "/start"])
+
+    def test_conflict_limit_is_six_total_start_attempts(self):
+        fake = Scripted(Clock(), state="ShuttingDown", starts=[(409, ("ShuttingDown",))] * 8)
+        with self.assertRaisesRegex(Refusal, "START_RETRY_LIMIT"):
+            self.invoke(fake)
+        self.assertEqual(len(fake.writes), MAX_START_ATTEMPTS)
+        self.assertEqual(MAX_START_ATTEMPTS, 6)
+        self.assertLess(fake.clock(), 180)
+
+    def test_unknown_start_responses_never_replay(self):
+        for status in (0, 408, 429, 500, 502, 503, 504):
+            with self.subTest(status=status):
+                fake = Scripted(Clock(), state="ShuttingDown", starts=[(status, ("ShuttingDown", "Available"))])
+                self.assertEqual(self.invoke(fake).provider, "STARTED_FROM_TRANSITION")
+                self.assertEqual(len(fake.writes), 1)
+                fake = Scripted(Clock(), state="ShuttingDown", starts=[(status, ("ShuttingDown",))])
+                with self.assertRaisesRegex(Refusal, "OUTCOME_PENDING"):
+                    self.invoke(fake)
+                self.assertEqual(len(fake.writes), 1)
+                self.assertEqual(fake.clock(), 180)
+
+    def test_busy_idle_or_unreviewed_restart_never_stops(self):
+        fake = Scripted(Clock())
+        with self.assertRaisesRegex(Refusal, "STOP_IDLE_NOT_CONFIRMED"):
+            self.invoke(fake, idle_check=lambda *_, **__: False)
+        self.assertFalse(fake.writes)
+        fake.info["devcontainer_path"] = "legacy"
+        with self.assertRaisesRegex(Refusal, "STARTUP_REVIEW_REQUIRED"):
+            self.invoke(fake, idle_check=lambda *_, **__: self.fail("idle called"))
+        self.assertFalse(fake.writes)
+
+    def test_identity_and_config_change_after_stop_prevent_start(self):
+        for change in ({"id": 8}, {"owner": {"id": 10, "login": "changed"}},
+                       {"repository": {"id": 5}}, {"devcontainer_path": "legacy"}):
+            with self.subTest(change=change):
+                fake = Scripted(Clock(), stop=(None, ("ShuttingDown", change)))
+                with self.assertRaises(Refusal):
+                    self.invoke(fake)
+                self.assertEqual(fake.writes, ["/user/codespaces/" + MACHINE + "/stop"])
+
+    def test_config_change_after_conflict_prevents_retry(self):
+        fake = Scripted(Clock(), state="ShuttingDown", starts=[(409, ({"devcontainer_path": "legacy"},))])
+        with self.assertRaisesRegex(Refusal, "STARTUP_REVIEW_REQUIRED"):
+            self.invoke(fake)
+        self.assertEqual(len(fake.writes), 1)
+
+    def test_hard_write_and_read_failures_are_immediate(self):
+        expected = {402: "QUOTA_OR_BILLING_BLOCKED", 401: "HOST_AUTHORIZATION_REQUIRED",
+                    403: "HOST_AUTHORIZATION_REQUIRED", 404: "EXACT_MACHINE_NOT_FOUND"}
+        for status, code in expected.items():
+            with self.subTest(status=status):
+                fake = Scripted(Clock(), state="ShuttingDown", starts=[(status, ())])
+                with self.assertRaisesRegex(Refusal, code):
+                    self.invoke(fake)
+                self.assertEqual(len(fake.writes), 1)
+                self.assertEqual(fake.clock(), 0)
+                fake = Scripted(Clock(), state="ShuttingDown", starts=[(0, (APIError(status),))])
+                with self.assertRaisesRegex(Refusal, code):
+                    self.invoke(fake)
+                self.assertEqual(len(fake.writes), 1)
+                self.assertEqual(fake.clock(), 0)
+
+    def test_stopped_and_starting_origins_do_not_claim_round_trip(self):
+        fake = Scripted(Clock(), state="Shutdown", starts=[(None, ("Available",))])
+        self.assertEqual(self.invoke(fake).provider, "STARTED_FROM_STOPPED")
+        self.assertEqual(fake.writes, ["/user/codespaces/" + MACHINE + "/start"])
+        fake = Scripted(Clock(), state="Starting")
+        fake.read_queue = ["Starting", "Available"]
+        self.assertEqual(self.invoke(fake).provider, "STARTED_FROM_TRANSITION")
+        self.assertFalse(fake.writes)
+
+    def test_plain_start_can_accept_concurrent_start_without_own_post(self):
+        fake = Scripted(Clock(), state="Shutdown")
+        fake.read_queue = ["Shutdown", "Available"]
+        result = self.invoke(fake, "start")
+        self.assertEqual((result.provider, result.agent), ("ALREADY_IN_STATE", "AGENT_PROCESS_STARTED"))
+        self.assertFalse(fake.writes)
+        self.assertEqual(fake.clock(), 0)
+
+    def test_plain_start_does_not_inherit_restart_transition_permission(self):
+        fake = Scripted(Clock(), state="ShuttingDown")
+        with self.assertRaisesRegex(Refusal, "TRANSITION_PENDING"):
+            self.invoke(fake, "start", resume_check=lambda *_, **__: self.fail("RESUME called"))
+        self.assertFalse(fake.writes)
+
+    def test_replay_refused_before_resolution_or_idle(self):
+        for action in ("start", "stop", "restart", "resume"):
+            with self.subTest(action=action):
+                fake = Scripted(Clock())
+                with self.assertRaisesRegex(Refusal, "MUTATION_REPLAY_REFUSED"):
+                    self.invoke(fake, action, run_attempt=2)
+                self.assertFalse(fake.calls)
+        fake = Scripted(Clock())
+        self.assertEqual(self.invoke(fake, "status", run_attempt=2).provider, "STATUS")
+        self.assertFalse(fake.writes)
+
+    def test_one_lifecycle_deadline_clamps_all_io_and_sleeps(self):
+        fake = Scripted(Clock(), starts=[(500, ("ShuttingDown",))], cost=10)
+        idle_timeouts = []
+        def idle_check(_name, *, timeout):
+            idle_timeouts.append(timeout)
+            fake.clock.sleep(timeout)
+            return True
+        with self.assertRaisesRegex(Refusal, "OUTCOME_PENDING"):
+            self.invoke(fake, idle_check=idle_check)
+        self.assertEqual(fake.clock(), 180)
+        self.assertEqual(idle_timeouts, [45])
+        for _path, _method, timeout, when in fake.calls:
+            self.assertGreater(timeout, 0)
+            self.assertLessEqual(timeout, min(10, 180 - when))
+        self.assertLessEqual(len(fake.writes), 2)
+
+    def test_resolution_and_idle_consume_the_same_budget(self):
+        fake = Scripted(Clock(), cost=3)
+        limits = []
+        def idle_check(_name, *, timeout):
+            limits.append(timeout)
+            fake.clock.sleep(timeout)
+            return True
+        with self.assertRaisesRegex(Refusal, "DEADLINE_EXCEEDED"):
+            self.invoke(fake, idle_check=idle_check, lifecycle_seconds=10)
+        self.assertEqual(limits, [1])
+        self.assertEqual(fake.clock(), 10)
+        self.assertFalse(fake.writes)
+
+    def test_slow_read_after_conflict_cannot_submit_late_post(self):
+        def consume_remaining(fake):
+            fake.clock.sleep(10 - fake.clock())
+            return "ShuttingDown"
+        fake = Scripted(Clock(), state="ShuttingDown", starts=[(409, (consume_remaining,))])
+        with self.assertRaisesRegex(Refusal, "OUTCOME_PENDING"):
+            self.invoke(fake, lifecycle_seconds=10)
+        self.assertEqual(fake.clock(), 10)
+        self.assertEqual(len(fake.writes), 1)
+
+    def test_agent_failure_preserves_provider_result_and_is_not_retried(self):
+        fake = Scripted(Clock())
+        calls = []
+        def resume_check(*args, **kwargs):
+            calls.append((args, kwargs))
+            raise Refusal("AGENT_RESUME_OUTCOME_PENDING", "Available")
+        result = self.invoke(fake, resume_check=resume_check)
+        self.assertEqual((result.provider, result.state, result.agent),
+                         ("RESTART_CONFIRMED", "Available", "AGENT_RESUME_OUTCOME_PENDING"))
+        self.assertEqual(len(calls), 1)
+
+    def test_separate_setup_budget_is_bounded(self):
+        fake = Scripted(Clock(), state="Available", cost=10)
+        def resume_check(*args, timeout):
+            self.assertEqual(timeout, 65)
+            fake.clock.sleep(timeout)
+            return "AGENT_PROCESS_STARTED"
+        result = self.invoke(fake, "start", resume_check=resume_check)
+        self.assertEqual((result.provider, result.agent), ("ALREADY_IN_STATE", "AGENT_RESUME_OUTCOME_PENDING"))
+        self.assertEqual(fake.clock(), 30 + 75)
+
+    def test_public_output_preserves_provider_success_when_agent_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            request = Path(temporary) / "event.json"
+            request.write_text(json.dumps(event("AARIS POWER START")))
+            output = Path(temporary) / "outputs"
+            values = {"GITHUB_EVENT_PATH": str(request), "GITHUB_OUTPUT": str(output),
+                      "GH_TOKEN": "private-host-secret", "AARIS_BROKER": BROKER, "GITHUB_RUN_ATTEMPT": "1"}
+            result = power.Outcome("CONFIRMED", "Available", "AGENT_SESSION_EXPIRED", "Available", "RESUMING_AGENT")
+            terminal = io.StringIO()
+            with patch.dict(os.environ, values), patch.object(power, "control", return_value=result), \
+                    contextlib.redirect_stdout(terminal), contextlib.redirect_stderr(terminal):
+                self.assertEqual(power.main(), 1)
+            published = output.read_text()
+            self.assertIn("result=AARIS_POWER_CONFIRMED\nstate=Available\n", published)
+            self.assertIn("agent_result=AARIS_POWER_AGENT_SESSION_EXPIRED\nagent_state=Available\n", published)
+            self.assertIn("phase=RESUMING_AGENT\n", published)
+            self.assertNotIn("private-host-secret", terminal.getvalue() + published)
 
 
 class TestSavedAgentResume(unittest.TestCase):
