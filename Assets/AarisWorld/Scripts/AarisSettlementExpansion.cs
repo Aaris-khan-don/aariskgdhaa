@@ -96,7 +96,6 @@ namespace Aaris.MapReview
         private AarisNearbyColliders nearbyColliderBounds;
         private AarisExpansionCatalog activeCatalog;
         private int skippedTerrain, skippedTrees, skippedObstacle, skippedResources;
-        private static bool spawnPending;
 
         public int Placed => placed.Count;
         public int SkippedTerrain => skippedTerrain;
@@ -111,17 +110,20 @@ namespace Aaris.MapReview
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Boot()
         {
-            if (SceneManager.GetActiveScene().path != Scene ||
-                FindFirstObjectByType<AarisSettlementExpansion>() != null ||
-                spawnPending)
+            EnsureForScene(SceneManager.GetActiveScene());
+        }
+
+        internal static void EnsureForScene(Scene scene)
+        {
+            if (scene.path != Scene || FindFirstObjectByType<AarisSettlementExpansion>() != null)
                 return;
-            spawnPending = true;
-            new GameObject("__AarisAdditionalSettlements").AddComponent<AarisSettlementExpansion>();
+            var root = new GameObject("__AarisAdditionalSettlements");
+            if (root.scene != scene) SceneManager.MoveGameObjectToScene(root, scene);
+            root.AddComponent<AarisSettlementExpansion>();
         }
 
         private void Start()
         {
-            spawnPending = false;
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Keep the expansion catalog and its referenced prefab imports
             // away from the initial terrain/player frame on budget Android.

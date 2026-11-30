@@ -904,7 +904,7 @@ namespace Aaris.MapReview
         {
             Vector3 delta = goal - focus;
             float distance = delta.magnitude;
-            if (distance < 0.1f) return goal;
+            if (distance <= 0.0001f) return goal;
             Vector3 direction = delta / distance;
             int n = AarisPhysicsHitBuffer.SphereCast(new Ray(focus, direction),
                 0.17f, distance, Physics.DefaultRaycastLayers, ref cameraHits, 256,
@@ -915,7 +915,9 @@ namespace Aaris.MapReview
                 var hit = hits[i];
                 if (hit.collider == null || hit.collider.transform.IsChildOf(transform) ||
                     (plane != null && hit.collider.transform.IsChildOf(plane.transform))) continue;
-                allowed = Mathf.Min(allowed, Mathf.Max(0.35f, hit.distance - 0.2f));
+                // Close obstacles and starting overlaps can leave no safe
+                // positive distance from the focus along this sweep.
+                allowed = Mathf.Min(allowed, Mathf.Max(0f, hit.distance - 0.2f));
             }
             return focus + direction * allowed;
         }
@@ -976,9 +978,11 @@ namespace Aaris.MapReview
             if (phase != DropPhase.InPlane)
                 next = ClampCameraAboveTerrain(next);
             view.transform.position = next;
-            view.transform.rotation = Quaternion.Slerp(view.transform.rotation,
-                Quaternion.LookRotation(focus - next, Vector3.up),
-                1f - Mathf.Exp(-9f * Time.deltaTime));
+            Vector3 lookDirection = focus - next;
+            if (lookDirection.sqrMagnitude > 0.00000001f)
+                view.transform.rotation = Quaternion.Slerp(view.transform.rotation,
+                    Quaternion.LookRotation(lookDirection, Vector3.up),
+                    1f - Mathf.Exp(-9f * Time.deltaTime));
         }
 
         private void RestoreFootControls()

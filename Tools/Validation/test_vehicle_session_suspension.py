@@ -34,6 +34,24 @@ class VehicleSessionSuspension(unittest.TestCase):
         self.assertIn("if (Input.GetKeyDown(KeyCode.X) && IsDriving) TryEnterOrExit();",
                       SESSION)
 
+    def test_driving_suspends_use_without_aborting_android_loot_setup(self):
+        self.assertIn("lootWorld.enabled = false;", SESSION)
+        self.assertIn("lootWorld.enabled = previousLootActive;", SESSION)
+        loot = (SCRIPTS / "AarisWeaponLootWorld.cs").read_text("utf-8")
+        warmup = loot.split("private bool CanPrepareAndroidLoot()", 1)[1].split(
+            "private void CompleteInitialization(", 1)[0]
+        self.assertNotIn("if (!isActiveAndEnabled) yield break;", warmup)
+        self.assertIn("player != null", warmup)
+        self.assertIn("!match.IsFinished", warmup)
+        for boundary in ("AarisLootDocument.LoadForAndroidAsync()",
+                         "AarisWeaponCatalog.LoadForMatchAsync()",
+                         "AppendNativeTreeCoverBatched(allCandidates, true)"):
+            self.assertIn("yield return " + boundary + ";\n"
+                          "            if (!CanPrepareAndroidLoot()) yield break;", warmup)
+        pickup = loot.split("public void RequestPickup()", 1)[1].split(
+            "[RuntimeInitializeOnLoadMethod", 1)[0]
+        self.assertIn("if (!isActiveAndEnabled", pickup)
+
     def test_hud_hides_both_controls_on_session_loss_or_disable(self):
         late = HUD[HUD.index("private void LateUpdate()",
                              HUD.index("public sealed class AarisVehicleHUD")):
