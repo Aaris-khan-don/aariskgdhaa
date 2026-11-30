@@ -923,6 +923,18 @@ namespace Aaris.MapReview
             float rear = 0f;
             for (int i = 0; i < backSurfaceWorld.Length; i++)
                 rear = Mathf.Min(rear, Vector3.Dot(backSurfaceWorld[i] - backSurfaceOrigin, forward));
+            // A curved running back can push the entire rigid plane away
+            // from the shoulder. Pitch the upper end towards the jacket and
+            // recalculate clearance against the same skinned surface.
+            float pitch = Mathf.Clamp((-rear - .010f) * 175f, 0f, 8f);
+            if (pitch > .01f)
+            {
+                backSurfaceRotation *= Quaternion.AngleAxis(pitch, Vector3.right);
+                forward = backSurfaceRotation * Vector3.forward;
+                rear = 0f;
+                for (int i = 0; i < backSurfaceWorld.Length; i++)
+                    rear = Mathf.Min(rear, Vector3.Dot(backSurfaceWorld[i] - backSurfaceOrigin, forward));
+            }
             // The rigid mount spans waist and upper back. Any intermediate
             // convex surface point moves its complete plane outward by the
             // required amount; the receiver remains 8mm clear of the fabric.

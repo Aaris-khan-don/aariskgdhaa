@@ -3699,9 +3699,9 @@ namespace Aaris.MapReview
                 RelaxWrist(leftForearmBone, proneLeftHandBone, leftMiddleBone, 16f, gaitArmShare);
                 RelaxWrist(rightForearmBone, proneRightHandBone, rightMiddleBone, 16f, gaitArmShare);
                 RollGaitPalm(proneLeftHandBone, leftMiddleBone, leftIndexBone, leftLittleBone,
-                    gaitArmShare);
+                    -right, gaitArmShare);
                 RollGaitPalm(proneRightHandBone, rightMiddleBone, rightIndexBone, rightLittleBone,
-                    gaitArmShare);
+                    right, gaitArmShare);
                 RelaxFreeGaitFingers(gaitArmShare);
             }
             RedistributeCrouchedTorso(crouchAmount, proneAmount);
@@ -3755,7 +3755,7 @@ namespace Aaris.MapReview
             // completely (native right PIP <1 degree). Borrow part of the rig's
             // real idle curl for a loose running hand, without making a fist or
             // replacing finger geometry. The gait weight fades both ends.
-            float weight = .62f * gaitWeight;
+            float weight = .76f * gaitWeight;
             for (int i = 0; i < freeGaitFingerBones.Length; i++)
             {
                 Transform finger = freeGaitFingerBones[i];
@@ -3887,19 +3887,19 @@ namespace Aaris.MapReview
         }
 
         private void RollGaitPalm(Transform wrist, Transform middle, Transform index,
-            Transform little, float weight)
+            Transform little, Vector3 outward, float weight)
         {
             if (wrist == null || middle == null || index == null || little == null) return;
             Vector3 palmAxis = middle.position - wrist.position;
             if (palmAxis.sqrMagnitude < .0001f) return;
             palmAxis.Normalize();
 
-            // The index-to-little span identifies the thumb side on either hand.
-            // Rolling thumb-up along the hand's axis avoids a carried-palm pose.
+            // Give both hands a small inward-facing palm roll as their arms
+            // swing. Use the opposite outward vector for each hand.
             Vector3 thumbSide = Vector3.ProjectOnPlane(index.position - little.position, palmAxis);
-            Vector3 upright = Vector3.ProjectOnPlane(transform.up, palmAxis);
-            if (thumbSide.sqrMagnitude < .0001f || upright.sqrMagnitude < .02f) return;
-            float roll = Vector3.SignedAngle(thumbSide, upright, palmAxis);
+            Vector3 target = Vector3.ProjectOnPlane(transform.up - outward * .38f, palmAxis);
+            if (thumbSide.sqrMagnitude < .0001f || target.sqrMagnitude < .02f) return;
+            float roll = Vector3.SignedAngle(thumbSide, target, palmAxis);
             wrist.rotation = Quaternion.AngleAxis(roll * weight, palmAxis) * wrist.rotation;
         }
 

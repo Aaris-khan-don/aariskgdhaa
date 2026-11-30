@@ -467,6 +467,8 @@ namespace Aaris.MapReview
         }
 
         static float GlobeRadius(float width) => Mathf.Max(.016f, width * 1.24f);
+        const float UpperLidOpening = .00345f;
+        const float LowerLidOpening = .00305f;
 
         static float GlobeDepth(Vector3 centre, float width, float x, float y)
         {
@@ -481,7 +483,7 @@ namespace Aaris.MapReview
         static Vector3 InnerLid(Vector3 centre, float width, float angle)
         {
             float sine = Mathf.Sin(angle), cosine = Mathf.Cos(angle);
-            float height = sine >= 0f ? .0044f : .0048f;
+            float height = sine >= 0f ? UpperLidOpening : LowerLidOpening;
             float x = centre.x + cosine * width, y = centre.y + sine * height;
             return new Vector3(x, y, GlobeDepth(centre, width, x, y) + .00035f);
         }
@@ -524,7 +526,7 @@ namespace Aaris.MapReview
             foreach (var vertex in rim)
             {
                 float dy = vertex.Position.y - centre.y;
-                float angle = Mathf.Atan2(dy / (dy >= 0f ? .0044f : .0048f),
+                float angle = Mathf.Atan2(dy / (dy >= 0f ? UpperLidOpening : LowerLidOpening),
                     (vertex.Position.x - centre.x) / width);
                 if (angle < 0f) angle += Mathf.PI * 2f;
                 bool duplicate = false;
@@ -612,8 +614,8 @@ namespace Aaris.MapReview
                     // Analytic sphere normal is continuous at the centre,
                     // seam and lid. It cannot inherit orbital rim kinks.
                     Vector3 n = (p - globeCentre).normalized;
-                    Vector2 eyeUV = new Vector2(.14258f + (p.x - centre.x) * 5.65f,
-                        .12109f + (p.y - centre.y - .00010f) * 5.65f);
+                    Vector2 eyeUV = new Vector2(.14258f + (p.x - centre.x) * 5.10f,
+                        .12109f + (p.y - centre.y - .00038f) * 5.10f);
                     AddBoundVertex(f.ToWorld(p), f.Direction(n), eyeUV, inverseBind, weight,
                         vertices, normals, uv, weights);
                 }
@@ -647,7 +649,9 @@ namespace Aaris.MapReview
             float around = Mathf.Abs(tex.x - .5f) * 2f;
             float side = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.14f, .58f, around));
             float back = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.62f, .96f, around));
-            return .836f - side * .039f - back * .024f + Mathf.Sin(tex.x * 113f) * .0012f;
+            float fringe = (1f - side) * (.5f + .5f * Mathf.Sin(tex.x * 96f + 1.1f));
+            return .836f - side * .039f - back * .024f - fringe * .004f +
+                Mathf.Sin(tex.x * 113f) * .0012f;
         }
 
         struct PreservedSkinVertex
@@ -920,9 +924,9 @@ namespace Aaris.MapReview
                 Vector3 metric = f.ToMetric(world);
                 float crown = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.040f, .084f, metric.y));
                 float middle = 1f - Mathf.Clamp01(Mathf.Abs(metric.x) / .10f);
-                float sweepX = (metric.x + .027f) / .045f;
+                float sweepX = (metric.x + .032f) / .045f;
                 float sweepZ = (metric.z - .008f) / .065f;
-                float sweptCrest = Mathf.Exp(-sweepX * sweepX - sweepZ * sweepZ) * .0075f;
+                float sweptCrest = Mathf.Exp(-sweepX * sweepX - sweepZ * sweepZ) * .013f;
                 // The closed mass has one broad asymmetric swept crest, not
                 // a uniform spherical cap. Fine locks share this envelope.
                 return .0008f + crown * (.0090f + middle * .0030f + sweptCrest);
