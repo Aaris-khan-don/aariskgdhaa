@@ -78,6 +78,9 @@ otherwise coincide repeatedly. It is an opportunity for the existing global
 admission gate, not a promise that every queued model must build that frame.
 Other essential transactions and idle-pool maintenance retain their own
 existing policies; this is not a global one-Destroy-per-frame claim.
+Because loot updates before ordinary bot updates, a bot pickup later in the
+frame cannot cancel cleanup already completed earlier in that frame. The
+pickup guard protects transactions that have already committed.
 
 The same original art, 40-model live limit, 50 m activation distance, 69 m
 release distance and exact-type Android reuse pool remain in use. Ordinary
@@ -142,6 +145,10 @@ project, the existing rival/rig-pool and combat QA, and
 `Aaris.MapReview.Editor.AarisRivalTacticsQA.RunShaderVariants`. Inspect
 compiler/shader errors and genuine rendered output. The baseline and patched
 fixtures must demonstrate the intended fail/pass difference.
+The full-scene scope calibration now restores its deliberately teleported
+victim through the same production presentation helper before asserting a
+visible body. A direct hierarchy activation alone cannot restore a retained
+hidden rig's logical visibility.
 
 ## Rendering and device limits
 

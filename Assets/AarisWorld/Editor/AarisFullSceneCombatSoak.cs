@@ -573,14 +573,18 @@ namespace Aaris.MapReview.Editor
                 if (build == null)
                     throw new InvalidOperationException("REAL_RIVAL_VISUAL_BUILDER_MISSING");
                 build.Invoke(victim, null);
-                victimVisual = (GameObject)Read(victim, "visualRoot");
             }
-            if (victimVisual != null && !victimVisual.activeSelf)
-                victimVisual.SetActive(true);
-            if (!HasVisibleBody(victim))
-                throw new InvalidOperationException("REAL_RIVAL_VISUAL_RESTORE_FAILED");
             camera.transform.position = calibration + Vector3.up * 1.45f;
             camera.transform.LookAt(victim.transform.position + Vector3.up * 1.12f);
+            // A resident hidden rig may already be active. Restore its logical
+            // visibility, authored renderer flags and animation together for
+            // this deliberate 16m calibration, without spending an AI tick.
+            MethodInfo present = victim.GetType().GetMethod("SetDetailedPresentation", Private);
+            if (present == null)
+                throw new InvalidOperationException("REAL_RIVAL_PRESENTATION_HELPER_MISSING");
+            present.Invoke(victim, new object[] { true, true, true });
+            if (!HasVisibleBody(victim))
+                throw new InvalidOperationException("REAL_RIVAL_VISUAL_RESTORE_FAILED");
             Physics.SyncTransforms();
             health.RestoreHealth(200f);
             victimHp.RestoreHealth(200f);
