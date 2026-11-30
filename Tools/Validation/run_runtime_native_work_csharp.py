@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Execute actual production bodies in controlled C# fixtures, without Unity."""
+"""Execute actual production bodies in controlled C# fixtures, without Unity.
+
+Architectural dispatch uses the same explicit world-box test provider as the
+bounded probe fixture; this does not model production transformed-box physics.
+"""
 import argparse
 import os
 from pathlib import Path
@@ -32,6 +36,11 @@ def fixture_source():
     probe = braced(nearby, 'internal bool HasPotentialInactiveObstacle(')
     expressions = re.findall(r'if \((worldBounds\[i\]\.Intersects\(probe\)[\s\S]*?)\)\s*return true;', probe)
     assert len(expressions) == 2 and expressions[0].split() == expressions[1].split()
+    architecture = braced((SRC / 'AarisNearbyColliders.Architecture.cs').read_text(),
+                         'private bool ArchitecturalBoundsBlocked(int index, Bounds probe)')
+    cover_template = (ROOT / 'Tools/Validation/BoundedColliderProbeTests.cs').read_text()
+    cover = ('internal sealed class AarisArchitecturalCover\n{' +
+             braced(cover_template, 'internal sealed class AarisArchitecturalCover') + '\n}')
     director = (SRC / 'AarisOfflineBRDirector.cs').read_text()
     draw = 'private void DrawBoundary()\n{' + braced(director, 'private void DrawBoundary()') + '\n}'
     template = (ROOT / 'Tools/Validation/RuntimeNativeWorkTests.cs').read_text()
@@ -39,6 +48,8 @@ def fixture_source():
         '/* GRID_BODY */': braced(refresh, 'foreach (int i in entries)'),
         '/* OVERSIZED_BODY */': braced(refresh, 'foreach (int i in oversizedIndices)'),
         '/* PROBE_EXPRESSION */ false': expressions[0],
+        '/* ARCHITECTURAL_BOUNDS_BODY */': architecture,
+        '/* CONTROLLED_ARCHITECTURAL_COVER */': cover,
         '/* DRAW_METHOD */': draw,
     }.items():
         assert template.count(marker) == 1, marker

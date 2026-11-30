@@ -4,8 +4,31 @@ from pathlib import Path
 import math
 import unittest
 
+from check_android_hotloop_blocking_calls import (
+    find_matching_brace, mask_comments_and_strings,
+)
+
 SOURCE = (Path(__file__).resolve().parents[2] /
           "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
+
+
+def csharp_block(source, anchor, otherwise=False):
+    """Read an actual method/branch body without spilling into later helpers."""
+    cleaned = mask_comments_and_strings(source)
+    start = cleaned.index(anchor)
+    opening = cleaned.index("{", start + len(anchor))
+    end = find_matching_brace(cleaned, opening)
+    if otherwise:
+        cursor = end
+        while cursor < len(cleaned) and cleaned[cursor].isspace():
+            cursor += 1
+        if not cleaned.startswith("else", cursor):
+            raise ValueError("Expected the selected if branch's immediate else")
+        opening = cleaned.index("{", cursor + 4)
+        if cleaned[cursor + 4:opening].strip():
+            raise ValueError("Expected a braced else, not an unrelated condition")
+        end = find_matching_brace(cleaned, opening)
+    return source[opening + 1:end - 1]
 
 
 def simulate(fps, seconds, distance, speed=2.85):
@@ -178,12 +201,10 @@ class FarRivalBudget(unittest.TestCase):
         self.assertGreater(wakes, 100)
 
     def test_camera_exit_immediately_culls_remote_native_work(self):
-        bot = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
-        update = bot.split("private void Update()", 1)[1].split(
-            "private void TickVirtualCombat(", 1)[0]
-        exit_block = update.split("if (cameraRelevant != lastCameraRelevant)", 1)[1].split(
-            "lastCameraRelevant = cameraRelevant;", 1)[0]
-        self.assertIn("if (!cameraRelevant && playerDistanceSqr >= 55f * 55f)", exit_block)
+        bot = csharp_block(SOURCE, "internal sealed class AarisOfflineRival")
+        update = csharp_block(bot, "private void TickRival(float now, Vector3 playerPosition)")
+        exit_block = csharp_block(update, "if (!cameraRelevant && playerDistanceSqr >= 55f * 55f)")
+        self.assertIn("if (!cameraRelevant && playerDistanceSqr >= 55f * 55f)", update)
         self.assertIn("playerDistanceSqr >= 55f * 55f", exit_block)
         self.assertIn("visualRoot.SetActive(false);", exit_block)
         self.assertIn("if (hasAnimations && graph.IsValid()) graph.Stop();", exit_block)
@@ -194,23 +215,26 @@ class FarRivalBudget(unittest.TestCase):
         self.assertLess(update.index("if (!cameraRelevant && playerDistanceSqr >= 55f * 55f)"),
                         update.index("if (farSimulation && now < nextFarSimulation && !justEnteredCamera &&"))
         self.assertIn("nextCameraProbe = now + 0.12f;", update)
-        self.assertIn("virtualBody = true;", exit_block)
+        self.assertIn("SetSimulationBody(true);", exit_block)
+        self.assertRegex(mask_comments_and_strings(exit_block),
+                         r"if\s*\(playerDistanceSqr\s*>=\s*"
+                         r"FarSimulationDistance\s*\*\s*FarSimulationDistance\)\s*"
+                         r"SetSimulationBody\(true\);")
         self.assertIn("FarSimulationDistance * FarSimulationDistance", exit_block)
 
     def test_leaving_485m_eviction_precedes_far_tick_gate(self):
-        bot = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
-        update = bot.split("private void Update()", 1)[1].split(
-            "private void TickVirtualCombat(", 1)[0]
-        outside = update.split(
-            "// Exiting the 485m representation band must evict immediately.", 1)[1].split(
-            "// Camera visibility controls rendering/physical hit receivers", 1)[0]
+        bot = csharp_block(SOURCE, "internal sealed class AarisOfflineRival")
+        update = csharp_block(bot, "private void TickRival(float now, Vector3 playerPosition)")
+        outside = csharp_block(update,
+                               "if (playerDistanceSqr < FarVisualDistance * FarVisualDistance)",
+                               otherwise=True)
         for required in (
             "cameraRelevant = false;",
             "if (lastCameraRelevant) nextVisualCheck = now;",
             "visualRoot.SetActive(false);",
             "graph.Stop();",
             "farVisualRoot.SetActive(false);",
-            "virtualBody = true;",
+            "SetSimulationBody(true);",
             "capsule.enabled = false;",
             "lastCameraRelevant = false;",
         ):
@@ -222,6 +246,46 @@ class FarRivalBudget(unittest.TestCase):
         # scheduler and remote HP/damage path still use their original tick.
         self.assertIn("if (!simulationDue) return;", update)
         self.assertIn("TickVirtualCombat(now, dt, playerPosition);", update)
+
+    def test_body_transition_keeps_active_vault_state(self):
+        bot = csharp_block(SOURCE, "internal sealed class AarisOfflineRival")
+        body = csharp_block(bot, "private void SetSimulationBody(bool virtualized)")
+        receiver = csharp_block(body, "if (capsule != null)")
+        self.assertIn("if (virtualBody == virtualized) return;", body)
+        self.assertIn("virtualBody = virtualized;", body)
+        self.assertLess(body.index("if (virtualBody == virtualized) return;"),
+                        body.index("virtualBody = virtualized;"))
+        self.assertIn("capsule.enabled = !virtualized;", receiver)
+        self.assertRegex(mask_comments_and_strings(body),
+                         r"if\s*\(!virtualized && !groundWindowVaultActive\)\s*"
+                         r"verticalSpeed = -1\.5f;")
+        self.assertRegex(mask_comments_and_strings(receiver),
+                         r"if\s*\(!virtualized && groundWindowVaultActive\)\s*"
+                         r"UseAirborneStepOffset\(\);")
+        step = csharp_block(bot, "private void UseAirborneStepOffset()")
+        saved_once = csharp_block(step, "if (!groundWindowStepOffsetChanged)")
+        self.assertIn("if (capsule == null) return;", step)
+        self.assertIn("groundWindowSavedStepOffset = capsule.stepOffset;", saved_once)
+        self.assertIn("groundWindowStepOffsetChanged = true;", saved_once)
+        self.assertEqual(mask_comments_and_strings(step).count(
+            "groundWindowSavedStepOffset ="), 1)
+        self.assertIn("capsule.stepOffset = 0f;", step)
+        # Re-entering PhysX may change admission/stepOffset, but it must not
+        # restart the arc, lose falling recovery/debt, move the actor or release
+        # the reserved link. Native VaultQA separately exercises the real motor.
+        for code in (body, step):
+            clean = mask_comments_and_strings(code)
+            self.assertNotRegex(clean,
+                                r"\b(?:groundWindowArc(?:\.\w+)?|groundWindowVaultActive|"
+                                r"groundWindowVaultFalling|groundWindowVaultAborted|"
+                                r"groundWindowVaultDebt|groundWindowLaunchSupport|"
+                                r"groundWindowLandingSupport|groundWindowRecoveryTarget|"
+                                r"activeWindowVault(?:Link)?)\s*(?:=(?!=)|\+=|-=|\+\+|--)")
+            self.assertNotRegex(clean, r"\bgroundWindowArc\s*\.\s*\w+\s*\(")
+            for forbidden in ("BeginGroundWindowVault(", "FinishGroundWindowVault(",
+                              "AbortGroundWindowArc(", "ReleaseVault(",
+                              "capsule.Move(", "transform.position =", "new "):
+                self.assertNotIn(forbidden, clean)
 
     def test_near_offcamera_renderer_gate_preserves_combat_body(self):
         bot = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]

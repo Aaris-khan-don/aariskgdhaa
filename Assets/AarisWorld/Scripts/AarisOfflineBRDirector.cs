@@ -8,6 +8,7 @@ using UnityEngine.Playables;
 using Unity.Profiling;
 #endif
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace Aaris.MapReview
@@ -52,6 +53,8 @@ namespace Aaris.MapReview
         internal float RivalAcceleration { get; private set; } = 13f;
         internal float RivalBraking { get; private set; } = 19f;
         private float nextProactiveCoverAt;
+        private int vaultAdmissionFrame = -1, vaultAdmissionsThisFrame;
+        private readonly Collider[] vaultLandingHits = new Collider[24];
 
         private void CacheRivalLocomotionProfile()
         {
@@ -1056,6 +1059,179 @@ namespace Aaris.MapReview
         {
             // The spawn margin must not become a four-metre gap between tiles.
             return TryGetGround(x, z, out height, margin: 0f);
+        }
+
+        internal void EnsureRivalArchitecturalSupport(Vector3 feet, Vector3 travel)
+        {
+            if (nearbyColliders != null) nearbyColliders.EnsureArchitecturalSupport(feet, travel);
+        }
+
+        internal bool TryRivalArchitecturalRoute(Vector3 feet, bool preferUpperFloor,
+            out AarisArchitecturalTraversal traversal, out int route, out int point, out int direction)
+        {
+            traversal = null; route = point = -1; direction = 0;
+            if (nearbyColliders == null) return false;
+            AarisArchitecturalTraversal rejected = null;
+            int rejectedRoute = -1, rejectedPoint = -1;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (!nearbyColliders.TryFindArchitecturalRoute(feet, preferUpperFloor,
+                    out traversal, out route, out point, out direction,
+                    rejected, rejectedRoute, rejectedPoint)) break;
+                Vector3 approach = traversal.Point(route, point) - feet;
+                approach.y = 0f;
+                // A nearby waypoint on the opposite side of a wall is not a
+                // route. Try one alternate endpoint before the bounded search
+                // gives way to ordinary cover avoidance for this think cycle.
+                if (approach.sqrMagnitude <= .01f ||
+                    TryVirtualSupportedMove(feet, approach, out _)) return true;
+                rejected = traversal; rejectedRoute = route; rejectedPoint = point;
+            }
+            traversal = null;
+            return false;
+        }
+
+        internal bool TryRivalArchitecturalVault(Vector3 feet, Vector3 heading, int slot, float now,
+            out AarisArchitecturalTraversal traversal, out int link, out bool fromInside)
+        {
+            traversal = null; link = -1; fromInside = false;
+            if (nearbyColliders == null) return false;
+            AarisArchitecturalTraversal rejected = null; int rejectedLink = -1; bool rejectedInside = false;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (!nearbyColliders.TryFindArchitecturalVault(feet, heading, slot, now,
+                    out traversal, out link, out fromInside, rejected, rejectedLink, rejectedInside)) break;
+                if (traversal.TryGetPreparedVault(link, fromInside, out Vector3 start, out _, out _))
+                {
+                    Vector3 approach = start - feet; approach.y = 0;
+                    if (approach.sqrMagnitude <= .01f || TryVirtualSupportedMove(feet, approach, out _)) return true;
+                }
+                rejected = traversal; rejectedLink = link; rejectedInside = fromInside;
+            }
+            traversal = null; link = -1; return false;
+        }
+
+        internal bool TryClaimGroundVaultAdmission()
+        {
+#if UNITY_EDITOR
+            // The isolated native fixture runs synchronously without rendered frames.
+            if (!Application.isPlaying) return true;
+#endif
+            if (vaultAdmissionFrame != Time.frameCount)
+            { vaultAdmissionFrame = Time.frameCount; vaultAdmissionsThisFrame = 0; }
+            if (vaultAdmissionsThisFrame >= 2) return false;
+            vaultAdmissionsThisFrame++; return true;
+        }
+
+        internal bool TryRivalVaultSupport(Vector3 feet, out float support, bool wholeFootprint = false,
+            float maximumDrop = .30f)
+        {
+            support = float.NegativeInfinity;
+            if (nearbyColliders == null) return false;
+            for (int i = 0; i < (wholeFootprint ? 5 : 1); i++)
+            {
+                Vector3 point = feet + VaultFootprintOffset(i);
+                float terrain = TryVirtualGround(point.x, point.z, out float sampled) ? sampled : float.NegativeInfinity;
+                if (!nearbyColliders.TryArchitecturalVaultSupport(point, terrain, out float current, .16f, maximumDrop)) return false;
+                if (i == 0) support = current;
+                else if (Mathf.Abs(current - support) > .09f) return false;
+            }
+            return true;
+        }
+
+        internal bool RivalVaultSegmentClear(Vector3 from, Vector3 to, float stepSeconds,
+            float supportContactY = float.NegativeInfinity)
+        {
+            if (nearbyColliders == null || stepSeconds < 0 || stepSeconds > .0201f ||
+                !nearbyColliders.ArchitecturalVaultSegmentClear(from, to,
+                    21.5f * stepSeconds * stepSeconds * .125f, supportContactY)) return false;
+            // The authored links have already sampled this fixed terrain in the Editor.
+            // Runtime checks still reject ocean, holes in the terrain index and changed
+            // ground beneath the real capsule footprint; they never snap an airborne bot.
+            for (int i = 0; i < 5; i++)
+            {
+                Vector3 sample = to + VaultFootprintOffset(i);
+                if (!TryVirtualGround(sample.x, sample.z, out float ground) || ground > Mathf.Min(from.y, to.y) + .055f)
+                    return false;
+            }
+            return true;
+        }
+
+        internal bool RivalVaultArcClear(AarisArchitecturalTraversal.VaultArc arc, int slot,
+            out float launchSupport, out float landingSupport)
+        {
+            launchSupport = landingSupport = float.NegativeInfinity;
+            if (!TryRivalVaultSupport(arc.origin, out launchSupport, true) ||
+                !TryRivalVaultSupport(arc.destination, out landingSupport, true) ||
+                Mathf.Abs(launchSupport - landingSupport) > .251f ||
+                arc.origin.y < launchSupport - .055f || arc.origin.y > launchSupport + .15f ||
+                Mathf.Abs(arc.destination.y - landingSupport - .08f) > .04f ||
+                !IsRivalSpaceClear(arc.destination, slot, .80f)) return false;
+            Vector3 previous = arc.origin; float elapsed = 0f;
+            for (int segment = 0; segment < 80 && elapsed < arc.duration; segment++)
+            {
+                float upward = arc.UpSpeedAt(elapsed);
+                float speed = Mathf.Sqrt(arc.horizontalVelocity.sqrMagnitude + upward * upward);
+                float seconds = Mathf.Min(.02f, .105f / (speed + arc.gravity * .02f));
+                float nextTime = Mathf.Min(arc.duration, elapsed + seconds);
+                Vector3 next = arc.FeetAt(nextTime);
+                float contact = elapsed < arc.duration * .5f ? launchSupport : landingSupport;
+                if (!RivalVaultSegmentClear(previous, next, nextTime - elapsed, contact)) return false;
+                elapsed = nextTime; previous = next;
+            }
+            return elapsed >= arc.duration;
+        }
+
+        internal bool NativeRivalVaultLandingClear(CharacterController receiver, Vector3 feet)
+        {
+            if (receiver == null) return false;
+            PhysicsScene physics = receiver.gameObject.scene.GetPhysicsScene();
+            if (!physics.IsValid()) return false;
+            int count = physics.OverlapCapsule(feet + Vector3.up * .31f, feet + Vector3.up * 1.49f,
+                .31f, vaultLandingHits, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            if (count >= vaultLandingHits.Length) return false;
+            for (int i = 0; i < count; i++)
+                if (vaultLandingHits[i] != null && vaultLandingHits[i] != receiver) return false;
+            return true;
+        }
+
+        private static Vector3 VaultFootprintOffset(int i) => i == 1 ? Vector3.right * .27f :
+            i == 2 ? Vector3.left * .27f : i == 3 ? Vector3.forward * .27f :
+            i == 4 ? Vector3.back * .27f : Vector3.zero;
+
+        internal bool TryVirtualSupportedMove(Vector3 from, Vector3 displacement, out Vector3 result)
+        {
+            result = from;
+            displacement.y = 0f;
+            float distance = displacement.magnitude;
+            if (distance > 17f * .36f) return false;
+            if (nearbyColliders == null || !nearbyColliders.HasArchitecturalGeometryAlong(from, displacement))
+            {
+                // Preserve the existing terrain and thin generic wall behavior
+                // everywhere outside the small authored house footprints.
+                if (WouldCrossInactiveCover(from, displacement, includeActive: true)) return false;
+                Vector3 next = from + displacement;
+                if (!TryVirtualGround(next.x, next.z, out float ground)) return false;
+                next.y = ground + .08f;
+                result = next;
+                return true;
+            }
+            int steps = Mathf.Max(1, Mathf.CeilToInt(distance / .24f));
+            if (steps > 26) return false;
+            Vector3 step = displacement / steps;
+            Vector3 current = from;
+            for (int i = 0; i < steps; i++)
+            {
+                Vector3 desired = current + step;
+                // A valid floor may stand over terrain too steep for an outdoor
+                // route. Missing terrain is never treated as a floating floor.
+                if (!TryVirtualGround(desired.x, desired.z, out float ground))
+                    ground = current.y - 100f;
+                if (!nearbyColliders.TryResolveArchitecturalStep(current, desired, ground, out current))
+                    return false;
+            }
+            result = current;
+            return true;
         }
 
         internal bool WouldCrossInactiveCover(Vector3 from, Vector3 displacement,
@@ -2395,6 +2571,21 @@ namespace Aaris.MapReview
         private float nextThink, nextAttack, verticalSpeed, turnOffset, visualBlend;
         private Vector3 horizontalVelocity, separationVelocity;
         private float nextSeparationAt;
+        private float nextArchitecturalSupportAt, nextArchitecturalRouteAt, architecturalRouteUntil;
+        private AarisArchitecturalTraversal architecturalRoute;
+        private int architecturalRouteIndex, architecturalRoutePoint, architecturalRouteDirection;
+        private float architecturalProgressAt, architecturalClosestPointSquared;
+        private AarisArchitecturalTraversal pendingWindowVault, activeWindowVault;
+        private int pendingWindowVaultLink = -1, activeWindowVaultLink = -1;
+        private bool pendingWindowVaultInside, groundWindowVaultActive, groundWindowVaultAborted, groundWindowVaultFalling;
+        private float pendingWindowVaultUntil, groundWindowVaultDebt, groundWindowLaunchSupport, groundWindowLandingSupport;
+        private float groundWindowSavedStepOffset;
+        private bool groundWindowStepOffsetChanged;
+        private AarisArchitecturalTraversal.VaultArc groundWindowArc;
+        private Vector3 groundWindowRecoveryTarget;
+        internal bool GroundWindowVaultActive => groundWindowVaultActive;
+        internal float GroundWindowVaultElapsed => groundWindowArc.elapsed;
+        internal bool GroundWindowVaultAborted => groundWindowVaultAborted;
         private bool holdingEngagementRange;
         private float aimHoldUntil, nextAimHoldAt, aimSettledSince = -1f;
         private AnimationClipPlayable runPlayable;
@@ -2500,6 +2691,323 @@ namespace Aaris.MapReview
                 return -owner.RivalCombatSpeed;
             if (holdingEngagementRange) return 0f;
             return sight ? owner.RivalCombatSpeed : owner.RivalJogSpeed;
+        }
+
+        private bool PlanArchitecturalTravel(float now, Vector3 feet, bool urgent,
+            ref Vector3 desired, ref float speed, out float distanceToPoint)
+        {
+            distanceToPoint = float.PositiveInfinity;
+            if (urgent || architecturalRoute != null &&
+                (now > architecturalRouteUntil || !architecturalRoute.isActiveAndEnabled))
+            {
+                architecturalRoute = null;
+                nextArchitecturalRouteAt = Mathf.Max(nextArchitecturalRouteAt, now + 2f);
+            }
+            if (urgent) { pendingWindowVault = null; return false; }
+            if (pendingWindowVault != null &&
+                (now > pendingWindowVaultUntil || !pendingWindowVault.isActiveAndEnabled)) pendingWindowVault = null;
+            if (architecturalRoute == null && pendingWindowVault == null && now >= nextArchitecturalRouteAt)
+            {
+                // Deterministic staggering; search only every few seconds, not
+                // for all 100 rivals every rendered frame. A rotating third
+                // explores upper floors; any rival can follow a nearby target
+                // upstairs, and every rival can use open entry/exit routes.
+                nextArchitecturalRouteAt = now + 4f + (Mathf.Abs(spatialSlot) % 7) * .23f;
+                bool seekUpper = (Mathf.Abs(spatialSlot) + (int)(now / 18f)) % 3 == 0;
+                if (target != null)
+                {
+                    Vector3 targetDelta = target.position - feet;
+                    if (targetDelta.y > 1.1f &&
+                        targetDelta.x * targetDelta.x + targetDelta.z * targetDelta.z < 196f)
+                        seekUpper = true;
+                }
+                bool tryWindow = desired.sqrMagnitude > .04f &&
+                    (Mathf.Abs(spatialSlot) + (int)(now / 12f)) % 3 == 1;
+                if (tryWindow && owner.TryRivalArchitecturalVault(feet, desired, spatialSlot, now,
+                    out pendingWindowVault, out pendingWindowVaultLink, out pendingWindowVaultInside))
+                {
+                    pendingWindowVaultUntil = now + 4f;
+                    architecturalProgressAt = now;
+                    architecturalClosestPointSquared = float.PositiveInfinity;
+                }
+                else if (owner.TryRivalArchitecturalRoute(feet, seekUpper,
+                    out architecturalRoute, out architecturalRouteIndex,
+                    out architecturalRoutePoint, out architecturalRouteDirection))
+                {
+                    architecturalRouteUntil = now + 30f;
+                    architecturalProgressAt = now;
+                    architecturalClosestPointSquared = float.PositiveInfinity;
+                }
+            }
+            if (pendingWindowVault != null)
+            {
+                if (!pendingWindowVault.TryGetPreparedVault(pendingWindowVaultLink, pendingWindowVaultInside,
+                    out Vector3 start, out _, out _)) { pendingWindowVault = null; return false; }
+                Vector3 approach = start - feet; approach.y = 0;
+                float square = approach.sqrMagnitude;
+                if (square < .10f * .10f)
+                {
+                    bool began = BeginGroundWindowVault(pendingWindowVault, pendingWindowVaultLink, pendingWindowVaultInside, now);
+                    pendingWindowVault = null; nextArchitecturalRouteAt = now + (began ? 4f : 1f);
+                    if (began) { desired = Vector3.zero; speed = 0f; distanceToPoint = 0f; }
+                    return began;
+                }
+                if (square + .01f < architecturalClosestPointSquared)
+                { architecturalClosestPointSquared = square; architecturalProgressAt = now; }
+                if (now - architecturalProgressAt > 2.5f) { pendingWindowVault = null; return false; }
+                distanceToPoint = Mathf.Sqrt(square);
+                speed = Mathf.Min(owner.RivalJogSpeed, 3.2f);
+                desired = approach * (speed / distanceToPoint);
+                return true;
+            }
+            if (architecturalRoute == null) return false;
+            int count = architecturalRoute.PointCount(architecturalRouteIndex);
+            for (int checkedPoints = 0; checkedPoints < 24; checkedPoints++)
+            {
+                if (architecturalRoutePoint < 0 || architecturalRoutePoint >= count)
+                {
+                    architecturalRoute = null;
+                    nextArchitecturalRouteAt = now + 2f;
+                    return false;
+                }
+                Vector3 toPoint = architecturalRoute.Point(architecturalRouteIndex,
+                    architecturalRoutePoint) - feet;
+                float heightDelta = Mathf.Abs(toPoint.y);
+                toPoint.y = 0f;
+                float square = toPoint.sqrMagnitude;
+                if (square < .14f * .14f && heightDelta < .35f)
+                {
+                    architecturalRoutePoint += architecturalRouteDirection;
+                    architecturalClosestPointSquared = float.PositiveInfinity;
+                    architecturalProgressAt = now;
+                    continue;
+                }
+                if (square + .01f < architecturalClosestPointSquared)
+                {
+                    architecturalClosestPointSquared = square;
+                    architecturalProgressAt = now;
+                }
+                if (now - architecturalProgressAt > 2.5f)
+                {
+                    architecturalRoute = null;
+                    nextArchitecturalRouteAt = now + 5f;
+                    return false;
+                }
+                distanceToPoint = Mathf.Sqrt(square);
+                if (distanceToPoint < .001f) return false;
+                speed = Mathf.Min(owner.RivalJogSpeed, 3.5f);
+                desired = toPoint * (speed / distanceToPoint);
+                return true;
+            }
+            architecturalRoute = null;
+            return false;
+        }
+
+        // This is the same state transition used by normal camera/distance LOD.
+        // Neither an ongoing arc nor its falling recovery is restarted on entry.
+        private void SetSimulationBody(bool virtualized)
+        {
+            if (virtualBody == virtualized) return;
+            virtualBody = virtualized;
+            if (!virtualized && !groundWindowVaultActive) verticalSpeed = -1.5f;
+            if (capsule != null)
+            {
+                capsule.enabled = !virtualized;
+                if (!virtualized && groundWindowVaultActive) UseAirborneStepOffset();
+            }
+        }
+
+        private void UseAirborneStepOffset()
+        {
+            if (capsule == null) return;
+            if (!groundWindowStepOffsetChanged)
+            { groundWindowSavedStepOffset = capsule.stepOffset; groundWindowStepOffsetChanged = true; }
+            capsule.stepOffset = 0f;
+        }
+
+        private bool BeginGroundWindowVault(AarisArchitecturalTraversal traversal, int link, bool fromInside, float now)
+        {
+            if (groundWindowVaultActive || owner == null || spatialSlot < 0 || spatialSlot >= 100 ||
+                traversal == null || !traversal.isActiveAndEnabled ||
+                !traversal.VaultStartAligned(link, fromInside, transform.position) ||
+                !traversal.TryGetPreparedVault(link, fromInside, out _, out Vector3 end, out float top) ||
+                !owner.TryClaimGroundVaultAdmission() || (!virtualBody && (capsule == null || !capsule.enabled))) return false;
+            Vector3 start = transform.position;
+            if (!AarisArchitecturalTraversal.TryCreateVaultArc(start, end, top, out var arc) ||
+                !traversal.TryReserveVault(link, spatialSlot, now, 1.5f)) return false;
+            bool valid = owner.RivalVaultArcClear(arc, spatialSlot, out float launch, out float landing);
+            if (valid && !virtualBody)
+            {
+                owner.EnsureRivalArchitecturalSupport(start, end - start);
+                valid = owner.NativeRivalVaultLandingClear(capsule, end);
+            }
+            if (!valid) { traversal.ReleaseVault(link, spatialSlot); return false; }
+            activeWindowVault = traversal; activeWindowVaultLink = link;
+            groundWindowArc = arc; groundWindowLaunchSupport = launch; groundWindowLandingSupport = landing;
+            groundWindowVaultDebt = 0f; groundWindowVaultActive = true;
+            groundWindowVaultAborted = groundWindowVaultFalling = false;
+            groundWindowRecoveryTarget = end;
+            architecturalRoute = null; pendingWindowVault = null;
+            horizontalVelocity = separationVelocity = Vector3.zero;
+            verticalSpeed = arc.initialUpSpeed; aimSettledSince = -1f;
+            if (!virtualBody) UseAirborneStepOffset();
+            return true;
+        }
+
+        private void AbortGroundWindowArc()
+        {
+            groundWindowVaultAborted = groundWindowVaultFalling = true;
+            Vector3 position = transform.position;
+            Vector3 toStart = groundWindowArc.origin - position, toEnd = groundWindowArc.destination - position;
+            toStart.y = toEnd.y = 0;
+            groundWindowRecoveryTarget = toStart.sqrMagnitude < toEnd.sqrMagnitude ? groundWindowArc.origin : groundWindowArc.destination;
+            // A ceiling strike cannot retain positive takeoff velocity.
+            verticalSpeed = Mathf.Min(verticalSpeed, 0f);
+        }
+
+        private void FinishGroundWindowVault(float now)
+        {
+            if (activeWindowVault != null) activeWindowVault.ReleaseVault(activeWindowVaultLink, spatialSlot);
+            activeWindowVault = null; activeWindowVaultLink = -1;
+            groundWindowVaultActive = groundWindowVaultFalling = false;
+            groundWindowVaultDebt = 0f;
+            if (capsule != null && groundWindowStepOffsetChanged) capsule.stepOffset = groundWindowSavedStepOffset;
+            groundWindowStepOffsetChanged = false;
+            horizontalVelocity = separationVelocity = Vector3.zero;
+            verticalSpeed = -1.5f; nextArchitecturalRouteAt = now + 3f;
+        }
+
+        private bool AdvanceGroundWindowVault(float now, float dt, float playerDistanceSquared)
+        {
+            if (!groundWindowVaultActive) return false;
+            if (owner == null) return true;
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt <= 0f) return true;
+            groundWindowVaultDebt = Mathf.Min(.75f, groundWindowVaultDebt + Mathf.Min(dt, .46f));
+            if (!virtualBody && (capsule == null || !capsule.enabled)) return true;
+            if (!virtualBody) UseAirborneStepOffset();
+            if (activeWindowVault == null || !activeWindowVault.isActiveAndEnabled ||
+                !activeWindowVault.TryReserveVault(activeWindowVaultLink, spatialSlot, now, 1.5f)) AbortGroundWindowArc();
+            Vector3 before = transform.position;
+            if (!virtualBody) owner.EnsureRivalArchitecturalSupport(before, groundWindowArc.horizontalVelocity);
+            bool grounded = false;
+            // At most 64 short segments per scheduled turn. Excess time is
+            // retained as debt; it can never become an unchecked long teleport.
+            for (int i = 0; i < 64 && groundWindowVaultActive && groundWindowVaultDebt > .00001f; i++)
+            {
+                Vector3 current = transform.position;
+                if (!groundWindowVaultFalling && groundWindowArc.elapsed >= groundWindowArc.duration - .00001f)
+                {
+                    groundWindowVaultFalling = true;
+                    verticalSpeed = groundWindowArc.UpSpeedAt(groundWindowArc.duration);
+                    if (virtualBody && owner.TryRivalVaultSupport(current, out float endSupport, true) &&
+                        Mathf.Abs(current.y - endSupport - .08f) < .045f &&
+                        owner.IsRivalSpaceClear(current, spatialSlot, .7f))
+                    { grounded = true; FinishGroundWindowVault(now); break; }
+                }
+                Vector3 travel; float seconds, contact;
+                if (!groundWindowVaultFalling)
+                {
+                    float upward = groundWindowArc.UpSpeedAt(groundWindowArc.elapsed);
+                    float speed = Mathf.Sqrt(groundWindowArc.horizontalVelocity.sqrMagnitude + upward * upward);
+                    seconds = Mathf.Min(groundWindowVaultDebt, Mathf.Min(.02f, .105f / (speed + 21.5f * .02f)));
+                    seconds = Mathf.Min(seconds, groundWindowArc.duration - groundWindowArc.elapsed);
+                    travel = groundWindowArc.FeetAt(groundWindowArc.elapsed + seconds) - groundWindowArc.FeetAt(groundWindowArc.elapsed);
+                    contact = groundWindowArc.elapsed < groundWindowArc.duration * .5f ? groundWindowLaunchSupport : groundWindowLandingSupport;
+                }
+                else
+                {
+                    seconds = Mathf.Min(groundWindowVaultDebt, Mathf.Min(.02f, .10f / (Mathf.Abs(verticalSpeed) + 1.5f)));
+                    Vector3 escape = groundWindowVaultAborted ? groundWindowRecoveryTarget - current : Vector3.zero;
+                    escape.y = 0;
+                    escape = Vector3.ClampMagnitude(escape, 1.1f);
+                    travel = escape * seconds + Vector3.up * (verticalSpeed * seconds - .5f * 21.5f * seconds * seconds);
+                    contact = owner.TryRivalVaultSupport(current, out float support, false, .60f) ? support : float.NegativeInfinity;
+                    if (!float.IsNegativeInfinity(contact) && verticalSpeed <= 0f)
+                    {
+                        float soleLimit = contact + (virtualBody ? .08f : -.05f);
+                        // Clamp only the requested downward move. A mode switch
+                        // never lifts the actual Transform to a preferred offset.
+                        travel.y = Mathf.Max(travel.y, Mathf.Min(0f, soleLimit - current.y));
+                    }
+                }
+                Vector3 proposed = current + travel;
+                if (!owner.RivalVaultSegmentClear(current, proposed, seconds, contact) ||
+                    !owner.IsRivalSpaceClear(proposed, spatialSlot, .64f))
+                {
+                    if (!groundWindowVaultFalling) { AbortGroundWindowArc(); continue; }
+                    if (!groundWindowVaultAborted) AbortGroundWindowArc();
+                    // A rival may enter the landing after admission. Try at most
+                    // two lateral escapes, a retreat, then a vertical-only move.
+                    // Every option retains BOTH solid and rival occupancy gates.
+                    Vector3 forward = groundWindowArc.horizontalVelocity.normalized;
+                    Vector3 side = Vector3.Cross(Vector3.up, forward) * ((spatialSlot & 1) == 0 ? 1f : -1f);
+                    bool recovered = false;
+                    for (int attempt = 0; attempt < 4; attempt++)
+                    {
+                        Vector3 direction = attempt == 0 ? side : attempt == 1 ? -side :
+                            attempt == 2 ? -forward : Vector3.zero;
+                        Vector3 candidate = current + direction * (1.1f * seconds) + Vector3.up * travel.y;
+                        if (!owner.RivalVaultSegmentClear(current, candidate, seconds, contact) ||
+                            !owner.IsRivalSpaceClear(candidate, spatialSlot, .64f)) continue;
+                        proposed = candidate; recovered = true; break;
+                    }
+                    if (!recovered)
+                    {
+                        // Collision-resolved waiting at the last admitted pose
+                        // is preferable to occupying another fighter's capsule.
+                        // No landing is declared until a free support exists.
+                        groundWindowVaultDebt -= seconds;
+                        verticalSpeed = Mathf.Max(-12f, verticalSpeed - 21.5f * seconds);
+                        continue;
+                    }
+                    travel = proposed - current;
+                }
+                CollisionFlags flags = CollisionFlags.None;
+                if (virtualBody) transform.position = proposed;
+                else flags = capsule.Move(travel);
+                Vector3 actual = transform.position;
+                groundWindowVaultDebt -= seconds;
+                if (!groundWindowVaultFalling)
+                {
+                    groundWindowArc.elapsed = Mathf.Min(groundWindowArc.duration, groundWindowArc.elapsed + seconds);
+                    verticalSpeed = groundWindowArc.UpSpeedAt(groundWindowArc.elapsed);
+                    if ((flags & (CollisionFlags.Sides | CollisionFlags.Above)) != 0 ||
+                        (actual - proposed).sqrMagnitude > .055f * .055f ||
+                        (flags & CollisionFlags.Below) != 0 && verticalSpeed < 0f &&
+                        groundWindowArc.elapsed < groundWindowArc.duration - .025f)
+                        AbortGroundWindowArc();
+                }
+                else
+                {
+                    verticalSpeed = Mathf.Max(-12f, verticalSpeed - 21.5f * seconds);
+                    if (owner.TryRivalVaultSupport(actual, out float actualSupport, false, .60f))
+                    {
+                        bool touching = virtualBody ? actual.y >= actualSupport - .055f && actual.y <= actualSupport + .085f :
+                            capsule.isGrounded || (flags & CollisionFlags.Below) != 0;
+                        if (touching)
+                        {
+                            verticalSpeed = -1.5f;
+                            // A half-metre sill is not a completed ground landing.
+                            // Continue the small checked escape until real floor.
+                            if (actualSupport <= Mathf.Max(groundWindowLaunchSupport, groundWindowLandingSupport) + .27f &&
+                                owner.IsRivalSpaceClear(actual, spatialSlot, .64f))
+                            { grounded = true; FinishGroundWindowVault(now); }
+                        }
+                    }
+                }
+            }
+            Vector3 after = transform.position;
+            owner.TrackRivalPosition(spatialSlot, this, after);
+            if (virtualBody) owner.ClearRivalContact(spatialSlot);
+            else owner.UpdateRivalContact(spatialSlot, transform, after, grounded,
+                lastCameraRelevant && HasVisibleBody, playerDistanceSquared, now);
+            Vector3 actualTravel = after - before; actualTravel.y = 0f;
+            UpdateFireSettling(now, actualTravel, dt, false);
+            if (actualTravel.sqrMagnitude > .000001f)
+                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(actualTravel), 1f - Mathf.Exp(-8f * dt));
+            if (hasAnimations && visualRoot != null && visualRoot.activeSelf && !detailedRenderingSuppressed)
+                UpdateAnimationBlend(Mathf.Clamp01(actualTravel.magnitude / Mathf.Max(.001f, dt) / 1.4f), dt);
+            return true;
         }
 
         private Transform playerTarget;
@@ -3162,7 +3670,7 @@ namespace Aaris.MapReview
                         // Offscreen midrange AI no longer needs a PhysX body.
                         if (playerDistanceSqr >=
                             FarSimulationDistance * FarSimulationDistance)
-                            virtualBody = true;
+                            SetSimulationBody(true);
                         if (virtualBody && capsule != null && capsule.enabled)
                             capsule.enabled = false;
                     }
@@ -3186,7 +3694,7 @@ namespace Aaris.MapReview
                     farVisualRoot.SetActive(false);
                 // Enter abstract-body mode without executing an extra AI or
                 // damage tick, and unregister a stale far bullet receiver.
-                virtualBody = true;
+                SetSimulationBody(true);
                 if (capsule != null && capsule.enabled)
                     capsule.enabled = false;
                 lastCameraRelevant = false;
@@ -3361,12 +3869,9 @@ namespace Aaris.MapReview
                 (playerDistanceSqr < FarSimulationDistance * FarSimulationDistance ||
                  cameraRelevant);
             if (!virtualBody && shouldVirtualize)
-                virtualBody = true;
+                SetSimulationBody(true);
             else if (virtualBody && shouldRestorePhysics)
-            {
-                virtualBody = false;
-                verticalSpeed = -1.5f;
-            }
+                SetSimulationBody(false);
             bool needsPhysicalReceiver = !virtualBody ||
                 (cameraRelevant && HasVisibleBody &&
                  playerDistanceSqr < FarVisualDistance * FarVisualDistance);
@@ -3394,6 +3899,7 @@ namespace Aaris.MapReview
             // Camera-entry presentation cannot spend an extra movement, attack,
             // loot or virtual-combat tick before its scheduled simulation turn.
             if (!simulationDue) return;
+            if (AdvanceGroundWindowVault(now, dt, playerDistanceSqr)) return;
             if (virtualBody)
             {
                 TickVirtualCombat(now, dt, playerPosition);
@@ -3508,8 +4014,19 @@ namespace Aaris.MapReview
             Vector3 desired = steering * moveSpeed;
             if (canSee && !retreat && !seekingCover && carriedGun != null)
                 desired = Vector3.ClampMagnitude(desired, owner.RivalCombatSpeed);
+            bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
+                retreat || holdingCover || canSee && distance < FireRange * 1.2f,
+                ref desired, ref moveSpeed, out float routeRemaining);
+            if (AdvanceGroundWindowVault(now, dt, playerDistanceSqr)) return;
             Vector3 displacement = ApplyLocomotion(desired, selfPosition,
                 Mathf.Abs(moveSpeed), now, dt);
+            if (followingArchitecture && desired.sqrMagnitude > .000001f)
+                displacement = desired.normalized * Mathf.Min(displacement.magnitude, routeRemaining);
+            if (now >= nextArchitecturalSupportAt)
+            {
+                nextArchitecturalSupportAt = now + .2f;
+                owner.EnsureRivalArchitecturalSupport(selfPosition, displacement);
+            }
             if (displacement.sqrMagnitude > 0.000001f &&
                 owner.WouldCrossInactiveCover(transform.position, displacement))
             {
@@ -3712,8 +4229,15 @@ namespace Aaris.MapReview
             bool aimingHold = HoldToAim(now, distance, clearEngagement, retreat, false);
             float speed = aimingHold ? 0f : TacticalAdvanceSpeed(distance, clearEngagement, retreat, false);
             Vector3 beforeVirtualMove = selfPosition;
-            Vector3 movement = ApplyLocomotion(direction * speed, selfPosition,
+            Vector3 desired = direction * speed;
+            bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
+                retreat || clearEngagement && distance < FireRange * 1.2f,
+                ref desired, ref speed, out float routeRemaining);
+            if (AdvanceGroundWindowVault(now, dt, (playerPosition - selfPosition).sqrMagnitude)) return;
+            Vector3 movement = ApplyLocomotion(desired, selfPosition,
                 Mathf.Abs(speed), now, dt);
+            if (followingArchitecture && desired.sqrMagnitude > .000001f)
+                movement = desired.normalized * Mathf.Min(movement.magnitude, routeRemaining);
             bool moved = false;
             if (movement.sqrMagnitude > 0.000001f)
             {
@@ -3728,11 +4252,7 @@ namespace Aaris.MapReview
                     // This actor moves by Transform, not CharacterController.
                     // Live cover must participate too: a large wall may remain
                     // active near the player while this rival is virtual.
-                    if (owner.WouldCrossInactiveCover(selfPosition, step,
-                        includeActive: true)) continue;
-                    Vector3 next = selfPosition + step;
-                    if (!owner.TryVirtualGround(next.x, next.z, out float ground)) continue;
-                    next.y = ground + 0.08f;
+                    if (!owner.TryVirtualSupportedMove(selfPosition, step, out Vector3 next)) continue;
                     transform.position = next;
                     owner.TrackRivalPosition(spatialSlot, this, next);
                     Vector3 facing = clearEngagement && !retreat ? toward : step;
@@ -4122,6 +4642,7 @@ namespace Aaris.MapReview
 
         private void OnDied(AarisOfflineHealth defeated)
         {
+            if (groundWindowVaultActive) FinishGroundWindowVault(Time.unscaledTime);
             // Unregister dead opponents before destruction delay.
             if (owner != null) owner.ClearRivalContact(spatialSlot);
             if (centrallyDormant) SetCentralDormancy(false);
@@ -4142,6 +4663,7 @@ namespace Aaris.MapReview
 
         private void OnDestroy()
         {
+            if (groundWindowVaultActive) FinishGroundWindowVault(Time.unscaledTime);
             if (owner != null) owner.ClearRivalContact(spatialSlot);
             if (centrallyDormant && owner != null)
                 owner.RegisterDormantRival(spatialSlot, this, false);

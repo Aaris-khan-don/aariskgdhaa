@@ -1,0 +1,94 @@
+{
+  "licenseUrl": "https://polyhaven.com/license",
+  "note": "Original unmodified 1K texture downloads. Unity importer provides Android ASTC6x6 compression and mipmaps. No Poly Haven preview renders included.",
+  "textures": [
+    {
+      "path": "Assets/AarisWorld/Generated/BattleRoyaleHomes/Textures/plastered_wall_diff_1k.jpg",
+      "asset": "plastered_wall",
+      "author": "Amal Kumar",
+      "license": "CC0-1.0",
+      "page": "https://polyhaven.com/a/plastered_wall",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/plastered_wall/plastered_wall_diff_1k.jpg",
+      "sha256": "73312ebb6eabc8e0a55addd8a82a8924bcd1e717b9488a887cc77f14b6ea554e",
+      "bytes": 617080,
+      "downloadedUtc": "2026-11-29"
+    },
+    {
+      "path": "Assets/AarisWorld/Generated/BattleRoyaleHomes/Textures/plastered_wall_nor_gl_1k.png",
+      "asset": "plastered_wall",
+      "author": "Amal Kumar",
+      "license": "CC0-1.0",
+      "page": "https://polyhaven.com/a/plastered_wall",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/plastered_wall/plastered_wall_nor_gl_1k.png",
+      "sha256": "5bb859ae363f1b6fe3995c878f78f3e0b64b9f5f9fbe97b6395953c569aa9ab8",
+      "bytes": 6646968,
+      "downloadedUtc": "2026-11-29"
+    },
+    {
+      "path": "Assets/AarisWorld/Generated/BattleRoyaleHomes/Textures/damaged_plaster_diff_1k.jpg",
+      "asset": "damaged_plaster",
+      "author": "Amal Kumar",
+      "license": "CC0-1.0",
+      "page": "https://polyhaven.com/a/damaged_plaster",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/damaged_plaster/damaged_plaster_diff_1k.jpg",
+      "sha256": "391649dbb391c978b0d95cdd2351617fe3b7a577e432b94171208e576c9b2c63",
+      "bytes": 850524,
+      "downloadedUtc": "2026-11-29"
+    },
+    {
+      "path": "Assets/AarisWorld/Generated/BattleRoyaleHomes/Textures/damaged_plaster_nor_gl_1k.png",
+      "asset": "damaged_plaster",
+      "author": "Amal Kumar",
+      "license": "CC0-1.0",
+      "page": "https://polyhaven.com/a/damaged_plaster",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/damaged_plaster/damaged_plaster_nor_gl_1k.png",
+      "sha256": "55f76ae67891f578c9c6defed9b449cce82dbea3ad5a38684ecb2fbb9122d38b",
+      "bytes": 5620737,
+      "downloadedUtc": "2026-11-29"
+    },
+    {
+      "path": "Assets/AarisWorld/Generated/BattleRoyaleHomes/Textures/weathered_planks_diff_1k.jpg",
+      "asset": "weathered_planks",
+      "author": "Dimitrios Savva (photography), Dario Barresi (processing)",
+      "license": "CC0-1.0",
+      "page": "https://polyhaven.com/a/weathered_planks",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/weathered_planks/weathered_planks_diff_1k.jpg",
+      "sha256": "01c9a372cfd7a7bf471b59c2458ed3ccecc93448aebf7ba0cc5b3b5b6ed24349",
+      "bytes": 599581,
+      "downloadedUtc": "2026-11-29"
+    },
+    {
+      "path": "Assets/AarisWorld/Generated/BattleRoyaleHomes/Textures/weathered_planks_nor_gl_1k.png",
+      "asset": "weathered_planks",
+      "author": "Dimitrios Savva (photography), Dario Barresi (processing)",
+      "license": "CC0-1.0",
+      "page": "https://polyhaven.com/a/weathered_planks",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/weathered_planks/weathered_planks_nor_gl_1k.png",
+      "sha256": "29a0a65faa6f06a733a0dcb8f5854fa62b9850aaae05aa11566a17703f4e38fc",
+      "bytes": 5414916,
+      "downloadedUtc": "2026-11-29"
+    },
+    {
+      "path": "Assets/AarisWorld/Generated/BattleRoyaleHomes/Textures/roof_tiles_diff_1k.jpg",
+      "asset": "roof_tiles",
+      "author": "Stephan Seeliger",
+      "license": "CC0-1.0",
+      "page": "https://polyhaven.com/a/roof_tiles",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/roof_tiles/roof_tiles_diff_1k.jpg",
+      "sha256": "1b30c1f0a9d3f761afb1354d95b36990fc670fac5f811889af8cb2ab682c8e66",
+      "bytes": 1105673,
+      "downloadedUtc": "2026-11-29"
+    },
+    {
+      "path": "Assets/AarisWorld/Generated/BattleRoyaleHomes/Textures/roof_tiles_nor_gl_1k.png",
+      "asset": "roof_tiles",
+      "author": "Stephan Seeliger",
+      "license": "CC0-1.0",
+      "page": "https://polyhaven.com/a/roof_tiles",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/roof_tiles/roof_tiles_nor_gl_1k.png",
+      "sha256": "ee711bb54bf50ecd5a56aee35a279c20a1b66b6064f1884d7de064affaae403c",
+      "bytes": 5477255,
+      "downloadedUtc": "2026-11-29"
+    }
+  ]
+}

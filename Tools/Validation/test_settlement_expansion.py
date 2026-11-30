@@ -11,6 +11,10 @@ import unittest
 import wave
 from pathlib import Path
 
+from check_android_hotloop_blocking_calls import (
+    find_matching_brace, mask_comments_and_strings,
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 LAYOUT = ROOT / "Docs" / "MAP_LAYOUT.json"
 PLAN = ROOT / "Assets" / "Resources" / "AarisExpansion" / "WorldExpansionPlan.json"
@@ -22,6 +26,123 @@ MODELS = {
     "detached": "detached_two_storey_house",
     "watchtower": "watchtower",
 }
+LEGACY_MODEL_GUIDS = {
+    "cottage": "c2c38922ba0b5bfb82968745998d1959",
+    "bungalow": "95adab75211757f1905ab13c50b263c6",
+    "detached": "c120df7ac4b15dbab6e890bd54e21641",
+    "watchtower": "999daad9214a56a8bbde73b8aab5f8d2",
+}
+
+
+def csharp_block(source, anchor):
+    """Extract one actual brace block; neighboring helpers are not its body."""
+    cleaned = mask_comments_and_strings(source)
+    start = cleaned.index(anchor)
+    opening = cleaned.index("{", start + len(anchor))
+    end = find_matching_brace(cleaned, opening)
+    return source[opening + 1:end - 1]
+
+
+def meta_guid(test, path):
+    test.assertTrue(path.is_file(), f"Required native asset metadata missing: {path}")
+    match = re.search(r"(?m)^guid:\s*([0-9a-f]{32})$", path.read_text())
+    test.assertIsNotNone(match, str(path))
+    return match.group(1)
+
+
+def assert_baked_architecture_catalog(test):
+    """Verify saved typed references without requiring hydrated LFS mesh bytes.
+
+    Missing native output is a real gate failure, not a skip or legacy fallback.
+    This checks serialization; native traversal and placement stay separate.
+    """
+    plan = json.loads(PLAN.read_text())
+    catalog = CATALOG.read_text()
+    homes = {s["name"] for s in plan["sites"] if s["prefabKey"] != "watchtower"}
+    test.assertEqual(len(homes), 16)
+    for key in ("cottage", "bungalow", "detached", "openCottage", "openBungalow", "openDetached"):
+        test.assertRegex(catalog, rf"(?m)^  {key}: \{{fileID: 0\}}$",
+                         f"Baked catalog must release unused legacy residential reference: {key}")
+    section = re.search(r"(?ms)^  architectureSites:\n(.*?)(?=^  [A-Za-z_]\w*:|\Z)", catalog)
+    test.assertIsNotNone(section, "Native sixteen-house catalog has not been synchronized")
+    entries = re.findall(r"(?ms)^  - siteName: ([^\r\n]+)\n(.*?)(?=^  - siteName:|\Z)", section.group(1))
+    test.assertEqual(len(entries), 16)
+    test.assertEqual({name for name, _ in entries}, homes)
+    generated = ROOT / "Assets/AarisWorld/Generated/BattleRoyaleHomes"
+    prefab_paths = {}
+    for meta in generated.glob("Expansion_*/*.prefab.meta"):
+        guid = meta_guid(test, meta)
+        test.assertNotIn(guid, prefab_paths, "Duplicate generated prefab GUID")
+        prefab_paths[guid] = meta.with_suffix("")
+    scripts = ROOT / "Assets/AarisWorld/Scripts"
+    cover_guid = meta_guid(test, scripts / "AarisArchitecturalCover.cs.meta")
+    traversal_guid = meta_guid(test, scripts / "AarisArchitecturalTraversal.cs.meta")
+    materials = {meta_guid(test, generated / (name + ".mat.meta"))
+                 for name in ("Wall", "Roof", "Trim", "Timber", "Brick")}
+    test.assertEqual(len(materials), 5)
+    used = set()
+    for name, entry in entries:
+        with test.subTest(architecture_site=name):
+            reference = re.search(r"(?m)^    prefab: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: 3\}$", entry)
+            test.assertIsNotNone(reference, "Each site needs a non-null prefab-typed reference")
+            root_id, guid = reference.groups()
+            test.assertNotEqual(root_id, "0")
+            test.assertNotIn(guid, used, "Site-specific terrain profile requires the matching authored prefab")
+            used.add(guid)
+            test.assertIn(guid, prefab_paths, "Referenced native prefab/meta not synchronized")
+            path = prefab_paths[guid]
+            test.assertEqual(path.stem, name)
+            test.assertTrue(path.is_file(), str(path))
+            text = path.read_text()
+            test.assertTrue(text.startswith("%YAML"), "Prefab must be ordinary serialized Unity YAML")
+            blocks = re.findall(r"(?ms)^--- !u!(\d+) &(-?\d+)\n(.*?)(?=^--- !u!|\Z)", text)
+            by_type = {}
+            for kind, object_id, body in blocks:
+                by_type.setdefault(int(kind), []).append((object_id, body))
+            test.assertIn(root_id, [object_id for object_id, _ in by_type.get(1, [])])
+            for kind, count in ((33, 3), (23, 3), (64, 1), (205, 1)):
+                test.assertEqual(len(by_type.get(kind, [])), count, (name, kind))
+            prefix = path.with_suffix("")
+            lod_guids = {meta_guid(test, Path(str(prefix) + f"_LOD{i}.asset.meta")) for i in range(3)}
+            collision_guid = meta_guid(test, Path(str(prefix) + "_Collision.asset.meta"))
+            for suffix in ("_LOD0.asset", "_LOD1.asset", "_LOD2.asset", "_Collision.asset"):
+                test.assertTrue(Path(str(prefix) + suffix).is_file(), name + suffix)
+            mesh_guids = []
+            for _, body in by_type[33]:
+                mesh = re.search(r"m_Mesh: \{fileID: 4300000, guid: ([0-9a-f]{32}), type: 2\}", body)
+                test.assertIsNotNone(mesh, name)
+                mesh_guids.append(mesh.group(1))
+            test.assertEqual(set(mesh_guids), lod_guids)
+            for _, body in by_type[23]:
+                slots = re.search(r"(?ms)^  m_Materials:\n(.*?)(?=^  [A-Za-z_]\w*:|\Z)", body)
+                test.assertIsNotNone(slots, name)
+                refs = re.findall(r"guid: ([0-9a-f]{32}), type: 2", slots.group(1))
+                test.assertEqual(len(refs), 3, "Exactly three shared material slots per house LOD")
+                test.assertTrue(set(refs) <= materials, name)
+            collider = by_type[64][0][1]
+            test.assertIn(f"m_GameObject: {{fileID: {root_id}}}", collider)
+            test.assertIn(f"m_Mesh: {{fileID: 4300000, guid: {collision_guid}, type: 2}}", collider)
+            test.assertRegex(collider, r"(?m)^  m_Enabled: 1$")
+            test.assertRegex(collider, r"(?m)^  m_Convex: 0$")
+            test.assertRegex(collider, r"(?m)^  m_IsTrigger: 0$")
+            lod = by_type[205][0][1]
+            test.assertIn(f"m_GameObject: {{fileID: {root_id}}}", lod)
+            test.assertEqual(len(re.findall(r"(?m)^  - screenRelativeHeight:", lod)), 3)
+            for script_guid in (cover_guid, traversal_guid):
+                matches = [body for _, body in by_type.get(114, []) if f"guid: {script_guid}," in body]
+                test.assertEqual(len(matches), 1, name)
+                test.assertIn(f"m_GameObject: {{fileID: {root_id}}}", matches[0])
+                if script_guid == traversal_guid:
+                    kinds = re.findall(r"(?m)^  - kind: ([^\r\n]+)$", matches[0])
+                    test.assertIn("front_entry", kinds)
+                    test.assertIn("back_entry", kinds)
+            test.assertNotIn("RealDoorLeaf", text)
+            test.assertNotIn("ShootableGlass", text)
+            profile = re.findall(r"(?m)^    - \{x: ([^,]+), y: ([^,]+), z: ([^}]+)\}$", entry)
+            test.assertGreaterEqual(len(profile), 6, "Authored terrain support profile missing")
+            test.assertLessEqual(len(profile), 12)
+            test.assertTrue(all(math.isfinite(float(value)) for point in profile for value in point))
+    return used
 
 
 def distance_segment(px, pz, a, b):
@@ -79,15 +200,24 @@ class ExpansionIntegrity(unittest.TestCase):
             "StartCoroutine(PlaceSitesAcrossFrames(plan, catalog, terrains, interactionTarget))",
             source,
         )
-        routine = source.split("private IEnumerator PlaceSitesAcrossFrames(", 1)[1]
-        routine = routine.split("private bool TryRelocateInteractiveSite", 1)[0]
+        routine = csharp_block(source, "private IEnumerator PlaceSitesAcrossFrames(")
+        site_loop = csharp_block(routine, "foreach (var site in plan.sites)")
+        budget = csharp_block(site_loop, "if (examinedThisFrame >= attemptsPerFrame)")
         self.assertIn("int attemptsPerFrame = mobile ? 1 : 2;", routine)
         self.assertIn("if (mobile) yield return null;", routine)
-        self.assertIn("if (examinedThisFrame >= attemptsPerFrame)", routine)
+        self.assertIn("examinedThisFrame = 0;", budget)
+        self.assertIn("yield return null;", budget)
+        self.assertLess(site_loop.index("yield return null;"), site_loop.index("examinedThisFrame++;"))
+        self.assertLess(site_loop.index("examinedThisFrame++;"), site_loop.index("if (site == null"))
         self.assertLess(routine.index("if (mobile) yield return null;"),
                         routine.index("foreach (var site in plan.sites)"))
-        self.assertRegex(routine, r"finally\s*\{[\s\S]*?treeCache\.Clear\(\);")
-        self.assertEqual(routine.count("if (mobile) yield return null;"), 2)
+        cleanup = csharp_block(routine, "finally")
+        self.assertIn("treeCache.Clear();", cleanup)
+        self.assertIn("treeInterestCells.Clear();", cleanup)
+        self.assertIn("reservationTriangles = null;", cleanup)
+        self.assertIn("placementFootprints = null;", cleanup)
+        self.assertIn("reservationsReady = false;", cleanup)
+        self.assertNotIn("private IEnumerator BuildReservationsAcrossFrames(", routine)
         self.assertIn("foreach (Terrain t in terrains)", routine)
         self.assertIn("data.GetTreeInstance(i)", routine)
         self.assertIn("data.treeInstanceCount", routine)
@@ -121,7 +251,7 @@ class ExpansionIntegrity(unittest.TestCase):
         self.assertIn('door = Match(originalPrefab,', scoped)
         self.assertIn("return home;", scoped)
 
-    def test_original_local_prefabs_resolve_by_guid(self):
+    def test_original_local_prefabs_preserved_and_tower_stays_referenced(self):
         script_meta = (ROOT / "Assets" / "AarisWorld" / "Scripts" /
                        "AarisExpansionCatalog.cs.meta").read_text(encoding="utf-8")
         script_guid = re.search(r"^guid:\s*([0-9a-f]{32})$", script_meta, re.M).group(1)
@@ -136,17 +266,24 @@ class ExpansionIntegrity(unittest.TestCase):
             self.assertTrue(path.is_file(), str(path))
             meta = path.with_suffix(".prefab.meta")
             guid = re.search(r"^guid:\s*([0-9a-f]{32})$", meta.read_text(), re.M).group(1)
-            self.assertRegex(self.catalog, rf"(?m)^  {key}: \{{fileID: 10000, guid: {guid}, type: 3\}}$")
+            self.assertEqual(guid, LEGACY_MODEL_GUIDS[key], "Original model GUID changed")
+            # Preserve every original asset and GUID, but only the tower remains
+            # an active catalog dependency after the native house replacement.
+            if key == "watchtower":
+                self.assertRegex(self.catalog, rf"(?m)^  {key}: \{{fileID: 10000, guid: {guid}, type: 3\}}$")
         self.assertNotIn("http://", self.catalog)
         self.assertNotIn("https://", self.catalog)
 
-    def test_mobile_lod_and_solid_colliders_for_each_reused_model(self):
+    def test_native_catalog_has_sixteen_typed_baked_house_slots(self):
+        self.assertEqual(len(assert_baked_architecture_catalog(self)), 16)
+
+    def test_retained_legacy_models_keep_their_lods_and_colliders(self):
         total_lod0 = 0
         for site in self.plan["sites"]:
             model = MODELS[site["prefabKey"]]
             total_lod0 += self.world["models"][model]["triangles"]
-        # New buildings are rendered with their ORIGINAL THREE-LEVEL LOD,
-        # not 15 freshly duplicated high-poly mesh assets.
+        # This remains a preservation check on retained legacy models, not a
+        # triangle budget for the new baked houses. Native Audit measures those.
         self.assertLess(total_lod0, 240_000)
         for model in set(MODELS.values()):
             path = ROOT / "Assets" / "AarisWorld" / "Models" / model / f"{model}.prefab"
@@ -332,8 +469,11 @@ class ExpansionIntegrity(unittest.TestCase):
                        "WebRequest", "TerrainData.SetHeights", "DestroyImmediate"]:
             self.assertNotIn(banned, script)
         self.assertIn("height = origin.y + t.terrainData.GetInterpolatedHeight(", script)
-        self.assertIn("bool blockedByTrees = TreesBlock(site, terrains);", script)
-        self.assertIn("if (blockedByTrees || blockedByCollider)", script)
+        placement = csharp_block(script, "private IEnumerator PlaceSitesAcrossFrames(")
+        self.assertIn("bool blockedByReservation = ReservedCorridorBlocks(site, out string reservedSource);", placement)
+        self.assertIn("bool blockedByTrees = !blockedByReservation && TreesBlock(site, terrains);", placement)
+        self.assertIn("bool blockedByCollider = !blockedByReservation && !blockedByTrees && CollidersBlock(site, y);", placement)
+        self.assertIn("if (blockedByReservation || blockedByTrees || blockedByCollider)", placement)
         self.assertIn("foreach (Terrain terrain in all)", script)
         self.assertIn("float.IsNaN(site.width)", script)
         self.assertIn("FootprintHalfExtents(site, ObstacleMargin", script)
@@ -346,6 +486,29 @@ class ExpansionIntegrity(unittest.TestCase):
         self.assertIn("Collider collider = candidates[i];", script)
         self.assertNotIn("if (n >= obstacles.Length) return true;", script)
         self.assertTrue((ROOT / "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity").is_file())
+
+    def test_reservations_are_prepared_once_and_missing_sources_block_placement(self):
+        source = SCRIPT.read_text()
+        placement = csharp_block(source, "private IEnumerator PlaceSitesAcrossFrames(")
+        self.assertLess(placement.index("yield return BuildReservationsAcrossFrames(plan, catalog, mobile);"),
+                        placement.index("foreach (var site in plan.sites)"))
+        unavailable = csharp_block(placement, "if (!reservationsReady)")
+        self.assertIn("skippedResources += plan.siteCount;", unavailable)
+        self.assertIn("yield break;", unavailable)
+        prepare = csharp_block(source, "private IEnumerator BuildReservationsAcrossFrames(")
+        for count in ("reservedRoadSources != 39", "reservedVehicleAprons != 45", "reservedRoadsidePoints != 33"):
+            self.assertIn(count, prepare)
+        self.assertLess(prepare.index("authored_source_counts"), prepare.index("reservationsReady = true;"))
+        self.assertIn("TryReadRoad(mesh, vertices, indices)", prepare)
+        self.assertIn("AndroidTreeProbeBudgetPerFrame", prepare)
+        self.assertIn("Time.realtimeSinceStartupAsDouble >= deadline", prepare)
+        self.assertIn("yield return null;", prepare)
+        candidate = csharp_block(source, "private bool ReservedCorridorBlocks(")
+        self.assertIn("!reservationsReady", candidate)
+        self.assertIn("placementFootprints.TryGetValue(site, out Bounds local)", candidate)
+        self.assertIn("TriangleTouchesBox(a, b, c, half)", candidate)
+        for repeated_native_read in ("GetVertices(", "GetTriangles(", "new List<", "new Dictionary<"):
+            self.assertNotIn(repeated_native_read, candidate)
 
 
 if __name__ == "__main__":

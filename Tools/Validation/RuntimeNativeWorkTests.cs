@@ -69,12 +69,17 @@ namespace UnityEngine
     }
 }
 
+// Shared controlled union-of-world-boxes provider, not Unity transformed-box
+// geometry. The runner injects it from BoundedColliderProbeTests.cs unchanged.
+/* CONTROLLED_ARCHITECTURAL_COVER */
+
 internal sealed class ColliderFixture
 {
     internal Collider[] obstacles=new Collider[1];
     internal Bounds[] worldBounds=new Bounds[1];
     internal bool[] streamed=new bool[1];
     internal bool[] disabledByStreaming=new bool[1];
+    internal AarisArchitecturalCover[] architecturalCover=new AarisArchitecturalCover[1];
     private int query=1;
     private int[] visited=new int[1], wanted=new int[1];
     private List<int> nextActive=new List<int>();
@@ -91,10 +96,11 @@ internal sealed class ColliderFixture
         foreach(int i in new[]{0}) { /* OVERSIZED_BODY */ }
         return nextActive.Count==1 && wanted[0]==query;
     }
-    internal bool Probe(Collider c, Bounds probe)
+    private bool ArchitecturalBoundsBlocked(int index, Bounds probe)
+    { /* ARCHITECTURAL_BOUNDS_BODY */ }
+    internal bool Probe(Collider c, Bounds probe, bool includeActive=false)
     {
         int i=0;
-        bool includeActive=false;
         return /* PROBE_EXPRESSION */ false;
     }
 }
@@ -189,6 +195,47 @@ internal static class RuntimeNativeWorkTests
             AarisMobileStreamingFrameGate.Claimed == 0,
             "Streaming must not resurrect an intentionally disabled collider");
     }
+    private static void ArchitecturalProbe()
+    {
+        // This fixture's Bounds constructor takes HALF extents (unlike Unity's
+        // size constructor). Keep the explicit 2.4m-wide, 2.8m-high opening.
+        var f=new ColliderFixture();
+        var c=new Collider { state=false };
+        f.obstacles[0]=c; f.streamed[0]=true; f.disabledByStreaming[0]=true;
+        f.worldBounds[0]=new Bounds(new Vector3(0f,1.5f,0f),new Vector3(3f,1.5f,.15f));
+        var cover=new AarisArchitecturalCover(
+            new Bounds(new Vector3(-2.1f,1.5f,0f),new Vector3(.9f,1.5f,.15f)),
+            new Bounds(new Vector3(2.1f,1.5f,0f),new Vector3(.9f,1.5f,.15f)),
+            new Bounds(new Vector3(0f,2.9f,0f),new Vector3(1.2f,.1f,.15f)));
+        f.architecturalCover[0]=cover;
+        var aperture=new Bounds(new Vector3(0f,.95f,0f),new Vector3(.3f,.85f,.2f));
+        var pier=new Bounds(new Vector3(-2.1f,.95f,0f),new Vector3(.3f,.85f,.2f));
+        foreach (bool active in new[] { false,true })
+        {
+            c.state=active;
+            Check(!f.Probe(c,aperture),"physical doorway refinement blocked an opening");
+            Check(f.Probe(c,pier)==!active,"physical solid refinement changed active admission");
+            Check(!f.Probe(c,aperture,true) && f.Probe(c,pier,true),
+                "virtual doorway/pier refinement disagrees with authored solids");
+        }
+        c.state=false; f.disabledByStreaming[0]=false;
+        Check(!f.Probe(c,pier,true),"virtual refinement resurrected external disable");
+        f.disabledByStreaming[0]=true;
+        c.isTrigger=true;
+        Check(!f.Probe(c,pier,true),"virtual refinement admitted a trigger as solid");
+        c.isTrigger=false; c.gameObject.activeInHierarchy=false;
+        Check(!f.Probe(c,pier,true),"virtual refinement admitted inactive geometry");
+        c.gameObject.activeInHierarchy=true;
+        int calls=cover.OverlapCalls;
+        cover.HasPreparedShapes=false;
+        Check(f.Probe(c,aperture) && f.Probe(c,aperture,true) && cover.OverlapCalls==calls,
+            "unprepared architectural metadata must retain solid fallback");
+        f.architecturalCover[0]=null;
+        Check(f.Probe(c,aperture,true),"missing architectural entry failed open");
+        f.architecturalCover=null;
+        Check(f.Probe(c,aperture,true),"missing architectural cache failed open");
+        Console.WriteLine("ARCHITECTURAL_EXPRESSION_DISPATCH=PRODUCTION PROVIDER=CONTROLLED_AXIS_ALIGNED_SOLIDS");
+    }
     private static void Ring()
     {
         var f=new BoundaryFixture { boundary=new LineRenderer(),center=new Vector2(10,-30),radius=400 };
@@ -221,7 +268,7 @@ internal static class RuntimeNativeWorkTests
     }
     public static void Main()
     {
-        Colliders(); Ring();
+        Colliders(); ArchitecturalProbe(); Ring();
         Console.WriteLine("RUNTIME_NATIVE_WORK_UNIT_PASS checks="+checks);
         Console.WriteLine("FAR_CANDIDATES_WITH_ZERO_STATE_READS="+skippedStateReads);
         Console.WriteLine("STATIONARY_RING_REPEATS=1000 EXTRA_TERRAIN_SAMPLES=0 EXTRA_UPLOADS=0");

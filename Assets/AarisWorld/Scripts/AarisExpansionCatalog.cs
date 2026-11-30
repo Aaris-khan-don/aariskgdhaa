@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace Aaris.MapReview
@@ -9,6 +10,36 @@ namespace Aaris.MapReview
     /// </summary>
     public sealed class AarisExpansionCatalog : ScriptableObject
     {
+        [Serializable] public sealed class ArchitectureSite
+        {
+            public string siteName;
+            public GameObject prefab;
+            // Sample x/z are site-local metres; y is terrain height relative to
+            // site centre. A relocated instance must preserve this baked profile.
+            public Vector3[] groundProfile;
+        }
+
+        // Baked per-site footprints. The small array is resolved only once during
+        // paced settlement startup; meshes and materials are shared asset references.
+        public ArchitectureSite[] architectureSites = Array.Empty<ArchitectureSite>();
+
+        public GameObject ResolveArchitecture(string siteName)
+        {
+            ArchitectureSite site = ResolveArchitectureSite(siteName);
+            return site != null ? site.prefab : null;
+        }
+
+        public ArchitectureSite ResolveArchitectureSite(string siteName)
+        {
+            if (architectureSites == null) return null;
+            for (int i = 0; i < architectureSites.Length; i++)
+            {
+                ArchitectureSite site = architectureSites[i];
+                if (site != null && site.siteName == siteName) return site;
+            }
+            return null;
+        }
+
         public GameObject cottage;
         public GameObject bungalow;
         public GameObject detached;

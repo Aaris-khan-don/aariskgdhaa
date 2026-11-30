@@ -9,6 +9,8 @@ import re
 import unittest
 from pathlib import Path
 
+from test_settlement_expansion import assert_baked_architecture_catalog
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "Assets/AarisWorld/Scripts"
 RESOURCES = ROOT / "Assets/Resources"
@@ -51,11 +53,11 @@ class OpenCombatHouseContracts(unittest.TestCase):
         self.assertIn("Front(t,width,depth,h,player,includePanels);", modular)
         self.assertIn("Back(t,width,depth,h,includePanels);", modular)
         self.assertIn("AarisModularHouse.Create(position, rotation", expansion)
-        # The four intentionally interactive houses must instantiate a
-        # real physical leaf in a genuine wall hole. The default Create()
-        # path for other doorless combat homes stays unchanged.
+        # The current battle-royale requirement removes door leaves and glass
+        # from every site, including the four former interactive fallbacks.
         self.assertIn("transform, interactionTarget, prefab,", expansion)
-        self.assertIn("includePanels: true)", expansion)
+        self.assertIn("includePanels: false)", expansion)
+        self.assertNotIn("includePanels: true)", expansion)
         self.assertNotIn("transform, interactionTarget, prefab, true)", expansion)
 
         window = modular.split("private static void Window(", 1)[1].split(
@@ -136,11 +138,10 @@ class OpenCombatHouseContracts(unittest.TestCase):
         self.assertIn("new Dictionary<Material, List<CombineInstance>>()", src)
 
     def test_existing_local_cc0_prefabs_are_stored_and_physically_bounded(self):
-        catalog = CATALOG.read_text(encoding="utf-8")
         self.assertEqual(len(json.loads(PLAN.read_text())["sites"]), 21)
-        for name, key in (("OpenCottage", "openCottage"),
-                          ("OpenBungalow", "openBungalow"),
-                          ("OpenDetached", "openDetached")):
+        for name, expected_guid in (("OpenCottage", "64f3de8b33ff288b5ac880b2c5287fc6"),
+                                    ("OpenBungalow", "2d0579356206d6006a0bfc34e9e56ffe"),
+                                    ("OpenDetached", "0beffc006563d8d93a6a2bd4b5b2a9fc")):
             with self.subTest(name=name):
                 prefab = PREFABS / (name + ".prefab")
                 text = prefab.read_text(encoding="utf-8")
@@ -155,8 +156,12 @@ class OpenCombatHouseContracts(unittest.TestCase):
                 meta = (PREFABS / (name + ".prefab.meta")).read_text()
                 guid = re.search(r"(?m)^guid:\s*([0-9a-f]{32})$", meta)
                 self.assertIsNotNone(guid)
-                self.assertRegex(catalog,
-                    rf"(?m)^  {key}: \{{fileID: \d+, guid: {guid.group(1)}, type: 3\}}$")
+                self.assertEqual(guid.group(1), expected_guid, "Original open-house GUID changed")
+                # These original open prefabs remain preserved assets. The active
+                # catalog now references the sixteen terrain-authored replacements.
+
+    def test_current_catalog_uses_baked_open_houses_without_legacy_dependencies(self):
+        self.assertEqual(len(assert_baked_architecture_catalog(self)), 16)
 
 
     def test_saved_scene_house_colliders_can_reenter_streaming(self):

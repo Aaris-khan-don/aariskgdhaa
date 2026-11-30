@@ -1,4 +1,4 @@
-// Controlled C# substitute: runner injects the REAL production probe body.
+// Controlled C# substitute: runner injects the REAL probe/refinement bodies.
 // Unity/PhysX/GPU timings and native scene compilation are not simulated.
 using System;
 using System.Collections.Generic;
@@ -62,12 +62,37 @@ namespace UnityEngine
     }
 }
 
+// Controlled geometry provider shared with RuntimeNativeWorkTests by its runner.
+// These are axis-aligned WORLD boxes with known aperture/solid answers. The
+// production transformed-box/capsule math is covered by native Cover/Movement QA,
+// not by this fixture. The actual dispatch helper is always injected unchanged.
+internal sealed class AarisArchitecturalCover
+{
+    private readonly Bounds[] solids;
+    internal bool HasPreparedShapes;
+    internal int OverlapCalls;
+    internal AarisArchitecturalCover(params Bounds[] authoredSolids)
+    {
+        solids=authoredSolids ?? throw new ArgumentNullException("authoredSolids");
+        HasPreparedShapes=solids.Length>0;
+    }
+    internal bool OverlapsBoundsPrepared(Bounds probe)
+    {
+        OverlapCalls++;
+        if (!HasPreparedShapes) throw new Exception("Unprepared geometry must fail closed before querying");
+        foreach (Bounds solid in solids)
+            if (solid.Intersects(probe)) return true;
+        return false;
+    }
+}
+
 internal sealed class ProbeFixture
 {
     internal bool isActiveAndEnabled = true, indexReady = true;
     internal Collider[] obstacles;
     internal bool[] streamed, disabledByStreaming;
     internal Bounds[] worldBounds;
+    internal AarisArchitecturalCover[] architecturalCover;
     internal float cellSize = 250f;
     internal int[] probeVisited;
     internal int probeQuery;
@@ -80,10 +105,13 @@ internal sealed class ProbeFixture
     {
         obstacles=new Collider[count]; streamed=new bool[count]; disabledByStreaming=new bool[count];
         worldBounds=new Bounds[count]; probeVisited=new int[count];
+        architecturalCover=new AarisArchitecturalCover[count];
     }
     private int Cell(float value) => Mathf.FloorToInt(value / cellSize);
     private static long Key(int x, int z) => ((long)x << 32) ^ (uint)z;
     private static bool Finite(Vector3 value) { /* FINITE_BODY */ }
+    private bool ArchitecturalBoundsBlocked(int index, Bounds probe)
+    { /* ARCHITECTURAL_BOUNDS_BODY */ }
 
     internal void Add(int i, Bounds b, bool on, bool spatial)
     {
@@ -142,6 +170,94 @@ internal static class BoundedProbeTests
     { checks++; if(!ok) throw new Exception(why); }
     static float Range(Random r,float lo,float hi) =>
         lo+(float)r.NextDouble()*(hi-lo);
+    static AarisArchitecturalCover DoorSolids() => new AarisArchitecturalCover(
+        new Bounds(new Vector3(-2.1f,1.5f,0f),new Vector3(1.8f,3f,.30f)),
+        new Bounds(new Vector3(2.1f,1.5f,0f),new Vector3(1.8f,3f,.30f)),
+        new Bounds(new Vector3(0f,2.9f,0f),new Vector3(2.4f,.2f,.30f)));
+    static ProbeFixture DoorFixture(int path,int count=1)
+    {
+        var f=new ProbeFixture(count) { cellSize=path==0 ? 250f : .125f };
+        for (int i=0;i<count;i++)
+        {
+            f.Add(i,new Bounds(new Vector3(0f,1.5f,0f),new Vector3(6f,3f,.30f)),false,true);
+            f.architecturalCover[i]=DoorSolids();
+        }
+        return f;
+    }
+    static void ArchitecturalRefinement()
+    {
+        // Exercise all three production dispatch sites: normal cells,
+        // oversized collider list, and bounded fallback for a giant query.
+        for (int path=0;path<3;path++)
+        {
+            var f=DoorFixture(path);
+            var metadata=f.architecturalCover[0];
+            var aperture=new Vector3(0f,.95f,0f);
+            var pier=new Vector3(-2.1f,.95f,0f);
+            var half=new Vector3(.30f,.85f,path==2 ? 20f : .20f);
+            Check(f.oversizedIndices.Count==(path==0 ? 0 : 1),"wrong architecture path setup");
+            int calls=metadata.OverlapCalls;
+            Check(!f.Probe(aperture,half,Quaternion.identity),"open doorway blocked by whole house bounds path="+path);
+            Check(metadata.OverlapCalls==calls+1,"prepared cover not queried exactly once path="+path);
+            Check((f.probeQuery==0)==(path==2),"giant query did not use bounded fallback path="+path);
+            Check(f.Probe(pier,half,Quaternion.identity),"solid pier lost in architecture path="+path);
+            Check(f.Probe(new Vector3(-1f,.95f,0f),half,Quaternion.identity),"aperture edge overlap missed path="+path);
+            Check(f.Probe(new Vector3(0f,2.9f,0f),new Vector3(.2f,.08f,half.z),Quaternion.identity),
+                "lintel above opening disappeared path="+path);
+            Check(!f.Probe(aperture,half,Quaternion.identity,true) &&
+                  f.Probe(pier,half,Quaternion.identity,true),"streamed-out architecture disagrees path="+path);
+
+            f.obstacles[0].enabled=true;
+            calls=metadata.OverlapCalls;
+            Check(!f.Probe(pier,half,Quaternion.identity) && metadata.OverlapCalls==calls,
+                "physical probe refined live collider instead of leaving it to PhysX path="+path);
+            Check(!f.Probe(aperture,half,Quaternion.identity,true) &&
+                  f.Probe(pier,half,Quaternion.identity,true),"live virtual architecture disagrees path="+path);
+            f.obstacles[0].isTrigger=true;
+            Check(!f.Probe(pier,half,Quaternion.identity,true),"architectural trigger blocked movement path="+path);
+            f.obstacles[0].isTrigger=false;
+            f.obstacles[0].gameObject.activeInHierarchy=false;
+            Check(!f.Probe(pier,half,Quaternion.identity,true),"inactive architecture blocked movement path="+path);
+            f.obstacles[0].gameObject.activeInHierarchy=true;
+            f.obstacles[0].enabled=false;
+            f.disabledByStreaming[0]=false;
+            Check(!f.Probe(pier,half,Quaternion.identity,true),"externally disabled architecture resurrected path="+path);
+            f.disabledByStreaming[0]=true;
+
+            calls=metadata.OverlapCalls;
+            metadata.HasPreparedShapes=false;
+            Check(f.Probe(aperture,half,Quaternion.identity) &&
+                  f.Probe(aperture,half,Quaternion.identity,true) && metadata.OverlapCalls==calls,
+                "invalid cover metadata failed open or queried unprepared geometry path="+path);
+            metadata.HasPreparedShapes=true;
+            f.architecturalCover[0]=null;
+            Check(f.Probe(aperture,half,Quaternion.identity,true),"missing cover entry failed open path="+path);
+            f.architecturalCover=null;
+            Check(f.Probe(aperture,half,Quaternion.identity,true),"missing cover array failed open path="+path);
+            f.architecturalCover=new[] { metadata };
+            calls=metadata.OverlapCalls;
+            Check(!f.Probe(new Vector3(30f,.95f,0f),half,Quaternion.identity,true) &&
+                  metadata.OverlapCalls==calls,"nonintersecting house queried metadata path="+path);
+
+            var adjacent=DoorFixture(path,2);
+            adjacent.architecturalCover[1]=new AarisArchitecturalCover(
+                new Bounds(new Vector3(0f,1.5f,0f),new Vector3(.2f,3f,.30f)));
+            Check(adjacent.Probe(aperture,half,Quaternion.identity,true) &&
+                  adjacent.architecturalCover[0].OverlapCalls==1 &&
+                  adjacent.architecturalCover[1].OverlapCalls==1,
+                "clear first house skipped a later solid or used wrong cover index path="+path);
+        }
+        var sweep=DoorFixture(0);
+        foreach (bool active in new[] { false,true })
+        {
+            sweep.obstacles[0].enabled=active;
+            Check(!sweep.Sweep(new Vector3(0f,0f,-1f),Vector3.forward*2f,true),
+                "continuous virtual sweep blocked by an open doorway");
+            Check(sweep.Sweep(new Vector3(-2.1f,0f,-1f),Vector3.forward*2f,true),
+                "continuous virtual sweep tunneled through an architectural pier");
+        }
+        Console.WriteLine("ARCHITECTURAL_PROBE_DISPATCH_PATHS=3 PROVIDER=CONTROLLED_AXIS_ALIGNED_SOLIDS");
+    }
     public static void Main()
     {
         var cover=new ProbeFixture(1);
@@ -237,6 +353,7 @@ internal static class BoundedProbeTests
         Check(!fixture.Probe(new Vector3(0,0,0),
             new Vector3(1,1,1),Quaternion.identity),
             "pre-index probe must retain previous fail-solid behavior");
+        ArchitecturalRefinement();
         Console.WriteLine("BOUNDED_COLLIDER_PROBE_PASS checks="+checks);
         Console.WriteLine("PRODUCTION_CSHARP_METHOD_TEST; no Unity Editor/Android FPS claim");
     }

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Compile the actual AarisNearbyColliders probe in bounded Unity stubs.
+"""Compile actual probe/refinement bodies in bounded Unity stubs.
 
-This tests deterministic authored-bound comparisons, not Unity PhysX, native
-timings or Android FPS. Outputs are in a temporary directory only.
+The cover provider deliberately models a union of axis-aligned world boxes;
+it is not the production transformed-box geometry implementation. This tests
+probe dispatch, filtering and deterministic authored-bound comparisons, not
+Unity PhysX, native timings or Android FPS. Outputs are temporary only.
 """
 import argparse
 import re
@@ -15,6 +17,7 @@ from run_runtime_native_work_csharp import braced
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "Assets/AarisWorld/Scripts/AarisNearbyColliders.cs"
+ARCHITECTURE = ROOT / "Assets/AarisWorld/Scripts/AarisNearbyColliders.Architecture.cs"
 FIXTURE = ROOT / "Tools/Validation/BoundedColliderProbeTests.cs"
 
 
@@ -25,14 +28,18 @@ def fixture_source():
     if not match:
         raise ValueError("missing bounded probe budget")
     body = braced(code, "internal bool HasPotentialInactiveObstacle(")
+    architecture = braced(ARCHITECTURE.read_text(encoding="utf-8"),
+                          "private bool ArchitecturalBoundsBlocked(int index, Bounds probe)")
     director = (ROOT / "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text(encoding="utf-8")
     sweep = braced(director, "internal bool WouldCrossInactiveCover(")
     finite = braced(code, "private static bool Finite(Vector3 value)")
-    for marker in ("/* PROBE_BODY */", "/* FINITE_BODY */", "/* PROBE_CAP */", "/* SWEEP_BODY */"):
+    for marker in ("/* PROBE_BODY */", "/* FINITE_BODY */", "/* PROBE_CAP */",
+                   "/* SWEEP_BODY */", "/* ARCHITECTURAL_BOUNDS_BODY */"):
         if tests.count(marker) != 1:
             raise ValueError(f"fixture marker mismatch: {marker}")
     return (tests.replace("/* PROBE_BODY */", body)
                  .replace("/* SWEEP_BODY */", sweep)
+                 .replace("/* ARCHITECTURAL_BOUNDS_BODY */", architecture)
                  .replace("/* FINITE_BODY */", finite)
                  .replace("/* PROBE_CAP */", match.group(1)))
 

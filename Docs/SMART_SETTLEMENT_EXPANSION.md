@@ -1,43 +1,73 @@
-# Smart settlement expansion — 2 km × 2 km offline world
+# Settlement expansion — 2 km × 2 km offline world
 
-## Exact additive plan
+**Implementation status, 2026-11-29:** the current plan contains **21 sites: 16 prebaked residential prefabs and five placements of the existing watchtower prefab**. Actual Play Mode placement verification is pending, and Phase 1 visual approval has not been granted. This document describes the implementation and required evidence; it does not report a completed visual or performance pass.
 
-A new **15-site** offline expansion is proposed: **12 residential buildings and 3 watchtowers** across **12 of 13 existing districts**. The original native scene already has 59 buildings, 39 roads, 45 vehicle spawn locations, 13 districts and four Git LFS TerrainData tiles.
+## Saved houses and runtime additions
 
-| Area | Additions |
-| --- | --- |
-| OldVillage | Two additional local houses |
-| ValleySettlement | Two two-storey houses |
-| ClockTowerTown | One two-storey house and one bungalow |
-| CoastalHamlet | One two-storey house |
-| NorthernRidgeTown | One two-storey house |
-| LakesideHamlet | One cottage |
-| CanalMarket | One cottage |
-| EasternPort | One cottage |
-| FreightDistrict | One cottage |
-| HighlandObservatory | One existing watchtower prefab |
-| ForestLookout | One additional existing watchtower prefab |
-| SouthernAirfield | One existing watchtower prefab |
+These are separate groups and must not be counted twice:
 
-Locations, rotations, approximate prefab extents and district ground anchors are in `Assets/Resources/AarisExpansion/WorldExpansionPlan.json`.
+| Group | Houses | Single-storey | Two-storey | Where it exists |
+| --- | ---: | ---: | ---: | --- |
+| Existing houses upgraded in place | 83 | 50 | 33 | Saved native Main/detail-scene architecture |
+| Residential expansion | 16 | 10 | 6 | Saved prefabs, instantiated during normal game startup |
+| Watchtower expansion | 5 towers | — | — | Existing tower prefab, instantiated during startup |
 
-At full near-camera LOD, the 15 added instances total approximately **173,242 source triangles** before normal LOD culling; this is a data budget, not an Android FPS measurement. All four reused model families have exactly one `LODGroup`, at least three renderers and one solid `MeshCollider`.
+The 83-house authoring preserves the existing residential roots, world poses, persistent collider identities and 13 detail-scene paths. The 16 expansion houses are additional sites. A complete successful startup would therefore contain 99 residential houses; the planned count alone does not prove that every addition was placed.
 
-**Only existing, repository-owned local prefab assets are referenced** through the serialized `AarisExpansionCatalog.asset`. This reuses original mesh materials, collider geometry and near/middle/far LODs. No external model/CDN URL is needed at build time or runtime. No new artist model is claimed to have been created.
+`Assets/Resources/AarisExpansion/WorldExpansionPlan.json` supplies the 21 site names, positions, yaw, footprint anchors and district references. They cover 12 of the 13 existing districts:
 
-## Deterministic in-game integration
+| District | Houses | Towers |
+| --- | ---: | ---: |
+| OldVillage | 3 | 0 |
+| ValleySettlement | 3 | 0 |
+| ClockTowerTown | 2 | 0 |
+| CoastalHamlet | 2 | 0 |
+| NorthernRidgeTown | 2 | 0 |
+| LakesideHamlet | 1 | 1 |
+| CanalMarket | 1 | 0 |
+| EasternPort | 1 | 0 |
+| FreightDistrict | 1 | 1 |
+| HighlandObservatory | 0 | 1 |
+| ForestLookout | 0 | 1 |
+| SouthernAirfield | 0 | 1 |
 
-The `AarisSettlementExpansion` startup component runs only in the native game scene, loads the local plan/catalog, samples the existing TerrainData for level ground and rejects sites with steep slopes, substantial local-ground deviation, tree collisions, or existing obstacle overlap. Each accepted prefab receives a stable, named scene hierarchy child under `__AarisAdditionalSettlements`.
+## Authored assets and startup behavior
 
-**Important**: The new objects spawn in the running game, not as serialized modifications to the source `.unity` scene. This preserves the owner's existing 210 locally modified project files and all original LFS TerrainData/scene assets. For baked lightmaps, NavMesh integration, or seeing buildings permanently in Unity Edit Mode before pressing Play, a separate reviewed **Editor bake** into a scene/additive scene is still required. Do not report this runtime-only addition as a saved native-scene edit.
+`AarisArchitectureExpansionBaker` creates a separate prefab for each residential site under `Assets/AarisWorld/Generated/BattleRoyaleHomes/Expansion_*`. Each has three visual LOD meshes, shared architecture materials, one aperture-aware collision mesh and serialized architectural cover/traversal data. Doorways and windows remain real openings without door leaves or glass panels. Shared textures and their CC0 provenance are recorded in `Docs/ArchitectureTextureSources.json`.
 
-## Quality gates
+`AarisExpansionCatalog.asset` references the 16 prebaked houses by exact site name and retains the existing watchtower reference. Its six unused legacy residential fields are empty; the original model and open-house assets remain preserved in the project. The legacy construction fallback also omits door/window panels. Baked houses bypass the older runtime facade-trim generator because their detail is already authored.
 
-- Static test `python3 Tools/Validation/test_settlement_expansion.py` checks catalog GUIDs, 15 source plan entries, existing footprints, approximate road offsets, vehicle bays, district bounds, and source LOD prefabs. It neither imports nor renders Unity assets.
-- Mandatory real Editor verification: re-use the currently licensed Codespace, hydrate original Git LFS and safely overlay current project changes in a temporary test worktree, run Unity Play Mode, inspect `AARIS_EXPANSION_RESULT` site counts, measure collisions/terrain slopes, and capture genuine camera screenshots near different villages and towers.
-- Runtime safety may skip proposed placements if terrain or vegetation differs in the owner's current modified worktree; inspect actual placed count and adjust the site plan rather than bypass terrain checks.
-- Before merging, inspect Play Mode screenshot evidence, mobile build/frame-time budget, and ensure the expansion works alongside plane/drop, Gloo Wall and existing vehicles. A static PR check is not evidence of visual correctness.
+`AarisSettlementExpansion` runs only in the native game scene. It loads the local plan/catalog, validates all four TerrainData tiles and places accepted instances under `__AarisAdditionalSettlements`. Android startup spreads preparation and placement across frames. The runtime does not generate the new house meshes, sculpt terrain or download assets.
 
-## Scope
+All sites retain ground-height, slope, vegetation and obstacle checks. Baked houses must also match their authored terrain-support profile. Only the four existing interactive-designated sites may try the bounded twelve-offset relocation search; every candidate repeats the safety checks. An unsafe site is skipped and reported rather than admitted by bypassing a check.
 
-The feature is offline single-player only. It contains no multiplayer synchronization, runtime network dependencies, new terrain sculpting, temporary assets in Git LFS or reset/clean/stash commands. It is intentionally a separate feature branch pending Unity validation.
+## Roads and vehicle corridors
+
+The authored asphalt and vehicle aprons are visual meshes without colliders, so physics overlap alone cannot reserve them. Startup now requires these actual sources:
+
+| Source | Required count | Reservation |
+| --- | ---: | --- |
+| `RoadNetwork` asphalt meshes | 39 | Readable native mesh triangles |
+| Saved vehicle bay/exit aprons | 45 | Mesh envelopes verified against matching spawn markers |
+| Authored roadside vehicle entries | 33 | Existing positions/yaw and the vehicle system's maximum clearance envelope |
+
+The temporary cache retains relevant nearby triangles and is released after placement. Queries use actual prefab bounds, including scale, roof overhang and entry geometry, with a 0.35 m corridor margin. Triangle intersection avoids treating the empty middle of a curved road's broad bounds as asphalt. The original site and both relocation paths use the same gate. Missing or invalid required sources stop placement rather than silently disabling corridor protection.
+
+`AARIS_EXPANSION_RESERVATIONS_READY` reports the 39/45/33 counts. `AARIS_EXPANSION_RESULT` reports placed sites and skip categories. `RejectedReservationCandidates` counts attempted candidates, not missing houses; a positive value can coexist with all 21 sites successfully placed.
+
+## Validation and evidence
+
+The following static checks run without Unity rendering or a Unity license:
+
+```bash
+python3 Tools/Validation/test_settlement_expansion.py
+python3 Tools/Validation/test_settlement_streamed_obstacles.py
+python3 Tools/Validation/test_open_combat_houses.py
+python3 Tools/Validation/test_house_facade_details.py
+```
+
+They verify the saved 16-slot catalog and prefab/GUID/material/collider relationships, preserve original assets, and check reservation, relocation, cleanup and pacing contracts within actual C# method boundaries. They require the native saved catalog/prefabs to be synchronized; missing output is a failure. LFS mesh payloads need not be hydrated for these serialized-reference checks. They do not prove that Unity imported, rendered or physically placed the assets.
+
+Native verification uses the existing licensed checkout, with captures and PlayQA run sequentially. `AarisArchitecturePlayQA` observes ordinary startup and requires 21 live named placements, 16 correct house roles, five towers, zero skips, the 39/45/33 source counts and complete registration of the 83 saved plus 16 runtime architectural homes. It also records real rival objects, route support, errors and scene/source restoration. Separate native traversal/vault fixtures test movement and collision behavior.
+
+Edit-mode photographs show the saved houses; Play-mode imagery is needed to assess the runtime additions. A placed tower is not proof of climbability, and observed bot route assignments are not complete traversal results. Shared materials, LODs and paced startup are implementation choices, not measured Snapdragon 680 frame times or a zero-allocation guarantee. Actual placement, final visual approval and device performance remain separate gates.

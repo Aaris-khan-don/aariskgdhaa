@@ -12,10 +12,159 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: be61c347c5ad47ab9e1512e30c32a1a2, type: 3}
   m_Name: AarisExpansionCatalog
   m_EditorClassIdentifier:
-  cottage: {fileID: 10000, guid: c2c38922ba0b5bfb82968745998d1959, type: 3}
-  bungalow: {fileID: 10000, guid: 95adab75211757f1905ab13c50b263c6, type: 3}
-  detached: {fileID: 10000, guid: c120df7ac4b15dbab6e890bd54e21641, type: 3}
+  architectureSites:
+  - siteName: ARX_01_OldVillage_detached
+    prefab: {fileID: 857425695859404151, guid: 0cd1a98d30ec78f22ac8e681d3697496, type: 3}
+    groundProfile:
+    - {x: -3.054745, y: 0, z: -7.955}
+    - {x: 1.1347451, y: 0, z: 7.955}
+    - {x: -6.0415, y: 0, z: -7.065}
+    - {x: -6.0415, y: 0, z: 7.065}
+    - {x: 6.0415, y: 0, z: -7.065}
+    - {x: 6.0415, y: 0, z: 7.065}
+    - {x: 4.9215, y: 0, z: -0.6149997}
+  - siteName: ARX_02_OldVillage_bungalow
+    prefab: {fileID: 5334636753890851528, guid: f2dc3680cc1e1439bba80c0eea4ca924, type: 3}
+    groundProfile:
+    - {x: -2.95152, y: 0, z: -6.9144998}
+    - {x: 2.95152, y: 0, z: 6.9144998}
+    - {x: -7.074, y: 0, z: -6.0245}
+    - {x: -7.074, y: 0, z: 6.0245}
+    - {x: 7.074, y: 0, z: -6.0245}
+    - {x: 7.074, y: 0, z: 6.0245}
+  - siteName: ARX_03_ValleySettlement_detached
+    prefab: {fileID: 4837863140342720917, guid: d8e52aac2ec49b081b49d8056e984140, type: 3}
+    groundProfile:
+    - {x: -2.507545, y: 0, z: -7.955}
+    - {x: 2.507545, y: 0, z: 7.955}
+    - {x: -6.0415, y: 0, z: -7.065}
+    - {x: -6.0415, y: 0, z: 7.065}
+    - {x: 6.0415, y: 0, z: -7.065}
+    - {x: 6.0415, y: 0, z: 7.065}
+  - siteName: ARX_04_ValleySettlement_detached
+    prefab: {fileID: 6648349400492544838, guid: d9e6bcadfe12c5eb085e4a47e60a4e3f, type: 3}
+    groundProfile:
+    - {x: -2.507545, y: 0, z: -7.955}
+    - {x: 2.507545, y: 0, z: 7.955}
+    - {x: -6.0415, y: 0, z: -7.065}
+    - {x: -6.0415, y: 0, z: 7.065}
+    - {x: 6.0415, y: 0, z: -7.065}
+    - {x: 6.0415, y: 0, z: 7.065}
+  - siteName: ARX_05_ClockTowerTown_detached
+    prefab: {fileID: 8502831697233784790, guid: 1be075ea161204afaa7352915b57c7ec, type: 3}
+    groundProfile:
+    - {x: -2.507545, y: 0, z: -7.955}
+    - {x: 2.507545, y: 0, z: 7.955}
+    - {x: -6.0415, y: 0, z: -7.065}
+    - {x: -6.0415, y: 0, z: 7.065}
+    - {x: 6.0415, y: 0, z: -7.065}
+    - {x: 6.0415, y: 0, z: 7.065}
+  - siteName: ARX_06_ClockTowerTown_bungalow
+    prefab: {fileID: 6876626205235255589, guid: 3bc4e725e08c74a1eae9ef67bbd9bf5b, type: 3}
+    groundProfile:
+    - {x: -3.49872, y: 0, z: -6.9144998}
+    - {x: 1.57872, y: 0, z: 6.9144998}
+    - {x: -7.074, y: 0, z: -6.0245}
+    - {x: -7.074, y: 0, z: 6.0245}
+    - {x: 7.074, y: 0, z: -6.0245}
+    - {x: 7.074, y: 0, z: 6.0245}
+    - {x: 5.954, y: 0, z: -1.6554999}
+  - siteName: ARX_07_CoastalHamlet_detached
+    prefab: {fileID: 3694540239696356249, guid: da61fb5ad45b56faaaa02611a225dc43, type: 3}
+    groundProfile:
+    - {x: -2.507545, y: 0, z: -7.955}
+    - {x: -2.507545, y: 0, z: 7.955}
+    - {x: -6.0415, y: 0, z: -7.065}
+    - {x: -6.0415, y: 0, z: 7.065}
+    - {x: 6.0415, y: 0, z: -7.065}
+    - {x: 6.0415, y: 0, z: 7.065}
+  - siteName: ARX_08_NorthernRidgeTown_detached
+    prefab: {fileID: 7670181874985519376, guid: 132c533d1c0b4e08ba37e5018f7deca4, type: 3}
+    groundProfile:
+    - {x: -2.507545, y: 0, z: -7.955}
+    - {x: -2.507545, y: 0, z: 7.955}
+    - {x: -6.0415, y: 0, z: -7.065}
+    - {x: -6.0415, y: 0, z: 7.065}
+    - {x: 6.0415, y: 0, z: -7.065}
+    - {x: 6.0415, y: 0, z: 7.065}
+  - siteName: ARX_09_LakesideHamlet_cottage
+    prefab: {fileID: 4404386760889427242, guid: 101027cc96ce360f2a42099078e7e025, type: 3}
+    groundProfile:
+    - {x: -2.53552, y: 0, z: -6.9144998}
+    - {x: 0.61552006, y: 0, z: 6.9144998}
+    - {x: -4.834, y: 0, z: -6.0245}
+    - {x: -4.834, y: 0, z: 6.0245}
+    - {x: 4.834, y: 0, z: -6.0245}
+    - {x: 4.834, y: 0, z: 6.0245}
+    - {x: 3.714, y: 0, z: -1.6554999}
+  - siteName: ARX_10_CanalMarket_cottage
+    prefab: {fileID: 2487207512541106000, guid: 43d5d4e1540b4cdf4a6ae8874b393ecc, type: 3}
+    groundProfile:
+    - {x: -1.9883201, y: 0, z: -6.9144998}
+    - {x: 1.9883201, y: 0, z: 6.9144998}
+    - {x: -4.834, y: 0, z: -6.0245}
+    - {x: -4.834, y: 0, z: 6.0245}
+    - {x: 4.834, y: 0, z: -6.0245}
+    - {x: 4.834, y: 0, z: 6.0245}
+  - siteName: ARX_11_EasternPort_cottage
+    prefab: {fileID: 245026856975018186, guid: 7c7697e5e62f69166b63c649ed58e54d, type: 3}
+    groundProfile:
+    - {x: -1.9883201, y: 0, z: -6.9144998}
+    - {x: 1.9883201, y: 0, z: 6.9144998}
+    - {x: -4.834, y: 0, z: -6.0245}
+    - {x: -4.834, y: 0, z: 6.0245}
+    - {x: 4.834, y: 0, z: -6.0245}
+    - {x: 4.834, y: 0, z: 6.0245}
+  - siteName: ARX_12_FreightDistrict_cottage
+    prefab: {fileID: 795515158445530983, guid: 3f9c70d3fcf938d26bcd8615592dbeba, type: 3}
+    groundProfile:
+    - {x: -1.9883201, y: 0, z: -6.9144998}
+    - {x: 1.9883201, y: 0, z: 6.9144998}
+    - {x: -4.834, y: 0, z: -6.0245}
+    - {x: -4.834, y: 0, z: 6.0245}
+    - {x: 4.834, y: 0, z: -6.0245}
+    - {x: 4.834, y: 0, z: 6.0245}
+  - siteName: ARX_18_OldVillage_cottage
+    prefab: {fileID: 5935090739028365299, guid: d5fff46be6785d15a8997b59222b4615, type: 3}
+    groundProfile:
+    - {x: -1.9883201, y: 0, z: -6.9144998}
+    - {x: 1.9883201, y: 0, z: 6.9144998}
+    - {x: -4.834, y: 0, z: -6.0245}
+    - {x: -4.834, y: 0, z: 6.0245}
+    - {x: 4.834, y: 0, z: -6.0245}
+    - {x: 4.834, y: 0, z: 6.0245}
+  - siteName: ARX_19_NorthernRidgeTown_bungalow
+    prefab: {fileID: 485795909380588863, guid: ecc14bebb3177739f820456f112218ee, type: 3}
+    groundProfile:
+    - {x: -3.49872, y: 0, z: -6.9144998}
+    - {x: 1.57872, y: 0, z: 6.9144998}
+    - {x: -7.074, y: 0, z: -6.0245}
+    - {x: -7.074, y: 0, z: 6.0245}
+    - {x: 7.074, y: 0, z: -6.0245}
+    - {x: 7.074, y: 0, z: 6.0245}
+    - {x: 5.954, y: 0, z: -1.6554999}
+  - siteName: ARX_20_ValleySettlement_cottage
+    prefab: {fileID: 1376556854924537670, guid: 8dcb7eb97fc4950029f3667b55d1812f, type: 3}
+    groundProfile:
+    - {x: -1.9883201, y: 0, z: -6.9144998}
+    - {x: -1.9883201, y: 0, z: 6.9144998}
+    - {x: -4.834, y: 0, z: -6.0245}
+    - {x: -4.834, y: 0, z: 6.0245}
+    - {x: 4.834, y: 0, z: -6.0245}
+    - {x: 4.834, y: 0, z: 6.0245}
+  - siteName: ARX_21_CoastalHamlet_detached
+    prefab: {fileID: 1266825276456080162, guid: 5aa40165128640f82ac1bd1a057df6d9, type: 3}
+    groundProfile:
+    - {x: -2.507545, y: 0, z: -7.955}
+    - {x: -2.507545, y: 0, z: 7.955}
+    - {x: -6.0415, y: 0, z: -7.065}
+    - {x: -6.0415, y: 0, z: 7.065}
+    - {x: 6.0415, y: 0, z: -7.065}
+    - {x: 6.0415, y: 0, z: 7.065}
+  cottage: {fileID: 0}
+  bungalow: {fileID: 0}
+  detached: {fileID: 0}
   watchtower: {fileID: 10000, guid: 999daad9214a56a8bbde73b8aab5f8d2, type: 3}
-  openCottage: {fileID: 240995416063321573, guid: 64f3de8b33ff288b5ac880b2c5287fc6, type: 3}
-  openBungalow: {fileID: 8893387745110225068, guid: 2d0579356206d6006a0bfc34e9e56ffe, type: 3}
-  openDetached: {fileID: 864132135819181147, guid: 0beffc006563d8d93a6a2bd4b5b2a9fc, type: 3}
+  openCottage: {fileID: 0}
+  openBungalow: {fileID: 0}
+  openDetached: {fileID: 0}

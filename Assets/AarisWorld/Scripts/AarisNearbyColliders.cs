@@ -8,7 +8,7 @@ namespace Aaris.MapReview
 {
     // Keep exact authored shapes. Terrain height/tree collisions and the player are never gated.
     [DisallowMultipleComponent, DefaultExecutionOrder(-250)]
-    public sealed class AarisNearbyColliders : MonoBehaviour
+    public sealed partial class AarisNearbyColliders : MonoBehaviour
     {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private static readonly ProfilerMarker k_ColliderGridIndex =
@@ -21,6 +21,7 @@ namespace Aaris.MapReview
         private Bounds[] worldBounds;
         private Bounds[] localBoxBounds;
         private Matrix4x4[] worldToBox;
+        private AarisArchitecturalCover[] architecturalCover;
         // Only supported static authored shapes are gated by the spatial grid.
         // Other collider types must remain enabled across disable/enable cycles.
         private bool[] streamed, disabledByStreaming;
@@ -87,9 +88,11 @@ namespace Aaris.MapReview
         private void Awake()
         {
             if (target == null || obstacles == null) { enabled = false; return; }
+            architecturalRegistrationOwner = this;
             worldBounds = new Bounds[obstacles.Length];
             localBoxBounds = new Bounds[obstacles.Length];
             worldToBox = new Matrix4x4[obstacles.Length];
+            architecturalCover = new AarisArchitecturalCover[obstacles.Length];
             streamed = new bool[obstacles.Length];
             disabledByStreaming = new bool[obstacles.Length];
             visited = new int[obstacles.Length]; wanted = new int[obstacles.Length];
@@ -159,7 +162,24 @@ namespace Aaris.MapReview
             // Intentionally disabled authored colliders must stay off.
             // Collider.bounds is empty if its collider is disabled.
             Bounds local;
-            if (c is MeshCollider mc && mc.sharedMesh != null) local = mc.sharedMesh.bounds;
+            if (c is MeshCollider mc && mc.sharedMesh != null)
+            {
+                local = mc.sharedMesh.bounds;
+                if (architecturalCover != null) architecturalCover[i] = null;
+                // Only authored static house metadata opts into precise distant
+                // aperture tests. Cache the component and all inverse transforms
+                // once; ordinary mesh cover retains its conservative behaviour.
+                AarisArchitecturalCover cover = c.GetComponent<AarisArchitecturalCover>();
+                if (cover != null && cover.PrepareCachedGeometry(
+                    c.transform.worldToLocalMatrix, local))
+                {
+                    // Existing Editor fixtures may index without calling Awake.
+                    if (architecturalCover == null)
+                        architecturalCover = new AarisArchitecturalCover[obstacles.Length];
+                    architecturalCover[i] = cover;
+                    IndexArchitecturalMovement(i, c);
+                }
+            }
             else if (c is BoxCollider box)
             {
                 local = new Bounds(box.center, box.size);
@@ -227,6 +247,7 @@ namespace Aaris.MapReview
             // Only a complete grid can gate physics and answer inactive
             // collider probes. Start live-player deactivation afterwards.
             indexReady = true;
+            RegisterPendingArchitecture();
             RefreshNow();
             BeginDeferredDeactivation();
         }
@@ -353,6 +374,7 @@ namespace Aaris.MapReview
 
         private bool IsVehicleSupportPinned(int index)
         {
+            if (IsArchitecturalSupportPinned(index)) return true;
             Bounds bounds = worldBounds[index];
             for (int i = 0; i < vehiclePhysicsPins.Count; i++)
                 if (bounds.Intersects(vehiclePhysicsPins[i])) return true;
@@ -505,6 +527,7 @@ namespace Aaris.MapReview
                 }
                 nextActive.Add(i);
             }
+            IncludeArchitecturalSupport();
             IncludeVehicleSupport();
             bool androidMovementRefresh = !forcePhysicsSync &&
                 Application.platform == RuntimePlatform.Android;
@@ -693,7 +716,7 @@ namespace Aaris.MapReview
                     if (candidate != null && (includeActive
                         ? !candidate.isTrigger && candidate.gameObject.activeInHierarchy &&
                           (candidate.enabled || disabledByStreaming[i])
-                        : !candidate.enabled))
+                        : !candidate.enabled) && ArchitecturalBoundsBlocked(i, probe))
                         return true;
                 }
                 return false;
@@ -719,7 +742,7 @@ namespace Aaris.MapReview
                             streamed[i] && c != null && (includeActive
                                 ? !c.isTrigger && c.gameObject.activeInHierarchy &&
                                   (c.enabled || disabledByStreaming[i])
-                                : !c.enabled))
+                                : !c.enabled) && ArchitecturalBoundsBlocked(i, probe))
                             return true;
                     }
                 }
@@ -734,7 +757,7 @@ namespace Aaris.MapReview
                     streamed[i] && c != null && (includeActive
                         ? !c.isTrigger && c.gameObject.activeInHierarchy &&
                           (c.enabled || disabledByStreaming[i])
-                        : !c.enabled))
+                        : !c.enabled) && ArchitecturalBoundsBlocked(i, probe))
                     return true;
             }
             return false;
@@ -821,6 +844,16 @@ namespace Aaris.MapReview
             bool enabled = candidate.enabled;
             if (includeActive ? !enabled && !streamedOut : enabled) return;
 
+            AarisArchitecturalCover authored = architecturalCover != null
+                ? architecturalCover[index] : null;
+            if (authored != null && authored.HasPreparedShapes)
+            {
+                if (authored.RaycastPrepared(ray, closest, out distance) && distance < closest)
+                    closest = distance;
+                // A valid metadata miss is an actual empty aperture, not a
+                // reason to fall through to the whole building's solid bounds.
+                return;
+            }
             if (candidate is BoxCollider)
             {
                 Matrix4x4 inverse = worldToBox[index];

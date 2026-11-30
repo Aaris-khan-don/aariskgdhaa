@@ -5,6 +5,8 @@ import re
 import unittest
 from pathlib import Path
 
+from test_settlement_expansion import csharp_block
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "Assets/AarisWorld/Scripts"
 FACADE = (SCRIPTS / "AarisHouseFacadeTrim.cs").read_text()
@@ -13,7 +15,7 @@ PLAN = json.loads((ROOT / "Assets/Resources/AarisExpansion/WorldExpansionPlan.js
 
 
 class HouseFacadeDetails(unittest.TestCase):
-    def test_all_sixteen_expansion_homes_are_targeted_but_not_towers(self):
+    def test_only_legacy_residential_fallback_receives_runtime_trim(self):
         homes = [s for s in PLAN["sites"] if s["prefabKey"] in
                  ("cottage", "bungalow", "detached")]
         self.assertEqual(len(homes), 16)
@@ -21,13 +23,24 @@ class HouseFacadeDetails(unittest.TestCase):
         self.assertEqual(sum(s["prefabKey"] == "watchtower" for s in PLAN["sites"]), 5)
         self.assertIn("AarisHouseFacadeTrim.Install(instance,", EXPANSION)
         self.assertIn("site.width, site.depth, site.height", EXPANSION)
-        # Register the authored house first; the optional Android facade is
-        # installed in a separately admitted frame without changing its type guard.
-        guard = EXPANSION.split("if (site.prefabKey == \"cottage\"", 1)[1].split(
-            "AarisHouseFacadeTrim.Install(instance,", 1)[0]
-        self.assertIn('site.prefabKey == "bungalow"', guard)
-        self.assertIn('site.prefabKey == "detached"', guard)
-        self.assertNotIn('site.prefabKey == "watchtower"', guard)
+        placement = csharp_block(EXPANSION, "private IEnumerator PlaceSitesAcrossFrames(")
+        # All sixteen baked houses already contain authored detail. Additional
+        # runtime trim belongs only to a missing-architecture legacy fallback.
+        condition = re.search(r'if\s*\(architecture == null\s*&&\s*\(\s*'
+            r'site\.prefabKey == "cottage"\s*\|\|\s*'
+            r'site\.prefabKey == "bungalow"\s*\|\|\s*'
+            r'site\.prefabKey == "detached"\s*\)\s*\)', placement)
+        self.assertIsNotNone(condition)
+        fallback = csharp_block(placement, "if (architecture == null &&")
+        self.assertIn("AarisHouseFacadeTrim.Install(instance,", fallback)
+        self.assertEqual(placement.count("AarisHouseFacadeTrim.Install(instance,"), 1)
+        self.assertLess(placement.index("placed.Add(instance);"), condition.start())
+        self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", fallback)
+        self.assertLess(fallback.index("yield return null;"),
+                        fallback.index("AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()"))
+        self.assertLess(fallback.index("AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()"),
+                        fallback.index("AarisHouseFacadeTrim.Install(instance,"))
+        self.assertIn("if (!isActiveAndEnabled || instance == null) yield break;", fallback)
 
     def test_one_combined_mesh_and_no_new_collider_or_gameplay_tick(self):
         self.assertIn("mesh.SetVertices(vertices);", FACADE)

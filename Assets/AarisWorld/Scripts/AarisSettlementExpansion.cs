@@ -48,6 +48,19 @@ namespace Aaris.MapReview
         private const float MaxSlopeDegrees = 10f;
         private const float VegetationMargin = 2.0f;
         private const float ObstacleMargin = 1.25f;
+        private const float CorridorMargin = .35f;
+        private const int MaximumReservationTriangles = 32768;
+
+        private struct ReservationTriangle
+        {
+            internal Vector2 a, b, c, min, max;
+            internal string source;
+        }
+        private List<ReservationTriangle> reservationTriangles;
+        private Dictionary<AarisExpansionSite, Bounds> placementFootprints;
+        private bool reservationsReady;
+        private int reservedRoadSources, reservedVehicleAprons, reservedRoadsidePoints;
+        private int rejectedReservationCandidates;
 
         // Deterministic fallback locations shared by Editor and Android.
         // Reuse one array: blocked interactive houses must not allocate new
@@ -81,6 +94,7 @@ namespace Aaris.MapReview
         // The physics engine cannot query distant authored colliders while
         // the nearby streamer has disabled them. Keep its cached bounds.
         private AarisNearbyColliders nearbyColliderBounds;
+        private AarisExpansionCatalog activeCatalog;
         private int skippedTerrain, skippedTrees, skippedObstacle, skippedResources;
         private static bool spawnPending;
 
@@ -89,6 +103,10 @@ namespace Aaris.MapReview
         public int SkippedTrees => skippedTrees;
         public int SkippedObstacle => skippedObstacle;
         public int SkippedResources => skippedResources;
+        public int ReservedRoadSources => reservedRoadSources;
+        public int ReservedVehicleAprons => reservedVehicleAprons;
+        public int ReservedRoadsidePoints => reservedRoadsidePoints;
+        public int RejectedReservationCandidates => rejectedReservationCandidates;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Boot()
@@ -191,6 +209,7 @@ namespace Aaris.MapReview
             // The streamer's Awake runs at order -250 before this Start.
             // Inspect its already cached bounds without re-enabling physics.
             nearbyColliderBounds = FindFirstObjectByType<AarisNearbyColliders>();
+            activeCatalog = catalog;
 
             var player = FindFirstObjectByType<AarisThirdPersonPlayer>();
             Transform interactionTarget = player != null ? player.transform : null;
@@ -218,6 +237,12 @@ namespace Aaris.MapReview
                 // Even if the match exits during the opening-frame delay, the
                 // iterator's finally releases its temporary tree cache.
                 if (mobile) yield return null;
+                yield return BuildReservationsAcrossFrames(plan, catalog, mobile);
+                if (!reservationsReady)
+                {
+                    skippedResources += plan.siteCount;
+                    yield break;
+                }
                 // TerrainData.treeInstances copies an entire native tree array to
                 // managed memory at once. On Android, read bounded individual
                 // records instead; Unity 6 GetTreeInstance avoids that copy.
@@ -284,21 +309,16 @@ namespace Aaris.MapReview
                         skippedResources++;
                         continue;
                     }
-                    // Preserve the four proven interactive modular sites and the
-                    // original watchtowers. Only the noninteractive house variants
-                    // are replaced with prefabs baked into core project assets.
-                    bool replaceClosedHouse = !site.interactive &&
-                        (site.prefabKey == "cottage" || site.prefabKey == "bungalow" ||
-                         site.prefabKey == "detached");
-                    GameObject prefab = replaceClosedHouse
-                        ? catalog.ResolveOpen(site.prefabKey)
-                        : catalog.Resolve(site.prefabKey);
-                    if (prefab == null)
+                    // Every residential site uses a baked, open architecture asset
+                    // when available. Original watchtower assets stay in the catalog.
+                    GameObject prefab = ResolveSitePrefab(site, catalog, out GameObject architecture);
+                    if (prefab == null || !placementFootprints.ContainsKey(site))
                     {
                         skippedResources++;
                         continue;
                     }
-                    if (!TryGround(site, terrains, out Terrain support, out float y))
+                    if (!TryGround(site, terrains, out Terrain support, out float y) ||
+                        !ArchitectureGroundMatches(site, terrains, y))
                     {
                         skippedTerrain++;
                         continue;
@@ -307,9 +327,10 @@ namespace Aaris.MapReview
                     // a building can. Both cases must use the SAME bounded, fully
                     // revalidated relocation search before an interactive home is
                     // skipped. Closed houses remain pinned to their authored sites.
-                    bool blockedByTrees = TreesBlock(site, terrains);
-                    bool blockedByCollider = !blockedByTrees && CollidersBlock(site, y);
-                    if (blockedByTrees || blockedByCollider)
+                    bool blockedByReservation = ReservedCorridorBlocks(site, out string reservedSource);
+                    bool blockedByTrees = !blockedByReservation && TreesBlock(site, terrains);
+                    bool blockedByCollider = !blockedByReservation && !blockedByTrees && CollidersBlock(site, y);
+                    if (blockedByReservation || blockedByTrees || blockedByCollider)
                     {
                         bool relocated = false;
                         if (site.interactive)
@@ -332,7 +353,8 @@ namespace Aaris.MapReview
                             else
                             {
                                 skippedObstacle++;
-                                Debug.LogWarning("AARIS_EXPANSION_OBSTACLE_SITE " + site.name +
+                                Debug.LogWarning((blockedByReservation ? "AARIS_EXPANSION_RESERVED_SITE " : "AARIS_EXPANSION_OBSTACLE_SITE ") + site.name +
+                                    (blockedByReservation ? " source=" + reservedSource : "") +
                                     " x=" + site.x.ToString("F1") + " z=" + site.z.ToString("F1"));
                             }
                             continue;
@@ -354,13 +376,12 @@ namespace Aaris.MapReview
 #endif
                     Vector3 position = new Vector3(site.x, y - 0.025f, site.z);
                     Quaternion rotation = Quaternion.Euler(0f, site.yaw, 0f);
-                    // Original vendor houses have ONE fused mesh/collider; an
-                    // animated door pasted on top would stay physically blocked.
-                    // Only marked, tested new sites use true modular wall holes.
-                    GameObject instance = site.interactive
+                    // Openings are physical holes in the baked collision mesh.
+                    // A legacy fallback also omits all door leaves and glass panels.
+                    GameObject instance = site.interactive && architecture == null
                         ? AarisModularHouse.Create(position, rotation, site.width,
                             site.depth, site.height, transform, interactionTarget, prefab,
-                            includePanels: true)
+                            includePanels: false)
                         : Instantiate(prefab, position, rotation, transform);
                     if (instance == null)
                     {
@@ -374,9 +395,9 @@ namespace Aaris.MapReview
                     // Reuse ONE shared URP Lit material and ONE combined mesh per
                     // house for roof fascia, foundation plinth and corner trim.
                     // No extra colliders, so door and window apertures stay open.
-                    if (site.prefabKey == "cottage" ||
+                    if (architecture == null && (site.prefabKey == "cottage" ||
                         site.prefabKey == "bungalow" ||
-                        site.prefabKey == "detached")
+                        site.prefabKey == "detached"))
                     {
 #if UNITY_ANDROID && !UNITY_EDITOR
                         // Instantiating a house and uploading its additional
@@ -401,11 +422,369 @@ namespace Aaris.MapReview
                 // or the coroutine is cancelled during a scene transition.
                 treeCache.Clear();
                 treeInterestCells.Clear();
+                reservationTriangles = null;
+                placementFootprints = null;
+                reservationsReady = false;
             }
             Debug.Log("AARIS_EXPANSION_RESULT placed=" + placed.Count +
                 " planned=" + plan.siteCount + " terrain_skips=" + skippedTerrain +
                 " tree_skips=" + skippedTrees + " obstacle_skips=" + skippedObstacle +
-                " asset_skips=" + skippedResources);
+                " asset_skips=" + skippedResources + " reserved_candidate_rejections=" + rejectedReservationCandidates);
+        }
+
+        private static GameObject ResolveSitePrefab(AarisExpansionSite site,
+            AarisExpansionCatalog catalog, out GameObject architecture)
+        {
+            bool residential = site.prefabKey == "cottage" ||
+                site.prefabKey == "bungalow" || site.prefabKey == "detached";
+            architecture = residential ? catalog.ResolveArchitecture(site.name) : null;
+            return architecture != null ? architecture : !site.interactive && residential
+                ? catalog.ResolveOpen(site.prefabKey) : catalog.Resolve(site.prefabKey);
+        }
+
+        // Asphalt and the saved vehicle exit aprons are deliberately visual-only
+        // meshes. Physics overlap queries cannot protect their driving corridors.
+        // Read the 39 native ribbons once, keep only nearby projected triangles,
+        // and release this startup-only cache when the 21 placements finish.
+        private IEnumerator BuildReservationsAcrossFrames(AarisExpansionPlan plan,
+            AarisExpansionCatalog catalog, bool mobile)
+        {
+            reservationsReady = false;
+            reservedRoadSources = reservedVehicleAprons = reservedRoadsidePoints = 0;
+            rejectedReservationCandidates = 0;
+            reservationTriangles = new List<ReservationTriangle>(1024);
+            placementFootprints = new Dictionary<AarisExpansionSite, Bounds>(plan.siteCount);
+            var interests = new List<Rect>(plan.siteCount);
+            var filters = new List<MeshFilter>(128);
+            foreach (AarisExpansionSite site in plan.sites)
+            {
+                if (site == null || !CoordinatesValid(site)) continue;
+                GameObject prefab = ResolveSitePrefab(site, catalog, out _);
+                if (!TryPrefabBounds(prefab, site, filters, out Bounds footprint))
+                {
+                    ReservationFailure("prefab_bounds:" + site.name);
+                    yield break;
+                }
+                placementFootprints[site] = footprint;
+                ProjectFootprint(site, footprint, CorridorMargin,
+                    out Vector2 center, out Vector2 half, out float cosine, out float sine);
+                float relocation = site.interactive ? MaximumInteractiveRelocationAxis : 0f;
+                Vector2 extent = new Vector2(Mathf.Abs(cosine) * half.x + Mathf.Abs(sine) * half.y,
+                    Mathf.Abs(sine) * half.x + Mathf.Abs(cosine) * half.y) + Vector2.one * relocation;
+                interests.Add(Rect.MinMaxRect(center.x - extent.x, center.y - extent.y,
+                    center.x + extent.x, center.y + extent.y));
+                if (mobile) yield return null;
+            }
+            if (interests.Count == 0)
+            {
+                ReservationFailure("no_valid_site_footprints");
+                yield break;
+            }
+
+            GameObject roads = GameObject.Find("RoadNetwork");
+            GameObject aprons = GameObject.Find("FoundationsAndAprons");
+            GameObject bays = GameObject.Find("VehicleSpawns");
+            if (roads == null || aprons == null || bays == null)
+            {
+                ReservationFailure("authored_road_or_vehicle_roots_missing");
+                yield break;
+            }
+            filters.Clear();
+            roads.GetComponentsInChildren(true, filters);
+            var vertices = new List<Vector3>(4096);
+            var indices = new List<int>(8192);
+            foreach (MeshFilter filter in filters)
+            {
+                if (filter.name.EndsWith("_Markings", StringComparison.Ordinal)) continue;
+                Mesh mesh = filter.sharedMesh;
+                if (mesh == null || !mesh.isReadable || mesh.vertexCount < 3 ||
+                    mesh.vertexCount > 65536 || mesh.subMeshCount != 1 ||
+                    mesh.GetTopology(0) != MeshTopology.Triangles || mesh.GetIndexCount(0) < 3 ||
+                    mesh.GetIndexCount(0) > 196608 || mesh.GetIndexCount(0) % 3 != 0)
+                {
+                    ReservationFailure("road_mesh:" + filter.name);
+                    yield break;
+                }
+                reservedRoadSources++;
+                Matrix4x4 toWorld = filter.transform.localToWorldMatrix;
+                Bounds world = TransformBounds(toWorld, mesh.bounds);
+                if (!Finite(world.center) || !Finite(world.size) || world.size.x <= 0f || world.size.z <= 0f)
+                {
+                    ReservationFailure("road_bounds:" + filter.name);
+                    yield break;
+                }
+                if (InterestsOverlap(interests, new Vector2(world.min.x, world.min.z),
+                    new Vector2(world.max.x, world.max.z)))
+                {
+                    if (!TryReadRoad(mesh, vertices, indices))
+                    {
+                        ReservationFailure("road_read:" + filter.name);
+                        yield break;
+                    }
+                    int processed = 0;
+                    double deadline = Time.realtimeSinceStartupAsDouble + AndroidTreeProbeBudgetSeconds;
+                    for (int i = 0; i < indices.Count; i += 3)
+                    {
+                        int ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
+                        if ((uint)ia >= vertices.Count || (uint)ib >= vertices.Count || (uint)ic >= vertices.Count)
+                        {
+                            ReservationFailure("road_index:" + filter.name);
+                            yield break;
+                        }
+                        Vector3 a = toWorld.MultiplyPoint3x4(vertices[ia]);
+                        Vector3 b = toWorld.MultiplyPoint3x4(vertices[ib]);
+                        Vector3 c = toWorld.MultiplyPoint3x4(vertices[ic]);
+                        if (!Finite(a) || !Finite(b) || !Finite(c) ||
+                            !AddReservation(new Vector2(a.x, a.z), new Vector2(b.x, b.z),
+                                new Vector2(c.x, c.z), filter.name, interests))
+                        {
+                            ReservationFailure("road_triangle_or_budget:" + filter.name);
+                            yield break;
+                        }
+                        if (mobile && (++processed >= AndroidTreeProbeBudgetPerFrame ||
+                            ((processed & 15) == 0 && Time.realtimeSinceStartupAsDouble >= deadline)))
+                        {
+                            processed = 0;
+                            yield return null;
+                            deadline = Time.realtimeSinceStartupAsDouble + AndroidTreeProbeBudgetSeconds;
+                        }
+                    }
+                }
+                if (mobile) yield return null;
+            }
+
+            filters.Clear();
+            aprons.GetComponentsInChildren(true, filters);
+            foreach (MeshFilter filter in filters)
+            {
+                const string suffix = "_Apron";
+                if (!filter.name.StartsWith("VehicleSpawnPoint_", StringComparison.Ordinal) ||
+                    !filter.name.EndsWith(suffix, StringComparison.Ordinal)) continue;
+                Mesh mesh = filter.sharedMesh;
+                string markerName = filter.name.Substring(0, filter.name.Length - suffix.Length);
+                Transform marker = bays.transform.Find(markerName);
+                Bounds world = mesh == null ? default : TransformBounds(filter.transform.localToWorldMatrix, mesh.bounds);
+                if (mesh == null || marker == null || !Finite(world.center) || !Finite(world.size) ||
+                    world.size.x < 2f || world.size.z < 2f ||
+                    marker.position.x < world.min.x || marker.position.x > world.max.x ||
+                    marker.position.z < world.min.z || marker.position.z > world.max.z ||
+                    !AddReservationRectangle(new Vector2(world.center.x, world.center.z),
+                        new Vector2(world.extents.x, world.extents.z), 0f, filter.name, interests))
+                {
+                    ReservationFailure("vehicle_apron:" + filter.name);
+                    yield break;
+                }
+                reservedVehicleAprons++;
+                if (mobile) yield return null;
+            }
+
+            TextAsset pointAsset;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            yield return AarisVehiclePointManifest.LoadAndroidAsync();
+            pointAsset = AarisVehiclePointManifest.AndroidCached;
+#else
+            pointAsset = Resources.Load<TextAsset>("AarisVehicles/vehicle_candidates");
+#endif
+            AarisVehiclePointsFile points = ReadVehicleReservations(pointAsset);
+            if (points == null)
+            {
+                ReservationFailure("vehicle_manifest");
+                yield break;
+            }
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            int hubPoints = 0;
+            foreach (AarisVehiclePoint point in points.candidates)
+            {
+                if (point == null || string.IsNullOrEmpty(point.id) || !ids.Add(point.id) ||
+                    !Finite(new Vector3(point.x, point.y, point.z)) || !Finite(point.yaw) ||
+                    (point.kind != "hub" && point.kind != "roadside"))
+                {
+                    ReservationFailure("vehicle_manifest_point");
+                    yield break;
+                }
+                if (point.kind == "hub") { hubPoints++; continue; }
+                // Existing VehicleWorld caps its clearance at 2.15*.55 by
+                // 5.50*.55 metres. Round those HALF extents out, not in.
+                if (!AddReservationRectangle(new Vector2(point.x, point.z),
+                    new Vector2(1.2f, 3.05f), point.yaw, point.id, interests))
+                {
+                    ReservationFailure("vehicle_reservation_budget");
+                    yield break;
+                }
+                reservedRoadsidePoints++;
+                if (mobile) yield return null;
+            }
+            if (reservedRoadSources != 39 || reservedVehicleAprons != 45 ||
+                hubPoints != 45 || reservedRoadsidePoints != 33)
+            {
+                ReservationFailure("authored_source_counts");
+                yield break;
+            }
+            reservationsReady = true;
+            Debug.Log("AARIS_EXPANSION_RESERVATIONS_READY roads=" + reservedRoadSources +
+                " vehicle_aprons=" + reservedVehicleAprons + " roadside=" + reservedRoadsidePoints +
+                " retained_triangles=" + reservationTriangles.Count);
+        }
+
+        private static void ReservationFailure(string reason) =>
+            Debug.LogError("AARIS_EXPANSION_RESERVATIONS_INVALID reason=" + reason);
+
+        private static bool TryReadRoad(Mesh mesh, List<Vector3> vertices, List<int> indices)
+        {
+            try
+            {
+                vertices.Clear(); indices.Clear();
+                mesh.GetVertices(vertices);
+                mesh.GetTriangles(indices, 0);
+                return vertices.Count >= 3 && indices.Count >= 3 && indices.Count % 3 == 0;
+            }
+            catch (Exception) { return false; }
+        }
+
+        private static AarisVehiclePointsFile ReadVehicleReservations(TextAsset asset)
+        {
+            if (asset == null) return null;
+            try
+            {
+                var file = JsonUtility.FromJson<AarisVehiclePointsFile>(asset.text);
+                return file != null && file.schema == 1 && file.sizeMetres == 2000 &&
+                    file.hubCount == 45 && file.roadsideCount == 33 &&
+                    file.candidates != null && file.candidates.Length == 78 ? file : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+        private static bool Finite(Vector3 value) => Finite(value.x) && Finite(value.y) && Finite(value.z);
+
+        private static Bounds TransformBounds(Matrix4x4 matrix, Bounds bounds)
+        {
+            Vector3 x = matrix.MultiplyVector(Vector3.right * bounds.extents.x);
+            Vector3 y = matrix.MultiplyVector(Vector3.up * bounds.extents.y);
+            Vector3 z = matrix.MultiplyVector(Vector3.forward * bounds.extents.z);
+            return new Bounds(matrix.MultiplyPoint3x4(bounds.center), new Vector3(
+                Mathf.Abs(x.x) + Mathf.Abs(y.x) + Mathf.Abs(z.x),
+                Mathf.Abs(x.y) + Mathf.Abs(y.y) + Mathf.Abs(z.y),
+                Mathf.Abs(x.z) + Mathf.Abs(y.z) + Mathf.Abs(z.z)) * 2f);
+        }
+
+        private static bool TryPrefabBounds(GameObject prefab, AarisExpansionSite site,
+            List<MeshFilter> filters, out Bounds footprint)
+        {
+            footprint = new Bounds(new Vector3(0f, site.height * .5f, 0f),
+                new Vector3(site.width, site.height, site.depth));
+            if (prefab == null) return false;
+            filters.Clear();
+            prefab.GetComponentsInChildren(true, filters);
+            if (filters.Count == 0 || filters.Count > 128) return false;
+            Matrix4x4 root = Matrix4x4.Scale(prefab.transform.localScale) * prefab.transform.worldToLocalMatrix;
+            int visibleMeshes = 0;
+            foreach (MeshFilter filter in filters)
+            {
+                if (filter.GetComponent<MeshRenderer>() == null) continue;
+                if (filter.sharedMesh == null || filter.sharedMesh.vertexCount == 0) return false;
+                Bounds part = TransformBounds(root * filter.transform.localToWorldMatrix, filter.sharedMesh.bounds);
+                if (!Finite(part.center) || !Finite(part.size)) return false;
+                footprint.Encapsulate(part);
+                visibleMeshes++;
+            }
+            return visibleMeshes > 0 && Finite(footprint.center) && Finite(footprint.size) &&
+                footprint.size.x > 0f && footprint.size.y > 0f && footprint.size.z > 0f &&
+                footprint.size.x <= 128f && footprint.size.y <= 128f && footprint.size.z <= 128f;
+        }
+
+        private static void ProjectFootprint(AarisExpansionSite site, Bounds local, float margin,
+            out Vector2 center, out Vector2 half, out float cosine, out float sine)
+        {
+            cosine = Mathf.Cos(site.yaw * Mathf.Deg2Rad);
+            sine = Mathf.Sin(site.yaw * Mathf.Deg2Rad);
+            center = new Vector2(site.x + cosine * local.center.x + sine * local.center.z,
+                site.z - sine * local.center.x + cosine * local.center.z);
+            half = new Vector2(local.extents.x + margin, local.extents.z + margin);
+        }
+
+        private static bool InterestsOverlap(List<Rect> interests, Vector2 min, Vector2 max)
+        {
+            foreach (Rect area in interests)
+                if (min.x <= area.xMax && max.x >= area.xMin &&
+                    min.y <= area.yMax && max.y >= area.yMin) return true;
+            return false;
+        }
+
+        private bool AddReservation(Vector2 a, Vector2 b, Vector2 c, string source, List<Rect> interests)
+        {
+            Vector2 min = Vector2.Min(a, Vector2.Min(b, c));
+            Vector2 max = Vector2.Max(a, Vector2.Max(b, c));
+            if (!InterestsOverlap(interests, min, max)) return true;
+            // A degenerate projection has no road surface area.
+            float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if (Mathf.Abs(area) < .000001f) return true;
+            if (reservationTriangles.Count >= MaximumReservationTriangles) return false;
+            reservationTriangles.Add(new ReservationTriangle { a = a, b = b, c = c,
+                min = min, max = max, source = source });
+            return true;
+        }
+
+        private bool AddReservationRectangle(Vector2 center, Vector2 half, float yaw,
+            string source, List<Rect> interests)
+        {
+            float cosine = Mathf.Cos(yaw * Mathf.Deg2Rad), sine = Mathf.Sin(yaw * Mathf.Deg2Rad);
+            Vector2 right = new Vector2(cosine, -sine) * half.x;
+            Vector2 forward = new Vector2(sine, cosine) * half.y;
+            Vector2 a = center - right - forward, b = center + right - forward;
+            Vector2 c = center + right + forward, d = center - right + forward;
+            return AddReservation(a, b, c, source, interests) && AddReservation(a, c, d, source, interests);
+        }
+
+        private bool ReservedCorridorBlocks(AarisExpansionSite site, out string source)
+        {
+            source = "reservation_cache_unavailable";
+            if (!reservationsReady || placementFootprints == null ||
+                !placementFootprints.TryGetValue(site, out Bounds local)) return true;
+            ProjectFootprint(site, local, CorridorMargin, out Vector2 center,
+                out Vector2 half, out float cosine, out float sine);
+            Vector2 extent = new Vector2(Mathf.Abs(cosine) * half.x + Mathf.Abs(sine) * half.y,
+                Mathf.Abs(sine) * half.x + Mathf.Abs(cosine) * half.y);
+            Vector2 min = center - extent, max = center + extent;
+            foreach (ReservationTriangle triangle in reservationTriangles)
+            {
+                if (triangle.min.x > max.x || triangle.max.x < min.x ||
+                    triangle.min.y > max.y || triangle.max.y < min.y) continue;
+                Vector2 a = FootprintPoint(triangle.a - center, cosine, sine);
+                Vector2 b = FootprintPoint(triangle.b - center, cosine, sine);
+                Vector2 c = FootprintPoint(triangle.c - center, cosine, sine);
+                if (!TriangleTouchesBox(a, b, c, half)) continue;
+                source = triangle.source;
+                rejectedReservationCandidates++;
+                return true;
+            }
+            source = null;
+            return false;
+        }
+
+        private static Vector2 FootprintPoint(Vector2 relative, float cosine, float sine) =>
+            new Vector2(cosine * relative.x - sine * relative.y,
+                sine * relative.x + cosine * relative.y);
+
+        // Five-axis 2D SAT: the two house axes and the three road-edge normals.
+        // Real triangle overlap avoids rejecting the empty middle of a curved
+        // road's broad bounds. No arrays, mesh reads or allocations per candidate.
+        private static bool TriangleTouchesBox(Vector2 a, Vector2 b, Vector2 c, Vector2 half)
+        {
+            Vector2 min = Vector2.Min(a, Vector2.Min(b, c));
+            Vector2 max = Vector2.Max(a, Vector2.Max(b, c));
+            if (min.x > half.x || max.x < -half.x || min.y > half.y || max.y < -half.y) return false;
+            return !EdgeSeparates(a, b, a, b, c, half) &&
+                !EdgeSeparates(b, c, a, b, c, half) && !EdgeSeparates(c, a, a, b, c, half);
+        }
+
+        private static bool EdgeSeparates(Vector2 start, Vector2 end,
+            Vector2 a, Vector2 b, Vector2 c, Vector2 half)
+        {
+            Vector2 edge = end - start, axis = new Vector2(-edge.y, edge.x);
+            float radius = half.x * Mathf.Abs(axis.x) + half.y * Mathf.Abs(axis.y);
+            float pa = Vector2.Dot(a, axis), pb = Vector2.Dot(b, axis), pc = Vector2.Dot(c, axis);
+            return Mathf.Min(pa, Mathf.Min(pb, pc)) > radius || Mathf.Max(pa, Mathf.Max(pb, pc)) < -radius;
         }
 
         // A blocked interactive house should not simply disappear.
@@ -422,7 +801,9 @@ namespace Aaris.MapReview
                 site.x = originalX + offset.x;
                 site.z = originalZ + offset.y;
                 if (!CoordinatesValid(site) ||
+                    ReservedCorridorBlocks(site, out _) ||
                     !TryGround(site, terrains, out _, out float candidateY) ||
+                    !ArchitectureGroundMatches(site, terrains, candidateY) ||
                     TreesBlock(site, terrains) || CollidersBlock(site, candidateY))
                     continue;
                 elevation = candidateY;
@@ -455,7 +836,9 @@ namespace Aaris.MapReview
                     site.x = originalX + offset.x;
                     site.z = originalZ + offset.y;
                     if (CoordinatesValid(site) &&
+                        !ReservedCorridorBlocks(site, out _) &&
                         TryGround(site, terrains, out _, out float candidateY) &&
+                        ArchitectureGroundMatches(site, terrains, candidateY) &&
                         !TreesBlock(site, terrains) &&
                         !CollidersBlock(site, candidateY))
                     {
@@ -530,6 +913,27 @@ namespace Aaris.MapReview
             terrain = null;
             height = 0f;
             return false;
+        }
+
+        private bool ArchitectureGroundMatches(AarisExpansionSite site, Terrain[] all, float centerY)
+        {
+            AarisExpansionCatalog.ArchitectureSite authored = activeCatalog != null
+                ? activeCatalog.ResolveArchitectureSite(site.name) : null;
+            if (authored == null) return true;
+            Vector3[] profile = authored.groundProfile;
+            if (authored.prefab == null || profile == null || profile.Length < 6 || profile.Length > 12)
+                return false;
+            Quaternion yaw = Quaternion.Euler(0f, site.yaw, 0f);
+            for (int i = 0; i < profile.Length; i++)
+            {
+                Vector3 sample = profile[i];
+                Vector3 offset = yaw * new Vector3(sample.x, 0f, sample.z);
+                if (float.IsNaN(sample.y) || float.IsInfinity(sample.y) ||
+                    !TryTerrainAt(site.x + offset.x, site.z + offset.z, all, out _, out float ground) ||
+                    Mathf.Abs((ground - centerY) - sample.y) > .08f)
+                    return false;
+            }
+            return true;
         }
 
         private static bool TryGround(AarisExpansionSite site, Terrain[] all,
@@ -622,11 +1026,13 @@ namespace Aaris.MapReview
 
         private bool CollidersBlock(AarisExpansionSite site, float y)
         {
+            if (placementFootprints == null || !placementFootprints.TryGetValue(site, out Bounds local))
+                return true;
             Quaternion rotation = Quaternion.Euler(0f, site.yaw, 0f);
-            Vector3 half = new Vector3(site.width * 0.5f + ObstacleMargin,
-                site.height * 0.5f + 0.3f,
-                site.depth * 0.5f + ObstacleMargin);
-            Vector3 center = new Vector3(site.x, y + half.y + 0.05f, site.z);
+            // Include the actual pitched roof, entry aprons and prefab scale,
+            // rather than assuming the plan's old wall width/height is complete.
+            Vector3 half = local.extents + new Vector3(ObstacleMargin, .3f, ObstacleMargin);
+            Vector3 center = new Vector3(site.x, y - .025f, site.z) + rotation * local.center;
             // Physics.OverlapBox omits disabled distant walls and houses.
             // Conservative streamed bounds prevent invisible intersections;
             // existing safe relocation may search alternative foundations.
