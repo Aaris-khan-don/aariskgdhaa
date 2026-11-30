@@ -229,9 +229,16 @@ assert 'ProneAnkleClearanceMetres' in visual
 assert 'private void PlantUprightContact(' in visual
 assert 'private const float UprightAnkleClearanceMetres = 0.075f;' in visual
 assert 'float supportY = coarseSupport.foot == foot &&' in visual
-assert 'coarseSupport.footPosition.Equals(foot.position)' in visual
-assert ': SupportedAnkleY(foot, UprightAnkleClearanceMetres, out supportNormal);' in visual
-assert 'UprightAnkleClearanceMetres, out Vector3 supportNormal);' in visual
+upright_solve = visual.split('private void PlantUprightContact(', 1)[1].split(
+    'private void AlignFootToSupport(', 1
+)[0]
+assert 'coarseSupport.footPosition.Equals(sampleWorld)' in upright_solve
+assert ': SupportedAnkleY(foot, UprightAnkleClearance,' in upright_solve
+assert 'out supportNormal, sampleWorld);' in upright_solve
+assert upright_solve.index('sampleWorld += Vector3.ClampMagnitude') < upright_solve.index(
+    'float supportY = coarseSupport.foot == foot'
+)
+assert 'UprightAnkleClearance, out Vector3 supportNormal);' in visual
 assert 'supportNormal' in visual
 assert 'Mathf.InverseLerp(0.025f, 0.14f, gap)' in visual
 assert 'Mathf.Lerp(0.95f, 0.62f,' in visual
@@ -801,8 +808,9 @@ assert 'Finish("JUMP_FAILED");' in pose_probe
 
 # Native textured tactical-soldier primary plus fail-safe fallback hierarchy.
 tactical_path=ROOT / "Assets/Resources/AarisCharacters/Primary/TacticalSoldier/TacticalSoldier.fbx"
-assert tactical_path.is_file() and 5_000_000 < tactical_path.stat().st_size < 9_000_000
+assert tactical_path.is_file() and tactical_path.stat().st_size < 9_000_000
 tactical_raw=tactical_path.read_bytes()
+assert tactical_raw.startswith(b"Kaydara FBX Binary  \x00\x1a\x00")
 for bone in (b"mixamorig:Hips", b"mixamorig:LeftHand", b"mixamorig:RightHand",
              b"mixamorig:LeftFoot", b"mixamorig:RightFoot"):
     assert bone in tactical_raw

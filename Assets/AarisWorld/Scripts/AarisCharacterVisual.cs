@@ -125,6 +125,8 @@ namespace Aaris.MapReview
         private Transform proneChestBone, proneHeadBone;
         private Transform proneLeftHandBone, proneRightHandBone;
         private Transform balanceSpineBone, locomotionHipsBone;
+        private Transform stanceNeckBone;
+        private Transform leftForearmBone, rightForearmBone, leftMiddleBone, rightMiddleBone;
         private const float ProneChestCorrectionMaxDegrees = 24f;
         private const float ProneHeadColliderInset = 0.10f;
         // The imported soldier's animated standing bounds are shorter than
@@ -159,6 +161,11 @@ namespace Aaris.MapReview
         // Upright Humanoid ankle is much closer to the sole than the retargeted
         // crouch ankle. Keeping both at 13cm visibly floats standing boots.
         private const float UprightAnkleClearanceMetres = 0.075f;
+        // The TacticalSoldier's real boot sole sits 4–5 cm deeper below the
+        // ankle pivot than the fallback shoe on the same flat runway.
+        private const float TacticalUprightAnkleClearanceMetres = 0.119f;
+        private float UprightAnkleClearance => tacticalSoldierLoaded
+            ? TacticalUprightAnkleClearanceMetres : UprightAnkleClearanceMetres;
         private const float PlantedAnkleMetres = 0.13f;
         private const float ProneAnkleClearanceMetres = 0.105f;
         private Vector3 restingLocalPosition;
@@ -362,6 +369,15 @@ namespace Aaris.MapReview
             proneRightHandBone = animator.GetBoneTransform(HumanBodyBones.RightHand);
             balanceSpineBone = animator.GetBoneTransform(HumanBodyBones.Spine);
             locomotionHipsBone = animator.GetBoneTransform(HumanBodyBones.Hips);
+            if (tacticalSoldierLoaded)
+            {
+                stanceNeckBone = animator.GetBoneTransform(HumanBodyBones.Neck);
+                leftForearmBone = animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+                rightForearmBone = animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
+                leftMiddleBone = animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
+                rightMiddleBone = animator.GetBoneTransform(HumanBodyBones.RightMiddleProximal);
+                AarisVanguardCoat.Attach(animator, transform);
+            }
             // Hide the saved player only after a candidate has a usable
             // animation graph and its evaluated body is beside the capsule.
             // Collision and camera ownership stay with the original player.
@@ -1779,16 +1795,34 @@ namespace Aaris.MapReview
                 return;
             }
 
-            // The whole-rig correction already sampled the lower boot on
-            // this frame. Reuse it only while the exact ray origin still
-            // matches, including after pelvis warping or a root correction.
+            // At a stair edge, the locked X/Z can be over a different tread
+            // from the animated ankle. Sample height and normal at the actual goal.
+            bool turningFast = Mathf.Abs(turnDegreesPerSecond) > 140f;
+            Vector3 sampleWorld = foot.position;
+            if (plantLocked)
+            {
+                Vector3 horizontalError = Vector3.ProjectOnPlane(
+                    plantWorld - foot.position, transform.up);
+                float twistWeight = FootAnchorTurnWeight(plantedYaw, lastFacingYaw);
+                if (turningFast || horizontalError.magnitude > UprightPlantBreakDistanceMetres ||
+                    twistWeight <= 0f)
+                {
+                    plantLocked = false;
+                }
+                else
+                {
+                    float speed01 = Mathf.InverseLerp(2.8f, fullRunSpeed, planarSpeed);
+                    float maxCorrection = Mathf.Lerp(0.105f, 0.072f, speed01);
+                    sampleWorld += Vector3.ClampMagnitude(horizontalError, maxCorrection) * twistWeight;
+                }
+            }
+
             Vector3 supportNormal = coarseSupport.normal;
             float supportY = coarseSupport.foot == foot &&
-                coarseSupport.footPosition.Equals(foot.position)
+                coarseSupport.footPosition.Equals(sampleWorld)
                 ? coarseSupport.height
-                : SupportedAnkleY(foot, UprightAnkleClearanceMetres, out supportNormal);
-            // Never invent a floor at ledges/gaps. An unsupported foot keeps
-            // authored motion and any stale world lock is discarded immediately.
+                : SupportedAnkleY(foot, UprightAnkleClearance,
+                    out supportNormal, sampleWorld);
             if (float.IsNaN(supportY))
             {
                 plantLocked = false;
@@ -1810,54 +1844,26 @@ namespace Aaris.MapReview
             float speedWeight = Mathf.Lerp(0.95f, 0.62f,
                 Mathf.InverseLerp(0.8f, fullRunSpeed, planarSpeed));
             float solveWeight = gap <= 0f ? 1f : speedWeight;
-            float finalWeight = contactWeight * solveWeight *
-                Mathf.Clamp01(uprightWeight);
-
-            // An in-place 180-degree turn must pivot the shoes, not keep
-            // pulling them toward a world lock from the old facing. Release
-            // both locks during a fast turn and allow reacquisition only after
-            // the turn slows. This is visual-only, with no extra raycasts.
-            bool turningFast = Mathf.Abs(turnDegreesPerSecond) > 140f;
-            if (turningFast || gap > UprightPlantReleaseGapMetres ||
-                finalWeight < 0.16f)
+            float finalWeight = contactWeight * solveWeight * Mathf.Clamp01(uprightWeight);
+            if (turningFast || gap > UprightPlantReleaseGapMetres || finalWeight < 0.16f)
                 plantLocked = false;
-            if (!turningFast && !plantLocked &&
-                gap <= UprightPlantEnterGapMetres &&
-                finalWeight >= 0.58f)
+            if (!turningFast && !plantLocked && gap <= UprightPlantEnterGapMetres && finalWeight >= 0.58f)
             {
-                plantWorld = foot.position;
+                plantWorld = sampleWorld;
                 plantWorld.y = supportY;
                 plantedYaw = lastFacingYaw;
                 plantLocked = true;
             }
-
-            Vector3 targetFoot = foot.position;
-            targetFoot.y = supportY;
-            if (plantLocked)
+            else if (plantLocked)
             {
-                // The surface height may change under the same stance point,
-                // but horizontal contact remains world-locked until swing.
                 plantWorld.y = supportY;
-                Vector3 horizontalError = Vector3.ProjectOnPlane(
-                    plantWorld - foot.position, transform.up);
-                float errorDistance = horizontalError.magnitude;
-                float twistWeight = FootAnchorTurnWeight(plantedYaw, lastFacingYaw);
-                if (errorDistance > UprightPlantBreakDistanceMetres || twistWeight <= 0f)
-                {
-                    plantLocked = false;
-                }
-                else
-                {
-                    float speed01 = Mathf.InverseLerp(
-                        2.8f, fullRunSpeed, planarSpeed);
-                    float maxCorrection = Mathf.Lerp(0.105f, 0.072f, speed01);
-                    targetFoot += Vector3.ClampMagnitude(
-                        horizontalError, maxCorrection) * twistWeight;
-                }
             }
 
-            PlantLegToTarget(thigh, shin, foot, targetFoot, kneeForward,
-                finalWeight);
+            // Complete this frame at the sampled goal. A released lock uses
+            // the authored ankle again on the following frame.
+            Vector3 targetFoot = sampleWorld;
+            targetFoot.y = supportY;
+            PlantLegToTarget(thigh, shin, foot, targetFoot, kneeForward, finalWeight);
             AlignFootToSupport(foot, supportNormal, finalWeight, 32f, 0.85f);
         }
 
@@ -2228,7 +2234,7 @@ namespace Aaris.MapReview
                 Transform stanceFoot = leftFootBone.position.y <= rightFootBone.position.y
                     ? leftFootBone : rightFootBone;
                 float supportY = SupportedAnkleY(stanceFoot,
-                    UprightAnkleClearanceMetres, out Vector3 supportNormal);
+                    UprightAnkleClearance, out Vector3 supportNormal);
                 coarseSupport = new AnkleSupportSample
                 {
                     foot = stanceFoot, footPosition = stanceFoot.position,
@@ -2447,8 +2453,14 @@ namespace Aaris.MapReview
             if (!useUprightContact && ankleRigWeight > 0.005f)
             {
                 float proneShare = proneRigWeight / Mathf.Max(totalRigWeight, 0.0001f);
-                float ankleClearance = Mathf.Lerp(PlantedAnkleMetres,
+                float lowClearance = Mathf.Lerp(PlantedAnkleMetres,
                     ProneAnkleClearanceMetres, proneShare);
+                // The low poses tilt the ankle relative to the sole. Blend
+                // that offset along with the stance so changing solvers is smooth.
+                float clearanceBlend = Mathf.SmoothStep(0f, 1f,
+                    Mathf.InverseLerp(0.17f, 0.90f, lowPose));
+                float ankleClearance = Mathf.Lerp(UprightAnkleClearance,
+                    lowClearance, clearanceBlend);
                 // Crouch knees face forward and stay above the shoe; extended
                 // prone retains the authored near-ground knee plane once feet align.
                 float kneeClearance = Mathf.Lerp(0.21f, 0.045f, proneShare);
@@ -2826,6 +2838,13 @@ namespace Aaris.MapReview
                 balanceSpineBone.localRotation *= Quaternion.Euler(bodyPitch, 0f, bodyRoll);
             }
 
+            if (tacticalSoldierLoaded && !visuallyAirborne && graphReady &&
+                effectiveProneBlend < .08f && (actions == null ||
+                    (!actions.IsArmed && Time.time - actions.LastPunchTime > .45f)))
+            {
+                PolishUnarmedPosture(planar, standingShare, effectiveCrouchBlend, effectiveProneBlend);
+            }
+
             // The same support decision now drives gait phase, airborne pose,
             // acceleration pitch and lateral bank without extra physics probes.
 
@@ -3090,6 +3109,81 @@ namespace Aaris.MapReview
                     punchArm.localRotation *= Quaternion.Euler(
                         -72f * Mathf.Sin(t * Mathf.PI), 0f, 0f);
             }
+        }
+
+        private void PolishUnarmedPosture(float speed, float standingShare,
+            float crouchAmount, float proneAmount)
+        {
+            float speedShare = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.10f, 4.2f, speed));
+            float stillness = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.08f, .55f, speed));
+            Vector3 right = transform.right;
+            if (standingShare > .001f && balanceSpineBone != null &&
+                locomotionHipsBone != null && proneChestBone != null)
+            {
+                Vector3 torso = proneChestBone.position - locomotionHipsBone.position;
+                float torsoPart = (proneChestBone.position - balanceSpineBone.position).magnitude;
+                float lever = Mathf.Clamp(torso.magnitude / Mathf.Max(.05f, torsoPart), 1f, 2f);
+                float lean = ForwardPitch(torso);
+                float target = Mathf.Lerp(4f, 11f, speedShare);
+                float comfortable = Mathf.Clamp(lean, target - 2f, target + 3f);
+                float pitchCorrection = Mathf.Clamp((comfortable - lean) * lever, -18f, 48f) *
+                    standingShare;
+                balanceSpineBone.rotation = Quaternion.AngleAxis(pitchCorrection, right) *
+                    balanceSpineBone.rotation;
+            }
+
+            if (stanceNeckBone != null && proneHeadBone != null)
+            {
+                Vector3 headOffset = proneHeadBone.position - stanceNeckBone.position;
+                float headPitch = ForwardPitch(headOffset);
+                float forwardLimit = Mathf.Lerp(19f, 49f, crouchAmount);
+                float headCorrection = Mathf.Clamp(Mathf.Clamp(headPitch, -7f, forwardLimit) -
+                    headPitch, -36f, 15f);
+                Quaternion neckTilt = Quaternion.AngleAxis(headCorrection, right);
+                // A low stance can already be at its visual headroom limit.
+                // The corrected neck must fit under the same capsule ceiling.
+                if (crouchAmount > .2f && actions != null &&
+                    actions.Stance == AarisBattleActions.PlayerStance.Crouching)
+                {
+                    float headLimit = transform.TransformPoint(controller.center +
+                        Vector3.up * (controller.height * .5f)).y - .015f;
+                    float lift = (neckTilt * headOffset).y - headOffset.y;
+                    if (lift > .001f)
+                        neckTilt = Quaternion.Slerp(Quaternion.identity, neckTilt,
+                            Mathf.Clamp01((headLimit - proneHeadBone.position.y) / lift));
+                }
+                stanceNeckBone.rotation = neckTilt * stanceNeckBone.rotation;
+            }
+
+            // Shortest-arc correction preserves palm roll and finger curl.
+            // Severe retargeting bends also occur in the walking and run clips.
+            float neutralLimit = Mathf.Lerp(32f, 17f, stillness);
+            float wristWeight = Mathf.Lerp(.90f, .94f, stillness) *
+                (1f - Mathf.InverseLerp(0f, .08f, proneAmount));
+            RelaxWrist(leftForearmBone, proneLeftHandBone, leftMiddleBone, neutralLimit, wristWeight);
+            RelaxWrist(rightForearmBone, proneRightHandBone, rightMiddleBone, neutralLimit, wristWeight);
+        }
+
+        private float ForwardPitch(Vector3 boneSpan)
+        {
+            return Mathf.Atan2(Vector3.Dot(boneSpan, transform.forward),
+                Vector3.Dot(boneSpan, transform.up)) * Mathf.Rad2Deg;
+        }
+
+        private static void RelaxWrist(Transform elbow, Transform wrist, Transform middle,
+            float limit, float weight)
+        {
+            if (elbow == null || wrist == null || middle == null) return;
+            Vector3 forearm = wrist.position - elbow.position;
+            Vector3 palm = middle.position - wrist.position;
+            if (forearm.sqrMagnitude < .0001f || palm.sqrMagnitude < .0001f) return;
+
+            float excess = Vector3.Angle(forearm, palm) - limit;
+            if (excess <= 0f) return;
+            float correction = Mathf.Min(excess, 106f) * weight * Mathf.Deg2Rad;
+            Vector3 aligned = Vector3.RotateTowards(palm.normalized, forearm.normalized,
+                correction, 0f);
+            wrist.rotation = Quaternion.FromToRotation(palm, aligned) * wrist.rotation;
         }
 
         private void ReleaseAnimationGraph()
