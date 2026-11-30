@@ -34,7 +34,7 @@ void AarisLitPassFragment(
 #if defined(_AARIS_HERO_FACE)
     float2 atlasUV = UNDO_TRANSFORM_TEX(input.uv, _BaseMap);
     half3 heroMasks = AarisHeroFaceMasks(atlasUV, surfaceData.albedo);
-    AarisHeroFaceSurface(heroMasks, surfaceData);
+    AarisHeroFaceSurface(atlasUV, heroMasks, surfaceData);
 #elif defined(_AARIS_HERO_GEAR)
     AarisHeroGearSurface(input.uv, surfaceData);
 #endif

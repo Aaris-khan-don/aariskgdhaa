@@ -21,6 +21,33 @@ namespace Aaris.MapReview
         private AarisThirdPersonPlayer motor;
         private AarisWeaponLootWorld lootWorld;
         private Transform hand, chest, leftUpperArm, leftForearm, leftHand;
+        private Transform holsterHips, holsterNeck;
+        // Equipped meshes are measured once before publication. Keep that
+        // complete receiver/stock/magazine envelope with the actual root so
+        // swapping slots never needs renderer or hierarchy queries in LateUpdate.
+        private struct BackWeaponFit
+        {
+            internal Bounds right;
+            internal Bounds left;
+            internal float rightStockX, leftStockX;
+        }
+        private readonly Dictionary<Transform, BackWeaponFit> backWeaponFits =
+            new Dictionary<Transform, BackWeaponFit>(3);
+        private struct BackSurfaceSample
+        {
+            internal BoneWeight weights;
+            internal Vector3 local0, local1, local2, local3;
+        }
+        private Transform[] backSurfaceBones;
+        private Matrix4x4[] backSurfaceMatrices;
+        private BackSurfaceSample[] backSurfaceSamples;
+        private Vector3[] backSurfaceWorld;
+        private int backSurfaceLow, backSurfaceHigh, backSurfaceRight, backSurfaceLeft;
+        private int backSurfaceFrame = -1;
+        private bool backSurfaceFrameValid;
+        private Vector3 backSurfaceOrigin;
+        private Quaternion backSurfaceRotation;
+        private float backSurfacePlane;
         // A Humanoid chest's bind-axis can differ by 90/180 degrees from
         // player-forward. Calibrate once per imported rig before positioning
         // crossed back weapons in the animated torso's corrected world basis.
@@ -575,6 +602,14 @@ namespace Aaris.MapReview
                 return false;
             }
 
+            // The visible child was uniformly scaled and translated above.
+            // Its exact root-local AABB is known without a stale Renderer.bounds
+            // read. Cache the two sling envelopes before exposing the gun.
+            CacheBackWeaponFit(root.transform, new Bounds(
+                new Vector3(0f, -0.025f,
+                    incoming.Spec.presentationLengthMetres * 0.22f),
+                combinedBounds.size * scale));
+
             // Commit only after the new visible FBX and weapon state are valid.
             // First replacement fills the spare/back slot without losing ammo.
             // A full inventory retains its spare and drops just the old hand gun.
@@ -596,6 +631,7 @@ namespace Aaris.MapReview
             AttachModelsToSockets();
             if (removedRoot != null)
             {
+                backWeaponFits.Remove(removedRoot);
                 removedRoot.gameObject.SetActive(false);
                 Destroy(removedRoot.gameObject);
             }
@@ -624,6 +660,7 @@ namespace Aaris.MapReview
             if (combat != null) combat.Equip(equipped);
             if (discarded != null)
             {
+                backWeaponFits.Remove(discarded);
                 discarded.gameObject.SetActive(false);
                 Destroy(discarded.gameObject);
             }
@@ -710,6 +747,8 @@ namespace Aaris.MapReview
                     chestToRootRestRotation = Quaternion.Inverse(chest.rotation) *
                         transform.rotation;
                 }
+                holsterHips = animator.GetBoneTransform(HumanBodyBones.Hips);
+                holsterNeck = animator.GetBoneTransform(HumanBodyBones.Neck);
                 leftUpperArm = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
                 leftForearm = animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
                 leftHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
@@ -746,39 +785,231 @@ namespace Aaris.MapReview
             }
         }
 
-        // Model barrels point along local +Z. Aim that axis down and across
-        // the torso plane so both shoulders carry a slung diagonal silhouette.
+        // Barrel +Z and the rifle's broad side both lie in the back plane.
+        // Using Vector3.back as LookRotation's up vector instead rolled the
+        // magazine/receiver height directly through the coat and away from it.
         private static readonly Quaternion RightSling = Quaternion.LookRotation(
-            new Vector3(-.60f, -.80f, 0f), Vector3.back);
+            new Vector3(-.40f, -.9165151f, 0f),
+            new Vector3(.9165151f, -.40f, 0f));
         private static readonly Quaternion LeftSling = Quaternion.LookRotation(
-            new Vector3(.60f, -.80f, 0f), Vector3.back);
+            new Vector3(.40f, -.9165151f, 0f),
+            new Vector3(-.9165151f, -.40f, 0f));
+
+        private static Bounds RotatedBackBounds(Bounds source, Quaternion rotation)
+        {
+            Vector3 e = source.extents;
+            Vector3 x = rotation * new Vector3(e.x, 0f, 0f);
+            Vector3 y = rotation * new Vector3(0f, e.y, 0f);
+            Vector3 z = rotation * new Vector3(0f, 0f, e.z);
+            Vector3 rotatedExtents = new Vector3(
+                Mathf.Abs(x.x) + Mathf.Abs(y.x) + Mathf.Abs(z.x),
+                Mathf.Abs(x.y) + Mathf.Abs(y.y) + Mathf.Abs(z.y),
+                Mathf.Abs(x.z) + Mathf.Abs(y.z) + Mathf.Abs(z.z));
+            return new Bounds(rotation * source.center, rotatedExtents * 2f);
+        }
+
+        private void CacheBackWeaponFit(Transform item, Bounds localBounds)
+        {
+            backWeaponFits[item] = new BackWeaponFit
+            {
+                right = RotatedBackBounds(localBounds, RightSling),
+                left = RotatedBackBounds(localBounds, LeftSling),
+                // Rear end of the measured barrel axis, relative to the
+                // rotated envelope centre; all imported firearms use +Z muzzle.
+                rightStockX = (RightSling * (Vector3.back * localBounds.extents.z)).x,
+                leftStockX = (LeftSling * (Vector3.back * localBounds.extents.z)).x
+            };
+        }
+
+        private Quaternion AnimatedBackBasis()
+        {
+            // Bone positions resolve the imported FBX axes and the current
+            // crouch/run bend directly. A first lookup made mid-crouch must
+            // not become a permanently tilted "rest" rotation for this socket.
+            if (holsterHips != null && holsterNeck != null &&
+                leftUpperArm != null && rightUpperArm != null)
+            {
+                Vector3 across = rightUpperArm.position - leftUpperArm.position;
+                Vector3 up = holsterNeck.position - holsterHips.position;
+                Vector3 forward = Vector3.Cross(across, up);
+                if (forward.sqrMagnitude > .0001f && up.sqrMagnitude > .0001f)
+                    return Quaternion.LookRotation(forward.normalized, up.normalized);
+            }
+            return chest != null && chest == calibratedChest
+                ? chest.rotation * chestToRootRestRotation : transform.rotation;
+        }
+
+        internal void RegisterBackGarmentSurface(Transform[] garmentBones,
+            Vector3[] worldPoints, BoneWeight[] weights, int low, int high, int right, int left)
+        {
+            // Called once by the real tailored mesh at construction. These are
+            // its authored surface vertices and exact skin weights, not a body
+            // radius guessed from a differently positioned UpperChest pivot.
+            if (garmentBones == null || worldPoints == null || weights == null ||
+                worldPoints.Length < 9 || worldPoints.Length > 64 || weights.Length != worldPoints.Length ||
+                low < 0 || high < 0 || right < 0 || left < 0 ||
+                low >= weights.Length || high >= weights.Length ||
+                right >= weights.Length || left >= weights.Length) return;
+            int maximumBone = -1;
+            for (int i = 0; i < weights.Length; i++)
+            {
+                BoneWeight w = weights[i];
+                for (int slot = 0; slot < 4; slot++)
+                {
+                    float share = slot == 0 ? w.weight0 : slot == 1 ? w.weight1 : slot == 2 ? w.weight2 : w.weight3;
+                    if (share <= 0f) continue;
+                    int id = slot == 0 ? w.boneIndex0 : slot == 1 ? w.boneIndex1 : slot == 2 ? w.boneIndex2 : w.boneIndex3;
+                    if (id < 0 || id >= garmentBones.Length || garmentBones[id] == null) return;
+                    maximumBone = Mathf.Max(maximumBone, id);
+                }
+            }
+            if (maximumBone < 0 || maximumBone > 3) return; // torso only, never tails/limbs
+            var samples = new BackSurfaceSample[weights.Length];
+            for (int i = 0; i < weights.Length; i++)
+            {
+                BoneWeight w = weights[i]; Vector3 p = worldPoints[i];
+                samples[i] = new BackSurfaceSample {
+                    weights = w,
+                    local0 = w.weight0 > 0f ? garmentBones[w.boneIndex0].InverseTransformPoint(p) : Vector3.zero,
+                    local1 = w.weight1 > 0f ? garmentBones[w.boneIndex1].InverseTransformPoint(p) : Vector3.zero,
+                    local2 = w.weight2 > 0f ? garmentBones[w.boneIndex2].InverseTransformPoint(p) : Vector3.zero,
+                    local3 = w.weight3 > 0f ? garmentBones[w.boneIndex3].InverseTransformPoint(p) : Vector3.zero
+                };
+            }
+            backSurfaceBones = new Transform[maximumBone + 1];
+            for (int i = 0; i < backSurfaceBones.Length; i++) backSurfaceBones[i] = garmentBones[i];
+            backSurfaceMatrices = new Matrix4x4[backSurfaceBones.Length];
+            backSurfaceSamples = samples;
+            backSurfaceWorld = new Vector3[samples.Length];
+            backSurfaceLow = low; backSurfaceHigh = high;
+            backSurfaceRight = right; backSurfaceLeft = left;
+            backSurfaceFrame = -1; backSurfaceFrameValid = false;
+#if UNITY_EDITOR
+            Debug.Log("HERO_HOLSTER registered surfaceSamples=" + samples.Length +
+                " animatedBones=" + backSurfaceBones.Length, this);
+#endif
+        }
+
+        private bool TryBackGarmentFrame(out Vector3 origin, out Quaternion rotation, out float plane)
+        {
+            origin = backSurfaceOrigin; rotation = backSurfaceRotation; plane = backSurfacePlane;
+            if (backSurfaceSamples == null || backSurfaceBones == null) return false;
+            if (backSurfaceFrame == Time.frameCount) return backSurfaceFrameValid;
+            backSurfaceFrame = Time.frameCount; backSurfaceFrameValid = false;
+            // Three bone matrices and a fixed 45-point palette, shared by both
+            // holsters. No mesh baking, scene searches, physics or allocation.
+            for (int i = 0; i < backSurfaceBones.Length; i++)
+            {
+                if (backSurfaceBones[i] == null) return false;
+                backSurfaceMatrices[i] = backSurfaceBones[i].localToWorldMatrix;
+            }
+            for (int i = 0; i < backSurfaceSamples.Length; i++)
+            {
+                BackSurfaceSample s = backSurfaceSamples[i]; BoneWeight w = s.weights;
+                Vector3 p = Vector3.zero;
+                if (w.weight0 > 0f) p += backSurfaceMatrices[w.boneIndex0].MultiplyPoint3x4(s.local0) * w.weight0;
+                if (w.weight1 > 0f) p += backSurfaceMatrices[w.boneIndex1].MultiplyPoint3x4(s.local1) * w.weight1;
+                if (w.weight2 > 0f) p += backSurfaceMatrices[w.boneIndex2].MultiplyPoint3x4(s.local2) * w.weight2;
+                if (w.weight3 > 0f) p += backSurfaceMatrices[w.boneIndex3].MultiplyPoint3x4(s.local3) * w.weight3;
+                backSurfaceWorld[i] = p;
+            }
+            Vector3 up = backSurfaceWorld[backSurfaceHigh] - backSurfaceWorld[backSurfaceLow];
+            Vector3 across = backSurfaceWorld[backSurfaceRight] - backSurfaceWorld[backSurfaceLeft];
+            Vector3 forward = Vector3.Cross(across, up);
+            if (up.sqrMagnitude < .01f || forward.sqrMagnitude < .00001f) return false;
+            forward.Normalize();
+            backSurfaceOrigin = backSurfaceWorld[backSurfaceHigh];
+            backSurfaceRotation = Quaternion.LookRotation(forward, up.normalized);
+            float rear = 0f;
+            for (int i = 0; i < backSurfaceWorld.Length; i++)
+                rear = Mathf.Min(rear, Vector3.Dot(backSurfaceWorld[i] - backSurfaceOrigin, forward));
+            // A curved running back can push the entire rigid plane away
+            // from the shoulder. Pitch the upper end towards the jacket and
+            // recalculate clearance against the same skinned surface.
+            float pitch = Mathf.Clamp((-rear - .010f) * 175f, 0f, 8f);
+            if (pitch > .01f)
+            {
+                backSurfaceRotation *= Quaternion.AngleAxis(pitch, Vector3.right);
+                forward = backSurfaceRotation * Vector3.forward;
+                rear = 0f;
+                for (int i = 0; i < backSurfaceWorld.Length; i++)
+                    rear = Mathf.Min(rear, Vector3.Dot(backSurfaceWorld[i] - backSurfaceOrigin, forward));
+            }
+            // The rigid mount spans waist and upper back. Any intermediate
+            // convex surface point moves its complete plane outward by the
+            // required amount; the receiver remains 8mm clear of the fabric.
+            backSurfacePlane = rear - .008f;
+            backSurfaceFrameValid = true;
+            origin = backSurfaceOrigin; rotation = backSurfaceRotation; plane = backSurfacePlane;
+            return true;
+        }
 
         private void PlaceOnBack(Transform item, bool rightShoulder)
         {
             if (item == null) return;
             if (item.parent != transform) item.SetParent(transform, false);
-            // World-metre sockets and owner-space rotation avoid 0.01/100x FBX
-            // rig transforms. Two guns cross on the back in Fist mode.
+            // Work in metres, outside the imported 0.01/100x rig hierarchy.
             Vector3 origin = chest != null ? chest.position :
                 transform.TransformPoint(new Vector3(0f, 1.35f, 0f));
-            // Follow the ANIMATED upper torso, not only the motor yaw: a
-            // crouching/turning spine must not leave either gun in mid-air.
-            // Apply offsets in world metres, never as a child of FBX bones.
-            Quaternion torso = chest != null && chest == calibratedChest
-                ? chest.rotation * chestToRootRestRotation : transform.rotation;
-            AarisEquippedGun gun = item == stowedRoot ? stowed : equipped;
-            float length = gun != null && gun.Spec != null ?
-                gun.Spec.presentationLengthMetres : 0.91f;
-            float longGunClearance = Mathf.Clamp(
-                (length - 0.91f) * 0.08f, 0f, 0.035f);
-            float side = rightShoulder ? 1f : -1f;
-            // Stagger the left slot behind the right one while both are
-            // stowed, so crossed receivers do not occupy the same plane.
-            float backDepth = 0.245f + longGunClearance +
-                (!rightShoulder && stowedRoot != null ? 0.065f : 0f);
+            Quaternion torso = AnimatedBackBasis();
+            // A complete tailored character follows the actual back surface.
+            // Other rigs keep the existing bounded, below-shoulder fallback.
+            float nearestSurfaceZ = -.162f - .012f;
+            bool fittedGarment = TryBackGarmentFrame(out Vector3 garmentOrigin,
+                out Quaternion garmentRotation, out float garmentPlane);
+            if (fittedGarment)
+            {
+                origin = garmentOrigin; torso = garmentRotation; nearestSurfaceZ = garmentPlane;
+            }
+            if (!backWeaponFits.TryGetValue(item, out BackWeaponFit fit))
+            {
+                // Incomplete rigs and restored legacy instances still have a
+                // bounded fallback. New pickups always use their measured mesh.
+                AarisEquippedGun gun = item == stowedRoot ? stowed : equipped;
+                float length = gun != null && gun.Spec != null ?
+                    gun.Spec.presentationLengthMetres * gun.Spec.handScale : .91f;
+                CacheBackWeaponFit(item, new Bounds(
+                    new Vector3(0f, -.025f, length * .22f),
+                    new Vector3(.09f, .25f, length)));
+                fit = backWeaponFits[item];
+            }
+            Bounds envelope = rightShoulder ? fit.right : fit.left;
+            Vector3 torsoUp = torso * Vector3.up;
+            float shoulderY = .10f;
+            if (leftUpperArm != null && rightUpperArm != null)
+                shoulderY = Mathf.Min(
+                    Vector3.Dot(leftUpperArm.position - origin, torsoUp),
+                    Vector3.Dot(rightUpperArm.position - origin, torsoUp));
+
+            // Fit the actual uppermost stock/optic below the shoulder seam.
+            // Moving only an FBX pivot cannot guarantee this for different
+            // weapon lengths and is why the old rifle rose alongside the head.
+            float top = shoulderY - .025f;
+            bool outerSlot = !rightShoulder && stowedRoot != null;
+            if (outerSlot)
+            {
+                // Separate complete rifle envelopes, not just their pivots.
+                // The second gun sits one receiver thickness behind the first.
+                float innerThickness = backWeaponFits.TryGetValue(stowedRoot,
+                    out BackWeaponFit inner) ? inner.right.size.z : .09f;
+                nearestSurfaceZ -= innerThickness + .014f;
+            }
+            float centreX = (rightShoulder ? 1f : -1f) * .020f;
+            Transform stockShoulder = rightShoulder ? rightUpperArm : leftUpperArm;
+            if (fittedGarment && stockShoulder != null)
+            {
+                // Mount the measured stock axis at its real shoulder. Merely
+                // centring both whole-weapon bounds puts the AR barrel across
+                // a rear coat panel and leaves its stock outside the shoulder.
+                float stockX = Vector3.Dot(stockShoulder.position - origin, torso * Vector3.right) +
+                    (rightShoulder ? -.040f : .040f);
+                centreX = stockX - (rightShoulder ? fit.rightStockX : fit.leftStockX);
+            }
+            Vector3 fittedCentre = new Vector3(centreX,
+                top - envelope.extents.y,
+                nearestSurfaceZ - envelope.extents.z);
             item.SetPositionAndRotation(
-                origin + torso * new Vector3(
-                    side * (0.17f + longGunClearance), 0.02f, -backDepth),
+                origin + torso * (fittedCentre - envelope.center),
                 torso * (rightShoulder ? RightSling : LeftSling));
         }
 
@@ -1309,6 +1540,10 @@ namespace Aaris.MapReview
                 IsSprintLowReady ? 1f : 0f, sprintAlpha);
             if (aiming || (combat != null && combat.FireHeld))
                 sprintReadyBlend = 0f;
+            // Pickup/toggle events can place a gun before this frame's final
+            // CharacterVisual pose. Re-evaluate here; both slots still share
+            // the one post-animation surface palette inside this call.
+            backSurfaceFrame = -1;
             AttachModelsToSockets();
             // Apply inertia before solving both arms so the palms follow the
             // final visually displaced receiver/foregrip, not yesterday's pose.

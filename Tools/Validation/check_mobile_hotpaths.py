@@ -157,11 +157,58 @@ def audit():
     # next frame. Reacquire only when rotation slows: avoids sticky feet
     # with zero added Physics queries or allocations.
     foot_solver = visual[visual.index("private void PlantUprightContact("):
-                         visual.index("private void AlignFootToSupport(")]
+                         visual.index("private Quaternion SupportedFootRotation(")]
+    foot_contract = " ".join(foot_solver.split())
     assert "float turnDegreesPerSecond," in foot_solver
     assert "bool turningFast = Mathf.Abs(turnDegreesPerSecond) > 140f;" in foot_solver
-    assert "if (turningFast || gap > UprightPlantReleaseGapMetres ||" in foot_solver
-    assert "if (!turningFast && !plantLocked &&" in foot_solver
+    assert ("if (turningFast || horizontalError.magnitude > UprightPlantBreakDistanceMetres || "
+            "twistWeight <= 0f) { plantLocked = false; }" in foot_contract)
+    assert ("if (turningFast || (!relaxedIdleBalanceApplied && "
+            "gap > UprightPlantReleaseGapMetres) || finalWeight < 0.16f) "
+            "plantLocked = false;" in foot_contract)
+    assert ("if (!turningFast && !plantLocked && gap <= UprightPlantEnterGapMetres "
+            "&& finalWeight >= 0.58f)" in foot_contract)
+    # Only a bounded, settled idle pelvis correction may retain an existing
+    # anchor across a vertical gap. Turning, weak contact, stale footprints,
+    # armed/low poses and active gait must retain their release safeguards.
+    idle_balance = visual[visual.index("private float ExtendRelaxedIdleLegs("):
+                          visual.index("private struct AnkleSupportSample")]
+    idle_contract = " ".join(idle_balance.split())
+    assert "relaxedIdleBalanceApplied = false;" in idle_balance
+    assert "!leftHeroSole.valid || !rightHeroSole.valid" in idle_contract
+    assert "actions.IsArmed || actions.Stance != AarisBattleActions.PlayerStance.Standing" in idle_contract
+    assert "lowPose >= .025f || speed >= .22f || Mathf.Abs(turnRate) >= 55f" in idle_contract
+    assert ("if (airborneBlend > .035f || runBlend > .035f) "
+            "relaxedIdleAnchorSettleSeconds = 0f;" in idle_contract)
+    assert ("relaxedIdleAnchorSettleSeconds = Mathf.Min(.14f, "
+            "relaxedIdleAnchorSettleSeconds + dt);" in idle_contract)
+    settling = idle_balance[idle_balance.index("if (relaxedIdleAnchorSettleSeconds < .14f)"):
+                            idle_balance.index("if (!leftUprightPlantLocked")]
+    stale_anchors = idle_balance[idle_balance.index("if (leftAnchorError.sqrMagnitude"):
+                                idle_balance.index("float stillness =")]
+    for release in (settling, stale_anchors):
+        assert "leftUprightPlantLocked = false;" in release
+        assert "rightUprightPlantLocked = false;" in release
+        assert "relaxedIdleExtensionWeight = 0f;" in release
+        assert "return 0f;" in release
+    assert ("leftAnchorError.sqrMagnitude > .20f * .20f || "
+            "rightAnchorError.sqrMagnitude > .20f * .20f" in idle_contract)
+    assert "relaxedIdleAnchorSettleSeconds = 0f;" in stale_anchors
+    assert "float safeAnchorDistance = UprightPlantBreakDistanceMetres - .005f;" in idle_balance
+    safe_shift = idle_balance[idle_balance.index("if ((leftAnchorError - planarShift)"):
+                             idle_balance.index("relaxedIdleBalanceApplied = shift.sqrMagnitude")]
+    for side in ("left", "right"):
+        assert f"({side}AnchorError - planarShift).sqrMagnitude > safeAnchorDistance * safeAnchorDistance" in safe_shift
+    assert "return 0f;" in safe_shift
+    # Reuse a matching support sample; at most one existing ankle query is
+    # available on the mismatch branch. The idle extension adds no query or
+    # managed collection/component discovery to either per-frame path.
+    assert ("coarseSupport.footPosition.Equals(sampleWorld) ? coarseSupport.height "
+            ": SupportedAnkleY(" in foot_contract)
+    assert foot_solver.count("SupportedAnkleY(") == 1
+    for hotpath in (foot_solver, idle_balance):
+        for forbidden in ("Physics.", "GetComponent<", "new List<", "new Dictionary<", ".ToArray("):
+            assert forbidden not in hotpath, forbidden
     assert visual.count("planar, yawRate, uprightContactWeight, uprightKneeForward,") == 2
     assert visual.count("Vector3 uprightKneeForward = AnatomicalKneeForward();") == 1
     for yaw_rate, rapid in ((0, False), (100, False), (140, False),

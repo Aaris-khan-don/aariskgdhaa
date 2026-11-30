@@ -157,9 +157,50 @@ assert 'Vector3.Dot(bend, forwardBend) < 0f' in visual
 # follow sloped roads/bridges without adding another pair of Physics queries.
 assert 'out Vector3 leftSupportNormal' in visual
 assert 'out Vector3 rightSupportNormal' in visual
-assert 'AlignFootToSupport(leftFootBone, leftSupportNormal,' in visual
-assert 'AlignFootToSupport(rightFootBone, rightSupportNormal,' in visual
-assert 'AlignFootToSupport(foot, supportNormal, finalWeight, 32f, 0.85f);' in visual
+# Height must use the same final sole rotation that is applied after IK;
+# rotating the boot afterward against the old ankle clearance caused sinking.
+sole_support = visual.split('private float HeroSoleSupportY(', 1)[1].split(
+    'private Quaternion PrepareHeroSoleSupport(', 1)[0]
+prepare_support = visual.split('private Quaternion PrepareHeroSoleSupport(', 1)[1].split(
+    'private static float RelaxedLegReach(', 1)[0]
+assert 'finalRotation * Quaternion.Inverse(foot.rotation)' in sole_support
+assert 'foot.TransformVector(sole.lengthAxis)' in sole_support
+assert 'foot.TransformVector(sole.widthAxis)' in sole_support
+assert 'supportPoint.y = sampledAnkleY - sampledClearance;' in sole_support
+assert 'return supportPoint.y + (.002f - soleOffset) / supportNormal.y;' in sole_support
+assert 'Quaternion rotation = SupportedFootRotation(foot, normal,' in prepare_support
+assert 'ankleY = HeroSoleSupportY(foot, goal, originalY,' in prepare_support
+assert 'originalClearance, normal, rotation);' in prepare_support
+assert 'clearance += ankleY - originalY;' in prepare_support
+for helper in (sole_support, prepare_support):
+    assert 'SupportedAnkleY(' not in helper and 'Physics.' not in helper
+    assert 'new List<' not in helper and 'new float[' not in helper
+low_support = visual.split('float leftAnkleY = SupportedAnkleY(', 1)[1].split(
+    '// Standing/walk/run need world-space contact too.', 1)[0]
+# One left query begins the slice; only the existing right query follows it.
+assert low_support.count('SupportedAnkleY(') == 1
+assert 'Physics.' not in low_support
+for side in ('left', 'right'):
+    missing_release = f'else {side}LowPlantLocked = false;'
+    assert missing_release in low_support
+    supported_foot = low_support.split(f'if (!float.IsNaN({side}AnkleY))', 1)[1].split(
+        missing_release, 1)[0]
+    assert f'Quaternion {side}Rotation = PrepareHeroSoleSupport({side}FootBone,' in supported_foot
+    assert f'{side}FootGoal, {side}SupportNormal, ref {side}AnkleY,' in supported_foot
+    assert f'ref {side}Clearance, {side}Weight, 26f, .72f);' in supported_foot
+    assert f'{side}FootBone.rotation = {side}Rotation;' in supported_foot
+    assert supported_foot.index(f'Quaternion {side}Rotation =') < supported_foot.index(
+        f'PlantCrouchLeg({side}Thigh, {side}Shin, {side}FootBone,') < supported_foot.index(
+        f'{side}FootBone.rotation = {side}Rotation;')
+upright_support = visual.split('private void PlantUprightContact(', 1)[1].split(
+    'private Quaternion SupportedFootRotation(', 1)[0]
+assert 'Quaternion supportedRotation = PrepareHeroSoleSupport(foot,' in upright_support
+assert 'sampleWorld, supportNormal, ref supportY, ref finalClearance,' in upright_support
+assert 'finalWeight, 32f, .85f);' in upright_support
+assert 'supportNormal: supportNormal, enforceFootSupport: fittedSole,' in upright_support
+assert 'foot.rotation = supportedRotation;' in upright_support
+assert upright_support.count('SupportedAnkleY(') == 1
+assert 'Physics.' not in upright_support
 # Grounded stance feet retain bounded X/Z world contact, then release for swing.
 assert 'UprightPlantEnterGapMetres = 0.065f' in visual
 assert 'UprightPlantReleaseGapMetres = 0.115f' in visual
@@ -252,7 +293,10 @@ assert 'bool stableSoldier = uprightGroundedSoldier && planar < 0.15f;' in visua
 assert 'Transform stanceFoot = leftFootBone.position.y <= rightFootBone.position.y' in visual
 assert 'float supportY = SupportedAnkleY(stanceFoot,' in visual
 assert 'height = supportY, normal = supportNormal' in visual
-assert 'float stanceGap = stanceFoot.position.y - supportY;' in visual
+assert 'float soleSupportY = HeroSoleSupportY(stanceFoot,' in visual
+assert 'stanceFoot.position, supportY, UprightAnkleClearance(planar),' in visual
+assert 'supportNormal, stanceFoot.rotation);' in visual
+assert 'float stanceGap = stanceFoot.position.y - soleSupportY;' in visual
 assert 'if (!float.IsNaN(stanceGap) && Mathf.Abs(stanceGap) > 0.07f)' in visual
 # A missing support hit must not fabricate a ground plane at the motor origin.
 # Unsupported feet keep authored motion; supported feet still use the same
@@ -261,8 +305,9 @@ assert 'float floor = float.NaN;' in visual
 assert 'if (foot == null) return float.NaN;' in visual
 assert 'float fallback = transform.position.y + clearance;' not in visual
 assert 'if (float.IsNaN(supportY))' in visual
-assert visual.count('if (!float.IsNaN(leftAnkleY))') == 2
-assert visual.count('if (!float.IsNaN(rightAnkleY))') == 2
+# The guarded block now prepares height, solves IK and applies rotation together.
+assert visual.count('if (!float.IsNaN(leftAnkleY))') == 1
+assert visual.count('if (!float.IsNaN(rightAnkleY))') == 1
 import math
 for support, foot_y, expected in ((float('nan'), 0.5, False),
                                   (0.075, 0.5, True),

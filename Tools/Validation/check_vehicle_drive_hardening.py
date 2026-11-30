@@ -98,7 +98,11 @@ def test():
     assert "internal bool HasPotentialInactiveObstacle(Vector3 center," in nearby_source
     assert "bool includeActive = false" in nearby_source
     assert "streamed[i] && c != null && (includeActive" in nearby_source
-    assert ": !c.enabled))" in nearby_source
+    # Disabled streamed solids still block; prepared architectural openings
+    # refine the conservative bounds only after the existing activity guard.
+    assert ("? !c.isTrigger && c.gameObject.activeInHierarchy && "
+            "(c.enabled || disabledByStreaming[i]) : !c.enabled) && "
+            "ArchitecturalBoundsBlocked(i, probe))") in " ".join(nearby_source.split())
     for lower, upper, radius in ((0.2, 1.7, 0.22), (-3.0, -1.7, 0.31)):
         center = (lower + upper) * .5
         extent = abs(upper - lower) * .5 + radius
