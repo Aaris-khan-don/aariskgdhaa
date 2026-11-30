@@ -15,11 +15,14 @@ namespace Aaris.MapReview
     public sealed class AarisChunkFallbackVisibility : MonoBehaviour
     {
         [SerializeField] private string chunkScenePath;
+        [SerializeField] private string stagedVisualName = "";
         [SerializeField] private Renderer[] silhouetteRenderers = new Renderer[0];
         private static readonly Dictionary<string, ChunkVisuals> chunks =
             new Dictionary<string, ChunkVisuals>(StringComparer.Ordinal);
         private static readonly Dictionary<int, ChunkVisuals> loadedScenes =
             new Dictionary<int, ChunkVisuals>();
+        private static readonly Dictionary<int, HashSet<string>> stagedScenes =
+            new Dictionary<int, HashSet<string>>();
         private ChunkVisuals registeredChunk;
 
         private sealed class ChunkVisuals
@@ -39,6 +42,7 @@ namespace Aaris.MapReview
             SceneManager.sceneUnloaded -= HandleSceneUnloaded;
             chunks.Clear();
             loadedScenes.Clear();
+            stagedScenes.Clear();
         }
 
         private void OnEnable()
@@ -68,7 +72,7 @@ namespace Aaris.MapReview
                 }
             }
             registeredChunk.Members.Add(this);
-            ShowSilhouette(registeredChunk.LoadedHandles.Count == 0);
+            RefreshSilhouette(registeredChunk);
         }
 
         private void OnDisable()
@@ -109,9 +113,8 @@ namespace Aaris.MapReview
             if (!loadedScenes.TryGetValue(handle, out ChunkVisuals chunk)) return;
             loadedScenes.Remove(handle);
             chunk.LoadedHandles.Remove(handle);
-            if (chunk.LoadedHandles.Count == 0)
-                foreach (AarisChunkFallbackVisibility member in chunk.Members)
-                    member.ShowSilhouette(true);
+            foreach (AarisChunkFallbackVisibility member in chunk.Members)
+                member.RefreshSilhouette(chunk);
         }
 
         private static void TrackLoadedScene(ChunkVisuals chunk, int handle)
@@ -119,12 +122,80 @@ namespace Aaris.MapReview
             if (loadedScenes.ContainsKey(handle)) return;
             loadedScenes.Add(handle, chunk);
             chunk.LoadedHandles.Add(handle);
-            if (chunk.LoadedHandles.Count == 1)
-                foreach (AarisChunkFallbackVisibility member in chunk.Members)
-                    member.ShowSilhouette(false);
+            foreach (AarisChunkFallbackVisibility member in chunk.Members)
+                member.RefreshSilhouette(chunk);
         }
 
+        internal static void RegisterStagedScene(int handle, HashSet<string> readyVisuals)
+        {
+            stagedScenes.Add(handle, readyVisuals);
+        }
+
+        internal static void SetStagedVisual(int handle, string name, bool ready)
+        {
+            if (!stagedScenes.TryGetValue(handle, out HashSet<string> visuals)) return;
+            if (ready ? !visuals.Add(name) : !visuals.Remove(name)) return;
+            if (!loadedScenes.TryGetValue(handle, out ChunkVisuals chunk)) return;
+            foreach (AarisChunkFallbackVisibility member in chunk.Members)
+                if (string.Equals(member.stagedVisualName, name, StringComparison.Ordinal))
+                    member.RefreshSilhouette(chunk);
+        }
+
+        internal static void UnregisterStagedScene(int handle)
+        {
+            // sceneUnloaded can follow the stage object's destruction. Keep
+            // that instance from being mistaken for an integrated legacy scene.
+            if (loadedScenes.TryGetValue(handle, out ChunkVisuals chunk))
+            {
+                loadedScenes.Remove(handle);
+                chunk.LoadedHandles.Remove(handle);
+                foreach (AarisChunkFallbackVisibility member in chunk.Members)
+                    member.RefreshSilhouette(chunk);
+            }
+            stagedScenes.Remove(handle);
+        }
+
+        private void RefreshSilhouette(ChunkVisuals chunk)
+        {
+            foreach (int handle in chunk.LoadedHandles)
+                if (!stagedScenes.TryGetValue(handle, out HashSet<string> ready) ||
+                    (!string.IsNullOrEmpty(stagedVisualName) && ready.Contains(stagedVisualName)))
+                {
+                    ShowSilhouette(false);
+                    return;
+                }
+            ShowSilhouette(true);
+        }
+
+#if UNITY_6000_0_OR_NEWER
+        private AarisChunkHlodGroup hlod;
+        internal bool WantsSilhouette { get; private set; } = true;
+
+        internal void BindHlod(AarisChunkHlodGroup group) { hlod = group; }
+
+        internal void UnbindHlod(AarisChunkHlodGroup group)
+        {
+            if (hlod != group) return;
+            hlod = null;
+            SetSilhouetteRenderers(WantsSilhouette);
+        }
+#endif
+
         private void ShowSilhouette(bool visible)
+        {
+#if UNITY_6000_0_OR_NEWER
+            if (hlod != null && WantsSilhouette == visible) return;
+            WantsSilhouette = visible;
+            if (hlod != null)
+            {
+                hlod.Refresh();
+                return;
+            }
+#endif
+            SetSilhouetteRenderers(visible);
+        }
+
+        internal void SetSilhouetteRenderers(bool visible)
         {
             if (silhouetteRenderers == null) return;
             for (int i = 0; i < silhouetteRenderers.Length; i++)

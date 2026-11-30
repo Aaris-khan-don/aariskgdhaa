@@ -140,7 +140,7 @@ class ForestLookoutPilotSourceTests(unittest.TestCase):
         gate = (ROOT / "Assets/AarisWorld/Scripts/AarisMobileStreamingFrameGate.cs").read_text()
         streamer = (ROOT / "Assets/AarisWorld/Scripts/AarisAdditiveChunkStreamer.cs").read_text()
         self.assertIn("internal static bool TryClaimUrgentSceneLoad()", gate)
-        self.assertIn("return TryClaimOptionalModelBuild(true);", gate)
+        self.assertIn("return TryClaimOptionalModelBuild(true, Work.SceneLoad);", gate)
         self.assertIn("if (!urgentScene && thermalGap > 0", gate)
         self.assertIn("bool urgent = distance <= entrySquared;", streamer)
         self.assertIn("loadIsUrgent = urgent;", streamer)
@@ -156,7 +156,8 @@ class ForestLookoutPilotSourceTests(unittest.TestCase):
         self.assertIn('silhouetteRenderers', p)
         self.assertIn('SceneManager.sceneLoaded += HandleSceneLoaded;', p)
         self.assertIn('SceneManager.sceneUnloaded += HandleSceneUnloaded;', p)
-        self.assertIn('ShowSilhouette(registeredChunk.LoadedHandles.Count == 0);', p)
+        self.assertIn('RefreshSilhouette(registeredChunk);', p)
+        self.assertIn('internal static void SetStagedVisual', p)
         self.assertIn('loadedScenes.TryGetValue(handle, out ChunkVisuals chunk)', p)
         self.assertNotIn('void Update()', p)
         for forbidden in ('QualitySettings.', 'TerrainData.', 'renderScale',

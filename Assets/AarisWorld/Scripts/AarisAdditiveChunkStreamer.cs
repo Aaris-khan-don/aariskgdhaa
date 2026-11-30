@@ -47,6 +47,11 @@ namespace Aaris.MapReview
             internal bool valid;
             internal bool externallyOwned;
             internal bool loadedByThisStreamer;
+            internal float readyTailSeconds;
+#if UNITY_6000_0_OR_NEWER
+            internal AarisChunkVisualStage stage;
+            internal float readinessStartedAt;
+#endif
         }
 
         private State[] states;
@@ -55,7 +60,7 @@ namespace Aaris.MapReview
         // cell is indexed, the original full scan remains authoritative.
         private int nextSpatialBuildIndex;
         private bool spatialReady;
-        private float observedLoadSeconds, inFlightStartedAt;
+        private float observedLoadSeconds, observedLoadTailSeconds, inFlightStartedAt;
         private AsyncOperation inFlight;
         private int inFlightCell = -1;
         private bool inFlightLoad;
@@ -170,13 +175,23 @@ namespace Aaris.MapReview
                 int finished = inFlightCell;
                 if (inFlightLoad)
                 {
-                    float observed = now - inFlightStartedAt;
-                    if (observed >= 0.01f && observed < 20f)
-                        observedLoadSeconds = observedLoadSeconds <= 0f
-                            ? observed : observedLoadSeconds * 0.7f + observed * 0.3f;
                     Scene scene = SceneManager.GetSceneByPath(chunks[finished].scenePath);
                     states[finished].loadedByThisStreamer = scene.IsValid() && scene.isLoaded;
-                    if (states[finished].loadedByThisStreamer) TrackResident(finished);
+                    if (states[finished].loadedByThisStreamer)
+                    {
+                        TrackResident(finished);
+                        bool staged = false;
+#if UNITY_6000_0_OR_NEWER
+                        if (AarisChunkVisualStage.TryGet(scene.handle, out AarisChunkVisualStage stage))
+                        {
+                            states[finished].stage = stage;
+                            states[finished].readinessStartedAt = inFlightStartedAt;
+                            stage.SetFocus(player.position, true);
+                            staged = true;
+                        }
+#endif
+                        if (!staged) ObserveReadiness(finished, now - inFlightStartedAt);
+                    }
                     else ForgetResident(finished);
                 }
                 else
@@ -250,8 +265,9 @@ namespace Aaris.MapReview
             Vector3 current = player.position;
             bool steadyView = TryGetSteadyView(now, out Vector3 viewPosition,
                 out Vector2 viewDirection, out float viewSlope);
+            float loadTail = Mathf.Max(observedLoadSeconds * 1.35f, observedLoadTailSeconds);
             float leadSeconds = Mathf.Max(lookaheadSeconds, Math.Min(maxLoadAwareLeadSeconds,
-                observedLoadSeconds * 1.5f + 0.25f));
+                loadTail + pollSeconds + transitionCooldownSeconds));
             float stepX = sampledVelocity.x * leadSeconds, stepZ = sampledVelocity.y * leadSeconds;
             // A scheduling poll can land between observation ticks. Guard
             // against applying a velocity from before an intervening teleport.
@@ -286,6 +302,21 @@ namespace Aaris.MapReview
                 float distance = AarisChunkStreamingPolicy.OutsideDistanceSquared(
                     current.x, current.z, cell.center.x, cell.center.y,
                     cell.halfExtents.x, cell.halfExtents.y);
+#if UNITY_6000_0_OR_NEWER
+                AarisChunkVisualStage stage = states[i].stage;
+                if (stage != null)
+                {
+                    if (stage.Ready && states[i].readinessStartedAt > 0f)
+                    {
+                        ObserveReadiness(i, now - states[i].readinessStartedAt);
+                        states[i].readinessStartedAt = 0f;
+                    }
+                    if (distance <= exitSquared && !stage.IsRetiring)
+                        stage.SetFocus(current, distance <= entrySquared);
+                    else if (stage.IsRetiring && distance <= entrySquared)
+                        stage.SetFocus(current, true);
+                }
+#endif
                 if (distance > entrySquared && distance <= exitSquared)
                     speculativeResidentCount++;
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -352,8 +383,11 @@ namespace Aaris.MapReview
                     }
                     continue;
                 }
-                // Required detail ranks by current distance. Movement-only
-                // candidates rank by the first contact along the route.
+                // Route work ranks by slack to the measured readiness tail.
+                // Required detail retains closest-first precedence.
+                if (!urgent)
+                    priority = priority * leadSeconds -
+                        Mathf.Max(loadTail, states[i].readyTailSeconds);
                 if (loadCell < 0 || (urgent && !loadIsUrgent) ||
                     (urgent == loadIsUrgent && (priority < nearestLoad ||
                     (priority == nearestLoad && i < loadCell))))
@@ -397,6 +431,14 @@ namespace Aaris.MapReview
             // needed at the player's actual position always load first.
             if (unloadCell >= 0 && (loadCell < 0 || !loadIsUrgent))
             {
+#if UNITY_6000_0_OR_NEWER
+                AarisChunkVisualStage stage = states[unloadCell].stage;
+                if (stage != null && !stage.PrepareForUnload())
+                {
+                    nextPollAt = now;
+                    return;
+                }
+#endif
 #if UNITY_ANDROID && !UNITY_EDITOR
                 bool admitted = retiringCameraPrefetch
                     ? AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()
@@ -428,7 +470,13 @@ namespace Aaris.MapReview
                         return;
                     }
                 }
+#if UNITY_6000_0_OR_NEWER
+                else if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.SceneLoad,
+                    loadCell != viewCell && nearestLoad <= pollSeconds)) return;
+#else
                 else if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;
+#endif
 #endif
                 StartOperation(loadCell, true);
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -505,8 +553,16 @@ namespace Aaris.MapReview
         private void BuildSpatialIndexSlice()
         {
             if (spatialReady || spatialIndex == null) return;
-            // Explicit per-frame limit rather than a wall-clock stopwatch,
-            // which adds timer overhead and produces nondeterministic builds.
+#if UNITY_6000_0_OR_NEWER
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (AarisMobileStreamingFrameGate.IsConstrainedDevice() &&
+                AarisMobileStreamingFrameGate.RemainingWorkMs(false) <
+                    AarisMobileStreamingFrameGate.EstimateMs(AarisMobileStreamingFrameGate.Work.Index))
+                return;
+#endif
+            long startedAt = AarisMobileStreamingFrameGate.Timestamp();
+#endif
+            // The fixed slice remains bounded even when a frame has surplus time.
             const int MaxCellsPerRenderedFrame = 24;
             int end = Math.Min(chunks.Length,
                 nextSpatialBuildIndex + MaxCellsPerRenderedFrame);
@@ -519,6 +575,18 @@ namespace Aaris.MapReview
             }
             nextSpatialBuildIndex = end;
             spatialReady = end == chunks.Length;
+#if UNITY_6000_0_OR_NEWER
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(AarisMobileStreamingFrameGate.Work.Index, startedAt);
+#endif
+        }
+
+        private void ObserveReadiness(int index, float seconds)
+        {
+            if (seconds < 0.01f || seconds >= 20f) return;
+            observedLoadSeconds = observedLoadSeconds <= 0f
+                ? seconds : observedLoadSeconds * 0.7f + seconds * 0.3f;
+            observedLoadTailSeconds = Mathf.Max(observedLoadTailSeconds * 0.90f, seconds);
+            states[index].readyTailSeconds = Mathf.Max(states[index].readyTailSeconds * 0.90f, seconds);
         }
 
         // Track only loaded/external cells, not all authored cells. The
@@ -532,6 +600,10 @@ namespace Aaris.MapReview
 
         private void ForgetResident(int index)
         {
+#if UNITY_6000_0_OR_NEWER
+            states[index].stage = null;
+            states[index].readinessStartedAt = 0f;
+#endif
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (index == cameraWarmCell) cameraWarmCell = -1;
 #endif
@@ -592,9 +664,17 @@ namespace Aaris.MapReview
             }
             try
             {
+#if UNITY_6000_0_OR_NEWER
+                long startedAt = AarisMobileStreamingFrameGate.Timestamp();
+#endif
                 AsyncOperation operation = load
                     ? SceneManager.LoadSceneAsync(path, LoadSceneMode.Additive)
                     : SceneManager.UnloadSceneAsync(path);
+#if UNITY_6000_0_OR_NEWER
+                AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                    load ? AarisMobileStreamingFrameGate.Work.SceneLoad :
+                    AarisMobileStreamingFrameGate.Work.SceneUnload, startedAt);
+#endif
                 if (operation == null)
                 {
                     Debug.LogWarning("AARIS_CHUNK_OPERATION_UNAVAILABLE: " + path);

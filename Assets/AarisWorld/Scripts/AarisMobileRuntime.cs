@@ -172,6 +172,8 @@ namespace Aaris.MapReview
         {
             Application.targetFrameRate = targetFrameRate;
 #if UNITY_ANDROID && !UNITY_EDITOR
+            if (IsAdreno610(SystemInfo.graphicsDeviceName ?? "") && targetFrameRate > 30)
+                Application.targetFrameRate = 30;
             startupTime = Time.unscaledTime;
             // At the authored 20 ms fixed step, the default 333 ms cap can
             // schedule about 16 physics updates after one stalled frame.
@@ -553,6 +555,7 @@ namespace Aaris.MapReview
             if (timing.gpuFrameTime <= 0d || (cpuMain <= 0d && cpuRender <= 0d))
                 return;
             double cpuWork = Math.Max(cpuMain, cpuRender);
+            AarisMobileStreamingFrameGate.ObserveFrameTiming(cpuWork, timing.gpuFrameTime);
             timingSamples++;
             gpuFrameTimeTotalMs += timing.gpuFrameTime;
             cpuMainTimeTotalMs += cpuMain;
@@ -590,13 +593,17 @@ namespace Aaris.MapReview
             // Android's trademark suffix can appear between Adreno and 610.
             // Keep these exact low-end matches, not a blanket Adreno rule.
             // False prefix matches on newer devices needlessly lower quality.
-            bool smallAdreno610 =
-                HasExactGpuModel(gpu, "Adreno 610") ||
-                HasExactGpuModel(gpu, "Adreno (TM) 610");
+            bool smallAdreno610 = IsAdreno610(gpu);
             bool smallPowerVr =
                 HasExactGpuModel(gpu, "PowerVR GE8320") ||
                 HasExactGpuModel(gpu, "PowerVR Rogue GE8320");
             return smallG57 || legacyMali || smallPowerVr || smallAdreno610;
+        }
+
+        private static bool IsAdreno610(string gpu)
+        {
+            return HasExactGpuModel(gpu, "Adreno 610") ||
+                   HasExactGpuModel(gpu, "Adreno (TM) 610");
         }
 
         // Vehicle streaming must use the SAME GPU classification as terrain,
@@ -826,13 +833,22 @@ namespace Aaris.MapReview
                 return;
             }
             float budgetMs = 1000f / effectiveFps;
-            if (sample.p95FrameMs > budgetMs * 1.20f &&
-                sample.p75FrameMs > budgetMs * 1.06f)
+            bool thermalWarning = AarisAndroidThermalGovernor.ModerateThermalPressure ||
+                AarisAndroidThermalGovernor.SuspendSpeculativePrefetch;
+            bool sustainedGpuPressure = sample.gpuTimingSamples >= 4 &&
+                sample.gpuLimitedSamples >= 3 &&
+                sample.gpuLimitedSamples >= sample.cpuLimitedSamples * 2;
+            // Ease GPU load before severe throttling only when timing samples
+            // agree that resolution is the relevant lever.
+            bool nearingThermalLimit = thermalWarning && sustainedGpuPressure &&
+                sample.meanGpuFrameMs >= budgetMs * 0.82f;
+            if (nearingThermalLimit || (sample.p95FrameMs > budgetMs * 1.20f &&
+                sample.p75FrameMs > budgetMs * 1.06f))
             {
                 slowIntervals++;
                 steadyIntervals = 0;
             }
-            else if (sample.p95FrameMs < budgetMs * 1.08f &&
+            else if (!thermalWarning && sample.p95FrameMs < budgetMs * 1.08f &&
                      sample.p99FrameMs < budgetMs * 1.40f)
             {
                 steadyIntervals++;

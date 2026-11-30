@@ -56,10 +56,11 @@ namespace UnityEngine.SceneManagement
 
         public static Scene GetSceneAt(int index) { return loaded[index]; }
 
-        public static int RaiseLoad(string path, bool notify = true)
+        public static int RaiseLoad(string path, bool notify = true, Action<int> beforeNotify = null)
         {
             var scene = new Scene { path = path, isLoaded = true, handle = ++nextHandle };
             loaded.Add(scene);
+            if (beforeNotify != null) beforeNotify(scene.handle);
             if (notify && sceneLoaded != null)
                 sceneLoaded(scene, LoadSceneMode.Additive);
             return scene.handle;
@@ -204,6 +205,35 @@ internal static class WorldChunkFallbackVisibilityTests
                "Loading district two affected a different district");
         foreach (var member in members) Call(member, "OnDisable");
         Assert(SceneManager.loadSubscribers == 0, "Last registration failed to unsubscribe");
+
+        SceneManager.Reset();
+        var staged = new AarisChunkFallbackVisibility[2];
+        var stagedRenderers = new Renderer[2];
+        for (int i = 0; i < staged.Length; i++)
+        {
+            staged[i] = new AarisChunkFallbackVisibility();
+            stagedRenderers[i] = new Renderer();
+            Set(staged[i], "chunkScenePath", target);
+            Set(staged[i], "stagedVisualName", "Building" + i);
+            Set(staged[i], "silhouetteRenderers", new [] { stagedRenderers[i] });
+            Call(staged[i], "OnEnable");
+        }
+        int stageHandle = SceneManager.RaiseLoad(target, beforeNotify: handle =>
+            AarisChunkFallbackVisibility.RegisterStagedScene(handle, new HashSet<string>()));
+        Assert(stagedRenderers[0].enabled && stagedRenderers[1].enabled,
+               "Passive scene integration must keep both fallback silhouettes");
+        AarisChunkFallbackVisibility.SetStagedVisual(stageHandle, "Building0", true);
+        Assert(!stagedRenderers[0].enabled && stagedRenderers[1].enabled,
+               "First ready building must not change a different building's silhouette");
+        AarisChunkFallbackVisibility.SetStagedVisual(stageHandle, "Building1", true);
+        AarisChunkFallbackVisibility.SetStagedVisual(stageHandle, "Building0", false);
+        Assert(stagedRenderers[0].enabled && !stagedRenderers[1].enabled,
+               "Retiring one detail root must restore its fallback");
+        AarisChunkFallbackVisibility.UnregisterStagedScene(stageHandle);
+        SceneManager.RaiseUnload(target, pathKnown: false);
+        Assert(stagedRenderers[0].enabled && stagedRenderers[1].enabled,
+               "Retiring the staged scene must restore every silhouette");
+        foreach (var member in staged) Call(member, "OnDisable");
 
         Console.WriteLine("WORLD_CHUNK_FALLBACK_RUNTIME_PASS checks=" + checks);
         Console.WriteLine("Controlled API fixture only; no native Unity FPS or render screenshot claim.");

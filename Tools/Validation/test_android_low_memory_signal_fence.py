@@ -56,7 +56,7 @@ class MemoryNotificationFence(unittest.TestCase):
             "private static void Reset()", 1
         )[1])
         optional = GATE.split(
-            "private static bool TryClaimOptionalModelBuild(bool urgentScene)", 1
+            "private static bool TryClaimOptionalModelBuild(bool urgentScene,", 1
         )[1].split("internal static ResourceRequest TryStartOptionalLoadAsync", 1)[0]
         self.assertIn("IsAssetCleanupPending()", optional)
 

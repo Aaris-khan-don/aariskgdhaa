@@ -91,7 +91,13 @@ namespace Aaris.MapReview
         /// <summary>Single camera authority: scopes cannot fight sprint FOV.</summary>
         public void SetWeaponAimFov(float fov)
         {
-            weaponAimFov = fov > 0f ? Mathf.Clamp(fov, 8f, normalCameraFov) : -1f;
+            float nextFov = fov > 0f ? Mathf.Clamp(fov, 8f, normalCameraFov) : -1f;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!Mathf.Approximately(weaponAimFov, nextFov))
+                AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Scope, 2);
+#endif
+            weaponAimFov = nextFov;
         }
 
         public void ApplyWeaponRecoil(float pitchKick, float yawKick)
@@ -359,8 +365,15 @@ namespace Aaris.MapReview
             // Upward touch movement looks up in both gameplay phases.
             float scale = Mathf.Clamp(720f / Mathf.Max(360f, Screen.height), 0.75f, 1.5f);
             float sensitivity = lookSensitivity / 0.12f * AimLookScale;
-            yaw += delta.x * 0.18f * scale * sensitivity;
-            pitch = Mathf.Clamp(pitch - delta.y * 0.15f * scale * sensitivity,
+            float yawStep = delta.x * 0.18f * scale * sensitivity;
+            float pitchStep = delta.y * 0.15f * scale * sensitivity;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (yawStep * yawStep + pitchStep * pitchStep >= 36f)
+                AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
+#endif
+            yaw += yawStep;
+            pitch = Mathf.Clamp(pitch - pitchStep,
                 minLookPitch, maxLookPitch);
         }
         // Battle HUD's Fire/Jump drag uses the SAME camera authority as the

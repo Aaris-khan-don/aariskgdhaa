@@ -1019,7 +1019,7 @@ namespace Aaris.MapReview
             if (hairFinish != null) return hairFinish;
             Shader shader = Resources.Load<Shader>("AarisHeroHair");
             if (shader == null || !shader.isSupported)
-                shader = Shader.Find("Universal Render Pipeline/Lit");
+                shader = AarisShaderCache.Find("Universal Render Pipeline/Lit");
             if (shader == null) return null;
             hairFinish = new Material(shader) { name = "Vanguard Dark Espresso Hair", enableInstancing = true };
             hairFinish.SetColor("_BaseColor", new Color(.047f, .029f, .018f, 1));

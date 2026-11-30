@@ -1,0 +1,135 @@
+using System.Collections.Generic;
+using Unity.Profiling;
+using UnityEngine;
+
+namespace Aaris.MapReview
+{
+    // Authored detail roots start inactive. SceneManager can integrate the
+    // passive scene while persistent physics and silhouettes cover the area.
+    [DisallowMultipleComponent, DefaultExecutionOrder(-94)]
+    public sealed class AarisChunkVisualStage : MonoBehaviour
+    {
+        [SerializeField] private GameObject[] visualRoots = new GameObject[0];
+
+        private static readonly Dictionary<int, AarisChunkVisualStage> stages =
+            new Dictionary<int, AarisChunkVisualStage>(16);
+        private static readonly ProfilerMarker activation = new ProfilerMarker("Aaris.Streaming.ActivateVisual");
+        private static readonly ProfilerMarker retirement = new ProfilerMarker("Aaris.Streaming.RetireVisual");
+        private HashSet<string> readyVisuals;
+        private Vector3 focus;
+        private bool hasFocus, retiring;
+        private float dueAt;
+        private int activeRoots, sceneHandle;
+
+        internal bool Ready => activeRoots == visualRoots.Length && !retiring;
+        internal bool IsRetiring => retiring;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void Reset() { stages.Clear(); }
+
+        internal static bool TryGet(int handle, out AarisChunkVisualStage stage)
+        {
+            return stages.TryGetValue(handle, out stage) && stage != null;
+        }
+
+        private void Awake()
+        {
+            sceneHandle = gameObject.scene.handle;
+            readyVisuals = new HashSet<string>(visualRoots.Length, System.StringComparer.Ordinal);
+            for (int i = 0; i < visualRoots.Length; i++)
+            {
+                GameObject root = visualRoots[i];
+                if (root == null)
+                {
+                    // A missing authoring reference must leave its proxy visible.
+                    activeRoots++;
+                }
+                else if (root.activeSelf)
+                {
+                    activeRoots++;
+                    readyVisuals.Add(root.name);
+                }
+            }
+            stages.Add(sceneHandle, this);
+            AarisChunkFallbackVisibility.RegisterStagedScene(sceneHandle, readyVisuals);
+            dueAt = Time.unscaledTime + 0.65f;
+        }
+
+        internal void SetFocus(Vector3 position, bool required)
+        {
+            focus = position;
+            hasFocus = true;
+            retiring = false;
+            if (required) dueAt = Mathf.Min(dueAt, Time.unscaledTime + 0.12f);
+        }
+
+        private void Update()
+        {
+            if (retiring || activeRoots >= visualRoots.Length) return;
+
+            int next = -1;
+            float nearest = float.PositiveInfinity;
+            for (int i = 0; i < visualRoots.Length; i++)
+            {
+                GameObject root = visualRoots[i];
+                if (root == null || root.activeSelf) continue;
+                if (!hasFocus) { next = i; break; }
+                Vector3 delta = root.transform.position - focus;
+                float planarSquared = delta.x * delta.x + delta.z * delta.z;
+                if (planarSquared < nearest)
+                {
+                    nearest = planarSquared;
+                    next = i;
+                }
+            }
+            if (next >= 0) TrySetVisual(next, true, Time.unscaledTime >= dueAt);
+        }
+
+        // The owning streamer calls this while the position is outside its
+        // retention band. Each retiring root is covered before deactivation.
+        internal bool PrepareForUnload()
+        {
+            retiring = true;
+            for (int i = visualRoots.Length - 1; i >= 0; i--)
+            {
+                GameObject root = visualRoots[i];
+                if (root == null || !root.activeSelf) continue;
+                TrySetVisual(i, false, true);
+                return false;
+            }
+            return true;
+        }
+
+        private void TrySetVisual(int index, bool visible, bool due)
+        {
+            AarisMobileStreamingFrameGate.Work work = visible
+                ? AarisMobileStreamingFrameGate.Work.VisualIn
+                : AarisMobileStreamingFrameGate.Work.VisualOut;
+            if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due)) return;
+            long startedAt = AarisMobileStreamingFrameGate.Timestamp();
+            using ((visible ? activation : retirement).Auto())
+            {
+                GameObject root = visualRoots[index];
+                if (!visible)
+                {
+                    AarisChunkFallbackVisibility.SetStagedVisual(sceneHandle, root.name, false);
+                    root.SetActive(false);
+                    activeRoots--;
+                }
+                else
+                {
+                    root.SetActive(true);
+                    AarisChunkFallbackVisibility.SetStagedVisual(sceneHandle, root.name, true);
+                    activeRoots++;
+                }
+            }
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(work, startedAt);
+        }
+
+        private void OnDestroy()
+        {
+            stages.Remove(sceneHandle);
+            AarisChunkFallbackVisibility.UnregisterStagedScene(sceneHandle);
+        }
+    }
+}
