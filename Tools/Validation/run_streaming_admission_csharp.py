@@ -23,6 +23,7 @@ def fixture_source():
     # model boundaries. Do not substitute a Python mirror or a fake detector.
     methods = (
         'private static bool IsBudgetAndroidGpu()',
+        'private static bool IsAdreno610(string gpu)',
         'internal static bool UseConstrainedGpuStreamingBudget()',
         'private static bool HasExactGpuModel(string description, string model)',
     )

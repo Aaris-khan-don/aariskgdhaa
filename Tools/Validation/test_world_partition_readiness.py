@@ -86,7 +86,8 @@ class WorldPartitionReadiness(unittest.TestCase):
             self.assertEqual(mod.main(["--scene", str(path)]), 0)
 
     def test_live_world_has_all_authored_visual_and_collision_dependencies(self):
-        report = mod.audit_scene(ROOT / mod.SCENE)
+        bootstrap = mod.WorldScene((ROOT / mod.SCENE).read_text())
+        report = bootstrap.report()
         self.assertEqual(report["terrain_objects"], 4)
         native_pilot = (
             ROOT / "Assets/AarisWorld/Scenes/Chunks/Aaris_ForestLookout_Detail.unity"
@@ -102,15 +103,28 @@ class WorldPartitionReadiness(unittest.TestCase):
             self.assertTrue(native_pilot)
             self.assertEqual(len(district_scenes), 12)
             cells = [mod.WorldScene(path.read_text()) for path in district_scenes]
-            self.assertEqual(sum(len(cell.names) for cell in cells), 279)
+            stage_count = 0
+            for cell in cells:
+                stage = cell.find_unique("Aaris Staged Visuals")
+                self.assertIsNone(cell.parent_go[stage])
+                self.assertEqual(cell.component_types[stage], {114})
+                stage_count += 1
+            self.assertEqual(sum(len(cell.names) for cell in cells) - stage_count, 279)
             self.assertEqual(sum(sum(block.kind == 205 for block in cell.blocks.values())
                                  for cell in cells), 93)
             self.assertEqual(sum(sum(block.kind == 64 for block in cell.blocks.values())
                                  for cell in cells), 0)
-            self.assertEqual(report["game_objects"], 784)
-            self.assertEqual(report["game_objects"] +
-                             sum(len(cell.names) for cell in cells), 1063)
-            self.assertEqual(report["lod_groups"], 34)
+            hlod_root = bootstrap.find_unique("Aaris Baked District HLOD")
+            hlod_objects = bootstrap.descendants(hlod_root)
+            regions = bootstrap.children[hlod_root]
+            proxies = [member for region in regions for member in bootstrap.children[region]]
+            self.assertEqual(len(regions), 12)
+            self.assertEqual(len(proxies), 22)
+            self.assertEqual(len(hlod_objects), 1 + len(regions) + len(proxies))
+            for proxy in proxies:
+                self.assertEqual(bootstrap.component_types[proxy], {23, 33, 114})
+            self.assertEqual(report["game_objects"] - len(hlod_objects), 784)
+            self.assertEqual(report["lod_groups"], 82)
         else:
             # Before migrating the district visuals, the one ForestLookout
             # native pilot is the only authored additive detail scene.

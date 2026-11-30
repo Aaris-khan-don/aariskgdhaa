@@ -62,6 +62,8 @@ def check(require_native=False):
     if district_cells:assert len(district_cells)==12,'Incomplete native 12-district manifest'
     scene_paths=([detail_path] if detail_path.exists() else [])+district_cells
     forest_lods=0
+    stage_meta=ROOT/'Assets/AarisWorld/Scripts/AarisChunkVisualStage.cs.meta'
+    stage_guid=re.search(r'(?m)^guid: (\w+)$',stage_meta.read_text())[1] if stage_meta.exists() else None
     all_detail_names=set()
     for cell_path in scene_paths:
         detail=documents(cell_path)
@@ -71,8 +73,21 @@ def check(require_native=False):
             for r in refs(d):
                 if r['fileID'] and not r.get('guid'):
                     assert r['fileID'] in cell_ids,(cell_path,n,i,'Missing chunk local reference')
-        detail_names={i:d['m_Name'] for c,i,n,d in detail if n=='GameObject'}
-        names_here=set(detail_names.values())
+        detail_objects={i:d for c,i,n,d in detail if n=='GameObject'}
+        detail_names={i:d['m_Name'] for i,d in detail_objects.items()}
+        stages=[d for _,_,kind,d in detail if kind=='MonoBehaviour' and
+                d.get('m_Script', {}).get('guid')==stage_guid and stage_guid is not None]
+        stage_object_ids={d['m_GameObject']['fileID'] for d in stages}
+        assert len(stages)<=1, 'Only one visual stage may own a detail scene'
+        if stages:
+            stage_id,=stage_object_ids
+            expected_roots={d['m_GameObject']['fileID'] for _,_,kind,d in detail
+                            if kind=='LODGroup'}
+            staged_roots={r['fileID'] for r in stages[0]['visualRoots']}
+            assert detail_objects[stage_id]['m_IsActive']==1
+            assert staged_roots==expected_roots
+            assert all(detail_objects[i]['m_IsActive']==0 for i in staged_roots)
+        names_here={name for i,name in detail_names.items() if i not in stage_object_ids}
         assert all_detail_names.isdisjoint(names_here),'Duplicate full detail across chunk scenes'
         all_detail_names.update(names_here)
         detail_lods=[d for c,i,n,d in detail
