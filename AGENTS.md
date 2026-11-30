@@ -85,6 +85,13 @@ STOP still requires explicit owner authorization, saved work and the private
 queue/idle checks in the power-control guide. Preserve all tracked/untracked
 work; never create, delete, rebuild or reset a Codespace as a power fallback.
 
+## CD interrupted handover recovery
+
+- A successful plain CD selection in Provisioning is not a terminal handover. CD --resume must reconcile the pinned older operation before starting the confirmed selection. Do not create another Codespace or reauthorize Cloudflare to recover this error.
+- A retry reads the exact saved transaction first. An authenticated READY receipt is reused; an unfinished transaction is resumed under its existing lock. Never repeat a commit blindly after an unknown SSH result.
+- When a terminal local journal reports RECONCILE_REQUIRED or FAILED, the phone may inspect its authenticated backend status using the already installed candidate and install lock. Only an exact aborted transaction with matching generation, unselected candidate, unchanged predecessor fingerprint, and no running candidate/supervisor can be retired automatically. A verified local ABORTED or ROLLED_BACK receipt also permits retirement. CD --resume may make one new handover attempt for the saved Codespace selection, not another VM creation. If the evidence is missing or contradictory, preserve all receipts, grants and workspace files; require reconciliation.
+- CD --status includes pending_handover separately from the newest selected Codespace. The error copy box identifies AGENT_COMMIT_RECONCILE and a safe state/error category rather than START or a generic handover failure. Never share tokens, raw remote logs or credential values. No live recovery is implied by the offline regression tests.
+
 ## 2026-11-29: CURRENT TERMUX ACCOUNT SELECTION
 
 - Install or update the current Termux shortcuts with `Tools/Codespaces/install_termux_commands.sh`. See the [operating guide](Docs/TERMUX_ACCOUNT_SWITCH.md) for the install block. **CF** switches Cloudflare, **CD** selects the hosting GitHub account and its Codespace, and **MAIN** selects or verifies the game-source repository. **CD --resume** begins or resumes the later agent and project setup.
