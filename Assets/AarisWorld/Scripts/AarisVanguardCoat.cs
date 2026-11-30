@@ -792,21 +792,33 @@ namespace Aaris.MapReview
             crouchBlend=Mathf.Lerp(crouchBlend,crouch,1-Mathf.Exp(-dt*10f));proneBlend=Mathf.Lerp(proneBlend,prone,1-Mathf.Exp(-dt*9f));
             Vector3 torsoUp=(chest.position-hips.position).normalized;
             float floor=Mathf.Min(leftFoot.position.y,rightFoot.position.y)-.108f;
+            // All four panels use the same actor frame and time sample.
+            Vector3 actorUp = actor.up;
+            Vector3 actorRight = actor.right;
+            Vector3 actorForward = actor.forward;
+            Vector3 up = Vector3.Slerp(actorUp, torsoUp, proneBlend);
+            Vector3 forward = Vector3.Cross(actorRight, up).normalized;
+            if (forward.sqrMagnitude < .5f) forward = actorForward;
+            Quaternion frame = Quaternion.LookRotation(forward, up);
+            float time = Time.time;
+            float gaitTime = time * 8.1f;
+            float leftGait = Mathf.Sin(gaitTime) * speedBlend * 2f;
+            float rightGait = Mathf.Sin(gaitTime + 1.3f) * speedBlend * 2f;
+            float idleSway = Mathf.Sin(time * 1.7f) * .35f;
+            float damping = 1f - proneBlend * .85f;
             for(int i=0;i<4;i++)
             {
                 bool front=i<2,left=(i&1)==0;
                 Vector3 anchor=hips.TransformPoint(tailAnchors[i]);
-                Vector3 up=Vector3.Slerp(actor.up,torsoUp,proneBlend);
-                Vector3 forward=Vector3.Cross(actor.right,up).normalized;if(forward.sqrMagnitude<.5f)forward=actor.forward;
-                Quaternion frame=Quaternion.LookRotation(forward,up);
-                float gait=Mathf.Sin(Time.time*8.1f+(left?0:1.3f))*speedBlend*2f;
+                float gait = left ? leftGait : rightGait;
                 float tilt=(front?-7f:3f)+speedBlend*(front?5f:13f)+gait;
                 Vector3 leg=bones[left?LeftShin:RightShin].position-bones[left?LeftThigh:RightThigh].position;
-                float sidePitch=Mathf.Atan2(Vector3.Dot(leg,actor.right),-Vector3.Dot(leg,actor.up))*Mathf.Rad2Deg;
+                float legUp = -Vector3.Dot(leg, actorUp);
+                float sidePitch = Mathf.Atan2(Vector3.Dot(leg, actorRight), legUp) * Mathf.Rad2Deg;
                 float sideClearance=Mathf.Clamp(sidePitch,-16f,16f)*(front?.60f:.25f);
                 if(front)
                 {
-                    float legPitch=Mathf.Atan2(Vector3.Dot(leg,actor.forward),-Vector3.Dot(leg,actor.up))*Mathf.Rad2Deg;
+                    float legPitch = Mathf.Atan2(Vector3.Dot(leg, actorForward), legUp) * Mathf.Rad2Deg;
                     tilt=Mathf.Lerp(tilt,-Mathf.Clamp(legPitch,0,105f),Mathf.Clamp01(.25f+crouchBlend*.75f+speedBlend*.50f));
                 }
                 else
@@ -815,8 +827,9 @@ namespace Aaris.MapReview
                     float clear=Mathf.Acos(Mathf.Clamp01(available/panelLengths[i]))*Mathf.Rad2Deg;
                     tilt=Mathf.Max(tilt,Mathf.Max(clear+7f,crouchBlend*40f));
                 }
-                float damping=1-proneBlend*.85f;
-                tailRoots[i].SetPositionAndRotation(anchor,frame*Quaternion.Euler(tilt*damping,turnLag*damping,(left?-1.5f:1.5f)+sideClearance*damping+Mathf.Sin(Time.time*1.7f)*.35f));
+                tailRoots[i].SetPositionAndRotation(anchor, frame * Quaternion.Euler(
+                    tilt * damping, turnLag * damping,
+                    (left ? -1.5f : 1.5f) + sideClearance * damping + idleSway));
                 float hemTilt=(front?5f:-6f)+speedBlend*6f;
                 if(front)
                 {

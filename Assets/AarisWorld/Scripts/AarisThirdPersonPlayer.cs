@@ -287,9 +287,12 @@ namespace Aaris.MapReview
             AarisCombatFeedbackHUD.EnsureForPlayer(this);
             AarisWeaponLootWorld.EnsureForPlayer(this);
             AarisVehicleWorld.EnsureForPlayer(this);
+            AarisRoadsideBikeScenery.EnsureForPlayer(this);
+            AarisSettlementExpansion.EnsureForScene(gameObject.scene);
             AarisCharacterVisual.EnsureForPlayer(this);
             characterVisual = GetComponent<AarisCharacterVisual>();
             AarisOfflineDrop.EnsureForPlayer(this);
+            AarisOfflineBRDirector.EnsureForPlayer(this);
             AarisOfflineTacticalHUD.EnsureForPlayer(this);
         }
 

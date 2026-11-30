@@ -25,7 +25,7 @@ class PhysicsScratchIntegration(unittest.TestCase):
         self.assertIn('h.point.y > position.y + 0.05f', drop)
         self.assertIn('0.17f, distance, Physics.DefaultRaycastLayers, ref cameraHits, 256,', drop)
         self.assertIn('hit.collider.transform.IsChildOf(plane.transform)', drop)
-        self.assertIn('Mathf.Max(0.35f, hit.distance - 0.2f)', drop)
+        self.assertIn('Mathf.Max(0f, hit.distance - 0.2f)', drop)
 
     def test_small_scenes_keep_original_initial_sizes(self):
         expected = {'AarisEquippedGun.cs': [('rayHits', 48)],

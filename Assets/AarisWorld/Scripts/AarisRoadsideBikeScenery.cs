@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace Aaris.MapReview
 {
@@ -80,10 +81,16 @@ namespace Aaris.MapReview
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Boot()
         {
-            AarisThirdPersonPlayer motor = FindFirstObjectByType<AarisThirdPersonPlayer>();
+            EnsureForPlayer(FindFirstObjectByType<AarisThirdPersonPlayer>());
+        }
+
+        internal static void EnsureForPlayer(AarisThirdPersonPlayer motor)
+        {
             if (motor == null || FindFirstObjectByType<AarisRoadsideBikeScenery>() != null)
                 return;
             var root = new GameObject("Aaris Roadside Motorcycles (streamed scenery)");
+            var scene = motor.gameObject.scene;
+            if (root.scene != scene) SceneManager.MoveGameObjectToScene(root, scene);
             root.AddComponent<AarisRoadsideBikeScenery>().player = motor.transform;
         }
 

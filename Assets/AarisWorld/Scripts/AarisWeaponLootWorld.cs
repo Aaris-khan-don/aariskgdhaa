@@ -393,15 +393,24 @@ namespace Aaris.MapReview
         }
 
 #if UNITY_ANDROID && !UNITY_EDITOR
+        private bool CanPrepareAndroidLoot()
+        {
+            // Driving suspends loot streaming and input by disabling this
+            // component. The match still needs its placement plan on exit.
+            return player != null &&
+                (!player.TryGetComponent(out AarisOfflineMatchEnd match) || !match.IsFinished);
+        }
+
         private IEnumerator InitializeAndroid()
         {
             yield return null; // Render the aircraft before loading ground-only models.
+            if (!CanPrepareAndroidLoot()) yield break;
             // Prewarm the single authored candidate document before either
             // weapon placement or medical-site discovery needs to inspect it.
             yield return AarisLootDocument.LoadForAndroidAsync();
-            if (!isActiveAndEnabled) yield break;
+            if (!CanPrepareAndroidLoot()) yield break;
             yield return AarisWeaponCatalog.LoadForMatchAsync();
-            if (!isActiveAndEnabled) yield break;
+            if (!CanPrepareAndroidLoot()) yield break;
             Initialize();
         }
 #endif
@@ -469,7 +478,7 @@ namespace Aaris.MapReview
             // each native Terrain tree query runs is different. Do not
             // publish half-populated candidates or cell indexes to Update.
             yield return AppendNativeTreeCoverBatched(allCandidates, true);
-            if (!isActiveAndEnabled) yield break;
+            if (!CanPrepareAndroidLoot()) yield break;
             CompleteInitialization(allCandidates);
         }
 #endif

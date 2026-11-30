@@ -663,11 +663,22 @@ namespace Aaris.MapReview
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Boot()
         {
-            var actor = FindFirstObjectByType<AarisThirdPersonPlayer>();
-            if (actor == null || FindFirstObjectByType<AarisOfflineBRDirector>() != null) return;
-            var root = new GameObject("Aaris Offline Battle Royale Director");
-            var director = root.AddComponent<AarisOfflineBRDirector>();
-            director.player = actor.transform;
+            EnsureForPlayer(FindFirstObjectByType<AarisThirdPersonPlayer>());
+        }
+
+        internal static void EnsureForPlayer(AarisThirdPersonPlayer actor)
+        {
+            if (actor == null) return;
+            var director = FindFirstObjectByType<AarisOfflineBRDirector>();
+            if (director == null)
+            {
+                var root = new GameObject("Aaris Offline Battle Royale Director");
+                var playerScene = actor.gameObject.scene;
+                if (root.scene != playerScene)
+                    SceneManager.MoveGameObjectToScene(root, playerScene);
+                director = root.AddComponent<AarisOfflineBRDirector>();
+            }
+            if (director.player == null) director.player = actor.transform;
         }
 
         private void Awake()

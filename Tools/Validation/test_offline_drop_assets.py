@@ -206,6 +206,37 @@ class OfflineCombatAssetChecks(unittest.TestCase):
             if spawned == 0:
                 self.assertEqual(passes, 4)
 
+    def test_play_again_bootstraps_match_director_on_scene_reload(self):
+        player = (SCRIPTS / "AarisThirdPersonPlayer.cs").read_text("utf-8")
+        br = (SCRIPTS / "AarisOfflineBRDirector.cs").read_text("utf-8")
+        end = (SCRIPTS / "AarisOfflineMatchEnd.cs").read_text("utf-8")
+        self.assertIn("SceneManager.LoadSceneAsync(current.buildIndex, LoadSceneMode.Single)", end)
+        start = player.split("private void Start()", 1)[1].split("private void OnDestroy()", 1)[0]
+        self.assertIn("AarisOfflineBRDirector.EnsureForPlayer(this);", start)
+        self.assertLess(start.index("AarisOfflineDrop.EnsureForPlayer(this);"),
+                        start.index("AarisOfflineBRDirector.EnsureForPlayer(this);"))
+        self.assertIn("EnsureForPlayer(FindFirstObjectByType<AarisThirdPersonPlayer>());", br)
+        install = br.split("internal static void EnsureForPlayer(", 1)[1].split("private void Awake()", 1)[0]
+        self.assertLess(install.index("FindFirstObjectByType<AarisOfflineBRDirector>();"),
+                        install.index("if (director == null)"))
+        self.assertLess(install.index("if (director == null)"),
+                        install.index("AddComponent<AarisOfflineBRDirector>()"))
+        self.assertIn("if (director.player == null) director.player = actor.transform;", install)
+        self.assertIn("SceneManager.MoveGameObjectToScene(root, playerScene);", install)
+
+    def test_play_again_recreates_scene_local_world_content(self):
+        player = (SCRIPTS / "AarisThirdPersonPlayer.cs").read_text("utf-8")
+        start = player.split("private void Start()", 1)[1].split("private void OnDestroy()", 1)[0]
+        for component, call in (
+            ("AarisRoadsideBikeScenery", "EnsureForPlayer(this)"),
+            ("AarisSettlementExpansion", "EnsureForScene(gameObject.scene)"),
+        ):
+            with self.subTest(component=component):
+                script = (SCRIPTS / (component + ".cs")).read_text("utf-8")
+                self.assertIn(component + "." + call + ";", start)
+                self.assertIn("FindFirstObjectByType<" + component + ">() != null", script)
+                self.assertIn("SceneManager.MoveGameObjectToScene(root, scene);", script)
+
     def test_offline_br_is_a_bounded_real_match_not_an_empty_map(self):
         br = (SCRIPTS / "AarisOfflineBRDirector.cs").read_text("utf-8")
         end = (SCRIPTS / "AarisOfflineMatchEnd.cs").read_text("utf-8")
@@ -913,7 +944,7 @@ class OfflineCombatAssetChecks(unittest.TestCase):
 
     def test_overflowed_aerial_camera_cast_keeps_nearest_valid_obstacle(self):
         # A saturated non-alloc buffer is unordered and may consist entirely
-        # of player/aircraft contacts. It must never clamp the view to 35 cm.
+        # of player/aircraft contacts. Use only the nearest valid hit.
         drop = (SCRIPTS / "AarisOfflineDrop.cs").read_text("utf-8")
         camera = drop.split("private Vector3 CameraSafePosition(", 1)[1].split(
             "private Vector3 ClampCameraAboveTerrain(", 1)[0]
@@ -927,14 +958,33 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("var hit = hits[i];", camera)
         self.assertIn("hit.collider.transform.IsChildOf(transform)", camera)
         self.assertIn("hit.collider.transform.IsChildOf(plane.transform)", camera)
-        self.assertNotIn("return focus + direction * 0.35f", camera)
+        self.assertIn("if (distance <= 0.0001f) return goal;", camera)
+        self.assertIn("allowed = Mathf.Min(allowed, "
+                      "Mathf.Max(0f, hit.distance - 0.2f));", camera)
         self.assertLess(camera.index("AarisPhysicsHitBuffer.SphereCast("),
                         camera.index("float allowed = distance;"))
         # The solver always chooses the nearest valid hit, irrespective of
-        # the unordered output from the physics engine.
-        for distances in ((3.1, 0.8, 1.9), (1.9, 3.1, 0.8)):
-            clamped = min(max(0.35, x - 0.2) for x in distances)
-            self.assertAlmostEqual(clamped, 0.6)
+        # the unordered output from the physics engine. A close obstacle or
+        # a starting overlap must allow compression all the way to the focus.
+        for travel, distances, expected in ((4.0, (3.1, 0.8, 1.9), 0.6),
+                                            (4.0, (1.9, 3.1, 0.8), 0.6),
+                                            (4.0, (3.1, 0.15, 1.9), 0.0),
+                                            (4.0, (3.1, 0.3, 1.9), 0.1),
+                                            (4.0, (1.9, 0.0, 0.8), 0.0),
+                                            (0.05, (0.02,), 0.0),
+                                            (0.05, (), 0.05)):
+            with self.subTest(travel=travel, distances=distances):
+                clamped = travel
+                if travel > 0.0001:
+                    for distance in distances:
+                        clamped = min(clamped, max(0.0, distance - 0.2))
+                self.assertAlmostEqual(clamped, expected)
+
+        late = drop.split("private void LateUpdate()", 1)[1].split(
+            "private void RestoreFootControls()", 1)[0]
+        self.assertIn("Vector3 lookDirection = focus - next;", late)
+        self.assertLess(late.index("if (lookDirection.sqrMagnitude > 0.00000001f)"),
+                        late.index("Quaternion.LookRotation(lookDirection, Vector3.up)"))
 
     def test_interrupted_aerial_drop_restores_ground_before_motor_handoff(self):
         drop = (SCRIPTS / "AarisOfflineDrop.cs").read_text("utf-8")
