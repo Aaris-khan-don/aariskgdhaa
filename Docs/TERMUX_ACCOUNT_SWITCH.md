@@ -84,6 +84,7 @@ Worker source downloads can also fall back to the GitHub Contents API.
 | --- | --- |
 | `CCF` | Start a Cloudflare account switch, or resume its unfinished operation. |
 | `CF` or `cf` | Exactly the same controller as `CCF`. |
+| `CF --resume` | Resume only a saved unfinished Cloudflare switch; refuse to start a new switch after completion. |
 | `MAIN [OWNER/REPO] [BRANCH]` | Verify or change the saved project GitHub repository and branch. |
 | `MAIN --status` | Show the saved project selection locally. |
 | `CD` | Open GitHub approval, then reuse or create a Codespace and save the hosting selection. Repeat to finish an unfinished selection. |
@@ -132,8 +133,10 @@ runtime repository above.
 3. Check the deployed version through the authenticated broker probe, including
    the random challenge, Durable Object storage, operation and source revision.
    If the version is still reaching Cloudflare's HTTPS endpoint, retry this
-   check against the same deployment for up to 45 seconds. A later `CF`
-   rechecks the recorded deployment if HTTPS verification is still pending.
+   check against the same deployment within a 90-second overall deadline.
+   Each proof has a maximum 12-second wall-clock allowance and a 16 KiB
+   response limit. A later `CF` rechecks the recorded deployment if verification
+   is still pending.
 4. Save the verified Cloudflare account on the phone. `CD --resume` handles
    the GitHub variables and Codespace agent handover when the owner requests it.
 
@@ -155,6 +158,46 @@ the phone. `MAIN` can verify the project account independently. When the owner
 runs `CD --resume`, it verifies the selected Codespace and publishes its
 broker settings to GitHub after the handover. The previous Codespace connection
 stays selected until that handover succeeds.
+
+### Recover an already deployed broker whose HTTPS check is pending
+
+`AARIS_CF_DEPLOY_PASSED` confirms the deployment step. It does not establish
+that the phone has completed the separate authenticated storage check.
+`CF_EDGE_VERIFICATION_PENDING` preserves that deployment for the next `CF`.
+The controller reuses its saved receipt, operation, account, source revision
+and original probe credential; it does not deploy again or start another login.
+
+The verifier distinguishes DNS, TLS, timeout, connection, invalid JSON,
+invalid encoding and oversized-response failures using fixed diagnostic
+categories. If an HTTP response was received, its status is retained even
+when its body cannot be accepted. Older reports with `http_status=0` cannot
+distinguish those cases; zero is not an HTTP status returned by Cloudflare.
+Raw response bodies, exception messages and credentials remain private.
+
+The network proof runs in an isolated helper process. Its parent supervises
+the remaining deadline and stops only that owned helper on timeout or
+cancellation, so an unresponsive native resolver cannot hold the controller
+inside its network call. The credential and challenge travel over private
+standard input, never command-line arguments or public logs.
+
+For recovery, use the install/update block above with its final `cf` argument
+changed to `cf --resume` **before running the block**. This installs the updated
+commands and resumes only the saved operation; if it already finished, the
+option refuses to start a fresh switch. Plain `CF` also resumes an unfinished
+operation, but starts a new authorization after completion. The compatible migration recognizes the
+reviewed predecessor controller and matching pending-deployment receipt. It
+advances only the local controller revision, while keeping the Worker source,
+account, operation and saved credential. A completed or unrelated operation
+does not qualify for this recovery. Missing original credentials cause an
+explicit refusal; the verifier does not generate a new key for an existing
+deployment.
+
+Successful public `/health` responses are useful reachability evidence. The
+controller still requires `/broker/check` to prove the saved credential,
+fresh nonce, Durable Object storage, protocol, exact source and deployment
+operation. TLS and redirect checks remain enforced. A network outage or a
+provider limit can still leave verification pending; repeated redeployment
+does not resolve those failures.
 
 ## What CD does, in the required order
 
@@ -379,8 +422,9 @@ diagnosis; do not paste private logs or authorization links into chat,
 GitHub Issues, public Actions logs or commits.
 
 The upgrade resumes supported older CF operations that stopped during guest
-package setup, Cloudflare approval, or the GitHub Actions variable read
-immediately after broker verification. A resumed operation keeps its original
+package setup, Cloudflare approval, authenticated verification of a recorded
+deployment, or the GitHub Actions variable read immediately after broker
+verification. A resumed operation keeps its original
 ID and pinned Worker source. When a deployment was recorded, the controller
 repeats its authenticated check. GitHub Actions variable reads use the REST API
 when `CD --resume` continues the Codespace handover.
@@ -418,6 +462,7 @@ Relevant suites can be run locally without credentials:
 ```bash
 python3 Tools/Codespaces/test_provision_codespace.py
 python3 Tools/Codespaces/test_switch_controller.py
+python3 Tools/Codespaces/test_broker_verification.py
 python3 Tools/Codespaces/test_git_bridge.py
 ```
 

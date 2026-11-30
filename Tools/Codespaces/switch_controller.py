@@ -11,7 +11,9 @@ from collections import deque
 import contextlib
 import fcntl
 import hashlib
+import http.client
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -19,6 +21,8 @@ import secrets
 import shlex
 import shutil
 import signal
+import socket
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -29,6 +33,7 @@ import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT.parent / "Turbo"))
 from device_oauth_parse import safe_auth_url
 from main_repository import DEFAULT_MAIN, LOGIN_RE, MainRepository, validate_ref
@@ -62,6 +67,9 @@ CF_CONFIG_READ_RELEASE = "afe39ddbc3397e8aab571944eab5a77077b21465"
 CF_BROWSER_CALLBACK_RELEASES = {
     CF_CONFIG_READ_RELEASE,
     "8ff95725ed64672e0ddd7b65a7dba298f9c7ad06",
+}
+CF_EDGE_PROBE_CONTROLLER_BLOBS = {
+    "4a04543caa3cc7d919afc1fe517640211da1e852",
 }
 CD_COMPATIBLE_RESUME_RELEASES = {
     "583c261603e2a658b0749b0588948687d7621887",
@@ -97,8 +105,18 @@ HANDOVER_ERRORS = {"ACTIVE_CONFIGURATION_CHANGED", "COMMITTED_GENERATION_POINTER
                    "COMMIT_NOT_REQUESTED", "PROTOCOLCONFLICT", "PERMISSIONERROR",
                    "OSERROR", "VALUEERROR", "RUNTIMEERROR", "ROLLBACK_OUTCOME_UNKNOWN",
                    "ROLLBACK_AGENT_OWNERSHIP_MISMATCH", "AGENT_PID_OWNERSHIP_MISMATCH"}
-CF_EDGE_WAIT_SECONDS = 45
+CF_EDGE_WAIT_SECONDS = 90
+CF_PROBE_TIMEOUT_SECONDS = 12
+CF_PROBE_RESPONSE_BYTES = 16 * 1024
+CF_PROBE_INPUT_BYTES = 1024
+CF_PROBE_OUTPUT_BYTES = CF_PROBE_RESPONSE_BYTES + 2048
 CF_RETRYABLE_EDGE_STATUSES = (401, 404, 408, 429, 500, 502, 503, 504)
+CF_RETRYABLE_PROBE_FAILURES = {"BROKER_DNS_FAILED", "BROKER_TIMEOUT", "BROKER_CONNECTION_FAILED"}
+CF_PROBE_FAILURES = CF_RETRYABLE_PROBE_FAILURES | {
+    "BROKER_HTTP_FAILED", "BROKER_TLS_FAILED", "BROKER_INVALID_JSON", "BROKER_INVALID_ENCODING",
+    "BROKER_RESPONSE_TOO_LARGE", "BROKER_REDIRECT_REFUSED", "BROKER_PROOF_INPUT_INVALID",
+    "BROKER_PROOF_RESPONSE_INVALID",
+}
 CF_FAILURES = {
     "AARIS_CF_LOGIN_ACCESS_DENIED": "CF_LOGIN_ACCESS_DENIED",
     "AARIS_CF_LOGIN_CODE_EXPIRED": "CF_LOGIN_CODE_EXPIRED",
@@ -193,14 +211,35 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class SetupError(Exception):
-    def __init__(self, code, *, rc=1, http=0):
+    def __init__(self, code, *, rc=1, http=0, cause=None):
         self.code, self.rc, self.http = code, rc, http
+        self.cause = cause if isinstance(cause, str) and cause in CF_PROBE_FAILURES else None
         super().__init__(code)
 
 
 class Cancelled(Exception):
     def __init__(self, signum=signal.SIGINT):
         self.signum = signum
+
+
+def broker_proof_child_command():
+    return [sys.executable, "-I", str(Path(__file__).resolve()), "--internal-broker-proof"]
+
+
+def validate_broker_proof_input(url, bearer, data, timeout):
+    if (not isinstance(url, str) or not url.endswith("/broker/check")
+            or not BROKER_RE.fullmatch(url.removesuffix("/broker/check"))
+            or not isinstance(bearer, str) or not re.fullmatch(r"[0-9a-f]{64}", bearer)
+            or not isinstance(data, dict) or set(data) != {"nonce"}
+            or not isinstance(data["nonce"], str) or not OP_RE.fullmatch(data["nonce"])
+            or type(timeout) not in (int, float) or not math.isfinite(timeout)
+            or not 0 < timeout <= CF_PROBE_TIMEOUT_SECONDS):
+        raise SetupError("BROKER_PROOF_INPUT_INVALID")
+
+
+def broker_proof_http_status(output):
+    match = re.match(rb"AARIS_BROKER_HTTP_STATUS=([1-5][0-9]{2})\n", output)
+    return int(match.group(1)) if match else 0
 
 
 def private_dir(path):
@@ -301,6 +340,8 @@ class Reporter:
         print("failed_step=" + self.step, file=self.stream)
         print("reason=" + code, file=self.stream)
         print("exit_code=" + str(int(failure.rc)) + " http_status=" + str(int(failure.http)), file=self.stream)
+        if failure.cause:
+            print("broker_failure=" + failure.cause, file=self.stream)
         if terminal_verified:
             print("terminal_handover=VERIFIED", file=self.stream)
         for event in self.events:
@@ -689,6 +730,27 @@ class Controller:
                             ("committed", "dispatch_sent", "remote_prepared", "commit_requested", "agent_ready"))
                 and self.cf_candidate_matches(self.op.get("candidate")))
 
+    def can_upgrade_cf_edge_probe(self, runtime):
+        # Only the reviewed post-deploy journal may adopt the new local reader.
+        # The Worker, account, original source and credential remain unchanged.
+        if (self.op.get("command") != "cf" or self.op.get("phase") != "CF_PREPARE"
+                or self.op.get("status") != "PAUSED"
+                or self.op.get("last_error") != "CF_EDGE_VERIFICATION_PENDING"
+                or not self.op.get("cf_preparation_started")
+                or any(self.op.get(key) for key in (
+                    "candidate", "committed", "dispatch_sent", "remote_prepared", "commit_requested",
+                    "agent_ready", "credential_staged", "credential_secret", "run_id", "handover_state"))
+                or self.saved_controller_blob(runtime) not in CF_EDGE_PROBE_CONTROLLER_BLOBS):
+            return False
+        try:
+            receipt = read_json(self.base / "operations" / self.op["id"] / "cf-candidate.json")
+            if not self.cf_candidate_matches(receipt):
+                return False
+            self.saved_probe_token()
+        except (SetupError, OSError, ValueError, TypeError):
+            return False
+        return True
+
     def saved_controller_blob(self, source):
         if not SHA_RE.fullmatch(str(source)):
             return None
@@ -714,6 +776,13 @@ class Controller:
                 self.save()
             return
         installed = self.installed_sha()
+        if command == "cf":
+            receipt = read_json(self.base / "operations" / self.op["id"] / "cf-candidate.json")
+            if (self.op.get("cf_preparation_started") or self.op.get("candidate") or isinstance(receipt, dict)
+                    and receipt.get("state") == "CF_DEPLOYED_DO_PROBE_PENDING"):
+                # Do not re-exec an old implementation that might replace a
+                # lost probe credential after a deployment already occurred.
+                self.saved_probe_token()
         is_cd = command == "codespace" and (self.op.get("command") == HOST_SELECTION_COMMAND
                     or (resume and self.op.get("command") == "codespace"))
         if source == installed:
@@ -722,7 +791,8 @@ class Controller:
                 self.save()
             return
         if command == "cf" and (self.can_upgrade_cf_preparation(source)
-                                or self.can_upgrade_cf_config_read(source)):
+                                or self.can_upgrade_cf_config_read(source)
+                                or self.can_upgrade_cf_edge_probe(source)):
             self.op["runtime_sha"] = installed
             self.save()
             self.reporter.note("सहेजा हुआ Cloudflare switch नए updater से जारी है।")
@@ -883,7 +953,115 @@ class Controller:
             atomic_json(self.secrets_file(), data)
         return data
 
-    def request_json(self, url, *, bearer=None, data=None, timeout=90, attempts=3):
+    def saved_probe_token(self):
+        data = read_json(self.secrets_file())
+        token = data.get("probe_token") if isinstance(data, dict) else None
+        if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{64}", token):
+            raise SetupError("CF_SAVED_PROBE_CREDENTIAL_REQUIRED")
+        return token
+
+    def request_broker_proof(self, url, *, bearer, data, timeout):
+        validate_broker_proof_input(url, bearer, data, timeout)
+        payload = json.dumps({"url": url, "bearer": bearer, "data": data, "timeout": timeout},
+                             separators=(",", ":")).encode()
+        if len(payload) > CF_PROBE_INPUT_BYTES:
+            raise SetupError("BROKER_PROOF_INPUT_INVALID")
+        # The parent owns the deadline even if libc DNS in the child ignores
+        # Python signals. Credentials travel only over this private stdin pipe.
+        deadline = time.monotonic() + timeout
+        child = None
+        output = b""
+        try:
+            child = subprocess.Popen(broker_proof_child_command(), stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     close_fds=True, start_new_session=True)
+            try:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(child.args, timeout)
+                output, _ = child.communicate(input=payload, timeout=remaining)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                output, _ = child.communicate()
+                raise SetupError("BROKER_TIMEOUT", http=broker_proof_http_status(output)) from None
+            if time.monotonic() >= deadline:
+                raise SetupError("BROKER_TIMEOUT", http=broker_proof_http_status(output))
+            if len(output) > CF_PROBE_OUTPUT_BYTES:
+                raise SetupError("BROKER_RESPONSE_TOO_LARGE", http=broker_proof_http_status(output))
+            status = broker_proof_http_status(output)
+            body = output.split(b"\n", 1)[1] if status else output
+            try:
+                reply = json.loads(body)
+            except (ValueError, UnicodeDecodeError, RecursionError):
+                raise SetupError("BROKER_PROOF_RESPONSE_INVALID", http=status) from None
+            if child.returncode != 0 or not isinstance(reply, dict):
+                raise SetupError("BROKER_PROOF_RESPONSE_INVALID", http=status)
+            if reply.get("ok") is True and set(reply) == {"ok", "value"} and 200 <= status < 300:
+                return reply["value"]
+            if (reply.get("ok") is False and set(reply) == {"ok", "code", "http"}
+                    and isinstance(reply["code"], str) and reply["code"] in CF_PROBE_FAILURES
+                    and type(reply["http"]) is int and reply["http"] == status):
+                raise SetupError(reply["code"], http=status)
+            raise SetupError("BROKER_PROOF_RESPONSE_INVALID", http=status)
+        except OSError:
+            raise SetupError("BROKER_CONNECTION_FAILED", http=broker_proof_http_status(output)) from None
+        finally:
+            # Also covers KeyboardInterrupt and the controller's Cancelled
+            # exception. Never signal another command or a saved agent process.
+            if child is not None:
+                if child.poll() is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        child.kill()
+                child.wait()
+                for stream in (child.stdin, child.stdout):
+                    if stream is not None:
+                        stream.close()
+
+    def request_broker_proof_in_process(self, url, *, bearer, data, timeout, on_status=None):
+        validate_broker_proof_input(url, bearer, data, timeout)
+        headers = {"User-Agent": "Mozilla/5.0 Aaris-Termux", "Accept": "application/json",
+                   "Authorization": "Bearer " + bearer, "Content-Type": "application/json"}
+        request = urllib.request.Request(url, data=json.dumps(data).encode(), headers=headers)
+        status = 0
+        deadline = time.monotonic() + timeout
+        try:
+            with urllib.request.build_opener(NoRedirect).open(request, timeout=timeout) as response:
+                status = response.status
+                if on_status:
+                    on_status(status)
+                body = response.read(CF_PROBE_RESPONSE_BYTES + 1)
+                if len(body) > CF_PROBE_RESPONSE_BYTES:
+                    raise SetupError("BROKER_RESPONSE_TOO_LARGE", http=status)
+                result = json.loads(body.decode("utf-8"))
+                if time.monotonic() >= deadline:
+                    raise TimeoutError()
+                return result
+        except urllib.error.HTTPError as error:
+            if on_status:
+                on_status(error.code)
+            code = "BROKER_REDIRECT_REFUSED" if 300 <= error.code < 400 else "BROKER_HTTP_FAILED"
+            raise SetupError(code, http=error.code) from None
+        except UnicodeDecodeError:
+            raise SetupError("BROKER_INVALID_ENCODING", http=status) from None
+        except (ValueError, RecursionError):
+            raise SetupError("BROKER_INVALID_JSON", http=status) from None
+        except TimeoutError:
+            raise SetupError("BROKER_TIMEOUT", http=status) from None
+        except (OSError, http.client.HTTPException) as error:
+            reason = error.reason if isinstance(error, urllib.error.URLError) else error
+            if isinstance(reason, ssl.SSLError):
+                code = "BROKER_TLS_FAILED"
+            elif isinstance(reason, socket.gaierror):
+                code = "BROKER_DNS_FAILED"
+            elif isinstance(reason, TimeoutError):
+                code = "BROKER_TIMEOUT"
+            else:
+                code = "BROKER_CONNECTION_FAILED"
+            raise SetupError(code, http=status) from None
+
+    def request_json(self, url, *, bearer=None, data=None, timeout=90, attempts=3, proof=False):
+        if proof:
+            return self.request_broker_proof(url, bearer=bearer, data=data, timeout=timeout)
         headers = {"User-Agent": "Mozilla/5.0 Aaris-Termux", "Accept": "application/json"}
         if bearer:
             headers["Authorization"] = "Bearer " + bearer
@@ -919,6 +1097,8 @@ class Controller:
                 self.reporter.event(line, CF_PROGRESS.get(line, line), passed=line.endswith(("_PASSED", "_REUSED")))
 
     def cf_prepare(self):
+        if self.op.get("cf_preparation_started"):
+            self.saved_probe_token()
         if "candidate" in self.op:
             candidate = self.op["candidate"]
             if not self.cf_candidate_matches(candidate):
@@ -926,7 +1106,7 @@ class Controller:
             self.verify_broker_candidate(candidate)
             self.reporter.event("CF_BROKER_VERIFIED", "सहेजा हुआ Cloudflare Worker और Durable Object सत्यापित", passed=True)
             return
-        self.phase("CF_PREPARE", "Cloudflare login और deployment तैयार हो रहे हैं")
+        self.phase("CF_PREPARE", "Cloudflare की तैयारी और सहेजी गई deployment स्थिति जाँची जा रही है")
         result_path = self.base / "operations" / self.op["id"] / "cf-candidate.json"
         saved = read_json(result_path)
         if saved.get("state") == "CF_DEPLOYED_DO_PROBE_PENDING":
@@ -942,8 +1122,9 @@ class Controller:
         key = key_path.read_text().strip()
         if not re.fullmatch(r"[0-9a-f]{64}", key):
             raise SetupError("INVALID_WATCH_KEY_FILE")
+        probe_token = self.saved_probe_token() if self.op.get("cf_preparation_started") else self.credentials()["probe_token"]
         args = ["bash", str(ROOT / "termux_cf_runner.sh"), "--operation", self.op["id"], "--source-sha", self.op["source_sha"],
-                "--watch-hash", hashlib.sha256(key.encode()).hexdigest(), "--probe-hash", hashlib.sha256(self.credentials()["probe_token"].encode()).hexdigest(), "--output", str(result_path)]
+                "--watch-hash", hashlib.sha256(key.encode()).hexdigest(), "--probe-hash", hashlib.sha256(probe_token.encode()).hexdigest(), "--output", str(result_path)]
         if self.op.get("cf_account"):
             args += ["--account", self.op["cf_account"]]
         if self.op.get("cf_preparation_started"):
@@ -1000,25 +1181,27 @@ class Controller:
         self.phase("CF_BROKER_VERIFIED", "Cloudflare Worker और authenticated Durable Object सत्यापित", passed=True)
 
     def verify_broker_candidate(self, result):
+        self.reporter.event("AARIS_CF_BROKER_PROOF_STARTED", "सहेजे हुए Cloudflare Worker और storage की पुष्टि हो रही है")
         awaiting_edge = "candidate" not in self.op
-        deadline = time.monotonic() + CF_EDGE_WAIT_SECONDS if awaiting_edge else 0
+        token = self.saved_probe_token()
+        deadline = time.monotonic() + CF_EDGE_WAIT_SECONDS
         delay = 1
-        token = self.credentials()["probe_token"]
         while True:
             nonce = secrets.token_hex(16)
-            probe_timeout = min(6, max(0.1, deadline - time.monotonic())) if awaiting_edge else 6
+            probe_timeout = min(CF_PROBE_TIMEOUT_SECONDS, deadline - time.monotonic())
+            if probe_timeout <= 0:
+                raise SetupError("CF_EDGE_VERIFICATION_PENDING", rc=75, cause="BROKER_TIMEOUT")
             try:
                 probe = self.request_json(result["broker_url"] + "/broker/check", bearer=token,
-                                          data={"nonce": nonce}, timeout=probe_timeout, attempts=1 if awaiting_edge else 3)
+                                          data={"nonce": nonce}, timeout=probe_timeout, attempts=1, proof=True)
             except SetupError as error:
                 remaining = deadline - time.monotonic()
-                if (error.http not in CF_RETRYABLE_EDGE_STATUSES
-                        and error.code != "BROKER_NETWORK_OR_RESPONSE_UNCONFIRMED"):
+                retry_http = (error.code == "BROKER_HTTP_FAILED" and error.http in CF_RETRYABLE_EDGE_STATUSES
+                              and (awaiting_edge or error.http not in (401, 404)))
+                if not retry_http and error.code not in CF_RETRYABLE_PROBE_FAILURES:
                     raise
                 if remaining <= delay:
-                    if awaiting_edge:
-                        raise SetupError("CF_EDGE_VERIFICATION_PENDING", rc=75, http=error.http) from None
-                    raise
+                    raise SetupError("CF_EDGE_VERIFICATION_PENDING", rc=75, http=error.http, cause=error.code) from None
                 self.reporter.event("AARIS_CF_HTTPS_PROPAGATION_PENDING", "Cloudflare HTTPS और broker की पुष्टि बाकी है")
                 time.sleep(delay)
                 delay = min(delay * 2, 5)
@@ -2045,6 +2228,42 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
                     self.save()
 
 
+def broker_proof_child_main():
+    """Fixed private transport mode; it does not open journals or credentials."""
+    status = 0
+    def received_status(value):
+        nonlocal status
+        if type(value) is not int or not 100 <= value <= 599 or status:
+            raise SetupError("BROKER_PROOF_RESPONSE_INVALID", http=status)
+        status = value
+        sys.stdout.buffer.write(f"AARIS_BROKER_HTTP_STATUS={value}\n".encode("ascii"))
+        sys.stdout.buffer.flush()
+    try:
+        raw = sys.stdin.buffer.read(CF_PROBE_INPUT_BYTES + 1)
+        if len(raw) > CF_PROBE_INPUT_BYTES:
+            raise SetupError("BROKER_PROOF_INPUT_INVALID")
+        try:
+            payload = json.loads(raw)
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            raise SetupError("BROKER_PROOF_INPUT_INVALID") from None
+        if not isinstance(payload, dict) or set(payload) != {"url", "bearer", "data", "timeout"}:
+            raise SetupError("BROKER_PROOF_INPUT_INVALID")
+        result = Controller.__new__(Controller).request_broker_proof_in_process(
+            **payload, on_status=received_status)
+        reply = {"ok": True, "value": result}
+    except SetupError as error:
+        code = error.code if error.code in CF_PROBE_FAILURES else "BROKER_PROOF_RESPONSE_INVALID"
+        reply = {"ok": False, "code": code, "http": status}
+    except Exception:
+        reply = {"ok": False, "code": "BROKER_PROOF_RESPONSE_INVALID", "http": status}
+    encoded = json.dumps(reply, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(encoded) > CF_PROBE_OUTPUT_BYTES - 64:
+        encoded = json.dumps({"ok": False, "code": "BROKER_RESPONSE_TOO_LARGE", "http": status}).encode()
+    sys.stdout.buffer.write(encoded + b"\n")
+    sys.stdout.buffer.flush()
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Aaris CF / MAIN / CD account and Codespace setup")
     parser.add_argument("command", choices=("cf", "main", "codespace", "status"))
@@ -2096,4 +2315,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(broker_proof_child_main() if sys.argv[1:] == ["--internal-broker-proof"] else main())

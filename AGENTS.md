@@ -2,6 +2,34 @@
 
 Repository: sundamunda299-rok/Unity-Game-Aris. Branch: main. Repository ID: 1476186335. Owner ID: 362433507. The repository is public. Keep credentials, Unity license files, Hub state, and private content off GitHub.
 
+## Cloudflare post-deployment verification recovery — 2026-11-30
+
+The owner connected a second Cloudflare profile and requested that profile for
+the new setup. Discover and explicitly select the intended connector link and
+its authenticated account; do not reuse a previous account ID or infer that
+the old account's quota error applies to the new account. A newly deployed
+candidate remains separate from the committed Codespace connection until the
+normal authenticated verification and `CD --resume` handover complete.
+
+For `AARIS_CF_DEPLOY_PASSED` followed by `CF_EDGE_VERIFICATION_PENDING`, inspect
+the existing deployment and resume the same saved `CF` operation. An old
+`http_status=0` report conflates transport and invalid-response failures; it
+does not diagnose DNS, TLS or a provider quota by itself. Public `/health`
+success confirms reachability and deployment metadata only. Preserve the
+authenticated `/broker/check` nonce/storage/source/operation proof.
+
+The verifier uses bounded requests and fixed failure categories. A reviewed
+compatible update can advance the local controller of a matching paused
+post-deployment operation without changing its original Worker source,
+account, deployment receipt or saved probe credential. If that credential is
+missing, refuse explicitly instead of creating a replacement for the deployed
+hash. Keep TLS, redirect, receipt and later-stage transaction guards intact.
+Do not redeploy, rotate secrets, erase journals or select a candidate merely
+because a bounded HTTPS verification attempt remains pending. Follow
+[Docs/TERMUX_ACCOUNT_SWITCH.md](Docs/TERMUX_ACCOUNT_SWITCH.md) for the concrete
+update-and-resume procedure and tests. A code/test fix is not proof that the
+owner's phone has installed it or completed the authenticated handover.
+
 ## Codespace power control (current)
 
 - Follow [Docs/CODESPACE_POWER_CONTROL.md](Docs/CODESPACE_POWER_CONTROL.md) for owner-only power actions independent of the live terminal agent. The GitHub Actions workflow uses the existing Termux-published CODESPACE_PAT and AARIS_BROKER_URL, never a second credential vault.

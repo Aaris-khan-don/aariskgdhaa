@@ -376,6 +376,7 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(handler.redirect_request(request, None, 302, "Found", {}, "https://other.example"))
 
     def test_upgrade_keeps_failed_predeploy_operation_and_worker_sha(self):
+        self.c.credentials()
         old_sha = "2c81c2853955ee47a6b26414c7ab0d277665a100"
         self.c.op.update(source_sha=old_sha, phase="CF_PREPARE", status="PAUSED",
                          last_error="CF_PREPARATION_FAILED", cf_preparation_started=True)
@@ -408,6 +409,7 @@ class ControllerTests(unittest.TestCase):
             self.assertFalse(self.c.can_upgrade_cf_preparation(old_sha))
 
     def test_upgrade_recovers_previous_typed_login_failure_without_retargeting_worker(self):
+        self.c.credentials()
         previous = "ab7067b6bbcaba06e58e3f639cc5438b02d17dc6"
         self.c.op.update(source_sha=SHA, runtime_sha=previous, phase="CF_PREPARE",
                          status="PAUSED", last_error="CF_LOGIN_PROVIDER_REJECTED", cf_preparation_started=True)
@@ -426,6 +428,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.c.op["source_sha"], SHA)
 
     def test_update_can_resume_interrupted_browser_callback_before_remote_writes(self):
+        self.c.credentials()
         previous = "8ff95725ed64672e0ddd7b65a7dba298f9c7ad06"
         self.c.op.update(source_sha=previous, phase="CF_PREPARE", status="PAUSED",
                          cf_preparation_started=True)
@@ -454,6 +457,7 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("cf_account", self.c.op)
 
     def test_resuming_completed_runner_requires_fresh_authenticated_probe_without_deploy(self):
+        self.c.credentials()
         receipt = {"state": "CF_DEPLOYED_DO_PROBE_PENDING", "operation_id": TXN,
                    "source_sha": SHA, "account_id": "f" * 32, "broker_url": NEW}
         control.atomic_json(self.c.base / "operations" / TXN / "cf-candidate.json", receipt)
@@ -465,6 +469,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.c.op["candidate"], receipt)
 
     def test_config_read_upgrade_finishes_saved_switch_without_redeploying(self):
+        self.c.credentials()
         worker_source = "2c81c2853955ee47a6b26414c7ab0d277665a100"
         previous_runtime = control.CF_CONFIG_READ_RELEASE
         receipt = {"state": "CF_DEPLOYED_DO_PROBE_PENDING", "operation_id": TXN,
@@ -499,6 +504,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.c.runner.run.call_args.args[0][-4:], ["--mode", "commit", "--operation", TXN])
 
     def test_new_broker_retries_edge_errors_before_accepting_storage_proof(self):
+        self.c.credentials()
         receipt = {"state": "CF_DEPLOYED_DO_PROBE_PENDING", "operation_id": TXN,
                    "source_sha": SHA, "account_id": "f" * 32, "broker_url": NEW}
         nonces = []

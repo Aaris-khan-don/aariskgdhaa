@@ -59,6 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 Tools/Codespaces/test_switch_controller.py
+          python3 Tools/Codespaces/test_broker_verification.py
           python3 Tools/Codespaces/test_installer_migration.py
           python3 Tools/Codespaces/test_git_bridge.py
           python3 Tools/Codespaces/test_provision_codespace.py
