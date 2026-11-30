@@ -16,6 +16,7 @@ namespace Aaris.MapReview.Editor
         const string RequestPath = DirectoryPath + "/authoring-request.json";
         static double nextPoll;
         [Serializable] sealed class Request { public string operation, run; }
+        [Serializable] sealed class ReviewStatus { public string status; }
         [Serializable] sealed class Result
         {
             public string operation, run, status, reason, unityVersion, completedUtc;
@@ -31,8 +32,8 @@ namespace Aaris.MapReview.Editor
             string review = DirectoryPath + "/review-status.json";
             if (File.Exists(review))
             {
-                string text = File.ReadAllText(review);
-                if (text.Contains("\"status\": \"capturing\"") || text.Contains("\"status\": \"loading\"")) return;
+                ReviewStatus current = JsonUtility.FromJson<ReviewStatus>(File.ReadAllText(review));
+                if (current != null && (current.status == "capturing" || current.status == "loading")) return;
             }
             var result = new Result { status = "failed", unityVersion = Application.unityVersion };
             try
@@ -49,6 +50,8 @@ namespace Aaris.MapReview.Editor
                     case "apply": Invoke("Aaris.MapReview.Editor.AarisBattleRoyaleHouseBaker", "Apply"); break;
                     case "cover_qa": Invoke("Aaris.MapReview.Editor.AarisArchitecturalCoverQA", "Run"); break;
                     case "traversal_qa": Invoke("Aaris.MapReview.Editor.AarisHouseTraversalQA", "Run"); break;
+                    case "vault_qa": Invoke("Aaris.MapReview.Editor.AarisArchitecturalVaultQA", "Run"); break;
+                    case "player_motor_qa": Invoke("Aaris.MapReview.Editor.AarisPlayerHouseMotorQA", "Begin"); break;
                     case "movement_qa": Invoke("Aaris.MapReview.Editor.AarisArchitecturalMovementQA", "Run"); break;
                     case "ambient_qa": Invoke("Aaris.MapReview.Editor.AarisArchitectureAmbientVisibilityQA", "Run"); break;
                     case "bot_qa": Invoke("Aaris.MapReview.Editor.AarisBotCombatIntegrationQA", "Run"); break;
@@ -64,7 +67,9 @@ namespace Aaris.MapReview.Editor
                     case "partition_verify": Invoke("Aaris.MapReview.Editor.AarisDistrictWorldPartitionBatch", "Verify"); break;
                     default: throw new InvalidOperationException("Unknown authoring operation.");
                 }
-                result.status = "completed";
+                // Begin is asynchronous. Its run-bound report alone can establish
+                // the actual motor outcome after Play Mode and restoration.
+                result.status = request.operation == "player_motor_qa" ? "started" : "completed";
             }
             catch (Exception error)
             {

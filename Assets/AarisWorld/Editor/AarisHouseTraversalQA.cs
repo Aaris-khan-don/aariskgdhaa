@@ -424,7 +424,7 @@ namespace Aaris.MapReview.Editor
             float cx = row.specification.style == 0 || row.specification.style == 5 ? -.96f : 0f;
             Vector3 roomCentre = row.rotation * new Vector3(cx, 0, 0);
             if (Vector3.Dot(inward, roomCentre - centre) < 0) inward = -inward;
-            float floorY = centre.y - size.y * .5f - .50f;
+            float floorY = centre.y - size.y * .5f - AarisBattleRoyaleHouseGeometry.WindowSill;
             Vector3 inside = centre + inward * 1.18f; inside.y = floorY;
             Physics.SyncTransforms();
             bool launchSupport = f.physics.Raycast(inside + Vector3.up * .7f, Vector3.down, out RaycastHit support,

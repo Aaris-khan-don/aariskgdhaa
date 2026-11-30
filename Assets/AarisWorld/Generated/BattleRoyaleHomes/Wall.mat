@@ -33,6 +33,7 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _AlbedoSaturation: 0.32
     - _AmbientFloor: 0.09
     - _BumpScale: 0.62
     - _Smoothness: 0.08

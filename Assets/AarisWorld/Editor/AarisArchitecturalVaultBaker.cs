@@ -74,7 +74,7 @@ namespace Aaris.MapReview.Editor
                     Vector3 centre = localToWorld.MultiplyPoint3x4(opening.center);
                     Vector3 size = opening.size * scale;
                     float bottom = centre.y - size.y * .5f, top = centre.y + size.y * .5f;
-                    if (Mathf.Abs(bottom - floor - .5f) > .03f) continue; // Never authorize upper-floor drops.
+                    if (Mathf.Abs(bottom - floor - AarisBattleRoyaleHouseGeometry.WindowSill) > .03f) continue; // Never authorize upper-floor drops.
                     Vector3 normal = localToWorld.MultiplyVector(opening.rotation * Vector3.forward).normalized;
                     if (Mathf.Abs(normal.y) > .001f || size.x < 1.2f || size.y < 2f)
                     { notes.Append("window " + i + " rejected: aperture; "); continue; }
