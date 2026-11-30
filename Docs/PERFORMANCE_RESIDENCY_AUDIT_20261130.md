@@ -103,6 +103,14 @@ Five unrelated source-text checks also fail on the unmodified baseline:
 `test_combat_virtual_terrain_occlusion.py`. These expect older implementation
 strings. They were not deleted or presented as passing native tests.
 
+GitHub CI additionally exposed an existing animation-import metadata mismatch:
+`test_offline_drop_assets.py::test_cc0_motion_provenance_and_guid_pairs`
+expects translation DOF enabled, while the baseline `walk.fbx.meta` saves
+`hasTranslationDoF: 0`. The asset and that test are unchanged by this patch.
+Resolve the intended importer/asset state in Unity rather than silently
+changing animation fidelity or weakening the check. Native-dependent jobs
+that skip this branch do not count as passes.
+
 ### Native acceptance prepared, not yet executed
 
 The existing `AarisRivalTacticsQA` provides two new entry points:

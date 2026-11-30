@@ -72,16 +72,19 @@ class SharedStreamingAdmission(unittest.TestCase):
         self.assertIn("if (buildAttempts >= modelBuildBudget)", body)
 
     def test_retired_ground_loot_uses_native_teardown_admission(self):
-        # Six far visual releases retain their original budget, with one
-        # reservation per refresh before the first native Destroy.
+        # Both immediate and frame-sliced release paths enter the same
+        # teardown fence before pooling/deleting a native hierarchy.
         refresh = LOOT.split("private bool RefreshPickups(", 1)[1].split(
             "private bool StreamNearby(", 1)[0]
         self.assertIn("if (unloaded >= MaximumUnloadsPerRefresh) continue;", refresh)
-        self.assertIn("if (unloaded == 0)", refresh)
-        self.assertEqual(refresh.count("ReserveNativeTeardownFrame();"), 1)
-        self.assertLess(refresh.index("ReserveNativeTeardownFrame();"),
-                        refresh.index("Destroy(pickup.gameObject);"))
-        self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", refresh)
+        self.assertEqual(refresh.count("RetireFarPickupAt(i, pickup, now);"), 2)
+        retire = refresh.split("private void RetireFarPickupAt(", 1)[1]
+        self.assertEqual(retire.count("ReserveNativeTeardownFrame();"), 1)
+        self.assertLess(retire.index("ReserveNativeTeardownFrame();"),
+                        retire.index("TryRecycleFarVisual(pickup, now)"))
+        self.assertLess(retire.index("ReserveNativeTeardownFrame();"),
+                        retire.index("Destroy(pickup.gameObject);"))
+        self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", retire)
 
         pickup = LOOT.split("private bool TryTake(", 1)[1].split(
             "private void Update()", 1)[0]
