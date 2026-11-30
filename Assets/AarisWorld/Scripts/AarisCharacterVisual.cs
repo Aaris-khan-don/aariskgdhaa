@@ -126,9 +126,33 @@ namespace Aaris.MapReview
         private Transform proneLeftHandBone, proneRightHandBone;
         private Transform balanceSpineBone, locomotionHipsBone;
         private Transform stanceNeckBone;
+        private AarisHeroFace heroFace;
+        // The new boots register their actual rigid sole footprint once when
+        // built. Its support against the existing foot ray's plane is analytic;
+        // no per-frame mesh baking, hierarchy search or extra ray is required.
+        private struct HeroBootSole
+        {
+            public bool valid;
+            public Vector3 centre, lengthAxis, widthAxis;
+        }
+        private HeroBootSole leftHeroSole, rightHeroSole;
+        private float relaxedIdleExtensionWeight;
+        private float relaxedIdleAnchorSettleSeconds;
+        private bool relaxedIdleBalanceApplied;
+#if UNITY_EDITOR
+        // Native pose QA can distinguish a rejected reach from a transient
+        // authored footprint; these fields are absent from player builds.
+        private Vector3 relaxedIdleBalanceRequested;
+        private Vector3 relaxedIdleLeftAuthoredAnkle, relaxedIdleRightAuthoredAnkle;
+        private int relaxedIdleBalanceRejectReason;
+#endif
         private Transform leftUpperArmBone, leftForearmBone, leftMiddleBone, leftToeBone;
         private Transform rightUpperArmBone, rightForearmBone, rightMiddleBone, rightToeBone;
         private Transform leftIndexBone, leftLittleBone, rightIndexBone, rightLittleBone;
+        private readonly Transform[] freeGaitFingerBones = new Transform[16];
+        private readonly Quaternion[] freeGaitFingerIdle = new Quaternion[16];
+        private float freeGaitFingerSampleSeconds;
+        private bool freeGaitFingerSampleReady;
         private const float ProneChestCorrectionMaxDegrees = 24f;
         private const float ProneHeadColliderInset = 0.10f;
         // The imported soldier's animated standing bounds are shorter than
@@ -388,7 +412,9 @@ namespace Aaris.MapReview
                 leftLittleBone = animator.GetBoneTransform(HumanBodyBones.LeftLittleProximal);
                 rightIndexBone = animator.GetBoneTransform(HumanBodyBones.RightIndexProximal);
                 rightLittleBone = animator.GetBoneTransform(HumanBodyBones.RightLittleProximal);
+                CacheFreeGaitFingerBones();
                 AarisVanguardCoat.Attach(animator, transform);
+                heroFace = AarisHeroFace.Attach(animator, transform);
             }
             // Hide the saved player only after a candidate has a usable
             // animation graph and its evaluated body is beside the capsule.
@@ -1263,7 +1289,8 @@ namespace Aaris.MapReview
             Vector3 anatomicalSideAxis = default(Vector3),
             float maximumKneeSideMetres = 0f, float maximumSideTurnDegrees = 0f,
             float forwardKneeWeight = 0f, Vector3 supportNormal = default(Vector3),
-            float minimumKneeSupportDistance = 0f)
+            float minimumKneeSupportDistance = 0f,
+            bool enforceFootSupport = false, float minimumFootSupportDistance = 0f)
         {
             if (thigh == null || shin == null || foot == null || weight <= 0f) return;
             Vector3 hip = thigh.position;
@@ -1274,6 +1301,15 @@ namespace Aaris.MapReview
             if (upper < 0.05f || lower < 0.05f) return;
             Vector3 targetFoot = Vector3.Lerp(
                 ankle, desiredFootWorld, Mathf.Clamp01(weight));
+            if (enforceFootSupport && supportNormal.y > .4f)
+            {
+                // Preserve the authored/locked XZ blend while giving the sole
+                // floor priority during a stand-up or touchdown. Promoting the
+                // entire solve to weight 1 would snap feet sideways mid-blend.
+                float belowPlane = minimumFootSupportDistance -
+                    Vector3.Dot(targetFoot, supportNormal);
+                if (belowPlane > 0f) targetFoot.y += belowPlane / supportNormal.y;
+            }
             Vector3 line = targetFoot - hip;
             float actualDistance = line.magnitude;
             if (actualDistance < 0.01f) return;
@@ -1568,7 +1604,8 @@ namespace Aaris.MapReview
             Vector3 resolvedFootWorld, float kneeClearance,
             float kneePoleStrength, Vector3 anatomicalSideAxis,
             float kneeLateralMaxMetres, float maxKneeSideTurnDegrees,
-            float forwardKneeWeight, Vector3 supportNormal, float ankleClearance)
+            float forwardKneeWeight, Vector3 supportNormal, float ankleClearance,
+            bool enforceSoleSupport = false)
         {
             if (foot == null || float.IsNaN(ankleWorldY) || weight <= 0.005f)
                 return;
@@ -1582,7 +1619,8 @@ namespace Aaris.MapReview
             PlantLegToTarget(thigh, shin, foot, targetFoot, forward, weight,
                 kneeFloor, kneePoleStrength, anatomicalSideAxis,
                 kneeLateralMaxMetres, maxKneeSideTurnDegrees,
-                forwardKneeWeight, supportNormal, kneePadClearance);
+                forwardKneeWeight, supportNormal, kneePadClearance,
+                enforceSoleSupport, Vector3.Dot(targetFoot, supportNormal));
         }
 
         // Crouching should keep feet within a compact, balanced footprint;
@@ -1819,6 +1857,245 @@ namespace Aaris.MapReview
             return floor;
         }
 
+        internal void CacheHeroBootSole(Transform foot, Vector3 heelWorld,
+            Vector3 toeWorld, Vector3 leftWorld, Vector3 rightWorld)
+        {
+            if (foot == null || (foot != leftFootBone && foot != rightFootBone)) return;
+            HeroBootSole sole = new HeroBootSole
+            {
+                valid = true,
+                centre = foot.InverseTransformPoint((heelWorld + toeWorld) * .5f),
+                lengthAxis = foot.InverseTransformVector((toeWorld - heelWorld) * .5f),
+                widthAxis = foot.InverseTransformVector((rightWorld - leftWorld) * .5f)
+            };
+            if (foot == leftFootBone) leftHeroSole = sole;
+            else rightHeroSole = sole;
+        }
+
+        private float HeroSoleSupportY(Transform foot, Vector3 sampleWorld,
+            float sampledAnkleY, float sampledClearance, Vector3 supportNormal,
+            Quaternion finalRotation)
+        {
+            HeroBootSole sole = foot == leftFootBone ? leftHeroSole :
+                foot == rightFootBone ? rightHeroSole : default;
+            if (!sole.valid || foot == null || float.IsNaN(sampledAnkleY) ||
+                supportNormal.y < .4f) return sampledAnkleY;
+            Quaternion delta = finalRotation * Quaternion.Inverse(foot.rotation);
+            Vector3 centre = delta * foot.TransformVector(sole.centre);
+            Vector3 length = delta * foot.TransformVector(sole.lengthAxis);
+            Vector3 width = delta * foot.TransformVector(sole.widthAxis);
+            float along = Vector3.Dot(length, supportNormal);
+            float across = Vector3.Dot(width, supportNormal);
+            // Exact support of the boot's 24-sided rounded-square sole.
+            // The shared tailoring perimeter uses signed sin/cos ^ .65.
+            // Its symmetric quadrant has only seven unique candidates, so
+            // no per-frame trigonometry, powers or temporary array is needed.
+            float a = Mathf.Abs(along), b = Mathf.Abs(across);
+            float radius = Mathf.Max(a, b);
+            radius = Mathf.Max(radius, .9777176512f * a + .4153818822f * b);
+            radius = Mathf.Max(radius, .4153818822f * a + .9777176512f * b);
+            radius = Mathf.Max(radius, .9107410470f * a + .6372803137f * b);
+            radius = Mathf.Max(radius, .6372803137f * a + .9107410470f * b);
+            radius = Mathf.Max(radius, .7982983864f * (a + b));
+            float soleOffset = Vector3.Dot(centre, supportNormal) -
+                radius;
+            Vector3 supportPoint = sampleWorld;
+            supportPoint.y = sampledAnkleY - sampledClearance;
+            return supportPoint.y + (.002f - soleOffset) / supportNormal.y;
+        }
+
+        private Quaternion PrepareHeroSoleSupport(Transform foot, Vector3 goal,
+            Vector3 normal, ref float ankleY, ref float clearance,
+            float weight, float maxDegrees, float blendScale)
+        {
+            Quaternion rotation = SupportedFootRotation(foot, normal,
+                weight, maxDegrees, blendScale);
+            float originalY = ankleY;
+            float originalClearance = clearance;
+            ankleY = HeroSoleSupportY(foot, goal, originalY,
+                originalClearance, normal, rotation);
+            clearance += ankleY - originalY;
+            return rotation;
+        }
+
+        private static float RelaxedLegReach(Transform thigh, Transform shin,
+            Transform foot)
+        {
+            float upper = (shin.position - thigh.position).magnitude;
+            float lower = (foot.position - shin.position).magnitude;
+            // A 12-degree bend remains visibly relaxed. Keep additional reach
+            // margin under the analytical solver's existing 5mm extension cap.
+            return Mathf.Min(upper + lower - .006f, Mathf.Sqrt(
+                upper * upper + lower * lower +
+                2f * upper * lower * .9781476f));
+        }
+
+        private static float RelaxedLegPelvisRise(Vector3 span, float reach)
+        {
+            float horizontalSqr = span.x * span.x + span.z * span.z;
+            if (reach <= .2f || horizontalSqr >= reach * reach) return float.NaN;
+            return Mathf.Sqrt(reach * reach - horizontalSqr) - span.y;
+        }
+
+        private Vector3 RelaxedIdlePelvisBalance()
+        {
+            Vector3 left = leftThigh.position - leftUprightPlantWorld;
+            Vector3 right = rightThigh.position - rightUprightPlantWorld;
+            float leftReach = RelaxedLegReach(leftThigh, leftShin, leftFootBone);
+            float rightReach = RelaxedLegReach(rightThigh, rightShin, rightFootBone);
+            Vector3 difference = right - left;
+            Vector3 planar = Vector3.ProjectOnPlane(difference, Vector3.up);
+            Vector3 shift = Vector3.zero;
+            if (planar.sqrMagnitude > .0025f)
+            {
+                // The imported rig's right leg is 3.6cm longer. A shared Y
+                // lift alone leaves that knee bent after the left is straight.
+                // Intersect both reach spheres while retaining both ankle
+                // goals: the difference of their squared lengths is a plane.
+                float rhs = (rightReach * rightReach - leftReach * leftReach -
+                    right.sqrMagnitude + left.sqrMagnitude) * .5f;
+                Vector3 origin = planar * (rhs / planar.sqrMagnitude);
+                Vector3 direction = Vector3.up - planar *
+                    (difference.y / planar.sqrMagnitude);
+                Vector3 span = left + origin;
+                float a = direction.sqrMagnitude;
+                float b = Vector3.Dot(span, direction);
+                float c = span.sqrMagnitude - leftReach * leftReach;
+                float discriminant = b * b - a * c;
+                if (discriminant >= 0f)
+                {
+                    Vector3 solution = origin + direction *
+                        ((-b + Mathf.Sqrt(discriminant)) / a);
+                    shift = Vector3.ClampMagnitude(
+                        Vector3.ProjectOnPlane(solution, Vector3.up), .10f);
+                }
+            }
+            float leftRise = RelaxedLegPelvisRise(left + shift, leftReach);
+            float rightRise = RelaxedLegPelvisRise(right + shift, rightReach);
+            if (float.IsNaN(leftRise) || float.IsNaN(rightRise)) return Vector3.zero;
+            float rise = Mathf.Min(leftRise, rightRise);
+            // Limit this cosmetic recenter to a settled hero stance. If a
+            // footprint would need a substantial drop, retain its authored XZ.
+            if (rise < -.015f)
+            {
+                shift = Vector3.zero;
+                leftRise = RelaxedLegPelvisRise(left, leftReach);
+                rightRise = RelaxedLegPelvisRise(right, rightReach);
+                if (float.IsNaN(leftRise) || float.IsNaN(rightRise)) return Vector3.zero;
+                rise = Mathf.Min(leftRise, rightRise);
+            }
+            // A clamped negative solution can still be unreachable. Reject it
+            // instead of forcing an old ankle goal and lifting both boots.
+            if (rise < -.015f) return Vector3.zero;
+            shift.y = Mathf.Min(rise, .075f);
+            if ((left + shift).sqrMagnitude > (leftReach + .0005f) * (leftReach + .0005f) ||
+                (right + shift).sqrMagnitude > (rightReach + .0005f) * (rightReach + .0005f))
+                return Vector3.zero;
+            return shift;
+        }
+
+        private float ExtendRelaxedIdleLegs(float speed, float turnRate,
+            float lowPose, float dt)
+        {
+            relaxedIdleBalanceApplied = false;
+#if UNITY_EDITOR
+            relaxedIdleBalanceRequested = Vector3.zero;
+            relaxedIdleBalanceRejectReason = 1;
+#endif
+            if (!leftHeroSole.valid || !rightHeroSole.valid ||
+                locomotionHipsBone == null || leftThigh == null || leftShin == null ||
+                rightThigh == null || rightShin == null ||
+                leftFootBone == null || rightFootBone == null ||
+                (actions != null && (actions.IsArmed ||
+                    actions.Stance != AarisBattleActions.PlayerStance.Standing)) ||
+                lowPose >= .025f || speed >= .22f ||
+                Mathf.Abs(turnRate) >= 55f)
+            {
+                relaxedIdleExtensionWeight = 0f;
+                relaxedIdleAnchorSettleSeconds = 0f;
+                return 0f;
+            }
+#if UNITY_EDITOR
+            relaxedIdleLeftAuthoredAnkle = leftFootBone.position;
+            relaxedIdleRightAuthoredAnkle = rightFootBone.position;
+#endif
+            // Landing and locomotion blends still change the authored ankle
+            // footprint after the capsule has become stationary. Do not keep
+            // a world lock acquired from those transient poses: the existing
+            // support solver follows the current animated XZ during this short
+            // acquisition window, then the settled footprint is retained.
+            // No synthetic step target, offsets or additional rays are used.
+            if (airborneBlend > .035f || runBlend > .035f)
+                relaxedIdleAnchorSettleSeconds = 0f;
+            else
+                relaxedIdleAnchorSettleSeconds = Mathf.Min(.14f,
+                    relaxedIdleAnchorSettleSeconds + dt);
+            if (relaxedIdleAnchorSettleSeconds < .14f)
+            {
+                leftUprightPlantLocked = false;
+                rightUprightPlantLocked = false;
+                relaxedIdleExtensionWeight = 0f;
+#if UNITY_EDITOR
+                relaxedIdleBalanceRejectReason = 2;
+#endif
+                return 0f;
+            }
+            if (!leftUprightPlantLocked || !rightUprightPlantLocked ||
+                Mathf.Abs(leftUprightPlantWorld.y - rightUprightPlantWorld.y) > .10f)
+            {
+                relaxedIdleExtensionWeight = 0f;
+#if UNITY_EDITOR
+                relaxedIdleBalanceRejectReason = 3;
+#endif
+                return 0f;
+            }
+            Vector3 leftAnchorError = Vector3.ProjectOnPlane(
+                leftUprightPlantWorld - leftFootBone.position, Vector3.up);
+            Vector3 rightAnchorError = Vector3.ProjectOnPlane(
+                rightUprightPlantWorld - rightFootBone.position, Vector3.up);
+            if (leftAnchorError.sqrMagnitude > .20f * .20f ||
+                rightAnchorError.sqrMagnitude > .20f * .20f)
+            {
+                // Idle cosmetics never authorize an old footprint after a
+                // spawn/teleport or a large authored stance change.
+                leftUprightPlantLocked = false;
+                rightUprightPlantLocked = false;
+                relaxedIdleExtensionWeight = 0f;
+                relaxedIdleAnchorSettleSeconds = 0f;
+#if UNITY_EDITOR
+                relaxedIdleBalanceRejectReason = 4;
+#endif
+                return 0f;
+            }
+            float stillness = 1f - Mathf.SmoothStep(0f, 1f,
+                Mathf.InverseLerp(.025f, .22f, speed));
+            float settled = 1f - Mathf.SmoothStep(0f, 1f,
+                Mathf.InverseLerp(.002f, .025f, lowPose));
+            float stableTurn = 1f - Mathf.SmoothStep(0f, 1f,
+                Mathf.InverseLerp(10f, 55f, Mathf.Abs(turnRate)));
+            relaxedIdleExtensionWeight = Mathf.Lerp(relaxedIdleExtensionWeight,
+                stillness * settled * stableTurn, 1f - Mathf.Exp(-dt * 12f));
+            Vector3 shift = RelaxedIdlePelvisBalance() *
+                relaxedIdleExtensionWeight * stillness * settled * stableTurn;
+#if UNITY_EDITOR
+            relaxedIdleBalanceRequested = shift;
+            relaxedIdleBalanceRejectReason = shift.sqrMagnitude <= .000001f ? 5 : 0;
+#endif
+            Vector3 planarShift = Vector3.ProjectOnPlane(shift, Vector3.up);
+            float safeAnchorDistance = UprightPlantBreakDistanceMetres - .005f;
+            if ((leftAnchorError - planarShift).sqrMagnitude > safeAnchorDistance * safeAnchorDistance ||
+                (rightAnchorError - planarShift).sqrMagnitude > safeAnchorDistance * safeAnchorDistance)
+            {
+#if UNITY_EDITOR
+                relaxedIdleBalanceRejectReason = 6;
+#endif
+                return 0f;
+            }
+            relaxedIdleBalanceApplied = shift.sqrMagnitude > .000001f;
+            if (relaxedIdleBalanceApplied) locomotionHipsBone.position += shift;
+            return shift.y;
+        }
+
         // Upright locomotion previously relied only on clip Foot IK. Keep a
         // bounded world-space stance-foot lock near real support so the planted
         // boot does not skate while the root advances; release for swing/teleport.
@@ -1834,7 +2111,8 @@ namespace Aaris.MapReview
             Transform foot, float planarSpeed, float turnDegreesPerSecond,
             float uprightWeight, Vector3 kneeForward,
             AnkleSupportSample coarseSupport,
-            ref float plantedYaw, ref bool plantLocked, ref Vector3 plantWorld)
+            ref float plantedYaw, ref bool plantLocked, ref Vector3 plantWorld,
+            float idleExtension = 0f)
         {
             if (thigh == null || shin == null || foot == null ||
                 uprightWeight <= 0.001f)
@@ -1864,6 +2142,12 @@ namespace Aaris.MapReview
                     sampleWorld += Vector3.ClampMagnitude(horizontalError, maxCorrection) * twistWeight;
                 }
             }
+            if (relaxedIdleBalanceApplied && plantLocked)
+            {
+                // Recentring the pelvis must not move the settled boot goals.
+                sampleWorld.x = plantWorld.x;
+                sampleWorld.z = plantWorld.z;
+            }
 
             Vector3 supportNormal = coarseSupport.normal;
             float supportY = coarseSupport.foot == foot &&
@@ -1878,10 +2162,15 @@ namespace Aaris.MapReview
                 return;
             }
 
+            float sampledSupportY = supportY;
+            float sampledClearance = UprightAnkleClearance(planarSpeed);
+            supportY = HeroSoleSupportY(foot, sampleWorld, sampledSupportY,
+                sampledClearance, supportNormal, foot.rotation);
             float gap = foot.position.y - supportY;
             float contactWeight = gap <= 0f ? 1f :
                 1f - Mathf.SmoothStep(0f, 1f,
                     Mathf.InverseLerp(0.025f, 0.14f, gap));
+            if (relaxedIdleBalanceApplied && plantLocked) contactWeight = 1f;
             if (contactWeight <= 0.001f)
             {
                 plantLocked = false;
@@ -1893,7 +2182,17 @@ namespace Aaris.MapReview
                 Mathf.InverseLerp(0.8f, fullRunSpeed, planarSpeed));
             float solveWeight = gap <= 0f ? 1f : speedWeight;
             float finalWeight = contactWeight * solveWeight * Mathf.Clamp01(uprightWeight);
-            if (turningFast || gap > UprightPlantReleaseGapMetres || finalWeight < 0.16f)
+            // The pelvis can rise in a settled idle while both already locked
+            // boots stay planted. This branch is absent from gait/low stances.
+            if (relaxedIdleBalanceApplied && plantLocked) finalWeight = 1f;
+            float finalClearance = sampledClearance;
+            supportY = sampledSupportY;
+            Quaternion supportedRotation = PrepareHeroSoleSupport(foot,
+                sampleWorld, supportNormal, ref supportY, ref finalClearance,
+                finalWeight, 32f, .85f);
+            gap = foot.position.y - supportY;
+            if (turningFast || (!relaxedIdleBalanceApplied &&
+                gap > UprightPlantReleaseGapMetres) || finalWeight < 0.16f)
                 plantLocked = false;
             if (!turningFast && !plantLocked && gap <= UprightPlantEnterGapMetres && finalWeight >= 0.58f)
             {
@@ -1911,22 +2210,70 @@ namespace Aaris.MapReview
             // the authored ankle again on the following frame.
             Vector3 targetFoot = sampleWorld;
             targetFoot.y = supportY;
-            PlantLegToTarget(thigh, shin, foot, targetFoot, kneeForward, finalWeight);
-            AlignFootToSupport(foot, supportNormal, finalWeight, 32f, 0.85f);
+            bool fittedSole = foot == leftFootBone ? leftHeroSole.valid :
+                foot == rightFootBone && rightHeroSole.valid;
+            PlantLegToTarget(thigh, shin, foot, targetFoot, kneeForward, finalWeight,
+                supportNormal: supportNormal, enforceFootSupport: fittedSole,
+                minimumFootSupportDistance: Vector3.Dot(targetFoot, supportNormal));
+            foot.rotation = supportedRotation;
+        }
+
+        private Quaternion SupportedFootRotation(Transform foot, Vector3 supportNormal,
+            float solveWeight, float maxDegrees, float blendScale)
+        {
+            if (foot == null) return Quaternion.identity;
+            if (solveWeight <= 0.001f)
+                return foot.rotation;
+            HeroBootSole sole = foot == leftFootBone ? leftHeroSole :
+                foot == rightFootBone ? rightHeroSole : default;
+            if (sole.valid && supportNormal.y > .4f && proneBlend < .05f &&
+                (actions == null || actions.Stance != AarisBattleActions.PlayerStance.Prone))
+            {
+                // The imported foot's local up/forward are not the new boot's
+                // sole axes. Align the actual registered sole plane, including
+                // on flat ground: clearing its lowest edge alone leaves the
+                // opposite heel or toe visibly suspended.
+                Vector3 soleNormal = Vector3.Cross(
+                    foot.TransformVector(sole.lengthAxis),
+                    foot.TransformVector(sole.widthAxis));
+                if (soleNormal.sqrMagnitude > .000001f)
+                {
+                    Quaternion soleTilt = Quaternion.FromToRotation(
+                        soleNormal.normalized, supportNormal);
+                    float blend = Mathf.Clamp01(solveWeight * blendScale);
+                    if (relaxedIdleBalanceApplied)
+                    {
+                        // Both idle footprints are already locked. Settle the
+                        // complete sole using the existing idle fade; its exact
+                        // final rotation also feeds the analytic height solve.
+                        blend = Mathf.Lerp(blend, 1f,
+                            Mathf.Clamp01(relaxedIdleExtensionWeight));
+                    }
+                    else
+                    {
+                        // Retain the contact solver's authored toe-off/swing
+                        // weighting and angular cap during locomotion/crouch.
+                        soleTilt = Quaternion.RotateTowards(
+                            Quaternion.identity, soleTilt, maxDegrees);
+                    }
+                    return Quaternion.Slerp(foot.rotation,
+                        soleTilt * foot.rotation, blend);
+                }
+            }
+            if (supportNormal.y >= 0.999f) return foot.rotation;
+            Quaternion slopeTilt = Quaternion.FromToRotation(
+                transform.up, supportNormal);
+            slopeTilt = Quaternion.RotateTowards(
+                Quaternion.identity, slopeTilt, maxDegrees);
+            return Quaternion.Slerp(foot.rotation, slopeTilt * foot.rotation,
+                Mathf.Clamp01(solveWeight * blendScale));
         }
 
         private void AlignFootToSupport(Transform foot, Vector3 supportNormal,
             float solveWeight, float maxDegrees, float blendScale)
         {
-            if (foot == null || supportNormal.y >= 0.999f ||
-                solveWeight <= 0.001f) return;
-            Quaternion slopeTilt = Quaternion.FromToRotation(
-                transform.up, supportNormal);
-            slopeTilt = Quaternion.RotateTowards(
-                Quaternion.identity, slopeTilt, maxDegrees);
-            foot.rotation = Quaternion.Slerp(foot.rotation,
-                slopeTilt * foot.rotation,
-                Mathf.Clamp01(solveWeight * blendScale));
+            if (foot != null) foot.rotation = SupportedFootRotation(foot,
+                supportNormal, solveWeight, maxDegrees, blendScale);
         }
 
         private static void LoopPlayable(AnimationClipPlayable playable, AnimationClip clip, double cycle)
@@ -1959,6 +2306,9 @@ namespace Aaris.MapReview
                 rightUprightPlantLocked = false;
                 leftLowPlantLocked = false;
                 rightLowPlantLocked = false;
+                relaxedIdleAnchorSettleSeconds = 0f;
+                relaxedIdleExtensionWeight = 0f;
+                relaxedIdleBalanceApplied = false;
                 if (graphReady)
                 {
                     if (paused) graph.Stop();
@@ -2072,6 +2422,8 @@ namespace Aaris.MapReview
             if (movementDiscontinuity)
             {
                 motionHistoryReady = false;
+                relaxedIdleAnchorSettleSeconds = 0f;
+                relaxedIdleExtensionWeight = 0f;
                 leftUprightPlantLocked = false;
                 rightUprightPlantLocked = false;
                 leftLowPlantLocked = false;
@@ -2288,7 +2640,10 @@ namespace Aaris.MapReview
                     foot = stanceFoot, footPosition = stanceFoot.position,
                     height = supportY, normal = supportNormal
                 };
-                float stanceGap = stanceFoot.position.y - supportY;
+                float soleSupportY = HeroSoleSupportY(stanceFoot,
+                    stanceFoot.position, supportY, UprightAnkleClearance(planar),
+                    supportNormal, stanceFoot.rotation);
+                float stanceGap = stanceFoot.position.y - soleSupportY;
                 if (!float.IsNaN(stanceGap) && Mathf.Abs(stanceGap) > 0.07f)
                 {
                     float error = -stanceGap;
@@ -2759,29 +3114,35 @@ namespace Aaris.MapReview
                 float rightAnkleY = SupportedAnkleY(rightFootBone,
                     rightClearance, out Vector3 rightSupportNormal, rightFootGoal);
                 if (!float.IsNaN(leftAnkleY))
+                {
+                    float leftWeight = ankleRigWeight;
+                    Quaternion leftRotation = PrepareHeroSoleSupport(leftFootBone,
+                        leftFootGoal, leftSupportNormal, ref leftAnkleY,
+                        ref leftClearance, leftWeight, 26f, .72f);
                     PlantCrouchLeg(leftThigh, leftShin, leftFootBone,
-                        leftAnkleY, kneeForward, ankleRigWeight,
+                        leftAnkleY, kneeForward, leftWeight,
                         leftFootGoal, kneeClearance, kneePoleStrength,
                         kneeSideAxis, 0.23f, transitionKneeSideTurn,
-                        quietCrouchEntry, leftSupportNormal, leftClearance);
+                        quietCrouchEntry, leftSupportNormal, leftClearance,
+                        leftHeroSole.valid);
+                    leftFootBone.rotation = leftRotation;
+                }
                 else leftLowPlantLocked = false;
                 if (!float.IsNaN(rightAnkleY))
+                {
+                    float rightWeight = ankleRigWeight;
+                    Quaternion rightRotation = PrepareHeroSoleSupport(rightFootBone,
+                        rightFootGoal, rightSupportNormal, ref rightAnkleY,
+                        ref rightClearance, rightWeight, 26f, .72f);
                     PlantCrouchLeg(rightThigh, rightShin, rightFootBone,
-                        rightAnkleY, kneeForward, ankleRigWeight,
+                        rightAnkleY, kneeForward, rightWeight,
                         rightFootGoal, kneeClearance, kneePoleStrength,
                         kneeSideAxis, 0.23f, transitionKneeSideTurn,
-                        quietCrouchEntry, rightSupportNormal, rightClearance);
+                        quietCrouchEntry, rightSupportNormal, rightClearance,
+                        rightHeroSole.valid);
+                    rightFootBone.rotation = rightRotation;
+                }
                 else rightLowPlantLocked = false;
-                // Crouch/prone used to correct only ankle height, leaving the
-                // sole visually cutting through a sloped road or bridge deck.
-                // Reuse the exact two support normals sampled above; no extra
-                // Physics query is introduced by this low-stance correction.
-                if (!float.IsNaN(leftAnkleY))
-                    AlignFootToSupport(leftFootBone, leftSupportNormal,
-                        ankleRigWeight, 26f, 0.72f);
-                if (!float.IsNaN(rightAnkleY))
-                    AlignFootToSupport(rightFootBone, rightSupportNormal,
-                        ankleRigWeight, 26f, 0.72f);
             }
             else
             {
@@ -2798,20 +3159,32 @@ namespace Aaris.MapReview
             {
                 float uprightContactWeight = Mathf.Lerp(Mathf.Clamp01(1f - lowPose * 4f),
                     1f, groundedRise * .76f);
+                float idleExtension = ExtendRelaxedIdleLegs(planar, yawRate, lowPose, dt);
+                if (Mathf.Abs(idleExtension) > .0001f && coarseSupport.foot != null)
+                {
+                    // Only Y moved. The cached vertical ray still describes
+                    // this exact XZ, so retain its reuse after lifting the rig.
+                    coarseSupport.footPosition += Vector3.up * idleExtension;
+                }
                 // One cached hip-axis evaluation serves both legs. No extra
                 // raycasts, allocations or additional Transform writes.
                 Vector3 uprightKneeForward = AnatomicalKneeForward();
                 PlantUprightContact(leftThigh, leftShin, leftFootBone,
                     planar, yawRate, uprightContactWeight, uprightKneeForward,
-                    coarseSupport, ref leftPlantYaw, ref leftUprightPlantLocked, ref leftUprightPlantWorld);
+                    coarseSupport, ref leftPlantYaw, ref leftUprightPlantLocked, ref leftUprightPlantWorld,
+                    idleExtension);
                 PlantUprightContact(rightThigh, rightShin, rightFootBone,
                     planar, yawRate, uprightContactWeight, uprightKneeForward,
-                    coarseSupport, ref rightPlantYaw, ref rightUprightPlantLocked, ref rightUprightPlantWorld);
+                    coarseSupport, ref rightPlantYaw, ref rightUprightPlantLocked, ref rightUprightPlantWorld,
+                    idleExtension);
             }
             else
             {
                 leftUprightPlantLocked = false;
                 rightUprightPlantLocked = false;
+                relaxedIdleExtensionWeight = 0f;
+                relaxedIdleAnchorSettleSeconds = 0f;
+                relaxedIdleBalanceApplied = false;
             }
 
             // The CC0 Humanoid crawl keeps the spine flat. Its two authored
@@ -3209,6 +3582,7 @@ namespace Aaris.MapReview
         private void PolishUnarmedPosture(float speed, float standingShare,
             float crouchAmount, float proneAmount)
         {
+            SampleFreeGaitFingerIdle(speed, standingShare, crouchAmount, proneAmount);
             float speedShare = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.10f, 4.2f, speed));
             float stillness = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.08f, .55f, speed));
             Vector3 right = transform.right;
@@ -3235,13 +3609,15 @@ namespace Aaris.MapReview
                     // Keep the lower trunk stacked while opening the upper
                     // chest. The short neck span alone misses a shoulder hunch.
                     float upperLean = ForwardPitch(stanceNeckBone.position - proneChestBone.position);
-                    float shoulderLimit = Mathf.Lerp(9f, 25f, speedShare);
-                    float upperTilt = Mathf.Clamp(shoulderLimit - upperLean, -19f, 0f) * standingShare;
+                    float shoulderLimit = Mathf.Lerp(6f, 25f, speedShare);
+                    float maximumUpperCorrection = Mathf.Lerp(19f, 36f, stillness);
+                    float upperTilt = Mathf.Clamp(shoulderLimit - upperLean,
+                        -maximumUpperCorrection, 0f) * standingShare;
                     proneChestBone.rotation = Quaternion.AngleAxis(upperTilt, right) * proneChestBone.rotation;
                 }
                 Vector3 headOffset = proneHeadBone.position - stanceNeckBone.position;
                 float headPitch = ForwardPitch(headOffset);
-                float forwardLimit = Mathf.Lerp(Mathf.Lerp(11f, 22f, speedShare), 46f, crouchAmount);
+                float forwardLimit = Mathf.Lerp(Mathf.Lerp(6f, 22f, speedShare), 46f, crouchAmount);
                 float headCorrection = Mathf.Clamp(Mathf.Clamp(headPitch, -7f, forwardLimit) -
                     headPitch, -50f, 15f);
                 Quaternion neckTilt = Quaternion.AngleAxis(headCorrection, right);
@@ -3258,6 +3634,28 @@ namespace Aaris.MapReview
                             Mathf.Clamp01((headLimit - proneHeadBone.position.y) / lift));
                 }
                 stanceNeckBone.rotation = neckTilt * stanceNeckBone.rotation;
+            }
+
+            if (heroFace != null && heroFace.HeadBone != null)
+            {
+                // Read the measured face normal, not an FBX head-bone axis or
+                // the neck-to-head positional span. Keep animated yaw/roll and
+                // only remove the upward chin tilt in an upright unarmed pose.
+                Vector3 gaze = heroFace.GazeForward;
+                Vector3 level = Vector3.ProjectOnPlane(gaze, transform.up);
+                float gazeWeight = Mathf.SmoothStep(0f, 1f,
+                    Mathf.InverseLerp(.78f, .99f, standingShare));
+                if (gazeWeight > .001f && level.sqrMagnitude > .05f)
+                {
+                    level.Normalize();
+                    Vector3 gazeRight = Vector3.Cross(transform.up, level).normalized;
+                    float pitch = Mathf.Atan2(Vector3.Dot(gaze, transform.up),
+                        Vector3.Dot(gaze, level)) * Mathf.Rad2Deg;
+                    float neutralPitch = Mathf.Lerp(-1f, -3f, speedShare);
+                    float correction = Mathf.Clamp(pitch - neutralPitch, -22f, 22f) * gazeWeight;
+                    heroFace.HeadBone.rotation = Quaternion.AngleAxis(correction,
+                        gazeRight) * heroFace.HeadBone.rotation;
+                }
             }
 
             float armRest = stillness * Mathf.SmoothStep(0f, 1f,
@@ -3291,11 +3689,136 @@ namespace Aaris.MapReview
             RelaxWrist(rightForearmBone, proneRightHandBone, rightMiddleBone, neutralLimit, wristWeight);
             if (gaitArmShare > .001f)
             {
+                // The large retargeted FPS wrist bend can exhaust the first
+                // pass's bounded correction. Finish only the free gait pose:
+                // a relaxed 16-degree bend follows the swinging forearm instead
+                // of leaving the support hand level like a carried tray. The
+                // gait weight fades this wrist-only pass in continuously; the
+                // separate finger pass below borrows a partial idle curl. Idle,
+                // crouch and weapon IK do not enter this branch.
+                RelaxWrist(leftForearmBone, proneLeftHandBone, leftMiddleBone, 16f, gaitArmShare);
+                RelaxWrist(rightForearmBone, proneRightHandBone, rightMiddleBone, 16f, gaitArmShare);
                 RollGaitPalm(proneLeftHandBone, leftMiddleBone, leftIndexBone, leftLittleBone,
                     gaitArmShare);
                 RollGaitPalm(proneRightHandBone, rightMiddleBone, rightIndexBone, rightLittleBone,
                     gaitArmShare);
+                RelaxFreeGaitFingers(gaitArmShare);
             }
+            RedistributeCrouchedTorso(crouchAmount, proneAmount);
+        }
+
+        private void CacheFreeGaitFingerBones()
+        {
+            freeGaitFingerSampleReady = false;
+            freeGaitFingerSampleSeconds = 0f;
+            // Resolve once, never search the humanoid hierarchy during gait.
+            // MCP joints and thumbs retain their authored movement throughout.
+            HumanBodyBones[] ids = {
+                HumanBodyBones.LeftIndexIntermediate, HumanBodyBones.LeftIndexDistal,
+                HumanBodyBones.LeftMiddleIntermediate, HumanBodyBones.LeftMiddleDistal,
+                HumanBodyBones.LeftRingIntermediate, HumanBodyBones.LeftRingDistal,
+                HumanBodyBones.LeftLittleIntermediate, HumanBodyBones.LeftLittleDistal,
+                HumanBodyBones.RightIndexIntermediate, HumanBodyBones.RightIndexDistal,
+                HumanBodyBones.RightMiddleIntermediate, HumanBodyBones.RightMiddleDistal,
+                HumanBodyBones.RightRingIntermediate, HumanBodyBones.RightRingDistal,
+                HumanBodyBones.RightLittleIntermediate, HumanBodyBones.RightLittleDistal
+            };
+            for (int i = 0; i < ids.Length; i++)
+                freeGaitFingerBones[i] = animator.GetBoneTransform(ids[i]);
+        }
+
+        private void SampleFreeGaitFingerIdle(float speed, float standingShare,
+            float crouchAmount, float proneAmount)
+        {
+            if (freeGaitFingerSampleReady) return;
+            // This method is reached only by the existing grounded, unarmed,
+            // non-punch posture guard. Never treat a startup T-pose or a moving
+            // support-hand pose as the sample. A character spawned in motion
+            // safely keeps its source fingers until a real quiet idle occurs.
+            bool quiet = speed < .035f && standingShare > .999f &&
+                crouchAmount < .001f && proneAmount < .001f &&
+                lastBaseWeights[0] > .995f && lastLayerWeight < .005f;
+            if (!quiet) { freeGaitFingerSampleSeconds = 0f; return; }
+            freeGaitFingerSampleSeconds += Time.deltaTime;
+            if (freeGaitFingerSampleSeconds < .18f) return;
+            for (int i = 0; i < freeGaitFingerBones.Length; i++)
+                if (freeGaitFingerBones[i] == null) return;
+            for (int i = 0; i < freeGaitFingerBones.Length; i++)
+                freeGaitFingerIdle[i] = freeGaitFingerBones[i].localRotation;
+            freeGaitFingerSampleReady = true;
+        }
+
+        private void RelaxFreeGaitFingers(float gaitWeight)
+        {
+            if (!freeGaitFingerSampleReady) return;
+            // The imported running clip straightens the middle joints almost
+            // completely (native right PIP <1 degree). Borrow part of the rig's
+            // real idle curl for a loose running hand, without making a fist or
+            // replacing finger geometry. The gait weight fades both ends.
+            float weight = .62f * gaitWeight;
+            for (int i = 0; i < freeGaitFingerBones.Length; i++)
+            {
+                Transform finger = freeGaitFingerBones[i];
+                if (finger != null)
+                    finger.localRotation = Quaternion.Slerp(finger.localRotation,
+                        freeGaitFingerIdle[i], weight);
+            }
+        }
+
+        private void RedistributeCrouchedTorso(float crouchAmount, float proneAmount)
+        {
+            if (locomotionHipsBone == null || balanceSpineBone == null ||
+                proneChestBone == null || stanceNeckBone == null || proneHeadBone == null)
+                return;
+            float weight = Mathf.SmoothStep(0f, 1f,
+                Mathf.InverseLerp(.30f, .96f, crouchAmount)) *
+                (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, .12f, proneAmount)));
+            if (weight <= .001f) return;
+            Vector3 up = transform.up, forward = transform.forward, right = transform.right;
+            Vector3 hip = locomotionHipsBone.position;
+            Vector3 lower = proneChestBone.position - hip;
+            Vector3 headSpan = proneHeadBone.position - proneChestBone.position;
+            float upperPitch = ForwardPitch(stanceNeckBone.position - proneChestBone.position);
+            float requested = Mathf.Clamp(50f - upperPitch, -28f, 0f) * weight;
+            if (requested >= -.01f) return;
+            float lowerUp = Vector3.Dot(lower, up), lowerForward = Vector3.Dot(lower, forward);
+            float spanUp = Vector3.Dot(headSpan, up), spanForward = Vector3.Dot(headSpan, forward);
+            float lowerRadius = Mathf.Sqrt(lowerUp * lowerUp + lowerForward * lowerForward);
+            float spanRadius = Mathf.Sqrt(spanUp * spanUp + spanForward * spanForward);
+            if (lowerRadius < .08f || spanRadius < .12f || spanForward <= 0f) return;
+            float lowerPitch = Mathf.Atan2(lowerForward, lowerUp) * Mathf.Rad2Deg;
+            if (lowerPitch < 0f) return;
+            float maximumLowerChange = Mathf.Clamp(62f - lowerPitch, 0f, 55f);
+            if (maximumLowerChange < .01f) return;
+
+            // Opening the upper back must not raise the crouched head through
+            // its existing capsule ceiling. Spend an equal amount of height by
+            // leaning the lower trunk, preserving every bone-span length.
+            float maxRadians = maximumLowerChange * Mathf.Deg2Rad;
+            float lowestChestUp = lowerUp * Mathf.Cos(maxRadians) -
+                lowerForward * Mathf.Sin(maxRadians);
+            float maximumSpanUp = lowerUp + spanUp - lowestChestUp;
+            float smallestSpanPitch = Mathf.Acos(Mathf.Clamp(maximumSpanUp / spanRadius, -1f, 1f));
+            float currentSpanPitch = Mathf.Atan2(spanForward, spanUp);
+            float allowedCorrection = (smallestSpanPitch - currentSpanPitch) * Mathf.Rad2Deg;
+            float upperCorrection = Mathf.Max(requested, Mathf.Min(0f, allowedCorrection));
+            if (upperCorrection >= -.01f) return;
+            Quaternion upperRotation = Quaternion.AngleAxis(upperCorrection, right);
+            float requiredLowerUp = lowerUp + spanUp - Vector3.Dot(upperRotation * headSpan, up);
+            float desiredLowerPitch = Mathf.Acos(Mathf.Clamp(requiredLowerUp / lowerRadius, -1f, 1f)) * Mathf.Rad2Deg;
+            float lowerCorrection = Mathf.Clamp(desiredLowerPitch - lowerPitch, 0f, maximumLowerChange);
+            if (lowerCorrection < .01f) return;
+
+            Quaternion headRotation = proneHeadBone.rotation;
+            Quaternion lowerRotation = Quaternion.AngleAxis(lowerCorrection, right);
+            // Rotate the upper-body branch about the pelvis. Legs and their
+            // solved ankle goals stay untouched; hip-to-spine length is fixed.
+            balanceSpineBone.position = hip + lowerRotation * (balanceSpineBone.position - hip);
+            balanceSpineBone.rotation = lowerRotation * balanceSpineBone.rotation;
+            proneChestBone.rotation = Quaternion.AngleAxis(upperCorrection - lowerCorrection, right) *
+                proneChestBone.rotation;
+            // Keep the existing world-space gaze, including animated yaw/roll.
+            proneHeadBone.rotation = headRotation;
         }
 
         private static float CrouchToeClearance(Transform ankle, Transform toe,

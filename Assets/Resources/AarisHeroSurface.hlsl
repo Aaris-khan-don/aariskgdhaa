@@ -23,9 +23,30 @@ void AarisHeroFaceSurface(half3 masks, inout SurfaceData surface)
     surface.smoothness = lerp(surface.smoothness, skinSmoothness, masks.x);
     surface.smoothness = lerp(surface.smoothness, 0.47h, masks.y);
     surface.smoothness = lerp(surface.smoothness, 0.31h, masks.z);
-    // Retain pupil depth, and control the red already baked into the eye rims.
-    half eyeRed = max(0.0h, surface.albedo.r - surface.albedo.g);
-    surface.albedo.r -= eyeRed * (0.26h * masks.y);
+    // The imported eye patch photographed its sclera as tan-grey. Correct
+    // only that atlas region, retaining the pupil and fine iris texture.
+    // Warm off-white remains below pure white so daylight does not flatten it.
+    half eyeLuma = dot(surface.albedo, half3(.2126h, .7152h, .0722h));
+    half sclera = smoothstep(.065h, .23h, eyeLuma);
+    half3 iris = surface.albedo * half3(1.10h, .87h, .71h);
+    half3 white = half3(.64h, .61h, .55h) * (.92h + .08h * saturate(eyeLuma * 2.0h));
+    surface.albedo = lerp(surface.albedo, lerp(iris, white, sclera), masks.y);
+    // Suppress the eye atlas's baked broad normal bump; the fitted ocular
+    // surface provides the curvature and its highlight remains small.
+    surface.normalTS = normalize(lerp(surface.normalTS, half3(0,0,1), masks.y * .92h));
+}
+
+void AarisHeroFaceSurface(float2 atlasUV, half3 masks, inout SurfaceData surface)
+{
+    AarisHeroFaceSurface(masks, surface);
+    // Millimetre-scaled iris UVs also describe the fitted aperture. A small
+    // upper-lid and corner occlusion places the lit eye inside its socket;
+    // the centre remains clear and the photographic iris is untouched.
+    half2 aperture = (atlasUV - float2(.14258, .12109)) / float2(.078, .027);
+    half edge = smoothstep(.56h, 1.0h, dot(aperture, aperture));
+    half upper = smoothstep(.05h, .95h, aperture.y);
+    half socket = (1.0h - .18h * edge) * (1.0h - .22h * upper);
+    surface.occlusion *= lerp(1.0h, socket, masks.y);
 }
 #endif
 
@@ -52,9 +73,51 @@ void AarisHeroGearSurface(float2 uv, inout SurfaceData surface)
 }
 #endif
 
+#if defined(_AARIS_HERO_FACE)
+half4 AarisHeroEyeLighting(InputData input, SurfaceData surface)
+{
+    half3 normal = NormalizeNormalPerPixel(input.normalWS);
+    half3 view = SafeNormalize(input.viewDirectionWS);
+    Light sun = GetMainLight(input.shadowCoord);
+    half facingSun = saturate(dot(normal, sun.direction));
+    half lightVisibility = sun.shadowAttenuation * sun.distanceAttenuation;
+    // The iris/sclera retain photographic diffuse detail. A reflected sky
+    // horizon across the entire pupil reads as chrome at mobile resolution.
+    half3 irradiance = max(input.bakedGI, half3(.025h,.025h,.025h)) +
+        sun.color * facingSun * lightVisibility;
+    half facingView = saturate(dot(normal, view));
+    half irisDepth = .65h + .35h * facingView;
+    half3 colour = surface.albedo * irradiance * surface.occlusion * irisDepth;
+    half reflection = saturate(dot(normal, SafeNormalize(view + sun.direction)));
+    half pinpoint = reflection * reflection; // x^2
+    pinpoint *= pinpoint; // x^4
+    pinpoint *= pinpoint; // x^8
+    pinpoint *= pinpoint; // x^16
+    pinpoint *= pinpoint; // x^32
+    pinpoint *= pinpoint; // x^64
+    pinpoint *= pinpoint; // x^128
+    pinpoint *= pinpoint; // x^256
+    pinpoint *= pinpoint; // x^512
+    // A bounded small corneal catchlight supplies wetness without the broad
+    // environment reflection or the previous additional x^64 white overlay.
+    colour += min(sun.color, half3(2,2,2)) *
+        (pinpoint * .12h * facingSun * lightVisibility * surface.occlusion);
+    return half4(colour, 1.0h);
+}
+#endif
+
 half4 AarisHeroPBR(InputData input, SurfaceData surface, half3 masks)
 {
-    half4 result = UniversalFragmentPBR(input, surface);
+    // Keep one explicitly initialized return path. Some GL/GLES shader
+    // compilers flag a divergent early return as potentially uninitialized.
+    half4 result = half4(0, 0, 0, 1);
+#if defined(_AARIS_HERO_FACE)
+    if (masks.y > .5h)
+        result = AarisHeroEyeLighting(input, surface);
+    else
+#endif
+    {
+    result = UniversalFragmentPBR(input, surface);
 #if !defined(DEBUG_DISPLAY)
     // The standard pass already owns the diffuse/specular shadow map sample.
     // The hero's small fill terms use its light direction and a bounded
@@ -81,11 +144,6 @@ half4 AarisHeroPBR(InputData input, SurfaceData surface, half3 masks)
     half broad = reflection * reflection;
     broad *= broad;   // x^4
     broad *= broad;   // x^8
-    half tight = broad * broad;
-    tight *= tight;   // x^32
-    tight *= tight;   // x^64
-    half eyeGlint = masks.y * tight * saturate(facingSun * 3.0h) * 0.24h;
-    direct += sun.color * eyeGlint;
 
     // Root-to-tip response for the hair/stubble atlas, using the tangent
     // reconstructed by the existing normal-mapped URP interpolator.
@@ -99,6 +157,7 @@ half4 AarisHeroPBR(InputData input, SurfaceData surface, half3 masks)
 #endif
     result.rgb += (diffuseFill + direct * visibleLight) * surface.occlusion * headroom;
 #endif
+    }
     return result;
 }
 #endif

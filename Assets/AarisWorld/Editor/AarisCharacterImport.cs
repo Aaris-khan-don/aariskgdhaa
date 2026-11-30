@@ -123,7 +123,10 @@ namespace Aaris.MapReview.Editor
                 if (clips.Length > 0) importer.clipAnimations = clips;
             }
             importer.addCollider = false;
-            importer.isReadable = false;
+            // The local hero builds its fitted face and retained glove mesh once.
+            // Only this source model needs CPU vertex/skin data in player builds.
+            importer.isReadable = string.Equals(assetPath,
+                Prefix + "TacticalSoldier/TacticalSoldier.fbx", StringComparison.Ordinal);
             importer.optimizeMeshPolygons = true;
             importer.optimizeMeshVertices = true;
             importer.importCameras = false;
