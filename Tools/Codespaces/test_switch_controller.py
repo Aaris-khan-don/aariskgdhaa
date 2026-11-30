@@ -893,6 +893,64 @@ class ControllerTests(unittest.TestCase):
             with self.assertRaisesRegex(control.SetupError, "AGENT_HANDOVER_NOT_COMMITTED"):
                 self.c.commit_agent()
 
+    def test_cd_resume_reads_ready_receipt_without_repeating_commit(self):
+        self.c.op.update(command="codespace", commit_requested=True, machine="exact-machine")
+        self.c.remote_transaction = Mock(return_value={"transaction_id": TXN, "state": "READY"})
+        self.c.commit_agent()
+        self.c.remote_transaction.assert_called_once_with("status")
+        self.assertTrue(self.c.op["agent_ready"])
+
+    def test_cd_resume_retires_only_authenticated_aborted_predecessor(self):
+        self.c.op.update(command="codespace", commit_requested=True, machine="exact-machine")
+        self.c.remote_transaction = Mock(side_effect=[
+            {"transaction_id": TXN, "state": "RECONCILE_REQUIRED", "error": "PROTOCOLCONFLICT"},
+            {"transaction_id": TXN, "state": "ABORTED", "abort_verified": True},
+        ])
+        with self.assertRaisesRegex(control.SetupError, "AGENT_HANDOVER_ABORTED_RETRY_SAFE"):
+            self.c.commit_agent()
+        self.assertEqual(self.c.op["status"], "CANCELLED")
+        self.assertEqual(self.c.op["handover_state"], "ABORTED")
+        self.assertEqual([x.args[0] for x in self.c.remote_transaction.call_args_list], ["status", "inspect-abort"])
+
+    def test_cd_resume_preserves_ambiguous_receipt_and_reports_actual_phase(self):
+        self.c.op.update(command="codespace", commit_requested=True, machine="exact-machine")
+        self.c.remote_transaction = Mock(side_effect=[
+            {"transaction_id": TXN, "state": "RECONCILE_REQUIRED", "error": "ACTIVE_CONFIGURATION_CHANGED"},
+            {"transaction_id": TXN, "state": "RECONCILE_REQUIRED", "abort_verified": False},
+        ])
+        with self.assertRaisesRegex(control.SetupError, "AGENT_HANDOVER_NOT_COMMITTED_RECONCILE_REQUIRED_ACTIVE_CONFIGURATION_CHANGED"):
+            self.c.commit_agent()
+        self.assertEqual(self.c.op["status"], "RECONCILE_REQUIRED")
+        self.assertEqual(self.c.op["phase"], "AGENT_COMMIT_RECONCILE")
+        self.assertEqual(self.c.reporter.step, "AGENT_COMMIT_RECONCILE")
+        self.assertEqual([x.args[0] for x in self.c.remote_transaction.call_args_list], ["status", "inspect-abort"])
+
+    def test_cd_resume_restarts_only_same_inflight_transaction(self):
+        self.c.op.update(command="codespace", commit_requested=True, machine="exact-machine")
+        self.c.remote_transaction = Mock(side_effect=[
+            {"transaction_id": TXN, "state": "DRAINING"},
+            {"transaction_id": TXN, "state": "READY"},
+        ])
+        self.c.commit_agent()
+        self.assertEqual([x.args[0] for x in self.c.remote_transaction.call_args_list], ["status", "resume"])
+        self.assertTrue(self.c.op["agent_ready"])
+
+    def test_abort_inspection_does_not_send_commit_abort_or_rollback(self):
+        self.c.op["machine"] = "exact-machine"
+        calls = []
+        def gh(args, *rest, **kwargs):
+            calls.append(args)
+            return 0, json.dumps({"transaction_id": TXN, "state": "ABORTED", "abort_verified": True})
+        self.c.gh = gh
+        self.assertTrue(self.c.remote_transaction("inspect-abort")["abort_verified"])
+        self.assertEqual(len(calls), 1)
+        command = calls[0][-1]
+        self.assertNotIn("--commit", command)
+        self.assertNotIn("--abort", command)
+        self.assertNotIn("--rollback", command)
+        import shlex
+        compile(shlex.split(command)[2], "<remote-abort-inspection>", "exec")
+
     def test_exact_workflow_identity_not_latest_run(self):
         self.c.gh_json = Mock(return_value=[
             {"databaseId": 1, "displayTitle": "Aaris switch " + "f" * 32},
