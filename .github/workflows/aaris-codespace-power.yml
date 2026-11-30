@@ -8,6 +8,10 @@ on:
       - '.github/workflows/aaris-codespace-power.yml'
       - 'Tools/Codespaces/power_control.py'
       - 'Tools/Codespaces/test_power_control.py'
+      - 'Tools/Codespaces/resume_agent.py'
+      - 'Tools/Turbo/ensure_agent.sh'
+      - 'Tools/Turbo/transaction_install.py'
+      - 'Tools/Turbo/agent.py'
 permissions:
   contents: read
 jobs:
@@ -19,7 +23,9 @@ jobs:
         with:
           persist-credentials: false
           lfs: false
-          sparse-checkout: Tools/Codespaces
+          sparse-checkout: |
+            Tools/Codespaces
+            Tools/Turbo
       - run: python3 Tools/Codespaces/test_power_control.py
   power:
     if: >-
@@ -32,7 +38,8 @@ jobs:
       github.event.issue.user.id == 362433507 &&
       (github.event.issue.title == 'AARIS POWER STATUS' ||
        github.event.issue.title == 'AARIS POWER START' ||
-       github.event.issue.title == 'AARIS POWER STOP')
+       github.event.issue.title == 'AARIS POWER STOP' ||
+       github.event.issue.title == 'AARIS POWER RESUME')
     runs-on: ubuntu-latest
     timeout-minutes: 8
     concurrency:
@@ -46,7 +53,9 @@ jobs:
         with:
           persist-credentials: false
           lfs: false
-          sparse-checkout: Tools/Codespaces
+          sparse-checkout: |
+            Tools/Codespaces
+            Tools/Turbo
       - name: Check exact target and run official lifecycle API
         id: power
         env:
