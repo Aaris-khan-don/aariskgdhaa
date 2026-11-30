@@ -245,7 +245,11 @@ def test():
     assert "cells.TryGetValue(Key(xCell, zCell)" in nearby
     assert "bool includeActive = false" in nearby
     assert "streamed[i] && c != null && (includeActive" in nearby
-    assert ": !c.enabled))" in nearby
+    # Disabled streamed solids still block; prepared architectural openings
+    # refine the conservative bounds only after the existing activity guard.
+    assert ("? !c.isTrigger && c.gameObject.activeInHierarchy && "
+            "(c.enabled || disabledByStreaming[i]) : !c.enabled) && "
+            "ArchitecturalBoundsBlocked(i, probe))") in " ".join(nearby.split())
     assert "worldBounds[i].Intersects(probe)" in nearby
     assert "new Bounds(center, 2f * extents)" in nearby
     assert "Physics.OverlapBoxNonAlloc" in world

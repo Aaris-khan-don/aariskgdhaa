@@ -78,6 +78,111 @@ GENERATED_PBR_FILES = {
 SCRIPTS = ROOT / "Assets/AarisWorld/Scripts"
 
 
+def check_back_holster_contract(inventory, coat):
+    """Keep the holster safety contracts without pinning retired pivot offsets.
+
+    These are source/ordering checks. Surface fit, animation and actual mesh
+    clearances still require the separate native Unity pose review.
+    """
+    def section(start, end):
+        assert start in inventory and end in inventory, (start, end)
+        return inventory.split(start, 1)[1].split(end, 1)[0]
+
+    basis = section("private Quaternion AnimatedBackBasis()",
+                    "internal void RegisterBackGarmentSurface(")
+    # Complete rigs use current anatomical directions, so a first lookup in
+    # crouch cannot become a false rest rotation. Incomplete rigs retain the
+    # original calibrated-chest/root fallback and its per-rig calibration.
+    assert "holsterHips != null && holsterNeck != null" in basis
+    assert "leftUpperArm != null && rightUpperArm != null" in basis
+    assert "rightUpperArm.position - leftUpperArm.position" in basis
+    assert "holsterNeck.position - holsterHips.position" in basis
+    assert "Vector3.Cross(across, up)" in basis
+    assert "forward.sqrMagnitude > .0001f && up.sqrMagnitude > .0001f" in basis
+    assert "Quaternion.LookRotation(forward.normalized, up.normalized)" in basis
+    assert "return chest != null && chest == calibratedChest" in basis
+    assert "chest.rotation * chestToRootRestRotation : transform.rotation;" in basis
+    assert "if (chest != null && chest != calibratedChest)" in inventory
+    assert "chestToRootRestRotation = Quaternion.Inverse(chest.rotation) *" in inventory
+
+    registration = section("internal void RegisterBackGarmentSurface(",
+                           "private bool TryBackGarmentFrame(")
+    surface = section("private bool TryBackGarmentFrame(",
+                      "private void PlaceOnBack(")
+    placement = section("private void PlaceOnBack(",
+                        "private bool HasCompleteHumanoidGripRig()")
+    # The fixed palette must come from the real garment's authored surface
+    # and weights, with bounded sample/bone indices and no dead-bone reads.
+    assert "inventory.RegisterBackGarmentSurface(bones,backPoints,backWeights," in coat
+    assert "backPoints[index]=World(centres[row]+" in coat
+    assert "backWeights[index]=ws[row];" in coat
+    assert "worldPoints.Length < 9 || worldPoints.Length > 64" in registration
+    assert "weights.Length != worldPoints.Length" in registration
+    assert "low < 0 || high < 0 || right < 0 || left < 0" in registration
+    assert "low >= weights.Length || high >= weights.Length" in registration
+    assert "right >= weights.Length || left >= weights.Length" in registration
+    assert "id < 0 || id >= garmentBones.Length || garmentBones[id] == null" in registration
+    assert "maximumBone < 0 || maximumBone > 3" in registration
+    for slot in range(4):
+        assert f"garmentBones[w.boneIndex{slot}].InverseTransformPoint(p)" in registration
+        assert (f"backSurfaceMatrices[w.boneIndex{slot}].MultiplyPoint3x4(s.local{slot})"
+                f" * w.weight{slot}") in surface
+    assert "if (backSurfaceSamples == null || backSurfaceBones == null) return false;" in surface
+    assert "if (backSurfaceBones[i] == null) return false;" in surface
+    assert "backSurfaceMatrices[i] = backSurfaceBones[i].localToWorldMatrix;" in surface
+    assert "up.sqrMagnitude < .01f || forward.sqrMagnitude < .00001f" in surface
+    assert "backSurfaceWorld[backSurfaceHigh] - backSurfaceWorld[backSurfaceLow]" in surface
+    assert "backSurfaceWorld[backSurfaceRight] - backSurfaceWorld[backSurfaceLeft]" in surface
+    assert "Quaternion.LookRotation(forward, up.normalized)" in surface
+    assert "Mathf.Min(rear, Vector3.Dot(backSurfaceWorld[i] - backSurfaceOrigin, forward))" in surface
+    assert "backSurfacePlane = rear - .008f;" in surface
+    # Both slots reuse one final-pose palette. Pickup/toggle events can run
+    # earlier in the frame; LateUpdate must invalidate that stale result.
+    assert "if (backSurfaceFrame == Time.frameCount) return backSurfaceFrameValid;" in surface
+    late = section("private void LateUpdate()", "private void Update()")
+    assert late.index("backSurfaceFrame = -1;") < late.index("AttachModelsToSockets();")
+    assert "[DefaultExecutionOrder(310)]" in inventory
+    for forbidden in ("BakeMesh(", "Physics.", "GetComponentsInChildren",
+                      "GetBoneTransform(", "AarisWeaponMeshBounds.TryMeasure(",
+                      "new Transform[", "new Matrix4x4[", "new Vector3[",
+                      "new BackSurfaceSample["):
+        assert forbidden not in surface, forbidden
+
+    # Use the measured complete stock/optic/receiver envelope for every gun
+    # length. The previous longGunClearance and fixed second-slot 65mm pivot
+    # shift could neither guarantee shoulder clearance nor separate receivers.
+    pickup = section("public bool TryPickup(", "public bool TryRemove(")
+    assert "CacheBackWeaponFit(root.transform, new Bounds(" in pickup
+    assert "combinedBounds.size * scale" in pickup
+    assert pickup.index("CacheBackWeaponFit(root.transform,") < pickup.index("equipped = next;")
+    assert "backWeaponFits.Remove(removedRoot);" in pickup
+    assert "backWeaponFits.Remove(discarded);" in inventory
+    rotated = section("private static Bounds RotatedBackBounds(",
+                      "private void CacheBackWeaponFit(")
+    for axis in "xyz":
+        assert (f"Mathf.Abs(x.{axis}) + Mathf.Abs(y.{axis}) + Mathf.Abs(z.{axis})") in rotated
+    assert "return new Bounds(rotation * source.center, rotatedExtents * 2f);" in rotated
+    assert "right = RotatedBackBounds(localBounds, RightSling)" in inventory
+    assert "left = RotatedBackBounds(localBounds, LeftSling)" in inventory
+    assert "if (item.parent != transform) item.SetParent(transform, false);" in placement
+    assert "Quaternion torso = AnimatedBackBasis();" in placement
+    assert "float nearestSurfaceZ = -.162f - .012f;" in placement
+    assert "bool fittedGarment = TryBackGarmentFrame(" in placement
+    assert "origin = garmentOrigin; torso = garmentRotation; nearestSurfaceZ = garmentPlane;" in placement
+    assert "if (!backWeaponFits.TryGetValue(item, out BackWeaponFit fit))" in placement
+    assert "gun.Spec.presentationLengthMetres * gun.Spec.handScale : .91f" in placement
+    assert "Bounds envelope = rightShoulder ? fit.right : fit.left;" in placement
+    assert "float top = shoulderY - .025f;" in placement
+    assert "bool outerSlot = !rightShoulder && stowedRoot != null;" in placement
+    assert "out BackWeaponFit inner) ? inner.right.size.z : .09f;" in placement
+    assert "nearestSurfaceZ -= innerThickness + .014f;" in placement
+    assert "centreX = stockX - (rightShoulder ? fit.rightStockX : fit.leftStockX);" in placement
+    assert "top - envelope.extents.y" in placement
+    assert "nearestSurfaceZ - envelope.extents.z" in placement
+    assert "origin + torso * (fittedCentre - envelope.center)" in placement
+    assert "torso * (rightShoulder ? RightSling : LeftSling)" in placement
+
+
 def run():
     catalog = json.loads((ROOT / "Assets/Resources/AarisWeapons/weapon_catalog.json").read_text())
     ids = [entry["id"] for entry in catalog["weapons"]]
@@ -719,13 +824,7 @@ def run():
     assert "(shoulderForward * 0.035f + Vector3.up * 0.08f);" in attach
     assert "sprintReadyBlend = Mathf.Lerp(sprintReadyBlend," in late
     assert "if (aiming || (combat != null && combat.FireHeld))" in late
-    assert "Quaternion torso = chest != null && chest == calibratedChest" in inventory
-    assert "chest.rotation * chestToRootRestRotation : transform.rotation;" in inventory
-    assert "chestToRootRestRotation = Quaternion.Inverse(chest.rotation) *" in inventory
-    assert "transform.rotation;" in inventory
-    assert "if (chest != null && chest != calibratedChest)" in inventory
-    assert "longGunClearance" in inventory
-    assert "stowedRoot != null ? 0.065f : 0f" in inventory
+    check_back_holster_contract(inventory, (SCRIPTS / "AarisVanguardCoat.cs").read_text())
     assert "if (IsSprintLowReady) targetSway *= 0.45f;" in inventory
     assert "!combat.FireHeld" in late
     assert "capsule.isGrounded" in late

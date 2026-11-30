@@ -49,7 +49,9 @@ def check(require_native=False):
     layout=json.loads((ROOT/'Docs/MAP_LAYOUT.json').read_text())
     building_names={b['name'] for b in layout['buildings']}
     names={i:d['m_Name'] for c,i,n,d in objects if n=='GameObject'}
-    lods=[d for c,i,n,d in objects if n=='LODGroup' and names[d['m_GameObject']['fileID']] in building_names]
+    lods=[('Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity',
+           names[d['m_GameObject']['fileID']],d)
+          for c,i,n,d in objects if n=='LODGroup' and names[d['m_GameObject']['fileID']] in building_names]
     # All authored LOD building visuals now span native built additive
     # scenes. The persistent bootstrap must keep every physical collider and
     # a faithful far-LOD silhouette; counting only bootstrap LODGroups would
@@ -82,7 +84,8 @@ def check(require_native=False):
             assert len(detail_lods)==1
             assert detail_names[detail_lods[0]['m_GameObject']['fileID']]=='ForestLookout_watchtower_01'
             forest_lods=1
-        lods+=detail_lods
+        lods+=[(cell_path.relative_to(ROOT).as_posix(),
+                detail_names[d['m_GameObject']['fileID']],d) for d in detail_lods]
     if detail_path.exists():assert forest_lods==1
     build=documents(ROOT/'ProjectSettings/EditorBuildSettings.asset')[0][3]
     enabled=[item['path'] for item in build['m_Scenes'] if item['enabled']]
@@ -90,8 +93,19 @@ def check(require_native=False):
     assert len(enabled)==1+len(scene_paths)
     assert len(set(enabled))==len(enabled)
     assert set(enabled[1:])=={p.relative_to(ROOT).as_posix() for p in scene_paths}
-    assert len(lods)==59 and all(len(d['m_LODs'])==3 for d in lods)
-    assert all([l['screenRelativeHeight'] for l in d['m_LODs']]==[.22,.07,.0025] for d in lods)
+    assert len(lods)==59 and all(len(d['m_LODs'])==3 for _,_,d in lods)
+    # AarisBattleRoyaleHouseBaker saves a residential three-level profile for
+    # the homes identified by its durable receipt. Other original buildings
+    # retain the map-builder profile; neither profile is interchangeable.
+    authoring_path=ROOT/'Assets/AarisWorld/Generated/BattleRoyaleHomes/AuthoringManifest.json'
+    authored_houses=set()
+    if authoring_path.exists():
+        authored_houses={(h['scene'],h['name'])
+                         for h in json.loads(authoring_path.read_text())['houses']}
+    for scene,name,d in lods:
+        expected=[.11,.045,.008] if (scene,name) in authored_houses else [.22,.07,.0025]
+        actual=[level['screenRelativeHeight'] for level in d['m_LODs']]
+        assert actual==expected,(scene,name,'Building LOD profile changed',actual,expected)
     sky=next(d for c,i,n,d in documents(ROOT/'Assets/TerrainDemoScene_URP/Prefabs/Skybox/Materials/Sky.mat') if n=='Material')
     assert sky['m_Shader']['fileID']==106 and sky['m_ShaderKeywords']=='_SUNDISK_HIGH_QUALITY'
     sun=next(d for c,i,n,d in objects if n=='Light');assert sun['m_Enabled'] and 1<=sun['m_Intensity']<=1.5

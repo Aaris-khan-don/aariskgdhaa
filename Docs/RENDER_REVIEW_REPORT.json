@@ -25,8 +25,8 @@
   "geometry_textures_metadata_prefabs_and_scene_preserved": true,
   "native_pipeline_files": {
     "Assets/TerrainDemoScene_URP/Settings/URP/URP-HighQuality Pipeline Asset.asset": {
-      "sha256": "921a8aef9a5a76518ef1e493435ea22d08785b851eddc91725ebf44a97ce5ef5",
-      "size": 4357
+      "sha256": "622b33bd4dbe3c2ef1519098b0ba4f6046a14fd2b22cba8f98758b8b6f2eab4d",
+      "size": 4625
     },
     "Assets/TerrainDemoScene_URP/Settings/URP/Universal Render Pipeline Asset_Renderer.asset": {
       "sha256": "098dbcebe2ae9079433cab513ba7fe3f92eb929f84d576348307ffc9dc205224",
@@ -35,5 +35,33 @@
   },
   "unity_shader_compilation_tested": false,
   "unity_render_tested": false,
-  "android_device_tested": false
+  "android_device_tested": false,
+  "pipeline_identity_reconciliation": {
+    "reviewed_utc": "2026-11-30",
+    "reason": "The existing backup recovery advanced the saved URP schema without refreshing this checksum record.",
+    "recovered_in_commit": "3e03ad66963f18c1b72d36f1e9219829ff63e6b9",
+    "prior_reviewed_commit": "984e384b4a19e39b8f0ad5d46289c55747aa4b0e",
+    "prior_sha256": "921a8aef9a5a76518ef1e493435ea22d08785b851eddc91725ebf44a97ce5ef5",
+    "prior_size": 4357,
+    "prior_asset_version": 12,
+    "recovered_asset_version": 13,
+    "existing_serialized_settings_and_references_unchanged": true,
+    "msaa_preserved": 4,
+    "added_serialized_defaults": {
+      "m_ReflectionProbeAtlas": 1,
+      "m_PrefilterScreenSpaceIrradiance": 0,
+      "m_PrefilterBicubicLightmapSampling": 0,
+      "m_PrefilterReflectionProbeRotation": 0,
+      "m_PrefilterReflectionProbeBlending": 0,
+      "m_PrefilterReflectionProbeBoxProjection": 0,
+      "m_PrefilterReflectionProbeAtlas": 0
+    },
+    "unity_package": "com.unity.render-pipelines.universal 17.3.0",
+    "official_asset_source": "https://github.com/Unity-Technologies/Graphics/blob/6000.3/staging/Packages/com.unity.render-pipelines.universal/Runtime/Data/UniversalRenderPipelineAsset.cs",
+    "official_asset_source_blob": "db3d895755b8b26a443559c681371d4ae427957d",
+    "official_prefilter_source": "https://github.com/Unity-Technologies/Graphics/blob/6000.3/staging/Packages/com.unity.render-pipelines.universal/Runtime/Data/UniversalRenderPipelineAssetPrefiltering.cs",
+    "official_prefilter_source_blob": "814e25d750b775a928d94903827cb6c2ac1b1339",
+    "verification_scope": "Both exact LFS payloads were SHA-256 verified and parsed. All pre-existing fields except the two schema versions match; every added field matches the URP 17.3.0 source default. This records saved asset identity and makes no new Unity-render or Android-device claim.",
+    "pipeline_asset_modified_by_this_reconciliation": false
+  }
 }
