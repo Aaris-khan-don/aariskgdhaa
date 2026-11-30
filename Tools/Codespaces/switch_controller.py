@@ -66,7 +66,21 @@ CF_BROWSER_CALLBACK_RELEASES = {
 CD_COMPATIBLE_RESUME_RELEASES = {
     "583c261603e2a658b0749b0588948687d7621887",
     "44cf1258c233efc6c170fe712d5f54edb2cb4e74",
+    "bca452a808cc04260bea451f15d6ccf729e2dcec",
+    "b2e343a03991dad73ebc6700906b8fe1999a2bfc",
+    "ab57f7b3d4179176b56b3a51ff00f5e6837f8cc0",
 }
+HANDOVER_TERMINAL = {"READY", "FAILED", "ABORTED", "ROLLED_BACK", "ROLLBACK_FAILED",
+                     "RECONCILE_REQUIRED", "NOT_FOUND"}
+HANDOVER_PENDING = {"STAGED", "PREPARED", "DRAINING", "WAITING_FOR_NETWORK",
+                    "CUTOVER_REQUESTED", "VERIFYING_AGENT", "ROLLBACK_REQUESTED", "ROLLBACK_DRAINING"}
+HANDOVER_ERRORS = {"ACTIVE_CONFIGURATION_CHANGED", "COMMITTED_GENERATION_POINTER_MISMATCH",
+                   "JOB_COMPLETION_UNCONFIRMED", "LEGACY_BROKER_UPGRADE_REQUIRED",
+                   "READY_AGENT_NOT_RUNNING", "ACTIVE_TARGET_CHANGED", "BACKEND_RECONCILIATION_REQUIRED",
+                   "PREVIOUS_SESSION_EXPIRED", "TLS_CERTIFICATE_VERIFICATION_FAILED",
+                   "COMMIT_NOT_REQUESTED", "PROTOCOLCONFLICT", "PERMISSIONERROR",
+                   "OSERROR", "VALUEERROR", "RUNTIMEERROR", "ROLLBACK_OUTCOME_UNKNOWN",
+                   "ROLLBACK_AGENT_OWNERSHIP_MISMATCH", "AGENT_PID_OWNERSHIP_MISMATCH"}
 CF_EDGE_WAIT_SECONDS = 45
 CF_RETRYABLE_EDGE_STATUSES = (401, 404, 408, 429, 500, 502, 503, 504)
 CF_FAILURES = {
@@ -1287,22 +1301,55 @@ class Controller:
         return True
 
     def remote_transaction(self, action):
-        if action not in ("status", "commit", "abort", "resume", "rollback"):
+        if action not in ("status", "commit", "abort", "resume", "rollback", "inspect-abort"):
             raise ValueError(action)
         machine = self.op.get("machine", "")
         if not MACHINE_RE.fullmatch(machine):
             raise SetupError("EXACT_MACHINE_REQUIRED")
         arguments = ["--" + action, self.op["id"]]
-        if action != "status":
+        if action not in ("status", "inspect-abort"):
             arguments += ["--wait", "10" if action == "abort" else "180"]
             # Mutations print safe markers. Only the subsequent authoritative
             # status JSON is a receipt, including after a lost/mixed SSH reply.
         program = ("import os,pathlib,pwd,subprocess,sys\n"
                    "home=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)\n"
                    "script=str(home/'.local/share/aaris-turbo/transaction_install.py')\n")
-        if action != "status":
-            program += "subprocess.run([sys.executable,script]+" + repr(arguments) + ",check=False)\n"
-        program += "os.execv(sys.executable,[sys.executable,script,'--status'," + repr(self.op["id"]) + "])\n"
+        if action == "inspect-abort":
+            # Old installed supervisors intentionally never spawn from a
+            # terminal RECONCILE_REQUIRED receipt. Inspect the exact journal
+            # and authenticated backend under the existing install lock. Do
+            # not change either state, pointers, dispatch flags or credentials.
+            program += (
+                "import json,runpy\n"
+                "tx=" + repr(self.op["id"]) + "\n"
+                "machine=" + repr(machine) + "\n"
+                "result={'transaction_id':tx,'state':'RECONCILE_REQUIRED','abort_verified':False}\n"
+                "try:\n"
+                " m=runpy.run_path(script); layout=m['Layout']()\n"
+                " with m['lock'](layout.install_lock):\n"
+                "  directory=layout.transaction(tx); local=m['load_json'](directory/'state.json')\n"
+                "  candidate=layout.generations/tx; supervisor=directory/'supervisor.json'\n"
+                "  if (local.get('transaction_id')==tx and local.get('machine')==machine\n"
+                "      and local.get('state') in ('RECONCILE_REQUIRED','FAILED','ABORTED')\n"
+                "      and pathlib.Path(local.get('candidate',''))==candidate\n"
+                "      and layout.current()!=candidate and layout.fingerprint()==local.get('previous_fingerprint')\n"
+                "      and not (supervisor.exists() and m['same_process'](m['load_json'](supervisor)))):\n"
+                "   active=layout.active_agent()\n"
+                "   if not active or str(candidate/'agent.py') not in active['argv']:\n"
+                "    backend=m['bridge_for'](candidate,m['agent_module'](candidate)).transaction(tx,'status')\n"
+                "    if (backend.get('transaction_id')==tx and backend.get('machine')==machine\n"
+                "        and backend.get('state')=='aborted' and backend.get('generation')==local.get('generation')\n"
+                "        and backend.get('active_generation')==local.get('generation',0)-1\n"
+                "        and backend.get('selected') is False):\n"
+                "     result.update(state='ABORTED',abort_verified=True)\n"
+                "except Exception:\n"
+                " pass\n"
+                "print(json.dumps(result,sort_keys=True))\n"
+            )
+        else:
+            if action != "status":
+                program += "subprocess.run([sys.executable,script]+" + repr(arguments) + ",check=False)\n"
+            program += "os.execv(sys.executable,[sys.executable,script,'--status'," + repr(self.op["id"]) + "])\n"
         cmd = "python3 -c " + shlex.quote(program)
         rc, output = self.gh(["codespace", "ssh", "-c", machine, "--", cmd], self.hosting_profile(), check=False,
                              **({"transport_limit": 45} if action == "abort" else {}))
@@ -1318,19 +1365,49 @@ class Controller:
     def commit_agent(self):
         if self.op.get("agent_ready"):
             return
-        self.op["commit_requested"] = True
-        self.save()
-        status = self.remote_transaction("commit")
-        while status.get("state", status.get("phase")) not in ("READY", "FAILED", "ABORTED", "ROLLED_BACK", "ROLLBACK_FAILED", "RECONCILE_REQUIRED", "NOT_FOUND"):
+        self.phase("AGENT_COMMIT_RECONCILE", "सहेजे हुए agent handover की पुष्टि हो रही है")
+        if self.op.get("commit_requested"):
+            # Lost SSH responses must be reconciled before another mutation.
+            status = self.remote_transaction("status")
+            state = status.get("state", status.get("phase"))
+            if state in ("PREPARED", "STAGED"):
+                # The prior phone receipt may precede the remote request.
+                status = self.remote_transaction("commit")
+            elif state in HANDOVER_PENDING - {"ROLLBACK_REQUESTED", "ROLLBACK_DRAINING"}:
+                status = self.remote_transaction("resume")
+        else:
+            self.op["commit_requested"] = True
+            self.save()
+            status = self.remote_transaction("commit")
+        deadline = time.monotonic() + 180
+        while status.get("state", status.get("phase")) in HANDOVER_PENDING:
+            if time.monotonic() >= deadline:
+                raise SetupError("AGENT_HANDOVER_STILL_PENDING", rc=75)
             self.reporter.note("⏳ चल रहे काम के बाद agent handover पूरा होगा।")
             time.sleep(5)
             status = self.remote_transaction("status")
-        if status.get("state", status.get("phase")) != "READY":
-            if status.get("state") in ("ROLLED_BACK", "ABORTED"):
+        state = status.get("state", status.get("phase"))
+        if state != "READY":
+            error = status.get("error")
+            self.op["handover_state"] = state if state in HANDOVER_TERMINAL else "UNKNOWN"
+            self.op["handover_error"] = error if error in HANDOVER_ERRORS else None
+            if state in ("RECONCILE_REQUIRED", "FAILED") and self.op.get("command") == "codespace":
+                proof = self.remote_transaction("inspect-abort")
+                if proof.get("state") == "ABORTED" and proof.get("abort_verified") is True:
+                    state = "ABORTED"
+                    self.op["handover_state"] = state
+            if state in ("ROLLED_BACK", "ABORTED"):
                 self.op["status"] = "CANCELLED"
+                self.cleanup_secret()
                 self.save()
-            raise SetupError("AGENT_HANDOVER_NOT_COMMITTED")
+                raise SetupError("AGENT_HANDOVER_ABORTED_RETRY_SAFE")
+            self.op["status"] = "RECONCILE_REQUIRED"
+            self.save()
+            raise SetupError("AGENT_HANDOVER_NOT_COMMITTED_" + self.op["handover_state"]
+                             + ("_" + self.op["handover_error"] if self.op["handover_error"] else ""))
         self.op["agent_ready"] = True
+        self.op["handover_state"] = "READY"
+        self.op.pop("handover_error", None)
         self.op["agent_verified_at"] = int(time.time())
         self.phase("AGENT_READY", "Cloudflare terminal तैयार है। इसी Codespace पर commands चल सकती हैं", passed=True)
 
@@ -1742,6 +1819,10 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
                 "handover_verified": terminal_op.get("agent_ready") is True,
                 "verified_at": terminal_op.get("agent_verified_at"),
             }
+        if op.get("command") == "codespace" and not op.get("agent_ready"):
+            result["pending_handover"] = {k: op.get(k) for k in (
+                "machine", "phase", "status", "last_error", "handover_state", "handover_error")}
+            result["pending_handover"]["matches_selected"] = bool(selected and op.get("machine") == selected["machine"])
         if remote and op.get("provision_installed"):
             try:
                 result["provision"] = self.provision("status")
@@ -1863,7 +1944,22 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
         if command == "cf":
             self.do_cf()
         else:
-            self.do_codespace()
+            try:
+                self.do_codespace()
+            except SetupError as exc:
+                # At most one new transaction, never a new Codespace. Only a
+                # verified aborted/rolled-back predecessor may be retired.
+                if (not resume or exc.code != "AGENT_HANDOVER_ABORTED_RETRY_SAFE"
+                        or self.op.get("status") != "CANCELLED"
+                        or not self.read_codespace_selection("codespace_selected")):
+                    raise
+                self.reporter.note("पुराना handover सुरक्षित रूप से समाप्त है। सेव किए हुए Codespace पर एक नया handover प्रयास होगा।")
+                self.load_operation(command, resume=True)
+                self.resume_pinned_runtime(command, True)
+                if "source_sha" not in self.op:
+                    self.op["source_sha"] = self.installed_sha()
+                    self.save()
+                self.do_codespace()
 
 
 def main(argv=None):
