@@ -2,6 +2,12 @@
 
 Repository: sundamunda299-rok/Unity-Game-Aris. Branch: main. Repository ID: 1476186335. Owner ID: 362433507. The repository is public. Keep credentials, Unity license files, Hub state, and private content off GitHub.
 
+## Codespace power control (current)
+
+- Follow [Docs/CODESPACE_POWER_CONTROL.md](Docs/CODESPACE_POWER_CONTROL.md) for owner-only power actions independent of the live terminal agent. The GitHub Actions workflow uses the existing Termux-published CODESPACE_PAT and AARIS_BROKER_URL, never a second credential vault.
+- Rediscover the exact active machine and current Worker through the Cloudflare management connector. Send only SHA-256 selectors of that broker origin and exact machine in an owner-created AARIS POWER STATUS, AARIS POWER START or AARIS POWER STOP issue as documented. Read the actual result; do not guess or reuse a historical target. Account switches are committed by CD --resume at SAVE_CONNECTION.
+- Stop only after explicit owner authorization, saved work and private queue/idle checks. Start only the selected machine; verify its heartbeat and bounded pwd after GitHub reports Available. If the agent session expired, use the existing signed bootstrap. Never create/delete/rebuild/reset a machine as a power-control fallback.
+
 ## 2026-11-29: CURRENT TERMUX ACCOUNT SELECTION
 
 - Install or update the current Termux shortcuts with `Tools/Codespaces/install_termux_commands.sh`. See the [operating guide](Docs/TERMUX_ACCOUNT_SWITCH.md) for the install block. **CF** switches Cloudflare, **CD** selects the hosting GitHub account and its Codespace, and **MAIN** selects or verifies the game-source repository. **CD --resume** begins or resumes the later agent and project setup.
