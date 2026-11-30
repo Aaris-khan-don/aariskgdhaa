@@ -126,7 +126,8 @@ namespace Aaris.MapReview
         private Transform proneLeftHandBone, proneRightHandBone;
         private Transform balanceSpineBone, locomotionHipsBone;
         private Transform stanceNeckBone;
-        private Transform leftForearmBone, rightForearmBone, leftMiddleBone, rightMiddleBone;
+        private Transform leftUpperArmBone, leftForearmBone, leftMiddleBone, leftToeBone;
+        private Transform rightUpperArmBone, rightForearmBone, rightMiddleBone, rightToeBone;
         private const float ProneChestCorrectionMaxDegrees = 24f;
         private const float ProneHeadColliderInset = 0.10f;
         // The imported soldier's animated standing bounds are shorter than
@@ -164,8 +165,10 @@ namespace Aaris.MapReview
         // The TacticalSoldier's real boot sole sits 4–5 cm deeper below the
         // ankle pivot than the fallback shoe on the same flat runway.
         private const float TacticalUprightAnkleClearanceMetres = 0.119f;
-        private float UprightAnkleClearance => tacticalSoldierLoaded
-            ? TacticalUprightAnkleClearanceMetres : UprightAnkleClearanceMetres;
+        private float UprightAnkleClearance(float planarSpeed) => tacticalSoldierLoaded
+            ? Mathf.Lerp(TacticalUprightAnkleClearanceMetres, 0.093f,
+                Mathf.InverseLerp(.18f, 1.55f, planarSpeed))
+            : UprightAnkleClearanceMetres;
         private const float PlantedAnkleMetres = 0.13f;
         private const float ProneAnkleClearanceMetres = 0.105f;
         private Vector3 restingLocalPosition;
@@ -372,6 +375,10 @@ namespace Aaris.MapReview
             if (tacticalSoldierLoaded)
             {
                 stanceNeckBone = animator.GetBoneTransform(HumanBodyBones.Neck);
+                leftUpperArmBone = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+                rightUpperArmBone = punchArm;
+                leftToeBone = animator.GetBoneTransform(HumanBodyBones.LeftToes);
+                rightToeBone = animator.GetBoneTransform(HumanBodyBones.RightToes);
                 leftForearmBone = animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
                 rightForearmBone = animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
                 leftMiddleBone = animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
@@ -1821,7 +1828,7 @@ namespace Aaris.MapReview
             float supportY = coarseSupport.foot == foot &&
                 coarseSupport.footPosition.Equals(sampleWorld)
                 ? coarseSupport.height
-                : SupportedAnkleY(foot, UprightAnkleClearance,
+                : SupportedAnkleY(foot, UprightAnkleClearance(planarSpeed),
                     out supportNormal, sampleWorld);
             if (float.IsNaN(supportY))
             {
@@ -2234,7 +2241,7 @@ namespace Aaris.MapReview
                 Transform stanceFoot = leftFootBone.position.y <= rightFootBone.position.y
                     ? leftFootBone : rightFootBone;
                 float supportY = SupportedAnkleY(stanceFoot,
-                    UprightAnkleClearance, out Vector3 supportNormal);
+                    UprightAnkleClearance(planar), out Vector3 supportNormal);
                 coarseSupport = new AnkleSupportSample
                 {
                     foot = stanceFoot, footPosition = stanceFoot.position,
@@ -2459,7 +2466,7 @@ namespace Aaris.MapReview
                 // that offset along with the stance so changing solvers is smooth.
                 float clearanceBlend = Mathf.SmoothStep(0f, 1f,
                     Mathf.InverseLerp(0.17f, 0.90f, lowPose));
-                float ankleClearance = Mathf.Lerp(UprightAnkleClearance,
+                float ankleClearance = Mathf.Lerp(UprightAnkleClearance(planar),
                     lowClearance, clearanceBlend);
                 // Crouch knees face forward and stay above the shoe; extended
                 // prone retains the authored near-ground knee plane once feet align.
@@ -2662,10 +2669,21 @@ namespace Aaris.MapReview
                     planar, yawRate, ankleRigWeight, transitioningLowStance,
                     currentYaw, ref rightPlantYaw,
                     ref rightLowPlantLocked, ref rightLowPlantWorld);
+                // The static crouch clip tips one boot farther downward.
+                // Account for its animated ankle-to-toe drop while keeping
+                // the same two support rays and the full walking toe-off.
+                float toeSupportWeight = tacticalSoldierLoaded
+                    ? (1f - Mathf.InverseLerp(.12f, .7f, planar)) *
+                      Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.13f, .75f, crouchRigWeight))
+                    : 0f;
+                float leftClearance = ankleClearance +
+                    CrouchToeClearance(leftFootBone, leftToeBone, toeSupportWeight);
+                float rightClearance = ankleClearance +
+                    CrouchToeClearance(rightFootBone, rightToeBone, toeSupportWeight);
                 float leftAnkleY = SupportedAnkleY(leftFootBone,
-                    ankleClearance, out Vector3 leftSupportNormal, leftFootGoal);
+                    leftClearance, out Vector3 leftSupportNormal, leftFootGoal);
                 float rightAnkleY = SupportedAnkleY(rightFootBone,
-                    ankleClearance, out Vector3 rightSupportNormal, rightFootGoal);
+                    rightClearance, out Vector3 rightSupportNormal, rightFootGoal);
                 if (!float.IsNaN(leftAnkleY))
                     PlantCrouchLeg(leftThigh, leftShin, leftFootBone,
                         leftAnkleY, kneeForward, ankleRigWeight,
@@ -3126,7 +3144,8 @@ namespace Aaris.MapReview
                 float lean = ForwardPitch(torso);
                 float target = Mathf.Lerp(4f, 11f, speedShare);
                 float comfortable = Mathf.Clamp(lean, target - 2f, target + 3f);
-                float pitchCorrection = Mathf.Clamp((comfortable - lean) * lever, -18f, 48f) *
+                float maxPitch = Mathf.Lerp(64f, 48f, stillness);
+                float pitchCorrection = Mathf.Clamp((comfortable - lean) * lever, -18f, maxPitch) *
                     standingShare;
                 balanceSpineBone.rotation = Quaternion.AngleAxis(pitchCorrection, right) *
                     balanceSpineBone.rotation;
@@ -3136,9 +3155,9 @@ namespace Aaris.MapReview
             {
                 Vector3 headOffset = proneHeadBone.position - stanceNeckBone.position;
                 float headPitch = ForwardPitch(headOffset);
-                float forwardLimit = Mathf.Lerp(19f, 49f, crouchAmount);
+                float forwardLimit = Mathf.Lerp(Mathf.Lerp(11f, 22f, speedShare), 46f, crouchAmount);
                 float headCorrection = Mathf.Clamp(Mathf.Clamp(headPitch, -7f, forwardLimit) -
-                    headPitch, -36f, 15f);
+                    headPitch, -50f, 15f);
                 Quaternion neckTilt = Quaternion.AngleAxis(headCorrection, right);
                 // A low stance can already be at its visual headroom limit.
                 // The corrected neck must fit under the same capsule ceiling.
@@ -3155,6 +3174,14 @@ namespace Aaris.MapReview
                 stanceNeckBone.rotation = neckTilt * stanceNeckBone.rotation;
             }
 
+            float armRest = stillness * Mathf.SmoothStep(0f, 1f,
+                Mathf.InverseLerp(.56f, .99f, standingShare));
+            if (armRest > .001f)
+            {
+                RelaxRestArm(leftUpperArmBone, leftForearmBone, proneLeftHandBone, -right, armRest);
+                RelaxRestArm(rightUpperArmBone, rightForearmBone, proneRightHandBone, right, armRest);
+            }
+
             // Shortest-arc correction preserves palm roll and finger curl.
             // Severe retargeting bends also occur in the walking and run clips.
             float neutralLimit = Mathf.Lerp(32f, 17f, stillness);
@@ -3162,6 +3189,31 @@ namespace Aaris.MapReview
                 (1f - Mathf.InverseLerp(0f, .08f, proneAmount));
             RelaxWrist(leftForearmBone, proneLeftHandBone, leftMiddleBone, neutralLimit, wristWeight);
             RelaxWrist(rightForearmBone, proneRightHandBone, rightMiddleBone, neutralLimit, wristWeight);
+        }
+
+        private static float CrouchToeClearance(Transform ankle, Transform toe, float weight)
+        {
+            if (weight <= .001f || ankle == null || toe == null) return 0f;
+            return Mathf.Clamp(ankle.position.y - toe.position.y - .048f, 0f, .060f) * weight;
+        }
+
+        private void RelaxRestArm(Transform upper, Transform forearm, Transform wrist,
+            Vector3 outward, float weight)
+        {
+            if (upper == null || forearm == null || wrist == null) return;
+            Vector3 upperTarget = -transform.up + outward * .13f + transform.forward * .045f;
+            Vector3 forearmTarget = -transform.up + outward * .07f + transform.forward * .20f;
+            EaseBoneDirection(upper, forearm, upperTarget, 29f * weight);
+            EaseBoneDirection(forearm, wrist, forearmTarget, 30f * weight);
+        }
+
+        private static void EaseBoneDirection(Transform bone, Transform child,
+            Vector3 desired, float maxAngle)
+        {
+            Vector3 direction = child.position - bone.position;
+            if (direction.sqrMagnitude < .0001f) return;
+            Quaternion delta = Quaternion.FromToRotation(direction, desired);
+            bone.rotation = Quaternion.RotateTowards(Quaternion.identity, delta, maxAngle) * bone.rotation;
         }
 
         private float ForwardPitch(Vector3 boneSpan)

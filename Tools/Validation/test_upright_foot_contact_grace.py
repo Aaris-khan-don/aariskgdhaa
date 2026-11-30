@@ -25,7 +25,7 @@ assert "(deliberateJump ||" in airborne
 start = visual.index("private void PlantUprightContact(")
 end = visual.index("private void AlignFootToSupport(", start)
 plant = visual[start:end]
-assert "SupportedAnkleY(foot, UprightAnkleClearance," in plant
+assert "SupportedAnkleY(foot, UprightAnkleClearance(planarSpeed)," in plant
 assert "out supportNormal, sampleWorld);" in plant
 assert "if (float.IsNaN(supportY))" in plant
 assert "plantLocked = false;" in plant

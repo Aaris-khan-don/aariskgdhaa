@@ -36,7 +36,8 @@ Aaris modified the geometry and atlas, including original scalp and iris edits.
 - reduced the protective pads and pouch geometry for the mobile draw budget
 
 Midnight Vanguard revision:
-- Regraded the existing uniform atlas to a slate-blue and graphite base.
-- Authored the outer coat geometry, fabric atlases, stitching and crest for
-  Aaris. The coat uses the original rig and replaces the bulky waist pouches
-  in its silhouette. The original character and skin attribution above applies.
+- Regraded the uniform and pad atlases; the boot and glove UV regions
+  use a separate graphite finish.
+- Authored the coat, inner chest panel, fabric atlases, stitching and crest
+  for Aaris. The new layers share the original humanoid rig. The character
+  and skin attribution above applies.

@@ -58,10 +58,10 @@ namespace Aaris.MapReview
                 return;
             }
 
-            // The original row of bulky waist pouches occupies the new coat
-            // panel volume. The uniform, protective pads and inner plate stay visible.
+            // The tailored inner chest panel and waist replace these
+            // original layers. The body, pads and head use the existing skin.
             foreach (var renderer in animator.GetComponentsInChildren<SkinnedMeshRenderer>())
-                if (renderer.name == "TacticalPouches")
+                if (renderer.name == "TacticalPouches" || renderer.name == "PlateCarrier")
                     renderer.enabled = false;
         }
 
@@ -102,7 +102,7 @@ namespace Aaris.MapReview
             Transform rk = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
             if (lk != null && rk != null)
                 knee = actor.InverseTransformPoint((lk.position + rk.position) * .5f).y;
-            tailLength = Mathf.Clamp(waist - knee + .035f, .46f, .60f);
+            tailLength = Mathf.Clamp(waist - knee - .065f, .34f, .46f);
             Vector3 waistCentre = new Vector3(hp.x, waist, hp.z);
             Quaternion bindRotation = actor.rotation;
             leftTail = MakeBone("Coat Tail L", World(waistCentre + new Vector3(-.085f, 0f, -.025f)), bindRotation);
@@ -174,15 +174,15 @@ namespace Aaris.MapReview
             Transform head = animator.GetBoneTransform(HumanBodyBones.Head);
             float headY = head != null ? actor.InverseTransformPoint(head.position).y : np.y + .15f;
             Vector3 collarTop = collarBase + Vector3.up *
-                Mathf.Clamp(headY - collarBase.y - .04f, .05f, .105f);
+                Mathf.Clamp(headY - collarBase.y - .050f, .041f, .077f);
             for (int s = 0; s < 16; s++)
             {
                 float a = Mathf.Lerp(46f, 314f, s / 16f), b = Mathf.Lerp(46f, 314f, (s + 1) / 16f);
-                mesh.ShellQuad(collarBase, .103f, .109f, collarTop, .121f, .114f,
+                mesh.ShellQuad(collarBase, .103f, .109f, collarTop, .116f, .110f,
                     a, b, Weight(Chest, Neck, .7f), Weight(Neck),
                     s == 0 || s == 15 ? Crimson : Obsidian);
-                mesh.ShellQuad(collarTop - Vector3.up * .006f, .122f, .115f,
-                    collarTop, .122f, .115f, a, b, Weight(Neck), Weight(Neck), Silver);
+                mesh.ShellQuad(collarTop - Vector3.up * .006f, .117f, .111f,
+                    collarTop, .117f, .111f, a, b, Weight(Neck), Weight(Neck), Silver);
             }
 
             // Belt is one narrow continuous part of the same skinned mesh.
@@ -196,6 +196,7 @@ namespace Aaris.MapReview
             mesh.PlateLocal(waistCentre + new Vector3(0f, .050f, .156f), .074f, .039f, Weight(Hips), Silver);
             mesh.PlateLocal(waistCentre + new Vector3(0f, .050f, .158f), .040f, .020f, Weight(Hips), Obsidian);
 
+            BuildChestPanel(mesh, waistCentre, cp, shoulder);
             BuildCuff(mesh, LeftForearm, LeftHand);
             BuildCuff(mesh, RightForearm, RightHand);
             BuildTail(mesh, waistCentre, true);
@@ -278,13 +279,14 @@ namespace Aaris.MapReview
             float front = Mathf.Lerp(28f, 40f, v);
             float back = Mathf.Lerp(175f, 167f, v);
             float angle = Mathf.Lerp(front, back, u) * Mathf.Deg2Rad;
-            float rx = Mathf.Lerp(.205f, .257f, v), rz = Mathf.Lerp(.146f, .191f, v);
+            float rx = Mathf.Lerp(.208f, .236f, v), rz = Mathf.Lerp(.148f, .173f, v);
             // Three broad, quiet folds provide cloth depth at gameplay scale;
             // no high-frequency geometry and no runtime vertex work.
-            float fold = Mathf.Sin(u * Mathf.PI * 6f) * .009f * v;
+            float fold = Mathf.Sin(u * Mathf.PI * 6f) * .014f * v;
             float x = Mathf.Sin(angle) * (rx + fold) * (left ? -1f : 1f);
             float z = Mathf.Cos(angle) * (rz + fold);
-            float hemSweep = Mathf.Sin(u * Mathf.PI) * .025f * v * v;
+            float raisedEdge = Mathf.Abs(2f * u - 1f);
+            float hemSweep = (.018f + .068f * raisedEdge * raisedEdge) * v * v;
             return centre + new Vector3(x, -tailLength * v + hemSweep, z);
         }
 
@@ -305,6 +307,31 @@ namespace Aaris.MapReview
             if (v <= .001f) return Weight(Hips);
             if (v < .4f) return Weight(Hips, root, Mathf.Clamp01(v / .28f));
             return Weight(root, tip, Mathf.SmoothStep(0f, 1f, (v - .4f) / .6f));
+        }
+
+        void BuildChestPanel(Tailoring mesh, Vector3 waist, Vector3 chestPosition, float shoulder)
+        {
+            float bottom = waist.y + .068f;
+            float top = Mathf.Lerp(waist.y, shoulder, .74f);
+            float depth = chestPosition.z + .172f;
+            Vector3 a = new Vector3(waist.x - .103f, bottom, depth);
+            Vector3 b = new Vector3(waist.x + .103f, bottom, depth);
+            Vector3 c = new Vector3(chestPosition.x + .121f, top, depth + .021f);
+            Vector3 d = new Vector3(chestPosition.x - .121f, top, depth + .021f);
+            BoneWeight lower = Weight(Hips, Spine, .42f);
+            BoneWeight upper = Weight(Chest);
+            mesh.QuadLocal(a, b, c, d, lower, lower, upper, upper, Obsidian);
+            for (int row = 1; row <= 4; row++)
+            {
+                float share = row / 5f;
+                Vector3 left = Vector3.Lerp(a, d, share) + Vector3.right * .022f;
+                Vector3 right = Vector3.Lerp(b, c, share) - Vector3.right * .022f;
+                left.z += .005f;
+                right.z += .005f;
+                BoneWeight panelWeight = Weight(Spine, Chest, share);
+                mesh.RibbonLocal(left, right, .011f, panelWeight, panelWeight, Leather);
+            }
+            mesh.RibbonLocal(d, c, .006f, upper, upper, Gold);
         }
 
         void BuildCuff(Tailoring mesh, int forearm, int hand)
@@ -388,18 +415,18 @@ namespace Aaris.MapReview
             // the coat performs no raycasts, cloth collisions or physics work.
             if (leftFoot != null && rightFoot != null && controller != null && controller.isGrounded)
             {
-                float floor = Mathf.Min(leftFoot.position.y, rightFoot.position.y) - .075f;
-                // In prone the front arc rotates toward the floor. Reserve its
-                // radial depth as well as the hem clearance, not just length.
-                float radialClearance = .17f * Mathf.Clamp01(crouchBlend + proneBlend);
-                float available = Mathf.Min(leftPosition.y, rightPosition.y) - floor - .10f - radialClearance;
+                float floor = Mathf.Min(leftFoot.position.y, rightFoot.position.y) - .115f;
+                // The low-cut panels keep a visible downward drape in crouch.
+                // Reserve more thickness when the body lies on the ground.
+                float radialClearance = .035f * crouchBlend + .14f * proneBlend;
+                float available = Mathf.Min(leftPosition.y, rightPosition.y) - floor - .058f - radialClearance;
                 float minTilt = Mathf.Acos(Mathf.Clamp01(available / Mathf.Max(.1f, tailLength))) * Mathf.Rad2Deg;
                 if (minTilt > 1f)
                 {
                     Vector3 clearUp = Quaternion.AngleAxis(minTilt, actor.right) * actor.up;
                     if (Vector3.Dot(clearUp, actor.forward) < 0f)
                         clearUp = Quaternion.AngleAxis(-minTilt, actor.right) * actor.up;
-                    up = Vector3.Slerp(up, clearUp, Mathf.Clamp01(crouchBlend + proneBlend));
+                    up = Vector3.Slerp(up, clearUp, Mathf.Clamp01(crouchBlend * .78f + proneBlend));
                 }
             }
             Vector3 forward = Vector3.Cross(actor.right, up).normalized;
@@ -413,9 +440,10 @@ namespace Aaris.MapReview
                 frame * Quaternion.Euler(trail + gait, turnLag * lowDamping, -2f + breeze));
             rightTail.SetPositionAndRotation(rightPosition,
                 frame * Quaternion.Euler(trail - gait, turnLag * lowDamping, 2f + breeze));
-            leftTip.localRotation = Quaternion.Euler((3f + speedBlend * 8f + breeze * 2f) * lowDamping,
+            float hemDrape = 3f + speedBlend * 8f - crouchBlend * 20f;
+            leftTip.localRotation = Quaternion.Euler((hemDrape + breeze * 2f) * lowDamping,
                 turnLag * .33f * lowDamping, -1f + gait * .5f);
-            rightTip.localRotation = Quaternion.Euler((3f + speedBlend * 8f - breeze * 2f) * lowDamping,
+            rightTip.localRotation = Quaternion.Euler((hemDrape - breeze * 2f) * lowDamping,
                 turnLag * .33f * lowDamping, 1f - gait * .5f);
         }
 

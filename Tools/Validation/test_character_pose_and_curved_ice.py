@@ -233,12 +233,12 @@ upright_solve = visual.split('private void PlantUprightContact(', 1)[1].split(
     'private void AlignFootToSupport(', 1
 )[0]
 assert 'coarseSupport.footPosition.Equals(sampleWorld)' in upright_solve
-assert ': SupportedAnkleY(foot, UprightAnkleClearance,' in upright_solve
+assert ': SupportedAnkleY(foot, UprightAnkleClearance(planarSpeed),' in upright_solve
 assert 'out supportNormal, sampleWorld);' in upright_solve
 assert upright_solve.index('sampleWorld += Vector3.ClampMagnitude') < upright_solve.index(
     'float supportY = coarseSupport.foot == foot'
 )
-assert 'UprightAnkleClearance, out Vector3 supportNormal);' in visual
+assert 'UprightAnkleClearance(planar), out Vector3 supportNormal);' in visual
 assert 'supportNormal' in visual
 assert 'Mathf.InverseLerp(0.025f, 0.14f, gap)' in visual
 assert 'Mathf.Lerp(0.95f, 0.62f,' in visual
@@ -722,8 +722,8 @@ assert 'float proneShare = proneRigWeight / Mathf.Max(totalRigWeight, 0.0001f);'
 assert 'Mathf.Lerp(PlantedAnkleMetres,' in visual
 assert 'float leftAnkleY = SupportedAnkleY(leftFootBone,' in visual
 assert 'float rightAnkleY = SupportedAnkleY(rightFootBone,' in visual
-assert 'ankleClearance, out Vector3 leftSupportNormal, leftFootGoal);' in visual
-assert 'ankleClearance, out Vector3 rightSupportNormal, rightFootGoal);' in visual
+assert 'leftClearance, out Vector3 leftSupportNormal, leftFootGoal);' in visual
+assert 'rightClearance, out Vector3 rightSupportNormal, rightFootGoal);' in visual
 for authored in (False, True):
     for i in range(11):
         for j in range(11):

@@ -7,7 +7,7 @@ Material:
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_Name: AarisMidnightCoat
+  m_Name: Aaris Vanguard Coat
   m_Shader: {fileID: 4800000, guid: 7c1250a80a8c49bbbc05ca030a9dd635, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
