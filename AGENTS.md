@@ -28,6 +28,22 @@ project SHA, repository, machine, credentials and preservation journal intact.
 The normal launch/operation locks reconcile active work. Never overwrite a
 legacy immutable helper to make an update appear compatible.
 
+Live recovery completed on the same selected Codespace at 2026-11-30 22:43
+IST using reviewed runtime `3bb8460746b4595861243f44a15cba7a6de793be`
+([PR #35](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/35)).
+The original pinned project revision `15778c0041a98cdcbafe1382bdbd5fbaa9122bd1`
+remained unchanged in the operation. The authoritative result was `COMPLETE`,
+with Editor, source, authentication, license and `ready_to_open` all true.
+All 1,563 LFS payloads (4,286,003,979 bytes) passed size/SHA256 verification;
+`lfs_download_bytes=0` and `lfs_hydration_bytes=0`. The checkout was clean,
+all 17 pre-existing hook files retained their bytes/modes, and all six legacy
+helper files retained their original hashes. The initial terminal `pwd` and
+final verification commands completed with exit 0 through the new connection.
+This proves existing setup recovery; it does not establish a new Unity scene
+import, C# or shader compilation result, Android build or measured game FPS.
+The phone's earlier printed pause remains historical; `CD --status` can read
+the saved remote result without starting another provision run.
+
 ## Cloudflare post-deployment verification recovery — 2026-11-30
 
 The owner connected a second Cloudflare profile and requested that profile for
