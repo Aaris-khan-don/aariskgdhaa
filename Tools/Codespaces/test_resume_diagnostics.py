@@ -20,6 +20,8 @@ class TestResumeDiagnostics(unittest.TestCase):
             path.chmod(0o644)
             self.assertEqual(subject.verified_source(path, digest, private=False), b"reviewed source\n")
             path.chmod(0o664)
+            self.assertEqual(subject.verified_source(path, digest, private=False), b"reviewed source\n")
+            path.chmod(0o666)
             with self.assertRaises(subject.ResumeRefusal) as caught:
                 subject.verified_source(path, digest, private=False)
             self.assertEqual(caught.exception.code, "AGENT_SESSION_UNSAFE_STARTUP_SOURCE_PERMISSIONS")

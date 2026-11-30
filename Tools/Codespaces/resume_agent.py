@@ -81,7 +81,7 @@ def private_directory(path, home, context="PRIVATE_LAYOUT"):
 
 
 def read_file(path, *, private=True, limit=512 * 1024, context="SESSION_FILE"):
-    """No symlinks, special files, broad permissions, or unbounded reads."""
+    """Private storage stays owner-only; public hash anchors may be shared."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
@@ -90,7 +90,11 @@ def read_file(path, *, private=True, limit=512 * 1024, context="SESSION_FILE"):
         raise unsafe(context, "SYMLINK_OR_TYPE" if exc.errno == errno.ELOOP else "OPEN_DENIED") from None
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
-        forbidden = 0o077 if private else 0o022
+        # The sole public caller reads the checkout's startup hook only as an
+        # exact-SHA anchor; it never executes these bytes. Shared checkouts can
+        # legitimately be group-writable. Installed code and credentials keep
+        # the original owner-only mask; world-writable anchors still fail.
+        forbidden = 0o077 if private else 0o002
         validate_stat(info, context, forbidden, limit=limit)
         content = stream.read(limit + 1)
         if len(content) > limit:
