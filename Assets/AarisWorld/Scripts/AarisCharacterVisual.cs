@@ -128,6 +128,7 @@ namespace Aaris.MapReview
         private Transform stanceNeckBone;
         private Transform leftUpperArmBone, leftForearmBone, leftMiddleBone, leftToeBone;
         private Transform rightUpperArmBone, rightForearmBone, rightMiddleBone, rightToeBone;
+        private Transform leftIndexBone, leftLittleBone, rightIndexBone, rightLittleBone;
         private const float ProneChestCorrectionMaxDegrees = 24f;
         private const float ProneHeadColliderInset = 0.10f;
         // The imported soldier's animated standing bounds are shorter than
@@ -383,6 +384,10 @@ namespace Aaris.MapReview
                 rightForearmBone = animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
                 leftMiddleBone = animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
                 rightMiddleBone = animator.GetBoneTransform(HumanBodyBones.RightMiddleProximal);
+                leftIndexBone = animator.GetBoneTransform(HumanBodyBones.LeftIndexProximal);
+                leftLittleBone = animator.GetBoneTransform(HumanBodyBones.LeftLittleProximal);
+                rightIndexBone = animator.GetBoneTransform(HumanBodyBones.RightIndexProximal);
+                rightLittleBone = animator.GetBoneTransform(HumanBodyBones.RightLittleProximal);
                 AarisVanguardCoat.Attach(animator, transform);
             }
             // Hide the saved player only after a candidate has a usable
@@ -3215,13 +3220,19 @@ namespace Aaris.MapReview
                     right, -swing, speedShare, gaitArmShare);
             }
 
-            // Shortest-arc correction preserves palm roll and finger curl.
-            // Severe retargeting bends also occur in the walking and run clips.
-            float neutralLimit = Mathf.Lerp(32f, 17f, stillness);
-            float wristWeight = Mathf.Lerp(.90f, .94f, stillness) *
+            // Bend and roll are independent, and both leave the finger curl intact.
+            float neutralLimit = Mathf.Lerp(Mathf.Lerp(32f, 26f, gaitArmShare), 17f, stillness);
+            float wristWeight = Mathf.Lerp(Mathf.Lerp(.90f, .96f, gaitArmShare), .94f, stillness) *
                 (1f - Mathf.InverseLerp(0f, .08f, proneAmount));
             RelaxWrist(leftForearmBone, proneLeftHandBone, leftMiddleBone, neutralLimit, wristWeight);
             RelaxWrist(rightForearmBone, proneRightHandBone, rightMiddleBone, neutralLimit, wristWeight);
+            if (gaitArmShare > .001f)
+            {
+                RollGaitPalm(proneLeftHandBone, leftMiddleBone, leftIndexBone, leftLittleBone,
+                    gaitArmShare);
+                RollGaitPalm(proneRightHandBone, rightMiddleBone, rightIndexBone, rightLittleBone,
+                    gaitArmShare);
+            }
         }
 
         private static float CrouchToeClearance(Transform ankle, Transform toe,
@@ -3287,6 +3298,23 @@ namespace Aaris.MapReview
             Vector3 aligned = Vector3.RotateTowards(palm.normalized, forearm.normalized,
                 correction, 0f);
             wrist.rotation = Quaternion.FromToRotation(palm, aligned) * wrist.rotation;
+        }
+
+        private void RollGaitPalm(Transform wrist, Transform middle, Transform index,
+            Transform little, float weight)
+        {
+            if (wrist == null || middle == null || index == null || little == null) return;
+            Vector3 palmAxis = middle.position - wrist.position;
+            if (palmAxis.sqrMagnitude < .0001f) return;
+            palmAxis.Normalize();
+
+            // The index-to-little span identifies the thumb side on either hand.
+            // Rolling thumb-up along the hand's axis avoids a carried-palm pose.
+            Vector3 thumbSide = Vector3.ProjectOnPlane(index.position - little.position, palmAxis);
+            Vector3 upright = Vector3.ProjectOnPlane(transform.up, palmAxis);
+            if (thumbSide.sqrMagnitude < .0001f || upright.sqrMagnitude < .02f) return;
+            float roll = Vector3.SignedAngle(thumbSide, upright, palmAxis);
+            wrist.rotation = Quaternion.AngleAxis(roll * weight, palmAxis) * wrist.rotation;
         }
 
         private void ReleaseAnimationGraph()
