@@ -70,6 +70,22 @@ CD_COMPATIBLE_RESUME_RELEASES = {
     "b2e343a03991dad73ebc6700906b8fe1999a2bfc",
     "ab57f7b3d4179176b56b3a51ff00f5e6837f8cc0",
 }
+# The same reviewed runtime can occur at many game-only commit SHAs.
+# These Git blob identities were reviewed against the unchanged transaction
+# installer, bootstrap and project provisioner. Never execute an old release
+# merely because its enclosing Unity commit was not enumerated.
+CD_RUNTIME_CONTRACT = 1
+CD_COMPATIBLE_CONTROLLER_BLOBS = {
+    "c21bcfb61a15e5b999200e70f944342270066075",  # pre-selection CD
+    "e8f2eb25430a2592d9e9d290b9d88bd72f6b0c53",
+    "b7234cc1a9b437ee6612b917fc62e4f2895b5fd7",  # separate selection
+    "11670654d40cda8b0456ce74ab182a25fe3d2bf6",
+    "9a43d053021bbb959e4eee1a5e212778aa7549b1",  # interrupted-handover recovery
+}
+CD_SELECTION_CONTROLLER_BLOBS = CD_COMPATIBLE_CONTROLLER_BLOBS - {
+    "c21bcfb61a15e5b999200e70f944342270066075",
+    "e8f2eb25430a2592d9e9d290b9d88bd72f6b0c53",
+}
 HANDOVER_TERMINAL = {"READY", "FAILED", "ABORTED", "ROLLED_BACK", "ROLLBACK_FAILED",
                      "RECONCILE_REQUIRED", "NOT_FOUND"}
 HANDOVER_PENDING = {"STAGED", "PREPARED", "DRAINING", "WAITING_FOR_NETWORK",
@@ -673,12 +689,37 @@ class Controller:
                             ("committed", "dispatch_sent", "remote_prepared", "commit_requested", "agent_ready"))
                 and self.cf_candidate_matches(self.op.get("candidate")))
 
+    def saved_controller_blob(self, source):
+        if not SHA_RE.fullmatch(str(source)):
+            return None
+        releases = Path.home() / ".local/share/aaris-termux/repos/1476186335/releases"
+        release = releases / source
+        script = release / "Tools/Codespaces/switch_controller.py"
+        receipt = release / "SOURCE_SHA"
+        try:
+            if (release.is_symlink() or script.is_symlink() or receipt.is_symlink()
+                    or script.resolve() != release.resolve() / "Tools/Codespaces/switch_controller.py"
+                    or receipt.read_text().strip() != source):
+                return None
+            data = script.read_bytes()
+            return hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + b"\\0" + data).hexdigest()
+        except (OSError, ValueError):
+            return None
+
     def resume_pinned_runtime(self, command, resume):
         source = self.op.get("runtime_sha") or self.op.get("source_sha")
         if not source:
+            if command == "codespace" and self.op.get("command") == "codespace":
+                self.op["cd_runtime_contract"] = CD_RUNTIME_CONTRACT
+                self.save()
             return
         installed = self.installed_sha()
+        is_cd = command == "codespace" and (self.op.get("command") == HOST_SELECTION_COMMAND
+                    or (resume and self.op.get("command") == "codespace"))
         if source == installed:
+            if is_cd and self.op.get("cd_runtime_contract") != CD_RUNTIME_CONTRACT:
+                self.op["cd_runtime_contract"] = CD_RUNTIME_CONTRACT
+                self.save()
             return
         if command == "cf" and (self.can_upgrade_cf_preparation(source)
                                 or self.can_upgrade_cf_config_read(source)):
@@ -686,13 +727,21 @@ class Controller:
             self.save()
             self.reporter.note("सहेजा हुआ Cloudflare switch नए updater से जारी है।")
             return
-        if (command == "codespace" and resume and self.op.get("command") == "codespace"
-                and source in CD_COMPATIBLE_RESUME_RELEASES):
-            # These releases use the same SSH transaction and project helper
-            # bundle. Update the phone controller while preserving both SHAs.
+        if is_cd:
+            allowed = (CD_SELECTION_CONTROLLER_BLOBS if self.op.get("command") == HOST_SELECTION_COMMAND
+                       else CD_COMPATIBLE_CONTROLLER_BLOBS)
+            # Newly written receipts explicitly identify the stable journal
+            # contract; historical receipts need the reviewed code identity.
+            compatible = (self.op.get("cd_runtime_contract") == CD_RUNTIME_CONTRACT
+                          or source in CD_COMPATIBLE_RESUME_RELEASES
+                          or self.saved_controller_blob(source) in allowed)
+            if not compatible:
+                self.reporter.note("Saved runtime SHA: " + source)
+                raise SetupError("CD_SAVED_RUNTIME_MIGRATION_REVIEW_REQUIRED")
             self.op["runtime_sha"] = installed
+            self.op["cd_runtime_contract"] = CD_RUNTIME_CONTRACT
             self.save()
-            self.reporter.note("इसी Codespace का setup नए Termux controller से जारी है।")
+            self.reporter.note("✅ Saved CD receipt नए compatible controller में जारी है; original source और project SHA सुरक्षित हैं।")
             return
         releases = Path.home() / ".local/share/aaris-termux/repos/1476186335/releases"
         release = releases / source
@@ -704,7 +753,14 @@ class Controller:
         self.close()
         os.execv(sys.executable, [sys.executable, str(script), command] + (["--resume"] if resume else []))
 
+    def selected_machine_differs(self, op, selection):
+        return bool(selection and op.get("machine") and
+                    (op["machine"] != selection["machine"] or
+                     (op.get("hosting_login") and
+                      op["hosting_login"].lower() != selection["hosting_login"].lower())))
+
     def load_operation(self, command, resume=False):
+        selection = self.read_codespace_selection("codespace_selected") if resume and command == "codespace" else {}
         pending = self.config.get("operation")
         if pending and OP_RE.fullmatch(pending):
             old = read_json(self.base / "operations" / pending / "operation.json")
@@ -720,9 +776,21 @@ class Controller:
                 else:
                     self.op = old
                     self.validate_operation()
-                    self.reporter.note("अधूरा operation resume हो रहा है; नया duplicate switch नहीं बनेगा।")
-                    return
-        selection = self.read_codespace_selection("codespace_selected") if resume and command == "codespace" else {}
+                    different = self.selected_machine_differs(old, selection)
+                    if different and old.get("committed"):
+                        # Old provisioning remains intact; new selection is
+                        # intentional, so do not reopen its Unity monitor.
+                        self.config["project_operation"] = old["id"]
+                        self.save()
+                    elif different and not any(old.get(key) for key in (
+                            "dispatch_sent", "remote_prepared", "commit_requested", "agent_ready", "run_id")):
+                        # No remote request was sent. Retire only this journal.
+                        self.op["status"] = "CANCELLED"
+                        self.cleanup_secret()
+                        self.save()
+                    else:
+                        self.reporter.note("अधूरा operation resume हो रहा है; नया duplicate switch नहीं बनेगा।")
+                        return
         project_id = self.config.get("project_operation", "")
         if command == "codespace" and OP_RE.fullmatch(project_id):
             project = read_json(self.base / "operations" / project_id / "operation.json")
@@ -1751,6 +1819,12 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
             self.publish_connection(broker)
         else:
             self.retry_cleanup()
+        selection = self.read_codespace_selection("codespace_selected")
+        if self.selected_machine_differs(self.op, selection):
+            # A completed predecessor must be published before changing
+            # machines, but its Unity setup must not block the new selection.
+            self.reporter.note("पिछला handover सुरक्षित है; अब चुने हुए Codespace पर जारी रहेगा।")
+            return "NEXT_SELECTION"
         self.phase("PROJECT_SETUP", "Project repository और Git access तैयार हो रहे हैं")
         target = self.project_target()
         if target.repository != CANONICAL:
@@ -1929,7 +2003,13 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
             if not resume or pending:
                 self.load_codespace_selection(latest)
                 self.resume_pinned_runtime("codespace", False)
-                return self.do_codespace_selection()
+                self.do_codespace_selection()
+                if not resume:
+                    return
+                # CD --resume is one command even when phone selection was
+                # interrupted. The selection receipt is committed first.
+                if self.op.get("status") != "COMPLETE":
+                    raise SetupError("CODESPACE_SELECTION_STILL_PENDING", rc=75)
         self.load_operation(command, resume=resume)
         self.resume_pinned_runtime(command, resume)
         if "source_sha" not in self.op:
@@ -1944,22 +2024,25 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
         if command == "cf":
             self.do_cf()
         else:
-            try:
-                self.do_codespace()
-            except SetupError as exc:
-                # At most one new transaction, never a new Codespace. Only a
-                # verified aborted/rolled-back predecessor may be retired.
-                if (not resume or exc.code != "AGENT_HANDOVER_ABORTED_RETRY_SAFE"
-                        or self.op.get("status") != "CANCELLED"
-                        or not self.read_codespace_selection("codespace_selected")):
-                    raise
-                self.reporter.note("पुराना handover सुरक्षित रूप से समाप्त है। सेव किए हुए Codespace पर एक नया handover प्रयास होगा।")
+            for attempt in range(2):
+                try:
+                    result = self.do_codespace()
+                    if result != "NEXT_SELECTION":
+                        return
+                    if not resume or attempt:
+                        raise SetupError("CD_SELECTED_MACHINE_RECONCILIATION_REQUIRED")
+                except SetupError as exc:
+                    # At most one new transaction, never a new Codespace.
+                    if (attempt or not resume or exc.code != "AGENT_HANDOVER_ABORTED_RETRY_SAFE"
+                            or self.op.get("status") != "CANCELLED"
+                            or not self.read_codespace_selection("codespace_selected")):
+                        raise
+                    self.reporter.note("पुराना handover सुरक्षित रूप से समाप्त है। सेव किए हुए Codespace पर एक नया handover प्रयास होगा।")
                 self.load_operation(command, resume=True)
                 self.resume_pinned_runtime(command, True)
                 if "source_sha" not in self.op:
                     self.op["source_sha"] = self.installed_sha()
                     self.save()
-                self.do_codespace()
 
 
 def main(argv=None):
