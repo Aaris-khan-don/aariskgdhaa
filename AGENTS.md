@@ -30,6 +30,16 @@ because a bounded HTTPS verification attempt remains pending. Follow
 update-and-resume procedure and tests. A code/test fix is not proof that the
 owner's phone has installed it or completed the authenticated handover.
 
+For live `workers.dev` diagnostics, identify the application with a descriptive
+`User-Agent`. The official [workers.dev documentation](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)
+explains that the default Python `urllib` user agent can receive HTTP 403 /
+error 1010 before the Worker runs, with no Worker log entry. On 2026-11-30 this
+was reproduced by the audit client; the same public health endpoint returned
+200 / ready with an honest `Aaris-Connection-Audit/1.0` application identity.
+This is not evidence about the phone's earlier ambiguous `http_status=0`, and
+does not replace its authenticated proof. Keep the existing application
+identity in the controller; do not disable TLS or weaken authentication.
+
 ## Codespace power control (current)
 
 - Follow [Docs/CODESPACE_POWER_CONTROL.md](Docs/CODESPACE_POWER_CONTROL.md) for owner-only power actions independent of the live terminal agent. The GitHub Actions workflow uses the existing Termux-published CODESPACE_PAT and AARIS_BROKER_URL, never a second credential vault.
