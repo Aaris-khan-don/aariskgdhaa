@@ -292,6 +292,18 @@ checkout. It then permits only a safe fast-forward, performs explicit LFS
 checkout, and checks every target payload's declared size and SHA256.
 Historical `git lfs fetch --all` is not part of this setup.
 
+LFS configuration uses `git lfs install --local --skip-smudge --skip-repo`.
+This installs repository-local filters while preserving existing hooks and
+`core.hooksPath`, including the Codespaces `post-commit` hook that can conflict
+with ordinary LFS hook installation. Setup explicitly fetches and checks out
+the pinned payloads. A custom pre-push hook retains its existing behavior;
+later asset publication must use a verified LFS-aware hook or explicit
+`git lfs push` before publishing Git refs.
+
+If setup pauses at `SOURCE_FETCH`, inspect its recorded `step` and corresponding
+private command log. That phase also covers LFS configuration after a successful
+Git fetch; `COMMAND_FAILED` alone does not establish an authentication failure.
+
 Disk preflight accounts for the LFS object cache, materialized working files,
 largest temporary object, normal Git files, safety margin and available
 inodes. Single-stream transfers reduce competing disk work; they do not
@@ -363,20 +375,29 @@ The phone stores private operation receipts under
 share `~/.config/aaris-ai/switch.lock`; the lock inode is retained. A busy invocation does
 not kill another process or remove its lock.
 
-There are two distinct pinned revisions:
+Runtime and game revisions are recorded separately:
 
 | Field | Meaning |
 | --- | --- |
-| Runtime `source_sha` / installed `SOURCE_SHA` | Reviewed controller, Worker and helper implementation used by this operation. |
+| Runtime `source_sha` / installed `SOURCE_SHA` | Original operation implementation / currently installed reviewed release. |
+| Operation `runtime_sha` | Compatible reviewed controller selected for the saved operation. |
+| Operation `provision_runtime_sha` | Reviewed version of the remote provision helper bundle, when selected. |
 | Operation `project_sha` | Game revision of the repo and branch pinned by the operation. |
 | Provisioner's `--source-sha` / state `source_sha` | The game revision passed from `project_sha`, not the runtime release SHA. |
 
-Resuming an operation reuses its installed runtime even if a newer phone
-release was installed meanwhile. It does not silently mix helper versions
-or move the target game revision halfway through a download. This also
-applies when `CD --resume` returns to an older separate `project_operation` after a
-Cloudflare switch: the controller reexecutes that operation's pinned
-installed release.
+Compatible `CD --resume` updates can advance the controller under the reviewed
+journal contract while preserving the original source and pinned game revision.
+Unsupported receipts require explicit migration review. CF retains its original
+Worker identity and uses only its separately reviewed compatibility paths.
+
+The controller installs the small provision bundle under
+`~/.local/share/aaris-provision/<operation>/releases/<runtime SHA>` and records
+`provision_runtime_sha` only after successful verification. Both start and
+status use that selected version. Existing files must match the reviewed
+bundle; legacy bundles remain intact. Receipts without a version selector
+continue to address their legacy helper path. The normal remote locks attach
+to existing work instead of starting a competing provisioner. Updating the
+helper does not change the operation's pinned game revision.
 
 The remote provision journal and heavy runtime are private subdirectories
 of the project's actual Git directory under `/workspaces`:

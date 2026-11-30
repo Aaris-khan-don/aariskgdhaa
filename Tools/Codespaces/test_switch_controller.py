@@ -5,10 +5,12 @@ import base64
 import json
 import os
 from pathlib import Path
+import shlex
 import signal
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest.mock import Mock, patch
 
@@ -1076,6 +1078,165 @@ class ControllerTests(unittest.TestCase):
         self.assertIn("c" * 40, commands[0])
         self.assertNotIn(SHA, commands[0])
         self.assertIn("/workspaces/Unity-Game-Aris", commands[0])
+
+    def provision_helper_fixture(self):
+        names = ("auto_provision_codespace.sh", "provision_codespace.py", "main_repository.py",
+                 "install_unity.sh", "verify_lfs.py", "unity_gui_deps.sh")
+        home = self.base / "remote-home"
+        home.mkdir()
+        legacy = home / ".local/share/aaris-provision" / TXN
+        legacy.mkdir(parents=True)
+        source = self.base / "helper-source"
+        source.mkdir()
+        for name in names:
+            (legacy / name).write_text("preserved legacy " + name + "\n")
+            (legacy / name).chmod(0o700)
+            (source / name).write_text("reviewed helper " + name + "\n")
+        self.c.op.update(command="codespace", machine="exact-codespace",
+                         project_dir="/workspaces/Unity-Game-Aris")
+        self.c.installed_sha = Mock(return_value=SHA)
+        self.c.save()
+        def gh(args, *rest, **options):
+            command = shlex.split(args[-1])
+            self.assertEqual(command[:2], ["python3", "-c"])
+            output = io.StringIO()
+            with patch("pwd.getpwuid", return_value=types.SimpleNamespace(pw_dir=str(home))), \
+                    patch.object(sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(options.get("data", b"")))), \
+                    patch.object(sys, "stdout", output):
+                try:
+                    exec(compile(command[2], "<remote-helper-fixture>", "exec"), {})
+                except SystemExit as error:
+                    if error.code not in (None, 0):
+                        raise control.SetupError(str(error.code)) from None
+            return 0, output.getvalue()
+        self.c.gh = gh
+        return home, legacy, source, names
+
+    def test_versioned_provision_helpers_preserve_legacy_and_previous_release(self):
+        _, legacy, source, names = self.provision_helper_fixture()
+        original = {name: ((legacy / name).read_bytes(), (legacy / name).stat().st_mode) for name in names}
+        with patch.object(control, "ROOT", source):
+            self.c.install_provision()
+            first = legacy / "releases" / SHA
+            first_files = {name: ((first / name).read_bytes(), (first / name).stat().st_ino) for name in names}
+            self.c.install_provision()  # Same bytes are verified, never replaced.
+            self.assertEqual(first_files, {name: ((first / name).read_bytes(), (first / name).stat().st_ino) for name in names})
+            newer = "d" * 40
+            (source / "provision_codespace.py").write_text("reviewed hook-preserving helper\n")
+            self.c.installed_sha.return_value = newer
+            self.c.install_provision()
+        self.assertEqual(original, {name: ((legacy / name).read_bytes(), (legacy / name).stat().st_mode) for name in names})
+        self.assertEqual(first_files, {name: ((first / name).read_bytes(), (first / name).stat().st_ino) for name in names})
+        self.assertEqual((legacy / "releases" / newer / "provision_codespace.py").read_bytes(),
+                         (source / "provision_codespace.py").read_bytes())
+        saved = control.read_json(self.c.base / "operations" / TXN / "operation.json")
+        self.assertEqual(saved["provision_runtime_sha"], newer)
+        self.assertTrue(saved["provision_installed"])
+        self.assertEqual((saved["id"], saved["source_sha"], saved["project_sha"], saved["machine"]),
+                         (TXN, SHA, "c" * 40, "exact-codespace"))
+
+    def test_conflicting_version_does_not_replace_bytes_or_publish_selector(self):
+        _, legacy, source, _ = self.provision_helper_fixture()
+        with patch.object(control, "ROOT", source):
+            self.c.install_provision()
+            before = (self.c.base / "operations" / TXN / "operation.json").read_bytes()
+            newer = "d" * 40
+            conflict = legacy / "releases" / newer / "provision_codespace.py"
+            conflict.parent.mkdir()
+            conflict.write_bytes(b"unknown existing helper")
+            self.c.installed_sha.return_value = newer
+            with self.assertRaisesRegex(control.SetupError, "PROVISION_HELPER_SOURCE_CHANGED"):
+                self.c.install_provision()
+        self.assertEqual(conflict.read_bytes(), b"unknown existing helper")
+        self.assertEqual(self.c.op["provision_runtime_sha"], SHA)
+        self.assertEqual((self.c.base / "operations" / TXN / "operation.json").read_bytes(), before)
+
+    def test_lost_install_response_retains_selector_and_retry_verifies_same_bytes(self):
+        _, legacy, source, _ = self.provision_helper_fixture()
+        actual_gh = self.c.gh
+        def lost_reply(*args, **options):
+            actual_gh(*args, **options)
+            raise control.SetupError("SSH_RESPONSE_UNKNOWN")
+        with patch.object(control, "ROOT", source):
+            self.c.gh = lost_reply
+            with self.assertRaisesRegex(control.SetupError, "SSH_RESPONSE_UNKNOWN"):
+                self.c.install_provision()
+            self.assertNotIn("provision_runtime_sha", self.c.op)
+            installed = legacy / "releases" / SHA / "provision_codespace.py"
+            inode = installed.stat().st_ino
+            self.c.gh = actual_gh
+            self.c.install_provision()
+        self.assertEqual(installed.stat().st_ino, inode)
+        self.assertEqual(self.c.op["provision_runtime_sha"], SHA)
+
+    def test_install_requires_verified_marker_before_publishing_selector(self):
+        _, _, source, _ = self.provision_helper_fixture()
+        self.c.gh = Mock(return_value=(0, "unrelated successful command\n"))
+        with patch.object(control, "ROOT", source), \
+                self.assertRaisesRegex(control.SetupError, "PROVISION_HELPER_INSTALL_UNCONFIRMED"):
+            self.c.install_provision()
+        self.assertNotIn("provision_runtime_sha", self.c.op)
+        self.assertNotIn("provision_installed", self.c.op)
+
+    def test_helper_install_refuses_redirected_release_parent(self):
+        _, legacy, source, _ = self.provision_helper_fixture()
+        outside = self.base / "unrelated"
+        outside.mkdir()
+        (outside / "owner-note").write_text("keep")
+        (legacy / "releases").symlink_to(outside, target_is_directory=True)
+        with patch.object(control, "ROOT", source), \
+                self.assertRaisesRegex(control.SetupError, "UNSAFE_PROVISION_HELPER_PATH"):
+            self.c.install_provision()
+        self.assertEqual(list(outside.iterdir()), [outside / "owner-note"])
+        self.assertEqual((outside / "owner-note").read_text(), "keep")
+        self.assertNotIn("provision_runtime_sha", self.c.op)
+
+    def test_helper_install_refuses_special_file_without_reading_it(self):
+        _, legacy, source, _ = self.provision_helper_fixture()
+        version = legacy / "releases" / SHA
+        version.mkdir(parents=True)
+        fifo = version / "auto_provision_codespace.sh"
+        os.mkfifo(fifo, 0o600)
+        with patch.object(control, "ROOT", source), \
+                self.assertRaisesRegex(control.SetupError, "UNSAFE_PROVISION_HELPER_PATH"):
+            self.c.install_provision()
+        self.assertNotIn("provision_runtime_sha", self.c.op)
+
+    def test_provision_launches_selected_version_and_preserves_legacy_fallback(self):
+        _, legacy, source, _ = self.provision_helper_fixture()
+        calls = []
+        def launch(argv):
+            calls.append(argv)
+            print(json.dumps({"operation": TXN, "source_sha": "c" * 40, "phase": "STARTING"}))
+            return 0
+        with patch.object(subprocess, "call", side_effect=launch):
+            self.c.provision("status")
+            with patch.object(control, "ROOT", source):
+                self.c.install_provision()
+            self.c.provision("start")
+            self.c.provision("status")
+        self.assertEqual(calls[0][:3], ["bash", str(legacy / "auto_provision_codespace.sh"), "status"])
+        for argv, mode in zip(calls[1:], ("start", "status")):
+            self.assertEqual(argv[:3], ["bash", str(legacy / "releases" / SHA / "auto_provision_codespace.sh"), mode])
+            self.assertEqual(argv[argv.index("--operation") + 1], TXN)
+            self.assertEqual(argv[argv.index("--source-sha") + 1], "c" * 40)
+            self.assertEqual(argv[argv.index("--project") + 1], "/workspaces/Unity-Game-Aris")
+
+    def test_invalid_provision_selector_is_refused_before_remote_work(self):
+        self.c.op.update(machine="exact-codespace", project_dir="/workspaces/Unity-Game-Aris")
+        self.c.installed_sha = Mock(return_value=SHA)
+        self.c.gh = Mock(side_effect=AssertionError("Invalid selector must not reach SSH"))
+        for value in (None, "", "../other-operation", "f" * 39, 10 ** 39):
+            with self.subTest(value=value):
+                self.c.op["provision_runtime_sha"] = value
+                for method in (self.c.validate_operation, self.c.install_provision, lambda: self.c.provision("status")):
+                    with self.assertRaisesRegex(control.SetupError, "OPERATION_PROVISION_RUNTIME_SHA_INVALID"):
+                        method()
+        self.c.op.pop("provision_runtime_sha")
+        self.c.op["id"] = "../other-operation"
+        with self.assertRaisesRegex(control.SetupError, "OPERATION_IDENTITY_INVALID"):
+            self.c.provision("status")
+        self.c.gh.assert_not_called()
 
     def test_new_repository_state_leaves_old_profile_and_pending_operation_untouched(self):
         old = self.base / ".config/aaris-ai/control.json"

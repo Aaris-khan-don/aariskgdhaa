@@ -2,6 +2,32 @@
 
 Repository: sundamunda299-rok/Unity-Game-Aris. Branch: main. Repository ID: 1476186335. Owner ID: 362433507. The repository is public. Keep credentials, Unity license files, Hub state, and private content off GitHub.
 
+## Project setup: preserve existing Git hooks — 2026-11-30
+
+After the new Cloudflare handover, the same selected Codespace completed a
+fresh `pwd` at `/workspaces/Unity-Game-Aris`. Its project operation paused
+with phase `SOURCE_FETCH`, step `lfs-install`, and `COMMAND_FAILED`: Git fetch
+had succeeded, but Git LFS hook installation conflicted with the existing
+Codespaces `post-commit` hook. Read the precise step and its private log;
+the phase alone does not identify the failing Git command.
+
+Provisioning configures repository-local LFS filters with
+`git lfs install --local --skip-smudge --skip-repo`, preserving existing
+hooks and `core.hooksPath`. Explicit pinned LFS fetch, controlled fast-forward,
+checkout and payload verification remain required. Do not force-install,
+delete, rename or rewrite the owner's or platform's hooks to recover setup.
+A custom pre-push hook retains its existing behavior. Later LFS asset
+publication must use a verified LFS-aware hook or explicit `git lfs push`
+before publishing Git refs.
+
+Compatible controller updates install their small public provision bundle
+under the operation's `releases/<runtime SHA>` directory. Verify its contents
+before recording `provision_runtime_sha`; retain the original helper bundle.
+Use the selected version for both start and status. Keep the saved operation,
+project SHA, repository, machine, credentials and preservation journal intact.
+The normal launch/operation locks reconcile active work. Never overwrite a
+legacy immutable helper to make an update appear compatible.
+
 ## Cloudflare post-deployment verification recovery — 2026-11-30
 
 The owner connected a second Cloudflare profile and requested that profile for

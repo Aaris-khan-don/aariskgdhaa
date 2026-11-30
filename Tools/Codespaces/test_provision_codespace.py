@@ -7,6 +7,9 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -287,6 +290,80 @@ class OrderingAndRecoveryTests(Fixture):
         git(canonical, "add", ".")
         git(canonical, "commit", "-qm", "canonical asset")
         return canonical, git(canonical, "rev-parse", "HEAD"), payload, oid
+
+    def assert_pinned_hydration_preserves_hooks(self, hook_path=None):
+        canonical, target, payload, oid = self.canonical_lfs_target()
+        # Real local LFS source: fetch must transfer these bytes into the
+        # checkout's initially empty cache before the pinned fast-forward.
+        remote_object = canonical / ".git/lfs/objects" / oid[:2] / oid[2:4] / oid
+        remote_object.parent.mkdir(parents=True, exist_ok=True)
+        remote_object.write_bytes(payload)
+        default_hooks = self.repo / ".git/hooks"
+        hooks = default_hooks if hook_path is None else Path(hook_path)
+        if not hooks.is_absolute():
+            hooks = self.repo / hooks
+        hooks.mkdir(parents=True, exist_ok=True)
+        if hook_path is not None:
+            git(self.repo, "config", "--local", "core.hooksPath", str(hook_path))
+        marker = self.root / "owner-hook-executed"
+        owner_hooks = [("post-commit", 0o750), ("post-checkout", 0o751), ("post-merge", 0o755)]
+        if hook_path is not None:
+            owner_hooks.append(("pre-push", 0o700))
+        for name, mode in owner_hooks:
+            hook = hooks / name
+            hook.write_text("#!/bin/sh\n# Existing Codespaces/owner hook fixture.\n"
+                            "printf '%s\\n' called >> " + shlex.quote(str(marker)) + "\n")
+            hook.chmod(mode)
+
+        def snapshot(directory):
+            return {path.name: (path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
+                    for path in directory.iterdir() if path.is_file()}
+
+        original_hooks = snapshot(hooks)
+        original_default = snapshot(default_hooks)
+        note = self.repo / "owner-note"
+        note.write_bytes(b"owner's untracked project work remains intact\n")
+        manifest = provision.preservation_manifest(self.repo)
+        context = provision.Context(self.repo, "hooks-" + self.root.name, target)
+        runner = provision.Provisioner(context)
+        with mock.patch.object(provision, "PUBLIC", str(canonical)), \
+             mock.patch.object(provision, "workspace_path", return_value=True):
+            runner.source(manifest)
+        for directory, original in ((hooks, original_hooks), (default_hooks, original_default)):
+            after = snapshot(directory)
+            self.assertEqual({name: after.get(name) for name in original}, original)
+            # Git LFS checkout can create its missing standard upload hook.
+            # Every pre-existing hook must remain byte/mode-identical.
+            added = after.keys() - original.keys()
+            self.assertLessEqual(added, {"pre-push"})
+            if "pre-push" in added:
+                self.assertIn(b'git lfs pre-push "$@"', after["pre-push"][0])
+        self.assertFalse(marker.exists(), "Setup must not execute or replace existing repository hooks")
+        if hook_path is None:
+            result = subprocess.run(["git", "-C", str(self.repo), "config", "--local", "--get", "core.hooksPath"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+            self.assertEqual(result.returncode, 1)
+        else:
+            self.assertEqual(git(self.repo, "config", "--local", "--get", "core.hooksPath"), str(hook_path))
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), target)
+        self.assertEqual((self.repo / "Assets/new.asset").read_bytes(), payload)
+        self.assertEqual(note.read_bytes(), b"owner's untracked project work remains intact\n")
+        downloaded = context.gitdir / "lfs/objects" / oid[:2] / oid[2:4] / oid
+        self.assertEqual(hashlib.sha256(downloaded.read_bytes()).hexdigest(), oid)
+        self.assertTrue(context.status()["source_ready"])
+        self.assertTrue(verify_lfs.verify(self.repo, target)["ok"])
+
+    @unittest.skipUnless(shutil.which("git-lfs"), "Real Git LFS required")
+    def test_codespaces_hooks_are_preserved_during_real_pinned_lfs_hydration(self):
+        self.assert_pinned_hydration_preserves_hooks()
+
+    @unittest.skipUnless(shutil.which("git-lfs"), "Real Git LFS required")
+    def test_custom_hooks_path_is_preserved_during_real_pinned_lfs_hydration(self):
+        self.assert_pinned_hydration_preserves_hooks(self.root / "owner hooks")
+
+    @unittest.skipUnless(shutil.which("git-lfs"), "Real Git LFS required")
+    def test_relative_hooks_path_is_preserved_during_real_pinned_lfs_hydration(self):
+        self.assert_pinned_hydration_preserves_hooks(".owner-hooks")
 
     def test_lfs_network_failure_keeps_old_head_and_untracked_bytes(self):
         canonical, target, payload, oid = self.canonical_lfs_target()

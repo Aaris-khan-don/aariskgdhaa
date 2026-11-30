@@ -661,9 +661,9 @@ class Provisioner:
             if ancestor:
                 raise Blocked("DIVERGENT_SOURCE_PROTECTED")
         items = verify_lfs.inventory(self.ctx.project, resolved)
-        # Local Git LFS configuration is required, but existing hooks are never
-        # forced/overwritten. A custom-hook conflict is a clear review state.
-        self.command(self.git("lfs", "install", "--local", "--skip-smudge"), "lfs-install", timeout=120)
+        # Configure local filters without installing or changing any hooks.
+        # The explicit fetch/checkout below owns downloads and hydration.
+        self.command(self.git("lfs", "install", "--local", "--skip-smudge", "--skip-repo"), "lfs-install", timeout=120)
         environment = subprocess.run(self.git("lfs", "env"), env=self.ctx.env, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, timeout=30, check=False)
         values = environment.stdout.decode("utf-8", "replace").splitlines()
