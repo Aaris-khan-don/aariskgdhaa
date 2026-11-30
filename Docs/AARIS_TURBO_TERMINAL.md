@@ -1,13 +1,13 @@
 # Aaris Turbo: dynamic low-latency Codespace terminal
 
-## Current account switching: 2026-11-28
+## Current account switching: 2026-11-30
 
-The owner-selected canonical repository is **`Aaris-khan-don/aariskgdhaa`**,
-repository ID **1475691077**, owner/actor ID **272844593**. The current Worker
-name is **`aaris-turbo-aariskgdhaa`**, isolated from the predecessor Worker's
+The owner-selected canonical repository is **`sundamunda299-rok/Unity-Game-Aris`**,
+repository ID **1476186335**, owner/actor ID **362433507**. The current Worker
+name is **`aaris-turbo-unity-game-aris`**, isolated from the predecessor Worker's
 name and namespace. Use its verified endpoint and namespace from the selected
 Cloudflare account; an old example URL is not proof of a new deployment.
-Phone state and runtime are scoped under `repos/1475691077`, while the shared
+Phone state and runtime are scoped under `repos/1476186335`, while the shared
 `~/.config/aaris-ai/switch.lock` prevents old and new switch commands from
 mutating concurrently. Existing old repository resources remain preserved.
 
@@ -70,9 +70,15 @@ Changing Codespace accounts still requires the right CODESPACE_PAT permission.
 
 ## Command submission from the existing connected Cloudflare account
 
-Cloudflare Worker name: `aaris-turbo-aariskgdhaa`
-Namespace name: `aaris-turbo-aariskgdhaa_TurboMachine`
-Endpoint template: `https://aaris-turbo-aariskgdhaa.<selected-account-subdomain>.workers.dev/health`
+Use the validated command planner, bounded cursor reader and private file
+transfer described in [TERMINAL_COMMAND_CONTROL.md](TERMINAL_COMMAND_CONTROL.md)
+for routine commands and large scripts. The raw SQL examples below document
+the underlying protocol; they do not perform the planner's input, identity,
+readiness, duplicate-ID and result-completeness checks.
+
+Cloudflare Worker name: `aaris-turbo-unity-game-aris`
+Durable Object binding: `MACHINES`, class `TurboMachine`
+Endpoint template: `https://aaris-turbo-unity-game-aris.<selected-account-subdomain>.workers.dev/health`
 
 Resolve the real namespace ID and verified endpoint from the selected account;
 the template is not an existing deployment claim.

@@ -67,6 +67,8 @@ jobs:
           python3 Tools/Turbo/test_bootstrap_transaction.py
           python3 Tools/Codespaces/test_cf_runner.py
           python3 Tools/Turbo/agent.py --selftest
+          python3 Tools/Turbo/test_terminal_client.py
+          python3 Tools/Turbo/test_terminal_transfer.py
           python3 Tools/Turbo/gui_agent.py --selftest
           python3 Tools/Turbo/select_machine.py --selftest
           python3 Tools/Turbo/device_oauth_parse.py --selftest

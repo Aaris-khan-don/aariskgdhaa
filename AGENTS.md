@@ -2,6 +2,71 @@
 
 Repository: sundamunda299-rok/Unity-Game-Aris. Branch: main. Repository ID: 1476186335. Owner ID: 362433507. The repository is public. Keep credentials, Unity license files, Hub state, and private content off GitHub.
 
+## Validated terminal commands and large private files — 2026-11-30
+
+For routine Cloudflare command control, use `Tools/Turbo/terminal_client.py`
+and follow [Docs/TERMINAL_COMMAND_CONTROL.md](Docs/TERMINAL_COMMAND_CONTROL.md).
+Rediscover the selected Worker, namespace, registry target and current agent
+generation before submitting a plan. The helper prepares private query/v2
+bodies; it does not store credentials or create a public command endpoint.
+
+Validate argv, working directory, runtime, payload size and job identity before
+enqueueing. Preserve the same job document/ID when reconciling an uncertain
+submission. A repeated ID must match the exact original job; never replace it
+with a new ID simply because a response was lost. A queue row marked running
+means it was claimed; use actual output/child-start evidence and the final
+exit status to establish execution. Read bounded consecutive output pages and
+retain their cursor until the terminal result and complete output are read.
+Expired queued work and uncertain running outcomes are distinct conditions.
+
+Large scripts and editing patches use `Tools/Turbo/terminal_transfer.py`:
+transfer bounded chunks into a separate owner-private directory under the
+selected repository's `.git/aaris-terminal`, inspect missing chunks, verify
+the complete size and SHA-256, then finalize the artifact. Upload/finalize
+never executes a script or applies a patch. Execution is a separate reviewed
+command with a fresh integrity check. Editing user source additionally needs
+the expected current file/revision and the appropriate dry-run/check; a
+transfer checksum is not authorization to overwrite changed user files.
+Keep existing per-command argv/runtime limits. Do not publish private script
+contents, command output, screenshots or transfer state to GitHub.
+
+For the owner's requested persistent writing mode, use one private writer:
+`OPEN -> APPEND -> SAVE`, followed by a separate reviewed `RUN` when needed.
+Keep its ID and local byte mirror. Persist the owner-side session receipt
+before enqueueing each append; its pending job fixes that piece's sequence,
+hash and original job ID. After a lost response, reconcile that exact piece
+or its status proof. Never choose a fresh sequence just to resend the same
+text. A matching duplicate is a no-op; gaps, conflicting text and appends
+after SAVE are refused. The current bounds are 8 MiB per draft, 8 KiB per
+piece and 4,096 pieces. SAVE checks the local mirror's whole-file size/hash.
+This is an assistant-side private writer mode, not a public write-enabled
+dashboard. The owner does not need to approve each piece again.
+
+The client/transfer helpers work with the existing installed agent generation.
+Do not overwrite immutable agent files, change source-hash checks, clear pause
+flags or replace credentials to install a convenience helper. Agent polling,
+claim acknowledgements and persistent completion-outbox changes require their
+own reviewed transactional runtime rollout. Current helper status must not
+claim exactly-once execution or automatically replay `agent_lease_expired`
+work. Known quota observations from an older account are not current-account
+usage measurements.
+
+Live acceptance completed at 2026-11-30 23:28 IST on the same selected
+Codespace through the current Cloudflare connection. The public helper from
+commit `10860b9addb76535a8bfb82eb8c974c9ad2cb416` was installed in its
+separate checksum-named runtime directory. One writer received three 8 KiB
+pieces (24,576 bytes). Replaying the first piece returned `replayed=true`
+while retaining 8,192 bytes; a later saved receipt resumed from remote status
+at sequence 2 without appending the second piece twice. SAVE returned READY
+with the expected whole-file SHA, then the separate RUN completed with exit 0
+and `AARIS_LARGE_WRITER_PASS`. The finalized file was `0600`; the project
+checkout remained clean and the persistent Editor executable was present.
+The installed agent/generation and pinned project setup were not replaced.
+The two focused suites passed 43 tests (23 client, 20 transfer/writer), with
+independent reviewer reruns. See [PR #39](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/39)
+and the terminal control guide. This acceptance is terminal/file transport
+evidence, not a Unity compile or handset performance result.
+
 ## Project setup: preserve existing Git hooks — 2026-11-30
 
 After the new Cloudflare handover, the same selected Codespace completed a
