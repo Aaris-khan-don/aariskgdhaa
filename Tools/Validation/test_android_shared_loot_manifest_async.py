@@ -70,7 +70,7 @@ class SharedLootCandidateImport(unittest.TestCase):
                         init_android.index("LoadForMatchAsync()"))
         self.assertLess(init_android.index("LoadForMatchAsync()"),
                         init_android.index("Initialize();"))
-        self.assertEqual(init_android.count("if (!isActiveAndEnabled) yield break;"), 2)
+        self.assertEqual(init_android.count("if (!CanPrepareAndroidLoot()) yield break;"), 3)
         init = WORLD.split("private void Initialize()", 1)[1].split(
             "private IEnumerator CompleteAndroidInitialization", 1)[0]
         self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", init)
@@ -86,8 +86,11 @@ class SharedLootCandidateImport(unittest.TestCase):
         body = WORLD.split("public sealed class AarisWeaponLootWorld", 1)[1]
         marker = "        private IEnumerator InitializeAndroid()"
         index = body.index(marker)
-        self.assertEqual(body[:index].rstrip().splitlines()[-1],
-                         "#if UNITY_ANDROID && !UNITY_EDITOR")
+        block_start = body.rfind("#if", 0, index)
+        self.assertGreaterEqual(block_start, 0)
+        guarded = body[block_start:].split("#endif", 1)[0]
+        self.assertTrue(guarded.startswith("#if UNITY_ANDROID && !UNITY_EDITOR\n"))
+        self.assertIn(marker, guarded)
         tail = body[index:].split("        private void Initialize()", 1)[0]
         self.assertIn("yield return AarisLootDocument.LoadForAndroidAsync();", tail)
         self.assertTrue(tail.rstrip().endswith("#endif"))
