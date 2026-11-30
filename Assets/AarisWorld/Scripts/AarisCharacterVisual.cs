@@ -2439,6 +2439,14 @@ namespace Aaris.MapReview
             float totalRigWeight = crouchRigWeight + proneRigWeight;
             float ankleRigWeight = !visuallyAirborne && graphReady
                 ? Mathf.Clamp01(totalRigWeight) : 0f;
+            float groundedRise = tacticalSoldierLoaded && groundedNow &&
+                !crouching && !prone && effectiveProneBlend < .02f
+                ? (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.08f, .62f, planar))) *
+                  Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.025f, .12f, effectiveCrouchBlend))
+                : 0f;
+            // Retain shoe support through the quiet rise until the upright
+            // solver regains full authority. Moving swings use native weighting.
+            ankleRigWeight = Mathf.Lerp(ankleRigWeight, 1f, groundedRise * .76f);
             if (cc0SettledProne)
                 ankleRigWeight = 0f; // Do not override authored CC0 knee bends.
             // Each low-stance animation has a continuous human-scale blend.
@@ -2677,9 +2685,9 @@ namespace Aaris.MapReview
                       Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.13f, .75f, crouchRigWeight))
                     : 0f;
                 float leftClearance = ankleClearance +
-                    CrouchToeClearance(leftFootBone, leftToeBone, toeSupportWeight);
+                    CrouchToeClearance(leftFootBone, leftToeBone, .101f, toeSupportWeight);
                 float rightClearance = ankleClearance +
-                    CrouchToeClearance(rightFootBone, rightToeBone, toeSupportWeight);
+                    CrouchToeClearance(rightFootBone, rightToeBone, .048f, toeSupportWeight);
                 float leftAnkleY = SupportedAnkleY(leftFootBone,
                     leftClearance, out Vector3 leftSupportNormal, leftFootGoal);
                 float rightAnkleY = SupportedAnkleY(rightFootBone,
@@ -2720,7 +2728,8 @@ namespace Aaris.MapReview
             // never rotate the same knee in one frame.
             if (useUprightContact)
             {
-                float uprightContactWeight = Mathf.Clamp01(1f - lowPose * 4f);
+                float uprightContactWeight = Mathf.Lerp(Mathf.Clamp01(1f - lowPose * 4f),
+                    1f, groundedRise * .76f);
                 // One cached hip-axis evaluation serves both legs. No extra
                 // raycasts, allocations or additional Transform writes.
                 Vector3 uprightKneeForward = AnatomicalKneeForward();
@@ -3153,6 +3162,15 @@ namespace Aaris.MapReview
 
             if (stanceNeckBone != null && proneHeadBone != null)
             {
+                if (proneChestBone != null)
+                {
+                    // Keep the lower trunk stacked while opening the upper
+                    // chest. The short neck span alone misses a shoulder hunch.
+                    float upperLean = ForwardPitch(stanceNeckBone.position - proneChestBone.position);
+                    float shoulderLimit = Mathf.Lerp(9f, 25f, speedShare);
+                    float upperTilt = Mathf.Clamp(shoulderLimit - upperLean, -19f, 0f) * standingShare;
+                    proneChestBone.rotation = Quaternion.AngleAxis(upperTilt, right) * proneChestBone.rotation;
+                }
                 Vector3 headOffset = proneHeadBone.position - stanceNeckBone.position;
                 float headPitch = ForwardPitch(headOffset);
                 float forwardLimit = Mathf.Lerp(Mathf.Lerp(11f, 22f, speedShare), 46f, crouchAmount);
@@ -3182,6 +3200,21 @@ namespace Aaris.MapReview
                 RelaxRestArm(rightUpperArmBone, rightForearmBone, proneRightHandBone, right, armRest);
             }
 
+            float gaitArmShare = (1f - stillness) * Mathf.SmoothStep(0f, 1f,
+                Mathf.InverseLerp(.68f, .98f, standingShare));
+            if (gaitArmShare > .001f && leftFootBone != null && rightFootBone != null)
+            {
+                // The source gait came from an FPS rig with a sustained hand
+                // guard. A lead foot now drives the opposite relaxed arm.
+                float length = Mathf.Lerp(.35f, .64f, speedShare);
+                float swing = Mathf.Clamp(Vector3.Dot(rightFootBone.position - leftFootBone.position,
+                    transform.forward) / length, -1f, 1f);
+                SwingFreeArm(leftUpperArmBone, leftForearmBone, proneLeftHandBone,
+                    -right, swing, speedShare, gaitArmShare);
+                SwingFreeArm(rightUpperArmBone, rightForearmBone, proneRightHandBone,
+                    right, -swing, speedShare, gaitArmShare);
+            }
+
             // Shortest-arc correction preserves palm roll and finger curl.
             // Severe retargeting bends also occur in the walking and run clips.
             float neutralLimit = Mathf.Lerp(32f, 17f, stillness);
@@ -3191,10 +3224,13 @@ namespace Aaris.MapReview
             RelaxWrist(rightForearmBone, proneRightHandBone, rightMiddleBone, neutralLimit, wristWeight);
         }
 
-        private static float CrouchToeClearance(Transform ankle, Transform toe, float weight)
+        private static float CrouchToeClearance(Transform ankle, Transform toe,
+            float neutralDrop, float weight)
         {
             if (weight <= .001f || ankle == null || toe == null) return 0f;
-            return Mathf.Clamp(ankle.position.y - toe.position.y - .048f, 0f, .060f) * weight;
+            // The retargeted crouch plants the two soles at different angles.
+            // Each offset is calibrated to the corresponding TacticalSoldier boot.
+            return Mathf.Clamp(ankle.position.y - toe.position.y - neutralDrop, 0f, .060f) * weight;
         }
 
         private void RelaxRestArm(Transform upper, Transform forearm, Transform wrist,
@@ -3205,6 +3241,21 @@ namespace Aaris.MapReview
             Vector3 forearmTarget = -transform.up + outward * .07f + transform.forward * .20f;
             EaseBoneDirection(upper, forearm, upperTarget, 29f * weight);
             EaseBoneDirection(forearm, wrist, forearmTarget, 30f * weight);
+        }
+
+        private void SwingFreeArm(Transform upper, Transform forearm, Transform wrist,
+            Vector3 outward, float swing, float speedShare, float weight)
+        {
+            if (upper == null || forearm == null || wrist == null) return;
+            float reach = Mathf.Lerp(.30f, .67f, speedShare);
+            Vector3 forward = transform.forward;
+            Vector3 down = -transform.up;
+            Vector3 upperTarget = down + outward * .12f + forward * (swing * reach);
+            float elbowFlex = Mathf.Lerp(.22f, .76f, speedShare) + swing * .21f;
+            Vector3 forearmTarget = down * Mathf.Lerp(.88f, .49f, speedShare) +
+                outward * .11f + forward * elbowFlex;
+            EaseBoneDirection(upper, forearm, upperTarget, 65f * weight);
+            EaseBoneDirection(forearm, wrist, forearmTarget, 76f * weight);
         }
 
         private static void EaseBoneDirection(Transform bone, Transform child,

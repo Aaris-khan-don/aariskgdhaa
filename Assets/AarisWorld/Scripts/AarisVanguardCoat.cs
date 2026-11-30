@@ -95,7 +95,7 @@ namespace Aaris.MapReview
             Vector3 la = actor.InverseTransformPoint(leftArm.position);
             Vector3 ra = actor.InverseTransformPoint(rightArm.position);
             float shoulder = Mathf.Max(la.y, ra.y);
-            float shoulderWidth = Mathf.Clamp(Mathf.Abs(la.x - ra.x) * .5f + .022f, .235f, .29f);
+            float shoulderWidth = Mathf.Clamp(Mathf.Abs(la.x - ra.x) * .5f + .015f, .216f, .275f);
             float waist = hp.y + .055f;
             float knee = .51f;
             Transform lk = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
@@ -136,7 +136,7 @@ namespace Aaris.MapReview
             centres[4].y = Mathf.Clamp(shoulder + .018f, waist + torsoSpan * .82f, neckline - .025f);
             centres[5].y = neckline;
             float[] radiiX = { .208f, .198f, .224f, shoulderWidth, shoulderWidth, .103f };
-            float[] radiiZ = { .148f, .145f, .176f, .180f, .154f, .107f };
+            float[] radiiZ = { .148f, .145f, .173f, .176f, .150f, .107f };
             BoneWeight[] torsoWeights = {
                 Weight(Hips), Weight(Hips, Spine, .35f), Weight(Spine, Chest, .55f),
                 Weight(Chest), Weight(Chest), Weight(Chest, Neck, .25f)
@@ -313,11 +313,11 @@ namespace Aaris.MapReview
         {
             float bottom = waist.y + .068f;
             float top = Mathf.Lerp(waist.y, shoulder, .74f);
-            float depth = chestPosition.z + .172f;
+            float depth = chestPosition.z + .157f;
             Vector3 a = new Vector3(waist.x - .103f, bottom, depth);
             Vector3 b = new Vector3(waist.x + .103f, bottom, depth);
-            Vector3 c = new Vector3(chestPosition.x + .121f, top, depth + .021f);
-            Vector3 d = new Vector3(chestPosition.x - .121f, top, depth + .021f);
+            Vector3 c = new Vector3(chestPosition.x + .121f, top, depth + .013f);
+            Vector3 d = new Vector3(chestPosition.x - .121f, top, depth + .013f);
             BoneWeight lower = Weight(Hips, Spine, .42f);
             BoneWeight upper = Weight(Chest);
             mesh.QuadLocal(a, b, c, d, lower, lower, upper, upper, Obsidian);
@@ -353,11 +353,11 @@ namespace Aaris.MapReview
                 float b = 2f * Mathf.PI * (i + 1) / sides;
                 Vector3 n0 = right * Mathf.Cos(a) + forward * Mathf.Sin(a);
                 Vector3 n1 = right * Mathf.Cos(b) + forward * Mathf.Sin(b);
-                mesh.QuadWorld(from + n0 * .060f, from + n1 * .060f,
-                    edge + n1 * .054f, edge + n0 * .054f, n0, n1, n1, n0,
+                mesh.QuadWorld(from + n0 * .065f, from + n1 * .065f,
+                    edge + n1 * .062f, edge + n0 * .062f, n0, n1, n1, n0,
                     sleeveWeight, sleeveWeight, gloveWeight, gloveWeight, Leather);
-                mesh.QuadWorld(edge + n0 * .055f, edge + n1 * .055f,
-                    to + n1 * .050f, to + n0 * .050f, n0, n1, n1, n0,
+                mesh.QuadWorld(edge + n0 * .063f, edge + n1 * .063f,
+                    to + n1 * .057f, to + n0 * .057f, n0, n1, n1, n0,
                     gloveWeight, gloveWeight, gloveWeight, gloveWeight, Crimson);
             }
         }
