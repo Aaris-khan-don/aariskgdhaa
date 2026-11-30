@@ -470,13 +470,16 @@ namespace Aaris.MapReview
                         return;
                     }
                 }
+                else
+                {
 #if UNITY_6000_0_OR_NEWER
-                else if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
-                    AarisMobileStreamingFrameGate.Work.SceneLoad,
-                    loadCell != viewCell && nearestLoad <= pollSeconds)) return;
+                    if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                        AarisMobileStreamingFrameGate.Work.SceneLoad,
+                        loadCell != viewCell && nearestLoad <= pollSeconds)) return;
 #else
-                else if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;
+                    if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;
 #endif
+                }
 #endif
                 StartOperation(loadCell, true);
 #if UNITY_ANDROID && !UNITY_EDITOR

@@ -117,6 +117,10 @@ class NativeDistrictPartitionTests(unittest.TestCase):
                     self.assertEqual(len(incoming), 1, f"{name}: multi-owner collider")
                     total_candidates += 1
             else:
+                hlod_meta = ROOT / "Assets/AarisWorld/Scripts/AarisChunkHlodGroup.cs.meta"
+                fallback_meta = ROOT / "Assets/AarisWorld/Scripts/AarisChunkFallbackVisibility.cs.meta"
+                hlod_guid = hlod_meta.read_text().splitlines()[1].split()[-1]
+                fallback_guid = fallback_meta.read_text().splitlines()[1].split()[-1]
                 persistent = [go for go in children if
                               scene.names[go].startswith("__AarisPersistentCover_")]
                 for go in persistent:
@@ -128,7 +132,15 @@ class NativeDistrictPartitionTests(unittest.TestCase):
                     self.assertEqual(scene.component_types[silhouettes[0]], {33, 23})
                     outgoing, incoming = scene.semantic_cross_refs(subs)
                     self.assertFalse(outgoing)
-                    self.assertEqual(len(incoming), 1)
+                    collider_links = {edge for edge in incoming if scene.blocks[edge[1]].kind == 64}
+                    self.assertEqual(len(collider_links), 1, f"{name}: collider authority changed")
+                    visual_links = incoming - collider_links
+                    self.assertLessEqual(len(visual_links), 1, f"{name}: duplicate silhouette group")
+                    for source, target in visual_links:
+                        self.assertEqual(scene.blocks[source].kind, 114)
+                        self.assertIn(hlod_guid, scene.blocks[source].body)
+                        self.assertEqual(scene.blocks[target].kind, 114)
+                        self.assertIn(fallback_guid, scene.blocks[target].body)
                     migrated += 1
                 self.assertTrue(persistent)
                 path = CHUNKS / f"Aaris_District_{name}_Detail.unity"

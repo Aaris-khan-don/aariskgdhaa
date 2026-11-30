@@ -16,6 +16,27 @@ def refs(value):
     elif isinstance(value,list):
         for v in value:yield from refs(v)
 
+def visual_stage_ids(objects):
+    meta=ROOT/'Assets/AarisWorld/Scripts/AarisChunkVisualStage.cs.meta'
+    if not meta.exists():
+        return set()
+    guid=re.search(r'(?m)^guid: ([0-9a-f]+)$',meta.read_text())[1]
+    stages=[d for _,_,kind,d in objects if kind=='MonoBehaviour' and
+            d.get('m_Script', {}).get('guid')==guid]
+    assert len(stages)<=1, 'Only one visual stage may own a detail scene'
+    if not stages:
+        return set()
+    stage=stages[0]
+    stage_id=stage['m_GameObject']['fileID']
+    game_objects={i:d for _,i,kind,d in objects if kind=='GameObject'}
+    expected_roots={d['m_GameObject']['fileID'] for _,_,kind,d in objects if kind=='LODGroup'}
+    stage_roots=[r['fileID'] for r in stage['visualRoots']]
+    assert len(stage_roots)==len(expected_roots) and set(stage_roots)==expected_roots
+    assert game_objects[stage_id]['m_IsActive']==1
+    assert all(game_objects[i]['m_IsActive']==0 for i in stage_roots)
+    return {stage_id}
+
+
 def check(require_native=False):
     objects=documents(ROOT/'Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity');byid={i:(c,n,d) for c,i,n,d in objects}
     assert len(byid)==len(objects),'Duplicate saved object ID'
@@ -72,7 +93,8 @@ def check(require_native=False):
                 if r['fileID'] and not r.get('guid'):
                     assert r['fileID'] in cell_ids,(cell_path,n,i,'Missing chunk local reference')
         detail_names={i:d['m_Name'] for c,i,n,d in detail if n=='GameObject'}
-        names_here=set(detail_names.values())
+        stage_object_ids=visual_stage_ids(detail)
+        names_here={name for i,name in detail_names.items() if i not in stage_object_ids}
         assert all_detail_names.isdisjoint(names_here),'Duplicate full detail across chunk scenes'
         all_detail_names.update(names_here)
         detail_lods=[d for c,i,n,d in detail

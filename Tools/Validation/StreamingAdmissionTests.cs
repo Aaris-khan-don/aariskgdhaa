@@ -96,6 +96,31 @@ internal static class StreamingAdmissionTests
     { return AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path); }
 
 #if UNITY_ANDROID && !UNITY_EDITOR
+    private static void InteractionBudget()
+    {
+        var shot = AarisMobileStreamingFrameGate.FrameActivity.Shot;
+        var visual = AarisMobileStreamingFrameGate.Work.VisualIn;
+        Configure();
+        Frame(20);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        AarisMobileStreamingFrameGate.ProtectInteraction(shot, 1);
+        Check(AarisMobileStreamingFrameGate.RemainingWorkMs(true) == 0f,
+            "An interaction must close both ordinary and expired-deadline budget");
+        Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(visual, true),
+            "An expired background deadline bypassed a combat frame");
+        Frame(21);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(AarisMobileStreamingFrameGate.PreviousFrameActivity == shot &&
+              AarisMobileStreamingFrameGate.RemainingWorkMs(false) == 0f,
+            "The interaction tail and previous-frame hitch marker must survive the frame boundary");
+        Frame(22);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        AarisMobileStreamingFrameGate.ObserveFrameTiming(0d, 40d);
+        Check(!AarisMobileStreamingFrameGate.IsInteractionFrame &&
+              AarisMobileStreamingFrameGate.RemainingWorkMs(true) == 0f,
+            "A GPU already over the paced budget has no optional headroom");
+    }
+
     private static void PhysicsCatchupAdmission()
     {
         Configure(4096, "Adreno (TM) 610");
@@ -881,7 +906,7 @@ internal static class StreamingAdmissionTests
     public static void Main()
     {
 #if UNITY_ANDROID && !UNITY_EDITOR
-        Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing();
+        Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
 #else
         Configure();
