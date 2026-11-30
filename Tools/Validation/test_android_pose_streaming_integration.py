@@ -75,7 +75,7 @@ class PoseAndStreamingIntegration(unittest.TestCase):
         self.assertIn("kneeTurnStability);", low)
         self.assertIn("transitionKneeSideTurn = Mathf.Max(", low)
         self.assertEqual(VISUAL.count(
-            "kneeSideAxis, 0.23f, transitionKneeSideTurn);"), 2)
+            "kneeSideAxis, 0.23f, transitionKneeSideTurn,"), 2)
 
     def test_rig_stage_timing_and_original_bakemesh_validation_remain(self):
         for native, field in (

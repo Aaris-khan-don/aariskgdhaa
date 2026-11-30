@@ -746,6 +746,13 @@ namespace Aaris.MapReview
             }
         }
 
+        // Model barrels point along local +Z. Aim that axis down and across
+        // the torso plane so both shoulders carry a slung diagonal silhouette.
+        private static readonly Quaternion RightSling = Quaternion.LookRotation(
+            new Vector3(-.60f, -.80f, 0f), Vector3.back);
+        private static readonly Quaternion LeftSling = Quaternion.LookRotation(
+            new Vector3(.60f, -.80f, 0f), Vector3.back);
+
         private void PlaceOnBack(Transform item, bool rightShoulder)
         {
             if (item == null) return;
@@ -767,12 +774,12 @@ namespace Aaris.MapReview
             float side = rightShoulder ? 1f : -1f;
             // Stagger the left slot behind the right one while both are
             // stowed, so crossed receivers do not occupy the same plane.
-            float backDepth = 0.225f + longGunClearance +
+            float backDepth = 0.245f + longGunClearance +
                 (!rightShoulder && stowedRoot != null ? 0.065f : 0f);
             item.SetPositionAndRotation(
                 origin + torso * new Vector3(
                     side * (0.17f + longGunClearance), 0.02f, -backDepth),
-                torso * Quaternion.Euler(12f, side * 12f, side * 63f));
+                torso * (rightShoulder ? RightSling : LeftSling));
         }
 
         // Chest anchoring and two-hand IK must use the SAME rig contract.

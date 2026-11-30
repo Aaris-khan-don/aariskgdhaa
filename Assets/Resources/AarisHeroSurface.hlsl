@@ -16,7 +16,11 @@ half3 AarisHeroFaceMasks(float2 uv, half3 albedo)
 
 void AarisHeroFaceSurface(half3 masks, inout SurfaceData surface)
 {
-    surface.smoothness = lerp(surface.smoothness, 0.34h, masks.x);
+    // The scan's normal map separates glints on smoother skin from diffuse
+    // pores and stubble. Keep the broad skin lobe matte in direct sunlight.
+    half poreSlope = saturate(dot(surface.normalTS.xy, surface.normalTS.xy) * 4.0h);
+    half skinSmoothness = lerp(0.31h, 0.20h, poreSlope);
+    surface.smoothness = lerp(surface.smoothness, skinSmoothness, masks.x);
     surface.smoothness = lerp(surface.smoothness, 0.47h, masks.y);
     surface.smoothness = lerp(surface.smoothness, 0.31h, masks.z);
     // Retain pupil depth, and control the red already baked into the eye rims.
@@ -67,9 +71,10 @@ half4 AarisHeroPBR(InputData input, SurfaceData surface, half3 masks)
     half3 diffuseFill = surface.albedo * (0.055h + 0.075h * max(normal.y, 0.0h));
     half3 direct = sun.color * (rim * 0.082h) * (surface.albedo + 0.12h);
 #if defined(_AARIS_HERO_FACE)
-    half wrap = saturate(0.30h + facingSun * 0.90h) - saturate(facingSun) * 0.55h;
-    half poreWarmth = masks.x * wrap * 0.27h;
-    direct += sun.color * surface.albedo * half3(1.0h, 0.37h, 0.17h) * poreWarmth;
+    half wrap = saturate(0.27h + facingSun * 0.78h) - saturate(facingSun) * 0.54h;
+    half thinEdge = edge * edge * saturate(1.0h - abs(facingSun) * 1.45h);
+    half skinWarmth = masks.x * (wrap * 0.22h + thinEdge * 0.08h);
+    direct += sun.color * surface.albedo * half3(1.0h, 0.43h, 0.23h) * skinWarmth;
 
     half3 halfDirection = SafeNormalize(view + sun.direction);
     half reflection = saturate(dot(normal, halfDirection));

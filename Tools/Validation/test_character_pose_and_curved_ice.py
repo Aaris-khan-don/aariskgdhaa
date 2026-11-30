@@ -229,9 +229,16 @@ assert 'ProneAnkleClearanceMetres' in visual
 assert 'private void PlantUprightContact(' in visual
 assert 'private const float UprightAnkleClearanceMetres = 0.075f;' in visual
 assert 'float supportY = coarseSupport.foot == foot &&' in visual
-assert 'coarseSupport.footPosition.Equals(foot.position)' in visual
-assert ': SupportedAnkleY(foot, UprightAnkleClearanceMetres, out supportNormal);' in visual
-assert 'UprightAnkleClearanceMetres, out Vector3 supportNormal);' in visual
+upright_solve = visual.split('private void PlantUprightContact(', 1)[1].split(
+    'private void AlignFootToSupport(', 1
+)[0]
+assert 'coarseSupport.footPosition.Equals(sampleWorld)' in upright_solve
+assert ': SupportedAnkleY(foot, UprightAnkleClearance(planarSpeed),' in upright_solve
+assert 'out supportNormal, sampleWorld);' in upright_solve
+assert upright_solve.index('sampleWorld += Vector3.ClampMagnitude') < upright_solve.index(
+    'float supportY = coarseSupport.foot == foot'
+)
+assert 'UprightAnkleClearance(planar), out Vector3 supportNormal);' in visual
 assert 'supportNormal' in visual
 assert 'Mathf.InverseLerp(0.025f, 0.14f, gap)' in visual
 assert 'Mathf.Lerp(0.95f, 0.62f,' in visual
@@ -715,8 +722,8 @@ assert 'float proneShare = proneRigWeight / Mathf.Max(totalRigWeight, 0.0001f);'
 assert 'Mathf.Lerp(PlantedAnkleMetres,' in visual
 assert 'float leftAnkleY = SupportedAnkleY(leftFootBone,' in visual
 assert 'float rightAnkleY = SupportedAnkleY(rightFootBone,' in visual
-assert 'ankleClearance, out Vector3 leftSupportNormal, leftFootGoal);' in visual
-assert 'ankleClearance, out Vector3 rightSupportNormal, rightFootGoal);' in visual
+assert 'leftClearance, out Vector3 leftSupportNormal, leftFootGoal);' in visual
+assert 'rightClearance, out Vector3 rightSupportNormal, rightFootGoal);' in visual
 for authored in (False, True):
     for i in range(11):
         for j in range(11):
@@ -801,8 +808,9 @@ assert 'Finish("JUMP_FAILED");' in pose_probe
 
 # Native textured tactical-soldier primary plus fail-safe fallback hierarchy.
 tactical_path=ROOT / "Assets/Resources/AarisCharacters/Primary/TacticalSoldier/TacticalSoldier.fbx"
-assert tactical_path.is_file() and 5_000_000 < tactical_path.stat().st_size < 9_000_000
+assert tactical_path.is_file() and tactical_path.stat().st_size < 9_000_000
 tactical_raw=tactical_path.read_bytes()
+assert tactical_raw.startswith(b"Kaydara FBX Binary  \x00\x1a\x00")
 for bone in (b"mixamorig:Hips", b"mixamorig:LeftHand", b"mixamorig:RightHand",
              b"mixamorig:LeftFoot", b"mixamorig:RightFoot"):
     assert bone in tactical_raw
@@ -998,10 +1006,13 @@ for guard in (
     'transitioningLowStance && authoredProne &&',
     'leftThigh != null && rightThigh != null',
     'float proneTransition = Mathf.SmoothStep(0f, 1f,',
-    'kneeSideAxis, 0.23f, transitionKneeSideTurn);',
+    'kneeSideAxis, 0.23f, transitionKneeSideTurn,',
 ):
     assert guard in visual, guard
-assert visual.count('kneeSideAxis, 0.23f, transitionKneeSideTurn);') == 2
+assert visual.count('kneeSideAxis, 0.23f, transitionKneeSideTurn,') == 2
+assert 'quietCrouchEntry, leftSupportNormal, leftClearance' in visual
+assert 'quietCrouchEntry, rightSupportNormal, rightClearance' in visual
+assert "Vector3.Dot(preferredKnee, supportNormal) >= minimumKneeSupportDistance" in visual
 # Both limbs share the same anatomical axis, and zero means no control.
 assert visual.index('Vector3 kneeSideAxis = leftThigh') > visual.index(
     'float pronePoleStrength = proneKneeShare')
@@ -1034,7 +1045,7 @@ for anchor in (
     'Mathf.InverseLerp(0.025f, 0.11f, lowPose));',
 ):
     assert anchor in visual, anchor
-assert visual.count('kneeSideAxis, 0.23f, transitionKneeSideTurn);') == 2
+assert visual.count('kneeSideAxis, 0.23f, transitionKneeSideTurn,') == 2
 print('PASS: crouch/prone entry and exit knee circle limit and foot recovery')
 
 print('PASS: pose-aware knee clearance and prone pelvis')

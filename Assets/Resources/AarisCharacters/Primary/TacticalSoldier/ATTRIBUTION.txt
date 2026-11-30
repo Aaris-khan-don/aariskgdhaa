@@ -34,3 +34,10 @@ https://github.com/keijiro/InfiniteScan/tree/150b6c46ebb6a011b93ed2e0fee9b612df7
 Aaris modified the geometry and atlas, including original scalp and iris edits.
 - removed the original cap to expose the scalp and avoid overlap
 - reduced the protective pads and pouch geometry for the mobile draw budget
+
+Midnight Vanguard revision:
+- Regraded the uniform and pad atlases; the boot and glove UV regions
+  use a separate graphite finish.
+- Authored the coat, inner chest panel, fabric atlases, stitching and crest
+  for Aaris. The new layers share the original humanoid rig. The character
+  and skin attribution above applies.
