@@ -315,21 +315,61 @@ class TestRestart(unittest.TestCase):
         self.assertEqual(len(fake.writes), 2)
 
     def test_definite_conflict_retries_after_fresh_state(self):
-        fake = Scripted(Clock(), starts=[(409, ("Available", "ShuttingDown")), (None, ("Available",))])
-        result = self.invoke(fake)
+        fake = Scripted(Clock(), starts=[(409, ("Available", "ShuttingDown", "Shutdown")), (None, ("Available",))])
+        phases = []
+        result = self.invoke(fake, progress=lambda phase, state: phases.append((phase, state)))
         self.assertEqual(result.provider, "RESTART_CONFIRMED")
         self.assertEqual([p.rsplit("/", 1)[1] for p in fake.writes], ["stop", "start", "start"])
+        self.assertEqual([state for phase, state in phases if phase == "START_REQUESTED"],
+                         ["ShuttingDown", "Shutdown"])
         posts = [index for index, (_, method, *_rest) in enumerate(fake.calls) if method == "POST"]
         self.assertTrue(all(fake.calls[index - 1][1] == "GET" for index in posts))
 
+    def test_prolonged_shutdown_after_conflict_retains_attempt_for_stopped_machine(self):
+        for stopped in ("Shutdown", "Stopped"):
+            with self.subTest(stopped=stopped):
+                fake = Scripted(Clock(), starts=[
+                    (409, ("Available",) + ("ShuttingDown",) * 30 + (stopped,)),
+                    (None, ("Starting", "Available")),
+                ])
+                phases = []
+                result = self.invoke(fake, progress=lambda phase, state: phases.append((phase, state)))
+                self.assertEqual((result.provider, result.agent), ("RESTART_CONFIRMED", "AGENT_PROCESS_STARTED"))
+                self.assertEqual([p.rsplit("/", 1)[1] for p in fake.writes], ["stop", "start", "start"])
+                self.assertEqual([state for phase, state in phases if phase == "START_REQUESTED"],
+                                 ["ShuttingDown", stopped])
+                self.assertGreaterEqual(fake.clock(), 60)
+                self.assertLess(fake.clock(), 180)
+                self.assertEqual(sum(path == "/user" for path, *_ in fake.calls), 1)
+
+    def test_conflicting_transition_start_waits_to_deadline_without_second_post(self):
+        fake = Scripted(Clock(), starts=[(409, ("ShuttingDown",))])
+        with self.assertRaisesRegex(Refusal, "OUTCOME_PENDING") as caught:
+            self.invoke(fake, resume_check=lambda *_, **__: self.fail("RESUME called"))
+        self.assertEqual(caught.exception.state, "ShuttingDown")
+        self.assertEqual([p.rsplit("/", 1)[1] for p in fake.writes], ["stop", "start"])
+        self.assertEqual(fake.clock(), 180)
+
+    def test_unknown_start_after_shutdown_conflict_is_never_replayed(self):
+        fake = Scripted(Clock(), starts=[
+            (409, ("ShuttingDown", "Shutdown")),
+            (0, ("ShuttingDown", "Shutdown")),
+        ])
+        with self.assertRaisesRegex(Refusal, "OUTCOME_PENDING"):
+            self.invoke(fake, resume_check=lambda *_, **__: self.fail("RESUME called"))
+        self.assertEqual([p.rsplit("/", 1)[1] for p in fake.writes], ["stop", "start", "start"])
+        self.assertEqual(fake.clock(), 180)
+
     def test_conflict_then_starting_switches_to_reads_only(self):
-        fake = Scripted(Clock(), state="ShuttingDown", starts=[(409, ("Starting", "Available"))])
+        fake = Scripted(Clock(), state="ShuttingDown", starts=[
+            (409, ("ShuttingDown", "Starting", "Shutdown", "Available")),
+        ])
         result = self.invoke(fake, idle_check=lambda *_, **__: self.fail("idle called"))
         self.assertEqual(result.provider, "STARTED_FROM_TRANSITION")
         self.assertEqual(fake.writes, ["/user/codespaces/" + MACHINE + "/start"])
 
     def test_conflict_limit_is_six_total_start_attempts(self):
-        fake = Scripted(Clock(), state="ShuttingDown", starts=[(409, ("ShuttingDown",))] * 8)
+        fake = Scripted(Clock(), state="Shutdown", starts=[(409, ("Shutdown",))] * 8)
         with self.assertRaisesRegex(Refusal, "START_RETRY_LIMIT"):
             self.invoke(fake)
         self.assertEqual(len(fake.writes), MAX_START_ATTEMPTS)
@@ -339,10 +379,10 @@ class TestRestart(unittest.TestCase):
     def test_unknown_start_responses_never_replay(self):
         for status in (0, 408, 429, 500, 502, 503, 504):
             with self.subTest(status=status):
-                fake = Scripted(Clock(), state="ShuttingDown", starts=[(status, ("ShuttingDown", "Available"))])
+                fake = Scripted(Clock(), state="ShuttingDown", starts=[(status, ("ShuttingDown", "Shutdown", "Available"))])
                 self.assertEqual(self.invoke(fake).provider, "STARTED_FROM_TRANSITION")
                 self.assertEqual(len(fake.writes), 1)
-                fake = Scripted(Clock(), state="ShuttingDown", starts=[(status, ("ShuttingDown",))])
+                fake = Scripted(Clock(), state="ShuttingDown", starts=[(status, ("ShuttingDown", "Shutdown"))])
                 with self.assertRaisesRegex(Refusal, "OUTCOME_PENDING"):
                     self.invoke(fake)
                 self.assertEqual(len(fake.writes), 1)

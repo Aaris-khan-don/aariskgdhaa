@@ -79,7 +79,15 @@ Standalone STOP also returns the acknowledgement promptly once observed.
 
 A definite START HTTP `409` permits a delayed retry after another identity,
 state and minimal-devcontainer check. There are at most **six total START
-attempts**, including the first. A successful or uncertain START response,
+attempts**, including the first.
+After a definite `409` to a START made while `ShuttingDown`, the controller
+waits for an observed `Shutdown`/`Stopped` before sending another START. It
+keeps checking pinned identity/configuration and the existing deadline during
+this wait. An observed `Starting` moves it to read-only reconciliation, even
+if a later read reports a stopped state. This avoids consuming all attempts
+while shutdown is still underway without delaying the initial START attempt.
+
+A successful or uncertain START response,
 including a transport timeout, `408`, `429` or server failure, permits reads
 only afterward. An observed `Starting` transition also permits reads only.
 Unknown STOP responses are reconciled with reads and never cause a second STOP.
@@ -112,7 +120,35 @@ the fresh heartbeat and completed bounded `pwd` described above. Offline tests
 cover the ordering and safety contract; a real same-machine power cycle and
 completed command are separate acceptance evidence.
 
-## Live acceptance evidence — 2026-11-30
+## Latest live acceptance on the selected connection — 2026-11-30
+
+After setup recovery, the owner requested another real same-machine cycle.
+[RESTART #36](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/36#issuecomment-7286257345)
+acknowledged shutdown and attempted START about 0.28 seconds later. Its repeated
+transition conflicts ended in an uncertain START and a bounded final
+`OUTCOME_PENDING state=Shutdown`. After that run completed and fresh private
+identity/readiness/idle checks passed,
+[START #37](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/37#issuecomment-7286287406)
+confirmed `Available` about 10.6 seconds after requesting START from `Shutdown`,
+then confirmed `AGENT_ALREADY_RUNNING`.
+
+A fresh private command completed with exit 0 at 22:56:52 IST. Its `pwd` was
+the expected project directory and its boot ID differed from the pre-stop
+snapshot. The setup remained `COMPLETE`/`ready_to_open`, the persistent Editor
+executable and mode remained intact, the project revision and clean checkout
+were unchanged, and all 17 existing hook contents/modes matched. No source
+download, installation, credential replacement or second STOP was needed.
+This establishes the actual power cycle and terminal recovery on the current
+connection; the earlier quota failure below belongs to a different account.
+
+The transition-conflict fix above is covered by focused regression tests.
+The successful live cycle used the previous controller with its reconciled
+follow-up START; it is not a live acceptance run of the later fix. Unity scene
+import, compilation, a fresh license activation and handset FPS were not
+tested by this power cycle. Temporary Unity import caches may need rebuilding
+even when the persistent Editor and source survive.
+
+## Earlier live acceptance evidence — 2026-11-30
 
 The deployed controller at main `20947e170ee5e2ffa7b6cd7d67af71b6b48cb176`
 passed 43 lifecycle/recovery tests and 15 saved-session diagnostic/permission
