@@ -2569,7 +2569,24 @@ namespace Aaris.MapReview
                     Mathf.InverseLerp(0.07f, 0.38f, planar));
                 float kneeTurnStability = 1f - Mathf.SmoothStep(0f, 1f,
                     Mathf.InverseLerp(65f, 140f, Mathf.Abs(yawRate)));
+                float quietCrouchEntry = tacticalSoldierLoaded && groundedNow &&
+                    crouching && !prone && effectiveProneBlend < .02f
+                    ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.14f, .50f,
+                        effectiveCrouchBlend)) *
+                      (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.89f, .985f,
+                        effectiveCrouchBlend))) * kneeStillness * kneeTurnStability
+                    : 0f;
                 float crouchPoleStrength = (1f - proneKneeShare) * 0.90f;
+                if (quietCrouchEntry > .001f)
+                {
+                    // The upright-to-crouch clip briefly rotates its hip axis
+                    // behind the nearer knee. Keep the bend facing the actor
+                    // and retain the original ankle targets and segment lengths.
+                    crouchKneeForward = Vector3.Slerp(crouchKneeForward,
+                        transform.forward, quietCrouchEntry);
+                    crouchPoleStrength = Mathf.Lerp(crouchPoleStrength, 1f, quietCrouchEntry);
+                    kneeClearance -= .035f * quietCrouchEntry;
+                }
                 // Native before/after frames showed that forcing a prone
                 // pole early improved no entry-prone knee lateral offset,
                 // but made return-to-standing knees up to 23cm more lateral.
@@ -2642,6 +2659,14 @@ namespace Aaris.MapReview
                     transitionKneeSideTurn = 80f * transitionEnvelope;
                     transitionKneeSideTurn += 90f * enteringProneLongRig *
                         transitionEnvelope;
+                }
+                if (quietCrouchEntry > .001f)
+                {
+                    // Use the same forward basis for the lateral bound while
+                    // the blended hip axis is crossing the stationary pose.
+                    kneeSideAxis = Vector3.Cross(Vector3.up, crouchKneeForward).normalized;
+                    transitionKneeSideTurn = Mathf.Max(
+                        transitionKneeSideTurn, 110f * quietCrouchEntry);
                 }
                 // Native 30-frame motor QA found 0.53m crouch-walk and 0.43m
                 // crawl knee excursions, although stationary low stances
