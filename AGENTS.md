@@ -99,7 +99,10 @@ an active request, inspect its existing result/progress and the private bridge.
 The combined controller pins the target once, checks saved/idle state before
 STOP, and advances promptly from observed `ShuttingDown` to an official START
 attempt. Only a definite provider `409` permits a bounded retry (six total
-START attempts). Accepted or uncertain writes are reconciled through reads.
+START attempts). If that first transitional START receives a definite `409`,
+wait for observed `Shutdown`/`Stopped` before another START; do not spend the
+remaining attempts while `ShuttingDown` persists. Observed `Starting`, accepted
+or uncertain writes are reconciled through reads.
 Never rerun a mutating workflow after an unknown outcome: rerun attempts are
 refused before any machine action. Preserve the literal provider state names.
 
@@ -142,7 +145,41 @@ from an acknowledged request alone.
 Keep the original saved-work and idle checks before STOP. Verify terminal
 recovery with a fresh heartbeat and a completed bounded `pwd` after startup.
 
-### Latest live power cycle and terminal blocker — 2026-11-30
+### Latest live power cycle and terminal recovery — 2026-11-30
+
+The owner requested a new real stop/start test after the existing setup was
+repaired. Fresh checks on the newly selected Cloudflare connection found a
+ready transaction, clear pauses, no active jobs, no busy Unity/provision/LFS
+processes and a clean project. Do not apply the earlier account's quota result
+to this verified connection.
+
+[RESTART #36](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/36#issuecomment-7286257345)
+(run `46472551889`) acknowledged `ShuttingDown` at 17:22:35.196 UTC and
+attempted START at 17:22:35.474 UTC, about 0.28 seconds later. Five definite
+conflicts were followed by an uncertain sixth START. The run used reads only
+afterward and ended with `OUTCOME_PENDING state=Shutdown`. After that completed
+outcome and fresh private identity/readiness/idle checks, guarded
+[START #37](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/37#issuecomment-7286287406)
+(run `46473238547`) observed `Shutdown`, requested START at 17:26:00.380 UTC,
+confirmed `Available` at 17:26:11.005 UTC and `AGENT_ALREADY_RUNNING` at
+17:26:21.649 UTC. No second STOP or new machine was used.
+
+At 22:56:52 IST, a fresh private command completed with exit 0 and `pwd` equal
+to `/workspaces/Unity-Game-Aris`. The boot ID changed; the authenticated
+heartbeat returned. The same operation remained `COMPLETE`/`ready_to_open`,
+the persistent Editor executable and mode survived, the pinned source SHA
+`15778c0041a98cdcbafe1382bdbd5fbaa9122bd1` and clean checkout were retained,
+and all 17 existing hook contents/modes matched the before-stop snapshot.
+This verifies the actual power cycle and terminal recovery. It is not a new
+Unity scene, compile, license-activation or handset performance test.
+
+The controller now preserves the prompt first START attempt but, after its
+definite `409` during `ShuttingDown`, waits for a stopped state before another
+attempt. This focused fix has regression coverage; the successful live cycle
+above used the previous controller and its reconciled follow-up START. Do not
+repeat a power cycle merely to relabel that evidence as a live test of the fix.
+
+### Earlier live power cycle and terminal blocker — 2026-11-30
 
 [RESTART #31](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/31#issuecomment-7284089671)
 (run `46457143872`, reviewed main `20947e170ee5e2ffa7b6cd7d67af71b6b48cb176`)

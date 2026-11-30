@@ -433,6 +433,7 @@ def start_until_available(api, path, read, initial_state, budget, progress, *, r
     attempts = 0
     in_flight = initial_state in STARTING
     write_outcome = None
+    shutdown_start_rejected = False
     if initial_state == "ShuttingDown" and not restarting:
         raise Refusal("TRANSITION_PENDING", initial_state)
     progress.mark("WAITING_FOR_START", initial_state)
@@ -452,7 +453,7 @@ def start_until_available(api, path, read, initial_state, budget, progress, *, r
         if state in STARTING:
             in_flight = True
             progress.mark("WAITING_FOR_START", state)
-        elif state in STOPPED or (restarting and state == "ShuttingDown"):
+        elif state in STOPPED or (restarting and state == "ShuttingDown" and not shutdown_start_rejected):
             if not in_flight and write_outcome is None:
                 if attempts >= MAX_START_ATTEMPTS:
                     raise Refusal("START_RETRY_LIMIT", state)
@@ -466,6 +467,10 @@ def start_until_available(api, path, read, initial_state, budget, progress, *, r
                     if exc.status == 409:
                         # Only a definite rejection permits another START.
                         # The next iteration rereads pinned identity/config.
+                        # After the prompt transition attempt is rejected, let
+                        # shutdown finish before spending another START attempt.
+                        if state == "ShuttingDown":
+                            shutdown_start_rejected = True
                         progress.mark("START_CONFLICT", state)
                         if attempts >= MAX_START_ATTEMPTS:
                             raise Refusal("START_RETRY_LIMIT", state) from None
