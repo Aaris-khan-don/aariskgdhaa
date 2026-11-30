@@ -1,0 +1,73 @@
+name: Aaris Codespace Power
+run-name: Aaris power #${{ github.event.issue.number || github.run_id }}
+on:
+  issues:
+    types: [opened]
+  pull_request:
+    paths:
+      - '.github/workflows/aaris-codespace-power.yml'
+      - 'Tools/Codespaces/power_control.py'
+      - 'Tools/Codespaces/test_power_control.py'
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          lfs: false
+          sparse-checkout: Tools/Codespaces
+      - run: python3 Tools/Codespaces/test_power_control.py
+  power:
+    if: >-
+      github.event_name == 'issues' &&
+      github.repository_id == '1476186335' &&
+      github.repository == 'sundamunda299-rok/Unity-Game-Aris' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '362433507' &&
+      github.event.sender.id == 362433507 &&
+      github.event.issue.user.id == 362433507 &&
+      (github.event.issue.title == 'AARIS POWER STATUS' ||
+       github.event.issue.title == 'AARIS POWER START' ||
+       github.event.issue.title == 'AARIS POWER STOP')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    concurrency:
+      group: aaris-codespace-power
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          lfs: false
+          sparse-checkout: Tools/Codespaces
+      - name: Check exact target and run official lifecycle API
+        id: power
+        env:
+          GH_TOKEN: ${{ secrets.CODESPACE_PAT }}
+          AARIS_BROKER: ${{ vars.AARIS_BROKER_URL }}
+        run: python3 Tools/Codespaces/power_control.py
+      - name: Publish only fixed non-secret result
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          RESULT: ${{ steps.power.outputs.result }}
+          STATE: ${{ steps.power.outputs.state }}
+        run: |
+          case "$RESULT" in
+            AARIS_POWER_[A-Z_]*) ;;
+            *) RESULT=AARIS_POWER_UNCONFIRMED ;;
+          esac
+          case "$STATE" in
+            Available|Shutdown|Stopped|Starting|ShuttingDown|Provisioning|Queued|Rebuilding|Updating|Awaiting|Created|Unknown) ;;
+            *) STATE=Unknown ;;
+          esac
+          gh issue comment "$ISSUE_NUMBER" --repo sundamunda299-rok/Unity-Game-Aris --body "$RESULT state=$STATE (run $GITHUB_RUN_ID)"
+          gh issue close "$ISSUE_NUMBER" --repo sundamunda299-rok/Unity-Game-Aris
