@@ -30,17 +30,22 @@ namespace Aaris.MapReview.Editor
         private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
         private const BindingFlags Static = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
         private const float FloorY = 1000f;
-        private static readonly string[] Equipment = { "Medkit", "Helmet", "AmmoCrate", "FragGrenade", "GlooWall" };
-        private static readonly string[] GroundSurfaces = { "terrain", "room" };
+        private static readonly string[] Equipment =
+        {
+            "Medkit", "Helmet", "AmmoCrate", "FragGrenade", "GlooWall",
+            "Backpack", "VestKit", "GlooCanister", "FragPickup"
+        };
+        private static readonly string[] GroundSurfaces = { "terrain", "grass", "room" };
         private static readonly string[] LightModes = { "sun", "shade" };
         private static readonly string[] QuickSurfaces = { "terrain" };
+        private static readonly string[] GrassSurfaces = { "grass" };
         private static readonly string[] QuickLights = { "sun" };
         private static IEnumerator sequence;
         private static AarisThirdPersonPlayer player;
         private static AarisWeaponInventory inventory;
         private static Camera view;
         private static Light keyLight;
-        private static GameObject station, aimStage, roomStage, terrainStage;
+        private static GameObject station, aimStage, roomStage, terrainStage, grassStage;
         private static FieldInfo yawField, pitchField;
         private static MethodInfo placeCameraMethod;
         private static Report report;
@@ -80,11 +85,11 @@ namespace Aaris.MapReview.Editor
             public string status = "running", label, unity, graphics_api, graphics_device;
             public string catalog_filter;
             public string scene = NativeScene;
-            public string fixture = "Production Play Mode item factories and player on elevated fixtures. Terrain uses the project Grass_Soil_A TerrainLayer. The room uses the project concrete material. Positions and illumination are staged.";
+            public string fixture = "Production Play Mode item factories and player on elevated fixtures. Soil and grass use the project's Grass_Soil_A and Grass_A layers. The grass fixture includes the project detail meshes. The room uses the project concrete material. Positions and illumination are staged.";
             public string camera_ui_method = "Ground TPP uses the actual shoulder camera with a staged look direction and its gameplay FOV. Close views reframe the scene. Held TPP/ADS temporarily reproject overlay canvases for readback.";
             public string scope_note = "The current game provides shoulder-camera ADS and production HUD optics. It has no FPP game mode. Near-eye images are inspection views only.";
             public string measurement_scope = "Renderer/material/index counts measure the inspected models. The visible subject sample count compares frames with and without the subject. Device performance requires a phone capture.";
-            public bool first_person_gameplay = false, quick, ground_loot;
+            public bool first_person_gameplay = false, quick, ground_loot, grass_only;
             public int expected_weapons, completed_weapons, runtime_error_count, shader_error_count;
             public int expected_acceptance_frames, completed_acceptance_frames;
             public int expected_equipment, completed_equipment, expected_frames;
@@ -111,6 +116,7 @@ namespace Aaris.MapReview.Editor
         public static void RunQuick() { Begin(true); }
         public static void Run() { Begin(false); }
         public static void RunGroundLoot() { Begin(false, true); }
+        public static void RunGroundGrass() { Begin(false, true, true); }
 
         [MenuItem("Aaris/QA/All weapon player-view visual audit (tmp only)")]
         private static void MenuRun() { Begin(false); }
@@ -128,7 +134,7 @@ namespace Aaris.MapReview.Editor
             get { return SessionState.GetString(Key + "Output", ""); }
         }
 
-        private static void Begin(bool quick, bool groundLoot = false)
+        private static void Begin(bool quick, bool groundLoot = false, bool grassOnly = false)
         {
             if (SessionState.GetInt(Key, 0) != 0 || EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling)
                 throw new InvalidOperationException("WEAPON_AUDIT_EDITOR_BUSY");
@@ -154,6 +160,7 @@ namespace Aaris.MapReview.Editor
             SessionState.SetString(Key + "Output", path);
             SessionState.SetBool(Key + "Quick", quick);
             SessionState.SetBool(Key + "GroundLoot", groundLoot);
+            SessionState.SetBool(Key + "GrassOnly", grassOnly);
             SessionState.SetString(Key + "Label", Environment.GetEnvironmentVariable("AARIS_WEAPON_AUDIT_LABEL") ?? "current");
             SessionState.SetString(Key + "Filter", Environment.GetEnvironmentVariable("AARIS_WEAPON_AUDIT_FILTER") ?? "");
             SessionState.SetString(Key + "Errors", "");
@@ -236,6 +243,7 @@ namespace Aaris.MapReview.Editor
                 catalog_filter = SessionState.GetString(Key + "Filter", ""),
                 quick = SessionState.GetBool(Key + "Quick", false),
                 ground_loot = SessionState.GetBool(Key + "GroundLoot", false),
+                grass_only = SessionState.GetBool(Key + "GrassOnly", false),
                 unity = Application.unityVersion,
                 graphics_api = SystemInfo.graphicsDeviceType.ToString(),
                 graphics_device = SystemInfo.graphicsDeviceName
@@ -450,9 +458,28 @@ namespace Aaris.MapReview.Editor
                 new Vector3(4f, FloorY + 1.5f, 1f), new Vector3(.16f, 3f, 13f), concrete);
             roomStage.SetActive(false);
 
-            const string layerPath = "Assets/TerrainDemoScene_URP/Terrain/Layers/Grass_Soil_A.terrainlayer";
-            var layer = AssetDatabase.LoadAssetAtPath<TerrainLayer>(layerPath);
-            Require(layer != null && layer.diffuseTexture != null, "WEAPON_AUDIT_TERRAIN_LAYER");
+            Material terrainPaint = Terrain.activeTerrain != null ? Terrain.activeTerrain.materialTemplate : null;
+            terrainStage = CreateTerrainFixture("Grass_Soil_A", terrainPaint);
+            grassStage = CreateTerrainFixture("Grass_A", terrainPaint);
+            var grass = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/TerrainDemoScene_URP/Prefabs/Details/Grass_A.prefab");
+            Require(grass != null, "WEAPON_AUDIT_GRASS_DETAIL");
+            for (int i = 0; i < 21; i++)
+            {
+                var tuft = Object.Instantiate(grass, grassStage.transform);
+                float angle = i * 2.399963f;
+                float radius = .41f + .082f * i;
+                tuft.transform.SetPositionAndRotation(
+                    GroundPosition("Grass") + new Vector3(Mathf.Cos(angle) * radius, .002f, Mathf.Sin(angle) * radius),
+                    Quaternion.Euler(0f, i * 53f, 0f));
+                tuft.transform.localScale = Vector3.one * (.73f + .1f * (i % 5));
+            }
+        }
+
+        private static GameObject CreateTerrainFixture(string layerName, Material paint)
+        {
+            string path = "Assets/TerrainDemoScene_URP/Terrain/Layers/" + layerName + ".terrainlayer";
+            var layer = AssetDatabase.LoadAssetAtPath<TerrainLayer>(path);
+            Require(layer != null && layer.diffuseTexture != null, "WEAPON_AUDIT_TERRAIN_LAYER_" + layerName);
             var data = new TerrainData
             {
                 hideFlags = HideFlags.DontSave, heightmapResolution = 33,
@@ -464,22 +491,26 @@ namespace Aaris.MapReview.Editor
                 for (int x = 0; x < 32; x++)
                     weights[y, x, 0] = 1f;
             data.SetAlphamaps(0, 0, weights);
-            Material terrainPaint = Terrain.activeTerrain != null ? Terrain.activeTerrain.materialTemplate : null;
-            terrainStage = Terrain.CreateTerrainGameObject(data);
-            terrainStage.name = "Unity terrain fixture with production soil";
-            terrainStage.transform.SetParent(station.transform, false);
-            terrainStage.transform.position = new Vector3(-30f, FloorY, -30f);
-            var terrain = terrainStage.GetComponent<Terrain>();
-            if (terrainPaint != null) terrain.materialTemplate = terrainPaint;
+            GameObject root = Terrain.CreateTerrainGameObject(data);
+            root.name = "Audit ground with native " + layerName;
+            root.transform.SetParent(station.transform, false);
+            root.transform.position = new Vector3(-30f, FloorY, -30f);
+            var terrain = root.GetComponent<Terrain>();
+            if (paint != null) terrain.materialTemplate = paint;
             terrain.allowAutoConnect = false;
-            terrainStage.SetActive(false);
+            root.SetActive(false);
+            return root;
         }
+
+        private static string[] ActiveSurfaces =>
+            report.grass_only ? GrassSurfaces : report.quick ? QuickSurfaces : GroundSurfaces;
 
         private static void SelectSurface(string surface)
         {
             aimStage.SetActive(surface == null);
             roomStage.SetActive(surface == "room");
             terrainStage.SetActive(surface == "terrain");
+            grassStage.SetActive(surface == "grass");
             Physics.SyncTransforms();
         }
 
@@ -533,10 +564,11 @@ namespace Aaris.MapReview.Editor
                     if (definition.id == "DMR") report.expected_acceptance_frames += 5;
                 }
             string[] lights = report.quick ? QuickLights : LightModes;
-            int groundViewsPerLight = 2 * (report.quick ? QuickSurfaces.Length : GroundSurfaces.Length);
-            int heldViewsPerLight = fullWeaponAudit ? 5 : report.quick ? 3 : 2;
+            int groundViewsPerLight = 2 * ActiveSurfaces.Length;
+            int heldViewsPerLight = report.grass_only ? 0 : fullWeaponAudit ? 5 : report.quick ? 3 : 2;
             report.expected_frames = report.expected_weapons * lights.Length * (groundViewsPerLight + heldViewsPerLight) +
                 report.expected_equipment * lights.Length * groundViewsPerLight + report.expected_acceptance_frames;
+            if (!report.quick && Selected("GlooWall")) report.expected_frames += lights.Length * ActiveSurfaces.Length;
             var ids = new HashSet<string>();
             foreach (var definition in doc.weapons)
             {
@@ -560,6 +592,13 @@ namespace Aaris.MapReview.Editor
                 for (int i = 0; i < 3; i++) yield return null;
                 foreach (string light in lights)
                 {
+                    if (report.grass_only)
+                    {
+                        IEnumerator grass = GroundFrames(spec.id, spec, pickupRoot, light);
+                        while (grass.MoveNext()) yield return grass.Current;
+                        CheckShaderErrors();
+                        continue;
+                    }
                     SelectSurface(null);
                     StageCamera(0f, 8f);
                     Lighting(light);
@@ -639,7 +678,8 @@ namespace Aaris.MapReview.Editor
                 }
                 var bounds = BoundsOf(subject);
                 subject.transform.position += Vector3.up * (FloorY + .005f - bounds.min.y);
-                if (item == "Medkit" || item == "Helmet") RegisterMedicalContact(subject, bounds);
+                if (item != "AmmoCrate" && item != "FragGrenade" && item != "GlooWall")
+                    RegisterMedicalContact(subject, bounds);
                 foreach (string light in lights)
                 {
                     IEnumerator ground = GroundFrames(item, null, subject, light);
@@ -667,7 +707,7 @@ namespace Aaris.MapReview.Editor
 
         private static IEnumerator GroundFrames(string id, AarisWeaponSpec spec, GameObject subject, string light)
         {
-            foreach (string surface in report.quick ? QuickSurfaces : GroundSurfaces)
+            foreach (string surface in ActiveSurfaces)
             {
                 SelectSurface(surface);
                 Lighting(light);
@@ -679,11 +719,24 @@ namespace Aaris.MapReview.Editor
                 if (id != "GlooWall") heading -= 25f;
                 float supportDistance = new Vector2(offset.x, offset.z).magnitude;
                 StageCamera(heading, Mathf.Atan2(-offset.y, supportDistance) * Mathf.Rad2Deg);
+                LineRenderer marker = report.grass_only && spec != null
+                    ? subject.GetComponentInChildren<LineRenderer>(true) : null;
+                if (marker != null) marker.forceRenderingOff = false;
                 for (int frame = 0; frame < 4; frame++) yield return null;
                 CaptureFrame(id, spec, subject, "loot_tpp", light, true, false, null, null, 0f, surface);
+                if (marker != null) marker.forceRenderingOff = true;
                 float size = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
-                Vector3 eye = bounds.center + new Vector3(1f, .88f, -.92f).normalized * Mathf.Max(.48f, size * 1.55f);
+                Vector3 angle = new Vector3(1f, .88f, -.92f);
+                if (id == "Pistol") angle = new Vector3(.52f, 1.30f, -.32f);
+                else if (id == "Backpack") angle = new Vector3(.55f, .95f, -1.25f);
+                else if (id == "VestKit") angle = new Vector3(-.66f, 1.15f, .90f);
+                Vector3 eye = bounds.center + angle.normalized * Mathf.Max(.42f, size * 1.55f);
                 CaptureFrame(id, spec, subject, "loot_close", light, false, false, eye, bounds.center, 38f, surface);
+                if (id == "GlooWall" && !report.quick)
+                {
+                    Vector3 rear = bounds.center + new Vector3(2.83f, 1.13f, 1.97f);
+                    CaptureFrame(id, null, subject, "wall_rear", light, false, false, rear, bounds.center, 47f, surface);
+                }
             }
         }
 
@@ -696,6 +749,17 @@ namespace Aaris.MapReview.Editor
                     var medical = typeof(AarisOfflineTacticalHUD).GetMethod("CreateMedicalVisual", Static);
                     Require(medical != null, "WEAPON_AUDIT_MEDICAL_FACTORY");
                     return (GameObject)medical.Invoke(null, new object[] { id == "Helmet" });
+                case "Backpack":
+                case "VestKit":
+                case "GlooCanister":
+                case "FragPickup":
+                    var geometry = typeof(AarisWeaponPickup).Assembly.GetType("Aaris.MapReview.AarisSupplyGeometry");
+                    var create = geometry?.GetMethod("Create", Static);
+                    Require(create != null, "WEAPON_AUDIT_SUPPLY_FACTORY");
+                    var kind = Enum.Parse(create.GetParameters()[0].ParameterType, id);
+                    var gear = (GameObject)create.Invoke(null, new[] { kind });
+                    Require(gear != null, "WEAPON_AUDIT_SUPPLY_ASSET_" + id);
+                    return gear;
                 case "AmmoCrate":
                     var host = new GameObject("Loot audit inactive crate factory");
                     host.SetActive(false);
@@ -1143,7 +1207,9 @@ namespace Aaris.MapReview.Editor
                     visible_subject_samples = visibleSubjectSamples,
                     subject = subjectMetrics,
                     context = ground
-                        ? "Production item factory at a staged pose. Loot markers are hidden and the grenade fuse is disabled for inspection."
+                        ? report.grass_only && spec != null && gameplayPose
+                            ? "Production item factory and loot marker on the grass fixture with the shoulder camera."
+                            : "Production item factory at a staged pose. Loot markers are hidden and the grenade fuse is disabled for inspection."
                         : gameplayPose ? "Production shoulder camera and runtime HUD on the neutral fixture."
                         : "Production equipped gun and animated hands in a close inspection view."
                 });

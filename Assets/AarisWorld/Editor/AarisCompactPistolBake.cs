@@ -111,13 +111,11 @@ namespace Aaris.MapReview.Editor
                 Vector3 na, Vector3 nb, Vector3 nc, Vector3 nd)
             {
                 Vector3 faceNormal = UnitDirection(Vector3.Cross(b - a, c - a));
-                Vector3 tangent = UnitDirection(b - a);
-                Vector3 bitangent = UnitDirection(Vector3.Cross(faceNormal, tangent));
                 int start = vertices.Count;
-                Vertex(a, na, a, tangent, bitangent);
-                Vertex(b, nb, a, tangent, bitangent);
-                Vertex(c, nc, a, tangent, bitangent);
-                Vertex(d, nd, a, tangent, bitangent);
+                Vertex(a, na, faceNormal, material);
+                Vertex(b, nb, faceNormal, material);
+                Vertex(c, nc, faceNormal, material);
+                Vertex(d, nd, faceNormal, material);
                 indices[material].Add(start); indices[material].Add(start + 1); indices[material].Add(start + 2);
                 indices[material].Add(start); indices[material].Add(start + 2); indices[material].Add(start + 3);
             }
@@ -132,22 +130,26 @@ namespace Aaris.MapReview.Editor
                     cross = -cross;
                 }
                 Vector3 normal = UnitDirection(cross);
-                Vector3 tangent = UnitDirection(b - a);
-                Vector3 bitangent = UnitDirection(Vector3.Cross(normal, tangent));
                 int start = vertices.Count;
-                Vertex(a, normal, a, tangent, bitangent);
-                Vertex(b, normal, a, tangent, bitangent);
-                Vertex(c, normal, a, tangent, bitangent);
+                Vertex(a, normal, normal, material);
+                Vertex(b, normal, normal, material);
+                Vertex(c, normal, normal, material);
                 indices[material].Add(start); indices[material].Add(start + 1); indices[material].Add(start + 2);
             }
 
-            private void Vertex(Vector3 position, Vector3 normal, Vector3 origin,
-                Vector3 tangent, Vector3 bitangent)
+            private void Vertex(Vector3 position, Vector3 normal, Vector3 faceNormal, int material)
             {
                 vertices.Add(position);
                 normals.Add(UnitDirection(normal));
-                Vector3 offset = position - origin;
-                uv.Add(new Vector2(Vector3.Dot(offset, tangent), Vector3.Dot(offset, bitangent)) * 20f);
+                // Side faces share a continuous projection through the slide
+                // and grip. Horizontal and end faces use their own plane.
+                float x = Mathf.Abs(faceNormal.x), y = Mathf.Abs(faceNormal.y), z = Mathf.Abs(faceNormal.z);
+                float width = position.x / .046f + .5f;
+                float length = (position.z + .112f) / .235f;
+                float height = (position.y + .123f) / .167f;
+                float u = z > x && z > y ? width : length;
+                float v = y > x && y >= z ? width : height;
+                uv.Add(new Vector2((material + .07f + .86f * u) * .5f, .07f + .86f * v));
             }
 
             public void Cap(int material, Vector3[] ring, Vector3 outward)
@@ -174,21 +176,25 @@ namespace Aaris.MapReview.Editor
             }
         }
 
-        private static Material Finish(string name, Color color, float metal)
+        private static Material Finish(string name, float metal, float smoothness)
         {
             string path = Folder + "/" + name + ".mat";
             var result = AssetDatabase.LoadAssetAtPath<Material>(path);
+            var shader = Shader.Find("Aaris/Mobile Subject Lit");
+            var finish = AssetDatabase.LoadAssetAtPath<Texture2D>(Folder + "/PistolFinish.png");
+            if (shader == null || finish == null) throw new InvalidOperationException("PISTOL_FINISH_ASSET_MISSING");
             if (result == null)
             {
-                var shader = Shader.Find("Universal Render Pipeline/Lit");
-                if (shader == null) throw new InvalidOperationException("PISTOL_LIT_SHADER_MISSING");
                 result = new Material(shader);
                 AssetDatabase.CreateAsset(result, path);
             }
+            result.shader = shader;
             result.name = name;
-            result.SetColor("_BaseColor", color);
+            result.SetTexture("_BaseMap", finish);
+            result.SetColor("_BaseColor", Color.white);
             result.SetFloat("_Metallic", metal);
-            result.SetFloat("_Smoothness", .32f);
+            result.SetFloat("_Smoothness", smoothness);
+            result.EnableKeyword("_AARIS_WEAPON_FINISH");
             result.enableInstancing = true;
             EditorUtility.SetDirty(result);
             return result;
@@ -607,8 +613,8 @@ namespace Aaris.MapReview.Editor
                 root.transform.hideFlags = HideFlags.None;
                 root.AddComponent<MeshFilter>().sharedMesh = saved;
                 Material[] materials = {
-                    Finish("Pistol Slide Metal", new Color(.15f, .17f, .18f), .72f),
-                    Finish("Pistol Grip Polymer", new Color(.025f, .033f, .036f), .03f)
+                    Finish("Pistol Slide Metal", .55f, .45f),
+                    Finish("Pistol Grip Polymer", .015f, .20f)
                 };
                 root.AddComponent<MeshRenderer>().sharedMaterials = materials;
                 // Do not flush unrelated dirty assets (including automatic

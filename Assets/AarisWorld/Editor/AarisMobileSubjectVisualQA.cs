@@ -343,7 +343,7 @@ namespace Aaris.MapReview.Editor
             var pass=ShaderUtil.GetShaderData(shader).GetSubshader(0).GetPass(0);
             Require(pass.Name=="SubjectForward","one native forward Lit pass");
             foreach(var platform in new[]{ShaderCompilerPlatform.OpenGLCore,ShaderCompilerPlatform.GLES3x,ShaderCompilerPlatform.Vulkan})
-            foreach(var keywords in new[]{new string[0],new[]{"_NORMALMAP"},new[]{"_METALLICSPECGLOSSMAP"},new[]{"_AARIS_WEAPON_FINISH","_NORMALMAP","_METALLICSPECGLOSSMAP"},new[]{"_NORMALMAP","_METALLICSPECGLOSSMAP","INSTANCING_ON"},new[]{"_NORMALMAP","_EMISSION","FOG_LINEAR"},new[]{"_AARIS_AIRFRAME","_NORMALMAP","_EMISSION","FOG_LINEAR"}})
+            foreach(var keywords in new[]{new string[0],new[]{"_NORMALMAP"},new[]{"_METALLICSPECGLOSSMAP"},new[]{"_AARIS_WEAPON_FINISH"},new[]{"_AARIS_WEAPON_FINISH","_NORMALMAP","_METALLICSPECGLOSSMAP"},new[]{"_NORMALMAP","_METALLICSPECGLOSSMAP","INSTANCING_ON"},new[]{"_NORMALMAP","_EMISSION","FOG_LINEAR"},new[]{"_AARIS_AIRFRAME","_NORMALMAP","_EMISSION","FOG_LINEAR"}})
             {
                 var stage=ShaderType.Vertex;
                 var target=platform==ShaderCompilerPlatform.OpenGLCore?BuildTarget.StandaloneLinux64:BuildTarget.Android;

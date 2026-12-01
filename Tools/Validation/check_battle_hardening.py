@@ -65,14 +65,15 @@ def audit() -> None:
         "HealthChanged?.Invoke(this);"
     ) < damage.index("Died?.Invoke(this);")
     assert "Mathf.Min(helmetDurability, amount * helmetProtection)" in health
-    assert "medicalHealth.TryEquipHelmet()" in tactical
-    assert "if (!site.isHelmet) medkits++;" in tactical
-    assert "helmetVisualPool.Push(visual)" in tactical
-    assert "var helmetRoot = CreateMedicalVisual(true);" in tactical
-    assert "AarisSupplyGeometry.Create(helmet);" in tactical
+    collect = tactical.split("private bool CollectSupply(", 1)[1].split("private void StartHealing", 1)[0]
+    assert "case AarisSupplyKind.Backpack:" in collect and "medkits++;" in collect
+    assert "case AarisSupplyKind.VestKit:" in collect and "return medicalHealth.TryEquipHelmet();" in collect
+    assert "case AarisSupplyKind.GlooCanister:" in collect and "gloo.AddWalls(1);" in collect
+    assert "case AarisSupplyKind.FragPickup:" in collect and "return TryGiveGrenades(1);" in collect
     supplies = source("AarisSupplyGeometry.cs")
-    assert 'isHelmet ? "Aaris Streamed Helmet" : "Aaris Streamed Medkit"' in supplies
-    assert "renderer.sharedMaterial = Finish;" in supplies
+    assert "renderer.sharedMaterial = material;" in supplies
+    assert "material = Finish;" in supplies
+    assert "if (mesh == null || material == null) return null;" in supplies
     assert "out RaycastHit overhead, 7f" in tactical
     assert 'helmetIndicator.GetComponent<Image>().raycastTarget = false;' in tactical
 
@@ -113,14 +114,14 @@ def audit() -> None:
     assert any((initial_x + speed * t) ** 2 + lateral ** 2 <= 2.15 ** 2
                for t in (.08, .16, .24, .32))
     assert "Destroy(site.visual);" not in medical_stream
-    assert "medicalVisualPool.Push(visual);" in tactical
+    assert "medicalVisualPool.Add(new IdleSupply { kind = site.kind, root = visual });" in tactical
     assert "visual.SetActive(false);" in tactical
-    assert "GameObject reused = medicalVisualPool.Pop();" in medical_spawn
     assert medical_spawn.index("Physics.OverlapBoxNonAlloc(") < medical_spawn.index(
-        "GameObject reused = medicalVisualPool.Pop();"
+        "IdleSupply idle = medicalVisualPool[i];"
     )
-    assert "reused.SetActive(true);" in medical_spawn
-    assert "while (medicalVisualPool.Count > 0)" in tactical
+    assert "if (idle.kind != site.kind) continue;" in medical_spawn
+    assert "idle.root.SetActive(true);" in medical_spawn
+    assert "medicalVisualPool.Clear();" in tactical
     supply = (ROOT / "Assets/AarisWorld/Scripts/AarisSupplyGeometry.cs").read_text()
     assert 'Resources.Load<Material>("AarisGroundSupplies")' in supply
     assert "Destroy(AarisSupplyGeometry.Finish)" not in tactical

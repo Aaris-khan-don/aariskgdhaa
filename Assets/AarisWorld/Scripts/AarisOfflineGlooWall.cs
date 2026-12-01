@@ -9,7 +9,8 @@ namespace Aaris.MapReview
     public sealed class AarisOfflineGlooWall : MonoBehaviour
     {
         [Header("Offline cover balance")]
-        [SerializeField, Range(1, 15)] private int carriedWalls = 5;
+        private const int MaximumCarriedWalls = 15;
+        [SerializeField, Range(1, MaximumCarriedWalls)] private int carriedWalls = 5;
         [SerializeField, Min(1f)] private float minimumDistance = 2.3f;
         [SerializeField, Min(2f)] private float maximumDistance = 10f;
         [SerializeField, Min(1f)] private float wallHealth = 600f;
@@ -49,6 +50,7 @@ namespace Aaris.MapReview
         private Vector3 previewPlayerPosition, previewCameraPosition, previewLook;
 
         public int Count => carriedWalls;
+        internal bool CanReceiveWall => carriedWalls < MaximumCarriedWalls;
         public bool Aiming => aiming;
         public bool CanUse
         {
@@ -121,7 +123,10 @@ namespace Aaris.MapReview
             UpdatePlacement();
         }
 
-        public void AddWalls(int count) => carriedWalls = Mathf.Clamp(carriedWalls + Mathf.Max(0, count), 0, 15);
+        public void AddWalls(int count)
+        {
+            carriedWalls += Mathf.Clamp(count, 0, MaximumCarriedWalls - carriedWalls);
+        }
 
         public void BeginAim()
         {

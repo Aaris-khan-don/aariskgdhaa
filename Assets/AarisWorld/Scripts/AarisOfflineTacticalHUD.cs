@@ -32,7 +32,7 @@ namespace Aaris.MapReview
             public Vector3 position;
             public GameObject visual;
             public bool taken;
-            public bool isHelmet;
+            public AarisSupplyKind kind;
             public float retry;
         }
         private readonly List<MedicalSite> medicalSites = new List<MedicalSite>(80);
@@ -40,11 +40,14 @@ namespace Aaris.MapReview
         private bool medicalSitesLoaded;
         private int medicalSpawnCursor = -1;
         private float nextMedicalPickup;
-        // Recycle at most eight case hierarchies; avoid per-cell GameObject churn.
-        private readonly Stack<GameObject> medicalVisualPool =
-            new Stack<GameObject>(MaxMedicalVisuals);
-        private readonly Stack<GameObject> helmetVisualPool =
-            new Stack<GameObject>(MaxMedicalVisuals);
+        private struct IdleSupply
+        {
+            internal AarisSupplyKind kind;
+            internal GameObject root;
+        }
+
+        // A single cap covers all dormant item variants. Reuse only the same kind.
+        private readonly List<IdleSupply> medicalVisualPool = new List<IdleSupply>(MaxMedicalVisuals);
         private bool lowMemoryPending;
         private float medicalPoolAllowedAt;
         private readonly Collider[] medicalHits = new Collider[20];
@@ -441,19 +444,79 @@ namespace Aaris.MapReview
                 for (int i = 0; i < doc.candidates.Length; i++)
                 {
                     var c = doc.candidates[i];
-                    if (c == null || c.kind != "open" || i % 5 != 0 ||
+                    if (c == null || c.kind != "open" ||
+                        !TrySupplyKind(i, out AarisSupplyKind kind) ||
                         float.IsNaN(c.x) || float.IsNaN(c.z) ||
                         float.IsInfinity(c.x) || float.IsInfinity(c.z) ||
                         Mathf.Abs(c.x) > 955f || Mathf.Abs(c.z) > 955f) continue;
-                    // Reuse authored outdoor sites; no additional world scan.
-                    medicalSites.Add(new MedicalSite {
-                        position = new Vector3(c.x, 0f, c.z),
-                        isHelmet = (i / 5) % 2 == 1 });
+                    // Reuse the same authored candidate data and spawn budget.
+                    // Reserve the main spot for weapon loot at this candidate.
+                    Vector3 position = new Vector3(c.x, 0f, c.z);
+                    if (kind == AarisSupplyKind.GlooCanister || kind == AarisSupplyKind.FragPickup)
+                        position.x += (i % 40 < 20 ? 1f : -1f) * 1.25f;
+                    medicalSites.Add(new MedicalSite { position = position, kind = kind });
                 }
             }
             catch (System.Exception e)
             {
                 Debug.LogWarning("Aaris medkits: " + e.GetType().Name);
+            }
+        }
+
+        private static bool TrySupplyKind(int index, out AarisSupplyKind kind)
+        {
+            if (index % 5 == 0)
+            {
+                switch (index / 5 % 8)
+                {
+                    case 2: kind = AarisSupplyKind.Backpack; return true;
+                    case 3: kind = AarisSupplyKind.VestKit; return true;
+                    default:
+                        kind = index / 5 % 2 == 0 ? AarisSupplyKind.Medkit : AarisSupplyKind.Helmet;
+                        return true;
+                }
+            }
+
+            switch (index % 20)
+            {
+                case 7: kind = AarisSupplyKind.GlooCanister; return true;
+                case 17: kind = AarisSupplyKind.FragPickup; return true;
+                default: kind = default; return false;
+            }
+        }
+
+        private bool CanReceiveSupply(AarisSupplyKind kind)
+        {
+            switch (kind)
+            {
+                case AarisSupplyKind.Medkit:
+                case AarisSupplyKind.Backpack: return medkits < maxMedkits;
+                case AarisSupplyKind.Helmet:
+                case AarisSupplyKind.VestKit: return medicalHealth != null;
+                case AarisSupplyKind.GlooCanister: return gloo.CanReceiveWall;
+                case AarisSupplyKind.FragPickup: return fragGrenades < 10;
+                default: return false;
+            }
+        }
+
+        private bool CollectSupply(AarisSupplyKind kind)
+        {
+            switch (kind)
+            {
+                case AarisSupplyKind.Medkit:
+                case AarisSupplyKind.Backpack:
+                    medkits++;
+                    return true;
+                case AarisSupplyKind.Helmet:
+                case AarisSupplyKind.VestKit:
+                    // The carrier kit includes a helmet and grants its existing protection.
+                    return medicalHealth.TryEquipHelmet();
+                case AarisSupplyKind.GlooCanister:
+                    gloo.AddWalls(1);
+                    return true;
+                case AarisSupplyKind.FragPickup:
+                    return TryGiveGrenades(1);
+                default: return false;
             }
         }
 
@@ -551,18 +614,13 @@ namespace Aaris.MapReview
                     float distanceSq = dx * dx + dz * dz;
                     if (checkPickup && distanceSq <= 2.15f * 2.15f &&
                         Mathf.Abs(site.visual.transform.position.y - playerPosition.y) < 1.25f &&
-                        (site.isHelmet || medkits < maxMedkits) && CanCollectMedical(site))
+                        CanReceiveSupply(site.kind) && CanCollectMedical(site) &&
+                        CollectSupply(site.kind))
                     {
-                        bool collected = !site.isHelmet ||
-                            (medicalHealth != null && medicalHealth.TryEquipHelmet());
-                        if (collected)
-                        {
-                            site.taken = true;
-                            if (!site.isHelmet) medkits++;
-                            RecycleMedicalCase(site);
-                            activeMedicalSites.RemoveAt(i);
-                            continue;
-                        }
+                        site.taken = true;
+                        RecycleMedicalCase(site);
+                        activeMedicalSites.RemoveAt(i);
+                        continue;
                     }
                     if (refresh && distanceSq > 56f * 56f)
                     {
@@ -619,13 +677,12 @@ namespace Aaris.MapReview
             visual.SetActive(false);
             // Avoid refilling a memory-pressure cache immediately after it
             // was drained. This never touches other active pickup visuals.
-            if (Time.unscaledTime < medicalPoolAllowedAt)
+            if (Time.unscaledTime < medicalPoolAllowedAt || medicalVisualPool.Count >= MaxMedicalVisuals)
             {
                 Destroy(visual);
                 return;
             }
-            if (site.isHelmet) helmetVisualPool.Push(visual);
-            else medicalVisualPool.Push(visual);
+            medicalVisualPool.Add(new IdleSupply { kind = site.kind, root = visual });
         }
 
         private void OnLowMemory() { lowMemoryPending = true; }
@@ -639,13 +696,11 @@ namespace Aaris.MapReview
             }
             if (Time.unscaledTime >= medicalPoolAllowedAt) return;
             int released = 0;
-            while (released < MaxMedicalPoolReleasesPerFrame &&
-                (medicalVisualPool.Count > 0 || helmetVisualPool.Count > 0))
+            while (released < MaxMedicalPoolReleasesPerFrame && medicalVisualPool.Count > 0)
             {
-                // Both pools hold ONLY inactive cached roots. Keep all
-                // activeMedicalSites in place, retaining collection/range.
-                GameObject inactive = medicalVisualPool.Count > 0
-                    ? medicalVisualPool.Pop() : helmetVisualPool.Pop();
+                int last = medicalVisualPool.Count - 1;
+                GameObject inactive = medicalVisualPool[last].root;
+                medicalVisualPool.RemoveAt(last);
                 if (inactive != null) Destroy(inactive);
                 released++;
             }
@@ -712,7 +767,8 @@ namespace Aaris.MapReview
                 !(overhead.collider is TerrainCollider) && overhead.normal.y < -0.65f)
                 return false;
             Vector3 center = new Vector3(p.x, ground + .34f, p.z);
-            Vector3 halfExtents = new Vector3(0.31f, 0.16f, 0.24f);
+            Vector3 halfExtents = site.kind == AarisSupplyKind.Backpack || site.kind == AarisSupplyKind.VestKit
+                ? new Vector3(.40f, .16f, .34f) : new Vector3(.31f, .16f, .24f);
             // Disabled streamed house colliders are invisible to Physics overlap.
             // A scene teleport or delayed collider refresh must not leave a
             // medkit/helmet trapped inside a sealed building when it streams in.
@@ -743,67 +799,38 @@ namespace Aaris.MapReview
                 if (c != null && !(c is TerrainCollider) &&
                     !c.transform.IsChildOf(transform)) return false;
             }
-            // Separate type-safe pools keep helmet visuals from impersonating
-            // medical cases, with at most eight live pickups of either type.
-            if (site.isHelmet)
+            for (int i = medicalVisualPool.Count - 1; i >= 0; i--)
             {
-                if (helmetVisualPool.Count > 0)
-                {
-                    GameObject recycledHelmet = helmetVisualPool.Pop();
-                    if (recycledHelmet != null)
-                    {
-                        recycledHelmet.transform.SetPositionAndRotation(spot, rotation);
-                        recycledHelmet.SetActive(true);
-                        site.visual = recycledHelmet;
-                        return true;
-                    }
-                }
-#if UNITY_ANDROID && !UNITY_EDITOR
-                // No new native 3D hierarchy may collide with a large
-                // car, loot, bike or settlement build on a 4 GB Android frame.
-                // Pooled helmets above are never delayed.
-                if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
-                {
-                    deferredByBudget = true;
-                    return false;
-                }
-#endif
-                var helmetRoot = CreateMedicalVisual(true);
-                helmetRoot.transform.SetPositionAndRotation(spot, rotation);
-                AarisSubjectContacts.Register(helmetRoot.transform,new Vector2(.43f, .41f), .14f, 22f);
-                site.visual = helmetRoot;
+                IdleSupply idle = medicalVisualPool[i];
+                if (idle.kind != site.kind) continue;
+                medicalVisualPool.RemoveAt(i);
+                if (idle.root == null) continue;
+                idle.root.transform.SetPositionAndRotation(spot, rotation);
+                idle.root.SetActive(true);
+                site.visual = idle.root;
                 return true;
             }
-            // All reused positions passed the same full overlap test above.
-            if (medicalVisualPool.Count > 0)
-            {
-                GameObject reused = medicalVisualPool.Pop();
-                if (reused != null)
-                {
-                    reused.transform.SetPositionAndRotation(spot, rotation);
-                    reused.SetActive(true);
-                    site.visual = reused;
-                    return true;
-                }
-            }
 #if UNITY_ANDROID && !UNITY_EDITOR
-            // Admission happens AFTER full terrain/physics validation and
-            // pool reuse, so denied slots do not alter gameplay or visuals.
+            // Reused roots bypass admission. Defer a fresh hierarchy at this
+            // same candidate when the shared optional-visual slot is busy.
             if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
             {
                 deferredByBudget = true;
                 return false;
             }
 #endif
-            var root = CreateMedicalVisual(false);
+            GameObject root = AarisSupplyGeometry.Create(site.kind);
+            if (root == null) return false;
             root.transform.SetPositionAndRotation(spot, rotation);
-            AarisSubjectContacts.Register(root.transform,new Vector2(.59f, .49f), .14f, 22f);
+            Vector3 meshSize = root.GetComponent<MeshFilter>().sharedMesh.bounds.size;
+            AarisSubjectContacts.Register(root.transform, new Vector2(meshSize.x + .09f, meshSize.z + .09f),
+                .14f, 22f);
             site.visual = root;
             return true;
         }
 
         private static GameObject CreateMedicalVisual(bool helmet) =>
-            AarisSupplyGeometry.Create(helmet);
+            AarisSupplyGeometry.Create(helmet ? AarisSupplyKind.Helmet : AarisSupplyKind.Medkit);
 
         private void LateUpdate() => RefreshSafeArea();
 
@@ -827,16 +854,9 @@ namespace Aaris.MapReview
         {
             foreach (var site in medicalSites)
                 if (site.visual != null) Destroy(site.visual);
-            while (medicalVisualPool.Count > 0)
-            {
-                GameObject visual = medicalVisualPool.Pop();
-                if (visual != null) Destroy(visual);
-            }
-            while (helmetVisualPool.Count > 0)
-            {
-                GameObject visual = helmetVisualPool.Pop();
-                if (visual != null) Destroy(visual);
-            }
+            foreach (IdleSupply visual in medicalVisualPool)
+                if (visual.root != null) Destroy(visual.root);
+            medicalVisualPool.Clear();
             if (canvas != null) Destroy(canvas.gameObject);
         }
     }

@@ -267,7 +267,8 @@ namespace Aaris.MapReview
                 // others ONCE, with all authored texture maps and UVs intact.
                 string shaderName = source.shader != null ?
                     source.shader.name : string.Empty;
-                if (shaderName == "Universal Render Pipeline/Lit" ||
+                if (shaderName == "Aaris/Mobile Subject Lit" ||
+                    shaderName == "Universal Render Pipeline/Lit" ||
                     shaderName == "Universal Render Pipeline/Simple Lit")
                     return source;
                 if (weaponFinishCache.TryGetValue(source, out Material textured) &&
