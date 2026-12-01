@@ -5,3 +5,13 @@ However, filling the entire world with terrain is often too much. In this exampl
 In this example we use simple probe lighting for the skybox models. The models are far enough away from the camera that basic shading. Even though the assets are huge, a texture the size of 1024x1024 pixels is adequate to sell the illusion.
 
 We also split the original model of the horizon into eight 45-degree slices, which makes it easy for the renderer to cull parts of the skyline that are not visible to the camera.
+
+AarisMidday.jpg uses Kloofendal 48d Partly Cloudy (Pure Sky), photographed by
+Greg Zaal with pure-sky edits by Jarod Guest. Poly Haven distributes the source
+under CC0 1.0.
+https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+
+Aaris grades the 4K HDR photograph into an sRGB panorama, aligns its sun with
+the map's directional light, and grades the lower hemisphere to match the
+distant ocean. The Android import uses a 2048 × 1024 ASTC 6x6 texture with
+mipmaps. The panorama uses one texture sample in the existing skybox pass.

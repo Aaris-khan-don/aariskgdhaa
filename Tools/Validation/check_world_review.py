@@ -4,8 +4,8 @@ from pathlib import Path
 import numpy as np
 ROOT=Path.cwd();sys.path.insert(0,str(ROOT/'Tools/MapBuild'))
 from ground_review import documents
-from check_explorer import refs,visual_stage_ids
-from world_review import HOMES,SCENE,SKY,fit_layout,segment_box_distance
+from check_explorer import check_midday_sky,refs,visual_stage_ids
+from world_review import HOMES,SCENE,fit_layout,segment_box_distance
 
 class ClearanceTests(unittest.TestCase):
     def test_crossing_segment_with_both_ends_outside(self):
@@ -91,20 +91,19 @@ def check(native=False):
     assert 15<report['nearest_residential_footprint_m']<35
     player=next(d for c,i,n,d in objects if n=='MonoBehaviour' and names.get(d['m_GameObject']['fileID'])=='AarisPlayer')
     assert player['minLookPitch']==-70 and player['maxLookPitch']==70
-    sky=next(d for c,i,n,d in documents(ROOT/SKY) if n=='Material')
-    assert sky['m_Shader']['fileID']==106 and '_SUNDISK_HIGH_QUALITY'in sky['m_ValidKeywords']
-    assert next(f['_Exposure'] for f in sky['m_SavedProperties']['m_Floats'] if '_Exposure'in f)==1.15
+    sky=check_midday_sky()
+    assert next(f['_Exposure'] for f in sky['m_SavedProperties']['m_Floats'] if '_Exposure'in f)==1
     rs=next(d for c,i,n,d in objects if n=='RenderSettings');sun=next((i,d) for c,i,n,d in objects if n=='Light' and names[d['m_GameObject']['fileID']]=='Sun')
     assert rs['m_Sun']['fileID']==sun[0] and rs['m_AmbientMode']==3
     assert rs['m_AmbientIntensity']==1.2
-    assert rs['m_AmbientSkyColor']=={'r':.69,'g':.70,'b':.65,'a':1.0}
-    assert sun[1]['m_Intensity']==1.35 and sun[1]['m_Shadows']['m_Strength']==.55
+    assert rs['m_AmbientSkyColor']=={'r':.73,'g':.76,'b':.77,'a':1.0}
+    assert sun[1]['m_Intensity']==1.32 and sun[1]['m_Shadows']['m_Strength']==.50
     q=transforms['Sun']['m_LocalRotation'];assert abs(sum(v*v for v in q.values())-1)<1e-6
     incoming_y=-2*(q['y']*q['z']-q['w']*q['x']);elevation=math.degrees(math.asin(incoming_y))
-    assert abs(elevation-50)<.01 and -player['minLookPitch']>elevation,'Sun cannot be reached by upward look'
+    assert abs(elevation-48)<.01 and -player['minLookPitch']>elevation,'Sun cannot be reached by upward look'
     camera=next(d for c,i,n,d in objects if n=='Camera');assert camera['m_ClearFlags']==1 and camera['field of view']==60
     graphics=documents(ROOT/'ProjectSettings/GraphicsSettings.asset')[0][3]
-    assert any(s['fileID']==106 for s in graphics['m_AlwaysIncludedShaders'])
+    assert sky['m_Shader'] in graphics['m_AlwaysIncludedShaders']
     if native:
         assert report['total_tree_count']==1939 and report['terrain_heights_details_prototypes_and_alpha_preserved']
         assert report['spawn_native_ground_and_obstacles_verified']
@@ -112,7 +111,7 @@ def check(native=False):
         pipeline=documents(ROOT/'Assets/TerrainDemoScene_URP/Settings/URP/URP-HighQuality Pipeline Asset.asset')[0][3]
         assert pipeline['m_RenderScale']==1,'Render resolution changed'
     result={'status':'saved_core_checks_passed','building_prefabs_checked':len(prefab_checks),'scaled_residential_instances':47,
-        'sun_elevation_degrees':elevation,'upward_look_degrees':70,'native_assets_materialized':report['native_assets_materialized'],
+        'sun_elevation_degrees':round(elevation, 4),'upward_look_degrees':70,'native_assets_materialized':report['native_assets_materialized'],
         'unity_editor_compilation_tested':False,'unity_render_tested':False,'android_device_tested':False}
     (ROOT/'Docs/WORLD_CORE_CHECKS.json').write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(result));return result
 

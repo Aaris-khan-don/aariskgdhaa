@@ -7,7 +7,7 @@ from tree_sitter import Language,Parser
 import tree_sitter_c_sharp
 ROOT=Path.cwd()
 sys.path.insert(0,str(ROOT/'Tools/MapBuild'))
-from ground_review import documents,segment_distance
+from ground_review import DAYLIGHT_SHADER,documents,segment_distance
 
 def refs(value):
     if isinstance(value,dict):
@@ -35,6 +35,26 @@ def visual_stage_ids(objects):
     assert game_objects[stage_id]['m_IsActive']==1
     assert all(game_objects[i]['m_IsActive']==0 for i in stage_roots)
     return {stage_id}
+
+
+def check_midday_sky():
+    sky_folder = ROOT / 'Assets/TerrainDemoScene_URP/Prefabs/Skybox'
+    material = documents(sky_folder / 'Materials/Sky.mat')[0][3]
+    importer = yaml.safe_load((sky_folder / 'Textures/AarisMidday.jpg.meta').read_text())
+    shader = material['m_Shader']
+    shader_meta = yaml.safe_load((ROOT / (DAYLIGHT_SHADER + '.meta')).read_text())
+    assert shader['fileID'] == 4800000 and shader['guid'] == shader_meta['guid']
+    texture = next(item['_MainTex']['m_Texture'] for item in material['m_SavedProperties']['m_TexEnvs'] if '_MainTex' in item)
+    assert texture['fileID'] == 2800000 and texture['guid'] == importer['guid']
+    with (sky_folder / 'Textures/AarisMidday.jpg').open('rb') as source:
+        assert source.read(3) == b'\xff\xd8\xff'
+    settings = importer['TextureImporter']
+    assert settings['textureShape'] == 1
+    assert settings['mipmaps']['enableMipMap'] == 1 and settings['isReadable'] == 0
+    assert settings['textureSettings']['wrapU'] == 0 and settings['textureSettings']['wrapV'] == 1
+    android = next(p for p in settings['platformSettings'] if p['buildTarget'] == 'Android')
+    assert android['overridden'] == 1 and android['textureFormat'] == 50 and android['maxTextureSize'] == 2048
+    return material
 
 
 def check(require_native=False):
@@ -129,8 +149,7 @@ def check(require_native=False):
         expected=[.11,.045,.008] if (scene,name) in authored_houses else [.22,.07,.0025]
         actual=[level['screenRelativeHeight'] for level in d['m_LODs']]
         assert actual==expected,(scene,name,'Building LOD profile changed',actual,expected)
-    sky=next(d for c,i,n,d in documents(ROOT/'Assets/TerrainDemoScene_URP/Prefabs/Skybox/Materials/Sky.mat') if n=='Material')
-    assert sky['m_Shader']['fileID']==106 and sky['m_ShaderKeywords']=='_SUNDISK_HIGH_QUALITY'
+    check_midday_sky()
     sun=next(d for c,i,n,d in objects if n=='Light');assert sun['m_Enabled'] and 1<=sun['m_Intensity']<=1.5
     settings=documents(ROOT/'ProjectSettings/ProjectSettings.asset')[0][3]
     assert settings['activeInputHandler']==0 and settings['AndroidTargetArchitectures']==2 and settings['scriptingBackend']['Android']==1

@@ -9,8 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace
 import numpy as np
 import yaml
-from ground_review import documents,segment_distance
-from native_assets import color,guid,ref,vec,write_yaml,Flow,quat_y
+from ground_review import (SUN_ELEVATION, SUN_INTENSITY, SUN_SHADOW_STRENGTH,
+                           apply_daylight, documents, segment_distance)
+from native_assets import guid,ref,vec,write_yaml,Flow,quat_y
 from native_scene import Scene
 
 HOMES={'a_frame_cabin','bungalow_house','detached_two_storey_house','garage_apartment',
@@ -18,7 +19,6 @@ HOMES={'a_frame_cabin','bungalow_house','detached_two_storey_house','garage_apar
 HOME_SCALE=1.12
 CYPRESS_FACTOR=1.12
 SCENE='Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity'
-SKY='Assets/TerrainDemoScene_URP/Prefabs/Skybox/Materials/Sky.mat'
 
 def save_json(path,data):path.write_text(json.dumps(data,indent=2)+'\n')
 
@@ -119,7 +119,7 @@ def save_world(root):
     root=Path(root);layout_path=root/'Docs/MAP_LAYOUT.json'
     layout,gaps=fit_layout(json.loads(layout_path.read_text()))
     objects=documents(root/SCENE);buildings={b['name']:b for b in layout['buildings']}
-    go_names={i:d['m_Name'] for c,i,n,d in objects if n=='GameObject'};sun_go=next(i for i,n in go_names.items() if n=='Sun')
+    go_names={i:d['m_Name'] for c,i,n,d in objects if n=='GameObject'}
     village=next(d for d in layout['districts'] if d['name']=='ValleySettlement')
     spawn=np.array([-496.,village['height']+.085,-212.]);spawn_yaw=40.
     nearest_home=min(box_distance([spawn[0],spawn[2],spawn[0],spawn[2]],b['aabb_xz_m']) for b in layout['buildings'] if b['model']in HOMES)
@@ -137,37 +137,21 @@ def save_world(root):
             d['m_LocalPosition']=vec(*(spawn+[0,1.45,0]-forward*4.2+right*.3))
             d['m_LocalRotation']=Flow(x=math.cos(y/2)*math.sin(p/2),y=math.sin(y/2)*math.cos(p/2),z=-math.sin(y/2)*math.sin(p/2),w=math.cos(y/2)*math.cos(p/2))
             d['m_LocalEulerAnglesHint']=vec(12,spawn_yaw,0)
-        if n=='RenderSettings':
-            d.update(m_Fog=0,m_AmbientMode=3,m_AmbientIntensity=1.2,m_AmbientSkyColor=color(.69,.70,.65),
-                m_AmbientEquatorColor=color(.54,.58,.56),m_AmbientGroundColor=color(.32,.34,.31),m_ReflectionIntensity=.75)
-        if n=='Light' and d['m_GameObject']['fileID']==sun_go:
-            d['m_Intensity']=1.35;d['m_Color']=color(1,.973,.925);d['m_Shadows']['m_Strength']=.55
-        if n=='Transform' and d['m_GameObject']['fileID']==sun_go:
-            x=math.radians(50)/2;y=math.radians(35)/2
-            d['m_LocalRotation']=Flow(x=math.cos(y)*math.sin(x),y=math.sin(y)*math.cos(x),z=-math.sin(y)*math.sin(x),w=math.cos(y)*math.cos(x))
-            d['m_LocalEulerAnglesHint']=vec(50,35,0)
         if n=='MonoBehaviour' and go_names.get(d['m_GameObject']['fileID'])=='AarisPlayer':d.update(minLookPitch=-70,maxLookPitch=70)
+    apply_daylight(objects)
     write_yaml(root/SCENE,objects)
     for name,model in layout['models'].items():complete_prefab(root,name,model['prefab_scale'])
     player_path=root/'Assets/AarisWorld/Player/AarisPlayer.prefab';player=documents(player_path)
     next(d for c,i,n,d in player if n=='MonoBehaviour').update(minLookPitch=-70,maxLookPitch=70)
     write_yaml(player_path,player)
-    sky=documents(root/SKY);material=next(d for c,i,n,d in sky if n=='Material')
-    material.update(serializedVersion=8,m_ShaderKeywords='_SUNDISK_HIGH_QUALITY',m_ValidKeywords=['_SUNDISK_HIGH_QUALITY'],m_InvalidKeywords=[])
-    material.update(m_Parent=ref(),m_ModifiedSerializedProperties=0,m_LockedProperties='')
-    material['m_SavedProperties'].setdefault('m_Ints',[])
-    for f in material['m_SavedProperties']['m_Floats']:
-        if '_Exposure'in f:f['_Exposure']=1.15
-    for f in material['m_SavedProperties']['m_Colors']:
-        if '_SkyTint'in f:f['_SkyTint']=color(.5,.5,.5)
-        if '_GroundColor'in f:f['_GroundColor']=color(.45,.47,.45)
-    write_yaml(root/SKY,sky);save_json(layout_path,layout)
+    save_json(layout_path,layout)
     report={'schema_version':1,'native_assets_materialized':False,'human_height_m':1.78,'residential_scale_target':HOME_SCALE,
         'residential_scales':{name:layout['models'][name]['prefab_scale'] for name in sorted(HOMES)},
         'residential_instances_scaled':sum(b['model']in HOMES for b in layout['buildings']),
         'complete_three_lod_prefabs':len(layout['models']),'clearances':gaps,
         'safe_spawn_m':spawn.tolist(),'spawn_yaw_degrees':spawn_yaw,'nearest_residential_footprint_m':nearest_home,
-        'daylight':{'sun_elevation_degrees':50,'sun_intensity':1.35,'shadow_strength':.55,'sky_exposure':1.15,'maximum_upward_look_degrees':70},
+        'daylight':{'sun_elevation_degrees':SUN_ELEVATION,'sun_intensity':SUN_INTENSITY,
+                    'shadow_strength':SUN_SHADOW_STRENGTH,'sky_exposure':1,'maximum_upward_look_degrees':70},
         'graphics_resolution_reduced':False,'unity_editor_compilation_tested':False,'unity_render_tested':False,'android_device_tested':False}
     save_json(root/'Docs/WORLD_REVIEW_REPORT.json',report);return report
 

@@ -133,7 +133,7 @@ def check(native=False):
     assert json.loads((ROOT/'Packages/manifest.json').read_text())['dependencies']['com.unity.modules.androidjni']=='1.0.0'
     q=documents(ROOT/'ProjectSettings/QualitySettings.asset')[0][3]['m_QualitySettings'][0]
     assert q['globalTextureMipmapLimit']==0 and q['resolutionScalingFixedDPIFactor']==1 and q['lodBias']==1
-    light=next(d for c,i,n,d in objects if n=='Light');assert light['m_Intensity']==1.35 and light['m_Shadows']['m_Strength']==.55
+    light=next(d for c,i,n,d in objects if n=='Light');assert light['m_Intensity']==1.32 and light['m_Shadows']['m_Strength']==.50
     if native:
         from mobile_review import height_grid,sample
         h=height_grid(ROOT)

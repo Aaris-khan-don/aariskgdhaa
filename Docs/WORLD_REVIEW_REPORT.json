@@ -27,10 +27,10 @@
   "spawn_yaw_degrees": 40.0,
   "nearest_residential_footprint_m": 25.86760878161962,
   "daylight": {
-    "sun_elevation_degrees": 50,
-    "sun_intensity": 1.35,
-    "shadow_strength": 0.55,
-    "sky_exposure": 1.15,
+    "sun_elevation_degrees": 48,
+    "sun_intensity": 1.32,
+    "shadow_strength": 0.5,
+    "sky_exposure": 1,
     "maximum_upward_look_degrees": 70
   },
   "graphics_resolution_reduced": false,
