@@ -1089,7 +1089,7 @@ def audit():
     # Freshly spawned/scaled FBX renderer AABBs can be stale in Unity.
     # Measure real mesh corners only once, before computing stable scale.
     assert pickup_init.count("AarisWeaponMeshBounds.TryMeasure(transform,") == 1
-    assert "modelBounds.center.y - modelBounds.min.y" in pickup_init
+    assert "modelBounds.center.y - visualBounds.min.y" in pickup_init
     assert "modelRenderers[i].bounds" not in pickup_init
     assert "internal static class AarisWeaponMeshBounds" in pickup
     assert "pendingSpinDegrees += 19f * Time.deltaTime;" in spin

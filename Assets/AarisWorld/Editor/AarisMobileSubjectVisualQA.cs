@@ -143,29 +143,16 @@ namespace Aaris.MapReview.Editor
                 r.sharedMaterials=copy;
             }
             Require(custom,"production weapon uses subject finish");
-            // The satin pickup is a single cached copy of the authored gun
-            // material. Both instances retain all existing texture inputs.
+            // Held and floor weapons share one calibrated cached material.
+            // Pickups retain all authored maps without an exposure/gloss jump.
             Material ground = originals.SelectMany(slots => slots)
-                .First(mat => mat != null && mat.name.EndsWith(" Ground", StringComparison.Ordinal));
+                .First(mat => mat != null && mat.shader.name == "Aaris/Mobile Subject Lit" &&
+                    mat.IsKeywordEnabled("_AARIS_WEAPON_FINISH"));
             var inventory = typeof(AarisWeaponInventory);
             var authored = (Material)inventory.GetMethod("AuthoredPbrFinish", Priv)
                 .Invoke(null, new object[] { pickup.Spec, ground });
-            var groundFinish = (Func<Material, Material>)Delegate.CreateDelegate(
-                typeof(Func<Material, Material>), inventory.GetMethod("GroundPickupFinish", Priv));
-            Require(ground != authored && ReferenceEquals(ground, groundFinish(authored)),
-                "native floor finish is reused across pickups and separate from the held finish");
-            for (int i = 0; i < 16; i++) groundFinish(authored);
-            long beforeGroundCache = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 256; i++) groundFinish(authored);
-            long groundBytes = GC.GetAllocatedBytesForCurrentThread() - beforeGroundCache;
-            Require(groundBytes == 0, "256 warmed floor material lookups allocate " + groundBytes + " managed bytes");
-            Require(ground.GetTexture("_BaseMap") == authored.GetTexture("_BaseMap") &&
-                ground.GetTexture("_BumpMap") == authored.GetTexture("_BumpMap") &&
-                ground.GetTexture("_MetallicGlossMap") == authored.GetTexture("_MetallicGlossMap"),
-                "floor and held gun use the exact same authored PBR maps");
-            Require(ground.GetFloat("_Smoothness") < authored.GetFloat("_Smoothness") &&
-                ground.GetColor("_BaseColor").r > authored.GetColor("_BaseColor").r,
-                "ground finish raises midtones and restrains specular gloss");
+            Require(ReferenceEquals(ground, authored),
+                "native floor and held finish share one cached material");
             var line=go.GetComponentInChildren<LineRenderer>(true);
             Require(line != null, "production pickup has one range-gated marker");
             line.enabled = false;

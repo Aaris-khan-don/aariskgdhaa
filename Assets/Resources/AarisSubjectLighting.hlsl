@@ -32,7 +32,19 @@ half4 AarisSubjectPBR(InputData inputData, SurfaceData surfaceData)
     fill += sky * (f0 * (0.35h + 0.50h * horizon) * smoothness
         + skyLobe + coatLobe + 0.035h * rim);
 #endif
+#if defined(_AARIS_WEAPON_FINISH)
+    // A soft sky bounce exposes dark steel and polymer in shadow. Keep
+    // the fill below direct highlights and retain the authored surface maps.
+    // Held and ground meshes use the same finish and shader pass.
+    half lit = dot(result.rgb, half3(0.2126h, 0.7152h, 0.0722h));
+    half shadow = saturate(1.0h - 5.0h * lit);
+    half bounceShape = (0.46h + 0.48h * up + 0.20h * rim) * (0.68h + 0.32h * metal);
+    half3 bounce = surfaceData.albedo * (0.11h + 0.13h * up)
+        + half3(0.010h, 0.013h, 0.017h) * bounceShape;
+    result.rgb += (fill * 0.31h + bounce * shadow) * headroom * surfaceData.occlusion;
+#else
     result.rgb += fill * headroom * surfaceData.occlusion;
+#endif
 #endif
     return result;
 }

@@ -11,6 +11,12 @@ namespace Aaris.MapReview
     public sealed class AarisWeaponSpec
     {
         public string id, displayName, modelResource;
+        // An offline-baked presentation may consolidate the original static
+        // parts. Keep modelResource as the authored finish/import identity.
+        // All loading and caching use this optional visual resource instead.
+        public string presentationResource;
+        public string VisualResource => string.IsNullOrEmpty(presentationResource)
+            ? modelResource : presentationResource;
         public string category;
         public bool automatic;
         public int rpm, magazineSize, reserveAmmo, pellets;
@@ -69,9 +75,9 @@ namespace Aaris.MapReview
         // These are prefab references, not duplicate live GameObjects.
         private static readonly Dictionary<string, GameObject> modelCache =
             new Dictionary<string, GameObject>(8, StringComparer.Ordinal);
-        // Current bundled guns use textureless Prototyping Color Library
-        // materials. Tune each SHARED material once per domain without
-        // cloning materials or spending per-instance/per-frame memory.
+        // Retain support for legacy flat-library models alongside the current
+        // PBR imports and authored pistol. Tune each shared legacy material
+        // once per domain, without per-instance/per-frame copies.
         private static readonly HashSet<Material> tunedFlatMaterials =
             new HashSet<Material>();
         private static readonly int MetallicId = Shader.PropertyToID("_Metallic");
@@ -171,10 +177,10 @@ namespace Aaris.MapReview
                 Debug.LogWarning("Aaris: unavailable local weapon model; skipping " + spec.id);
                 return;
             }
-            if (!modelCache.TryGetValue(spec.modelResource, out GameObject cached) || cached == null)
+            if (!modelCache.TryGetValue(spec.VisualResource, out GameObject cached) || cached == null)
             {
                 TuneFlatWeaponSurfaces(prefab);
-                modelCache[spec.modelResource] = prefab;
+                modelCache[spec.VisualResource] = prefab;
             }
             available.Add(spec);
         }
@@ -198,8 +204,8 @@ namespace Aaris.MapReview
             var available = new List<AarisWeaponSpec>(definitions.Length);
             foreach (var spec in definitions)
             {
-                if (!modelCache.TryGetValue(spec.modelResource, out GameObject prefab) || prefab == null)
-                    prefab = Resources.Load<GameObject>(spec.modelResource);
+                if (!modelCache.TryGetValue(spec.VisualResource, out GameObject prefab) || prefab == null)
+                    prefab = Resources.Load<GameObject>(spec.VisualResource);
                 AddUsableModel(spec, prefab, available);
             }
             return CommitModels(available);
@@ -232,9 +238,9 @@ namespace Aaris.MapReview
             var available = new List<AarisWeaponSpec>(definitions.Length);
             foreach (var spec in definitions)
             {
-                if (!modelCache.TryGetValue(spec.modelResource, out GameObject prefab) || prefab == null)
+                if (!modelCache.TryGetValue(spec.VisualResource, out GameObject prefab) || prefab == null)
                 {
-                    ResourceRequest request = Resources.LoadAsync<GameObject>(spec.modelResource);
+                    ResourceRequest request = Resources.LoadAsync<GameObject>(spec.VisualResource);
 #if UNITY_ANDROID && !UNITY_EDITOR
                     AarisMobileStreamingFrameGate.TrackEssentialWeaponLoad(request);
 #endif
@@ -253,14 +259,14 @@ namespace Aaris.MapReview
         public static GameObject ModelFor(AarisWeaponSpec spec)
         {
             if (spec == null || !TryLoad()) return null;
-            if (modelCache.TryGetValue(spec.modelResource, out GameObject prefab) &&
+            if (modelCache.TryGetValue(spec.VisualResource, out GameObject prefab) &&
                 prefab != null) return prefab;
             // Only a domain reload/re-import should reach this path after boot.
-            prefab = Resources.Load<GameObject>(spec.modelResource);
+            prefab = Resources.Load<GameObject>(spec.VisualResource);
             if (prefab != null)
             {
                 TuneFlatWeaponSurfaces(prefab);
-                modelCache[spec.modelResource] = prefab;
+                modelCache[spec.VisualResource] = prefab;
             }
             return prefab;
         }

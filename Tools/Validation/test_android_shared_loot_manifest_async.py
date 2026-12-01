@@ -117,7 +117,7 @@ class SharedLootCandidateImport(unittest.TestCase):
         self.assertLess(android_loader.index("yield return null;"),
                         android_loader.index("definitionsRequest.asset as TextAsset, false"))
         self.assertLess(android_loader.index("definitionsRequest.asset as TextAsset, false"),
-                        android_loader.index("Resources.LoadAsync<GameObject>(spec.modelResource)"))
+                        android_loader.index("Resources.LoadAsync<GameObject>(spec.VisualResource)"))
         # Failing a ResourceRequest is not a reason to synchronously reimport
         # an asset on the very next Android frame.
         read_defs = CATALOG.split("private static AarisWeaponSpec[] ReadDefinitions(", 1)[1].split(

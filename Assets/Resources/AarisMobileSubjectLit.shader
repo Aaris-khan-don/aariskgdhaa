@@ -124,6 +124,9 @@ Shader "Aaris/Mobile Subject Lit"
 
             // -------------------------------------
             // Material Keywords
+            // Runtime-created shared weapon finishes need this variant retained
+            // in Android builds even without a serialized weapon material.
+            #pragma multi_compile_local_fragment _ _AARIS_WEAPON_FINISH
             #pragma shader_feature_local_fragment _AARIS_AIRFRAME
             #pragma shader_feature_local_fragment _ _AARIS_HERO_FACE _AARIS_HERO_GEAR
             #pragma shader_feature_local _NORMALMAP

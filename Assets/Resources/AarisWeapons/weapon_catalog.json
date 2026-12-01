@@ -31,7 +31,8 @@
       "handScale": 1,
       "presentationLengthMetres": 0.65,
       "handlingMassKg": 4.1,
-      "scopePower": 1
+      "scopePower": 1,
+      "presentationResource": "AarisWeapons/Presentation/SMG"
     },
     {
       "id": "AssaultRifle",
@@ -64,7 +65,8 @@
       "handScale": 1,
       "presentationLengthMetres": 0.91,
       "handlingMassKg": 3.4,
-      "scopePower": 2
+      "scopePower": 2,
+      "presentationResource": "AarisWeapons/Presentation/AssaultRifle"
     },
     {
       "id": "BattleRifle",
@@ -97,7 +99,8 @@
       "handScale": 1,
       "presentationLengthMetres": 1.02,
       "handlingMassKg": 4.4,
-      "scopePower": 2
+      "scopePower": 2,
+      "presentationResource": "AarisWeapons/Presentation/BattleRifle"
     },
     {
       "id": "Sniper",
@@ -130,7 +133,8 @@
       "handScale": 1,
       "presentationLengthMetres": 1.23,
       "handlingMassKg": 5.1,
-      "scopePower": 4
+      "scopePower": 4,
+      "presentationResource": "AarisWeapons/Presentation/Sniper"
     },
     {
       "id": "Shotgun",
@@ -163,7 +167,8 @@
       "handScale": 1,
       "presentationLengthMetres": 1.03,
       "handlingMassKg": 3.6,
-      "scopePower": 0
+      "scopePower": 0,
+      "presentationResource": "AarisWeapons/Presentation/Shotgun"
     },
     {
       "id": "DMR",
@@ -196,7 +201,8 @@
       "handScale": 1,
       "presentationLengthMetres": 1.02,
       "handlingMassKg": 4.4,
-      "scopePower": 4
+      "scopePower": 4,
+      "presentationResource": "AarisWeapons/Presentation/DMR"
     },
     {
       "id": "Pistol",

@@ -214,10 +214,10 @@ namespace Aaris.MapReview
                 21, TextAnchor.MiddleCenter);
             healthText.fontStyle = FontStyle.Bold;
 
-            opticalRing = Block(root.transform, "2X 4X scope optic",
+            opticalRing = Block(root.transform, "Scope housing",
                 new Vector2(.5f, .5f), new Vector2(174f, 174f),
-                Vector2.zero, new Color(1f, 1f, 1f, .56f));
-            opticalRing.sprite = AarisHudGlyphs.Ring;
+                Vector2.zero, Color.white);
+            opticalRing.sprite = AarisHudGlyphs.Optic;
             opticalRing.gameObject.SetActive(false);
             var reticleRoot = Rect(root.transform, "Red lock reticle",
                 new Vector2(.5f, .5f), new Vector2(60f, 60f), Vector2.zero);
@@ -472,13 +472,15 @@ namespace Aaris.MapReview
             }
             if (lastLock != lockOn || lastScope != labelText)
             {
+                if (lastScope != labelText)
+                {
+                    float labelY = showOptic ? (scope == 4 ? -127f : -101f) : -48f;
+                    scopeText.rectTransform.anchoredPosition = new Vector2(0f, labelY);
+                }
                 lastLock = lockOn; lastScope = labelText;
                 Color color = lockOn ? new Color(1f, .12f, .10f, 1f) : Color.white;
                 for (int i = 0; i < crosshair.Length; i++)
                     crosshair[i].color = color;
-                if (opticalRing != null) opticalRing.color =
-                    lockOn ? new Color(1f, .15f, .12f, .7f) :
-                        new Color(1f, 1f, 1f, .56f);
             }
             for (int i = 0; i < crosshair.Length; i++)
                 if (crosshair[i].gameObject.activeSelf != armed)

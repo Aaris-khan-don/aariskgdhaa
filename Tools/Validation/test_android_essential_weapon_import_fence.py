@@ -21,7 +21,7 @@ class EssentialWeaponImportFence(unittest.TestCase):
         self.assertIn('Resources.LoadAsync<TextAsset>(\n                "AarisWeapons/weapon_catalog")', body)
         self.assertIn("definitionsRequest.priority = 0;", body)
         self.assertIn("AarisMobileStreamingFrameGate.TrackEssentialWeaponLoad(definitionsRequest);", body)
-        self.assertIn("Resources.LoadAsync<GameObject>(spec.modelResource)", body)
+        self.assertIn("Resources.LoadAsync<GameObject>(spec.VisualResource)", body)
         self.assertIn("AarisMobileStreamingFrameGate.TrackEssentialWeaponLoad(request);", body)
         self.assertEqual(body.count("TrackEssentialWeaponLoad("), 2)
         self.assertNotIn("TryStartOptionalLoadAsync", body)

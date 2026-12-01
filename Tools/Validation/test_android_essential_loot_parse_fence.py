@@ -30,7 +30,7 @@ class EssentialLootManifestAndParseFrame(unittest.TestCase):
         body = WEAPON.split("internal static IEnumerator LoadForMatchAsync()", 1)[1].split(
             "public static GameObject ModelFor(", 1)[0]
         self.assertIn("ReserveNextFrameForEssentialJsonParse();", body)
-        self.assertIn("Resources.LoadAsync<GameObject>(spec.modelResource)", body)
+        self.assertIn("Resources.LoadAsync<GameObject>(spec.VisualResource)", body)
         self.assertLess(body.index("ReserveNextFrameForEssentialJsonParse();"),
                         body.index("var definitions = ReadDefinitions("))
         self.assertNotIn("TryStartOptionalLoadAsync", body)

@@ -137,10 +137,9 @@ namespace Aaris.MapReview
             // Loot never interferes with player or map physics. Reuse one
             // complete Collider list instead of allocating a new array.
             DisableImportedColliders(visible);
-            // Reuse the authored weapon maps with a shared satin floor
-            // finish. The held weapon keeps its own material settings.
+            // The pickup and the held gun reuse the same authored finish.
             AarisWeaponInventory.ApplyTextureAwareWeaponFinish(
-                state.Spec, modelRenderers, groundPickup: true);
+                state.Spec, modelRenderers);
 
             // Measure actual mesh geometry in the pickup root's local space.
             // Unity Renderer.bounds can lag a transform/scale change until a
@@ -154,7 +153,7 @@ namespace Aaris.MapReview
                 Quaternion.Euler(0f, 0f, -75f) *
                 AarisWeaponInventory.ImportedModelRotation(state.Spec);
             if (!AarisWeaponMeshBounds.TryMeasure(transform,
-                modelRenderers, out Bounds modelBounds))
+                modelRenderers, out Bounds modelBounds, out Bounds visualBounds))
             {
                 Debug.LogError("Aaris: invalid local floor weapon mesh bounds: " +
                     state.Spec.id);
@@ -175,17 +174,16 @@ namespace Aaris.MapReview
             float scale = Mathf.Clamp(state.Spec.presentationLengthMetres / length,
                 0.0000001f, 10f);
             model.localScale *= scale;
-            // Original root-space bounds scale linearly around the FBX pivot.
-            // Correct horizontal centering and leave the lowest geometry
-            // only 2.5 centimetres above the pickup root's verified floor clearance.
+            // The body controls length and horizontal centering. The full
+            // silhouette controls floor contact, including any fitted optic.
             model.localPosition = new Vector3(
                 -modelBounds.center.x * scale,
-                ModelFloorClearance - modelBounds.min.y * scale,
+                ModelFloorClearance - visualBounds.min.y * scale,
                 -modelBounds.center.z * scale);
             var visualPivot = new GameObject("Loot centered rotation pivot");
             visualPivot.transform.SetParent(transform, false);
             visualPivot.transform.localPosition = new Vector3(0f,
-                ModelFloorClearance + (modelBounds.center.y - modelBounds.min.y) * scale, 0f);
+                ModelFloorClearance + (modelBounds.center.y - visualBounds.min.y) * scale, 0f);
             model.SetParent(visualPivot.transform, true);
             model = visualPivot.transform;
 
@@ -336,54 +334,86 @@ namespace Aaris.MapReview
     internal static class AarisWeaponMeshBounds
     {
         internal static bool TryMeasure(Transform root, Renderer[] renderers,
-            out Bounds bounds)
+            out Bounds bounds, out Bounds visualBounds)
         {
-            bounds = default(Bounds);
-            bool found = false;
+            bounds = default;
+            visualBounds = default;
             if (root == null || renderers == null) return false;
+
+            Bounds attachmentBounds = default;
+            bool found = false;
+            bool foundAttachment = false;
+            Matrix4x4 worldToRoot = root.worldToLocalMatrix;
             foreach (var renderer in renderers)
             {
-                // An imported FBX can have valid MeshFilter bounds while every
-                // drawing component is disabled/culled or carries zero vertices.
-                // Do not accept invisible floor loot or hand-held equipment.
-                // Called only on spawn/equip, never once per gameplay frame.
+                // A valid mesh asset alone does not make a visible pickup.
                 if (renderer == null || !renderer.enabled ||
                     renderer.forceRenderingOff ||
                     !renderer.gameObject.activeInHierarchy) continue;
-                Bounds meshBounds;
+
+                Bounds partBounds;
                 if (renderer is SkinnedMeshRenderer skinned)
                 {
                     if (skinned.sharedMesh == null ||
                         skinned.sharedMesh.vertexCount <= 0) continue;
-                    meshBounds = skinned.localBounds;
+                    partBounds = MeasurePart(skinned.localBounds,
+                        worldToRoot * renderer.transform.localToWorldMatrix);
                 }
                 else if (renderer is MeshRenderer)
                 {
                     var meshFilter = renderer.GetComponent<MeshFilter>();
                     if (meshFilter == null || meshFilter.sharedMesh == null ||
-                        meshFilter.sharedMesh.vertexCount <= 0)
-                        continue;
-                    meshBounds = meshFilter.sharedMesh.bounds;
+                        meshFilter.sharedMesh.vertexCount <= 0) continue;
+
+                    // Retain the original per-part corners through the bake.
+                    // One merged local AABB would overestimate a rotated gun.
+                    var baked = renderer.GetComponent<AarisBakedWeaponBounds>();
+                    if (baked == null)
+                        partBounds = MeasurePart(meshFilter.sharedMesh.bounds,
+                            worldToRoot * renderer.transform.localToWorldMatrix);
+                    else if (!baked.TryMeasure(root, meshFilter.sharedMesh, out partBounds))
+                        return false;
                 }
                 else continue;
-                Vector3 c = meshBounds.center, e = meshBounds.extents;
-                for (int corner = 0; corner < 8; corner++)
-                {
-                    Vector3 local = c + new Vector3(
-                        (corner & 1) == 0 ? -e.x : e.x,
-                        (corner & 2) == 0 ? -e.y : e.y,
-                        (corner & 4) == 0 ? -e.z : e.z);
-                    Vector3 point = root.InverseTransformPoint(
-                        renderer.transform.TransformPoint(local));
-                    if (!found)
-                    {
-                        bounds = new Bounds(point, Vector3.zero);
-                        found = true;
-                    }
-                    else bounds.Encapsulate(point);
-                }
+
+                if (renderer.GetComponent<AarisWeaponAttachmentVisual>() != null)
+                    Include(ref attachmentBounds, ref foundAttachment, partBounds);
+                else
+                    Include(ref bounds, ref found, partBounds);
             }
-            return found && bounds.size.sqrMagnitude > 0.000001f;
+
+            if (!found) return false;
+            visualBounds = bounds;
+            if (foundAttachment) visualBounds.Encapsulate(attachmentBounds);
+            return bounds.size.sqrMagnitude > 0.000001f;
+        }
+
+        private static Bounds MeasurePart(Bounds bounds, Matrix4x4 toRoot)
+        {
+            Vector3 center = bounds.center;
+            Vector3 extent = bounds.extents;
+            var measured = new Bounds(toRoot.MultiplyPoint3x4(bounds.min), Vector3.zero);
+            for (int corner = 1; corner < 8; corner++)
+            {
+                Vector3 local = center + new Vector3(
+                    (corner & 1) == 0 ? -extent.x : extent.x,
+                    (corner & 2) == 0 ? -extent.y : extent.y,
+                    (corner & 4) == 0 ? -extent.z : extent.z);
+                measured.Encapsulate(toRoot.MultiplyPoint3x4(local));
+            }
+            return measured;
+        }
+
+        private static void Include(ref Bounds bounds, ref bool found, Bounds part)
+        {
+            if (!found)
+            {
+                bounds = part;
+                found = true;
+                return;
+            }
+            bounds.Encapsulate(part.min);
+            bounds.Encapsulate(part.max);
         }
     }
 

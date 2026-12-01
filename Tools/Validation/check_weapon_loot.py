@@ -152,8 +152,12 @@ def check_back_holster_contract(inventory, coat):
     # length. The previous longGunClearance and fixed second-slot 65mm pivot
     # shift could neither guarantee shoulder clearance nor separate receivers.
     pickup = section("public bool TryPickup(", "public bool TryRemove(")
-    assert "CacheBackWeaponFit(root.transform, new Bounds(" in pickup
-    assert "combinedBounds.size * scale" in pickup
+    assert pickup.count("AarisWeaponMeshBounds.TryMeasure(root.transform,") == 1
+    assert "out Bounds combinedBounds, out Bounds visualBounds)" in pickup
+    assert "new Bounds(bodyCenter, combinedBounds.size * scale)" in pickup
+    assert "mesh.localPosition + visualBounds.center * scale" in pickup
+    assert "visualBounds.size * scale" in pickup
+    assert "CacheBackWeaponFit(root.transform, slingBounds, bodyBounds);" in pickup
     assert pickup.index("CacheBackWeaponFit(root.transform,") < pickup.index("equipped = next;")
     assert "backWeaponFits.Remove(removedRoot);" in pickup
     assert "backWeaponFits.Remove(discarded);" in inventory
@@ -162,8 +166,14 @@ def check_back_holster_contract(inventory, coat):
     for axis in "xyz":
         assert (f"Mathf.Abs(x.{axis}) + Mathf.Abs(y.{axis}) + Mathf.Abs(z.{axis})") in rotated
     assert "return new Bounds(rotation * source.center, rotatedExtents * 2f);" in rotated
-    assert "right = RotatedBackBounds(localBounds, RightSling)" in inventory
-    assert "left = RotatedBackBounds(localBounds, LeftSling)" in inventory
+    assert "right = RotatedBackBounds(visualBounds, RightSling)" in inventory
+    assert "left = RotatedBackBounds(visualBounds, LeftSling)" in inventory
+    # Attachments expand the envelope without moving the body's stock anchor.
+    assert "Vector3 stockPoint = bodyBounds.center +" in inventory
+    assert "Vector3.back * bodyBounds.extents.z;" in inventory
+    assert "Vector3 stockFromVisualCentre = stockPoint - visualBounds.center;" in inventory
+    assert "rightStockX = (RightSling * stockFromVisualCentre).x" in inventory
+    assert "leftStockX = (LeftSling * stockFromVisualCentre).x" in inventory
     assert "if (item.parent != transform) item.SetParent(transform, false);" in placement
     assert "Quaternion torso = AnimatedBackBasis();" in placement
     assert "float nearestSurfaceZ = -.162f - .012f;" in placement
@@ -352,9 +362,9 @@ def run():
     hud = (SCRIPTS / "AarisWeaponHUD.cs").read_text()
     assert "JsonUtility.FromJson<AarisWeaponCatalogDocument>" in catalog_cs
     assert "public static GameObject ModelFor(AarisWeaponSpec spec)" in catalog_cs
-    assert "Resources.Load<GameObject>(spec.modelResource)" in catalog_cs
-    assert "Resources.LoadAsync<GameObject>(spec.modelResource)" in catalog_cs
-    assert "modelCache[spec.modelResource] = prefab;" in catalog_cs
+    assert "Resources.Load<GameObject>(spec.VisualResource)" in catalog_cs
+    assert "Resources.LoadAsync<GameObject>(spec.VisualResource)" in catalog_cs
+    assert "modelCache[spec.VisualResource] = prefab;" in catalog_cs
     # Both catalog loaders share the same acceptance and weighting order.
     assert catalog_cs.count("AddUsableModel(spec, prefab, available);") == 2
     assert "GetComponentInChildren<Renderer>(true) == null" in catalog_cs
@@ -507,8 +517,8 @@ def run():
     assert "if (modelRenderers.Length == 0)" in pickup_cs
     assert "AarisWeaponMeshBounds.TryMeasure(transform," in pickup_cs
     assert "private const float ModelFloorClearance = 0.025f;" in pickup_cs
-    assert "ModelFloorClearance - modelBounds.min.y * scale" in pickup_cs
-    assert "ModelFloorClearance + (modelBounds.center.y - modelBounds.min.y) * scale" in pickup_cs
+    assert "ModelFloorClearance - visualBounds.min.y * scale" in pickup_cs
+    assert "ModelFloorClearance + (modelBounds.center.y - visualBounds.min.y) * scale" in pickup_cs
     assert "private const float LootRootFloorClearance = 0.04f;" in world
     assert "private const float OutdoorLootPresentationClearance = 0.28f;" in world
     assert "(indoor ? LootRootFloorClearance : OutdoorLootPresentationClearance)" in world
@@ -520,12 +530,12 @@ def run():
     # sits ~30.5 cm above ground to avoid fully hidden gun silhouettes.
     assert 0.05 < 0.04 + 0.025 < 0.08
     assert abs((0.28 + 0.025) - 0.305) < 1e-6
-    assert "(modelBounds.center.y - modelBounds.min.y) * scale" in pickup_cs
+    assert "out Bounds modelBounds, out Bounds visualBounds)" in pickup_cs
     assert "model.SetParent(visualPivot.transform, true);" in pickup_cs
     assert "meshFilter.sharedMesh.bounds" in pickup_cs
     assert "skinned.localBounds" in pickup_cs
-    assert "renderer.transform.TransformPoint(local)" in pickup_cs
-    assert "root.InverseTransformPoint(" in pickup_cs
+    assert "worldToRoot * renderer.transform.localToWorldMatrix" in pickup_cs
+    assert "toRoot.MultiplyPoint3x4(local)" in pickup_cs
     assert "modelBounds.Encapsulate(modelRenderers[i].bounds)" not in pickup_cs
     # Pickup swaps must reserve the old gun BEFORE committing, then retire
     # the collected world pickup without duping its ammo/weapon state.
@@ -716,8 +726,8 @@ def run():
     assert 'EnableKeyword("_METALLICSPECGLOSSMAP")' in inventory
     assert 'Material finish = AuthoredPbrFinish(spec, source[i]) ??' in inventory
     assert 'ConvertedWeaponFinish(spec, source[i]);' in inventory
-    assert 'if (groundPickup) finish = GroundPickupFinish(finish);' in inventory
-    assert 'state.Spec, modelRenderers, groundPickup: true);' in pickup_cs
+    assert 'state.Spec, modelRenderers);' in pickup_cs
+    assert 'GroundPickupFinish' not in inventory
     assert 'internal static void ApplyTextureAwareWeaponFinish' in inventory
     assert "AarisWeaponInventory.ApplyTextureAwareWeaponFinish(" in pickup_cs
     # Gun models do not all have the same length; a fixed long-barrel
