@@ -159,8 +159,10 @@ namespace Aaris.MapReview.Editor
             string nativeReport = "Docs/GROUND_REVIEW_REPORT.json";
             if (!File.Exists(nativeReport) || !JsonUtility.FromJson<NativeReport>(File.ReadAllText(nativeReport)).native_assets_materialized)
                 throw new BuildFailedException("Materialize the native forest and building LOD assets before building.");
-            if (RenderSettings.skybox == null || RenderSettings.skybox.shader.name != "Skybox/Procedural")
-                throw new BuildFailedException("The saved daylight sky material is missing or uses the wrong shader.");
+            var sky = RenderSettings.skybox;
+            if (sky == null || sky.shader == null || sky.shader.name != "Aaris/Daylight Panorama" || !sky.shader.isSupported ||
+                !(sky.GetTexture("_MainTex") is Texture2D panorama) || panorama.width != panorama.height * 2)
+                throw new BuildFailedException("The saved daylight sky must use the imported 360-degree panorama.");
             string worldReport = "Docs/WORLD_REVIEW_REPORT.json";
             if (!File.Exists(worldReport) || !JsonUtility.FromJson<NativeReport>(File.ReadAllText(worldReport)).native_assets_materialized)
                 throw new BuildFailedException("Saved world proportion assets are missing. Check out the complete current project and its Git LFS assets.");

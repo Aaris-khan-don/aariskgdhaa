@@ -47,7 +47,24 @@ namespace Aaris.MapReview.Editor
             public bool cameraPresent;
             public bool vehicleManagerPresent;
             public float pixelStandardDeviation;
+            public int daylightViews;
+            public string terrainShader;
+            public string skyShader;
+            public int skyTextureWidth;
+            public int skyTextureHeight;
         }
+
+        // Fixed eye-level camera positions for repeatable lighting comparisons
+        // in Play Mode, alongside the ordinary match-entry frame.
+        private static readonly (string name, float x, float z, float yaw, float pitch)[] DaylightViews =
+        {
+            ("midday-sky", 140f, -469f, 215f, -34f),
+            ("open-field", 140f, -469f, 35f, 4f),
+            ("town-street", 374f, 209f, 324f, -4f),
+            ("pine-shade", 418f, -350f, 40f, 4f),
+            ("highland-ridge", 571f, -653f, 305f, 2f),
+            ("coast-horizon", 841f, -757f, 135f, 0f)
+        };
 
         static AarisCodespaceSceneProbe()
         {
@@ -982,6 +999,8 @@ namespace Aaris.MapReview.Editor
                 var manager = UnityEngine.Object.FindFirstObjectByType<AarisVehicleWorld>();
                 Camera camera = Camera.main;
                 bool sceneCorrect = SceneManager.GetActiveScene().path == Scene;
+                Material sky = RenderSettings.skybox;
+                var panorama = sky != null && sky.HasProperty("_MainTex") ? sky.GetTexture("_MainTex") : null;
                 var report = new Result {
                     mode = "play", status = "failed", scene = Scene,
                     unityVersion = Application.unityVersion,
@@ -993,13 +1012,23 @@ namespace Aaris.MapReview.Editor
                     runtimeErrorSource = SessionState.GetString(ErrorSource, ""),
                     playerPresent = player != null,
                     cameraPresent = camera != null,
-                    vehicleManagerPresent = manager != null
+                    vehicleManagerPresent = manager != null,
+                    terrainShader = terrains.FirstOrDefault()?.materialTemplate?.shader?.name,
+                    skyShader = sky?.shader?.name,
+                    skyTextureWidth = panorama != null ? panorama.width : 0,
+                    skyTextureHeight = panorama != null ? panorama.height : 0
                 };
                 bool valid = sceneCorrect && terrains.Length == 4 && player != null &&
                     camera != null && manager != null && report.runtimeErrors == 0;
                 if (valid)
+                {
                     report.pixelStandardDeviation = Render(camera, 1280, 720,
                         Path.Combine(Output, "play-frame.png"));
+                    if (Environment.GetCommandLineArgs().Contains("-aarisDaylightViews"))
+                        report.daylightViews = CaptureDaylightViews(camera, terrains);
+                    report.runtimeErrors = SessionState.GetInt(Errors, 0);
+                    valid = report.runtimeErrors == 0;
+                }
                 report.status = valid ? "passed" : "failed";
                 report.reason = valid ? "PLAY_MODE_SCENE_AND_CAMERA_VERIFIED" :
                     "PLAY_RUNTIME_ASSERTIONS_FAILED";
@@ -1010,6 +1039,32 @@ namespace Aaris.MapReview.Editor
             {
                 Finish(false, e is InvalidOperationException ? e.Message : e.GetType().Name);
             }
+        }
+
+        private static int CaptureDaylightViews(Camera camera, Terrain[] terrains)
+        {
+            Transform view = camera.transform;
+            Vector3 position = view.position;
+            Quaternion rotation = view.rotation;
+            try
+            {
+                foreach (var shot in DaylightViews)
+                {
+                    float ground = Elevation(terrains, shot.x, shot.z, float.NaN);
+                    if (float.IsNaN(ground))
+                        throw new InvalidOperationException("DAYLIGHT_VIEW_MISSING_TERRAIN");
+                    var eye = new Vector3(shot.x, ground + 2f, shot.z);
+                    view.SetPositionAndRotation(eye, Quaternion.Euler(shot.pitch, shot.yaw, 0f));
+                    Debug.Log("AARIS_DAYLIGHT_CAMERA " + shot.name + " " + eye.ToString("F1"));
+                    Render(camera, 1280, 720, Path.Combine(Output, shot.name + ".png"));
+                    Debug.Log("AARIS_DAYLIGHT_CAPTURED " + shot.name);
+                }
+            }
+            finally
+            {
+                view.SetPositionAndRotation(position, rotation);
+            }
+            return DaylightViews.Length;
         }
 
         private static void Finish(bool passed, string reason, bool writeReport = true)

@@ -11,8 +11,33 @@ from native_scene import Scene
 SCENE = 'Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity'
 PLAYER = 'Assets/AarisWorld/Player'
 SCRIPT = 'Assets/AarisWorld/Scripts/AarisThirdPersonPlayer.cs'
+DAYLIGHT_SHADER = 'Assets/AarisWorld/Surfaces/AarisDaylightPanorama.shader'
 SEA = -38.07552
 SPAWN_XZ = (-496.0, -212.0)
+SUN_ELEVATION = 48
+SUN_INTENSITY = 1.32
+SUN_SHADOW_STRENGTH = .50
+
+
+def apply_daylight(objects):
+    """Keep offline scene authoring aligned with the authored midday sky."""
+    settings = next(d for _, _, name, d in objects if name == 'RenderSettings')
+    sun = next(d for _, i, name, d in objects if name == 'Light' and i == settings['m_Sun']['fileID'])
+    rotation = next(d for _, _, name, d in objects if name == 'Transform'
+                    and d['m_GameObject'] == sun['m_GameObject'])
+    settings.update(m_Fog=0, m_AmbientMode=3, m_AmbientIntensity=1.2,
+                    m_AmbientSkyColor=color(.73, .76, .77),
+                    m_ReflectionIntensity=.95)
+    sun.update(m_Intensity=SUN_INTENSITY, m_Color=color(1, .985, .96))
+    sun['m_Shadows']['m_Strength'] = SUN_SHADOW_STRENGTH
+    pitch = math.radians(SUN_ELEVATION) / 2
+    yaw = math.radians(35) / 2
+    rotation['m_LocalRotation'] = Flow(x=math.cos(yaw)*math.sin(pitch),
+                                       y=math.sin(yaw)*math.cos(pitch),
+                                       z=-math.sin(yaw)*math.sin(pitch),
+                                       w=math.cos(yaw)*math.cos(pitch))
+    rotation['m_LocalEulerAnglesHint'] = vec(SUN_ELEVATION, 35, 0)
+
 
 def documents(path):
     def flow(value):
@@ -163,12 +188,9 @@ def upgrade(root):
     objects=[o for o in objects if o[1] not in remove and o[2]!='SceneRoots']
     for c,i,n,d in objects:
         if n=='GameObject':d['m_Component']=[r for r in d['m_Component'] if r['component']['fileID'] not in remove]
-        if n=='RenderSettings':
-            d.update(m_AmbientMode=1,m_AmbientIntensity=1,m_AmbientSkyColor=color(.62,.72,.86),
-                     m_AmbientEquatorColor=color(.54,.58,.56),m_AmbientGroundColor=color(.32,.34,.31),m_ReflectionIntensity=.75)
-        if n=='Light':d['m_Intensity']=1.35;d['m_Color']=color(1,.973,.925);d['m_Shadows']['m_Strength']=.55
         if n=='Camera':d['far clip plane']=3500;d['near clip plane']=.15;d['field of view']=60
         if n=='Terrain':d['m_SplatMapDistance']=400
+    apply_daylight(objects)
     scene=Scene();scene.objects=objects;scene.next_id=200000
     scene.transforms={i:d for c,i,n,d in objects if n=='Transform'}
     # Keep detailed close meshes and add real, saved reduced meshes for middle/far views.
@@ -213,20 +235,13 @@ def upgrade(root):
         'executionOrder':0,'icon':{'fileID':0},'userData':'','assetBundleName':'','assetBundleVariant':''}}
     Path(str(root/SCRIPT)+'.meta').write_text(yaml.safe_dump(script_meta,sort_keys=False))
     meta(root/PLAYER,kind='folder')
-    sky=root/'Assets/TerrainDemoScene_URP/Prefabs/Skybox/Materials/Sky.mat'
-    old=next(d for c,i,n,d in documents(sky) if n=='Material')
-    old.update(m_Shader=ref(106,'0000000000000000f000000000000000',0),m_ShaderKeywords='_SUNDISK_HIGH_QUALITY')
-    old['m_SavedProperties']={'serializedVersion':3,'m_TexEnvs':[],'m_Floats':[
-        {'_SunDisk':2},{'_SunSize':.035},{'_SunSizeConvergence':5},{'_AtmosphereThickness':1},{'_Exposure':1.15}],
-        'm_Colors':[{'_SkyTint':color(.50,.50,.50)},{'_GroundColor':color(.45,.47,.45)}]}
-    write_yaml(sky,[(21,2100000,'Material',old)])
     for name in ['Asphalt','Concrete','Sand','RoadMark']:
         path=root/'Assets/AarisWorld/Surfaces'/(name+'.png')
         old_guid=yaml.safe_load(Path(str(path)+'.meta').read_text())['guid']
         meta(path,texture={});data=yaml.safe_load(Path(str(path)+'.meta').read_text());data['guid']=old_guid
         Path(str(path)+'.meta').write_text(yaml.safe_dump(data,sort_keys=False))
     graphics=root/'ProjectSettings/GraphicsSettings.asset';gs=documents(graphics)[0][3]
-    gs['m_AlwaysIncludedShaders']=[ref(106,'0000000000000000f000000000000000',0)]
+    gs['m_AlwaysIncludedShaders']=[ref(4800000,guid(DAYLIGHT_SHADER),3)]
     write_yaml(graphics,[(30,1,'GraphicsSettings',gs)])
     settings_path=root/'ProjectSettings/ProjectSettings.asset';settings=documents(settings_path)[0][3]
     settings['productName']='Aaris Ground Review';settings['bundleVersion']='0.2.3';settings['AndroidBundleVersionCode']=5
