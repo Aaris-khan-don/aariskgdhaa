@@ -10,8 +10,10 @@ using UnityEditor;
 using UnityEditor.Rendering;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
 namespace Aaris.MapReview.Editor
@@ -89,7 +91,7 @@ namespace Aaris.MapReview.Editor
             public string camera_ui_method = "Ground TPP uses the actual shoulder camera with a staged look direction and its gameplay FOV. Close views reframe the scene. Held TPP/ADS temporarily reproject overlay canvases for readback.";
             public string scope_note = "The current game provides shoulder-camera ADS and production HUD optics. It has no FPP game mode. Near-eye images are inspection views only.";
             public string measurement_scope = "Renderer/material/index counts measure the inspected models. The visible subject sample count compares frames with and without the subject. Device performance requires a phone capture.";
-            public bool first_person_gameplay = false, quick, ground_loot, grass_only;
+            public bool first_person_gameplay = false, quick, ground_loot, grass_only, held_tactical;
             public int expected_weapons, completed_weapons, runtime_error_count, shader_error_count;
             public int expected_acceptance_frames, completed_acceptance_frames;
             public int expected_equipment, completed_equipment, expected_frames;
@@ -117,6 +119,7 @@ namespace Aaris.MapReview.Editor
         public static void Run() { Begin(false); }
         public static void RunGroundLoot() { Begin(false, true); }
         public static void RunGroundGrass() { Begin(false, true, true); }
+        public static void RunHeldTactical() { Begin(false, heldTactical: true); }
 
         [MenuItem("Aaris/QA/All weapon player-view visual audit (tmp only)")]
         private static void MenuRun() { Begin(false); }
@@ -134,7 +137,8 @@ namespace Aaris.MapReview.Editor
             get { return SessionState.GetString(Key + "Output", ""); }
         }
 
-        private static void Begin(bool quick, bool groundLoot = false, bool grassOnly = false)
+        private static void Begin(bool quick, bool groundLoot = false, bool grassOnly = false,
+            bool heldTactical = false)
         {
             if (SessionState.GetInt(Key, 0) != 0 || EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling)
                 throw new InvalidOperationException("WEAPON_AUDIT_EDITOR_BUSY");
@@ -161,6 +165,7 @@ namespace Aaris.MapReview.Editor
             SessionState.SetBool(Key + "Quick", quick);
             SessionState.SetBool(Key + "GroundLoot", groundLoot);
             SessionState.SetBool(Key + "GrassOnly", grassOnly);
+            SessionState.SetBool(Key + "HeldTactical", heldTactical);
             SessionState.SetString(Key + "Label", Environment.GetEnvironmentVariable("AARIS_WEAPON_AUDIT_LABEL") ?? "current");
             SessionState.SetString(Key + "Filter", Environment.GetEnvironmentVariable("AARIS_WEAPON_AUDIT_FILTER") ?? "");
             SessionState.SetString(Key + "Errors", "");
@@ -244,6 +249,7 @@ namespace Aaris.MapReview.Editor
                 quick = SessionState.GetBool(Key + "Quick", false),
                 ground_loot = SessionState.GetBool(Key + "GroundLoot", false),
                 grass_only = SessionState.GetBool(Key + "GrassOnly", false),
+                held_tactical = SessionState.GetBool(Key + "HeldTactical", false),
                 unity = Application.unityVersion,
                 graphics_api = SystemInfo.graphicsDeviceType.ToString(),
                 graphics_device = SystemInfo.graphicsDeviceName
@@ -345,7 +351,7 @@ namespace Aaris.MapReview.Editor
                         initial.SetValue(world, false);
                     }
                     SetupStation();
-                    sequence = Photographs();
+                    sequence = report.held_tactical ? PhotographHeldTactical() : Photographs();
                     SessionState.SetInt(Key, 2);
                     // A coroutine on the actual player advances with genuine
                     // PlayerLoop frames, animation and production LateUpdate.
@@ -538,6 +544,175 @@ namespace Aaris.MapReview.Editor
             RenderSettings.fog = false;
         }
 
+        private static IEnumerator PhotographHeldTactical()
+        {
+            SelectSurface("terrain");
+            for (int i = 0; i < 12; i++) yield return null;
+            var hud = player.GetComponent<AarisOfflineTacticalHUD>();
+            var health = player.GetComponent<AarisOfflineHealth>();
+            var wall = player.GetComponent<AarisOfflineGlooWall>();
+            var battle = player.GetComponent<AarisBattleActions>();
+            var held = typeof(AarisWeaponInventory).GetField("heldSupplyModel", Private);
+            var settleHands = typeof(AarisWeaponInventory).GetMethod("LateUpdate", Private);
+            var healCount = typeof(AarisOfflineTacticalHUD).GetField("medkits", Private);
+            var grenadeCount = typeof(AarisOfflineTacticalHUD).GetField("fragGrenades", Private);
+            var weapon = AarisWeaponCatalog.Get("AssaultRifle");
+            var healButton = GameObject.Find("Medkit")?.GetComponent<Button>();
+            var grenadeButton = GameObject.Find("Frag Grenade")?.GetComponent<Button>();
+            Require(hud != null && battle != null && health != null && wall != null &&
+                held != null && settleHands != null && healCount != null &&
+                grenadeCount != null && healButton != null && grenadeButton != null &&
+                EventSystem.current != null && weapon != null && !player.IsInAir,
+                "HELD_TACTICAL_FIXTURE_NOT_READY");
+            for (int old = 0; old < 3 && inventory.HasAnyGun; old++) inventory.TryRemove(out _);
+            Require(inventory.TryPickup(new AarisWeaponState(weapon, 61113), out _), "HELD_TACTICAL_EQUIP");
+            var gun = inventory.Current.transform;
+            var gunModel = gun.GetChild(0);
+            Vector3 originalGunOffset = gunModel.localPosition;
+            Quaternion originalGunRotation = gunModel.localRotation;
+            float wounded = health.MaximumHealth * .5f;
+            int grenades = (int)grenadeCount.GetValue(hud);
+            var pointer = new PointerEventData(EventSystem.current)
+            {
+                pointerId = 23,
+                button = PointerEventData.InputButton.Left
+            };
+            report.expected_equipment = 3;
+            report.expected_frames = 13;
+
+            foreach (string light in LightModes)
+            {
+                string surface = light == "sun" ? "terrain" : "room";
+                SelectSurface(surface);
+                StageCamera(0f, 11f);
+                health.RestoreHealth(health.MaximumHealth);
+                health.ApplyDamage(health.MaximumHealth - wounded, null);
+                // Photograph the lighting after the live hit flash has faded.
+                yield return new WaitForSecondsRealtime(.45f);
+                for (int i = 0; i < 8; i++) yield return null;
+                healCount.SetValue(hud, 1);
+                healButton.onClick.Invoke();
+                yield return null;
+                yield return null;
+                GameObject medical = held.GetValue(inventory) as GameObject;
+                PhotographHeldSupply(medical, "Medkit", light, surface);
+                Require(Vector3.Distance(originalGunOffset, gunModel.localPosition) > .15f,
+                    "HELD_TACTICAL_GUN_STAYED_IN_HAND");
+                Require((int)healCount.GetValue(hud) == 1 && health.CurrentHealth == wounded,
+                    "HELD_TACTICAL_HEAL_WAS_IMMEDIATE");
+                if (light == "sun")
+                {
+                    health.ApplyDamage(2f, null);
+                    yield return null;
+                    yield return null;
+                    Require((int)healCount.GetValue(hud) == 1 && held.GetValue(inventory) == null,
+                        "HELD_TACTICAL_DAMAGE_KEPT_CASE");
+                    yield return new WaitForSecondsRealtime(.45f);
+                }
+                else
+                {
+                    yield return new WaitForSeconds(3.15f);
+                    Require((int)healCount.GetValue(hud) == 0 && health.CurrentHealth > wounded &&
+                        held.GetValue(inventory) == null, "HELD_TACTICAL_HEAL_COMPLETION");
+                }
+                Require(Vector3.Distance(originalGunOffset, gunModel.localPosition) < .0001f &&
+                    Quaternion.Angle(originalGunRotation, gunModel.localRotation) < .05f,
+                    "HELD_TACTICAL_GUN_NOT_RESTORED");
+
+                // Test the real uGUI handlers. The batch fixture emits the
+                // events inside one frame because it has no physical pointer.
+                Vector3 referenceGunPosition = gun.position;
+                Quaternion referenceGunRotation = gun.rotation;
+                ExecuteEvents.Execute(grenadeButton.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+                settleHands.Invoke(inventory, null);
+                Require((int)grenadeCount.GetValue(hud) == grenades &&
+                    Vector3.Distance(gun.position, referenceGunPosition) < .04f &&
+                    Quaternion.Angle(gun.rotation, referenceGunRotation) < 6f,
+                    "HELD_TACTICAL_PREVIEW_CHANGED_COMBAT");
+                PhotographHeldSupply(held.GetValue(inventory) as GameObject, "FragPickup", light, surface);
+                if (light == "sun")
+                    ExecuteEvents.Execute(grenadeButton.gameObject, pointer, ExecuteEvents.pointerExitHandler);
+                else
+                    ExecuteEvents.Execute(grenadeButton.gameObject, pointer, ExecuteEvents.cancelHandler);
+                ExecuteEvents.Execute(grenadeButton.gameObject, pointer, ExecuteEvents.pointerUpHandler);
+                settleHands.Invoke(inventory, null);
+                Require(held.GetValue(inventory) == null && (int)grenadeCount.GetValue(hud) == grenades,
+                    "HELD_TACTICAL_CANCEL_SPENT_GRENADE");
+
+                int walls = wall.Count;
+                wall.BeginAim();
+                yield return null;
+                yield return null;
+                PhotographHeldSupply(held.GetValue(inventory) as GameObject, "GlooCanister", light, surface);
+                wall.CancelAim();
+                yield return null;
+                yield return null;
+                Require(!wall.Aiming && wall.Count == walls && held.GetValue(inventory) == null,
+                    "HELD_TACTICAL_CANCEL_SPENT_WALL");
+            }
+
+            Require(battle.TrySetStance(AarisBattleActions.PlayerStance.Crouching),
+                "HELD_TACTICAL_CROUCH_BLOCKED");
+            health.RestoreHealth(health.MaximumHealth);
+            health.ApplyDamage(health.MaximumHealth - wounded, null);
+            yield return new WaitForSecondsRealtime(.45f);
+            for (int i = 0; i < 10; i++) yield return null;
+            StageCamera(0f, 10f);
+            healCount.SetValue(hud, 1);
+            healButton.onClick.Invoke();
+            yield return null;
+            yield return null;
+            GameObject crouchedCase = held.GetValue(inventory) as GameObject;
+            Require(crouchedCase != null && crouchedCase.activeInHierarchy, "HELD_TACTICAL_CROUCHED_CASE");
+            CaptureFrame("Medkit", null, crouchedCase, "crouch_shoulder", "shade",
+                true, true, null, null, 0f, "room", heldSupply: true);
+            inventory.ToggleAim();
+            yield return null;
+            yield return null;
+            Require(inventory.Aiming && held.GetValue(inventory) == null && (int)healCount.GetValue(hud) == 1,
+                "HELD_TACTICAL_ADS_CONFLICT");
+            inventory.ToggleAim();
+            health.ApplyDamage(3f, null);
+            yield return null;
+            yield return null;
+
+            Require(battle.TryStand(), "HELD_TACTICAL_STAND_BLOCKED");
+            for (int i = 0; i < 8; i++) yield return null;
+            StageCamera(0f, 4f);
+            ExecuteEvents.Execute(grenadeButton.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+            settleHands.Invoke(inventory, null);
+            Require(held.GetValue(inventory) != null, "HELD_TACTICAL_PRE_RELEASE");
+            ExecuteEvents.Execute(grenadeButton.gameObject, pointer, ExecuteEvents.pointerUpHandler);
+            ExecuteEvents.Execute(grenadeButton.gameObject, pointer, ExecuteEvents.pointerClickHandler);
+            settleHands.Invoke(inventory, null);
+            Require(held.GetValue(inventory) == null && (int)grenadeCount.GetValue(hud) == grenades - 1,
+                "HELD_TACTICAL_RELEASE_NOT_SINGLE_IMMEDIATE_THROW");
+            report.completed_equipment = 3;
+            Require(report.frames.Count == report.expected_frames, "HELD_TACTICAL_INCOMPLETE_PHOTOS");
+        }
+
+        private static void PhotographHeldSupply(GameObject model, string item, string light, string surface)
+        {
+            Require(model != null && model.activeInHierarchy && model.name == "Aaris Supply " + item &&
+                model.GetComponentsInChildren<Renderer>().Length == 1 &&
+                model.GetComponentsInChildren<Collider>().Length == 0,
+                "HELD_TACTICAL_BAD_PROP_" + item);
+            CaptureFrame(item, null, model, "shoulder", light, true, true,
+                null, null, 0f, surface, heldSupply: true);
+            var shoulder = report.frames[report.frames.Count - 1];
+            int minimumReadability = item == "Medkit" ? 200 : item == "GlooCanister" ? 100 : 60;
+            Require(shoulder.visible_subject_samples >= minimumReadability,
+                "HELD_TACTICAL_SHOULDER_OCCLUSION_" + item + "_" + light);
+            Vector3 centre = BoundsOf(model).center;
+            Vector3 right = player.transform.right;
+            Vector3 forward = player.transform.forward;
+            Vector3 offset = item == "Medkit"
+                ? right * .78f - forward * .50f + Vector3.up * .43f
+                : right * .67f + forward * .49f + Vector3.up * .24f;
+            CaptureFrame(item, null, model, "hands", light, false, false,
+                centre + offset, centre + Vector3.up * .04f, 40f, surface, heldSupply: true);
+        }
+
         private static IEnumerator Photographs()
         {
             for (int i = 0; i < 12; i++) yield return null;
@@ -723,8 +898,23 @@ namespace Aaris.MapReview.Editor
                     ? subject.GetComponentInChildren<LineRenderer>(true) : null;
                 if (marker != null) marker.forceRenderingOff = false;
                 for (int frame = 0; frame < 4; frame++) yield return null;
-                CaptureFrame(id, spec, subject, "loot_tpp", light, true, false, null, null, 0f, surface);
-                if (marker != null) marker.forceRenderingOff = true;
+                // Show the same cue as the runtime, once in the shoulder view.
+                // These fixture items are not part of the live supply stream.
+                var supplyCue = spec == null && id != "AmmoCrate" &&
+                    id != "FragGrenade" && id != "GlooWall"
+                    ? typeof(AarisOfflineTacticalHUD).GetMethod("SetSupplyCue", Private) : null;
+                var tactical = supplyCue == null ? null : player.GetComponent<AarisOfflineTacticalHUD>();
+                if (tactical != null) supplyCue.Invoke(tactical, new object[] { subject.transform });
+                try
+                {
+                    CaptureFrame(id, spec, subject, "loot_tpp", light, true, false, null, null, 0f,
+                        surface, stagedSupplyCue: tactical != null);
+                }
+                finally
+                {
+                    if (tactical != null) supplyCue.Invoke(tactical, new object[] { null });
+                    if (marker != null) marker.forceRenderingOff = true;
+                }
                 float size = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
                 Vector3 angle = new Vector3(1f, .88f, -.92f);
                 if (id == "Pistol") angle = new Vector3(.52f, 1.30f, -.32f);
@@ -1088,12 +1278,14 @@ namespace Aaris.MapReview.Editor
         }
 
         private static void CaptureFrame(string item, AarisWeaponSpec spec, GameObject subject, string label,
-            string light, bool gameplayPose, bool includeHud, Vector3? position, Vector3? target, float fov, string surface)
+            string light, bool gameplayPose, bool includeHud, Vector3? position, Vector3? target,
+            float fov, string surface, bool stagedSupplyCue = false, bool heldSupply = false)
         {
             Lighting(light);
             const int width = 1280, height = 720;
-            bool ground = surface != null;
-            string filename = item + "_" + (ground ? surface + "_" : "") + light + "_" + label + ".png";
+            bool ground = surface != null && !heldSupply;
+            bool measureSubject = ground || heldSupply;
+            string filename = item + "_" + (surface != null ? surface + "_" : "") + light + "_" + label + ".png";
             string path = Path.Combine(Output, filename);
             Require(!File.Exists(path), "WEAPON_AUDIT_REFUSE_REPLACE_FRAME");
             var oldTarget = view.targetTexture;
@@ -1130,7 +1322,7 @@ namespace Aaris.MapReview.Editor
                 Canvas.ForceUpdateCanvases();
                 view.Render();
                 pixels = new Texture2D(width, height, TextureFormat.RGB24, false);
-                Color32[] background = ground ? BackgroundWithoutSubject(subject, output, pixels) : null;
+                Color32[] background = measureSubject ? BackgroundWithoutSubject(subject, output, pixels) : null;
                 view.Render();
                 RenderTexture.active = output;
                 pixels.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
@@ -1170,7 +1362,7 @@ namespace Aaris.MapReview.Editor
                 // with few quantized colors. Reject uniform/near-uniform pixels
                 // by measured contrast instead of assuming a colorful subject.
                 bool hasPixelContrast = luminanceRange > 12f && luminanceVariance > 4f;
-                bool subjectPresent = ground ? subjectMetrics.frustum_renderers > 0 && visibleSubjectSamples >= 12 :
+                bool subjectPresent = measureSubject ? subjectMetrics.frustum_renderers > 0 && visibleSubjectSamples >= 12 :
                     gameplayPose || subjectMetrics.frustum_renderers > 0;
                 byte[] bytes = pixels.EncodeToPNG();
                 File.WriteAllBytes(path, bytes);
@@ -1206,10 +1398,14 @@ namespace Aaris.MapReview.Editor
                     clearance_metres = ground ? BoundsOf(subject).min.y - FloorY : 0f,
                     visible_subject_samples = visibleSubjectSamples,
                     subject = subjectMetrics,
-                    context = ground
-                        ? report.grass_only && spec != null && gameplayPose
-                            ? "Production item factory and loot marker on the grass fixture with the shoulder camera."
-                            : "Production item factory at a staged pose. Loot markers are hidden and the grenade fuse is disabled for inspection."
+                    context = heldSupply
+                        ? "Production tactical action, humanoid grip and visual sling at a staged pose."
+                        : ground
+                        ? stagedSupplyCue
+                            ? "Production supply and range cue at a staged pose. Live selection and occlusion are checked by the tactical input audit."
+                            : report.grass_only && spec != null && gameplayPose
+                                ? "Production item factory and loot marker on the grass fixture with the shoulder camera."
+                                : "Production item factory at a staged pose. Loot markers are hidden and the grenade fuse is disabled for inspection."
                         : gameplayPose ? "Production shoulder camera and runtime HUD on the neutral fixture."
                         : "Production equipped gun and animated hands in a close inspection view."
                 });

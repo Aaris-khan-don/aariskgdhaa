@@ -20,6 +20,8 @@ namespace Aaris.MapReview
         [SerializeField, Range(1, 5)] private int maxMedkits = 5;
         [SerializeField, Range(25f, 100f)] private float medicalHealing = 75f;
         private const int MaxMedicalVisuals = 8;
+        private const float SupplyCueRange = 6.5f;
+        private const float SupplyCueInterval = 0.24f;
         // Release only inactive cached medical/helmet models on Android
         // memory pressure. Keep the original active pickups untouched.
         private const int MaxMedicalPoolReleasesPerFrame = 2;
@@ -39,7 +41,10 @@ namespace Aaris.MapReview
         private readonly List<MedicalSite> activeMedicalSites = new List<MedicalSite>(MaxMedicalVisuals);
         private bool medicalSitesLoaded;
         private int medicalSpawnCursor = -1;
-        private float nextMedicalPickup;
+        private float nextMedicalPickup, nextSupplyCue;
+        private LineRenderer supplyCue;
+        private Transform supplyCueTarget;
+
         private struct IdleSupply
         {
             internal AarisSupplyKind kind;
@@ -70,6 +75,7 @@ namespace Aaris.MapReview
         private AarisThirdPersonPlayer motor;
         private AarisOfflineGlooWall gloo;
         private AarisGlooTouchButton wallTouch;
+        private AarisFragTouchPreview fragTouch;
         private AarisOfflineDrop drop;
         private AarisVehicleSession vehicle;
         private Canvas canvas;
@@ -90,6 +96,23 @@ namespace Aaris.MapReview
         private bool AcceptsTacticalInput => isActiveAndEnabled && Time.timeScale > 0f &&
             motor != null && motor.isActiveAndEnabled &&
             (medicalHealth == null || !medicalHealth.IsDead);
+
+        internal bool TryGetHeldSupply(out AarisSupplyKind kind)
+        {
+            kind = AarisSupplyKind.Medkit;
+            if (!initialized) return false;
+            if (!healing)
+            {
+                if (fragTouch != null && fragTouch.Held && fragGrenades > 0 &&
+                    Time.time >= nextThrow && motor != null && motor.AimCamera != null)
+                    kind = AarisSupplyKind.FragPickup;
+                else if (gloo != null && gloo.Aiming)
+                    kind = AarisSupplyKind.GlooCanister;
+                else return false;
+            }
+            return AcceptsTacticalInput && (drop == null || drop.HasLanded) &&
+                (vehicle == null || !vehicle.IsDriving);
+        }
 
         // Crate hints must not offer PICK when medkit storage is full,
         // disabled, or input authority is suspended.
@@ -132,6 +155,8 @@ namespace Aaris.MapReview
         {
             motor = GetComponent<AarisThirdPersonPlayer>();
             gloo = GetComponent<AarisOfflineGlooWall>();
+            var inventory = GetComponent<AarisWeaponInventory>();
+            if (inventory != null) inventory.BindTacticalHud(this);
             drop = GetComponent<AarisOfflineDrop>();
             vehicle = GetComponent<AarisVehicleSession>();
             medicalHealth = GetComponent<AarisOfflineHealth>();
@@ -216,10 +241,12 @@ namespace Aaris.MapReview
             if (!onFoot || !AcceptsTacticalInput)
             {
                 StopHealing();
+                SetSupplyCue(null);
                 // Canvas.enabled=false does not invoke the touch button's OnDisable.
                 // Clear its pointer ID so re-entering on-foot mode never locks WALL.
                 if (wallTouch != null) wallTouch.CancelHold();
                 else if (gloo.Aiming) gloo.CancelAim();
+                if (fragTouch != null) fragTouch.Clear();
                 return;
             }
             if (Input.GetKeyDown(KeyCode.Q)) ThrowFrag();
@@ -367,6 +394,8 @@ namespace Aaris.MapReview
             var button = grenadeButton.AddComponent<Button>();
             button.targetGraphic = grenadeButton.GetComponent<Image>();
             button.onClick.AddListener(ThrowFrag);
+            fragTouch = grenadeButton.AddComponent<AarisFragTouchPreview>();
+            fragTouch.Bind(button);
             // Canvas sortingOrder 200 would otherwise intercept HUD Fire (180).
             // Separate Medkit horizontally from Fire/Gloo across all phone
             // aspect ratios, including compact and letterboxed Game Views.
@@ -570,6 +599,90 @@ namespace Aaris.MapReview
             StopHealing();
         }
 
+        private void RefreshSupplyCue(Vector3 playerPosition)
+        {
+            float now = Time.unscaledTime;
+            if (now < nextSupplyCue) return;
+            nextSupplyCue = now + SupplyCueInterval;
+            Camera observer = motor.AimCamera;
+            if (observer == null || !observer.isActiveAndEnabled)
+            {
+                SetSupplyCue(null);
+                return;
+            }
+
+            MedicalSite nearest = null, alternate = null;
+            float bestDistance = SupplyCueRange * SupplyCueRange;
+            float alternateDistance = bestDistance;
+            foreach (MedicalSite site in activeMedicalSites)
+            {
+                if (site.visual == null || !site.visual.activeInHierarchy ||
+                    !CanReceiveSupply(site.kind)) continue;
+                Vector3 origin = site.visual.transform.position;
+                float distance = (origin - playerPosition).sqrMagnitude;
+                if (distance >= alternateDistance) continue;
+                Vector3 point = observer.WorldToViewportPoint(origin + Vector3.up * .4f);
+                if (point.z <= 0f || point.x < .04f || point.x > .96f ||
+                    point.y < .04f || point.y > .96f) continue;
+                if (distance < bestDistance)
+                {
+                    alternate = nearest;
+                    alternateDistance = bestDistance;
+                    nearest = site;
+                    bestDistance = distance;
+                }
+                else
+                {
+                    alternate = site;
+                    alternateDistance = distance;
+                }
+            }
+
+            // Check the second candidate only when the closer one is blocked.
+            // Both checks reuse the same buffer and the HUD draws one marker.
+            if (nearest != null && CanCollectMedical(nearest, recheckOverflow: false))
+                SetSupplyCue(nearest.visual.transform);
+            else
+                SetSupplyCue(alternate != null && CanCollectMedical(alternate, recheckOverflow: false)
+                    ? alternate.visual.transform : null);
+        }
+
+        private void SetSupplyCue(Transform target)
+        {
+            if (target == null)
+            {
+                if (supplyCue != null) supplyCue.enabled = false;
+                supplyCueTarget = null;
+                return;
+            }
+            if (supplyCue == null)
+            {
+                Material paint = AarisLootBeaconMaterial.Get();
+                if (paint == null) return;
+                var cue = new GameObject("Nearby supply cue");
+                cue.transform.SetParent(transform, false);
+                supplyCue = cue.AddComponent<LineRenderer>();
+                supplyCue.sharedMaterial = paint;
+                supplyCue.useWorldSpace = true;
+                supplyCue.alignment = LineAlignment.View;
+                supplyCue.positionCount = 2;
+                supplyCue.startWidth = .033f;
+                supplyCue.endWidth = .009f;
+                supplyCue.startColor = new Color(.93f, .83f, .64f, .77f);
+                supplyCue.endColor = new Color(.93f, .83f, .64f, 0f);
+                supplyCue.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                supplyCue.receiveShadows = false;
+            }
+            if (supplyCueTarget != target)
+            {
+                Vector3 origin = target.position;
+                supplyCue.SetPosition(0, origin + Vector3.up * .27f);
+                supplyCue.SetPosition(1, origin + Vector3.up * .62f);
+                supplyCueTarget = target;
+            }
+            supplyCue.enabled = true;
+        }
+
         private void StreamMedicalSites()
         {
             if (!medicalSitesLoaded)
@@ -606,6 +719,7 @@ namespace Aaris.MapReview
                     var site = activeMedicalSites[i];
                     if (site.visual == null)
                     {
+                        if (supplyCueTarget == null) SetSupplyCue(null);
                         activeMedicalSites.RemoveAt(i);
                         continue;
                     }
@@ -629,6 +743,7 @@ namespace Aaris.MapReview
                     }
                     else i++;
                 }
+                RefreshSupplyCue(playerPosition);
             }
 
             if (medicalSpawnCursor < 0) return;
@@ -674,6 +789,7 @@ namespace Aaris.MapReview
             GameObject visual = site.visual;
             site.visual = null;
             if (visual == null) return;
+            if (supplyCueTarget == visual.transform) SetSupplyCue(null);
             visual.SetActive(false);
             // Avoid refilling a memory-pressure cache immediately after it
             // was drained. This never touches other active pickup visuals.
@@ -706,7 +822,7 @@ namespace Aaris.MapReview
             }
         }
 
-        private bool CanCollectMedical(MedicalSite site)
+        private bool CanCollectMedical(MedicalSite site, bool recheckOverflow = true)
         {
             // A medkit behind a real wall must not be collected through it.
             Vector3 from = transform.position + Vector3.up * 0.95f;
@@ -719,6 +835,7 @@ namespace Aaris.MapReview
             RaycastHit[] hits = medicalSightHits;
             if (count >= hits.Length)
             {
+                if (!recheckOverflow) return false;
                 hits = Physics.RaycastAll(ray, distance,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
                 count = hits.Length;
@@ -837,8 +954,10 @@ namespace Aaris.MapReview
         private void CancelTacticalInput()
         {
             StopHealing();
+            SetSupplyCue(null);
             if (wallTouch != null) wallTouch.CancelHold();
             else if (gloo != null) gloo.CancelAim();
+            if (fragTouch != null) fragTouch.Clear();
         }
 
         private void OnEnable() { Application.lowMemory += OnLowMemory; }
@@ -910,7 +1029,7 @@ namespace Aaris.MapReview
             if (!IsPointerPhysicallyHeld(holding)) CancelHold();
         }
 
-        private static bool IsPointerPhysicallyHeld(int pointerId)
+        internal static bool IsPointerPhysicallyHeld(int pointerId)
         {
             if (pointerId == PointerInputModule.kMouseLeftId)
                 return Input.GetMouseButton(0);
@@ -940,5 +1059,51 @@ namespace Aaris.MapReview
         private void OnDisable() => CancelHold();
         private void OnApplicationPause(bool paused) { if (paused) CancelHold(); }
         private void OnApplicationFocus(bool focused) { if (!focused) CancelHold(); }
+    }
+
+    // The existing Button owns the click. This component previews the prop
+    // while the same pointer is held, without taking over the release.
+    internal sealed class AarisFragTouchPreview : MonoBehaviour,
+        IPointerDownHandler, IPointerUpHandler, IPointerExitHandler, ICancelHandler
+    {
+        private const int NoPointer = int.MinValue;
+        private int pointer = NoPointer;
+        private Button button;
+
+        internal bool Held => pointer != NoPointer && button != null &&
+            button.isActiveAndEnabled && button.IsInteractable();
+        internal void Bind(Button value) => button = value;
+
+        public void OnPointerDown(PointerEventData data)
+        {
+            if (pointer == NoPointer && data != null &&
+                data.button == PointerEventData.InputButton.Left &&
+                button != null && button.isActiveAndEnabled && button.IsInteractable())
+                pointer = data.pointerId;
+        }
+
+        public void OnPointerUp(PointerEventData data)
+        {
+            if (data != null && pointer == data.pointerId) Clear();
+        }
+
+        public void OnPointerExit(PointerEventData data)
+        {
+            if (data != null && pointer == data.pointerId) Clear();
+        }
+
+        private void LateUpdate()
+        {
+            if (pointer == NoPointer) return;
+            var events = EventSystem.current;
+            if (!Held || events == null || events.currentInputModule == null ||
+                (events.currentInputModule is StandaloneInputModule &&
+                 !AarisGlooTouchButton.IsPointerPhysicallyHeld(pointer)))
+                Clear();
+        }
+
+        public void OnCancel(BaseEventData data) => Clear();
+        internal void Clear() => pointer = NoPointer;
+        private void OnDisable() => Clear();
     }
 }

@@ -157,7 +157,7 @@ def check_back_holster_contract(inventory, coat):
     assert "new Bounds(bodyCenter, combinedBounds.size * scale)" in pickup
     assert "mesh.localPosition + visualBounds.center * scale" in pickup
     assert "visualBounds.size * scale" in pickup
-    assert "CacheBackWeaponFit(root.transform, slingBounds, bodyBounds);" in pickup
+    assert "CacheBackWeaponFit(root.transform, slingBounds, bodyBounds, mesh);" in pickup
     assert pickup.index("CacheBackWeaponFit(root.transform,") < pickup.index("equipped = next;")
     assert "backWeaponFits.Remove(removedRoot);" in pickup
     assert "backWeaponFits.Remove(discarded);" in inventory
@@ -174,7 +174,7 @@ def check_back_holster_contract(inventory, coat):
     assert "Vector3 stockFromVisualCentre = stockPoint - visualBounds.center;" in inventory
     assert "rightStockX = (RightSling * stockFromVisualCentre).x" in inventory
     assert "leftStockX = (LeftSling * stockFromVisualCentre).x" in inventory
-    assert "if (item.parent != transform) item.SetParent(transform, false);" in placement
+    assert "if (!modelOnly && item.parent != transform) item.SetParent(transform, false);" in placement
     assert "Quaternion torso = AnimatedBackBasis();" in placement
     assert "float nearestSurfaceZ = -.162f - .012f;" in placement
     assert "bool fittedGarment = TryBackGarmentFrame(" in placement
@@ -191,6 +191,16 @@ def check_back_holster_contract(inventory, coat):
     assert "nearestSurfaceZ - envelope.extents.z" in placement
     assert "origin + torso * (fittedCentre - envelope.center)" in placement
     assert "torso * (rightShoulder ? RightSling : LeftSling)" in placement
+    # Tactical props sling the visible model without moving the live gun root.
+    model_only = placement.split("if (modelOnly)", 1)[1].split(
+        "item.SetPositionAndRotation(position, rotation);", 1)[0]
+    assert "fit.model.SetPositionAndRotation(" in model_only
+    assert "item.TransformVector(fit.modelPosition)" in model_only
+    assert "rotation * fit.modelRotation" in model_only
+    assert "return;" in model_only
+    sling = section("private void SetSupplySling(", "private GameObject SupplyModel(")
+    assert "previous.model.SetLocalPositionAndRotation(previous.modelPosition, previous.modelRotation);" in sling
+    assert "PlaceOnBack(gun, stowedRoot == null, modelOnly: true);" in sling
 
 
 def run():

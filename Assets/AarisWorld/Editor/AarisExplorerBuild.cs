@@ -178,8 +178,12 @@ namespace Aaris.MapReview.Editor
                 if (!(AssetImporter.GetAtPath("Assets/AarisWorld/Surfaces/" + texture + ".png") is TextureImporter))
                     throw new BuildFailedException("A surface PNG has the wrong importer: " + texture);
             foreach (LODGroup lod in SceneComponents<LODGroup>(roots))
-                if (!lod.name.StartsWith("AarisPlayer", StringComparison.Ordinal) && lod.GetLODs().Length < 3)
-                    throw new BuildFailedException("Building is missing its saved near/middle/far LODs: " + lod.name);
+            {
+                if (lod.name.StartsWith("AarisPlayer", StringComparison.Ordinal)) continue;
+                LOD[] levels = lod.GetLODs();
+                if (levels.Length >= 3 || HasGeneratedFoundationCull(lod, levels)) continue;
+                throw new BuildFailedException("Building is missing its saved near/middle/far LODs: " + lod.name);
+            }
             var terrains = SceneComponents<Terrain>(roots).ToArray();
             if (terrains.Length != 4 || terrains.Any(t => t.terrainData == null))
                 throw new BuildFailedException("Expected the four saved 1km TerrainData tiles; check Git LFS downloads.");
@@ -192,6 +196,23 @@ namespace Aaris.MapReview.Editor
                     if (GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(transform.gameObject) != 0)
                         throw new BuildFailedException("Missing script on " + transform.name);
             Debug.Log("Aaris ground review verified: human player, daylight, saved forest/LODs, four terrains, 45 markers.");
+        }
+
+        private static bool HasGeneratedFoundationCull(LODGroup group, LOD[] levels)
+        {
+            // The native foundation baker saves one distance cutoff on each ground skirt.
+            Transform parent = group.transform.parent;
+            if (!group.enabled || levels.Length != 1 || parent == null ||
+                parent.name != "FoundationsAndAprons" ||
+                !group.name.EndsWith("_Foundation", StringComparison.Ordinal)) return false;
+            Renderer[] renderers = levels[0].renderers;
+            if (renderers == null || renderers.Length != 1 ||
+                renderers[0] == null || renderers[0].gameObject != group.gameObject ||
+                !Mathf.Approximately(levels[0].screenRelativeTransitionHeight, .008f)) return false;
+
+            MeshFilter filter = group.GetComponent<MeshFilter>();
+            return filter != null && filter.sharedMesh != null &&
+                AarisArchitectureFoundationMargins.IsGeneratedMarginPath(AssetDatabase.GetAssetPath(filter.sharedMesh));
         }
 
         private static System.Collections.Generic.IEnumerable<T> SceneComponents<T>(GameObject[] roots)
