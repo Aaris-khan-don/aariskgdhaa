@@ -667,6 +667,82 @@ class OfflineCombatAssetChecks(unittest.TestCase):
             meta = (folder / "Animations" / (motion + ".fbx.meta")).read_text("utf-8")
             self.assertIn("hasTranslationDoF: 1", meta, motion)
 
+    def test_moving_motion_import_preserves_tracked_rest_skeleton(self):
+        importer = (ROOT / "Assets/AarisWorld/Editor/AarisCharacterImport.cs").read_text("utf-8")
+        moving = {"walk", "run", "sprint", "crouch_walk", "crawl"}
+        policy = importer.split("bool preserveTranslationDof =", 1)[1].split(
+            "if (kayKit || quaterniusSprint)", 1)[0]
+        self.assertIn("isMotion &&", policy)
+        self.assertEqual(set(re.findall(r'string.Equals\(clipName, "([^"]+)"', policy)), moving)
+        # Clearing a populated skeleton causes Unity's automatic avatar setup
+        # to reset translation DoF after the earlier true assignment.
+        clear = "humanoid.skeleton = Array.Empty<SkeletonBone>();"
+        self.assertEqual(importer.count(clear), 1)
+        self.assertRegex(importer, r"if \(!preserveTranslationDof\)\s+" + re.escape(clear))
+        self.assertLess(importer.index(clear),
+                        importer.index("humanoid.hasTranslationDoF = preserveTranslationDof;"))
+        self.assertLess(importer.index("humanoid.hasTranslationDoF = preserveTranslationDof;"),
+                        importer.index("importer.humanDescription = humanoid;"))
+        # A clean Library still receives these committed rest transforms.
+        # Every mapped bone must exist; an empty/mismatched skeleton must fail.
+        folder = ASSETS / "AarisCharacters" / "Primary" / "Animations"
+        for motion in moving:
+            meta = (folder / (motion + ".fbx.meta")).read_text("utf-8")
+            human, skeleton = meta.split("    skeleton:\n", 1)
+            mapped = set(re.findall(r"(?m)^    - boneName: (.+)$", human))
+            rest = set(re.findall(r"(?m)^    - name: (.+)$", skeleton))
+            self.assertTrue(mapped, motion)
+            self.assertTrue(mapped.issubset(rest), (motion, mapped - rest))
+        for motion in ("crouch", "prone", "punch"):
+            meta = (folder / (motion + ".fbx.meta")).read_text("utf-8")
+            self.assertIn("hasTranslationDoF: 0", meta, motion)
+
+    def test_sprint_import_preserves_authored_finger_mappings(self):
+        importer = (ROOT / "Assets/AarisWorld/Editor/AarisCharacterImport.cs").read_text("utf-8")
+        merge = importer.split("if (quaterniusSprint)\n", 1)[1].split(
+            "humanoid.human = mappedBones.ToArray();", 1)[0]
+        # The explicit body map is seeded first. Optional authored entries may
+        # only extend sprint, and must reference this skeleton without replacing
+        # an existing human/bone assignment or inventing an unknown Mecanim name.
+        self.assertLess(importer.index("var mappedBones = mapping.Select"),
+                        importer.index("if (quaterniusSprint)\n"))
+        for token in (
+            "humanoid.skeleton ??", "Array.Empty<SkeletonBone>()",
+            "humanoid.human ?? Array.Empty<HumanBone>()", "HumanTrait.BoneName",
+            "string.IsNullOrEmpty(authored.boneName)",
+            "string.IsNullOrEmpty(authored.humanName)",
+            "Array.IndexOf(validHumanNames, authored.humanName) < 0",
+            "!restNames.Contains(authored.boneName)",
+            "humanNames.Contains(authored.humanName)",
+            "boneNames.Contains(authored.boneName)",
+            "mappedBones.Add(authored);", "humanNames.Add(authored.humanName);",
+            "boneNames.Add(authored.boneName);",
+        ):
+            self.assertIn(token, merge)
+        self.assertLess(merge.index("continue;"), merge.index("mappedBones.Add(authored);"))
+        self.assertEqual(importer.count("mappedBones.Add(authored);"), 1)
+
+        meta = (ASSETS / "AarisCharacters" / "Primary" / "Animations" /
+                "sprint.fbx.meta").read_text("utf-8")
+        human, skeleton = meta.split("    skeleton:\n", 1)
+        pairs = re.findall(r"(?m)^    - boneName: (.+)\n      humanName: (.+)$", human)
+        mapping = {human_name: bone for bone, human_name in pairs}
+        self.assertEqual(len(mapping), len(pairs), "Sprint human assignments must be unique")
+        self.assertEqual(len({bone for bone, _ in pairs}), len(pairs),
+                         "A source bone cannot serve two human assignments")
+        rest = set(re.findall(r"(?m)^    - name: (.+)$", skeleton))
+        expected = {
+            f"{side} {finger} {segment}": f"{source}_{index:02d}_{suffix}"
+            for side, suffix in (("Left", "l"), ("Right", "r"))
+            for finger, source in (("Thumb", "thumb"), ("Index", "index"),
+                                   ("Middle", "middle"), ("Ring", "ring"), ("Little", "pinky"))
+            for index, segment in enumerate(("Proximal", "Intermediate", "Distal"), 1)
+        }
+        self.assertEqual(len(expected), 30)
+        for human_name, bone in expected.items():
+            self.assertEqual(mapping.get(human_name), bone, human_name)
+            self.assertIn(bone, rest, human_name)
+
     def test_weapon_fps_swap_and_damage_gc_regression(self):
         catalog = (SCRIPTS / "AarisWeaponCatalog.cs").read_text("utf-8")
         inventory = (SCRIPTS / "AarisWeaponInventory.cs").read_text("utf-8")

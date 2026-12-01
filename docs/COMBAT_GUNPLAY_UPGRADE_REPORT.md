@@ -88,7 +88,19 @@ Native test में 55m से बाहर बंद collider, nearby activat
 
 प्रमुख code: [Audio director](../Assets/AarisWorld/Scripts/AarisAudioDirector.cs), [player gun](../Assets/AarisWorld/Scripts/AarisEquippedGun.cs), [rival VFX](../Assets/AarisWorld/Scripts/AarisRivalGunfireVfx.cs), [sensory native QA](../Assets/AarisWorld/Editor/AarisSensoryCombatQA.cs)।
 
-## 7. मेन एजेंट और स्वतंत्र आलोचक की वास्तविक बहस
+## 7. CI से मिला असली animation-import दोष
+
+PR की पहली GitHub जाँच में `test_cc0_motion_provenance_and_guid_pairs` ने पाँच moving clips के `hasTranslationDoF` पर failure दिया। वही test, importer और metadata शुरुआती main पर भी असंगत थे। इस assertion को हटाकर CI हरा करने के बजाय वास्तविक Unity import जाँचा गया।
+
+`AarisCharacterImport` walk, run, sprint, crouch_walk और crawl के लिए translation DoF चालू करना चाहता था, लेकिन उससे पहले हर बार saved rest skeleton खाली कर देता था। Native callback में flag true हुआ, फिर Unity के automatic avatar setup के बाद importer, source Avatar और saved metadata तीनों में false हो गया। केवल `.meta` का flag बदलने और `SaveAndReimport` करने से भी समस्या वापस आई। एक नियंत्रित A/B परीक्षण में वही populated rest skeleton बचाने पर flag सही रहा।
+
+अब पाँच moving clips का tracked rest skeleton बचता है। Static crouch/prone/punch की पुरानी reset policy बनी है। चार KayKit clips में पहले से code में निर्धारित chest और hand mapping भी वास्तव में लागू होती है; पुरानी import warnings साफ हुईं। Sprint के पहले native output की समीक्षा में 30 authored finger mappings हटती मिलीं। इसे स्वीकार नहीं किया गया: sprint importer explicit body map को प्राथमिकता देते हुए केवल valid, nonconflicting और उसी rest skeleton में मौजूद optional mappings बचाता है। इससे source fingers के पुराने bone names और limits बने रहते हैं। यह Editor के import समय का काम है; gameplay update loop में नया mapping pass नहीं है।
+
+पाँचों GUID, source FBX bytes और rest transforms सुरक्षित रखे गए। Hero/rival के target Avatars तथा उनके translation DoF flags नहीं बदले गए। Permanent regression gates exact पाँच-clip policy, populated saved skeleton, static controls और sprint के सभी 30 finger mappings जाँचते हैं। पुराने unconditional-clear code और fingers खोने वाले पहले native output पर संबंधित नए gates fail भी हुए।
+
+प्रमुख code: [Character importer](../Assets/AarisWorld/Editor/AarisCharacterImport.cs), [asset regression checks](../Tools/Validation/test_offline_drop_assets.py)। Translation DoF की import consistency ठीक होना अपने-आप visible animation superiority या free runtime performance का प्रमाण नहीं है; Unity इसे एक अतिरिक्त retargeting step मानता है।
+
+## 8. मेन एजेंट और स्वतंत्र आलोचक की वास्तविक बहस
 
 | प्रस्ताव/सवाल | आलोचक की आपत्ति | अंतिम निर्णय |
 | --- | --- | --- |
@@ -100,10 +112,12 @@ Native test में 55m से बाहर बंद collider, nearby activat
 | Shot origin फिर से बना लें? | वही native pose दो बार पढ़ना अनावश्यक है | physics helper का origin सीधे reuse; पुराने read budgets कायम |
 | टेस्ट fail हुआ तो gameplay बदल दें? | पुराना crate test optimized single mesh को गलत कह रहा था | factory पढ़कर resource identity/shared material/no-collider test मजबूत किया |
 | पूरे गेम को zero-GC और locked FPS घोषित करें? | cold pools, overflow fallback, rendering/thermals अलग हैं | केवल वास्तव में मापा गया परिणाम प्रकाशित किया |
+| Animation metadata में केवल flag बदल दें? | Unity अगले import में उसे फिर बंद कर रहा था | native A/B से skeleton reset का कारण पकड़कर importer ठीक किया |
+| Native exporter का पूरा sprint output सीधे ले लें? | बड़े bones के tests पास होने के बावजूद 30 finger mappings खो रही थीं | authored optional mappings बचाईं और source/target finger checks जोड़े |
 
 समीक्षा में एक नए medical fixture का disabled index और बाद में divider की वास्तविक thickness से standing-ray intersection भी पकड़ा गया। Fixture ठीक करने के बाद native behavior दोबारा चला। इन असफल प्रयासों को gameplay सफलता की तरह नहीं गिना गया।
 
-## 8. वास्तविक verification
+## 9. वास्तविक verification
 
 ### Unity परीक्षण का सही दायरा
 
@@ -120,6 +134,11 @@ Native test में 55m से बाहर बंद collider, nearby activat
 | `AarisProGunplayQA.Run` | Play Mode | PASS, 99 assertions |
 | `AarisBotCombatIntegrationQA.Run` | Native PhysX Editor fixture | PASS, 115 assertions; 100 logical rivals |
 | `AarisCombatPauseDeathQA.Run` | Native Editor fixture | PASS; pause/resume, live hit reaction और fatal cover-query skip |
+| Temporary locomotion/retarget gate | Native Animator + manual PlayableGraph | PASS, 126 assertions; पाँच clips × दो target models, 330 poses |
+
+अंतिम animation gate ने पाँचों moving source FBXs को दो-दो बार force-import किया और दूसरे import के बाद metadata byte-for-byte स्थिर पाया। Source importer और Avatar में translation DoF true, जबकि crouch/prone/punch तथा दोनों target Avatars में false रहा। Actual TacticalSoldier/authored HeroAvatar और RealisticSoldier/imported Avatar पर प्रत्येक cycle में 15 major bones और 30 finger bones जाँचे गए। सभी sampled poses finite/bounded थे, feet वास्तव में चले और production के `applyRootMotion=false` के साथ model/Animator roots का displacement तथा rotation शून्य रहे। Source FBXs, static controls और target model/Avatar files के before/after hashes समान थे। यह binding/pose integrity का परीक्षण है; foot sliding या handset retargeting cost का measurement नहीं। यह अतिरिक्त fixture केवल `/tmp` में रहा; repository में जोड़े गए नए fixtures की संख्या तीन ही है।
+
+इस जाँच का पहला fixture exact clip-name और explicit take settings मान रहा था, जबकि production valid default `Scene` take चुनता है। वास्तविक runtime selection पढ़कर fixture ठीक हुआ। बाद का अलग compile process Linux domain-socket की 108-character path सीमा पर रुका; temporary run path छोटा करके final compile sentinel, exit 0 और zero C# errors फिर सत्यापित हुए। इन पहले असफल प्रयासों को passing checks में नहीं गिना गया।
 
 Sensory test में **10,000 warmed finite-segment geometry calls पर 0 managed bytes** मापे गए। यह केवल उस छोटे helper का माप है। Actual native AudioSource saturation, 100 same-frame callbacks की cooldown, stance point, deterministic clip, reused casings और healing callback के बाद hit marker भी पास हुए।
 
@@ -132,19 +151,23 @@ Sensory test में **10,000 warmed finite-segment geometry calls पर 0 ma
 - `check_weapon_loot.py`
 - `check_remote_bot_combat_contract.py`
 
+इसके अतिरिक्त अंतिम importer/metadata candidate पर Codespace की वास्तविक FBX files के साथ `python3 -m unittest Tools.Validation.test_offline_drop_assets -v` चला: **47/47 PASS**। इसमें मूल provenance/translation-DoF check तथा दो नए skeleton/finger regression checks शामिल हैं। यह module ऊपर के 96-module समूह में शामिल नहीं था।
+
 पहले व्यापक run में पाँच पुरानी source assertions baseline पर भी fail हुईं। उन्हें उसी base commit के contents पर reproduce किया गया। फिर वर्तमान code के वास्तविक invariants के अनुसार सुधारा: retaliation का 1.5s helper clock, bounded 32-segment terrain sampling, cached terrain accessor, post-movement dormant pose ordering और actual travel से 1.4 animation blend। Guard हटाए नहीं गए; long ridge/boundary और ordering coverage बढ़ाई गई। नया अतिरिक्त Transform-read regression भी इसी प्रक्रिया में मिला और runtime में ठीक हुआ।
 
 ### पुनः चलाना
 
 नए native fixtures repository में हैं। Dedicated temporary Unity project पर installed Editor को `-batchmode -projectPath <temporary-project> -executeMethod Aaris.MapReview.Editor.<Fixture>.Run -logFile <temporary-log>` दें। Play Mode fixtures के साथ `-quit` न दें; वे स्वयं Play Mode चलाकर परिणाम लिखते हैं और सही exit code लौटाते हैं। Linux headless machine में उचित display/Xvfb आवश्यक है। Native reports `Path.GetTempPath()` के संबंधित `aaris-...-qa/report.txt` में लिखी जाती हैं। किसी खुले/dirty user Editor project पर ये fixtures न चलाएँ।
 
-## 9. Git सुरक्षा और delivery
+## 10. Git सुरक्षा और delivery
 
 केवल इस काम की reviewed source, QA, संबंधित validation contracts और यह रिपोर्ट commit की गई। नई branch/PR के लिए existing checkout का उपयोग हुआ; कोई नया git worktree, blanket staging, hard reset, checkout-all, force-push या दूसरे agent की edits overwrite नहीं की गईं। Temporary transfer और Unity test artifacts `/tmp` में रहे। बदलने से पहले expected file hashes तथा apply dry-run, और commit से पहले explicit staged-file list जाँची गई।
 
-यह रिपोर्ट और code एक ही reviewed PR में दिए जा रहे हैं। [रिपोर्ट का main commit history](https://github.com/sundamunda299-rok/Unity-Game-Aris/commits/main/docs/COMBAT_GUNPLAY_UPGRADE_REPORT.md) उस delivery का स्थायी रिकॉर्ड है। Merge के बाद existing Codespace checkout को canonical main तक केवल सुरक्षित fast-forward से sync किया जाएगा; अनपेक्षित concurrent edits मिलने पर उन्हें overwrite नहीं किया जाएगा।
+Unity से निकले चार खाली `animationImportWarnings` fields के अंत से केवल एक-एक trailing space हटाई गई, ताकि Git whitespace check साफ रहे। Parsed YAML से native output के साथ समानता जाँची गई; GUID, rig, limits या import policy में इससे कोई बदलाव नहीं है।
 
-## 10. प्रदर्शन और अगले प्रमाण की साफ सीमा
+यह रिपोर्ट और code [PR #57](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/57) की एक ही reviewed delivery में हैं। उसके Checks और merge record तथा [रिपोर्ट का main commit history](https://github.com/sundamunda299-rok/Unity-Game-Aris/commits/main/docs/COMBAT_GUNPLAY_UPGRADE_REPORT.md) स्थायी delivery records हैं। Codespace sync के लिए clean-tree/hash guards और canonical main तक सुरक्षित fast-forward का ही रास्ता रखा गया; अनपेक्षित concurrent edits overwrite नहीं की जातीं।
+
+## 11. प्रदर्शन और अगले प्रमाण की साफ सीमा
 
 इस बदलाव का उद्देश्य hot path हल्का और combat सही रखना है। Near-pass में नया per-shot clip/source/coroutine नहीं; casing clink existing probe/bounce पर है; grenade cover lookup प्रति launch cache है; loot के 100 logical records/16 visible objects बने हैं। फिर भी initial/lazy pool construction और extreme dense-query fallback allocations मौजूद हैं। इन्हें छिपाकर पूरे गेम को zero-GC कहना गलत होगा।
 
@@ -154,4 +177,6 @@ Sensory test में **10,000 warmed finite-segment geometry calls पर 0 ma
 
 - [Unity 6000.3 — Physics.RaycastNonAlloc](https://docs.unity.com/en-us/engine/6000.3/script-reference/unityengine/physics/raycastnonalloc): full buffer nearest hits की guarantee नहीं देता; इसलिए overflow correctness बचाई गई।
 - [Unity — Garbage collection best practices](https://docs.unity.cn/Manual/performance-garbage-collection-best-practices.html): reusable pools और collection reuse allocations घटाने के आधार हैं; स्वयं device performance का प्रमाण नहीं।
+- [Unity 6000.3 — Muscle and settings](https://docs.unity.com/en-us/engine/6000.3/manual/animation-section/animation-mecanim/avatar-creationand-setup/muscle-definitions): translation DoF चुनिंदा bone translations को retarget करने देता है और उसका अतिरिक्त काम होता है।
+- [Unity reference source — AvatarSetupTool](https://github.com/Unity-Technologies/UnityCsReference/blob/master/Editor/Mono/Inspector/Avatar/AvatarSetupTool.cs): automatic skeleton setup की जाँच का शुरुआती संकेत; installed Unity के ऊपर वर्णित A/B परिणाम वास्तविक version-specific प्रमाण हैं।
 - ऊपर दिए repository source/QA links इसी implementation और दोहराए जा सकने वाले behavior checks के प्राथमिक संदर्भ हैं।

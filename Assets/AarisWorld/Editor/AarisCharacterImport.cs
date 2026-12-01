@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
@@ -77,13 +78,44 @@ namespace Aaris.MapReview.Editor
             {
                 var humanoid = importer.humanDescription;
                 var mapping = quaterniusSprint ? QuaterniusHumanoid : KayKitHumanoid;
-                humanoid.human = mapping.Select(pair => new HumanBone
+                var mappedBones = mapping.Select(pair => new HumanBone
                 {
                     boneName = pair.bone,
                     humanName = pair.human,
                     limit = new HumanLimit { useDefaultValues = true }
-                }).ToArray();
-                humanoid.skeleton = Array.Empty<SkeletonBone>();
+                }).ToList();
+                if (quaterniusSprint)
+                {
+                    // The explicit body map wins, but sprint's authored finger
+                    // mappings carry free-gait hand motion. Retain only valid,
+                    // nonconflicting entries backed by this saved rest rig.
+                    var restNames = new HashSet<string>((humanoid.skeleton ??
+                        Array.Empty<SkeletonBone>()).Select(bone => bone.name), StringComparer.Ordinal);
+                    var humanNames = new HashSet<string>(mappedBones.Select(bone => bone.humanName),
+                        StringComparer.Ordinal);
+                    var boneNames = new HashSet<string>(mappedBones.Select(bone => bone.boneName),
+                        StringComparer.Ordinal);
+                    string[] validHumanNames = HumanTrait.BoneName;
+                    foreach (var authored in humanoid.human ?? Array.Empty<HumanBone>())
+                    {
+                        if (string.IsNullOrEmpty(authored.boneName) ||
+                            string.IsNullOrEmpty(authored.humanName) ||
+                            Array.IndexOf(validHumanNames, authored.humanName) < 0 ||
+                            !restNames.Contains(authored.boneName) ||
+                            humanNames.Contains(authored.humanName) || boneNames.Contains(authored.boneName))
+                            continue;
+                        mappedBones.Add(authored);
+                        humanNames.Add(authored.humanName);
+                        boneNames.Add(authored.boneName);
+                    }
+                }
+                humanoid.human = mappedBones.ToArray();
+                // Keep the saved rest skeleton for moving clips. Rebuilding
+                // it invokes Unity's auto-setup, which resets translation DoF
+                // during import. Tracked metadata retains this skeleton even
+                // after a cold Library rebuild; static poses keep their reset.
+                if (!preserveTranslationDof)
+                    humanoid.skeleton = Array.Empty<SkeletonBone>();
                 humanoid.hasTranslationDoF = preserveTranslationDof;
                 importer.humanDescription = humanoid;
             }
