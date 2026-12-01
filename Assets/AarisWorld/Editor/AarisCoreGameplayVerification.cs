@@ -171,7 +171,7 @@ namespace Aaris.MapReview.Editor
                 }
                 Check(direction != Vector3.zero, "Two ground weapons can be reached from the test position");
                 var nearerDrop = worldType.GetMethod("CreateDropped", Private).Invoke(world,
-                    new object[] { drop, origin + direction, 0f, false });
+                    new object[] { drop, origin + direction, Quaternion.identity, 0f, false });
                 Check(nearerDrop != null && active.Count == 1, "Real dropped weapon is within reach");
                 var droppedPickup = active[0];
                 AarisWeaponPickup AddAuthoredPickup(int index)

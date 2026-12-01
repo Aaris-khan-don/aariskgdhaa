@@ -192,7 +192,7 @@ namespace Aaris.MapReview.Editor
                 var supply=(GameObject)create.Invoke(null,new object[]{helmet});
                 Require(supply.GetComponentsInChildren<Collider>(true).Length==0,"supply has no physics collider");
                 var f=supply.GetComponent<MeshFilter>();
-                Require(f!=null && f.sharedMesh.subMeshCount==(helmet?2:3),"shared render-only supply mesh");
+                Require(f!=null && f.sharedMesh.subMeshCount == 1,"shared render-only supply mesh");
                 var duplicate=(GameObject)create.Invoke(null,new object[]{helmet});
                 Require(duplicate.GetComponent<MeshFilter>().sharedMesh==f.sharedMesh,"supply mesh is reused");
                 Object.DestroyImmediate(duplicate);

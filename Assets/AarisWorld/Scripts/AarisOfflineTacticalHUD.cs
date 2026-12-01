@@ -64,7 +64,6 @@ namespace Aaris.MapReview
         private int shownHelmetDurability = -1;
         private bool healing;
         private float healEnd, healthAtHealStart, nextMedicalScan;
-        private static Material medcasePaint, medcrossPaint, medtrimPaint, helmetShellPaint, helmetTrimPaint;
         private AarisThirdPersonPlayer motor;
         private AarisOfflineGlooWall gloo;
         private AarisGlooTouchButton wallTouch;
@@ -686,6 +685,7 @@ namespace Aaris.MapReview
             Vector3 p = site.position;
             float ground = float.NegativeInfinity;
             bool supported = false;
+            Vector3 normal = Vector3.up;
             for (int i = 0; i < medicalTerrains.Length; i++)
             {
                 Terrain tile = medicalTerrains[i];
@@ -696,21 +696,22 @@ namespace Aaris.MapReview
                     p.z < origin.z || p.z > origin.z + size.z) continue;
                 float u = (p.x - origin.x) / size.x;
                 float v = (p.z - origin.z) / size.z;
-                if (tile.terrainData.GetInterpolatedNormal(u, v).y < 0.87f)
-                    return false;
+                normal = tile.terrainData.GetInterpolatedNormal(u, v);
+                if (normal.y < 0.87f) return false;
                 ground = origin.y + tile.SampleHeight(p);
                 supported = true;
                 break;
             }
             if (!supported || ground <= -37.35f) return false;
-            Vector3 spot = new Vector3(p.x, ground + 0.08f, p.z);
+            Vector3 spot = new Vector3(p.x, ground, p.z) + normal * .008f;
+            Quaternion rotation = Quaternion.FromToRotation(Vector3.up, normal);
             // Reject loot hidden under sealed houses, including high ceilings.
             if (Physics.Raycast(spot + Vector3.up * 0.65f, Vector3.up,
                 out RaycastHit overhead, 7f, Physics.DefaultRaycastLayers,
                 QueryTriggerInteraction.Ignore) &&
                 !(overhead.collider is TerrainCollider) && overhead.normal.y < -0.65f)
                 return false;
-            Vector3 center = spot + Vector3.up * 0.26f;
+            Vector3 center = new Vector3(p.x, ground + .34f, p.z);
             Vector3 halfExtents = new Vector3(0.31f, 0.16f, 0.24f);
             // Disabled streamed house colliders are invisible to Physics overlap.
             // A scene teleport or delayed collider refresh must not leave a
@@ -751,7 +752,7 @@ namespace Aaris.MapReview
                     GameObject recycledHelmet = helmetVisualPool.Pop();
                     if (recycledHelmet != null)
                     {
-                        recycledHelmet.transform.position = spot;
+                        recycledHelmet.transform.SetPositionAndRotation(spot, rotation);
                         recycledHelmet.SetActive(true);
                         site.visual = recycledHelmet;
                         return true;
@@ -768,8 +769,8 @@ namespace Aaris.MapReview
                 }
 #endif
                 var helmetRoot = CreateMedicalVisual(true);
-                helmetRoot.transform.position = spot;
-                AarisSubjectContacts.Register(helmetRoot.transform,new Vector2(.72f,.68f),.19f,22f);
+                helmetRoot.transform.SetPositionAndRotation(spot, rotation);
+                AarisSubjectContacts.Register(helmetRoot.transform,new Vector2(.43f, .41f), .14f, 22f);
                 site.visual = helmetRoot;
                 return true;
             }
@@ -779,7 +780,7 @@ namespace Aaris.MapReview
                 GameObject reused = medicalVisualPool.Pop();
                 if (reused != null)
                 {
-                    reused.transform.position = spot;
+                    reused.transform.SetPositionAndRotation(spot, rotation);
                     reused.SetActive(true);
                     site.visual = reused;
                     return true;
@@ -795,48 +796,14 @@ namespace Aaris.MapReview
             }
 #endif
             var root = CreateMedicalVisual(false);
-            root.transform.position = spot;
-            AarisSubjectContacts.Register(root.transform,new Vector2(.66f,.53f),.19f,22f);
+            root.transform.SetPositionAndRotation(spot, rotation);
+            AarisSubjectContacts.Register(root.transform,new Vector2(.59f, .49f), .14f, 22f);
             site.visual = root;
             return true;
         }
 
-        private static GameObject CreateMedicalVisual(bool helmet)
-        {
-            if (helmet)
-            {
-                Material shell = MedicalPaint(ref helmetShellPaint,
-                    new Color(.23f,.29f,.22f), "Aaris Helmet Shell");
-                Material trim = MedicalPaint(ref helmetTrimPaint,
-                    new Color(.075f,.085f,.085f), "Aaris Helmet Trim");
-                return AarisSupplyGeometry.Create(true, new[] { shell, trim });
-            }
-            Material body = MedicalPaint(ref medcasePaint,
-                new Color(.74f,.77f,.70f), "Aaris Medkit Case");
-            Material cross = MedicalPaint(ref medcrossPaint,
-                new Color(.84f,.055f,.042f), "Aaris Medkit Cross");
-            Material seam = MedicalPaint(ref medtrimPaint,
-                new Color(.08f,.105f,.10f), "Aaris Medkit Trim");
-            return AarisSupplyGeometry.Create(false, new[] { body, cross, seam });
-        }
-
-        private static Material MedicalPaint(ref Material material, Color color, string name)
-        {
-            if (material != null) return material;
-            Shader shader = AarisShaderCache.Find("Universal Render Pipeline/Lit");
-            if (shader == null) shader = AarisShaderCache.Find("Universal Render Pipeline/Simple Lit");
-            if (shader == null) shader = AarisShaderCache.Find("Standard");
-            if (shader == null) return null;
-            material = new Material(shader) { name = name };
-            if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
-            else material.color = color;
-            bool shell = name == "Aaris Helmet Shell";
-            bool medical = name == "Aaris Medkit Case";
-            if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", shell ? .08f : 0f);
-            if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", shell ? .43f : medical ? .31f : .19f);
-            material.enableInstancing = true;
-            return material;
-        }
+        private static GameObject CreateMedicalVisual(bool helmet) =>
+            AarisSupplyGeometry.Create(helmet);
 
         private void LateUpdate() => RefreshSafeArea();
 

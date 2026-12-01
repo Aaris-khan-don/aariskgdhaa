@@ -10,10 +10,8 @@ namespace Aaris.MapReview
     [DisallowMultipleComponent]
     public sealed class AarisWeaponPickup : MonoBehaviour
     {
-        // Root is already lifted from the verified floor by the loot world.
-        // Keep the source mesh only 2.5 cm higher to avoid Z-fighting without
-        // making ground loot look like it is levitating above the terrain.
-        private const float ModelFloorClearance = 0.025f;
+        // A few millimetres keep the lowest part of the mesh clear of the ground.
+        private const float ModelFloorClearance = 0.006f;
         // One bounded registration per successfully initialized pickup. The HUD can
         // discover nearby visible guns without any scene-wide Find call in Update.
         private static readonly HashSet<AarisWeaponPickup> activePickups =
@@ -75,11 +73,6 @@ namespace Aaris.MapReview
         private int candidateIndex;
         private Transform model;
         private Renderer[] modelRenderers;
-        private float pendingSpinDegrees;
-        // Visible pickups still animate every frame. Once off-screen, native
-        // Renderer.isVisible checks are throttled across the streamed loot set.
-        private float nextModelVisibilityCheck;
-        private bool modelWasVisible;
         private LineRenderer beacon;
         private Camera beaconObserver;
         private float nextBeaconVisibilityCheck;
@@ -121,9 +114,7 @@ namespace Aaris.MapReview
                 return false;
             }
             var visible = Instantiate(prefab, transform);
-            // One hierarchy traversal per streamed pickup: keep its renderers
-            // for sizing, centering and visibility-gated spin. On low-memory
-            // phones a separate GetComponentInChildren scan was unnecessary.
+            // Use the same renderer inventory for the finish, bounds and pool checks.
             modelRenderers = visible.GetComponentsInChildren<Renderer>(true);
             if (modelRenderers.Length == 0)
             {
@@ -147,10 +138,10 @@ namespace Aaris.MapReview
             // Eight transformed corners per renderer are calculated ONCE on
             // spawn, never in the streaming Update hot path.
             model.localPosition = Vector3.zero;
-            // Keep floor presentation arbitrary, but preserve the same source
-            // forward correction used by the held model before measuring bounds.
+            // Roll the weapon onto its side after correcting its imported axes.
+            // The pickup root already follows the sampled support plane.
             model.localRotation =
-                Quaternion.Euler(0f, 0f, -75f) *
+                Quaternion.Euler(0f, 0f, -86f) *
                 AarisWeaponInventory.ImportedModelRotation(state.Spec);
             if (!AarisWeaponMeshBounds.TryMeasure(transform,
                 modelRenderers, out Bounds modelBounds, out Bounds visualBounds))
@@ -180,17 +171,11 @@ namespace Aaris.MapReview
                 -modelBounds.center.x * scale,
                 ModelFloorClearance - visualBounds.min.y * scale,
                 -modelBounds.center.z * scale);
-            var visualPivot = new GameObject("Loot centered rotation pivot");
-            visualPivot.transform.SetParent(transform, false);
-            visualPivot.transform.localPosition = new Vector3(0f,
-                ModelFloorClearance + (modelBounds.center.y - visualBounds.min.y) * scale, 0f);
-            model.SetParent(visualPivot.transform, true);
-            model = visualPivot.transform;
+            foreach (Renderer renderer in modelRenderers)
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
-            // Small nonphysical highlight for dark grass; no bright 50m
-            // spotlight and no additional real-time mobile lighting.
-            // Shader and Material both belong to the shared beacon cache;
-            // resolving the same shader per pickup offers no visual benefit.
+            // Keep a small near-range marker for loot hidden in tall grass.
+            // Ground contact for the model uses the existing instanced shadow batch.
             Material beaconPaint = AarisLootBeaconMaterial.Get();
             if (beaconPaint != null)
             {
@@ -200,11 +185,11 @@ namespace Aaris.MapReview
                 beacon.useWorldSpace = false;
                 beacon.sharedMaterial = beaconPaint;
                 beacon.positionCount = 2;
-                beacon.SetPosition(0, new Vector3(0f, 0.09f, 0f));
-                beacon.SetPosition(1, new Vector3(0f, 0.90f, 0f));
-                beacon.startWidth = 0.076f;
+                beacon.SetPosition(0, new Vector3(0f, 0.05f, 0f));
+                beacon.SetPosition(1, new Vector3(0f, 0.26f, 0f));
+                beacon.startWidth = 0.032f;
                 beacon.endWidth = 0.008f;
-                beacon.startColor = new Color(0.65f, 0.90f, 1f, 0.73f);
+                beacon.startColor = new Color(0.65f, 0.82f, 0.89f, 0.50f);
                 beacon.endColor = new Color(0.38f, 0.76f, 0.90f, 0f);
                 beacon.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 beacon.receiveShadows = false;
@@ -215,9 +200,10 @@ namespace Aaris.MapReview
             nextBeaconVisibilityCheck = Time.unscaledTime +
                 Mathf.Abs(index % 9) * 0.05f;
             activePickups.Add(this);
-            AarisSubjectContacts.Register(transform,
-                Vector2.one * Mathf.Clamp(state.Spec.presentationLengthMetres + .15f,.42f,1.25f),
-                .42f, 22f);
+            Vector2 contactSize = new Vector2(
+                Mathf.Max(.20f, visualBounds.size.x * scale + .13f),
+                Mathf.Max(.29f, visualBounds.size.z * scale + .13f));
+            AarisSubjectContacts.Register(transform, contactSize, .14f, 22f);
             return true;
         }
 
@@ -236,12 +222,6 @@ namespace Aaris.MapReview
             state = gunState;
             candidateIndex = index;
             reserved = consumed = false;
-            pendingSpinDegrees = 0f;
-            // This is the original pivot rotation before the pickup spin.
-            // Reset only while invisible so camera entry has no stale pose.
-            model.localRotation = Quaternion.identity;
-            modelWasVisible = false;
-            nextModelVisibilityCheck = 0f;
             nextBeaconVisibilityCheck = 0f;
             beaconObserver = null;
             return true;
@@ -263,8 +243,8 @@ namespace Aaris.MapReview
                 {
                     float rangeSq = (beaconObserver.transform.position -
                         transform.position).sqrMagnitude;
-                    bool show = beacon.enabled ? rangeSq < 42f * 42f :
-                        rangeSq < 36f * 36f;
+                    bool show = beacon.enabled ? rangeSq < 16f * 16f :
+                        rangeSq < 13f * 13f;
                     if (beacon.enabled != show) beacon.enabled = show;
                 }
                 else if (beacon.enabled)
@@ -275,44 +255,10 @@ namespace Aaris.MapReview
                     beacon.enabled = false;
                 }
             }
-            if (model == null || Time.deltaTime <= 0f) return;
-            // Off-screen pickups must not dirty Transform hierarchies every
-            // Android frame. Keep elapsed rotation so the mesh resumes at
-            // exactly the same orientation when it becomes visible again.
-            pendingSpinDegrees += 19f * Time.deltaTime;
-            if (pendingSpinDegrees >= 360f)
-                pendingSpinDegrees = Mathf.Repeat(pendingSpinDegrees, 360f);
-            if (modelRenderers == null) return;
-            // Hidden loot would otherwise query every Renderer at 60-120 Hz.
-            // Poll off-screen meshes at most once every 0.10s; the original
-            // pending-angle accumulator preserves exact spin on reappearance.
-            // A visible mesh still updates on EVERY rendered gameplay frame.
-            if (!modelWasVisible && Time.unscaledTime < nextModelVisibilityCheck)
-                return;
-            bool visibleNow = false;
-            for (int i = 0; i < modelRenderers.Length; i++)
-            {
-                Renderer renderer = modelRenderers[i];
-                if (renderer == null || !renderer.isVisible) continue;
-                visibleNow = true;
-                break;
-            }
-            modelWasVisible = visibleNow;
-            if (!visibleNow)
-            {
-                nextModelVisibilityCheck = Time.unscaledTime + 0.10f;
-                return;
-            }
-            model.Rotate(0f, pendingSpinDegrees, 0f, Space.World);
-            pendingSpinDegrees = 0f;
         }
 
         private void OnEnable()
         {
-            // A formerly invisible pickup must be checked on its first
-            // re-enabled frame, not inherit an old hidden polling deadline.
-            modelWasVisible = false;
-            nextModelVisibilityCheck = 0f;
             // A streamed pickup may be temporarily disabled and reenabled.
             if (state != null && model != null && !consumed)
                 activePickups.Add(this);
