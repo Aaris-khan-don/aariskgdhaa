@@ -43,15 +43,23 @@ Shader "Aaris/Daylight Panorama"
             half4 SkyFragment(SkyVaryings input) : SV_Target
             {
                 float3 direction = normalize(input.direction);
-                float2 uv = float2(0.5 - atan2(direction.z, direction.x) * INV_TWO_PI,
-                                   0.5 + asin(clamp(direction.y, -1.0, 1.0)) * INV_PI);
+                // The outer 32 columns on both sides of the 4K source copy
+                // the opposite edge, so the filter can cross the seam in a mip.
+                const float padding = 1.0 / 128.0;
+                const float longitudeSpan = 1.0 - 2.0 * padding;
+                float longitude = frac(0.5 - atan2(direction.z, direction.x) * INV_TWO_PI);
+                float latitude = 0.5 + asin(clamp(direction.y, -1.0, 1.0)) * INV_PI;
+                float2 uv = float2(padding + longitudeSpan * longitude, latitude);
 
-                // A step across the wrapped longitude is still a small pixel
-                // footprint. Keep mip selection continuous at that boundary.
-                float2 dx = ddx(uv);
-                float2 dy = ddy(uv);
-                dx.x -= round(dx.x);
-                dy.x -= round(dy.x);
+                // Differentiate the continuous direction instead of the
+                // wrapped longitude so adjacent quads select the same mip.
+                float longitudeScale = longitudeSpan * INV_TWO_PI / max(dot(direction.xz, direction.xz), 1e-5);
+                float2 longitudeTangent = direction.zx * float2(1.0, -1.0) * longitudeScale;
+                float latitudeScale = INV_PI * rsqrt(max(1.0 - direction.y * direction.y, 1e-5));
+                float3 dirX = ddx(direction);
+                float3 dirY = ddy(direction);
+                float2 dx = float2(dot(longitudeTangent, dirX.xz), latitudeScale * dirX.y);
+                float2 dy = float2(dot(longitudeTangent, dirY.xz), latitudeScale * dirY.y);
                 half3 sky = SAMPLE_TEXTURE2D_GRAD(_MainTex, sampler_MainTex, uv, dx, dy).rgb;
                 return half4(sky * _Exposure, 1.0);
             }

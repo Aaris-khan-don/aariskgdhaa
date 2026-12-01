@@ -15,3 +15,5 @@ Aaris grades the 4K HDR photograph into an sRGB panorama, aligns its sun with
 the map's directional light, and grades the lower hemisphere to match the
 distant ocean. The Android import uses a 2048 × 1024 ASTC 6x6 texture with
 mipmaps. The panorama uses one texture sample in the existing skybox pass.
+The source includes 32 wrapped padding columns at each horizontal edge for
+mip filtering across the longitude seam.

@@ -58,12 +58,12 @@ namespace Aaris.MapReview.Editor
         // in Play Mode, alongside the ordinary match-entry frame.
         private static readonly (string name, float x, float z, float yaw, float pitch)[] DaylightViews =
         {
+            ("midday-sky", 140f, -469f, 215f, -34f),
             ("open-field", 140f, -469f, 35f, 4f),
             ("town-street", 374f, 209f, 324f, -4f),
             ("pine-shade", 418f, -350f, 40f, 4f),
             ("highland-ridge", 571f, -653f, 305f, 2f),
-            ("coast-horizon", 841f, -757f, 135f, 0f),
-            ("midday-sky", 140f, -469f, 215f, -34f)
+            ("coast-horizon", 841f, -757f, 135f, 0f)
         };
 
         static AarisCodespaceSceneProbe()

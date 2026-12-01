@@ -51,7 +51,7 @@ def check_midday_sky():
     settings = importer['TextureImporter']
     assert settings['textureShape'] == 1
     assert settings['mipmaps']['enableMipMap'] == 1 and settings['isReadable'] == 0
-    assert settings['textureSettings']['wrapU'] == 0 and settings['textureSettings']['wrapV'] == 1
+    assert settings['textureSettings']['wrapU'] == 1 and settings['textureSettings']['wrapV'] == 1
     android = next(p for p in settings['platformSettings'] if p['buildTarget'] == 'Android')
     assert android['overridden'] == 1 and android['textureFormat'] == 50 and android['maxTextureSize'] == 2048
     return material
