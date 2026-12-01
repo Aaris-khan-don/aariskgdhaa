@@ -832,11 +832,6 @@ namespace Aaris.MapReview
                 GameObject visual = medicalVisualPool.Pop();
                 if (visual != null) Destroy(visual);
             }
-            if (medcasePaint != null) Destroy(medcasePaint);
-            if (medtrimPaint != null) Destroy(medtrimPaint);
-            if (medcrossPaint != null) Destroy(medcrossPaint);
-            if (helmetShellPaint != null) Destroy(helmetShellPaint);
-            if (helmetTrimPaint != null) Destroy(helmetTrimPaint);
             while (helmetVisualPool.Count > 0)
             {
                 GameObject visual = helmetVisualPool.Pop();
