@@ -426,19 +426,20 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
     def test_death_crate_visuals_share_beveled_mesh_without_colliders(self):
         geometry = read("AarisSupplyGeometry.cs")
         baker = (ROOT / "Assets/AarisWorld/Editor/AarisSupplyMeshBaker.cs").read_text()
-        crate = baker.split("private static Mesh Crate", 1)[1].split("private static Mesh Helmet", 1)[0]
+        crate = baker.split("private static Mesh Crate()", 1)[1].split("[MenuItem(", 1)[0]
         self.assertIn('Shared(ref crate, "AarisLootAmmoCrate")', geometry)
         self.assertIn("Resources.Load<Mesh>(resource)", geometry)
         self.assertNotIn("new Mesh", geometry)
-        self.assertIn("if (crate != null) return crate;", crate)
-        self.assertIn("new Builder(2)", crate)
+        self.assertIn("new Builder()", crate)
+        self.assertIn("Tile.CrateMark", crate)
+        self.assertIn("mesh.SetUVs(0, uv);", baker)
+        self.assertEqual(baker.count("mesh.SetTriangles(indices, 0);"), 1)
         self.assertIn("mesh.RecalculateNormals();", baker)
         self.assertIn("mesh.UploadMeshData(true);", geometry)
         visual = CRATE.split("private GameObject CreateVisual()", 1)[1].split("private void OnDestroy()", 1)[0]
         self.assertIn("sharedMesh = AarisSupplyGeometry.Crate;", visual)
-        self.assertIn("shellRenderer.sharedMaterials = new[] { shell, edge };", visual)
+        self.assertIn("shellRenderer.sharedMaterial = AarisSupplyGeometry.Finish;", visual)
         self.assertIn("shellRenderer.shadowCastingMode = ShadowCastingMode.Off;", visual)
-        self.assertIn("shellRenderer.receiveShadows = false;", visual)
         self.assertNotIn("CreatePrimitive(", visual + geometry)
         self.assertNotIn("AddComponent<Collider>", visual + geometry)
 
@@ -453,9 +454,9 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
             "public bool TryDropEquipped()",1)[0]
         self.assertIn("!HasLandingAuthority", method)
         self.assertIn("player != inventory.transform", method)
-        self.assertIn("!TryFindDropSpot(out Vector3 point, requireReachable: true)",method)
+        self.assertIn("!TryFindDropSpot(out Vector3 point, out Quaternion rotation, requireReachable: true)", method)
         self.assertIn("deferVisual: true", method)
-        self.assertLess(method.index("CreateDropped(outgoing, point"),
+        self.assertLess(method.index("CreateDropped(outgoing, point, rotation,"),
                         method.index("inventory.TryPickup(incoming,"))
         self.assertIn("UndoDrop(reserved);", method)
         self.assertIn("if (reserved == null) return false;", method)

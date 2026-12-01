@@ -41,7 +41,12 @@ half4 AarisSubjectPBR(InputData inputData, SurfaceData surfaceData)
     half bounceShape = (0.46h + 0.48h * up + 0.20h * rim) * (0.68h + 0.32h * metal);
     half3 bounce = surfaceData.albedo * (0.11h + 0.13h * up)
         + half3(0.010h, 0.013h, 0.017h) * bounceShape;
-    result.rgb += (fill * 0.31h + bounce * shadow) * headroom * surfaceData.occlusion;
+    // Use the existing normals and view vector to pick up narrow, pale steel
+    // edges. The smoothness and metallic masks keep the grip and stock matte.
+    half edge = rim * rim * metal * smoothness * smoothness;
+    half3 machinedEdge = half3(0.060h, 0.076h, 0.098h) * edge;
+    result.rgb += (fill * 0.31h + bounce * shadow + machinedEdge)
+        * headroom * surfaceData.occlusion;
 #else
     result.rgb += fill * headroom * surfaceData.occlusion;
 #endif

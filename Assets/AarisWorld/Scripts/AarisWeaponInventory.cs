@@ -134,17 +134,19 @@ namespace Aaris.MapReview
         }
 
         private static Material CreatePbrFinish(string label,
-            string resourceFolder, string stem)
+            string resourceFolder, string stem, bool marksmanFinish = false)
         {
             if (string.IsNullOrEmpty(resourceFolder) || string.IsNullOrEmpty(stem))
                 return null;
             string cacheKey = resourceFolder + "/" + stem;
+            if (marksmanFinish) cacheKey += "/DMR";
             if (pbrFinishCache.TryGetValue(cacheKey, out Material cached) &&
                 cached != null)
                 return cached;
 
+            string colorStem = marksmanFinish ? "DMR_Finish" : stem;
             Texture2D baseColor = Resources.Load<Texture2D>(
-                resourceFolder + "/" + stem + "_Base_Color");
+                resourceFolder + "/" + colorStem + "_Base_Color");
             Texture2D normal = Resources.Load<Texture2D>(
                 resourceFolder + "/" + stem + "_Normal");
             Texture2D metallicSmoothness = Resources.Load<Texture2D>(
@@ -169,7 +171,8 @@ namespace Aaris.MapReview
                 material.SetTexture("_BaseMap", baseColor);
             else material.mainTexture = baseColor;
             if (material.HasProperty("_BaseColor"))
-                material.SetColor("_BaseColor", Color.white);
+                material.SetColor("_BaseColor", stem == "BattleRifle_Drum"
+                    ? new Color(.55f, .60f, .64f) : Color.white);
             if (material.HasProperty("_BumpMap"))
             {
                 material.SetTexture("_BumpMap", normal);
@@ -214,10 +217,11 @@ namespace Aaris.MapReview
                 case "AarisWeapons/PBR/BattleRifle/BattleRifle":
                     bool drum = sourceName.IndexOf("Drum",
                         System.StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool marksman = !drum && spec.id == "DMR";
                     return CreatePbrFinish(drum ? "BattleRifle Drum" :
-                            "BattleRifle Finish",
+                            marksman ? "DMR Cold Gunmetal" : "BattleRifle Finish",
                         "AarisWeapons/PBR/BattleRifle",
-                        drum ? "BattleRifle_Drum" : "BattleRifle_Finish");
+                        drum ? "BattleRifle_Drum" : "BattleRifle_Finish", marksman);
                 case "AarisWeapons/PBR/Sniper/Sniper":
                     bool optic = sourceName.IndexOf("Optic",
                         System.StringComparison.OrdinalIgnoreCase) >= 0;
@@ -373,7 +377,7 @@ namespace Aaris.MapReview
                 label.Contains("receiver") || label.Contains("rail") ||
                 label.Contains("bolt") || label.Contains("trigger");
             float metallic = polymer ? .03f : optic ? .12f : metal ? .68f : .42f;
-            float smoothness = polymer ? .20f : optic ? .70f : metal ? .30f : .26f;
+            float smoothness = polymer ? .20f : optic ? .60f : metal ? .43f : .29f;
 
             var result = new Material(shader)
             {

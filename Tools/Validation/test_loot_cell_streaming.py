@@ -245,8 +245,8 @@ class LootGridRegression(unittest.TestCase):
                       SOURCE.index("private bool IsBlockedDrop(")]
         self.assertIn("active.Count >= MaximumActiveLoot", drop)
         self.assertLess(drop.index("active.Count >= MaximumActiveLoot"),
-                        drop.index("!TryFindDropSpot(out Vector3 point)"))
-        self.assertLess(drop.index("CreateDropped(state, point, 1.25f)"),
+                        drop.index("!TryFindDropSpot(out Vector3 point, out Quaternion rotation)"))
+        self.assertLess(drop.index("CreateDropped(state, point, rotation, 1.25f)"),
                         drop.index("inventory.TryRemove(out AarisWeaponState removed)"))
         # Swapping a gun must still reserve its persistent record without
         # constructing a second model on the same frame.
@@ -294,7 +294,7 @@ class LootGridRegression(unittest.TestCase):
         self.assertIn("flight.isActiveAndEnabled && !flight.HasLanded) return;", starter)
         self.assertIn("CharacterController controller) || !controller.enabled", starter)
         self.assertNotIn("!controller.isGrounded", starter)
-        self.assertIn("TryFindDropSpot(out Vector3 point, requireReachable: true)", starter)
+        self.assertIn("TryFindDropSpot(out Vector3 point, out Quaternion rotation, requireReachable: true)", starter)
         self.assertIn("starterLootId = starter.id;", starter)
         # No new gun is spawned without a nearby real supporting collider:
         placement = SOURCE[SOURCE.index("private bool TryFindDropSpot("):

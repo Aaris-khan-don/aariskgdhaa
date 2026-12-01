@@ -1,201 +1,218 @@
 using System.Collections.Generic;
-using UnityEngine;
 using UnityEditor;
+using UnityEngine;
 
 namespace Aaris.MapReview.Editor
 {
-    // Shared authored-in-code loot meshes. No primitive colliders are ever
-    // created; the existing medical collection/streaming authority stays intact.
+    // Bake the small supply meshes against their shared, padded 4x4 texture atlas.
     public static class AarisSupplyMeshBaker
     {
-        private static Mesh medical, helmet, crate;
+        private enum Tile
+        {
+            CaseMark, RedPolymer, Graphite, Gunmetal,
+            RedRib, Rubber, OliveFabric, OliveShell,
+            Hem, CrateMark, OliveSteel, Latch,
+            AmberStencil
+        }
+
         private sealed class Builder
         {
-            private readonly List<Vector3> vertices = new List<Vector3>(384);
-            private readonly List<int>[] indices;
-            internal Builder(int slots)
+            private readonly List<Vector3> vertices = new List<Vector3>(2048);
+            private readonly List<Vector2> uv = new List<Vector2>(2048);
+            private readonly List<int> indices = new List<int>(3072);
+
+            private void Vertex(Vector3 position, Tile tile, float u, float v)
             {
-                indices = new List<int>[slots];
-                for (int i = 0; i < slots; i++) indices[i] = new List<int>(512);
+                const float padding = 8f / 128f;
+                int cell = (int)tile;
+                vertices.Add(position);
+                uv.Add(new Vector2(
+                    (cell % 4 + Mathf.Lerp(padding, 1f - padding, u)) * .25f,
+                    (cell / 4 + Mathf.Lerp(padding, 1f - padding, v)) * .25f));
             }
-            private void Tri(Vector3 a, Vector3 b, Vector3 c, int slot)
+
+            private void Face(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Tile tile)
             {
-                int n = vertices.Count;
-                vertices.Add(a); vertices.Add(b); vertices.Add(c);
-                indices[slot].Add(n); indices[slot].Add(n+1); indices[slot].Add(n+2);
+                int start = vertices.Count;
+                Vertex(a, tile, 0f, 0f);
+                Vertex(b, tile, 0f, 1f);
+                Vertex(c, tile, 1f, 1f);
+                Vertex(d, tile, 1f, 0f);
+                Triangle(start, start + 1, start + 2);
+                Triangle(start, start + 2, start + 3);
             }
-            private void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, int slot)
+
+            private void Triangle(int a, int b, int c)
             {
-                int n = vertices.Count;
-                vertices.Add(a); vertices.Add(b); vertices.Add(c); vertices.Add(d);
-                indices[slot].Add(n); indices[slot].Add(n+1); indices[slot].Add(n+2);
-                indices[slot].Add(n); indices[slot].Add(n+2); indices[slot].Add(n+3);
+                indices.Add(a);
+                indices.Add(b);
+                indices.Add(c);
             }
-            internal void Box(Vector3 center, Vector3 size, float bevel, int slot)
+
+            internal void Box(Vector3 center, Vector3 size, float bevel, Tile sides,
+                Tile? top = null)
             {
-                Vector3 h = size * .5f;
-                float b = Mathf.Min(bevel, Mathf.Min(h.x, Mathf.Min(h.y,h.z)) * .8f);
-                Vector3[][] rings = new Vector3[4][];
-                for (int r = 0; r < 4; r++)
+                Vector3 half = size * .5f;
+                float cut = Mathf.Min(bevel, Mathf.Min(half.x, Mathf.Min(half.y, half.z)) * .8f);
+                var rings = new Vector3[4][];
+                for (int ring = 0; ring < rings.Length; ring++)
                 {
-                    float inset = r == 0 || r == 3 ? b : 0f;
-                    float x = h.x-inset, z = h.z-inset;
-                    float y = r == 0 ? -h.y : r == 1 ? -h.y+b : r == 2 ? h.y-b : h.y;
-                    float c = Mathf.Min(b, Mathf.Min(x,z)*.5f);
-                    rings[r] = new[] {
-                        center+new Vector3(-x+c,y,-z), center+new Vector3(x-c,y,-z),
-                        center+new Vector3(x,y,-z+c), center+new Vector3(x,y,z-c),
-                        center+new Vector3(x-c,y,z), center+new Vector3(-x+c,y,z),
-                        center+new Vector3(-x,y,z-c), center+new Vector3(-x,y,-z+c)
+                    float inset = ring == 0 || ring == 3 ? cut : 0f;
+                    float x = half.x - inset;
+                    float z = half.z - inset;
+                    float y = ring < 2 ? -half.y + ring * cut : half.y - (3 - ring) * cut;
+                    // Octagonal corner bevels keep the profiles readable from
+                    // the normal shoulder camera while the atlas supplies grain.
+                    float corner = Mathf.Min(cut, Mathf.Min(x, z) * .5f);
+                    rings[ring] = new[]
+                    {
+                        center + new Vector3(-x + corner, y, -z),
+                        center + new Vector3(x - corner, y, -z),
+                        center + new Vector3(x, y, -z + corner),
+                        center + new Vector3(x, y, z - corner),
+                        center + new Vector3(x - corner, y, z),
+                        center + new Vector3(-x + corner, y, z),
+                        center + new Vector3(-x, y, z - corner),
+                        center + new Vector3(-x, y, -z + corner)
                     };
                 }
                 for (int i = 0; i < 8; i++)
                 {
-                    int j = (i+1)%8;
-                    for (int r = 0; r < 3; r++)
-                        Quad(rings[r][i],rings[r+1][i],rings[r+1][j],rings[r][j],slot);
-                    Tri(center+Vector3.down*h.y,rings[0][i],rings[0][j],slot);
-                    Tri(center+Vector3.up*h.y,rings[3][j],rings[3][i],slot);
+                    int j = (i + 1) % 8;
+                    for (int ring = 0; ring < 3; ring++)
+                        Face(rings[ring][i], rings[ring + 1][i],
+                            rings[ring + 1][j], rings[ring][j], sides);
                 }
+                Cover(rings[0], center, size, sides, false);
+                Cover(rings[3], center, size, top ?? sides, true);
             }
-            internal void HelmetRing(float lower, float upper, float lx, float lz,
-                float ux, float uz, int slot)
+
+            private void Cover(Vector3[] ring, Vector3 center, Vector3 size, Tile tile, bool upper)
             {
-                const int steps = 24;
                 int start = vertices.Count;
-                for (int i = 0; i < steps; i++)
+                foreach (Vector3 p in ring)
+                    Vertex(p, tile, .5f + (p.x - center.x) / size.x,
+                        .5f + (p.z - center.z) / size.z);
+                for (int i = 1; i + 1 < ring.Length; i++)
                 {
-                    float angle = i * Mathf.PI * 2f / steps;
-                    float x = Mathf.Cos(angle), z = Mathf.Sin(angle);
-                    vertices.Add(new Vector3(x*lx,lower,z*lz));
-                    vertices.Add(new Vector3(x*ux,upper,z*uz));
-                }
-                for (int i = 0; i < steps; i++)
-                {
-                    int a=start+i*2, b=start+((i+1)%steps)*2;
-                    indices[slot].Add(a);indices[slot].Add(a+1);indices[slot].Add(b+1);
-                    indices[slot].Add(a);indices[slot].Add(b+1);indices[slot].Add(b);
+                    if (upper) Triangle(start, start + i + 1, start + i);
+                    else Triangle(start, start + i, start + i + 1);
                 }
             }
-            internal void HelmetDome()
+
+            internal void HelmetProfile(Vector3[] rings, Tile tile)
             {
-                const int steps=28;
-                float[] y={.105f,.16f,.25f,.33f,.39f,.425f};
-                float[] rx={.285f,.29f,.264f,.202f,.105f,.001f};
-                float[] rz={.26f,.27f,.249f,.188f,.101f,.001f};
-                int start=vertices.Count;
-                for(int r=0;r<y.Length;r++)
-                for(int i=0;i<steps;i++)
+                const int segments = 28;
+                int start = vertices.Count;
+                for (int r = 0; r < rings.Length; r++)
                 {
-                    float a=i*Mathf.PI*2f/steps;
-                    vertices.Add(new Vector3(Mathf.Cos(a)*rx[r],y[r],Mathf.Sin(a)*rz[r]));
+                    Vector3 ring = rings[r];
+                    for (int i = 0; i <= segments; i++)
+                    {
+                        float u = i / (float)segments;
+                        float angle = u * Mathf.PI * 2f;
+                        float x = Mathf.Cos(angle) * ring.x;
+                        float z = Mathf.Sin(angle) * ring.z;
+                        Vertex(new Vector3(x, ring.y, z), tile, u, r / (float)(rings.Length - 1));
+                    }
                 }
-                for(int r=0;r<y.Length-1;r++)
-                for(int i=0;i<steps;i++)
+                for (int r = 0; r + 1 < rings.Length; r++)
+                for (int i = 0; i < segments; i++)
                 {
-                    int a=start+r*steps+i,b=start+r*steps+(i+1)%steps;
-                    indices[0].Add(a);indices[0].Add(a+steps);indices[0].Add(b+steps);
-                    indices[0].Add(a);indices[0].Add(b+steps);indices[0].Add(b);
+                    int a = start + r * (segments + 1) + i;
+                    int b = a + segments + 1;
+                    Triangle(a, b, b + 1);
+                    Triangle(a, b + 1, a + 1);
                 }
             }
+
             internal Mesh Finish(string name)
             {
-                var mesh = new Mesh { name=name };
+                var mesh = new Mesh { name = name };
                 mesh.SetVertices(vertices);
-                mesh.subMeshCount=indices.Length;
-                for (int i=0;i<indices.Length;i++) mesh.SetTriangles(indices[i],i);
+                mesh.SetUVs(0, uv);
+                mesh.SetTriangles(indices, 0);
                 mesh.RecalculateNormals();
                 mesh.RecalculateBounds();
                 return mesh;
             }
         }
 
-        private static Mesh Medical
+        private static Mesh Medical()
         {
-            get
+            var b = new Builder();
+            b.Box(new Vector3(0f, .059f, 0f), new Vector3(.46f, .112f, .316f), .022f, Tile.RedPolymer);
+            b.Box(new Vector3(0f, .143f, 0f), new Vector3(.47f, .064f, .326f), .014f, Tile.RedPolymer, Tile.CaseMark);
+            b.Box(new Vector3(0f, .114f, 0f), new Vector3(.465f, .014f, .319f), .004f, Tile.Rubber);
+
+            for (int side = -1; side <= 1; side += 2)
             {
-                if (medical != null) return medical;
-                var b = new Builder(3);
-                b.Box(new Vector3(0,.091f,0),new Vector3(.51f,.164f,.37f),.018f,0);
-                b.Box(new Vector3(0,.191f,0),new Vector3(.52f,.060f,.38f),.012f,0);
-                b.Box(new Vector3(0,.168f,0),new Vector3(.509f,.015f,.369f),.003f,2);
-                // Molded corner bumpers, hinge covers and an open handle.
-                for (int side = -1; side <= 1; side += 2)
-                {
-                    b.Box(new Vector3(side * .219f, .029f, 0f),
-                        new Vector3(.046f, .037f, .374f), .008f, 2);
-                    b.Box(new Vector3(side * .145f, .151f, -.190f),
-                        new Vector3(.055f, .060f, .025f), .006f, 2);
-                    b.Box(new Vector3(side * .129f, .170f, .188f),
-                        new Vector3(.070f, .027f, .022f), .005f, 2);
-                    b.Box(new Vector3(side * .067f, .116f, -.199f),
-                        new Vector3(.027f, .023f, .041f), .005f, 2);
-                }
-                b.Box(new Vector3(0f, .116f, -.221f),
-                    new Vector3(.159f, .023f, .019f), .005f, 2);
-                // Non-overlapping cross segments share a single red submesh.
-                b.Box(new Vector3(0,.222f,0),new Vector3(.067f,.008f,.23f),.003f,1);
-                b.Box(new Vector3(-.082f,.222f,0),new Vector3(.092f,.008f,.067f),.003f,1);
-                b.Box(new Vector3(.082f,.222f,0),new Vector3(.092f,.008f,.067f),.003f,1);
-                medical=b.Finish("Aaris shared beveled medical case");
-                return medical;
+                b.Box(new Vector3(side * .180f, .012f, 0f), new Vector3(.051f, .024f, .308f), .007f, Tile.Rubber);
+                b.Box(new Vector3(side * .149f, .107f, -.164f), new Vector3(.053f, .051f, .025f), .006f, Tile.Graphite);
+                b.Box(new Vector3(side * .149f, .123f, -.179f), new Vector3(.039f, .024f, .011f), .004f, Tile.Latch);
+                b.Box(new Vector3(side * .146f, .113f, .166f), new Vector3(.059f, .031f, .020f), .005f, Tile.Gunmetal);
+                b.Box(new Vector3(side * .055f, .084f, -.177f), new Vector3(.025f, .026f, .051f), .005f, Tile.Graphite);
+                b.Box(new Vector3(side * .194f, .176f, 0f), new Vector3(.018f, .012f, .213f), .004f, Tile.RedRib);
             }
-        }
-        private static Mesh Crate
-        {
-            get
-            {
-                if (crate != null) return crate;
-                var b = new Builder(2);
-                b.Box(new Vector3(0, .21f, 0), new Vector3(.68f, .40f, .48f), .026f, 0);
-                b.Box(new Vector3(0, .443f, 0), new Vector3(.71f, .073f, .50f), .018f, 0);
-                for (int side = -1; side <= 1; side += 2)
-                {
-                    float x = side * .218f;
-                    b.Box(new Vector3(x, .477f, 0), new Vector3(.053f, .025f, .49f), .009f, 1);
-                    b.Box(new Vector3(x, .383f, -.244f), new Vector3(.049f, .114f, .027f), .007f, 1);
-                    b.Box(new Vector3(x, .333f, -.250f), new Vector3(.064f, .025f, .027f), .005f, 0);
-                    b.Box(new Vector3(0, .154f, side * .236f), new Vector3(.49f, .032f, .025f), .008f, 0);
-                    b.Box(new Vector3(0, .102f, side * .236f), new Vector3(.52f, .024f, .020f), .006f, 0);
-                    b.Box(new Vector3(side * .332f, .234f, 0f), new Vector3(.030f, .19f, .30f), .012f, 0);
-                }
-                b.Box(new Vector3(0, .276f, -.249f), new Vector3(.17f, .032f, .027f), .008f, 1);
-                crate = b.Finish("Aaris shared ammunition crate");
-                return crate;
-            }
+            b.Box(new Vector3(0f, .084f, -.203f), new Vector3(.135f, .028f, .021f), .006f, Tile.Rubber);
+            return b.Finish("Tactical medical hard case");
         }
 
-        private static Mesh Helmet
+        private static Mesh Helmet()
         {
-            get
+            var b = new Builder();
+            b.HelmetProfile(new[]
             {
-                if (helmet != null) return helmet;
-                var b = new Builder(2);
-                b.HelmetDome();
-                b.HelmetRing(.077f,.105f,.265f,.247f,.292f,.272f,1);
-                b.Box(new Vector3(0,.127f,-.241f),new Vector3(.36f,.045f,.105f),.016f,0);
-                // Forehead mounting plate and paired accessory rails share the trim submesh.
-                b.Box(new Vector3(0,.208f,-.265f),new Vector3(.112f,.062f,.028f),.009f,1);
-                b.Box(new Vector3(0,.218f,-.281f),new Vector3(.060f,.028f,.012f),.004f,0);
-                for (int side = -1; side <= 1; side += 2)
-                {
-                    b.Box(new Vector3(side*.275f,.167f,0),new Vector3(.031f,.052f,.19f),.009f,1);
-                    for (int lug = -1; lug <= 1; lug++)
-                        b.Box(new Vector3(side * .290f, .179f, lug * .044f),
-                            new Vector3(.022f, .014f, .023f), .004f, 0);
-                }
-                helmet=b.Finish("Aaris shared tactical helmet");
-                return helmet;
+                new Vector3(.148f, .025f, .133f), new Vector3(.153f, .058f, .136f),
+                new Vector3(.142f, .102f, .131f), new Vector3(.113f, .150f, .106f),
+                new Vector3(.062f, .177f, .062f), new Vector3(.001f, .188f, .001f)
+            }, Tile.OliveFabric);
+            b.HelmetProfile(new[]
+            {
+                new Vector3(.132f, 0f, .123f), new Vector3(.147f, .011f, .131f),
+                new Vector3(.150f, .027f, .135f)
+            }, Tile.Hem);
+            b.Box(new Vector3(0f, .051f, -.132f), new Vector3(.162f, .024f, .055f), .009f, Tile.OliveShell);
+            b.Box(new Vector3(0f, .093f, -.137f), new Vector3(.063f, .041f, .019f), .006f, Tile.Graphite);
+            b.Box(new Vector3(0f, .096f, -.149f), new Vector3(.027f, .017f, .012f), .003f, Tile.Gunmetal);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                b.Box(new Vector3(side * .149f, .064f, .012f),
+                    new Vector3(.023f, .034f, .152f), .008f, Tile.Graphite);
+                b.Box(new Vector3(side * .161f, .067f, .012f),
+                    new Vector3(.009f, .013f, .103f), .003f, Tile.Gunmetal);
+                b.Box(new Vector3(side * .138f, .031f, .085f),
+                    new Vector3(.020f, .022f, .028f), .004f, Tile.Hem);
             }
+            return b.Finish("Tactical high-cut ballistic helmet");
         }
+
+        private static Mesh Crate()
+        {
+            var b = new Builder();
+            b.Box(new Vector3(0f, .154f, 0f), new Vector3(.642f, .308f, .415f), .020f, Tile.OliveSteel);
+            b.Box(new Vector3(0f, .327f, 0f), new Vector3(.655f, .055f, .43f), .015f, Tile.OliveSteel, Tile.CrateMark);
+            b.Box(new Vector3(0f, .299f, 0f), new Vector3(.639f, .013f, .415f), .003f, Tile.Graphite);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float x = side * .216f;
+                b.Box(new Vector3(x, .355f, 0f), new Vector3(.041f, .026f, .40f), .008f, Tile.OliveSteel);
+                b.Box(new Vector3(x, .287f, -.214f), new Vector3(.045f, .079f, .019f), .005f, Tile.Gunmetal);
+                b.Box(new Vector3(x, .266f, -.228f), new Vector3(.047f, .021f, .018f), .004f, Tile.Latch);
+                b.Box(new Vector3(0f, .089f, side * .203f), new Vector3(.52f, .028f, .024f), .006f, Tile.OliveSteel);
+                b.Box(new Vector3(side * .321f, .148f, 0f), new Vector3(.026f, .062f, .128f), .007f, Tile.Graphite);
+            }
+            b.Box(new Vector3(0f, .22f, -.207f), new Vector3(.14f, .020f, .006f), .002f, Tile.AmberStencil);
+            return b.Finish("Stamped ammunition transport case");
+        }
+
         [MenuItem("Aaris/Art/Bake shared ground supply meshes")]
         public static void Bake()
         {
-            WriteMesh(Medical, "AarisLootMedical");
-            WriteMesh(Helmet, "AarisLootHelmet");
-            WriteMesh(Crate, "AarisLootAmmoCrate");
+            WriteMesh(Medical(), "AarisLootMedical");
+            WriteMesh(Helmet(), "AarisLootHelmet");
+            WriteMesh(Crate(), "AarisLootAmmoCrate");
             AssetDatabase.SaveAssets();
-            medical = helmet = crate = null;
             if (Application.isBatchMode) EditorApplication.Exit(0);
         }
 
@@ -204,7 +221,9 @@ namespace Aaris.MapReview.Editor
             string path = "Assets/Resources/" + resourceName + ".asset";
             var existing = AssetDatabase.LoadAssetAtPath<Mesh>(path);
             if (existing == null)
+            {
                 AssetDatabase.CreateAsset(generated, path);
+            }
             else
             {
                 EditorUtility.CopySerialized(generated, existing);

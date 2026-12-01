@@ -73,8 +73,8 @@ class WeaponFeedbackContract(unittest.TestCase):
         self.assertIn("RenderQueue.Transparent", LOOT)
         self.assertIn("beacon.enabled = false;", LOOT)
         self.assertIn("Mathf.Abs(index % 9) * 0.05f", LOOT)
-        self.assertIn("rangeSq < 36f * 36f", LOOT)
-        self.assertIn("rangeSq < 42f * 42f", LOOT)
+        self.assertIn("rangeSq < 13f * 13f", LOOT)
+        self.assertIn("rangeSq < 16f * 16f", LOOT)
         tick = LOOT.split("private void Update()", 1)[1].split("private void OnEnable()", 1)[0]
         self.assertNotIn("new Material(", tick)
         self.assertNotIn("Instantiate(", tick)

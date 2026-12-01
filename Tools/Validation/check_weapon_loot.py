@@ -352,8 +352,8 @@ def run():
     gun_photo_audit = (ROOT / "Assets/AarisWorld/Editor/AarisGunDoorLiveAudit.cs").read_text()
     assert "camera.cullingMask = 1 << subjectLayer;" in gun_photo_audit
     assert "camera.cullingMask = 1 << 30;" not in gun_photo_audit
-    assert "GroundLoot_Before_Site_" in gun_photo_audit
-    assert "GroundLoot_After_Site_" in gun_photo_audit
+    assert "GroundLoot_RaisedControl_Site_" in gun_photo_audit
+    assert "GroundLoot_Resting_Site_" in gun_photo_audit
     inventory = (SCRIPTS / "AarisWeaponInventory.cs").read_text()
     pickup_cs = (SCRIPTS / "AarisWeaponPickup.cs").read_text()
     world = (SCRIPTS / "AarisWeaponLootWorld.cs").read_text()
@@ -495,7 +495,7 @@ def run():
     assert '"Sniper_Optic" : "Sniper_Finish"' in inventory
     assert 'string cacheKey = resourceFolder + "/" + stem;' in inventory
     assert "mesh.localRotation = ImportedModelRotation(incoming.Spec);" in inventory
-    assert "Quaternion.Euler(0f, 0f, -75f) *" in pickup_cs
+    assert "Quaternion.Euler(0f, 0f, -86f) *" in pickup_cs
     assert "AarisWeaponInventory.ImportedModelRotation(state.Spec)" in pickup_cs
     assert "Quaternion grip = Quaternion.Euler(equipped.Spec.handRotation);" in inventory
     assert "hand.position + hand.rotation * equipped.Spec.handOffset" in inventory
@@ -516,22 +516,17 @@ def run():
     assert "visible.GetComponentInChildren<Renderer>(true)" not in pickup_cs
     assert "if (modelRenderers.Length == 0)" in pickup_cs
     assert "AarisWeaponMeshBounds.TryMeasure(transform," in pickup_cs
-    assert "private const float ModelFloorClearance = 0.025f;" in pickup_cs
+    assert "private const float ModelFloorClearance = 0.006f;" in pickup_cs
     assert "ModelFloorClearance - visualBounds.min.y * scale" in pickup_cs
-    assert "ModelFloorClearance + (modelBounds.center.y - visualBounds.min.y) * scale" in pickup_cs
-    assert "private const float LootRootFloorClearance = 0.04f;" in world
-    assert "private const float OutdoorLootPresentationClearance = 0.28f;" in world
-    assert "(indoor ? LootRootFloorClearance : OutdoorLootPresentationClearance)" in world
-    assert "(floor is TerrainCollider ? OutdoorLootPresentationClearance :" in world
-    assert "LootRootFloorClearance);" in world
-    # Measured visual floor clearance for both authored and dropped guns.
-    # Small positive margin avoids z-fighting without 21cm arcade hovering.
-    # Indoor low-profile contact stays 6.5 cm; terrain grass presentation
-    # sits ~30.5 cm above ground to avoid fully hidden gun silhouettes.
-    assert 0.05 < 0.04 + 0.025 < 0.08
-    assert abs((0.28 + 0.025) - 0.305) < 1e-6
+    assert "private const float LootRootFloorClearance = 0.005f;" in world
+    assert "OutdoorLootPresentationClearance" not in world
+    assert "spot = floor.point + normal * LootRootFloorClearance;" in world
+    assert "candidate = hitPoint + floorNormal * LootRootFloorClearance;" in world
+    assert "Quaternion.FromToRotation(Vector3.up, normal)" in world
+    assert "Vector3.ProjectOnPlane(direction, floorNormal), floorNormal" in world
+    assert "root.transform.SetPositionAndRotation(record.position, record.rotation);" in world
     assert "out Bounds modelBounds, out Bounds visualBounds)" in pickup_cs
-    assert "model.SetParent(visualPivot.transform, true);" in pickup_cs
+    assert "Loot centered rotation pivot" not in pickup_cs
     assert "meshFilter.sharedMesh.bounds" in pickup_cs
     assert "skinned.localBounds" in pickup_cs
     assert "worldToRoot * renderer.transform.localToWorldMatrix" in pickup_cs
@@ -541,7 +536,7 @@ def run():
     # the collected world pickup without duping its ammo/weapon state.
     assert "private AarisDroppedWeapon CreateDropped" in world
     assert "private bool TryTake(AarisWeaponPickup pickup)" in world
-    assert "CreateDropped(outgoing, pickup.transform.position, 1.25f," in world
+    assert "CreateDropped(outgoing, pickup.transform.position, pickup.transform.rotation, 1.25f," in world
     assert "deferVisual: true" in world and "pickup.CommitConsumed();" in world
     assert "UndoDrop(replacement)" in world
     assert "inventory.TryPickup(pickup.State, out AarisWeaponState exchanged)" in world
@@ -718,7 +713,7 @@ def run():
         "AarisWeapons/PBR/Shotgun/Shotgun",
     ):
         assert resource in inventory
-    assert 'resourceFolder + "/" + stem + "_Base_Color"' in inventory
+    assert 'resourceFolder + "/" + colorStem + "_Base_Color"' in inventory
     assert 'resourceFolder + "/" + stem + "_Normal"' in inventory
     assert 'resourceFolder + "/" + stem + "_MetallicSmoothness"' in inventory
     assert 'pbrFinishCache[cacheKey] = material;' in inventory
@@ -883,7 +878,7 @@ def run():
     # Prevent a future refactor from silently stranding players unarmed.
     assert "private void TryLastResortStarterEquip()" in starter
     assert "Time.unscaledTime - starterUnarmedSince < 3f" in starter
-    assert "if (!TryFindDropSpot(out Vector3 point, requireReachable: true))" in starter
+    assert "if (!TryFindDropSpot(out Vector3 point, out Quaternion rotation, requireReachable: true))" in starter
     assert "TryLastResortStarterEquip();" in starter
     assert "inventory.TryPickup(state, out AarisWeaponState previous)" in starter
     assert "starterLootSettled = true;" in starter

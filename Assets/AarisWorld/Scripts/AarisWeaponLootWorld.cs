@@ -97,6 +97,7 @@ namespace Aaris.MapReview
         public int id;
         public AarisWeaponState state;
         public Vector3 position;
+        public Quaternion rotation;
         public float blockedUntil, nextVisualAttemptAt;
         public AarisWeaponPickup visible;
     }
@@ -123,13 +124,7 @@ namespace Aaris.MapReview
         private const float RetryDelaySeconds = 3f;
         private const int MaximumDroppedLoot = 320;
         private const float PickupDistance = 2.15f;
-        // Both authored and player-dropped guns get exactly the same rooted
-        // floor clearance. Together with pickup's 2.5 cm mesh lift, their
-        // lowest geometry rests 6.5 cm above a verified ground hit.
-        private const float LootRootFloorClearance = 0.04f;
-        // Open-ground weapons rise slightly above tall terrain grass for
-        // readable silhouettes; indoors retain exact floor contact.
-        private const float OutdoorLootPresentationClearance = 0.28f;
+        private const float LootRootFloorClearance = 0.005f;
         private const float SeaLevel = -38.07552f;
         private const float CandidateCellMetres = 64f;
 
@@ -333,7 +328,7 @@ namespace Aaris.MapReview
         }
 
         private AarisWeaponPickup TryRentIdleVisual(AarisWeaponState gunState,
-            int candidateIndex, Vector3 position, string rootName)
+            int candidateIndex, Vector3 position, Quaternion rotation, string rootName)
         {
             if (gunState == null || gunState.Spec == null ||
                 idleLootCapacity == 0 || idlePoolTrimPending ||
@@ -359,8 +354,7 @@ namespace Aaris.MapReview
                     Destroy(pickup.gameObject);
                     continue;
                 }
-                pickup.transform.SetPositionAndRotation(position,
-                    Quaternion.identity);
+                pickup.transform.SetPositionAndRotation(position, rotation);
                 pickup.gameObject.name = rootName;
                 pickup.gameObject.SetActive(true);
                 return pickup;
@@ -382,11 +376,11 @@ namespace Aaris.MapReview
 
         // On all non-Android platforms, original new-prefab path is unchanged.
         private AarisWeaponPickup TryReuseLootVisual(AarisWeaponState gunState,
-            int candidateIndex, Vector3 position, string rootName)
+            int candidateIndex, Vector3 position, Quaternion rotation, string rootName)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             return TryRentIdleVisual(gunState, candidateIndex,
-                position, rootName);
+                position, rotation, rootName);
 #else
             return null;
 #endif
@@ -711,10 +705,11 @@ namespace Aaris.MapReview
         }
 
         private bool TryResolve(AarisLootCandidate c, Terrain[] terrains,
-            out Vector3 spot, float offsetX = 0f, float offsetZ = 0f,
-            bool forceOutdoor = false)
+            out Vector3 spot, out Vector3 normal, float offsetX = 0f,
+            float offsetZ = 0f, bool forceOutdoor = false)
         {
-            spot = default(Vector3);
+            spot = default;
+            normal = Vector3.up;
             float x = c.x + offsetX, z = c.z + offsetZ;
             var terrain = TerrainAt(x, z, terrains);
             if (terrain == null) return false;
@@ -806,8 +801,8 @@ namespace Aaris.MapReview
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                 return false; // no inside-wall or furniture placement
 
-            spot = floor.point + Vector3.up *
-                (indoor ? LootRootFloorClearance : OutdoorLootPresentationClearance);
+            normal = floor.normal;
+            spot = floor.point + normal * LootRootFloorClearance;
             return true;
         }
 
@@ -818,9 +813,10 @@ namespace Aaris.MapReview
         // query budget across the entire mobile streaming frame. Invalid
         // indoor floors may fall back to safe uncovered ground outside houses.
         private bool TryResolveNearCandidate(AarisLootCandidate candidate,
-            int index, Terrain[] terrains, ref int alternateProbeBudget, out Vector3 spot)
+            int index, Terrain[] terrains, ref int alternateProbeBudget,
+            out Vector3 spot, out Vector3 normal)
         {
-            if (TryResolve(candidate, terrains, out spot)) return true;
+            if (TryResolve(candidate, terrains, out spot, out normal)) return true;
             bool relocateIndoor = candidate.kind == "indoor";
 
             uint hash = matchSeed ^ (unchecked((uint)(index + 1)) * 2654435761u);
@@ -843,7 +839,7 @@ namespace Aaris.MapReview
                 float z = candidate.z + Mathf.Sin(heading) * distance;
                 if (x < -957f || x > 957f || z < -957f || z > 957f)
                     continue;
-                if (TryResolve(candidate, terrains, out spot,
+                if (TryResolve(candidate, terrains, out spot, out normal,
                     x - candidate.x, z - candidate.z,
                     forceOutdoor: relocateIndoor))
                     return true;
@@ -922,7 +918,7 @@ namespace Aaris.MapReview
         }
 
         private AarisDroppedWeapon CreateDropped(AarisWeaponState state,
-            Vector3 point, float graceSeconds, bool deferVisual = false)
+            Vector3 point, Quaternion rotation, float graceSeconds, bool deferVisual = false)
         {
             if (state == null || state.Spec == null ||
                 dropped.Count >= MaximumDroppedLoot) return null;
@@ -935,7 +931,7 @@ namespace Aaris.MapReview
             int id = nextDropId--;
             var record = new AarisDroppedWeapon
             {
-                id = id, state = state, position = point,
+                id = id, state = state, position = point, rotation = rotation,
                 blockedUntil = Time.unscaledTime + graceSeconds
             };
             // During an exchange, defer the previous gun mesh to the next
@@ -945,7 +941,7 @@ namespace Aaris.MapReview
             {
                 var root = new GameObject("Dropped " + state.Spec.displayName + " #" + (-id));
                 root.transform.SetParent(transform, false);
-                root.transform.position = point;
+                root.transform.SetPositionAndRotation(point, rotation);
                 var pickup = root.AddComponent<AarisWeaponPickup>();
                 if (!pickup.Initialize(state, id))
                 {
@@ -973,9 +969,11 @@ namespace Aaris.MapReview
             DeleteDrop(record.id);
         }
 
-        private bool TryFindDropSpot(out Vector3 position, bool requireReachable = false)
+        private bool TryFindDropSpot(out Vector3 position, out Quaternion rotation,
+            bool requireReachable = false)
         {
             position = Vector3.zero;
+            rotation = Quaternion.identity;
             if (player == null) return false;
             Vector3 forward = player.forward;
             Vector3 right = player.right;
@@ -1030,6 +1028,7 @@ namespace Aaris.MapReview
                 float best = float.PositiveInfinity;
                 Collider floor = null;
                 Vector3 hitPoint = Vector3.zero;
+                Vector3 floorNormal = Vector3.up;
                 for (int i = 0; i < count; i++)
                 {
                     var hit = resolvedFloors[i];
@@ -1041,6 +1040,7 @@ namespace Aaris.MapReview
                         continue; // Do not throw a gun off a roof/cliff below the player.
                     floor = hit.collider;
                     hitPoint = hit.point;
+                    floorNormal = hit.normal;
                     best = hit.distance;
                 }
                 if (floor == null) continue;
@@ -1077,11 +1077,11 @@ namespace Aaris.MapReview
                     break;
                 }
                 if (!clear) continue;
-                Vector3 candidate = hitPoint + Vector3.up *
-                    (floor is TerrainCollider ? OutdoorLootPresentationClearance :
-                     LootRootFloorClearance);
+                Vector3 candidate = hitPoint + floorNormal * LootRootFloorClearance;
                 if (requireReachable && !CanReachPoint(candidate)) continue;
                 position = candidate;
+                rotation = Quaternion.LookRotation(
+                    Vector3.ProjectOnPlane(direction, floorNormal), floorNormal);
                 return true;
             }
             return false;
@@ -1101,11 +1101,11 @@ namespace Aaris.MapReview
                 !HasLandingAuthority || !inventory.RequiresExchangeDrop ||
                 inventory.Current == null || incoming == null ||
                 incoming.Spec == null || !incoming.Spec.Valid ||
-                !TryFindDropSpot(out Vector3 point, requireReachable: true))
+                !TryFindDropSpot(out Vector3 point, out Quaternion rotation, requireReachable: true))
                 return false;
 
             AarisWeaponState outgoing = inventory.Current.CaptureState();
-            AarisDroppedWeapon reserved = CreateDropped(outgoing, point, 1.25f,
+            AarisDroppedWeapon reserved = CreateDropped(outgoing, point, rotation, 1.25f,
                 deferVisual: true);
             if (reserved == null) return false;
             if (!inventory.TryPickup(incoming, out AarisWeaponState displaced))
@@ -1137,9 +1137,9 @@ namespace Aaris.MapReview
             // budget is full. The held gun remains owned by the player.
             if (inventory == null || !inventory.HasGun ||
                 active.Count >= MaximumActiveLoot ||
-                !TryFindDropSpot(out Vector3 point)) return false;
+                !TryFindDropSpot(out Vector3 point, out Quaternion rotation)) return false;
             var state = inventory.Current.CaptureState();
-            var record = CreateDropped(state, point, 1.25f);
+            var record = CreateDropped(state, point, rotation, 1.25f);
             if (record == null) return false;
             if (!inventory.TryRemove(out AarisWeaponState removed))
             {
@@ -1179,7 +1179,7 @@ namespace Aaris.MapReview
             var outgoing = inventory.RequiresExchangeDrop && inventory.Current != null
                 ? inventory.Current.CaptureState() : null;
             var replacement = outgoing != null
-                ? CreateDropped(outgoing, pickup.transform.position, 1.25f,
+                ? CreateDropped(outgoing, pickup.transform.position, pickup.transform.rotation, 1.25f,
                     deferVisual: true) : null;
             if (outgoing != null && replacement == null)
             {
@@ -1439,12 +1439,12 @@ namespace Aaris.MapReview
                 buildAttempts++;
                 string visualName = "Dropped " + record.state.Spec.displayName;
                 AarisWeaponPickup pickup = TryReuseLootVisual(record.state,
-                    record.id, record.position, visualName);
+                    record.id, record.position, record.rotation, visualName);
                 if (pickup == null)
                 {
                     var root = new GameObject(visualName);
                     root.transform.SetParent(transform, false);
-                    root.transform.position = record.position;
+                    root.transform.SetPositionAndRotation(record.position, record.rotation);
                     pickup = root.AddComponent<AarisWeaponPickup>();
                     if (!pickup.Initialize(record.state, record.id))
                     {
@@ -1481,7 +1481,7 @@ namespace Aaris.MapReview
                     cachedTerrains = terrains;
                 }
                 if (!TryResolveNearCandidate(c, i, terrains,
-                    ref alternateProbeBudget, out Vector3 spot))
+                    ref alternateProbeBudget, out Vector3 spot, out Vector3 normal))
                 {
                     nextCandidateProbeAt[i] = now + RetryDelaySeconds;
                     continue;
@@ -1502,13 +1502,18 @@ namespace Aaris.MapReview
                 var state = new AarisWeaponState(choices[i],
                     matchSeed ^ (uint)(i + 1));
                 string visualName = "Loot " + choices[i].displayName + " #" + i;
+                // Use a stable heading so unloading/reloading a cell never moves its loot.
+                float heading = ((matchSeed ^ unchecked((uint)i * 2654435761u)) & 1023u) *
+                    (360f / 1024f);
+                Quaternion rotation = Quaternion.FromToRotation(Vector3.up, normal) *
+                    Quaternion.Euler(0f, heading, 0f);
                 AarisWeaponPickup pickup = TryReuseLootVisual(state, i, spot,
-                    visualName);
+                    rotation, visualName);
                 if (pickup == null)
                 {
                     var root = new GameObject(visualName);
                     root.transform.SetParent(transform, false);
-                    root.transform.position = spot;
+                    root.transform.SetPositionAndRotation(spot, rotation);
                     pickup = root.AddComponent<AarisWeaponPickup>();
                     if (!pickup.Initialize(state, i))
                     {
@@ -1577,7 +1582,7 @@ namespace Aaris.MapReview
             }
 
             // One fallback per match. Use the existing safe floor and pickup path.
-            if (!TryFindDropSpot(out Vector3 point, requireReachable: true))
+            if (!TryFindDropSpot(out Vector3 point, out Quaternion rotation, requireReachable: true))
             {
                 TryLastResortStarterEquip();
                 return;
@@ -1585,7 +1590,7 @@ namespace Aaris.MapReview
             var spec = AarisWeaponCatalog.Select(ref rng, false);
             if (spec == null) return;
             var state = new AarisWeaponState(spec, matchSeed ^ 0x4F67A2C1u);
-            var starter = CreateDropped(state, point, 0f);
+            var starter = CreateDropped(state, point, rotation, 0f);
             if (starter == null)
             {
                 TryLastResortStarterEquip();

@@ -32,7 +32,7 @@ namespace Aaris.MapReview
         }
 
         private static AarisDeathCrateWorld instance;
-        private static Material metal, trim, beamMaterial;
+        private static Material beamMaterial;
         private static Mesh beamMesh;
         private readonly List<Drop> drops = new List<Drop>(100);
         private readonly Stack<Drop> unusedDrops = new Stack<Drop>(100);
@@ -501,23 +501,20 @@ namespace Aaris.MapReview
 
         private GameObject CreateVisual()
         {
-            var shell = Paint(ref metal, new Color(.19f, .28f, .31f), "Aaris Crate Metal", false);
-            var edge = Paint(ref trim, new Color(.53f, .40f, .16f), "Aaris Crate Brass", false);
             var glow = Paint(ref beamMaterial,
                 new Color(.28f, .76f, 1f, .30f), "Aaris Crate Vertical Glow", true);
             var root = new GameObject("Aaris Pooled Bot Death Crate");
             root.transform.SetParent(transform, false);
             root.AddComponent<MeshFilter>().sharedMesh = AarisSupplyGeometry.Crate;
             var shellRenderer = root.AddComponent<MeshRenderer>();
-            shellRenderer.sharedMaterials = new[] { shell, edge };
+            shellRenderer.sharedMaterial = AarisSupplyGeometry.Finish;
             shellRenderer.shadowCastingMode = ShadowCastingMode.Off;
-            shellRenderer.receiveShadows = false;
             if (glow != null)
             {
                 var beam = new GameObject("Vertical loot marker",
                     typeof(MeshFilter), typeof(MeshRenderer));
                 beam.transform.SetParent(root.transform, false);
-                beam.transform.localPosition = new Vector3(0f, .50f, 0f);
+                beam.transform.localPosition = new Vector3(0f, .37f, 0f);
                 beam.GetComponent<MeshFilter>().sharedMesh = BeamGeometry();
                 var render = beam.GetComponent<MeshRenderer>();
                 render.sharedMaterial = glow;

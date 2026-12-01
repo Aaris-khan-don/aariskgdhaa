@@ -41,7 +41,7 @@ def audit() -> None:
     # bounded overlap buffer. A saturated query must inspect ALL colliders,
     # still rejecting actual non-terrain blockers (no wall/floor clipping).
     medical_spawn = tactical.split("private bool TrySpawnMedicalCase(", 1)[1].split(
-        "private static Material MedicalPaint", 1
+        "private static GameObject CreateMedicalVisual(", 1
     )[0]
     assert "Collider[] nearby = medicalHits;" in medical_spawn
     assert "if (count >= medicalHits.Length)" in medical_spawn
@@ -69,8 +69,10 @@ def audit() -> None:
     assert "if (!site.isHelmet) medkits++;" in tactical
     assert "helmetVisualPool.Push(visual)" in tactical
     assert "var helmetRoot = CreateMedicalVisual(true);" in tactical
-    assert "return AarisSupplyGeometry.Create(true," in tactical
-    assert 'isHelmet ? "Aaris Streamed Helmet" : "Aaris Streamed Medkit"' in source("AarisSupplyGeometry.cs")
+    assert "AarisSupplyGeometry.Create(helmet);" in tactical
+    supplies = source("AarisSupplyGeometry.cs")
+    assert 'isHelmet ? "Aaris Streamed Helmet" : "Aaris Streamed Medkit"' in supplies
+    assert "renderer.sharedMaterial = Finish;" in supplies
     assert "out RaycastHit overhead, 7f" in tactical
     assert 'helmetIndicator.GetComponent<Image>().raycastTarget = false;' in tactical
 
@@ -119,7 +121,9 @@ def audit() -> None:
     )
     assert "reused.SetActive(true);" in medical_spawn
     assert "while (medicalVisualPool.Count > 0)" in tactical
-    assert "if (medcasePaint != null) Destroy(medcasePaint);" in tactical
+    supply = (ROOT / "Assets/AarisWorld/Scripts/AarisSupplyGeometry.cs").read_text()
+    assert 'Resources.Load<Material>("AarisGroundSupplies")' in supply
+    assert "Destroy(AarisSupplyGeometry.Finish)" not in tactical
 
 
     assert "Mathf.Clamp(Time.deltaTime, 0f, 0.15f)" in motor, "Low-FPS movement discards time"
