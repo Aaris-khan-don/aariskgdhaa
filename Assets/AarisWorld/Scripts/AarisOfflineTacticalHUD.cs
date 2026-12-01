@@ -72,6 +72,7 @@ namespace Aaris.MapReview
         private int shownHelmetDurability = -1;
         private bool healing;
         private float healEnd, healthAtHealStart, nextMedicalScan;
+        private uint damageRevisionAtHealStart;
         private AarisThirdPersonPlayer motor;
         private AarisOfflineGlooWall gloo;
         private AarisGlooTouchButton wallTouch;
@@ -561,6 +562,7 @@ namespace Aaris.MapReview
             healing = true;
             healEnd = Time.time + 3f;
             healthAtHealStart = medicalHealth.CurrentHealth;
+            damageRevisionAtHealStart = medicalHealth.DamageRevision;
             shownSeconds = -1;
         }
 
@@ -582,6 +584,7 @@ namespace Aaris.MapReview
             Vector3 velocity = medicalController != null
                 ? medicalController.velocity : Vector3.zero;
             if (medicalHealth == null || medicalHealth.IsDead ||
+                medicalHealth.DamageRevision != damageRevisionAtHealStart ||
                 medicalHealth.CurrentHealth + 0.001f < healthAtHealStart ||
                 new Vector2(velocity.x, velocity.z).sqrMagnitude > 0.04f ||
                 (medicalBattle != null && medicalBattle.FireHeld) ||
@@ -824,8 +827,18 @@ namespace Aaris.MapReview
 
         private bool CanCollectMedical(MedicalSite site, bool recheckOverflow = true)
         {
-            // A medkit behind a real wall must not be collected through it.
-            Vector3 from = transform.position + Vector3.up * 0.95f;
+            // Use the current stance just like floor guns and death crates.
+            // A fixed standing-height ray can reach over a low wall while
+            // the collector is physically prone behind it.
+            float eyeHeight = .95f;
+            if (medicalController != null)
+            {
+                float footOffset = medicalController.center.y -
+                    medicalController.height * .5f;
+                eyeHeight = Mathf.Clamp(footOffset +
+                    medicalController.height * .65f, .33f, .95f);
+            }
+            Vector3 from = transform.position + Vector3.up * eyeHeight;
             Vector3 to = site.visual.transform.position + Vector3.up * 0.25f - from;
             float distance = to.magnitude;
             if (distance < 0.001f) return true;
@@ -845,7 +858,13 @@ namespace Aaris.MapReview
                 Collider c = hits[i].collider;
                 if (c != null && !c.transform.IsChildOf(transform)) return false;
             }
-            return true;
+            // The same cached authored walls remain solid while streaming
+            // has their PhysX colliders disabled. This gate is shared by the
+            // nearby medical cue and the actual inventory transfer.
+            AarisNearbyColliders cover = motor != null ? motor.CombatCover : null;
+            if (cover == null) cover = medicalNearbyColliders;
+            return cover == null || !cover.TryGetInactiveCoverHit(ray, distance,
+                checkPendingActivation: true, out _);
         }
 
         private bool TrySpawnMedicalCase(MedicalSite site, out bool deferredByBudget)

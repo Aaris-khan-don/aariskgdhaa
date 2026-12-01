@@ -15,7 +15,7 @@ required=(
     "int refill = Mathf.Min(carriedGun.magazineSize, carriedReserve);",
     "carriedReserve -= refill;",
     "AarisEquippedGun.ApplyDamage(shotHit.collider, damage,",
-    "TryGetSightHit(target, out RaycastHit shotHit)",
+    "TryGetSightHitAndOrigin(target, out RaycastHit shotHit, out Vector3 shotOrigin)",
 )
 for r in required:
     assert r in s, "Missing combat contract: "+r

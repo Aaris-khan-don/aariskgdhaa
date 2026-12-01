@@ -78,7 +78,7 @@ namespace Aaris.MapReview
             internal Transform pose;
             internal Vector3 velocity, angularVelocity;
             internal float groundY, until;
-            internal bool rested;
+            internal bool rested, groundContactPlayed, hasGround;
         }
         private readonly ShellState[] shellTrail = new ShellState[ExtraShellSlots];
         private int shellCursor;
@@ -116,7 +116,7 @@ namespace Aaris.MapReview
             return minimum + (maximum - minimum) * unit;
         }
         private float casingGroundY;
-        private bool casingRested;
+        private bool casingRested, casingGroundContactPlayed, casingHasGround;
         private static Material sharedBrassMaterial, sharedShotgunShellMaterial;
         private static Mesh sharedCasingMesh;
         // One pre-created impact emitter per equipped gun. Emit() reuses the
@@ -606,9 +606,10 @@ namespace Aaris.MapReview
                 NextCasingVisualRange(420f, 860f));
             float groundY;
             // One physics query per ejected shell; never a per-frame raycast.
-            if (TryFindCasingGround(port,
+            bool hasGround = TryFindCasingGround(port,
                 cachedOwner != null ? cachedOwner.transform : transform,
-                out RaycastHit landing))
+                out RaycastHit landing);
+            if (hasGround)
                 groundY = landing.point.y + 0.012f;
             else
                 groundY = cachedOwner != null
@@ -624,6 +625,8 @@ namespace Aaris.MapReview
                 casingGroundY = groundY;
                 casingUntil = until;
                 casingRested = false;
+                casingGroundContactPlayed = false;
+                casingHasGround = hasGround;
             }
             else
             {
@@ -632,6 +635,8 @@ namespace Aaris.MapReview
                 slot.groundY = groundY;
                 slot.until = until;
                 slot.rested = false;
+                slot.groundContactPlayed = false;
+                slot.hasGround = hasGround;
                 shellTrail[index - 1] = slot;
             }
             visual.enabled = true;
@@ -936,6 +941,12 @@ namespace Aaris.MapReview
                     if (next.y <= casingGroundY && casingVelocity.y < 0f)
                     {
                         next.y = casingGroundY;
+                        if (!casingGroundContactPlayed)
+                        {
+                            casingGroundContactPlayed = true;
+                            if (casingHasGround)
+                                AarisAudioDirector.ShellGroundContact(next, -casingVelocity.y);
+                        }
                         casingVelocity.y = -casingVelocity.y * 0.28f;
                         casingVelocity.x *= 0.58f;
                         casingVelocity.z *= 0.58f;
@@ -972,6 +983,12 @@ namespace Aaris.MapReview
                 if (next.y <= slot.groundY && slot.velocity.y < 0f)
                 {
                     next.y = slot.groundY;
+                    if (!slot.groundContactPlayed)
+                    {
+                        slot.groundContactPlayed = true;
+                        if (slot.hasGround)
+                            AarisAudioDirector.ShellGroundContact(next, -slot.velocity.y);
+                    }
                     slot.velocity.y = -slot.velocity.y * 0.28f;
                     slot.velocity.x *= 0.58f;
                     slot.velocity.z *= 0.58f;
@@ -1277,10 +1294,12 @@ namespace Aaris.MapReview
                                     bounds.min.y + bounds.size.y * .79f);
                         }
                         if (headshot) damage *= Mathf.Clamp(headshotMultiplier, 1f, 4f);
-                        float before = victim.CurrentHealth;
-                        victim.ApplyHitDamage(damage, attacker, headshot);
-                        float actualLoss = Mathf.Max(0f, before - victim.CurrentHealth);
-                        // Mark damage only when HP really decreases.
+                        // Subscribers may heal or apply another hit while the
+                        // first notification runs. Its accepted loss is fixed
+                        // before callbacks, never inferred from their final HP.
+                        float actualLoss = victim.ApplyHitDamageAndGetLoss(
+                            damage, attacker, headshot);
+                        // Mark only damage accepted by this hit.
                         canRegister = actualLoss > 0f;
                         if (actualLoss > 0f && attacker != null &&
                             !node.IsChildOf(attacker.transform))

@@ -14,10 +14,10 @@ class WeaponFeedbackContract(unittest.TestCase):
         fn = GUN.split("internal static bool ApplyDamage(", 1)[1]
         self.assertIn("if (!(damageScratch[i] is IAarisDamageable damageable)) continue;", fn)
         self.assertIn("!health.IsDead", fn)
-        self.assertIn("victim.ApplyHitDamage(damage, attacker, headshot);", fn)
+        self.assertIn("float actualLoss = victim.ApplyHitDamageAndGetLoss(", fn)
         self.assertIn("damageable.ApplyDamage(damage, attacker);", fn)
         self.assertIn("canRegister = tracked.CurrentHealth < before;", fn)
-        self.assertLess(fn.index("victim.ApplyHitDamage(damage, attacker, headshot);"),
+        self.assertLess(fn.index("victim.ApplyHitDamageAndGetLoss("),
                         fn.index("AarisWeaponHUD.NotifyHit(attacker, headshot);"))
         self.assertIn("!node.IsChildOf(attacker.transform)", fn)
 

@@ -19,7 +19,7 @@ class RivalPhysicalCoverAuthority(unittest.TestCase):
         self.assertIn("includeActive: false", STREAMER)
 
     def test_both_real_bot_hit_paths_require_streamed_cover_clearance(self):
-        sight = DIRECTOR.split("private bool TryGetSightHit(", 1)[1].split(
+        sight = DIRECTOR.split("private bool TryGetSightHitAndOrigin(", 1)[1].split(
             "private bool MuzzlePathClear(", 1)[0]
         self.assertEqual(sight.count("!owner.HasInactiveRivalShotCover(ray,"), 2)
         self.assertIn("nearestHit.distance", sight)

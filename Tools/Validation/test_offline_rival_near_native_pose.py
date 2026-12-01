@@ -34,7 +34,7 @@ class NativeNearPose(unittest.TestCase):
             "Vector3 realTravel = afterMove - beforeMove;",
             "IsPostMoveShotInRangeAndFacing(afterMove, transform.forward,",
             "owner.MayAttackPlayer(this)",
-            "TryGetSightHit(target, out RaycastHit shotHit)",
+            "TryGetSightHitAndOrigin(target, out RaycastHit shotHit, out Vector3 shotOrigin)",
             "MuzzlePathClear(target)",
             "targetCapsule = target == playerTarget ? playerTargetCapsule",
             "canSee = HasSight();",
@@ -47,6 +47,18 @@ class NativeNearPose(unittest.TestCase):
                         NEAR.index("capsule.Move(displacement +"))
         self.assertLess(NEAR.index("capsule.Move(displacement +"),
                         NEAR.index("Vector3 realTravel = afterMove - beforeMove;"))
+
+    def test_passby_reuses_actual_admitted_segment(self):
+        self.assertIn("AarisAudioDirector.BulletPassby(shotOrigin, shotHit.point, transform)", NEAR)
+        wrapper = SRC.split("private bool TryGetSightHit(", 1)[1].split(
+            "private bool TryGetSightHitAndOrigin(", 1)[0]
+        self.assertIn("return TryGetSightHitAndOrigin(victim, out shotHit, out _);", wrapper)
+        sight = SRC.split("private bool TryGetSightHitAndOrigin(", 1)[1].split(
+            "private bool MuzzlePathClear(", 1)[0]
+        self.assertIn("shotOrigin = eye;", sight)
+        self.assertIn("Ray ray = new Ray(eye, to / distance);", sight)
+        self.assertEqual(sight.count("transform.position"), 1)
+        self.assertEqual(sight.count("transform.forward"), 1)
 
     def test_100_bot_steering_and_post_collision_parity(self):
         rng=random.Random(20261123)

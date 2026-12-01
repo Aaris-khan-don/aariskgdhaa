@@ -770,13 +770,21 @@ namespace Aaris.MapReview
         internal bool TryGetInactiveCoverHit(Ray ray, float distance, out float closest) =>
             TryGetStreamedCoverHit(ray, distance, includeActive: false, out closest);
 
+        // Infrequent blast queries need exact disabled cover even while nearby
+        // colliders are still queued for activation. Ordinary long gun rays
+        // retain their established active-radius shortcut.
+        internal bool TryGetInactiveCoverHit(Ray ray, float distance,
+            bool checkPendingActivation, out float closest) =>
+            TryGetStreamedCoverHit(ray, distance, includeActive: false,
+                out closest, checkPendingActivation);
+
         // Virtual fighters use the same static cover whether PhysX currently
         // has it loaded or not. Query cached geometry without waking colliders.
         internal bool HasStreamedShotCover(Ray ray, float distance) =>
             TryGetStreamedCoverHit(ray, distance, includeActive: true, out _);
 
         private bool TryGetStreamedCoverHit(Ray ray, float distance,
-            bool includeActive, out float closest)
+            bool includeActive, out float closest, bool checkPendingActivation = false)
         {
             closest = distance;
             if (!indexReady || !isActiveAndEnabled || distance <= 0f) return false;
@@ -788,6 +796,7 @@ namespace Aaris.MapReview
             // but a <=3m crate pickup can overlap a collider still queued by
             // streaming. Never skip its exact disabled-cover check.
             if (!includeActive && distance > 3f && query > 0 &&
+                !checkPendingActivation &&
                 new Vector2(start.x - lastPosition.x, start.z - lastPosition.z).sqrMagnitude <
                     activeRadius * activeRadius &&
                 new Vector2(end.x - lastPosition.x, end.z - lastPosition.z).sqrMagnitude <
@@ -841,6 +850,10 @@ namespace Aaris.MapReview
             Collider candidate = obstacles[index];
             if (candidate == null || candidate.isTrigger ||
                 !candidate.gameObject.activeInHierarchy) return;
+            // Match the DefaultRaycastLayers used by real combat rays. A wall
+            // on Ignore Raycast must not become solid only when streamed out.
+            if ((Physics.DefaultRaycastLayers & (1 << candidate.gameObject.layer)) == 0)
+                return;
             bool enabled = candidate.enabled;
             if (includeActive ? !enabled && !streamedOut : enabled) return;
 

@@ -14,6 +14,8 @@ RIVAL = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
 THINK = RIVAL.split("if (now >= nextThink)", 1)[1].split(
     "// Only target changes refresh this reference", 1)[0]
 DAMAGE = RIVAL.split("private void OnDamaged(", 1)[1].split(
+    "internal bool ReservesCoverNear(", 1)[0]
+COVER = RIVAL.split("private void TrySeekTacticalCover(", 1)[1].split(
     "internal void TakeZoneDamage(", 1)[0]
 
 
@@ -55,14 +57,22 @@ class RivalRetaliationTests(unittest.TestCase):
             "private void UpdateAnimationBlend", 1)[0]
         self.assertIn("canSee = target != null && targetHealth != null", update)
         self.assertIn("HasSight();", update)
-        self.assertIn("TryGetSightHit(target, out RaycastHit shotHit)", update)
+        self.assertIn("TryGetSightHitAndOrigin(target, out RaycastHit shotHit, out Vector3 shotOrigin)", update)
         self.assertIn("MuzzlePathClear(target)", update)
         self.assertIn("owner.TryFindVisibleRivalAlternative", update)
 
     def test_original_cover_reaction_and_2_attacker_director_preserved(self):
         self.assertIn("nextHitReaction = Time.time + 0.22f;", DAMAGE)
-        self.assertIn("nextCoverQuery = Time.time + 1.5f;", DAMAGE)
-        self.assertIn("Physics.OverlapSphereNonAlloc", DAMAGE)
+        self.assertIn("if (Time.time >= nextHitReaction)", DAMAGE)
+        # Cover work moved into a shared helper; the damage callback must
+        # still pass its live clock only after the virtual/cooldown gate.
+        gate = "if (virtualBody || Time.time < nextCoverQuery) return;"
+        dispatch = "TrySeekTacticalCover(attacker.transform.position, Time.time);"
+        self.assertLess(DAMAGE.index(gate), DAMAGE.index(dispatch))
+        self.assertIn("nextCoverQuery = now + 1.5f;", COVER)
+        self.assertLess(COVER.index("nextCoverQuery = now + 1.5f;"),
+                        COVER.index("Physics.OverlapSphereNonAlloc"))
+        self.assertNotIn("Physics.", DAMAGE)
         director = SOURCE.split("internal sealed class AarisOfflineRival", 1)[0]
         self.assertIn("private const int AttackerSelectionPerFrame = 12;", director)
         self.assertIn("return bot == attackerOne || bot == attackerTwo;", director)
