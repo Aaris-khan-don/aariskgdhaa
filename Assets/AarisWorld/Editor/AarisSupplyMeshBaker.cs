@@ -101,7 +101,8 @@ namespace Aaris.MapReview.Editor
                 }
             }
 
-            internal void Profile(Vector3[] rings, Tile tile, int segments = 28, bool horizontal = false)
+            internal void Profile(Vector3[] rings, Tile tile, int segments = 28,
+                bool horizontal = false, bool helmetCut = false)
             {
                 int start = vertices.Count;
                 for (int r = 0; r < rings.Length; r++)
@@ -113,7 +114,16 @@ namespace Aaris.MapReview.Editor
                         float angle = u * Mathf.PI * 2f;
                         float x = Mathf.Cos(angle) * ring.x;
                         float z = Mathf.Sin(angle) * ring.z;
-                        Vector3 position = horizontal ? new Vector3(x, -z, ring.y) : new Vector3(x, ring.y, z);
+                        float height = ring.y;
+                        if (helmetCut)
+                        {
+                            // Front and rear keep their rim contact. The shell
+                            // and its rubber edging rise over the two ears.
+                            float side = Mathf.InverseLerp(.58f, .98f, Mathf.Abs(Mathf.Cos(angle)));
+                            height += Mathf.Max(0f, .085f - height) * .56f *
+                                Mathf.SmoothStep(0f, 1f, side);
+                        }
+                        Vector3 position = horizontal ? new Vector3(x, -z, height) : new Vector3(x, height, z);
                         Vertex(position, tile, u, r / (float)(rings.Length - 1));
                     }
                 }
@@ -140,7 +150,12 @@ namespace Aaris.MapReview.Editor
                         float x = Mathf.Cos(angle), z = Mathf.Sin(angle);
                         x = Mathf.Sign(x) * Mathf.Pow(Mathf.Abs(x), .58f);
                         z = Mathf.Sign(z) * Mathf.Pow(Mathf.Abs(z), .58f);
-                        Vector3 offset = new Vector3(x * radii[row].x, 0f, z * radii[row].y);
+                        // A shallow uneven fold around the filled bag catches
+                        // the light without adding a second surface or mesh.
+                        float fullness = Mathf.Sin(row * Mathf.PI / (centers.Length - 1));
+                        float fold = 1f + .047f * fullness * Mathf.Cos(angle * 5f + row * .87f);
+                        Vector3 offset = new Vector3(x * radii[row].x * fold, 0f,
+                            z * radii[row].y * fold);
                         Vertex(centers[row] + offset, tile, u, row / (float)(centers.Length - 1));
                     }
                 }
@@ -231,22 +246,22 @@ namespace Aaris.MapReview.Editor
                 new Vector3(.148f, .025f, .133f), new Vector3(.153f, .058f, .136f),
                 new Vector3(.142f, .102f, .131f), new Vector3(.113f, .150f, .106f),
                 new Vector3(.062f, .177f, .062f), new Vector3(.001f, .188f, .001f)
-            }, Tile.OliveFabric);
+            }, Tile.OliveFabric, helmetCut: true);
             b.Profile(new[]
             {
                 new Vector3(.132f, 0f, .123f), new Vector3(.147f, .011f, .131f),
                 new Vector3(.150f, .027f, .135f)
-            }, Tile.Hem);
-            b.Box(new Vector3(0f, .051f, -.132f), new Vector3(.162f, .024f, .055f), .009f, Tile.OliveShell);
+            }, Tile.Hem, helmetCut: true);
+            b.Box(new Vector3(0f, .061f, -.126f), new Vector3(.116f, .020f, .041f), .007f, Tile.OliveShell);
             b.Box(new Vector3(0f, .093f, -.137f), new Vector3(.063f, .041f, .019f), .006f, Tile.Graphite);
             b.Box(new Vector3(0f, .096f, -.149f), new Vector3(.027f, .017f, .012f), .003f, Tile.Gunmetal);
             for (int side = -1; side <= 1; side += 2)
             {
-                b.Box(new Vector3(side * .149f, .064f, .012f),
-                    new Vector3(.023f, .034f, .152f), .008f, Tile.Graphite);
-                b.Box(new Vector3(side * .161f, .067f, .012f),
-                    new Vector3(.009f, .013f, .103f), .003f, Tile.Gunmetal);
-                b.Box(new Vector3(side * .138f, .031f, .085f),
+                b.Box(new Vector3(side * .147f, .083f, .012f),
+                    new Vector3(.020f, .029f, .132f), .008f, Tile.Graphite);
+                b.Box(new Vector3(side * .156f, .086f, .012f),
+                    new Vector3(.008f, .010f, .094f), .003f, Tile.Gunmetal);
+                b.Box(new Vector3(side * .133f, .051f, .086f),
                     new Vector3(.020f, .022f, .028f), .004f, Tile.Hem);
             }
         }
@@ -286,9 +301,11 @@ namespace Aaris.MapReview.Editor
                 new Vector2(.203f, .267f), new Vector2(.175f, .256f),
                 new Vector2(.139f, .202f), new Vector2(.083f, .127f)
             }, Tile.TanCordura);
-            b.Box(new Vector3(-.009f, .155f, .159f), new Vector3(.278f, .098f, .172f), .044f, Tile.OliveFabric);
-            b.Box(new Vector3(-.016f, .195f, .134f), new Vector3(.225f, .016f, .117f), .007f, Tile.Hem);
-            b.Box(new Vector3(.023f, .206f, .063f), new Vector3(.083f, .014f, .075f), .005f, Tile.Hem, Tile.CaseMark);
+            b.Box(new Vector3(-.016f, .174f, .037f), new Vector3(.270f, .118f, .233f), .043f, Tile.OliveFabric);
+            // The zipper runs across the forward welt on the padded pocket.
+            // Its cloth and seam finishes share the existing texture atlas.
+            b.Box(new Vector3(-.017f, .219f, -.075f), new Vector3(.211f, .017f, .027f), .006f, Tile.Hem);
+            b.Box(new Vector3(.023f, .236f, .043f), new Vector3(.083f, .014f, .075f), .005f, Tile.Hem, Tile.CaseMark);
 
             for (int side = -1; side <= 1; side += 2)
             {
