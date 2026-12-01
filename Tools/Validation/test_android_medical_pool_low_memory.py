@@ -6,8 +6,9 @@ Does not execute Unity, profile Android memory, or prove native crash freedom.
 from pathlib import Path
 import unittest
 
-SOURCE = (Path(__file__).resolve().parents[2] /
-          "Assets/AarisWorld/Scripts/AarisOfflineTacticalHUD.cs").read_text()
+SCRIPTS = Path(__file__).resolve().parents[2] / "Assets/AarisWorld/Scripts"
+SOURCE = (SCRIPTS / "AarisOfflineTacticalHUD.cs").read_text()
+SUPPLY_GEOMETRY = (SCRIPTS / "AarisSupplyGeometry.cs").read_text()
 
 
 def emulate_release(medical, helmets, active, max_per_frame, now, allow_pool_at):
@@ -85,7 +86,10 @@ class MedicalLowMemoryPool(unittest.TestCase):
         self.assertIn("foreach (var site in medicalSites)", teardown)
         self.assertIn("while (medicalVisualPool.Count > 0)", teardown)
         self.assertIn("while (helmetVisualPool.Count > 0)", teardown)
-        self.assertIn("if (medcasePaint != null) Destroy(medcasePaint);", teardown)
+        self.assertIn("if (site.visual != null) Destroy(site.visual);", teardown)
+        self.assertEqual(teardown.count("if (visual != null) Destroy(visual);"), 2)
+        self.assertIn('Resources.Load<Material>("AarisGroundSupplies")', SUPPLY_GEOMETRY)
+        self.assertNotIn("Destroy(AarisSupplyGeometry.Finish)", teardown)
 
 
 if __name__ == "__main__":
