@@ -8,7 +8,6 @@ MIGRATED = (
     "AarisDeathCrateWorld.cs",
     "AarisOfflineFragGrenade.cs",
     "AarisOfflineGlooWall.cs",
-    "AarisOfflineTacticalHUD.cs",
     "AarisWeaponInventory.cs",
     "AarisWeaponPickup.cs",
 )

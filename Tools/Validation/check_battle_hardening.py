@@ -121,7 +121,9 @@ def audit() -> None:
     )
     assert "reused.SetActive(true);" in medical_spawn
     assert "while (medicalVisualPool.Count > 0)" in tactical
-    assert "if (medcasePaint != null) Destroy(medcasePaint);" in tactical
+    supply = (ROOT / "Assets/AarisWorld/Scripts/AarisSupplyGeometry.cs").read_text()
+    assert 'Resources.Load<Material>("AarisGroundSupplies")' in supply
+    assert "Destroy(AarisSupplyGeometry.Finish)" not in tactical
 
 
     assert "Mathf.Clamp(Time.deltaTime, 0f, 0.15f)" in motor, "Low-FPS movement discards time"
