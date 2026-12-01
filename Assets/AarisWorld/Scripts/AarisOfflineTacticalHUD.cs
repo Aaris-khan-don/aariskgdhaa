@@ -75,6 +75,7 @@ namespace Aaris.MapReview
         private AarisThirdPersonPlayer motor;
         private AarisOfflineGlooWall gloo;
         private AarisGlooTouchButton wallTouch;
+        private AarisFragTouchPreview fragTouch;
         private AarisOfflineDrop drop;
         private AarisVehicleSession vehicle;
         private Canvas canvas;
@@ -95,6 +96,23 @@ namespace Aaris.MapReview
         private bool AcceptsTacticalInput => isActiveAndEnabled && Time.timeScale > 0f &&
             motor != null && motor.isActiveAndEnabled &&
             (medicalHealth == null || !medicalHealth.IsDead);
+
+        internal bool TryGetHeldSupply(out AarisSupplyKind kind)
+        {
+            kind = AarisSupplyKind.Medkit;
+            if (!initialized) return false;
+            if (!healing)
+            {
+                if (fragTouch != null && fragTouch.Held && fragGrenades > 0 &&
+                    Time.time >= nextThrow && motor != null && motor.AimCamera != null)
+                    kind = AarisSupplyKind.FragPickup;
+                else if (gloo != null && gloo.Aiming)
+                    kind = AarisSupplyKind.GlooCanister;
+                else return false;
+            }
+            return AcceptsTacticalInput && (drop == null || drop.HasLanded) &&
+                (vehicle == null || !vehicle.IsDriving);
+        }
 
         // Crate hints must not offer PICK when medkit storage is full,
         // disabled, or input authority is suspended.
@@ -137,6 +155,8 @@ namespace Aaris.MapReview
         {
             motor = GetComponent<AarisThirdPersonPlayer>();
             gloo = GetComponent<AarisOfflineGlooWall>();
+            var inventory = GetComponent<AarisWeaponInventory>();
+            if (inventory != null) inventory.BindTacticalHud(this);
             drop = GetComponent<AarisOfflineDrop>();
             vehicle = GetComponent<AarisVehicleSession>();
             medicalHealth = GetComponent<AarisOfflineHealth>();
@@ -226,6 +246,7 @@ namespace Aaris.MapReview
                 // Clear its pointer ID so re-entering on-foot mode never locks WALL.
                 if (wallTouch != null) wallTouch.CancelHold();
                 else if (gloo.Aiming) gloo.CancelAim();
+                if (fragTouch != null) fragTouch.Clear();
                 return;
             }
             if (Input.GetKeyDown(KeyCode.Q)) ThrowFrag();
@@ -373,6 +394,8 @@ namespace Aaris.MapReview
             var button = grenadeButton.AddComponent<Button>();
             button.targetGraphic = grenadeButton.GetComponent<Image>();
             button.onClick.AddListener(ThrowFrag);
+            fragTouch = grenadeButton.AddComponent<AarisFragTouchPreview>();
+            fragTouch.Bind(button);
             // Canvas sortingOrder 200 would otherwise intercept HUD Fire (180).
             // Separate Medkit horizontally from Fire/Gloo across all phone
             // aspect ratios, including compact and letterboxed Game Views.
@@ -920,6 +943,7 @@ namespace Aaris.MapReview
             SetSupplyCue(null);
             if (wallTouch != null) wallTouch.CancelHold();
             else if (gloo != null) gloo.CancelAim();
+            if (fragTouch != null) fragTouch.Clear();
         }
 
         private void OnEnable() { Application.lowMemory += OnLowMemory; }
@@ -991,7 +1015,7 @@ namespace Aaris.MapReview
             if (!IsPointerPhysicallyHeld(holding)) CancelHold();
         }
 
-        private static bool IsPointerPhysicallyHeld(int pointerId)
+        internal static bool IsPointerPhysicallyHeld(int pointerId)
         {
             if (pointerId == PointerInputModule.kMouseLeftId)
                 return Input.GetMouseButton(0);
@@ -1021,5 +1045,50 @@ namespace Aaris.MapReview
         private void OnDisable() => CancelHold();
         private void OnApplicationPause(bool paused) { if (paused) CancelHold(); }
         private void OnApplicationFocus(bool focused) { if (!focused) CancelHold(); }
+    }
+
+    // The existing Button owns the click. This component previews the prop
+    // while the same pointer is held, without taking over the release.
+    internal sealed class AarisFragTouchPreview : MonoBehaviour,
+        IPointerDownHandler, IPointerUpHandler, IPointerExitHandler, ICancelHandler
+    {
+        private const int NoPointer = int.MinValue;
+        private int pointer = NoPointer;
+        private Button button;
+
+        internal bool Held => pointer != NoPointer && button != null &&
+            button.isActiveAndEnabled && button.IsInteractable();
+        internal void Bind(Button value) => button = value;
+
+        public void OnPointerDown(PointerEventData data)
+        {
+            if (pointer == NoPointer && data != null &&
+                data.button == PointerEventData.InputButton.Left)
+                pointer = data.pointerId;
+        }
+
+        public void OnPointerUp(PointerEventData data)
+        {
+            if (data != null && pointer == data.pointerId) Clear();
+        }
+
+        public void OnPointerExit(PointerEventData data)
+        {
+            if (data != null && pointer == data.pointerId) Clear();
+        }
+
+        private void LateUpdate()
+        {
+            if (pointer == NoPointer) return;
+            var events = EventSystem.current;
+            if (!Held || events == null || events.currentInputModule == null ||
+                (events.currentInputModule is StandaloneInputModule &&
+                 !AarisGlooTouchButton.IsPointerPhysicallyHeld(pointer)))
+                Clear();
+        }
+
+        public void OnCancel(BaseEventData data) => Clear();
+        internal void Clear() => pointer = NoPointer;
+        private void OnDisable() => Clear();
     }
 }

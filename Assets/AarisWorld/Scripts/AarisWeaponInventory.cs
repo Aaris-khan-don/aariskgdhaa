@@ -20,6 +20,7 @@ namespace Aaris.MapReview
         private AarisBattleActions combat;
         private AarisThirdPersonPlayer motor;
         private AarisWeaponLootWorld lootWorld;
+        private AarisOfflineTacticalHUD tacticalHud;
         private Transform hand, chest, leftUpperArm, leftForearm, leftHand;
         private Transform holsterHips, holsterNeck;
         // Equipped meshes are measured once before publication. Keep that
@@ -30,6 +31,9 @@ namespace Aaris.MapReview
             internal Bounds right;
             internal Bounds left;
             internal float rightStockX, leftStockX;
+            internal Transform model;
+            internal Vector3 modelPosition;
+            internal Quaternion modelRotation;
         }
         private readonly Dictionary<Transform, BackWeaponFit> backWeaponFits =
             new Dictionary<Transform, BackWeaponFit>(3);
@@ -53,7 +57,7 @@ namespace Aaris.MapReview
         // crossed back weapons in the animated torso's corrected world basis.
         private Transform calibratedChest;
         private Quaternion chestToRootRestRotation;
-        private Transform leftThumb, leftMiddle;
+        private Transform leftThumb, leftMiddle, rightThumb;
         private Transform rightUpperArm, rightForearm;
         private readonly Transform[] rightGripDigits = new Transform[12];
         private readonly Transform[] leftGripDigits = new Transform[12];
@@ -61,6 +65,8 @@ namespace Aaris.MapReview
         private CharacterController capsule;
         private float nextRigSearch;
         private bool aiming, fistMode;
+        private GameObject medkitModel, fragModel, glooCanisterModel, heldSupplyModel;
+        private Transform supplySlingRoot;
         private float sprintReadyBlend;
         // Lightweight third-person weapon inertia. These are visual-only
         // values: hitscan authority stays camera-aligned and no Rigidbody or
@@ -446,9 +452,11 @@ namespace Aaris.MapReview
             combat = GetComponent<AarisBattleActions>();
             motor = GetComponent<AarisThirdPersonPlayer>();
             capsule = GetComponent<CharacterController>();
+            tacticalHud = GetComponent<AarisOfflineTacticalHUD>();
         }
 
         public void BindLootWorld(AarisWeaponLootWorld world) => lootWorld = world;
+        internal void BindTacticalHud(AarisOfflineTacticalHUD hud) => tacticalHud = hud;
 
         // Both touchscreen and keyboard actions share the same on-foot authority.
         // Paused time, suspended combat and vehicle seats must not mutate ammo,
@@ -596,7 +604,7 @@ namespace Aaris.MapReview
             var bodyBounds = new Bounds(bodyCenter, combinedBounds.size * scale);
             var slingBounds = new Bounds(mesh.localPosition + visualBounds.center * scale,
                 visualBounds.size * scale);
-            CacheBackWeaponFit(root.transform, slingBounds, bodyBounds);
+            CacheBackWeaponFit(root.transform, slingBounds, bodyBounds, mesh);
 
             // Commit only after the new visible FBX and weapon state are valid.
             // First replacement fills the spare/back slot without losing ammo.
@@ -703,6 +711,7 @@ namespace Aaris.MapReview
 
         private void ResetCombatTransition()
         {
+            SetSupplySling(null);
             if (combat != null) combat.SetFireHeld(false);
             CancelAim();
         }
@@ -744,6 +753,7 @@ namespace Aaris.MapReview
                 leftMiddle = animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
                 rightUpperArm = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
                 rightForearm = animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
+                rightThumb = animator.GetBoneTransform(HumanBodyBones.RightThumbProximal);
                 rightGripDigits[0] = animator.GetBoneTransform(HumanBodyBones.RightIndexProximal);
                 rightGripDigits[1] = animator.GetBoneTransform(HumanBodyBones.RightIndexIntermediate);
                 rightGripDigits[2] = animator.GetBoneTransform(HumanBodyBones.RightIndexDistal);
@@ -797,7 +807,7 @@ namespace Aaris.MapReview
         }
 
         private void CacheBackWeaponFit(Transform item, Bounds visualBounds,
-            Bounds bodyBounds)
+            Bounds bodyBounds, Transform model = null)
         {
             Vector3 stockPoint = bodyBounds.center +
                 Vector3.back * bodyBounds.extents.z;
@@ -810,7 +820,10 @@ namespace Aaris.MapReview
                 // original body stock point relative to that same centre so an
                 // optic cannot shift the stock's shoulder anchor.
                 rightStockX = (RightSling * stockFromVisualCentre).x,
-                leftStockX = (LeftSling * stockFromVisualCentre).x
+                leftStockX = (LeftSling * stockFromVisualCentre).x,
+                model = model,
+                modelPosition = model != null ? model.localPosition : Vector3.zero,
+                modelRotation = model != null ? model.localRotation : Quaternion.identity
             };
         }
 
@@ -937,10 +950,10 @@ namespace Aaris.MapReview
             return true;
         }
 
-        private void PlaceOnBack(Transform item, bool rightShoulder)
+        private void PlaceOnBack(Transform item, bool rightShoulder, bool modelOnly = false)
         {
             if (item == null) return;
-            if (item.parent != transform) item.SetParent(transform, false);
+            if (!modelOnly && item.parent != transform) item.SetParent(transform, false);
             // Work in metres, outside the imported 0.01/100x rig hierarchy.
             Vector3 origin = chest != null ? chest.position :
                 transform.TransformPoint(new Vector3(0f, 1.35f, 0f));
@@ -1002,9 +1015,20 @@ namespace Aaris.MapReview
             Vector3 fittedCentre = new Vector3(centreX,
                 top - envelope.extents.y,
                 nearestSurfaceZ - envelope.extents.z);
-            item.SetPositionAndRotation(
-                origin + torso * (fittedCentre - envelope.center),
-                torso * (rightShoulder ? RightSling : LeftSling));
+            Vector3 position = origin + torso * (fittedCentre - envelope.center);
+            Quaternion rotation = torso * (rightShoulder ? RightSling : LeftSling);
+            if (modelOnly)
+            {
+                if (fit.model == null) return;
+                // Move only the imported FBX. The equipped root and its
+                // muzzle, casing and combat components continue their normal update.
+                Vector3 offset = Quaternion.Inverse(item.rotation) *
+                    item.TransformVector(fit.modelPosition);
+                fit.model.SetPositionAndRotation(position + rotation * offset,
+                    rotation * fit.modelRotation);
+                return;
+            }
+            item.SetPositionAndRotation(position, rotation);
         }
 
         // Chest anchoring and two-hand IK must use the SAME rig contract.
@@ -1479,6 +1503,9 @@ namespace Aaris.MapReview
                 foregrip = ReachableSupportGripZ(
                     leftUpperArm, leftForearm, leftHand, weaponRoot, foregrip);
             KeepProneGripsAboveSupport(foregrip);
+            // The regular firearm root still fits the reach/support bounds.
+            // While holding equipment, the separate prop controls the palms.
+            if (heldSupplyModel != null) return;
             Vector3 supportPoint = Vector3.zero, supportNormal = Vector3.zero;
             bool supportedProne = combat != null && capsule != null && capsule.enabled &&
                 capsule.isGrounded && motor != null && motor.isActiveAndEnabled &&
@@ -1506,6 +1533,133 @@ namespace Aaris.MapReview
             ApplyFingerGrip(foregrip);
         }
 
+        private void SetSupplySling(Transform gun)
+        {
+            if (supplySlingRoot != gun)
+            {
+                if (supplySlingRoot != null &&
+                    backWeaponFits.TryGetValue(supplySlingRoot, out BackWeaponFit previous) &&
+                    previous.model != null)
+                    previous.model.SetLocalPositionAndRotation(previous.modelPosition, previous.modelRotation);
+                supplySlingRoot = gun;
+            }
+            if (gun != null)
+                PlaceOnBack(gun, stowedRoot == null, modelOnly: true);
+        }
+
+        private GameObject SupplyModel(AarisSupplyKind kind, ref GameObject cached)
+        {
+            if (cached != null) return cached;
+            cached = AarisSupplyGeometry.Create(kind);
+            if (cached != null)
+            {
+                cached.SetActive(false);
+                cached.transform.SetParent(transform, false);
+            }
+            return cached;
+        }
+
+        private GameObject SelectHeldSupply()
+        {
+            if (tacticalHud == null || !tacticalHud.TryGetHeldSupply(out AarisSupplyKind kind) ||
+                motor == null || motor.IsInAir || aiming ||
+                IsSprintLowReady || IsSprintHolstered ||
+                (combat != null && (combat.FireHeld ||
+                    combat.Stance == AarisBattleActions.PlayerStance.Prone ||
+                    combat.MovementStance == AarisBattleActions.PlayerStance.Prone))) return null;
+            FindHumanoidSockets();
+            if (!HasCompleteHumanoidGripRig() || rightThumb == null ||
+                rightGripDigits[3] == null) return null;
+            switch (kind)
+            {
+                case AarisSupplyKind.Medkit: return SupplyModel(kind, ref medkitModel);
+                case AarisSupplyKind.FragPickup: return SupplyModel(kind, ref fragModel);
+                case AarisSupplyKind.GlooCanister: return SupplyModel(kind, ref glooCanisterModel);
+                default: return null;
+            }
+        }
+
+        private void ShowHeldSupply(GameObject model)
+        {
+            if (heldSupplyModel == model) return;
+            if (heldSupplyModel != null) heldSupplyModel.SetActive(false);
+            heldSupplyModel = model;
+            if (model != null)
+            {
+                model.layer = hand.gameObject.layer;
+                model.SetActive(true);
+            }
+        }
+
+        private static void OrientSupplyPalm(Transform wrist, Transform middle,
+            Transform thumb, Vector3 fingers, Vector3 towardThumb)
+        {
+            if (middle == null || thumb == null) return;
+            Vector3 currentFingers = middle.position - wrist.position;
+            Vector3 currentThumb = Vector3.ProjectOnPlane(
+                thumb.position - wrist.position, currentFingers);
+            if (currentFingers.sqrMagnitude < 0.00001f || currentThumb.sqrMagnitude < 0.00001f)
+                return;
+            Quaternion current = Quaternion.LookRotation(currentFingers, currentThumb);
+            wrist.rotation = Quaternion.LookRotation(fingers, towardThumb) *
+                Quaternion.Inverse(current) * wrist.rotation;
+        }
+
+        private void PoseHeldSupply(GameObject model)
+        {
+            bool medical = model == medkitModel;
+            bool frag = model == fragModel;
+            Vector3 forward = transform.forward;
+            Vector3 right = transform.right;
+            Vector3 up = transform.up;
+            // Keep the props outside the coat silhouette from the normal
+            // shoulder camera while staying inside the current arm's reach.
+            Vector3 wristTarget = rightUpperArm.position +
+                right * (medical ? .28f : frag ? .30f : .27f) +
+                forward * (medical ? .16f : .19f) - up * (medical ? .32f : .12f);
+            ReachArm(rightUpperArm, rightForearm, hand, wristTarget,
+                right, Vector3.zero, Vector3.zero);
+
+            // Support the medical case by its molded handle and near corner.
+            // The other props use the authored floor mesh upright in the palm.
+            Vector3 grip;
+            Quaternion rotation;
+            if (medical)
+            {
+                grip = new Vector3(0f, .084f, -.203f);
+                rotation = transform.rotation * Quaternion.Euler(-22f, -16f, -27f);
+            }
+            else if (frag)
+            {
+                grip = new Vector3(.039f, .084f, -.017f);
+                rotation = transform.rotation * Quaternion.Euler(-70f, 12f, -20f);
+            }
+            else
+            {
+                grip = new Vector3(.052f, .080f, -.026f);
+                rotation = transform.rotation * Quaternion.Euler(-62f, -20f, 14f);
+            }
+            Vector3 fingers = medical ? (forward - up * .30f).normalized :
+                (forward + right * .18f + up * .13f).normalized;
+            Vector3 thumb = medical ? -right : up;
+            OrientSupplyPalm(hand, rightGripDigits[3], rightThumb, fingers, thumb);
+            Vector3 palm = rightGripDigits[3].position + fingers * .014f +
+                Vector3.Cross(fingers, thumb).normalized * .016f;
+
+            Transform body = model.transform;
+            body.localScale = Vector3.one * (medical ? .83f : 1f);
+            body.SetPositionAndRotation(palm, rotation);
+            body.position += palm - body.TransformPoint(grip);
+            for (int i = 0; i < rightGripDigits.Length; i += 3)
+                BendDigitTowardGrip(rightGripDigits, i, palm, 24f, 34f);
+
+            if (!medical) return;
+            Vector3 support = body.TransformPoint(new Vector3(-.172f, .014f, -.045f));
+            ReachArm(leftUpperArm, leftForearm, leftHand,
+                support - forward * .052f - up * .024f, -right, Vector3.zero, Vector3.zero);
+            OrientSupplyPalm(leftHand, leftMiddle, leftThumb, forward, right);
+        }
+
         private void LateUpdate()
         {
             if (equipped == null)
@@ -1513,6 +1667,10 @@ namespace Aaris.MapReview
                 IsSprintLowReady = false;
                 IsSprintHolstered = false;
                 sprintReadyBlend = 0f;
+                GameObject unarmedSupply = SelectHeldSupply();
+                ShowHeldSupply(unarmedSupply);
+                SetSupplySling(null);
+                if (unarmedSupply != null) PoseHeldSupply(unarmedSupply);
                 return;
             }
             // Never holster on a slow crouch/crawl, while ADS, or during
@@ -1546,7 +1704,11 @@ namespace Aaris.MapReview
             // Apply inertia before solving both arms so the palms follow the
             // final visually displaced receiver/foregrip, not yesterday's pose.
             ApplyProceduralWeaponMotion();
+            GameObject supply = SelectHeldSupply();
+            ShowHeldSupply(supply);
             AlignSupportHand();
+            SetSupplySling(supply != null && HasGun ? weaponRoot : null);
+            if (supply != null) PoseHeldSupply(supply);
         }
 
         private void Update()
@@ -1564,6 +1726,8 @@ namespace Aaris.MapReview
 
         private void OnDisable()
         {
+            ShowHeldSupply(null);
+            SetSupplySling(null);
             aiming = false;
             IsSprintLowReady = false;
             IsSprintHolstered = false;
