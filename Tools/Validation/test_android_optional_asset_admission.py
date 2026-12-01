@@ -93,7 +93,7 @@ class OptionalAssetAdmission(unittest.TestCase):
     def test_essential_weapon_preload_never_waits_for_optional_gate(self):
         # The player must not lose access to gameplay-critical weapons if an
         # optional vehicle/bike/rival request is still in flight.
-        self.assertIn("Resources.LoadAsync<GameObject>(spec.modelResource)", WEAPONS)
+        self.assertIn("Resources.LoadAsync<GameObject>(spec.VisualResource)", WEAPONS)
         self.assertNotIn("TryStartOptionalLoadAsync", WEAPONS)
 
 

@@ -23,6 +23,7 @@ namespace Aaris.MapReview
         // One shared material is assigned once per HUD canvas, never per frame.
         private static Material overlayMaterial;
         private static bool overlayChecked;
+        private static Sprite optic;
         // One measured cold atlas construction, not a per-pixel/per-frame timer.
         // -1 means the HUD atlas has not yet been generated this play session.
         internal static float AtlasBuildMs { get; private set; } = -1f;
@@ -56,6 +57,19 @@ namespace Aaris.MapReview
         }
 
         internal static Sprite Ring => GetSprite(RingIndex);
+        internal static Sprite Optic
+        {
+            get
+            {
+                if (optic != null) return optic;
+                var texture = Resources.Load<Texture2D>("AarisOpticRim");
+                optic = texture != null ? Sprite.Create(texture,
+                    new Rect(0f, 0f, texture.width, texture.height),
+                    new Vector2(.5f, .5f), 100f, 0, SpriteMeshType.FullRect) : Ring;
+                return optic;
+            }
+        }
+
         internal static Sprite Knob => GetSprite(KnobIndex);
         internal static Sprite Get(Glyph glyph) => GetSprite((int)glyph);
 

@@ -1,0 +1,139 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &7171856896613213579
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 5431659850581053186}
+  - component: {fileID: 4689408617022040414}
+  - component: {fileID: 7668691684468519588}
+  - component: {fileID: 20979272984320519}
+  m_Layer: 0
+  m_Name: Shotgun
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &5431659850581053186
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7171856896613213579}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: -0, z: -0, w: 1}
+  m_LocalPosition: {x: -0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!33 &4689408617022040414
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7171856896613213579}
+  m_Mesh: {fileID: 4300000, guid: 08b9f49980a2a93a994ac992ae195673, type: 2}
+--- !u!23 &7668691684468519588
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7171856896613213579}
+  m_Enabled: 1
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: e583b29a5b9e420b2a9e135274a4b743, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}
+--- !u!114 &20979272984320519
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7171856896613213579}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d0f96511251b446dabf890c3f1ffd7c1, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisBakedWeaponBounds
+  bakedMesh: {fileID: 4300000, guid: 08b9f49980a2a93a994ac992ae195673, type: 2}
+  sourceBoundsCorners:
+  - {x: -1.9670362, y: -18.941458, z: -40.51658}
+  - {x: 2.1863737, y: -18.941458, z: -40.51658}
+  - {x: -1.9670362, y: 5.1339087, z: -40.51658}
+  - {x: 2.1863737, y: 5.1339087, z: -40.51658}
+  - {x: -1.9670362, y: -18.941458, z: 81.40192}
+  - {x: 2.1863737, y: -18.941458, z: 81.40192}
+  - {x: -1.9670362, y: 5.1339087, z: 81.40192}
+  - {x: 2.1863737, y: 5.1339087, z: 81.40192}
+  - {x: -1.431121, y: 1.5442156, z: 22.009714}
+  - {x: -1.2933525, y: 1.5442156, z: 22.009714}
+  - {x: -1.431121, y: 3.7253027, z: 22.009714}
+  - {x: -1.2933525, y: 3.7253027, z: 22.009714}
+  - {x: -1.431121, y: 1.5442156, z: 29.751703}
+  - {x: -1.2933525, y: 1.5442156, z: 29.751703}
+  - {x: -1.431121, y: 3.7253027, z: 29.751703}
+  - {x: -1.2933525, y: 3.7253027, z: 29.751703}
+  - {x: -2.698987, y: -3.9722376, z: 3.5656333}
+  - {x: 2.9183245, y: -3.9722376, z: 3.5656333}
+  - {x: -2.698987, y: -3.9722397, z: -14.782092}
+  - {x: 2.9183245, y: -3.9722397, z: -14.782092}
+  - {x: -2.698987, y: 1.6450745, z: 3.5656326}
+  - {x: 2.9183245, y: 1.6450745, z: 3.5656326}
+  - {x: -2.698987, y: 1.6450723, z: -14.782092}
+  - {x: 2.9183245, y: 1.6450723, z: -14.782092}
+  - {x: -0.055854, y: -6.0153685, z: 37.60121}
+  - {x: 0.27519128, y: -6.0153685, z: 37.60121}
+  - {x: -0.055854, y: -2.671249, z: 37.60121}
+  - {x: 0.27519128, y: -2.671249, z: 37.60121}
+  - {x: -0.055854, y: -6.0153685, z: 39.9947}
+  - {x: 0.27519128, y: -6.0153685, z: 39.9947}
+  - {x: -0.055854, y: -2.671249, z: 39.9947}
+  - {x: 0.27519128, y: -2.671249, z: 39.9947}

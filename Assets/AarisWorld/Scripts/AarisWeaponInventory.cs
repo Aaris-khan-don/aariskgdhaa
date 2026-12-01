@@ -74,7 +74,7 @@ namespace Aaris.MapReview
             sniperFinish, shotgunFinish;
         // One shared URP PBR material per locally vendored textured firearm.
         // The same imported maps and base finish are reused for held, stowed
-        // and floor instances. The floor finish changes the tint and smoothness.
+        // and floor instances, with identical tint and roughness across handoff.
         private static readonly Dictionary<string, Material> pbrFinishCache =
             new Dictionary<string, Material>(8, System.StringComparer.Ordinal);
         // One converted URP material per imported flat-shaded source slot.
@@ -82,8 +82,6 @@ namespace Aaris.MapReview
         // does not become per-gun memory churn.
         private static readonly Dictionary<Material, Material> weaponFinishCache =
             new Dictionary<Material, Material>();
-        private static readonly Dictionary<Material, Material> groundFinishCache =
-            new Dictionary<Material, Material>(12);
         // A complete humanoid carries the equipped gun at low-ready while sprinting;
         // incomplete rigs keep the established safe back-holster fallback.
         public bool IsSprintLowReady { get; private set; }
@@ -165,11 +163,13 @@ namespace Aaris.MapReview
                 name = "AarisWeaponPBR_" + label,
                 enableInstancing = true
             };
+            if (shader.name == "Aaris/Mobile Subject Lit")
+                material.EnableKeyword("_AARIS_WEAPON_FINISH");
             if (material.HasProperty("_BaseMap"))
                 material.SetTexture("_BaseMap", baseColor);
             else material.mainTexture = baseColor;
             if (material.HasProperty("_BaseColor"))
-                material.SetColor("_BaseColor", new Color(1.32f, 1.32f, 1.32f, 1f));
+                material.SetColor("_BaseColor", Color.white);
             if (material.HasProperty("_BumpMap"))
             {
                 material.SetTexture("_BumpMap", normal);
@@ -380,6 +380,8 @@ namespace Aaris.MapReview
                 name = "AarisWeaponSlot_" + source.name,
                 enableInstancing = true
             };
+            if (shader.name == "Aaris/Mobile Subject Lit")
+                result.EnableKeyword("_AARIS_WEAPON_FINISH");
             if (result.HasProperty("_BaseColor"))
                 result.SetColor("_BaseColor", baseColor);
             else result.color = baseColor;
@@ -409,33 +411,16 @@ namespace Aaris.MapReview
                 : Quaternion.identity;
         }
 
-        private static Material GroundPickupFinish(Material finish)
-        {
-            if (groundFinishCache.TryGetValue(finish, out var cached) && cached != null)
-                return cached;
-            Shader subjectShader = AarisShaderCache.Find("Aaris/Mobile Subject Lit");
-            if (subjectShader == null || finish.shader != subjectShader ||
-                finish.GetFloat("_Surface") > .5f)
-                return finish;
-
-            // Lift textured midtones slightly on asphalt while controlling
-            // grazing shine. This keeps the dark grip and the original maps.
-            var ground = new Material(finish) { name = finish.name + " Ground" };
-            Color tint = finish.GetColor("_BaseColor");
-            ground.SetColor("_BaseColor", new Color(tint.r * 1.34f,
-                tint.g * 1.34f, tint.b * 1.34f, tint.a));
-            ground.SetFloat("_Smoothness", finish.GetFloat("_Smoothness") * .76f);
-            groundFinishCache[finish] = ground;
-            return ground;
-        }
-
         internal static void ApplyTextureAwareWeaponFinish(AarisWeaponSpec spec,
-            Renderer[] renderers, bool groundPickup = false)
+            Renderer[] renderers)
         {
             if (renderers == null || renderers.Length == 0) return;
             foreach (Renderer renderer in renderers)
             {
-                if (renderer == null) continue;
+                // Persistent attachments already share their authored palette.
+                // Preserve it instead of converting it to the firearm's atlas.
+                if (renderer == null ||
+                    renderer.GetComponent<AarisWeaponAttachmentVisual>() != null) continue;
                 Material[] source = renderer.sharedMaterials;
                 bool changed = false;
                 for (int i = 0; i < source.Length; i++)
@@ -443,7 +428,6 @@ namespace Aaris.MapReview
                     Material finish = AuthoredPbrFinish(spec, source[i]) ??
                         ConvertedWeaponFinish(spec, source[i]);
                     if (finish == null) continue;
-                    if (groundPickup) finish = GroundPickupFinish(finish);
                     if (finish == source[i]) continue;
                     source[i] = finish;
                     changed = true;
@@ -574,7 +558,7 @@ namespace Aaris.MapReview
             // character. Measure the source MESH corners instead and scale
             // those root-local bounds mathematically (one-off equip only).
             if (!AarisWeaponMeshBounds.TryMeasure(root.transform,
-                renderers, out Bounds combinedBounds))
+                renderers, out Bounds combinedBounds, out Bounds visualBounds))
             {
                 Destroy(root);
                 Debug.LogError("Aaris: weapon has invalid mesh geometry: " +
@@ -590,9 +574,9 @@ namespace Aaris.MapReview
             // Keep the entire gun body centered a short distance forward
             // from the animated right wrist, regardless of imported FBX pivot.
             // Keep the receiver/trigger near the grip for all five real-size FBXs.
-            mesh.localPosition = new Vector3(0f, -0.025f,
-                incoming.Spec.presentationLengthMetres * 0.22f) -
-                combinedBounds.center * scale;
+            Vector3 bodyCenter = new Vector3(0f, -0.025f,
+                incoming.Spec.presentationLengthMetres * 0.22f);
+            mesh.localPosition = bodyCenter - combinedBounds.center * scale;
 
             var next = root.AddComponent<AarisEquippedGun>();
             next.Configure(incoming);
@@ -602,13 +586,12 @@ namespace Aaris.MapReview
                 return false;
             }
 
-            // The visible child was uniformly scaled and translated above.
-            // Its exact root-local AABB is known without a stale Renderer.bounds
-            // read. Cache the two sling envelopes before exposing the gun.
-            CacheBackWeaponFit(root.transform, new Bounds(
-                new Vector3(0f, -0.025f,
-                    incoming.Spec.presentationLengthMetres * 0.22f),
-                combinedBounds.size * scale));
+            // Scale and translate the measured envelopes together. Optics
+            // only enlarge the visual sling envelope and keep the stock anchor.
+            var bodyBounds = new Bounds(bodyCenter, combinedBounds.size * scale);
+            var slingBounds = new Bounds(mesh.localPosition + visualBounds.center * scale,
+                visualBounds.size * scale);
+            CacheBackWeaponFit(root.transform, slingBounds, bodyBounds);
 
             // Commit only after the new visible FBX and weapon state are valid.
             // First replacement fills the spare/back slot without losing ammo.
@@ -808,16 +791,21 @@ namespace Aaris.MapReview
             return new Bounds(rotation * source.center, rotatedExtents * 2f);
         }
 
-        private void CacheBackWeaponFit(Transform item, Bounds localBounds)
+        private void CacheBackWeaponFit(Transform item, Bounds visualBounds,
+            Bounds bodyBounds)
         {
+            Vector3 stockPoint = bodyBounds.center +
+                Vector3.back * bodyBounds.extents.z;
+            Vector3 stockFromVisualCentre = stockPoint - visualBounds.center;
             backWeaponFits[item] = new BackWeaponFit
             {
-                right = RotatedBackBounds(localBounds, RightSling),
-                left = RotatedBackBounds(localBounds, LeftSling),
-                // Rear end of the measured barrel axis, relative to the
-                // rotated envelope centre; all imported firearms use +Z muzzle.
-                rightStockX = (RightSling * (Vector3.back * localBounds.extents.z)).x,
-                leftStockX = (LeftSling * (Vector3.back * localBounds.extents.z)).x
+                right = RotatedBackBounds(visualBounds, RightSling),
+                left = RotatedBackBounds(visualBounds, LeftSling),
+                // PlaceOnBack subtracts the visual envelope centre. Express the
+                // original body stock point relative to that same centre so an
+                // optic cannot shift the stock's shoulder anchor.
+                rightStockX = (RightSling * stockFromVisualCentre).x,
+                leftStockX = (LeftSling * stockFromVisualCentre).x
             };
         }
 
@@ -968,9 +956,10 @@ namespace Aaris.MapReview
                 AarisEquippedGun gun = item == stowedRoot ? stowed : equipped;
                 float length = gun != null && gun.Spec != null ?
                     gun.Spec.presentationLengthMetres * gun.Spec.handScale : .91f;
-                CacheBackWeaponFit(item, new Bounds(
+                var fallbackBounds = new Bounds(
                     new Vector3(0f, -.025f, length * .22f),
-                    new Vector3(.09f, .25f, length)));
+                    new Vector3(.09f, .25f, length));
+                CacheBackWeaponFit(item, fallbackBounds, fallbackBounds);
                 fit = backWeaponFits[item];
             }
             Bounds envelope = rightShoulder ? fit.right : fit.left;
@@ -1476,10 +1465,14 @@ namespace Aaris.MapReview
             FitTriggerGripToArmReach();
             // A pistol is supported around the trigger hand, not at a rifle's
             // fore-end beyond its muzzle. The same stance-aware arm solve runs.
-            float foregrip = equipped.Spec.category == "Pistol" ? -0.025f :
+            bool pistolGrip = equipped.Spec.category == "Pistol";
+            float foregrip = pistolGrip ? -0.025f :
                 Mathf.Clamp(equipped.Spec.presentationLengthMetres * 0.40f, 0.22f, 0.48f);
-            foregrip = ReachableSupportGripZ(
-                leftUpperArm, leftForearm, leftHand, weaponRoot, foregrip);
+            // The rifle rail starts in front of the receiver. Applying that
+            // minimum to a pistol moves its support palm beyond the muzzle.
+            if (!pistolGrip)
+                foregrip = ReachableSupportGripZ(
+                    leftUpperArm, leftForearm, leftHand, weaponRoot, foregrip);
             KeepProneGripsAboveSupport(foregrip);
             Vector3 supportPoint = Vector3.zero, supportNormal = Vector3.zero;
             bool supportedProne = combat != null && capsule != null && capsule.enabled &&

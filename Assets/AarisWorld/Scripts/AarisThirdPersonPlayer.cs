@@ -80,6 +80,11 @@ namespace Aaris.MapReview
         private int originalPlayerVisualMask;
         private bool playerVisualsHiddenForCamera;
         private float weaponAimFov = -1f;
+        private float weaponCameraBlend;
+        private const float HipShoulderOffset = 0.30f;
+        private const float AdsShoulderOffset = 0.60f;
+        private const float AdsFollowDistance = 2.2f;
+        private const float CameraAimReferenceDistance = 40f;
         // Camera recoil is a transient presentation offset, not a permanent
         // mutation of the player's base aim. Automatic fire can accumulate
         // climb while the same spring settles smoothly between bursts.
@@ -879,10 +884,14 @@ namespace Aaris.MapReview
             // nearest contact is only a few centimetres from the pivot.
             // Zero is safe: the near-clip player layer already hides itself.
             Vector3 direction = delta / length;
+            // Test through the padding ahead of the smoothed point. If the
+            // hit is just past that point but inside the gap, omitting it lets
+            // the spring advance and then snap back on alternating frames.
+            const float wallGap = 0.08f;
             if (!Physics.SphereCast(pivot, 0.18f, direction, out RaycastHit hit,
-                length, WorldMask, QueryTriggerInteraction.Ignore))
+                length + wallGap, WorldMask, QueryTriggerInteraction.Ignore))
                 return target;
-            float allowed = Mathf.Clamp(hit.distance - 0.08f, 0f, length);
+            float allowed = Mathf.Clamp(hit.distance - wallGap, 0f, length);
             return pivot + direction * allowed;
         }
         // Prone/crouched cameras can be forced inside the player's own mesh by
@@ -892,8 +901,12 @@ namespace Aaris.MapReview
         private void UpdatePlayerNearClipVisibility(Vector3 pivot, Vector3 cameraPosition)
         {
             if (followCamera == null || originalPlayerVisualMask == 0) return;
-            // Hysteresis prevents rapid mesh flicker when brushing a wall.
-            float boundary = playerVisualsHiddenForCamera ? 1.25f : 0.85f;
+            // A magnified shoulder view sees the coat sooner than the wide
+            // view. Keep the optical opening clear when cover compresses it.
+            bool magnifiedAds = weaponAimFov > 0f && weaponAimFov <= 35f;
+            float hideDistance = magnifiedAds ? 1.15f : 0.85f;
+            float restoreDistance = magnifiedAds ? 1.35f : 1.25f;
+            float boundary = playerVisualsHiddenForCamera ? restoreDistance : hideDistance;
             bool hide = (cameraPosition - pivot).sqrMagnitude < boundary * boundary;
             if (hide == playerVisualsHiddenForCamera) return;
             int mask = followCamera.cullingMask;
@@ -921,6 +934,7 @@ namespace Aaris.MapReview
             // Update is disabled and reactivate after control returns.
             ClearInput();
             RestorePlayerCameraVisibility();
+            weaponCameraBlend = 0f;
         }
 
         private void PlaceCamera(bool instant)
@@ -981,7 +995,27 @@ namespace Aaris.MapReview
                 minLookPitch, maxLookPitch);
             float cameraYaw = yaw + recoilYawOffset;
             Quaternion orbit = Quaternion.Euler(cameraPitch, cameraYaw, 0f);
-            Vector3 wanted = pivot - orbit * Vector3.forward * followDistance + orbit * Vector3.right * 0.30f;
+            // ADS changes the shoulder framing as well as its existing FOV.
+            // Use the explicit aim state: the shotgun's no-scope ADS keeps
+            // the normal FOV, but still needs a clear view beside the body.
+            float targetCameraBlend = weaponAimFov > 0f ? 1f : 0f;
+            weaponCameraBlend = instant ? targetCameraBlend : Mathf.Lerp(
+                weaponCameraBlend, targetCameraBlend, 1f - Mathf.Exp(-12f * recoilDt));
+            if (Mathf.Abs(weaponCameraBlend - targetCameraBlend) < 0.0005f)
+                weaponCameraBlend = targetCameraBlend;
+            float distance = Mathf.Lerp(followDistance,
+                Mathf.Min(followDistance, AdsFollowDistance), weaponCameraBlend);
+            float shoulderOffset = Mathf.Lerp(HipShoulderOffset,
+                AdsShoulderOffset, weaponCameraBlend);
+            Vector3 shoulder = pivot + orbit * Vector3.right * shoulderOffset;
+            Vector3 wanted = shoulder - orbit * Vector3.forward * distance;
+            // The old half-metre look target converged through the player's
+            // back. Share one shoulder origin for position and distant focus
+            // in both hip-fire and ADS, leaving the centre reticle forward.
+            // This remains the sole third-person aim camera; no extra render
+            // target, FPP mode or change to camera/muzzle hit checks is added.
+            Vector3 aimReference = shoulder +
+                orbit * Vector3.forward * CameraAimReferenceDistance;
             // The follow spring must not integrate a whole multi-second Android
             // app hitch in one rendered frame. Use the same bounded delta as
             // stance/character presentation; instant camera handoffs still
@@ -997,7 +1031,8 @@ namespace Aaris.MapReview
             if ((next - preCollision).sqrMagnitude > 0.00000001f)
                 cameraVelocity = Vector3.zero;
             UpdatePlayerNearClipVisibility(pivot, next);
-            followCamera.transform.SetPositionAndRotation(next, Quaternion.LookRotation(pivot + orbit * Vector3.forward * 0.5f - next));
+            followCamera.transform.SetPositionAndRotation(next,
+                Quaternion.LookRotation(aimReference - next, Vector3.up));
         }
         private void LateUpdate() { PlaceCamera(false); }
 
@@ -1047,6 +1082,7 @@ namespace Aaris.MapReview
             cameraVelocity = Vector3.zero;
             if (followCamera != null) followCamera.fieldOfView = normalCameraFov;
             weaponAimFov = -1f;
+            weaponCameraBlend = 0f;
             recoilPitchOffset = recoilYawOffset = 0f;
             lastMouse = Input.mousePosition;
             PlaceCamera(true);
@@ -1060,6 +1096,7 @@ namespace Aaris.MapReview
         public void PrepareVehicleCameraHandoff()
         {
             weaponAimFov = -1f;
+            weaponCameraBlend = 0f;
             if (followCamera != null &&
                 !Mathf.Approximately(followCamera.fieldOfView, normalCameraFov))
                 followCamera.fieldOfView = normalCameraFov;
@@ -1109,6 +1146,7 @@ namespace Aaris.MapReview
             lastLandingImpactSpeed = 0f;
             if (followCamera != null) followCamera.fieldOfView = normalCameraFov;
             weaponAimFov = -1f;
+            weaponCameraBlend = 0f;
             cameraVelocity = Vector3.zero;
             ClearInput(); PlaceCamera(true);
         }

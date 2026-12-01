@@ -38,7 +38,7 @@ class GunPbrImport(unittest.TestCase):
                    "skinned.sharedMesh.vertexCount <= 0",
                    "meshFilter.sharedMesh.vertexCount <= 0",
                    "renderer is MeshRenderer",
-                   "return found && bounds.size.sqrMagnitude > 0.000001f;"):
+                   "return bounds.size.sqrMagnitude > 0.000001f;"):
    self.assertIn(required,source)
   for forbidden in ("renderer.bounds", "GetComponentsInChildren", "new Material("):
    self.assertNotIn(forbidden,source)

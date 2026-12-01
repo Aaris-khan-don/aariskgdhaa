@@ -1,16 +1,28 @@
 import unittest
 from pathlib import Path
 SRC=(Path(__file__).resolve().parents[2]/"Assets/AarisWorld/Scripts/AarisThirdPersonPlayer.cs").read_text()
-def safe(length,hit):return length if hit is None else max(0,min(length,hit-.08))
+def safe(length, hit):
+    wall_gap = 0.08
+    if hit is None or hit > length + wall_gap:
+        return length
+    return max(0, min(length, hit - wall_gap))
 class CameraCollision(unittest.TestCase):
  def test_close_wall_no_overshoot(self):
   for hit in [0,.02,.06,.08,.1,.2,.5,1.5,2.5]:
    d=safe(2.5,hit);self.assertTrue(0<=d<=hit)
   self.assertEqual(safe(2.5,.02),0)
   self.assertAlmostEqual(safe(2.5,.2),.12)
+ def test_point_inside_the_wall_gap_is_held_at_the_padding_boundary(self):
+  hit = 1.6
+  for proposed in (1.52, 1.55, 1.59, 1.61):
+   self.assertAlmostEqual(safe(proposed, hit), 1.52)
+  self.assertAlmostEqual(safe(1.4, hit), 1.4)
  def test_source_and_no_extra_physics(self):
   method=SRC.split("private Vector3 ObstructionSafe(",1)[1].split("private void UpdatePlayerNearClipVisibility(",1)[0]
-  self.assertIn("Mathf.Clamp(hit.distance - 0.08f, 0f, length)",method)
+  self.assertIn("const float wallGap = 0.08f;", method)
+  self.assertIn("length + wallGap, WorldMask", method)
+  self.assertIn("Mathf.Clamp(hit.distance - wallGap, 0f, length)", method)
+  self.assertEqual(method.count("Physics.SphereCast("), 1)
   self.assertNotIn("Mathf.Max(0.12f",method)
   camera=SRC.split("private void PlaceCamera(bool instant)",1)[1].split("private void LateUpdate()",1)[0]
   self.assertIn("next = ObstructionSafe(pivot, next);",camera)
@@ -19,4 +31,10 @@ class CameraCollision(unittest.TestCase):
   self.assertIn("if ((next - preCollision).sqrMagnitude > 0.00000001f)",camera)
   self.assertIn("cameraVelocity = Vector3.zero;",camera)
   self.assertEqual(camera.count("ObstructionSafe("),1)
+ def test_magnified_scope_clears_the_near_shoulder_at_one_metre(self):
+  culling=SRC.split("private void UpdatePlayerNearClipVisibility(",1)[1].split("private void RestorePlayerCameraVisibility()",1)[0]
+  self.assertIn("weaponAimFov > 0f && weaponAimFov <= 35f",culling)
+  self.assertIn("magnifiedAds ? 1.15f : 0.85f",culling)
+  self.assertIn("magnifiedAds ? 1.35f : 1.25f",culling)
+  self.assertIn("playerVisualsHiddenForCamera ? restoreDistance : hideDistance",culling)
 if __name__=="__main__":unittest.main()

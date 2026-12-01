@@ -374,8 +374,9 @@ namespace Aaris.MapReview
             var healButton = medButton.AddComponent<Button>();
             healButton.targetGraphic = medButton.GetComponent<Image>();
             healButton.onClick.AddListener(StartHealing);
-            helmetText = CreateAction("Helmet durability", new Vector2(1f, 0.45f),
-                new Vector2(-436f, 0f), new Color(0.80f, 0.87f, 0.95f, 1f),
+            // Keep status outside the central 2x/4x aiming ring, below health.
+            helmetText = CreateAction("Helmet durability", new Vector2(0f, 1f),
+                new Vector2(64f, -164f), new Color(0.80f, 0.87f, 0.95f, 1f),
                 out GameObject helmetIndicator);
             // Status-only indicator must not intercept right-thumb aiming.
             helmetIndicator.GetComponent<Image>().raycastTarget = false;

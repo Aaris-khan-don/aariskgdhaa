@@ -61,7 +61,9 @@ def audit():
     assert "combinedBounds.center * scale;" in inventory
     assert "renderer.bounds.size" not in inventory
     assert "internal static class AarisWeaponMeshBounds" in pickup
-    assert "renderer.transform.TransformPoint(local)" in pickup
+    assert pickup.count("AarisWeaponMeshBounds.TryMeasure(transform,") == 1
+    assert "worldToRoot * renderer.transform.localToWorldMatrix" in pickup
+    assert "toRoot.MultiplyPoint3x4(local)" in pickup
     assert "combat.Equip(fistMode ? null : equipped)" in inventory and "combat.SetFireHeld(false)" in inventory
     assert "public bool TryRemove(out AarisWeaponState removed)" in inventory
     assert "Configure(AarisWeaponState state)" in gun

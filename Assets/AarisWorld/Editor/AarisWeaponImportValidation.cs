@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine.SceneManagement;
 using UnityEngine;
 
 namespace Aaris.MapReview.Editor
@@ -19,7 +21,9 @@ namespace Aaris.MapReview.Editor
         // so this repeats the real pickup/equip corner measurement in Unity.
         private static void ValidateVisibleScale(AarisWeaponSpec spec, GameObject prefab)
         {
+            var preview = EditorSceneManager.NewPreviewScene();
             var auditRoot = new GameObject("Aaris_Weapon_Scale_Audit_Temporary");
+            SceneManager.MoveGameObjectToScene(auditRoot, preview);
             try
             {
                 var instance = UnityEngine.Object.Instantiate(
@@ -102,12 +106,34 @@ namespace Aaris.MapReview.Editor
             finally
             {
                 UnityEngine.Object.DestroyImmediate(auditRoot);
+                if (preview.IsValid()) EditorSceneManager.ClosePreviewScene(preview);
             }
         }
+        private static int TriangleCount(Mesh mesh)
+        {
+            long indices = 0;
+            for (int submesh = 0; submesh < mesh.subMeshCount; submesh++)
+            {
+                if (mesh.GetTopology(submesh) != UnityEngine.MeshTopology.Triangles)
+                    throw new InvalidOperationException("Weapon has non-triangle topology: " + mesh.name);
+                indices += mesh.GetIndexCount(submesh);
+            }
+            if (indices % 3 != 0 || indices / 3 > int.MaxValue)
+                throw new InvalidOperationException("Invalid weapon index count: " + mesh.name);
+            return (int)(indices / 3);
+        }
+
         [MenuItem("Aaris/Validate Offline Weapons and Loot")]
         public static void Run()
         {
             AarisExplorerBuild.ValidateSavedScene();
+            ValidateWeaponAssets();
+        }
+
+        // Focused asset gate for an art bake. Run() retains the complete map
+        // validation; this entry does not certify world LODs or an Android build.
+        public static void ValidateWeaponAssets()
+        {
             var json = Resources.Load<TextAsset>("AarisWeapons/weapon_catalog");
             if (json == null) throw new InvalidOperationException("Missing active catalog.");
             var parsed = JsonUtility.FromJson<LiveCatalog>(json.text);
@@ -117,6 +143,7 @@ namespace Aaris.MapReview.Editor
             int triangles = 0;
             var seenIds = new HashSet<string>(StringComparer.Ordinal);
             var importedModels = new HashSet<string>(StringComparer.Ordinal);
+            var uniqueMeshes = new HashSet<Mesh>();
             foreach (var spec in specs)
             {
                 if (spec == null || !spec.Valid)
@@ -124,8 +151,8 @@ namespace Aaris.MapReview.Editor
                 if (!seenIds.Add(spec.id))
                     throw new InvalidOperationException("Duplicate live weapon ID: " + spec.id);
                 string name = spec.id;
-                var model = Resources.Load<GameObject>(spec.modelResource);
-                string path = model != null ? AssetDatabase.GetAssetPath(model) : spec.modelResource;
+                var model = Resources.Load<GameObject>(spec.VisualResource);
+                string path = model != null ? AssetDatabase.GetAssetPath(model) : spec.VisualResource;
                 if (model == null)
                     throw new InvalidOperationException("Missing Unity imported model: " + path);
                 var importer = AssetImporter.GetAtPath(path) as ModelImporter;
@@ -142,25 +169,28 @@ namespace Aaris.MapReview.Editor
                 foreach (var filter in meshFilters)
                 {
                     if (filter.sharedMesh == null) continue;
-                    thisModel += filter.sharedMesh.triangles.Length / 3;
+                    thisModel += TriangleCount(filter.sharedMesh);
+                    if (uniqueMeshes.Add(filter.sharedMesh)) triangles += TriangleCount(filter.sharedMesh);
                 }
                 // The licensed source FBXs are rigged and some use ONLY
                 // skinned meshes; checking MeshFilter alone wrongly fails.
                 foreach (var skinned in skinRenderers)
                 {
                     if (skinned.sharedMesh == null) continue;
-                    thisModel += skinned.sharedMesh.triangles.Length / 3;
+                    thisModel += TriangleCount(skinned.sharedMesh);
+                    if (uniqueMeshes.Add(skinned.sharedMesh)) triangles += TriangleCount(skinned.sharedMesh);
                 }
                 if (thisModel < 8 || thisModel > 180000)
                     throw new InvalidOperationException("Invalid phone mesh triangle count " +
                         thisModel + ": " + path);
-                // DMR and Battle Rifle share one mesh; don't double-count GPU geometry.
-                if (importedModels.Add(spec.modelResource)) triangles += thisModel;
+                // DMR can reuse geometry through its own presentation prefab.
+                // Count resource references separately from unique meshes.
+                importedModels.Add(spec.VisualResource);
                 ValidateVisibleScale(spec, model);
-                string resourcePath = spec.modelResource;
+                string resourcePath = spec.VisualResource;
                 if (Resources.Load<GameObject>(resourcePath) == null)
                     throw new InvalidOperationException("Resources.Load failed: " + resourcePath);
-                Debug.Log("AARIS_WEAPON_IMPORT: " + name + ", " + thisModel + " triangles, Active gameplay model GUID stable.");
+                Debug.Log("AARIS_WEAPON_IMPORT: " + name + ", " + thisModel + " triangles, Active gameplay model/prefab imported.");
             }
             if (importedModels.Count < 5)
                 throw new InvalidOperationException("Active catalog has fewer than five distinct imported models.");
@@ -183,8 +213,8 @@ namespace Aaris.MapReview.Editor
             if (loot == null || !loot.text.Contains("\"schema\": 1"))
                 throw new InvalidOperationException("Missing baked 2km loot candidate data.");
             Debug.Log("AARIS_WEAPON_IMPORT_PASS: " + specs.Length +
-                " weapon variants across " + importedModels.Count + " distinct FBX/OBJ models; " +
-                triangles + " unique-model triangles; offline catalog + authored loot + player scripts.");
+                " weapon variants across " + importedModels.Count + " distinct model/prefab resources; " +
+                triangles + " unique-mesh triangles; offline catalog + authored loot + player scripts.");
             Debug.Log("PLAYMODE_QA_REQUIRED: test hand rig, scope FOV, prone muzzle, ammo, " +
                 "indoor accessible floor, native tree cover, fire audio/materials and Android FPS.");
         }
