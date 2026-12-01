@@ -12,7 +12,7 @@ namespace Aaris.MapReview.Editor
             CaseMark, RedPolymer, Graphite, Gunmetal,
             RedRib, Rubber, OliveFabric, OliveShell,
             Hem, CrateMark, OliveSteel, Latch,
-            AmberStencil
+            AmberStencil, TanCordura, Webbing, ColdResin
         }
 
         private sealed class Builder
@@ -20,12 +20,13 @@ namespace Aaris.MapReview.Editor
             private readonly List<Vector3> vertices = new List<Vector3>(2048);
             private readonly List<Vector2> uv = new List<Vector2>(2048);
             private readonly List<int> indices = new List<int>(3072);
+            internal Vector3 Origin;
 
             private void Vertex(Vector3 position, Tile tile, float u, float v)
             {
                 const float padding = 8f / 128f;
                 int cell = (int)tile;
-                vertices.Add(position);
+                vertices.Add(position + Origin);
                 uv.Add(new Vector2(
                     (cell % 4 + Mathf.Lerp(padding, 1f - padding, u)) * .25f,
                     (cell / 4 + Mathf.Lerp(padding, 1f - padding, v)) * .25f));
@@ -100,9 +101,8 @@ namespace Aaris.MapReview.Editor
                 }
             }
 
-            internal void HelmetProfile(Vector3[] rings, Tile tile)
+            internal void Profile(Vector3[] rings, Tile tile, int segments = 28, bool horizontal = false)
             {
-                const int segments = 28;
                 int start = vertices.Count;
                 for (int r = 0; r < rings.Length; r++)
                 {
@@ -113,7 +113,8 @@ namespace Aaris.MapReview.Editor
                         float angle = u * Mathf.PI * 2f;
                         float x = Mathf.Cos(angle) * ring.x;
                         float z = Mathf.Sin(angle) * ring.z;
-                        Vertex(new Vector3(x, ring.y, z), tile, u, r / (float)(rings.Length - 1));
+                        Vector3 position = horizontal ? new Vector3(x, -z, ring.y) : new Vector3(x, ring.y, z);
+                        Vertex(position, tile, u, r / (float)(rings.Length - 1));
                     }
                 }
                 for (int r = 0; r + 1 < rings.Length; r++)
@@ -124,6 +125,64 @@ namespace Aaris.MapReview.Editor
                     Triangle(a, b, b + 1);
                     Triangle(a, b + 1, a + 1);
                 }
+            }
+
+            internal void SoftShell(Vector3[] centers, Vector2[] radii, Tile tile)
+            {
+                const int segments = 16;
+                int first = vertices.Count;
+                for (int row = 0; row < centers.Length; row++)
+                {
+                    for (int i = 0; i <= segments; i++)
+                    {
+                        float u = i / (float)segments;
+                        float angle = u * Mathf.PI * 2f;
+                        float x = Mathf.Cos(angle), z = Mathf.Sin(angle);
+                        x = Mathf.Sign(x) * Mathf.Pow(Mathf.Abs(x), .58f);
+                        z = Mathf.Sign(z) * Mathf.Pow(Mathf.Abs(z), .58f);
+                        Vector3 offset = new Vector3(x * radii[row].x, 0f, z * radii[row].y);
+                        Vertex(centers[row] + offset, tile, u, row / (float)(centers.Length - 1));
+                    }
+                }
+                for (int row = 0; row < centers.Length - 1; row++)
+                for (int i = 0; i < segments; i++)
+                {
+                    int a = first + row * (segments + 1) + i;
+                    int b = a + segments + 1;
+                    Triangle(a, b, b + 1);
+                    Triangle(a, b + 1, a + 1);
+                }
+                int lid = first + (centers.Length - 1) * (segments + 1);
+                for (int i = 1; i < segments - 1; i++)
+                {
+                    Triangle(first, first + i, first + i + 1);
+                    Triangle(lid, lid + i + 1, lid + i);
+                }
+            }
+
+            internal void Strap(float x, Vector2[] path, float width, float depth, Tile tile)
+            {
+                var corners = new Vector3[path.Length, 4];
+                for (int i = 0; i < path.Length; i++)
+                {
+                    Vector2 direction = (path[Mathf.Min(i + 1, path.Length - 1)] -
+                        path[Mathf.Max(0, i - 1)]).normalized;
+                    Vector2 side = new Vector2(-direction.y, direction.x) * (depth * .5f);
+                    Vector2 a = path[i] + side, b = path[i] - side;
+                    corners[i, 0] = new Vector3(x - width * .5f, a.x, a.y);
+                    corners[i, 1] = new Vector3(x + width * .5f, a.x, a.y);
+                    corners[i, 2] = new Vector3(x + width * .5f, b.x, b.y);
+                    corners[i, 3] = new Vector3(x - width * .5f, b.x, b.y);
+                }
+                for (int i = 0; i < path.Length - 1; i++)
+                for (int j = 0; j < 4; j++)
+                {
+                    int next = (j + 1) % 4;
+                    Face(corners[i, j], corners[i, next], corners[i + 1, next], corners[i + 1, j], tile);
+                }
+                int end = path.Length - 1;
+                Face(corners[0, 3], corners[0, 2], corners[0, 1], corners[0, 0], tile);
+                Face(corners[end, 0], corners[end, 1], corners[end, 2], corners[end, 3], tile);
             }
 
             internal Mesh Finish(string name)
@@ -161,13 +220,19 @@ namespace Aaris.MapReview.Editor
         private static Mesh Helmet()
         {
             var b = new Builder();
-            b.HelmetProfile(new[]
+            AppendHelmet(b);
+            return b.Finish("Tactical high-cut ballistic helmet");
+        }
+
+        private static void AppendHelmet(Builder b)
+        {
+            b.Profile(new[]
             {
                 new Vector3(.148f, .025f, .133f), new Vector3(.153f, .058f, .136f),
                 new Vector3(.142f, .102f, .131f), new Vector3(.113f, .150f, .106f),
                 new Vector3(.062f, .177f, .062f), new Vector3(.001f, .188f, .001f)
             }, Tile.OliveFabric);
-            b.HelmetProfile(new[]
+            b.Profile(new[]
             {
                 new Vector3(.132f, 0f, .123f), new Vector3(.147f, .011f, .131f),
                 new Vector3(.150f, .027f, .135f)
@@ -184,7 +249,6 @@ namespace Aaris.MapReview.Editor
                 b.Box(new Vector3(side * .138f, .031f, .085f),
                     new Vector3(.020f, .022f, .028f), .004f, Tile.Hem);
             }
-            return b.Finish("Tactical high-cut ballistic helmet");
         }
 
         private static Mesh Crate()
@@ -206,14 +270,134 @@ namespace Aaris.MapReview.Editor
             return b.Finish("Stamped ammunition transport case");
         }
 
+        private static Mesh Backpack()
+        {
+            var b = new Builder();
+            // The bag rests on its padded back. Filled fabric bulges
+            // between its side zipper, expansion straps, and front pocket.
+            b.SoftShell(new[]
+            {
+                new Vector3(.008f, .001f, .009f), new Vector3(0f, .038f, .006f),
+                new Vector3(-.007f, .101f, .004f), new Vector3(-.014f, .156f, .014f),
+                new Vector3(-.021f, .186f, .028f), new Vector3(-.030f, .202f, .049f)
+            }, new[]
+            {
+                new Vector2(.127f, .192f), new Vector2(.189f, .244f),
+                new Vector2(.203f, .267f), new Vector2(.175f, .256f),
+                new Vector2(.139f, .202f), new Vector2(.083f, .127f)
+            }, Tile.TanCordura);
+            b.Box(new Vector3(-.009f, .155f, .159f), new Vector3(.278f, .098f, .172f), .044f, Tile.OliveFabric);
+            b.Box(new Vector3(-.016f, .195f, .134f), new Vector3(.225f, .016f, .117f), .007f, Tile.Hem);
+            b.Box(new Vector3(.023f, .206f, .063f), new Vector3(.083f, .014f, .075f), .005f, Tile.Hem, Tile.CaseMark);
+
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float x = side * .084f;
+                b.Strap(x, new[]
+                {
+                    new Vector2(.087f, -.161f), new Vector2(.113f, -.233f),
+                    new Vector2(.103f, -.287f), new Vector2(.067f, -.322f),
+                    new Vector2(.028f, -.285f), new Vector2(.018f, -.181f)
+                }, .037f, .009f, Tile.Webbing);
+                b.Box(new Vector3(x, .110f, -.261f), new Vector3(.047f, .020f, .040f), .006f, Tile.Graphite);
+                b.Box(new Vector3(side * .174f, .093f, .080f), new Vector3(.019f, .022f, .244f), .008f, Tile.Hem);
+            }
+            b.Box(new Vector3(0f, .056f, -.319f), new Vector3(.106f, .026f, .023f), .009f, Tile.Webbing);
+            b.Box(new Vector3(.179f, .111f, -.006f), new Vector3(.027f, .014f, .040f), .004f, Tile.Gunmetal);
+            return b.Finish("Cordura medical backpack");
+        }
+
+        private static Mesh VestKit()
+        {
+            var b = new Builder();
+            // The chest plate ends below two separate padded shoulders,
+            // leaving an open neck and readable arm cutouts on the floor.
+            b.Box(new Vector3(-.205f, .036f, -.030f), new Vector3(.368f, .070f, .310f), .028f, Tile.Webbing);
+            b.Box(new Vector3(-.208f, .074f, -.056f), new Vector3(.324f, .090f, .287f), .027f, Tile.OliveFabric);
+            b.Box(new Vector3(-.209f, .124f, .020f), new Vector3(.243f, .025f, .081f), .011f, Tile.TanCordura);
+            for (int i = 0; i < 3; i++)
+            {
+                float x = -.313f + i * .102f;
+                b.Box(new Vector3(x, .132f, -.103f), new Vector3(.079f, .078f, .135f), .015f, Tile.TanCordura);
+                b.Box(new Vector3(x, .173f, -.062f), new Vector3(.077f, .021f, .046f), .006f, Tile.Webbing);
+                b.Box(new Vector3(x, .175f, -.089f), new Vector3(.032f, .023f, .029f), .006f, Tile.Graphite);
+            }
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float x = -.208f + side * .132f;
+                b.Strap(x, new[]
+                {
+                    new Vector2(.053f, .060f), new Vector2(.103f, .133f),
+                    new Vector2(.101f, .222f), new Vector2(.049f, .251f),
+                    new Vector2(.018f, .169f), new Vector2(.020f, .103f)
+                }, .064f, .018f, Tile.Webbing);
+                b.Box(new Vector3(x, .105f, .174f), new Vector3(.065f, .031f, .048f), .009f, Tile.Graphite);
+                b.Box(new Vector3(-.208f + side * .171f, .033f, -.075f), new Vector3(.090f, .052f, .120f), .017f, Tile.Webbing);
+            }
+            b.Box(new Vector3(-.205f, .139f, .035f), new Vector3(.090f, .012f, .040f), .003f, Tile.Graphite, Tile.AmberStencil);
+            // This protection pickup includes the helmet it awards.
+            b.Origin = new Vector3(.211f, .002f, .010f);
+            AppendHelmet(b);
+            return b.Finish("Plate carrier and helmet kit");
+        }
+
+        private static Mesh GlooCanister()
+        {
+            var b = new Builder { Origin = new Vector3(0f, .070f, 0f) };
+            b.Profile(new[]
+            {
+                new Vector3(.046f, -.140f, .046f), new Vector3(.063f, -.116f, .063f),
+                new Vector3(.063f, .112f, .063f), new Vector3(.050f, .133f, .050f)
+            }, Tile.ColdResin, 18, true);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float z = side < 0 ? -.123f : .122f;
+                b.Profile(new[]
+                {
+                    new Vector3(.0002f, z - .027f, .0002f), new Vector3(.065f, z - .022f, .065f),
+                    new Vector3(.070f, z - .014f, .070f), new Vector3(.070f, z + .013f, .070f),
+                    new Vector3(.066f, z + .020f, .066f), new Vector3(.0002f, z + .023f, .0002f)
+                }, Tile.Graphite, 18, true);
+                b.Box(new Vector3(side * .040f, .045f, .002f), new Vector3(.028f, .018f, .183f), .005f, Tile.Gunmetal);
+            }
+            b.Box(new Vector3(0f, .063f, .001f), new Vector3(.065f, .010f, .099f), .004f, Tile.ColdResin, Tile.AmberStencil);
+            b.Box(new Vector3(0f, .036f, .157f), new Vector3(.059f, .029f, .043f), .008f, Tile.Latch);
+            return b.Finish("Frosted Gloo charge canister");
+        }
+
+        private static Mesh FragPickup()
+        {
+            var b = new Builder { Origin = new Vector3(0f, .063f, 0f) };
+            b.Profile(new[]
+            {
+                new Vector3(.001f, -.091f, .001f), new Vector3(.033f, -.088f, .033f),
+                new Vector3(.052f, -.069f, .052f), new Vector3(.061f, -.042f, .061f),
+                new Vector3(.062f, -.017f, .062f), new Vector3(.058f, .010f, .058f),
+                new Vector3(.046f, .032f, .046f), new Vector3(.027f, .045f, .027f)
+            }, Tile.OliveSteel, 20, true);
+            b.Box(new Vector3(0f, .005f, .055f), new Vector3(.063f, .054f, .047f), .012f, Tile.Gunmetal);
+            b.Box(new Vector3(.039f, .050f, -.019f), new Vector3(.026f, .013f, .143f), .005f, Tile.Latch);
+            b.Box(new Vector3(0f, .053f, .074f), new Vector3(.070f, .016f, .022f), .005f, Tile.Gunmetal);
+            b.Box(new Vector3(-.018f, .052f, -.036f), new Vector3(.026f, .009f, .062f), .003f, Tile.OliveSteel, Tile.AmberStencil);
+            return b.Finish("Ground fragmentation grenade");
+        }
+
         [MenuItem("Aaris/Art/Bake shared ground supply meshes")]
         public static void Bake()
+        {
+            BakeAssets();
+            if (Application.isBatchMode) EditorApplication.Exit(0);
+        }
+
+        internal static void BakeAssets()
         {
             WriteMesh(Medical(), "AarisLootMedical");
             WriteMesh(Helmet(), "AarisLootHelmet");
             WriteMesh(Crate(), "AarisLootAmmoCrate");
-            AssetDatabase.SaveAssets();
-            if (Application.isBatchMode) EditorApplication.Exit(0);
+            WriteMesh(Backpack(), "AarisLootBackpack");
+            WriteMesh(VestKit(), "AarisLootVestKit");
+            WriteMesh(GlooCanister(), "AarisLootGlooCanister");
+            WriteMesh(FragPickup(), "AarisLootFragPickup");
         }
 
         private static void WriteMesh(Mesh generated, string resourceName)
@@ -223,12 +407,14 @@ namespace Aaris.MapReview.Editor
             if (existing == null)
             {
                 AssetDatabase.CreateAsset(generated, path);
+                AssetDatabase.SaveAssetIfDirty(generated);
             }
             else
             {
                 EditorUtility.CopySerialized(generated, existing);
                 EditorUtility.SetDirty(existing);
                 Object.DestroyImmediate(generated);
+                AssetDatabase.SaveAssetIfDirty(existing);
             }
         }
     }

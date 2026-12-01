@@ -77,17 +77,14 @@ class HierarchyAdmission(unittest.TestCase):
         self.assertIn("out bool deferredByBudget", MEDICAL)
         self.assertIn("deferredByBudget = false;", body)
         self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", body)
-        self.assertEqual(body.count(
-            "AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()"), 2)
-        helmet_pool = body.index("helmetVisualPool.Pop()")
-        helmet_gate = body.index("if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())")
-        med_pool = body.index("medicalVisualPool.Pop()")
-        med_gate = body.rindex("if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())")
-        self.assertLess(helmet_pool, helmet_gate)
-        self.assertLess(med_pool, med_gate)
-        self.assertLess(body.index("Physics.OverlapBoxNonAlloc"), helmet_gate)
-        self.assertLess(helmet_gate, body.index('CreateMedicalVisual(true)'))
-        self.assertLess(med_gate, body.index('CreateMedicalVisual(false)'))
+        self.assertEqual(body.count("AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()"), 1)
+        reuse = body.index("IdleSupply idle = medicalVisualPool[i];")
+        gate = body.index("if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())")
+        spawn = body.index("AarisSupplyGeometry.Create(site.kind)")
+        self.assertLess(body.index("Physics.OverlapBoxNonAlloc"), reuse)
+        self.assertLess(reuse, gate)
+        self.assertLess(gate, spawn)
+        self.assertIn("if (idle.kind != site.kind) continue;", body)
 
     def test_denied_medical_admission_does_not_set_invalid_spot_cooldown(self):
         scan = MEDICAL.split("private void StreamMedicalSites()", 1)[1].split(

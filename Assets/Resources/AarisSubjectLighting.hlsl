@@ -37,13 +37,13 @@ half4 AarisSubjectPBR(InputData inputData, SurfaceData surfaceData)
     // the fill below direct highlights and retain the authored surface maps.
     // Held and ground meshes use the same finish and shader pass.
     half lit = dot(result.rgb, half3(0.2126h, 0.7152h, 0.0722h));
-    half shadow = saturate(1.0h - 5.0h * lit);
+    half shadow = saturate(1.0h - 4.5h * lit);
     half bounceShape = (0.46h + 0.48h * up + 0.20h * rim) * (0.68h + 0.32h * metal);
-    half3 bounce = surfaceData.albedo * (0.11h + 0.13h * up)
-        + half3(0.010h, 0.013h, 0.017h) * bounceShape;
+    half3 bounce = surfaceData.albedo * (0.12h + 0.17h * up)
+        + half3(0.013h, 0.016h, 0.020h) * bounceShape;
     // Use the existing normals and view vector to pick up narrow, pale steel
     // edges. The smoothness and metallic masks keep the grip and stock matte.
-    half edge = rim * rim * metal * smoothness * smoothness;
+    half edge = rim * rim * metal * smoothness * (0.20h + 0.80h * smoothness);
     half3 machinedEdge = half3(0.060h, 0.076h, 0.098h) * edge;
     result.rgb += (fill * 0.31h + bounce * shadow + machinedEdge)
         * headroom * surfaceData.occlusion;

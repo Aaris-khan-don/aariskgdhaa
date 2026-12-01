@@ -38,7 +38,8 @@ namespace Aaris.MapReview.Editor
                 "throw-motor-disabled", "throw-inactive", "throw-cooldown", "throw-empty",
                 "wall-paused", "wall-motor-disabled", "wall-disabled", "wall-inactive",
                 "aim-paused", "aim-motor-disabled", "wall-valid", "start-dead",
-                "finish-dead", "throw-dead"
+                "finish-dead", "throw-dead", "supply-backpack", "supply-carrier",
+                "supply-wall", "supply-frag"
             };
             var report = new StringBuilder("UNITY=" + Application.unityVersion + "\n");
             int failures = 0;
@@ -130,7 +131,11 @@ namespace Aaris.MapReview.Editor
                 if (kind == "throw-empty") Set(hud, "fragGrenades", 0);
 
                 bool passed;
-                if (kind.StartsWith("start-", StringComparison.Ordinal))
+                if (kind.StartsWith("supply-", StringComparison.Ordinal))
+                {
+                    passed = CheckSupply(kind, hud, health, wall);
+                }
+                else if (kind.StartsWith("start-", StringComparison.Ordinal))
                 {
                     Call(hud, "StartHealing");
                     passed = Get<bool>(hud, "healing") == (kind == "start-valid");
@@ -178,6 +183,59 @@ namespace Aaris.MapReview.Editor
                         Object.DestroyImmediate(grenade.gameObject);
                 Object.DestroyImmediate(actor);
                 Time.timeScale = 1f;
+            }
+        }
+        private static bool CheckSupply(string check, AarisOfflineTacticalHUD hud,
+            AarisOfflineHealth health, AarisOfflineGlooWall wall)
+        {
+            Type type = typeof(AarisOfflineTacticalHUD);
+            MethodInfo canReceive = type.GetMethod("CanReceiveSupply", Private);
+            MethodInfo collect = type.GetMethod("CollectSupply", Private);
+            Type kind = canReceive.GetParameters()[0].ParameterType;
+            string name;
+            switch (check)
+            {
+                case "supply-backpack": name = "Backpack"; break;
+                case "supply-carrier": name = "VestKit"; break;
+                case "supply-wall": name = "GlooCanister"; break;
+                default: name = "FragPickup"; break;
+            }
+            switch (name)
+            {
+                case "Backpack": Set(hud, "medkits", 4); break;
+                case "GlooCanister": Set(wall, "carriedWalls", 14); break;
+                case "FragPickup": Set(hud, "fragGrenades", 9); break;
+            }
+
+            Type geometry = type.Assembly.GetType("Aaris.MapReview.AarisSupplyGeometry");
+            var create = geometry.GetMethod("Create", BindingFlags.Static | BindingFlags.NonPublic);
+            object[] args = { Enum.Parse(kind, name) };
+            GameObject item = (GameObject)create.Invoke(null, args);
+            try
+            {
+                Mesh mesh = item != null ? item.GetComponent<MeshFilter>().sharedMesh : null;
+                if (mesh == null || mesh.subMeshCount != 1 || mesh.bounds.min.y < -.001f ||
+                    item.GetComponent<MeshRenderer>().sharedMaterial == null ||
+                    item.GetComponentsInChildren<Collider>().Length > 0)
+                    return false;
+                if (!(bool)canReceive.Invoke(hud, args) || !(bool)collect.Invoke(hud, args))
+                    return false;
+                switch (name)
+                {
+                    case "Backpack":
+                        return Get<int>(hud, "medkits") == 5 && !(bool)canReceive.Invoke(hud, args);
+                    case "VestKit":
+                        return Get<int>(hud, "medkits") == 1 && health.HelmetDurability > 0f &&
+                            !(bool)collect.Invoke(hud, args);
+                    case "GlooCanister":
+                        return wall.Count == 15 && !(bool)canReceive.Invoke(hud, args);
+                    default:
+                        return Get<int>(hud, "fragGrenades") == 10 && !(bool)canReceive.Invoke(hud, args);
+                }
+            }
+            finally
+            {
+                if (item != null) Object.DestroyImmediate(item);
             }
         }
     }
