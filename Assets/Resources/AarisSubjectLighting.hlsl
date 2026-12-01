@@ -5,6 +5,16 @@
 // GI stay intact. No additional texture sample, light, probe or color pass.
 half4 AarisSubjectPBR(InputData inputData, SurfaceData surfaceData)
 {
+#if defined(_AARIS_WEAPON_FINISH)
+    // Coating stays matte. The source normal and metal map mark the smaller
+    // polished and stamped areas that need sharper reflection or cavity depth.
+    half exposed = saturate(surfaceData.metallic * 1.25h)
+        * smoothstep(0.27h, 0.68h, surfaceData.smoothness);
+    half relief = saturate((1.0h - surfaceData.normalTS.z) * 5.0h);
+    surfaceData.albedo *= 0.90h + 0.23h * exposed - 0.12h * relief;
+    surfaceData.smoothness = saturate(surfaceData.smoothness * (0.76h + 0.43h * exposed));
+    surfaceData.occlusion *= 1.0h - 0.20h * relief;
+#endif
     half4 result = UniversalFragmentPBR(inputData, surfaceData);
 #if !defined(_SURFACE_TYPE_TRANSPARENT) && !defined(DEBUG_DISPLAY)
     half rim = 1.0h - saturate(dot(inputData.normalWS, inputData.viewDirectionWS));
@@ -33,19 +43,19 @@ half4 AarisSubjectPBR(InputData inputData, SurfaceData surfaceData)
         + skyLobe + coatLobe + 0.035h * rim);
 #endif
 #if defined(_AARIS_WEAPON_FINISH)
-    // A soft sky bounce exposes dark steel and polymer in shadow. Keep
-    // the fill below direct highlights and retain the authored surface maps.
-    // Held and ground meshes use the same finish and shader pass.
+    // The authored material owns its shade colour. A narrow sky reflection
+    // catches polished steel without washing the wood, paint or polymer grey.
     half lit = dot(result.rgb, half3(0.2126h, 0.7152h, 0.0722h));
-    half shadow = saturate(1.0h - 4.5h * lit);
-    half bounceShape = (0.46h + 0.48h * up + 0.20h * rim) * (0.68h + 0.32h * metal);
-    half3 bounce = surfaceData.albedo * (0.12h + 0.17h * up)
-        + half3(0.013h, 0.016h, 0.020h) * bounceShape;
-    // Use the existing normals and view vector to pick up narrow, pale steel
-    // edges. The smoothness and metallic masks keep the grip and stock matte.
-    half edge = rim * rim * metal * smoothness * (0.20h + 0.80h * smoothness);
-    half3 machinedEdge = half3(0.060h, 0.076h, 0.098h) * edge;
-    result.rgb += (fill * 0.31h + bounce * shadow + machinedEdge)
+    half shadow = saturate(1.0h - 4.8h * lit);
+    half dielectric = 1.0h - metal;
+    half3 bounce = surfaceData.albedo * (0.10h + 0.27h * up + 0.085h * dielectric);
+    bounce += (0.0025h + 0.005h * up) * (0.65h + 0.35h * dielectric);
+    half3 edge = surfaceData.albedo * (0.05h * dielectric * rim);
+#if !defined(_ENVIRONMENTREFLECTIONS_OFF) && !defined(_SPECULARHIGHLIGHTS_OFF)
+    half polished = metal * gloss;
+    edge += sky * polished * (0.026h + 0.195h * horizon + 0.15h * rim * rim);
+#endif
+    result.rgb += (fill * 0.17h + bounce * shadow + edge)
         * headroom * surfaceData.occlusion;
 #else
     result.rgb += fill * headroom * surfaceData.occlusion;

@@ -96,6 +96,18 @@ namespace Aaris.MapReview.Editor
                 indices.Add(Vertex(b, normal, finish));
                 indices.Add(Vertex(c, normal, finish));
             }
+            public void SmoothTriangle(Vector3 a, Vector3 b, Vector3 c,
+                Vector3 na, Vector3 nb, Vector3 nc, int finish)
+            {
+                if (Vector3.Dot(Vector3.Cross(b - a, c - a), na + nb + nc) < 0f)
+                {
+                    (b, c) = (c, b);
+                    (nb, nc) = (nc, nb);
+                }
+                indices.Add(Vertex(a, na, finish));
+                indices.Add(Vertex(b, nb, finish));
+                indices.Add(Vertex(c, nc, finish));
+            }
             public void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d,
                 Vector3 na, Vector3 nb, Vector3 nc, Vector3 nd, int finish)
             {
@@ -467,7 +479,11 @@ namespace Aaris.MapReview.Editor
                 geometry.FlatQuad(faceCentre+a*radius,faceCentre+b*radius,faceCentre+b*innerRadius,faceCentre+a*innerRadius,normal,Edge);
                 geometry.Quad(faceCentre+a*innerRadius,faceCentre+b*innerRadius,
                     insetCentre+b*innerRadius,insetCentre+a*innerRadius,-a,-b,-b,-a,Rubber);
-                geometry.Triangle(insetCentre,insetCentre+a*innerRadius,insetCentre+b*innerRadius,normal,Lens);
+                // A convex optical normal lobe moves the highlight across
+                // the intact lens disk while keeping its rim and index budget.
+                geometry.SmoothTriangle(insetCentre, insetCentre + a * innerRadius,
+                    insetCentre + b * innerRadius, normal, normal + a * .30f,
+                    normal + b * .30f, Lens);
             }
         }
 
@@ -492,12 +508,13 @@ namespace Aaris.MapReview.Editor
         private static Material SavePaletteMaterial()
         {
             Color[] baseColors = { new Color(.060f,.072f,.080f,1f),new Color(.018f,.022f,.025f,1f),
-                new Color(.045f,.105f,.135f,1f),new Color(.095f,.110f,.125f,1f) };
+                new Color(.026f,.070f,.083f,1f),new Color(.095f,.110f,.125f,1f) };
             Color[] metal = { new Color(.62f,0f,0f,.28f),new Color(0f,0f,0f,.20f),
-                new Color(.08f,0f,0f,.72f),new Color(.72f,0f,0f,.38f) };
+                new Color(.06f,0f,0f,.79f),new Color(.72f,0f,0f,.38f) };
             Texture2D baseMap=SavePalette(Folder+"/OpticBasePalette.asset",baseColors,false);
             Texture2D metalMap=SavePalette(Folder+"/OpticMetalSmoothnessPalette.asset",metal,true);
-            Shader shader=Shader.Find("Universal Render Pipeline/Lit");
+            Shader shader = Shader.Find("Aaris/Mobile Subject Lit") ??
+                Shader.Find("Universal Render Pipeline/Lit");
             Require(shader!=null,"URP Lit shader is unavailable.");
             string path=Folder+"/OpaqueOpticPalette.mat";
             Material material=AssetDatabase.LoadAssetAtPath<Material>(path);

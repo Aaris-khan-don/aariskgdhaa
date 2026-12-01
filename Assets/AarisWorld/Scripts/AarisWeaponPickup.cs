@@ -183,10 +183,10 @@ namespace Aaris.MapReview
                 beacon.sharedMaterial = beaconPaint;
                 beacon.positionCount = 2;
                 beacon.SetPosition(0, new Vector3(0f, 0.05f, 0f));
-                beacon.SetPosition(1, new Vector3(0f, 0.26f, 0f));
-                beacon.startWidth = 0.032f;
-                beacon.endWidth = 0.008f;
-                beacon.startColor = new Color(0.65f, 0.82f, 0.89f, 0.50f);
+                beacon.SetPosition(1, new Vector3(0f, 0.33f, 0f));
+                beacon.startWidth = 0.049f;
+                beacon.endWidth = 0.014f;
+                beacon.startColor = new Color(0.55f, 0.82f, 0.96f, 0.67f);
                 beacon.endColor = new Color(0.38f, 0.76f, 0.90f, 0f);
                 beacon.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 beacon.receiveShadows = false;
@@ -198,8 +198,8 @@ namespace Aaris.MapReview
                 Mathf.Abs(index % 9) * 0.05f;
             activePickups.Add(this);
             Vector2 contactSize = new Vector2(
-                Mathf.Max(.20f, visualBounds.size.x * scale + .13f),
-                Mathf.Max(.29f, visualBounds.size.z * scale + .13f));
+                Mathf.Max(.19f, visualBounds.size.x * scale + .08f),
+                Mathf.Max(.28f, visualBounds.size.z * scale + .16f));
             AarisSubjectContacts.Register(transform, contactSize, .14f, 22f);
             return true;
         }
