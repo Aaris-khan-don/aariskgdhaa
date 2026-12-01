@@ -199,16 +199,17 @@ namespace Aaris.MapReview.Editor
                 var sites = Get<System.Collections.IList>(hud, "activeMedicalSites");
                 Type siteType = typeof(AarisOfflineTacticalHUD).GetNestedType("MedicalSite",
                     BindingFlags.NonPublic);
-                Transform nearest = null;
+                Transform nearest = null, alternate = null;
                 foreach (float distance in new[] { 5f, 3f })
                 {
                     var root = new GameObject("Temporary supply candidate");
                     root.transform.SetParent(fixture.transform);
-                    root.transform.position = Origin + Vector3.forward * distance;
+                    root.transform.position = Origin + new Vector3(distance == 5f ? 1.5f : 0f, 0f, distance);
                     object site = Activator.CreateInstance(siteType, true);
                     siteType.GetField("visual").SetValue(site, root);
                     sites.Add(site); // The default supply kind is Medkit.
-                    nearest = root.transform;
+                    if (distance == 5f) alternate = root.transform;
+                    else nearest = root.transform;
                 }
 
                 Call(hud, "RefreshSupplyCue", Origin);
@@ -219,6 +220,13 @@ namespace Aaris.MapReview.Editor
                 var blocker = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 blocker.transform.SetParent(fixture.transform);
                 blocker.transform.position = Origin + new Vector3(0f, .75f, 1.5f);
+                blocker.transform.localScale = new Vector3(.4f, 1f, 1f);
+                Physics.SyncTransforms();
+                Set(hud, "nextSupplyCue", -1f);
+                Call(hud, "RefreshSupplyCue", Origin);
+                if (!cue.enabled || Get<Transform>(hud, "supplyCueTarget") != alternate) return false;
+
+                blocker.transform.localScale = Vector3.one;
                 Physics.SyncTransforms();
                 Set(hud, "nextSupplyCue", -1f);
                 Call(hud, "RefreshSupplyCue", Origin);

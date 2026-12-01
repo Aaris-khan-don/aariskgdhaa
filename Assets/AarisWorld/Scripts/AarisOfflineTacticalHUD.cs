@@ -611,26 +611,40 @@ namespace Aaris.MapReview
                 return;
             }
 
-            MedicalSite nearest = null;
+            MedicalSite nearest = null, alternate = null;
             float bestDistance = SupplyCueRange * SupplyCueRange;
+            float alternateDistance = bestDistance;
             foreach (MedicalSite site in activeMedicalSites)
             {
                 if (site.visual == null || !site.visual.activeInHierarchy ||
                     !CanReceiveSupply(site.kind)) continue;
                 Vector3 origin = site.visual.transform.position;
                 float distance = (origin - playerPosition).sqrMagnitude;
-                if (distance >= bestDistance) continue;
+                if (distance >= alternateDistance) continue;
                 Vector3 point = observer.WorldToViewportPoint(origin + Vector3.up * .4f);
                 if (point.z <= 0f || point.x < .04f || point.x > .96f ||
                     point.y < .04f || point.y > .96f) continue;
-                nearest = site;
-                bestDistance = distance;
+                if (distance < bestDistance)
+                {
+                    alternate = nearest;
+                    alternateDistance = bestDistance;
+                    nearest = site;
+                    bestDistance = distance;
+                }
+                else
+                {
+                    alternate = site;
+                    alternateDistance = distance;
+                }
             }
 
-            // At most one occlusion query and one depth-tested marker. Props
-            // remain grounded and share the original opaque supply material.
-            SetSupplyCue(nearest != null && CanCollectMedical(nearest, recheckOverflow: false) ?
-                nearest.visual.transform : null);
+            // Check the second candidate only when the closer one is blocked.
+            // Both checks reuse the same buffer and the HUD draws one marker.
+            if (nearest != null && CanCollectMedical(nearest, recheckOverflow: false))
+                SetSupplyCue(nearest.visual.transform);
+            else
+                SetSupplyCue(alternate != null && CanCollectMedical(alternate, recheckOverflow: false)
+                    ? alternate.visual.transform : null);
         }
 
         private void SetSupplyCue(Transform target)
@@ -1063,7 +1077,8 @@ namespace Aaris.MapReview
         public void OnPointerDown(PointerEventData data)
         {
             if (pointer == NoPointer && data != null &&
-                data.button == PointerEventData.InputButton.Left)
+                data.button == PointerEventData.InputButton.Left &&
+                button != null && button.isActiveAndEnabled && button.IsInteractable())
                 pointer = data.pointerId;
         }
 
