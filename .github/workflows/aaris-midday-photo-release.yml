@@ -1,0 +1,42 @@
+name: Publish Aaris midday photos
+
+on:
+  push:
+    branches:
+      - aaris-midday-photo-publish-20261201
+    paths:
+      - .github/workflows/aaris-midday-photo-release.yml
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'sundamunda299-rok/Unity-Game-Aris'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify and publish the two Unity photos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          stage="$(mktemp -d)"
+          cd "$stage"
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/9f3bbf1ed9c733ac0c87e436c36a89323a40d908" \
+            -H 'Accept: application/vnd.github.raw+json' > Aaris-Midday-Comparison.jpg
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/1f462a94e98e77ac549f8849a174865f18954bfb" \
+            -H 'Accept: application/vnd.github.raw+json' > Aaris-Midday-Sky.jpg
+          sha256sum --strict --check <<'CHECKSUMS'
+          c703a77afab49a17434d487d3c70196fd966c16bd313e5df9979f837ac6e097a  Aaris-Midday-Comparison.jpg
+          94c8db13ce0b1c39fc9f73da1c401ca8197c7ded9eea1673b4fc3a0ad22f507c  Aaris-Midday-Sky.jpg
+          CHECKSUMS
+          gh release create aaris-midday-photos-20261201 \
+            Aaris-Midday-Comparison.jpg Aaris-Midday-Sky.jpg \
+            --repo "$GITHUB_REPOSITORY" \
+            --target ab532467c52ffb45f2156c7e7b0e89bfb2dcc6a7 \
+            --title 'Aaris Midday Unity Photos' \
+            --notes 'Original Unity Play Mode captures. The comparison shows six matched camera positions before and after the daylight update. The sky photo shows the final midday lighting and clouds.' \
+            --latest=false
