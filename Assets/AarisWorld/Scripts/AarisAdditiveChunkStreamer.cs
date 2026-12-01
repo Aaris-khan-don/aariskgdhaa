@@ -76,6 +76,9 @@ namespace Aaris.MapReview
         private const float RequiredTransitionRetrySeconds = 0.05f;
         private int cameraWarmCell = -1;
         private float cameraWarmKeepUntil;
+#if UNITY_6000_0_OR_NEWER
+        private AarisOfflineDrop offlineDrop;
+#endif
 #endif
         private bool previousSampleValid;
         private AarisThirdPersonPlayer playerMotor;
@@ -186,7 +189,12 @@ namespace Aaris.MapReview
                         {
                             states[finished].stage = stage;
                             states[finished].readinessStartedAt = inFlightStartedAt;
-                            stage.SetFocus(player.position, true);
+                            Chunk loaded = chunks[finished];
+                            Vector3 focus = player.position;
+                            bool required = AarisChunkStreamingPolicy.OutsideDistanceSquared(
+                                focus.x, focus.z, loaded.center.x, loaded.center.y,
+                                loaded.halfExtents.x, loaded.halfExtents.y) <= loadMargin * loadMargin;
+                            stage.SetFocus(focus, required);
                             staged = true;
                         }
 #endif
@@ -261,6 +269,25 @@ namespace Aaris.MapReview
             }
             nextPollAt = now + Mathf.Max(0.05f, pollSeconds);
             ReconcileOneLoadedChunk();
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+            bool deferSpeculative = AarisAndroidThermalGovernor.SuspendSpeculativePrefetch;
+#if UNITY_6000_0_OR_NEWER
+            deferSpeculative |= AarisAndroidMemoryPressure.RecentPressure;
+            if (offlineDrop == null) offlineDrop = player.GetComponent<AarisOfflineDrop>();
+            if (offlineDrop != null)
+            {
+                // During aircraft creation the player is still at the saved
+                // walking spawn. Its position cannot predict a district load.
+                if (offlineDrop.WaitingForAircraftVisual)
+                {
+                    nextPollAt = now + RequiredTransitionRetrySeconds;
+                    return;
+                }
+                deferSpeculative |= offlineDrop.ShouldDeferGroundLoot;
+            }
+#endif
+#endif
 
             Vector3 current = player.position;
             bool steadyView = TryGetSteadyView(now, out Vector3 viewPosition,
@@ -347,7 +374,7 @@ namespace Aaris.MapReview
             float prefetchSlope = Mathf.Min(0.60f, viewSlope);
 #if UNITY_ANDROID && !UNITY_EDITOR
             considerView &= !AarisAndroidThermalGovernor.ModerateThermalPressure &&
-                            !AarisAndroidThermalGovernor.SuspendSpeculativePrefetch;
+                            !deferSpeculative;
 #endif
             // The original load condition ALWAYS required the *actual* player
             // to be inside exitMargin, even when prefetch projected farther.
@@ -405,12 +432,12 @@ namespace Aaris.MapReview
             if (AarisAndroidThermalGovernor.ModerateThermalPressure)
                 speculativeLimit = Math.Min(speculativeLimit, 1);
             bool speculativeLoadBlocked = !loadIsUrgent &&
-                (AarisAndroidThermalGovernor.SuspendSpeculativePrefetch || speculativeResidentCount >= speculativeLimit);
+                (deferSpeculative || speculativeResidentCount >= speculativeLimit);
             // Only make room if retiring this one held view would admit the
             // next travel load. Never recycle a cell the route still crosses.
             if (loadCell >= 0 && loadCell != viewCell && speculativeLoadBlocked && unloadCell < 0 &&
                 cameraWarmCanYield && speculativeResidentCount == speculativeLimit &&
-                !AarisAndroidThermalGovernor.SuspendSpeculativePrefetch)
+                !deferSpeculative)
             {
                 Chunk warm = chunks[cameraWarmCell];
                 if (float.IsPositiveInfinity(AarisChunkStreamingPolicy.FirstApproach(

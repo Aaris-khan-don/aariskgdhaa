@@ -103,9 +103,6 @@ namespace Aaris.MapReview
         // One prior-process OS report only, never queried during a hot frame.
         private AarisAndroidExitHistory.Snapshot previousExitSnapshot;
         private bool previousExitReady;
-        // Limit main-thread async asset integration on budget Android GPUs.
-        private UnityEngine.ThreadPriority originalBackgroundLoadPriority;
-        private bool modifiedBackgroundLoadPriority;
         // Bound catch-up physics bursts on small Android GPUs without changing
         // the authored 50 Hz fixed timestep or any gameplay collision shapes.
         private float originalMaximumDeltaTime, appliedMaximumDeltaTime;
@@ -168,8 +165,20 @@ namespace Aaris.MapReview
 #endif
         public static string LatestReport { get; private set; } = "Starting map...";
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSplashScreen)]
+        private static void ConfigureEarlyAndroidLoading()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Set this before the launch scene enqueues the world, so the
+            // integration limit applies to the opening load and every replay.
+            if (IsBudgetAndroidGpu())
+                Application.backgroundLoadingPriority = UnityEngine.ThreadPriority.Low;
+#endif
+        }
+
         private void Awake()
         {
+            AarisMatchLoading.ReportWorldAwake();
             Application.targetFrameRate = targetFrameRate;
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (IsAdreno610(SystemInfo.graphicsDeviceName ?? "") && targetFrameRate > 30)
@@ -191,14 +200,6 @@ namespace Aaris.MapReview
                     Time.maximumDeltaTime = appliedMaximumDeltaTime;
                     modifiedMaximumDeltaTime = true;
                 }
-            }
-            originalBackgroundLoadPriority = Application.backgroundLoadingPriority;
-            if (IsBudgetAndroidGpu() &&
-                originalBackgroundLoadPriority != UnityEngine.ThreadPriority.Low)
-            {
-                // Async asset integration is frame-budgeted; preserve texture and mesh quality.
-                Application.backgroundLoadingPriority = UnityEngine.ThreadPriority.Low;
-                modifiedBackgroundLoadPriority = true;
             }
             previousInfoLogStackTrace = Application.GetStackTraceLogType(LogType.Log);
             if (previousInfoLogStackTrace != StackTraceLogType.None)
@@ -257,6 +258,7 @@ namespace Aaris.MapReview
             if (GetComponent<AarisAndroidThermalGovernor>() == null)
                 gameObject.AddComponent<AarisAndroidThermalGovernor>();
             startupDrop = FindFirstObjectByType<AarisOfflineDrop>();
+            AarisMobileShaderResidency.StartForMatch();
             if (scopedVegetationRangeAvailable)
                 scopedViewPlayer = FindFirstObjectByType<AarisThirdPersonPlayer>();
 #endif
@@ -1223,9 +1225,6 @@ namespace Aaris.MapReview
             if (infoLogStackTraceOverridden &&
                 Application.GetStackTraceLogType(LogType.Log) == StackTraceLogType.None)
                 Application.SetStackTraceLogType(LogType.Log, previousInfoLogStackTrace);
-            if (modifiedBackgroundLoadPriority &&
-                Application.backgroundLoadingPriority == UnityEngine.ThreadPriority.Low)
-                Application.backgroundLoadingPriority = originalBackgroundLoadPriority;
             // Global Time settings persist across scene switches; do not undo
             // a later override from another active quality controller.
             if (modifiedMaximumDeltaTime &&

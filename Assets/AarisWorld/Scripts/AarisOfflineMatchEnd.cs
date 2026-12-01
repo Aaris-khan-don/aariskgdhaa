@@ -134,8 +134,15 @@ namespace Aaris.MapReview
             try
             {
                 var current = gameObject.scene;
-                if (current.buildIndex >= 0 &&
-                    SceneManager.LoadSceneAsync(current.buildIndex, LoadSceneMode.Single) != null)
+                int nextScene = current.buildIndex;
+                // Unload the last match before starting the next heavy world load.
+                // Keep fixture scenes and older build profiles replayable.
+                if (current.path == AarisMatchLoading.WorldScenePath)
+                {
+                    int launch = SceneUtility.GetBuildIndexByScenePath(AarisMatchLoading.LaunchScenePath);
+                    if (launch >= 0) nextScene = launch;
+                }
+                if (nextScene >= 0 && SceneManager.LoadSceneAsync(nextScene, LoadSceneMode.Single) != null)
                     return;
             }
             catch (ArgumentException error)

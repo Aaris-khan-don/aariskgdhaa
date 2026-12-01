@@ -57,6 +57,7 @@ namespace Aaris.MapReview
         };
 
 #if UNITY_ANDROID && !UNITY_EDITOR
+        private const int WarmupLayer = 30;
         private static bool booted;
         private Camera warmupCamera;
         private MeshRenderer warmupRenderer;
@@ -98,8 +99,7 @@ namespace Aaris.MapReview
 #endif
         }
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        private static void Boot()
+        internal static void StartForMatch()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (booted || !AarisMobileRuntime.UseConstrainedGpuStreamingBudget())
@@ -196,11 +196,17 @@ namespace Aaris.MapReview
             warmupCamera.nearClipPlane = 0.1f;
             warmupCamera.farClipPlane = 5f;
             warmupCamera.fieldOfView = 50f;
+            warmupCamera.cullingMask = 1 << WarmupLayer;
             warmupCamera.useOcclusionCulling = false;
             warmupCamera.allowHDR = false;
-            warmupCamera.GetUniversalAdditionalCameraData().renderPostProcessing = false;
+            var cameraData = warmupCamera.GetUniversalAdditionalCameraData();
+            cameraData.renderPostProcessing = false;
+            cameraData.renderShadows = false;
+            cameraData.requiresDepthOption = CameraOverrideOption.Off;
+            cameraData.requiresColorOption = CameraOverrideOption.Off;
 
             var display = new GameObject("Aaris Combat Warmup Mesh");
+            display.layer = WarmupLayer;
             display.transform.SetParent(cameraObject.transform, false);
             warmupFilter = display.AddComponent<MeshFilter>();
             warmupRenderer = display.AddComponent<MeshRenderer>();

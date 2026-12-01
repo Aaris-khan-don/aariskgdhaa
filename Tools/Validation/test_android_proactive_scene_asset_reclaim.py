@@ -19,6 +19,17 @@ class AndroidProactiveSceneAssetReclaimTests(unittest.TestCase):
         self.assertIn("MinimumSoftHeadroomBytes", PRESSURE)
         self.assertNotIn("Update()", PRESSURE)
 
+    def test_memory_service_is_sampled_on_a_single_attached_worker(self):
+        sample, worker = PRESSURE.split("private static bool? ReadPressure(")
+        self.assertIn("if (!pending.IsCompleted) return false;", sample)
+        self.assertIn("pending = Task.Run(() => ReadPressure(activity));", sample)
+        self.assertIn("now - sampleStartedAt <= PollSeconds", sample)
+        self.assertNotIn('Call("getMemoryInfo"', sample)
+        self.assertLess(worker.index("AndroidJNI.AttachCurrentThread()"),
+                        worker.index('Call("getMemoryInfo"'))
+        self.assertIn("if (attached) AndroidJNI.DetachCurrentThread();", worker)
+        self.assertIn("deferSpeculative |= AarisAndroidMemoryPressure.RecentPressure;", STREAMER)
+
     def test_only_real_owned_scene_retirement_creates_reclaim_work(self):
         block = STREAMER[STREAMER.index("if (inFlight != null)"):
                          STREAMER.index("BuildSpatialIndexSlice();")]

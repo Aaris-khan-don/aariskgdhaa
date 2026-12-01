@@ -12,7 +12,7 @@ namespace Aaris.MapReview.Editor
 {
     public sealed class AarisExplorerBuild : IPreprocessBuildWithReport
     {
-        public const string ScenePath = "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity";
+        public const string ScenePath = AarisMatchLoading.WorldScenePath;
         internal const string AndroidVersionName = "0.3.3";
         internal const int AndroidVersionCode = 20261116;
         internal const AndroidArchitecture AndroidArchitectures = AndroidArchitecture.ARMv7 | AndroidArchitecture.ARM64;
@@ -99,23 +99,26 @@ namespace Aaris.MapReview.Editor
             // and made native district assets unavailable at runtime.
             if (EditorBuildSettings.scenes == null ||
                 EditorBuildSettings.scenes.Length == 0)
-                EditorBuildSettings.scenes =
-                    new[] { new EditorBuildSettingsScene(ScenePath, true) };
+                EditorBuildSettings.scenes = new[]
+                {
+                    new EditorBuildSettingsScene(AarisMatchLoading.LaunchScenePath, true),
+                    new EditorBuildSettingsScene(ScenePath, true)
+                };
         }
 
         internal static string[] VerifiedBuildScenes()
         {
             string[] paths = EditorBuildSettings.scenes
                 .Where(x => x.enabled).Select(x => x.path).ToArray();
-            if (paths.Length < 2 || paths[0] != ScenePath ||
-                !File.Exists(ScenePath) ||
+            if (paths.Length < 3 || paths[0] != AarisMatchLoading.LaunchScenePath ||
+                paths[1] != ScenePath || !File.Exists(paths[0]) || !File.Exists(ScenePath) ||
                 paths.Distinct(StringComparer.Ordinal).Count() != paths.Length)
                 throw new BuildFailedException("NATIVE_CHUNK_BUILD_SCENE_MANIFEST_INVALID");
             const string directory = "Assets/AarisWorld/Scenes/Chunks/";
             const string forest = directory + "Aaris_ForestLookout_Detail.unity";
-            if (paths[1] != forest || !File.Exists(forest))
+            if (paths[2] != forest || !File.Exists(forest))
                 throw new BuildFailedException("FORESTLOOKOUT_CHUNK_NOT_REGISTERED");
-            for (int i = 2; i < paths.Length; i++)
+            for (int i = 3; i < paths.Length; i++)
             {
                 string path = paths[i];
                 if (!path.StartsWith(directory + "Aaris_District_", StringComparison.Ordinal) ||

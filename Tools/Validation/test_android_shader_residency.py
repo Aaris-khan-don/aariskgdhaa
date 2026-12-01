@@ -56,6 +56,14 @@ class AndroidShaderResidencyTests(unittest.TestCase):
                 self.assertNotIn("Shader.Find(", code)
                 self.assertIn("AarisShaderCache.Find(", code)
 
+    def test_offscreen_draw_is_isolated_and_runs_after_world_entry(self):
+        self.assertIn("warmupCamera.cullingMask = 1 << WarmupLayer;", RUNTIME)
+        self.assertIn("display.layer = WarmupLayer;", RUNTIME)
+        self.assertIn("cameraData.requiresDepthOption = CameraOverrideOption.Off;", RUNTIME)
+        self.assertIn("cameraData.requiresColorOption = CameraOverrideOption.Off;", RUNTIME)
+        self.assertNotIn("RuntimeInitializeLoadType.AfterSceneLoad", RUNTIME)
+        world = (SCRIPTS / "AarisMobileRuntime.cs").read_text()
+        self.assertIn("AarisMobileShaderResidency.StartForMatch();", world)
 
 if __name__ == "__main__":
     unittest.main()

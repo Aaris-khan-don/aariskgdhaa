@@ -210,7 +210,10 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         player = (SCRIPTS / "AarisThirdPersonPlayer.cs").read_text("utf-8")
         br = (SCRIPTS / "AarisOfflineBRDirector.cs").read_text("utf-8")
         end = (SCRIPTS / "AarisOfflineMatchEnd.cs").read_text("utf-8")
-        self.assertIn("SceneManager.LoadSceneAsync(current.buildIndex, LoadSceneMode.Single)", end)
+        self.assertIn("int nextScene = current.buildIndex;", end)
+        self.assertIn("current.path == AarisMatchLoading.WorldScenePath", end)
+        self.assertIn("SceneUtility.GetBuildIndexByScenePath(AarisMatchLoading.LaunchScenePath)", end)
+        self.assertIn("SceneManager.LoadSceneAsync(nextScene, LoadSceneMode.Single)", end)
         start = player.split("private void Start()", 1)[1].split("private void OnDestroy()", 1)[0]
         self.assertIn("AarisOfflineBRDirector.EnsureForPlayer(this);", start)
         self.assertLess(start.index("AarisOfflineDrop.EnsureForPlayer(this);"),

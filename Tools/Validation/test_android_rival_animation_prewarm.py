@@ -41,14 +41,23 @@ class RivalAnimationPrewarm(unittest.TestCase):
                         self.resolve.index("Resources.LoadAll<Avatar>(path)"))
 
     def test_primary_animation_beat_fallback_without_quality_downgrade(self):
-        self.assertIn("IsUsableRivalClip(prewarmedRivalIdle)", self.resolve)
-        self.assertIn("IsUsableRivalClip(prewarmedRivalRun)", self.resolve)
-        self.assertIn('LoadRivalClip("AarisCharacters/Primary/Animations/idle")',
-                      self.resolve)
-        self.assertIn('LoadRivalClip("AarisCharacters/Primary/Animations/run")',
-                      self.resolve)
-        self.assertIn('LoadRivalClip("AarisCharacters/Kenney/idle")', self.resolve)
-        self.assertIn('LoadRivalClip("AarisCharacters/Kenney/run")', self.resolve)
+        self.assertIn("ResolveRivalClip(prewarmedRivalIdle, idlePath,", self.boot)
+        self.assertIn("ResolveRivalClip(prewarmedRivalRun, runPath,", self.boot)
+        self.assertIn("if (IsUsableRivalClip(prewarmed)) return prewarmed;", self.resolve)
+        self.assertIn("AnimationClip clip = LoadRivalClip(primary);", self.resolve)
+        self.assertIn("return clip != null ? clip : LoadRivalClip(fallback);", self.resolve)
+        self.assertIn('"AarisCharacters/Kenney/idle"', self.resolve)
+        self.assertIn('"AarisCharacters/Kenney/run"', self.resolve)
+
+    def test_android_resolves_fallbacks_before_rigs_spawn(self):
+        avatar = self.boot.index("ResolveRivalAvatar(prewarmedRivalPath)")
+        idle = self.boot.index("rivalIdle = ResolveRivalClip(")
+        run = self.boot.index("rivalRun = ResolveRivalClip(")
+        self.assertIn("yield return null;", self.boot[avatar:idle])
+        self.assertIn("yield return null;", self.boot[idle:run])
+        self.assertLess(run, self.boot.index("rivalAssetsResolved = true;"))
+        self.assertLess(self.boot.index("rivalAssetsResolved = true;"),
+                        self.boot.index("rivalVisualPrewarmComplete = true;"))
 
 
     def test_100_rivals_spawn_after_prewarm_with_android_budget(self):
