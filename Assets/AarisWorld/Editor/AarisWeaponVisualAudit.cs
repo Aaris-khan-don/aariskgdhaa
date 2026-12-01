@@ -723,8 +723,23 @@ namespace Aaris.MapReview.Editor
                     ? subject.GetComponentInChildren<LineRenderer>(true) : null;
                 if (marker != null) marker.forceRenderingOff = false;
                 for (int frame = 0; frame < 4; frame++) yield return null;
-                CaptureFrame(id, spec, subject, "loot_tpp", light, true, false, null, null, 0f, surface);
-                if (marker != null) marker.forceRenderingOff = true;
+                // Show the same cue as the runtime, once in the shoulder view.
+                // These fixture items are not part of the live supply stream.
+                var supplyCue = spec == null && id != "AmmoCrate" &&
+                    id != "FragGrenade" && id != "GlooWall"
+                    ? typeof(AarisOfflineTacticalHUD).GetMethod("SetSupplyCue", Private) : null;
+                var tactical = supplyCue == null ? null : player.GetComponent<AarisOfflineTacticalHUD>();
+                if (tactical != null) supplyCue.Invoke(tactical, new object[] { subject.transform });
+                try
+                {
+                    CaptureFrame(id, spec, subject, "loot_tpp", light, true, false, null, null, 0f,
+                        surface, stagedSupplyCue: tactical != null);
+                }
+                finally
+                {
+                    if (tactical != null) supplyCue.Invoke(tactical, new object[] { null });
+                    if (marker != null) marker.forceRenderingOff = true;
+                }
                 float size = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
                 Vector3 angle = new Vector3(1f, .88f, -.92f);
                 if (id == "Pistol") angle = new Vector3(.52f, 1.30f, -.32f);
@@ -1088,7 +1103,7 @@ namespace Aaris.MapReview.Editor
         }
 
         private static void CaptureFrame(string item, AarisWeaponSpec spec, GameObject subject, string label,
-            string light, bool gameplayPose, bool includeHud, Vector3? position, Vector3? target, float fov, string surface)
+            string light, bool gameplayPose, bool includeHud, Vector3? position, Vector3? target, float fov, string surface, bool stagedSupplyCue = false)
         {
             Lighting(light);
             const int width = 1280, height = 720;
@@ -1207,9 +1222,11 @@ namespace Aaris.MapReview.Editor
                     visible_subject_samples = visibleSubjectSamples,
                     subject = subjectMetrics,
                     context = ground
-                        ? report.grass_only && spec != null && gameplayPose
-                            ? "Production item factory and loot marker on the grass fixture with the shoulder camera."
-                            : "Production item factory at a staged pose. Loot markers are hidden and the grenade fuse is disabled for inspection."
+                        ? stagedSupplyCue
+                            ? "Production supply and range cue at a staged pose. Live selection and occlusion are checked by the tactical input audit."
+                            : report.grass_only && spec != null && gameplayPose
+                                ? "Production item factory and loot marker on the grass fixture with the shoulder camera."
+                                : "Production item factory at a staged pose. Loot markers are hidden and the grenade fuse is disabled for inspection."
                         : gameplayPose ? "Production shoulder camera and runtime HUD on the neutral fixture."
                         : "Production equipped gun and animated hands in a close inspection view."
                 });

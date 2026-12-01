@@ -39,7 +39,7 @@ namespace Aaris.MapReview.Editor
                 "wall-paused", "wall-motor-disabled", "wall-disabled", "wall-inactive",
                 "aim-paused", "aim-motor-disabled", "wall-valid", "start-dead",
                 "finish-dead", "throw-dead", "supply-backpack", "supply-carrier",
-                "supply-wall", "supply-frag"
+                "supply-wall", "supply-frag", "supply-cue"
             };
             var report = new StringBuilder("UNITY=" + Application.unityVersion + "\n");
             int failures = 0;
@@ -131,7 +131,11 @@ namespace Aaris.MapReview.Editor
                 if (kind == "throw-empty") Set(hud, "fragGrenades", 0);
 
                 bool passed;
-                if (kind.StartsWith("supply-", StringComparison.Ordinal))
+                if (kind == "supply-cue")
+                {
+                    passed = CheckSupplyCue(hud, camera);
+                }
+                else if (kind.StartsWith("supply-", StringComparison.Ordinal))
                 {
                     passed = CheckSupply(kind, hud, health, wall);
                 }
@@ -185,6 +189,56 @@ namespace Aaris.MapReview.Editor
                 Time.timeScale = 1f;
             }
         }
+        private static bool CheckSupplyCue(AarisOfflineTacticalHUD hud, Camera camera)
+        {
+            var fixture = new GameObject("Temporary supply cue fixture");
+            try
+            {
+                camera.transform.SetPositionAndRotation(Origin + Vector3.up, Quaternion.identity);
+                camera.enabled = true;
+                var sites = Get<System.Collections.IList>(hud, "activeMedicalSites");
+                Type siteType = typeof(AarisOfflineTacticalHUD).GetNestedType("MedicalSite",
+                    BindingFlags.NonPublic);
+                Transform nearest = null;
+                foreach (float distance in new[] { 5f, 3f })
+                {
+                    var root = new GameObject("Temporary supply candidate");
+                    root.transform.SetParent(fixture.transform);
+                    root.transform.position = Origin + Vector3.forward * distance;
+                    object site = Activator.CreateInstance(siteType, true);
+                    siteType.GetField("visual").SetValue(site, root);
+                    sites.Add(site); // The default supply kind is Medkit.
+                    nearest = root.transform;
+                }
+
+                Call(hud, "RefreshSupplyCue", Origin);
+                LineRenderer cue = Get<LineRenderer>(hud, "supplyCue");
+                if (cue == null || !cue.enabled || Get<Transform>(hud, "supplyCueTarget") != nearest)
+                    return false;
+
+                var blocker = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                blocker.transform.SetParent(fixture.transform);
+                blocker.transform.position = Origin + new Vector3(0f, .75f, 1.5f);
+                Physics.SyncTransforms();
+                Set(hud, "nextSupplyCue", -1f);
+                Call(hud, "RefreshSupplyCue", Origin);
+                if (cue.enabled) return false;
+
+                blocker.SetActive(false);
+                Physics.SyncTransforms();
+                Set(hud, "nextSupplyCue", -1f);
+                Call(hud, "RefreshSupplyCue", Origin);
+                if (!cue.enabled || Get<LineRenderer>(hud, "supplyCue") != cue ||
+                    hud.GetComponentsInChildren<LineRenderer>(true).Length != 1) return false;
+                Call(hud, "OnApplicationFocus", false);
+                return !cue.enabled;
+            }
+            finally
+            {
+                Object.DestroyImmediate(fixture);
+            }
+        }
+
         private static bool CheckSupply(string check, AarisOfflineTacticalHUD hud,
             AarisOfflineHealth health, AarisOfflineGlooWall wall)
         {

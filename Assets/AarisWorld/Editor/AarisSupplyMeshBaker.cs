@@ -292,20 +292,22 @@ namespace Aaris.MapReview.Editor
             // between its side zipper, expansion straps, and front pocket.
             b.SoftShell(new[]
             {
-                new Vector3(.008f, .001f, .009f), new Vector3(0f, .038f, .006f),
-                new Vector3(-.007f, .101f, .004f), new Vector3(-.014f, .156f, .014f),
-                new Vector3(-.021f, .186f, .028f), new Vector3(-.030f, .202f, .049f)
+                new Vector3(.008f, .001f, .009f), new Vector3(0f, .042f, .006f),
+                new Vector3(-.007f, .103f, .007f), new Vector3(-.014f, .155f, .018f),
+                new Vector3(-.021f, .183f, .033f), new Vector3(-.030f, .198f, .055f)
             }, new[]
             {
-                new Vector2(.127f, .192f), new Vector2(.189f, .244f),
-                new Vector2(.203f, .267f), new Vector2(.175f, .256f),
-                new Vector2(.139f, .202f), new Vector2(.083f, .127f)
+                new Vector2(.145f, .193f), new Vector2(.192f, .248f),
+                new Vector2(.203f, .267f), new Vector2(.180f, .245f),
+                new Vector2(.147f, .201f), new Vector2(.096f, .139f)
             }, Tile.TanCordura);
-            b.Box(new Vector3(-.016f, .174f, .037f), new Vector3(.270f, .118f, .233f), .043f, Tile.OliveFabric);
-            // The zipper runs across the forward welt on the padded pocket.
-            // Its cloth and seam finishes share the existing texture atlas.
-            b.Box(new Vector3(-.017f, .219f, -.075f), new Vector3(.211f, .017f, .027f), .006f, Tile.Hem);
-            b.Box(new Vector3(.023f, .236f, .043f), new Vector3(.083f, .014f, .075f), .005f, Tile.Hem, Tile.CaseMark);
+            // The two pockets form separate padded panels across the gusset.
+            // Their raised seam and zipper use the same atlas as the bag.
+            b.Box(new Vector3(-.016f, .173f, .065f), new Vector3(.296f, .112f, .242f), .035f, Tile.OliveFabric);
+            b.Box(new Vector3(.004f, .170f, -.131f), new Vector3(.252f, .104f, .168f), .025f, Tile.OliveFabric);
+            b.Box(new Vector3(-.004f, .216f, -.193f), new Vector3(.217f, .012f, .017f), .004f, Tile.Hem);
+            b.Box(new Vector3(.081f, .222f, -.196f), new Vector3(.024f, .010f, .022f), .004f, Tile.Latch);
+            b.Box(new Vector3(.023f, .235f, .063f), new Vector3(.083f, .014f, .075f), .005f, Tile.Hem, Tile.CaseMark);
 
             for (int side = -1; side <= 1; side += 2)
             {
@@ -317,10 +319,10 @@ namespace Aaris.MapReview.Editor
                     new Vector2(.028f, -.285f), new Vector2(.018f, -.181f)
                 }, .037f, .009f, Tile.Webbing);
                 b.Box(new Vector3(x, .110f, -.261f), new Vector3(.047f, .020f, .040f), .006f, Tile.Graphite);
-                b.Box(new Vector3(side * .174f, .093f, .080f), new Vector3(.019f, .022f, .244f), .008f, Tile.Hem);
+                b.Box(new Vector3(side * .173f, .128f, .041f), new Vector3(.022f, .024f, .257f), .008f, Tile.Webbing);
             }
             b.Box(new Vector3(0f, .056f, -.319f), new Vector3(.106f, .026f, .023f), .009f, Tile.Webbing);
-            b.Box(new Vector3(.179f, .111f, -.006f), new Vector3(.027f, .014f, .040f), .004f, Tile.Gunmetal);
+            b.Box(new Vector3(.179f, .132f, -.006f), new Vector3(.027f, .015f, .040f), .004f, Tile.Gunmetal);
             return b.Finish("Cordura medical backpack");
         }
 
@@ -329,15 +331,24 @@ namespace Aaris.MapReview.Editor
             var b = new Builder();
             // The chest plate ends below two separate padded shoulders,
             // leaving an open neck and readable arm cutouts on the floor.
-            b.Box(new Vector3(-.205f, .036f, -.030f), new Vector3(.368f, .070f, .310f), .028f, Tile.Webbing);
-            b.Box(new Vector3(-.208f, .074f, -.056f), new Vector3(.324f, .090f, .287f), .027f, Tile.OliveFabric);
+            b.Box(new Vector3(-.205f, .031f, -.030f), new Vector3(.368f, .060f, .310f), .026f, Tile.Webbing);
+            b.SoftShell(new[]
+            {
+                new Vector3(-.208f, .041f, -.041f), new Vector3(-.208f, .072f, -.047f),
+                new Vector3(-.208f, .104f, -.052f), new Vector3(-.209f, .121f, -.052f)
+            }, new[]
+            {
+                new Vector2(.160f, .145f), new Vector2(.166f, .147f),
+                new Vector2(.143f, .133f), new Vector2(.126f, .112f)
+            }, Tile.OliveFabric);
             b.Box(new Vector3(-.209f, .124f, .020f), new Vector3(.243f, .025f, .081f), .011f, Tile.TanCordura);
             for (int i = 0; i < 3; i++)
             {
-                float x = -.313f + i * .102f;
-                b.Box(new Vector3(x, .132f, -.103f), new Vector3(.079f, .078f, .135f), .015f, Tile.TanCordura);
-                b.Box(new Vector3(x, .173f, -.062f), new Vector3(.077f, .021f, .046f), .006f, Tile.Webbing);
-                b.Box(new Vector3(x, .175f, -.089f), new Vector3(.032f, .023f, .029f), .006f, Tile.Graphite);
+                float x = -.310f + i * .101f;
+                float height = i == 1 ? .135f : .125f;
+                b.Box(new Vector3(x, height, -.104f), new Vector3(.082f, .071f, .139f), .022f, Tile.TanCordura);
+                b.Box(new Vector3(x, height + .036f, -.065f), new Vector3(.080f, .016f, .048f), .006f, Tile.Webbing);
+                b.Box(new Vector3(x, height + .038f, -.092f), new Vector3(.031f, .019f, .028f), .006f, Tile.Graphite);
             }
             for (int side = -1; side <= 1; side += 2)
             {

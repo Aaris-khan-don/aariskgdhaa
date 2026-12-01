@@ -20,6 +20,8 @@ namespace Aaris.MapReview
         [SerializeField, Range(1, 5)] private int maxMedkits = 5;
         [SerializeField, Range(25f, 100f)] private float medicalHealing = 75f;
         private const int MaxMedicalVisuals = 8;
+        private const float SupplyCueRange = 6.5f;
+        private const float SupplyCueInterval = 0.24f;
         // Release only inactive cached medical/helmet models on Android
         // memory pressure. Keep the original active pickups untouched.
         private const int MaxMedicalPoolReleasesPerFrame = 2;
@@ -39,7 +41,10 @@ namespace Aaris.MapReview
         private readonly List<MedicalSite> activeMedicalSites = new List<MedicalSite>(MaxMedicalVisuals);
         private bool medicalSitesLoaded;
         private int medicalSpawnCursor = -1;
-        private float nextMedicalPickup;
+        private float nextMedicalPickup, nextSupplyCue;
+        private LineRenderer supplyCue;
+        private Transform supplyCueTarget;
+
         private struct IdleSupply
         {
             internal AarisSupplyKind kind;
@@ -216,6 +221,7 @@ namespace Aaris.MapReview
             if (!onFoot || !AcceptsTacticalInput)
             {
                 StopHealing();
+                SetSupplyCue(null);
                 // Canvas.enabled=false does not invoke the touch button's OnDisable.
                 // Clear its pointer ID so re-entering on-foot mode never locks WALL.
                 if (wallTouch != null) wallTouch.CancelHold();
@@ -570,6 +576,76 @@ namespace Aaris.MapReview
             StopHealing();
         }
 
+        private void RefreshSupplyCue(Vector3 playerPosition)
+        {
+            float now = Time.unscaledTime;
+            if (now < nextSupplyCue) return;
+            nextSupplyCue = now + SupplyCueInterval;
+            Camera observer = motor.AimCamera;
+            if (observer == null || !observer.isActiveAndEnabled)
+            {
+                SetSupplyCue(null);
+                return;
+            }
+
+            MedicalSite nearest = null;
+            float bestDistance = SupplyCueRange * SupplyCueRange;
+            foreach (MedicalSite site in activeMedicalSites)
+            {
+                if (site.visual == null || !site.visual.activeInHierarchy ||
+                    !CanReceiveSupply(site.kind)) continue;
+                Vector3 origin = site.visual.transform.position;
+                float distance = (origin - playerPosition).sqrMagnitude;
+                if (distance >= bestDistance) continue;
+                Vector3 point = observer.WorldToViewportPoint(origin + Vector3.up * .4f);
+                if (point.z <= 0f || point.x < .04f || point.x > .96f ||
+                    point.y < .04f || point.y > .96f) continue;
+                nearest = site;
+                bestDistance = distance;
+            }
+
+            // At most one occlusion query and one depth-tested marker. Props
+            // remain grounded and share the original opaque supply material.
+            SetSupplyCue(nearest != null && CanCollectMedical(nearest, recheckOverflow: false) ?
+                nearest.visual.transform : null);
+        }
+
+        private void SetSupplyCue(Transform target)
+        {
+            if (target == null)
+            {
+                if (supplyCue != null) supplyCue.enabled = false;
+                supplyCueTarget = null;
+                return;
+            }
+            if (supplyCue == null)
+            {
+                Material paint = AarisLootBeaconMaterial.Get();
+                if (paint == null) return;
+                var cue = new GameObject("Nearby supply cue");
+                cue.transform.SetParent(transform, false);
+                supplyCue = cue.AddComponent<LineRenderer>();
+                supplyCue.sharedMaterial = paint;
+                supplyCue.useWorldSpace = true;
+                supplyCue.alignment = LineAlignment.View;
+                supplyCue.positionCount = 2;
+                supplyCue.startWidth = .033f;
+                supplyCue.endWidth = .009f;
+                supplyCue.startColor = new Color(.93f, .83f, .64f, .77f);
+                supplyCue.endColor = new Color(.93f, .83f, .64f, 0f);
+                supplyCue.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                supplyCue.receiveShadows = false;
+            }
+            if (supplyCueTarget != target)
+            {
+                Vector3 origin = target.position;
+                supplyCue.SetPosition(0, origin + Vector3.up * .27f);
+                supplyCue.SetPosition(1, origin + Vector3.up * .62f);
+                supplyCueTarget = target;
+            }
+            supplyCue.enabled = true;
+        }
+
         private void StreamMedicalSites()
         {
             if (!medicalSitesLoaded)
@@ -606,6 +682,7 @@ namespace Aaris.MapReview
                     var site = activeMedicalSites[i];
                     if (site.visual == null)
                     {
+                        if (supplyCueTarget == null) SetSupplyCue(null);
                         activeMedicalSites.RemoveAt(i);
                         continue;
                     }
@@ -629,6 +706,7 @@ namespace Aaris.MapReview
                     }
                     else i++;
                 }
+                RefreshSupplyCue(playerPosition);
             }
 
             if (medicalSpawnCursor < 0) return;
@@ -674,6 +752,7 @@ namespace Aaris.MapReview
             GameObject visual = site.visual;
             site.visual = null;
             if (visual == null) return;
+            if (supplyCueTarget == visual.transform) SetSupplyCue(null);
             visual.SetActive(false);
             // Avoid refilling a memory-pressure cache immediately after it
             // was drained. This never touches other active pickup visuals.
@@ -706,7 +785,7 @@ namespace Aaris.MapReview
             }
         }
 
-        private bool CanCollectMedical(MedicalSite site)
+        private bool CanCollectMedical(MedicalSite site, bool recheckOverflow = true)
         {
             // A medkit behind a real wall must not be collected through it.
             Vector3 from = transform.position + Vector3.up * 0.95f;
@@ -719,6 +798,7 @@ namespace Aaris.MapReview
             RaycastHit[] hits = medicalSightHits;
             if (count >= hits.Length)
             {
+                if (!recheckOverflow) return false;
                 hits = Physics.RaycastAll(ray, distance,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
                 count = hits.Length;
@@ -837,6 +917,7 @@ namespace Aaris.MapReview
         private void CancelTacticalInput()
         {
             StopHealing();
+            SetSupplyCue(null);
             if (wallTouch != null) wallTouch.CancelHold();
             else if (gloo != null) gloo.CancelAim();
         }
