@@ -23,6 +23,7 @@ Shader "Aaris/Daylight Panorama"
             TEXTURE2D(_MainTex);
             SAMPLER(sampler_MainTex);
             CBUFFER_START(UnityPerMaterial)
+                float4 _MainTex_TexelSize;
                 half _Exposure;
             CBUFFER_END
 
@@ -58,9 +59,14 @@ Shader "Aaris/Daylight Panorama"
                 float latitudeScale = INV_PI * rsqrt(max(1.0 - direction.y * direction.y, 1e-5));
                 float3 dirX = ddx(direction);
                 float3 dirY = ddy(direction);
-                float2 dx = float2(dot(longitudeTangent, dirX.xz), latitudeScale * dirX.y);
-                float2 dy = float2(dot(longitudeTangent, dirY.xz), latitudeScale * dirY.y);
-                half3 sky = SAMPLE_TEXTURE2D_GRAD(_MainTex, sampler_MainTex, uv, dx, dy).rgb;
+                float2 dx = float2(dot(longitudeTangent, dirX.xz), latitudeScale * dirX.y)
+                            * _MainTex_TexelSize.zw;
+                float2 dy = float2(dot(longitudeTangent, dirY.xz), latitudeScale * dirY.y)
+                            * _MainTex_TexelSize.zw;
+                // Select a trilinear mip from the larger pixel footprint.
+                // This keeps the sampler independent of the wrapped UV.
+                float mip = 0.5 * log2(max(1.0, max(dot(dx, dx), dot(dy, dy))));
+                half3 sky = SAMPLE_TEXTURE2D_LOD(_MainTex, sampler_MainTex, uv, mip).rgb;
                 return half4(sky * _Exposure, 1.0);
             }
             ENDHLSL
