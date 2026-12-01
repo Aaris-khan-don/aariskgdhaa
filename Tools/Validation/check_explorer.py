@@ -111,10 +111,11 @@ def check(require_native=False):
     if detail_path.exists():assert forest_lods==1
     build=documents(ROOT/'ProjectSettings/EditorBuildSettings.asset')[0][3]
     enabled=[item['path'] for item in build['m_Scenes'] if item['enabled']]
-    assert enabled[0]=='Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity'
-    assert len(enabled)==1+len(scene_paths)
+    assert enabled[:2]==['Assets/AarisWorld/Scenes/AarisMatchLoading.unity',
+                         'Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity']
+    assert len(enabled)==2+len(scene_paths)
     assert len(set(enabled))==len(enabled)
-    assert set(enabled[1:])=={p.relative_to(ROOT).as_posix() for p in scene_paths}
+    assert set(enabled[2:])=={p.relative_to(ROOT).as_posix() for p in scene_paths}
     assert len(lods)==59 and all(len(d['m_LODs'])==3 for _,_,d in lods)
     # AarisBattleRoyaleHouseBaker saves a residential three-level profile for
     # the homes identified by its durable receipt. Other original buildings
