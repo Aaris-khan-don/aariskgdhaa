@@ -352,8 +352,8 @@ def run():
     gun_photo_audit = (ROOT / "Assets/AarisWorld/Editor/AarisGunDoorLiveAudit.cs").read_text()
     assert "camera.cullingMask = 1 << subjectLayer;" in gun_photo_audit
     assert "camera.cullingMask = 1 << 30;" not in gun_photo_audit
-    assert "GroundLoot_Before_Site_" in gun_photo_audit
-    assert "GroundLoot_After_Site_" in gun_photo_audit
+    assert "GroundLoot_RaisedControl_Site_" in gun_photo_audit
+    assert "GroundLoot_Resting_Site_" in gun_photo_audit
     inventory = (SCRIPTS / "AarisWeaponInventory.cs").read_text()
     pickup_cs = (SCRIPTS / "AarisWeaponPickup.cs").read_text()
     world = (SCRIPTS / "AarisWeaponLootWorld.cs").read_text()
@@ -713,7 +713,7 @@ def run():
         "AarisWeapons/PBR/Shotgun/Shotgun",
     ):
         assert resource in inventory
-    assert 'resourceFolder + "/" + stem + "_Base_Color"' in inventory
+    assert 'resourceFolder + "/" + colorStem + "_Base_Color"' in inventory
     assert 'resourceFolder + "/" + stem + "_Normal"' in inventory
     assert 'resourceFolder + "/" + stem + "_MetallicSmoothness"' in inventory
     assert 'pbrFinishCache[cacheKey] = material;' in inventory
