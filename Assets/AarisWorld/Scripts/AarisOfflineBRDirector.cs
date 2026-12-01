@@ -551,6 +551,37 @@ namespace Aaris.MapReview
             var run = runRequest.asset as AnimationClip;
             if (IsUsableRivalClip(run)) prewarmedRivalRun = run;
             yield return null;
+
+            if (!rivalAssetsResolved)
+            {
+                // The async search has already checked every fallback prefab.
+                // Cache its result even when none were valid. Resolve detached
+                // Avatars and missing FBX clip subassets in separate slots,
+                // before the first native rig or a combat frame can need them.
+                rivalPrefab = prewarmedRivalPrefab;
+                if (rivalPrefab != null)
+                {
+                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                        yield return null;
+                    ResolveRivalAvatar(prewarmedRivalPath);
+                    yield return null;
+                }
+                else WarnMissingRivalPrefab();
+
+                if (prewarmedRivalIdle == null)
+                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                        yield return null;
+                rivalIdle = ResolveRivalClip(prewarmedRivalIdle, idlePath,
+                    "AarisCharacters/Kenney/idle");
+                yield return null;
+
+                if (prewarmedRivalRun == null)
+                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                        yield return null;
+                rivalRun = ResolveRivalClip(prewarmedRivalRun, runPath,
+                    "AarisCharacters/Kenney/run");
+                rivalAssetsResolved = true;
+            }
 #endif
             rivalVisualPrewarmComplete = true;
         }
@@ -583,42 +614,46 @@ namespace Aaris.MapReview
                 }
                 if (!HasRenderableRivalPrefab(rivalPrefab))
                     rivalPrefab = null;
-                if (rivalPrefab != null)
-                {
-                    // The original prefab often already references its valid
-                    // humanoid Avatar. Reuse it rather than synchronously
-                    // enumerating imported Avatar subassets on first spawn.
-                    Animator prefabAnimator =
-                        rivalPrefab.GetComponentInChildren<Animator>(true);
-                    Avatar attachedAvatar = prefabAnimator != null
-                        ? prefabAnimator.avatar : null;
-                    if (attachedAvatar != null && attachedAvatar.isValid &&
-                        attachedAvatar.isHuman)
-                        rivalAvatar = attachedAvatar;
-                    if (rivalAvatar == null)
-                    {
-                        // Older FBX imports can have a detached Avatar asset:
-                        // retain the same verified fallback as before.
-                        foreach (Avatar available in Resources.LoadAll<Avatar>(path))
-                            if (available != null && available.isValid && available.isHuman)
-                            { rivalAvatar = available; break; }
-                    }
-                }
-                rivalIdle = IsUsableRivalClip(prewarmedRivalIdle)
-                    ? prewarmedRivalIdle
-                    : LoadRivalClip("AarisCharacters/Primary/Animations/idle");
-                rivalRun = IsUsableRivalClip(prewarmedRivalRun)
-                    ? prewarmedRivalRun
-                    : LoadRivalClip("AarisCharacters/Primary/Animations/run");
-                if (rivalIdle == null) rivalIdle = LoadRivalClip("AarisCharacters/Kenney/idle");
-                if (rivalRun == null) rivalRun = LoadRivalClip("AarisCharacters/Kenney/run");
-                if (rivalPrefab == null)
-                    Debug.LogWarning("Aaris BR: no bundled humanoid model was found.");
+                if (rivalPrefab != null) ResolveRivalAvatar(path);
+                else WarnMissingRivalPrefab();
+                rivalIdle = ResolveRivalClip(prewarmedRivalIdle,
+                    "AarisCharacters/Primary/Animations/idle", "AarisCharacters/Kenney/idle");
+                rivalRun = ResolveRivalClip(prewarmedRivalRun,
+                    "AarisCharacters/Primary/Animations/run", "AarisCharacters/Kenney/run");
             }
             prefab = rivalPrefab;
             avatar = rivalAvatar;
             idle = rivalIdle;
             run = rivalRun;
+        }
+
+        private void ResolveRivalAvatar(string path)
+        {
+            Animator animator = rivalPrefab.GetComponentInChildren<Animator>(true);
+            Avatar attachedAvatar = animator != null ? animator.avatar : null;
+            if (attachedAvatar != null && attachedAvatar.isValid && attachedAvatar.isHuman)
+            {
+                rivalAvatar = attachedAvatar;
+                return;
+            }
+            foreach (Avatar available in Resources.LoadAll<Avatar>(path))
+            {
+                if (available == null || !available.isValid || !available.isHuman) continue;
+                rivalAvatar = available;
+                return;
+            }
+        }
+
+        private static AnimationClip ResolveRivalClip(AnimationClip prewarmed, string primary, string fallback)
+        {
+            if (IsUsableRivalClip(prewarmed)) return prewarmed;
+            AnimationClip clip = LoadRivalClip(primary);
+            return clip != null ? clip : LoadRivalClip(fallback);
+        }
+
+        private static void WarnMissingRivalPrefab()
+        {
+            Debug.LogWarning("Aaris BR: no bundled humanoid model was found.");
         }
 
         // Prefab assets are not necessarily activeInHierarchy before spawning.

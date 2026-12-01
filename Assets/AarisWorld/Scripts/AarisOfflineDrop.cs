@@ -72,6 +72,7 @@ namespace Aaris.MapReview
         public bool HasLanded => phase == DropPhase.Landed;
         public bool IsFreefall => phase == DropPhase.Freefall;
         internal bool IsRidingAircraft => controlsSuspended && phase == DropPhase.InPlane;
+        internal bool WaitingForAircraftVisual => IsRidingAircraft && !planeReady;
         // Existing altitude telemetry doubles as the ground-loot prestream signal.
         // Start early enough to fill the nearby area during the final glide.
         internal bool ShouldDeferGroundLoot => controlsSuspended &&

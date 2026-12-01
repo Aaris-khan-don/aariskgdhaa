@@ -1,0 +1,41 @@
+# Android match loading and residency audit
+
+Target hardware is Snapdragon 680 with Adreno 610 and 4 GB RAM. This audit
+uses the canonical Unity 6000.3.26f1 / URP 17.3 project and the selected
+Codespace. There is no handset capture for the reported launch hang,
+multi-second stall or mid-match exit. Android exit history, logcat and a
+frame trace are required to classify those incidents.
+
+| Source finding | Change |
+| --- | --- |
+| The player opened the persistent 2 km island directly. Its first scene binds four native TerrainData assets, each about 54 MB serialized, plus terrain renderers, collision and match scripts. Those file sizes do not measure process RAM. | A small loading scene renders before requesting the island asynchronously. The Adreno 610 background integration budget is applied before that request. Play Again transitions through the loading scene so the previous match exits before the next island load is requested. |
+| During aircraft setup the district loader could see the saved walking spawn as the player's current position. Speculatively loaded cells were also marked urgent at visual handoff. | Wait for the aircraft to establish the actual position, defer speculative loads during high flight or recent OS memory pressure, and evaluate each loaded cell's actual distance at handoff. Required district detail still takes priority. |
+| Proactive reclamation called Android's `ActivityManager.getMemoryInfo` from Unity Update. Slow service responses could block the frame that requested them. | Sample on one attached worker after a real district retirement. A completed fresh sample can suppress speculative district prefetch and allow the existing quiet-frame reclaim. Critical Unity low-memory handling remains immediate. |
+| The small offscreen shader warmup camera could also draw world geometry from its default culling mask. | Run warmup after world entry with an isolated mesh layer and a camera without shadows, depth copies, opaque copies or post-processing. |
+| A successful async rival prewarm could leave detached Avatar or FBX clip fallbacks for the first native rig setup. | Finish those original fallbacks in admitted frames before spawning rivals. The match still uses the same prefab and clip preference and 100 logical rival slots. |
+
+The 13 built detail scenes, distant silhouettes, terrain and collision data
+keep their existing ownership. Terrain and collider registration stay in the
+persistent island; that scene still has a native integration step. The
+stored 50 Hz physics step, six-step Android catch-up cap and sliced collider
+index stay in effect. Saved URP uses the SRP Batcher, render scale 1.0 and
+the depth and opaque textures used by water. The saved world disables
+adaptive render scaling. Existing material instancing and foliage mip
+coverage, textures, vegetation density and lighting are retained. Unity's
+Frame Debugger can establish which draws actually instance on a specific
+player backend.
+
+Capture an interleaved cold launch, landing, fast camera pan, vehicle
+traversal and Play Again on the target phone. Pair `AARIS_BOOT_WORLD_LOAD_BEGIN`
+and `AARIS_BOOT_WORLD_AWAKE` in logcat with the existing
+`AarisDiagnostics/current.jsonl`, Android process-exit reasons, a live
+PSS sample and a CPU/GPU trace. The startup markers time the interval until
+world Awake; they do not report GPU time. Compare the same route and
+thermal conditions across builds. A steady 30 FPS leaves 33.3 ms per
+frame on this device profile. Inspect p95/p99, long-frame counts and OS
+termination reasons alongside average FPS.
+
+- [Unity 6 async loading and integration priority](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/Application-backgroundLoadingPriority.html)
+- [Unity mipmap streaming](https://docs.unity3d.com/6000.0/Documentation/Manual/TextureStreaming.html)
+- [Android process exit diagnosis](https://developer.android.com/games/engines/unity/unity-anrs)
+- [PUBG Mobile engine performance talk](https://www.gdcvault.com/play/1029294/LIGHTSPEED-STUDIOS-Developer-Summit-PUBG)

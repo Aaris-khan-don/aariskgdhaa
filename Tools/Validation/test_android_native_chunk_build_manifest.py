@@ -12,25 +12,29 @@ CODE = (ROOT / "Assets/AarisWorld/Editor/AarisExplorerBuild.cs").read_text()
 BUILDER = (ROOT / "Assets/AarisWorld/Editor/AarisCodespaceAndroidBuild.cs").read_text()
 SHELL = (ROOT / "Tools/Codespaces/android_apk.sh").read_text()
 SETTINGS = (ROOT / "ProjectSettings/EditorBuildSettings.asset").read_text()
+LAUNCH = "Assets/AarisWorld/Scenes/AarisMatchLoading.unity"
+LAUNCH_SCRIPT = ROOT / "Assets/AarisWorld/Scripts/AarisMatchLoading.cs"
 
 
 class AndroidNativeChunkBuildManifestTests(unittest.TestCase):
-    def test_project_has_bootstrap_plus_native_forest_cell(self):
+    def test_player_starts_in_launcher_before_the_world_and_all_detail_cells(self):
         paths = re.findall(r"(?m)^\s*- enabled: 1\s*\n\s+path: (Assets/[^\n]+\.unity)\s*$", SETTINGS)
-        self.assertGreaterEqual(len(paths), 2)
-        self.assertEqual(paths[0],
-                         "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity")
+        self.assertGreaterEqual(len(paths), 3)
+        self.assertEqual(paths[0], LAUNCH)
         self.assertEqual(paths[1],
+                         "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity")
+        self.assertEqual(paths[2],
                          "Assets/AarisWorld/Scenes/Chunks/Aaris_ForestLookout_Detail.unity")
         self.assertEqual(len(paths), len(set(paths)))
         self.assertTrue(all((ROOT / p).is_file() for p in paths))
-        for p in paths[2:]:
+        for p in paths[3:]:
             self.assertRegex(p, r"^Assets/AarisWorld/Scenes/Chunks/Aaris_District_\w+_Detail\.unity$")
 
     def test_common_build_config_preserves_native_scene_manifest(self):
         self.assertIn("internal static string[] VerifiedBuildScenes()", CODE)
-        self.assertIn('paths[0] != ScenePath', CODE)
-        self.assertIn('paths[1] != forest', CODE)
+        self.assertIn('paths[0] != AarisMatchLoading.LaunchScenePath', CODE)
+        self.assertIn('paths[1] != ScenePath', CODE)
+        self.assertIn('paths[2] != forest', CODE)
         self.assertIn("paths.Distinct(StringComparer.Ordinal).Count()", CODE)
         self.assertIn("EditorBuildSettings.scenes.Length == 0", CODE)
         self.assertIn("if (EditorBuildSettings.scenes == null ||", CODE)
@@ -38,6 +42,20 @@ class AndroidNativeChunkBuildManifestTests(unittest.TestCase):
         self.assertIn("!options.scenes.SequenceEqual(VerifiedBuildScenes()", CODE)
         self.assertIn("ANDROID_ADDITIVE_SCENE_MANIFEST_NOT_INCLUDED", CODE)
         self.assertNotIn("scenes = new[] { ScenePath }, locationPathName", CODE)
+
+    def test_launch_scene_only_serializes_the_loader_and_uses_the_async_queue(self):
+        scene = (ROOT / LAUNCH).read_text()
+        guid = re.search(r"(?m)^guid: ([0-9a-f]{32})$", LAUNCH_SCRIPT.with_suffix(".cs.meta").read_text())[1]
+        self.assertEqual(re.findall(r"guid: ([0-9a-f]{32})", scene), [guid])
+        self.assertEqual(re.findall(r"(?m)^--- !u!(\d+) ", scene),
+                         ["1", "4", "114", "1660057539"])
+        code = LAUNCH_SCRIPT.read_text()
+        load = code.split("private IEnumerator LoadWorld()", 1)[1]
+        self.assertLess(load.index("yield return null;"), load.index("SceneManager.LoadSceneAsync"))
+        self.assertIn("SceneUtility.GetBuildIndexByScenePath(WorldScenePath)", load)
+        self.assertIn("LoadSceneMode.Single", load)
+        self.assertNotIn("allowSceneActivation", code)
+        self.assertNotIn("Resources.Load", code)
 
     def test_codespace_native_build_and_apk_archive_match_manifest(self):
         self.assertIn("var enabled = AarisExplorerBuild.VerifiedBuildScenes();", BUILDER)
