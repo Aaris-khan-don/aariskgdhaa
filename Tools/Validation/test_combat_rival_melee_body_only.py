@@ -33,7 +33,7 @@ class RivalMeleeDamageRoute(unittest.TestCase):
         )
         # The LOS/muzzle guards are in the conditional immediately ABOVE
         # the damage branch; keep their production authority unchanged.
-        self.assertIn("TryGetSightHit(target, out RaycastHit shotHit)", RIVAL)
+        self.assertIn("TryGetSightHitAndOrigin(target, out RaycastHit shotHit, out Vector3 shotOrigin)", RIVAL)
         self.assertIn("MuzzlePathClear(target)", RIVAL)
 
     def test_unpositioned_damage_cannot_create_headshot(self):

@@ -442,20 +442,33 @@ namespace Aaris.MapReview.Editor
                 typeof(AarisDeathCrateWorld).GetField("instance", Static).SetValue(null, crate);
                 Call(crate, "Bind", actor.transform);
                 var cratePreview = (GameObject)Call(crate, "CreateVisual");
-                int cubeParts = 0;
-                Mesh sharedCrateMesh = null;
+                // The current factory uses one baked shell, rather than the
+                // former three primitive cubes. Check the actual shared asset
+                // and a second factory instance so a per-crate clone fails QA.
+                int shellParts = 0;
+                Mesh sharedCrateMesh = Resources.Load<Mesh>("AarisLootAmmoCrate");
                 foreach (MeshFilter part in cratePreview.GetComponentsInChildren<MeshFilter>(true))
                 {
                     if (part.gameObject.name == "Vertical loot marker") continue;
-                    cubeParts++;
-                    if (sharedCrateMesh == null) sharedCrateMesh = part.sharedMesh;
-                    Check(part.sharedMesh == sharedCrateMesh,
-                        "Crate part shares a single prebuilt cube mesh");
+                    shellParts++;
+                    Check(sharedCrateMesh != null && part.sharedMesh == sharedCrateMesh,
+                        "Crate shell uses the shared authored mesh asset");
                 }
-                Check(cubeParts == 3 && sharedCrateMesh != null &&
-                    cratePreview.GetComponentsInChildren<Collider>(true).Length == 0,
-                    "Death crate visual has three meshes and zero transient colliders");
+                var secondCratePreview = (GameObject)Call(crate, "CreateVisual");
+                var secondShell = secondCratePreview.GetComponent<MeshFilter>();
+                var firstFinish = cratePreview.GetComponent<MeshRenderer>();
+                var secondFinish = secondCratePreview.GetComponent<MeshRenderer>();
+                Check(secondShell != null && secondShell.sharedMesh == sharedCrateMesh &&
+                    firstFinish != null && secondFinish != null &&
+                    firstFinish.sharedMaterial != null &&
+                    firstFinish.sharedMaterial == secondFinish.sharedMaterial,
+                    "Separate crate visuals reuse the same shell mesh and material");
+                Check(shellParts == 1 && sharedCrateMesh != null &&
+                    cratePreview.GetComponentsInChildren<Collider>(true).Length == 0 &&
+                    secondCratePreview.GetComponentsInChildren<Collider>(true).Length == 0,
+                    "Death crate visual has one authored shell and zero transient colliders");
                 Object.Destroy(cratePreview);
+                Object.Destroy(secondCratePreview);
                 // The closer medkit-only crate cannot be collected by this
                 // fixture (no medical HUD); the farther pistol must still be
                 // lootable with the same single PICK action.

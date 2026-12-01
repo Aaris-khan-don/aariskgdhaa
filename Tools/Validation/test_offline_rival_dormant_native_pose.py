@@ -12,6 +12,8 @@ FALLBACK = SRC.split("private static bool TryAcquireAimFallback(", 1)[1].split(
     "private void CreateStatus(", 1)[0]
 REMOTE = SRC.split("private void TickVirtualCombat(", 1)[1].split(
     "private float NextVirtualRandom(", 1)[0]
+SUPPORT = SRC.split("internal bool TryVirtualSupportedMove(", 1)[1].split(
+    "internal bool WouldCrossInactiveCover(", 1)[0]
 
 class DormantPoseBudget(unittest.TestCase):
     def test_hidden_dormant_aim_pruned_before_native_pose(self):
@@ -48,14 +50,33 @@ class DormantPoseBudget(unittest.TestCase):
                   "Vector3 targetPosition = hasTarget ? target.position : Vector3.zero;",
                   "targetPosition - selfPosition : selfForward * 18f",
                   "owner.TryZoneRetreatDirection(selfPosition,",
-                  "owner.WouldCrossInactiveCover(selfPosition,",
-                  "Vector3 next = selfPosition + step;",
-                  "owner.TryVirtualGround(next.x, next.z, out float ground)",
+                  "owner.TryVirtualSupportedMove(selfPosition, step, out Vector3 next)",
                   "owner.TrackRivalPosition(spatialSlot, this, next);",
+                  "selfPosition = next;",
+                  "UpdateFireSettling(now, selfPosition - beforeVirtualMove, dt,",
+                  "HorizontalShotDistanceSquared(selfPosition, targetPosition)",
+                  "owner.IsVirtualShotBlocked(selfPosition, targetPosition)",
                   "(targetPosition - playerPosition).sqrMagnitude",
                   "targetHealth.ApplyDamage(damage, gameObject);",
                   "!cachedVirtualDamageRival.virtualBody"):
             self.assertIn(s, REMOTE)
+        # Support/cover checks moved into the director's shared movement
+        # helper; do not require duplicate queries in the dormant actor.
+        for s in ("if (WouldCrossInactiveCover(from, displacement, includeActive: true)) return false;",
+                  "if (!TryVirtualGround(next.x, next.z, out float ground)) return false;",
+                  "nearbyColliders.TryResolveArchitecturalStep(current, desired, ground, out current)"):
+            self.assertIn(s, SUPPORT)
+        order = (
+            "owner.TryVirtualSupportedMove(selfPosition, step, out Vector3 next)",
+            "transform.position = next;",
+            "owner.TrackRivalPosition(spatialSlot, this, next);",
+            "selfPosition = next;",
+            "HorizontalShotDistanceSquared(selfPosition, targetPosition)",
+            "owner.IsVirtualShotBlocked(selfPosition, targetPosition)",
+            "targetHealth.ApplyDamage(damage, gameObject);",
+        )
+        for before, after in zip(order, order[1:]):
+            self.assertLess(REMOTE.index(before), REMOTE.index(after))
         self.assertEqual(REMOTE.count("transform.position"), 3)
         self.assertEqual(REMOTE.count("transform.forward"), 1)
         self.assertEqual(REMOTE.count("target.position"), 1)

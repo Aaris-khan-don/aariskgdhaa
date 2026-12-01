@@ -60,8 +60,10 @@ def audit() -> None:
     damage = health.split("public void ApplyDamage(", 1)[1].split(
         "public void RestoreHealth(", 1
     )[0]
-    assert "if (current <= 0f) dead = true;" in damage
-    assert damage.index("if (current <= 0f) dead = true;") < damage.index(
+    assert "bool becameDead = current <= 0f;" in damage
+    assert "if (becameDead)" in damage and "dead = true;" in damage
+    assert "if (!becameDead) return appliedLoss;" in damage
+    assert damage.index("dead = true;") < damage.index(
         "HealthChanged?.Invoke(this);"
     ) < damage.index("Died?.Invoke(this);")
     assert "Mathf.Min(helmetDurability, amount * helmetProtection)" in health

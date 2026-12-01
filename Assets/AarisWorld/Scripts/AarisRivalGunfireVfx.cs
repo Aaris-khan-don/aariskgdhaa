@@ -33,7 +33,7 @@ namespace Aaris.MapReview
             // Pump and bolt actions eject after cycling, not on the muzzle flash.
             // This deadline belongs to the casing slot, not a new coroutine.
             internal float ejectAt;
-            internal bool grounded, queued;
+            internal bool grounded, queued, groundContactPlayed, hasGround;
             // Preserve the real shooter until the bolt/pump actually cycles.
             internal Transform shooter;
             internal float portReach, sideSpeed, upSpeed, backSpeed;
@@ -79,13 +79,15 @@ namespace Aaris.MapReview
                     Vector3.up * casing.upSpeed -
                     shooter.forward * casing.backSpeed;
             }
-            if (AarisEquippedGun.TryFindCasingGround(port, shooter,
-                out RaycastHit ground))
+            casing.hasGround = AarisEquippedGun.TryFindCasingGround(port, shooter,
+                out RaycastHit ground);
+            if (casing.hasGround)
                 casing.groundY = ground.point.y + .012f;
             else casing.groundY = shooter != null
                 ? shooter.position.y + .012f : port.y - 1.25f;
             casing.groundY = Mathf.Min(casing.groundY, port.y - .07f);
             casing.grounded = false;
+            casing.groundContactPlayed = false;
         }
 
         internal void Bind(Transform player)
@@ -409,6 +411,12 @@ namespace Aaris.MapReview
                 if (next.y <= casing.groundY && casing.velocity.y < 0f)
                 {
                     next.y = casing.groundY;
+                    if (!casing.groundContactPlayed)
+                    {
+                        casing.groundContactPlayed = true;
+                        if (casing.hasGround)
+                            AarisAudioDirector.ShellGroundContact(next, -casing.velocity.y);
+                    }
                     casing.velocity = new Vector3(
                         casing.velocity.x * .58f,
                         -casing.velocity.y * .28f,

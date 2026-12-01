@@ -16,11 +16,18 @@ namespace Aaris.MapReview
         [SerializeField, Range(0f, 1f)] private float helmetProtection = 0.35f;
         private float current, helmetDurability;
         private bool dead;
+        private uint damageRevision;
 
         public float CurrentHealth => current;
         public float MaximumHealth => maximumHealth;
         public bool IsDead => dead;
         public float HelmetDurability => helmetDurability;
+        // A real HP loss remains observable even when a synchronous listener
+        // restores health before the HUD's next Update (medkit interruption).
+        public uint DamageRevision => damageRevision;
+        // Death is terminal for this component. Record its cause before any
+        // callback can apply a nested hit or mutate an observer's state.
+        public GameObject KillingAttacker { get; private set; }
         // IAarisDamageable has no hit-bone data; armor currently absorbs
         // capped generic damage until headshot-specific hits are available.
         public bool TryEquipHelmet()
@@ -45,23 +52,42 @@ namespace Aaris.MapReview
 
         public void ApplyHitDamage(float amount, GameObject attacker, bool headshot)
         {
-            if (dead || float.IsNaN(amount) || float.IsInfinity(amount) || amount <= 0f) return;
+            ApplyHitDamageAndGetLoss(amount, attacker, headshot);
+        }
+
+        // The shooter's hit marker needs this immutable per-call result.
+        // Reading CurrentHealth after callbacks can include a nested hit or
+        // healing from another listener and misattribute outgoing damage.
+        internal float ApplyHitDamageAndGetLoss(float amount, GameObject attacker, bool headshot)
+        {
+            if (dead || float.IsNaN(amount) || float.IsInfinity(amount) || amount <= 0f) return 0f;
             float previous = current;
             float absorbed = headshot
                 ? Mathf.Min(helmetDurability, amount * helmetProtection) : 0f;
             helmetDurability = Mathf.Max(0f, helmetDurability - absorbed);
             current = Mathf.Max(0f, current - (amount - absorbed));
+            float appliedLoss = previous - current;
+            bool becameDead = current <= 0f;
             // Publish fatality before notifying HUD/AI health observers:
             // a zero-HP notification must already report IsDead = true.
-            if (current <= 0f) dead = true;
+            if (becameDead)
+            {
+                dead = true;
+                KillingAttacker = attacker;
+            }
+            if (appliedLoss > 0f) unchecked { damageRevision++; }
             HealthChanged?.Invoke(this);
-            if (previous > current) Damaged?.Invoke(this, previous - current, attacker);
-            if (!dead) return;
+            // Each notification describes THIS hit, not a nested damage/heal
+            // performed by another listener. Only its own lethal transition
+            // may publish death; an outer nonfatal call must not repeat it.
+            if (appliedLoss > 0f) Damaged?.Invoke(this, appliedLoss, attacker);
+            if (!becameDead) return appliedLoss;
             Died?.Invoke(this);
             // Elimination logs should not capture stack traces for up to 100 bots
             // in a production Android match. Keep development diagnostics.
             if (Debug.isDebugBuild)
                 Debug.Log("Aaris offline combat: combatant defeated.");
+            return appliedLoss;
         }
 
         public void RestoreHealth(float amount)

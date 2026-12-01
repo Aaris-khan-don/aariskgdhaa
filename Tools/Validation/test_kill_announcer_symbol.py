@@ -25,9 +25,15 @@ class KillAnnouncerTests(unittest.TestCase):
 
         damaged = DIRECTOR.split(
             "private void OnDamaged(AarisOfflineHealth victim, float loss, GameObject attacker)", 1
-        )[1].split("private void SeekCoverFrom", 1)[0]
-        self.assertIn("if (victim.IsDead && owner != null)", damaged)
-        self.assertIn("owner.ReportRivalElimination(attacker, gameObject);", damaged)
+        )[1].split("internal bool ReservesCoverNear", 1)[0]
+        self.assertNotIn("ReportRivalElimination", damaged)
+        died = DIRECTOR.split("private void OnDied(AarisOfflineHealth defeated)", 1)[1].split(
+            "private void OnDestroy()", 1)[0]
+        self.assertIn("if (deathHandled || defeated == null || !defeated.IsDead) return;", died)
+        self.assertIn("deathHandled = true;", died)
+        self.assertIn("GameObject attacker = defeated.KillingAttacker;", died)
+        self.assertLess(died.index("owner.ReportRivalElimination(attacker, gameObject);"),
+                        died.index("owner.RivalDefeated(this);"))
 
     def test_first_then_repeat_copy_and_counter_are_deterministic(self):
         show = DIRECTOR.split("private void ShowPlayerKillConfirmation()", 1)[1].split(

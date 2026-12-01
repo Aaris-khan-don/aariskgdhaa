@@ -102,6 +102,9 @@ namespace Aaris.MapReview
         private readonly List<MonoBehaviour> damageableScratch = new List<MonoBehaviour>(8);
         private Rigidbody body;
         private GameObject owner;
+        // Retain the world index for this flight even if the thrower dies
+        // before the fuse ends. Resolve once, never for each exposed limb.
+        private AarisNearbyColliders blastCover;
         private float detonateAt, lastBounceAudio = -10f;
         private bool armed, detonated;
 
@@ -211,6 +214,11 @@ namespace Aaris.MapReview
         {
             body = rigidbody;
             owner = thrower;
+            AarisThirdPersonPlayer throwerMotor = owner != null
+                ? owner.GetComponent<AarisThirdPersonPlayer>() : null;
+            blastCover = throwerMotor != null ? throwerMotor.CombatCover : null;
+            if (blastCover == null)
+                blastCover = FindFirstObjectByType<AarisNearbyColliders>();
             detonateAt = Time.time + fuseSeconds;
             lastBounceAudio = -10f;
             detonated = false;
@@ -295,6 +303,7 @@ namespace Aaris.MapReview
             blastTargets.Clear();
             damageableScratch.Clear();
             owner = null;
+            blastCover = null;
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (Time.unscaledTime >= poolingAllowedAt &&
                 idleGrenades.Count < MaxPooledGrenades)
@@ -341,6 +350,12 @@ namespace Aaris.MapReview
                 // Any solid obstruction before the victim blocks this explosion ray.
                 if (hit.distance < length - 0.02f) return false;
             }
+            // Physics residency is a performance detail, not permission to
+            // damage through a wall. Also check pending nearby activation:
+            // a grenade can explode during the collider streamer's handoff.
+            if (blastCover != null && blastCover.TryGetInactiveCoverHit(
+                ray, length - 0.02f, checkPendingActivation: true, out _))
+                return false;
             return true;
         }
 

@@ -32,7 +32,7 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
                         guns["DMR"]["headshotMultiplier"])
         self.assertIn("ApplyDamage(target.collider, spec.damage, owner, target.point,", GUN)
         self.assertIn("spec.headshotMultiplier);", GUN)
-        self.assertIn("victim.ApplyHitDamage(damage, attacker, headshot)", GUN)
+        self.assertIn("float actualLoss = victim.ApplyHitDamageAndGetLoss(", GUN)
 
     def test_authoritative_firing_gate_and_pooled_player_effects(self):
         firing = GUN.split("public bool TryFire(Camera camera, GameObject owner)",1)[1].split(
@@ -684,16 +684,21 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("pitch * instance.NextGunshotPitch()", gunshot)
         self.assertNotIn("UnityEngine.Random.Range(", gunshot)
         self.assertIn("private float NextGunshotPitch()", AUDIO)
-        self.assertIn('category == "Shotgun" ? .31f', gunshot)
-        self.assertIn('category == "Sniper" ? .29f : .025f', gunshot)
-        self.assertIn('instance.Schedule("shell_drop", position, casingDelay + .63f,', gunshot)
-        self.assertIn('.16f, local: isPlayerShot);', gunshot)
+        # A guessed timer from the muzzle can play in midair. Contact owns
+        # clink now; the native sensory fixture exercises first/repeated
+        # bounces, unsupported floors and pool reuse for player and rival.
+        self.assertNotIn('Schedule("shell_drop"', gunshot)
+        self.assertIn('internal static void ShellGroundContact(', AUDIO)
+        self.assertIn('if (!casingGroundContactPlayed)', GUN)
+        self.assertIn('if (!slot.groundContactPlayed)', GUN)
+        self.assertIn('if (!casing.groundContactPlayed)', FX)
+        self.assertIn('if (casingHasGround)', GUN)
+        self.assertIn('if (slot.hasGround)', GUN)
+        self.assertIn('if (casing.hasGround)', FX)
         player_ejection = GUN.split("private void ScheduleCasingEjection()", 1)[1].split(
             "private void TickCasingEjections()", 1)[0]
-        for category, expected in (("Shotgun", 0.31), ("Sniper", 0.29), ("SMG", 0.025)):
-            self.assertIn(f'spec.category == "{category}"', player_ejection) if category != "SMG" else None
-            self.assertGreater(expected + 0.63, expected)
-            self.assertLess(expected + 0.63, 1.0)
+        for category in ("Shotgun", "Sniper"):
+            self.assertIn(f'spec.category == "{category}"', player_ejection)
         # Fixed-size queue and pooled voices are unchanged.
         self.assertIn("private readonly TimedCue[] scheduled = new TimedCue[16];", AUDIO)
         self.assertIn("private const int VoiceCount = 12;", AUDIO)

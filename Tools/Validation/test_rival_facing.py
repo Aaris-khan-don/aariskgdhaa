@@ -55,7 +55,16 @@ class RivalFacingRegression(unittest.TestCase):
         self.assertIn("IsPostMoveShotInRangeAndFacing(afterMove, transform.forward,", UPDATE)
         self.assertIn("owner.MayAttackPlayer(this)", UPDATE)
         self.assertIn("CollisionFlags hit = capsule.Move(displacement +", UPDATE)
-        self.assertIn("float wanted = Mathf.Clamp01(groundSpeed / 2.9f);", UPDATE)
+        physical = UPDATE.split("// A new on-camera actor may wait one frame", 1)[1].split(
+            "// Distant bots stay fully alive as logical actors", 1)[0]
+        # The current 1.4m/s blend onset uses actual post-collision travel;
+        # desired velocity must not make an actor run in place against cover.
+        self.assertLess(physical.index("capsule.Move(displacement +"),
+                        physical.index("Vector3 realTravel = afterMove - beforeMove;"))
+        self.assertIn("realTravel.y = 0f;", physical)
+        self.assertIn("float groundSpeed = realTravel.magnitude / Mathf.Max(0.001f, dt);", physical)
+        self.assertIn("float wanted = Mathf.Clamp01(groundSpeed / 1.4f);", physical)
+        self.assertIn("UpdateAnimationBlend(wanted, dt);", physical)
 
 
 if __name__ == "__main__":

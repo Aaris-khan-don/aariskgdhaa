@@ -917,13 +917,37 @@ def audit():
     assert "if (voice.isPlaying) voice.Stop();" in one_shot
     assert "new AudioSource" not in one_shot and "new GameObject" not in one_shot
     for key in ("smg_shot", "ar_shot", "battle_rifle_shot",
-                "sniper_shot", "shotgun_shot", "bolt_reload", "shell_drop",
+                "sniper_shot", "shotgun_shot", "bolt_reload",
                 "step_dirt", "step_road", "step_water", "jump_start",
                 "land_thud", "parachute_open", "grenade_pin", "grenade_throw"):
         assert f'key == "{key}"' in local_policy
-    for key in ("bullet_impact", "grenade_boom", "grenade_bounce", "car_crash"):
+    for key in ("bullet_impact", "grenade_boom", "grenade_bounce", "car_crash",
+                "shell_drop", "bullet_passby"):
         assert f'key == "{key}"' not in local_policy
     assert "new " not in local_policy
+
+    # Brass now sounds at its first supported contact, not a guessed timer
+    # from the player's muzzle. Both contact and finite-path passby feedback
+    # use existing incidental 3D voices, leaving local-critical cues intact.
+    gunshot = audio[audio.index("public static void GunShot("):
+                    audio.index("public static void BulletImpact(")]
+    contact = audio[audio.index("internal static void ShellGroundContact("):
+                    audio.index("private Vector3 BulletPassbyEarPoint(")]
+    passby = audio[audio.index("internal static void BulletPassby("):
+                   audio.index("private static AudioClip CreateBulletPassbyClip(")]
+    assert 'Schedule("shell_drop"' not in gunshot
+    assert 'instance.OneShot("shell_drop", position,' in contact
+    assert 'instance.OneShot("bullet_passby", point,' in passby
+    assert "forceWorld: true" in contact and "forceWorld: true" in passby
+    gun = (SRC / "AarisEquippedGun.cs").read_text(encoding="utf-8")
+    rivals = (SRC / "AarisRivalGunfireVfx.cs").read_text(encoding="utf-8")
+    for required in ("if (!casingGroundContactPlayed)", "if (casingHasGround)",
+                     "if (!slot.groundContactPlayed)", "if (slot.hasGround)"):
+        assert required in gun
+    assert "if (!casing.groundContactPlayed)" in rivals
+    assert "if (casing.hasGround)" in rivals
+    assert gun.count("AarisAudioDirector.ShellGroundContact(") == 2
+    assert rivals.count("AarisAudioDirector.ShellGroundContact(") == 1
 
     def select_idle_voice(busy, cursor, start, count):
         selected = cursor
@@ -937,7 +961,7 @@ def audit():
 
     # All 4096 activity masks: idle-first behavior within each disjoint
     # bank, correct wrap, full-pool preemption only for important cues.
-    low_priority = ("shell_drop", "step_dirt", "step_road",
+    low_priority = ("shell_drop", "bullet_passby", "step_dirt", "step_road",
                     "step_water", "grenade_bounce")
     assert one_shot.index("if (!idleVoice && IsLowPriorityCue(name)) return;") < (
         one_shot.index("if (local)\n                nextLocalVoice")
@@ -957,8 +981,9 @@ def audit():
                     assert not busy[selected], (mask, start, cursor, selected)
                 else:
                     assert selected == cursor
-            for sound in ("shell_drop", "grenade_bounce", "smg_shot", "grenade_boom"):
-                is_local = sound in ("shell_drop", "smg_shot")
+            for sound in ("shell_drop", "bullet_passby", "grenade_bounce",
+                          "smg_shot", "grenade_boom"):
+                is_local = sound == "smg_shot"
                 if is_local != (start == 0):
                     continue
                 accepted = not (pool_busy and sound in low_priority)

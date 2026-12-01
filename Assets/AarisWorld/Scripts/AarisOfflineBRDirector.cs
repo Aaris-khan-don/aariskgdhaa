@@ -2629,6 +2629,7 @@ namespace Aaris.MapReview
 #endif
         private AarisOfflineBRDirector owner;
         private AarisOfflineHealth health, targetHealth;
+        private bool deathHandled;
         private Transform target;
         private CharacterController capsule;
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -3243,6 +3244,7 @@ namespace Aaris.MapReview
             owner = director;
             spatialSlot = encounterSlot;
             health = self;
+            deathHandled = false;
             target = null;
             targetHealth = null;
             cachedVirtualDamageTarget = null;
@@ -4234,7 +4236,8 @@ namespace Aaris.MapReview
                 IsPostMoveShotInRangeAndFacing(afterMove, transform.forward,
                     target.position, FireRange) &&
                 (target != playerTarget || owner.MayAttackPlayer(this)) &&
-                Time.time >= nextAttack && TryGetSightHit(target, out RaycastHit shotHit) &&
+                Time.time >= nextAttack &&
+                TryGetSightHitAndOrigin(target, out RaycastHit shotHit, out Vector3 shotOrigin) &&
                 MuzzlePathClear(target))
             {
                 // Physical loot changes the bot's magazine, fire interval,
@@ -4251,6 +4254,10 @@ namespace Aaris.MapReview
                     // unattenuated local player gunshot in the 4-voice mix.
                     AarisAudioDirector.GunShot(carriedGun.category, carriedGun.id,
                         transform.position + Vector3.up, isPlayerShot: false);
+                    // Audible pass-by follows the admitted physical shot,
+                    // independently of the optional VFX visibility budget.
+                    // Stop at the actual first hit; never extend through cover.
+                    AarisAudioDirector.BulletPassby(shotOrigin, shotHit.point, transform);
                     // Visual-only. The existing physical shotHit decides damage.
                     if (owner != null)
                         owner.ShowRivalGunfire(transform, shotHit.point, carriedGun);
@@ -4535,10 +4542,20 @@ namespace Aaris.MapReview
 
         private bool TryGetSightHit(Transform victim, out RaycastHit shotHit)
         {
+            return TryGetSightHitAndOrigin(victim, out shotHit, out _);
+        }
+
+        private bool TryGetSightHitAndOrigin(Transform victim, out RaycastHit shotHit,
+            out Vector3 shotOrigin)
+        {
             shotHit = default(RaycastHit);
+            shotOrigin = Vector3.zero;
             if (victim == null) return false;
             EnsurePhysicalCombatBuffers();
             Vector3 eye = transform.position + transform.forward * .48f + Vector3.up * 1.28f;
+            // Return the actual admitted segment for pass-by audio, without
+            // another pair of native Transform reads after the physics query.
+            shotOrigin = eye;
             CharacterController body = victim == playerTarget ? playerTargetCapsule :
                 victim == target ? targetCapsule : null;
             // Aim inside the live collision capsule, never at a fixed standing
@@ -4637,8 +4654,6 @@ namespace Aaris.MapReview
         private void OnDamaged(AarisOfflineHealth victim, float loss, GameObject attacker)
         {
             if (victim == null || loss <= 0f) return;
-            if (victim.IsDead && owner != null)
-                owner.ReportRivalElimination(attacker, gameObject);
             if (victim.IsDead || attacker == null || attacker == gameObject) return;
             // Damage callbacks only arrive on real HP loss. Prefer a recent
             // living rival aggressor over a random nearby rival for four seconds.
@@ -4744,6 +4759,16 @@ namespace Aaris.MapReview
 
         private void OnDied(AarisOfflineHealth defeated)
         {
+            if (deathHandled || defeated == null || !defeated.IsDead) return;
+            deathHandled = true;
+            // A nested lethal hit can finish before an earlier nonfatal
+            // Damaged callback. Attribute the one elimination to the actual
+            // fatal transition, before RivalDefeated may finish the match.
+            if (owner != null)
+            {
+                GameObject attacker = defeated.KillingAttacker;
+                owner.ReportRivalElimination(attacker, gameObject);
+            }
             if (groundWindowVaultActive) FinishGroundWindowVault(Time.unscaledTime);
             // Unregister dead opponents before destruction delay.
             if (owner != null) owner.ClearRivalContact(spatialSlot);

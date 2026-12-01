@@ -51,6 +51,9 @@ namespace Aaris.MapReview
         private readonly AudioClip[] concreteFoley = new AudioClip[5];
         private readonly AudioClip[] punchFoley = new AudioClip[3];
         private AudioClip softLandingFoley, metalImpactFoley;
+        private AudioClip bulletPassbyClip;
+        private float lastBulletPassbyAt = -10f;
+        private const float BulletPassbyInterval = .09f;
         private GameObject audioRoot;
         private AarisThirdPersonPlayer player;
         private AarisBattleActions combat;
@@ -124,6 +127,9 @@ namespace Aaris.MapReview
 #else
             LoadOptionalFoleySynchronously();
 #endif
+            // One original, short mono cue is synthesized at startup. No clip,
+            // sample array, coroutine or audio source is created by gunfire.
+            bulletPassbyClip = CreateBulletPassbyClip();
             audioRoot = new GameObject("Aaris Audio Voices (12 pooled)");
             for (int i = 0; i < voices.Length; i++)
             {
@@ -245,6 +251,7 @@ namespace Aaris.MapReview
 
         private AudioClip GetClip(string name)
         {
+            if (name == "bullet_passby") return bulletPassbyClip;
             AudioClip[] variants = name == "step_dirt" ? grassFoley :
                 name == "step_road" ? concreteFoley :
                 name == "punch_hit" ? punchFoley : null;
@@ -264,7 +271,7 @@ namespace Aaris.MapReview
         // cut an important shot or explosion when all pooled voices are busy.
         // Exact string keys and a fixed voice pool keep this branch allocation-free.
         private static bool IsLowPriorityCue(string key) =>
-            key == "shell_drop" || key == "step_dirt" ||
+            key == "shell_drop" || key == "bullet_passby" || key == "step_dirt" ||
             key == "step_road" || key == "step_water" ||
             key == "grenade_bounce";
 
@@ -273,7 +280,7 @@ namespace Aaris.MapReview
         private static bool IsLocalCue(string key) =>
             key == "smg_shot" || key == "ar_shot" || key == "battle_rifle_shot" ||
             key == "sniper_shot" || key == "shotgun_shot" ||
-            key == "bolt_reload" || key == "shell_drop" || key == "punch_hit" ||
+            key == "bolt_reload" || key == "punch_hit" ||
             key == "step_dirt" || key == "step_road" || key == "step_water" ||
             key == "jump_start" || key == "land_thud" || key == "jump_whoosh" ||
             key == "parachute_open" || key == "parachute_land" ||
@@ -416,8 +423,8 @@ namespace Aaris.MapReview
         {
             if (instance == null || !instance.isActiveAndEnabled) return;
             // Real bot shots farther than the spatial voice range cannot be
-            // heard. Do not spend an 8-channel world voice, pitch RNG or two
-            // timed-cue slots on inaudible combat across the 2km map.
+            // heard. Do not spend an 8-channel world voice, pitch RNG or a
+            // timed-cue slot on inaudible combat across the 2km map.
             if (!isPlayerShot &&
                 (position - instance.transform.position).sqrMagnitude > 70f * 70f)
                 return;
@@ -428,13 +435,8 @@ namespace Aaris.MapReview
             float pitch = category == "Pistol" ? 1.24f : 1f;
             instance.OneShot(sound, position, category == "Pistol" ? 0.68f : 0.85f,
                 pitch * instance.NextGunshotPitch(), forceWorld: !isPlayerShot);
-            // The shell cannot hit the floor before the bolt/pump releases it.
-            // From a ~1.3m receiver with upward ejection, a ~0.63s flight
-            // is a restrained ground-contact approximation (no extra PhysX).
-            float casingDelay = category == "Shotgun" ? .31f :
-                category == "Sniper" ? .29f : .025f;
-            instance.Schedule("shell_drop", position, casingDelay + .63f,
-                .16f, local: isPlayerShot);
+            // Casing audio now belongs to its first simulated contact with a
+            // probed floor, not an unrelated timer from the muzzle position.
             if (category == "Sniper" || category == "Shotgun")
                 instance.Schedule("bolt_reload", position, 0.36f, 0.44f,
                     local: isPlayerShot);
@@ -443,6 +445,94 @@ namespace Aaris.MapReview
         public static void BulletImpact(Vector3 position)
         {
             if (instance != null) instance.OneShot("bullet_impact", position, 0.36f);
+        }
+
+        /// <summary>First contact only; callers deduplicate their pooled shell.</summary>
+        internal static void ShellGroundContact(Vector3 position, float speed)
+        {
+            if (instance == null || !instance.isActiveAndEnabled ||
+                Time.timeScale <= 0f || !(speed >= .8f) ||
+                (position - instance.transform.position).sqrMagnitude > 22f * 22f)
+                return;
+            instance.OneShot("shell_drop", position,
+                Mathf.Clamp(speed * .04f, .07f, .20f), forceWorld: true);
+        }
+
+        // Detect danger at the avatar's ears, respecting its live stance.
+        // The third-person camera can sit behind a bullet's actual hit point;
+        // it must not extend that trajectory or decide whether the player was
+        // nearly hit. The sound itself stays at the real world closest point.
+        private Vector3 BulletPassbyEarPoint()
+        {
+            if (capsule != null)
+                return transform.TransformPoint(capsule.center + Vector3.up *
+                    Mathf.Max(0f, capsule.height * .5f - .12f));
+            Camera camera = player != null ? player.AimCamera : null;
+            return camera != null ? camera.transform.position :
+                transform.position + Vector3.up * 1.6f;
+        }
+
+        internal static bool TryGetBulletPassbyPoint(Vector3 from, Vector3 to,
+            Vector3 ears, out Vector3 closest, out float distanceSquared)
+        {
+            closest = default(Vector3);
+            distanceSquared = 0f;
+            Vector3 segment = to - from;
+            float lengthSquared = segment.sqrMagnitude;
+            if (!(lengthSquared >= 9f) || float.IsInfinity(lengthSquared)) return false;
+            float along = Vector3.Dot(ears - from, segment) / lengthSquared;
+            // Do not clamp: a stopped round in front of the listener or a
+            // trajectory travelling away from them has not passed their ears.
+            if (!(along > 0f && along <= 1f)) return false;
+            closest = from + segment * along;
+            if ((closest - from).sqrMagnitude < 9f) return false;
+            distanceSquared = (closest - ears).sqrMagnitude;
+            return distanceSquared >= 0f && distanceSquared <= 2.2f * 2.2f;
+        }
+
+        /// <summary>Call once for one resolved physical rival shot, even offscreen.</summary>
+        internal static void BulletPassby(Vector3 from, Vector3 to, Transform shooter)
+        {
+            if (instance == null || !instance.isActiveAndEnabled ||
+                Time.timeScale <= 0f || shooter == null ||
+                shooter == instance.transform || shooter.IsChildOf(instance.transform))
+                return;
+            float now = Time.time;
+            if (now - instance.lastBulletPassbyAt < BulletPassbyInterval) return;
+            if (!TryGetBulletPassbyPoint(from, to, instance.BulletPassbyEarPoint(),
+                out Vector3 point, out float distanceSquared)) return;
+            instance.lastBulletPassbyAt = now;
+            // Bounded across all bots/pellets; a minor whiz never steals an
+            // occupied world voice from an enemy shot or grenade explosion.
+            float closeness = 1f - Mathf.Sqrt(distanceSquared) / 2.2f;
+            instance.OneShot("bullet_passby", point, .20f + closeness * .34f,
+                .96f + closeness * .08f, forceWorld: true);
+        }
+
+        private static AudioClip CreateBulletPassbyClip()
+        {
+            const int sampleRate = 22050, samples = 1984; // 90ms, mono.
+            var data = new float[samples];
+            uint noise = 0x7F4A7C15u;
+            float previousNoise = 0f, phase = 0f;
+            for (int i = 0; i < samples; i++)
+            {
+                float t = i / (float)sampleRate;
+                float progress = i / (float)(samples - 1);
+                noise = unchecked(noise * 1664525u + 1013904223u);
+                float white = (noise & 0x00FFFFFFu) / 8388608f - 1f;
+                float high = white - previousNoise;
+                previousNoise = white;
+                phase += 2f * Mathf.PI * Mathf.Lerp(4300f, 1100f, progress) / sampleRate;
+                float envelope = Mathf.Sin(progress * Mathf.PI) * Mathf.Exp(-t * 36f);
+                data[i] = Mathf.Clamp((high * .30f + Mathf.Sin(phase) * .18f) *
+                    envelope, -.8f, .8f);
+            }
+            data[0] = data[samples - 1] = 0f;
+            var clip = AudioClip.Create("Aaris Original Bullet Passby", samples,
+                1, sampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
         }
 
         /// <summary>
@@ -808,12 +898,14 @@ namespace Aaris.MapReview
             hasDropPhase = wasDriving = false;
             vehicleGear = 1;
             stepDistance = 0f;
+            lastBulletPassbyAt = -10f;
         }
 
         private void OnDestroy()
         {
             if (instance == this) instance = null;
             if (audioRoot != null) Destroy(audioRoot);
+            if (bulletPassbyClip != null) Destroy(bulletPassbyClip);
         }
     }
 }

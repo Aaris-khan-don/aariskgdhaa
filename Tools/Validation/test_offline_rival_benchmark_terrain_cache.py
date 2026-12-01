@@ -10,6 +10,12 @@ SETUP=BENCH.split("private static void Begin()",1)[1].split(
     "private static void SpawnRivals()",1)[0]
 PROBE=AI.split("private bool TryGetGround(float x, float z,",1)[1].split(
     "private bool SpawnClear(",1)[0]
+ACCESSOR=AI.split("internal bool TryVirtualGround(",1)[1].split(
+    "internal void EnsureRivalArchitecturalSupport(",1)[0]
+MOVE=AI.split("internal bool TryVirtualSupportedMove(",1)[1].split(
+    "internal bool WouldCrossInactiveCover(",1)[0]
+REMOTE=AI.split("private void TickVirtualCombat(",1)[1].split(
+    "private static float HorizontalShotDistanceSquared(",1)[0]
 
 class BenchmarkTerrainMetadata(unittest.TestCase):
     def test_cache_initialized_after_synthetic_terrain_and_before_bots(self):
@@ -31,7 +37,13 @@ class BenchmarkTerrainMetadata(unittest.TestCase):
         self.assertIn("origin.y + tile.SampleHeight(new Vector3(x, 0f, z))",PROBE)
         self.assertIn("height > OceanCutoff",PROBE)
         self.assertIn("CacheTerrainProbeMetadata();",AI)
-        self.assertIn("owner.TryVirtualGround(next.x, next.z, out float ground)",AI)
+        # Architectural support now owns movement. Follow its real call chain
+        # to the SAME cached terrain accessor used by the benchmark's director.
+        self.assertIn("owner.TryVirtualSupportedMove(selfPosition, step, out Vector3 next)",REMOTE)
+        self.assertIn("if (!TryVirtualGround(next.x, next.z, out float ground)) return false;",MOVE)
+        self.assertIn("TryVirtualGround(desired.x, desired.z, out float ground)",MOVE)
+        self.assertIn("nearbyColliders.TryResolveArchitecturalStep(current, desired, ground, out current)",MOVE)
+        self.assertIn("return TryGetGround(x, z, out height, margin: 0f);",ACCESSOR)
 
     def test_100_bots_live_far_simulation_contract(self):
         for s in ("for (int i = 0; i < 100; i++)",

@@ -105,7 +105,7 @@ class RivalNonAllocOverflow(unittest.TestCase):
             nearest = min(hits, key=lambda hit: hit[0])
             visible = nearest[1] == "bot"   # self and cover fail closed
             self.assertEqual(visible, expected)
-        source = RIVAL.split("private bool TryGetSightHit(", 1)[1].split(
+        source = RIVAL.split("private bool TryGetSightHitAndOrigin(", 1)[1].split(
             "private void OnDamaged(", 1)[0]
         self.assertNotIn("Physics.RaycastAll(", source)
         self.assertIn("shotHit = nearestHit;", source)
