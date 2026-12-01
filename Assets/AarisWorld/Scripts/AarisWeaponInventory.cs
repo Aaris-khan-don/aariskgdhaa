@@ -144,8 +144,9 @@ namespace Aaris.MapReview
                 cached != null)
                 return cached;
 
+            string colorStem = marksmanFinish ? "DMR_Finish" : stem;
             Texture2D baseColor = Resources.Load<Texture2D>(
-                resourceFolder + "/" + stem + "_Base_Color");
+                resourceFolder + "/" + colorStem + "_Base_Color");
             Texture2D normal = Resources.Load<Texture2D>(
                 resourceFolder + "/" + stem + "_Normal");
             Texture2D metallicSmoothness = Resources.Load<Texture2D>(
@@ -170,8 +171,8 @@ namespace Aaris.MapReview
                 material.SetTexture("_BaseMap", baseColor);
             else material.mainTexture = baseColor;
             if (material.HasProperty("_BaseColor"))
-                material.SetColor("_BaseColor", marksmanFinish
-                    ? new Color(.81f, .94f, 1f) : Color.white);
+                material.SetColor("_BaseColor", stem == "BattleRifle_Drum"
+                    ? new Color(.55f, .60f, .64f) : Color.white);
             if (material.HasProperty("_BumpMap"))
             {
                 material.SetTexture("_BumpMap", normal);

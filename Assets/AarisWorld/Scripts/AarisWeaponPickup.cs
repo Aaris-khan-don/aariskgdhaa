@@ -171,9 +171,6 @@ namespace Aaris.MapReview
                 -modelBounds.center.x * scale,
                 ModelFloorClearance - visualBounds.min.y * scale,
                 -modelBounds.center.z * scale);
-            foreach (Renderer renderer in modelRenderers)
-                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-
             // Keep a small near-range marker for loot hidden in tall grass.
             // Ground contact for the model uses the existing instanced shadow batch.
             Material beaconPaint = AarisLootBeaconMaterial.Get();

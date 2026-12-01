@@ -550,7 +550,8 @@ namespace Aaris.MapReview.Editor
                 Require(inventory.Current != null && inventory.Current.Spec.id == spec.id, "WEAPON_AUDIT_EQUIP_NOT_CURRENT");
                 var held = inventory.Current.gameObject;
                 var pickupRoot = new GameObject("Weapon audit real pickup " + spec.id);
-                pickupRoot.transform.position = GroundPosition(spec.id);
+                pickupRoot.transform.SetPositionAndRotation(GroundPosition(spec.id),
+                    Quaternion.Euler(0f, 62f, 0f));
                 var pickup = pickupRoot.AddComponent<AarisWeaponPickup>();
                 Require(pickup.Initialize(new AarisWeaponState(spec, (uint)(70001 + ids.Count)), -6000 - ids.Count), "WEAPON_AUDIT_PICKUP_" + spec.id);
                 // Leave the production pickup active while hiding its helper marker
@@ -662,7 +663,7 @@ namespace Aaris.MapReview.Editor
             string.IsNullOrEmpty(report.catalog_filter) || report.catalog_filter == id;
 
         private static Vector3 GroundPosition(string item) =>
-            item == "GlooWall" ? new Vector3(.5f, FloorY, 4.8f) : new Vector3(1f, FloorY, 3.1f);
+            item == "GlooWall" ? new Vector3(.5f, FloorY, 4.8f) : new Vector3(1.32f, FloorY, 1.50f);
 
         private static IEnumerator GroundFrames(string id, AarisWeaponSpec spec, GameObject subject, string light)
         {
@@ -672,12 +673,16 @@ namespace Aaris.MapReview.Editor
                 Lighting(light);
                 Bounds bounds = BoundsOf(subject);
                 Vector3 offset = bounds.center - StanceCameraPivot();
-                StageCamera(Mathf.Atan2(offset.x - .30f, offset.z) * Mathf.Rad2Deg,
-                    Mathf.Atan2(-offset.y, offset.z) * Mathf.Rad2Deg);
+                // Keep small loot visibly to the right of the player in the
+                // actual shoulder-camera frame at roughly 2m pickup distance.
+                float heading = Mathf.Atan2(offset.x - .30f, offset.z) * Mathf.Rad2Deg;
+                if (id != "GlooWall") heading -= 25f;
+                float supportDistance = new Vector2(offset.x, offset.z).magnitude;
+                StageCamera(heading, Mathf.Atan2(-offset.y, supportDistance) * Mathf.Rad2Deg);
                 for (int frame = 0; frame < 4; frame++) yield return null;
                 CaptureFrame(id, spec, subject, "loot_tpp", light, true, false, null, null, 0f, surface);
                 float size = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
-                Vector3 eye = bounds.center + new Vector3(1f, .65f, -.92f).normalized * Mathf.Max(.48f, size * 1.55f);
+                Vector3 eye = bounds.center + new Vector3(1f, .88f, -.92f).normalized * Mathf.Max(.48f, size * 1.55f);
                 CaptureFrame(id, spec, subject, "loot_close", light, false, false, eye, bounds.center, 38f, surface);
             }
         }
