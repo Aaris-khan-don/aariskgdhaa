@@ -307,25 +307,23 @@ namespace Aaris.MapReview.Editor
                     SessionState.GetInt(Key + "LootSites", 0) + 1);
             if (nearby > 0 && nearestPickup != null)
             {
-                // Same real authored gun, camera and angle in both frames.
-                // First temporarily reproduce the previous 4cm root lift
-                // (current outdoor 28cm lift minus 24cm), then restore
-                // production placement for a genuine comparative URP render.
-                Vector3 raisedPosition = nearestPickup.transform.position;
-                Vector3 fixedFocus = raisedPosition + Vector3.up * 0.14f;
+                // Compare the live placement to a raised control from the
+                // same camera. The control adds the former outdoor clearance.
+                Vector3 restingPosition = nearestPickup.transform.position;
+                Vector3 fixedFocus = restingPosition + Vector3.up * 0.14f;
                 try
                 {
                     nearestPickup.transform.position =
-                        raisedPosition - Vector3.up * 0.24f;
-                    CaptureAuditPhoto("GroundLoot_Before_Site_" + index,
+                        restingPosition + Vector3.up * 0.28f;
+                    CaptureAuditPhoto("GroundLoot_RaisedControl_Site_" + index,
                         fixedFocus, player.transform.forward,
                         nearestPickup.gameObject.layer);
                 }
                 finally
                 {
-                    nearestPickup.transform.position = raisedPosition;
+                    nearestPickup.transform.position = restingPosition;
                 }
-                CaptureAuditPhoto("GroundLoot_After_Site_" + index,
+                CaptureAuditPhoto("GroundLoot_Resting_Site_" + index,
                     fixedFocus, player.transform.forward,
                     nearestPickup.gameObject.layer);
             }

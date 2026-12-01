@@ -343,7 +343,7 @@ namespace Aaris.MapReview.Editor
             var pass=ShaderUtil.GetShaderData(shader).GetSubshader(0).GetPass(0);
             Require(pass.Name=="SubjectForward","one native forward Lit pass");
             foreach(var platform in new[]{ShaderCompilerPlatform.OpenGLCore,ShaderCompilerPlatform.GLES3x,ShaderCompilerPlatform.Vulkan})
-            foreach(var keywords in new[]{new string[0],new[]{"_NORMALMAP"},new[]{"_NORMALMAP","_METALLICSPECGLOSSMAP","INSTANCING_ON"},new[]{"_NORMALMAP","_EMISSION","FOG_LINEAR"},new[]{"_AARIS_AIRFRAME","_NORMALMAP","_EMISSION","FOG_LINEAR"}})
+            foreach(var keywords in new[]{new string[0],new[]{"_NORMALMAP"},new[]{"_METALLICSPECGLOSSMAP"},new[]{"_AARIS_WEAPON_FINISH","_NORMALMAP","_METALLICSPECGLOSSMAP"},new[]{"_NORMALMAP","_METALLICSPECGLOSSMAP","INSTANCING_ON"},new[]{"_NORMALMAP","_EMISSION","FOG_LINEAR"},new[]{"_AARIS_AIRFRAME","_NORMALMAP","_EMISSION","FOG_LINEAR"}})
             {
                 var stage=ShaderType.Vertex;
                 var target=platform==ShaderCompilerPlatform.OpenGLCore?BuildTarget.StandaloneLinux64:BuildTarget.Android;
@@ -792,9 +792,13 @@ namespace Aaris.MapReview.Editor
             try
             {
                 Require(SystemInfo.graphicsDeviceType!=GraphicsDeviceType.Null,"real native graphics device");
-                Setup();Loot();Vehicle("AarisVehicles/Authored/1990s-suv","suv");
-                Vehicle("AarisVehicles/PremiumRoadGT/AarisRoadGT","gt");
-                Bike();PlayerMaterials();Contacts();Variants();ContactVariants();
+                if (Environment.GetEnvironmentVariable("AARIS_ART_QA_MODE") != "loot-shaders")
+                {
+                    Setup(); Loot(); Vehicle("AarisVehicles/Authored/1990s-suv", "suv");
+                    Vehicle("AarisVehicles/PremiumRoadGT/AarisRoadGT", "gt");
+                    Bike(); PlayerMaterials(); Contacts();
+                }
+                Variants(); ContactVariants();
                 report.Add("AARIS_SUBJECT_NATIVE_QA_PASS");
                 File.WriteAllLines(Path.Combine(dir,"report.txt"),report);
                 Debug.Log("AARIS_SUBJECT_NATIVE_QA_PASS");

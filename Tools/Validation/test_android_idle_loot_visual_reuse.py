@@ -33,7 +33,9 @@ class AndroidIdleLootVisualReuse(unittest.TestCase):
         self.assertIn("pickup.Spec.id != gunState.Spec.id", rent)
         self.assertIn("idleLootVisuals.RemoveAt(i);", rent)
         self.assertIn("pickup.RebindForStreaming(gunState, candidateIndex)", rent)
-        self.assertIn("pickup.transform.SetPositionAndRotation(position,", rent)
+        self.assertIn("pickup.transform.SetPositionAndRotation(position, rotation);", rent)
+        self.assertLess(rent.index("pickup.transform.SetPositionAndRotation("),
+                        rent.index("pickup.gameObject.SetActive(true);"))
         self.assertIn("pickup.gameObject.SetActive(true);", rent)
         self.assertIn("return pickup;", rent)
         self.assertNotIn("Instantiate(", rent)
@@ -46,14 +48,13 @@ class AndroidIdleLootVisualReuse(unittest.TestCase):
             "state = gunState;",
             "candidateIndex = index;",
             "reserved = consumed = false;",
-            "pendingSpinDegrees = 0f;",
-            "model.localRotation = Quaternion.identity;",
-            "modelWasVisible = false;",
+            "nextBeaconVisibilityCheck = 0f;",
             "beaconObserver = null;",
         ):
             self.assertIn(invariant, rebind)
         self.assertNotIn("new Material(", rebind)
         self.assertNotIn("Resources.Load", rebind)
+        self.assertNotIn("model.localRotation", rebind)
 
     def test_far_unloads_reuse_but_consumed_transactions_still_destroy(self):
         far = WORLD.split("private bool RefreshPickups(", 1)[1].split(
