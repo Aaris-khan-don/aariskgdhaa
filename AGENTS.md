@@ -2,6 +2,48 @@
 
 Repository: sundamunda299-rok/Unity-Game-Aris. Branch: main. Repository ID: 1476186335. Owner ID: 362433507. The repository is public. Keep credentials, Unity license files, Hub state, and private content off GitHub.
 
+## Owner-authorized autonomous completion on main — 2026-12-02
+
+The owner explicitly authorizes AI agents to finish requested repository work by
+merging validated changes into `main` and synchronizing the existing Codespace.
+This is standing authorization for that completion workflow; do not ask for a
+second merge approval or end the task with completed work left only in a draft
+PR. This section supersedes older draft-only and human-review-before-merge
+instructions below and in historical handoff documents. A later, task-specific
+owner request to keep a draft, avoid merging, or perform read-only work prevails.
+Historical candidate-specific validation requirements retain their stated scope;
+they do not impose a blanket draft or human-review requirement on unrelated work.
+
+Complete the work in this order:
+
+1. Implement the requested change in the existing authorized repository and
+   machine, preserving unrelated work and native assets.
+2. Inspect the actual diff and run the relevant checks. Resolve ordinary test
+   failures and merge conflicts autonomously; never weaken checks to obtain a
+   green result. Retain evidence boundaries for Unity, visual, device and
+   performance tests instead of treating unperformed tests as passed.
+3. Commit the intended files, publish a ready PR (convert any temporary draft),
+   and merge the validated current head into `main` using the supported merge
+   operation after applicable required checks pass. The agent performs the
+   code/asset review; a separate human-review pause is not the default.
+4. Safely fast-forward the same existing Codespace checkout to the merged
+   `main`, preserving unrelated work, and verify the remote/local revision and
+   final Git status before reporting completion. Report the merged PR and SHA.
+
+Do not bypass repository protection, permissions, required reviews enforced by
+GitHub, or failing checks; do not force-push, reset, clean, stash, or overwrite
+unrelated user changes to finish. Fix resolvable blockers and continue. Only a
+concrete unresolved permission, protection, validation or preservation blocker
+justifies stopping before merge; report that exact blocker and the saved work.
+An ordinary preference for a draft or another approval is not such a blocker.
+
+The owner's current **no APK build** instruction remains in effect. Source
+checks, Editor-only validation and merging code do not authorize an Android/APK
+build, build-trigger commit marker, build workflow dispatch or APK release.
+Start one only after a later explicit owner request for that build. Preserve
+existing build triggers and verify that the chosen source publication path does
+not start an APK build while this restriction applies.
+
 ## Validated terminal commands and large private files — 2026-11-30
 
 For routine Cloudflare command control, use `Tools/Turbo/terminal_client.py`
@@ -773,7 +815,7 @@ Unity 6000.3.26f1, URP 17.3.0. Native source scene: Assets/TerrainDemoScene_URP/
 
 ## Existing owner Codespace (non-destructive, preferred for real Editor evidence)
 - The original owner-approved, persistent 4-core/16-GB Codespace `aaris-ai-unity-ssh-vp5g97jv4r4gfpjgq` remains protected and is selected only when visible to the currently authenticated Codespace account. After a user-authorized `CODESPACE_PAT` account switch, routine `CS START`, `CS STATUS`, `CS EDITOR`, `CS SHOT`, `CS PLAY DIAG` and diagnostics may target that account's **one uniquely named** `aaris-ai-unity-ssh` Codespace, or an explicit exact name provided through workflow input. Newly created account `tomaaaris1234-pixel` has Codespace `aaris-ai-unity-ssh-r7x67xqjg4qphgx6` (creation verified in Actions run 42514517744). Never choose a first arbitrary entry, guess among duplicates, reset another workspace, or create a replacement with `CS START`. `CS FRESH SSH` is the explicit create operation. Preserve the previous owner's dirty 210-file workspace completely.
-- 2026-11-08 owner workspace had **210 tracked modified files** (raw byte-different), so treat it as **dirty user work**. Before any `CS SYNC` / rebuild / save / branch change, preserve and review those files. Do not `git reset --hard`, `git clean`, blanket overwrite, discard or auto-merge its Unity scenes, TerrainData, prefabs, materials or Git LFS objects. Changes for the new map improvements belong on a separate Git review branch until reconciled with the dirty workspace.
+- 2026-11-08 owner workspace had **210 tracked modified files** (raw byte-different), so treat it as **dirty user work**. Before any `CS SYNC` / rebuild / save / branch change, preserve and review those files. Do not `git reset --hard`, `git clean`, blanket overwrite, discard or merge over unreconciled changes to its Unity scenes, TerrainData, prefabs, materials or Git LFS objects. Reconcile the dirty workspace without losing user work, then finish authorized map improvements through the current autonomous-completion policy.
 - For a verified native Editor segfault (exit code 139), the owner-only `CS EDITOR ISOLATE` operation runs fixed diagnostics in a **new, disposable /tmp blank project**, never the original map, LFS checkout, or source scene. It tries the installed Editor version, blank-project headless import and—only if headless passes—the software-GL path under Xvfb. It reports bounded exit codes/causes, keeps all raw logs private in its temporary directory, and is not visual certification. It may time out on slow initial import; report timeouts as inconclusive. The workflow streams the exact reviewed script over SSH; do not run an old checkout script or allow arbitrary commands on public Issue #77.
 - Startup `EDITOR_PROCESS_STARTED_LICENSE_NOT_VERIFIED` is only a transient process check. Require a **later** live process and a nonblank, actual Unity scene screenshot/Play Mode report before claiming that the native world rendered. `CS SHOT` was blocked by `SHOT_BLOCKED_EDITOR_NOT_RUNNING`; editor diagnostics were unclassified, and the last available compiler log had zero matched C# compiler errors. These are separate evidence levels, not confirmation of a successful Editor session.
 - The source `AarisSettlementExpansion.cs` adds local three-LOD prefabs at **runtime** from `Assets/Resources/AarisExpansion/WorldExpansionPlan.json`; additions do **not** silently rewrite the native `.unity` scene. To verify new placements visually, run the review PR in a clean isolated worktree/verified Unity Editor session, not on top of the 210 unsaved original files. Tests in `Tools/Validation/test_settlement_expansion.py` are static gates, not visual proof.
@@ -914,7 +956,7 @@ MAP_SAVE
 - First run `find`/ `nearby`, then `inspect` for the exact, uniquely identified hierarchy path. Non-unique object names fail safely. `move` uses **world-space metre offsets**; `rotate` uses **degrees**; `scale` multiplies the selected object's **local** X/Y/Z scale by the factors. For a wall's thickness, select the **individual wall child**, not its whole house; for foliage select the leaf mesh child. Confirm the axis/material/mesh before editing. An edit to a prefab instance Transform does not rewrite its source prefab.
 - Native TerrainData trees are **not ordinary GameObjects**. Use `tree_nearby` at map coordinates to discover the correct Terrain tree index and prototype, then `tree_inspect` for measured world-space 3D bounds before editing. Identify the correct Terrain and the tree index. `tree_move` uses metre offsets constrained to that Terrain tile; `tree_scale` multiplies width and height independently. This is per-instance; it does not edit shared leaf/trunk source mesh geometry. A PLY of a terrain tree is sampled from its prototype mesh and transformed approximately into world coordinates.
 - All map outputs are **discrete** command responses; chat models do not receive continuous screen video. Results are uploaded to the public `live-photos` Release as `ai-world-<comment-id>.json`, `.ply` or `.png` and linked in the issue response. Treat JSON/PLY as data and PNG as a capture to visually verify; screenshot size/variance checks alone do not prove scene quality.
-- Edits immediately save to the runner's native Unity scene or TerrainData. Run owner-authorized `MAP_SAVE` after a group of related edits to publish a **reviewable Git branch and PR**, preserving LFS filters. Do not merge automatically; review file diffs, LFS pointers, placement, collision and screenshot evidence first. No change to the source project is inferred from a schematic `Docs/MAP_LAYOUT.json` preview.
+- Edits immediately save to the runner's native Unity scene or TerrainData. Run owner-authorized `MAP_SAVE` after a group of related edits to publish a **reviewable Git branch and PR**, preserving LFS filters. The agent must inspect file diffs, LFS pointers, placement, collision and screenshot evidence, then complete the authorized merge and main synchronization under the current autonomous-completion policy. No change to the source project is inferred from a schematic `Docs/MAP_LAYOUT.json` preview.
 - For an interrupted run, a background checkpoint and final `if: always()` step attempt to save changed project assets to the checksummed `project-checkpoint` Release. A fresh runner checks out and hydrates source LFS, then restores the checkpoint **only if its source Git commit SHA matches**. If a Git PR has been saved, the durable edit lives on that branch until reviewed/merged; the checkpoint is not a replacement for merging it. A hard runner kill may interrupt checkpointing. Unity's `Library/` cache is only an import accelerator; no license/password/HUB state is stored.
 - For failures, check `aaris-ai-diagnostics` Actions artifact (`issue-camera-relay.log`, `ai-result.json`, cache logs), the job summary, and the PIN-protected `/api/license` page. Never paste private OAuth URLs or license files into issues. If Editor did not activate, output an explicit failure rather than claiming screenshots or edits occurred.
 - Keep object edits narrow. Avoid unnecessary modifications to `.meta`, materials, prefabs or LFS scenes. Do not auto-commit generated files from `Library/`, `Temp/`, `ci-live-control/`, license locations or private folders. Validate the actual Editor compilation/scene before declaring the automation production-ready.
@@ -1075,7 +1117,7 @@ The controller transfers only the verified files to a two-day GitHub Actions art
 
 **Fail closed** when another Editor holds the project lock, a source scene is a Git LFS pointer, Unity licensing is not activated, four terrains or runtime components are absent, the Editor fails to import/compile, rendering is blank/magenta, a probe exceeds its deadline, or Play Mode logs an exception. Static Python regression checks do not prove the Editor rendered. Do not claim success without a passing Unity batch report **and inspecting the actual PNG visually**. If a user needs interactive GUI inspection, use the separate owner-approved noVNC pathway; never remove its access gate.
 
-**Source safety:** No Unity scene, TerrainData, mesh, material, prefabs or generated `Library/` assets are staged for these inspection operations. Only approved code changes go through review PRs. If Unity auto-migrates `ProjectSettings` during import, preserve and examine those changes separately; never silently push them. On unexpected failures, classify from `CS EDITOR DIAG` and `CS COMPILE REPORT` without publishing raw logs, and fix the genuine issue before re-running.
+**Source safety:** No Unity scene, TerrainData, mesh, material, prefabs or generated `Library/` assets are staged for these inspection operations. Only code changes within the owner's authorized scope go through PRs; the agent reviews and completes them under the current autonomous-completion policy. If Unity auto-migrates `ProjectSettings` during import, preserve and examine those changes separately; never silently push them. On unexpected failures, classify from `CS EDITOR DIAG` and `CS COMPILE REPORT` without publishing raw logs, and fix the genuine issue before re-running.
 
 
 ### AI-controlled coordinate photographs: any point, any viewing direction
@@ -1129,7 +1171,7 @@ The next `CS FOLIAGE DIAG` separates the two factors and returns five genuine PN
 
 The actual native scene `Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity` is a **regular Git YAML scene**, not a Git LFS blob; the native TerrainData and SpeedTree `.st` model/texture payloads are Git LFS. Do not overwrite the LFS TerrainData merely to fix a lighting issue. After comparing full-detail black trees with actual Unity A/B render 42442605207, a minimal **shadows-preserving Flat ambient** candidate was prepared: `RenderSettings.m_AmbientMode=3`, `m_AmbientIntensity=1.2`, and `m_AmbientSkyColor=(0.69,0.70,0.65,1)`. Only three lines of the saved scene change, with no terrain, tree prototype, mesh, `.meta` GUID, road, vehicle or source object change. The offline `Tools/MapBuild/world_review.py` generator now writes the same values. `Tools/Validation/check_saved_ambient.py` asserts those fields and preserved sun/sky references.
 
-**Important:** This candidate must remain **draft/unmerged** until the 5-frame `CS FOLIAGE DIAG` experiment proves `foliage-ambient-only.png` is normal green at full SpeedTree detail while retaining shadows. If it does, merge via review and perform a fresh ordinary `CS PHOTO 350 220 90 35 85` and `CS PHOTO -420 -210` from the new main commit without transient overrides. If shadows-off-only is necessary instead, discard or revise this candidate and investigate tree-specific shadow settings. The screenshots of temporary override alone are not proof that saved source quality is fixed.
+**Historical candidate validation:** Before merging this specific ambient-lighting candidate, run the 5-frame `CS FOLIAGE DIAG` experiment and verify that `foliage-ambient-only.png` is normal green at full SpeedTree detail while retaining shadows. The agent must complete that validation, inspect the diff, merge under the current autonomous-completion policy, and perform a fresh ordinary `CS PHOTO 350 220 90 35 85` and `CS PHOTO -420 -210` from the new main commit without transient overrides. If shadows-off-only is necessary instead, discard or revise this candidate and investigate tree-specific shadow settings. The screenshots of temporary override alone are not proof that saved source quality is fixed.
 
 Git LFS history is content-addressed: new versions update the pointer in the latest commit; do not delete old LFS objects or destroy history without a separately reviewed repository migration.
 
@@ -1173,7 +1215,7 @@ Use real run evidence, not a GitHub green badge alone. On the selected `tomaaari
 
 **Map/vehicle safeguards:** Merged PR #228 adds tested full road-segment/building-clearance and 45 garage spawn-to-exit blocking tests, preserving 59 saved buildings and 39 roads. Merged PR #232 adds a 14% maximum authored road grade and 3 m maximum exit-to-road gap; all saved 45 vehicle exits joined road centerlines and the steepest current road segment was about 11.6%. These are **blueprint checks only**, not terrain height, bumper/garage collider, NavMesh or actual car physics validation. The existing 21 planned additional settlements are runtime additions, NOT yet baked into the native `.unity` scene; do not represent them as saved core map objects.
 
-**Safety & repeatability:** The original live Codespace workspace was previously found with 210 real local Unity modifications. Never reset/clean/stash/overwrite those files, copy raw license material, delete LFS history or auto-merge native `.unity`, `.prefab`, `.mat`, `.meta` changes. Use GitHub owner-only Issue #77 to invoke the allowlisted `CS SURVEY`, `CS PHOTO`, `CS SCENE RENDER`, `CS LICENSE` etc. Only actual successful Unity camera PNGs qualify as visual evidence. Review scene changes and graphics/physics evidence before committing native asset fixes; keep performance on offline 2 GB Android.
+**Safety & repeatability:** The original live Codespace workspace was previously found with 210 real local Unity modifications. Never reset/clean/stash/overwrite those files, copy raw license material or delete LFS history. Validate and inspect native `.unity`, `.prefab`, `.mat`, `.meta` changes as part of the agent's work, then merge authorized changes and synchronize main under the current autonomous-completion policy; these file types alone do not require a draft or another owner approval. Use GitHub owner-only Issue #77 to invoke the allowlisted `CS SURVEY`, `CS PHOTO`, `CS SCENE RENDER`, `CS LICENSE` etc. Only actual successful Unity camera PNGs qualify as visual evidence. Review scene changes and graphics/physics evidence before committing native asset fixes; keep performance on offline 2 GB Android.
 
 
 ### 2026-11-09: Fresh native photo proof and tree-upgrade gates
