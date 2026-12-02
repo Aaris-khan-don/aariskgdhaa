@@ -25,6 +25,10 @@ CBUFFER_START(UnityPerMaterial)
     float4 _LeafCarry[AARIS_LEAF_CAPACITY];
 CBUFFER_END
 
+UNITY_INSTANCING_BUFFER_START(AarisLeafInstances)
+    UNITY_DEFINE_INSTANCED_PROP(float, _LeafSlot)
+UNITY_INSTANCING_BUFFER_END(AarisLeafInstances)
+
 struct AarisLeafAttributes
 {
     float3 positionOS : POSITION;
@@ -133,10 +137,8 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
     AarisLeafVaryings output = (AarisLeafVaryings)0;
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
-    int slot = 0;
-    #if defined(UNITY_INSTANCING_ENABLED)
-        slot = min((int)unity_InstanceID, AARIS_LEAF_CAPACITY - 1);
-    #endif
+    int slot = clamp((int)(UNITY_ACCESS_INSTANCED_PROP(AarisLeafInstances, _LeafSlot) + 0.5),
+        0, AARIS_LEAF_CAPACITY - 1);
     float4 origin = _LeafOrigin[slot];
     float4 contact = _LeafContact[slot];
     float4 carry = _LeafCarry[slot];
@@ -153,8 +155,12 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
     float4 ground = _LeafNormal[slot];
     float4 motion = _LeafMotion[slot];
     float t = min(age, terminal.w);
-    float3 center = age >= terminal.w ? contact.xyz :
-        AarisLeafPosition(origin.xyz, initial.xyz, terminal.xyz, initial.w, motion, t) + carry.xyz;
+    #if defined(UNITY_INSTANCING_ENABLED)
+        float3 center = TransformObjectToWorld(float3(0.0, 0.0, 0.0));
+    #else
+        float3 center = age >= terminal.w ? contact.xyz :
+            AarisLeafPosition(origin.xyz, initial.xyz, terminal.xyz, initial.w, motion, t) + carry.xyz;
+    #endif
     float4 launch = _LeafLaunch[slot];
     float settle = launch.w * smoothstep(origin.w, max(terminal.w, origin.w + 0.23), age);
     float3 right, up, normal;
@@ -194,7 +200,9 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
 
 half4 AarisLeafTexture(AarisLeafVaryings input)
 {
-    half4 texel = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv);
+    // Keep thin authored blades visible when a tumbling or landed card is
+    // viewed at a shallow angle and the wide mip footprint would erase them.
+    half4 texel = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, input.uv, -0.75);
     clip(texel.a - _Cutoff);
     float threshold = frac(dot(floor(input.uv * 384.0), float2(0.75487767, 0.56984029)));
     clip((float)input.fade - threshold - 0.0001);

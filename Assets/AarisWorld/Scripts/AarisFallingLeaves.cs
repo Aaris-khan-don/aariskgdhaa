@@ -23,6 +23,7 @@ namespace Aaris.MapReview
         private const int CombatReserve = 8;
         private const int WorldMask = Physics.DefaultRaycastLayers & ~(1 << 8);
         private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
+        private static readonly int LeafSlotId = Shader.PropertyToID("_LeafSlot");
 
         private enum State : byte { Free, Reserved, Airborne, Resting }
         private enum Cause : byte { Wind, Blast, Recoil, Bullet }
@@ -72,7 +73,10 @@ namespace Aaris.MapReview
         private Mesh poolMesh;
         private Material material;
         private Shader treeShader;
-        private readonly Matrix4x4[] drawMatrices = new Matrix4x4[Capacity];
+        private readonly MeshRenderer[] cards = new MeshRenderer[Capacity];
+        private readonly Transform[] cardTransforms = new Transform[Capacity];
+        private readonly Vector3[] renderedCenters = new Vector3[Capacity];
+        private readonly bool[] rendered = new bool[Capacity];
         private Camera view;
         private Coroutine loading;
         private int groundCount, admissionFrame = -1, queryCount, blastCount, physicsQueriesThisFrame;
@@ -223,9 +227,29 @@ namespace Aaris.MapReview
             };
             poolMesh.uv = new[] { Vector2.zero, Vector2.up, Vector2.one, Vector2.right };
             poolMesh.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+            poolMesh.bounds = new Bounds(Vector3.zero, Vector3.one * 0.7f);
             poolMesh.UploadMeshData(true);
-            for (int i = 0; i < Capacity; i++) drawMatrices[i] = Matrix4x4.identity;
             material = new Material(template) { name = "Aaris Falling Leaves Runtime" };
+            var properties = new MaterialPropertyBlock();
+            for (int i = 0; i < Capacity; i++)
+            {
+                var card = new GameObject("Aaris Leaf Card " + i) { layer = gameObject.layer };
+                Transform cardTransform = card.transform;
+                cardTransform.SetParent(transform, false);
+                card.AddComponent<MeshFilter>().sharedMesh = poolMesh;
+                MeshRenderer renderer = card.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                properties.SetFloat(LeafSlotId, i);
+                renderer.SetPropertyBlock(properties);
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                renderer.receiveShadows = true;
+                renderer.lightProbeUsage = LightProbeUsage.Off;
+                renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                renderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+                renderer.enabled = false;
+                cards[i] = renderer;
+                cardTransforms[i] = cardTransform;
+            }
             gpu.Upload(material);
         }
 
@@ -321,25 +345,20 @@ namespace Aaris.MapReview
 
         private void DrawLeaves()
         {
-            int count = 0;
-            Bounds bounds = default;
+            gpu.Upload(material);
+            bool hasView = view != null && view.isActiveAndEnabled;
             for (int i = 0; i < Capacity; i++)
             {
-                if (slots[i].state < State.Airborne) continue;
-                if (count == 0) bounds = new Bounds(slots[i].position, Vector3.one * 0.7f);
-                else bounds.Encapsulate(new Bounds(slots[i].position, Vector3.one * 0.7f));
-                count = i + 1; // Shader slots remain stable until each leaf has faded.
+                bool visible = hasView && slots[i].state >= State.Airborne;
+                if (visible && (!rendered[i] || !renderedCenters[i].Equals(slots[i].position)))
+                {
+                    renderedCenters[i] = slots[i].position;
+                    cardTransforms[i].position = slots[i].position;
+                }
+                if (rendered[i] == visible) continue;
+                rendered[i] = visible;
+                cards[i].enabled = visible;
             }
-            gpu.Upload(material);
-            if (count == 0 || view == null || !view.isActiveAndEnabled) return;
-            var draw = new RenderParams(material)
-            {
-                worldBounds = bounds, layer = gameObject.layer, camera = view,
-                shadowCastingMode = ShadowCastingMode.Off, receiveShadows = true,
-                lightProbeUsage = LightProbeUsage.Off, reflectionProbeUsage = ReflectionProbeUsage.Off,
-                motionVectorMode = MotionVectorGenerationMode.ForceNoMotion
-            };
-            Graphics.RenderMeshInstanced(draw, poolMesh, 0, drawMatrices, count);
         }
 
         private void ScheduleWeather(double now)
@@ -1029,7 +1048,7 @@ namespace Aaris.MapReview
             view = null;
             cameraSearchAt = 0d;
             lastStepAt = AarisFoliageReactions.Now;
-            if (material != null) gpu.Upload(material);
+            if (material != null) DrawLeaves();
             ScheduleWeather(lastStepAt);
         }
 
