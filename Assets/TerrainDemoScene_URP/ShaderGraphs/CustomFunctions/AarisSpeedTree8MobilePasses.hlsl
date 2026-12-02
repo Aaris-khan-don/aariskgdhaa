@@ -192,21 +192,21 @@ void AarisShapeTreeRoot(inout SpeedTreeVertexInput input, float geometryType)
     // Fan the existing low trunk ring into buttresses. Dark bark and the
     // baked terrain cover meet on the slope with no new card or draw.
     float2 radial = root.xz;
-    float radius = max(abs(radial.x), abs(radial.y));
+    float2 axisDistance = abs(radial);
+    float radius = max(axisDistance.x, axisDistance.y);
     UNITY_BRANCH if (radius >= 0.65)
         return;
     // Focus the flare on the central trunk. Cap the movement on each local
     // axis to limit changes near leaf anchors and the existing collider.
     float shaft = saturate((0.65 - radius) * 5.555556);
     shaft = shaft * shaft * (3.0 - 2.0 * shaft);
-    float2 diagonal = abs(float2(radial.x + radial.y, radial.x - radial.y));
     float invRadius = rcp(max(radius, 0.01));
-    float ridge = abs(diagonal.x - diagonal.y) * (0.5 * invRadius);
+    float ridge = min(axisDistance.x, axisDistance.y) * invRadius;
     float taper = saturate(1.0 - root.y * 1.111111);
     float contact = taper * taper;
-    float spread = 0.060 + 0.070 * ridge * ridge;
-    root.xz += radial * (min(spread * contact, 0.025 * invRadius) * shaft);
-    root.y -= 0.03 * contact * shaft;
+    float spread = 0.085 + 0.095 * ridge * ridge;
+    root.xz += radial * (min(spread * contact, 0.035 * invRadius) * shaft);
+    root.y -= 0.055 * contact * shaft;
     input.vertex.xyz = root;
 }
 #endif

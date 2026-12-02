@@ -576,8 +576,9 @@ def check_mobile_leaf_wind():
     assert source.count("AarisShapeTreeRoot(input, geometryType);") == 1
     assert source.index("AarisShapeTreeRoot(input, geometryType);") < source.index("float windEnabled")
     assert "root.y >= 0.90" in source and "radius >= 0.65" in source
-    assert "root.y -= 0.03 * contact * shaft" in source
-    assert "0.025 * invRadius" in source
+    assert "float ridge = min(axisDistance.x, axisDistance.y) * invRadius" in source
+    assert "root.y -= 0.055 * contact * shaft" in source
+    assert "0.035 * invRadius" in source
     # The far, fully static 3D path must leave before wind normalization.
     assert source.index("distanceSq >= endSwayDistanceSq") < source.index("float3 rotatedWindVector")
     assert "AarisLandscapeGust(AarisLandscapePhase(PivotWS.xz), travel)" in grass
