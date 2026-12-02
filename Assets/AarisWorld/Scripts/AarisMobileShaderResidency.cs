@@ -53,6 +53,7 @@ namespace Aaris.MapReview
             "Universal Render Pipeline/Terrain/Lit",
             "Universal Render Pipeline/Unlit",
             "Universal Render Pipeline/Particles/Unlit",
+            "Aaris/Nature/FallingLeaves",
             "Sprites/Default"
         };
 
@@ -140,6 +141,30 @@ namespace Aaris.MapReview
                         AarisMobileStreamingFrameGate.RecordMeasuredWork(
                             AarisMobileStreamingFrameGate.Work.ShaderDraw, startedAt);
                         yield return null;
+                    }
+                    // The optional leaf atlas/index load independently. Give
+                    // them a short loading-screen opportunity without blocking
+                    // gameplay or allocating another leaf pool. This warms the
+                    // submitted state, not every possible driver pipeline.
+                    float leafDeadline = Time.unscaledTime + 1.5f;
+                    Mesh leafMesh;
+                    Material leafMaterial;
+                    while (!drop.HasLanded && Time.unscaledTime < leafDeadline &&
+                        !AarisFallingLeaves.TryGetWarmup(out leafMesh, out leafMaterial))
+                        yield return null;
+                    if (!drop.HasLanded && AarisFallingLeaves.TryGetWarmup(out leafMesh, out leafMaterial))
+                    {
+                        while (!drop.HasLanded && !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                            AarisMobileStreamingFrameGate.Work.ShaderDraw,
+                            Time.unscaledTime >= leafDeadline))
+                            yield return null;
+                        if (!drop.HasLanded)
+                        {
+                            long startedAt = AarisMobileStreamingFrameGate.Timestamp();
+                            DrawOffscreen(leafMesh, leafMaterial);
+                            AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                                AarisMobileStreamingFrameGate.Work.ShaderDraw, startedAt);
+                        }
                     }
                 }
                 finally { ReleaseDrawTargets(); }

@@ -1,0 +1,339 @@
+#if UNITY_EDITOR
+using System;
+using System.Reflection;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+
+namespace Aaris.MapReview.Editor
+{
+    // Native Editor/PhysX regression probe. It never enters Play Mode, writes
+    // assets or saves scenes. Run after the generated source index is imported.
+    public static class AarisLeafContactValidation
+    {
+        private const string NativeScene = "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity";
+        private const string SourceAsset = "Assets/Resources/Foliage/leaf_sources.bytes";
+        private const BindingFlags InstanceMembers = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        private const BindingFlags StaticMembers = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+
+        public static void BakeAndValidate()
+        {
+            AarisLeafSourceBaker.Build();
+            ValidateLeafShader();
+            Validate();
+        }
+
+        private static void ValidateLeafShader()
+        {
+            Shader shader = AssetDatabase.LoadAssetAtPath<Shader>(
+                "Assets/Resources/Shaders/AarisFallingLeaves.shader");
+            Require(shader != null && shader.isSupported, "leaf shader is unsupported on the Editor graphics device");
+            var material = new Material(shader);
+            try
+            {
+                Require(material.passCount == 2, "leaf forward/depth pass count changed");
+                for (int pass = 0; pass < material.passCount; pass++)
+                    Require(material.SetPass(pass), "leaf material pass could not activate: " + pass);
+                foreach (var message in ShaderUtil.GetShaderMessages(shader))
+                    Require(message.severity.ToString() != "Error", "leaf shader compile error: " + message.message);
+                Debug.Log("AARIS_LEAF_SHADER_EDITOR_PASS passes=" + material.passCount +
+                    " graphics=" + SystemInfo.graphicsDeviceType);
+            }
+            finally { Object.DestroyImmediate(material); }
+        }
+
+        private sealed class Probe
+        {
+            internal readonly AarisFallingLeaves component;
+            internal readonly Type motion, flight;
+            private readonly MethodInfo create, plan, cacheGround;
+            private readonly FieldInfo queries, exhausted, tiles, groundCount;
+
+            internal Probe(AarisFallingLeaves component)
+            {
+                this.component = component;
+                Type controller = typeof(AarisFallingLeaves);
+                motion = controller.Assembly.GetType("Aaris.MapReview.AarisLeafMotion", true);
+                flight = motion.GetNestedType("Flight", BindingFlags.NonPublic);
+                create = NeedMethod(motion, "Create", StaticMembers);
+                plan = NeedMethod(controller, "PlanContact", InstanceMembers);
+                cacheGround = NeedMethod(controller, "CacheGroundTiles", InstanceMembers);
+                queries = NeedField(controller, "physicsQueriesThisFrame");
+                exhausted = NeedField(controller, "exhaustedPhysicsBudget");
+                tiles = NeedField(controller, "groundTiles");
+                groundCount = NeedField(controller, "groundCount");
+                if (flight == null) throw new MissingMemberException("Missing production Flight type.");
+            }
+
+            internal void UseGround(Terrain terrain)
+            {
+                Array array = (Array)tiles.GetValue(component);
+                Type tileType = array.GetType().GetElementType();
+                object tile = Activator.CreateInstance(tileType);
+                Set(tile, "terrain", terrain);
+                Set(tile, "collider", terrain.GetComponent<TerrainCollider>());
+                Set(tile, "data", terrain.terrainData);
+                Set(tile, "origin", terrain.GetPosition());
+                Set(tile, "size", terrain.terrainData.size);
+                array.SetValue(tile, 0);
+                groundCount.SetValue(component, 1);
+            }
+
+            internal int UseNativeGround()
+            {
+                cacheGround.Invoke(component, null);
+                return (int)groundCount.GetValue(component);
+            }
+
+            internal object Flight(Vector3 position, Vector3 normal, Vector4 uv, uint seed)
+            {
+                return create.Invoke(null, new object[]
+                {
+                    position, new Vector3(0.26f, -0.03f, 0.02f),
+                    new Vector3(1f, -1.30f, 0.15f), normal, uv, seed, 0.14f
+                });
+            }
+
+            internal bool Plan(ref object value, out int queryCount)
+            {
+                // Each fixture represents a fresh frame's first planning
+                // attempt. Never change Time, global wind or gameplay state.
+                queries.SetValue(component, 0);
+                exhausted.SetValue(component, false);
+                object[] arguments = { value };
+                bool accepted = (bool)plan.Invoke(component, arguments);
+                value = arguments[0];
+                queryCount = (int)queries.GetValue(component);
+                Require(queryCount >= 0 && queryCount <= 40, "native plan exceeded shared query limit");
+                return accepted;
+            }
+
+            internal bool BudgetExhausted => (bool)exhausted.GetValue(component);
+        }
+
+        [MenuItem("Aaris/Foliage/Validate Native Leaf Contacts")]
+        public static void Validate()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("Validate leaf contacts outside Play Mode.");
+
+            Scene previousScene = SceneManager.GetActiveScene();
+            PropertyInfo activeOwner = typeof(AarisFallingLeaves).GetProperty("Active", StaticMembers);
+            object previousOwner = activeOwner != null ? activeOwner.GetValue(null) : null;
+            Scene temporaryScene = default, nativeScene = default;
+            bool openedNative = false, restoreEmptyStartup = false;
+            GameObject probeObject = null, terrainObject = null, wallObject = null;
+            TerrainData terrainData = null;
+            Probe probe = null;
+            int clearPassed = 0, maximumQueries = 0, nativeTested = 0, nativeAccepted = 0;
+            try
+            {
+                // Unity refuses NewScene(Additive) beside an unsaved untitled
+                // scene. Replace only the provably empty, clean batch-startup
+                // scene; never discard an interactive or populated user scene.
+                for (int i = 0; i < SceneManager.sceneCount; i++)
+                {
+                    Scene existing = SceneManager.GetSceneAt(i);
+                    if (!string.IsNullOrEmpty(existing.path)) continue;
+                    Require(Application.isBatchMode && SceneManager.sceneCount == 1 &&
+                        existing.isLoaded && !existing.isDirty && existing.rootCount == 0,
+                        "untitled user scene retained: native validation needs a saved scene or an empty clean batch startup");
+                    restoreEmptyStartup = true;
+                    nativeScene = EditorSceneManager.OpenScene(NativeScene, OpenSceneMode.Single);
+                    openedNative = true;
+                    Debug.Log("AARIS_LEAF_CONTACT_STARTUP empty_batch_scene_temporarily_replaced=1");
+                    break;
+                }
+                temporaryScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                SceneManager.SetActiveScene(temporaryScene);
+                Vector3 origin = UnoccupiedFixtureOrigin();
+
+                probeObject = new GameObject("__Aaris_Leaf_Contact_Probe");
+                probeObject.SetActive(false);
+                AarisFallingLeaves component = probeObject.AddComponent<AarisFallingLeaves>();
+                probe = new Probe(component);
+
+                terrainData = new TerrainData
+                {
+                    name = "__Aaris_Leaf_Contact_TerrainData", heightmapResolution = 33,
+                    size = new Vector3(64f, 16f, 64f), enableHolesTextureCompression = false
+                };
+                terrainData.SetHeights(0, 0, new float[33, 33]);
+                terrainObject = Terrain.CreateTerrainGameObject(terrainData);
+                terrainObject.name = "__Aaris_Leaf_Contact_Terrain";
+                terrainObject.transform.position = origin;
+                Terrain terrain = terrainObject.GetComponent<Terrain>();
+                terrain.drawTreesAndFoliage = false;
+                terrain.Flush();
+                Physics.SyncTransforms();
+                probe.UseGround(terrain);
+                Require(Physics.Raycast(origin + new Vector3(32f, 8f, 32f), Vector3.down,
+                    out RaycastHit setupHit, 12f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                    setupHit.collider == terrain.GetComponent<TerrainCollider>(), "fixture TerrainCollider is not queryable");
+
+                // All three seed variations are broad leaves. This family had
+                // the severe false rejection from its horizontal flutter radius.
+                uint[] seeds = { 5872025u, 8388608u, 10905190u };
+                foreach (float height in new[] { 4f, 6f, 10f })
+                    foreach (uint seed in seeds)
+                    {
+                        object flight = probe.Flight(origin + new Vector3(16f, height, 24f),
+                            Vector3.up, new Vector4(0f, 0f, 1f, 1f), seed);
+                        Require(probe.Plan(ref flight, out int used),
+                            "clear broad leaf rejected at height=" + height + " seed=" + seed);
+                        maximumQueries = Mathf.Max(maximumQueries, used);
+                        Vector3 contact = (Vector3)Get(flight, "contactPosition");
+                        Require(Mathf.Abs(contact.y - origin.y - 0.025f) <= 0.006f,
+                            "flat contact lost expected surface clearance");
+                        clearPassed++;
+                    }
+
+                Vector3 source = origin + new Vector3(16f, 6f, 24f);
+                object unobstructed = probe.Flight(source, Vector3.up, new Vector4(0f, 0f, 1f, 1f), seeds[1]);
+                Require(probe.Plan(ref unobstructed, out int baselineQueries), "blocker control path rejected");
+                maximumQueries = Mathf.Max(maximumQueries, baselineQueries);
+                Vector3 landing = (Vector3)Get(unobstructed, "contactPosition");
+
+                wallObject = new GameObject("__Aaris_Leaf_Contact_Wall");
+                wallObject.transform.position = source + new Vector3(2.2f, 0f, 0f);
+                BoxCollider wall = wallObject.AddComponent<BoxCollider>();
+                wall.size = new Vector3(0.35f, 16f, 12f);
+                Physics.SyncTransforms();
+                object blocked = probe.Flight(source, Vector3.up, new Vector4(0f, 0f, 1f, 1f), seeds[1]);
+                Require(!probe.Plan(ref blocked, out int wallQueries), "wall-crossing path was accepted");
+                maximumQueries = Mathf.Max(maximumQueries, wallQueries);
+                Object.DestroyImmediate(wallObject);
+                wallObject = null;
+                Physics.SyncTransforms();
+
+                int resolution = terrainData.holesResolution;
+                var holes = new bool[resolution, resolution];
+                for (int z = 0; z < resolution; z++)
+                    for (int x = 0; x < resolution; x++) holes[z, x] = true;
+                int holeX = Mathf.Clamp((int)((landing.x - origin.x) / terrainData.size.x * resolution), 0, resolution - 1);
+                int holeZ = Mathf.Clamp((int)((landing.z - origin.z) / terrainData.size.z * resolution), 0, resolution - 1);
+                for (int z = Mathf.Max(0, holeZ - 1); z <= Mathf.Min(resolution - 1, holeZ + 1); z++)
+                    for (int x = Mathf.Max(0, holeX - 1); x <= Mathf.Min(resolution - 1, holeX + 1); x++) holes[z, x] = false;
+                terrainData.SetHoles(0, 0, holes);
+                terrain.Flush();
+                Physics.SyncTransforms();
+                Require(terrainData.IsHole(holeX, holeZ), "hole fixture did not create a real terrain hole");
+                object overHole = probe.Flight(source, Vector3.up, new Vector4(0f, 0f, 1f, 1f), seeds[1]);
+                Require(!probe.Plan(ref overHole, out int holeQueries), "leaf landed on absent terrain");
+                maximumQueries = Mathf.Max(maximumQueries, holeQueries);
+                Debug.Log("AARIS_LEAF_CONTACT_SYNTHETIC_PASS clear=" + clearPassed +
+                    " wall_rejected=1 hole_rejected=1 max_queries=" + maximumQueries);
+
+                // Remove every fixture collider before sampling the actual
+                // authored scene. Existing scenes and their objects stay intact.
+                Object.DestroyImmediate(terrainObject);
+                terrainObject = null;
+                Object.DestroyImmediate(terrainData);
+                terrainData = null;
+                Physics.SyncTransforms();
+
+                TextAsset asset = AssetDatabase.LoadAssetAtPath<TextAsset>(SourceAsset);
+                AarisLeafSourceIndex index = AarisLeafSourceIndex.Read(asset);
+                if (index == null)
+                    Debug.Log("AARIS_LEAF_CONTACT_NATIVE_SKIP reason=missing_or_invalid_bake");
+                else
+                {
+                    nativeScene = SceneManager.GetSceneByPath(NativeScene);
+                    if (!nativeScene.isLoaded)
+                    {
+                        nativeScene = EditorSceneManager.OpenScene(NativeScene, OpenSceneMode.Additive);
+                        openedNative = true;
+                    }
+                    Physics.SyncTransforms();
+                    Require(probe.UseNativeGround() > 0, "authored scene has no supported native terrain");
+                    MethodInfo getSource = NeedMethod(typeof(AarisLeafSourceIndex), "TryGet", InstanceMembers);
+                    int samples = Mathf.Min(32, index.Count), nativeMaximum = 0, nativeDeferred = 0;
+                    for (int n = 0; n < samples; n++)
+                    {
+                        int id = (int)((long)n * index.Count / samples);
+                        object[] arguments = { id, null };
+                        Require((bool)getSource.Invoke(index, arguments), "baked source ID lookup failed");
+                        object sourceRecord = arguments[1];
+                        object flight = probe.Flight((Vector3)Get(sourceRecord, "position"),
+                            (Vector3)Get(sourceRecord, "normal"), (Vector4)Get(sourceRecord, "uvRect"), seeds[n % seeds.Length]);
+                        if (probe.Plan(ref flight, out int used)) nativeAccepted++;
+                        if (probe.BudgetExhausted) nativeDeferred++;
+                        nativeMaximum = Mathf.Max(nativeMaximum, used);
+                        nativeTested++;
+                    }
+                    Debug.Log("AARIS_LEAF_CONTACT_NATIVE_RESULT tested=" + nativeTested +
+                        " accepted=" + nativeAccepted + " rejected=" + (nativeTested - nativeAccepted) +
+                        " budget_deferred=" + nativeDeferred + " max_queries=" + nativeMaximum);
+                    Require(nativeTested > 0 && nativeAccepted > 0,
+                        "all sampled authored leaf paths were rejected; inspect native support/colliders");
+                }
+                Debug.Log("AARIS_LEAF_CONTACT_VALIDATION_PASS synthetic_clear=" + clearPassed +
+                    " native_tested=" + nativeTested + " native_accepted=" + nativeAccepted);
+            }
+            catch (Exception exception)
+            {
+                Exception cause = exception is TargetInvocationException invocation && invocation.InnerException != null
+                    ? invocation.InnerException : exception;
+                Debug.LogError("AARIS_LEAF_CONTACT_VALIDATION_FAIL " + cause.Message);
+                throw;
+            }
+            finally
+            {
+                // An inactive non-ExecuteAlways probe should never take the
+                // runtime singleton. Restore the pre-creation owner defensively.
+                if (activeOwner != null && probeObject != null &&
+                    ReferenceEquals(activeOwner.GetValue(null), probeObject.GetComponent<AarisFallingLeaves>()))
+                    activeOwner.GetSetMethod(true)?.Invoke(null, new[] { previousOwner });
+                if (wallObject != null) Object.DestroyImmediate(wallObject);
+                if (terrainObject != null) Object.DestroyImmediate(terrainObject);
+                if (terrainData != null) Object.DestroyImmediate(terrainData);
+                if (probeObject != null) Object.DestroyImmediate(probeObject);
+                if (previousScene.IsValid() && previousScene.isLoaded) SceneManager.SetActiveScene(previousScene);
+                if (temporaryScene.IsValid() && temporaryScene.isLoaded)
+                    EditorSceneManager.CloseScene(temporaryScene, true);
+                bool nativeLoaded = openedNative && nativeScene.IsValid() && nativeScene.isLoaded;
+                if (nativeLoaded && nativeScene.isDirty)
+                {
+                    // Unexpected authored-scene changes must remain available
+                    // for inspection, never be silently discarded by cleanup.
+                    Debug.LogError("AARIS_LEAF_CONTACT_VALIDATION_FAIL authored_scene_became_dirty_and_was_retained");
+                    throw new InvalidOperationException("Authored scene became dirty during validation and was retained without saving.");
+                }
+                if (restoreEmptyStartup)
+                    EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                else if (nativeLoaded)
+                    EditorSceneManager.CloseScene(nativeScene, true);
+                Physics.SyncTransforms();
+            }
+        }
+
+        private static Vector3 UnoccupiedFixtureOrigin()
+        {
+            // Keep centimetre-scale Y coordinates while separating temporary
+            // fixtures from the authored world without disabling its colliders.
+            Physics.SyncTransforms();
+            Vector3[] candidates = { new Vector3(12000f, 0f, 12000f), new Vector3(16000f, 0f, 12000f),
+                new Vector3(12000f, 0f, 16000f), new Vector3(20000f, 0f, 20000f) };
+            foreach (Vector3 origin in candidates)
+                if (!Physics.CheckBox(origin + new Vector3(32f, 8f, 32f), new Vector3(36f, 20f, 36f),
+                    Quaternion.identity, Physics.AllLayers, QueryTriggerInteraction.Ignore)) return origin;
+            throw new InvalidOperationException("No unoccupied bounded fixture location was available.");
+        }
+
+        private static FieldInfo NeedField(Type type, string name) =>
+            type.GetField(name, InstanceMembers) ?? throw new MissingFieldException(type.FullName, name);
+
+        private static MethodInfo NeedMethod(Type type, string name, BindingFlags flags) =>
+            type.GetMethod(name, flags) ?? throw new MissingMethodException(type.FullName, name);
+
+        private static object Get(object value, string field) => NeedField(value.GetType(), field).GetValue(value);
+        private static void Set(object value, string field, object next) => NeedField(value.GetType(), field).SetValue(value, next);
+        private static void Require(bool pass, string message)
+        {
+            if (!pass) throw new InvalidOperationException(message);
+        }
+    }
+}
+#endif

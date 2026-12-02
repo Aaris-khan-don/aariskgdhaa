@@ -1,0 +1,280 @@
+using System;
+using UnityEngine;
+
+namespace Aaris.MapReview
+{
+    // Release-time CPU planning and the vertex shader use this same immutable
+    // path. A new gust never rewrites the history of an already detached leaf.
+    internal static class AarisLeafMotion
+    {
+        internal const int Capacity = 32;
+        internal const float MaximumFlightTime = 40f;
+        internal const float SettleSeconds = 0.30f;
+        internal static readonly int ClockId = Shader.PropertyToID("_LeafClock");
+
+        internal struct Flight
+        {
+            internal Vector3 origin, initialVelocity, terminalVelocity;
+            internal Vector3 sourceNormal, contactPosition, contactNormal;
+            internal Vector4 uvRect;
+            internal float drag, flutterAmplitude, flutterFrequency, seed;
+            internal float size, aspect, contactTime, lifetime;
+        }
+
+        internal static Flight Create(Vector3 origin, Vector3 initialVelocity,
+            Vector3 terminalVelocity, Vector3 sourceNormal, Vector4 uvRect,
+            uint seed, float size = 0.14f)
+        {
+            float variation = (seed & 0x00ffffffu) * (1f / 16777216f);
+            int family = Mathf.Min(2, (int)(variation * 3f));
+            // Related motion parameters describe a heavy, broad, or curled
+            // leaf. Independent white-noise settings make the motion jittery.
+            float fallScale = family == 0 ? 1.15f : family == 1 ? 0.80f : 0.95f;
+            terminalVelocity.y = -Mathf.Clamp(Mathf.Abs(terminalVelocity.y) * fallScale, 0.40f, 2.2f);
+            var flight = new Flight
+            {
+                origin = origin,
+                initialVelocity = initialVelocity,
+                terminalVelocity = terminalVelocity,
+                sourceNormal = SafeNormal(sourceNormal),
+                contactNormal = Vector3.up,
+                uvRect = uvRect,
+                drag = 2.8f + variation * 1.2f,
+                flutterAmplitude = family == 0 ? 0.06f + 0.04f * variation :
+                    family == 1 ? 0.25f + 0.20f * variation : 0.10f + 0.12f * variation,
+                // Cycles/second (the shared wave is not a radians API).
+                // Keep the broad sway slow; fast motion belongs to blast tumble.
+                flutterFrequency = 0.42f + 0.38f * variation,
+                seed = variation,
+                size = Mathf.Clamp(size, 0.06f, 0.24f) * (0.85f + 0.3f * variation),
+                aspect = family == 2 ? 0.48f + 0.15f * variation : 0.66f + 0.18f * variation,
+                contactTime = MaximumFlightTime,
+                lifetime = MaximumFlightTime + 3f
+            };
+            flight.contactPosition = EvaluateUnconstrained(in flight, flight.contactTime);
+            return flight;
+        }
+
+        internal static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+        internal static bool Finite(Vector3 value) => Finite(value.x) && Finite(value.y) && Finite(value.z);
+
+        internal static Vector3 SafeNormal(Vector3 value)
+        {
+            float squared = value.sqrMagnitude;
+            return Finite(value) && squared > 0.00001f && Finite(squared)
+                ? value / Mathf.Sqrt(squared) : Vector3.up;
+        }
+
+        internal static bool Valid(in Flight flight)
+        {
+            Vector4 uv = flight.uvRect;
+            return Finite(flight.origin) && Finite(flight.initialVelocity) &&
+                Finite(flight.terminalVelocity) && Finite(flight.sourceNormal) &&
+                Finite(flight.contactPosition) && Finite(flight.contactNormal) &&
+                flight.origin.sqrMagnitude <= 1e12f && flight.contactPosition.sqrMagnitude <= 1e12f &&
+                flight.initialVelocity.sqrMagnitude <= 4096f && flight.terminalVelocity.sqrMagnitude <= 256f &&
+                Finite(flight.drag) && flight.drag >= 0.1f && flight.drag <= 12f &&
+                Finite(flight.seed) && flight.seed >= 0f && flight.seed < 1f &&
+                Finite(flight.flutterAmplitude) && flight.flutterAmplitude >= 0f && flight.flutterAmplitude <= 0.6f &&
+                Finite(flight.flutterFrequency) && flight.flutterFrequency >= 0f && flight.flutterFrequency <= 4f &&
+                Finite(flight.size) && flight.size >= 0.01f && flight.size <= 0.5f &&
+                Finite(flight.aspect) && flight.aspect >= 0.1f && flight.aspect <= 3f &&
+                Finite(flight.contactTime) && flight.contactTime > 0f && flight.contactTime <= MaximumFlightTime &&
+                Finite(flight.lifetime) && flight.lifetime > flight.contactTime && flight.lifetime <= MaximumFlightTime + 12f &&
+                Finite(uv.x) && Finite(uv.y) && Finite(uv.z) && Finite(uv.w) &&
+                uv.x >= 0f && uv.y >= 0f && uv.z > 0f && uv.w > 0f &&
+                uv.x + uv.z <= 1.00001f && uv.y + uv.w <= 1.00001f;
+        }
+
+        // These exact scalar operations are duplicated in AarisLeafMotion.hlsl.
+        // The smooth triangle has continuous first derivative at its shoulders.
+        internal static float Wave(float cycles)
+        {
+            float phase = cycles - Mathf.Floor(cycles);
+            float triangle = 1f - Mathf.Abs(2f * phase - 1f);
+            return 2f * triangle * triangle * (3f - 2f * triangle) - 1f;
+        }
+
+        private static Vector3 Heading(in Flight flight)
+        {
+            var heading = new Vector3(flight.terminalVelocity.x, 0f, flight.terminalVelocity.z);
+            float squared = heading.sqrMagnitude;
+            return squared > 0.00001f ? heading / Mathf.Sqrt(squared) : Vector3.right;
+        }
+
+        internal static Vector3 EvaluateUnconstrained(in Flight flight, float age)
+        {
+            float t = Mathf.Max(0f, age);
+            float d = t / (1f + flight.drag * t);
+            Vector3 position = flight.origin + flight.terminalVelocity * t +
+                (flight.initialVelocity - flight.terminalVelocity) * d;
+            Vector3 along = Heading(in flight);
+            var across = new Vector3(-along.z, 0f, along.x);
+            float t2 = t * t;
+            float attack = t2 / (t2 + 0.1225f);
+            float phase = flight.seed * 7.23f;
+            float sway = Wave(t * flight.flutterFrequency + phase);
+            float drift = Wave(t * (flight.flutterFrequency * 0.73f) + phase * 1.71f);
+            return position + (across * sway + along * (0.25f * drift)) *
+                (flight.flutterAmplitude * attack);
+        }
+
+        internal static Vector3 Evaluate(in Flight flight, float age)
+        {
+            if (age >= flight.contactTime) return flight.contactPosition;
+            return EvaluateUnconstrained(in flight, age);
+        }
+
+        internal static float MaxHorizontalDeviation(in Flight flight) => flight.flutterAmplitude * 1.031f;
+
+        internal static float CardRadius(in Flight flight) =>
+            0.5f * flight.size * Mathf.Sqrt(1f + flight.aspect * flight.aspect);
+
+        // Exact only for a horizontal contact plane: flutter has no Y term.
+        // Runtime terrain/obstacle planning must still find the first crossing.
+        internal static bool TryFlatContactTime(in Flight flight, float groundY, out float time)
+        {
+            time = 0f;
+            double h = (double)flight.origin.y - groundY;
+            double s = -(double)flight.terminalVelocity.y;
+            double k = flight.drag;
+            if (h <= 0d || s <= 0d || k <= 0d || !Finite(groundY)) return false;
+            double j = flight.initialVelocity.y + s;
+            double a = k * s;
+            double b = s - j - k * h;
+            double root = Math.Sqrt(b * b + 4d * a * h);
+            // Avoid cancellation for both signs of b.
+            double result = b >= 0d ? 2d * h / (root + b) : (root - b) / (2d * a);
+            if (double.IsNaN(result) || double.IsInfinity(result) || result <= 0d || result > MaximumFlightTime)
+                return false;
+            time = (float)result;
+            return true;
+        }
+
+        private static Vector3 Unfluttered(in Flight flight, float t)
+        {
+            return flight.origin + flight.terminalVelocity * t +
+                (flight.initialVelocity - flight.terminalVelocity) * (t / (1f + flight.drag * t));
+        }
+
+        private static Bounds SegmentBounds(in Flight flight, float start, float end)
+        {
+            // Rational drag can overshoot a changing-sign terminal velocity.
+            // Include analytic extrema, not only the launch/landing endpoints.
+            var bounds = new Bounds(Unfluttered(in flight, start), Vector3.zero);
+            bounds.Encapsulate(Unfluttered(in flight, end));
+            bounds.Encapsulate(flight.contactPosition);
+            for (int axis = 0; axis < 3; axis++)
+            {
+                float terminal = flight.terminalVelocity[axis];
+                float delta = flight.initialVelocity[axis] - terminal;
+                if (Mathf.Abs(terminal) < 0.00001f || delta * terminal >= 0f) continue;
+                float ratio = -delta / terminal;
+                if (ratio <= 1f) continue;
+                float t = (Mathf.Sqrt(ratio) - 1f) / flight.drag;
+                if (t <= start || t >= end) continue;
+                bounds.Encapsulate(Unfluttered(in flight, t));
+            }
+            float radius = CardRadius(in flight) + 0.025f;
+            float horizontal = MaxHorizontalDeviation(in flight) + radius;
+            bounds.Expand(new Vector3(horizontal * 2f, radius * 2f, horizontal * 2f));
+            return bounds;
+        }
+
+        internal static Bounds ConservativeBounds(in Flight flight)
+        {
+            Bounds bounds = SegmentBounds(in flight, 0f, flight.contactTime);
+            Bounds settling = SegmentBounds(in flight,
+                Mathf.Max(0f, flight.contactTime - SettleSeconds), flight.contactTime);
+            Vector3 normal = SafeNormal(flight.contactNormal);
+            // The final card-plane correction can move a corner outside the
+            // unprojected path AABB. Project the final segment's eight corners;
+            // a linear projection's extrema lie at those corners.
+            for (int i = 0; i < 8; i++)
+            {
+                var corner = new Vector3((i & 1) == 0 ? settling.min.x : settling.max.x,
+                    (i & 2) == 0 ? settling.min.y : settling.max.y,
+                    (i & 4) == 0 ? settling.min.z : settling.max.z);
+                float below = Vector3.Dot(corner - flight.contactPosition, normal);
+                if (below < 0f) bounds.Encapsulate(corner - normal * below);
+            }
+            return bounds;
+        }
+
+        // Eight float4 arrays: 4096 bytes at 32 slots, excluding material state.
+        // SetVectorArray capacity is established at full size on the first upload.
+        internal sealed class Buffer
+        {
+            private static readonly int OriginId = Shader.PropertyToID("_LeafOrigin");
+            private static readonly int InitialId = Shader.PropertyToID("_LeafInitial");
+            private static readonly int TerminalId = Shader.PropertyToID("_LeafTerminal");
+            private static readonly int ContactId = Shader.PropertyToID("_LeafContact");
+            private static readonly int NormalId = Shader.PropertyToID("_LeafNormal");
+            private static readonly int MotionId = Shader.PropertyToID("_LeafMotion");
+            private static readonly int UvId = Shader.PropertyToID("_LeafUV");
+            private static readonly int LaunchId = Shader.PropertyToID("_LeafLaunch");
+            private readonly Vector4[] origins = new Vector4[Capacity];
+            private readonly Vector4[] initials = new Vector4[Capacity];
+            private readonly Vector4[] terminals = new Vector4[Capacity];
+            private readonly Vector4[] contacts = new Vector4[Capacity];
+            private readonly Vector4[] normals = new Vector4[Capacity];
+            private readonly Vector4[] motions = new Vector4[Capacity];
+            private readonly Vector4[] uvs = new Vector4[Capacity];
+            private readonly Vector4[] launches = new Vector4[Capacity];
+            internal bool IsDirty { get; private set; } = true;
+
+            internal bool Set(int slot, in Flight flight, float relativeStart)
+            {
+                if ((uint)slot >= Capacity) throw new ArgumentOutOfRangeException(nameof(slot));
+                if (!Valid(in flight) || !Finite(relativeStart))
+                {
+                    Clear(slot);
+                    return false;
+                }
+                Vector3 normal = SafeNormal(flight.contactNormal);
+                Vector3 sourceNormal = SafeNormal(flight.sourceNormal);
+                origins[slot] = new Vector4(flight.origin.x, flight.origin.y, flight.origin.z, relativeStart);
+                initials[slot] = new Vector4(flight.initialVelocity.x, flight.initialVelocity.y, flight.initialVelocity.z, flight.drag);
+                terminals[slot] = new Vector4(flight.terminalVelocity.x, flight.terminalVelocity.y, flight.terminalVelocity.z, flight.contactTime);
+                contacts[slot] = new Vector4(flight.contactPosition.x, flight.contactPosition.y, flight.contactPosition.z, flight.lifetime);
+                normals[slot] = new Vector4(normal.x, normal.y, normal.z, flight.size);
+                motions[slot] = new Vector4(flight.seed, flight.flutterAmplitude, flight.flutterFrequency, flight.aspect);
+                uvs[slot] = flight.uvRect;
+                launches[slot] = new Vector4(sourceNormal.x, sourceNormal.y, sourceNormal.z, 0f);
+                IsDirty = true;
+                return true;
+            }
+
+            internal void Clear(int slot)
+            {
+                if ((uint)slot >= Capacity) throw new ArgumentOutOfRangeException(nameof(slot));
+                origins[slot] = initials[slot] = terminals[slot] = contacts[slot] =
+                    normals[slot] = motions[slot] = uvs[slot] = launches[slot] = Vector4.zero;
+                IsDirty = true;
+            }
+
+            internal void Rebase(float delta)
+            {
+                if (!Finite(delta)) throw new ArgumentOutOfRangeException(nameof(delta));
+                for (int i = 0; i < Capacity; i++)
+                    if (contacts[i].w > 0f) origins[i].w -= delta;
+                IsDirty = true;
+            }
+
+            internal bool Upload(Material material)
+            {
+                if (material == null || !IsDirty) return false;
+                material.SetVectorArray(OriginId, origins);
+                material.SetVectorArray(InitialId, initials);
+                material.SetVectorArray(TerminalId, terminals);
+                material.SetVectorArray(ContactId, contacts);
+                material.SetVectorArray(NormalId, normals);
+                material.SetVectorArray(MotionId, motions);
+                material.SetVectorArray(UvId, uvs);
+                material.SetVectorArray(LaunchId, launches);
+                IsDirty = false;
+                return true;
+            }
+        }
+    }
+}

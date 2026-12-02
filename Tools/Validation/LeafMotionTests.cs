@@ -1,0 +1,180 @@
+using System;
+using System.Globalization;
+using Aaris.MapReview;
+using UnityEngine;
+
+internal static class LeafMotionTests
+{
+    private static int checks;
+    private static void Assert(bool condition, string name)
+    {
+        checks++;
+        if (!condition) throw new Exception("Leaf motion failed: " + name);
+    }
+
+    private static void Near(float a, float b, float epsilon, string name) =>
+        Assert(Math.Abs(a - b) <= epsilon, name + " actual=" + a + " expected=" + b);
+
+    private static void Near(Vector3 a, Vector3 b, float epsilon, string name)
+    {
+        Near(a.x, b.x, epsilon, name + ".x");
+        Near(a.y, b.y, epsilon, name + ".y");
+        Near(a.z, b.z, epsilon, name + ".z");
+    }
+
+    private static AarisLeafMotion.Flight Sample(uint seed = 12459023)
+    {
+        var flight = AarisLeafMotion.Create(new Vector3(1, 5, 2), new Vector3(7, 1, -3),
+            new Vector3(1.2f, -1, 0.6f), Vector3.up, new Vector4(0.25f, 0.25f, 0.2f, 0.2f), seed);
+        flight.terminalVelocity.y = -1;
+        return flight;
+    }
+
+    private static void TestReleaseAndContact()
+    {
+        var flight = Sample();
+        Assert(AarisLeafMotion.Valid(in flight), "valid default");
+        Near(AarisLeafMotion.EvaluateUnconstrained(in flight, 0), flight.origin, 0, "exact release point");
+        Near(AarisLeafMotion.EvaluateUnconstrained(in flight, -1), flight.origin, 0, "negative age clamps");
+        float dt = 0.0005f;
+        Vector3 derivative = (AarisLeafMotion.EvaluateUnconstrained(in flight, dt) - flight.origin) / dt;
+        Near(derivative, flight.initialVelocity, 0.025f, "release velocity includes branch impulse");
+        flight.drag = 3.5f;
+        Assert(AarisLeafMotion.TryFlatContactTime(in flight, 0.025f, out float landing), "lift root exists");
+        Vector3 contact = AarisLeafMotion.EvaluateUnconstrained(in flight, landing);
+        Near(contact.y, 0.025f, 0.00001f, "corrected root touches ground despite lift");
+        Assert(landing > 5.4f && landing < 5.6f, "positive lift extends old five-second landing");
+        flight.contactTime = landing;
+        flight.contactPosition = contact;
+        flight.lifetime = landing + 3;
+        Near(AarisLeafMotion.Evaluate(in flight, landing + 2), contact, 0, "resting pose immutable");
+        Near(AarisLeafMotion.Evaluate(in flight, 10000), contact, 0, "old age does not resume drift");
+        Near(AarisLeafMotion.Evaluate(in flight, landing - 0.0001f), contact, 0.001f, "touchdown continuous");
+        Assert(!AarisLeafMotion.TryFlatContactTime(in flight, 6, out _), "upward plane rejected");
+        flight.terminalVelocity.y = 0;
+        Assert(!AarisLeafMotion.TryFlatContactTime(in flight, 0, out _), "no downward drift rejected");
+    }
+
+    private static void TestBoundsAndEnvelope()
+    {
+        var random = new Random(193); // Test-local RNG; gameplay RNG untouched.
+        for (int sample = 0; sample < 80; sample++)
+        {
+            var flight = Sample((uint)random.Next());
+            flight.initialVelocity = new Vector3((float)random.NextDouble() * 24 - 12,
+                (float)random.NextDouble() * 8, (float)random.NextDouble() * 24 - 12);
+            flight.terminalVelocity = new Vector3((float)random.NextDouble() * 5 - 2.5f,
+                -0.6f - (float)random.NextDouble(), (float)random.NextDouble() * 5 - 2.5f);
+            flight.contactTime = 0.5f + (float)random.NextDouble() * 14;
+            flight.contactPosition = AarisLeafMotion.EvaluateUnconstrained(in flight, flight.contactTime);
+            Bounds bounds = AarisLeafMotion.ConservativeBounds(in flight);
+            for (int i = 0; i <= 150; i++)
+            {
+                float age = flight.contactTime * i / 150;
+                Vector3 actual = AarisLeafMotion.EvaluateUnconstrained(in flight, age);
+                Assert(bounds.Contains(actual), "bounds include launch impulse reversal and flutter");
+                var unfluttered = flight;
+                unfluttered.flutterAmplitude = 0;
+                Vector3 delta = actual - AarisLeafMotion.EvaluateUnconstrained(in unfluttered, age);
+                Assert(delta.sqrMagnitude <= Math.Pow(AarisLeafMotion.MaxHorizontalDeviation(in flight) + 0.00001f, 2),
+                    "flutter stays inside contact envelope");
+                Near(delta.y, 0, 0, "horizontal flutter preserves vertical contact root");
+            }
+        }
+        // A strong kick opposite the final wind has an interior maximum that
+        // the old launch/end-only bounds fail to enclose.
+        var reversed = Sample();
+        reversed.initialVelocity = new Vector3(14, 0, 0);
+        reversed.terminalVelocity = new Vector3(-1, -1, 0);
+        reversed.contactTime = 8;
+        reversed.contactPosition = AarisLeafMotion.EvaluateUnconstrained(in reversed, 8);
+        Assert(AarisLeafMotion.ConservativeBounds(in reversed).Contains(
+            AarisLeafMotion.EvaluateUnconstrained(in reversed, 0.8f)), "interior reversed kick in bounds");
+        reversed.contactNormal = AarisLeafMotion.SafeNormal(new Vector3(0.6f, 0.8f, 0.2f));
+        Bounds tilted = AarisLeafMotion.ConservativeBounds(in reversed);
+        float radius = AarisLeafMotion.CardRadius(in reversed);
+        for (int i = 0; i <= 60; i++)
+        {
+            Vector3 center = AarisLeafMotion.EvaluateUnconstrained(in reversed,
+                reversed.contactTime - AarisLeafMotion.SettleSeconds * i / 60);
+            for (int corner = 0; corner < 8; corner++)
+            {
+                Vector3 position = center + new Vector3((corner & 1) == 0 ? -radius : radius,
+                    (corner & 2) == 0 ? -radius : radius, (corner & 4) == 0 ? -radius : radius);
+                float below = Vector3.Dot(position - reversed.contactPosition, reversed.contactNormal);
+                if (below < 0) position = position - reversed.contactNormal * below;
+                Assert(tilted.Contains(position), "bounds contain final tangent-plane corner correction");
+            }
+        }
+    }
+
+    private static void TestBufferAndInvalidInput()
+    {
+        var material = new Material();
+        var buffer = new AarisLeafMotion.Buffer();
+        Assert(buffer.Upload(material), "initial upload");
+        Assert(material.arrays.Count == 8 && material.uploads == 8, "all eight arrays uploaded");
+        foreach (Vector4[] array in material.arrays.Values)
+            Assert(array.Length == 32, "full fixed capacity established");
+        Assert(!buffer.Upload(material), "clean frame does not upload");
+        var flight = Sample();
+        Assert(buffer.Set(31, in flight, 900), "last slot accepted");
+        buffer.Upload(material);
+        float before = 905 - material.arrays[Shader.PropertyToID("_LeafOrigin")][31].w;
+        buffer.Rebase(768);
+        buffer.Upload(material);
+        float after = 905 - 768 - material.arrays[Shader.PropertyToID("_LeafOrigin")][31].w;
+        Near(before, after, 0, "epoch rebase preserves age");
+        buffer.Clear(31);
+        buffer.Upload(material);
+        Near(material.arrays[Shader.PropertyToID("_LeafContact")][31].w, 0, 0, "clear deactivates slot");
+        flight.origin.x = float.NaN;
+        Assert(!buffer.Set(0, in flight, 0), "NaN cannot reach GPU");
+        flight = Sample();
+        flight.initialVelocity.x = float.MaxValue;
+        Assert(!AarisLeafMotion.Valid(in flight), "overflowing impulse cannot reach GPU");
+        flight = Sample();
+        flight.contactTime = float.PositiveInfinity;
+        Assert(!AarisLeafMotion.Valid(in flight), "infinite contact rejected");
+        flight = Sample();
+        flight.uvRect = new Vector4(0.9f, 0, 0.3f, 0.2f);
+        Assert(!AarisLeafMotion.Valid(in flight), "atlas overrun rejected");
+        flight = Sample();
+        flight.sourceNormal = Vector3.zero;
+        Assert(buffer.Set(0, in flight, 0), "zero normal gets finite fallback");
+        buffer.Upload(material);
+        Near(material.arrays[Shader.PropertyToID("_LeafLaunch")][0].y, 1, 0, "normal fallback is unit up");
+    }
+
+    private static string F(float value) => value.ToString("R", CultureInfo.InvariantCulture);
+    private static void Fixtures()
+    {
+        var random = new Random(853);
+        for (int i = 0; i < 400; i++)
+        {
+            var f = Sample((uint)random.Next());
+            f.origin = new Vector3((float)random.NextDouble() * 2000 - 1000,
+                (float)random.NextDouble() * 40, (float)random.NextDouble() * 2000 - 1000);
+            f.initialVelocity = new Vector3((float)random.NextDouble() * 18 - 9,
+                (float)random.NextDouble() * 4, (float)random.NextDouble() * 18 - 9);
+            if (i % 10 == 0) f.terminalVelocity.x = f.terminalVelocity.z = 0;
+            float t = i % 20 == 0 ? 0 : (float)random.NextDouble() * 22;
+            Vector3 p = AarisLeafMotion.EvaluateUnconstrained(in f, t);
+            float[] values = {f.origin.x,f.origin.y,f.origin.z,f.initialVelocity.x,f.initialVelocity.y,f.initialVelocity.z,
+                f.terminalVelocity.x,f.terminalVelocity.y,f.terminalVelocity.z,f.drag,f.seed,f.flutterAmplitude,
+                f.flutterFrequency,f.aspect,t,p.x,p.y,p.z};
+            Console.WriteLine(string.Join(" ", Array.ConvertAll(values, F)));
+        }
+    }
+
+    private static int Main(string[] args)
+    {
+        if (args.Length == 1 && args[0] == "--fixtures") { Fixtures(); return 0; }
+        TestReleaseAndContact();
+        TestBoundsAndEnvelope();
+        TestBufferAndInvalidInput();
+        FoliageReactionTests.Run();
+        Console.WriteLine("AARIS_LEAF_MOTION_CS_PASS assertions=" + checks);
+        return 0;
+    }
+}

@@ -241,9 +241,19 @@ namespace Aaris.MapReview
 #endif
         }
 
-        private void OnEnable() => landscapeWind?.Enable();
+        private void OnEnable()
+        {
+            landscapeWind?.Enable();
+            AarisFoliageReactions.Enable(this);
+            AarisFallingLeaves.Ensure(gameObject);
+        }
 
-        private void OnDisable() => landscapeWind?.Disable();
+        private void OnDisable()
+        {
+            AarisFallingLeaves.SetOwnerEnabled(gameObject, false);
+            AarisFoliageReactions.Disable(this);
+            landscapeWind?.Disable();
+        }
 
         private IEnumerator Start()
         {
@@ -950,6 +960,7 @@ namespace Aaris.MapReview
         private void Update()
         {
             landscapeWind?.Advance(resumeLandscapeWind ? 0f : Time.deltaTime);
+            AarisFoliageReactions.Advance();
             resumeLandscapeWind = false;
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Count catch-up steps actually run between two rendered frames.

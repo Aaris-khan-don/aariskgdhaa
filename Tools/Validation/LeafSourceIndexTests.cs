@@ -1,0 +1,143 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Aaris.MapReview;
+using UnityEngine;
+
+internal static class LeafSourceIndexTests
+{
+    private static int assertions;
+    private static void Require(bool condition, string name)
+    {
+        assertions++;
+        if (!condition) throw new Exception(name);
+    }
+
+    private static byte[] Fixture(Vector3[] roots)
+    {
+        int left = roots.Min(r => AarisLeafSourceIndex.Cell(r.x));
+        int bottom = roots.Min(r => AarisLeafSourceIndex.Cell(r.z));
+        int width = roots.Max(r => AarisLeafSourceIndex.Cell(r.x)) - left + 1;
+        int depth = roots.Max(r => AarisLeafSourceIndex.Cell(r.z)) - bottom + 1;
+        int Key(Vector3 r) => (AarisLeafSourceIndex.Cell(r.z) - bottom) * width + AarisLeafSourceIndex.Cell(r.x) - left;
+        var ordered = roots.Select((root, tree) => new { root, tree }).OrderBy(r => Key(r.root)).ThenBy(r => r.tree).ToArray();
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(AarisLeafSourceIndex.Signature);
+        writer.Write((ushort)AarisLeafSourceIndex.Version); writer.Write((ushort)AarisLeafSourceIndex.CellSize);
+        writer.Write(left); writer.Write(bottom); writer.Write((ushort)width); writer.Write((ushort)depth);
+        writer.Write(roots.Length); writer.Write(roots.Length); writer.Write(AarisLeafSourceIndex.RecordSize);
+        for (int i = 0; i < 32; i++) writer.Write((byte)(i + 1));
+        int next = 0;
+        for (int cell = 0; cell < width * depth; cell++)
+        {
+            writer.Write(next);
+            while (next < ordered.Length && Key(ordered[next].root) == cell) next++;
+        }
+        writer.Write(next);
+        foreach (var source in ordered)
+        {
+            writer.Write(source.tree);
+            writer.Write(source.root.x); writer.Write(source.root.y + 5f); writer.Write(source.root.z);
+            writer.Write(source.root.x); writer.Write(source.root.y); writer.Write(source.root.z);
+            writer.Write(0f); writer.Write(1f); writer.Write(0f); writer.Write(10f);
+            writer.Write(0.1f); writer.Write(0.2f); writer.Write(0.1f); writer.Write(0.1f);
+            writer.Write(0);
+        }
+        writer.Flush();
+        return stream.ToArray();
+    }
+
+    private static void Reject(byte[] good, int at, byte[] value, string name)
+    {
+        byte[] bad = (byte[])good.Clone();
+        Array.Copy(value, 0, bad, at, value.Length);
+        Require(AarisLeafSourceIndex.Read(new TextAsset(bad)) == null, name);
+    }
+
+    public static int Main()
+    {
+        try
+        {
+            Require(AarisLeafSourceIndex.Read(null) == null, "missing resource");
+            Require(!AarisLeafSourceIndex.ValidateBytes(null), "missing bytes");
+            Require(!AarisLeafSourceIndex.ValidateBytes(new byte[63]), "short header");
+            byte[] valid = Fixture(new[] { new Vector3(-0.01f, 2f, 0f), new Vector3(0.01f, 3f, 0f) });
+            AarisLeafSourceIndex index = AarisLeafSourceIndex.Read(new TextAsset(valid));
+            Require(index != null && index.Count == 2 && index.TreeCount == 2, "valid negative-cell fixture");
+            Require(index.AtlasSha256.StartsWith("01020304") && index.AtlasSha256.Length == 64, "atlas provenance");
+            Require(!index.TryGet(-1, out _) && !index.TryGet(2, out _), "anchor range");
+            Require(index.TryGet(0, out var source) && source.id == 0 && source.treeId == 0 &&
+                source.root.x < 0 && source.position.y == 7f && source.height == 10f, "decoded source fields");
+            var output = new AarisLeafSourceIndex.Source[64];
+            Require(index.Query(new Vector3(0f, 900f, 0f), 1f, output) == 2, "query uses root XZ, not ear height");
+            Require(output[0].id != output[1].id, "cross-cell uniqueness");
+            Require(index.Query(new Vector3(99f, 0f, 99f), 1f, output) == 0, "outside map");
+            Require(index.Query(new Vector3(0f, 0f, 0f), 33f, output) == 0, "oversize radius refused");
+            Require(index.Query(new Vector3(0f, 0f, 0f), float.NaN, output) == 0, "NaN radius refused");
+            Require(index.Query(new Vector3(float.PositiveInfinity, 0f, 0f), 1f, output) == 0, "nonfinite center refused");
+            Require(index.Query(new Vector3(0f, 0f, 0f), 1f, null) == 0, "null output refused");
+            Require(index.Query(new Vector3(0f, 0f, 0f), 1f, new AarisLeafSourceIndex.Source[1]) == 1, "caller capacity");
+
+            int records = AarisLeafSourceIndex.HeaderSize + 4 * 3;
+            Reject(valid, 0, BitConverter.GetBytes(0), "signature");
+            Reject(valid, 4, BitConverter.GetBytes((ushort)99), "version");
+            Reject(valid, 6, BitConverter.GetBytes((ushort)8), "cell scale");
+            Reject(valid, 16, BitConverter.GetBytes((ushort)0), "zero width");
+            Reject(valid, 20, BitConverter.GetBytes(-1), "negative count");
+            Reject(valid, 24, BitConverter.GetBytes(3), "more trees than anchors");
+            Reject(valid, 28, BitConverter.GetBytes(60), "record stride");
+            Reject(valid, 32, new byte[32], "empty atlas provenance");
+            Reject(valid, AarisLeafSourceIndex.HeaderSize, BitConverter.GetBytes(1), "offset starts at zero");
+            Reject(valid, AarisLeafSourceIndex.HeaderSize + 4, BitConverter.GetBytes(3), "offset exceeds count");
+            Reject(valid, AarisLeafSourceIndex.HeaderSize + 8, BitConverter.GetBytes(1), "missing final record");
+            Reject(valid, records, BitConverter.GetBytes(-1), "negative tree id");
+            Reject(valid, records, BitConverter.GetBytes(2), "tree id outside range");
+            Reject(valid, records + 4, BitConverter.GetBytes(float.NaN), "nonfinite position");
+            Reject(valid, records + 16, BitConverter.GetBytes(20f), "wrong spatial bucket");
+            Reject(valid, records + 32, BitConverter.GetBytes(0f), "zero normal");
+            Reject(valid, records + 40, BitConverter.GetBytes(float.PositiveInfinity), "nonfinite height");
+            Reject(valid, records + 40, BitConverter.GetBytes(0f), "zero height");
+            Reject(valid, records + 52, BitConverter.GetBytes(-0.1f), "negative UV width");
+            Reject(valid, records + 44, BitConverter.GetBytes(0.99f), "UV exceeds atlas");
+            Reject(valid, records + 60, BitConverter.GetBytes(1), "unknown record extension");
+            Require(!AarisLeafSourceIndex.ValidateBytes(valid.Take(valid.Length - 1).ToArray()), "truncated record");
+            Require(!AarisLeafSourceIndex.ValidateBytes(valid.Concat(new byte[1]).ToArray()), "trailing bytes");
+
+            var roots = new Vector3[4096];
+            for (int i = 0; i < roots.Length; i++) roots[i] = new Vector3((i % 64) * 0.24f, 0f, (i / 64) * 0.24f);
+            index = AarisLeafSourceIndex.Read(new TextAsset(Fixture(roots)));
+            Require(index != null, "dense cell accepted");
+            var repeat = new AarisLeafSourceIndex.Source[64];
+            Vector3 center = new Vector3(8f, 1f, 8f);
+            int found = index.Query(center, 32f, output);
+            Require(found == 64 && index.Query(center, 32f, repeat) == found, "dense result capacity and deterministic repeat");
+            var ids = new HashSet<int>();
+            float priorDistance = -1f;
+            for (int i = 0; i < found; i++)
+            {
+                Require(ids.Add(output[i].id) && output[i].id == repeat[i].id, "dense unique stable IDs");
+                float x = output[i].root.x - center.x, z = output[i].root.z - center.z;
+                float distance = x * x + z * z;
+                Require(distance >= priorDistance, "nearest ordering among bounded sample");
+                priorDistance = distance;
+                Require(index.TryGet(output[i].id, out source) && source.treeId == output[i].treeId,
+                    "query IDs resolve exact source");
+            }
+            found = index.Query(center, 2f, output);
+            for (int i = 0; i < found; i++)
+            {
+                float x = output[i].root.x - center.x, z = output[i].root.z - center.z;
+                Require(x * x + z * z <= 4.00001f, "query radius containment");
+            }
+            Console.WriteLine("AARIS_LEAF_SOURCE_INDEX_PASS assertions=" + assertions);
+            return 0;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error.Message);
+            return 1;
+        }
+    }
+}
