@@ -12,12 +12,15 @@ namespace Aaris.MapReview
         private const double SlotCount = 4096d;
         private const float InverseWavelength = 0.02f;
         private const float AuthoredWindMain = 0.22f;
+        private const float StrengthChangePerSecond = 0.85f;
+        private const double HeadingChangePerSecond = 0.45d;
+        private const double FullTurn = 2d * Math.PI;
         private static readonly int ClockId = Shader.PropertyToID("_AarisLandscapeWindClock");
         private static readonly int TravelId = Shader.PropertyToID("_AarisWindTravel");
         private static readonly int DirectionId = Shader.PropertyToID("_WindDir");
 
         private readonly WindZone zone;
-        private double xSlots, zSlots, leafCycles, canopyCycles, turnCycles;
+        private double xSlots, zSlots, leafCycles, canopyCycles, turnCycles, prevailingHeading;
         private Vector4 clock, travel;
         internal static AarisLandscapeWind Active { get; private set; }
         internal Vector3 Direction { get; private set; } = Vector3.forward;
@@ -55,29 +58,40 @@ namespace Aaris.MapReview
         internal void Advance(float dt)
         {
             if (Active != this) return;
-            float strength = zone != null && zone.gameObject.activeInHierarchy && AarisLeafMotion.Finite(zone.windMain)
-                ? Mathf.Clamp(zone.windMain / AuthoredWindMain, 0f, 2f) : 0f;
-            bool blowing = strength > 0.0001f;
             dt = SafeStep(dt);
-            if (dt == 0f && clock.w != 0f && strength == clock.z) return;
+            bool first = clock.w == 0f;
+            if (!first && dt <= 0f) return;
+
+            float authored = zone != null && zone.gameObject.activeInHierarchy ? zone.windMain : 0f;
+            bool valid = AarisLeafMotion.Finite(authored);
+            float target = valid ? Mathf.Clamp(authored / AuthoredWindMain, 0f, 2f) : 0f;
+            float limit = dt * StrengthChangePerSecond;
+            float strength = first || !valid ? target : clock.z + Mathf.Clamp(target - clock.z, -limit, limit);
+            bool blowing = strength > 0.0001f;
 
             Vector3 forward = zone != null ? zone.transform.forward : Vector3.forward;
-            forward.y = 0f;
-            if (!AarisLeafMotion.Finite(forward) || forward.sqrMagnitude <= 0.0001f) forward = Vector3.forward;
-            else forward.Normalize();
+            float horizontal = forward.x * forward.x + forward.z * forward.z;
+            double requested = AarisLeafMotion.Finite(horizontal) && horizontal > 0.0001f
+                ? Math.Atan2(forward.x, forward.z) : 0d;
+            if (first) prevailingHeading = requested;
+            double previous = prevailingHeading;
+            double headingDelta = Wrap(requested - previous + Math.PI, FullTurn) - Math.PI;
+            double headingLimit = dt * HeadingChangePerSecond;
+            double headingStep = Math.Max(-headingLimit, Math.Min(headingLimit, headingDelta));
+            prevailingHeading = Wrap(previous + headingStep + Math.PI, FullTurn) - Math.PI;
 
             double speedScale = Mathf.Clamp(strength, 0.25f, 2f);
             if (blowing) turnCycles = Wrap(turnCycles + dt / 196d, 1d);
-            double turn = turnCycles * (2d * Math.PI);
+            double turn = turnCycles * FullTurn;
             double yaw = 0.63d * Math.Sin(turn) + 0.24d * Math.Sin(3d * turn);
             // Midpoint integration limits variation with display rate while
             // keeping authored horizontal heading as the prevailing wind.
             double middle = turn - (blowing ? dt * Math.PI / 196d : 0d);
             double middleYaw = 0.63d * Math.Sin(middle) + 0.24d * Math.Sin(3d * middle);
-            Vector3 direction = Turn(forward, yaw);
+            Vector3 direction = Heading(prevailingHeading + yaw);
             if (blowing && dt > 0f)
             {
-                Vector3 average = Turn(forward, middleYaw);
+                Vector3 average = Heading(previous + headingStep * 0.5d + middleYaw);
                 double step = dt * SlotsPerSecond * speedScale;
                 xSlots = Wrap(xSlots + average.x * step, SlotCount);
                 zSlots = Wrap(zSlots + average.z * step, SlotCount);
@@ -92,12 +106,8 @@ namespace Aaris.MapReview
             Shader.SetGlobalVector(DirectionId, new Vector4(direction.x, 0f, direction.z, 0f));
         }
 
-        private static Vector3 Turn(Vector3 direction, double yaw)
-        {
-            float sine = (float)Math.Sin(yaw), cosine = (float)Math.Cos(yaw);
-            return new Vector3(direction.x * cosine + direction.z * sine, 0f,
-                direction.z * cosine - direction.x * sine);
-        }
+        private static Vector3 Heading(double yaw) =>
+            new Vector3((float)Math.Sin(yaw), 0f, (float)Math.Cos(yaw));
 
         private static double Wrap(double value, double period) => value - Math.Floor(value / period) * period;
 

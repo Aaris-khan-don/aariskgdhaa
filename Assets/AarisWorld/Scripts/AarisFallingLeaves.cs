@@ -26,7 +26,7 @@ namespace Aaris.MapReview
         private static readonly int LeafSlotId = Shader.PropertyToID("_LeafSlot");
 
         private enum State : byte { Free, Reserved, Airborne, Resting }
-        private enum Cause : byte { Wind, Blast, Recoil, Bullet }
+        private enum Cause : byte { Wind, Blast, Recoil, Bullet, RivalBullet }
 
         private struct Slot
         {
@@ -79,9 +79,14 @@ namespace Aaris.MapReview
         private readonly bool[] rendered = new bool[Capacity];
         private Camera view;
         private Coroutine loading;
+        private int firstFlightSlot, cameraSearchFrame = -1;
+        private int playerShotFrame = -1, rivalShotFrame = -1;
+        private double rivalScanAfter;
+        private Vector3 rivalStart, rivalDirection;
+        private float rivalSpan;
         private int groundCount, admissionFrame = -1, queryCount, blastCount, physicsQueriesThisFrame;
         private uint sequence = 1, naturalScan;
-        private double lastStepAt, cameraSearchAt, naturalCheckAt, calmAt, bulletAfter, bulletScanAfter, rustleAfter;
+        private double lastStepAt, cameraSearchAt, naturalCheckAt, calmAt, bulletAfter, bulletScanAfter;
         private bool ready, unavailable, suspended, exhaustedPhysicsBudget;
 
         internal static AarisFallingLeaves Active { get; private set; }
@@ -265,11 +270,13 @@ namespace Aaris.MapReview
 
         private bool CameraReady(double now)
         {
-            if (view != null && view.isActiveAndEnabled) return true;
-            if (now < cameraSearchAt) return false;
-            cameraSearchAt = now + 1d;
+            if (view != null && view.isActiveAndEnabled && view.CompareTag("MainCamera")) return true;
+            if (cameraSearchFrame == Time.frameCount || (view == null && now < cameraSearchAt)) return false;
+            cameraSearchFrame = Time.frameCount;
             view = Camera.main;
-            return view != null && view.isActiveAndEnabled;
+            bool hasView = view != null && view.isActiveAndEnabled;
+            cameraSearchAt = hasView ? now : now + 1d;
+            return hasView;
         }
 
         private bool Relevant(in AarisLeafSourceIndex.Source source, bool frontOnly)
@@ -301,8 +308,18 @@ namespace Aaris.MapReview
             {
                 // Keep active paths moving before spending the shared physics
                 // budget on new leaves. Staggering releases also staggers casts.
-                for (int i = 0; i < Capacity; i++)
-                    if (slots[i].state >= State.Airborne) StepLeaf(i, dt);
+                int resumeAt = -1;
+                for (int offset = 0; offset < Capacity; offset++)
+                {
+                    int i = (firstFlightSlot + offset) % Capacity;
+                    if (slots[i].state < State.Airborne) continue;
+                    StepLeaf(i, dt);
+                    if (resumeAt < 0 && slots[i].state == State.Airborne &&
+                        !slots[i].flight.touchesGround && slots[i].age >= slots[i].checkedUntil)
+                        resumeAt = i;
+                }
+                // Give the first uncertified continuation first access to the next frame's casts.
+                firstFlightSlot = resumeAt >= 0 ? resumeAt : (firstFlightSlot + 1) % Capacity;
                 ReleaseDue(now);
                 if (view != null && now >= naturalCheckAt && queryCount < MaximumQueriesPerFrame)
                 {
@@ -365,7 +382,7 @@ namespace Aaris.MapReview
         {
             naturalCheckAt = now + 1.5d;
             calmAt = now + 5d;
-            bulletAfter = bulletScanAfter = rustleAfter = now;
+            bulletAfter = bulletScanAfter = now;
         }
 
         private int History(int treeId, double now)
@@ -499,7 +516,7 @@ namespace Aaris.MapReview
                 float distance = away.magnitude;
                 float proximity = Mathf.Clamp01(1f - distance / radius);
                 away.y = 0f;
-                away = away.sqrMagnitude > 0.0001f ? away.normalized : Vector3.right;
+                away = away.sqrMagnitude > 0.0001f ? away.normalized : Vector3.forward;
                 Vector3 side = new Vector3(-away.z, 0f, away.x);
                 Vector3 direction = (away + side * ((Next(ref seed) - 0.5f) * 0.65f)).normalized;
                 bool recoil = (i & 1) != 0; // reserve both stages before either can fill the pool
@@ -536,6 +553,7 @@ namespace Aaris.MapReview
             if (effect == null || !effect.CanAdmit || collider == null || collider.isTrigger ||
                 collider.attachedRigidbody != null || !AarisLeafMotion.Finite(hitPoint) ||
                 !AarisLeafMotion.Finite(direction) || direction.sqrMagnitude < 0.0001f) return false;
+            effect.playerShotFrame = Time.frameCount;
             return effect.ScheduleBullet(collider, hitPoint, direction.normalized);
         }
 
@@ -583,6 +601,7 @@ namespace Aaris.MapReview
             AarisFallingLeaves effect = Active;
             if (effect == null || !effect.CanAdmit || !AarisLeafMotion.Finite(start) ||
                 !AarisLeafMotion.Finite(end)) return false;
+            effect.playerShotFrame = Time.frameCount;
             return effect.ScheduleCanopyRay(start, end);
         }
 
@@ -597,9 +616,45 @@ namespace Aaris.MapReview
             if (!AarisLeafMotion.Finite(length) || length < 1f) return false;
             Vector3 direction = ray / length;
             float span = Mathf.Min(length - 0.10f, VisibleDistance);
+            bulletScanAfter = now + 0.10d;
+            return QueryCanopyRay(start, direction, span, now, Cause.Bullet);
+        }
+
+        // Rival gunfire already ends at its first confirmed hit. Queue at most one
+        // nearby segment; player Update callbacks consume their original budget first.
+        internal static void RivalBulletPath(Vector3 start, Vector3 end)
+        {
+            AarisFallingLeaves effect = Active;
+            if (effect == null || !effect.CanAdmit || effect.view == null ||
+                effect.rivalShotFrame == Time.frameCount || effect.playerShotFrame == Time.frameCount ||
+                AarisFoliageReactions.Now < effect.rivalScanAfter) return;
+            if (AarisLeafMotion.ClipRivalSegment(start, end, effect.view.transform.position,
+                out effect.rivalStart, out effect.rivalDirection, out effect.rivalSpan))
+                effect.rivalShotFrame = Time.frameCount;
+        }
+
+        private void LateUpdate()
+        {
+            if (rivalShotFrame != Time.frameCount || playerShotFrame == Time.frameCount ||
+                !CanAdmit || view == null || !view.isActiveAndEnabled) return;
+            BeginFrame();
+            double now = AarisFoliageReactions.Now;
+            rivalScanAfter = now + 0.35d;
+            if (now < bulletAfter || queryCount >= MaximumQueriesPerFrame - 1) return;
+            int free = 0;
+            for (int i = 0; i < Capacity - CombatReserve; i++)
+            {
+                if (slots[i].state == State.Free) free++;
+                else if (slots[i].cause == Cause.RivalBullet) return;
+            }
+            // One two-leaf response at a time and room for two subsequent player bursts.
+            if (free >= 10) QueryCanopyRay(rivalStart, rivalDirection, rivalSpan, now, Cause.RivalBullet);
+        }
+
+        private bool QueryCanopyRay(Vector3 start, Vector3 direction, float span, double now, Cause cause)
+        {
             float half = span * 0.5f;
             queryCount++;
-            bulletScanAfter = now + 0.10d;
             int found = sources.Query(start + direction * half, half + 1.65f, candidates);
             int nearest = -1;
             float distance = span;
@@ -616,15 +671,21 @@ namespace Aaris.MapReview
                 distance = along;
             }
             return nearest >= 0 && ReserveBullet(nearest, found,
-                start + direction * distance, direction, true, now);
+                start + direction * distance, direction, true, now, cause);
         }
 
         private bool ReserveBullet(int first, int found, Vector3 hitPoint,
-            Vector3 direction, bool canopy, double now)
+            Vector3 direction, bool canopy, double now, Cause cause = Cause.Bullet)
         {
             AarisLeafSourceIndex.Source selected = candidates[first];
             uint seed = Hash((uint)selected.id, ++sequence, 0x3c87ea57u);
             int wanted = canopy ? 2 + (int)(Next(ref seed) * 3f) : 1;
+            if (cause == Cause.RivalBullet)
+            {
+                // Leave a full local burst in the tree's replenishing reserve.
+                if (histories[History(selected.treeId, now)].reserve < 6f) return false;
+                wanted = 2;
+            }
             int admitted = 0;
             for (int i = 0; i < wanted; i++)
             {
@@ -646,10 +707,10 @@ namespace Aaris.MapReview
                 }
                 Vector3 impulse = canopy ?
                     direction * (1.7f + Next(ref seed) * 1.3f) + Vector3.up * 0.45f : Vector3.zero;
-                if (Reserve(in selected, Cause.Bullet, now + 0.03d + Next(ref seed) * 0.12d,
+                if (Reserve(in selected, cause, now + 0.03d + Next(ref seed) * 0.12d,
                     seed, Vector3.zero, 0f, 0d, impulse, canopy ? 0.6f : 0.25f, now)) admitted++;
             }
-            if (admitted > 0) bulletAfter = now + 0.18d;
+            if (admitted > 0 && cause == Cause.Bullet) bulletAfter = now + 0.18d;
             return admitted > 0;
         }
 
@@ -721,17 +782,15 @@ namespace Aaris.MapReview
             if (slot.radius > 0f && !Exposed(slot.blast, origin)) return false;
             initial += new Vector3((Next(ref seed) - 0.5f) * 0.16f, -0.03f,
                 (Next(ref seed) - 0.5f) * 0.16f);
-            slot.flight = AarisLeafMotion.Create(origin, initial, terminal, source.normal, source.uvRect, seed);
+            slot.flight = AarisLeafMotion.Create(origin, initial, terminal, source.normal, source.uvRect, seed,
+                releaseDirection: wind != null && wind.IsBlowing ? wind.Direction : initial);
             if (!AarisLeafMotion.Valid(in slot.flight) || !Ground(origin, out float ground, out _, out _) ||
                 origin.y <= ground + 0.35f) return false;
             slot.position = origin;
             if (!PlanLiveSegment(index, ref slot)) return false;
             slot.state = State.Airborne;
-            if (slot.cause != Cause.Wind && now >= rustleAfter)
-            {
-                rustleAfter = now + 0.3d;
+            if (slot.cause != Cause.Wind)
                 AarisAudioDirector.FoliageRelease(origin, 0.2f + slot.intensity * 0.3f);
-            }
             return true;
         }
 
@@ -753,6 +812,7 @@ namespace Aaris.MapReview
             if ((goal - slot.flight.origin).sqrMagnitude > 56f * 56f ||
                 !Ground(goal, out float height, out Vector3 normal, out _)) return false;
             bool landing = goal.y <= height + ContactClearance;
+            float settleDrop = 0f;
             if (landing)
             {
                 float low = 0f, high = step;
@@ -768,7 +828,7 @@ namespace Aaris.MapReview
                 goal = FuturePosition(in slot, flow, step);
                 if (!Ground(goal, out height, out normal, out _) ||
                     Mathf.Abs(goal.y - height - ContactClearance) > 0.004f ||
-                    !PlanarPatch(goal, normal, AarisLeafMotion.CardRadius(in slot.flight))) return false;
+                    !PlanarPatch(goal, normal, AarisLeafMotion.CardRadius(in slot.flight), goal.y - height, out settleDrop)) return false;
             }
 
             float airAcceleration = (slot.carry.velocity - flow).magnitude * slot.flight.drag;
@@ -782,6 +842,7 @@ namespace Aaris.MapReview
                 slot.flight.contactTime = slot.checkedUntil;
                 slot.flight.contactPosition = goal;
                 slot.flight.contactNormal = normal;
+                slot.flight.settleDrop = settleDrop;
                 slot.flight.lifetime = slot.checkedUntil + 2.30f + (slot.flight.seed * 1.30f);
             }
             // Upload style only at admission or when a real contact is found.
@@ -886,8 +947,11 @@ namespace Aaris.MapReview
         }
 #endif
 
-        private bool PlanarPatch(Vector3 contact, Vector3 normal, float radius)
+        private bool PlanarPatch(Vector3 contact, Vector3 normal, float radius,
+            float centerClearance, out float settleDrop)
         {
+            const float surfaceBias = 0.003f;
+            settleDrop = Mathf.Max(0f, centerClearance - surfaceBias);
             // The shader's final settling plane is permitted only on a small,
             // smooth native terrain patch. Unsupported ledges/roofs are skipped.
             for (int i = 0; i < 8; i++)
@@ -897,6 +961,7 @@ namespace Aaris.MapReview
                 if (!Ground(q, out float y, out Vector3 n, out _)) return false;
                 float planeY = contact.y - (normal.x * (q.x - contact.x) +
                     normal.z * (q.z - contact.z)) / normal.y;
+                settleDrop = Mathf.Min(settleDrop, planeY - y - surfaceBias);
                 if (y > planeY - 0.008f || planeY - y > 0.055f || Vector3.Dot(n, normal) < 0.97f)
                     return false;
             }
@@ -1047,6 +1112,10 @@ namespace Aaris.MapReview
             Array.Clear(histories, 0, histories.Length);
             view = null;
             cameraSearchAt = 0d;
+            cameraSearchFrame = -1;
+            firstFlightSlot = 0;
+            rivalShotFrame = playerShotFrame = -1;
+            rivalScanAfter = 0d;
             lastStepAt = AarisFoliageReactions.Now;
             if (material != null) DrawLeaves();
             ScheduleWeather(lastStepAt);

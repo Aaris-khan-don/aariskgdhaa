@@ -29,7 +29,24 @@ namespace Aaris.MapReview.Editor
         public static void ValidateLivingWorld()
         {
             ValidateLeafShader();
+            ValidateAudioAssets();
             Validate();
+        }
+
+        private static void ValidateAudioAssets()
+        {
+            foreach (string name in new[] { "forest_air_loop", "forest_rustle_loop", "wind_rush_loop", "grenade_boom" })
+            {
+                string path = "Assets/Resources/SFX/" + name + ".wav";
+                var clip = AssetDatabase.LoadAssetAtPath<AudioClip>(path);
+                var importer = AssetImporter.GetAtPath(path) as AudioImporter;
+                Require(clip != null && clip.channels == 1 && clip.length >= 0.5f &&
+                    clip.frequency == 22050 && importer != null, "invalid imported living-world audio " + name);
+                if (name.EndsWith("_loop", StringComparison.Ordinal))
+                    Require(importer.defaultSampleSettings.compressionFormat == AudioCompressionFormat.PCM,
+                        "non-PCM authored loop " + name);
+            }
+            Debug.Log("AARIS_LEAF_AUDIO_IMPORT_PASS clips=4 mono=4 pcm_loops=3");
         }
 
         private static void ValidateLeafShader()
@@ -56,6 +73,8 @@ namespace Aaris.MapReview.Editor
                 {
                     BuildTarget target = platform == ShaderCompilerPlatform.OpenGLCore
                         ? BuildTarget.StandaloneLinux64 : BuildTarget.Android;
+                    // For these backends Unity returns the linked vertex and
+                    // fragment program under ShaderType.Vertex.
                     for (int pass = 0; pass < data.PassCount; pass++)
                     {
                         var result = data.GetPass(pass).CompileVariant(ShaderType.Vertex,
@@ -123,7 +142,7 @@ namespace Aaris.MapReview.Editor
                 return create.Invoke(null, new object[]
                 {
                     position, new Vector3(0.26f, -0.03f, 0.02f),
-                    new Vector3(1f, -1.30f, 0.15f), normal, uv, seed, 0.14f
+                    new Vector3(1f, -1.30f, 0.15f), normal, uv, seed, 0.14f, Vector3.forward
                 });
             }
 
@@ -142,6 +161,37 @@ namespace Aaris.MapReview.Editor
             }
 
             internal bool BudgetExhausted => (bool)exhausted.GetValue(component);
+        }
+
+        private static void ValidateFullPool(AarisFallingLeaves component)
+        {
+            Type type = component.GetType();
+            var slots = (Array)NeedField(type, "slots").GetValue(component);
+            Type slotType = slots.GetType().GetElementType();
+            FieldInfo state = NeedField(slotType, "state");
+            Type cause = NeedField(slotType, "cause").FieldType;
+            MethodInfo acquire = NeedMethod(type, "Acquire", InstanceMembers);
+            object wind = Enum.Parse(cause, "Wind");
+            object blast = Enum.Parse(cause, "Blast");
+            try
+            {
+                Require(slots.Length == 32, "leaf pool capacity changed");
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    object occupied = Activator.CreateInstance(slotType);
+                    state.SetValue(occupied, Enum.Parse(state.FieldType, i % 2 == 0 ? "Airborne" : "Resting"));
+                    slots.SetValue(occupied, i);
+                }
+
+                Require((int)acquire.Invoke(component, new[] { wind }) == -1 &&
+                    (int)acquire.Invoke(component, new[] { blast }) == -1, "full pool reused a live card");
+                slots.SetValue(Activator.CreateInstance(slotType), slots.Length - 1);
+                Require((int)acquire.Invoke(component, new[] { wind }) == -1 &&
+                    (int)acquire.Invoke(component, new[] { blast }) == slots.Length - 1,
+                    "ambient wind consumed the final combat slot");
+                Debug.Log("AARIS_LEAF_POOL_PASS full=32 preserved=32 combat_reserve=1");
+            }
+            finally { Array.Clear(slots, 0, slots.Length); }
         }
 
         [MenuItem("Aaris/Foliage/Validate Native Leaf Contacts")]
@@ -185,6 +235,7 @@ namespace Aaris.MapReview.Editor
                 probeObject.SetActive(false);
                 AarisFallingLeaves component = probeObject.AddComponent<AarisFallingLeaves>();
                 probe = new Probe(component);
+                ValidateFullPool(component);
 
                 terrainData = new TerrainData
                 {
@@ -218,6 +269,12 @@ namespace Aaris.MapReview.Editor
                         Vector3 contact = (Vector3)Get(flight, "contactPosition");
                         Require(Mathf.Abs(contact.y - origin.y - 0.025f) <= 0.006f,
                             "flat contact lost expected surface clearance");
+                        float settled = contact.y - (float)Get(flight, "settleDrop");
+                        Require(Mathf.Abs(settled - origin.y - 0.003f) < 0.002f,
+                            "settled card hovers above flat ground");
+                        float hold = (float)Get(flight, "lifetime") - (float)Get(flight, "contactTime");
+                        Require(hold >= 2.3f - 0.0001f && hold <= 3.6f + 0.0001f,
+                            "ground lifetime left its authored interval");
                         clearPassed++;
                     }
 
@@ -240,10 +297,12 @@ namespace Aaris.MapReview.Editor
                 float expectedY = terrain.SampleHeight(slopeContact) + origin.y;
                 Require(Mathf.Abs(slopeContact.y - expectedY - 0.025f) <= 0.006f,
                     "slope clearance moved away from terrain");
+                float slopeGap = slopeContact.y - (float)Get(slope, "settleDrop") - expectedY;
+                Require(Mathf.Abs(slopeGap - 0.003f) < 0.002f, "settled card hovers above slope");
                 Require(Vector3.Dot(slopeNormal, new Vector3(-rise, 1f, 0f).normalized) > 0.999f,
                     "landed leaf is not tangent to the slope");
                 Debug.Log("AARIS_LEAF_CONTACT_SLOPE_PASS angle=22 clearance=" +
-                    (slopeContact.y - expectedY).ToString("F4"));
+                    (slopeContact.y - expectedY).ToString("F4") + " settled=" + slopeGap.ToString("F4"));
                 terrainData.SetHeights(0, 0, new float[33, 33]);
                 terrain.Flush();
                 Physics.SyncTransforms();
