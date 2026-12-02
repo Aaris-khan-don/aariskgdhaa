@@ -60,7 +60,7 @@ class SpeedTreeWindVariantGuards(unittest.TestCase):
         self.assertIn("float crownExposure = 0.5;", processed)
         self.assertIn("float leafSeed = frac(seed + dot(leafAnchorOS", processed)
         self.assertIn("AarisForestMacroTone(treePivotXZ)", processed)
-        self.assertIn("(crownExposure - 0.5) * 0.30) * stayNear;", processed)
+        self.assertIn("(crownExposure - 0.5) * 0.44) * stayNear;", processed)
         self.assertNotIn("crownExposure = saturate(", processed)
 
     def test_active_wind_and_existing_near_crown_cue_are_preserved(self):

@@ -295,7 +295,10 @@ def upgrade(root):
     go,tr,gd=scene.object('MobileRuntime',static=False)
     terrains=[i for c,i,n,d in scene.objects if n=='Terrain'];colliders=[i for c,i,n,d in scene.objects if n in ('MeshCollider','BoxCollider')]
     nearby=scene.component(go,gd,114,'MonoBehaviour',{'m_Enabled':1,'m_EditorHideFlags':0,'m_Script':ref(11500000,guid('Assets/AarisWorld/Scripts/AarisNearbyColliders.cs'),3),'m_Name':'','m_EditorClassIdentifier':'Assembly-CSharp::Aaris.MapReview.AarisNearbyColliders','target':ref(player_tr),'obstacles':[ref(i)for i in colliders],'activationDistance':55,'cellSize':250})
-    scene.component(go,gd,114,'MonoBehaviour',{'m_Enabled':1,'m_EditorHideFlags':0,'m_Script':ref(11500000,guid('Assets/AarisWorld/Scripts/AarisMobileRuntime.cs'),3),'m_Name':'','m_EditorClassIdentifier':'Assembly-CSharp::Aaris.MapReview.AarisMobileRuntime','terrains':[ref(i)for i in terrains],'releaseTerrainPaintCpuCopies':1,'targetFrameRate':60})
+    daylight_wind = next((i for _, i, kind, d in scene.objects
+                          if kind == 'WindZone' and d.get('m_Mode') == 0
+                          and names.get(d['m_GameObject']['fileID']) == 'DaylightWind'), 0)
+    scene.component(go,gd,114,'MonoBehaviour',{'m_Enabled':1,'m_EditorHideFlags':0,'m_Script':ref(11500000,guid('Assets/AarisWorld/Scripts/AarisMobileRuntime.cs'),3),'m_Name':'','m_EditorClassIdentifier':'Assembly-CSharp::Aaris.MapReview.AarisMobileRuntime','terrains':[ref(i)for i in terrains],'foliageWindZone': ref(daylight_wind),'releaseTerrainPaintCpuCopies':1,'targetFrameRate':60})
     player=next(d for c,i,n,d in scene.objects if n=='MonoBehaviour'and d.get('m_EditorClassIdentifier','').endswith('.AarisThirdPersonPlayer'));player['nearbyColliders']=ref(nearby)
     scene_meta=Path(str(root/SCENE)+'.meta').read_text();scene.save(root/SCENE);Path(str(root/SCENE)+'.meta').write_text(scene_meta)
     for name in ['AarisMobileRuntime','AarisNearbyColliders']:

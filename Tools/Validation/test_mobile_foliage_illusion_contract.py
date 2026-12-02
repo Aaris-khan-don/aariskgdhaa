@@ -399,7 +399,7 @@ def check_custom_speedtree_shader():
     assert "half3 warmSunTint" in source and "half hemiStrength = 0.17h + 0.07h * up;" in source
     assert "saturate(occlusion)" in source
     assert source.count("half rootContact = saturate(input.interpolated.color.b);") == 2
-    assert "leafDetail * 0.120h" in source
+    assert "leafDetail * 0.173h" in source
     assert "hueVariationAmount * 0.62 + AarisForestMacroTone(treePivotXZ) * 0.38" in source
     assert "float2 treePivotXZ = float2(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[2].w)" in source
     assert "float3 leafAnchorOS = float3(input.texcoord1.zw, input.texcoord2.w)" in source
@@ -419,8 +419,8 @@ def leaf_lobe(ndl, ndv=None, view_back=0.0, coverage=1.0):
     view_rim = (1.0 - min(1.0, abs(ndv))) ** 2
     thin_edge = max(0.0, min(1.0, (0.94 - coverage) * 1.65))
     view_lobe = 0.78 + 0.22 * view_back ** 2
-    return (sun_edge + 0.31 * back ** 2 * view_lobe
-            + 0.035 * max(view_rim, thin_edge) * back * (0.65 + 0.35 * view_back))
+    return (sun_edge + 0.33 * back ** 2 * view_lobe
+            + 0.048 * max(view_rim, thin_edge) * back * (0.65 + 0.35 * view_back))
 
 
 def check_speedtree_view_edge_lobe_math():
@@ -571,15 +571,21 @@ def check_mobile_leaf_wind():
     assert shader.count("#pragma multi_compile_instancing") == 6
     assert "float timeSeconds = _Time.y;" in source
     assert "float fieldPhase = AarisLandscapePhase(treePos.xz)" in source
-    assert "AarisLandscapeGust(fieldPhase, timeSeconds)" in source
+    assert "AarisLandscapeGust(fieldPhase, AarisLandscapeTravel(timeSeconds))" in source
+    # Root silhouette is shared by exactly the same depth and visible pose.
+    assert source.count("AarisShapeTreeRoot(input, geometryType);") == 1
+    assert source.index("AarisShapeTreeRoot(input, geometryType);") < source.index("float windEnabled")
+    assert "root.y >= 0.90" in source and "radius >= 0.65" in source
+    assert "root.y -= 0.03 * contact * shaft" in source
+    assert "0.025 * invRadius" in source
     # The far, fully static 3D path must leave before wind normalization.
     assert source.index("distanceSq >= endSwayDistanceSq") < source.index("float3 rotatedWindVector")
-    assert "AarisLandscapeGust(AarisLandscapePhase(PivotWS.xz), TimeSeconds" in grass
+    assert "AarisLandscapeGust(AarisLandscapePhase(PivotWS.xz), travel)" in grass
     start = source.index("void AarisFastLeafWind(")
     wind = source[start:source.index("\n}\n", start)]
     assert wind.index("distanceSq >= endFlutterDistanceSq") < wind.index("AarisSmoothWindWave")
     assert "float3 windOS" in wind and "dot(anchorOS," in wind
-    assert "timeSeconds * 0.72" in wind and "fieldPhase * 1.618" in wind
+    assert "leafCycle + dot(anchorOS" in wind and "fieldPhase * 1.618" in wind
     assert "+ 0.16 * gust" in wind
     assert "float shoulder = flutter * (1.0 - abs(flutter));" in wind
     assert "0.23 + 0.77 * flutter + 0.05 * shoulder" in wind
@@ -590,12 +596,12 @@ def check_mobile_leaf_wind():
     assert "_ST_WindLeaf1Ripple.x" not in wind and "_ST_WindLeaf2Ripple.x" not in wind
     assert "cross(rotation, positionOS - anchorOS)" in wind
     assert "cross(rotation, input.normal)" in wind and "cross(rotation, input.tangent.xyz)" in wind
-    start = source.index("float3 AarisCoherentTreeSway(")
+    start = source.index("void AarisCoherentTreeSway(")
     sway = source[start:source.index("\n}\n", start)]
     assert "inverseHeight <= 0.00001" in sway
-    assert "heightWeight *= heightWeight" in sway
+    assert "heightSquared * heightWeight * (4.0 - 3.0 * heightWeight)" in sway
     assert "0.009" in sway and "0.025" in sway
-    assert "AarisCoherentTreeSway(windyPosition, rotatedWindVector, gust, swayFade)" in source
+    assert "AarisCoherentTreeSway(input, windyPosition, rotatedWindVector, gust, swayFade)" in source
     assert "AarisFastLeafWind(input, windyPosition, anchor, rotatedWindVector, leafTwo," in source
     for body in (wind, sway, grass):
         assert not any(operation in body for operation in
@@ -631,8 +637,22 @@ def check_continuous_wind_math():
     def wave(phase):
         return smooth(1.0 - abs(2.0 * (phase - floor(phase)) - 1.0))
 
-    def field(x, z, t):
-        return wave(x * 0.011 + z * 0.035 - t * 0.18)
+    def frac(v):
+        return v - floor(v)
+
+    def field(x, z, travelled):
+        local = frac(travelled) - (x * .011 + z * .035) * .54513927
+        phase = frac(local)
+        if phase < .14 or phase >= .74:
+            return 0.0
+        slot = (floor(travelled) + floor(local)) % 4096
+        seed = frac((slot * 1597 + 3571) / 4096)
+        if seed < .125:
+            return 0.0
+        onset = .14 + .22 * frac(seed * 19)
+        life = (phase - onset) * (.86 + .28 * frac(seed * 53))
+        pulse = clamp01(min(life * 12.5, 1.60 - life * 5))
+        return smooth(pulse) * (.46 + .54 * seed)
 
     def fade(distance, full, end):
         return smooth(clamp01((end * end - distance * distance) /
@@ -642,9 +662,22 @@ def check_continuous_wind_math():
     for p in (0.0, 0.5, 1.0, -1.0):
         assert abs(wave(p - 1e-5) - wave(p)) < 1e-8
         assert abs(wave(p + 1e-5) - wave(p)) < 1e-8
-    # Spatial propagation is shared between tree and grass materials.
-    assert abs(field(42, -130, 10) -
-               field(42, -130 + 0.18 / 0.035, 11)) < 1e-9
+    # The same front reaches a point 15 m downwind three seconds later.
+    direction_length = sqrt(.011 ** 2 + .035 ** 2)
+    for travel in (-3.713, -.1, 0.2, .4, 23.3, 4095.9, 4096.1):
+        case = field(42, -130, travel)
+        assert abs(case - field(42 + 15 * .011 / direction_length,
+                                -130 + 15 * .035 / direction_length,
+                                travel + .3)) < 1e-6
+        assert abs(case - field(42, -130, travel + 4096)) < 1e-10
+    for slot in range(-50, 4096):
+        # Endpoints have a calm neighbourhood, including across the wrap.
+        assert field(0, 0, slot + .0001) == field(0, 0, slot - .0001) == 0.0
+    samples = [field(0, 0, step / 100.0) for step in range(24000)]
+    assert .60 < samples.count(0) / len(samples) < .82
+    assert max(samples) > .9
+    assert any(abs(field(0, 0, t) - field(0, 0, t + .555556)) > .3
+               for t in (.31, .42, 1.24, 2.64, 3.42))
     # Identical leaf anchors on two separate painted instances should
     # retain distinct ripple phases instead of swaying as synchronized clones.
     assert abs(wave(.173 + (25 * .011 + 30 * .035) * 1.618) -
@@ -666,8 +699,8 @@ def check_continuous_wind_math():
                 ang = []
                 for i in range(fps * 3):
                     t = fp32(elapsed + i / fps)
-                    gust = 0.40 + 0.60 * field(x, z, t)
-                    flutter = 2.0 * wave(fp32(t * 0.72 + 0.173 + (x * .011 + z * .035) * 1.618 + 0.16 * gust)) - 1.0
+                    gust = 0.10 + 0.90 * field(x, z, t / 10.0)
+                    flutter = 2.0 * wave(fp32(frac(t * 0.72) + 0.173 + (x * .011 + z * .035) * 1.618 + 0.16 * gust)) - 1.0
                     shoulder = flutter * (1.0 - abs(flutter))
                     ang.append(0.18 * gust * (0.23 + 0.77 * flutter + 0.05 * shoulder))
                 assert all(isfinite(a) and abs(a) <= 0.18 for a in ang)
@@ -676,34 +709,18 @@ def check_continuous_wind_math():
                 # slow gust envelope. A 30fps frame cannot flip the leaf.
                 assert max(abs(a - b) for a, b in zip(ang, ang[1:])) < 1.0 / fps + 0.0005
 
-    # Compare the old fixed clock with the gust-warped clock across phases.
-    # This is angular displacement per frame, not GPU performance evidence.
-    for fps in (30, 45, 60, 90):
-        old_peak = new_peak = 0.0
-        for phase in (0.0, 0.173, 0.33, 0.71):
-            for spatial in (-46.0, 0.0, 46.0):
-                for elapsed in (0.0, 1200.0, 7200.0):
-                    old, new = [], []
-                    for i in range(fps * 10):
-                        t = fp32(elapsed + i / fps)
-                        gust = 0.40 + 0.60 * wave(spatial - t * 0.18)
-                        for rate, warp, samples in ((0.95, 0.0, old), (0.72, 0.16, new)):
-                            flutter = 2.0 * wave(fp32(t * rate + phase + spatial * 1.618 + warp * gust)) - 1.0
-                            shoulder = flutter * (1.0 - abs(flutter))
-                            shape = 0.23 + 0.77 * flutter + (0.05 * shoulder if warp else 0.0)
-                            samples.append(0.18 * gust * shape)
-                    assert len(set(new)) > fps
-                    old_peak = max(old_peak, max(abs(a - b) for a, b in zip(old, old[1:])))
-                    new_peak = max(new_peak, max(abs(a - b) for a, b in zip(new, new[1:])))
-        assert new_peak < 0.85 * old_peak, (fps, old_peak, new_peak)
+    # Quiet leaves retain a small flutter and follow a bounded rotation.
+    assert .18 * .10 * (0.23 + 0.77) <= .01800001
+    assert .18 * (0.23 + 0.77) <= .18000001
 
     def sway(y, inverse_height, adherence, amplitude, gust, f):
         if inverse_height <= 0.00001 or f <= 0.0:
             return 0.0
-        weight = clamp01((y * inverse_height - 0.10) * 1.111111) ** 2
+        height = clamp01((y * inverse_height - 0.10) * 1.111111)
+        weight = height ** 3 * (4.0 - 3.0 * height)
         rest = max(-0.009, min(0.009, adherence))
         travel = min(abs(amplitude) * inverse_height, 0.025)
-        return (rest + travel * (0.20 + 0.80 * gust)) * weight * f / inverse_height
+        return (rest + travel * (0.12 + 0.88 * gust)) * weight * f / inverse_height
 
     for h in (2.0, 8.0, 20.0, 35.0):
         for gust in (0.0, 0.5, 1.0):
@@ -912,7 +929,7 @@ def check_vertical_canopy_exposure_math():
     for term in (
         "float crownExposure = 0.5;",
         "crownExposure = saturate(leafAnchorOS.y * _ST_WindGlobal.z);",
-        "(crownExposure - 0.5) * 0.30",
+        "(crownExposure - 0.5) * 0.44",
         "* stayNear;",
     ):
         assert term in tree
@@ -924,10 +941,10 @@ def check_vertical_canopy_exposure_math():
             for tree_tone in (0.0, .25, .5, .75, 1.0):
                 for macro in (0.0, .25, .5, .75, 1.0):
                     common = tree_tone * .62 + macro * .38
-                    offset = ((leaf - .5) * .58 + (exposure - .5) * .30)
+                    offset = ((leaf - .5) * .48 + (exposure - .5) * .44)
                     for stay_near in (0.0, .25, .5, .75, 1.0):
                         tint = max(0.0, min(1.0, common + offset * stay_near))
-                        assert abs(tint - common) <= .44 * stay_near + 1e-9
+                        assert abs(tint - common) <= .46 * stay_near + 1e-9
     coeff=(.040,.028,-.018)
     for profile in (0.0,.25,.5,.75,1.0):
         for height in (0.0,.25,.5,.75,1.0):

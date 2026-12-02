@@ -61,6 +61,14 @@ namespace Aaris.MapReview
         private AarisOfflineDrop drop;
         private CharacterController capsule;
         private AudioSource planeLoop, windLoop, engineLoop;
+        private const string ForestAirKey = "SFX/forest_air_loop";
+        private const string ForestRustleKey = "SFX/forest_rustle_loop";
+        private const string ForestTreeIndexKey = "SFX/forest_rustle_trees";
+        private AudioSource forestAir, forestRustle;
+        private AarisWindTreeIndex forestTrees;
+        private AudioListener forestListener;
+        private Camera forestListenerCamera;
+        private float nextForestListenerSearch, forestAirVolume, forestRustleVolume;
         private AarisOfflineDrop.DropPhase lastDropPhase;
         private bool hasDropPhase, wasDriving;
         // These three loop sources are owned only by this director. Once
@@ -145,6 +153,9 @@ namespace Aaris.MapReview
             // These loops represent the local player's occupied vehicle or canopy.
             // Keep them audible at the different camera offsets for each mode.
             planeLoop.spatialBlend = windLoop.spatialBlend = engineLoop.spatialBlend = 0f;
+#if !UNITY_ANDROID || UNITY_EDITOR
+            StartCoroutine(LoadForestAmbience());
+#endif
             previousY = transform.position.y;
             previousPosition = transform.position;
         }
@@ -192,6 +203,7 @@ namespace Aaris.MapReview
             }
             // All base sounds are now ready; load extra Foley variants last.
             yield return LoadOptionalFoleyAcrossFrames();
+            yield return LoadForestAmbience();
         }
 
         // The thirty authored base cues remain essential and are prewarmed
@@ -625,6 +637,129 @@ namespace Aaris.MapReview
             return volume <= 0f && nextVolume == 0f && nextPitch == pitch;
         }
 
+        private IEnumerator LoadForestAsset<T>(string path, Action<T> loaded) where T : UnityEngine.Object
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            ResourceRequest request = null;
+            while (isActiveAndEnabled && request == null)
+            {
+                request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<T>(path);
+                if (request == null) yield return null;
+            }
+            if (!isActiveAndEnabled) yield break;
+#else
+            ResourceRequest request = Resources.LoadAsync<T>(path);
+#endif
+            yield return request;
+            if (isActiveAndEnabled) loaded(request.asset as T);
+            yield return null;
+        }
+
+        private IEnumerator LoadForestAmbience()
+        {
+            yield return null;
+            if (AarisLandscapeWind.Active == null) yield break;
+            yield return LoadForestAsset<AudioClip>(ForestAirKey,
+                clip => forestAir = MakeForestLoop("Forest Air", clip, 0f));
+            yield return LoadForestAsset<TextAsset>(ForestTreeIndexKey,
+                data => forestTrees = AarisWindTreeIndex.Read(data));
+            if (forestTrees != null)
+                yield return LoadForestAsset<AudioClip>(ForestRustleKey,
+                    clip => forestRustle = MakeForestLoop("Forest Leaf Rustle", clip, 0.85f));
+        }
+
+        private AudioSource MakeForestLoop(string name, AudioClip clip, float spatial)
+        {
+            if (clip == null) return null;
+            AudioSource source = MakeSource(audioRoot.transform, name);
+            source.clip = clip;
+            source.loop = true;
+            source.volume = 0f;
+            source.priority = 245;
+            source.spatialBlend = spatial;
+            // The tree index already supplies distance gain. Use Unity's
+            // spatialisation for direction inside that same audible radius.
+            source.minDistance = 24f;
+            source.maxDistance = 32f;
+            return source;
+        }
+
+        private AudioListener ForestListener()
+        {
+            Camera camera = player != null ? player.AimCamera : null;
+            if (camera != forestListenerCamera)
+            {
+                forestListenerCamera = camera;
+                forestListener = camera != null ? camera.GetComponent<AudioListener>() : null;
+                nextForestListenerSearch = 0f;
+            }
+            if (forestListener != null && forestListener.isActiveAndEnabled) return forestListener;
+            if (Time.unscaledTime < nextForestListenerSearch) return null;
+            nextForestListenerSearch = Time.unscaledTime + 1f;
+            foreach (AudioListener listener in FindObjectsByType<AudioListener>(FindObjectsSortMode.None))
+            {
+                if (!listener.isActiveAndEnabled) continue;
+                forestListener = listener;
+                return listener;
+            }
+            return null;
+        }
+
+        private static void SetForestVolume(AudioSource source, ref float volume, float target, float dt)
+        {
+            if (source == null || volume == target) return;
+            float next = Mathf.MoveTowards(volume, target, 1.8f * dt);
+            if (next == volume) return;
+            source.volume = next;
+            if (volume == 0f)
+            {
+                // Vary the texture within the loop independently of gust time.
+                source.time = (float)(AudioSettings.dspTime % source.clip.length);
+                source.Play();
+            }
+            if (next == 0f) source.Stop();
+            volume = next;
+        }
+
+        private void TickForestAmbience(bool airborneDrop, float dt)
+        {
+            if (forestAir == null && forestRustle == null) return;
+            if (AudioListener.pause || Time.timeScale <= 0f)
+            {
+                StopForestAmbience();
+                return;
+            }
+            AarisLandscapeWind wind = AarisLandscapeWind.Active;
+            AudioListener listener = !airborneDrop && wind != null && wind.IsBlowing
+                ? ForestListener() : null;
+            float air = 0f, rustle = 0f;
+            if (listener != null)
+            {
+                Vector3 ear = listener.transform.position;
+                if (forestAir != null)
+                    air = wind.Sample(ear) * 0.16f;
+                if (forestRustle != null)
+                {
+                    rustle = forestTrees.Sample(wind, ear, out Vector3 tree) * 0.29f;
+                    if (rustle > 0f)
+                    {
+                        Transform source = forestRustle.transform;
+                        source.position = forestRustleVolume == 0f
+                            ? tree : Vector3.Lerp(source.position, tree, 12f * dt);
+                    }
+                }
+            }
+            SetForestVolume(forestAir, ref forestAirVolume, air, dt);
+            SetForestVolume(forestRustle, ref forestRustleVolume, rustle, dt);
+        }
+
+        private void StopForestAmbience()
+        {
+            if (forestAirVolume > 0f && forestAir != null) forestAir.Stop();
+            if (forestRustleVolume > 0f && forestRustle != null) forestRustle.Stop();
+            forestAirVolume = forestRustleVolume = 0f;
+        }
+
         private void LateUpdate()
         {
             // Use real simulation time for velocity measurement. Only cap the
@@ -653,6 +788,7 @@ namespace Aaris.MapReview
 
             TickDrop(airborneDrop, fallSpeed, pos, dt);
             TickVehicle(driving, dt);
+            TickForestAmbience(airborneDrop, dt);
 
             if (!airborneDrop && !driving && player != null && player.enabled)
                 TickFootsteps(pos);
@@ -893,6 +1029,7 @@ namespace Aaris.MapReview
             if (planeLoop != null) planeLoop.Stop();
             if (windLoop != null) windLoop.Stop();
             if (engineLoop != null) engineLoop.Stop();
+            StopForestAmbience();
             Array.Clear(scheduled, 0, scheduled.Length);
             nextScheduledAt = float.PositiveInfinity;
             hasDropPhase = wasDriving = false;

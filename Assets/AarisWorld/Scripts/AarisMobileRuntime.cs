@@ -43,6 +43,8 @@ namespace Aaris.MapReview
 #endif
         [SerializeField] private Terrain[] terrains;
         [SerializeField] private WindZone foliageWindZone;
+        private AarisLandscapeWind landscapeWind;
+        private bool resumeLandscapeWind;
         [SerializeField] private bool releaseTerrainPaintCpuCopies = false;
         [SerializeField] private int targetFrameRate = 60;
         [Header("Android runtime performance (adaptive internal render scale)")]
@@ -178,6 +180,8 @@ namespace Aaris.MapReview
 
         private void Awake()
         {
+            if (foliageWindZone != null)
+                landscapeWind = new AarisLandscapeWind(foliageWindZone);
             AarisMatchLoading.ReportWorldAwake();
             Application.targetFrameRate = targetFrameRate;
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -236,6 +240,10 @@ namespace Aaris.MapReview
             Record("start");
 #endif
         }
+
+        private void OnEnable() => landscapeWind?.Enable();
+
+        private void OnDisable() => landscapeWind?.Disable();
 
         private IEnumerator Start()
         {
@@ -941,6 +949,8 @@ namespace Aaris.MapReview
 
         private void Update()
         {
+            landscapeWind?.Advance(resumeLandscapeWind ? 0f : Time.deltaTime);
+            resumeLandscapeWind = false;
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Count catch-up steps actually run between two rendered frames.
             // A zero is normal; a burst helps distinguish physics overload.
@@ -1186,6 +1196,7 @@ namespace Aaris.MapReview
         }
         private void OnApplicationPause(bool paused)
         {
+            resumeLandscapeWind = true;
             if (paused) Record("pause");
             else
             {

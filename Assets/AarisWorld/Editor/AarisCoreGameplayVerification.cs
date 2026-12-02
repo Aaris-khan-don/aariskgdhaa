@@ -295,7 +295,13 @@ namespace Aaris.MapReview.Editor
                     Object.FindObjectsByType<AudioListener>(FindObjectsSortMode.None).Count(item => item.isActiveAndEnabled) == 1,
                     "Gameplay has one active camera AudioListener and an audio director");
                 var audioRoot = (GameObject)typeof(AarisAudioDirector).GetField("audioRoot", Private).GetValue(audio);
-                var sources = audioRoot.GetComponentsInChildren<AudioSource>();
+                var allSources = audioRoot.GetComponentsInChildren<AudioSource>();
+                var ambience = allSources.Where(s => s.name == "Forest Air" ||
+                    s.name == "Forest Leaf Rustle").ToArray();
+                Check(ambience.Length <= 2 && ambience.All(s => s.loop && s.priority == 245 &&
+                    s.clip != null && s.clip.channels == 1),
+                    "Optional forest ambience uses at most two low-priority mono loops");
+                var sources = allSources.Except(ambience).ToArray();
                 Check(sources.Length == 15 && sources.Count(s => s.loop) == 3 &&
                     sources.Count(s => !s.loop && s.spatialBlend == 0f) == 4 &&
                     sources.Count(s => !s.loop && s.spatialBlend == 1f) == 8,
