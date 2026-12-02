@@ -959,8 +959,9 @@ namespace Aaris.MapReview
 
         private void Update()
         {
-            landscapeWind?.Advance(resumeLandscapeWind ? 0f : Time.deltaTime);
-            AarisFoliageReactions.Advance();
+            float weatherStep = resumeLandscapeWind || Time.timeScale <= 0f ? 0f : Time.deltaTime;
+            landscapeWind?.Advance(weatherStep);
+            AarisFoliageReactions.Advance(weatherStep);
             resumeLandscapeWind = false;
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Count catch-up steps actually run between two rendered frames.

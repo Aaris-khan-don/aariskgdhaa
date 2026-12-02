@@ -13,7 +13,6 @@ SAMPLER(sampler_BaseMap);
 
 CBUFFER_START(UnityPerMaterial)
     half4 _Color;
-    float _LeafClock;
     half _Cutoff;
     float4 _LeafOrigin[AARIS_LEAF_CAPACITY];
     float4 _LeafInitial[AARIS_LEAF_CAPACITY];
@@ -23,13 +22,14 @@ CBUFFER_START(UnityPerMaterial)
     float4 _LeafMotion[AARIS_LEAF_CAPACITY];
     float4 _LeafUV[AARIS_LEAF_CAPACITY];
     float4 _LeafLaunch[AARIS_LEAF_CAPACITY];
+    float4 _LeafCarry[AARIS_LEAF_CAPACITY];
 CBUFFER_END
 
 struct AarisLeafAttributes
 {
     float3 positionOS : POSITION;
     float2 uv : TEXCOORD0;
-    float2 leaf : TEXCOORD1;
+    UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
 struct AarisLeafVaryings
@@ -37,6 +37,7 @@ struct AarisLeafVaryings
     float4 positionCS : SV_POSITION;
     float2 uv : TEXCOORD0;
     half fade : TEXCOORD1;
+    UNITY_VERTEX_OUTPUT_STEREO
 #if !defined(AARIS_LEAF_DEPTH_PASS)
     half3 normalWS : TEXCOORD2;
     half2 fogAndTone : TEXCOORD3;
@@ -130,10 +131,16 @@ void AarisLeafFrame(float3 sourceNormal, float3 groundNormal, float3 relativeVel
 AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
 {
     AarisLeafVaryings output = (AarisLeafVaryings)0;
-    int slot = clamp((int)(input.leaf.x + 0.5), 0, AARIS_LEAF_CAPACITY - 1);
+    UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
+    int slot = 0;
+    #if defined(UNITY_INSTANCING_ENABLED)
+        slot = min((int)unity_InstanceID, AARIS_LEAF_CAPACITY - 1);
+    #endif
     float4 origin = _LeafOrigin[slot];
     float4 contact = _LeafContact[slot];
-    float age = _LeafClock - origin.w;
+    float4 carry = _LeafCarry[slot];
+    float age = carry.w;
     UNITY_BRANCH if (contact.w <= 0.0 || age < 0.0 || age >= contact.w)
     {
         // All four vertices share one finite point outside the clip volume.
@@ -147,24 +154,33 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
     float4 motion = _LeafMotion[slot];
     float t = min(age, terminal.w);
     float3 center = age >= terminal.w ? contact.xyz :
-        AarisLeafPosition(origin.xyz, initial.xyz, terminal.xyz, initial.w, motion, t);
-    float settle = saturate((age - terminal.w + 0.30) / 0.30);
-    settle = settle * settle * (3.0 - 2.0 * settle);
+        AarisLeafPosition(origin.xyz, initial.xyz, terminal.xyz, initial.w, motion, t) + carry.xyz;
+    float4 launch = _LeafLaunch[slot];
+    float settle = launch.w * smoothstep(origin.w, max(terminal.w, origin.w + 0.23), age);
     float3 right, up, normal;
-    AarisLeafFrame(_LeafLaunch[slot].xyz, ground.xyz, initial.xyz - terminal.xyz,
+    AarisLeafFrame(launch.xyz, ground.xyz, initial.xyz - terminal.xyz,
         initial.w, motion, t, settle, right, up, normal);
-    float2 local = input.positionOS.xy * ground.w;
+    float3 cameraDelta = GetCameraPositionWS() - center;
+    float nearFade = smoothstep(0.64, 3.06, dot(cameraDelta, cameraDelta));
+    float endFade = smoothstep(0.0, 0.74, contact.w - age);
+    float2 local = input.positionOS.xy * (ground.w * nearFade * lerp(0.3, 1.0, endFade));
     local.x *= motion.w;
+    // Keep the card rigid while its lowest corner meets the verified tangent
+    // plane. Once contact arrests the tumble, the normal blends to the slope.
+    if (launch.w > 0.0)
+    {
+        float extent = abs(dot(right, ground.xyz)) * (0.5 * ground.w * motion.w) +
+            abs(dot(up, ground.xyz)) * (0.5 * ground.w);
+        float clearance = dot(center - contact.xyz, ground.xyz);
+        center += ground.xyz * max(0.0, extent - clearance);
+    }
     float3 positionWS = center + right * local.x + up * local.y;
-    // The planner validates a small local contact patch. During the final
-    // tilt, its tangent plane prevents a card corner dipping through it.
-    if (age > terminal.w - 0.30)
-        positionWS -= ground.xyz * min(0.0, dot(positionWS - contact.xyz, ground.xyz));
 
     output.positionCS = TransformWorldToHClip(positionWS);
     output.uv = _LeafUV[slot].xy + input.uv * _LeafUV[slot].zw;
-    // Erode alpha very briefly at release/expiry; never grow/shrink a leaf.
-    output.fade = saturate(age / 0.065) * saturate((contact.w - age) / 0.70);
+    // An object-space mask remains stable when the camera turns. The same
+    // cutout and coverage are evaluated by the color and depth passes.
+    output.fade = (half)(smoothstep(0.0, 0.08, age) * endFade * nearFade);
 #if !defined(AARIS_LEAF_DEPTH_PASS)
     output.normalWS = (half3)normal;
     output.fogAndTone = half2(ComputeFogFactor(output.positionCS.z), 0.94 + motion.x * 0.10);
@@ -179,7 +195,9 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
 half4 AarisLeafTexture(AarisLeafVaryings input)
 {
     half4 texel = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv);
-    clip(texel.a * input.fade - _Cutoff);
+    clip(texel.a - _Cutoff);
+    float threshold = frac(dot(floor(input.uv * 384.0), float2(0.75487767, 0.56984029)));
+    clip((float)input.fade - threshold - 0.0001);
     return texel;
 }
 

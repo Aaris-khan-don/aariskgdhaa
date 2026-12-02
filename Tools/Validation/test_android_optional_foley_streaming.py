@@ -8,7 +8,7 @@ SOURCE = (ROOT / "Assets/AarisWorld/Scripts/AarisAudioDirector.cs").read_text()
 
 
 class AndroidAudioBootTest(unittest.TestCase):
-    def test_immediate_drop_cues_remain_ready_at_awake(self):
+    def test_drop_and_explosion_cues_are_ready_at_awake(self):
         awake = SOURCE.split("private void Awake()", 1)[1].split(
             "private void LoadOptionalFoleySynchronously()", 1
         )[0]
@@ -22,9 +22,9 @@ class AndroidAudioBootTest(unittest.TestCase):
             "private IEnumerator LoadAndroidAudioAcrossFrames()", 1
         )[0]
         for key in ("plane_engine_loop", "jump_whoosh", "wind_rush_loop",
-                    "canopy_glide_loop", "parachute_open", "parachute_land"):
+                    "canopy_glide_loop", "parachute_open", "parachute_land", "grenade_boom"):
             self.assertIn('key == "' + key + '"', immediate)
-        self.assertEqual(immediate.count('key == "'), 6)
+        self.assertEqual(immediate.count('key == "'), 7)
 
     def test_android_base_cues_are_serialized_off_first_frame(self):
         body = SOURCE.split("private IEnumerator LoadAndroidAudioAcrossFrames()", 1)[1].split(

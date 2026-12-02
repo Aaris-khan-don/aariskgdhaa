@@ -3,6 +3,7 @@ using System;
 using System.Reflection;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditor.Rendering;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
@@ -25,21 +26,51 @@ namespace Aaris.MapReview.Editor
             Validate();
         }
 
+        public static void ValidateLivingWorld()
+        {
+            ValidateLeafShader();
+            Validate();
+        }
+
         private static void ValidateLeafShader()
         {
             Shader shader = AssetDatabase.LoadAssetAtPath<Shader>(
                 "Assets/Resources/Shaders/AarisFallingLeaves.shader");
             Require(shader != null && shader.isSupported, "leaf shader is unsupported on the Editor graphics device");
-            var material = new Material(shader);
+            Material template = Resources.Load<Material>("Foliage/falling_leaf_instanced");
+            Require(template != null && template.shader == shader && template.enableInstancing &&
+                template.GetTexture("_BaseMap") != null, "authored instanced material/atlas unavailable");
+            var material = new Material(template);
             try
             {
                 Require(material.passCount == 2, "leaf forward/depth pass count changed");
                 for (int pass = 0; pass < material.passCount; pass++)
                     Require(material.SetPass(pass), "leaf material pass could not activate: " + pass);
                 foreach (var message in ShaderUtil.GetShaderMessages(shader))
-                    Require(message.severity.ToString() != "Error", "leaf shader compile error: " + message.message);
+                    Require(message.severity != ShaderCompilerMessageSeverity.Error, "leaf shader compile error: " + message.message);
+
+                var data = ShaderUtil.GetShaderData(shader).GetSubshader(0);
+                int compiled = 0;
+                foreach (var platform in new[] { ShaderCompilerPlatform.OpenGLCore, ShaderCompilerPlatform.GLES3x,
+                    ShaderCompilerPlatform.Vulkan })
+                {
+                    BuildTarget target = platform == ShaderCompilerPlatform.OpenGLCore
+                        ? BuildTarget.StandaloneLinux64 : BuildTarget.Android;
+                    for (int pass = 0; pass < data.PassCount; pass++)
+                    {
+                        var result = data.GetPass(pass).CompileVariant(ShaderType.Vertex,
+                            new[] { "INSTANCING_ON" }, platform, target);
+                        if (result.Messages != null)
+                            foreach (ShaderMessage message in result.Messages)
+                                throw new InvalidOperationException(platform + " leaf shader " +
+                                    message.severity + " at " + message.line + " " + message.message);
+                        Require(result.Success && result.ShaderData != null && result.ShaderData.Length > 0,
+                            "missing instanced leaf bytecode " + platform + " pass=" + pass);
+                        compiled++;
+                    }
+                }
                 Debug.Log("AARIS_LEAF_SHADER_EDITOR_PASS passes=" + material.passCount +
-                    " graphics=" + SystemInfo.graphicsDeviceType);
+                    " variants=" + compiled + " graphics=" + SystemInfo.graphicsDeviceType);
             }
             finally { Object.DestroyImmediate(material); }
         }
@@ -189,6 +220,33 @@ namespace Aaris.MapReview.Editor
                             "flat contact lost expected surface clearance");
                         clearPassed++;
                     }
+
+                // A genuine 22° TerrainData ramp. Drive the production
+                // certified path against it and check the final card tangent.
+                float rise = Mathf.Tan(22f * Mathf.Deg2Rad);
+                var heights = new float[33, 33];
+                for (int z = 0; z < 33; z++)
+                    for (int x = 0; x < 33; x++)
+                        heights[z, x] = Mathf.Min(x, 19) * (2f * rise / terrainData.size.y);
+                terrainData.SetHeights(0, 0, heights);
+                terrain.Flush();
+                Physics.SyncTransforms();
+                object slope = probe.Flight(origin + new Vector3(16f, 16f, 24f), Vector3.up,
+                    new Vector4(0f, 0f, 1f, 1f), seeds[1]);
+                Require(probe.Plan(ref slope, out int slopeQueries), "22-degree live contact rejected");
+                maximumQueries = Mathf.Max(maximumQueries, slopeQueries);
+                Vector3 slopeContact = (Vector3)Get(slope, "contactPosition");
+                Vector3 slopeNormal = (Vector3)Get(slope, "contactNormal");
+                float expectedY = terrain.SampleHeight(slopeContact) + origin.y;
+                Require(Mathf.Abs(slopeContact.y - expectedY - 0.025f) <= 0.006f,
+                    "slope clearance moved away from terrain");
+                Require(Vector3.Dot(slopeNormal, new Vector3(-rise, 1f, 0f).normalized) > 0.999f,
+                    "landed leaf is not tangent to the slope");
+                Debug.Log("AARIS_LEAF_CONTACT_SLOPE_PASS angle=22 clearance=" +
+                    (slopeContact.y - expectedY).ToString("F4"));
+                terrainData.SetHeights(0, 0, new float[33, 33]);
+                terrain.Flush();
+                Physics.SyncTransforms();
 
                 Vector3 source = origin + new Vector3(16f, 6f, 24f);
                 object unobstructed = probe.Flight(source, Vector3.up, new Vector4(0f, 0f, 1f, 1f), seeds[1]);

@@ -46,6 +46,7 @@ namespace UnityEngine
         public static float Clamp01(float x) => Clamp(x, 0, 1);
         public static float Sin(float x) => (float)Math.Sin(x);
         public static float Cos(float x) => (float)Math.Cos(x);
+        public static float Exp(float x) => (float)Math.Exp(x);
     }
 
     public struct Bounds
@@ -67,6 +68,9 @@ namespace UnityEngine
         private static readonly Dictionary<string, int> ids = new Dictionary<string, int>();
         public static readonly Dictionary<int, Vector4[]> globals = new Dictionary<int, Vector4[]>();
         public static readonly Dictionary<int, int> integers = new Dictionary<int, int>();
+        private static readonly Dictionary<int, Vector4> vectors = new Dictionary<int, Vector4>();
+        public static void SetGlobalVector(int id, Vector4 value) => vectors[id] = value;
+        public static Vector4 GetGlobalVector(int id) => vectors.TryGetValue(id, out Vector4 value) ? value : Vector4.zero;
         public static void SetGlobalInt(int id, int value) => integers[id] = value;
         public static void SetGlobalVectorArray(int id, Vector4[] value) => globals[id] = (Vector4[])value.Clone();
         public static int PropertyToID(string name)
@@ -84,11 +88,56 @@ namespace UnityEngine
     }
 
     public class Object { }
-    public sealed class Transform { public Vector3 position; }
+    public sealed class Transform
+    {
+        public Vector3 position;
+        public Vector3 forward = Vector3.forward;
+    }
+    public sealed class GameObject { public bool activeInHierarchy = true; }
+    public sealed class WindZone
+    {
+        public readonly GameObject gameObject = new GameObject();
+        public readonly Transform transform = new Transform();
+        public float windMain;
+    }
+    public enum RuntimeInitializeLoadType { SubsystemRegistration }
+    public sealed class RuntimeInitializeOnLoadMethodAttribute : Attribute
+    {
+        public RuntimeInitializeOnLoadMethodAttribute(RuntimeInitializeLoadType loadType) { }
+    }
     public sealed class Camera
     {
         public static Camera main;
         public readonly Transform transform = new Transform();
     }
     public static class Time { public static double timeAsDouble; }
+}
+
+namespace Aaris.MapReview
+{
+    internal static class AarisAudioDirector
+    {
+        internal static int ExplosionCount;
+        internal static UnityEngine.Vector3 ExplosionPosition;
+
+        internal static void GrenadeExplosion(UnityEngine.Vector3 position)
+        {
+            ExplosionCount++;
+            ExplosionPosition = position;
+        }
+    }
+
+    internal static class AarisFallingLeaves
+    {
+        internal static int ExplosionCount;
+        internal static UnityEngine.Vector3 ExplosionPosition;
+        internal static float ExplosionRadius;
+
+        internal static void Explosion(UnityEngine.Vector3 position, float radius, int count)
+        {
+            ExplosionCount++;
+            ExplosionPosition = position;
+            ExplosionRadius = radius;
+        }
+    }
 }

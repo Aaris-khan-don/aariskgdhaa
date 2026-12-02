@@ -19,7 +19,9 @@ Shader "Aaris/Nature/FallingLeaves"
             Name "ForwardLit"
             Tags { "LightMode"="UniversalForwardOnly" }
             HLSLPROGRAM
-            #pragma target 3.0
+            #pragma target 3.5
+            #pragma multi_compile_instancing
+            #pragma instancing_options forcemaxcount:32
             #pragma vertex AarisLeafVert
             #pragma fragment AarisLeafFragment
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
@@ -34,7 +36,9 @@ Shader "Aaris/Nature/FallingLeaves"
             Tags { "LightMode"="DepthOnly" }
             ColorMask 0
             HLSLPROGRAM
-            #pragma target 3.0
+            #pragma target 3.5
+            #pragma multi_compile_instancing
+            #pragma instancing_options forcemaxcount:32
             #pragma vertex AarisLeafVert
             #pragma fragment AarisLeafDepth
             #define AARIS_LEAF_DEPTH_PASS 1

@@ -2,8 +2,8 @@
 #define AARIS_FOLIAGE_SHOCK_INCLUDED
 
 int _AarisFoliageShockCount;
-float4 _AarisFoliageShockOrigins[2]; // xyz origin, w radius
-float4 _AarisFoliageShockAges[2];    // x event age, y occupied
+float4 _AarisFoliageShockOrigins[3]; // xyz origin, w radius
+float4 _AarisFoliageShockAges[3];    // x event age, y occupied
 
 // Keep shoulders/constants matched to AarisFoliageReactions.Response.
 float AarisShockResponse(float age)
@@ -25,21 +25,20 @@ float3 AarisShockRotate(float3 value, float3 axis, float sine, float cosine)
     return value * cosine + cross(axis, value) * sine + axis * (dot(axis, value) * (1.0 - cosine));
 }
 
-void AarisApplyFoliageShock(inout SpeedTreeVertexInput input)
+void AarisApplyFoliageShock(inout SpeedTreeVertexInput input, float height01)
 {
     // The common idle path performs no event loop, transforms or trig.
-    UNITY_BRANCH if (_AarisFoliageShockCount <= 0) return;
+    UNITY_BRANCH if (_AarisFoliageShockCount <= 0 || height01 <= 0.15) return;
     float3 root = GetObjectToWorldMatrix()._m03_m13_m23;
     float3 cameraDelta = root - GetCameraPositionWS();
     float cameraDistanceSq = dot(cameraDelta, cameraDelta);
     UNITY_BRANCH if (cameraDistanceSq > 75.0 * 75.0) return;
     bool affected = false;
-    [unroll] for (int candidate = 0; candidate < 2; candidate++)
+    [loop] for (int candidate = 0; candidate < min(3, _AarisFoliageShockCount); candidate++)
     {
         float3 delta = root - _AarisFoliageShockOrigins[candidate].xyz;
         float radius = _AarisFoliageShockOrigins[candidate].w;
-        affected = affected || (_AarisFoliageShockAges[candidate].y > 0.0 && radius > 0.0 &&
-            dot(delta, delta) < radius * radius);
+        affected = affected || dot(delta, delta) < radius * radius;
     }
     UNITY_BRANCH if (!affected) return;
     float cameraFade = saturate((75.0 * 75.0 - cameraDistanceSq) / (75.0 * 75.0 - 50.0 * 50.0));
@@ -51,9 +50,9 @@ void AarisApplyFoliageShock(inout SpeedTreeVertexInput input)
     #if defined(EFFECT_BUMP)
         float3 tangent = TransformObjectToWorldDir(input.tangent.xyz);
     #endif
-    [unroll] for (int i = 0; i < 2; i++)
+    float mask = smoothstep(0.15, 0.65, height01);
+    [loop] for (int i = 0; i < min(3, _AarisFoliageShockCount); i++)
     {
-        UNITY_BRANCH if (_AarisFoliageShockAges[i].y <= 0.0) continue;
         float4 eventData = _AarisFoliageShockOrigins[i];
         float3 away = root - eventData.xyz;
         float distance = length(away);
@@ -64,7 +63,6 @@ void AarisApplyFoliageShock(inout SpeedTreeVertexInput input)
         // Every event evaluates the same original point/mask. Its displacement
         // adds independently, matching the CPU's CurrentMotion release pose.
         float3 relative = originalWorld - root;
-        float mask = saturate((relative.y - 0.3) / 3.7);
         float angle = AarisShockResponse(age) * 0.052 * exposure * exposure * mask * cameraFade;
         float2 horizontal = away.xz;
         float lengthSq = dot(horizontal, horizontal);

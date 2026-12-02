@@ -2,12 +2,12 @@ using UnityEngine;
 
 namespace Aaris.MapReview
 {
-    // Two visual events, shared by all native tree passes and the leaf release
+    // Three visual events, shared by all native tree passes and the leaf release
     // planner. Damage remains owned by the grenade. A full event pool declines
     // a cosmetic event instead of replacing a bend which is still returning.
     internal static class AarisFoliageReactions
     {
-        internal const int Capacity = 2;
+        internal const int Capacity = 3;
         internal const float WaveSpeed = 35f;
         internal const float NearRadius = 3f;
         internal const float ResponseDuration = 1.12f;
@@ -22,11 +22,16 @@ namespace Aaris.MapReview
         private static Object owner;
         private static int sequence;
         private static bool published;
+        private static readonly Vector4[] visibleOrigins = new Vector4[Capacity];
+        private static readonly Vector4[] visibleAges = new Vector4[Capacity];
+        internal static double Now { get; private set; }
 
         internal static void Enable(Object source)
         {
             if (owner != null && owner != source) return;
             owner = source;
+            Now = 0d;
+            sequence = 0;
             Clear();
         }
 
@@ -42,12 +47,21 @@ namespace Aaris.MapReview
             for (int i = 0; i < Capacity; i++)
             {
                 occupied[i] = false;
-                origins[i] = ages[i] = Vector4.zero;
+                origins[i] = ages[i] = visibleOrigins[i] = visibleAges[i] = Vector4.zero;
             }
             Shader.SetGlobalInt(CountId, 0);
-            Shader.SetGlobalVectorArray(OriginsId, origins);
-            Shader.SetGlobalVectorArray(AgesId, ages);
+            Shader.SetGlobalVectorArray(OriginsId, visibleOrigins);
+            Shader.SetGlobalVectorArray(AgesId, visibleAges);
             published = false;
+        }
+
+        // One gameplay event supplies sound, tree motion and leaf release. The
+        // fixed cosmetic budget cannot consume the damage or the sound.
+        internal static void NotifyExplosion(Vector3 position, float radius)
+        {
+            AarisAudioDirector.GrenadeExplosion(position);
+            if (AddExplosion(position, radius) >= 0)
+                AarisFallingLeaves.Explosion(position, radius, 10);
         }
 
         internal static int AddExplosion(Vector3 position, float radius)
@@ -57,7 +71,7 @@ namespace Aaris.MapReview
             Camera camera = Camera.main;
             if (camera != null && (camera.transform.position - position).sqrMagnitude >
                 (radius + 75f) * (radius + 75f)) return -1;
-            double now = Time.timeAsDouble;
+            double now = Now;
             for (int i = 0; i < Capacity; i++)
             {
                 if (occupied[i] && now - starts[i] <= ResponseDuration + origins[i].w / WaveSpeed) continue;
@@ -65,16 +79,24 @@ namespace Aaris.MapReview
                 starts[i] = now;
                 occupied[i] = true;
                 sequence = sequence == int.MaxValue ? 1 : sequence + 1;
-                Advance();
+                Publish();
                 return sequence;
             }
             return -1;
         }
 
-        internal static void Advance()
+        internal static void Advance(float dt)
         {
             if (owner == null) return;
-            double now = Time.timeAsDouble;
+            float step = AarisLandscapeWind.SafeStep(dt);
+            if (step <= 0f) return;
+            Now += step;
+            Publish();
+        }
+
+        private static void Publish()
+        {
+            double now = Now;
             int active = 0;
             for (int i = 0; i < Capacity; i++)
             {
@@ -87,13 +109,15 @@ namespace Aaris.MapReview
                     continue;
                 }
                 ages[i] = new Vector4(age, 1f, 0f, 0f);
+                visibleOrigins[active] = origins[i];
+                visibleAges[active] = ages[i];
                 active++;
             }
             if (active == 0 && !published) return;
-            // Fixed array lengths are initialized in Enable, including holes.
-            Shader.SetGlobalVectorArray(OriginsId, origins);
-            Shader.SetGlobalVectorArray(AgesId, ages);
-            Shader.SetGlobalInt(CountId, active == 0 ? 0 : Capacity);
+            // Compact only the display copies. The CPU retains stable event slots.
+            Shader.SetGlobalVectorArray(OriginsId, visibleOrigins);
+            Shader.SetGlobalVectorArray(AgesId, visibleAges);
+            Shader.SetGlobalInt(CountId, active);
             published = active > 0;
         }
 
@@ -121,14 +145,14 @@ namespace Aaris.MapReview
             return from + (to - from) * (u * u * (3f - 2f * u));
         }
 
-        private static bool Pose(Vector3 point, Vector3 root, Vector3 blast, float radius,
+        private static bool Pose(Vector3 point, Vector3 root, float height, Vector3 blast, float radius,
             float eventAge, out Vector3 relative, out Vector3 axis, out float angle, out float speed)
         {
             relative = point - root;
             axis = Vector3.right;
             angle = speed = 0f;
             if (!Finite(point) || !Finite(root) || !Finite(blast) || !Finite(radius) ||
-                !Finite(eventAge) || radius <= 0f) return false;
+                !Finite(eventAge) || !Finite(height) || radius <= 0f || height <= 0f) return false;
             Vector3 away = root - blast;
             float distance = away.magnitude;
             if (distance >= radius) return false;
@@ -136,7 +160,8 @@ namespace Aaris.MapReview
                 out float responseSpeed);
             float exposure = Mathf.Clamp01(1f - distance / radius);
             exposure *= exposure;
-            float mask = Mathf.Clamp01((relative.y - 0.3f) / 3.7f);
+            float mask = Mathf.Clamp01((relative.y / height - 0.15f) / 0.50f);
+            mask = mask * mask * (3f - 2f * mask);
             away.y = 0f;
             if (away.sqrMagnitude < 0.0001f) away = Vector3.forward;
             else away.Normalize();
@@ -156,14 +181,14 @@ namespace Aaris.MapReview
         internal static Vector3 Displacement(Vector3 point, Vector3 root, float height,
             Vector3 blast, float radius, float eventAge)
         {
-            return Pose(point, root, blast, radius, eventAge, out Vector3 relative,
+            return Pose(point, root, height, blast, radius, eventAge, out Vector3 relative,
                 out Vector3 axis, out float angle, out _) ? Rotate(relative, axis, angle) - relative : Vector3.zero;
         }
 
         internal static Vector3 Velocity(Vector3 point, Vector3 root, float height,
             Vector3 blast, float radius, float eventAge)
         {
-            return Pose(point, root, blast, radius, eventAge, out Vector3 relative,
+            return Pose(point, root, height, blast, radius, eventAge, out Vector3 relative,
                 out Vector3 axis, out float angle, out float speed)
                 ? Vector3.Cross(axis, Rotate(relative, axis, angle)) * speed : Vector3.zero;
         }
@@ -178,13 +203,13 @@ namespace Aaris.MapReview
             position = point;
             velocity = Vector3.zero;
             if (owner == null || !Finite(point) || !Finite(root)) return;
-            double now = Time.timeAsDouble;
+            double now = Now;
             for (int i = 0; i < Capacity; i++)
             {
                 if (!occupied[i]) continue;
                 Vector4 blast = origins[i];
                 float age = (float)(now - starts[i]);
-                if (!Pose(point, root, new Vector3(blast.x, blast.y, blast.z), blast.w,
+                if (!Pose(point, root, height, new Vector3(blast.x, blast.y, blast.z), blast.w,
                     age, out Vector3 relative, out Vector3 axis, out float angle, out float speed))
                     continue;
                 Vector3 rotated = Rotate(relative, axis, angle);

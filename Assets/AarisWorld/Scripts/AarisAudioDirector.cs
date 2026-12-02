@@ -65,12 +65,18 @@ namespace Aaris.MapReview
         private const string ForestRustleKey = "SFX/forest_rustle_loop";
         private const string ForestTreeIndexKey = "SFX/forest_rustle_trees";
         private AudioSource forestAir, forestRustle;
+        private AudioLowPassFilter forestAirFilter;
+        private Coroutine forestLoad;
+        private bool forestMayLoad, forestLoaded, forestAirPlaying, forestRustlePlaying;
+        private float forestAirPan, forestAirPitch = 1f, forestAirCutoff = 3300f;
         private AarisWindTreeIndex forestTrees;
         private AudioListener forestListener;
         private Camera forestListenerCamera;
         private float nextForestListenerSearch, forestAirVolume, forestRustleVolume;
         private double nextFoliageRelease;
         private double nextFoliageFade = double.PositiveInfinity;
+        private readonly bool[] explosionVoice = new bool[VoiceCount];
+        private readonly double[] foliageVoiceStarts = new double[VoiceCount];
         private readonly double[] foliageVoiceEnds = new double[VoiceCount];
         private readonly float[] foliageVoiceVolumes = new float[VoiceCount];
         private AarisOfflineDrop.DropPhase lastDropPhase;
@@ -158,7 +164,7 @@ namespace Aaris.MapReview
             // Keep them audible at the different camera offsets for each mode.
             planeLoop.spatialBlend = windLoop.spatialBlend = engineLoop.spatialBlend = 0f;
 #if !UNITY_ANDROID || UNITY_EDITOR
-            StartCoroutine(LoadForestAmbience());
+            forestMayLoad = true;
 #endif
             previousY = transform.position.y;
             previousPosition = transform.position;
@@ -184,7 +190,7 @@ namespace Aaris.MapReview
         {
             return key == "plane_engine_loop" || key == "jump_whoosh" ||
                    key == "wind_rush_loop" || key == "canopy_glide_loop" ||
-                   key == "parachute_open" || key == "parachute_land";
+                   key == "parachute_open" || key == "parachute_land" || key == "grenade_boom";
         }
 
         // One Android audio staging pipeline. Both base cues and optional
@@ -206,8 +212,8 @@ namespace Aaris.MapReview
                 yield return null; // bound native audio integration per frame
             }
             // All base sounds are now ready; load extra Foley variants last.
+            forestMayLoad = true;
             yield return LoadOptionalFoleyAcrossFrames();
-            yield return LoadForestAmbience();
         }
 
         // The thirty authored base cues remain essential and are prewarmed
@@ -340,6 +346,19 @@ namespace Aaris.MapReview
             // cue cannot find an idle voice. Critical cues retain the original
             // all-busy round-robin preemption behaviour.
             if (!idleVoice && IsLowPriorityCue(name)) return;
+            if (!idleVoice && !local)
+            {
+                // Reuse ordinary world voices and preserve audible blasts.
+                selected = -1;
+                for (int offset = 0; offset < count; offset++)
+                {
+                    int candidate = start + (cursor - start + offset) % count;
+                    if (voices[candidate] == null || explosionVoice[candidate]) continue;
+                    selected = candidate;
+                    break;
+                }
+                if (selected < 0) return;
+            }
             AudioSource voice = voices[selected];
             if (voice == null) return;
             if (local)
@@ -351,14 +370,26 @@ namespace Aaris.MapReview
             voice.transform.position = point;
             voice.pitch = Mathf.Clamp(pitch, 0.75f, 1.3f);
             voice.clip = clip;
-            voice.volume = Mathf.Clamp01(volume);
+            bool explosion = name == "grenade_boom";
+            explosionVoice[selected] = explosion;
+            voice.priority = explosion ? 72 : local ? 80 : IsLowPriorityCue(name) ? 205 : 180;
+            voice.rolloffMode = explosion ? AudioRolloffMode.Linear : AudioRolloffMode.Logarithmic;
+            voice.minDistance = explosion ? 4f : 3f;
+            voice.maxDistance = explosion ? 76f : 65f;
+            float gain = Mathf.Clamp01(volume);
+            voice.volume = gain;
             // A subtle slice of the resident rustle uses an existing idle
             // world voice. Reusing that voice for another cue cancels its fade.
-            foliageVoiceEnds[selected] = name == "foliage_release"
-                ? AudioSettings.dspTime + Mathf.Min(0.72f, clip.length / voice.pitch) : 0d;
-            foliageVoiceVolumes[selected] = voice.volume;
-            if (foliageVoiceEnds[selected] > 0d)
-                nextFoliageFade = System.Math.Min(nextFoliageFade, foliageVoiceEnds[selected] - 0.16d);
+            foliageVoiceEnds[selected] = 0d;
+            if (name == "foliage_release")
+            {
+                double now = AudioSettings.dspTime;
+                foliageVoiceStarts[selected] = now;
+                foliageVoiceEnds[selected] = now + Mathf.Min(0.72f, clip.length / voice.pitch);
+                foliageVoiceVolumes[selected] = gain;
+                nextFoliageFade = now;
+                voice.volume = 0f;
+            }
             voice.Play();
         }
 
@@ -388,10 +419,13 @@ namespace Aaris.MapReview
                     foliageVoiceEnds[i] = 0d;
                     continue;
                 }
+                float sinceStart = (float)(now - foliageVoiceStarts[i]);
                 float remaining = (float)(end - now);
-                if (remaining <= 0.16f)
-                    voice.volume = foliageVoiceVolumes[i] * Mathf.SmoothStep(0f, 1f, remaining / 0.16f);
-                next = System.Math.Min(next, System.Math.Max(now, end - 0.16d));
+                voice.volume = foliageVoiceVolumes[i] *
+                    Mathf.SmoothStep(0f, 1f, sinceStart / 0.075f) *
+                    Mathf.SmoothStep(0f, 1f, remaining / 0.16f);
+                double due = sinceStart < 0.075f || remaining <= 0.16f ? now : end - 0.16d;
+                next = System.Math.Min(next, due);
             }
             nextFoliageFade = next;
         }
@@ -704,27 +738,38 @@ namespace Aaris.MapReview
         private IEnumerator LoadForestAmbience()
         {
             yield return null;
-            if (AarisLandscapeWind.Active == null) yield break;
-            yield return LoadForestAsset<AudioClip>(ForestAirKey,
-                clip => forestAir = MakeForestLoop("Forest Air", clip, 0f));
-            yield return LoadForestAsset<TextAsset>(ForestTreeIndexKey,
-                data => forestTrees = AarisWindTreeIndex.Read(data));
-            if (forestTrees != null)
+            if (forestAir == null)
+                yield return LoadForestAsset<AudioClip>(ForestAirKey, clip =>
+                {
+                    forestAir = MakeForestLoop("Forest Air", clip, 0f, 88);
+                    if (forestAir != null)
+                    {
+                        forestAirFilter = forestAir.gameObject.AddComponent<AudioLowPassFilter>();
+                        forestAirFilter.cutoffFrequency = forestAirCutoff;
+                        forestAirFilter.lowpassResonanceQ = 1f;
+                    }
+                });
+            if (forestTrees == null)
+                yield return LoadForestAsset<TextAsset>(ForestTreeIndexKey,
+                    data => forestTrees = AarisWindTreeIndex.Read(data));
+            if (forestTrees != null && forestRustle == null)
                 yield return LoadForestAsset<AudioClip>(ForestRustleKey,
-                    clip => forestRustle = MakeForestLoop("Forest Leaf Rustle", clip, 0.85f));
+                    clip => forestRustle = MakeForestLoop("Forest Leaf Rustle", clip, 0.85f, 96));
+            forestLoaded = true;
+            forestLoad = null;
         }
 
-        private AudioSource MakeForestLoop(string name, AudioClip clip, float spatial)
+        private AudioSource MakeForestLoop(string name, AudioClip clip, float spatial, int priority)
         {
             if (clip == null) return null;
             AudioSource source = MakeSource(audioRoot.transform, name);
             source.clip = clip;
             source.loop = true;
             source.volume = 0f;
-            source.priority = 245;
+            source.priority = priority;
             source.spatialBlend = spatial;
-            // The tree index already supplies distance gain. Use Unity's
-            // spatialisation for direction inside that same audible radius.
+            // The tree index already supplies distance gain. Unity supplies
+            // the perceived direction within that same audible radius.
             source.minDistance = 24f;
             source.maxDistance = 32f;
             return source;
@@ -751,59 +796,87 @@ namespace Aaris.MapReview
             return null;
         }
 
-        private static void SetForestVolume(AudioSource source, ref float volume, float target, float dt)
+        private static void SetForestVolume(AudioSource source, ref float volume, ref bool playing,
+            float target, float dt)
         {
-            if (source == null || volume == target) return;
-            float next = Mathf.MoveTowards(volume, target, 1.8f * dt);
-            if (next == volume) return;
-            source.volume = next;
-            if (volume == 0f)
+            if (source == null) return;
+            if (target > 0f && !playing)
             {
-                // Vary the texture within the loop independently of gust time.
-                source.time = (float)(AudioSettings.dspTime % source.clip.length);
+                // A loop may begin at a nonzero sample. Give the DSP a silent
+                // frame before the attack and let it run until the full fade.
+                source.volume = 0f;
                 source.Play();
+                playing = true;
+                return;
             }
-            if (next == 0f) source.Stop();
+            float next = Mathf.MoveTowards(volume, target, (target > volume ? 4.4f : 1.35f) * dt);
+            if (next != volume) source.volume = next;
+            if (next == 0f && target == 0f && playing)
+            {
+                source.Stop();
+                playing = false;
+            }
             volume = next;
         }
 
         private void TickForestAmbience(bool airborneDrop, float dt)
         {
-            if (forestAir == null && forestRustle == null) return;
-            if (AudioListener.pause || Time.timeScale <= 0f)
-            {
-                StopForestAmbience();
-                return;
-            }
             AarisLandscapeWind wind = AarisLandscapeWind.Active;
-            AudioListener listener = !airborneDrop && wind != null && wind.IsBlowing
+            if (forestMayLoad && !forestLoaded && forestLoad == null && wind != null)
+                forestLoad = StartCoroutine(LoadForestAmbience());
+            if (forestAir == null && forestRustle == null || AudioListener.pause) return;
+
+            dt = AarisLandscapeWind.SafeStep(dt);
+            bool paused = Time.timeScale <= 0f;
+            AudioListener listener = !paused && !airborneDrop && wind != null && wind.IsBlowing
                 ? ForestListener() : null;
             float air = 0f, rustle = 0f;
             if (listener != null)
             {
-                Vector3 ear = listener.transform.position;
+                Transform ears = listener.transform;
+                Vector3 ear = ears.position;
                 if (forestAir != null)
-                    air = wind.Sample(ear) * 0.16f;
+                {
+                    float gust = wind.Sample(ear);
+                    float elevation = Mathf.SmoothStep(0f, 1f, (ear.y - 20f) / 140f);
+                    float strength = Mathf.Min(1.35f, wind.Strength);
+                    air = strength * (0.022f + 0.15f * gust) * (1f + 0.26f * elevation);
+                    UpdateAirTone(ears, wind.Direction, gust, elevation, dt);
+                }
                 if (forestRustle != null)
                 {
-                    rustle = forestTrees.Sample(wind, ear, out Vector3 tree) * 0.29f;
+                    rustle = forestTrees.Sample(wind, ear, out Vector3 tree) * 0.27f;
                     if (rustle > 0f)
                     {
                         Transform source = forestRustle.transform;
                         source.position = forestRustleVolume == 0f
-                            ? tree : Vector3.Lerp(source.position, tree, 12f * dt);
+                            ? tree : Vector3.Lerp(source.position, tree, Mathf.Clamp01(12f * dt));
                     }
                 }
             }
-            SetForestVolume(forestAir, ref forestAirVolume, air, dt);
-            SetForestVolume(forestRustle, ref forestRustleVolume, rustle, dt);
+            float mixStep = paused ? AarisLandscapeWind.SafeStep(Time.unscaledDeltaTime) : dt;
+            SetForestVolume(forestAir, ref forestAirVolume, ref forestAirPlaying, air, mixStep);
+            SetForestVolume(forestRustle, ref forestRustleVolume, ref forestRustlePlaying, rustle, mixStep);
+        }
+
+        private void UpdateAirTone(Transform ears, Vector3 direction, float gust, float elevation, float dt)
+        {
+            float pan = Mathf.MoveTowards(forestAirPan, Vector3.Dot(ears.right, direction) *
+                (0.12f + 0.12f * gust), dt * 1.7f);
+            float pitch = Mathf.MoveTowards(forestAirPitch, 0.97f + 0.055f * gust + 0.035f * elevation, dt * 0.5f);
+            float cutoff = Mathf.MoveTowards(forestAirCutoff, 3050f + 1850f * gust + 650f * elevation, dt * 7200f);
+            if (Mathf.Abs(pan - forestAirPan) > 0.0001f) forestAir.panStereo = forestAirPan = pan;
+            if (Mathf.Abs(pitch - forestAirPitch) > 0.0001f) forestAir.pitch = forestAirPitch = pitch;
+            if (forestAirFilter != null && Mathf.Abs(cutoff - forestAirCutoff) > 0.1f)
+                forestAirFilter.cutoffFrequency = forestAirCutoff = cutoff;
         }
 
         private void StopForestAmbience()
         {
-            if (forestAirVolume > 0f && forestAir != null) forestAir.Stop();
-            if (forestRustleVolume > 0f && forestRustle != null) forestRustle.Stop();
+            if (forestAir != null) { forestAir.Stop(); forestAir.volume = 0f; }
+            if (forestRustle != null) { forestRustle.Stop(); forestRustle.volume = 0f; }
             forestAirVolume = forestRustleVolume = 0f;
+            forestAirPlaying = forestRustlePlaying = false;
         }
 
         private void LateUpdate()
@@ -1071,6 +1144,11 @@ namespace Aaris.MapReview
         private void OnDisable()
         {
             if (instance != this) return;
+            if (forestLoad != null) { StopCoroutine(forestLoad); forestLoad = null; }
+            forestListener = null;
+            forestListenerCamera = null;
+            nextForestListenerSearch = 0f;
+            Array.Clear(explosionVoice, 0, explosionVoice.Length);
             foreach (var voice in voices)
                 if (voice != null) voice.Stop();
             if (planeLoop != null) planeLoop.Stop();

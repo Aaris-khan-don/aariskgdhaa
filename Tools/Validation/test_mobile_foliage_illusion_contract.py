@@ -569,25 +569,32 @@ def check_mobile_leaf_wind():
     assert "AarisCanopyTangentOS(input.tangent.xyz, input.normal)" in frame[cheap:anchor]
     assert frame.index("AarisVolumeNormalOS", anchor) > anchor
     assert shader.count("#pragma multi_compile_instancing") == 6
-    assert "float timeSeconds = _Time.y;" in source
     assert "float fieldPhase = AarisLandscapePhase(treePos.xz)" in source
-    assert "AarisLandscapeGust(fieldPhase, AarisLandscapeTravel(timeSeconds))" in source
+    assert "AarisLandscapeGust(treePos.xz, _Time.y)" in source
+    assert "_AarisLandscapeWindClock.w > 0.0 ? _WindDir.xyz : _ST_WindVector.xyz" in source
+    assert "AarisLandscapeGust(PivotWS.xz, TimeSeconds)" in grass
+    assert "_WindDir.x * _WindDir.x" in grass
+    assert "AarisWindPulse(pivot.x, _AarisWindTravel.xy)" in grass
+    assert "AarisWindPulse(pivot.y, _AarisWindTravel.zw)" in grass
+    assert "_AarisLandscapeWindClock.y" in grass
     # Root silhouette is shared by exactly the same depth and visible pose.
     assert source.count("AarisShapeTreeRoot(input, geometryType);") == 1
-    assert source.index("AarisShapeTreeRoot(input, geometryType);") < source.index("float windEnabled")
+    assert source.index("AarisShapeTreeRoot(input, geometryType);") < source.index("float height01 = input.vertex.y")
     assert "root.y >= 0.90" in source and "radius >= 0.65" in source
     assert "float ridge = min(axisDistance.x, axisDistance.y) * invRadius" in source
     assert "root.y -= 0.055 * contact * shaft" in source
     assert "0.035 * invRadius" in source
-    # The far, fully static 3D path must leave before wind normalization.
-    assert source.index("distanceSq >= endSwayDistanceSq") < source.index("float3 rotatedWindVector")
-    assert "AarisLandscapeGust(AarisLandscapePhase(PivotWS.xz), travel)" in grass
+    mobile = re.search(r"#if defined\(SHADER_API_MOBILE\)([^#]+)#else", source)[1]
+    assert "fullSwayDistanceSq = 60.0 * 60.0" in mobile
+    assert "endSwayDistanceSq = 85.0 * 85.0" in mobile
+    distance_test = re.search(r"if \(distanceSq (?:<|>=) endSwayDistanceSq\)", source)
+    assert distance_test and distance_test.start() < source.index("AarisLandscapeGust(treePos.xz")
     start = source.index("void AarisFastLeafWind(")
     wind = source[start:source.index("\n}\n", start)]
     assert wind.index("distanceSq >= endFlutterDistanceSq") < wind.index("AarisSmoothWindWave")
     assert "float3 windOS" in wind and "dot(anchorOS," in wind
     assert "leafCycle + dot(anchorOS" in wind and "fieldPhase * 1.618" in wind
-    assert "+ 0.16 * gust" in wind
+    assert "- 0.24 * saturate(anchorOS.y * _ST_WindGlobal.z)" in wind
     assert "float shoulder = flutter * (1.0 - abs(flutter));" in wind
     assert "0.23 + 0.77 * flutter + 0.05 * shoulder" in wind
     assert "float twist = (leafTwo ? -1.0 : 1.0) *" in wind
@@ -600,9 +607,17 @@ def check_mobile_leaf_wind():
     start = source.index("void AarisCoherentTreeSway(")
     sway = source[start:source.index("\n}\n", start)]
     assert "inverseHeight <= 0.00001" in sway
-    assert "heightSquared * heightWeight * (4.0 - 3.0 * heightWeight)" in sway
-    assert "0.009" in sway and "0.025" in sway
-    assert "AarisCoherentTreeSway(input, windyPosition, rotatedWindVector, gust, swayFade)" in source
+    assert "(height01 - 0.15) * (1.0 / 0.85)" in sway and "h <= 0.0" in sway
+    assert "h2 * h * (4.0 - 3.0 * h) / inverseHeight" in sway
+    assert "0.0035 + 0.022 * gust + 0.003 * localWave" in sway
+    assert "AarisSmoothWindWave(phase - h * 0.16)" in sway
+    assert "h2 * (1.0 - h)" in sway
+    assert "(h2 * h2 * h) * (0.2 - h / 3.0 + h2 / 7.0) / inverseHeight" in sway
+    assert "positionOS.y -= shrink + dot(positionOS.xz, slope)" in sway
+    assert "AarisCoherentTreeSway(input, windyPosition, rotatedWindVector, height01," in source
+    shock = (FOLIAGE / "CustomFunctions/AarisFoliageShock.hlsl").read_text()
+    assert "height01 <= 0.15" in shock
+    assert "smoothstep(0.15, 0.65, height01)" in shock
     assert "AarisFastLeafWind(input, windyPosition, anchor, rotatedWindVector, leafTwo," in source
     for body in (wind, sway, grass):
         assert not any(operation in body for operation in
@@ -641,8 +656,8 @@ def check_continuous_wind_math():
     def frac(v):
         return v - floor(v)
 
-    def field(x, z, travelled):
-        local = frac(travelled) - (x * .011 + z * .035) * .54513927
+    def pulse(coordinate, travelled):
+        local = frac(travelled) - coordinate * .02
         phase = frac(local)
         if phase < .14 or phase >= .74:
             return 0.0
@@ -655,6 +670,10 @@ def check_continuous_wind_math():
         pulse = clamp01(min(life * 12.5, 1.60 - life * 5))
         return smooth(pulse) * (.46 + .54 * seed)
 
+    def gust(x, z, travel_x, travel_z, heading_x):
+        weight_x = heading_x * heading_x
+        return weight_x * pulse(x, travel_x) + (1.0 - weight_x) * pulse(z, travel_z)
+
     def fade(distance, full, end):
         return smooth(clamp01((end * end - distance * distance) /
                               (end * end - full * full)))
@@ -663,21 +682,22 @@ def check_continuous_wind_math():
     for p in (0.0, 0.5, 1.0, -1.0):
         assert abs(wave(p - 1e-5) - wave(p)) < 1e-8
         assert abs(wave(p + 1e-5) - wave(p)) < 1e-8
-    # The same front reaches a point 15 m downwind three seconds later.
-    direction_length = sqrt(.011 ** 2 + .035 ** 2)
+    # A front advances 15 m in .3 slots on either fixed axis. A diagonal
+    # heading blends both waves without altering their integrated histories.
     for travel in (-3.713, -.1, 0.2, .4, 23.3, 4095.9, 4096.1):
-        case = field(42, -130, travel)
-        assert abs(case - field(42 + 15 * .011 / direction_length,
-                                -130 + 15 * .035 / direction_length,
-                                travel + .3)) < 1e-6
-        assert abs(case - field(42, -130, travel + 4096)) < 1e-10
+        for position in (-130, 42, 819.7):
+            sample = pulse(position, travel)
+            assert abs(sample - pulse(position + 15, travel + .3)) < 1e-10
+            assert abs(sample - pulse(position, travel + 4096)) < 1e-10
+        expected = gust(42, -130, travel, travel + .371, .6)
+        assert abs(expected - gust(57, -115, travel + .3, travel + .671, .6)) < 1e-10
     for slot in range(-50, 4096):
         # Endpoints have a calm neighbourhood, including across the wrap.
-        assert field(0, 0, slot + .0001) == field(0, 0, slot - .0001) == 0.0
-    samples = [field(0, 0, step / 100.0) for step in range(24000)]
+        assert pulse(0, slot + .0001) == pulse(0, slot - .0001) == 0.0
+    samples = [pulse(0, step / 100.0) for step in range(24000)]
     assert .60 < samples.count(0) / len(samples) < .82
     assert max(samples) > .9
-    assert any(abs(field(0, 0, t) - field(0, 0, t + .555556)) > .3
+    assert any(abs(pulse(0, t) - pulse(27.7778, t)) > .3
                for t in (.31, .42, 1.24, 2.64, 3.42))
     # Identical leaf anchors on two separate painted instances should
     # retain distinct ripple phases instead of swaying as synchronized clones.
@@ -695,15 +715,16 @@ def check_continuous_wind_math():
     # 30/45/60/90fps, near both island ends, and after a long session.
     # Float32 clock/phase must continue advancing; no half-time quantization.
     for fps in (30, 45, 60, 90):
-        for elapsed in (0.0, 1200.0, 7200.0):
+        for elapsed in (0.0, 1800.0, 7200.0):
             for x, z in ((-1000.0, -1000.0), (1000.0, 1000.0), (0.0, 0.0)):
                 ang = []
                 for i in range(fps * 3):
-                    t = fp32(elapsed + i / fps)
-                    gust = 0.10 + 0.90 * field(x, z, t / 10.0)
-                    flutter = 2.0 * wave(fp32(frac(t * 0.72) + 0.173 + (x * .011 + z * .035) * 1.618 + 0.16 * gust)) - 1.0
+                    t = elapsed + i / fps
+                    gust_gain = 0.10 + 0.90 * gust(x, z, .371 + t * .06, t * .08, .6)
+                    leaf_phase = fp32(frac(t * .72)) + .173 + (x * .011 + z * .035) * 1.618 - .24 * .75
+                    flutter = 2.0 * wave(fp32(leaf_phase)) - 1.0
                     shoulder = flutter * (1.0 - abs(flutter))
-                    ang.append(0.18 * gust * (0.23 + 0.77 * flutter + 0.05 * shoulder))
+                    ang.append(0.18 * gust_gain * (0.23 + 0.77 * flutter + 0.05 * shoulder))
                 assert all(isfinite(a) and abs(a) <= 0.18 for a in ang)
                 assert len(set(ang)) > fps
                 # Analytic bound: |wave'| <= 3 cycles^-1, including the
@@ -714,22 +735,36 @@ def check_continuous_wind_math():
     assert .18 * .10 * (0.23 + 0.77) <= .01800001
     assert .18 * (0.23 + 0.77) <= .18000001
 
-    def sway(y, inverse_height, adherence, amplitude, gust, f):
-        if inverse_height <= 0.00001 or f <= 0.0:
-            return 0.0
-        height = clamp01((y * inverse_height - 0.10) * 1.111111)
-        weight = height ** 3 * (4.0 - 3.0 * height)
-        rest = max(-0.009, min(0.009, adherence))
-        travel = min(abs(amplitude) * inverse_height, 0.025)
-        return (rest + travel * (0.12 + 0.88 * gust)) * weight * f / inverse_height
+    def neutral_axis(height01, gust_gain, phase, strength):
+        h = clamp01((height01 - .15) / .85)
+        local_wave = wave(phase - h * .16)
+        sway = strength * (.0035 + .022 * gust_gain + .003 * local_wave)
+        side = .18 * (2.0 * local_wave - 1.0)
+        bend = sway * h ** 3 * (4.0 - 3.0 * h)
+        shortening = (1.0 + side * side) * (72.0 / .85) * sway * sway * h ** 5 * (
+            .2 - h / 3.0 + h * h / 7.0)
+        return bend, height01 - shortening, side * bend
 
-    for h in (2.0, 8.0, 20.0, 35.0):
-        for gust in (0.0, 0.5, 1.0):
-            assert sway(0, 1 / h, .05, 8, gust, 1) == 0.0
-            assert sway(h * 0.1, 1 / h, .05, 8, gust, 1) < 1e-25
-            assert abs(sway(h, 1 / h, .05, 8, gust, 1)) <= .034001 * h
-            assert sway(h, 1 / h, .05, 8, gust, 0) == 0.0
-    assert sway(1, 0, .05, 8, 1, 1) == 0.0
+    # Sample the deformed neutral axis from root to crown. The curve remains
+    # near unit length while its vertical projection shortens under sway.
+    cases = 0
+    maximum_arc_error = 0.0
+    for gust_gain in (0.0, .3, .7, 1.0):
+        for phase in (0.0, .25, .5, .75, .999999):
+            for strength in (0.0, .6, 1.0, 1.35):
+                for height01 in (0.0, .1, .15):
+                    assert neutral_axis(height01, gust_gain, phase, strength) == (0.0, height01, 0.0)
+                points = [neutral_axis(i / 256, gust_gain, phase, strength) for i in range(257)]
+                assert all(isfinite(v) for point in points for v in point)
+                x, y, z = points[-1]
+                assert sqrt(x * x + z * z) < .04
+                assert .998 <= y <= 1.0
+                arc = sum(sqrt(sum((a - b) ** 2 for a, b in zip(before, after)))
+                          for before, after in zip(points, points[1:]))
+                maximum_arc_error = max(maximum_arc_error, abs(arc - 1.0))
+                cases += 1
+    assert maximum_arc_error < .0015
+    print(f"AARIS_WIND_ARC_CONTRACT_PASS cases={cases} max_relative_length_error={maximum_arc_error:.7f}")
 
     # CPU-precomputed inverse radius squared is algebraically equivalent to
     # the old per-vertex divide for both interaction radii.

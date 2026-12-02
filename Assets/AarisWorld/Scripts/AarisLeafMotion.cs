@@ -3,14 +3,13 @@ using UnityEngine;
 
 namespace Aaris.MapReview
 {
-    // Release-time CPU planning and the vertex shader use this same immutable
-    // path. A new gust never rewrites the history of an already detached leaf.
+    // CPU contact prediction and the vertex shader share the ballistic and
+    // flutter terms. The integrated live-air displacement is uploaded per leaf.
     internal static class AarisLeafMotion
     {
         internal const int Capacity = 32;
         internal const float MaximumFlightTime = 40f;
         internal const float SettleSeconds = 0.30f;
-        internal static readonly int ClockId = Shader.PropertyToID("_LeafClock");
 
         internal struct Flight
         {
@@ -19,6 +18,7 @@ namespace Aaris.MapReview
             internal Vector4 uvRect;
             internal float drag, flutterAmplitude, flutterFrequency, seed;
             internal float size, aspect, contactTime, lifetime;
+            internal bool touchesGround;
         }
 
         internal static Flight Create(Vector3 origin, Vector3 initialVelocity,
@@ -46,13 +46,31 @@ namespace Aaris.MapReview
                 // Keep the broad sway slow; fast motion belongs to blast tumble.
                 flutterFrequency = 0.42f + 0.38f * variation,
                 seed = variation,
-                size = Mathf.Clamp(size, 0.06f, 0.24f) * (0.85f + 0.3f * variation),
+                size = Mathf.Clamp(size * (0.89f + 0.31f * variation), 0.12f, 0.20f),
                 aspect = family == 2 ? 0.48f + 0.15f * variation : 0.66f + 0.18f * variation,
                 contactTime = MaximumFlightTime,
                 lifetime = MaximumFlightTime + 3f
             };
             flight.contactPosition = EvaluateUnconstrained(in flight, flight.contactTime);
             return flight;
+        }
+
+        internal struct Carry
+        {
+            internal Vector3 offset, velocity;
+        }
+
+        // Exact solution of dv/dt = drag * (air - v) over one sample interval.
+        // Position and velocity survive a retarget, including a reversal.
+        internal static void Advect(ref Carry carry, Vector3 air, float drag, float dt)
+        {
+            if (!Finite(dt) || dt <= 0f || !Finite(drag) || drag <= 0f) return;
+            if (!Finite(air)) air = Vector3.zero;
+            float k = drag * dt;
+            float response = k < 0.002f ? k * (1f - k * 0.5f) : 1f - Mathf.Exp(-k);
+            Vector3 relative = carry.velocity - air;
+            carry.offset += air * dt + relative * (response / drag);
+            carry.velocity -= relative * response;
         }
 
         internal static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
@@ -201,7 +219,7 @@ namespace Aaris.MapReview
             return bounds;
         }
 
-        // Eight float4 arrays: 4096 bytes at 32 slots, excluding material state.
+        // Eight style arrays and one independently updated flight array.
         // SetVectorArray capacity is established at full size on the first upload.
         internal sealed class Buffer
         {
@@ -213,6 +231,7 @@ namespace Aaris.MapReview
             private static readonly int MotionId = Shader.PropertyToID("_LeafMotion");
             private static readonly int UvId = Shader.PropertyToID("_LeafUV");
             private static readonly int LaunchId = Shader.PropertyToID("_LeafLaunch");
+            private static readonly int CarryId = Shader.PropertyToID("_LeafCarry");
             private readonly Vector4[] origins = new Vector4[Capacity];
             private readonly Vector4[] initials = new Vector4[Capacity];
             private readonly Vector4[] terminals = new Vector4[Capacity];
@@ -221,26 +240,28 @@ namespace Aaris.MapReview
             private readonly Vector4[] motions = new Vector4[Capacity];
             private readonly Vector4[] uvs = new Vector4[Capacity];
             private readonly Vector4[] launches = new Vector4[Capacity];
+            private readonly Vector4[] carries = new Vector4[Capacity];
+            private bool carryDirty = true;
             internal bool IsDirty { get; private set; } = true;
 
-            internal bool Set(int slot, in Flight flight, float relativeStart)
+            internal bool Set(int slot, in Flight flight, float settleStart)
             {
                 if ((uint)slot >= Capacity) throw new ArgumentOutOfRangeException(nameof(slot));
-                if (!Valid(in flight) || !Finite(relativeStart))
+                if (!Valid(in flight) || !Finite(settleStart))
                 {
                     Clear(slot);
                     return false;
                 }
                 Vector3 normal = SafeNormal(flight.contactNormal);
                 Vector3 sourceNormal = SafeNormal(flight.sourceNormal);
-                origins[slot] = new Vector4(flight.origin.x, flight.origin.y, flight.origin.z, relativeStart);
+                origins[slot] = new Vector4(flight.origin.x, flight.origin.y, flight.origin.z, settleStart);
                 initials[slot] = new Vector4(flight.initialVelocity.x, flight.initialVelocity.y, flight.initialVelocity.z, flight.drag);
                 terminals[slot] = new Vector4(flight.terminalVelocity.x, flight.terminalVelocity.y, flight.terminalVelocity.z, flight.contactTime);
                 contacts[slot] = new Vector4(flight.contactPosition.x, flight.contactPosition.y, flight.contactPosition.z, flight.lifetime);
                 normals[slot] = new Vector4(normal.x, normal.y, normal.z, flight.size);
                 motions[slot] = new Vector4(flight.seed, flight.flutterAmplitude, flight.flutterFrequency, flight.aspect);
                 uvs[slot] = flight.uvRect;
-                launches[slot] = new Vector4(sourceNormal.x, sourceNormal.y, sourceNormal.z, 0f);
+                launches[slot] = new Vector4(sourceNormal.x, sourceNormal.y, sourceNormal.z, flight.touchesGround ? 1f : 0f);
                 IsDirty = true;
                 return true;
             }
@@ -250,20 +271,28 @@ namespace Aaris.MapReview
                 if ((uint)slot >= Capacity) throw new ArgumentOutOfRangeException(nameof(slot));
                 origins[slot] = initials[slot] = terminals[slot] = contacts[slot] =
                     normals[slot] = motions[slot] = uvs[slot] = launches[slot] = Vector4.zero;
-                IsDirty = true;
+                carries[slot] = Vector4.zero;
+                carryDirty = IsDirty = true;
             }
 
-            internal void Rebase(float delta)
+            internal void SetCarry(int slot, Vector3 offset, float age)
             {
-                if (!Finite(delta)) throw new ArgumentOutOfRangeException(nameof(delta));
-                for (int i = 0; i < Capacity; i++)
-                    if (contacts[i].w > 0f) origins[i].w -= delta;
-                IsDirty = true;
+                if (!Finite(offset) || !Finite(age)) return;
+                Vector4 next = new Vector4(offset.x, offset.y, offset.z, age);
+                if (carries[slot].Equals(next)) return;
+                carries[slot] = next;
+                carryDirty = true;
             }
 
             internal bool Upload(Material material)
             {
-                if (material == null || !IsDirty) return false;
+                if (material == null || !IsDirty && !carryDirty) return false;
+                if (carryDirty)
+                {
+                    material.SetVectorArray(CarryId, carries);
+                    carryDirty = false;
+                }
+                if (!IsDirty) return true;
                 material.SetVectorArray(OriginId, origins);
                 material.SetVectorArray(InitialId, initials);
                 material.SetVectorArray(TerminalId, terminals);
