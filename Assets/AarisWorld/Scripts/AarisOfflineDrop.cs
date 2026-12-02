@@ -1042,6 +1042,9 @@ namespace Aaris.MapReview
         private Rect previousSafeArea;
         private Vector2Int previousScreen;
         private float nextTelemetry;
+        private bool hasTelemetry;
+        private int lastAltitudeMetres, lastSpeedKmh;
+        private AarisOfflineDrop.DropPhase lastTelemetryPhase;
         private float nextSafeAreaPollAt;
         private AarisOfflineDropStick stick;
         public Vector2 MoveInput => stick != null ? stick.Value : Vector2.zero;
@@ -1160,8 +1163,15 @@ namespace Aaris.MapReview
         {
             if (altitude == null || !TelemetryDue) return;
             nextTelemetry = Time.unscaledTime + 0.15f;
-            altitude.text = "ALT " + Mathf.CeilToInt(metres) + " m\nSPD " +
-                Mathf.RoundToInt(kmph) + " km/h\n" + phase;
+            int altitudeMetres = Mathf.CeilToInt(metres);
+            int speedKmh = Mathf.RoundToInt(kmph);
+            if (hasTelemetry && lastAltitudeMetres == altitudeMetres &&
+                lastSpeedKmh == speedKmh && lastTelemetryPhase == phase) return;
+            hasTelemetry = true;
+            lastAltitudeMetres = altitudeMetres;
+            lastSpeedKmh = speedKmh;
+            lastTelemetryPhase = phase;
+            altitude.text = "ALT " + altitudeMetres + " m\nSPD " + speedKmh + " km/h\n" + phase;
         }
         private static Text Label(Transform parent, string value, int fontSize, TextAnchor align)
         {

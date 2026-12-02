@@ -70,11 +70,10 @@ namespace Aaris.MapReview
         private readonly float[] rearContactSlip = new float[2];
         private readonly bool[] rearContactsGrounded = new bool[2];
         private Material sharedSkidMaterial;
-        // Two compact lamp clusters per end, plus two white reversing lenses.
-        // Every car shares the World-owned URP materials; no runtime clones.
-        private readonly Renderer[] frontLamps = new Renderer[2];
-        private readonly Renderer[] rearLamps = new Renderer[2];
-        private readonly Renderer[] reversingLamps = new Renderer[2];
+        // Each lamp renderer groups the lenses that change state together.
+        // Every car shares the World-owned URP materials.
+        private Renderer frontLamps, rearLamps, reversingLamps;
+        private Vector3 frontLampMidpoint;
         private Material headlampGlass, headlampOn, taillampGlass, brakeLamp;
         private Light roadHeadlight;
         private int lastLampState = -1;
@@ -224,8 +223,7 @@ namespace Aaris.MapReview
         // per-frame renderer traversal, allocations or custom frustum math.
         private Renderer representativeBodyRenderer;
         private int offscreenVisualFramePhase;
-        // Ten decorative meshes per car are unnecessary at distant parking
-        // spots. Keep native body PBR, tyre and lights; gate only tiny lenses.
+        // Gate the small lamp groups at distant parking spots.
         private GameObject lampDetailRoot;
         private Transform lampDetailViewer;
         private float nextLampDetailSampleAt;
@@ -769,21 +767,28 @@ namespace Aaris.MapReview
             return true;
         }
 
-        // Flush chamfered lamp polygons, not bright toy cubes that stick out
-        // from the carefully textured FBX bodies. The mesh is scene-shared
-        // and each lens has no Collider, shadows, or unique mesh/material.
-        private static Renderer CreateLampLens(Transform chassis, string label,
-            Vector3 position, Vector3 dimensions, Material material,
-            Mesh sharedLensMesh, bool rearFacing)
+        private static CombineInstance LampPart(Mesh mesh, Vector3 position,
+            Vector3 dimensions, Quaternion rotation)
         {
+            return new CombineInstance
+            {
+                mesh = mesh,
+                transform = Matrix4x4.TRS(position, rotation, dimensions)
+            };
+        }
+
+        // Build the exact lens geometry once per vehicle. Each group submits
+        // one opaque submesh and needs no per-frame transform or mesh work.
+        private static Renderer CreateLampGroup(AarisOwnedMeshCleanup owner,
+            string label, Material material, CombineInstance[] parts)
+        {
+            var mesh = new Mesh { name = label };
+            owner.Track(mesh);
+            mesh.CombineMeshes(parts, true, true);
             var obj = new GameObject(label, typeof(MeshFilter),
                 typeof(MeshRenderer));
-            obj.transform.SetParent(chassis, false);
-            obj.transform.localPosition = position;
-            obj.transform.localRotation = rearFacing
-                ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity;
-            obj.transform.localScale = dimensions;
-            obj.GetComponent<MeshFilter>().sharedMesh = sharedLensMesh;
+            obj.transform.SetParent(owner.transform, false);
+            obj.GetComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = obj.GetComponent<MeshRenderer>();
             renderer.sharedMaterial = material;
             renderer.shadowCastingMode =
@@ -802,7 +807,7 @@ namespace Aaris.MapReview
                 backGlass == null || backBrake == null || reverseWhite == null ||
                 sharedLensMesh == null || darkBezel == null ||
                 fittedBounds.size.x < .5f || fittedBounds.size.z < 1f ||
-                frontLamps[0] != null) return;
+                frontLamps != null) return;
             headlampGlass = frontGlass;
             headlampOn = frontActive;
             taillampGlass = backGlass;
@@ -827,38 +832,40 @@ namespace Aaris.MapReview
                 lampHeight * 1.32f, 1f);
             Transform lampChassis =
                 visualBodyPivot != null ? visualBodyPivot : transform;
-            // A single inactive parent removes all ten decorative mesh
-            // renderers without rebuilding materials, meshes or GameObjects.
+            // A single parent controls distance culling and owns the four meshes.
             lampDetailViewer = viewer;
             lampDetailRoot = new GameObject("Mobile Vehicle Lamp Detail");
             lampDetailRoot.transform.SetParent(lampChassis, false);
-            Transform lampMount = lampDetailRoot.transform;
+            var owner = lampDetailRoot.AddComponent<AarisOwnedMeshCleanup>();
+            var bezel = new CombineInstance[4];
+            var front = new CombineInstance[2];
+            var rear = new CombineInstance[2];
+            var reverse = new CombineInstance[2];
+            Quaternion backward = Quaternion.Euler(0f, 180f, 0f);
+            var reverseSize = new Vector3(lampWidth * .38f, lampHeight * .56f, 1f);
+            frontLampMidpoint = new Vector3(0f, frontY, frontZ);
             for (int side = 0; side < 2; side++)
             {
                 float x = side == 0 ? -halfTrack : halfTrack;
-                // Dark narrow bezels give the front/back glass real visual
-                // contrast without covering the detailed body textures.
-                CreateLampLens(lampMount, "Headlight Bezel " + side,
+                bezel[side] = LampPart(sharedLensMesh,
                     new Vector3(x, frontY, frontZ - .007f),
-                    bezelSize, darkBezel, sharedLensMesh, false);
-                CreateLampLens(lampMount, "Taillight Bezel " + side,
+                    bezelSize, Quaternion.identity);
+                bezel[side + 2] = LampPart(sharedLensMesh,
                     new Vector3(x, backY, backZ + .007f),
-                    bezelSize, darkBezel, sharedLensMesh, true);
-                frontLamps[side] = CreateLampLens(lampMount,
-                    "Beveled Headlamp " + side,
+                    bezelSize, backward);
+                front[side] = LampPart(sharedLensMesh,
                     new Vector3(x, frontY, frontZ), lampSize,
-                    headlampGlass, sharedLensMesh, false);
-                rearLamps[side] = CreateLampLens(lampMount,
-                    "Beveled Brake Lamp " + side,
-                    new Vector3(x, backY, backZ), lampSize,
-                    taillampGlass, sharedLensMesh, true);
-                reversingLamps[side] = CreateLampLens(lampMount,
-                    "Recessed Reverse Lamp " + side,
+                    Quaternion.identity);
+                rear[side] = LampPart(sharedLensMesh,
+                    new Vector3(x, backY, backZ), lampSize, backward);
+                reverse[side] = LampPart(sharedLensMesh,
                     new Vector3(x * .68f, backY - lampHeight * .96f, backZ),
-                    new Vector3(lampWidth * .38f, lampHeight * .56f, 1f),
-                    reverseWhite, sharedLensMesh, true);
-                reversingLamps[side].enabled = false;
+                    reverseSize, backward);
             }
+            CreateLampGroup(owner, "Headlight and Taillight Bezels", darkBezel, bezel);
+            frontLamps = CreateLampGroup(owner, "Beveled Headlamps", headlampGlass, front);
+            rearLamps = CreateLampGroup(owner, "Beveled Brake Lamps", taillampGlass, rear);
+            reversingLamps = CreateLampGroup(owner, "Recessed Reverse Lamps", reverseWhite, reverse);
 
             // The 10-car mobile stream needs *zero* idle Light components.
             // A single player-car spotlight is created only on first entry.
@@ -888,19 +895,14 @@ namespace Aaris.MapReview
         {
             // No per-frame allocations or repeated lamp creation. The visual
             // body pivot already exists when the player enters a fitted car.
-            if (roadHeadlight != null || frontLamps[0] == null ||
-                frontLamps[1] == null) return;
+            if (roadHeadlight != null || frontLamps == null || lampDetailRoot == null) return;
             // The emissive headlamp materials remain visible regardless. Avoid
             // constructing a Spot Light when the active Android URP asset has
             // additional lights disabled and would render no road illumination.
             if (!AarisMobileRuntime.CanRenderAdditionalLights()) return;
-            Transform mount = frontLamps[0].transform.parent;
-            if (mount == null) return;
             var beamObject = new GameObject("Player Car Headlight Beam");
-            beamObject.transform.SetParent(mount, false);
-            Vector3 middle = (frontLamps[0].transform.localPosition +
-                frontLamps[1].transform.localPosition) * .5f;
-            beamObject.transform.localPosition = middle + Vector3.forward * .10f;
+            beamObject.transform.SetParent(lampDetailRoot.transform, false);
+            beamObject.transform.localPosition = frontLampMidpoint + Vector3.forward * .10f;
             roadHeadlight = beamObject.AddComponent<Light>();
             roadHeadlight.type = LightType.Spot;
             roadHeadlight.color = new Color(1f, .94f, .80f);
@@ -933,7 +935,7 @@ namespace Aaris.MapReview
 
         private void RefreshExteriorLights()
         {
-            if (frontLamps[0] == null) return;
+            if (frontLamps == null) return;
             bool driving = driver != null && driver.isActiveAndEnabled &&
                 isActiveAndEnabled;
             bool braking = driving &&
@@ -947,17 +949,15 @@ namespace Aaris.MapReview
             int lampState = (driving ? 1 : 0) |
                 (braking ? 2 : 0) | (reversing ? 4 : 0) |
                 (roadBeam ? 8 : 0);
-            if (lastLampState == lampState) return;
+            int changed = lastLampState ^ lampState;
             lastLampState = lampState;
-            for (int side = 0; side < 2; side++)
-            {
-                frontLamps[side].sharedMaterial =
-                    driving ? headlampOn : headlampGlass;
-                rearLamps[side].sharedMaterial =
-                    braking ? brakeLamp : taillampGlass;
-                reversingLamps[side].enabled = reversing;
-            }
-            if (roadHeadlight != null) roadHeadlight.enabled = roadBeam;
+            if ((changed & 1) != 0)
+                frontLamps.sharedMaterial = driving ? headlampOn : headlampGlass;
+            if ((changed & 2) != 0)
+                rearLamps.sharedMaterial = braking ? brakeLamp : taillampGlass;
+            if ((changed & 4) != 0) reversingLamps.enabled = reversing;
+            if ((changed & 8) != 0 && roadHeadlight != null)
+                roadHeadlight.enabled = roadBeam;
         }
 
         // The world has already tinted these precise PBR slots with a

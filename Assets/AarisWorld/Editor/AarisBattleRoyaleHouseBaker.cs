@@ -523,7 +523,11 @@ namespace Aaris.MapReview.Editor
                 Material timber = AssetDatabase.LoadAssetAtPath<Material>(AssetFolder+"/Timber.mat");
                 if (timber != null) materials[0] = timber;
             }
-            if (style == 3) materials[0] = materials[1] = AssetDatabase.LoadAssetAtPath<Material>(AssetFolder+"/Brick.mat");
+            if (style == AarisBattleRoyaleHouseGeometry.BreachedMasonryStyle)
+            {
+                Material brick = AssetDatabase.LoadAssetAtPath<Material>(AssetFolder+"/Brick.mat");
+                materials = new[] { brick, materials[2] };
+            }
             Require(materials.All(m => m != null && m.shader != null && m.shader.isSupported),"shared house materials/shader missing or unsupported");
             return materials;
         }
@@ -585,7 +589,8 @@ namespace Aaris.MapReview.Editor
                     {
                         if (!cache.TryGetValue(entry.row.geometryKey,out var geometry))
                         {
-                            geometry = AarisBattleRoyaleHouseGeometry.Build(entry.row.specification);
+                            geometry = AarisBattleRoyaleHouseGeometry.Build(entry.row.specification,
+                                mergeBrickMaterials: true);
                             ValidateOpenings(entry,geometry);
                             string prefix = geometryFolder + "/" + entry.row.style + "_" + entry.row.geometryKey;
                             for (int i = 0; i < 3; i++) AssetDatabase.CreateAsset(geometry.levels[i],prefix+"_LOD"+i+".asset");

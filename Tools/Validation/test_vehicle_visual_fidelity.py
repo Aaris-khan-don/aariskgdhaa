@@ -54,13 +54,14 @@ class VehicleVisualFidelity(unittest.TestCase):
         self.assertTrue(all(0 <= i < 8 for i in indices))
         self.assertIn("lens.RecalculateNormals();", source)
         self.assertIn("lens.RecalculateBounds();", source)
-        renderer = MOTOR.split("private static Renderer CreateLampLens(", 1)[1].split(
+        renderer = MOTOR.split("private static Renderer CreateLampGroup(", 1)[1].split(
             "public void ConfigureExteriorLights(", 1)[0]
         self.assertIn("typeof(MeshFilter)", renderer)
         self.assertIn("typeof(MeshRenderer)", renderer)
-        self.assertIn("sharedMesh = sharedLensMesh;", renderer)
+        self.assertIn("sharedMesh = mesh;", renderer)
         self.assertIn("renderer.sharedMaterial = material;", renderer)
-        self.assertIn("rearFacing", renderer)
+        self.assertIn("mesh.CombineMeshes(parts, true, true);", renderer)
+        self.assertIn("owner.Track(mesh);", renderer)
         for forbidden in ("CreatePrimitive(", "Collider", "new Mesh(", "new Material("):
             self.assertNotIn(forbidden, renderer)
         self.assertIn("sharedLampLensMesh = BuildLampLensMesh();", WORLD)
@@ -75,7 +76,7 @@ class VehicleVisualFidelity(unittest.TestCase):
             "fittedBounds.min.z - .017f",
             "lampWidth * 1.20f",
             "lampHeight * 1.32f",
-            "Headlight Bezel", "Taillight Bezel",
+            "Headlight and Taillight Bezels",
             "Beveled Headlamp", "Beveled Brake Lamp",
             "Recessed Reverse Lamp"
         ):

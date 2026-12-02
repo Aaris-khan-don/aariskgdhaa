@@ -104,20 +104,18 @@ class VehicleBodyDynamics(unittest.TestCase):
         # Cosmetic LOD adds a single child under the swaying body pivot.
         # All lights must still follow the body, never physics wheel roots.
         self.assertIn("lampDetailRoot.transform.SetParent(lampChassis, false);", cfg)
-        self.assertIn("Transform lampMount = lampDetailRoot.transform;", cfg)
+        self.assertIn("lampDetailRoot.AddComponent<AarisOwnedMeshCleanup>();", cfg)
         for term in (
-            'CreateLampLens(lampMount, "Headlight Bezel "',
-            'CreateLampLens(lampMount, "Taillight Bezel "',
-            "frontLamps[side] = CreateLampLens(lampMount,",
-            "rearLamps[side] = CreateLampLens(lampMount,",
-            "reversingLamps[side] = CreateLampLens(lampMount,",
+            'CreateLampGroup(owner, "Headlight and Taillight Bezels"',
+            "frontLamps = CreateLampGroup(owner,",
+            "rearLamps = CreateLampGroup(owner,",
+            "reversingLamps = CreateLampGroup(owner,",
         ):
             self.assertIn(term, cfg)
         lamp = MOTOR.split("private void EnsureRoadHeadlight()", 1)[1].split(
             "private void RefreshExteriorLights()", 1)[0]
-        self.assertIn("Transform mount = frontLamps[0].transform.parent;", lamp)
-        self.assertIn("beamObject.transform.SetParent(mount, false);", lamp)
-        self.assertIn("frontLamps[0].transform.localPosition", lamp)
+        self.assertIn("beamObject.transform.SetParent(lampDetailRoot.transform, false);", lamp)
+        self.assertIn("frontLampMidpoint + Vector3.forward * .10f", lamp)
         exhaust = MOTOR.split("private void EnsureExhaustEmitter()", 1)[1].split(
             "private void StopExhaust(", 1)[0]
         self.assertIn(

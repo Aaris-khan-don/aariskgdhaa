@@ -12,9 +12,9 @@ namespace Aaris.MapReview
     {
         internal enum Glyph { Fire, Jump, Crouch, Prone, Sprint, Kill }
         private const int Size = 128;
-        private const int Columns = 4;
-        private const int RingIndex = 6, KnobIndex = 7;
-        private static readonly Sprite[] Sprites = new Sprite[8];
+        private const int Columns = 3;
+        private const int RingIndex = 6, KnobIndex = 7, ChevronIndex = 8;
+        private static readonly Sprite[] Sprites = new Sprite[ChevronIndex + 1];
         private static readonly Color Outline = new Color(0.94f, 0.94f, 0.94f, 0.88f);
         private static readonly Color Disc = new Color(0.13f, 0.13f, 0.13f, 0.48f);
 
@@ -71,6 +71,7 @@ namespace Aaris.MapReview
         }
 
         internal static Sprite Knob => GetSprite(KnobIndex);
+        internal static Sprite VehicleChevrons => GetSprite(ChevronIndex);
         internal static Sprite Get(Glyph glyph) => GetSprite((int)glyph);
 
         private static Sprite GetSprite(int index)
@@ -217,10 +218,28 @@ namespace Aaris.MapReview
             return Mathf.Max(bones, skull);
         }
 
+        private static void WriteVehicleChevrons(Color32[] pixels, int offset, int stride)
+        {
+            for (int y = 0; y < Size; y++)
+                for (int x = 0; x < Size; x++)
+                {
+                    float nx = (x + .5f) / Size;
+                    float ny = (y + .5f) / Size;
+                    // Match the original 128px driving glyph exactly.
+                    float top = Mathf.Abs((ny - .57f) + Mathf.Abs(nx - .5f) * .88f);
+                    float lower = Mathf.Abs((ny - .34f) + Mathf.Abs(nx - .5f) * .88f);
+                    float distance = Mathf.Min(top, lower);
+                    float coverage = Mathf.Clamp01((.070f - distance) * Size / 1.5f);
+                    if (nx < .20f || nx > .80f) coverage = 0f;
+                    pixels[offset + y * stride + x] = new Color32(255, 255, 255,
+                        (byte)Mathf.RoundToInt(255f * coverage));
+                }
+        }
+
         private static void BuildAtlas()
         {
             double startedAt = Time.realtimeSinceStartupAsDouble;
-            const int width = Size * Columns, height = Size * 2;
+            const int width = Size * Columns, height = Size * 3;
             var pixels = new Color32[width * height];
             var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
             {
@@ -228,7 +247,7 @@ namespace Aaris.MapReview
                 wrapMode = TextureWrapMode.Clamp,
                 filterMode = FilterMode.Bilinear
             };
-            for (int i = 0; i < Sprites.Length; i++)
+            for (int i = 0; i < ChevronIndex; i++)
             {
                 int left = i % Columns * Size, bottom = i / Columns * Size;
                 // Leave a transparent gutter between sprites for bilinear filtering.
@@ -254,12 +273,16 @@ namespace Aaris.MapReview
                         pixels[(bottom + y) * width + left + x] = color;
                     }
             }
+            int chevronOffset = ChevronIndex / Columns * Size * width +
+                ChevronIndex % Columns * Size;
+            WriteVehicleChevrons(pixels, chevronOffset, width);
             texture.SetPixels32(pixels);
             texture.Apply(false, true);
             for (int i = 0; i < Sprites.Length; i++)
                 Sprites[i] = Sprite.Create(texture,
                     new Rect(i % Columns * Size, i / Columns * Size, Size, Size),
-                    Vector2.one * 0.5f, 100f, 0, SpriteMeshType.FullRect);
+                    Vector2.one * 0.5f, 100f, 0,
+                    i == ChevronIndex ? SpriteMeshType.Tight : SpriteMeshType.FullRect);
             AtlasBuildMs = (float)((Time.realtimeSinceStartupAsDouble - startedAt) * 1000d);
         }
     }

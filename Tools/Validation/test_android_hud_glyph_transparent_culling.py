@@ -20,7 +20,7 @@ LINE_RE = re.compile(r"Line\(p,\s*" + r",\s*".join([FLOAT] * 5) + r"\)")
 def primitive_source(glyph):
     if glyph == "Fire":
         return SOURCE.split("private static float Fire(Vector2 p)", 1)[1].split(
-            "private static void BuildAtlas()", 1)[0]
+            "private static float Kill(", 1)[0]
     human = SOURCE.split("private static float Human(", 1)[1].split(
         "private static float Fire(", 1)[0]
     return human.split("id == Glyph." + glyph, 1)[1].split(
@@ -121,15 +121,17 @@ class AndroidHudGlyphInkCulling(unittest.TestCase):
 
     def test_no_hud_appearance_or_texture_resolution_changes(self):
         self.assertIn("private const int Size = 128;", SOURCE)
-        self.assertIn("private const int Columns = 4;", SOURCE)
-        self.assertIn("private static readonly Sprite[] Sprites = new Sprite[7];", SOURCE)
+        self.assertIn("private const int Columns = 3;", SOURCE)
+        self.assertIn("private static readonly Sprite[] Sprites = new Sprite[ChevronIndex + 1];", SOURCE)
         self.assertIn("new Texture2D(width, height, TextureFormat.RGBA32, false)", SOURCE)
         self.assertIn("texture.SetPixels32(pixels);", SOURCE)
         self.assertIn("texture.Apply(false, true);", SOURCE)
         self.assertIn("Sprite.Create(texture,", SOURCE)
+        self.assertIn("VehicleChevrons => GetSprite(ChevronIndex);", SOURCE)
+        self.assertIn("WriteVehicleChevrons(pixels, chevronOffset, width);", SOURCE)
         self.assertIn("if (OutsideGlyphInk(id, p)) return 0f;", SOURCE)
         self.assertIn("if (OutsideGlyphInk(Glyph.Fire, p)) return 0f;", SOURCE)
-        self.assertEqual(SOURCE.count("OutsideGlyphInk("), 3)
+        self.assertEqual(SOURCE.count("OutsideGlyphInk("), 4)
         self.assertNotIn("QualitySettings", SOURCE)
 
 

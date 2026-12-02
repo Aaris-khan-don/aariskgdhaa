@@ -164,6 +164,7 @@ internal static class RuntimeNativeWorkTests
                         Check(f.disabledByStreaming[0]==(mode==2 && !expected),
                             "Reactivated cover is no longer disabled by streaming");
                         if(d2>61f*61f) { Check(c.gets==0 && c.sets==0,"Far native state read"); skippedStateReads++; }
+                        else Check(c.gets == 1, "Eligible collider must read native state only once");
                     }
                     foreach(bool managed in new[]{false,true})
                     {

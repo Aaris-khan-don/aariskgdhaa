@@ -686,7 +686,8 @@ def audit():
     assert "float retainLimit = retainDistance * retainDistance;" in nearby
     assert "Cell(lastPosition.x - retainDistance)" in nearby
     assert "Cell(lastPosition.z - retainDistance)" in nearby
-    assert "float limit = c.enabled ? retainLimit : enterLimit;" in nearby
+    assert nearby.count("bool enabled = c.enabled;") == 2
+    assert nearby.count("float limit = enabled ? retainLimit : enterLimit;") == 2
     assert "if (distanceSquared > limit) continue;" in nearby
     assert "if (distanceSquared > retainLimit) continue;" in nearby
 

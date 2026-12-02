@@ -619,7 +619,7 @@ def test():
     assert "ICancelHandler" in hud and "void Reset()" in hud
     assert "ClearArrows()" in hud and "OnApplicationPause" in hud
     assert "AarisHudGlyphs.Ring" in hud
-    assert "AarisVehicleGlyph.Chevrons" in hud
+    assert "AarisHudGlyphs.VehicleChevrons" in hud
     assert "GetBuiltinResource<Font>(\"LegacyRuntime.ttf\")" in hud
     assert "CancelVehicleInputs()" in battle
     assert "GasPedal" not in hud and "BrakePedal" not in hud

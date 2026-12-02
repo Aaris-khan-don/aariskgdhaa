@@ -1,5 +1,49 @@
 # Aaris मोबाइल परफॉर्मेंस ऑडिट · 2 दिसंबर 2026
 
+## ड्रॉ कॉल्स पर दूसरी जाँच · 2 दिसंबर 2026
+
+यह जाँच `sundamunda299-rok/Unity-Game-Aris` की मौजूदा `main` पर `2dc6445f07b85f6fecf8303c3b5186157f6c9951` से शुरू हुई। उसी SHA को Cloudflare से जुड़े Codespace में भी मिलाया गया और Unity 6000.3.26f1 में बदलावों की जाँच की गई। नीचे की गिनती इस बार के बदलावों की है।
+
+### कहाँ रेंडरिंग का काम घटा
+
+| हिस्सा | पहले | अब | गिनती का मतलब |
+|---|---:|---:|---|
+| मुख्य गेम कैमरा | 1 depth texture और 1 पूरे रिज़ॉल्यूशन की opaque-color texture का अनुरोध | दोनों अनुरोध बंद | URP ज़रूरत के अनुसार copy या अलग depth pass चुनती है। सामान्य depth testing, छाया और दूसरे कैमरों की pipeline settings सुरक्षित हैं। |
+| एयरफ़ील्ड की रनवे मार्किंग | 11 renderers, 11 slots | 3 renderers, 3 slots | तीन भौगोलिक समूह, सबसे बड़ा 62 मीटर। सभी 66 indices, positions, normals, UVs और साझा material का मिलान हुआ। |
+| पाँच ईंट की इमारतों के तीन LOD और उनके दूर वाले proxy | 20 renderers × 3 slots = 60 | वही renderers × 2 slots = 40 | छत और दीवार का material एक ही था। दोनों की triangles अब उसी submesh में हैं। पास के LOD पर एक slot प्रति दिखाई देने वाली इमारत बचता है। Grouped district proxy के समय अलग गिनती लागू होती है। |
+| दिखाई देती गाड़ी की लाइटें | सामान्य स्थिति में 8, reverse में 10 renderers | सामान्य स्थिति में 3, reverse में 4 | दोनों ओर के बेज़ल, हेडलाइट, ब्रेक लाइट और रिवर्स लाइट अपने-अपने समूह में हैं। सभी 180 indices, अलग रंग/स्थिति, स्पॉटलाइट का केंद्र और 52/68 मीटर का LOD सुरक्षित हैं। |
+| ड्राइविंग HUD की रिंग और तीर | 2 अलग textures | 1 साझा atlas | हर glyph 128 × 128 का है। रिंग और तीर अब एक ही canvas में texture बदलने की बाधा हटाते हैं। Font और बाकी canvas अलग हैं। |
+
+कैमरा के लिए build में शामिल दृश्यों की 1,071 asset dependencies जाँची गईं। उनमें demo का `WaterDepthBased` graph शामिल नहीं था। खेल में समुद्र और नहर `CoastalWater` material इस्तेमाल करते हैं, जो दोनों copied textures के बिना अपना रंग निकालता है। सक्रिय renderer में अतिरिक्त render features नहीं हैं। URP asset पर global options मौजूद हैं और गेम कैमरा पर बदलाव स्पष्ट रूप से सेट है। कोई नया दृश्य अगर scene-color या scene-depth sampling जोड़े, तो उसके camera overrides उसी आवश्यकता के मुताबिक सेट होने चाहिए।
+
+इमारतों के लिए native परीक्षण ने पाँचों इमारतों और सभी संदर्भों की जाँच की। पुराने और नए meshes में brick और trim के triangle indices, vertex संख्या और bounds का मिलान हुआ। आने वाले persistent house bake में वही merge लागू होता है। अलग expansion baker का 3-slot format भी बनाकर जाँचा गया। दोनों रास्तों की collision geometry एक जैसी निकली। गाड़ियों के चार छोटे meshes नई गाड़ी बनते समय बनते हैं, pooled गाड़ी में फिर इस्तेमाल होते हैं और उनकी सफ़ाई lamp root के साथ होती है। ड्राइविंग glyph के 16,384 छोटे raster गणनाएँ अब पहले atlas के साथ होती हैं। कुल texture क्षेत्र 147,456 texels ही है।
+
+### मैप ग्रिड, foliage और बीच-बीच की अटकन
+
+पहले से 13 additive detail scenes और 94 staged visual roots हैं। मुख्य मैप में 22 baked HLOD groups हैं, जिनमें 71 इमारती silhouettes शामिल हैं। पास का detail 90 मीटर margin पर माँगा जाता है और 170 मीटर margin पर हटता है। सक्रिय और retiring detail दोनों मौजूदा साझा frame budget इस्तेमाल करते हैं। छोटी मौजूदा सूची सीधे scan होती है। 32 या अधिक cells वाली सूची के लिए streamer के पास spatial index भी है। ज़मीन की collisions के लिए अलग 250 मीटर grid और 55 मीटर activation है।
+
+इस बार collision grid के सामान्य और बड़े collider वाले रास्ते हर योग्य candidate की native `enabled` property एक बार पढ़ते हैं। पूरी तरह जाँचे जाने वाले candidate पर पहले यह तीन बार पढ़ी जाती थी। इसे cache करने से enable/disable के फैसले, मौजूदा दूरी, वाहन के नीचे support और तत्काल teleport refresh वही रहते हैं। Baseline fixture में 618,099 जाँचें और नए one-read assertions वाले candidate fixture में 623,323 जाँचें पास हुईं। सीमा से बाहर के 42,776 candidates में native state reads शून्य रहे।
+
+पैराशूट HUD में मान पहले गोल किए जाते थे और उसी label को बार-बार बनाया जाता था। अब गोल altitude, speed या drop phase बदलने पर ही नया label बनता है। असली C# विधियों को एक ही Mono runtime पर 10,000 बार समान values के साथ चलाने पर 2,720,000 से 0 managed bytes आए। सभी छह phase transitions पर label दोनों तरीकों से बराबर था। यह नियंत्रित HUD माप है। पूरे Android frame की GC जाँच device capture में होगी।
+
+चारों terrain tiles पर 7,508 पेड़ और 102 detail prototype slots मिले। सभी 102 slots और चारों terrain heightmaps पर native instancing पहले से चालू है। घास के prefab तथा सामग्री में shadow casting पहले से बंद है। पास के पेड़ों की असली छाया और दूर के tree billboard/LOD पहले से अलग हैं। कमजोर Android tier में broad view पर detail 80 मीटर, पेड़ 600 मीटर, shadow distance 120 मीटर और दो cascades की सीमा पहले से है। पेड़ या झाड़ी को और दूर से हटाने से scoped view और दृश्य cover बदल सकता था। उसी foliage पर कैमरे की अनावश्यक pass requests हटाने का रास्ता चुना गया।
+
+### मेन एजेंट और Adreno 610 समीक्षा
+
+- मेन एजेंट ने पूरे कैमरे का render खर्च देखा। को-पायलट ने demo water graph और वास्तविक ocean material का अंतर साबित करने को कहा। इसीलिए camera-only बदलाव को native dependencies और असली saved bindings से जाँचा गया।
+- को-पायलट ने दिखाया कि stream हुए 13 क्षेत्रों को छोटे grid में फिर से काटने से ज़्यादा load और unload बन सकते हैं। मेन एजेंट ने अलग collider grid की native state reads घटाईं और authored detail के अंदर समान material की submissions कम कीं।
+- इमारतों का पहला समाधान shared geometry builder में था। समीक्षा ने पकड़ा कि expansion baker उसी builder से तीन material slots माँगता है। अंतिम बदलाव persistent houses में स्पष्ट opt-in है और native परीक्षण दोनों तरीकों से बनाया गया।
+- कार के समान अवस्था वाले हिस्से साथ draw होते हैं। दूर के rivals में पहले से साझा 84-triangle mesh, instancing वाला material और per-rival culling मौजूद हैं। SRP Batcher के लिए आज़माए गए shader बदलाव पर Unity ने दोनों versions में compatibility code 1 लौटाया। अतिरिक्त लाभ की पुष्टि न मिलने पर उस प्रयोग को commit से हटाया गया। [Unity की SRP Batcher और GPU instancing जाँच](https://docs.unity.cn/Components/SRPBatcher-Incompatible.html)
+
+### सत्यापन और फ़ोन का माप
+
+- Cloudflare ने सही Codespace पर read-only preflight और Unity native जाँच का output लौटाया। Unity ने 13 detail scenes, 94 staged roots और उनके fallback references दुबारा खोले। संयुक्त रनवे और इमारतों के meshes के साथ camera overrides, car render groups और 384 × 384 HUD atlas की जाँच पास हुई।
+- मोबाइल gameplay loops, vehicle, HUD, collider, foliage, combat visibility और additive streaming की 85 संबंधित Python जाँचें पास हुईं। Vehicle system, drive hardening और mobile hot paths की अलग जाँचें भी पास हुईं। Mono A/B में telemetry और collider के वास्तविक C# रास्ते चलाए गए।
+- Unity के native shader import में सभी 32 project shaders पर compile errors शून्य थे। Software OpenGL पर saved world और अलग coastal material दोनों के render probes ने खाली frames दिए। इससे वास्तविक Draw Calls, Batches, SetPass या pixel तुलना के लिए उपयोगी capture उपलब्ध नहीं हुआ। तालिका में native renderer, submesh और texture-request की गिनती दी गई है।
+- पूरे Snapdragon 680 / Adreno 610 मैच के Draw Calls, Batches, SetPass, GPU frame time और p95/p99 इस सत्र में उपलब्ध नहीं थे। 30 FPS लक्ष्य का frame budget 33.3 ms है। खेल में स्थिर 30 FPS, शून्य stutter और दूसरे मोबाइल गेम से तुलना का निर्णय उसी फ़ोन पर एक जैसे route, quality और तापमान में दोनों builds के नाप से होगा। मौजूदा overlay में वे counters और export पहले से हैं।
+
+## मूल ऑडिट और पहला सुधार
+
 **मुख्य नतीजा।** पैराशूट खोलने, इमारतों की डिटेल चालू करने, ज़मीन के कॉन्टैक्ट शैडो चुनने और नज़दीकी लूट का संकेत दिखाने में दोहराया काम मिला। इसी काम को हटाया गया। नीचे दिए A/B परीक्षण इन रास्तों की लागत दिखाते हैं। Snapdragon 680 / Adreno 610 की रिकॉर्डिंग उपलब्ध नहीं थी, इसलिए पूरे मैच में सबसे बड़ी अटकन की वजह, स्थिर FPS और वास्तविक GPU ड्रॉ की कमी अभी निर्धारित नहीं हैं।
 
 जाँचा गया आधार `sundamunda299-rok/Unity-Game-Aris` की `main` पर `c6025c08445f9373d4bb8b9110ada6559004fb37` था। GitHub और Cloudflare से जुड़े Codespace के मूल checkout दोनों का HEAD मिलाया गया। जाँच के लिए पढ़ी गई सामग्री में 160 C# फाइलें, 15 scenes, 120 prefabs, 363 materials, 25 ShaderLab shaders, 6 shader graphs, बिल्ड की scene सूची और Android runtime के बजट शामिल थे। किसी पुराने PR के FPS या draw-call आँकड़े इस्तेमाल नहीं हुए।

@@ -10,6 +10,7 @@ namespace Aaris.MapReview.Editor
     public static class AarisBattleRoyaleHouseGeometry
     {
         public const string Revision = "rural-open-homes-v5-domestic-construction";
+        internal const int BreachedMasonryStyle = 3;
         public const float FloorHeight = 3.1f;
         // Real clear apertures, measured in world metres. A 1.80 x .62 m
         // standing rival keeps .66 m total lateral room through a domestic door.
@@ -317,7 +318,7 @@ namespace Aaris.MapReview.Editor
                     Quad(p[0],p[1],p[5],p[4],material,side,ao);
                 }
             }
-            internal Mesh Finish(string name, bool collision)
+            internal Mesh Finish(string name, bool collision, bool mergeBrickMaterials = false)
             {
                 var mesh = new Mesh { name = name, indexFormat = positions.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
                 mesh.SetVertices(positions); mesh.SetUVs(0, uv); mesh.SetColors(colors);
@@ -325,6 +326,16 @@ namespace Aaris.MapReview.Editor
                 {
                     var all = new List<int>(); foreach (var list in triangles) all.AddRange(list);
                     mesh.SetTriangles(all, 0);
+                }
+                else if (mergeBrickMaterials)
+                {
+                    // The wall and roof use the same brick material for this
+                    // style. Keep their vertices and attributes, sharing one draw.
+                    var brick = new List<int>(triangles[0]);
+                    brick.AddRange(triangles[1]);
+                    mesh.subMeshCount = 2;
+                    mesh.SetTriangles(brick, 0);
+                    mesh.SetTriangles(triangles[2], 1);
                 }
                 else
                 {
@@ -473,13 +484,13 @@ namespace Aaris.MapReview.Editor
             if (style != 0 && style != 5) throw new ArgumentOutOfRangeException(nameof(style));
             return new Vector3((width-.42f)*.5f-.91f,0,(depth-.42f)*.5f-7.47f);
         }
-        public static Result Build(Specification spec)
+        public static Result Build(Specification spec, bool mergeBrickMaterials = false)
         {
             if (spec == null || !Finite(spec.width) || !Finite(spec.depth) || !Finite(spec.scale) || !Finite(spec.localOrigin.x) || !Finite(spec.localOrigin.y) || !Finite(spec.localOrigin.z) || !Finite(spec.frontGround) || !Finite(spec.backGround) || !Finite(spec.stairGround) || spec.style < 0 || spec.style >= Styles.Length || spec.variant < 0 || spec.variant > 5 || spec.width < 6.0f || spec.depth < 6.0f || spec.scale <= 0)
                 throw new InvalidOperationException("House recipe requires a positive, at least 6 x 6 metre footprint.");
             var b = new Builder(spec);
             float fullW = spec.width - .42f, d = spec.depth - .42f;
-            bool external = spec.style == 0 || spec.style == 5, two = spec.style >= 5, ruined = spec.style == 3;
+            bool external = spec.style == 0 || spec.style == 5, two = spec.style >= 5, ruined = spec.style == BreachedMasonryStyle;
             float w = fullW - (external ? 1.92f : 0), cx = external ? -.96f : 0;
             if (external && (d < 7.6f || w < 5.5f)) throw new InvalidOperationException("Exterior stair recipe needs depth >= 8.02 m and width >= 7.84 m.");
             int floors = two ? 2 : 1;
@@ -730,8 +741,11 @@ namespace Aaris.MapReview.Editor
             var result = new Result { levels = new Mesh[3], triangles = new int[3], solids = b.solids.ToArray(), apertures = b.apertures.ToArray(), stairs = b.routes.ToArray(), traversalRoutes = b.traversal.ToArray() };
             for (int lod = 0; lod < 3; lod++)
             {
-                result.levels[lod] = b.visual[lod].Finish("BRH_" + Styles[spec.style] + "_LOD" + lod,false);
-                result.triangles[lod] = (int)result.levels[lod].GetIndexCount(0)/3 + (int)result.levels[lod].GetIndexCount(1)/3 + (int)result.levels[lod].GetIndexCount(2)/3;
+                Mesh mesh = b.visual[lod].Finish("BRH_" + Styles[spec.style] + "_LOD" + lod,
+                    false, mergeBrickMaterials && ruined);
+                result.levels[lod] = mesh;
+                for (int submesh = 0; submesh < mesh.subMeshCount; submesh++)
+                    result.triangles[lod] += (int)mesh.GetIndexCount(submesh) / 3;
             }
             result.collision = b.collision.Finish("BRH_" + Styles[spec.style] + "_Collision",true);
             result.bounds = result.levels[0].bounds;

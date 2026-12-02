@@ -112,48 +112,6 @@ namespace Aaris.MapReview
     }
 
     /// <summary>
-    /// One-shot antialiased procedural chevron sprite shared by all arrows.
-    /// No runtime HTTP, repeated texture allocation or font-glyph risk.
-    /// </summary>
-    internal static class AarisVehicleGlyph
-    {
-        private static Sprite chevrons;
-        public static Sprite Chevrons
-        {
-            get
-            {
-                if (chevrons != null) return chevrons;
-                const int size = 128;
-                var pixels = new Color32[size * size];
-                for (int y = 0; y < size; y++)
-                    for (int x = 0; x < size; x++)
-                    {
-                        float nx = (x + .5f) / size;
-                        float ny = (y + .5f) / size;
-                        // Two sharp upward chevrons with finite thickness;
-                        // smoothstep gives crisp anti-aliasing on phone.
-                        float top = Mathf.Abs((ny - .57f) + Mathf.Abs(nx - .5f) * .88f);
-                        float lower = Mathf.Abs((ny - .34f) + Mathf.Abs(nx - .5f) * .88f);
-                        float dist = Mathf.Min(top, lower);
-                        float coverage = Mathf.Clamp01((.070f - dist) * 128f / 1.5f);
-                        if (nx < .20f || nx > .80f) coverage = 0f;
-                        pixels[y * size + x] = new Color32(255, 255, 255,
-                            (byte)Mathf.RoundToInt(255f * coverage));
-                    }
-                var texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
-                texture.name = "AarisPremiumDoubleChevron";
-                texture.SetPixels32(pixels);
-                texture.Apply(false, true);
-                texture.wrapMode = TextureWrapMode.Clamp;
-                texture.filterMode = FilterMode.Bilinear;
-                chevrons = Sprite.Create(texture, new Rect(0, 0, size, size),
-                    new Vector2(.5f, .5f), 100f);
-                return chevrons;
-            }
-        }
-    }
-
-    /// <summary>
     /// Four premium up/down/left/right arrows ONLY while driving.
     /// No separate accelerator pedal or fake multi-speed teleport logic.
     /// </summary>
@@ -319,7 +277,7 @@ namespace Aaris.MapReview
             glyphRect.offsetMax = new Vector2(-20f, -20f);
             glyphRect.localRotation = Quaternion.Euler(0f, 0f, angle);
             var icon = child.GetComponent<Image>();
-            icon.sprite = AarisVehicleGlyph.Chevrons;
+            icon.sprite = AarisHudGlyphs.VehicleChevrons;
             icon.raycastTarget = false;
             icon.color = Color.white;
             var input = obj.GetComponent<AarisVehicleArrowButton>();

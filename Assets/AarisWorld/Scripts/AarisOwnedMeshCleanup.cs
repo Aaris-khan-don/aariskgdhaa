@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Aaris.MapReview
 {
     /// <summary>
-    /// Owns only the per-house procedural meshes allocated by AarisModularHouse.
+    /// Owns procedural render meshes created for this GameObject's lifetime.
     /// Unity does not automatically destroy runtime-created Mesh objects when
     /// their MeshFilter or GameObject is destroyed. Never track imported or
     /// shared primitive meshes, collider meshes, or authored materials.

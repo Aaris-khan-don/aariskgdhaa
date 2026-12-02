@@ -369,7 +369,7 @@ def test():
     assert "IPointerUpHandler" in hud and "IPointerDownHandler" in hud
     # A missing PointerUp/Cancel must not leave throttle or steering latched.
     arrow = hud.split("public sealed class AarisVehicleArrowButton", 1)[1].split(
-        "internal static class AarisVehicleGlyph", 1)[0]
+        "public sealed class AarisVehicleHUD", 1)[0]
     assert "private readonly List<int> staleFingers = new List<int>(4);" in arrow
     assert "e.button != PointerEventData.InputButton.Left" in arrow
     assert "private void ReleasePointer(int pointerId)" in arrow

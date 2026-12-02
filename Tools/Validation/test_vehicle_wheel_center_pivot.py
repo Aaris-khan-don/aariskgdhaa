@@ -93,7 +93,7 @@ class PremiumWheelCentreAlignment(unittest.TestCase):
         ):
             self.assertIn(frag, fallback)
         embedded = MOTOR.split("public bool AttachEmbeddedWheelModels(", 1)[1].split(
-            "private static Renderer CreateLampLens(", 1)[0]
+            "private static CombineInstance LampPart(", 1)[0]
         for frag in (
             "transform.TransformPoint(bounds[i].center)",
             "Quaternion.Inverse(wheelVisual.rotation)",

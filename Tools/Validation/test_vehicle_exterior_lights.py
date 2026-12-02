@@ -39,17 +39,18 @@ class VehicleExteriorLighting(unittest.TestCase):
         self.assertIn("sharedLampLensMesh, lampBezelMaterial", builder)
 
     def test_never_add_interactive_collision_to_lamp_visuals(self):
-        lenses = MOTOR.split("private static Renderer CreateLampLens(", 1)[1].split(
+        lenses = MOTOR.split("private static Renderer CreateLampGroup(", 1)[1].split(
             "public void ConfigureExteriorLights(", 1)[0]
         # Now construct ONLY MeshFilter/MeshRenderer from the beginning.
         # No collider is ever created, so delayed Destroy is unnecessary.
         self.assertIn("new GameObject(label, typeof(MeshFilter),", lenses)
         self.assertIn("typeof(MeshRenderer)", lenses)
-        self.assertIn("sharedMesh = sharedLensMesh;", lenses)
+        self.assertIn("sharedMesh = mesh;", lenses)
         self.assertNotIn("CreatePrimitive", lenses)
         self.assertNotIn("Collider", lenses)
         self.assertNotIn("Destroy(", lenses)
-        self.assertIn("Quaternion.Euler(0f, 180f, 0f)", lenses)
+        self.assertIn("mesh.CombineMeshes(parts, true, true);", lenses)
+        self.assertIn("owner.Track(mesh);", lenses)
         self.assertIn("renderer.shadowCastingMode =", lenses)
         self.assertIn("renderer.receiveShadows = false;", lenses)
 
@@ -96,7 +97,9 @@ class VehicleExteriorLighting(unittest.TestCase):
         self.assertIn("EnsureRoadHeadlight();", MOTOR.split(
             "public bool TryTakeDriver(", 1)[1].split(
                 "public void SetInput(", 1)[0])
-        self.assertIn("if (lastLampState == lampState) return;", lights)
+        self.assertIn("int changed = lastLampState ^ lampState;", lights)
+        for mask in (1, 2, 4, 8):
+            self.assertIn(f"(changed & {mask}) != 0", lights)
 
     def test_real_beam_uses_sunlight_sample_but_shared_lenses_remain(self):
         segment = MOTOR.split("private bool NeedsRoadBeam()", 1)[1].split(
@@ -118,7 +121,7 @@ class VehicleExteriorLighting(unittest.TestCase):
         self.assertLess(segment.index("sun == null"), segment.index("return true;"))
         light = MOTOR.split("private void RefreshExteriorLights()", 1)[1].split(
             "private void SyncVisibleWheels()", 1)[0]
-        self.assertIn("frontLamps[side].sharedMaterial =", light)
+        self.assertIn("frontLamps.sharedMaterial =", light)
         self.assertIn("roadHeadlight.enabled = roadBeam;", light)
 
     def test_daylight_beam_thresholds_are_bounded(self):
@@ -139,9 +142,9 @@ class VehicleExteriorLighting(unittest.TestCase):
         self.assertIn("appliedBrakeTorque >= 500f", lights)
         self.assertIn("SpeedMetresPerSecond < .55f", lights)
         self.assertIn("forward < -.08f", lights)
-        self.assertIn("reversingLamps[side].enabled = reversing;", lights)
-        self.assertIn("rearLamps[side].sharedMaterial =", lights)
-        self.assertIn("frontLamps[side].sharedMaterial =", lights)
+        self.assertIn("reversingLamps.enabled = reversing;", lights)
+        self.assertIn("rearLamps.sharedMaterial =", lights)
+        self.assertIn("frontLamps.sharedMaterial =", lights)
         taking = MOTOR.split("public bool TryTakeDriver(", 1)[1].split(
             "public void SetInput(", 1)[0]
         self.assertIn("ApplyWheelForces(0f, 155f);", taking)

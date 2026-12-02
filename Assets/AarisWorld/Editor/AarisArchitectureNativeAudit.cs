@@ -300,9 +300,9 @@ namespace Aaris.MapReview.Editor
                         Check(saved.specification != null && saved.specification.style >= 0 && saved.specification.style < 8,
                             "HOUSE_RECEIPT_MATERIAL_STYLE " + root.name);
                         int style = saved.specification.style;
-                        Material[] expectedMaterials = {
-                            surfaces[style == 2 ? "Timber" : style == 3 ? "Brick" : "Wall"],
-                            surfaces[style == 3 ? "Brick" : "Roof"], surfaces["Trim"] };
+                        Material[] expectedMaterials = style == AarisBattleRoyaleHouseGeometry.BreachedMasonryStyle
+                            ? new[] { surfaces["Brick"], surfaces["Trim"] }
+                            : new[] { surfaces[style == 2 ? "Timber" : "Wall"], surfaces["Roof"], surfaces["Trim"] };
                         string coverName = "__AarisPersistentCover_" + root.name;
                         Check(transforms.TryGetValue(coverName, out Transform[] owners) && owners.Length == 1,
                             "PERSISTENT_COLLIDER_IDENTITY " + root.name);
@@ -352,7 +352,8 @@ namespace Aaris.MapReview.Editor
                                 AssetDatabase.GetAssetPath(mesh) == geometryFolder + "/" + saved.style + "_" + saved.geometryKey + "_LOD" + l + ".asset",
                                 "LOD_RECEIPT_MESH_AND_POSE_IDENTITY " + root.name + "/" + l);
                             Material[] materials = renderer.sharedMaterials;
-                            Check(materials.Length == 3 && mesh.subMeshCount == 3 &&
+                            Check(materials.Length == expectedMaterials.Length &&
+                                mesh.subMeshCount == expectedMaterials.Length &&
                                 materials.All(m => m != null && shared.Contains(m) && m.shader == shader),
                                 "SHARED_LOD_MATERIALS " + root.name);
                             Check(materials.SequenceEqual(expectedMaterials), "ROLE_SPECIFIC_LOD_MATERIAL_SLOTS " + root.name + "/" + l);

@@ -53,7 +53,7 @@ class VehicleVisibleBodyGuard(unittest.TestCase):
         separate = motor.split("public bool AttachWheelModels(", 1)[1].split(
             "public bool AttachEmbeddedWheelModels(", 1)[0]
         embedded = motor.split("public bool AttachEmbeddedWheelModels(", 1)[1].split(
-            "private static Renderer CreateLampLens(", 1)[0]
+            "private static CombineInstance LampPart(", 1)[0]
         self.assertIn("HasRenderableWheelGeometry(instance.transform)", separate)
         self.assertIn("HasRenderableWheelGeometry(found[i])", embedded)
         self.assertLess(separate.index("HasRenderableWheelGeometry("),

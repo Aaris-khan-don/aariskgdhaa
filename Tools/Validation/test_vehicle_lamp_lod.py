@@ -15,15 +15,18 @@ def hidden_at(distance, previously_hidden, occupied=False):
 
 
 class VehicleLampLod(unittest.TestCase):
-    def test_all_ten_overlays_use_one_lod_mount(self):
+    def test_four_exact_lamp_groups_use_one_lod_mount(self):
         method = MOTOR.split("public void ConfigureExteriorLights(", 1)[1].split(
             "private void UpdateLampDetailLod()", 1)[0]
         self.assertIn('lampDetailRoot = new GameObject("Mobile Vehicle Lamp Detail");', method)
         self.assertIn("lampDetailRoot.transform.SetParent(lampChassis, false);", method)
-        self.assertEqual(method.count("CreateLampLens(lampMount,"), 5)
-        self.assertNotIn("CreateLampLens(lampChassis,", method)
-        self.assertIn("reversingLamps[side].enabled = false;", method)
+        self.assertEqual(method.count("CreateLampGroup(owner,"), 4)
+        self.assertIn("lampDetailRoot.AddComponent<AarisOwnedMeshCleanup>();", method)
+        for group, length in (("bezel", 4), ("front", 2), ("rear", 2), ("reverse", 2)):
+            self.assertIn(f"var {group} = new CombineInstance[{length}];", method)
         self.assertIn("lastLampState = -1;", method)
+        refresh = MOTOR.split("private void RefreshExteriorLights()", 1)[1]
+        self.assertIn("reversingLamps.enabled = reversing;", refresh)
 
     def test_hysteresis_and_driver_safety(self):
         self.assertIn("LampDetailFarDistanceSq = 68f * 68f", MOTOR)

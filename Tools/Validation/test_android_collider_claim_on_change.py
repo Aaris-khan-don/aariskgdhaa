@@ -41,14 +41,14 @@ class ColliderClaimOnChange(unittest.TestCase):
 
     def test_movement_gate_only_if_colliders_really_transition(self):
         body = self.refresh
-        self.assertEqual(body.count("if (!c.enabled)"), 2)
+        self.assertEqual(body.count("if (!enabled)"), 2)
         self.assertEqual(body.count("c.enabled = true;"), 2)
         self.assertEqual(body.count(
             "AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();"
         ), 3)
         self.assertIn("if (forcePhysicsSync)", body)
         self.assertLess(body.index("if (forcePhysicsSync)"), body.index("lastPosition = target.position;"))
-        for block in body.split("if (!c.enabled)")[1:]:
+        for block in body.split("if (!enabled)")[1:]:
             claim = block.index("AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();")
             enable = block.index("c.enabled = true;")
             self.assertLess(claim, enable)
@@ -75,7 +75,7 @@ class ColliderClaimOnChange(unittest.TestCase):
             "private const int AndroidReleaseUpdatesPerFrame = 12;",
             "float enterLimit = enterDistance * enterDistance;",
             "float retainLimit = retainDistance * retainDistance;",
-            "float limit = c.enabled ? retainLimit : enterLimit;",
+            "float limit = enabled ? retainLimit : enterLimit;",
             "if (forcePhysicsSync) Physics.SyncTransforms();",
         ):
             self.assertIn(token, COLLIDERS)

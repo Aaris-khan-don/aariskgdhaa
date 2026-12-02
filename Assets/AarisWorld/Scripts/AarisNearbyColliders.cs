@@ -424,10 +424,12 @@ namespace Aaris.MapReview
             if (!streamed[i] || wanted[i] == query ||
                 !worldBounds[i].Intersects(pin)) return;
             Collider collider = obstacles[i];
-            if (collider == null || (!collider.enabled && !disabledByStreaming[i]))
+            if (collider == null) return;
+            bool enabled = collider.enabled;
+            if (!enabled && !disabledByStreaming[i])
                 return; // Never resurrect an intentionally disabled solid.
             wanted[i] = query;
-            if (!collider.enabled)
+            if (!enabled)
             {
                 AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
                 collider.enabled = true;
@@ -484,13 +486,15 @@ namespace Aaris.MapReview
                     // before querying Unity Object/Collider native state.
                     if (distanceSquared > retainLimit) continue;
                     Collider c = obstacles[i];
-                    if (c == null || (!c.enabled && !disabledByStreaming[i])) continue;
+                    if (c == null) continue;
+                    bool enabled = c.enabled;
+                    if (!enabled && !disabledByStreaming[i]) continue;
                     // Existing active colliders have a wider exit radius.
                     // New colliders still enter at the authored distance.
-                    float limit = c.enabled ? retainLimit : enterLimit;
+                    float limit = enabled ? retainLimit : enterLimit;
                     if (distanceSquared > limit) continue;
                     wanted[i] = query;
-                    if (!c.enabled)
+                    if (!enabled)
                     {
                         // Claim before PhysX receives a newly enabled collider.
                         // An unchanged nearby wall never blocks optional model work.
@@ -513,11 +517,13 @@ namespace Aaris.MapReview
                 float distanceSquared = dx * dx + dz * dz;
                 if (distanceSquared > retainLimit) continue;
                 Collider c = obstacles[i];
-                if (c == null || (!c.enabled && !disabledByStreaming[i])) continue;
-                float limit = c.enabled ? retainLimit : enterLimit;
+                if (c == null) continue;
+                bool enabled = c.enabled;
+                if (!enabled && !disabledByStreaming[i]) continue;
+                float limit = enabled ? retainLimit : enterLimit;
                 if (distanceSquared > limit) continue;
                 wanted[i] = query;
-                if (!c.enabled)
+                if (!enabled)
                 {
                     // Claim before PhysX receives a newly enabled collider.
                     // An unchanged nearby wall never blocks optional model work.
