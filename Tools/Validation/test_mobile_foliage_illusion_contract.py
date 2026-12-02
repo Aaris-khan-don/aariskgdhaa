@@ -387,109 +387,91 @@ def check_custom_speedtree_shader():
     assert "half3 hemiTint" in source and "half transmit" in source
     assert "Light mainLight = GetMainLight(inputData, shadowMask, aoFactor);" in source
     assert "light.shadowAttenuation" in source
-    assert "AarisLeafSun(inputData.normalWS, inputData.viewDirectionWS, mainLight, surfaceData.occlusion)" in source
+    assert "AarisLeafSun(inputData.normalWS, inputData.viewDirectionWS, mainLight, surfaceData.occlusion, coverage)" in source
     assert "AarisLeafSky(inputData.normalWS, inputData.bakedGI, aoFactor.indirectAmbientOcclusion)" in source
     assert "MainLightRealtimeShadow(" not in source
-    assert "SampleNormal" in source and source.count("normalTs.xy *= 1.20h - 0.12h * rootContact") == 2
-    # The blue varying must be shared by non-subsurface bark root AO and
-    # subsurface leaf variation, never requiring an extra TEXCOORD.
-    assert "output.color.b = contact * contact * (3.0h - 2.0h * contact)" in source
-    assert "half3(0.84h, 0.80h, 0.73h)" in source
-    assert "half3 warmSunTint" in source
-    assert "half back2 = back * back;" in source
-    assert "half viewBack = saturate(-dot(viewDirectionWS, light.direction));" in source
-    assert "half viewLobe = 0.78h + 0.22h * viewBack * viewBack;" in source
-    assert "half viewRim = 1.0h - saturate(abs(dot(normalWS, viewDirectionWS)));" in source
-    assert "viewRim *= viewRim;" in source
-    assert "half transmit;" in source
-    assert "transmit = 0.31h * back2 * viewLobe" in source
-    assert "+ 0.055h * rim * (0.35h + 0.65h * back)" in source
-    assert "+ 0.035h * viewRim * back * (0.65h + 0.35h * viewBack);" in source
-    assert "towardSun" not in source
-    assert "rim *= rim;" in source
+    assert "SampleNormal" in source and source.count("normalTs = AarisBarkRelief(normalTs, rootContact)") == 2
+    assert "output.color.b = AarisBarkRootContact(barkHeightWS);" in source
+    assert "half rootContact = AarisBarkRootContact(AarisBarkRestHeightWS(input.vertex.xyz));" in source
+    assert "output.color.b = rootContact;" in source
+    assert "output.color.r *= barkAO;" in source
+    assert "smoothness *= 0.80h - 0.12h * rootContact" in source
+    assert "half3 warmSunTint" in source and "half hemiStrength = 0.17h + 0.07h * up;" in source
     assert "saturate(occlusion)" in source
-    assert "smoothness *= 1.0h - 0.16h * rootContact" in source
-    assert "half hemiStrength = 0.17h + 0.07h * up;" in source
     assert source.count("half rootContact = saturate(input.interpolated.color.b);") == 2
-    assert "leafDetail * 0.085h" in source
-    assert "float macroTone = AarisForestMacroTone(treePivotXZ);" in source
-    assert "leafTone * 0.70 + macroTone * 0.30" in source
-    # Forest-scale breakup comes from the world-space instance pivot.
-    # Near leaves add stable object-space anchor noise without matrix transforms.
+    assert "leafDetail * 0.120h" in source
+    assert "hueVariationAmount * 0.62 + AarisForestMacroTone(treePivotXZ) * 0.38" in source
     assert "float2 treePivotXZ = float2(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[2].w)" in source
-    assert "float3 leafAnchorOS = float3(input.texcoord1.z, input.texcoord1.w, input.texcoord2.w)" in source
-    assert "leafSeed += dot(leafAnchorOS, float3(0.173, 0.117, 0.137))" in source
+    assert "float3 leafAnchorOS = float3(input.texcoord1.zw, input.texcoord2.w)" in source
+    assert "leafSeed = frac(seed + dot(leafAnchorOS" in source
     assert "TransformObjectToWorld(leafAnchorOS).xz" not in source
-    assert "float2 leafAnchorXZ = input.texcoord1.zw +" not in source
     assert "half leafDetail = input.interpolated.color.b - 0.5h" in source
-    assert source.count("#if defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)") >= 2
+    assert source.count("AlphaDiscard(alpha, 0.3333)") == 3
     assert not any(term in source for term in ("Raycast(", "Physics.", "ComputeBuffer", "MaterialPropertyBlock"))
 
 
+def leaf_lobe(ndl, ndv=None, view_back=0.0, coverage=1.0):
+    back = max(0.0, min(1.0, 0.5 - 0.5 * ndl))
+    rim = (1.0 - min(1.0, abs(ndl))) ** 2
+    sun_edge = 0.047 * rim * (0.35 + 0.65 * back)
+    if ndv is None:
+        return sun_edge + 0.253 * back ** 2 + 0.008 * back
+    view_rim = (1.0 - min(1.0, abs(ndv))) ** 2
+    thin_edge = max(0.0, min(1.0, (0.94 - coverage) * 1.65))
+    view_lobe = 0.78 + 0.22 * view_back ** 2
+    return (sun_edge + 0.31 * back ** 2 * view_lobe
+            + 0.035 * max(view_rim, thin_edge) * back * (0.65 + 0.35 * view_back))
+
+
 def check_speedtree_view_edge_lobe_math():
-    """Camera-edge translucency stays bounded by the previous 0.40 peak."""
+    """Thin backlit texels get a bounded nudge at the existing cutout threshold."""
+    shader = (FOLIAGE / "CustomFunctions/AarisSpeedTree8MobilePasses.hlsl").read_text()
+    assert "half thinEdge = saturate((0.94h - coverage) * 1.65h)" in shader
+    assert "AarisForwardLeafPBR(inputData, surfaceData, diffuse.a)" in shader
+    assert "max(viewRim * viewRim, thinEdge)" in shader
     for i in range(-100, 101):
         ndl = i * 0.01
-        back = max(0.0, min(1.0, 0.5 - 0.5 * ndl))
-        back2 = back * back
-        rim = (1.0 - min(1.0, abs(ndl))) ** 2
         for j in range(-100, 101, 5):
-            ndv = j * 0.01
-            view_rim = (1.0 - min(1.0, abs(ndv))) ** 2
             for view_back in (0.0, 0.25, 0.5, 0.75, 1.0):
-                view_lobe = 0.78 + 0.22 * view_back * view_back
-                transmit = (0.31 * back2 * view_lobe
-                            + 0.055 * rim * (0.35 + 0.65 * back)
-                            + 0.035 * view_rim * back * (0.65 + 0.35 * view_back))
-                assert 0.0 <= transmit <= 0.4000001
-    # At equal backlighting, a grazing card must receive more fake edge light
-    # than a camera-facing card, but never exceed the old peak energy budget.
-    back = 1.0
-    view_back = 1.0
-    frontal = 0.31 * back * view_back + 0.055 * 0.0 + 0.035 * 0.0
-    grazing = 0.31 * back * view_back + 0.055 * 0.0 + 0.035 * 1.0
-    assert grazing > frontal
-    assert grazing <= 0.40 + 1e-9
+                interior = leaf_lobe(ndl, j * 0.01, view_back)
+                edge = leaf_lobe(ndl, j * 0.01, view_back, coverage=.3333)
+                assert 0.0 <= interior <= edge <= 0.4000001
+    assert leaf_lobe(-.7, .8, .9, .35) > leaf_lobe(-.7, .8, .9)
+    assert leaf_lobe(-.7, .8, .9, .35) > leaf_lobe(.7, .8, .9, .35)
 
 
 def check_fastest_leaf_lighting_budget():
-    """Distant leaves skip view ALU while staying inside the near visual envelope."""
+    """Distant meshes and billboards share the cheap directional lobe."""
     shader = (FOLIAGE / "AarisSpeedTree8Mobile.shader").read_text()
     source = (FOLIAGE / "CustomFunctions/AarisSpeedTree8MobilePasses.hlsl").read_text()
-    for term in ("half _WindQuality;", "UNITY_BRANCH if (_WindQuality < 1.5h)",
-                 "transmit = 0.253h * back2", "+ 0.008h * back;"):
+    for term in ("half _WindQuality;", "UNITY_BRANCH if (_WindQuality >= 1.5h)",
+                 "half transmit = 0.253h * back2 + 0.008h * back;",
+                 "#if !defined(EFFECT_BILLBOARD)"):
         assert term in source
     assert "#pragma shader_feature_local_vertex _WINDQUALITY_NONE" in shader
     assert "#pragma shader_feature_local_fragment _WINDQUALITY_FASTEST" not in shader
 
-    pairs = (
-        ("Pines/Pine_A/Materials/Pine_A.mat", "Pines/Pine_A/Materials/Pine_A_Distant.mat"),
-        ("Pines/Pine_B/Materials/Pine_B.mat", "Pines/Pine_B/Materials/Pine_B_Distant.mat"),
-        ("Pines/Pine_C/Materials/Pine_C.mat", "Pines/Pine_C/Materials/Pine_C_Distant.mat"),
-        ("Pines/Pine_D/Materials/Pine_D.mat", "Pines/Pine_D/Materials/Pine_D_Distant.mat"),
-        ("Conifer/Materials/Conifer_Branches.mat", "Conifer/Materials/Conifer_Branches_Distant.mat"),
-        ("Cypress/Materials/Cypress_Forest_Desktop.mat", "Cypress/Materials/Cypress_Forest_Desktop_Distant.mat"),
-    )
-    for near_name, far_name in pairs:
-        near, far = (TREE / near_name).read_text(), (TREE / far_name).read_text()
-        assert re.search(r"(?m)^    - _WindQuality: 2$", near), near_name
-        assert re.search(r"(?m)^    - _WindQuality: 1$", far), far_name
-        assert "- EFFECT_SUBSURFACE" in near and "- EFFECT_SUBSURFACE" in far
-        assert "m_EnableInstancingVariants: 1" in near and "m_EnableInstancingVariants: 1" in far
+    names = ("Pines/Pine_A/Materials/Pine_A", "Pines/Pine_B/Materials/Pine_B",
+             "Pines/Pine_C/Materials/Pine_C", "Pines/Pine_D/Materials/Pine_D",
+             "Conifer/Materials/Conifer_Branches", "Cypress/Materials/Cypress_Forest_Desktop")
+    for name in names:
+        near = (TREE / (name + ".mat")).read_text()
+        far = (TREE / (name + "_Distant.mat")).read_text()
+        billboard = (TREE / (name.removesuffix("_Branches") + "_Billboard.mat")).read_text()
+        for quality, material in ((2, near), (1, far), (0, billboard)):
+            assert re.search(rf"(?m)^    - _WindQuality: {quality}$", material), name
+            assert "- EFFECT_SUBSURFACE" in material and "- EFFECT_HUE_VARIATION" in material
+            assert "m_EnableInstancingVariants: 1" in material
+        for prop in ("_HueVariationColor", "_SubsurfaceColor", "_SubsurfaceIndirect"):
+            pattern = rf"(?m)^    - {prop}: (.+)$"
+            assert re.search(pattern, far)[1] == re.search(pattern, billboard)[1], (name, prop)
 
     for i in range(-100, 101):
         ndl = i * .01
-        back = max(0., min(1., .5 - .5 * ndl))
-        rim = (1. - min(1., abs(ndl))) ** 2
-        far = .253 * back * back + .055 * rim * (.35 + .65 * back) + .008 * back
-        near_values = []
-        for ndv in (-1., -.5, 0., .5, 1.):
-            view_rim = (1. - abs(ndv)) ** 2
-            for view_back in (0., .25, .5, .75, 1.):
-                view_lobe = .78 + .22 * view_back * view_back
-                near_values.append(.31 * back * back * view_lobe
-                    + .055 * rim * (.35 + .65 * back)
-                    + .035 * view_rim * back * (.65 + .35 * view_back))
+        far = leaf_lobe(ndl)
+        near_values = [leaf_lobe(ndl, ndv, view_back)
+                       for ndv in (-1., -.5, 0., .5, 1.)
+                       for view_back in (0., .25, .5, .75, 1.)]
         assert min(near_values) - 1e-9 <= far <= max(near_values) + 1e-9
         assert 0. <= far <= .4000001
 
@@ -626,7 +608,7 @@ def check_mobile_leaf_wind():
         text = material.read_text()
         keywords = text.split("m_ValidKeywords:", 1)[1].split("m_InvalidKeywords:", 1)[0]
         if material.stem.endswith("Billboard"):
-            assert "99134b1f0c27d54469a840832a28fadf" in text
+            assert "d353c971ad804ad385b5e3a933e53721" in text
             assert "_WINDQUALITY_NONE" in keywords
         else:
             assert "d353c971ad804ad385b5e3a933e53721" in text
@@ -929,24 +911,23 @@ def check_vertical_canopy_exposure_math():
     ground = (FOLIAGE / "CustomFunctions/PseudoSubsurface.hlsl").read_text()
     for term in (
         "float crownExposure = 0.5;",
-        "float inverseHeight = _ST_WindGlobal.z;",
-        "crownExposure = saturate(leafAnchorOS.y * inverseHeight);",
-        "leafToneMix += (crownExposure - 0.5) * 0.24;",
+        "crownExposure = saturate(leafAnchorOS.y * _ST_WindGlobal.z);",
+        "(crownExposure - 0.5) * 0.30",
+        "* stayNear;",
     ):
         assert term in tree
     assert "half canopyExposure = (Height01 - 0.5h) * profileStrength;" in ground
     assert "canopyExposure * half3(0.040h, 0.028h, -0.018h)" in ground
 
     for leaf in (0.0, .2, .5, .8, 1.0):
-        for macro in (0.0, .25, .5, .75, 1.0):
-            old = max(0.0, min(1.0, leaf*.70 + macro*.30))
-            distant = max(0.0, min(1.0, leaf*.70 + macro*.30 + (.5-.5)*.24))
-            assert abs(old-distant) < 1e-12
-
-    for exposure in (0.0, .25, .5, .75, 1.0):
-        bias=(exposure-.5)*.24
-        assert -.1200001 <= bias <= .1200001
-
+        for exposure in (0.0, .25, .5, .75, 1.0):
+            for tree_tone in (0.0, .25, .5, .75, 1.0):
+                for macro in (0.0, .25, .5, .75, 1.0):
+                    common = tree_tone * .62 + macro * .38
+                    offset = ((leaf - .5) * .58 + (exposure - .5) * .30)
+                    for stay_near in (0.0, .25, .5, .75, 1.0):
+                        tint = max(0.0, min(1.0, common + offset * stay_near))
+                        assert abs(tint - common) <= .44 * stay_near + 1e-9
     coeff=(.040,.028,-.018)
     for profile in (0.0,.25,.5,.75,1.0):
         for height in (0.0,.25,.5,.75,1.0):

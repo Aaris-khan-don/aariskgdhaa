@@ -58,9 +58,9 @@ class SpeedTreeWindVariantGuards(unittest.TestCase):
         processed = preprocess(self.source, ("ENABLE_WIND", "_WINDQUALITY_NONE",
                                               "EFFECT_SUBSURFACE"))
         self.assertIn("float crownExposure = 0.5;", processed)
-        self.assertIn("leafSeed += dot(leafAnchorOS", processed)
-        self.assertIn("float macroTone = AarisForestMacroTone(treePivotXZ);", processed)
-        self.assertIn("leafToneMix += (crownExposure - 0.5) * 0.24;", processed)
+        self.assertIn("float leafSeed = frac(seed + dot(leafAnchorOS", processed)
+        self.assertIn("AarisForestMacroTone(treePivotXZ)", processed)
+        self.assertIn("(crownExposure - 0.5) * 0.30) * stayNear;", processed)
         self.assertNotIn("crownExposure = saturate(", processed)
 
     def test_active_wind_and_existing_near_crown_cue_are_preserved(self):
@@ -70,7 +70,7 @@ class SpeedTreeWindVariantGuards(unittest.TestCase):
                                                       "EFFECT_SUBSURFACE"))
                 self.assertIn("_ST_WindGlobal", processed)
                 if wind:
-                    self.assertIn("crownExposure = saturate(leafAnchorOS.y * inverseHeight);",
+                    self.assertIn("crownExposure = saturate(leafAnchorOS.y * _ST_WindGlobal.z);",
                                   processed)
                 else:
                     # Fastest was already the distant, neutral-exposure path.

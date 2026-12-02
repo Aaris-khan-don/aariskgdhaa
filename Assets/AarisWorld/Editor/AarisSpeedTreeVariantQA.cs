@@ -10,7 +10,7 @@ using UnityEngine;
 namespace Aaris.MapReview.Editor
 {
     /// <summary>
-    /// Compiles six wind modes through native desktop and Android shader backends.
+    /// Compiles leaf, bark, and billboard variants through native shader backends.
     /// No material, shader, scene, build-target or graphics setting is modified.
     /// A bytecode success is shader validation, not an Android player build/device test.
     /// </summary>
@@ -25,6 +25,16 @@ namespace Aaris.MapReview.Editor
         private static readonly string[] PassNames = {
             "ForwardLit", "ShadowCaster", "DepthOnly", "DepthNormals"
         };
+
+        private enum Surface { Leaf, Bark, Billboard, BillboardWithoutExtra }
+        private static IEnumerable<(Surface surface, string wind)> Variants()
+        {
+            foreach (string wind in WindKeywords)
+                yield return (Surface.Leaf, wind);
+            yield return (Surface.Bark, "");
+            yield return (Surface.Billboard, "_WINDQUALITY_NONE");
+            yield return (Surface.BillboardWithoutExtra, "_WINDQUALITY_NONE");
+        }
 
         [MenuItem("Aaris/CI/Verify SpeedTree native wind variants")]
         public static void Run() => Verify(true, true);
@@ -100,16 +110,16 @@ namespace Aaris.MapReview.Editor
                     report.AppendLine("FAIL missing-pass " + passName);
                     continue;
                 }
-                foreach (string wind in WindKeywords)
+                foreach (var (surface, wind) in Variants())
                 {
-                    string label = platform + "/" + passName + "/" +
+                    string label = platform + "/" + passName + "/" + surface + "/" +
                         (wind.Length == 0 ? "Fastest" : wind);
                     try
                     {
                         // GLCore/GLES/Vulkan combine vertex and fragment stages
                         // in the Vertex compile request (Unity ShaderData API).
                         ShaderData.VariantCompileInfo variant = pass.CompileVariant(
-                            ShaderType.Vertex, Keywords(passName, wind), platform, target);
+                            ShaderType.Vertex, Keywords(passName, surface, wind), platform, target);
                         bool hasErrors = false;
                         if (variant.Messages != null)
                         {
@@ -149,19 +159,24 @@ namespace Aaris.MapReview.Editor
             }
         }
 
-        private static string[] Keywords(string passName, string wind)
+        private static string[] Keywords(string passName, Surface surface, string wind)
         {
-            var keywords = new List<string> { "INSTANCING_ON", "LOD_FADE_PERCENTAGE" };
+            bool billboard = surface == Surface.Billboard || surface == Surface.BillboardWithoutExtra;
+            var keywords = new List<string>
+            {
+                "INSTANCING_ON", billboard ? "LOD_FADE_CROSSFADE" : "LOD_FADE_PERCENTAGE"
+            };
             if (wind.Length != 0) keywords.Add(wind);
+            if (billboard) keywords.Add("EFFECT_BILLBOARD");
             if (passName == "ForwardLit" || passName == "DepthNormals")
             {
                 keywords.Add("EFFECT_BUMP");
-                keywords.Add("EFFECT_SUBSURFACE");
+                if (surface != Surface.Bark) keywords.Add("EFFECT_SUBSURFACE");
             }
             if (passName == "ForwardLit")
             {
-                keywords.Add("EFFECT_EXTRA_TEX");
-                keywords.Add("EFFECT_HUE_VARIATION");
+                if (surface != Surface.BillboardWithoutExtra) keywords.Add("EFFECT_EXTRA_TEX");
+                if (surface != Surface.Bark) keywords.Add("EFFECT_HUE_VARIATION");
                 keywords.Add("_MAIN_LIGHT_SHADOWS_CASCADE");
                 keywords.Add("_SHADOWS_SOFT");
             }
