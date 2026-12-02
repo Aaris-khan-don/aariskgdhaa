@@ -168,16 +168,17 @@ def generated(name: str, duration: float) -> bytes:
 
 def meta(name: str, looping: bool) -> bytes:
     forest = name.startswith("forest_")
+    pcm_loop = name in ("forest_air_loop", "forest_rustle_loop", "wind_rush_loop")
     text = f"""fileFormatVersion: 2
 guid: {guid(name)}
 AudioImporter:
   externalObjects: {{}}
   serializedVersion: 7
   defaultSettings:
-    loadType: {1 if looping and not forest else 0}
+    loadType: {1 if looping and not forest and not pcm_loop else 0}
     sampleRateSetting: 0
     sampleRateOverride: 44100
-    compressionFormat: {1 if looping and not forest else 2}
+    compressionFormat: {0 if pcm_loop else 1 if looping and not forest else 2}
     quality: 0.58
     conversionMode: 0
   platformSettingOverrides: {{}}

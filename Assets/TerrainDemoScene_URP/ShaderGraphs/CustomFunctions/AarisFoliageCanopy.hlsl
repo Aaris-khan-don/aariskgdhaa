@@ -26,10 +26,12 @@ float3 AarisCanopyTangentOS(float3 tangent, float3 normal)
     // Keep tangent-space normal maps valid after changing the basis.
     float3 projected = tangent - normal * dot(tangent, normal);
     float lenSq = dot(projected, projected);
-    UNITY_BRANCH if (lenSq > 1e-8)
-        return projected * rsqrt(lenSq);
-    float3 axis = abs(normal.y) < 0.90 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-    return AarisUnitOr(cross(axis, normal), float3(0.0, 0.0, 1.0));
+    UNITY_BRANCH if (lenSq <= 1e-8)
+    {
+        float3 axis = abs(normal.y) < 0.90 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+        projected = cross(axis, normal);
+    }
+    return AarisUnitOr(projected, float3(0.0, 0.0, 1.0));
 }
 
 // Low-frequency forest colour field sampled once per vertex from the instance

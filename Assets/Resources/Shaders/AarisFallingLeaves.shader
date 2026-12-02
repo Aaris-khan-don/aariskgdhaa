@@ -4,7 +4,8 @@ Shader "Aaris/Nature/FallingLeaves"
     {
         _BaseMap ("Authored leaf atlas", 2D) = "white" {}
         _Color ("Leaf tint", Color) = (1,1,1,1)
-        _Cutoff ("Alpha cutoff", Range(0.1,0.9)) = 0.33
+        _Cutoff ("Alpha cutoff", Range(0.1,0.9)) = 0.20
+        [HideInInspector] _LeafSlot ("Leaf slot", Float) = 0
     }
     SubShader
     {
@@ -19,7 +20,9 @@ Shader "Aaris/Nature/FallingLeaves"
             Name "ForwardLit"
             Tags { "LightMode"="UniversalForwardOnly" }
             HLSLPROGRAM
-            #pragma target 3.0
+            #pragma target 3.5
+            #pragma multi_compile_instancing
+            #pragma instancing_options assumeuniformscaling forcemaxcount:32
             #pragma vertex AarisLeafVert
             #pragma fragment AarisLeafFragment
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
@@ -34,7 +37,9 @@ Shader "Aaris/Nature/FallingLeaves"
             Tags { "LightMode"="DepthOnly" }
             ColorMask 0
             HLSLPROGRAM
-            #pragma target 3.0
+            #pragma target 3.5
+            #pragma multi_compile_instancing
+            #pragma instancing_options assumeuniformscaling forcemaxcount:32
             #pragma vertex AarisLeafVert
             #pragma fragment AarisLeafDepth
             #define AARIS_LEAF_DEPTH_PASS 1

@@ -113,18 +113,22 @@ internal static class LeafMotionTests
         var material = new Material();
         var buffer = new AarisLeafMotion.Buffer();
         Assert(buffer.Upload(material), "initial upload");
-        Assert(material.arrays.Count == 8 && material.uploads == 8, "all eight arrays uploaded");
+        Assert(material.arrays.Count == 9 && material.uploads == 9, "style and carry arrays uploaded");
         foreach (Vector4[] array in material.arrays.Values)
             Assert(array.Length == 32, "full fixed capacity established");
         Assert(!buffer.Upload(material), "clean frame does not upload");
         var flight = Sample();
-        Assert(buffer.Set(31, in flight, 900), "last slot accepted");
+        flight.touchesGround = true;
+        Assert(buffer.Set(31, in flight, 10), "last slot accepted");
         buffer.Upload(material);
-        float before = 905 - material.arrays[Shader.PropertyToID("_LeafOrigin")][31].w;
-        buffer.Rebase(768);
-        buffer.Upload(material);
-        float after = 905 - 768 - material.arrays[Shader.PropertyToID("_LeafOrigin")][31].w;
-        Near(before, after, 0, "epoch rebase preserves age");
+        Near(material.arrays[Shader.PropertyToID("_LeafLaunch")][31].w, 1f, 0f, "contact flag reaches shader");
+        int before = material.uploads;
+        buffer.SetCarry(31, new Vector3(0.3f, 0, 2), 5);
+        Assert(buffer.Upload(material), "carry-only frame updates");
+        Assert(material.uploads == before + 1, "carry-only frame submits one uniform array");
+        Vector4 live = material.arrays[Shader.PropertyToID("_LeafCarry")][31];
+        Near(new Vector3(live.x, live.y, live.z), new Vector3(0.3f, 0, 2f), 0f, "integrated carry reaches shader");
+        Near(live.w, 5, 0, "local leaf age reaches shader");
         buffer.Clear(31);
         buffer.Upload(material);
         Near(material.arrays[Shader.PropertyToID("_LeafContact")][31].w, 0, 0, "clear deactivates slot");
@@ -144,6 +148,35 @@ internal static class LeafMotionTests
         Assert(buffer.Set(0, in flight, 0), "zero normal gets finite fallback");
         buffer.Upload(material);
         Near(material.arrays[Shader.PropertyToID("_LeafLaunch")][0].y, 1, 0, "normal fallback is unit up");
+    }
+
+    private static void TestLiveCarry()
+    {
+        var flight = Sample();
+        flight.terminalVelocity.x = flight.terminalVelocity.z = 0f;
+        var carry = new AarisLeafMotion.Carry();
+        Vector3 wind = new Vector3(1.35f, 0, 0);
+        for (int i = 0; i < 120; i++) AarisLeafMotion.Advect(ref carry, wind, flight.drag, 1f / 60f);
+        Assert(carry.offset.x > 2.10f, "two seconds of eastward carry");
+        Near(carry.offset.z, 0, 0, "eastward wind leaves Z unchanged");
+        Vector3 beforeTurn = carry.offset;
+        Vector3 velocity = carry.velocity;
+        wind = new Vector3(0, 0, -1.35f);
+        AarisLeafMotion.Advect(ref carry, wind, flight.drag, 0);
+        Near(carry.offset, beforeTurn, 0, "retarget keeps position");
+        Near(carry.velocity, velocity, 0, "retarget keeps velocity");
+        for (int i = 0; i < 120; i++) AarisLeafMotion.Advect(ref carry, wind, flight.drag, 1f / 60f);
+        Assert(carry.offset.z < -2.10f && carry.velocity.z < -1.34f, "live arc follows new wind heading");
+        Assert(carry.offset.x > beforeTurn.x && carry.velocity.x < 0.005f,
+            "old velocity decays instead of teleporting");
+        var slowerFrames = new AarisLeafMotion.Carry();
+        for (int i = 0; i < 60; i++) AarisLeafMotion.Advect(ref slowerFrames, new Vector3(1.35f, 0, 0), flight.drag, 1f / 30f);
+        for (int i = 0; i < 60; i++) AarisLeafMotion.Advect(ref slowerFrames, wind, flight.drag, 1f / 30f);
+        Near(carry.offset, slowerFrames.offset, 0.00003f, "30 and 60 Hz drag integration");
+        AarisLeafMotion.Advect(ref carry, wind, flight.drag, AarisLandscapeWind.SafeStep(1f));
+        AarisLeafMotion.Advect(ref carry, new Vector3(float.NaN, 0, 0), flight.drag, 1f / 30f);
+        Assert(AarisLeafMotion.Finite(carry.offset) && AarisLeafMotion.Finite(carry.velocity), "hitch and invalid wind remain finite");
+        Assert(flight.size >= 0.12f && flight.size <= 0.20f, "leaf stays within realistic scale");
     }
 
     private static string F(float value) => value.ToString("R", CultureInfo.InvariantCulture);
@@ -173,7 +206,9 @@ internal static class LeafMotionTests
         TestReleaseAndContact();
         TestBoundsAndEnvelope();
         TestBufferAndInvalidInput();
+        TestLiveCarry();
         FoliageReactionTests.Run();
+        LivingWindTests.Run();
         Console.WriteLine("AARIS_LEAF_MOTION_CS_PASS assertions=" + checks);
         return 0;
     }

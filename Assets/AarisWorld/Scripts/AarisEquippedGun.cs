@@ -1216,16 +1216,17 @@ namespace Aaris.MapReview
                     TriggerImpactParticles(impactPoint, impactNormal);
                     impactSoundEmitted = true;
                 }
-                if (targetFound)
+                // Round-level cosmetics use only the path before the first
+                // resolved collider or streamed cover. Pellets share admission.
+                if (!foliageHitEmitted)
                 {
-                    // Once per real round, after muzzle and streamed-cover
-                    // resolution. A shotgun does not shed leaves per pellet.
-                    if (!foliageHitEmitted)
-                        foliageHitEmitted = AarisFallingLeaves.BulletHit(target.collider,
-                            target.point, distance > 0.025f ? path / distance : look);
-                    ApplyDamage(target.collider, spec.damage, owner, target.point,
-                        spec.headshotMultiplier);
+                    foliageHitEmitted = targetFound && AarisFallingLeaves.BulletHit(target.collider,
+                        target.point, distance > 0.025f ? path / distance : look);
+                    if (!foliageHitEmitted && !muzzleBlocked && pellet == 0)
+                        foliageHitEmitted = AarisFallingLeaves.BulletPath(muzzle, impactPoint);
                 }
+                if (targetFound)
+                    ApplyDamage(target.collider, spec.damage, owner, target.point, spec.headshotMultiplier);
             }
             float recoilMultiplier = cachedActions != null
                 ? cachedActions.WeaponRecoilMultiplier : 1f;

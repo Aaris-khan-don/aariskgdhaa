@@ -33,7 +33,7 @@ struct SpeedTreeVertexInput
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
-#if !defined(EFFECT_BILLBOARD)
+#if defined(ENABLE_WIND) && !defined(_WINDQUALITY_NONE)
     #include "AarisFoliageShock.hlsl"
 #endif
 
@@ -112,38 +112,38 @@ struct SpeedTreeFragmentInput
 #endif
 };
 
-#if defined(ENABLE_WIND) && !defined(_WINDQUALITY_NONE) && !defined(EFFECT_BILLBOARD)
+#if defined(ENABLE_WIND) && !defined(_WINDQUALITY_NONE)
 #include "AarisGrassPhase.hlsl"
 
-// Match the Fast/Fastest foliage and bark poses at every 3D LOD. The
-// native wind data supplies magnitude and inverse height, not the clock.
-// A bounded quadratic shear replaces GlobalWind's pow/length/normalization
-// on these mobile variants. Lower trunks and roots do not slide.
+// All normal-quality LODs deform the same neutral axis. Shorten its
+// vertical projection by the integral of half the squared slope so the
+// curve keeps its length to second order. Cross-sections tilt with the axis.
 void AarisCoherentTreeSway(inout SpeedTreeVertexInput input, inout float3 positionOS,
-    float3 windOS, float gust, float fade)
+    float3 windOS, float height01, float gust, float phase, float strength)
 {
     float inverseHeight = _ST_WindGlobal.z;
-    UNITY_BRANCH if (inverseHeight <= 0.00001 || fade <= 0.0)
+    float h = saturate((height01 - 0.15) * (1.0 / 0.85));
+    UNITY_BRANCH if (inverseHeight <= 0.00001 || strength <= 0.0 || h <= 0.0)
         return;
 
-    float heightWeight = saturate((positionOS.y * inverseHeight - 0.10) * 1.111111);
-    float heightSquared = heightWeight * heightWeight;
-    float adherence = clamp(_ST_WindBranchAdherences.x, -0.009, 0.009);
-    float travel = min(abs(_ST_WindGlobal.y) * inverseHeight, 0.025);
-    float sway = (adherence + travel * (0.12 + 0.88 * gust)) * fade;
-    float bend = heightSquared * heightWeight * (4.0 - 3.0 * heightWeight);
-    positionOS.xz += windOS.xz * (sway * bend / inverseHeight);
+    float h2 = h * h;
+    float localWave = AarisSmoothWindWave(phase - h * 0.16);
+    float sway = strength * (0.0035 + 0.022 * gust + 0.003 * localWave);
+    float2 heading = windOS.xz;
+    heading += float2(-heading.y, heading.x) * (0.18 * (2.0 * localWave - 1.0));
+    float2 slope = heading * (sway * (12.0 / 0.85) * h2 * (1.0 - h));
+    float shrink = dot(heading, heading) * (72.0 / 0.85) * sway * sway *
+        (h2 * h2 * h) * (0.2 - h / 3.0 + h2 / 7.0) / inverseHeight;
+    positionOS.y -= shrink + dot(positionOS.xz, slope);
+    positionOS.xz += heading * (sway * h2 * h * (4.0 - 3.0 * h) / inverseHeight);
 
-    // Analytic slope of the same shear. Shift the lighting basis with the
-    // heavy branch and trunk as well as with the small leaf hinge.
-    float2 slope = windOS.xz * (13.333333 * heightSquared * (1.0 - heightWeight) * sway);
-    input.normal.y -= dot(input.normal.xz, slope);
+    input.normal += float3(slope.x * input.normal.y, -dot(input.normal.xz, slope), slope.y * input.normal.y);
     #if defined(EFFECT_BUMP)
-        input.tangent.xz += input.tangent.y * slope;
+        input.tangent.xyz += float3(slope.x * input.tangent.y, -dot(input.tangent.xz, slope), slope.y * input.tangent.y);
     #endif
 }
 
-#if defined(_WINDQUALITY_FAST)
+#if defined(_WINDQUALITY_FAST) && !defined(EFFECT_BILLBOARD)
 void AarisFastLeafWind(inout SpeedTreeVertexInput input, inout float3 positionOS,
     float3 anchorOS, float3 windOS, bool leafTwo, float distanceSq, float gust,
     float leafCycle, float fieldPhase)
@@ -162,7 +162,7 @@ void AarisFastLeafWind(inout SpeedTreeVertexInput input, inout float3 positionOS
     // Use the existing gust to gently vary the flutter speed, without another
     // wave, texture read or time state. The derivative stays bounded even at 30fps.
     float leafPhase = leafCycle + dot(anchorOS, float3(0.31, 0.57, 0.41))
-        + fieldPhase * 1.618 + (leafTwo ? 0.37 : 0.0) + 0.16 * gust;
+        + fieldPhase * 1.618 + (leafTwo ? 0.37 : 0.0) - 0.24 * saturate(anchorOS.y * _ST_WindGlobal.z);
     float flutter = 2.0 * AarisSmoothWindWave(leafPhase) - 1.0;
     // A signed mid-slope shoulder comes from the same wave. It is zero at
     // extrema and centre, adding organic acceleration without another wave.
@@ -241,108 +241,90 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
     }
 #endif
 
-    // Combat uses every native 3D pass, even with ordinary wind disabled or
-    // beyond a wind-quality early return. Existing SpeedTree channels stay intact.
-    #if !defined(EFFECT_BILLBOARD)
-        AarisApplyFoliageShock(input);
-    #endif
-
-    // wind
     #if defined(ENABLE_WIND) && !defined(_WINDQUALITY_NONE)
-        float windEnabled = dot(_ST_WindVector.xyz, _ST_WindVector.xyz) > 0.0f ? 1.0f : 0.0f;
-        if (windEnabled > 0)
+        float height01 = input.vertex.y * _ST_WindGlobal.z;
+        AarisApplyFoliageShock(input, height01);
+
+        float3 windWS = _AarisLandscapeWindClock.w > 0.0 ? _WindDir.xyz : _ST_WindVector.xyz;
+        float windStrength = _AarisLandscapeWindClock.w == 0.0 ? 1.0 : min(_AarisLandscapeWindClock.z, 1.35);
+        if (windStrength > 0.0 && dot(windWS, windWS) > 0.0000001 && height01 > 0.15)
         {
             float3 treePos = float3(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[1].w, UNITY_MATRIX_M[2].w);
-            #if !defined(EFFECT_BILLBOARD) && !defined(_WINDQUALITY_BETTER) && !defined(_WINDQUALITY_BEST) && !defined(_WINDQUALITY_PALM)
-                // Uniform per instance: beyond the smooth sway band there is
-                // no vertex wind work at all. Leaf facing and mesh LOD were
-                // already evaluated above, independently of the wind.
-                float3 cameraOffset = treePos - GetCameraPositionWS();
-                float distanceSq = dot(cameraOffset, cameraOffset);
-                #if defined(SHADER_API_MOBILE)
-                    const float fullSwayDistanceSq = 60.0 * 60.0;
-                    const float endSwayDistanceSq = 85.0 * 85.0;
-                #else
-                    const float fullSwayDistanceSq = 85.0 * 85.0;
-                    const float endSwayDistanceSq = 150.0 * 150.0;
-                #endif
-                UNITY_BRANCH if (distanceSq >= endSwayDistanceSq || _AarisLandscapeWindClock.w < 0.0)
-                    return;
-                float timeSeconds = _Time.y;
-                float fieldPhase = AarisLandscapePhase(treePos.xz);
-                float gust = AarisLandscapeGust(fieldPhase, AarisLandscapeTravel(timeSeconds));
-            #endif
-
-            float3 rotatedWindVector = mul(_ST_WindVector.xyz, (float3x3)UNITY_MATRIX_M);
-            float windLengthSq = dot(rotatedWindVector, rotatedWindVector);
-            if (windLengthSq < 1e-10)
+            float3 rotatedWindVector = mul(windWS, (float3x3)UNITY_MATRIX_M);
+            float windLengthSq = dot(rotatedWindVector.xz, rotatedWindVector.xz);
+            if (windLengthSq > 0.0000001)
             {
-                // sanity check that wind data is available
-                return;
-            }
-            rotatedWindVector *= rsqrt(windLengthSq);
+                rotatedWindVector = float3(rotatedWindVector.x, 0.0, rotatedWindVector.z) * rsqrt(windLengthSq);
+                float3 windyPosition = input.vertex.xyz;
 
-            float3 windyPosition = input.vertex.xyz;
-
-            #ifndef EFFECT_BILLBOARD
-
-                #if defined(_WINDQUALITY_FAST) || defined(_WINDQUALITY_BETTER) || defined(_WINDQUALITY_BEST)
-                    if (geometryType > GEOM_TYPE_FROND)
-                    {
-                        float3 anchor = float3(input.texcoord1.zw, input.texcoord2.w);
-                    #if defined(_WINDQUALITY_FAST)
-                        float leafCycle = _AarisLandscapeWindClock.w > 0.0 ?
-                            _AarisLandscapeWindClock.z : frac(timeSeconds * 0.72);
-                        AarisFastLeafWind(input, windyPosition, anchor, rotatedWindVector, leafTwo,
-                            distanceSq, 0.10 + 0.90 * gust, leafCycle, fieldPhase);
+                #if !defined(_WINDQUALITY_BETTER) && !defined(_WINDQUALITY_BEST) && !defined(_WINDQUALITY_PALM)
+                    float3 cameraOffset = treePos - GetCameraPositionWS();
+                    float distanceSq = dot(cameraOffset, cameraOffset);
+                    #if defined(SHADER_API_MOBILE)
+                        const float fullSwayDistanceSq = 60.0 * 60.0;
+                        const float endSwayDistanceSq = 85.0 * 85.0;
                     #else
-                        #ifdef _WINDQUALITY_BEST
-                            bool bBestWind = true;
-                        #else
-                            bool bBestWind = false;
-                        #endif
-                        float leafWindTrigOffset = anchor.x + anchor.y;
-                        windyPosition = anchor + LeafWind(bBestWind, leafTwo, windyPosition - anchor,
-                            input.normal, input.texcoord3.x, float3(0,0,0), input.texcoord3.y,
-                            input.texcoord3.z, leafWindTrigOffset, rotatedWindVector);
+                        const float fullSwayDistanceSq = 85.0 * 85.0;
+                        const float endSwayDistanceSq = 150.0 * 150.0;
                     #endif
-                    }
-                #endif
-
-                // frond wind
-                bool bPalmWind = false;
-                #ifdef _WINDQUALITY_PALM
-                    bPalmWind = true;
-                    if (geometryType == GEOM_TYPE_FROND)
+                    if (distanceSq < endSwayDistanceSq)
                     {
-                        windyPosition = RippleFrond(windyPosition, input.normal, input.texcoord.x, input.texcoord.y, input.texcoord3.x, input.texcoord3.y, input.texcoord3.z);
+                        float gust = AarisLandscapeGust(treePos.xz, _Time.y);
+                        float fieldPhase = AarisLandscapePhase(treePos.xz);
+                        float cycle = _AarisLandscapeWindClock.w > 0.0 ?
+                            _AarisLandscapeWindClock.x : frac(_Time.y * 0.21);
+                        float swayFade = AarisWindDistanceFade(distanceSq, fullSwayDistanceSq, endSwayDistanceSq);
+                        #if defined(_WINDQUALITY_FAST) && !defined(EFFECT_BILLBOARD)
+                            if (geometryType > GEOM_TYPE_FROND)
+                            {
+                                float3 anchor = float3(input.texcoord1.zw, input.texcoord2.w);
+                                float leafCycle = _AarisLandscapeWindClock.w > 0.0 ?
+                                    _AarisLandscapeWindClock.y : frac(_Time.y * 0.72);
+                                AarisFastLeafWind(input, windyPosition, anchor, rotatedWindVector, leafTwo,
+                                    distanceSq, (0.10 + 0.90 * gust) * min(windStrength, 1.0),
+                                    leafCycle, fieldPhase);
+                            }
+                        #endif
+                        AarisCoherentTreeSway(input, windyPosition, rotatedWindVector, height01,
+                            gust, cycle + fieldPhase * 0.23, windStrength * swayFade);
                     }
+                #else
+                    #if !defined(EFFECT_BILLBOARD)
+                        #if defined(_WINDQUALITY_BETTER) || defined(_WINDQUALITY_BEST)
+                            if (geometryType > GEOM_TYPE_FROND)
+                            {
+                                float3 anchor = float3(input.texcoord1.zw, input.texcoord2.w);
+                                #if defined(_WINDQUALITY_BEST)
+                                    const bool bestWind = true;
+                                #else
+                                    const bool bestWind = false;
+                                #endif
+                                windyPosition = anchor + LeafWind(bestWind, leafTwo, windyPosition - anchor,
+                                    input.normal, input.texcoord3.x, float3(0,0,0), input.texcoord3.y,
+                                    input.texcoord3.z, anchor.x + anchor.y, rotatedWindVector);
+                            }
+                            const bool palmWind = false;
+                        #else
+                            const bool palmWind = true;
+                            if (geometryType == GEOM_TYPE_FROND)
+                                windyPosition = RippleFrond(windyPosition, input.normal, input.texcoord.x,
+                                    input.texcoord.y, input.texcoord3.x, input.texcoord3.y, input.texcoord3.z);
+                        #endif
+                        float3 branchAnchor = mul(_ST_WindBranchAnchor.xyz, (float3x3)UNITY_MATRIX_M);
+                        branchAnchor *= rsqrt(max(dot(branchAnchor, branchAnchor), 0.0000001)) * _ST_WindBranchAnchor.w;
+                        windyPosition = BranchWind(palmWind, windyPosition, treePos,
+                            float4(input.texcoord.zw, 0, 0), rotatedWindVector, branchAnchor);
+                    #endif
+                    float globalWindTime = _ST_WindGlobal.x;
+                    #if defined(EFFECT_BILLBOARD) && defined(UNITY_INSTANCING_ENABLED)
+                        globalWindTime += UNITY_ACCESS_INSTANCED_PROP(STWind, _GlobalWindTime);
+                    #endif
+                    windyPosition = GlobalWind(windyPosition, treePos, true, rotatedWindVector, globalWindTime);
+                    float rootFade = smoothstep(0.15, 0.26, height01);
+                    windyPosition = lerp(input.vertex.xyz, windyPosition, rootFade);
                 #endif
-
-                // branch wind (applies to all 3D geometry)
-                #if defined(_WINDQUALITY_BETTER) || defined(_WINDQUALITY_BEST) || defined(_WINDQUALITY_PALM)
-                    float3 rotatedBranchAnchor = normalize(mul(_ST_WindBranchAnchor.xyz, (float3x3)UNITY_MATRIX_M)) * _ST_WindBranchAnchor.w;
-                    windyPosition = BranchWind(bPalmWind, windyPosition, treePos, float4(input.texcoord.zw, 0, 0), rotatedWindVector, rotatedBranchAnchor);
-                #endif
-
-            #endif // !EFFECT_BILLBOARD
-
-            // Fastest and Fast share a cheap continuous canopy pose, so
-            // bark, cap and leaves stay together as their mesh LOD changes.
-            #if !defined(EFFECT_BILLBOARD) && !defined(_WINDQUALITY_BETTER) && !defined(_WINDQUALITY_BEST) && !defined(_WINDQUALITY_PALM)
-                // Bound vertex wind by camera distance. SpeedTree's separate
-                // screen-height LOD thresholds also depend on FOV and tree size.
-                float swayFade = AarisWindDistanceFade(distanceSq, fullSwayDistanceSq, endSwayDistanceSq);
-                AarisCoherentTreeSway(input, windyPosition, rotatedWindVector, gust, swayFade);
-            #else
-                // Preserve Unity's authored high-quality and billboard path.
-                float globalWindTime = _ST_WindGlobal.x;
-                #if defined(EFFECT_BILLBOARD) && defined(UNITY_INSTANCING_ENABLED)
-                    globalWindTime += UNITY_ACCESS_INSTANCED_PROP(STWind, _GlobalWindTime);
-                #endif
-                windyPosition = GlobalWind(windyPosition, treePos, true, rotatedWindVector, globalWindTime);
-            #endif
-            input.vertex.xyz = windyPosition;
+                input.vertex.xyz = windyPosition;
+            }
         }
     #endif
 

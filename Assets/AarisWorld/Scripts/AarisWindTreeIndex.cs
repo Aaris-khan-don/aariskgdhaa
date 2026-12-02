@@ -94,7 +94,8 @@ namespace Aaris.MapReview
                     // SpeedTree vertex shader. Only attenuation uses height.
                     float gust = wind.Sample(position);
                     float spread = data[record + 11] * (1f / 255f);
-                    float voice = gust * weight * weight * spread;
+                    float energy = Mathf.Min(wind.Strength, 1.35f) * (0.09f + 0.91f * gust);
+                    float voice = energy * weight * weight * spread;
                     weightedPosition += position * voice;
                     sum += voice;
                     loudest = Mathf.Max(loudest, voice);

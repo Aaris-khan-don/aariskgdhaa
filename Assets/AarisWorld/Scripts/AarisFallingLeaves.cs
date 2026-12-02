@@ -14,16 +14,18 @@ namespace Aaris.MapReview
         private const int CandidateCapacity = 64;
         private const int HistoryCapacity = 64;
         private const int MaximumPlansPerFrame = 2;
-        private const int MaximumQueriesPerFrame = 3;
-        private const int PathSteps = 32;
+        private const int MaximumQueriesPerFrame = 2;
         private const int MaximumPhysicsQueriesPerFrame = 40;
         private const float NaturalRadius = 28f;
         private const float VisibleDistance = 42f;
         private const float ContactClearance = 0.025f;
+        private const float FlightLookahead = 0.20f;
+        private const int CombatReserve = 8;
         private const int WorldMask = Physics.DefaultRaycastLayers & ~(1 << 8);
         private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
+        private static readonly int LeafSlotId = Shader.PropertyToID("_LeafSlot");
 
-        private enum State : byte { Free, Reserved, Airborne, Settling, Resting }
+        private enum State : byte { Free, Reserved, Airborne, Resting }
         private enum Cause : byte { Wind, Blast, Recoil, Bullet }
 
         private struct Slot
@@ -32,11 +34,12 @@ namespace Aaris.MapReview
             internal Cause cause;
             internal int anchorId, treeId;
             internal uint seed;
-            internal double due, releasedAt, blastStartedAt;
+            internal double due, deadline;
             internal Vector3 blast, impulse;
-            internal float radius, intensity;
+            internal float radius, intensity, age, checkedUntil;
             internal AarisLeafMotion.Flight flight;
-            internal Bounds bounds;
+            internal AarisLeafMotion.Carry carry;
+            internal Vector3 flow, position;
         }
 
         private struct TreeHistory
@@ -70,13 +73,16 @@ namespace Aaris.MapReview
         private Mesh poolMesh;
         private Material material;
         private Shader treeShader;
-        private MeshRenderer poolRenderer;
+        private readonly MeshRenderer[] cards = new MeshRenderer[Capacity];
+        private readonly Transform[] cardTransforms = new Transform[Capacity];
+        private readonly Vector3[] renderedCenters = new Vector3[Capacity];
+        private readonly bool[] rendered = new bool[Capacity];
         private Camera view;
         private Coroutine loading;
         private int groundCount, admissionFrame = -1, queryCount, blastCount, physicsQueriesThisFrame;
         private uint sequence = 1, naturalScan;
-        private double epoch, cameraSearchAt, naturalCheckAt, calmAt, bulletAfter, rustleAfter;
-        private bool ready, unavailable, suspended, boundsDirty, exhaustedPhysicsBudget;
+        private double lastStepAt, cameraSearchAt, naturalCheckAt, calmAt, bulletAfter, bulletScanAfter, rustleAfter;
+        private bool ready, unavailable, suspended, exhaustedPhysicsBudget;
 
         internal static AarisFallingLeaves Active { get; private set; }
 
@@ -114,8 +120,8 @@ namespace Aaris.MapReview
         {
             if (Active != null && Active != this) { enabled = false; return; }
             Active = this;
-            epoch = Time.timeAsDouble;
-            ScheduleWeather(epoch);
+            lastStepAt = AarisFoliageReactions.Now;
+            ScheduleWeather(lastStepAt);
         }
 
         private void OnEnable()
@@ -150,30 +156,24 @@ namespace Aaris.MapReview
             if (sources == null) { MarkUnavailable(); yield break; }
             yield return null;
 
+            // The authored resource carries the atlas and keeps the
+            // instancing variant discoverable during player shader stripping.
             request = null;
             while (isActiveAndEnabled && request == null)
             {
-                request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<Texture2D>(
-                    "Foliage/leaf_atlas");
+                request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<Material>(
+                    "Foliage/falling_leaf_instanced");
                 if (request == null) yield return null;
             }
             if (!isActiveAndEnabled) yield break;
             yield return request;
-            Texture2D atlas = request.asset as Texture2D;
-            if (atlas == null) { MarkUnavailable(); yield break; }
-            yield return null;
-
-            request = null;
-            while (isActiveAndEnabled && request == null)
+            Material template = request.asset as Material;
+            if (template == null || !template.enableInstancing || !template.shader.isSupported ||
+                !SystemInfo.supportsInstancing || template.GetTexture(BaseMapId) == null)
             {
-                request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<Shader>(
-                    "Shaders/AarisFallingLeaves");
-                if (request == null) yield return null;
+                MarkUnavailable();
+                yield break;
             }
-            if (!isActiveAndEnabled) yield break;
-            yield return request;
-            Shader shader = request.asset as Shader;
-            if (shader == null || !shader.isSupported) { MarkUnavailable(); yield break; }
             while (isActiveAndEnabled && !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
                 yield return null;
             if (!isActiveAndEnabled) yield break;
@@ -181,9 +181,9 @@ namespace Aaris.MapReview
             CacheGroundTiles();
             if (groundCount == 0) { MarkUnavailable(); yield break; }
             treeShader = Shader.Find("Aaris/Nature/SpeedTree8Mobile");
-            BuildPool(shader, atlas);
-            epoch = Time.timeAsDouble;
-            ScheduleWeather(epoch);
+            BuildPool(template);
+            lastStepAt = AarisFoliageReactions.Now;
+            ScheduleWeather(lastStepAt);
             ready = true;
             loading = null;
         }
@@ -217,48 +217,40 @@ namespace Aaris.MapReview
             }
         }
 
-        private void BuildPool(Shader shader, Texture2D atlas)
+        private void BuildPool(Material template)
         {
-            var vertices = new Vector3[Capacity * 4];
-            var uv = new Vector2[vertices.Length];
-            var ids = new Vector2[vertices.Length];
-            var triangles = new int[Capacity * 6];
+            poolMesh = new Mesh { name = "Aaris Instanced Leaf Card" };
+            poolMesh.vertices = new[]
+            {
+                new Vector3(-0.5f, -0.5f), new Vector3(-0.5f, 0.5f),
+                new Vector3(0.5f, 0.5f), new Vector3(0.5f, -0.5f)
+            };
+            poolMesh.uv = new[] { Vector2.zero, Vector2.up, Vector2.one, Vector2.right };
+            poolMesh.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+            poolMesh.bounds = new Bounds(Vector3.zero, Vector3.one * 0.7f);
+            poolMesh.UploadMeshData(true);
+            material = new Material(template) { name = "Aaris Falling Leaves Runtime" };
+            var properties = new MaterialPropertyBlock();
             for (int i = 0; i < Capacity; i++)
             {
-                int v = i * 4, t = i * 6;
-                vertices[v] = new Vector3(-0.5f, -0.5f, 0f);
-                vertices[v + 1] = new Vector3(-0.5f, 0.5f, 0f);
-                vertices[v + 2] = new Vector3(0.5f, 0.5f, 0f);
-                vertices[v + 3] = new Vector3(0.5f, -0.5f, 0f);
-                uv[v] = Vector2.zero; uv[v + 1] = Vector2.up;
-                uv[v + 2] = Vector2.one; uv[v + 3] = Vector2.right;
-                for (int j = 0; j < 4; j++) ids[v + j] = new Vector2(i, 0f);
-                triangles[t] = v; triangles[t + 1] = v + 1; triangles[t + 2] = v + 2;
-                triangles[t + 3] = v; triangles[t + 4] = v + 2; triangles[t + 5] = v + 3;
+                var card = new GameObject("Aaris Leaf Card " + i) { layer = gameObject.layer };
+                Transform cardTransform = card.transform;
+                cardTransform.SetParent(transform, false);
+                card.AddComponent<MeshFilter>().sharedMesh = poolMesh;
+                MeshRenderer renderer = card.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                properties.SetFloat(LeafSlotId, i);
+                renderer.SetPropertyBlock(properties);
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                renderer.receiveShadows = true;
+                renderer.lightProbeUsage = LightProbeUsage.Off;
+                renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                renderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+                renderer.enabled = false;
+                cards[i] = renderer;
+                cardTransforms[i] = cardTransform;
             }
-            poolMesh = new Mesh { name = "Aaris 32 Shared Leaf Cards" };
-            poolMesh.vertices = vertices; poolMesh.uv = uv; poolMesh.uv2 = ids;
-            poolMesh.triangles = triangles;
-            poolMesh.bounds = new Bounds(Vector3.zero, Vector3.one);
-            poolMesh.UploadMeshData(true);
-            GetOrAdd<MeshFilter>().sharedMesh = poolMesh;
-            poolRenderer = GetOrAdd<MeshRenderer>();
-            material = new Material(shader) { name = "Aaris Falling Leaves Runtime" };
-            material.SetTexture(BaseMapId, atlas);
-            poolRenderer.sharedMaterial = material;
-            poolRenderer.shadowCastingMode = ShadowCastingMode.Off;
-            poolRenderer.receiveShadows = true;
-            poolRenderer.lightProbeUsage = LightProbeUsage.Off;
-            poolRenderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
-            poolRenderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
-            poolRenderer.enabled = false;
-            gpu.Upload(material); // establish all eight arrays at the final capacity
-        }
-
-        private T GetOrAdd<T>() where T : Component
-        {
-            T component = GetComponent<T>();
-            return component != null ? component : gameObject.AddComponent<T>();
+            gpu.Upload(material);
         }
 
         private bool CanAdmit => ready && isActiveAndEnabled && !suspended &&
@@ -298,72 +290,82 @@ namespace Aaris.MapReview
 
         private void Update()
         {
-            if (!CanAdmit) return;
+            if (!ready) return;
             BeginFrame();
-            double now = Time.timeAsDouble;
+            double now = AarisFoliageReactions.Now;
+            float dt = AarisLandscapeWind.SafeStep((float)(now - lastStepAt));
+            lastStepAt = now;
             CameraReady(now);
-            float relative = (float)(now - epoch);
-            if (relative >= 1024f)
-            {
-                epoch += relative;
-                gpu.Rebase(relative);
-                relative = (float)(now - epoch);
-            }
 
-            int planned = 0;
-            bool plannerAdmitted = false, attemptedAdmission = false;
-            bool live = false;
+            if (CanAdmit)
+            {
+                // Keep active paths moving before spending the shared physics
+                // budget on new leaves. Staggering releases also staggers casts.
+                for (int i = 0; i < Capacity; i++)
+                    if (slots[i].state >= State.Airborne) StepLeaf(i, dt);
+                ReleaseDue(now);
+                if (view != null && now >= naturalCheckAt && queryCount < MaximumQueriesPerFrame)
+                {
+                    naturalCheckAt = now + 0.35d;
+                    ScheduleNatural(now);
+                }
+            }
+            DrawLeaves();
+        }
+
+        private void ReleaseDue(double now)
+        {
+            for (int i = 0; i < Capacity; i++)
+                if (slots[i].state == State.Reserved && now > slots[i].deadline) Free(i, true);
+
+            for (int planned = 0; planned < MaximumPlansPerFrame; planned++)
+            {
+                int next = -1;
+                for (int i = 0; i < Capacity; i++)
+                {
+                    ref Slot slot = ref slots[i];
+                    if (slot.state != State.Reserved || now < slot.due) continue;
+                    if (next < 0 || ReleasePriority(slot.cause) < ReleasePriority(slots[next].cause) ||
+                        ReleasePriority(slot.cause) == ReleasePriority(slots[next].cause) &&
+                        slot.due < slots[next].due)
+                        next = i;
+                }
+                if (next < 0 || physicsQueriesThisFrame >= MaximumPhysicsQueriesPerFrame ||
+                    (planned == 0 && !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())) return;
+                if (!Release(next, now))
+                {
+                    if (exhaustedPhysicsBudget) return;
+                    Free(next, true);
+                }
+            }
+        }
+
+        private static int ReleasePriority(Cause cause) =>
+            cause == Cause.Blast ? 0 : cause == Cause.Recoil ? 1 : cause == Cause.Bullet ? 2 : 3;
+
+        private void DrawLeaves()
+        {
+            gpu.Upload(material);
+            bool hasView = view != null && view.isActiveAndEnabled;
             for (int i = 0; i < Capacity; i++)
             {
-                ref Slot slot = ref slots[i];
-                if (slot.state == State.Reserved)
+                bool visible = hasView && slots[i].state >= State.Airborne;
+                if (visible && (!rendered[i] || !renderedCenters[i].Equals(slots[i].position)))
                 {
-                    if (now < slot.due) continue;
-                    double allowedLateness = slot.cause == Cause.Wind ? 0.45d : 0.75d;
-                    if (now - slot.due > allowedLateness) { Free(i, true); continue; }
-                    if (planned >= MaximumPlansPerFrame ||
-                        physicsQueriesThisFrame >= MaximumPhysicsQueriesPerFrame) continue;
-                    if (!attemptedAdmission)
-                    {
-                        attemptedAdmission = true;
-                        plannerAdmitted = AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild();
-                    }
-                    if (!plannerAdmitted) continue;
-                    planned++; // failures consume the same work budget
-                    if (!Release(i, now))
-                    {
-                        // A shared-frame budget stop retains the reservation;
-                        // retry from the actual release pose next frame. The
-                        // lateness deadline above still prevents a backlog.
-                        if (!exhaustedPhysicsBudget) Free(i, true);
-                        continue;
-                    }
+                    renderedCenters[i] = slots[i].position;
+                    cardTransforms[i].position = slots[i].position;
                 }
-                if (slot.state == State.Free) continue;
-                float age = (float)(now - slot.releasedAt);
-                if (age >= slot.flight.lifetime) { Free(i, false); continue; }
-                slot.state = age < slot.flight.contactTime ? State.Airborne :
-                    age < slot.flight.contactTime + AarisLeafMotion.SettleSeconds ?
-                        State.Settling : State.Resting;
-                live = true;
+                if (rendered[i] == visible) continue;
+                rendered[i] = visible;
+                cards[i].enabled = visible;
             }
-
-            if (view != null && now >= naturalCheckAt && queryCount < MaximumQueriesPerFrame)
-            {
-                naturalCheckAt = now + 0.35d;
-                ScheduleNatural(now);
-            }
-            if (gpu.IsDirty) gpu.Upload(material);
-            if (boundsDirty) UpdateBounds();
-            poolRenderer.enabled = live;
-            if (live) material.SetFloat(AarisLeafMotion.ClockId, relative);
         }
 
         private void ScheduleWeather(double now)
         {
             naturalCheckAt = now + 1.5d;
             calmAt = now + 5d;
-            bulletAfter = rustleAfter = now;
+            bulletAfter = bulletScanAfter = rustleAfter = now;
         }
 
         private int History(int treeId, double now)
@@ -461,12 +463,12 @@ namespace Aaris.MapReview
 
         private void ScheduleExplosion(Vector3 position, float radius, int count)
         {
-            double now = Time.timeAsDouble;
+            double now = AarisFoliageReactions.Now;
             BeginFrame();
-            if (!CameraReady(now) || blastCount >= 2 || queryCount >= MaximumQueriesPerFrame ||
+            if (!CameraReady(now) || blastCount >= AarisFoliageReactions.Capacity ||
                 (view.transform.position - position).sqrMagnitude >
                     (VisibleDistance + radius) * (VisibleDistance + radius)) return;
-            blastCount++; queryCount++;
+            blastCount++;
             int found = sources.Query(position, radius, candidates);
             float total = 0f;
             for (int i = 0; i < found; i++)
@@ -502,13 +504,13 @@ namespace Aaris.MapReview
                 Vector3 direction = (away + side * ((Next(ref seed) - 0.5f) * 0.65f)).normalized;
                 bool recoil = (i & 1) != 0; // reserve both stages before either can fill the pool
                 double arrival = AarisFoliageReactions.TravelDelay(source.root, position);
-                double delay = recoil ? 0.38d + Next(ref seed) * 0.62d : Next(ref seed) * 0.08d;
+                double delay = recoil ? 0.35d + Next(ref seed) * 0.65d : Next(ref seed) * 0.065d;
                 Vector3 impulse = recoil ? Vector3.zero :
                     direction * ((2.5f + 6.5f * proximity) * (0.85f + Next(ref seed) * 0.3f)) +
                     Vector3.up * (0.5f + 1.7f * proximity);
                 bool admitted = Reserve(in source, recoil ? Cause.Recoil : Cause.Blast,
                     now + arrival + delay, Hash((uint)source.id, seed, (uint)i),
-                    position, radius, now, impulse, proximity, now);
+                    position, radius, now + arrival + (recoil ? 1.2d : 0.25d), impulse, proximity, now);
                 if (!admitted)
                 {
                     total -= weights[selected]; weights[selected] = 0f;
@@ -539,7 +541,7 @@ namespace Aaris.MapReview
 
         private bool ScheduleBullet(Collider collider, Vector3 hitPoint, Vector3 direction)
         {
-            double now = Time.timeAsDouble;
+            double now = AarisFoliageReactions.Now;
             BeginFrame();
             if (now < bulletAfter || queryCount >= MaximumQueriesPerFrame || !CameraReady(now) ||
                 (view.transform.position - hitPoint).sqrMagnitude > VisibleDistance * VisibleDistance) return false;
@@ -570,10 +572,59 @@ namespace Aaris.MapReview
                 best = distance; nearest = i;
             }
             if (nearest < 0) return false;
-            AarisLeafSourceIndex.Source selected = candidates[nearest];
+            return ReserveBullet(nearest, count, hitPoint, direction, best <= 9f, now);
+        }
+
+        // A physical trunk hit has its own path above. Baked canopy hinges can
+        // also react to an unobstructed cosmetic ray through noncolliding leaf
+        // cards. This query never participates in damage or impact selection.
+        internal static bool BulletPath(Vector3 start, Vector3 end)
+        {
+            AarisFallingLeaves effect = Active;
+            if (effect == null || !effect.CanAdmit || !AarisLeafMotion.Finite(start) ||
+                !AarisLeafMotion.Finite(end)) return false;
+            return effect.ScheduleCanopyRay(start, end);
+        }
+
+        private bool ScheduleCanopyRay(Vector3 start, Vector3 end)
+        {
+            double now = AarisFoliageReactions.Now;
+            BeginFrame();
+            if (now < bulletAfter || now < bulletScanAfter || queryCount >= MaximumQueriesPerFrame ||
+                !CameraReady(now) || (view.transform.position - start).sqrMagnitude > 36f) return false;
+            Vector3 ray = end - start;
+            float length = ray.magnitude;
+            if (!AarisLeafMotion.Finite(length) || length < 1f) return false;
+            Vector3 direction = ray / length;
+            float span = Mathf.Min(length - 0.10f, VisibleDistance);
+            float half = span * 0.5f;
+            queryCount++;
+            bulletScanAfter = now + 0.10d;
+            int found = sources.Query(start + direction * half, half + 1.65f, candidates);
+            int nearest = -1;
+            float distance = span;
+            for (int i = 0; i < found; i++)
+            {
+                AarisLeafSourceIndex.Source source = candidates[i];
+                if (!Relevant(in source, false) || AnchorBusy(source.id)) continue;
+                Vector3 delta = source.position - start;
+                float along = Vector3.Dot(delta, direction);
+                if (along < 0.5f || along >= distance) continue;
+                float radius = Mathf.Clamp(source.height * 0.049f, 0.7f, 1.65f);
+                if ((delta - direction * along).sqrMagnitude > radius * radius) continue;
+                nearest = i;
+                distance = along;
+            }
+            return nearest >= 0 && ReserveBullet(nearest, found,
+                start + direction * distance, direction, true, now);
+        }
+
+        private bool ReserveBullet(int first, int found, Vector3 hitPoint,
+            Vector3 direction, bool canopy, double now)
+        {
+            AarisLeafSourceIndex.Source selected = candidates[first];
             uint seed = Hash((uint)selected.id, ++sequence, 0x3c87ea57u);
-            // Trunk hits shed from a real canopy hinge, never the bark impact.
-            int wanted = best <= 9f ? 3 : 1;
+            int wanted = canopy ? 2 + (int)(Next(ref seed) * 3f) : 1;
             int admitted = 0;
             for (int i = 0; i < wanted; i++)
             {
@@ -581,22 +632,22 @@ namespace Aaris.MapReview
                 {
                     int next = -1;
                     float nearestDistance = float.PositiveInfinity;
-                    for (int j = 0; j < count; j++)
+                    for (int j = 0; j < found; j++)
                     {
                         AarisLeafSourceIndex.Source candidate = candidates[j];
-                        if (candidate.treeId != selected.treeId || AnchorBusy(candidate.id)) continue;
+                        if (candidate.treeId != selected.treeId || AnchorBusy(candidate.id) ||
+                            !Relevant(in candidate, false)) continue;
                         float distance = (candidate.position - hitPoint).sqrMagnitude;
-                        if (distance < nearestDistance && distance <= 16f)
+                        if (distance < nearestDistance && distance <= 25f)
                         { nearestDistance = distance; next = j; }
                     }
                     if (next < 0) break;
                     selected = candidates[next];
                 }
-                Vector3 impulse = best <= 9f
-                    ? direction * (1.7f + Next(ref seed) * 1.3f) + Vector3.up * 0.45f
-                    : Vector3.zero;
+                Vector3 impulse = canopy ?
+                    direction * (1.7f + Next(ref seed) * 1.3f) + Vector3.up * 0.45f : Vector3.zero;
                 if (Reserve(in selected, Cause.Bullet, now + 0.03d + Next(ref seed) * 0.12d,
-                    seed, Vector3.zero, 0f, 0d, impulse, best <= 9f ? 0.6f : 0.25f, now)) admitted++;
+                    seed, Vector3.zero, 0f, 0d, impulse, canopy ? 0.6f : 0.25f, now)) admitted++;
             }
             if (admitted > 0) bulletAfter = now + 0.18d;
             return admitted > 0;
@@ -613,19 +664,20 @@ namespace Aaris.MapReview
         }
 
         private bool Reserve(in AarisLeafSourceIndex.Source source, Cause cause, double due,
-            uint seed, Vector3 blast, float radius, double blastTime, Vector3 impulse,
+            uint seed, Vector3 blast, float radius, double deadline, Vector3 impulse,
             float intensity, double now)
         {
             if (AnchorBusy(source.id)) return false;
             int history = History(source.treeId, now);
             if (histories[history].reserve < 1f) return false;
-            int index = Acquire(now);
+            int index = Acquire(cause);
             if (index < 0) return false;
             histories[history].reserve -= 1f;
             slots[index] = new Slot
             {
                 state = State.Reserved, cause = cause, anchorId = source.id, treeId = source.treeId,
-                seed = seed, due = due, blast = blast, radius = radius, blastStartedAt = blastTime,
+                seed = seed, due = due, blast = blast, radius = radius,
+                deadline = deadline > 0d ? deadline : due + 0.45d,
                 impulse = impulse, intensity = Mathf.Clamp01(intensity)
             };
             return true;
@@ -638,24 +690,12 @@ namespace Aaris.MapReview
             return false;
         }
 
-        private int Acquire(double now)
+        private int Acquire(Cause cause)
         {
-            int recyclable = -1;
-            for (int i = 0; i < Capacity; i++)
-            {
-                ref Slot slot = ref slots[i];
-                if (slot.state == State.Free) return i;
-                if (slot.state == State.Reserved) continue;
-                double age = now - slot.releasedAt;
-                if (age >= slot.flight.lifetime) { Free(i, false); return i; }
-                if (slot.state != State.Resting || age < slot.flight.contactTime + 0.5f) continue;
-                bool faded = slot.flight.lifetime - age <= 0.35d;
-                bool hidden = view != null && Vector3.Dot(view.transform.forward,
-                    slot.flight.contactPosition - view.transform.position) < 0f;
-                if (faded || hidden) recyclable = i;
-            }
-            if (recyclable >= 0) Free(recyclable, false);
-            return recyclable;
+            int last = cause == Cause.Blast || cause == Cause.Recoil ? Capacity : Capacity - CombatReserve;
+            for (int i = 0; i < last; i++)
+                if (slots[i].state == State.Free) return i;
+            return -1;
         }
 
         private bool Release(int index, double now)
@@ -666,38 +706,129 @@ namespace Aaris.MapReview
                 source.treeId != slot.treeId || !Relevant(in source, false)) return false;
             AarisFoliageReactions.CurrentMotion(source.position, source.root, source.height,
                 out Vector3 origin, out Vector3 branchVelocity);
-            if (slot.radius > 0f && !Exposed(slot.blast, origin)) return false;
             uint seed = slot.seed;
             AarisLandscapeWind wind = AarisLandscapeWind.Active;
-            Vector3 terminal = wind != null ? wind.CarryVelocity(source.position) : Vector3.zero;
-            Vector2 horizontal = Vector2.ClampMagnitude(new Vector2(terminal.x, terminal.z), 1.65f);
-            terminal = new Vector3(horizontal.x, -(1.1f + Next(ref seed) * 0.45f), horizontal.y);
+            Vector3 terminal = new Vector3(0f, -(1.1f + Next(ref seed) * 0.45f), 0f);
             Vector3 initial = branchVelocity + slot.impulse;
-            if (slot.cause == Cause.Wind && wind != null)
+            if (wind != null)
             {
-                // Native Terrain SpeedTree's per-instance constants are not
-                // available on the CPU. Emerge within the authored canopy with
-                // gentle inherited carry; do not invent an exact hinge pose.
-                initial += wind.Direction * (0.12f + wind.Sample(source.root) * 0.22f);
+                // The bake retains the native tree root/height. Match its
+                // common sway axis without depending on a leaf-facing card.
+                origin += wind.CanopyDisplacement(source.position, source.root, source.height);
+                if (slot.cause == Cause.Wind)
+                    initial += wind.Direction * (0.12f + wind.Sample(source.root) * 0.22f);
             }
+            if (slot.radius > 0f && !Exposed(slot.blast, origin)) return false;
             initial += new Vector3((Next(ref seed) - 0.5f) * 0.16f, -0.03f,
                 (Next(ref seed) - 0.5f) * 0.16f);
-            AarisLeafMotion.Flight flight = AarisLeafMotion.Create(origin, initial, terminal,
-                source.normal, source.uvRect, seed);
-            if (!PlanContact(ref flight)) return false;
-            flight.lifetime = flight.contactTime + 2.2f + Next(ref seed) * 1.2f;
-            if (!gpu.Set(index, in flight, (float)(now - epoch))) return false;
-            slot.flight = flight;
-            slot.bounds = AarisLeafMotion.ConservativeBounds(in flight);
-            slot.releasedAt = now;
+            slot.flight = AarisLeafMotion.Create(origin, initial, terminal, source.normal, source.uvRect, seed);
+            if (!AarisLeafMotion.Valid(in slot.flight) || !Ground(origin, out float ground, out _, out _) ||
+                origin.y <= ground + 0.35f) return false;
+            slot.position = origin;
+            if (!PlanLiveSegment(index, ref slot)) return false;
             slot.state = State.Airborne;
-            boundsDirty = true;
             if (slot.cause != Cause.Wind && now >= rustleAfter)
             {
                 rustleAfter = now + 0.3d;
                 AarisAudioDirector.FoliageRelease(origin, 0.2f + slot.intensity * 0.3f);
             }
             return true;
+        }
+
+        private static Vector3 FuturePosition(in Slot slot, Vector3 flow, float step)
+        {
+            AarisLeafMotion.Carry carry = slot.carry;
+            AarisLeafMotion.Advect(ref carry, flow, slot.flight.drag, step);
+            return AarisLeafMotion.EvaluateUnconstrained(in slot.flight, slot.age + step) + carry.offset;
+        }
+
+        private bool PlanLiveSegment(int index, ref Slot slot, Vector3? testFlow = null)
+        {
+            exhaustedPhysicsBudget = false;
+            if (slot.age + FlightLookahead > AarisLeafMotion.MaximumFlightTime) return false;
+            AarisLandscapeWind wind = AarisLandscapeWind.Active;
+            Vector3 flow = testFlow ?? (wind != null ? wind.CarryVelocity(slot.position) : Vector3.zero);
+            float step = FlightLookahead;
+            Vector3 goal = FuturePosition(in slot, flow, step);
+            if ((goal - slot.flight.origin).sqrMagnitude > 56f * 56f ||
+                !Ground(goal, out float height, out Vector3 normal, out _)) return false;
+            bool landing = goal.y <= height + ContactClearance;
+            if (landing)
+            {
+                float low = 0f, high = step;
+                for (int n = 0; n < 9; n++)
+                {
+                    float middle = (low + high) * 0.5f;
+                    Vector3 part = FuturePosition(in slot, flow, middle);
+                    if (!Ground(part, out float y, out _, out _)) return false;
+                    if (part.y > y + ContactClearance) low = middle;
+                    else high = middle;
+                }
+                step = (low + high) * 0.5f;
+                goal = FuturePosition(in slot, flow, step);
+                if (!Ground(goal, out height, out normal, out _) ||
+                    Mathf.Abs(goal.y - height - ContactClearance) > 0.004f ||
+                    !PlanarPatch(goal, normal, AarisLeafMotion.CardRadius(in slot.flight))) return false;
+            }
+
+            float airAcceleration = (slot.carry.velocity - flow).magnitude * slot.flight.drag;
+            if (!ClearSegment(in slot.flight, slot.position, goal, slot.age, slot.age + step, airAcceleration))
+                return false;
+            slot.checkedUntil = slot.age + step;
+            slot.flow = flow;
+            if (landing)
+            {
+                slot.flight.touchesGround = true;
+                slot.flight.contactTime = slot.checkedUntil;
+                slot.flight.contactPosition = goal;
+                slot.flight.contactNormal = normal;
+                slot.flight.lifetime = slot.checkedUntil + 2.30f + (slot.flight.seed * 1.30f);
+            }
+            // Upload style only at admission or when a real contact is found.
+            return slot.state != State.Reserved && !landing || gpu.Set(index, in slot.flight, slot.age);
+        }
+
+        private void StepLeaf(int index, float dt)
+        {
+            if (dt <= 0f) return;
+            ref Slot slot = ref slots[index];
+            float nextAge = slot.age + dt;
+            if (slot.state == State.Airborne && !slot.flight.touchesGround && nextAge > slot.checkedUntil &&
+                !PlanLiveSegment(index, ref slot))
+            {
+                if (exhaustedPhysicsBudget)
+                    nextAge = Mathf.Min(nextAge, slot.checkedUntil);
+                else
+                {
+                    // Unsupported ground or an obstruction consumes the short
+                    // fade at the last certified point. Never snap through it.
+                    slot.flight.contactTime = Mathf.Max(0.0001f, slot.age);
+                    slot.flight.contactPosition = slot.position;
+                    slot.flight.lifetime = slot.age + 0.55f;
+                    slot.state = State.Resting;
+                    gpu.Set(index, in slot.flight, slot.age);
+                }
+            }
+
+            if (nextAge >= slot.flight.lifetime) { Free(index, false); return; }
+            if (nextAge >= slot.flight.contactTime && slot.flight.touchesGround)
+            {
+                slot.position = slot.flight.contactPosition;
+                slot.state = State.Resting;
+            }
+            else if (slot.state == State.Airborne)
+            {
+                MoveToAge(ref slot, nextAge);
+            }
+            slot.age = nextAge;
+            gpu.SetCarry(index, slot.carry.offset, nextAge);
+        }
+
+        private static void MoveToAge(ref Slot slot, float age)
+        {
+            AarisLeafMotion.Advect(ref slot.carry, slot.flow, slot.flight.drag, age - slot.age);
+            slot.position = AarisLeafMotion.EvaluateUnconstrained(in slot.flight, age) + slot.carry.offset;
+            slot.age = age;
         }
 
         private bool Ground(Vector3 point, out float height, out Vector3 normal, out TerrainCollider collider)
@@ -727,52 +858,33 @@ namespace Aaris.MapReview
             return false;
         }
 
+#if UNITY_EDITOR
+        // The native fixture drives the same certified segments that ship to
+        // players. Test path and per-frame workload without a physics clock.
         private bool PlanContact(ref AarisLeafMotion.Flight flight)
         {
             if (!Ground(flight.origin, out float ground, out _, out _) ||
                 flight.origin.y <= ground + 0.35f) return false;
-            float previousTime = 0f;
-            Vector3 previous = flight.origin;
-            float cardRadius = AarisLeafMotion.CardRadius(in flight);
-            for (int sample = 1; sample <= PathSteps; sample++)
+            var slot = new Slot { state = State.Airborne, position = flight.origin, flight = flight };
+            int peak = 0;
+            while (slot.age + FlightLookahead <= AarisLeafMotion.MaximumFlightTime)
             {
-                float fraction = (float)sample / PathSteps;
-                // Extra temporal detail during the initial radial kick. Later
-                // motion approaches a straight terminal drift; conservative
-                // segment envelopes still include the full flutter excursion.
-                float time = AarisLeafMotion.MaximumFlightTime * fraction * fraction;
-                Vector3 point = AarisLeafMotion.EvaluateUnconstrained(in flight, time);
-                if (!Ground(point, out ground, out _, out _) ||
-                    (new Vector2(point.x - flight.origin.x, point.z - flight.origin.z)).sqrMagnitude > 45f * 45f)
-                    return false;
-                if (point.y <= ground + ContactClearance)
+                physicsQueriesThisFrame = 0;
+                bool clear = PlanLiveSegment(0, ref slot, Vector3.zero);
+                peak = Mathf.Max(peak, physicsQueriesThisFrame);
+                if (!clear) break;
+                if (slot.flight.touchesGround)
                 {
-                    float low = previousTime, high = time;
-                    for (int n = 0; n < 10; n++)
-                    {
-                        float middle = (low + high) * 0.5f;
-                        Vector3 q = AarisLeafMotion.EvaluateUnconstrained(in flight, middle);
-                        if (!Ground(q, out float sampleHeight, out _, out _)) return false;
-                        if (q.y > sampleHeight + ContactClearance) low = middle; else high = middle;
-                    }
-                    float contactTime = (low + high) * 0.5f;
-                    Vector3 contact = AarisLeafMotion.EvaluateUnconstrained(in flight, contactTime);
-                    if (!Ground(contact, out float y, out Vector3 normal, out _)) return false;
-                    // Keep the evaluated endpoint exactly: the small clearance
-                    // is solved into contact time, never a lateral snap afterward.
-                    if (Mathf.Abs(contact.y - y - ContactClearance) > 0.004f ||
-                        contactTime < 0.35f || !PlanarPatch(contact, normal, cardRadius)) return false;
-                    if (!ClearSegment(in flight, previous, contact, previousTime, contactTime)) return false;
-                    flight.contactTime = contactTime;
-                    flight.contactPosition = contact;
-                    flight.contactNormal = normal;
-                    return AarisLeafMotion.Valid(in flight);
+                    flight = slot.flight;
+                    physicsQueriesThisFrame = peak;
+                    return true;
                 }
-                if (!ClearSegment(in flight, previous, point, previousTime, time)) return false;
-                previousTime = time; previous = point;
+                MoveToAge(ref slot, slot.checkedUntil);
             }
+            physicsQueriesThisFrame = peak;
             return false;
         }
+#endif
 
         private bool PlanarPatch(Vector3 contact, Vector3 normal, float radius)
         {
@@ -792,7 +904,7 @@ namespace Aaris.MapReview
         }
 
         private bool ClearSegment(in AarisLeafMotion.Flight flight, Vector3 start, Vector3 end,
-            float startTime, float endTime)
+            float startTime, float endTime, float airAcceleration = 0f)
         {
             Vector3 delta = end - start;
             float length = delta.magnitude;
@@ -803,8 +915,10 @@ namespace Aaris.MapReview
             float accelerationBound = 2f * flight.drag *
                 (flight.initialVelocity - flight.terminalVelocity).magnitude /
                 (denominator * denominator * denominator);
-            float radius = AarisLeafMotion.CardRadius(in flight) +
-                2f * AarisLeafMotion.MaxHorizontalDeviation(in flight) + accelerationBound * dt * dt * 0.125f;
+            float pad = dt * dt * 0.125f;
+            float flutter = Mathf.Min(2f * AarisLeafMotion.MaxHorizontalDeviation(in flight), 40f * pad);
+            float radius = AarisLeafMotion.CardRadius(in flight) + flutter +
+                (accelerationBound + airAcceleration) * pad;
             int count = Physics.SphereCastNonAlloc(start, radius, delta / length,
                 hitBuffer, length, WorldMask, QueryTriggerInteraction.Ignore);
             if (count >= hitBuffer.Length) return false;
@@ -925,37 +1039,23 @@ namespace Aaris.MapReview
                     }
             slots[index] = default;
             gpu.Clear(index);
-            boundsDirty = true;
-        }
-
-        private void UpdateBounds()
-        {
-            bool found = false;
-            Bounds union = new Bounds(transform.position, Vector3.one);
-            for (int i = 0; i < Capacity; i++)
-            {
-                if (slots[i].state == State.Free || slots[i].state == State.Reserved) continue;
-                if (!found) { union = slots[i].bounds; found = true; }
-                else union.Encapsulate(slots[i].bounds);
-            }
-            if (found) poolRenderer.bounds = union;
-            boundsDirty = false;
         }
 
         private void ClearPool()
         {
             for (int i = 0; i < Capacity; i++) Free(i, true);
-            if (poolRenderer != null) poolRenderer.enabled = false;
-            if (material != null) gpu.Upload(material);
-            ScheduleWeather(Time.timeAsDouble);
+            Array.Clear(histories, 0, histories.Length);
+            view = null;
+            cameraSearchAt = 0d;
+            lastStepAt = AarisFoliageReactions.Now;
+            if (material != null) DrawLeaves();
+            ScheduleWeather(lastStepAt);
         }
 
         private void OnApplicationPause(bool paused)
         {
             suspended = paused;
-            // Releasing a backlog on return would create a leaf shower and a
-            // query spike. The optional pool is empty on either transition.
-            ClearPool();
+            lastStepAt = AarisFoliageReactions.Now;
         }
 
         private void OnDisable()

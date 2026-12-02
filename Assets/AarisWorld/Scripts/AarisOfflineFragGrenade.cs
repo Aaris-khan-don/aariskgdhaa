@@ -250,12 +250,10 @@ namespace Aaris.MapReview
         {
             detonated = true;
             armed = false;
-            AarisAudioDirector.GrenadeExplosion(transform.position);
             Vector3 blast = transform.position;
             // Cosmetic propagation never delays or changes authoritative damage.
             float foliageRadius = Mathf.Min(24f, Mathf.Max(8f, blastRadius));
-            if (AarisFoliageReactions.AddExplosion(blast, foliageRadius) >= 0)
-                AarisFallingLeaves.Explosion(blast, foliageRadius, 12);
+            AarisFoliageReactions.NotifyExplosion(blast, foliageRadius);
             int count = Physics.OverlapSphereNonAlloc(blast, blastRadius,
                 overlaps, damageMask, QueryTriggerInteraction.Ignore);
             Collider[] candidates = overlaps;

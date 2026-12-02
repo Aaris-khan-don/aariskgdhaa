@@ -150,13 +150,15 @@ def csharp(directory):
     executable = directory / 'leaf-motion-tests.exe'
     sources = [ROOT / 'Assets/AarisWorld/Scripts/AarisLeafMotion.cs',
                ROOT / 'Assets/AarisWorld/Scripts/AarisFoliageReactions.cs',
+               ROOT / 'Assets/AarisWorld/Scripts/AarisLandscapeWind.cs',
                ROOT / 'Tools/Validation/LeafMotionUnityStubs.cs',
                ROOT / 'Tools/Validation/FoliageReactionTests.cs',
+               ROOT / 'Tools/Validation/LivingWindTests.cs',
                ROOT / 'Tools/Validation/LeafMotionTests.cs']
     subprocess.run(compiler + ['-nologo', '-langversion:latest', '-optimize+',
                    '-out:' + str(executable)] + [str(path) for path in sources],
                    check=True, timeout=60)
-    subprocess.run([str(mono), str(executable)], check=True, timeout=60)
+    subprocess.run([str(mono), str(executable)], check=True, cwd=ROOT, timeout=60)
     return subprocess.check_output([str(mono), str(executable), '--fixtures'],
                                    text=True, timeout=60)
 
