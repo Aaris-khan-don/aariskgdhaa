@@ -78,7 +78,11 @@ namespace Aaris.MapReview
         private readonly bool[] explosionVoice = new bool[VoiceCount];
         private readonly double[] foliageVoiceStarts = new double[VoiceCount];
         private readonly double[] foliageVoiceEnds = new double[VoiceCount];
-        private readonly float[] foliageVoiceVolumes = new float[VoiceCount];
+        private const float WorldMixCeiling = 0.76f;
+        private readonly float[] worldVoiceGains = new float[VoiceCount];
+        private readonly double[] worldVoiceUntil = new double[VoiceCount];
+        private float worldMixScale = 1f;
+        private double nextWorldMixAt = double.PositiveInfinity;
         private AarisOfflineDrop.DropPhase lastDropPhase;
         private bool hasDropPhase, wasDriving;
         // These three loop sources are owned only by this director. Once
@@ -377,18 +381,27 @@ namespace Aaris.MapReview
             voice.minDistance = explosion ? 4f : 3f;
             voice.maxDistance = explosion ? 76f : 65f;
             float gain = Mathf.Clamp01(volume);
-            voice.volume = gain;
-            // A subtle slice of the resident rustle uses an existing idle
-            // world voice. Reusing that voice for another cue cancels its fade.
             foliageVoiceEnds[selected] = 0d;
-            if (name == "foliage_release")
+            if (local) voice.volume = gain;
+            else
             {
                 double now = AudioSettings.dspTime;
-                foliageVoiceStarts[selected] = now;
-                foliageVoiceEnds[selected] = now + Mathf.Min(0.72f, clip.length / voice.pitch);
-                foliageVoiceVolumes[selected] = gain;
-                nextFoliageFade = now;
-                voice.volume = 0f;
+                float duration = (float)clip.samples / (clip.frequency * voice.pitch);
+                worldVoiceGains[selected] = gain;
+                if (name == "foliage_release")
+                {
+                    duration = Mathf.Min(0.72f, duration);
+                    foliageVoiceStarts[selected] = now;
+                    foliageVoiceEnds[selected] = now + duration;
+                    nextFoliageFade = now;
+                }
+                worldVoiceUntil[selected] = now + duration;
+
+                // An entire bot volley can start in one frame. Reserve
+                // headroom before playing the next cue, then recover the
+                // gain gradually as voices end. Priority stays independent.
+                UpdateWorldHeadroom(now, 0f);
+                voice.volume = WorldVoiceVolume(selected, now);
             }
             voice.Play();
         }
@@ -403,9 +416,49 @@ namespace Aaris.MapReview
                 1.08f + 0.08f * energy, true);
         }
 
-        private void FinishFoliageVoices()
+        private float WorldVoiceVolume(int index, double now)
         {
-            double now = AudioSettings.dspTime;
+            float gain = worldVoiceGains[index] * worldMixScale;
+            double end = foliageVoiceEnds[index];
+            if (end <= 0d) return gain;
+            float attack = (float)(now - foliageVoiceStarts[index]) / 0.075f;
+            float release = (float)(end - now) / 0.16f;
+            return gain * Mathf.SmoothStep(0f, 1f, attack) * Mathf.SmoothStep(0f, 1f, release);
+        }
+
+        private void UpdateWorldHeadroom(double now, float recovery)
+        {
+            float total = 0f;
+            double deadline = double.PositiveInfinity;
+            for (int i = LocalVoiceCount; i < VoiceCount; i++)
+            {
+                double end = worldVoiceUntil[i];
+                if (end <= now)
+                {
+                    AudioSource voice = voices[i];
+                    if (end <= 0d || voice == null || !voice.isPlaying)
+                    {
+                        worldVoiceUntil[i] = 0d;
+                        continue;
+                    }
+                    // DSP block scheduling may finish after the clip's nominal duration.
+                    worldVoiceUntil[i] = end = now + 0.022d;
+                }
+                total += worldVoiceGains[i];
+                deadline = Math.Min(deadline, end);
+            }
+            float target = WorldMixCeiling / Mathf.Max(WorldMixCeiling, total);
+            float next = target < worldMixScale ? target : Mathf.MoveTowards(worldMixScale, target, recovery);
+            nextWorldMixAt = next < target ? now : deadline;
+            if (next == worldMixScale) return;
+            worldMixScale = next;
+            for (int i = LocalVoiceCount; i < VoiceCount; i++)
+                if (worldVoiceUntil[i] > now && voices[i] != null)
+                    voices[i].volume = WorldVoiceVolume(i, now);
+        }
+
+        private void FinishFoliageVoices(double now)
+        {
             if (now < nextFoliageFade) return;
             double next = double.PositiveInfinity;
             for (int i = LocalVoiceCount; i < VoiceCount; i++)
@@ -417,15 +470,15 @@ namespace Aaris.MapReview
                 {
                     if (voice != null && voice.isPlaying) voice.Stop();
                     foliageVoiceEnds[i] = 0d;
+                    worldVoiceUntil[i] = 0d;
+                    nextWorldMixAt = now;
                     continue;
                 }
                 float sinceStart = (float)(now - foliageVoiceStarts[i]);
                 float remaining = (float)(end - now);
-                voice.volume = foliageVoiceVolumes[i] *
-                    Mathf.SmoothStep(0f, 1f, sinceStart / 0.075f) *
-                    Mathf.SmoothStep(0f, 1f, remaining / 0.16f);
+                voice.volume = WorldVoiceVolume(i, now);
                 double due = sinceStart < 0.075f || remaining <= 0.16f ? now : end - 0.16d;
-                next = System.Math.Min(next, due);
+                next = Math.Min(next, due);
             }
             nextFoliageFade = next;
         }
@@ -890,7 +943,9 @@ namespace Aaris.MapReview
             float fallSpeed = motionDt > 0.001f
                 ? Mathf.Clamp((previousY - pos.y) / motionDt, 0f, 65f) : 0f;
             previousY = pos.y;
-            FinishFoliageVoices();
+            double dspNow = AudioSettings.dspTime;
+            FinishFoliageVoices(dspNow);
+            if (dspNow >= nextWorldMixAt) UpdateWorldHeadroom(dspNow, dt * 1.7f);
             PlayScheduled();
             // Optional gameplay components can be attached after Awake.
             // If one is absent, retry at most once per second rather than
@@ -1149,6 +1204,9 @@ namespace Aaris.MapReview
             forestListenerCamera = null;
             nextForestListenerSearch = 0f;
             Array.Clear(explosionVoice, 0, explosionVoice.Length);
+            Array.Clear(worldVoiceUntil, 0, worldVoiceUntil.Length);
+            worldMixScale = 1f;
+            nextWorldMixAt = double.PositiveInfinity;
             foreach (var voice in voices)
                 if (voice != null) voice.Stop();
             if (planeLoop != null) planeLoop.Stop();
