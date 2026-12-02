@@ -1078,10 +1078,10 @@ namespace Aaris.MapReview
             if (engineLoop != null) engineLoop.Stop();
             StopForestAmbience();
             Array.Clear(scheduled, 0, scheduled.Length);
+            nextScheduledAt = float.PositiveInfinity;
             Array.Clear(foliageVoiceEnds, 0, foliageVoiceEnds.Length);
             nextFoliageFade = double.PositiveInfinity;
             nextFoliageRelease = 0d;
-            nextScheduledAt = float.PositiveInfinity;
             hasDropPhase = wasDriving = false;
             vehicleGear = 1;
             stepDistance = 0f;
