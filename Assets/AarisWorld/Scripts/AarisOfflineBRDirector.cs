@@ -4258,6 +4258,7 @@ namespace Aaris.MapReview
                     // independently of the optional VFX visibility budget.
                     // Stop at the actual first hit; never extend through cover.
                     AarisAudioDirector.BulletPassby(shotOrigin, shotHit.point, transform);
+                    AarisFallingLeaves.RivalBulletPath(shotOrigin, shotHit.point);
                     // Visual-only. The existing physical shotHit decides damage.
                     if (owner != null)
                         owner.ShowRivalGunfire(transform, shotHit.point, carriedGun);

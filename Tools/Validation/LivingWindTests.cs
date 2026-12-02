@@ -15,6 +15,7 @@ internal static class LivingWindTests
     {
         TestFrontTravel();
         TestClock();
+        TestAuthoredWeatherChange();
         TestAudioAssets();
         Console.WriteLine("AARIS_LIVING_WIND_CS_PASS assertions=" + checks);
     }
@@ -184,6 +185,45 @@ internal static class LivingWindTests
             "late teardown of a previous scene disabled current weather");
         replacement.Disable();
         Console.WriteLine("AARIS_WIND_MATCH_PASS simulated_seconds=1800 frames=" + frame);
+    }
+
+    private static void TestAuthoredWeatherChange()
+    {
+        var zone = new WindZone { windMain = 0.22f };
+        var wind = new AarisLandscapeWind(zone);
+        wind.Enable();
+        var origin = new Vector3(19f, 4f, -24f);
+        var crown = origin + new Vector3(2f, 9f, 0f);
+        Vector3 direction = wind.Direction;
+        float strength = wind.Strength;
+        zone.windMain = 0.44f;
+        zone.transform.forward = new Vector3(0f, 0f, -1f);
+        wind.Advance(0f);
+        Near(strength, wind.Strength, 0f, "weather retarget changed strength while paused");
+        Near(0f, (wind.Direction - direction).magnitude, 0f, "weather retarget changed heading while paused");
+
+        Vector3 position = wind.CanopyDisplacement(crown, origin, 10f);
+        for (int frame = 0; frame < 600; frame++)
+        {
+            const float dt = 1f / 60f;
+            wind.Advance(dt);
+            Assert(Math.Abs(wind.Strength - strength) <= 0.015f, "authored gust jumped in strength");
+            Assert((wind.Direction - direction).sqrMagnitude < 0.0001f, "authored turn jumped in heading");
+            Vector3 moved = wind.CanopyDisplacement(crown, origin, 10f);
+            Assert((moved - position).sqrMagnitude < 0.0004f, "crown snapped after a weather retarget");
+            Vector3 root = origin + new Vector3(0f, 1.49f, 0f);
+            Near(0f, wind.CanopyDisplacement(root, origin, 10f).sqrMagnitude, 0f, "wind moved the lowest 15 percent");
+            strength = wind.Strength;
+            direction = wind.Direction;
+            position = moved;
+        }
+        Near(2f, strength, 0.000001f, "authored gust missed its target");
+        Assert(direction.z < -0.9f, "opposing heading failed to converge");
+        zone.windMain = 0f;
+        for (int frame = 0; frame < 180; frame++) wind.Advance(1f / 60f);
+        Assert(!wind.IsBlowing && wind.CarryVelocity(crown).sqrMagnitude == 0f, "calm weather retained wind");
+        wind.Disable();
+        Console.WriteLine("AARIS_WIND_RETARGET_PASS opposite_heading=1 root_lock=1 paused=1");
     }
 
     private static short[] ReadPcm(string clip, out int rate)

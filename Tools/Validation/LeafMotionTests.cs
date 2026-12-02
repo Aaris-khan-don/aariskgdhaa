@@ -113,7 +113,7 @@ internal static class LeafMotionTests
         var material = new Material();
         var buffer = new AarisLeafMotion.Buffer();
         Assert(buffer.Upload(material), "initial upload");
-        Assert(material.arrays.Count == 9 && material.uploads == 9, "style and carry arrays uploaded");
+        Assert(material.arrays.Count == 10 && material.uploads == 10, "style and carry arrays uploaded");
         foreach (Vector4[] array in material.arrays.Values)
             Assert(array.Length == 32, "full fixed capacity established");
         Assert(!buffer.Upload(material), "clean frame does not upload");
@@ -122,6 +122,9 @@ internal static class LeafMotionTests
         Assert(buffer.Set(31, in flight, 10), "last slot accepted");
         buffer.Upload(material);
         Near(material.arrays[Shader.PropertyToID("_LeafLaunch")][31].w, 1f, 0f, "contact flag reaches shader");
+        Vector4 heading = material.arrays[Shader.PropertyToID("_LeafHeading")][31];
+        Near(new Vector3(heading.x, heading.y, heading.z), flight.flutterHeading, 0f,
+            "fallback vertex path receives the certified swing plane");
         int before = material.uploads;
         buffer.SetCarry(31, new Vector3(0.3f, 0, 2), 5);
         Assert(buffer.Upload(material), "carry-only frame updates");
@@ -148,6 +151,60 @@ internal static class LeafMotionTests
         Assert(buffer.Set(0, in flight, 0), "zero normal gets finite fallback");
         buffer.Upload(material);
         Near(material.arrays[Shader.PropertyToID("_LeafLaunch")][0].y, 1, 0, "normal fallback is unit up");
+    }
+
+    private static void TestRivalSegments()
+    {
+        Vector3 eye = new Vector3(413, 23, -602);
+        for (int i = 0; i < 180; i++)
+        {
+            float bearing = i * 0.034906585f;
+            Vector3 forward = new Vector3(Mathf.Cos(bearing), 0f, Mathf.Sin(bearing));
+            Vector3 start = eye - forward * 60f;
+            Assert(AarisLeafMotion.ClipRivalSegment(start, eye + forward * 60f, eye,
+                out Vector3 clipped, out Vector3 direction, out float span), "crossing segment retained");
+            Near(clipped, eye - forward * 16f, 0.0002f, "camera sphere entry");
+            Near(direction, forward, 0.00001f, "physical shot direction preserved");
+            Near(span, 32f, 0.0002f, "index lookup spans only the local diameter");
+            Vector3 firstHit = eye - forward * 5f;
+            Assert(AarisLeafMotion.ClipRivalSegment(start, firstHit, eye, out clipped, out direction, out span),
+                "first collision inside camera sphere");
+            Near(clipped + direction * span, firstHit - forward * 0.1f, 0.0002f,
+                "foliage probe stops before gameplay hit");
+            Assert(!AarisLeafMotion.ClipRivalSegment(start, eye - forward * 20, eye, out _, out _, out _),
+                "first hit before sphere rejected");
+            Vector3 above = Vector3.up * 17f;
+            Assert(!AarisLeafMotion.ClipRivalSegment(start + above, eye + above + forward * 30f,
+                eye, out _, out _, out _), "overhead shot rejected");
+        }
+        Assert(!AarisLeafMotion.ClipRivalSegment(eye, eye, eye, out _, out _, out _), "point rejected");
+        Assert(!AarisLeafMotion.ClipRivalSegment(eye, new Vector3(float.NaN, 0, 0), eye,
+            out _, out _, out _), "invalid segment rejected");
+        Vector3 extreme = new Vector3(float.MaxValue, 0f, 0f);
+        Assert(!AarisLeafMotion.ClipRivalSegment(extreme, extreme + Vector3.forward, extreme * -1f,
+            out _, out _, out _), "finite camera subtraction overflow rejected");
+    }
+
+    private static void TestFlutterHeading()
+    {
+        // The shipping drag path uses a vertical terminal velocity; mean wind
+        // is integrated separately. Changing only the release heading must
+        // rotate the whole horizontal sway without changing the vertical path.
+        var east = AarisLeafMotion.Create(Vector3.zero, Vector3.zero, new Vector3(0, -1, 0),
+            Vector3.up, new Vector4(0, 0, 1, 1), 0x840000, releaseDirection: Vector3.right);
+        var north = AarisLeafMotion.Create(Vector3.zero, Vector3.zero, new Vector3(0, -1, 0),
+            Vector3.up, new Vector4(0, 0, 1, 1), 0x840000, releaseDirection: Vector3.forward);
+        Near(north.flutterHeading, Vector3.forward, 0, "north release heading retained");
+        float widest = 0f;
+        for (int frame = 0; frame <= 360; frame++)
+        {
+            float age = frame / 60f;
+            Vector3 p = AarisLeafMotion.EvaluateUnconstrained(in east, age);
+            Vector3 q = AarisLeafMotion.EvaluateUnconstrained(in north, age);
+            Near(q, new Vector3(-p.z, p.y, p.x), 0.00001f, "quarter turn rotates the visible swing");
+            widest = Mathf.Max(widest, Mathf.Abs(p.z));
+        }
+        Assert(widest > 0.2f, "exercise visible cross-wind glide");
     }
 
     private static void TestLiveCarry()
@@ -190,12 +247,14 @@ internal static class LeafMotionTests
                 (float)random.NextDouble() * 40, (float)random.NextDouble() * 2000 - 1000);
             f.initialVelocity = new Vector3((float)random.NextDouble() * 18 - 9,
                 (float)random.NextDouble() * 4, (float)random.NextDouble() * 18 - 9);
+            float bearing = (float)random.NextDouble() * 6.2831853f;
+            f.flutterHeading = new Vector3(Mathf.Cos(bearing), 0, Mathf.Sin(bearing));
             if (i % 10 == 0) f.terminalVelocity.x = f.terminalVelocity.z = 0;
             float t = i % 20 == 0 ? 0 : (float)random.NextDouble() * 22;
             Vector3 p = AarisLeafMotion.EvaluateUnconstrained(in f, t);
             float[] values = {f.origin.x,f.origin.y,f.origin.z,f.initialVelocity.x,f.initialVelocity.y,f.initialVelocity.z,
                 f.terminalVelocity.x,f.terminalVelocity.y,f.terminalVelocity.z,f.drag,f.seed,f.flutterAmplitude,
-                f.flutterFrequency,f.aspect,t,p.x,p.y,p.z};
+                f.flutterFrequency,f.aspect,f.flutterHeading.x,f.flutterHeading.z,t,p.x,p.y,p.z};
             Console.WriteLine(string.Join(" ", Array.ConvertAll(values, F)));
         }
     }
@@ -206,6 +265,8 @@ internal static class LeafMotionTests
         TestReleaseAndContact();
         TestBoundsAndEnvelope();
         TestBufferAndInvalidInput();
+        TestRivalSegments();
+        TestFlutterHeading();
         TestLiveCarry();
         FoliageReactionTests.Run();
         LivingWindTests.Run();

@@ -14,16 +14,17 @@ namespace Aaris.MapReview
         internal struct Flight
         {
             internal Vector3 origin, initialVelocity, terminalVelocity;
-            internal Vector3 sourceNormal, contactPosition, contactNormal;
+            internal Vector3 sourceNormal, contactPosition, contactNormal, flutterHeading;
             internal Vector4 uvRect;
             internal float drag, flutterAmplitude, flutterFrequency, seed;
             internal float size, aspect, contactTime, lifetime;
             internal bool touchesGround;
+            internal float settleDrop;
         }
 
         internal static Flight Create(Vector3 origin, Vector3 initialVelocity,
             Vector3 terminalVelocity, Vector3 sourceNormal, Vector4 uvRect,
-            uint seed, float size = 0.14f)
+            uint seed, float size = 0.14f, Vector3? releaseDirection = null)
         {
             float variation = (seed & 0x00ffffffu) * (1f / 16777216f);
             int family = Mathf.Min(2, (int)(variation * 3f));
@@ -37,6 +38,7 @@ namespace Aaris.MapReview
                 initialVelocity = initialVelocity,
                 terminalVelocity = terminalVelocity,
                 sourceNormal = SafeNormal(sourceNormal),
+                flutterHeading = HorizontalHeading(releaseDirection ?? terminalVelocity),
                 contactNormal = Vector3.up,
                 uvRect = uvRect,
                 drag = 2.8f + variation * 1.2f,
@@ -73,6 +75,33 @@ namespace Aaris.MapReview
             carry.velocity -= relative * response;
         }
 
+        // Only the visible part of an already-resolved rival shot may shed leaves.
+        // Clip both ends: its first gameplay hit remains an absolute endpoint.
+        internal static bool ClipRivalSegment(Vector3 start, Vector3 end, Vector3 camera,
+            out Vector3 clipped, out Vector3 direction, out float span)
+        {
+            const float radius = 16f;
+            clipped = direction = Vector3.zero;
+            span = 0f;
+            if (!Finite(start) || !Finite(end) || !Finite(camera)) return false;
+            Vector3 ray = end - start;
+            float length = ray.magnitude;
+            if (!Finite(length) || length < 1f) return false;
+            direction = ray / length;
+            Vector3 toCamera = camera - start;
+            float along = Vector3.Dot(toCamera, direction);
+            Vector3 lateral = toCamera - direction * along;
+            float chordSquared = radius * radius - lateral.sqrMagnitude;
+            if (!Finite(chordSquared) || chordSquared <= 0f) return false;
+            float chord = Mathf.Sqrt(chordSquared);
+            float first = Mathf.Max(0f, along - chord);
+            float last = Mathf.Min(length - 0.10f, along + chord);
+            span = last - first;
+            if (span < 1f) return false;
+            clipped = start + direction * first;
+            return true;
+        }
+
         internal static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
         internal static bool Finite(Vector3 value) => Finite(value.x) && Finite(value.y) && Finite(value.z);
 
@@ -89,6 +118,8 @@ namespace Aaris.MapReview
             return Finite(flight.origin) && Finite(flight.initialVelocity) &&
                 Finite(flight.terminalVelocity) && Finite(flight.sourceNormal) &&
                 Finite(flight.contactPosition) && Finite(flight.contactNormal) &&
+                Finite(flight.flutterHeading) && flight.flutterHeading.y == 0f &&
+                Mathf.Abs(flight.flutterHeading.sqrMagnitude - 1f) < 0.0001f &&
                 flight.origin.sqrMagnitude <= 1e12f && flight.contactPosition.sqrMagnitude <= 1e12f &&
                 flight.initialVelocity.sqrMagnitude <= 4096f && flight.terminalVelocity.sqrMagnitude <= 256f &&
                 Finite(flight.drag) && flight.drag >= 0.1f && flight.drag <= 12f &&
@@ -98,6 +129,7 @@ namespace Aaris.MapReview
                 Finite(flight.size) && flight.size >= 0.01f && flight.size <= 0.5f &&
                 Finite(flight.aspect) && flight.aspect >= 0.1f && flight.aspect <= 3f &&
                 Finite(flight.contactTime) && flight.contactTime > 0f && flight.contactTime <= MaximumFlightTime &&
+                Finite(flight.settleDrop) && flight.settleDrop >= 0f && flight.settleDrop <= 0.04f &&
                 Finite(flight.lifetime) && flight.lifetime > flight.contactTime && flight.lifetime <= MaximumFlightTime + 12f &&
                 Finite(uv.x) && Finite(uv.y) && Finite(uv.z) && Finite(uv.w) &&
                 uv.x >= 0f && uv.y >= 0f && uv.z > 0f && uv.w > 0f &&
@@ -113,11 +145,11 @@ namespace Aaris.MapReview
             return 2f * triangle * triangle * (3f - 2f * triangle) - 1f;
         }
 
-        private static Vector3 Heading(in Flight flight)
+        private static Vector3 HorizontalHeading(Vector3 direction)
         {
-            var heading = new Vector3(flight.terminalVelocity.x, 0f, flight.terminalVelocity.z);
-            float squared = heading.sqrMagnitude;
-            return squared > 0.00001f ? heading / Mathf.Sqrt(squared) : Vector3.right;
+            direction.y = 0f;
+            float squared = direction.sqrMagnitude;
+            return Finite(squared) && squared > 0.00001f ? direction / Mathf.Sqrt(squared) : Vector3.right;
         }
 
         internal static Vector3 EvaluateUnconstrained(in Flight flight, float age)
@@ -126,7 +158,9 @@ namespace Aaris.MapReview
             float d = t / (1f + flight.drag * t);
             Vector3 position = flight.origin + flight.terminalVelocity * t +
                 (flight.initialVelocity - flight.terminalVelocity) * d;
-            Vector3 along = Heading(in flight);
+            // Holding this local swing plane across a wind turn preserves position.
+            // The integrated carry follows the changing air independently.
+            Vector3 along = flight.flutterHeading;
             var across = new Vector3(-along.z, 0f, along.x);
             float t2 = t * t;
             float attack = t2 / (t2 + 0.1225f);
@@ -219,7 +253,7 @@ namespace Aaris.MapReview
             return bounds;
         }
 
-        // Eight style arrays and one independently updated flight array.
+        // Nine style arrays and one independently updated flight array.
         // SetVectorArray capacity is established at full size on the first upload.
         internal sealed class Buffer
         {
@@ -231,6 +265,7 @@ namespace Aaris.MapReview
             private static readonly int MotionId = Shader.PropertyToID("_LeafMotion");
             private static readonly int UvId = Shader.PropertyToID("_LeafUV");
             private static readonly int LaunchId = Shader.PropertyToID("_LeafLaunch");
+            private static readonly int HeadingId = Shader.PropertyToID("_LeafHeading");
             private static readonly int CarryId = Shader.PropertyToID("_LeafCarry");
             private readonly Vector4[] origins = new Vector4[Capacity];
             private readonly Vector4[] initials = new Vector4[Capacity];
@@ -240,6 +275,7 @@ namespace Aaris.MapReview
             private readonly Vector4[] motions = new Vector4[Capacity];
             private readonly Vector4[] uvs = new Vector4[Capacity];
             private readonly Vector4[] launches = new Vector4[Capacity];
+            private readonly Vector4[] headings = new Vector4[Capacity];
             private readonly Vector4[] carries = new Vector4[Capacity];
             private bool carryDirty = true;
             internal bool IsDirty { get; private set; } = true;
@@ -261,7 +297,8 @@ namespace Aaris.MapReview
                 normals[slot] = new Vector4(normal.x, normal.y, normal.z, flight.size);
                 motions[slot] = new Vector4(flight.seed, flight.flutterAmplitude, flight.flutterFrequency, flight.aspect);
                 uvs[slot] = flight.uvRect;
-                launches[slot] = new Vector4(sourceNormal.x, sourceNormal.y, sourceNormal.z, flight.touchesGround ? 1f : 0f);
+                headings[slot] = new Vector4(flight.flutterHeading.x, 0f, flight.flutterHeading.z, 0f);
+                launches[slot] = new Vector4(sourceNormal.x, sourceNormal.y, sourceNormal.z, flight.touchesGround ? 1f + flight.settleDrop : 0f);
                 IsDirty = true;
                 return true;
             }
@@ -270,7 +307,7 @@ namespace Aaris.MapReview
             {
                 if ((uint)slot >= Capacity) throw new ArgumentOutOfRangeException(nameof(slot));
                 origins[slot] = initials[slot] = terminals[slot] = contacts[slot] =
-                    normals[slot] = motions[slot] = uvs[slot] = launches[slot] = Vector4.zero;
+                    normals[slot] = motions[slot] = uvs[slot] = launches[slot] = headings[slot] = Vector4.zero;
                 carries[slot] = Vector4.zero;
                 carryDirty = IsDirty = true;
             }
@@ -301,6 +338,7 @@ namespace Aaris.MapReview
                 material.SetVectorArray(MotionId, motions);
                 material.SetVectorArray(UvId, uvs);
                 material.SetVectorArray(LaunchId, launches);
+                material.SetVectorArray(HeadingId, headings);
                 IsDirty = false;
                 return true;
             }

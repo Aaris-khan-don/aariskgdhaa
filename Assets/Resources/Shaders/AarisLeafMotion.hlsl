@@ -22,6 +22,7 @@ CBUFFER_START(UnityPerMaterial)
     float4 _LeafMotion[AARIS_LEAF_CAPACITY];
     float4 _LeafUV[AARIS_LEAF_CAPACITY];
     float4 _LeafLaunch[AARIS_LEAF_CAPACITY];
+    float4 _LeafHeading[AARIS_LEAF_CAPACITY];
     float4 _LeafCarry[AARIS_LEAF_CAPACITY];
 CBUFFER_END
 
@@ -56,19 +57,11 @@ float AarisLeafWave(float cycles)
     return 2.0 * waveTriangle * waveTriangle * (3.0 - 2.0 * waveTriangle) - 1.0;
 }
 
-float3 AarisLeafHeading(float3 terminal)
-{
-    float3 heading = float3(terminal.x, 0.0, terminal.z);
-    float squared = dot(heading, heading);
-    return squared > 0.00001 ? heading * rsqrt(squared) : float3(1, 0, 0);
-}
-
 float3 AarisLeafPosition(float3 origin, float3 initial, float3 terminal,
-    float drag, float4 motion, float t)
+    float drag, float4 motion, float3 along, float t)
 {
     float d = t / (1.0 + drag * t);
     float3 position = origin + terminal * t + (initial - terminal) * d;
-    float3 along = AarisLeafHeading(terminal);
     float3 across = float3(-along.z, 0.0, along.x);
     float t2 = t * t;
     float attack = t2 / (t2 + 0.1225);
@@ -159,10 +152,11 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
         float3 center = TransformObjectToWorld(float3(0.0, 0.0, 0.0));
     #else
         float3 center = age >= terminal.w ? contact.xyz :
-            AarisLeafPosition(origin.xyz, initial.xyz, terminal.xyz, initial.w, motion, t) + carry.xyz;
+            AarisLeafPosition(origin.xyz, initial.xyz, terminal.xyz, initial.w, motion, _LeafHeading[slot].xyz, t) + carry.xyz;
     #endif
     float4 launch = _LeafLaunch[slot];
-    float settle = launch.w * smoothstep(origin.w, max(terminal.w, origin.w + 0.23), age);
+    float flattenedAt = max(terminal.w, origin.w + 0.23);
+    float settle = saturate(launch.w) * smoothstep(origin.w, flattenedAt, age);
     float3 right, up, normal;
     AarisLeafFrame(launch.xyz, ground.xyz, initial.xyz - terminal.xyz,
         initial.w, motion, t, settle, right, up, normal);
@@ -179,6 +173,9 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
             abs(dot(up, ground.xyz)) * (0.5 * ground.w);
         float clearance = dot(center - contact.xyz, ground.xyz);
         center += ground.xyz * max(0.0, extent - clearance);
+        // The CPU certifies the swept path above the surface. Once contact has
+        // arrested tumble, close only the measured gap above the footprint.
+        center.y -= (launch.w - 1.0) * smoothstep(flattenedAt, flattenedAt + 0.30, age);
     }
     float3 positionWS = center + right * local.x + up * local.y;
 

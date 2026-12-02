@@ -92,11 +92,11 @@ int main(int argc,char**) {
    return 0;
   }
   std::cout<<std::setprecision(9);
-  float a[18];
+  float a[20];
   while(std::cin>>a[0]) {
-   for(int i=1;i<18;i++)if(!(std::cin>>a[i]))return 3;
+   for(int i=1;i<20;i++)if(!(std::cin>>a[i]))return 3;
    auto p=AarisLeafPosition({a[0],a[1],a[2]},{a[3],a[4],a[5]},
-      {a[6],a[7],a[8]},a[9],{a[10],a[11],a[12],a[13]},a[14]);
+      {a[6],a[7],a[8]},a[9],{a[10],a[11],a[12],a[13]},{a[14],0,a[15]},a[16]);
    std::cout<<p.x<<' '<<p.y<<' '<<p.z<<'\n';
   }
  } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 2;}
@@ -109,7 +109,7 @@ def shader_math(directory):
     if not compiler:
         raise SystemExit('C++ compiler missing for production HLSL arithmetic checks')
     source = (ROOT / 'Assets/Resources/Shaders/AarisLeafMotion.hlsl').read_text()
-    names = ['AarisLeafWave', 'AarisLeafHeading', 'AarisLeafPosition',
+    names = ['AarisLeafWave', 'AarisLeafPosition',
              'AarisLeafSafeNormal', 'AarisLeafRotate', 'AarisLeafFrame']
     math_source = '\n'.join(function(source, name) for name in names)
     # Only language adapters: out references and the one writable XYZ swizzle.

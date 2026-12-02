@@ -25,6 +25,7 @@ namespace Aaris.MapReview
         private static readonly Vector4[] visibleOrigins = new Vector4[Capacity];
         private static readonly Vector4[] visibleAges = new Vector4[Capacity];
         internal static double Now { get; private set; }
+        internal static bool IsActive => owner != null;
 
         internal static void Enable(Object source)
         {
