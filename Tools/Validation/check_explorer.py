@@ -9,6 +9,9 @@ ROOT=Path.cwd()
 sys.path.insert(0,str(ROOT/'Tools/MapBuild'))
 from ground_review import DAYLIGHT_SHADER,documents,segment_distance
 
+# Script asset in the pinned Universal Render Pipeline package.
+URP_CAMERA_DATA_SCRIPT = {'fileID': 11500000, 'guid': 'a79441f348de89743a2939f4d699eac1', 'type': 3}
+
 def refs(value):
     if isinstance(value,dict):
         if 'fileID'in value:yield value
@@ -76,7 +79,13 @@ def check(require_native=False):
     camera_id=logic['followCamera']['fileID'];assert byid[camera_id][0]==20
     assert sum(c==20 for c,i,n,d in objects)==sum(c==81 for c,i,n,d in objects)==1
     camera_go=byid[camera_id][2]['m_GameObject']['fileID']
-    assert not any(c==114 and d.get('m_GameObject',{}).get('fileID')==camera_go for c,i,n,d in objects),'Flying camera controller remains'
+    camera_behaviours = {i: d.get('m_Script') for c, i, _, d in objects
+                         if c == 114 and d.get('m_GameObject', {}).get('fileID') == camera_go}
+    assert list(camera_behaviours.values()) in ([], [URP_CAMERA_DATA_SCRIPT]), \
+        f'Expected only optional URP camera data on the player-bound camera, found {camera_behaviours}'
+    if camera_behaviours:
+        dependencies = json.loads((ROOT/'Packages/manifest.json').read_text())['dependencies']
+        assert 'com.unity.render-pipelines.universal' in dependencies, 'URP camera data requires URP'
     assert 3<logic['followDistance']<6 and 3<logic['walkSpeed']<logic['runSpeed']<8
     for limb in ['leftArm','rightArm','leftLeg','rightLeg']:assert byid[logic[limb]['fileID']][0]==4
     assert all(d['m_StaticEditorFlags']==0 for c,i,n,d in objects if n=='GameObject' and d['m_Name'].startswith('AarisPlayer'))
@@ -188,6 +197,9 @@ def check(require_native=False):
         guids={yaml.safe_load(p.read_text())['guid'] for p in (ROOT/'Assets').rglob('*.meta')}
         for c,i,n,d in objects:
             for r in refs(d):
+                # The validated camera script is resolved by Unity from Packages.
+                if i in camera_behaviours and r is camera_behaviours[i]:
+                    continue
                 g=r.get('guid')
                 if g and not g.startswith('0000000000000000'):assert g in guids,(n,'Unresolved asset GUID',g)
     if report['native_assets_materialized']:

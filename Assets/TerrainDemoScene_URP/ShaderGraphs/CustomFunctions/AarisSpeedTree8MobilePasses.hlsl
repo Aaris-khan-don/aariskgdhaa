@@ -115,26 +115,34 @@ struct SpeedTreeFragmentInput
 // native wind data supplies magnitude and inverse height, not the clock.
 // A bounded quadratic shear replaces GlobalWind's pow/length/normalization
 // on these mobile variants. Lower trunks and roots do not slide.
-float3 AarisCoherentTreeSway(float3 positionOS, float3 windOS, float gust, float fade)
+void AarisCoherentTreeSway(inout SpeedTreeVertexInput input, inout float3 positionOS,
+    float3 windOS, float gust, float fade)
 {
     float inverseHeight = _ST_WindGlobal.z;
     UNITY_BRANCH if (inverseHeight <= 0.00001 || fade <= 0.0)
-        return positionOS;
+        return;
 
     float heightWeight = saturate((positionOS.y * inverseHeight - 0.10) * 1.111111);
-    heightWeight *= heightWeight;
+    float heightSquared = heightWeight * heightWeight;
     float adherence = clamp(_ST_WindBranchAdherences.x, -0.009, 0.009);
     float travel = min(abs(_ST_WindGlobal.y) * inverseHeight, 0.025);
-    float sway = (adherence + travel * (0.20 + 0.80 * gust)) *
-        (heightWeight * fade / inverseHeight);
-    positionOS.xz += windOS.xz * sway;
-    return positionOS;
+    float sway = (adherence + travel * (0.12 + 0.88 * gust)) * fade;
+    float bend = heightSquared * heightWeight * (4.0 - 3.0 * heightWeight);
+    positionOS.xz += windOS.xz * (sway * bend / inverseHeight);
+
+    // Analytic slope of the same shear. Shift the lighting basis with the
+    // heavy branch and trunk as well as with the small leaf hinge.
+    float2 slope = windOS.xz * (13.333333 * heightSquared * (1.0 - heightWeight) * sway);
+    input.normal.y -= dot(input.normal.xz, slope);
+    #if defined(EFFECT_BUMP)
+        input.tangent.xz += input.tangent.y * slope;
+    #endif
 }
 
 #if defined(_WINDQUALITY_FAST)
 void AarisFastLeafWind(inout SpeedTreeVertexInput input, inout float3 positionOS,
     float3 anchorOS, float3 windOS, bool leafTwo, float distanceSq, float gust,
-    float timeSeconds, float fieldPhase)
+    float leafCycle, float fieldPhase)
 {
     const float fullFlutterDistanceSq = 35.0 * 35.0;
     const float endFlutterDistanceSq = 75.0 * 75.0;
@@ -149,7 +157,7 @@ void AarisFastLeafWind(inout SpeedTreeVertexInput input, inout float3 positionOS
     // variation. Identical cloned meshes no longer flutter in lockstep.
     // Use the existing gust to gently vary the flutter speed, without another
     // wave, texture read or time state. The derivative stays bounded even at 30fps.
-    float leafPhase = timeSeconds * 0.72 + dot(anchorOS, float3(0.31, 0.57, 0.41))
+    float leafPhase = leafCycle + dot(anchorOS, float3(0.31, 0.57, 0.41))
         + fieldPhase * 1.618 + (leafTwo ? 0.37 : 0.0) + 0.16 * gust;
     float flutter = 2.0 * AarisSmoothWindWave(leafPhase) - 1.0;
     // A signed mid-slope shoulder comes from the same wave. It is zero at
@@ -174,6 +182,35 @@ void AarisFastLeafWind(inout SpeedTreeVertexInput input, inout float3 positionOS
 #endif
 #endif
 
+#if !defined(EFFECT_BILLBOARD)
+void AarisShapeTreeRoot(inout SpeedTreeVertexInput input, float geometryType)
+{
+    float3 root = input.vertex.xyz;
+    UNITY_BRANCH if (geometryType > GEOM_TYPE_BRANCH || root.y >= 0.90)
+        return;
+
+    // Fan the existing low trunk ring into buttresses. Dark bark and the
+    // baked terrain cover meet on the slope with no new card or draw.
+    float2 radial = root.xz;
+    float2 axisDistance = abs(radial);
+    float radius = max(axisDistance.x, axisDistance.y);
+    UNITY_BRANCH if (radius >= 0.65)
+        return;
+    // Focus the flare on the central trunk. Cap the movement on each local
+    // axis to limit changes near leaf anchors and the existing collider.
+    float shaft = saturate((0.65 - radius) * 5.555556);
+    shaft = shaft * shaft * (3.0 - 2.0 * shaft);
+    float invRadius = rcp(max(radius, 0.01));
+    float ridge = min(axisDistance.x, axisDistance.y) * invRadius;
+    float taper = saturate(1.0 - root.y * 1.111111);
+    float contact = taper * taper;
+    float spread = 0.085 + 0.095 * ridge * ridge;
+    root.xz += radial * (min(spread * contact, 0.035 * invRadius) * shaft);
+    root.y -= 0.055 * contact * shaft;
+    input.vertex.xyz = root;
+}
+#endif
+
 void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
 {
 #if !defined(EFFECT_BILLBOARD)
@@ -190,6 +227,7 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
         geometryType -= 2;
         leafTwo = true;
     }
+    AarisShapeTreeRoot(input, geometryType);
 
     // leaf facing
     if (geometryType == GEOM_TYPE_FACINGLEAF)
@@ -218,11 +256,11 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
                     const float fullSwayDistanceSq = 85.0 * 85.0;
                     const float endSwayDistanceSq = 150.0 * 150.0;
                 #endif
-                UNITY_BRANCH if (distanceSq >= endSwayDistanceSq)
+                UNITY_BRANCH if (distanceSq >= endSwayDistanceSq || _AarisLandscapeWindClock.w < 0.0)
                     return;
                 float timeSeconds = _Time.y;
                 float fieldPhase = AarisLandscapePhase(treePos.xz);
-                float gust = AarisLandscapeGust(fieldPhase, timeSeconds);
+                float gust = AarisLandscapeGust(fieldPhase, AarisLandscapeTravel(timeSeconds));
             #endif
 
             float3 rotatedWindVector = mul(_ST_WindVector.xyz, (float3x3)UNITY_MATRIX_M);
@@ -243,8 +281,10 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
                     {
                         float3 anchor = float3(input.texcoord1.zw, input.texcoord2.w);
                     #if defined(_WINDQUALITY_FAST)
+                        float leafCycle = _AarisLandscapeWindClock.w > 0.0 ?
+                            _AarisLandscapeWindClock.z : frac(timeSeconds * 0.72);
                         AarisFastLeafWind(input, windyPosition, anchor, rotatedWindVector, leafTwo,
-                            distanceSq, 0.40 + 0.60 * gust, timeSeconds, fieldPhase);
+                            distanceSq, 0.10 + 0.90 * gust, leafCycle, fieldPhase);
                     #else
                         #ifdef _WINDQUALITY_BEST
                             bool bBestWind = true;
@@ -283,7 +323,7 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
                 // Bound vertex wind by camera distance. SpeedTree's separate
                 // screen-height LOD thresholds also depend on FOV and tree size.
                 float swayFade = AarisWindDistanceFade(distanceSq, fullSwayDistanceSq, endSwayDistanceSq);
-                windyPosition = AarisCoherentTreeSway(windyPosition, rotatedWindVector, gust, swayFade);
+                AarisCoherentTreeSway(input, windyPosition, rotatedWindVector, gust, swayFade);
             #else
                 // Preserve Unity's authored high-quality and billboard path.
                 float globalWindTime = _ST_WindGlobal.x;
@@ -415,7 +455,7 @@ half AarisBarkCanopyAO(float heightOS, float heightWS)
 #if defined(EFFECT_BUMP)
 half3 AarisBarkRelief(half3 normalTS, half rootContact)
 {
-    normalTS.xy *= 1.29h - 0.20h * rootContact;
+    normalTS.xy *= 1.38h - 0.23h * rootContact;
     return normalTS;
 }
 #endif
@@ -465,7 +505,7 @@ SpeedTreeVertexOutput SpeedTree8Vert(SpeedTreeVertexInput input)
             #endif
             float2 eyeOffset = treePivotXZ - GetCameraPositionWS().xz;
             float stayNear = 1.0 - smoothstep(35.0 * 35.0, 75.0 * 75.0, dot(eyeOffset, eyeOffset));
-            forestTone += ((leafTone - 0.5) * 0.58 + (crownExposure - 0.5) * 0.30) * stayNear;
+            forestTone += ((leafTone - 0.5) * 0.48 + (crownExposure - 0.5) * 0.44) * stayNear;
         #endif
         output.color.b = (half)saturate(forestTone);
     #elif !defined(EFFECT_BILLBOARD)
@@ -624,8 +664,8 @@ half3 AarisLeafSun(half3 normalWS, half3 viewDirectionWS, Light light, half occl
             // thin edge without expanding the cutout or resampling the atlas.
             half thinEdge = saturate((0.94h - coverage) * 1.65h);
             half viewEdge = max(viewRim * viewRim, thinEdge);
-            transmit = 0.31h * back2 * viewLobe
-                + 0.035h * viewEdge * back * (0.65h + 0.35h * viewBack);
+            transmit = 0.33h * back2 * viewLobe
+                + 0.048h * viewEdge * back * (0.65h + 0.35h * viewBack);
         }
     #endif
     half visibility = saturate(light.distanceAttenuation) * light.shadowAttenuation;
@@ -779,9 +819,9 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
 
     #if defined(EFFECT_SUBSURFACE)
         half leafDetail = input.interpolated.color.b - 0.5h;
-        albedo *= half3(1.0h + leafDetail * 0.120h,
-                        1.0h + leafDetail * 0.085h,
-                        1.0h - leafDetail * 0.065h);
+        albedo *= half3(1.0h + leafDetail * 0.173h,
+                        1.0h + leafDetail * 0.095h,
+                        1.0h - leafDetail * 0.105h);
     #endif
 
     #if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)

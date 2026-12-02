@@ -15,6 +15,7 @@ RATE = 22050
 SOUNDS = {
     "plane_engine_loop": 1.8, "jump_whoosh": .40,
     "wind_rush_loop": 1.8, "canopy_glide_loop": 1.9, "parachute_open": .74,
+    "forest_air_loop": 5.4, "forest_rustle_loop": 6.7,
     "parachute_land": .46, "step_dirt": .17,
     "step_road": .16, "step_water": .24,
     "jump_start": .24, "land_thud": .34,
@@ -38,6 +39,9 @@ def generated(name: str, duration: float) -> bytes:
     count = round(RATE * duration)
     randomizer = random.Random(int(hashlib.sha256(name.encode()).hexdigest()[:16], 16))
     low = slow = 0.0
+    air_body = air_floor = rustle_body = rustle_floor = 0.0
+    brush = 0.0
+    next_brush = 0
     result = []
     for i in range(count):
         t = i / RATE
@@ -60,6 +64,23 @@ def generated(name: str, duration: float) -> bytes:
         elif name == "canopy_glide_loop":
             flutter = (.55 + .23*sin(6.8) + .14*sin(10.7)) ** 2
             v = (low*.52 + high*.21) * flutter + slow*.20
+        elif name == "forest_air_loop":
+            # Broadband air with a soft midrange that survives phone
+            # speakers. The game supplies the gust envelope.
+            air_body += .069 * (noise - air_body)
+            air_floor += .013 * (noise - air_floor)
+            v = (.74 * (air_body - air_floor) + .15 * (low - air_body))
+            v *= .86 + .09 * sin(.53) + .05 * sin(1.27)
+        elif name == "forest_rustle_loop":
+            # A continuous bed of fine needles and sparse, overlapping
+            # soft brushes. No sustained tone or loop-length swell.
+            rustle_body += .39 * (noise - rustle_body)
+            rustle_floor += .17 * (noise - rustle_floor)
+            if i == next_brush:
+                brush += randomizer.uniform(.13, .47)
+                next_brush += randomizer.randrange(310, 2050)
+            brush *= .9979
+            v = (rustle_body - rustle_floor) * (.34 + brush) + (low - slow) * .085
         elif name == "car_start":
             v = (sin(44)*.34 + sin(88)*.18 + low*.18) * min(1,t*5) * min(1,(duration-t)*5)
         elif name.startswith("step_"):
@@ -146,16 +167,17 @@ def generated(name: str, duration: float) -> bytes:
 
 
 def meta(name: str, looping: bool) -> bytes:
+    forest = name.startswith("forest_")
     text = f"""fileFormatVersion: 2
 guid: {guid(name)}
 AudioImporter:
   externalObjects: {{}}
   serializedVersion: 7
   defaultSettings:
-    loadType: {1 if looping else 0}
+    loadType: {1 if looping and not forest else 0}
     sampleRateSetting: 0
     sampleRateOverride: 44100
-    compressionFormat: {1 if looping else 2}
+    compressionFormat: {1 if looping and not forest else 2}
     quality: 0.58
     conversionMode: 0
   platformSettingOverrides: {{}}
