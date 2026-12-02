@@ -1020,6 +1020,7 @@ def check_tactical_bush_scatter():
     scene = (terrain / "Scenes/TerrainDemoScene.unity").read_text()
     terrain_root = scene[scene.index("--- !u!1 &10998"):scene.index("--- !u!1 &11008")]
     assert "m_Name: Terrain_2x2" in terrain_root
+    assert "m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisTacticalBushScatter" in terrain_root
     for asset in (model, material, placements, script):
         guid = re.search(r"(?m)^guid: ([a-f0-9]{32})$", Path(str(asset) + ".meta").read_text())[1]
         assert f"guid: {guid}" in terrain_root

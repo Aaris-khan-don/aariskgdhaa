@@ -977,7 +977,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 3ec182ba80e743a0af004597831ca80e, type: 3}
   m_Name:
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisTacticalBushScatter
   placements: {fileID: 4900000, guid: 0bcb1dc87e5b48afa6d8c18ddc73e296, type: 3}
   mesh: {fileID: 4300000, guid: 5413249e30ef456aa504da86f48ef722, type: 2}
   material: {fileID: 2100000, guid: a8cce3fd9e8243da83698f55bb50eef7, type: 2}
