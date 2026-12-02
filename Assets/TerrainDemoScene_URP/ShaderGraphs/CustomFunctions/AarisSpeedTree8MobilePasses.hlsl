@@ -1,6 +1,6 @@
 // Derived from Unity URP 17.3 SpeedTree8, copyright (c) Unity Technologies ApS.
 // Unity Companion License: https://unity.com/legal/licenses/unity-companion-license
-// Aaris modifications: mobile foliage illumination, root contact and Fast wind.
+// Aaris modifications: mobile canopy and bark shading, root contact and Fast wind.
 #ifndef UNIVERSAL_SPEEDTREE8_PASSES_INCLUDED
 #define UNIVERSAL_SPEEDTREE8_PASSES_INCLUDED
 
@@ -13,7 +13,7 @@
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
 #endif
 
-#if defined(EFFECT_SUBSURFACE)
+#if defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
 // SpeedTree8 serializes this existing material property but URP 17.3 does not declare it.
 // Use one coherent per-draw uniform so distant Fastest leaves skip camera-view ALU.
 half _WindQuality;
@@ -280,8 +280,8 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
             // Fastest and Fast share a cheap continuous canopy pose, so
             // bark, cap and leaves stay together as their mesh LOD changes.
             #if !defined(EFFECT_BILLBOARD) && !defined(_WINDQUALITY_BETTER) && !defined(_WINDQUALITY_BEST) && !defined(_WINDQUALITY_PALM)
-                // Fade to the static billboard before the mobile terrain's
-                // usual 85m billboard boundary. Desktop retains a wider sway.
+                // Bound vertex wind by camera distance. SpeedTree's separate
+                // screen-height LOD thresholds also depend on FOV and tree size.
                 float swayFade = AarisWindDistanceFade(distanceSq, fullSwayDistanceSq, endSwayDistanceSq);
                 windyPosition = AarisCoherentTreeSway(windyPosition, rotatedWindVector, gust, swayFade);
             #else
@@ -389,6 +389,38 @@ void AarisInitializeLitGeometry(inout SpeedTreeVertexInput input)
     #endif
 }
 
+#if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
+float AarisBarkRestHeightWS(float3 positionOS)
+{
+    return max(dot(UNITY_MATRIX_M[1].xyz, positionOS), 0.0);
+}
+
+half AarisBarkRootContact(float heightWS)
+{
+    half contact = (half)saturate(1.0 - heightWS * 0.76923077);
+    return contact * contact * (3.0h - 2.0h * contact);
+}
+
+half AarisBarkCanopyAO(float heightOS, float heightWS)
+{
+    float normalizedHeight = heightWS * 0.14;
+    #if defined(ENABLE_WIND) && !defined(_WINDQUALITY_NONE)
+        UNITY_BRANCH if (_ST_WindGlobal.z > 0.00001)
+            normalizedHeight = heightOS * _ST_WindGlobal.z;
+    #endif
+    // Bake a soft, broad canopy shadow into the existing bark AO channel.
+    return 1.0h - 0.18h * (half)smoothstep(0.25, 0.70, normalizedHeight);
+}
+
+#if defined(EFFECT_BUMP)
+half3 AarisBarkRelief(half3 normalTS, half rootContact)
+{
+    normalTS.xy *= 1.29h - 0.20h * rootContact;
+    return normalTS;
+}
+#endif
+#endif
+
 SpeedTreeVertexOutput SpeedTree8Vert(SpeedTreeVertexInput input)
 {
     SpeedTreeVertexOutput output = (SpeedTreeVertexOutput)0;
@@ -397,8 +429,9 @@ SpeedTreeVertexOutput SpeedTree8Vert(SpeedTreeVertexInput input)
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
 
     #if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
-        // Relative world height before wind, measured from the instance pivot.
-        float rootHeight = max(TransformObjectToWorldDir(input.vertex.xyz, false).y, 0.0);
+        // Read the same rest pose in Forward, GBuffer and DepthNormals.
+        float barkHeightWS = AarisBarkRestHeightWS(input.vertex.xyz);
+        half barkAO = AarisBarkCanopyAO(input.vertex.y, barkHeightWS);
     #endif
 
     AarisInitializeLitGeometry(input);
@@ -406,59 +439,41 @@ SpeedTreeVertexOutput SpeedTree8Vert(SpeedTreeVertexInput input)
     output.uv = input.texcoord.xy;
     output.color = input.color;
 
-    // color already contains (ao, ao, ao, blend)
-    // put hue variation amount in there
-    #ifdef EFFECT_HUE_VARIATION
-        float3 treePos = float3(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[1].w, UNITY_MATRIX_M[2].w);
-        float seed = frac(dot(treePos.xz, float2(0.1031, 0.11369)));
+    // The canopy and its atlas share the same per-instance hue and forest
+    // palette. The blue channel carries either that palette or bark contact.
+    #if defined(EFFECT_HUE_VARIATION) || defined(EFFECT_SUBSURFACE)
+        float2 treePivotXZ = float2(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[2].w);
+        float seed = frac(dot(treePivotXZ, float2(0.1031, 0.11369)));
         float hueVariationAmount = frac(seed * (seed + 17.17));
-        output.color.g = saturate(hueVariationAmount * _HueVariationColor.a);
+        #if defined(EFFECT_HUE_VARIATION)
+            output.color.g = (half)saturate(hueVariationAmount * _HueVariationColor.a);
+        #endif
+    #endif
+
+    #if defined(EFFECT_SUBSURFACE)
+        float forestTone = hueVariationAmount * 0.62 + AarisForestMacroTone(treePivotXZ) * 0.38;
+        // Fastest distant mesh variants and billboards use the same mean.
+        #if !defined(EFFECT_BILLBOARD) && (defined(_WINDQUALITY_NONE) || defined(_WINDQUALITY_FAST) || \
+            defined(_WINDQUALITY_BETTER) || defined(_WINDQUALITY_BEST) || defined(_WINDQUALITY_PALM))
+            float3 leafAnchorOS = float3(input.texcoord1.zw, input.texcoord2.w);
+            float leafSeed = frac(seed + dot(leafAnchorOS, float3(0.173, 0.117, 0.137)));
+            float leafTone = frac(leafSeed * (leafSeed + 17.17));
+            float crownExposure = 0.5;
+            #if defined(ENABLE_WIND) && !defined(_WINDQUALITY_NONE)
+                UNITY_BRANCH if (_ST_WindGlobal.z > 0.00001)
+                    crownExposure = saturate(leafAnchorOS.y * _ST_WindGlobal.z);
+            #endif
+            float2 eyeOffset = treePivotXZ - GetCameraPositionWS().xz;
+            float stayNear = 1.0 - smoothstep(35.0 * 35.0, 75.0 * 75.0, dot(eyeOffset, eyeOffset));
+            forestTone += ((leafTone - 0.5) * 0.58 + (crownExposure - 0.5) * 0.30) * stayNear;
+        #endif
+        output.color.b = (half)saturate(forestTone);
+    #elif !defined(EFFECT_BILLBOARD)
+        output.color.b = AarisBarkRootContact(barkHeightWS);
+        output.color.r *= barkAO;
     #endif
 
     VertexPositionInputs vertexInput = GetVertexPositionInputs(input.vertex.xyz);
-    // Per-leaf chroma variation is calculated once per vertex, not per pixel.
-    // Reuse the blue color interpolator (reserved for root AO on bark).
-    // SpeedTree leaf anchors are stable while the already-authored wind moves.
-    #if defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
-        float2 treePivotXZ = float2(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[2].w);
-        float leafSeed = dot(treePivotXZ, float2(0.1031, 0.11369));
-        float crownExposure = 0.5;
-        #if !defined(_WINDQUALITY_NONE) && !defined(_WINDQUALITY_FAST) && \
-            !defined(_WINDQUALITY_BETTER) && !defined(_WINDQUALITY_BEST) && \
-            !defined(_WINDQUALITY_PALM)
-            // Distant 3D LOD: preserve the exact old colour mix. Avoid reading
-            // local anchors or rebuilding height normalization in the far path.
-        #else
-            // Near leaves add stable local variation without object-to-world
-            // anchor transforms; forest-scale breakup still comes from pivot WS.
-            float3 leafAnchorOS = float3(input.texcoord1.z, input.texcoord1.w, input.texcoord2.w);
-            leafSeed += dot(leafAnchorOS, float3(0.173, 0.117, 0.137));
-            // Reuse SpeedTree's already-uploaded inverse mesh height to fake
-            // crown exposure: upper cards lean subtly golden-green while lower
-            // cards read deeper. One uniform vertex branch; no sample/varying.
-            // URP does not declare STWind when wind is disabled. Keep the
-            // neutral exposure and stable leaf colour variation in that variant.
-            #if defined(ENABLE_WIND) && !defined(_WINDQUALITY_NONE)
-                float inverseHeight = _ST_WindGlobal.z;
-                UNITY_BRANCH if (inverseHeight > 0.00001)
-                    crownExposure = saturate(leafAnchorOS.y * inverseHeight);
-            #endif
-        #endif
-        leafSeed = frac(leafSeed);
-        float leafTone = frac(leafSeed * (leafSeed + 17.17));
-        // Blend fine breakup + broad world-space field, then add a bounded
-        // vertical canopy cue in the same packed blue interpolator.
-        float macroTone = AarisForestMacroTone(treePivotXZ);
-        float leafToneMix = leafTone * 0.70 + macroTone * 0.30;
-        leafToneMix += (crownExposure - 0.5) * 0.24;
-        output.color.b = (half)saturate(leafToneMix);
-    #endif
-    #if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
-        // Reuse unused blue channel of existing vertex color interpolator.
-        half contact = (half)saturate(1.0 - rootHeight * 0.76923077);
-        // Match the smooth grounded contact curve used by the authored bark graph.
-        output.color.b = contact * contact * (3.0h - 2.0h * contact);
-    #endif
     half3 normalWS = TransformObjectToWorldNormal(input.normal);
 
     half3 vertexLight = VertexLighting(vertexInput.positionWS, normalWS);
@@ -590,36 +605,43 @@ void InitializeInputData(SpeedTreeFragmentInput input, half3 normalTS, out Input
 #if defined(EFFECT_SUBSURFACE)
 // One bounded sun-angle lobe for every leaf LOD. Wind quality is vertex-only,
 // so fragment lighting must not branch on it. Reuse N.L for the golden edge.
-half3 AarisLeafSun(half3 normalWS, half3 viewDirectionWS, Light light, half occlusion)
+half3 AarisLeafSun(half3 normalWS, half3 viewDirectionWS, Light light, half occlusion, half coverage)
 {
     half ndl = dot(normalWS, light.direction);
     half back = saturate(0.5h - 0.5h * ndl);
     half back2 = back * back;
     half rim = 1.0h - saturate(abs(ndl));
-    rim *= rim;
-    half transmit;
-    UNITY_BRANCH if (_WindQuality < 1.5h)
-    {
-        // Distant Fastest leaves use the average near-view lobe with N.L only.
-        // No extra sample, varying, keyword, material or pass is introduced.
-        transmit = 0.253h * back2
-            + 0.055h * rim * (0.35h + 0.65h * back)
-            + 0.008h * back;
-    }
-    else
-    {
-        // Near Fast leaves keep the full camera-aware golden edge exactly.
-        half viewBack = saturate(-dot(viewDirectionWS, light.direction));
-        half viewLobe = 0.78h + 0.22h * viewBack * viewBack;
-        half viewRim = 1.0h - saturate(abs(dot(normalWS, viewDirectionWS)));
-        viewRim *= viewRim;
-        transmit = 0.31h * back2 * viewLobe
-            + 0.055h * rim * (0.35h + 0.65h * back)
-            + 0.035h * viewRim * back * (0.65h + 0.35h * viewBack);
-    }
+    half sunEdge = 0.047h * rim * rim * (0.35h + 0.65h * back);
+    // The distant mesh and billboard share the same cheap, shadowed lobe.
+    half transmit = 0.253h * back2 + 0.008h * back;
+    #if !defined(EFFECT_BILLBOARD)
+        UNITY_BRANCH if (_WindQuality >= 1.5h)
+        {
+            half viewBack = saturate(-dot(viewDirectionWS, light.direction));
+            half viewLobe = 0.78h + 0.22h * viewBack * viewBack;
+            half viewRim = 1.0h - saturate(abs(dot(normalWS, viewDirectionWS)));
+            // Surviving antialiased texels already carry coverage. Bias the
+            // thin edge without expanding the cutout or resampling the atlas.
+            half thinEdge = saturate((0.94h - coverage) * 1.65h);
+            half viewEdge = max(viewRim * viewRim, thinEdge);
+            transmit = 0.31h * back2 * viewLobe
+                + 0.035h * viewEdge * back * (0.65h + 0.35h * viewBack);
+        }
+    #endif
     half visibility = saturate(light.distanceAttenuation) * light.shadowAttenuation;
-    half3 warmSunTint = half3(1.04h, 1.0h, 0.86h);
-    return light.color * warmSunTint * (transmit * visibility * (0.6h + 0.4h * occlusion));
+    half3 warmSunTint = half3(1.045h, 1.0h, 0.84h);
+    return light.color * warmSunTint * ((transmit + sunEdge) * visibility * (0.6h + 0.4h * occlusion));
+}
+
+half3 AarisLeafTransmissionColor(half3 albedo)
+{
+    half3 leafColor = albedo * _SubsurfaceColor.rgb;
+    #if defined(EFFECT_BILLBOARD)
+        // The atlas also contains branches. Suppress transmission on its
+        // brown texels using the albedo already sampled for regular lighting.
+        leafColor *= saturate(0.62h + 7.0h * (albedo.g - albedo.r));
+    #endif
+    return leafColor;
 }
 
 half3 AarisLeafSky(half3 normalWS, half3 bakedGI, half occlusion)
@@ -634,7 +656,7 @@ half3 AarisLeafSky(half3 normalWS, half3 bakedGI, half occlusion)
 #if !defined(GBUFFER)
 // Match URP 17.3's PBR light accumulation. The leaf lobe shares the main
 // Light already carrying the shadow, AO and cookie used by the lit surface.
-half4 AarisForwardLeafPBR(InputData inputData, SurfaceData surfaceData)
+half4 AarisForwardLeafPBR(InputData inputData, SurfaceData surfaceData, half coverage)
 {
     #if defined(_SPECULARHIGHLIGHTS_OFF)
         const bool specularHighlightsOff = true;
@@ -663,7 +685,7 @@ half4 AarisForwardLeafPBR(InputData inputData, SurfaceData surfaceData)
         inputData.bakedGI, aoFactor.indirectAmbientOcclusion, inputData.positionWS,
         inputData.normalWS, inputData.viewDirectionWS, inputData.normalizedScreenSpaceUV);
 
-    half3 leafColor = surfaceData.albedo * _SubsurfaceColor.rgb;
+    half3 leafColor = AarisLeafTransmissionColor(surfaceData.albedo);
     lighting.giColor += leafColor * AarisLeafSky(inputData.normalWS, inputData.bakedGI, aoFactor.indirectAmbientOcclusion);
     #if defined(_LIGHT_LAYERS)
     if (IsMatchingLightLayer(mainLight.layerMask, meshRenderingLayers))
@@ -671,7 +693,7 @@ half4 AarisForwardLeafPBR(InputData inputData, SurfaceData surfaceData)
     {
         lighting.mainLightColor = LightingPhysicallyBased(brdfData, clearCoat, mainLight,
             inputData.normalWS, inputData.viewDirectionWS, surfaceData.clearCoatMask, specularHighlightsOff);
-        lighting.mainLightColor += leafColor * AarisLeafSun(inputData.normalWS, inputData.viewDirectionWS, mainLight, surfaceData.occlusion);
+        lighting.mainLightColor += leafColor * AarisLeafSun(inputData.normalWS, inputData.viewDirectionWS, mainLight, surfaceData.occlusion, coverage);
     }
 
     #if defined(_ADDITIONAL_LIGHTS)
@@ -755,15 +777,11 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
         albedo = saturate(shiftedColor);
     #endif
 
-    // Fine, deterministic leaf-to-leaf color variance. No new material,
-    // texture fetch, shader variant, interpolator or draw call.
-    #if defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
+    #if defined(EFFECT_SUBSURFACE)
         half leafDetail = input.interpolated.color.b - 0.5h;
-        // More visible but restrained golden-green and deep-green variation,
-        // still using the same packed vertex channel and exactly zero samplers.
-        albedo *= half3(1.0h + leafDetail * 0.085h,
-                        1.0h + leafDetail * 0.075h,
-                        1.0h - leafDetail * 0.050h);
+        albedo *= half3(1.0h + leafDetail * 0.120h,
+                        1.0h + leafDetail * 0.085h,
+                        1.0h - leafDetail * 0.065h);
     #endif
 
     #if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
@@ -776,9 +794,7 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
         #if defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
             normalTs.xy *= 0.74h; // Preserve leaf texture detail without plastic card highlights.
         #elif !defined(EFFECT_BILLBOARD)
-            // Sharpen bark away from soil while softening micro-relief exactly
-            // where fake root AO/earth tint visually anchors the trunk.
-            normalTs.xy *= 1.20h - 0.12h * rootContact;
+            normalTs = AarisBarkRelief(normalTs, rootContact);
         #endif
     #else
         half3 normalTs = half3(0, 0, 1);
@@ -808,12 +824,15 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
     #endif
 
     #if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
-        // Warm, earthy bark at the ground interface; preserves original bark texture.
-        albedo *= lerp(half3(1.0h, 1.0h, 1.0h), half3(0.84h, 0.80h, 0.73h), rootContact);
+        // Pigment picks out damp bark crevices with the existing packed AO.
+        // Preserve dry, rough ridges farther from the soil.
+        half moss = rootContact * saturate(1.25h - occlusion);
+        albedo *= 1.0h - rootContact * half3(0.13h, 0.12h, 0.16h)
+            - moss * half3(0.12h, 0.025h, 0.17h);
         occlusion *= 1.0h - 0.20h * rootContact;
-        smoothness *= 1.0h - 0.16h * rootContact; // Soil contact reads dry, not varnished.
+        smoothness *= 0.80h - 0.12h * rootContact;
     #endif
-    #if defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
+    #if defined(EFFECT_SUBSURFACE)
         // Leaves are dielectric. Keep wet/waxy highlights bounded by the
         // existing roughness texture instead of reflecting like bright plastic.
         metallic = 0.0h;
@@ -834,8 +853,9 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
 
     MixRealtimeAndBakedGI(mainLight, inputData.normalWS, inputData.bakedGI, inputData.shadowMask);
     #if defined(EFFECT_SUBSURFACE)
-        emission = albedo * _SubsurfaceColor.rgb *
-            (AarisLeafSun(inputData.normalWS, inputData.viewDirectionWS, mainLight, occlusion) + AarisLeafSky(inputData.normalWS, inputData.bakedGI, occlusion));
+        emission = AarisLeafTransmissionColor(albedo) *
+            (AarisLeafSun(inputData.normalWS, inputData.viewDirectionWS, mainLight, occlusion, diffuse.a)
+                + AarisLeafSky(inputData.normalWS, inputData.bakedGI, occlusion));
     #endif
     half3 color = GlobalIllumination(brdfData, (BRDFData)0, 0, inputData.bakedGI, occlusion, inputData.positionWS,
                                      inputData.normalWS, inputData.viewDirectionWS, inputData.normalizedScreenSpaceUV);
@@ -861,7 +881,7 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
 #endif
 
     #if defined(EFFECT_SUBSURFACE)
-        half4 color = AarisForwardLeafPBR(inputData, surfaceData);
+        half4 color = AarisForwardLeafPBR(inputData, surfaceData, diffuse.a);
     #else
         half4 color = UniversalFragmentPBR(inputData, surfaceData);
     #endif
@@ -904,9 +924,15 @@ SpeedTreeVertexDepthNormalOutput SpeedTree8VertDepthNormal(SpeedTreeVertexInput 
     UNITY_TRANSFER_INSTANCE_ID(input, output);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
 
+    #if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
+        half rootContact = AarisBarkRootContact(AarisBarkRestHeightWS(input.vertex.xyz));
+    #endif
     AarisInitializeLitGeometry(input);
     output.uv = input.texcoord.xy;
     output.color = input.color;
+    #if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
+        output.color.b = rootContact;
+    #endif
 
     VertexPositionInputs vertexInput = GetVertexPositionInputs(input.vertex.xyz);
     half3 normalWS = TransformObjectToWorldNormal(input.normal);
@@ -952,7 +978,7 @@ half4 SpeedTree8FragDepthNormal(SpeedTreeDepthNormalFragmentInput input) : SV_Ta
             normalTs.xy *= 0.74h;
         #elif !defined(EFFECT_BILLBOARD)
             half rootContact = saturate(input.interpolated.color.b);
-            normalTs.xy *= 1.20h - 0.12h * rootContact;
+            normalTs = AarisBarkRelief(normalTs, rootContact);
         #endif
     #else
         half3 normalTs = half3(0, 0, 1);

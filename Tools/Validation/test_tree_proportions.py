@@ -90,10 +90,8 @@ class NaturalTreePrefabTests(unittest.TestCase):
         distant_materials = [path for path in materials if path.stem.endswith("_Distant")]
         self.assertEqual(len(materials) - len(distant_materials), 20)
         self.assertEqual(len(distant_materials), 8)
-        # All 3D LODs (leaves, bark and caps) use the same continuous
-        # lightweight mobile shader. Static billboard atlases stay native.
+        # Native 3D and billboard meshes share the same lighting shader.
         mobile_guid = "d353c971ad804ad385b5e3a933e53721"
-        original_guid = "99134b1f0c27d54469a840832a28fadf"
         shader_root = ROOT / "Assets/TerrainDemoScene_URP/ShaderGraphs"
         self.assertIn("guid: " + mobile_guid,
                       (shader_root / "AarisSpeedTree8Mobile.shader.meta").read_text())
@@ -102,9 +100,7 @@ class NaturalTreePrefabTests(unittest.TestCase):
         for path in materials:
             with self.subTest(material=path.name):
                 source = path.read_text(encoding="utf-8")
-                uses_mobile_shader = not path.name.endswith("Billboard.mat")
-                expected_guid = mobile_guid if uses_mobile_shader else original_guid
-                correct = "m_Shader: {fileID: 4800000, guid: " + expected_guid + ", type: 3}"
+                correct = "m_Shader: {fileID: 4800000, guid: " + mobile_guid + ", type: 3}"
                 self.assertIn(correct, source)
                 self.assertIn("m_EnableInstancingVariants: 1", source)
                 self.assertNotIn("d4fdc026464a42041be7fe785babd90e", source)
@@ -117,6 +113,8 @@ class NaturalTreePrefabTests(unittest.TestCase):
                 self.assertIn(f"    - _BillboardKwToggle: {int(is_billboard)}", source)
                 if is_billboard:
                     self.assertIn("  - _WINDQUALITY_NONE", keywords)
+                    self.assertIn("  - EFFECT_HUE_VARIATION", keywords)
+                    self.assertIn("  - EFFECT_SUBSURFACE", keywords)
                     self.assertIn("    - _WindQuality: 0", source)
                 elif path in distant_materials:
                     self.assertIn("  - _WINDQUALITY_FASTEST", keywords)
