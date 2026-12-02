@@ -42,6 +42,8 @@ def reference_name(reference, environment, names):
 
 def load_tiles(source):
     source_report = json.loads((source / ROOT_REPORT).read_text())
+    if "root_cover_bake" in source_report:
+        raise ValueError("Use the original, unpainted TerrainData inputs for this bake")
     tree_names = read_guids((source / WORLD / "Prefabs/Trees").rglob("*.prefab.meta"))
     layer_names = read_guids((source / WORLD / "Terrain/Layers").glob("*.terrainlayer.meta"))
     tiles = []
@@ -212,6 +214,6 @@ if __name__ == "__main__":
     parser.add_argument("--source", required=True, type=Path, help="Verified source Unity project")
     parser.add_argument("--output", required=True, type=Path, help="Separate staging directory")
     args = parser.parse_args()
-    if args.source.resolve() == args.output.resolve():
+    if args.output.resolve().is_relative_to(args.source.resolve()):
         parser.error("Stage baked terrain outside the source project")
     print(json.dumps(bake(args.source, args.output), indent=2))

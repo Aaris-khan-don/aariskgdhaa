@@ -39,21 +39,29 @@
       "original_unity_serialization_version": "2021.3.0f1"
     }
   ],
+  "root_cover_bake": {
+    "input_commit": "9df2a09868454843ff27ef1a60985325ab22bc2d",
+    "terrain_tiles": 4,
+    "embedded_control_textures_repainted": 8,
+    "control_group_weight_preserved_at_each_mip": true,
+    "authored_roots_covered": 1939,
+    "changed_base_texels": 94614
+  },
   "terrain_files": {
     "Assets/TerrainDemoScene_URP/Terrain/Data/Terrain_1_1_4bf22c8f-eb55-436d-84e3-dedfa85665b1.asset": {
-      "sha256": "4798dfe0edf6cec43be1417e519271fbc4b98b99de553a981195e13c321714ae",
+      "sha256": "ca5b9a9415add9eebc780fbc490977d45008ccafb2932a23a323e5605ce1bba3",
       "size": 53667760
     },
     "Assets/TerrainDemoScene_URP/Terrain/Data/Terrain_1_2_1694bb0f-cffe-402c-b6f9-cf47692fbb78.asset": {
-      "sha256": "9053935547655ccf39744e0b5ab475514598734bdffcf19f4f1760a452b559e4",
+      "sha256": "f720ccf0acd5285c3ddeea71fd0f30f95db2908c5778373c58ebb6778452e3b1",
       "size": 54073968
     },
     "Assets/TerrainDemoScene_URP/Terrain/Data/Terrain_2_1_82fc4922-5564-4a18-858e-787f6d901556.asset": {
-      "sha256": "9aa00e637163f52f559683eb837e12799f39f499bcd16535d60838d49f8d5f65",
+      "sha256": "ac24a4a6242c7c744278a962b2e6a4e729abb350bac067d88e88edef0745e88b",
       "size": 53508920
     },
     "Assets/TerrainDemoScene_URP/Terrain/Data/Terrain_2_2_b6e03cf0-de91-4cae-b6af-0128d856ae43.asset": {
-      "sha256": "113c4b11ab5f7e6cba20f60a6b8bbc061d0f72d335827d48c98fff855a7faf07",
+      "sha256": "38a72dabbdfed9c1285be034309ab714e858fb55c8e6078f418103c1a48fb463",
       "size": 53568016
     }
   }
