@@ -237,6 +237,8 @@ namespace Aaris.MapReview.Editor
                     if (newlySeen && (drop.IsFreefall ||
                         drop.Phase == AarisOfflineDrop.DropPhase.Gliding || drop.HasLanded))
                         VerifyPlayerVisibility(drop, cam);
+                    if (newlySeen && drop.Phase == AarisOfflineDrop.DropPhase.Gliding)
+                        VerifySuspension(drop);
                     int frame = SessionState.GetInt(FrameCount, 0);
                     if (frame >= MaxFrames) throw new InvalidOperationException("VIDEO_FRAME_LIMIT");
                     float dev = Render(cam, frame, newlySeen ? name : null);
@@ -341,6 +343,73 @@ namespace Aaris.MapReview.Editor
                 UnityEngine.Object.Destroy(baked);
             }
             throw new InvalidOperationException("PLAYER_MESH_OUTSIDE_CAMERA_BOUNDS_" + drop.Phase);
+        }
+
+        private static void VerifySuspension(AarisOfflineDrop drop)
+        {
+            Transform rig = drop.transform.Find("Aaris_ElongatedCanopy/Canopy and suspension");
+            if (rig == null) throw new InvalidOperationException("SUSPENSION_RIG_MISSING");
+            var prototype = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            prototype.SetActive(false);
+            try
+            {
+                Mesh cylinder = prototype.GetComponent<MeshFilter>().sharedMesh;
+                var cords = rig.GetComponentsInChildren<MeshFilter>(false)
+                    .Where(filter => filter.transform.parent == rig && filter.name == "Canopy suspension")
+                    .ToArray();
+                if (cylinder == null || cords.Length != (cylinder.isReadable ? 1 : 14))
+                    throw new InvalidOperationException("SUSPENSION_RENDERER_COUNT");
+                Material paint = cords[0].GetComponent<MeshRenderer>().sharedMaterial;
+                long indices = 0;
+                Bounds actual = default;
+                for (int i = 0; i < cords.Length; i++)
+                {
+                    Mesh mesh = cords[i].sharedMesh;
+                    var renderer = cords[i].GetComponent<MeshRenderer>();
+                    if (mesh == null || mesh.subMeshCount != 1 || paint == null ||
+                        renderer.sharedMaterial != paint || !renderer.enabled ||
+                        renderer.shadowCastingMode != ShadowCastingMode.On ||
+                        !renderer.receiveShadows || cords[i].GetComponent<Collider>() != null)
+                        throw new InvalidOperationException("SUSPENSION_MESH_OR_RENDER_STATE");
+                    indices += mesh.GetIndexCount(0);
+                    Matrix4x4 toRig = Matrix4x4.TRS(cords[i].transform.localPosition,
+                        cords[i].transform.localRotation, cords[i].transform.localScale);
+                    Bounds bounds = mesh.bounds;
+                    for (int corner = 0; corner < 8; corner++)
+                    {
+                        Vector3 point = toRig.MultiplyPoint3x4(new Vector3(
+                            (corner & 1) == 0 ? bounds.min.x : bounds.max.x,
+                            (corner & 2) == 0 ? bounds.min.y : bounds.max.y,
+                            (corner & 4) == 0 ? bounds.min.z : bounds.max.z));
+                        if (i == 0 && corner == 0) actual = new Bounds(point, Vector3.zero);
+                        else actual.Encapsulate(point);
+                    }
+                }
+                if (indices != cylinder.GetIndexCount(0) * 14L)
+                    throw new InvalidOperationException("SUSPENSION_INDEX_COUNT");
+
+                // Verify the original nine leading and five trailing line endpoints,
+                // including the harness, independent of the runtime station iterator.
+                Bounds expected = new Bounds(new Vector3(-.23f, 1.55f, .12f), Vector3.zero);
+                expected.Encapsulate(new Vector3(.23f, 1.55f, -.08f));
+                for (int i = 0; i < 9; i++)
+                {
+                    float side = Mathf.Lerp(-.91f, .91f, i / 8f);
+                    for (int row = 0; row < (i % 2 == 0 ? 2 : 1); row++)
+                    {
+                        float chord = row == 0 ? .13f : .88f;
+                        expected.Encapsulate(new Vector3(4.55f * side,
+                            4.55f - 1.23f * Mathf.Pow(Mathf.Abs(side), 1.62f) +
+                                .31f * Mathf.Sin(chord * Mathf.PI),
+                            (chord - .5f) * 2.65f * Mathf.Sqrt(1f - side * side)));
+                    }
+                }
+                // Bounds include the physical cord radii and rotated primitive bounds.
+                if ((actual.min - expected.min).magnitude > .025f ||
+                    (actual.max - expected.max).magnitude > .025f)
+                    throw new InvalidOperationException("SUSPENSION_RIG_BOUNDS_CHANGED");
+            }
+            finally { UnityEngine.Object.Destroy(prototype); }
         }
 
         private static float Render(Camera cam, int frame, string firstPhase)

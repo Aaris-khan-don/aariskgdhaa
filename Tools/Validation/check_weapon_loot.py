@@ -582,12 +582,12 @@ def run():
     assert "inventory.RequiresExchangeDrop" in world
     # Players must be able to discover an already-streamed gun without
     # camera-wide scans, extra 3D markers or touch-blocking HUD graphics.
-    assert "internal static IEnumerable<AarisWeaponPickup> ActivePickups" in pickup_cs
+    assert "internal static HashSet<AarisWeaponPickup>.Enumerator EnumerateActivePickups()" in pickup_cs
     assert "activePickups.Add(this);" in pickup_cs
     assert "activePickups.Remove(this);" in pickup_cs
     assert "RuntimeInitializeLoadType.SubsystemRegistration" in pickup_cs
     assert "if (state != null && model != null && !consumed)" in pickup_cs
-    assert "foreach (var pickup in AarisWeaponPickup.ActivePickups)" in hud
+    assert "var pickups = AarisWeaponPickup.EnumerateActivePickups();" in hud
     # An automatically equipped starter must not suppress discovery of the
     # next floor gun. Preserve 1.25s throttling and the existing model cap.
     hint_tick = hud.split("private void LateUpdate()", 1)[1].split(

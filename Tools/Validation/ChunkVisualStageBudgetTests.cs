@@ -1,0 +1,128 @@
+// Compile alongside AarisChunkVisualStage.cs. These counted stand-ins expose
+// engine property reads and ordering, not the duration of a native Unity call.
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using Aaris.MapReview;
+using UnityEngine;
+
+namespace UnityEngine
+{
+    public class MonoBehaviour { public readonly GameObject gameObject = new GameObject("stage"); }
+    public class DisallowMultipleComponent : Attribute { }
+    public class DefaultExecutionOrder : Attribute { public DefaultExecutionOrder(int order) { } }
+    public class SerializeField : Attribute { }
+    public enum RuntimeInitializeLoadType { SubsystemRegistration }
+    public class RuntimeInitializeOnLoadMethod : Attribute
+    { public RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType type) { } }
+    public struct Scene { public int handle; }
+    public struct Vector3
+    {
+        public float x, z;
+        public static Vector3 operator -(Vector3 a, Vector3 b) =>
+            new Vector3 { x = a.x - b.x, z = a.z - b.z };
+    }
+    public class Transform { public Vector3 position; }
+    public class GameObject
+    {
+        public readonly string name;
+        public readonly Transform transform = new Transform();
+        public Scene scene;
+        private bool active;
+        public static int reads;
+        public GameObject(string name) { this.name = name; }
+        public bool activeSelf { get { reads++; return active; } }
+        public void SetActive(bool value) { active = value; Events.Trace.Add(name + (value ? "+" : "-")); }
+    }
+    public static class Time { public static float unscaledTime; }
+    public static class Mathf { public static float Min(float a, float b) => Math.Min(a,b); }
+}
+namespace Unity.Profiling
+{
+    public struct ProfilerMarker
+    {
+        public ProfilerMarker(string name) { }
+        public Scope Auto() => new Scope();
+        public struct Scope : IDisposable { public void Dispose() { } }
+    }
+}
+namespace Aaris.MapReview
+{
+    internal static class AarisMobileStreamingFrameGate
+    {
+        public enum Work { VisualIn, VisualOut }
+        public static bool allow;
+        public static bool TryClaimMeasuredWork(Work work, bool due) => allow;
+        public static long Timestamp() => 1;
+        public static void RecordMeasuredWork(Work work, long start) { }
+    }
+    internal static class AarisChunkFallbackVisibility
+    {
+        public static void RegisterStagedScene(int handle, HashSet<string> ready) { }
+        public static void UnregisterStagedScene(int handle) { }
+        public static void SetStagedVisual(int handle, string name, bool ready)
+            => Events.Trace.Add(name + (ready ? " detail" : " proxy"));
+    }
+}
+internal static class Events
+{
+    internal static readonly List<string> Trace = new List<string>();
+}
+public static class ChunkVisualStageBudgetTests
+{
+    private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+    public static int Main(string[] args)
+    {
+        bool baseline = Array.IndexOf(args, "--baseline") >= 0;
+        var stage = new AarisChunkVisualStage();
+        var roots = new GameObject[11];
+        for (int i = 0; i < roots.Length; i++)
+        {
+            roots[i] = new GameObject(i.ToString());
+            roots[i].transform.position = new Vector3 { x = i };
+        }
+        var type = stage.GetType();
+        type.GetField("visualRoots", Private).SetValue(stage, roots);
+        type.GetMethod("Awake", Private).Invoke(stage, null);
+        var update = (Action)Delegate.CreateDelegate(typeof(Action), stage, type.GetMethod("Update", Private));
+        stage.SetFocus(new Vector3 { x = 7 }, true);
+
+        GameObject.reads = 0;
+        for (int i = 0; i < 30; i++) update();
+        int denied = GameObject.reads;
+        Require(Events.Trace.Count == 0, "denied work changed the scene");
+        AarisMobileStreamingFrameGate.allow = true;
+        update();
+        Require(string.Join(",", Events.Trace) == "7+,7 detail", "nearest or detail handoff");
+        for (int i = 1; i < roots.Length; i++) update();
+        Require(stage.Ready, "stage did not finish");
+        GameObject.reads = 0;
+        Events.Trace.Clear();
+        AarisMobileStreamingFrameGate.allow = false;
+        Require(!stage.PrepareForUnload() && Events.Trace.Count == 0, "denied retirement");
+        AarisMobileStreamingFrameGate.allow = true;
+        for (int i = roots.Length - 1; i >= 0; i--)
+        {
+            Events.Trace.Clear();
+            Require(!stage.PrepareForUnload(), "more than one retirement per step");
+            Require(string.Join(",", Events.Trace) == i + " proxy," + i + "-", "retirement order");
+        }
+        Require(stage.PrepareForUnload(), "unload never finished");
+        int retirement = GameObject.reads;
+        stage.SetFocus(new Vector3 { x = 4 }, true);
+        Events.Trace.Clear();
+        update();
+        Require(string.Join(",", Events.Trace) == "4+,4 detail", "return during unload");
+        Events.Trace.Clear();
+        Require(!stage.PrepareForUnload() && string.Join(",", Events.Trace) == "4 proxy,4-",
+            "new retirement did not restart at the end");
+        Console.WriteLine("gate-denied reads={0}, retirement reads={1}", denied, retirement);
+        Require(denied == (baseline ? 330 : 0) && retirement == (baseline ? 78 : 12),
+            "unexpected property-read budget");
+        return 0;
+    }
+}

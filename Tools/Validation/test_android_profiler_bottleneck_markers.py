@@ -3,7 +3,9 @@
 
 A static test cannot prove native Unity compile, player frames or GPU origin.
 """
+from collections import Counter
 from pathlib import Path
+import re
 import unittest
 from run_runtime_native_work_csharp import braced
 
@@ -12,32 +14,31 @@ SCRIPTS = ROOT / "Assets" / "AarisWorld" / "Scripts"
 
 # Each method is synchronous; never keep an AutoScope alive across a
 # coroutine yield, which would misleadingly measure elapsed frame time.
-MARKERS = {
-    "AarisCharacterVisual.cs":
-        ("private bool TryInstantiateCharacter(", "k_CharacterRig",
-         "Aaris.Startup.CharacterRigInstantiate"),
-    "AarisVehicleWorld.cs":
-        ("private bool Build(AarisVehicleRecord record,", "k_VehicleBuild",
-         "Aaris.Streaming.VehicleBuild"),
-    "AarisNearbyColliders.cs":
-        ("private void IndexCollider(int i)", "k_ColliderGridIndex",
-         "Aaris.Startup.ColliderGridItem"),
-    "AarisSettlementExpansion.cs":
-        ("private bool TreesBlock(AarisExpansionSite site,", "k_TreeClearance",
-         "Aaris.Startup.TreeClearance"),
-    "AarisOfflineDropVisuals.cs":
-        ("internal static GameObject CreatePlane(", "k_PlaneCreate",
-         "Aaris.Startup.PlaneCreate"),
-    "AarisMobileRuntime.cs":
-        ("private void Record(string reason)", "k_DiagnosticsRecord",
-         "Aaris.Diagnostics.Record"),
-}
+MARKERS = [
+    ("AarisCharacterVisual.cs", "private bool TryInstantiateCharacter(", "k_CharacterRig",
+     "Aaris.Startup.CharacterRigInstantiate"),
+    ("AarisVehicleWorld.cs", "private bool Build(AarisVehicleRecord record,", "k_VehicleBuild",
+     "Aaris.Streaming.VehicleBuild"),
+    ("AarisVehicleWorld.cs", "private bool TryReuseParkedVehicle(", "k_VehicleReuse",
+     "Aaris.Streaming.VehicleReuse"),
+    ("AarisNearbyColliders.cs", "private void IndexCollider(int i)", "k_ColliderGridIndex",
+     "Aaris.Startup.ColliderGridItem"),
+    ("AarisSettlementExpansion.cs", "private bool TreesBlock(AarisExpansionSite site,",
+     "k_TreeClearance", "Aaris.Startup.TreeClearance"),
+    ("AarisOfflineDropVisuals.cs", "internal static GameObject CreatePlane(", "k_PlaneCreate",
+     "Aaris.Startup.PlaneCreate"),
+    ("AarisMobileRuntime.cs", "private void Record(string reason)", "k_DiagnosticsRecord",
+     "Aaris.Diagnostics.Record"),
+]
+
+# Match the exact guard with no nested directive or alternative release arm.
+GUARDED = re.compile(r"(?m)^#if UNITY_EDITOR \|\| DEVELOPMENT_BUILD\n([^#]*)^#endif")
 
 
 class AndroidBottleneckProfilerMarkers(unittest.TestCase):
     def test_every_phase_has_one_unique_label_and_compiles_out_of_release(self):
         labels = set()
-        for filename, (method, field, label) in MARKERS.items():
+        for filename, method, field, label in MARKERS:
             with self.subTest(phase=filename):
                 code = (SCRIPTS / filename).read_text(encoding="utf-8")
                 self.assertIn("using Unity.Profiling;", code)
@@ -46,36 +47,20 @@ class AndroidBottleneckProfilerMarkers(unittest.TestCase):
                 # No marker scope is active in a normal Release APK; Development
                 # Build or Editor only. This test also catches accidental
                 # always-on sampling while optimizing 4GB Android devices.
-                declaration = (
-                    "#if UNITY_EDITOR || DEVELOPMENT_BUILD\n"
-                    f"        private static readonly ProfilerMarker {field} =\n"
-                    f'            new ProfilerMarker("{label}");\n'
-                    "#endif"
-                )
-                self.assertIn(declaration, code)
-                index = code.index(method)
-                method_start = code.index("{", index)
-                prefix = code[method_start:method_start + 165]
-                self.assertIn(
-                    "#if UNITY_EDITOR || DEVELOPMENT_BUILD\n"
-                    f"            using var profilerScope = {field}.Auto();\n"
-                    "#endif",
-                    prefix
-                )
-                self.assertNotIn("yield return", prefix)
+                declaration = (f"private static readonly ProfilerMarker {field} =\n"
+                               f'            new ProfilerMarker("{label}");')
+                scope = f"using var profilerScope = {field}.Auto();"
+                self.assertTrue(any(declaration in block for block in GUARDED.findall(code)), field)
+                self.assertTrue(any(scope in block for block in GUARDED.findall(braced(code, method))), field)
                 self.assertNotIn(label, labels)
                 labels.add(label)
 
     def test_no_profiling_samples_wrap_unbounded_coroutines(self):
-        for filename, (method, field, _) in MARKERS.items():
-            with self.subTest(file=filename):
+        counts = Counter(marker[0] for marker in MARKERS)
+        for filename, method, field, _ in MARKERS:
+            with self.subTest(file=filename, marker=field):
                 code = (SCRIPTS / filename).read_text(encoding="utf-8")
-                # The only AutoScope in each file belongs to its synchronous
-                # method, avoiding begin/end across multiple rendered frames.
-                self.assertEqual(code.count(".Auto();"), 1)
-                i = code.index(method)
-                scope = code.index(f"using var profilerScope = {field}.Auto();")
-                self.assertGreater(scope, i)
+                self.assertEqual(code.count(".Auto();"), counts[filename])
                 # Long multiline signatures/comments are harmless. Inspect
                 # the actual containing body instead of its character offset.
                 body = braced(code, method)

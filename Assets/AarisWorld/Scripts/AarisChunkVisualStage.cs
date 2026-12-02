@@ -19,7 +19,7 @@ namespace Aaris.MapReview
         private Vector3 focus;
         private bool hasFocus, retiring;
         private float dueAt;
-        private int activeRoots, sceneHandle;
+        private int activeRoots, sceneHandle, retireIndex;
 
         internal bool Ready => activeRoots == visualRoots.Length && !retiring;
         internal bool IsRetiring => retiring;
@@ -67,6 +67,10 @@ namespace Aaris.MapReview
         {
             if (retiring || activeRoots >= visualRoots.Length) return;
 
+            var work = AarisMobileStreamingFrameGate.Work.VisualIn;
+            if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, Time.unscaledTime >= dueAt))
+                return;
+            long startedAt = AarisMobileStreamingFrameGate.Timestamp();
             int next = -1;
             float nearest = float.PositiveInfinity;
             for (int i = 0; i < visualRoots.Length; i++)
@@ -82,31 +86,39 @@ namespace Aaris.MapReview
                     next = i;
                 }
             }
-            if (next >= 0) TrySetVisual(next, true, Time.unscaledTime >= dueAt);
+            if (next >= 0) SetVisual(next, true);
+            else activeRoots = visualRoots.Length; // All surviving roots are already active.
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(work, startedAt);
         }
 
         // The owning streamer calls this while the position is outside its
         // retention band. Each retiring root is covered before deactivation.
         internal bool PrepareForUnload()
         {
-            retiring = true;
-            for (int i = visualRoots.Length - 1; i >= 0; i--)
+            if (!retiring)
             {
-                GameObject root = visualRoots[i];
-                if (root == null || !root.activeSelf) continue;
-                TrySetVisual(i, false, true);
-                return false;
+                retiring = true;
+                retireIndex = visualRoots.Length - 1;
+            }
+            while (retireIndex >= 0)
+            {
+                GameObject root = visualRoots[retireIndex];
+                if (root != null && root.activeSelf)
+                {
+                    var work = AarisMobileStreamingFrameGate.Work.VisualOut;
+                    if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, true)) return false;
+                    long startedAt = AarisMobileStreamingFrameGate.Timestamp();
+                    SetVisual(retireIndex--, false);
+                    AarisMobileStreamingFrameGate.RecordMeasuredWork(work, startedAt);
+                    return false;
+                }
+                retireIndex--;
             }
             return true;
         }
 
-        private void TrySetVisual(int index, bool visible, bool due)
+        private void SetVisual(int index, bool visible)
         {
-            AarisMobileStreamingFrameGate.Work work = visible
-                ? AarisMobileStreamingFrameGate.Work.VisualIn
-                : AarisMobileStreamingFrameGate.Work.VisualOut;
-            if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due)) return;
-            long startedAt = AarisMobileStreamingFrameGate.Timestamp();
             using ((visible ? activation : retirement).Auto())
             {
                 GameObject root = visualRoots[index];
@@ -123,7 +135,6 @@ namespace Aaris.MapReview
                     activeRoots++;
                 }
             }
-            AarisMobileStreamingFrameGate.RecordMeasuredWork(work, startedAt);
         }
 
         private void OnDestroy()

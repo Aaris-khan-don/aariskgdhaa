@@ -27,7 +27,10 @@ namespace Aaris.MapReview
         // is unavailable during scene transitions or device resume.
         private static Camera sharedBeaconCamera;
         private static float nextSharedCameraLookup;
-        internal static IEnumerable<AarisWeaponPickup> ActivePickups => activePickups;
+        internal static HashSet<AarisWeaponPickup>.Enumerator EnumerateActivePickups()
+        {
+            return activePickups.GetEnumerator();
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ClearPickupRegistry()

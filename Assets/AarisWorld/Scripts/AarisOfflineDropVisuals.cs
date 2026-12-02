@@ -27,7 +27,19 @@ namespace Aaris.MapReview
         private static readonly Mesh[] cachedPrimitiveMeshes = new Mesh[6];
         // Same Unity built-in cylinder mesh as CreatePrimitive, but cached
         // once so parachute ropes no longer manufacture throwaway colliders.
-        private static Mesh cachedCanopyCordMesh;
+        private static Mesh cachedCanopyCordMesh, combinedCanopyCords;
+        private const int FrontCordCount = 9, RearCordCount = 5;
+        private static bool cordCombineUnavailable;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ReleaseCanopyCordBatch()
+        {
+            Application.quitting -= ReleaseCanopyCordBatch;
+            if (combinedCanopyCords != null) DisposeVisualObject(combinedCanopyCords);
+            combinedCanopyCords = null;
+            cordCombineUnavailable = false;
+        }
+
 #if UNITY_ANDROID && !UNITY_EDITOR
         private static GameObject prewarmedCanopyPrefab;
         private static bool canopyVisualsPrewarmed;
@@ -99,7 +111,7 @@ namespace Aaris.MapReview
             yield return null;
             Paint(ref rope, new Color(0.09f, 0.12f, 0.15f));
             yield return null;
-            EnsureCanopyCordMesh();
+            EnsureCombinedCanopyCords();
             canopyVisualsPrewarmed = true;
         }
 #endif
@@ -279,22 +291,85 @@ namespace Aaris.MapReview
             return cachedCanopyCordMesh;
         }
 
-        private static void RigidLine(Transform parent, string name, Vector3 a, Vector3 b,
-            float diameter, Material material)
+        private static void GetCordPose(int index, out Vector3 center, out Quaternion rotation,
+            out Vector3 scale)
         {
-            Vector3 offset = b - a;
-            if (offset.sqrMagnitude < 0.0001f) return;
-            // A regular cylinder primitive creates a Collider for every
-            // suspension rope, then schedules every Collider for Destroy.
-            // Use the same native mesh with no temporary physics components.
-            GameObject line = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
-            line.transform.SetParent(parent, false);
-            line.transform.localPosition = (a + b) * 0.5f;
-            line.transform.localRotation = Quaternion.FromToRotation(Vector3.up, offset);
-            line.transform.localScale =
-                new Vector3(diameter, offset.magnitude * 0.5f, diameter);
-            line.GetComponent<MeshFilter>().sharedMesh = EnsureCanopyCordMesh();
-            line.GetComponent<MeshRenderer>().sharedMaterial = material;
+            bool rear = index >= FrontCordCount;
+            int station = rear ? (index - FrontCordCount) * 2 : index;
+            float s = Mathf.Lerp(-0.91f, 0.91f, station / 8f);
+            Vector3 edge = CanopyPoint(s, rear ? 0.88f : 0.13f);
+            Vector3 harness = new Vector3(s < 0f ? -0.23f : 0.23f, 1.55f, 0.12f);
+            if (rear) harness += Vector3.back * 0.2f;
+            Vector3 offset = harness - edge;
+            float diameter = rear ? 0.009f : 0.011f;
+            center = (edge + harness) * 0.5f;
+            rotation = Quaternion.FromToRotation(Vector3.up, offset);
+            scale = new Vector3(diameter, offset.magnitude * 0.5f, diameter);
+        }
+
+        private static Mesh EnsureCombinedCanopyCords()
+        {
+            if (combinedCanopyCords != null || cordCombineUnavailable) return combinedCanopyCords;
+            Mesh cylinder = EnsureCanopyCordMesh();
+            if (cylinder == null || !cylinder.isReadable || cylinder.subMeshCount != 1)
+            {
+                cordCombineUnavailable = true;
+                return null;
+            }
+
+            var parts = new CombineInstance[FrontCordCount + RearCordCount];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                GetCordPose(i, out Vector3 center, out Quaternion rotation, out Vector3 scale);
+                parts[i].mesh = cylinder;
+                parts[i].transform = Matrix4x4.TRS(center, rotation, scale);
+            }
+            var batch = new Mesh { name = "Aaris canopy suspension" };
+            try
+            {
+                batch.CombineMeshes(parts, true, true);
+                if (batch.subMeshCount == 1 &&
+                    batch.GetIndexCount(0) == cylinder.GetIndexCount(0) * (uint)parts.Length)
+                {
+                    batch.UploadMeshData(true);
+                    combinedCanopyCords = batch;
+                    Application.quitting += ReleaseCanopyCordBatch;
+                }
+            }
+            catch (UnityException)
+            {
+                // Some players cannot combine their built-in cylinder. Draw
+                // the same geometry with individual renderers in that case.
+            }
+            finally
+            {
+                if (combinedCanopyCords == null)
+                {
+                    DisposeVisualObject(batch);
+                    cordCombineUnavailable = true;
+                }
+            }
+            return combinedCanopyCords;
+        }
+
+        private static void AddCanopyCords(Transform rig, Material paint)
+        {
+            Mesh combined = EnsureCombinedCanopyCords();
+            int count = combined != null ? 1 : FrontCordCount + RearCordCount;
+            Mesh mesh = combined != null ? combined : EnsureCanopyCordMesh();
+            for (int i = 0; i < count; i++)
+            {
+                var line = new GameObject("Canopy suspension", typeof(MeshFilter), typeof(MeshRenderer));
+                line.transform.SetParent(rig, false);
+                if (combined == null)
+                {
+                    GetCordPose(i, out Vector3 center, out Quaternion rotation, out Vector3 scale);
+                    line.transform.SetLocalPositionAndRotation(center, rotation);
+                    line.transform.localScale = scale;
+                }
+                line.GetComponent<MeshFilter>().sharedMesh = mesh;
+                line.GetComponent<MeshRenderer>().sharedMaterial = paint;
+            }
         }
 
         // A single static mesh draws all engines. Analytic blades, the high-RPM
@@ -703,16 +778,7 @@ namespace Aaris.MapReview
             }
 
             Material cords = Paint(ref rope, new Color(0.09f, 0.12f, 0.15f));
-            for (int i = 0; i < 9; i++)
-            {
-                float s = Mathf.Lerp(-0.91f, 0.91f, i / 8f);
-                Vector3 edge = CanopyPoint(s, 0.13f);
-                Vector3 harness = new Vector3(s < 0f ? -0.23f : 0.23f, 1.55f, 0.12f);
-                RigidLine(rig, "LeftSuspension_" + i, edge, harness, 0.011f, cords);
-                if (i % 2 == 0)
-                    RigidLine(rig, "RearSuspension_" + i,
-                        CanopyPoint(s, 0.88f), harness + Vector3.back * 0.2f, 0.009f, cords);
-            }
+            AddCanopyCords(rig, cords);
             return root;
         }
 

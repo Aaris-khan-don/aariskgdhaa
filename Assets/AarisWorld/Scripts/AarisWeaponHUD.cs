@@ -23,6 +23,8 @@ namespace Aaris.MapReview
         private static readonly Color CriticalHitTint = new Color(1f, .31f, .13f, 1f);
         private AarisWeaponInventory inventory;
         private Text nearbyGunHint;
+        private string lastHintPrefix, lastHintName, lastHintSuffix;
+        private int lastHintMetres;
         private RectTransform hitMarker;
         private float hitMarkerUntil, criticalHitMarkerUntil;
         private Transform nearbyGunOwner;
@@ -203,8 +205,10 @@ namespace Aaris.MapReview
             Vector3 playerPosition = nearbyGunOwner.position;
             // Only the <=40 live, already-streamed pickups are checked.
             // No physics query, FindObjectsByType call or world activation.
-            foreach (var pickup in AarisWeaponPickup.ActivePickups)
+            var pickups = AarisWeaponPickup.EnumerateActivePickups();
+            while (pickups.MoveNext())
             {
+                var pickup = pickups.Current;
                 if (pickup == null || pickup.IsConsumed || pickup.Spec == null ||
                     !pickup.gameObject.activeInHierarchy) continue;
                 Vector3 direction = pickup.transform.position - playerPosition;
@@ -222,10 +226,8 @@ namespace Aaris.MapReview
                 (cratePickupReady || closest == null ||
                  crateDistance * crateDistance < closestSquare))
             {
-                nearbyGunHint.text = "DEATH CRATE  " + crateLabel +
-                    "  " + Mathf.RoundToInt(crateDistance) + "m" +
-                    (cratePickupReady ? "  PICK" : "");
-                nearbyGunHint.enabled = true;
+                ShowNearbyHint("DEATH CRATE  ", crateLabel, Mathf.RoundToInt(crateDistance),
+                    cratePickupReady ? "  PICK" : "");
                 return;
             }
             if (closest == null)
@@ -243,12 +245,25 @@ namespace Aaris.MapReview
             if (forward.sqrMagnitude < .0001f) forward = Vector3.forward;
             float front = Vector3.Dot(forward, toGun);
             float side = Vector3.Dot(Vector3.Cross(Vector3.up, forward), toGun);
-            string directionLabel = toGun.sqrMagnitude < .01f ? "HERE" :
-                Mathf.Abs(side) > Mathf.Abs(front) ? (side > 0f ? "RIGHT" : "LEFT") :
-                (front >= 0f ? "AHEAD" : "BEHIND");
+            string directionLabel = toGun.sqrMagnitude < .01f ? "  HERE" :
+                Mathf.Abs(side) > Mathf.Abs(front) ? (side > 0f ? "  RIGHT" : "  LEFT") :
+                (front >= 0f ? "  AHEAD" : "  BEHIND");
             // Proximity only; a solid wall can still obstruct pickup.
-            nearbyGunHint.text = "GUN NEARBY  " + closest.Spec.displayName +
-                "  " + Mathf.RoundToInt(Mathf.Sqrt(closestSquare)) + "m  " + directionLabel;
+            ShowNearbyHint("GUN NEARBY  ", closest.Spec.displayName,
+                Mathf.RoundToInt(Mathf.Sqrt(closestSquare)), directionLabel);
+        }
+
+        private void ShowNearbyHint(string prefix, string name, int metres, string suffix)
+        {
+            if (prefix != lastHintPrefix || name != lastHintName ||
+                metres != lastHintMetres || suffix != lastHintSuffix)
+            {
+                nearbyGunHint.text = prefix + name + "  " + metres + "m" + suffix;
+                lastHintPrefix = prefix;
+                lastHintName = name;
+                lastHintMetres = metres;
+                lastHintSuffix = suffix;
+            }
             nearbyGunHint.enabled = true;
         }
 

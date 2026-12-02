@@ -37,7 +37,7 @@ namespace Aaris.MapReview
         private bool gestureConsumed, overlayVisible, recording, writerFailed;
         private string csvPath, display = "";
         private GUIStyle overlayStyle;
-        private ProfilerRecorder mainThreadRecorder, gcAllocRecorder, drawsRecorder, batchesRecorder;
+        private ProfilerRecorder mainThreadRecorder, gcAllocRecorder, drawsRecorder, batchesRecorder, setPassRecorder;
         private readonly HitchSample[] hitches = new HitchSample[HitchCapacity];
         private struct HitchSample
         {
@@ -46,8 +46,8 @@ namespace Aaris.MapReview
             internal float durationMs;
         }
         private int hitchCount;
-        private int drawCount, batchCount, gcCount;
-        private double drawTotal, batchTotal, gcTotal;
+        private int drawCount, batchCount, setPassCount, gcCount;
+        private double drawTotal, batchTotal, setPassTotal, gcTotal;
         private long gcPeak;
         private Task writeTask;
         private FrameTiming[] frameTiming;
@@ -223,8 +223,8 @@ namespace Aaris.MapReview
             if (captureHistogram == null) captureHistogram = new int[CaptureBuckets];
             else Array.Clear(captureHistogram, 0, captureHistogram.Length);
             captureFrames = captureStalls = captureLongStalls = hitchCount = 0;
-            drawCount = batchCount = gcCount = 0;
-            drawTotal = batchTotal = gcTotal = 0d;
+            drawCount = batchCount = setPassCount = gcCount = 0;
+            drawTotal = batchTotal = setPassTotal = gcTotal = 0d;
             gcPeak = -1;
             captureCpuCount = captureRenderCount = captureGpuCount = 0;
             captureFrameSum = captureCpuSum = captureRenderSum = captureGpuSum = 0d;
@@ -253,6 +253,7 @@ namespace Aaris.MapReview
 
             ObserveCount(drawsRecorder, ref drawTotal, ref drawCount);
             ObserveCount(batchesRecorder, ref batchTotal, ref batchCount);
+            ObserveCount(setPassRecorder, ref setPassTotal, ref setPassCount);
             long gcBytes = ReadGcAllocatedBytes(gcAllocRecorder);
             if (gcBytes >= 0)
             {
@@ -348,12 +349,12 @@ namespace Aaris.MapReview
                 if (renderer.enabled && !renderer.forceRenderingOff) activeRenderers++;
             var report = new StringBuilder(captureReport);
             report.AppendFormat(CultureInfo.InvariantCulture,
-                "\np95 frame {0} ms | mean draws {1} | mean batches {2} | enabled renderers at end {3}" +
+                "\np95 frame {0} ms | mean draws {1} | mean batches {2} | mean SetPass {7} | enabled renderers at end {3}" +
                 "\nGC mean {4} B | GC max {5} B | hitches >= 2 target frames {6}",
                 CapturePercentile(0.95), FormatAverage(drawTotal, drawCount),
                 FormatAverage(batchTotal, batchCount), activeRenderers,
                 FormatAverage(gcTotal, gcCount), gcPeak >= 0 ? gcPeak.ToString(CultureInfo.InvariantCulture) : "n/a",
-                hitchCount);
+                hitchCount, FormatAverage(setPassTotal, setPassCount));
             for (int i = Math.Max(0, hitchCount - HitchCapacity); i < hitchCount; i++)
             {
                 HitchSample hitch = hitches[i % HitchCapacity];
@@ -463,11 +464,14 @@ namespace Aaris.MapReview
                     drawsRecorder = TryStartCounter(ProfilerCategory.Render, "Draw Calls Count");
                 if (!batchesRecorder.Valid)
                     batchesRecorder = TryStartCounter(ProfilerCategory.Render, "Batches Count");
+                if (!setPassRecorder.Valid)
+                    setPassRecorder = TryStartCounter(ProfilerCategory.Render, "SetPass Calls Count");
             }
             else
             {
                 if (drawsRecorder.Valid) drawsRecorder.Dispose();
                 if (batchesRecorder.Valid) batchesRecorder.Dispose();
+                if (setPassRecorder.Valid) setPassRecorder.Dispose();
             }
             if (!needed)
             {
@@ -556,6 +560,7 @@ namespace Aaris.MapReview
             if (gcAllocRecorder.Valid) gcAllocRecorder.Dispose();
             if (drawsRecorder.Valid) drawsRecorder.Dispose();
             if (batchesRecorder.Valid) batchesRecorder.Dispose();
+            if (setPassRecorder.Valid) setPassRecorder.Dispose();
             TryFlushCsv();
         }
     }

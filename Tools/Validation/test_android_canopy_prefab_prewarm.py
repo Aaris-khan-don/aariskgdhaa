@@ -41,7 +41,7 @@ class CanopyPrewarm(unittest.TestCase):
         self.assertIn("var model = UnityEngine.Object.Instantiate(imported, rig, false);", body)
         self.assertIn('model.name = "LocalCanopyArt";', body)
         self.assertIn("else\n            {\n                Material[] paints", body)
-        self.assertIn("RigidLine(rig,", body)
+        self.assertIn("AddCanopyCords(rig, cords);", body)
         self.assertIn("if (phase != DropPhase.Freefall || Time.time - airborneSince < 0.35f) return;", DROP)
         self.assertIn("canopy = AarisOfflineDropVisuals.CreateElongatedCanopy(transform);", DROP)
 

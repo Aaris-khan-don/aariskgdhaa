@@ -127,6 +127,7 @@ namespace Aaris.MapReview
             float now = Time.unscaledTime;
             Vector3 eye = camera.transform.position;
             GeometryUtility.CalculateFrustumPlanes(camera, frustum);
+            int firstDue = -1, secondDue = -1;
             for (int i=0;i<Capacity;i++)
             {
                 ref Entry e=ref entries[i];
@@ -151,20 +152,20 @@ namespace Aaris.MapReview
                 // In the air, skip its shadow and leave ray slots for other subjects.
                 if (e.wheelPlane)
                     e.valid = e.vehicle.TryGetWheelShadowPlane(out e.sample, out e.normal);
+                else if (e.nextProbe <= now)
+                {
+                    // Strict comparisons retain registration-slot order for equal deadlines.
+                    if (firstDue < 0 || e.nextProbe < entries[firstDue].nextProbe)
+                    {
+                        secondDue = firstDue;
+                        firstDue = i;
+                    }
+                    else if (secondDue < 0 || e.nextProbe < entries[secondDue].nextProbe)
+                        secondDue = i;
+                }
             }
-            // Fair oldest-deadline selection: at most TWO native ground probes
-            // per frame, at most four Hz per subject. No allocating queries.
-            for (int budget=0;budget<2;budget++)
-            {
-                int selected=-1; float oldest=float.PositiveInfinity;
-                for (int i=0;i<Capacity;i++)
-                    if (entries[i].candidate && !entries[i].wheelPlane &&
-                        entries[i].nextProbe <= now && entries[i].nextProbe < oldest)
-                    {selected=i;oldest=entries[i].nextProbe;}
-                if (selected<0) break;
-                entries[selected].nextProbe=now+.25f;
-                Probe(ref entries[selected]);LastProbeCount++;
-            }
+            ProbeDueContact(firstDue, now);
+            ProbeDueContact(secondDue, now);
             for (int i=0;i<Capacity;i++)
             {
                 ref Entry e=ref entries[i];
@@ -205,6 +206,14 @@ namespace Aaris.MapReview
                 lightProbeUsage = LightProbeUsage.Off
             };
             Graphics.RenderMeshInstanced(render, quad, 0, matrices, LastDrawCount);
+        }
+
+        private void ProbeDueContact(int index, float now)
+        {
+            if (index < 0) return;
+            entries[index].nextProbe = now + .25f;
+            Probe(ref entries[index]);
+            LastProbeCount++;
         }
 
         private static float PlaneHeight(Vector3 point, Vector3 normal, Vector3 position)
