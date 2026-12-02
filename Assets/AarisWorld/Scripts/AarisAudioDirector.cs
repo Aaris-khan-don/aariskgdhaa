@@ -69,6 +69,10 @@ namespace Aaris.MapReview
         private AudioListener forestListener;
         private Camera forestListenerCamera;
         private float nextForestListenerSearch, forestAirVolume, forestRustleVolume;
+        private double nextFoliageRelease;
+        private double nextFoliageFade = double.PositiveInfinity;
+        private readonly double[] foliageVoiceEnds = new double[VoiceCount];
+        private readonly float[] foliageVoiceVolumes = new float[VoiceCount];
         private AarisOfflineDrop.DropPhase lastDropPhase;
         private bool hasDropPhase, wasDriving;
         // These three loop sources are owned only by this director. Once
@@ -263,6 +267,7 @@ namespace Aaris.MapReview
 
         private AudioClip GetClip(string name)
         {
+            if (name == "foliage_release") return forestRustle != null ? forestRustle.clip : null;
             if (name == "bullet_passby") return bulletPassbyClip;
             AudioClip[] variants = name == "step_dirt" ? grassFoley :
                 name == "step_road" ? concreteFoley :
@@ -285,7 +290,7 @@ namespace Aaris.MapReview
         private static bool IsLowPriorityCue(string key) =>
             key == "shell_drop" || key == "bullet_passby" || key == "step_dirt" ||
             key == "step_road" || key == "step_water" ||
-            key == "grenade_bounce";
+            key == "grenade_bounce" || key == "foliage_release";
 
         // Own weapon, movement and equipment feedback should not fade with
         // the shoulder camera offset. World impacts and explosions stay 3D.
@@ -347,7 +352,48 @@ namespace Aaris.MapReview
             voice.pitch = Mathf.Clamp(pitch, 0.75f, 1.3f);
             voice.clip = clip;
             voice.volume = Mathf.Clamp01(volume);
+            // A subtle slice of the resident rustle uses an existing idle
+            // world voice. Reusing that voice for another cue cancels its fade.
+            foliageVoiceEnds[selected] = name == "foliage_release"
+                ? AudioSettings.dspTime + Mathf.Min(0.72f, clip.length / voice.pitch) : 0d;
+            foliageVoiceVolumes[selected] = voice.volume;
+            if (foliageVoiceEnds[selected] > 0d)
+                nextFoliageFade = System.Math.Min(nextFoliageFade, foliageVoiceEnds[selected] - 0.16d);
             voice.Play();
+        }
+
+        internal static void FoliageRelease(Vector3 position, float intensity)
+        {
+            if (instance == null || !instance.isActiveAndEnabled || intensity <= 0f ||
+                instance.forestRustle == null || Time.timeAsDouble < instance.nextFoliageRelease) return;
+            instance.nextFoliageRelease = Time.timeAsDouble + 0.45d;
+            float energy = Mathf.Clamp01(intensity);
+            instance.OneShot("foliage_release", position, 0.065f + 0.105f * energy,
+                1.08f + 0.08f * energy, true);
+        }
+
+        private void FinishFoliageVoices()
+        {
+            double now = AudioSettings.dspTime;
+            if (now < nextFoliageFade) return;
+            double next = double.PositiveInfinity;
+            for (int i = LocalVoiceCount; i < VoiceCount; i++)
+            {
+                double end = foliageVoiceEnds[i];
+                if (end <= 0d) continue;
+                AudioSource voice = voices[i];
+                if (voice == null || !voice.isPlaying || now >= end)
+                {
+                    if (voice != null && voice.isPlaying) voice.Stop();
+                    foliageVoiceEnds[i] = 0d;
+                    continue;
+                }
+                float remaining = (float)(end - now);
+                if (remaining <= 0.16f)
+                    voice.volume = foliageVoiceVolumes[i] * Mathf.SmoothStep(0f, 1f, remaining / 0.16f);
+                next = System.Math.Min(next, System.Math.Max(now, end - 0.16d));
+            }
+            nextFoliageFade = next;
         }
 
         // Reserve a saturated cue queue for mechanically meaningful sounds:
@@ -771,6 +817,7 @@ namespace Aaris.MapReview
             float fallSpeed = motionDt > 0.001f
                 ? Mathf.Clamp((previousY - pos.y) / motionDt, 0f, 65f) : 0f;
             previousY = pos.y;
+            FinishFoliageVoices();
             PlayScheduled();
             // Optional gameplay components can be attached after Awake.
             // If one is absent, retry at most once per second rather than
@@ -1032,6 +1079,9 @@ namespace Aaris.MapReview
             StopForestAmbience();
             Array.Clear(scheduled, 0, scheduled.Length);
             nextScheduledAt = float.PositiveInfinity;
+            Array.Clear(foliageVoiceEnds, 0, foliageVoiceEnds.Length);
+            nextFoliageFade = double.PositiveInfinity;
+            nextFoliageRelease = 0d;
             hasDropPhase = wasDriving = false;
             vehicleGear = 1;
             stepDistance = 0f;

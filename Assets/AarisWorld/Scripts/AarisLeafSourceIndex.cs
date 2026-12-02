@@ -1,0 +1,210 @@
+using System;
+using UnityEngine;
+
+namespace Aaris.MapReview
+{
+    // Read-only, offline-baked native leaf locations. The sound-emitter index
+    // deliberately remains separate: a canopy audio position is not a leaf.
+    public sealed class AarisLeafSourceIndex
+    {
+        public const int Signature = 0x314c5241; // ARL1
+        public const int Version = 1;
+        public const int CellSize = 16;
+        public const int HeaderSize = 64; // Includes the paired atlas PNG SHA-256.
+        public const int RecordSize = 64;
+        public const int MaximumAnchors = 65536;
+        public const int MaximumTrees = 16384;
+        public const int MaximumCells = 65536;
+        internal const int MaximumQueryResults = 64;
+        private const int MaximumQueryRecords = 256;
+
+        internal struct Source
+        {
+            internal int id, treeId;
+            internal Vector3 position, root, normal;
+            internal float height;
+            internal Vector4 uvRect;
+        }
+
+        private readonly byte[] bytes;
+        private readonly int originX, originZ, width, depth, records;
+        public int Count { get; }
+        public int TreeCount { get; }
+        public string AtlasSha256 => BitConverter.ToString(bytes, 32, 32).Replace("-", "").ToLowerInvariant();
+
+        private AarisLeafSourceIndex(byte[] data, int x, int z, int width, int depth,
+            int count, int trees)
+        {
+            bytes = data;
+            originX = x;
+            originZ = z;
+            this.width = width;
+            this.depth = depth;
+            Count = count;
+            TreeCount = trees;
+            records = HeaderSize + 4 * (width * depth + 1);
+        }
+
+        public static int Cell(float metres) => Mathf.FloorToInt(metres / CellSize);
+
+        public static AarisLeafSourceIndex Read(TextAsset asset)
+        {
+            if (asset == null || !BitConverter.IsLittleEndian) return null;
+            return Parse(asset.bytes);
+        }
+
+        // Editor preflight validates bytes before either generated asset is
+        // replaced. Runtime callers use Read so the retained byte[] is owned.
+        public static bool ValidateBytes(byte[] data) => Parse(data) != null;
+
+        private static AarisLeafSourceIndex Parse(byte[] data)
+        {
+            if (data == null || !BitConverter.IsLittleEndian) return null;
+            if (data.Length < HeaderSize || BitConverter.ToInt32(data, 0) != Signature ||
+                BitConverter.ToUInt16(data, 4) != Version ||
+                BitConverter.ToUInt16(data, 6) != CellSize ||
+                BitConverter.ToInt32(data, 28) != RecordSize)
+                return null;
+            bool hasAtlasHash = false;
+            for (int i = 32; i < HeaderSize; i++) hasAtlasHash |= data[i] != 0;
+            if (!hasAtlasHash) return null;
+
+            int x = BitConverter.ToInt32(data, 8), z = BitConverter.ToInt32(data, 12);
+            int w = BitConverter.ToUInt16(data, 16), d = BitConverter.ToUInt16(data, 18);
+            int count = BitConverter.ToInt32(data, 20), trees = BitConverter.ToInt32(data, 24);
+            long cells = (long)w * d;
+            if (x < -65536 || x > 65536 || z < -65536 || z > 65536 ||
+                w == 0 || d == 0 || cells > MaximumCells ||
+                count <= 0 || count > MaximumAnchors || trees <= 0 || trees > MaximumTrees ||
+                trees > count || data.LongLength != HeaderSize + 4 * (cells + 1) + (long)RecordSize * count)
+                return null;
+
+            var index = new AarisLeafSourceIndex(data, x, z, w, d, count, trees);
+            int begin = index.Offset(0);
+            if (begin != 0) return null;
+            for (int cell = 0; cell < cells; cell++)
+            {
+                int end = index.Offset(cell + 1);
+                if (end < begin || end > count) return null;
+                for (int i = begin; i < end; i++)
+                {
+                    Source source = index.Decode(i);
+                    if (!Valid(source, trees) ||
+                        Cell(source.root.x) - x != cell % w ||
+                        Cell(source.root.z) - z != cell / w ||
+                        BitConverter.ToInt32(data, index.records + i * RecordSize + 60) != 0)
+                        return null;
+                }
+                begin = end;
+            }
+            return begin == count ? index : null;
+        }
+
+        private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+        private static bool Finite(Vector3 value) => Finite(value.x) && Finite(value.y) && Finite(value.z);
+
+        private static bool Valid(Source s, int trees)
+        {
+            if ((uint)s.treeId >= (uint)trees || !Finite(s.position) || !Finite(s.root) ||
+                !Finite(s.normal) || !Finite(s.height) || s.height < 0.25f || s.height > 200f ||
+                Mathf.Abs(s.root.x) > 1000000f || Mathf.Abs(s.root.y) > 100000f ||
+                Mathf.Abs(s.root.z) > 1000000f ||
+                (s.position - s.root).sqrMagnitude > s.height * s.height * 4f)
+                return false;
+            float normalLength = s.normal.sqrMagnitude;
+            if (normalLength < 0.98f || normalLength > 1.02f) return false;
+            Vector4 uv = s.uvRect;
+            return Finite(uv.x) && Finite(uv.y) && Finite(uv.z) && Finite(uv.w) &&
+                uv.x >= 0f && uv.y >= 0f && uv.z > 0f && uv.w > 0f &&
+                uv.x + uv.z <= 1.00001f && uv.y + uv.w <= 1.00001f;
+        }
+
+        private int Offset(int cell) => BitConverter.ToInt32(bytes, HeaderSize + cell * 4);
+        private float Float(int offset) => BitConverter.ToSingle(bytes, offset);
+        private Vector3 Vector(int offset) => new Vector3(Float(offset), Float(offset + 4), Float(offset + 8));
+
+        private Source Decode(int id)
+        {
+            int p = records + id * RecordSize;
+            return new Source
+            {
+                id = id, treeId = BitConverter.ToInt32(bytes, p),
+                position = Vector(p + 4), root = Vector(p + 16), normal = Vector(p + 28),
+                height = Float(p + 40),
+                uvRect = new Vector4(Float(p + 44), Float(p + 48), Float(p + 52), Float(p + 56))
+            };
+        }
+
+        internal bool TryGet(int anchorId, out Source source)
+        {
+            if ((uint)anchorId >= (uint)Count)
+            {
+                source = default;
+                return false;
+            }
+            source = Decode(anchorId);
+            return true;
+        }
+
+        // Query budgets include rejected candidates. A dense cell is sampled
+        // across its full range rather than always using its first trees.
+        // This is a cosmetic bounded selection, not an exhaustive nearest query.
+        internal int Query(Vector3 center, float radius, Source[] output)
+        {
+            if (output == null || output.Length == 0 || !Finite(center) || !Finite(radius) ||
+                radius <= 0f || radius > 32f || Mathf.Abs(center.x) > 1000000f || Mathf.Abs(center.z) > 1000000f)
+                return 0;
+            int left = Mathf.Max(0, Cell(center.x - radius) - originX);
+            int right = Mathf.Min(width - 1, Cell(center.x + radius) - originX);
+            int bottom = Mathf.Max(0, Cell(center.z - radius) - originZ);
+            int top = Mathf.Min(depth - 1, Cell(center.z + radius) - originZ);
+            if (left > right || bottom > top) return 0;
+
+            int populated = 0;
+            for (int z = bottom; z <= top; z++)
+                for (int x = left; x <= right; x++)
+                {
+                    int cell = z * width + x;
+                    if (Offset(cell) != Offset(cell + 1)) populated++;
+                }
+            if (populated == 0) return 0;
+            int checksPerCell = Mathf.Max(1, MaximumQueryRecords / populated);
+            int capacity = Mathf.Min(output.Length, MaximumQueryResults);
+            float radiusSq = radius * radius;
+            int found = 0;
+            for (int z = bottom; z <= top; z++)
+                for (int x = left; x <= right; x++)
+                {
+                    int cell = z * width + x, first = Offset(cell), length = Offset(cell + 1) - first;
+                    int checks = Mathf.Min(length, checksPerCell);
+                    // A stable spatial phase varies which dense-cell anchors
+                    // are admitted as the listener moves without a frame RNG.
+                    uint phase = unchecked((uint)(Mathf.FloorToInt(center.x * 0.25f) * 1597) ^
+                        (uint)(Mathf.FloorToInt(center.z * 0.25f) * 3571) ^ (uint)cell);
+                    for (int n = 0; n < checks; n++)
+                    {
+                        int relative = checks == length ? n : (int)(((long)n * length / checks + phase % (uint)length) % length);
+                        Source candidate = Decode(first + relative);
+                        float dx = candidate.root.x - center.x, dz = candidate.root.z - center.z;
+                        float score = dx * dx + dz * dz;
+                        if (score > radiusSq) continue;
+                        int insert = found;
+                        while (insert > 0)
+                        {
+                            Source prior = output[insert - 1];
+                            float px = prior.root.x - center.x, pz = prior.root.z - center.z;
+                            float priorScore = px * px + pz * pz;
+                            if (priorScore < score || (priorScore == score && prior.id < candidate.id)) break;
+                            insert--;
+                        }
+                        if (insert >= capacity) continue;
+                        int last = Mathf.Min(found, capacity - 1);
+                        for (int i = last; i > insert; i--) output[i] = output[i - 1];
+                        output[insert] = candidate;
+                        if (found < capacity) found++;
+                    }
+                }
+            return found;
+        }
+    }
+}

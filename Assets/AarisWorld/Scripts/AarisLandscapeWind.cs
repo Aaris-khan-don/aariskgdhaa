@@ -20,6 +20,25 @@ namespace Aaris.MapReview
         internal static AarisLandscapeWind Active { get; private set; }
         internal bool IsBlowing => clock.w > 0f;
 
+        internal Vector3 Direction
+        {
+            get
+            {
+                Vector3 direction = zone != null ? zone.transform.forward : Vector3.forward;
+                direction.y = 0f;
+                return direction.sqrMagnitude > 0.0001f ? direction.normalized : Vector3.forward;
+            }
+        }
+
+        // Capture this once at leaf detachment. Replacing it with the current
+        // wind in a position-times-age expression rewrites the leaf's history.
+        internal Vector3 CarryVelocity(Vector3 position)
+        {
+            if (!IsBlowing || zone == null) return Vector3.zero;
+            float strength = Mathf.Clamp(zone.windMain / AuthoredWindMain, 0f, 2f);
+            return Direction * (strength * (0.35f + 1.4f * Sample(position)));
+        }
+
         internal AarisLandscapeWind(WindZone zone)
         {
             this.zone = zone;

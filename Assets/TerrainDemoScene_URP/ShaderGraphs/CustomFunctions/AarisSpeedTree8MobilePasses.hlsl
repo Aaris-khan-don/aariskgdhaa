@@ -33,6 +33,10 @@ struct SpeedTreeVertexInput
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
+#if !defined(EFFECT_BILLBOARD)
+    #include "AarisFoliageShock.hlsl"
+#endif
+
 struct SpeedTreeVertexOutput
 {
     half2 uv                        : TEXCOORD0;
@@ -236,6 +240,12 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
         input.vertex.xyz = DoLeafFacing(input.vertex.xyz, anchor);
     }
 #endif
+
+    // Combat uses every native 3D pass, even with ordinary wind disabled or
+    // beyond a wind-quality early return. Existing SpeedTree channels stay intact.
+    #if !defined(EFFECT_BILLBOARD)
+        AarisApplyFoliageShock(input);
+    #endif
 
     // wind
     #if defined(ENABLE_WIND) && !defined(_WINDQUALITY_NONE)

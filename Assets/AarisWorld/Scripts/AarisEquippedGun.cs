@@ -1150,6 +1150,7 @@ namespace Aaris.MapReview
             shotSpreadDegrees *= cachedActions != null
                 ? cachedActions.WeaponSpreadMultiplier : 1f;
             bool impactSoundEmitted = false;
+            bool foliageHitEmitted = false;
             AarisNearbyColliders cover = cachedMotor != null ? cachedMotor.CombatCover : null;
             for (int pellet = 0; pellet < spec.pellets; pellet++)
             {
@@ -1217,6 +1218,11 @@ namespace Aaris.MapReview
                 }
                 if (targetFound)
                 {
+                    // Once per real round, after muzzle and streamed-cover
+                    // resolution. A shotgun does not shed leaves per pellet.
+                    if (!foliageHitEmitted)
+                        foliageHitEmitted = AarisFallingLeaves.BulletHit(target.collider,
+                            target.point, distance > 0.025f ? path / distance : look);
                     ApplyDamage(target.collider, spec.damage, owner, target.point,
                         spec.headshotMultiplier);
                 }
