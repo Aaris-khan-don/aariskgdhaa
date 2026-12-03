@@ -1270,10 +1270,129 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaisesRegex(control.SetupError,"CANONICAL_NUMERIC_IDENTITY_MISMATCH"):
             self.c.ensure_master()
 
+    def recovery_fixture(self):
+        machine = "exact-machine"
+        hostname = "hosting-user"
+        selection = {"id": "e" * 32, "machine": machine, "machine_id": 98, "machine_repository": control.CANONICAL,
+                     "hosting_login": hostname, "hosting_profile": str(self.base / "host"), "hosting_user_id": 17}
+        info = {"id": 98, "name": machine, "state": "Available", "owner": {"id": 17, "login": hostname},
+                "repository": {"id": control.REPOSITORY_ID, "full_name": control.CANONICAL},
+                "devcontainer_path": control.MINIMAL_DEVCONTAINER}
+        self.c.op.update(command="codespace", machine=machine, hosting_user_id=17, hosting_login=hostname,
+                         hosting_profile=selection["hosting_profile"], project_dir="/workspaces/game",
+                         broker_url=NEW, agent_ready=True, committed=True)
+        self.c.config["active"] = {"machine": machine, "broker_url": NEW}
+        self.c.container = {"kind": "recovery", "config": control.MINIMAL_DEVCONTAINER_BLOB,
+                            "startup": SHA, "episode": "9" * 64}
+        self.c.gh_json = Mock(return_value=info)
+        self.c.save()
+        return selection, info
+
+    def test_container_probe_distinguishes_current_os_from_historical_recovery_logs(self):
+        from container_probe import container_facts
+        release = self.base / "os-release"
+        log = self.base / "creation.log"
+        log.write_text("2026-12-03 14:35:07.962Z: Creating recovery container.\n")
+        release.write_text("ID='ubuntu'\nVERSION_ID=22.04\n")
+        self.assertEqual(container_facts(self.base, release, log), {"kind": "ubuntu"})
+        release.write_text("ID=debian\nVERSION_ID=12\n")
+        self.assertEqual(container_facts(self.base, release, log), {"kind": "unsupported"})
+        release.write_text("ID=alpine\n")
+        initial = container_facts(self.base, release, log)
+        self.assertEqual(initial["kind"], "recovery")
+        self.assertNotIn("config", initial)
+        log.write_text("2026-12-03 15:00:00.104Z: Creating recovery container.\n")
+        self.assertNotEqual(initial["episode"], container_facts(self.base, release, log)["episode"])
+        log.unlink()
+        self.assertEqual(container_facts(self.base, release, log), {"kind": "unsupported"})
+
+    def test_rebuild_checks_machine_and_startup_before_consent(self):
+        selection, info = self.recovery_fixture()
+        self.c.gh = Mock(return_value=(0, SHA))
+        with patch("builtins.input", side_effect=AssertionError("unexpected prompt")):
+            with self.assertRaisesRegex(control.SetupError, "CONTAINER_REVIEW"):
+                self.c.repair_container(dict(selection, machine_id=45))
+            with self.assertRaisesRegex(control.SetupError, "CONTAINER_REVIEW"):
+                self.c.repair_container(dict(selection, machine="different-machine"))
+            info["devcontainer_path"] = ".devcontainer/devcontainer.json"
+            with self.assertRaisesRegex(control.SetupError, "CONTAINER_REVIEW"):
+                self.c.repair_container(selection)
+            info["devcontainer_path"] = control.MINIMAL_DEVCONTAINER
+            self.c.container["startup"] = "0" * 40
+            with self.assertRaisesRegex(control.SetupError, "CONTAINER_REVIEW"):
+                self.c.repair_container(selection)
+        self.assertTrue(self.c.op["agent_ready"])
+        self.assertNotIn("container_rebuild", self.c.op)
+
+    def test_declining_rebuild_leaves_work_and_handover_in_place(self):
+        selection, _ = self.recovery_fixture()
+        self.c.gh = Mock(return_value=(0, SHA))
+        with patch.object(sys.stdin, "isatty", return_value=True), patch("builtins.input", return_value="n"):
+            with self.assertRaisesRegex(control.SetupError, "CONTAINER_DECLINED"):
+                self.c.repair_container(selection)
+        self.assertTrue(self.c.op["agent_ready"])
+        self.assertNotIn("container_rebuild", self.c.op)
+        self.assertFalse(any("rebuild" in call.args[0] for call in self.c.gh.call_args_list))
+
+    def test_rebuild_reconciles_lost_response_without_second_submission(self):
+        selection, _ = self.recovery_fixture()
+        requests = []
+        def gh(args, *unused, **kwargs):
+            if args[0] == "api":
+                return 0, SHA
+            saved = control.read_json(self.c.base / "operations" / TXN / "operation.json")
+            self.assertEqual(saved["container_rebuild"]["machine_id"], 98)
+            self.assertFalse(saved["agent_ready"])
+            requests.append(args)
+            raise control.SetupError("TRANSPORT_OUTCOME_UNCONFIRMED", rc=75)
+        self.c.gh = gh
+        self.c.read_codespace_selection = Mock(return_value=selection)
+        self.c.watch_container_rebuild = Mock(side_effect=control.SetupError("CODESPACE_CONTAINER_PENDING", rc=75))
+        with patch.object(sys.stdin, "isatty", return_value=True), patch("builtins.input", return_value="y"):
+            with self.assertRaisesRegex(control.SetupError, "CONTAINER_PENDING"):
+                self.c.repair_container(selection)
+            with self.assertRaisesRegex(control.SetupError, "CONTAINER_PENDING"):
+                self.c.do_codespace()
+        self.assertEqual(requests, [["codespace", "rebuild", "-c", "exact-machine"]])
+        self.assertEqual(self.c.watch_container_rebuild.call_count, 2)
+
+    def test_rebuilt_ubuntu_starts_one_pinned_signed_handover(self):
+        selection, _ = self.recovery_fixture()
+        parent = self.c.op
+        parent["container_rebuild"] = {"machine_id": 98, "requested_at": int(control.time.time()),
+                                       "episode": self.c.container["episode"]}
+        self.c.discover_project = Mock(side_effect=lambda **kw: setattr(self.c, "container", {"kind": "ubuntu"}))
+        self.assertEqual(self.c.watch_container_rebuild(selection), "REBUILT_CONTAINER")
+        child = self.c.op.copy()
+        self.assertNotEqual(child["id"], TXN)
+        for key in ("source_sha", "project_sha", "machine", "project_dir", "broker_url"):
+            self.assertEqual(child[key], parent[key])
+        self.assertFalse(child["committed"])
+        self.assertNotIn("agent_ready", child)
+        self.assertNotIn("git_bridge_ready", child)
+        self.assertEqual(child["recovery_parent"], TXN)
+        self.c.op = parent
+        self.assertEqual(self.c.rebuilt_handover(selection), "REBUILT_CONTAINER")
+        self.assertEqual(self.c.op, child)
+        self.assertEqual(self.c.config["operation"], child["id"])
+
+    def test_rebuild_in_recovery_again_has_actionable_terminal_failure(self):
+        selection, _ = self.recovery_fixture()
+        self.c.op["container_rebuild"] = {"machine_id": 98, "requested_at": int(control.time.time()), "episode": "old"}
+        self.c.discover_project = Mock()
+        with self.assertRaisesRegex(control.SetupError, "CONTAINER_BUILD_FAILED"):
+            self.c.watch_container_rebuild(selection)
+        self.assertNotIn("container_rebuild", self.c.op)
+        self.assertEqual(self.c.op["previous_container_rebuild"]["episode"], "old")
+        self.c.op["container_rebuild"] = {"machine_id": 98, "episode": self.c.container["episode"], "requested_at": 1}
+        with self.assertRaisesRegex(control.SetupError, "CONTAINER_UNCONFIRMED"):
+            self.c.watch_container_rebuild(selection)
+        self.assertEqual(self.c.config["operation"], TXN)
+
     def test_project_discovery_preserves_retained_path_and_rejects_ambiguity(self):
         self.c.op.update(machine="exact-machine", hosting_login="host-owner")
         def reply(paths):
-            return (0, json.dumps({"canonical":control.CANONICAL,"projects":paths}))
+            return (0, json.dumps({"canonical":control.CANONICAL,"projects":paths,"container":{"kind":"ubuntu"}}))
         self.c.gh = Mock(return_value=reply(["/workspaces/Unity-Game-Aris"]))
         self.assertEqual(self.c.discover_project(), "/workspaces/Unity-Game-Aris")
         self.c.gh = Mock(return_value=reply(["/workspaces/aariskgdhaa"]))

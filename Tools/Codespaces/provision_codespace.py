@@ -509,7 +509,9 @@ class Provisioner:
     def dependencies(self) -> None:
         self.ctx.update(phase="DEPENDENCIES")
         os_release = Path("/etc/os-release").read_text()
-        if 'ID=ubuntu' not in os_release or 'VERSION_ID="22.04"' not in os_release:
+        fields = dict(line.split("=", 1) for line in os_release.splitlines() if "=" in line)
+        if (fields.get("ID", "").strip("\"'") != "ubuntu"
+                or fields.get("VERSION_ID", "").strip("\"'") != "22.04"):
             raise Blocked("SUPPORTED_UBUNTU_2204_REQUIRED")
         self.command(["sudo", "-n", "apt-get", "-o", "DPkg::Lock::Timeout=180", "update", "-qq"],
                      "apt-index", timeout=600, retry=True)

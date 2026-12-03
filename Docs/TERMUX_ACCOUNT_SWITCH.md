@@ -276,6 +276,21 @@ report the expected executable version, contain required Editor files and
 have its durable completion marker. Merely finding an executable left by
 an interrupted install is insufficient.
 
+The existing project-discovery SSH call also reads the container OS. Ubuntu
+22.04 continues immediately. If Alpine and the creation log confirm GitHub
+started a recovery container, interactive `CD --resume` offers a normal rebuild
+of the selected machine using the saved hosting account. The prompt explains
+that the project under `/workspaces` survives and changes outside it are cleared.
+The controller checks the selected numeric machine, owner, devcontainer and
+startup hook before offering the rebuild. It saves the request before contacting
+GitHub. An interrupted phone session resumes by reading the same request.
+Each rebuild observation window lasts at most 45 seconds. GitHub may keep
+building after that window. A new recovery log after a rebuild is reported as a
+provider build failure. Once Ubuntu is observed on the same machine, the
+controller uses a fresh signed terminal handover and the original pinned game
+revision. A different distribution or missing recovery evidence calls for
+inspecting the creation log.
+
 The current provisioning path expects Ubuntu 22.04 and installs required
 packages in sequence. The transactional bridge does not launch a competing
 detached GUI package installer. Editor installation and LFS work share a
