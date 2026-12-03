@@ -34,7 +34,7 @@ Material:
     m_Ints: []
     m_Floats:
     - _AlbedoSaturation: 0.25
-    - _AmbientFloor: 0.09
+    - _AmbientFloor: 0.11
     - _BumpScale: 0.48
     - _Smoothness: 0.08
     - _SpecularStrength: 0.02
