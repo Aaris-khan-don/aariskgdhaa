@@ -1048,12 +1048,23 @@ def check_tactical_bush_scatter():
     placements = world / "Generated/TacticalBushPlacements.bytes"
     script = world / "Scripts/AarisTacticalBushScatter.cs"
     scene = (terrain / "Scenes/TerrainDemoScene.unity").read_text()
-    terrain_root = scene[scene.index("--- !u!1 &10998"):scene.index("--- !u!1 &11008")]
-    assert "m_Name: Terrain_2x2" in terrain_root
-    assert "m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisTacticalBushScatter" in terrain_root
-    for asset in (model, material, placements, script):
+    # Unity is free to serialize a component before its owning GameObject.
+    objects = re.findall(r"(?ms)^--- !u!(\d+) &(-?\d+)\n(.*?)(?=^--- !u!|\Z)", scene)
+    terrain_roots = [(oid, body) for kind, oid, body in objects
+               if kind == "1" and re.search(r"(?m)^  m_Name: Terrain_2x2\s*$", body)]
+    assert len(terrain_roots) == 1
+    terrain_id, terrain_body = terrain_roots[0]
+    script_guid = re.search(r"(?m)^guid: ([a-f0-9]{32})$", Path(str(script) + ".meta").read_text())[1]
+    components = [(oid, body) for kind, oid, body in objects if kind == "114"
+                  and f"guid: {script_guid}" in body
+                  and f"m_GameObject: {{fileID: {terrain_id}}}" in body]
+    assert len(components) == 1
+    component_id, component = components[0]
+    assert f"component: {{fileID: {component_id}}}" in terrain_body
+    assert "m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisTacticalBushScatter" in component
+    for asset in (model, material, placements):
         guid = re.search(r"(?m)^guid: ([a-f0-9]{32})$", Path(str(asset) + ".meta").read_text())[1]
-        assert f"guid: {guid}" in terrain_root
+        assert f"guid: {guid}" in component
 
     mesh = model.read_text()
     assert "indexCount: 819" in mesh and "m_VertexCount: 284" in mesh

@@ -59,14 +59,14 @@ def assert_baked_architecture_catalog(test):
     plan = json.loads(PLAN.read_text())
     catalog = CATALOG.read_text()
     homes = {s["name"] for s in plan["sites"] if s["prefabKey"] != "watchtower"}
-    test.assertEqual(len(homes), 16)
+    test.assertEqual(len(homes), 18)
     for key in ("cottage", "bungalow", "detached", "openCottage", "openBungalow", "openDetached"):
         test.assertRegex(catalog, rf"(?m)^  {key}: \{{fileID: 0\}}$",
                          f"Baked catalog must release unused legacy residential reference: {key}")
     section = re.search(r"(?ms)^  architectureSites:\n(.*?)(?=^  [A-Za-z_]\w*:|\Z)", catalog)
-    test.assertIsNotNone(section, "Native sixteen-house catalog has not been synchronized")
+    test.assertIsNotNone(section, "Native eighteen-house catalog has not been synchronized")
     entries = re.findall(r"(?ms)^  - siteName: ([^\r\n]+)\n(.*?)(?=^  - siteName:|\Z)", section.group(1))
-    test.assertEqual(len(entries), 16)
+    test.assertEqual(len(entries), 18)
     test.assertEqual({name for name, _ in entries}, homes)
     generated = ROOT / "Assets/AarisWorld/Generated/BattleRoyaleHomes"
     prefab_paths = {}
@@ -142,6 +142,11 @@ def assert_baked_architecture_catalog(test):
             test.assertGreaterEqual(len(profile), 6, "Authored terrain support profile missing")
             test.assertLessEqual(len(profile), 12)
             test.assertTrue(all(math.isfinite(float(value)) for point in profile for value in point))
+            site = next(s for s in plan["sites"] if s["name"] == name)
+            if site.get("style") == "forest_cabin":
+                ground_samples = [float(point[1]) for point in profile]
+                test.assertLessEqual(max(ground_samples) - min(ground_samples), .42)
+                test.assertTrue(all(abs(y) < .42 for y in ground_samples), name)
     return used
 
 
@@ -181,7 +186,7 @@ class ExpansionIntegrity(unittest.TestCase):
         self.assertEqual(p["targetGameScene"],
                          "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity")
         self.assertEqual(p["siteCount"], len(p["sites"]))
-        self.assertEqual(len(p["sites"]), 21)
+        self.assertEqual(len(p["sites"]), 23)
         interactive = [s for s in p["sites"] if s.get("interactive", False)]
         self.assertEqual([s["name"] for s in interactive], [
             "ARX_18_OldVillage_cottage",
@@ -190,7 +195,12 @@ class ExpansionIntegrity(unittest.TestCase):
             "ARX_21_CoastalHamlet_detached",
         ])
         self.assertEqual(sum(s["prefabKey"] == "watchtower" for s in p["sites"]), 5)
-        self.assertEqual(sum(s["prefabKey"] != "watchtower" for s in p["sites"]), 16)
+        self.assertEqual(sum(s["prefabKey"] != "watchtower" for s in p["sites"]), 18)
+        forest = [s for s in p["sites"] if s.get("style") == "forest_cabin"]
+        self.assertEqual(len(forest), 2)
+        self.assertEqual({s["district"] for s in forest},
+                         {"ForestLookout", "ValleySettlement"})
+        self.assertTrue(all(s["prefabKey"] == "cottage" and not s.get("interactive") for s in forest))
         self.assertGreaterEqual(len(set(s["district"] for s in p["sites"])), 10)
         self.assertEqual(len(set(s["name"] for s in p["sites"])), len(p["sites"]))
 
@@ -274,12 +284,14 @@ class ExpansionIntegrity(unittest.TestCase):
         self.assertNotIn("http://", self.catalog)
         self.assertNotIn("https://", self.catalog)
 
-    def test_native_catalog_has_sixteen_typed_baked_house_slots(self):
-        self.assertEqual(len(assert_baked_architecture_catalog(self)), 16)
+    def test_native_catalog_has_eighteen_typed_baked_house_slots(self):
+        self.assertEqual(len(assert_baked_architecture_catalog(self)), 18)
 
     def test_retained_legacy_models_keep_their_lods_and_colliders(self):
         total_lod0 = 0
         for site in self.plan["sites"]:
+            if site.get("style") == "forest_cabin":
+                continue  # These sites reference the new native ForestCabin assets only.
             model = MODELS[site["prefabKey"]]
             total_lod0 += self.world["models"][model]["triangles"]
         # This remains a preservation check on retained legacy models, not a
@@ -305,9 +317,17 @@ class ExpansionIntegrity(unittest.TestCase):
                 self.assertTrue(all(isinstance(x, (float, int)) and math.isfinite(x)
                                     for x in vals))
                 self.assertGreater(s["groundReferenceY"], self.world["sea_level_m"] + 3)
-                self.assertLess(abs(s["groundReferenceY"] - d["height"]), 0.01)
                 self.assertTrue(-950 < s["x"] < 950 and -950 < s["z"] < 950)
                 box = aabb(s, margin=2.0)
+                if s.get("style") == "forest_cabin":
+                    self.assertEqual(s["prefabKey"], "cottage")
+                    self.assertEqual((s["width"], s["depth"], s["height"]), (8.8, 11.6, 5.8))
+                    for district in districts.values():
+                        pad = (district["x"] - district["width"]/2, district["z"] - district["depth"]/2,
+                               district["x"] + district["width"]/2, district["z"] + district["depth"]/2)
+                        self.assertFalse(overlap(box, pad), (s["name"], district["name"]))
+                    continue
+                self.assertLess(abs(s["groundReferenceY"] - d["height"]), 0.01)
                 self.assertGreater(box[0], d["x"] - d["width"]/2)
                 self.assertLess(box[2], d["x"] + d["width"]/2)
                 self.assertGreater(box[1], d["z"] - d["depth"]/2)
