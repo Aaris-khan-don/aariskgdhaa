@@ -1356,6 +1356,51 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(requests, [["codespace", "rebuild", "-c", "exact-machine"]])
         self.assertEqual(self.c.watch_container_rebuild.call_count, 2)
 
+    def test_old_rebuild_waits_through_slow_ssh_and_transient_reads(self):
+        selection, info = self.recovery_fixture()
+        self.c.op["container_rebuild"] = {"machine_id": 98, "requested_at": 1, "episode": "old"}
+        self.c.read_codespace_selection = Mock(return_value=selection)
+        self.c.gh_json = Mock(side_effect=[
+            control.SetupError("PROVIDER_COMMAND_FAILED", http=503),
+            dict(info, state="Rebuilding"), info, info])
+        clock = [0.]
+        def advance(seconds):
+            clock[0] += seconds
+        probes = []
+        def discover(timeout):
+            probes.append(timeout)
+            advance(35)
+            if len(probes) == 1:
+                raise control.SetupError("NETWORK_RETRY_REQUIRED")
+            self.c.container = {"kind": "ubuntu"}
+        self.c.discover_project = discover
+        self.c.gh = Mock(side_effect=AssertionError("unexpected rebuild submission"))
+        with patch.object(control.time, "monotonic", side_effect=lambda: clock[0]), patch.object(control.time, "sleep", advance):
+            self.assertEqual(self.c.do_codespace(), "REBUILT_CONTAINER")
+        self.assertEqual(probes, [60, 60])
+        self.assertIn("Rebuilding", self.output.getvalue())
+        self.assertIn("Available", self.output.getvalue())
+        self.assertEqual(self.c.op["recovery_parent"], TXN)
+
+    def test_rebuild_watch_deadline_preserves_request_and_rejects_hard_errors(self):
+        selection, info = self.recovery_fixture()
+        receipt = {"machine_id": 98, "requested_at": 1, "episode": "old"}
+        self.c.op["container_rebuild"] = receipt.copy()
+        self.c.gh_json = Mock(return_value=dict(info, state="Rebuilding"))
+        clock = [0.]
+        def advance(seconds):
+            clock[0] += seconds
+        with patch.object(control.time, "monotonic", side_effect=lambda: clock[0]), patch.object(control.time, "sleep", advance):
+            with self.assertRaisesRegex(control.SetupError, "CONTAINER_PENDING") as pending:
+                self.c.watch_container_rebuild(selection)
+        self.assertEqual(pending.exception.rc, 75)
+        self.assertEqual(clock[0], control.CONTAINER_WATCH_SECONDS)
+        self.c.gh_json = Mock(side_effect=control.SetupError("ACCESS_DENIED", http=403))
+        with self.assertRaisesRegex(control.SetupError, "ACCESS_DENIED"):
+            self.c.watch_container_rebuild(selection)
+        self.c.gh_json.assert_called_once()
+        self.assertEqual(self.c.op["container_rebuild"], receipt)
+
     def test_rebuilt_ubuntu_starts_one_pinned_signed_handover(self):
         selection, _ = self.recovery_fixture()
         parent = self.c.op

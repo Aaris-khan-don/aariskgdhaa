@@ -56,6 +56,7 @@ CODESPACE_OPEN_STATES = {
 }
 MINIMAL_DEVCONTAINER = ".devcontainer/minimal-ubuntu/devcontainer.json"
 MINIMAL_DEVCONTAINER_BLOB = "e2d51687c2dd7ac89f2561aeef25b941492c1023"
+CONTAINER_WATCH_SECONDS = 480
 CONTAINER_MESSAGES = {
     "CODESPACE_CONTAINER_PENDING": "GitHub के rebuild की पुष्टि बाकी है। CD --resume उसी request की स्थिति जाँचेगा।",
     "CODESPACE_CONTAINER_DECLINED": "Rebuild स्थगित है। तैयार होने पर CD --resume चलाएँ।",
@@ -1921,42 +1922,70 @@ print('AARIS_PROVISION_HELPER_VERIFIED')
         self.reporter.note("Ubuntu 22.04 तैयार है। इसी Codespace का Cloudflare और Git connection फिर से जोड़ा जा रहा है।")
         return "REBUILT_CONTAINER"
 
+    @staticmethod
+    def rebuild_read_retryable(exc):
+        # Retry observations only. Identity, permissions and other hard failures
+        # must surface even when another read would fit in the watch window.
+        return (exc.code in ("TRANSPORT_OUTCOME_UNCONFIRMED", "NETWORK_RETRY_REQUIRED") and not exc.http
+                or exc.code == "PROVIDER_COMMAND_FAILED" and (exc.http in (408, 429) or 500 <= exc.http < 600))
+
+    def observe_rebuild(self, selection, receipt, deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise SetupError("CODESPACE_CONTAINER_PENDING", rc=75)
+        try:
+            info = self.rebuild_target(selection, min(15, remaining))
+        except SetupError as exc:
+            if self.rebuild_read_retryable(exc):
+                return "GitHub से स्थिति की पुष्टि बाकी है"
+            raise
+        state = info["state"]
+        if state in ("Rebuilding", "Updating", "Starting", "Provisioning", "Queued", "Awaiting"):
+            return "GitHub की स्थिति " + state
+        if state != "Available":
+            raise SetupError("CODESPACE_CONTAINER_BUILD_FAILED")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise SetupError("CODESPACE_CONTAINER_PENDING", rc=75)
+        try:
+            self.discover_project(timeout=min(60, remaining))
+        except SetupError as exc:
+            if (self.rebuild_read_retryable(exc) or
+                    (exc.code == "PROVIDER_COMMAND_FAILED" and exc.http == 0 and exc.rc in (1, 255))):
+                return "GitHub पर Available है। SSH से Ubuntu 22.04 की पुष्टि बाकी है"
+            raise
+        if self.container["kind"] == "ubuntu":
+            return self.rebuilt_handover(selection)
+        if self.container["kind"] != "recovery":
+            raise SetupError("CODESPACE_CONTAINER_BUILD_FAILED")
+        if self.container["episode"] != receipt["episode"]:
+            self.op["previous_container_rebuild"] = self.op.pop("container_rebuild")
+            self.save()
+            raise SetupError("CODESPACE_CONTAINER_BUILD_FAILED")
+        if time.time() - receipt["requested_at"] > 180:
+            raise SetupError("CODESPACE_CONTAINER_UNCONFIRMED")
+        return "SSH पर अभी वही Alpine recovery container दिख रहा है"
+
     def watch_container_rebuild(self, selection):
         receipt = self.op["container_rebuild"]
         if not selection or receipt.get("machine_id") != selection.get("machine_id"):
             raise SetupError("CODESPACE_CONTAINER_REVIEW")
-        aged = time.time() - receipt["requested_at"] > 180
-        deadline = time.monotonic() + (15 if aged else 45)
-        self.reporter.note("GitHub rebuild की स्थिति देख रहे हैं। प्रगति इसी operation में सेव है।")
+        began = time.monotonic()
+        deadline = began + CONTAINER_WATCH_SECONDS
+        last_notice = None
+        next_notice = began
+        self.reporter.event("CONTAINER_REBUILD", "सेव किए हुए rebuild की जाँच जारी है। Ctrl+C के बाद भी CD --resume यहीं से चलेगा")
         while time.monotonic() < deadline:
-            remaining = max(1, deadline - time.monotonic())
-            info = self.rebuild_target(selection, min(8, remaining))
-            if info["state"] == "Available" and time.monotonic() < deadline:
-                try:
-                    self.discover_project(timeout=min(12, max(1, deadline - time.monotonic())))
-                except SetupError as exc:
-                    if exc.code not in ("TRANSPORT_OUTCOME_UNCONFIRMED", "PROVIDER_COMMAND_FAILED"):
-                        raise
-                else:
-                    if self.container["kind"] == "ubuntu":
-                        return self.rebuilt_handover(selection)
-                    if self.container.get("kind") == "recovery" and self.container.get("episode") != receipt["episode"]:
-                        # A distinct recovery boot proves the preceding rebuild
-                        # finished unsuccessfully. A later explicit retry gets
-                        # a new consent prompt, never a replay of this request.
-                        self.op["previous_container_rebuild"] = self.op.pop("container_rebuild")
-                        self.save()
-                        raise SetupError("CODESPACE_CONTAINER_BUILD_FAILED")
-                    if self.container.get("kind") != "recovery":
-                        raise SetupError("CODESPACE_CONTAINER_BUILD_FAILED")
-                    if aged and info["state"] == "Available":
-                        raise SetupError("CODESPACE_CONTAINER_UNCONFIRMED")
-            elif info["state"] not in ("Available", "Rebuilding", "Updating", "Starting",
-                                       "Provisioning", "Queued", "Awaiting"):
-                raise SetupError("CODESPACE_CONTAINER_BUILD_FAILED")
-            remaining = deadline - time.monotonic()
-            if remaining > 0:
-                time.sleep(min(8, remaining))
+            observation = self.observe_rebuild(selection, receipt, deadline)
+            if observation == "REBUILT_CONTAINER":
+                return observation
+            now = time.monotonic()
+            if observation != last_notice or now >= next_notice:
+                self.reporter.note(f"⏳ {observation} ({int(now - began)}s)")
+                last_notice = observation
+                next_notice = now + 30
+            if now < deadline:
+                time.sleep(min(8, deadline - now))
         raise SetupError("CODESPACE_CONTAINER_PENDING", rc=75)
 
     def repair_container(self, selection):
