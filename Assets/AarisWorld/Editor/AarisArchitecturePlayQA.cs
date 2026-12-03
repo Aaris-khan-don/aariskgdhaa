@@ -268,10 +268,10 @@ namespace Aaris.MapReview.Editor
                 File.Exists("/tmp/aaris-world-upgrade/expansion-receipt.json"), "SAVED_HOUSE_AND_EXPANSION_BAKES_REQUIRED");
             Plan plan = ReadPlan();
             var catalog = AssetDatabase.LoadAssetAtPath<AarisExpansionCatalog>(CatalogPath);
-            Check(catalog != null && catalog.architectureSites != null && catalog.architectureSites.Length == 16 && catalog.watchtower != null,
-                "BAKED_SIXTEEN_HOUSE_AND_WATCHTOWER_CATALOG_REQUIRED");
+            Check(catalog != null && catalog.architectureSites != null && catalog.architectureSites.Length == 18 && catalog.watchtower != null,
+                "BAKED_EIGHTEEN_HOUSE_AND_WATCHTOWER_CATALOG_REQUIRED");
             Check(catalog.architectureSites.All(s => s != null && s.prefab != null) &&
-                catalog.architectureSites.Select(s => s.siteName).Distinct(StringComparer.Ordinal).Count() == 16,
+                catalog.architectureSites.Select(s => s.siteName).Distinct(StringComparer.Ordinal).Count() == 18,
                 "CATALOG_SITE_IDENTITIES_REQUIRED");
             Check(catalog.cottage == null && catalog.bungalow == null && catalog.detached == null &&
                 catalog.openCottage == null && catalog.openBungalow == null && catalog.openDetached == null,
@@ -300,18 +300,18 @@ namespace Aaris.MapReview.Editor
             if (GraphicsSettings.currentRenderPipeline != null) sources.Add(AssetDatabase.GetAssetPath(GraphicsSettings.currentRenderPipeline));
             foreach (string path in sources.ToArray()) if (File.Exists(path + ".meta")) sources.Add(path + ".meta");
             report.sources = sources.OrderBy(s => s, StringComparer.Ordinal).Select(p => new SourceRecord { path = p, sha256 = Hash(p) }).ToArray();
-            report.plannedSites = plan.sites.Length; report.plannedHouses = 16; report.plannedTowers = 5;
+            report.plannedSites = plan.sites.Length; report.plannedHouses = 18; report.plannedTowers = 5;
         }
 
         static Plan ReadPlan()
         {
             Plan plan = JsonUtility.FromJson<Plan>(File.ReadAllText(PlanPath));
-            Check(plan != null && plan.targetGameScene == MainScene && plan.sites != null && plan.siteCount == 21 && plan.sites.Length == 21 &&
+            Check(plan != null && plan.targetGameScene == MainScene && plan.sites != null && plan.siteCount == 23 && plan.sites.Length == 23 &&
                 plan.sites.All(s => s != null && !string.IsNullOrEmpty(s.name)) &&
-                plan.sites.Select(s => s.name).Distinct(StringComparer.Ordinal).Count() == 21 &&
+                plan.sites.Select(s => s.name).Distinct(StringComparer.Ordinal).Count() == 23 &&
                 plan.sites.Count(s => s.prefabKey == "watchtower") == 5 &&
-                plan.sites.Count(s => s.prefabKey == "cottage" || s.prefabKey == "bungalow" || s.prefabKey == "detached") == 16,
-                "CURRENT_TWENTY_ONE_SITE_PLAN_REQUIRED");
+                plan.sites.Count(s => s.prefabKey == "cottage" || s.prefabKey == "bungalow" || s.prefabKey == "detached") == 18,
+                "CURRENT_TWENTY_THREE_SITE_PLAN_REQUIRED");
             return plan;
         }
 
@@ -518,7 +518,7 @@ namespace Aaris.MapReview.Editor
             }
             Check(actual.Keys.All(n => plan.sites.Any(s => s.name == n)), "UNPLANNED_RUNTIME_PLACEMENT");
             report.actualPlacedObjects = actual.Count;
-            var rows = new List<SiteRecord>(21);
+            var rows = new List<SiteRecord>(plan.sites.Length);
             foreach (Site site in plan.sites)
             {
                 bool tower = site.prefabKey == "watchtower";
@@ -544,8 +544,8 @@ namespace Aaris.MapReview.Editor
                 rows.Add(row);
             }
             report.sites = rows.ToArray();
-            report.placementGatePassed = report.reservationGatePassed && report.expansionResultObserved && report.placed == actual.Count && actual.Count == 21 &&
-                report.actualPlacedHouses == 16 && report.actualPlacedTowers == 5 && rows.All(s => s.actualRoleMatchesCatalog) &&
+            report.placementGatePassed = report.reservationGatePassed && report.expansionResultObserved && report.placed == actual.Count && actual.Count == plan.sites.Length &&
+                report.actualPlacedHouses == report.plannedHouses && report.actualPlacedTowers == 5 && rows.All(s => s.actualRoleMatchesCatalog) &&
                 report.skippedTerrain + report.skippedTrees + report.skippedObstacle + report.skippedResources == 0;
             houses = Object.FindObjectsByType<AarisArchitecturalCover>(FindObjectsInactive.Include, FindObjectsSortMode.None)
                 .Where(c => c.gameObject.scene.IsValid()).OrderBy(c => c.name, StringComparer.Ordinal).ToArray();

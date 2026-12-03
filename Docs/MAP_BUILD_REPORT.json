@@ -734,20 +734,20 @@
   },
   "terrain_files": {
     "Assets/TerrainDemoScene_URP/Terrain/Data/Terrain_1_1_4bf22c8f-eb55-436d-84e3-dedfa85665b1.asset": {
-      "sha256": "ca5b9a9415add9eebc780fbc490977d45008ccafb2932a23a323e5605ce1bba3",
-      "size": 53667760
+      "sha256": "bea96156e80ac41f2f469a009824e5ed7a519cb0a63cd007da89d302a1c370e2",
+      "size": 53670316
     },
     "Assets/TerrainDemoScene_URP/Terrain/Data/Terrain_1_2_1694bb0f-cffe-402c-b6f9-cf47692fbb78.asset": {
-      "sha256": "f720ccf0acd5285c3ddeea71fd0f30f95db2908c5778373c58ebb6778452e3b1",
-      "size": 54073968
+      "sha256": "fad4169d437a2dccf6af2e6e2ab7b999b01a281c051a352d7a313a689162b09a",
+      "size": 54076044
     },
     "Assets/TerrainDemoScene_URP/Terrain/Data/Terrain_2_1_82fc4922-5564-4a18-858e-787f6d901556.asset": {
-      "sha256": "ac24a4a6242c7c744278a962b2e6a4e729abb350bac067d88e88edef0745e88b",
-      "size": 53508920
+      "sha256": "26e9ba73ca5fe272e3786865a26b2cda792b6876edde4e082acf77306530689e",
+      "size": 53512220
     },
     "Assets/TerrainDemoScene_URP/Terrain/Data/Terrain_2_2_b6e03cf0-de91-4cae-b6af-0128d856ae43.asset": {
-      "sha256": "38a72dabbdfed9c1285be034309ab714e858fb55c8e6078f418103c1a48fb463",
-      "size": 53568016
+      "sha256": "4d7eaf695e9041eedb8579986fb52cdaeb56e07c17bc5ed8783028fbe053db2e",
+      "size": 53570940
     }
   },
   "limitations": [
@@ -756,5 +756,52 @@
     "The ocean is visual only; swim, damage, map boundary and vehicle gameplay systems are not included.",
     "Roads are graded using an 8% planning target; final measured slopes and maximum appear above after intersections and flat district transitions.",
     "Three saved building LOD levels are authored for ground review; Unity render and target-device performance validation remain required."
-  ]
+  ],
+  "root_detail_redistribution": {
+    "prototype": "Grass_A",
+    "moved_density_units": 279,
+    "density_total_per_tile_preserved": true,
+    "tiles": [
+      {
+        "terrain": "Assets/TerrainDemoScene_URP/Terrain/Data/Terrain_1_1_4bf22c8f-eb55-436d-84e3-dedfa85665b1.asset",
+        "layer": 7,
+        "moved": 49,
+        "before": 124894,
+        "after": 124894,
+        "detailWidth": 512,
+        "detailHeight": 512,
+        "prototype": "Grass_A"
+      },
+      {
+        "terrain": "Assets/TerrainDemoScene_URP/Terrain/Data/Terrain_1_2_1694bb0f-cffe-402c-b6f9-cf47692fbb78.asset",
+        "layer": 7,
+        "moved": 96,
+        "before": 263569,
+        "after": 263569,
+        "detailWidth": 512,
+        "detailHeight": 512,
+        "prototype": "Grass_A"
+      },
+      {
+        "terrain": "Assets/TerrainDemoScene_URP/Terrain/Data/Terrain_2_1_82fc4922-5564-4a18-858e-787f6d901556.asset",
+        "layer": 7,
+        "moved": 67,
+        "before": 32793,
+        "after": 32793,
+        "detailWidth": 512,
+        "detailHeight": 512,
+        "prototype": "Grass_A"
+      },
+      {
+        "terrain": "Assets/TerrainDemoScene_URP/Terrain/Data/Terrain_2_2_b6e03cf0-de91-4cae-b6af-0128d856ae43.asset",
+        "layer": 7,
+        "moved": 67,
+        "before": 63558,
+        "after": 63558,
+        "detailWidth": 512,
+        "detailHeight": 512,
+        "prototype": "Grass_A"
+      }
+    ]
+  }
 }

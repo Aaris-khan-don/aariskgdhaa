@@ -17,10 +17,11 @@ namespace Aaris.MapReview.Editor
         const string Root = AarisArchitectureMaterials.Root;
         const string CatalogPath = "Assets/Resources/AarisExpansion/AarisExpansionCatalog.asset";
         const string MainScene = "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity";
+        const string ForestCabinStyle = "forest_cabin";
         [Serializable] sealed class Plan { public Site[] sites; }
         [Serializable] sealed class Site
         {
-            public string name, prefabKey;
+            public string name, prefabKey, style;
             public float width, depth, x, z, yaw;
         }
         [Serializable] sealed class Receipt
@@ -31,7 +32,12 @@ namespace Aaris.MapReview.Editor
         }
 
         [MenuItem("Aaris/World Art/Bake open expansion houses")]
-        public static void Bake()
+        public static void Bake() => BakeSites(false);
+
+        [MenuItem("Aaris/World Art/Bake forest cabins")]
+        public static void BakeForestShelters() => BakeSites(true);
+
+        static void BakeSites(bool forestOnly)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Stop Play Mode first.");
             for (int i = 0; i < SceneManager.sceneCount; i++)
@@ -39,8 +45,15 @@ namespace Aaris.MapReview.Editor
             var catalog = AssetDatabase.LoadAssetAtPath<AarisExpansionCatalog>(CatalogPath);
             if (catalog == null) throw new InvalidOperationException("Existing expansion catalog missing.");
             var plan = JsonUtility.FromJson<Plan>(File.ReadAllText("Assets/Resources/AarisExpansion/WorldExpansionPlan.json"));
-            Site[] sites = plan.sites.Where(s => s.prefabKey != "watchtower").ToArray();
-            if (sites.Length != 16) throw new InvalidOperationException("Expected all16 existing residential expansion sites.");
+            Site[] residential = plan.sites.Where(s => s.prefabKey != "watchtower").ToArray();
+            var original = residential.Where(s => s.style != ForestCabinStyle).ToArray();
+            var forest = residential.Where(s => s.style == ForestCabinStyle).ToArray();
+            if (original.Length != 16 || forest.Length != 2 ||
+                residential.Select(s => s.name).Distinct(StringComparer.Ordinal).Count() != residential.Length)
+                throw new InvalidOperationException("Expected sixteen existing residences and two distinct forest cabins.");
+            if (forestOnly && original.Any(s => catalog.ResolveArchitectureSite(s.name)?.prefab == null))
+                throw new InvalidOperationException("All existing residences must remain in the expansion catalog.");
+            Site[] sites = forestOnly ? forest : residential;
             string codeFingerprint = CodeFingerprint();
             string stamp = DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ");
             string backup = "/tmp/aaris-world-upgrade/expansion-backups/" + stamp;
@@ -65,21 +78,22 @@ namespace Aaris.MapReview.Editor
             }
             Scene temporary = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             SceneManager.SetActiveScene(temporary);
-            var entries = new List<AarisExpansionCatalog.ArchitectureSite>(16);
+            var entries = new List<AarisExpansionCatalog.ArchitectureSite>(sites.Length);
             int single = 0, two = 0;
             try
             {
                 for (int index = 0; index < sites.Length; index++)
                 {
                     Site site = sites[index];
-                    // Ten single-storey and six two-storey; neighboring site order cycles silhouettes.
-                    int style = index % 8;
-                    if (style < 5) single++; else two++;
+                    // The original residential order keeps its existing silhouettes.
+                    bool woodland = site.style == ForestCabinStyle;
+                    int style = woodland ? 2 : index % 8;
                     float width = Mathf.Max(6f, site.width - .30f);
                     // Porch/entry projections stay inside the validated original site footprint.
                     float depth = Mathf.Max(8.15f, site.depth - 2.30f);
                     if (style == 5 && width < 8f) style = 7;
                     if (style == 0 && width < 8f) style = 1;
+                    if (style < 5) single++; else two++;
                     Quaternion yaw = Quaternion.Euler(0, site.yaw, 0);
                     bool exterior = style == 0 || style == 5;
                     float w = width - .42f - (exterior ? 1.92f : 0), d = depth - .42f, cx = exterior ? -.96f : 0;
@@ -101,7 +115,8 @@ namespace Aaris.MapReview.Editor
                     if (exterior && (stairGround < -.34f || stairGround > .25f))
                         throw new InvalidOperationException("Expansion stair foot needs terrain review: " + site.name);
                     var spec = new AarisBattleRoyaleHouseGeometry.Specification {
-                        style = style, width = width, depth = depth, scale = 1,
+                        style = style, variant = woodland ? Array.IndexOf(forest, site) : 0,
+                        width = width, depth = depth, scale = 1,
                         localOrigin = new Vector3(0, floorY - centerY + .025f, 0),
                         frontGround = frontY - floorY, backGround = backY - floorY, stairGround = stairGround
                     };
@@ -158,7 +173,13 @@ namespace Aaris.MapReview.Editor
                 // only by this editor stack. Reacquire the saved catalog at commit.
                 catalog = AssetDatabase.LoadAssetAtPath<AarisExpansionCatalog>(CatalogPath);
                 if (catalog == null) throw new InvalidOperationException("Expansion catalog disappeared before commit.");
-                catalog.architectureSites = entries.ToArray();
+                if (forestOnly)
+                {
+                    var rebuilt = new HashSet<string>(entries.Select(site => site.siteName), StringComparer.Ordinal);
+                    catalog.architectureSites = catalog.architectureSites.Where(site => !rebuilt.Contains(site.siteName))
+                        .Concat(entries).ToArray();
+                }
+                else catalog.architectureSites = entries.ToArray();
                 // Keep original assets in the project, but avoid eagerly importing
                 // their unused vendor textures through this runtime catalog.
                 catalog.cottage = catalog.bungalow = catalog.detached = null;
@@ -168,7 +189,7 @@ namespace Aaris.MapReview.Editor
                     codeFingerprint = codeFingerprint,
                     createdUtc = DateTime.UtcNow.ToString("o"), houses = entries.Count, singleStorey = single, twoStorey = two, sites = sites.Select(s => s.name).ToArray() };
                 File.WriteAllText("/tmp/aaris-world-upgrade/expansion-receipt.json", JsonUtility.ToJson(receipt, true));
-                Debug.Log("AARIS_OPEN_EXPANSION_BAKED houses=16 single=10 two=6; runtime terrain/placement review remains required.");
+                Debug.Log($"AARIS_OPEN_EXPANSION_BAKED houses={entries.Count} single={single} two={two}; runtime terrain/placement review remains required.");
             }
             finally
             {

@@ -240,6 +240,24 @@ MonoBehaviour:
     - {x: -6.0415, y: 0, z: 7.065}
     - {x: 6.0415, y: 0, z: -7.065}
     - {x: 6.0415, y: 0, z: 7.065}
+  - siteName: ARX_22_ForestLookout_forest_cottage
+    prefab: {fileID: 7427562609640579462, guid: 0eff9a69c4ea42f12b43f1561ade85f3, type: 3}
+    groundProfile:
+    - {x: -1.7372, y: 0.048843384, z: -5.54}
+    - {x: 1.7372, y: -0.04701233, z: 5.54}
+    - {x: -4.25, y: 0.023529053, z: -4.65}
+    - {x: -4.25, y: -0.19180298, z: 4.65}
+    - {x: 4.25, y: 0.048843384, z: -4.65}
+    - {x: 4.25, y: 0, z: 4.65}
+  - siteName: ARX_23_ValleySettlement_forest_cottage
+    prefab: {fileID: 1871070121980432112, guid: 6954acdaa46967d9788c3ee7752a02b9, type: 3}
+    groundProfile:
+    - {x: -1.7372, y: -0.048835754, z: -5.54}
+    - {x: 1.7372, y: 0, z: 5.54}
+    - {x: -4.25, y: -0.048835754, z: -4.65}
+    - {x: -4.25, y: 0.013076782, z: 4.65}
+    - {x: 4.25, y: -0.0490036, z: -4.65}
+    - {x: 4.25, y: -0.027183533, z: 4.65}
   cottage: {fileID: 0}
   bungalow: {fileID: 0}
   detached: {fileID: 0}

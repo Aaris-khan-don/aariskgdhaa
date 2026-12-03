@@ -4,7 +4,7 @@
   "sourceLayout": "Docs/MAP_LAYOUT.json",
   "strategy": "offline-verified-district-fill",
   "targetGameScene": "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity",
-  "siteCount": 21,
+  "siteCount": 23,
   "sites": [
     {
       "name": "ARX_01_OldVillage_detached",
@@ -288,6 +288,32 @@
       "name": "ARX_21_CoastalHamlet_detached",
       "designRole": "two-storey silhouette variation",
       "interactive": true
+    },
+    {
+      "name": "ARX_22_ForestLookout_forest_cottage",
+      "district": "ForestLookout",
+      "prefabKey": "cottage",
+      "style": "forest_cabin",
+      "x": -520.5,
+      "z": -163.3,
+      "yaw": 345.0,
+      "groundReferenceY": 15.3598,
+      "width": 8.8,
+      "depth": 11.6,
+      "height": 5.8
+    },
+    {
+      "name": "ARX_23_ValleySettlement_forest_cottage",
+      "district": "ValleySettlement",
+      "prefabKey": "cottage",
+      "style": "forest_cabin",
+      "x": -243.7,
+      "z": -167.4,
+      "yaw": 60.0,
+      "groundReferenceY": -11.6682,
+      "width": 8.8,
+      "depth": 11.6,
+      "height": 5.8
     }
   ]
 }

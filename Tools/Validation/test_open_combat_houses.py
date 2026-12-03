@@ -138,7 +138,7 @@ class OpenCombatHouseContracts(unittest.TestCase):
         self.assertIn("new Dictionary<Material, List<CombineInstance>>()", src)
 
     def test_existing_local_cc0_prefabs_are_stored_and_physically_bounded(self):
-        self.assertEqual(len(json.loads(PLAN.read_text())["sites"]), 21)
+        self.assertEqual(len(json.loads(PLAN.read_text())["sites"]), 23)
         for name, expected_guid in (("OpenCottage", "64f3de8b33ff288b5ac880b2c5287fc6"),
                                     ("OpenBungalow", "2d0579356206d6006a0bfc34e9e56ffe"),
                                     ("OpenDetached", "0beffc006563d8d93a6a2bd4b5b2a9fc")):
@@ -161,7 +161,7 @@ class OpenCombatHouseContracts(unittest.TestCase):
                 # catalog now references the sixteen terrain-authored replacements.
 
     def test_current_catalog_uses_baked_open_houses_without_legacy_dependencies(self):
-        self.assertEqual(len(assert_baked_architecture_catalog(self)), 16)
+        self.assertEqual(len(assert_baked_architecture_catalog(self)), 18)
 
 
     def test_saved_scene_house_colliders_can_reenter_streaming(self):

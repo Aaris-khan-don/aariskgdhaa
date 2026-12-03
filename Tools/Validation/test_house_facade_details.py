@@ -18,7 +18,7 @@ class HouseFacadeDetails(unittest.TestCase):
     def test_only_legacy_residential_fallback_receives_runtime_trim(self):
         homes = [s for s in PLAN["sites"] if s["prefabKey"] in
                  ("cottage", "bungalow", "detached")]
-        self.assertEqual(len(homes), 16)
+        self.assertEqual(len(homes), 18)
         self.assertEqual(sum(bool(s.get("interactive")) for s in homes), 4)
         self.assertEqual(sum(s["prefabKey"] == "watchtower" for s in PLAN["sites"]), 5)
         self.assertIn("AarisHouseFacadeTrim.Install(instance,", EXPANSION)
