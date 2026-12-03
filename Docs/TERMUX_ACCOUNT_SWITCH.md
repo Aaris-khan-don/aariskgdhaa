@@ -284,8 +284,11 @@ that the project under `/workspaces` survives and changes outside it are cleared
 The controller checks the selected numeric machine, owner, devcontainer and
 startup hook before offering the rebuild. It saves the request before contacting
 GitHub. An interrupted phone session resumes by reading the same request.
-Each rebuild observation window lasts at most 45 seconds. GitHub may keep
-building after that window. A new recovery log after a rebuild is reported as a
+Each invocation monitors the same request for up to eight minutes, including
+when the phone resumes an older receipt. It reports GitHub state changes and
+allows up to a minute for SSH to verify the guest after GitHub says Available.
+Transient read failures stay inside the monitor. Ctrl+C or a pending result at
+the deadline leaves the receipt resumable without issuing another rebuild. A new recovery log after a rebuild is reported as a
 provider build failure. Once Ubuntu is observed on the same machine, the
 controller uses a fresh signed terminal handover and the original pinned game
 revision. A different distribution or missing recovery evidence calls for
