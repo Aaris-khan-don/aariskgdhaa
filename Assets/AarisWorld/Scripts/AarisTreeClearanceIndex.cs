@@ -18,7 +18,7 @@ namespace Aaris.MapReview
         }
 
         private readonly Dictionary<long, List<Sample>> cells =
-            new Dictionary<long, List<Sample>>();
+            new Dictionary<long, List<Sample>>(AarisSpatialCellComparer.Instance);
 
         private static int Cell(float position) => (int)Math.Floor(position / CellSize);
         private static long Key(int x, int z) => ((long)x << 32) ^ (uint)z;

@@ -13,6 +13,19 @@ namespace Aaris.MapReview.Editor
     /// </summary>
     public static class AarisBattleHudValidation
     {
+        [MenuItem("Aaris/HUD/Rebake control atlas")]
+        public static void RebakeAtlas()
+        {
+            const string path = "Assets/Resources/AarisHudAtlas.png";
+            var texture = AarisHudGlyphs.RasterizeForEditor();
+            try
+            {
+                File.WriteAllBytes(path, texture.EncodeToPNG());
+                AssetDatabase.ImportAsset(path);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(texture); }
+        }
+
         [MenuItem("Aaris/Validate Battle HUD And Player")]
         public static void Run()
         {

@@ -157,7 +157,7 @@ namespace Aaris.MapReview
         internal int ReusedVehicleBuilds { get; private set; }
         internal int ParkedCacheCount => parkedCache.Count;
         private readonly List<AarisVehicleRecord> plans = new List<AarisVehicleRecord>(TargetVehicles);
-        private readonly RaycastHit[] rayHits = new RaycastHit[24];
+        private RaycastHit[] rayHits = new RaycastHit[24];
         private readonly Collider[] collisionHits = new Collider[40];
         private Transform player;
         private AarisNearbyColliders nearbyColliders;
@@ -1570,18 +1570,8 @@ namespace Aaris.MapReview
             if (terrain == null) return false;
             Vector3 rayOrigin = new Vector3(center.x, expected + 3f, center.z);
             Ray supportRay = new Ray(rayOrigin, Vector3.down);
-            int hits = Physics.RaycastNonAlloc(supportRay, rayHits, 5f,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-            RaycastHit[] supportHits = rayHits;
-            if (hits >= rayHits.Length)
-            {
-                // A full NonAlloc buffer is unordered and may omit the
-                // closest drivable floor behind car/house colliders.
-                // Preserve the same surface-height and slope validation.
-                supportHits = Physics.RaycastAll(supportRay, 5f,
-                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                hits = supportHits.Length;
-            }
+            int hits = AarisPhysicsHitBuffer.Raycast(supportRay, 5f,
+                Physics.DefaultRaycastLayers, ref rayHits, 128, out RaycastHit[] supportHits);
             float bestError = 1.05f;
             bool found = false;
             for (int i = 0; i < hits; i++)

@@ -255,13 +255,16 @@ namespace Aaris.MapReview
                 : new Vector3(.15f, .09f, .24f);
             slot.flash.enabled = true;
             // At most two shadowless bot bursts, only close to the observer.
-            int activeBursts = 0;
-            for (int i = 0; i < slots.Length; i++)
-                if (slots[i] != null && slots[i] != slot &&
-                    slots[i].burst != null && slots[i].burst.enabled) activeBursts++;
             if (slot.burst != null)
-                slot.burst.enabled = activeBursts < 2 &&
-                    (from - observer.position).sqrMagnitude <= 18f * 18f;
+            {
+                bool nearby = (from - observer.position).sqrMagnitude <= 18f * 18f;
+                int activeBursts = 0;
+                if (nearby)
+                    for (int i = 0; i < slots.Length && activeBursts < 2; i++)
+                        if (slots[i] != null && slots[i] != slot &&
+                            slots[i].burst != null && slots[i].burst.enabled) activeBursts++;
+                slot.burst.enabled = nearby && activeBursts < 2;
+            }
 
             // The next short muzzle/tracer slot must never erase an earlier
             // falling shell. Casings own a separately bounded ring pool.

@@ -253,12 +253,12 @@ def test():
     assert "worldBounds[i].Intersects(probe)" in nearby
     assert "new Bounds(center, 2f * extents)" in nearby
     assert "Physics.OverlapBoxNonAlloc" in world
-    assert "Physics.RaycastNonAlloc" in world
-    # Dense saved settlements may exceed the fixed hit-array capacity.
-    # Preserve the cheap NonAlloc normal path; only full buffers use the
-    # complete overlap/ray result before applying the same safety checks.
-    assert "if (hits >= rayHits.Length)" in world
-    assert "supportHits = Physics.RaycastAll(supportRay, 5f," in world
+    # Reuse the growable NonAlloc ray buffer in dense parking locations.
+    assert "AarisPhysicsHitBuffer.Raycast(supportRay, 5f," in world
+    assert "Physics.DefaultRaycastLayers, ref rayHits, 128, out RaycastHit[] supportHits)" in world
+    ray_helper = (ROOT / "Assets/AarisWorld/Scripts/AarisPhysicsHitBuffer.cs").read_text()
+    assert "Physics.RaycastNonAlloc(ray, retained, distance," in ray_helper
+    assert "hits = Physics.RaycastAll(ray, distance," in ray_helper
     assert "var h = supportHits[i];" in world
     assert "if (count >= collisionHits.Length)" in world
     assert "obstacles = Physics.OverlapBox(center, halfExtents, angle," in world

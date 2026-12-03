@@ -139,6 +139,12 @@ internal static class TreeClearanceIndexTests
 
     public static void Main()
     {
+        // Signed cells across the project's 2 km map at 32 m resolution.
+        var hashes = new HashSet<int>();
+        for (int x = -32; x < 32; x++)
+            for (int z = -32; z < 32; z++)
+                hashes.Add(AarisSpatialCellComparer.Instance.GetHashCode(((long)x << 32) | (uint)z) & int.MaxValue);
+        if (hashes.Count < 4000) throw new Exception("Grid hash clustering: " + hashes.Count);
         Boundaries();
         ForestParityAndWork();
         Console.WriteLine("TREE_CLEARANCE_PRODUCTION_CS_PASS comparisons=" + checks);

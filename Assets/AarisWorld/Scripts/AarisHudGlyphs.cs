@@ -5,10 +5,10 @@ namespace Aaris.MapReview
 {
     /// <summary>
     /// Original offline, white silhouette glyphs in the style of a mobile
-    /// battle HUD. One-time CPU rasterization; no PNG downloads or network.
+    /// battle HUD. The shipped atlas is baked from the antialiased strokes below.
     /// Made of antialiased vector strokes in normalized 0..1 coordinates.
     /// </summary>
-    internal static class AarisHudGlyphs
+    public static class AarisHudGlyphs
     {
         internal enum Glyph { Fire, Jump, Crouch, Prone, Sprint, Kill }
         private const int Size = 128;
@@ -240,6 +240,19 @@ namespace Aaris.MapReview
         {
             double startedAt = Time.realtimeSinceStartupAsDouble;
             const int width = Size * Columns, height = Size * 3;
+            var texture = Resources.Load<Texture2D>("AarisHudAtlas");
+            if (texture == null || texture.width != width || texture.height != height)
+                texture = RasterizeAtlas(width, height, false);
+            for (int i = 0; i < Sprites.Length; i++)
+                Sprites[i] = Sprite.Create(texture,
+                    new Rect(i % Columns * Size, i / Columns * Size, Size, Size),
+                    Vector2.one * 0.5f, 100f, 0,
+                    i == ChevronIndex ? SpriteMeshType.Tight : SpriteMeshType.FullRect);
+            AtlasBuildMs = (float)((Time.realtimeSinceStartupAsDouble - startedAt) * 1000d);
+        }
+
+        private static Texture2D RasterizeAtlas(int width, int height, bool keepReadable)
+        {
             var pixels = new Color32[width * height];
             var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
             {
@@ -277,13 +290,14 @@ namespace Aaris.MapReview
                 ChevronIndex % Columns * Size;
             WriteVehicleChevrons(pixels, chevronOffset, width);
             texture.SetPixels32(pixels);
-            texture.Apply(false, true);
-            for (int i = 0; i < Sprites.Length; i++)
-                Sprites[i] = Sprite.Create(texture,
-                    new Rect(i % Columns * Size, i / Columns * Size, Size, Size),
-                    Vector2.one * 0.5f, 100f, 0,
-                    i == ChevronIndex ? SpriteMeshType.Tight : SpriteMeshType.FullRect);
-            AtlasBuildMs = (float)((Time.realtimeSinceStartupAsDouble - startedAt) * 1000d);
+            if (keepReadable) texture.Apply(false, false);
+            else texture.Apply(false, true);
+            return texture;
         }
+
+#if UNITY_EDITOR
+        public static Texture2D RasterizeForEditor() =>
+            RasterizeAtlas(Size * Columns, Size * 3, true);
+#endif
     }
 }

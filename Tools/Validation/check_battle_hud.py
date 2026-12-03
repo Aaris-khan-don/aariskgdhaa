@@ -7,7 +7,9 @@ and that all new C# script GUIDs are checked in.
 """
 from __future__ import annotations
 
+import hashlib
 import re
+import struct
 import json
 from pathlib import Path
 from tree_sitter import Language, Parser
@@ -284,15 +286,25 @@ def check() -> None:
     assert sprint["source_action"] == "Sprint_Loop_Armature"
     assert sprint["license"] == "CC0-1.0"
     assert sprint["output_sha256"] == "ced84d553b95742e7e27b161985a08561a6a11397bacc2f187b373fdd4a6d99e"
-    sprint_pointer = (base / "sprint.fbx").read_text(encoding="utf-8")
-    assert "oid sha256:" + sprint["output_sha256"] in sprint_pointer
-    assert "size 394796" in sprint_pointer
+    sprint_bytes = (base / "sprint.fbx").read_bytes()
+    if sprint_bytes.startswith(b"version https://git-lfs.github.com/spec/v1"):
+        pointer_lines = sprint_bytes.decode("ascii").splitlines()
+        assert "oid sha256:" + sprint["output_sha256"] in pointer_lines
+        assert "size 394796" in pointer_lines
+    else:
+        assert len(sprint_bytes) == 394796
+        assert hashlib.sha256(sprint_bytes).hexdigest() == sprint["output_sha256"]
 
     for clip in tuple(source) + tuple(required) + ("sprint",):
         assert (base / (clip + ".fbx")).is_file(), f"Missing local {clip} FBX"
         assert (base / (clip + ".fbx.meta")).is_file(), f"Missing Unity GUID for {clip}"
 
-    # Glyphs are locally rasterized once, without asset download links.
+    # The bundled RGBA atlas is the normal path. The original rasterizer
+    # remains available for rebaking and a missing or invalid resource.
+    header = (ROOT / "Assets/Resources/AarisHudAtlas.png").read_bytes()[:26]
+    assert header.startswith(b"\x89PNG\r\n\x1a\n")
+    assert struct.unpack(">IIBB", header[16:26]) == (384, 384, 8, 6)
+    assert 'Resources.Load<Texture2D>("AarisHudAtlas")' in glyph
     assert glyph.count("new Texture2D(") == 1 and "BuildAtlas()" in glyph and "Sprite.Create" in glyph
     assert 'AddStickGraphic("Move Stick", AarisHudGlyphs.Ring' in hud
     assert "https://" not in glyph and "UnityWebRequest" not in hud

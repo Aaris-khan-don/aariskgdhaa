@@ -89,7 +89,7 @@ namespace Aaris.MapReview
         private const float TreeInterestCellMetres = 32f;
         private const float MaximumTreeClearanceMargin = 3.8f;
         private const float MaximumInteractiveRelocationAxis = 26f;
-        private readonly HashSet<long> treeInterestCells = new HashSet<long>();
+        private readonly HashSet<long> treeInterestCells = new HashSet<long>(AarisSpatialCellComparer.Instance);
         private readonly List<GameObject> placed = new List<GameObject>(24);
         // The physics engine cannot query distant authored colliders while
         // the nearby streamer has disabled them. Keep its cached bounds.

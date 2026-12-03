@@ -61,6 +61,7 @@ namespace Aaris.MapReview
         private const int WarmupLayer = 30;
         private static bool booted;
         private Camera warmupCamera;
+        private bool drawTargetsUnavailable;
         private MeshRenderer warmupRenderer;
         private MeshFilter warmupFilter;
         private RenderTexture warmupTarget;
@@ -126,11 +127,11 @@ namespace Aaris.MapReview
                     float deadline = Time.unscaledTime + 0.75f;
                     for (int i = 0; i < 3; i++)
                     {
-                        while (!drop.HasLanded && !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                        while (drop != null && !drop.HasLanded && !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
                             AarisMobileStreamingFrameGate.Work.ShaderDraw,
                             Time.unscaledTime >= deadline))
                             yield return null;
-                        if (drop.HasLanded) break;
+                        if (drop == null || drop.HasLanded) break;
 
                         long startedAt = AarisMobileStreamingFrameGate.Timestamp();
                         Mesh mesh = i == 0 ? AarisEquippedGun.SharedMuzzleFlameMesh() :
@@ -149,16 +150,16 @@ namespace Aaris.MapReview
                     float leafDeadline = Time.unscaledTime + 1.5f;
                     Mesh leafMesh;
                     Material leafMaterial;
-                    while (!drop.HasLanded && Time.unscaledTime < leafDeadline &&
+                    while (drop != null && !drop.HasLanded && Time.unscaledTime < leafDeadline &&
                         !AarisFallingLeaves.TryGetWarmup(out leafMesh, out leafMaterial))
                         yield return null;
-                    if (!drop.HasLanded && AarisFallingLeaves.TryGetWarmup(out leafMesh, out leafMaterial))
+                    if (drop != null && !drop.HasLanded && AarisFallingLeaves.TryGetWarmup(out leafMesh, out leafMaterial))
                     {
-                        while (!drop.HasLanded && !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                        while (drop != null && !drop.HasLanded && !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
                             AarisMobileStreamingFrameGate.Work.ShaderDraw,
                             Time.unscaledTime >= leafDeadline))
                             yield return null;
-                        if (!drop.HasLanded)
+                        if (drop != null && !drop.HasLanded)
                         {
                             long startedAt = AarisMobileStreamingFrameGate.Timestamp();
                             DrawOffscreen(leafMesh, leafMaterial);
@@ -194,7 +195,12 @@ namespace Aaris.MapReview
                 material.passCount == 0 || mesh.subMeshCount == 0)
                 return;
 
-            if (warmupCamera == null && !CreateDrawTargets()) return;
+            if (drawTargetsUnavailable) return;
+            if (warmupCamera == null && !CreateDrawTargets())
+            {
+                drawTargetsUnavailable = true;
+                return;
+            }
 
             Bounds bounds = mesh.bounds;
             float scale = 0.75f / Mathf.Max(0.01f, bounds.extents.magnitude);

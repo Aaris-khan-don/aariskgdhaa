@@ -23,6 +23,7 @@ else:
 with tempfile.TemporaryDirectory(prefix='aaris-tree-clearance-') as directory:
     executable = Path(directory) / 'clearance-tests.exe'
     subprocess.run(compiler + ['-nologo', '-langversion:latest', '-optimize+',
-                   '-out:' + str(executable), str(production), str(tests)],
+                   '-out:' + str(executable), str(production),
+                   str(production.with_name('AarisChunkStreamingPolicy.cs')), str(tests)],
                    check=True, timeout=60)
     subprocess.run([str(mono), str(executable)], check=True, timeout=60)

@@ -2,6 +2,16 @@ using System;
 
 namespace Aaris.MapReview
 {
+    // The default Int64 hash XORs the packed axes, giving every (n,n) cell
+    // the same hash. Compare the full key but distribute nearby columns separately.
+    internal sealed class AarisSpatialCellComparer : System.Collections.Generic.IEqualityComparer<long>
+    {
+        internal static readonly AarisSpatialCellComparer Instance = new AarisSpatialCellComparer();
+        private AarisSpatialCellComparer() { }
+        public bool Equals(long left, long right) => left == right;
+        public int GetHashCode(long key) => unchecked((int)(key >> 32) * 73856093 + (int)key);
+    }
+
     /// <summary>Allocation-free XZ policy for authored additive scene cells.</summary>
     internal static class AarisChunkStreamingPolicy
     {
@@ -130,7 +140,7 @@ namespace Aaris.MapReview
         private readonly System.Collections.Generic.Dictionary<long,
             System.Collections.Generic.List<int>> buckets =
             new System.Collections.Generic.Dictionary<long,
-                System.Collections.Generic.List<int>>();
+                System.Collections.Generic.List<int>>(AarisSpatialCellComparer.Instance);
         private readonly System.Collections.Generic.List<LargeCell> largeCells =
             new System.Collections.Generic.List<LargeCell>();
         private readonly int[] visited;

@@ -50,6 +50,7 @@ namespace Aaris.MapReview
         private Camera lastAimCamera;
         private int lastAimScope = -1;
         private int numberIndex;
+        private int activeNumberCount;
         private int lastHealth = -1, lastMax = -1;
         private int lastReticleTier = -1;
         private string lastScope;
@@ -386,6 +387,7 @@ namespace Aaris.MapReview
                 new Vector2(((index % 5) - 2) * 22f, 21f + (index % 3) * 12f);
             numberOrigin[index] = origin;
             label.rectTransform.anchoredPosition = origin;
+            if (numberUntil[index] == 0f) activeNumberCount++;
             numberUntil[index] = Time.unscaledTime + .75f;
             label.gameObject.SetActive(true);
         }
@@ -407,12 +409,18 @@ namespace Aaris.MapReview
             }
             if (hitDirection != null && hitDirection.gameObject.activeSelf &&
                 now >= hitFadeUntil) hitDirection.gameObject.SetActive(false);
-            for (int i = 0; i < numbers.Length; i++)
+            for (int i = 0; activeNumberCount > 0 && i < numbers.Length; i++)
             {
+                if (numberUntil[i] == 0f) continue;
                 var label = numbers[i];
-                if (label == null || !label.gameObject.activeSelf) continue;
                 float remaining = numberUntil[i] - now;
-                if (remaining <= 0f) { label.gameObject.SetActive(false); continue; }
+                if (remaining <= 0f)
+                {
+                    numberUntil[i] = 0f;
+                    activeNumberCount--;
+                    label.gameObject.SetActive(false);
+                    continue;
+                }
                 label.rectTransform.anchoredPosition =
                     numberOrigin[i] + Vector2.up * ((.75f - remaining) * 52f);
             }
