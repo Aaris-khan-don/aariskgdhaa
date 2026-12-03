@@ -89,7 +89,8 @@ def ocean(folder,template):
     m=surface(folder/'Ocean.asset',flat,idx,np.full(len(flat),SEA),template)
     return m,mat
 
-def port_dock(path,x0,x1,z,ground,template):
+def port_dock(path, x0, x1, shore_z, deck_z, ground, template):
+    z = deck_z
     positions=[];normals=[];uvs=[];indices=[]
     def box(center,size):
         c=np.array(center);s=np.array(size)/2
@@ -98,9 +99,18 @@ def port_dock(path,x0,x1,z,ground,template):
             p=corners[face];start=len(positions);tri=np.array([0,1,2,0,2,3]).reshape(-1,3)
             if np.dot(np.cross(p[1]-p[0],p[2]-p[0]),n)<0:tri=tri[:,[0,2,1]]
             positions.extend(p);normals.extend([n]*4);uvs.extend([[0,0],[0,2],[2,2],[2,0]]);indices.extend((tri+start).reshape(-1))
-    # A 1:15 access ramp rises from the surrounding apron onto the original quay deck.
-    ramp_x=np.array([[x0-8,z-4],[x0-8,z+4],[x0+10,z+4],[x0+10,z-4]])
-    positions.extend(np.column_stack((ramp_x[:,0],[ground+.02,ground+.02,ground+1.2,ground+1.2],ramp_x[:,1])));normals.extend([[0,1,0]]*4);uvs.extend([[0,0],[0,2],[4,2],[4,0]]);indices.extend([0,1,2,0,2,3])
+    # The quay and deck share the same 8 m width. World-aligned UVs follow the sloped apron.
+    ramp = np.array([
+        [x0 - 8, ground + .02, shore_z - 4],
+        [x0 - 8, ground + .02, shore_z + 4],
+        [x0 + 10, ground + 1.2, deck_z + 4],
+        [x0 + 10, ground + 1.2, deck_z - 4],
+    ])
+    shift_v = (deck_z - shore_z) / 4
+    positions.extend(ramp)
+    normals.extend([[0, 1, 0]] * 4)
+    uvs.extend([[0, 0], [0, 2], [4, 2 + shift_v], [4, shift_v]])
+    indices.extend([0, 1, 2, 0, 2, 3])
     box(((x0+10+x1)/2,ground+.8,z),(x1-x0-10,.8,8))
     box((x1-5,ground+.8,z),(10,.8,38))
     for x in np.arange(x0+14,x1,18):
