@@ -96,7 +96,7 @@ Normal Unity builds open the already saved scene and need no generation method.
 
 ## Spatial cells and actual asset streaming
 
-Static building/prop physics is indexed in 250 m spatial cells. A long object
+Static building/prop physics is indexed in 96 m spatial cells. A long object
 is indexed in every cell its world bounds touch; negative world coordinates
 and cell-border crossings are supported. The active window queries only nearby
 cells, reuses lists/stamps and activates the same exact collider set as a full

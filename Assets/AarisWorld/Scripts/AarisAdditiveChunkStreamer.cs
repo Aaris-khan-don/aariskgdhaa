@@ -310,6 +310,9 @@ namespace Aaris.MapReview
             int viewCell = -1;
             int speculativeResidentCount = 0;
 #if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_6000_0_OR_NEWER
+            AarisChunkVisualStage returningWarmStage = null;
+#endif
             bool cameraWarmCanYield = false;
             bool retiringCameraPrefetch = false;
             float cameraRetirementMargin = loadMargin + CameraWarmRetirementBuffer;
@@ -338,10 +341,16 @@ namespace Aaris.MapReview
                         ObserveReadiness(i, now - states[i].readinessStartedAt);
                         states[i].readinessStartedAt = 0f;
                     }
-                    if (distance <= exitSquared && !stage.IsRetiring)
-                        stage.SetFocus(current, distance <= entrySquared);
-                    else if (stage.IsRetiring && distance <= entrySquared)
-                        stage.SetFocus(current, true);
+                    bool refreshFocus = distance <= exitSquared;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    // A camera-prefetched stage may still be yielding its slot.
+                    if (refreshFocus && i == cameraWarmCell && stage.IsRetiring && distance > entrySquared)
+                    {
+                        returningWarmStage = stage;
+                        refreshFocus = false;
+                    }
+#endif
+                    if (refreshFocus) stage.SetFocus(current, distance <= entrySquared);
                 }
 #endif
                 if (distance > entrySquared && distance <= exitSquared)
@@ -448,6 +457,10 @@ namespace Aaris.MapReview
                     retiringCameraPrefetch = true;
                 }
             }
+#if UNITY_6000_0_OR_NEWER
+            if (returningWarmStage != null && !retiringCameraPrefetch)
+                returningWarmStage.SetFocus(current, false);
+#endif
 #endif
             // One integration operation in flight across the *entire* world.
             // Essential visible cells win over memory retirement; distant

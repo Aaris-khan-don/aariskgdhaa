@@ -44485,7 +44485,7 @@ MonoBehaviour:
   - {fileID: 1852209723}
   - {fileID: 843028291}
   activationDistance: 55
-  cellSize: 250
+  cellSize: 96
 --- !u!114 &401403
 MonoBehaviour:
   m_ObjectHideFlags: 0
