@@ -293,6 +293,7 @@ namespace Aaris.MapReview
         private Drop Nearest(Vector3 point, float radius, bool mustReach,
             int excludeProbe = 0, bool actionableOnly = false)
         {
+            if (drops.Count == 0) return null;
             // Once per lookup, not once per candidate; avoid a false PICK
             // prompt for medkit-only crates when no medkit can be stored.
             bool canTakeMedkits = !actionableOnly ||
@@ -314,17 +315,17 @@ namespace Aaris.MapReview
                     drop.lastPickupProbe == excludeProbe) ||
                     Mathf.Abs(drop.position.y - point.y) > 3f)
                     continue;
+                float d2 = (drop.position - point).sqrMagnitude;
+                if (d2 >= best) continue;
                 if (actionableOnly)
                 {
                     bool takeGun = drop.gun != null && canTakeGun;
                     bool takeAmmo = drop.gun != null && drop.looseAmmo > 0 &&
-                        inventory != null &&
+                        !takeGun && inventory != null &&
                         inventory.CanReceiveDeathCrateAmmo(drop.gun.Spec);
                     bool takeMedkits = drop.medkits > 0 && canTakeMedkits;
                     if (!takeGun && !takeAmmo && !takeMedkits) continue;
                 }
-                float d2 = (drop.position - point).sqrMagnitude;
-                if (d2 >= best) continue;
                 if (mustReach && !Reachable(point, drop.position)) continue;
                 best = d2;
                 selected = drop;

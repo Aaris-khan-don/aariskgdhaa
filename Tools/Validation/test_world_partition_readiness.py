@@ -123,7 +123,19 @@ class WorldPartitionReadiness(unittest.TestCase):
             self.assertEqual(len(hlod_objects), 1 + len(regions) + len(proxies))
             for proxy in proxies:
                 self.assertEqual(bootstrap.component_types[proxy], {23, 33, 114})
-            self.assertEqual(report["game_objects"] - len(hlod_objects), 784)
+            # Eleven runway stripes are authored in three combined render meshes.
+            # Verify each saved mesh binding before accounting for the eight former objects.
+            markings = {name: go for go, name in bootstrap.names.items()
+                        if name.startswith("RunwayCentre_")}
+            self.assertEqual(set(markings), {"RunwayCentre_0", "RunwayCentre_4", "RunwayCentre_8"})
+            for batch, name in enumerate(("RunwayCentre_0", "RunwayCentre_4", "RunwayCentre_8")):
+                meta = ROOT / f"Assets/AarisWorld/Surfaces/RunwayDashBatch_{batch}.asset.meta"
+                guid = next(line.split()[1] for line in meta.read_text().splitlines()
+                            if line.startswith("guid:"))
+                mesh, = [block for uid, block in bootstrap.blocks.items()
+                         if block.kind == 33 and bootstrap.owner[uid] == markings[name]]
+                self.assertIn(f"m_Mesh: {{fileID: 4300000, guid: {guid}, type: 2}}", mesh.body)
+            self.assertEqual(report["game_objects"] - len(hlod_objects) - len(markings), 773)
             self.assertEqual(report["lod_groups"], 82)
         else:
             # Before migrating the district visuals, the one ForestLookout

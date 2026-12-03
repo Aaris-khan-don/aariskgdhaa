@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 using UnityEngine.Animations;
 using UnityEngine.Playables;
@@ -405,6 +406,7 @@ namespace Aaris.MapReview
         private bool started, spawnComplete;
         private Canvas statusCanvas;
         private Text status;
+        private readonly StringBuilder statusText = new StringBuilder(64);
         private (bool complete, int count, int metres, int seconds, bool outside, bool final)? shownStatus;
         private Text recentKillFeed;
         private float killFeedClearAt;
@@ -2376,15 +2378,14 @@ namespace Aaris.MapReview
             var snapshot = (spawnComplete, count, metres, seconds, outside, final);
             if (shownStatus.HasValue && shownStatus.Value.Equals(snapshot)) return;
             shownStatus = snapshot;
-            string label = outside ? "OUTSIDE ZONE" : seconds > 0 ? "CLOSE IN " + seconds + "s" :
-                final ? "FINAL ZONE" : "ZONE MOVING";
-            // Until a valid rival actually exists, ALIVE 1 incorrectly
-            // tells the player the BR has already been won.
-            string participants = spawnComplete
-                ? "ALIVE " + (activeRivals + 1)
-                : "RIVALS " + spawnedRivals + "/" + RivalCount;
-            status.text = participants +
-                "    ZONE " + metres + "m    " + label;
+            statusText.Clear();
+            if (spawnComplete) statusText.Append("ALIVE ").Append(count);
+            else statusText.Append("RIVALS ").Append(count).Append('/').Append(RivalCount);
+            statusText.Append("    ZONE ").Append(metres).Append("m    ");
+            if (outside) statusText.Append("OUTSIDE ZONE");
+            else if (seconds > 0) statusText.Append("CLOSE IN ").Append(seconds).Append('s');
+            else statusText.Append(final ? "FINAL ZONE" : "ZONE MOVING");
+            status.text = statusText.ToString();
         }
 
         private static bool TryAcquireAimFallback(Vector3 origin, Vector3 forward,

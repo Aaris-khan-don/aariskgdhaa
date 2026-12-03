@@ -96,6 +96,8 @@ namespace Aaris.MapReview
         // Entering flight/driving invalidates the matching settled state.
         private bool dropLoopsSettled = true, engineLoopSettled = true;
         private float previousY, previousJump = -10f, previousLand = -10f;
+        private Collider lastFootstepCollider;
+        private string lastFootstepSurface;
         private float stepDistance, lastSkidAt = -10f, lastCrashAt = -10f;
         private AarisBattleActions.PlayerStance lastFootstepStance = AarisBattleActions.PlayerStance.Standing;
         private int nextLocalVoice, nextWorldVoice = LocalVoiceCount;
@@ -1177,7 +1179,6 @@ namespace Aaris.MapReview
             delta.y = 0f;
             float moved = delta.magnitude;
             if (moved > 1.5f) { stepDistance = 0f; return; }
-            if (moved < 0.008f) return;
             float speed = moved / Mathf.Max(Time.deltaTime, 0.001f);
             if (speed < 0.4f) return;
             float stride = FootfallSpacing(speed, combat != null && combat.IsArmed, stance);
@@ -1189,24 +1190,34 @@ namespace Aaris.MapReview
                     out RaycastHit hit, 2.0f, Physics.DefaultRaycastLayers,
                     QueryTriggerInteraction.Ignore))
             {
-                // Case-insensitive comparisons avoid allocating a lowercased
-                // string on every footstep while keeping material detection.
-                string label = hit.collider.name;
-                if (label.IndexOf("water", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    label.IndexOf("river", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    label.IndexOf("stream", StringComparison.OrdinalIgnoreCase) >= 0)
-                    surface = "step_water";
-                else if (label.IndexOf("road", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    label.IndexOf("asphalt", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    label.IndexOf("concrete", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    label.IndexOf("floor", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    label.IndexOf("bridge", StringComparison.OrdinalIgnoreCase) >= 0)
-                    surface = "step_road";
+                Collider ground = hit.collider;
+                if (ground != lastFootstepCollider)
+                {
+                    lastFootstepCollider = ground;
+                    lastFootstepSurface = FootstepSurface(ground.name);
+                }
+                surface = lastFootstepSurface;
             }
+            else lastFootstepCollider = null;
             float volume = stance == AarisBattleActions.PlayerStance.Prone
                 ? 0.30f : speed >= 4.0f ? 0.61f : 0.48f;
             OneShot(surface, pos, volume,
                 UnityEngine.Random.Range(0.92f, 1.08f));
+        }
+
+        private static string FootstepSurface(string label)
+        {
+            if (label.IndexOf("water", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                label.IndexOf("river", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                label.IndexOf("stream", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "step_water";
+            if (label.IndexOf("road", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                label.IndexOf("asphalt", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                label.IndexOf("concrete", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                label.IndexOf("floor", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                label.IndexOf("bridge", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "step_road";
+            return "step_dirt";
         }
 
         private void OnDisable()
@@ -1235,6 +1246,7 @@ namespace Aaris.MapReview
             hasDropPhase = wasDriving = false;
             vehicleGear = 1;
             stepDistance = 0f;
+            lastFootstepCollider = null;
             lastBulletPassbyAt = -10f;
         }
 

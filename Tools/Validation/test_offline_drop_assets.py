@@ -172,8 +172,10 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("HasPotentialInactiveObstacle(", grid)
         self.assertNotIn("Physics.SyncTransforms()", br)
         self.assertNotIn("nearbyColliders.RefreshNow()", br)
-        self.assertIn('string participants = spawnComplete', br)
-        self.assertIn('"RIVALS " + spawnedRivals + "/" + RivalCount', br)
+        self.assertIn('int count = spawnComplete ? activeRivals + 1 : spawnedRivals;', br)
+        self.assertIn('if (spawnComplete) statusText.Append("ALIVE ").Append(count);', br)
+        self.assertIn("""statusText.Append("RIVALS ").Append(count).Append('/').Append(RivalCount)""", br)
+        self.assertLess(br.index("shownStatus.Value.Equals(snapshot)"), br.index("statusText.Clear()"))
 
         # 10/15/20/30/60/90/120 FPS: a steady 2.85 m/s pursuit no longer
         # loses half its elapsed time at a 10 Hz phone frame rate.

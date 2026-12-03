@@ -123,8 +123,8 @@ def assert_regression() -> None:
 
     # No melee through cover; no hitscan overflow or behind-cover damage.
     assert "HasPunchLineOfSight(origin, nearest, receiver, mask)" in ACTION
-    assert "if (count >= punchRayHits.Length)" in ACTION
-    assert "Physics.RaycastAll(origin, delta / length, length," in ACTION
+    assert "AarisPhysicsHitBuffer.Raycast(new Ray(origin, delta / length)," in ACTION
+    assert "length, mask, ref punchRayHits, 128, out RaycastHit[] hits)" in ACTION
     query_buffer = (ROOT / "Assets/AarisWorld/Scripts/AarisPhysicsHitBuffer.cs").read_text()
     assert "AarisPhysicsHitBuffer.Raycast(ray, range," in GUN
     assert "if (count >= retained.Length)" in query_buffer

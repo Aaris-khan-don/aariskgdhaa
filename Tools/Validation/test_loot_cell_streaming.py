@@ -17,6 +17,18 @@ def key(x, z):
 
 
 class LootGridRegression(unittest.TestCase):
+    def test_candidate_residency_tracks_pooled_and_consumed_visuals(self):
+        self.assertIn("candidateVisuals = new AarisWeaponPickup[candidates.Length]", SOURCE)
+        stream = SOURCE.split("private bool StreamNearby(", 1)[1].split("private void EnsureStarterLoot", 1)[0]
+        self.assertIn("active.Add(pickup);\n                candidateVisuals[i] = pickup;", stream)
+        self.assertEqual(SOURCE.count("candidateVisuals[id] = null;"), 2)  # Player and bot pickup.
+        retire = SOURCE.split("if (d2 > releaseSquared)", 1)[1].split("unloaded++;", 1)[0]
+        self.assertLess(retire.index("candidateVisuals[pickup.CandidateIndex] = null"),
+                        retire.index("TryRecycleFarVisual("))
+        lookup = SOURCE.split("private bool IsCurrentlyActive(", 1)[1]
+        self.assertIn("return candidateVisuals[candidateIndex] != null;", lookup)
+        self.assertNotIn("foreach", lookup)
+
     def test_no_world_visual_or_despawn_rule_changed(self):
         for clause in (
             "private const float ActivationMetres = 50f;",
