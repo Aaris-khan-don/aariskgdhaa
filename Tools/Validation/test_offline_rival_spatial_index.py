@@ -124,12 +124,12 @@ class SpatialRivalIndexContract(unittest.TestCase):
 
     def test_spawn_movement_death_and_benchmark_hooked_up(self):
         self.assertIn("TrackRivalPosition(index, rival, point);", DIRECTOR)
-        self.assertIn("UntrackRivalPosition(rival.SpatialSlot, rival);", DIRECTOR)
+        self.assertIn("RemoveRivalSpatialSlot(slot);", DIRECTOR)
         self.assertIn("private int spatialSlot = -1;", RIVAL)
         self.assertIn("spatialSlot = encounterSlot;", RIVAL)
         self.assertIn("owner.TrackRivalPosition(spatialSlot, this, afterMove);", RIVAL)
         self.assertIn("owner.TrackRivalPosition(spatialSlot, this, next);", RIVAL)
-        self.assertIn("owner.UntrackRivalPosition(spatialSlot, this);", RIVAL)
+        self.assertEqual(RIVAL.count("owner.RemoveRival(this);"), 2)
         self.assertIn('Set(brain, "spatialSlot", i);', BENCH)
         self.assertIn("private const float RivalHuntRadius = 110f;", DIRECTOR)
 

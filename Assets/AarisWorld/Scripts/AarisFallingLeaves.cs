@@ -185,7 +185,7 @@ namespace Aaris.MapReview
 
             CacheGroundTiles();
             if (groundCount == 0) { MarkUnavailable(); yield break; }
-            treeShader = Shader.Find("Aaris/Nature/SpeedTree8Mobile");
+            treeShader = AarisShaderCache.Find("Aaris/Nature/SpeedTree8Mobile");
             BuildPool(template);
             lastStepAt = AarisFoliageReactions.Now;
             ScheduleWeather(lastStepAt);

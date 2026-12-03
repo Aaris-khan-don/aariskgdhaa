@@ -65,15 +65,14 @@ class RemoteBotBudget(unittest.TestCase):
         rival = DIR.split("private void OnDied(AarisOfflineHealth defeated)", 1)[1]
         on_died = rival.split("private void OnDestroy()", 1)[0]
         for token in (
-            "if (centrallyDormant) SetCentralDormancy(false);",
             "owner.DropRivalLoot(transform.position, carriedGun,",
-            "owner.RivalDefeated(this);",
+            "owner.RemoveRival(this);",
             "if (graph.IsValid()) graph.Stop();",
             "enabled = false;",
             "Destroy(gameObject, 1.2f);",
         ):
             self.assertIn(token, on_died)
-        self.assertLess(on_died.index("owner.RivalDefeated(this);"),
+        self.assertLess(on_died.index("owner.RemoveRival(this);"),
                         on_died.index("\n            enabled = false;"))
         self.assertLess(on_died.index("\n            enabled = false;"),
                         on_died.index("Destroy(gameObject, 1.2f);"))

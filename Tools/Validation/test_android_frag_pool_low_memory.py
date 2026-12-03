@@ -64,7 +64,12 @@ class CriticalMemoryFragPool(unittest.TestCase):
         self.assertIn('new GameObject("Aaris_FragGrenade");', throw)
         self.assertIn('Resources.Load<GameObject>("AarisCombat/FragGrenade")', throw)
         self.assertIn("Physics.OverlapSphereNonAlloc(blast, blastRadius,", FRAG)
-        self.assertIn("AarisAudioDirector.GrenadeExplosion(transform.position);", FRAG)
+        self.assertIn("AarisFoliageReactions.NotifyExplosion(blast, foliageRadius);", FRAG)
+        foliage = (ROOT / "AarisFoliageReactions.cs").read_text()
+        notify = foliage.split("internal static void NotifyExplosion(", 1)[1].split(
+            "\n        }", 1)[0]
+        self.assertLess(notify.index("AarisAudioDirector.GrenadeExplosion(position);"),
+                        notify.index("if (AddExplosion(position, radius) >= 0)"))
         self.assertIn("body.isKinematic = true;", FRAG)
         self.assertIn("owner = null;", FRAG)
 

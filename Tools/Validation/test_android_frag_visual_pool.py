@@ -86,9 +86,14 @@ class AndroidFragVisualPool(unittest.TestCase):
             "Physics.RaycastNonAlloc(ray, rays, length,",
             "entry.Key.ApplyDamage(entry.Value.amount, owner);",
             "rb.AddExplosionForce(340f, blast, blastRadius, 0.25f, ForceMode.Impulse);",
-            "AarisAudioDirector.GrenadeExplosion(transform.position);",
+            "AarisFoliageReactions.NotifyExplosion(blast, foliageRadius);",
         ):
             self.assertIn(clause, FRAG)
+        foliage = ((ROOT / "Assets/AarisWorld/Scripts") / "AarisFoliageReactions.cs").read_text()
+        notify = foliage.split("internal static void NotifyExplosion(", 1)[1].split(
+            "\n        }", 1)[0]
+        self.assertLess(notify.index("AarisAudioDirector.GrenadeExplosion(position);"),
+                        notify.index("if (AddExplosion(position, radius) >= 0)"))
 
 
 if __name__ == "__main__":

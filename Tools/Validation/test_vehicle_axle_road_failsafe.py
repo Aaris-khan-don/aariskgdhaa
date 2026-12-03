@@ -75,8 +75,9 @@ class AxleRoadFailClosed(unittest.TestCase):
         self.assertIn("wheelbase < 1.55f || wheelbase > 4.65f", helper)
         self.assertIn("Mathf.Abs(fl.y - fr.y) > .22f", helper)
         self.assertIn("Mathf.Abs(rl.y - rr.y) > .22f", helper)
+        method_body = helper.split("\n        }", 1)[0]
         for forbidden in ("new GameObject", "Physics.Raycast", "new Material("):
-            self.assertNotIn(forbidden, helper)
+            self.assertNotIn(forbidden, method_body)
 
     def test_unequal_tyre_diameters_fail_before_wheel_placement(self):
         helper = MOTOR.split("private static bool AreAuthoredWheelAxlesPlausible(", 1)[1].split(

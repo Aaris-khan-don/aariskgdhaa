@@ -65,9 +65,13 @@ class MidrangeVirtualCombat(unittest.TestCase):
 
     def test_kills_share_real_health_and_alive_count(self):
         self.assertIn("health.Died += OnDied;", RIVAL)
-        self.assertIn("owner.RivalDefeated(this);", RIVAL)
+        self.assertIn("owner.RemoveRival(this);", RIVAL)
         self.assertIn("owner.ReportRivalElimination(attacker, gameObject);", RIVAL)
-        self.assertIn("if (activeRivals > 0) activeRivals--;", SOURCE)
+        removal = SOURCE.split("internal void RemoveRival(", 1)[1].split("internal bool CanEngage", 1)[0]
+        self.assertIn("!ReferenceEquals(rivals[slot], rival)", removal)
+        self.assertIn("rivals[slot] = null;", removal)
+        self.assertIn("activeRivals--;", removal)
+        self.assertIn("ForgetDormantRival(slot);", removal)
         self.assertIn("Recent elimination", SOURCE)
         self.assertIn("private const float FarSimulationInterval = 0.35f;", RIVAL)
 

@@ -32,8 +32,8 @@ class KillAnnouncerTests(unittest.TestCase):
         self.assertIn("if (deathHandled || defeated == null || !defeated.IsDead) return;", died)
         self.assertIn("deathHandled = true;", died)
         self.assertIn("GameObject attacker = defeated.KillingAttacker;", died)
-        self.assertLess(died.index("owner.ReportRivalElimination(attacker, gameObject);"),
-                        died.index("owner.RivalDefeated(this);"))
+        self.assertLess(died.index("owner.RemoveRival(this);"),
+                        died.index("owner.ReportRivalElimination(attacker, gameObject);"))
 
     def test_first_then_repeat_copy_and_counter_are_deterministic(self):
         show = DIRECTOR.split("private void ShowPlayerKillConfirmation()", 1)[1].split(
@@ -71,7 +71,7 @@ class KillAnnouncerTests(unittest.TestCase):
     def test_font_independent_kill_symbol_uses_existing_atlas(self):
         for token in (
             "enum Glyph { Fire, Jump, Crouch, Prone, Sprint, Kill }",
-            "private static readonly Sprite[] Sprites = new Sprite[8];",
+            "private static readonly Sprite[] Sprites = new Sprite[ChevronIndex + 1];",
             "private static float Kill(Vector2 p)",
             "AarisHudGlyphs.Get(AarisHudGlyphs.Glyph.Kill)",
             'new GameObject("Kill symbol",',

@@ -69,6 +69,8 @@ namespace Aaris.MapReview
         private const float SeaSurfaceHeight = -38.07552f;
 
         public DropPhase Phase => phase;
+        private Vector3 FlightPosition => Vector3.Lerp(pathStart, pathEnd, flightProgress);
+
         public bool HasLanded => phase == DropPhase.Landed;
         public bool IsFreefall => phase == DropPhase.Freefall;
         internal bool IsRidingAircraft => controlsSuspended && phase == DropPhase.InPlane;
@@ -212,7 +214,7 @@ namespace Aaris.MapReview
             // still positioned at the ground spawn. Snap it to the real
             // aircraft once instead of lerping through terrain for seconds.
             // Every subsequent swipe continues through the normal orbit.
-            if (view != null && plane != null)
+            if (view != null)
             {
                 GetPlaneCameraPose(out Vector3 initialPosition,
                     out Vector3 initialFocus);
@@ -290,11 +292,12 @@ namespace Aaris.MapReview
             if (phase == DropPhase.InPlane)
             {
                 flightProgress = Mathf.Clamp01(flightProgress + dt / pathDuration);
+                Vector3 aircraftPosition = FlightPosition;
+                transform.position = aircraftPosition + Vector3.down * 6f;
                 if (plane != null)
                 {
-                    plane.transform.position = Vector3.Lerp(pathStart, pathEnd, flightProgress);
+                    plane.transform.position = aircraftPosition;
                     ApplyPlaneVisualInertia();
-                    transform.position = plane.transform.position + Vector3.down * 6f;
                 }
                 if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.F)) OnAction();
                 if (flightProgress >= 0.95f) Eject();
@@ -796,9 +799,9 @@ namespace Aaris.MapReview
 
         private void Eject()
         {
-            if (phase != DropPhase.InPlane || plane == null) return;
+            if (phase != DropPhase.InPlane || !planeReady) return;
             phase = DropPhase.Freefall;
-            transform.position = plane.transform.position - Vector3.up * 7f;
+            transform.position = FlightPosition - Vector3.up * 7f;
             transform.rotation = Quaternion.Euler(0f, yaw, 0f);
             ShowPlayer();
             ApplyLegacyFallbackPose(false);
@@ -893,11 +896,12 @@ namespace Aaris.MapReview
             // Route-yaw shoulder offset gives the default rear view visible
             // wing/nacelle depth without changing the yaw used by ejection.
             Vector3 shoulder = Quaternion.Euler(0f, yaw, 0f) * Vector3.right;
-            position = plane.transform.position + orbit * 25.5f +
+            Vector3 aircraftPosition = FlightPosition;
+            position = aircraftPosition + orbit * 25.5f +
                 Vector3.up * 13.5f + shoulder * 3.8f;
             // Look slightly above/forward of the model origin; the saved mesh
             // has a raised tail and engines, so exact-origin focus reads flat.
-            focus = plane.transform.position + planeFlightDirection * 2.8f +
+            focus = aircraftPosition + planeFlightDirection * 2.8f +
                 Vector3.up * 0.8f;
         }
 
@@ -949,7 +953,7 @@ namespace Aaris.MapReview
         {
             if (!planeReady || view == null || phase == DropPhase.Landed) return;
             Vector3 pos, focus;
-            if (phase == DropPhase.InPlane && plane != null)
+            if (phase == DropPhase.InPlane)
             {
                 // Keep the camera independent from the tiny visual airframe
                 // gusts, but frame the aircraft from a higher three-quarter

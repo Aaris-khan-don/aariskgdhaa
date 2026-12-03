@@ -341,13 +341,15 @@ def test():
     # pickup, and HUD controls cannot remain active while driving.
     entry = session.split("private bool TryEnter()", 1)[1].split(
         "private void SetFootHudVisible(", 1)[0]
+    take_driver = entry.index("if (!nearbyCar.TryTakeDriver(this)) return false;")
+    suspend_actions = entry.index("if (actions != null) actions.enabled = false;")
     for component in ("AarisBattleActions", "AarisWeaponInventory"):
-        assert f"= GetComponent<{component}>();" in entry
-    assert "lootWorld = FindFirstObjectByType<AarisWeaponLootWorld>();" in entry
-    assert entry.index("if (!nearbyCar.TryTakeDriver(this)) return false;") < (
-        entry.index("lootWorld = FindFirstObjectByType<AarisWeaponLootWorld>();"))
-    assert entry.index("lootWorld = FindFirstObjectByType<AarisWeaponLootWorld>();") < (
-        entry.index("if (actions != null) actions.enabled = false;"))
+        resolve = entry.index(f"= GetComponent<{component}>();")
+        assert take_driver < resolve < suspend_actions
+    loot = (SCRIPTS / "AarisWeaponLootWorld.cs").read_text(encoding="utf-8")
+    pickup = loot.split("public void RequestPickup()", 1)[1].split(
+        "[RuntimeInitializeOnLoadMethod", 1)[0]
+    assert "!inventory.isActiveAndEnabled" in pickup
 
     # A world-axis aligned Renderer.bounds swaps car width/length as the
     # road heading rotates; at 90 degrees it erroneously turns the FBX
@@ -601,7 +603,7 @@ def test():
     assert "Mathf.Abs(hit.point.y - (option.y - .71f)) > 1.5f" in session
     assert "if (actions != null) actions.enabled = false;" in session
     assert "if (inventory != null) inventory.enabled = false;" in session
-    assert "if (lootWorld != null) lootWorld.enabled = false;" in session
+    assert "AarisWeaponLootWorld" not in session
     assert "if (inventory != null) inventory.enabled = previousInventoryActive;" in session
     assert "Physics.OverlapCapsuleNonAlloc" in session
     assert "SetFootHudVisible(false)" in session and "SetFootHudVisible(true)" in session
