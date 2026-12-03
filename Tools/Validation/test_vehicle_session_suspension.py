@@ -35,8 +35,9 @@ class VehicleSessionSuspension(unittest.TestCase):
                       SESSION)
 
     def test_driving_suspends_use_without_aborting_android_loot_setup(self):
-        self.assertIn("lootWorld.enabled = false;", SESSION)
-        self.assertIn("lootWorld.enabled = previousLootActive;", SESSION)
+        self.assertIn("if (inventory != null) inventory.enabled = false;", SESSION)
+        self.assertIn("if (inventory != null) inventory.enabled = previousInventoryActive;", SESSION)
+        self.assertNotIn("AarisWeaponLootWorld", SESSION)
         loot = (SCRIPTS / "AarisWeaponLootWorld.cs").read_text("utf-8")
         warmup = loot.split("private bool CanPrepareAndroidLoot()", 1)[1].split(
             "private void CompleteInitialization(", 1)[0]
@@ -51,6 +52,11 @@ class VehicleSessionSuspension(unittest.TestCase):
         pickup = loot.split("public void RequestPickup()", 1)[1].split(
             "[RuntimeInitializeOnLoadMethod", 1)[0]
         self.assertIn("if (!isActiveAndEnabled", pickup)
+        self.assertIn("!inventory.isActiveAndEnabled", pickup)
+        rival = loot.split("internal bool TryTakeForRival(", 1)[1].split(
+            "private void Update()", 1)[0]
+        self.assertNotIn("inventory.isActiveAndEnabled", rival)
+        self.assertIn("Time.timeScale <= 0f", rival)
 
     def test_hud_hides_both_controls_on_session_loss_or_disable(self):
         late = HUD[HUD.index("private void LateUpdate()",

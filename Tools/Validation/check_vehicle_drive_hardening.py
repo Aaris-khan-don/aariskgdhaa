@@ -363,7 +363,7 @@ def test():
     assert "collider.transform.IsChildOf(vehicle)" in session
     assert "if (actions != null) actions.enabled = false;" in session
     assert "if (inventory != null) inventory.enabled = false;" in session
-    assert "if (lootWorld != null) lootWorld.enabled = false;" in session
+    assert "AarisWeaponLootWorld" not in session
     assert "OnApplicationPause(bool paused)" in hud
     assert "OnApplicationFocus(bool focused)" in hud
     assert "IPointerUpHandler" in hud and "IPointerDownHandler" in hud

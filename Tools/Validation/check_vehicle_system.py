@@ -601,7 +601,7 @@ def test():
     assert "Mathf.Abs(hit.point.y - (option.y - .71f)) > 1.5f" in session
     assert "if (actions != null) actions.enabled = false;" in session
     assert "if (inventory != null) inventory.enabled = false;" in session
-    assert "if (lootWorld != null) lootWorld.enabled = false;" in session
+    assert "AarisWeaponLootWorld" not in session
     assert "if (inventory != null) inventory.enabled = previousInventoryActive;" in session
     assert "Physics.OverlapCapsuleNonAlloc" in session
     assert "SetFootHudVisible(false)" in session and "SetFootHudVisible(true)" in session

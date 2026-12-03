@@ -9,6 +9,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2] / "Assets"
 RES = ROOT / "Resources"
 MODEL_SUFFIXES = (".prefab", ".fbx", ".obj", ".asset", ".blend")
+PACKAGE_SCENE_SCRIPTS = {
+    "a79441f348de89743a2939f4d699eac1": "com.unity.render-pipelines.universal",
+}
 
 
 class OfflineResourceContractTest(unittest.TestCase):
@@ -63,8 +66,13 @@ class OfflineResourceContractTest(unittest.TestCase):
             match = re.search(r"(?m)^guid:\s*([a-f0-9]{32})", meta.read_text())
             if match:
                 known.add(match.group(1))
+        manifest = json.loads((ROOT.parent / "Packages/manifest.json").read_text())
         for guid in refs:
-            self.assertIn(guid, known, "Unresolved game-script GUID")
+            with self.subTest(script_guid=guid):
+                if guid in known:
+                    continue
+                self.assertIn(guid, PACKAGE_SCENE_SCRIPTS, "Unresolved scene-script GUID")
+                self.assertIn(PACKAGE_SCENE_SCRIPTS[guid], manifest["dependencies"])
 
 
 if __name__ == "__main__":

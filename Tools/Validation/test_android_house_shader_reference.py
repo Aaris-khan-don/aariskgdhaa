@@ -22,9 +22,9 @@ class HouseShaderReference(unittest.TestCase):
         self.assertIn("foreach (Material material in source.sharedMaterials)", prepare)
         self.assertIn('material.shader.name == "Universal Render Pipeline/Lit"', prepare)
         self.assertIn("shader = material.shader;", prepare)
-        self.assertIn('if (shader == null)\n                shader = Shader.Find("Universal Render Pipeline/Lit");', prepare)
+        self.assertIn('if (shader == null)\n                shader = AarisShaderCache.Find("Universal Render Pipeline/Lit");', prepare)
         self.assertLess(prepare.index("shader = material.shader;"),
-                        prepare.index('Shader.Find("Universal Render Pipeline/Lit")'))
+                        prepare.index('AarisShaderCache.Find("Universal Render Pipeline/Lit")'))
         self.assertIn("if (shader == null) return false;", prepare)
 
     def test_house_geometry_and_materials_unchanged(self):

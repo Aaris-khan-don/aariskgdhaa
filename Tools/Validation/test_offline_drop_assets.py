@@ -192,7 +192,12 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("spawnPasses < MaximumSpawnPasses)", br)
         self.assertIn("if (spawnedRivals == 0)", br)
         self.assertIn("matchEnd.FailMatchSetup();", br)
-        self.assertIn("else if (activeRivals == 0)", br)
+        finish = br.split("private void LateUpdate()", 1)[1].split(
+            "internal struct RivalPerfSample", 1)[0]
+        self.assertIn("if (!CanEngage) return;", finish)
+        self.assertIn("if (spawnComplete && spawnedRivals > 0 && activeRivals == 0)", finish)
+        self.assertIn("matchEnd.WinMatch();", finish)
+        self.assertEqual(br.count("matchEnd.WinMatch();"), 1)
         self.assertNotIn("if (spawnedRivals == 0 ||", br)
         self.assertIn("public void FailMatchSetup()", end)
         self.assertIn('FinishMatch(false, "MATCH UNAVAILABLE");', end)

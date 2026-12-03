@@ -285,7 +285,7 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         for item in ("if (capsule != null) capsule.enabled = false;",
                      "owner.DropRivalLoot(transform.position, carriedGun,",
                      "carriedMagazine, carriedReserve, medkits, remoteLootSeed);",
-                     "owner.RivalDefeated(this);","Destroy(gameObject, 1.2f);"):
+                     "owner.RemoveRival(this);","Destroy(gameObject, 1.2f);"):
             self.assertIn(item,death)
         self.assertLess(death.index("owner.DropRivalLoot("),
                         death.index("Destroy(gameObject, 1.2f);"))

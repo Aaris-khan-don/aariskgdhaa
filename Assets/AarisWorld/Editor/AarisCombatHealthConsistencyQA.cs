@@ -107,6 +107,7 @@ namespace Aaris.MapReview.Editor
                 Time.timeScale = 1f;
                 CheckNestedFatality(root.transform);
                 CheckHealthAndArmor(root.transform);
+                RunMatchBoundaryChecks(root.transform);
                 CheckMedkit(root.transform);
                 Check(!runtimeError, "No Unity error or exception in runtime fixtures");
                 report.AppendLine("RESULT=PASS");
@@ -143,6 +144,7 @@ namespace Aaris.MapReview.Editor
             Type rivalType = typeof(AarisOfflineBRDirector).Assembly.GetType(
                 "Aaris.MapReview.AarisOfflineRival", true);
             Component rival = actor.AddComponent(rivalType);
+            Read<Array>(director, "rivals").SetValue(rival, 0);
             Set(rival, "owner", director);
             Set(rival, "health", health);
             Set(rival, "spatialSlot", 0);
@@ -192,6 +194,220 @@ namespace Aaris.MapReview.Editor
             Check(Hit(health, 250f, firstAttacker) == 0f && deaths == 1 &&
                 health.CurrentHealth == 0f && health.KillingAttacker == killer,
                 "Post-death damage and healing cannot revive or reattribute the victim");
+        }
+
+        private static void RunMatchBoundaryChecks(Transform root)
+        {
+            bool passed = true;
+            passed &= CheckCase("Rival-first simultaneous fatal hits resolve as defeat",
+                () => CheckFinalResult(root, false, true, false));
+            passed &= CheckCase("Player-first simultaneous fatal hits resolve as defeat",
+                () => CheckFinalResult(root, false, true, true));
+            passed &= CheckCase("Last rival death finishes a live player's match once",
+                () => CheckFinalResult(root, false, false, false));
+            passed &= CheckCase("Destroyed live rival leaves no phantom roster or kill credit",
+                () => CheckFinalResult(root, true, false, false));
+            passed &= CheckCase("Manual ejection uses the route after aircraft destruction",
+                () => CheckFlightWithoutVisual(root, false));
+            passed &= CheckCase("Automatic ejection uses the route after aircraft destruction",
+                () => CheckFlightWithoutVisual(root, true));
+            passed &= CheckCase("Driving suspends player pickup while a rival can take the floor gun",
+                () => CheckVehicleLootWhileDriving(root));
+            Check(passed, "All match, aircraft and vehicle lifecycle cases");
+        }
+
+        private static bool CheckCase(string label, Action test)
+        {
+            try
+            {
+                test();
+                report.AppendLine("PASS " + label);
+                return true;
+            }
+            catch (Exception error)
+            {
+                report.AppendLine("FAIL " + label + ": " + error.GetBaseException().Message);
+                return false;
+            }
+        }
+
+        private static void CheckFinalResult(Transform root, bool destroyRival,
+            bool killPlayer, bool playerFirst)
+        {
+            var scenario = Child(root, "Match boundary fixture");
+            try
+            {
+                var player = Child(scenario.transform, "Player");
+                var playerHealth = Health(player);
+                var end = player.AddComponent<AarisOfflineMatchEnd>();
+                var director = Child(scenario.transform, "Director")
+                    .AddComponent<AarisOfflineBRDirector>();
+                director.enabled = false;
+                Set(director, "player", player.transform);
+                Set(director, "playerHealth", playerHealth);
+                Set(director, "matchEnd", end);
+                Set(director, "started", true);
+                Set(director, "spawnComplete", true);
+                Set(director, "spawnedRivals", 1);
+                Set(director, "activeRivals", 1);
+
+                var actor = Child(scenario.transform, "Final rival");
+                actor.transform.position = new Vector3(500f, 0f, 500f);
+                var rivalHealth = Health(actor);
+                Type rivalType = typeof(AarisOfflineBRDirector).Assembly.GetType(
+                    "Aaris.MapReview.AarisOfflineRival", true);
+                Component rival = actor.AddComponent(rivalType);
+                Call(rival, "Initialize", director, rivalHealth, player.transform, playerHealth, 0);
+                Read<Array>(director, "rivals").SetValue(rival, 0);
+                Call(director, "TrackRivalPosition", 0, rival, actor.transform.position);
+                Call(rival, "SetCentralDormancy", true);
+
+                if (killPlayer && playerFirst) playerHealth.ApplyDamage(250f, actor);
+                if (destroyRival) Object.DestroyImmediate(actor);
+                else rivalHealth.ApplyDamage(250f, player);
+                if (killPlayer && !playerFirst) playerHealth.ApplyDamage(250f, actor);
+                Call(director, "LateUpdate");
+
+                bool victory = player.transform.Find("Victory Screen") != null;
+                bool defeat = player.transform.Find("Defeat Screen") != null;
+                int alive = Read<int>(director, "activeRivals");
+                if (victory == killPlayer || defeat != killPlayer)
+                    throw new InvalidOperationException(
+                        $"Victory={victory}, defeat={defeat}, live rivals={alive}");
+                if (actor != null) Object.DestroyImmediate(actor);
+                if (alive != 0 || Read<int>(director, "activeRivals") != 0 ||
+                    Read<int>(director, "dormantRivalCount") != 0 ||
+                    Read<bool[]>(director, "rivalSpatialRegistered")[0] ||
+                    (destroyRival && Read<int>(director, "playerEliminations") != 0))
+                    throw new InvalidOperationException("Removal was not a single roster transition.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(scenario);
+            }
+        }
+
+        private static void CheckFlightWithoutVisual(Transform root, bool autoEject)
+        {
+            var scenario = Child(root, "Aircraft boundary fixture");
+            try
+            {
+                var camera = Child(scenario.transform, "Flight camera").AddComponent<Camera>();
+                camera.enabled = false;
+                var actor = Child(scenario.transform, "Aerial player");
+                actor.SetActive(false);
+                var drop = actor.AddComponent<AarisOfflineDrop>();
+                var capsule = actor.GetComponent<CharacterController>();
+                capsule.enabled = false;
+                var aircraft = Child(scenario.transform, "Cosmetic aircraft");
+                var start = new Vector3(0f, 500f, 10f);
+                var end = new Vector3(200f, 500f, 10f);
+                Set(drop, "capsule", capsule);
+                Set(drop, "view", camera);
+                Set(drop, "plane", aircraft);
+                Set(drop, "pathStart", start);
+                Set(drop, "pathEnd", end);
+                Set(drop, "pathDuration", 6f);
+                Set(drop, "flightProgress", autoEject ? 0.96f : 0.35f);
+                Set(drop, "phase", AarisOfflineDrop.DropPhase.InPlane);
+                Set(drop, "planeReady", true);
+                Object.DestroyImmediate(aircraft);
+
+                Call(drop, "Update");
+                Vector3 route = Vector3.Lerp(start, end, Read<float>(drop, "flightProgress"));
+                Vector3 ridePosition = actor.transform.position;
+                if (!autoEject) drop.OnAction();
+                var phase = Read<AarisOfflineDrop.DropPhase>(drop, "phase");
+                if (phase != AarisOfflineDrop.DropPhase.Freefall || !capsule.enabled ||
+                    (actor.transform.position - (route - Vector3.up * 7f)).sqrMagnitude > 0.0001f ||
+                    (!autoEject && (ridePosition - (route - Vector3.up * 6f)).sqrMagnitude > 0.0001f))
+                    throw new InvalidOperationException($"Phase={phase}, position={actor.transform.position}.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(scenario);
+            }
+        }
+
+        private static void CheckVehicleLootWhileDriving(Transform root)
+        {
+            var scenario = Child(root, "Driving and loot fixture");
+            SimulationMode originalMode = Physics.simulationMode;
+            float originalTimeScale = Time.timeScale;
+            try
+            {
+                Vector3 origin = new Vector3(1000f, 1000f, 1000f);
+                var ground = Child(scenario.transform, "Parking surface");
+                ground.transform.position = origin - Vector3.up * .5f;
+                ground.AddComponent<BoxCollider>().size = new Vector3(20f, 1f, 20f);
+
+                var vehicle = Child(scenario.transform, "Parked rival-loot test car");
+                vehicle.transform.position = origin + Vector3.up * .5f;
+                var car = vehicle.AddComponent<AarisVehicleMotor>();
+                car.Configure("fixture_car", 22f, 1200f);
+                Physics.simulationMode = SimulationMode.Script;
+                Physics.SyncTransforms();
+                for (int i = 0; i < 150; i++) Physics.Simulate(.02f);
+                if (!car.IsSafeToExit)
+                    throw new InvalidOperationException("The fixture car never reached a safe parked state.");
+
+                var camera = Child(scenario.transform, "Driving camera").AddComponent<Camera>();
+                camera.gameObject.tag = "MainCamera";
+                var player = Child(scenario.transform, "Driver");
+                player.transform.position = origin + Vector3.right * 2.6f;
+                var motor = player.AddComponent<AarisThirdPersonPlayer>();
+                Set(motor, "followCamera", camera);
+                motor.enabled = true;
+                Vector3 carPosition = vehicle.transform.position;
+                player.transform.position = new Vector3(carPosition.x + 2.4f, origin.y, carPosition.z);
+                var inventory = player.AddComponent<AarisWeaponInventory>();
+                var loot = Child(scenario.transform, "Shared loot").AddComponent<AarisWeaponLootWorld>();
+                Set(loot, "player", player.transform);
+                Set(loot, "inventory", inventory);
+
+                var rival = Child(scenario.transform, "Nearby rival");
+                rival.transform.position = origin + Vector3.back * 5f;
+                var state = new AarisWeaponState(AarisWeaponCatalog.Get("DMR"), 17u);
+                object record = Call(loot, "CreateDropped", state,
+                    rival.transform.position + Vector3.right, Quaternion.identity, 0f, false);
+                if (record == null) throw new InvalidOperationException("Floor weapon fixture could not load.");
+                var pickup = Read<AarisWeaponPickup>(record, "visible");
+
+                var session = player.AddComponent<AarisVehicleSession>();
+                session.Configure(null, motor);
+                Set(session, "nearbyCar", car);
+                Physics.SyncTransforms();
+                bool ready = session.CanEnter;
+                float distance = Vector3.Distance(vehicle.transform.position, player.transform.position);
+                bool entered = session.TryEnterOrExit();
+                if (!entered || !session.IsDriving || inventory.isActiveAndEnabled)
+                    throw new InvalidOperationException(
+                        $"Car entry ready={ready}, entered={entered}, occupied={car.IsOccupied}, " +
+                        $"footActive={motor.isActiveAndEnabled}, inventoryActive={inventory.isActiveAndEnabled}, distance={distance:F2}.");
+
+                loot.RequestPickup();
+                if (Read<float>(loot, "requestPickupUntil") > 0f ||
+                    (bool)Call(loot, "TryTake", pickup))
+                    throw new InvalidOperationException("The driver could still pick up a floor weapon.");
+
+                Time.timeScale = 0f;
+                object[] attempt = { rival.transform, null };
+                if ((bool)Call(loot, "TryTakeForRival", attempt))
+                    throw new InvalidOperationException("A paused rival consumed a floor weapon.");
+                Time.timeScale = originalTimeScale;
+                if (!(bool)Call(loot, "TryTakeForRival", attempt) ||
+                    !ReferenceEquals(attempt[1], state))
+                    throw new InvalidOperationException("Successful vehicle entry blocked rival floor-gun pickup.");
+                attempt[1] = null;
+                if ((bool)Call(loot, "TryTakeForRival", attempt))
+                    throw new InvalidOperationException("The same floor weapon was transferred twice.");
+            }
+            finally
+            {
+                Physics.simulationMode = originalMode;
+                Time.timeScale = originalTimeScale;
+                Object.DestroyImmediate(scenario);
+            }
         }
 
         private static void CheckHealthAndArmor(Transform root)

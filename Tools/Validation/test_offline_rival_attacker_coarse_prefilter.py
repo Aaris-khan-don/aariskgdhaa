@@ -66,7 +66,7 @@ class SpatialAttackerCoarseReject(unittest.TestCase):
         self.assertIn("owner.TrackRivalPosition(spatialSlot, this, afterMove);", SRC)
         self.assertIn("owner.TrackRivalPosition(spatialSlot, this, next);", SRC)
         self.assertIn("TrackRivalPosition(index, rival, point);", SRC)
-        self.assertIn("UntrackRivalPosition(rival.SpatialSlot, rival);", SRC)
+        self.assertIn("RemoveRivalSpatialSlot(slot);", SRC)
 
     def test_100_bots_match_two_slot_physical_los_and_roster_ties(self):
         rng = random.Random(20261123)

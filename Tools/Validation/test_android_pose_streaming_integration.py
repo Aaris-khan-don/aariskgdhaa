@@ -100,8 +100,9 @@ class PoseAndStreamingIntegration(unittest.TestCase):
 
     def test_android_only_loot_method_no_longer_leaks_into_editor_compile(self):
         marker = "        private IEnumerator InitializeAndroid()"
-        prefix = LOOT[:LOOT.index(marker)].rstrip().splitlines()[-1]
-        self.assertEqual(prefix, "#if UNITY_ANDROID && !UNITY_EDITOR")
+        directives = [line for line in LOOT[:LOOT.index(marker)].splitlines()
+                      if line.startswith(("#if ", "#elif ", "#else", "#endif"))]
+        self.assertEqual(directives[-1], "#if UNITY_ANDROID && !UNITY_EDITOR")
         body = LOOT.split(marker, 1)[1].split(
             "        private void Initialize()", 1)[0]
         self.assertIn("yield return AarisLootDocument.LoadForAndroidAsync();", body)

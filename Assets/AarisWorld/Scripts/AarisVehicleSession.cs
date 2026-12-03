@@ -25,9 +25,8 @@ namespace Aaris.MapReview
         private CharacterController capsule;
         private AarisBattleActions actions;
         private AarisWeaponInventory inventory;
-        private AarisWeaponLootWorld lootWorld;
         private AarisNearbyColliders nearbyColliders;
-        private bool previousBattleActive, previousInventoryActive, previousLootActive;
+        private bool previousBattleActive, previousInventoryActive;
         private AarisVehicleMotor car;
         private Camera followCamera;
         private Transform originalParent;
@@ -67,7 +66,6 @@ namespace Aaris.MapReview
             capsule = GetComponent<CharacterController>();
             actions = GetComponent<AarisBattleActions>();
             inventory = GetComponent<AarisWeaponInventory>();
-            lootWorld = FindFirstObjectByType<AarisWeaponLootWorld>();
             nearbyColliders = FindFirstObjectByType<AarisNearbyColliders>();
             followCamera = player.AimCamera;
             originalParent = transform.parent;
@@ -202,7 +200,6 @@ namespace Aaris.MapReview
             // Resolve once on successful entry, never once per driving frame.
             if (actions == null) actions = GetComponent<AarisBattleActions>();
             if (inventory == null) inventory = GetComponent<AarisWeaponInventory>();
-            if (lootWorld == null) lootWorld = FindFirstObjectByType<AarisWeaponLootWorld>();
             car = nearbyCar;
             nearbyCar = null;
             // Use the physical bounds that were already fitted to the real
@@ -228,14 +225,12 @@ namespace Aaris.MapReview
             }
             touchMove = touchSteer = 0f;
             if (actions != null) actions.SetFireHeld(false);
-            // Pause the other on-foot input authorities, not merely their
-            // canvases: E/G/V/R and loot auto-pickup must not work in a car.
+            // Suspend the player's input and inventory. The shared loot
+            // world still serves other combatants while the player drives.
             previousBattleActive = actions != null && actions.enabled;
             previousInventoryActive = inventory != null && inventory.enabled;
-            previousLootActive = lootWorld != null && lootWorld.enabled;
             if (actions != null) actions.enabled = false;
             if (inventory != null) inventory.enabled = false;
-            if (lootWorld != null) lootWorld.enabled = false;
             footMotor.SetJumpHeld(false);
             footMotor.CancelAutoSprint();
 
@@ -509,7 +504,6 @@ namespace Aaris.MapReview
             footMotor.enabled = true;
             if (actions != null) actions.enabled = previousBattleActive;
             if (inventory != null) inventory.enabled = previousInventoryActive;
-            if (lootWorld != null) lootWorld.enabled = previousLootActive;
             if (characterVisual != null) characterVisual.SetPresentationPaused(false);
             footMotor.ResetCameraAfterVehicle();
             SetFootHudVisible(true);

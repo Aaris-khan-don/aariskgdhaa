@@ -94,7 +94,17 @@ namespace Aaris.MapReview
 
         private void LateUpdate()
         {
-            if (rivalPresentation != null && CanEngage)
+            if (!CanEngage) return;
+
+            // A single explosion or zone update can defeat multiple actors.
+            // Resolve victory after the frame's combat callbacks have completed.
+            if (spawnComplete && spawnedRivals > 0 && activeRivals == 0)
+            {
+                matchEnd.WinMatch();
+                return;
+            }
+
+            if (rivalPresentation != null)
                 rivalPresentation.Draw(RivalCameraForFrame(), Time.time);
         }
 
@@ -809,8 +819,6 @@ namespace Aaris.MapReview
                         // report a fake solo victory. Offer a clean restart.
                         if (spawnedRivals == 0)
                             matchEnd.FailMatchSetup();
-                        else if (activeRivals == 0)
-                            matchEnd.WinMatch();
                     }
                 }
             }
@@ -1608,15 +1616,18 @@ namespace Aaris.MapReview
                 deathCrates.Spawn(position, gun, magazine, reserve, medkits, seed);
         }
 
-        internal void RivalDefeated(AarisOfflineRival rival)
+        internal void RemoveRival(AarisOfflineRival rival)
         {
-            if (rival != null)
-                UntrackRivalPosition(rival.SpatialSlot, rival);
-            if (activeRivals > 0) activeRivals--;
-            if (spawnComplete && spawnedRivals > 0 && activeRivals == 0 &&
-                playerHealth != null && !playerHealth.IsDead &&
-                matchEnd != null && !matchEnd.IsFinished)
-                matchEnd.WinMatch();
+            int slot = rival.SpatialSlot;
+            // The registered instance owns one live count and all slot state.
+            // Unity's object equality during teardown is unsuitable for this check.
+            if ((uint)slot >= RivalCount || !ReferenceEquals(rivals[slot], rival)) return;
+
+            ForgetDormantRival(slot);
+            RemoveRivalSpatialSlot(slot);
+            ClearRivalContact(slot);
+            rivals[slot] = null;
+            activeRivals--;
         }
 
         internal bool CanEngage => Time.timeScale > 0f && started && playerHealth != null &&
@@ -1806,12 +1817,6 @@ namespace Aaris.MapReview
             rivalSpatialRegistered[slot] = false;
             RemoveRivalSpacingSlot(slot);
             indexedRivals--;
-        }
-
-        internal void UntrackRivalPosition(int slot, AarisOfflineRival bot)
-        {
-            if (slot >= 0 && slot < RivalCount && rivals[slot] == bot)
-                RemoveRivalSpatialSlot(slot);
         }
 
         internal void TrackRivalPosition(int slot, AarisOfflineRival bot,
@@ -4762,24 +4767,17 @@ namespace Aaris.MapReview
         {
             if (deathHandled || defeated == null || !defeated.IsDead) return;
             deathHandled = true;
-            // A nested lethal hit can finish before an earlier nonfatal
-            // Damaged callback. Attribute the one elimination to the actual
-            // fatal transition, before RivalDefeated may finish the match.
-            if (owner != null)
-            {
-                GameObject attacker = defeated.KillingAttacker;
-                owner.ReportRivalElimination(attacker, gameObject);
-            }
             if (groundWindowVaultActive) FinishGroundWindowVault(Time.unscaledTime);
-            // Unregister dead opponents before destruction delay.
-            if (owner != null) owner.ClearRivalContact(spatialSlot);
-            if (centrallyDormant) SetCentralDormancy(false);
             if (capsule != null) capsule.enabled = false;
             if (owner != null)
             {
+                owner.RemoveRival(this);
+                // The health component records the actual lethal attacker
+                // before any nested Damage or Died observer can run.
+                GameObject attacker = defeated.KillingAttacker;
+                owner.ReportRivalElimination(attacker, gameObject);
                 owner.DropRivalLoot(transform.position, carriedGun,
                     carriedMagazine, carriedReserve, medkits, remoteLootSeed);
-                owner.RivalDefeated(this);
             }
             // Keep the existing 1.2s corpse lifetime, but remove dead agents
             // from the native Update dispatcher and stop their PlayableGraph.
@@ -4792,11 +4790,7 @@ namespace Aaris.MapReview
         private void OnDestroy()
         {
             if (groundWindowVaultActive) FinishGroundWindowVault(Time.unscaledTime);
-            if (owner != null) owner.ClearRivalContact(spatialSlot);
-            if (centrallyDormant && owner != null)
-                owner.RegisterDormantRival(spatialSlot, this, false);
-            if (owner != null)
-                owner.UntrackRivalPosition(spatialSlot, this);
+            if (owner != null) owner.RemoveRival(this);
             if (health != null)
             {
                 health.Died -= OnDied;

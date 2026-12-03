@@ -139,9 +139,13 @@ class CentralDormantSchedulerTests(unittest.TestCase):
         tick = sweep.index("bot.TickDormantFromDirector(now, playerPosition);")
         self.assertLess(due, alive)
         self.assertLess(alive, tick)
-        self.assertIn("SetCentralDormancy(false)", BOT.split("private void OnDied", 1)[1])
-        self.assertIn("RegisterDormantRival(spatialSlot, this, false)",
-                      BOT.split("private void OnDestroy", 1)[1])
+        removal = DIRECTOR.split("internal void RemoveRival(", 1)[1].split(
+            "internal bool CanEngage", 1)[0]
+        self.assertIn("ForgetDormantRival(slot);", removal)
+        death, destroy = BOT.split("private void OnDied", 1)[1].split(
+            "private void OnDestroy", 1)
+        self.assertIn("owner.RemoveRival(this);", death)
+        self.assertIn("owner.RemoveRival(this);", destroy)
 
     def test_benchmark_drives_queue_when_director_disabled(self):
         bench = (Path(__file__).resolve().parents[2] /
