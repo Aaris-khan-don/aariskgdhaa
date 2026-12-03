@@ -1621,6 +1621,7 @@ namespace Aaris.MapReview
             if ((uint)slot >= RivalCount || !ReferenceEquals(rivals[slot], rival)) return;
 
             ForgetDormantRival(slot);
+            RemoveRivalSpacingSlot(slot);
             RemoveRivalSpatialSlot(slot);
             ClearRivalContact(slot);
             rivals[slot] = null;
@@ -1812,7 +1813,6 @@ namespace Aaris.MapReview
             else rivalSpatialNext[previous] = next;
             if (next >= 0) rivalSpatialPrevious[next] = previous;
             rivalSpatialRegistered[slot] = false;
-            RemoveRivalSpacingSlot(slot);
             indexedRivals--;
         }
 
@@ -1853,7 +1853,6 @@ namespace Aaris.MapReview
             rivalCellMax[slot] = new Vector2((x + 1f) * RivalHuntRadius,
                 (z + 1f) * RivalHuntRadius);
             rivalSpatialRegistered[slot] = true;
-            TrackRivalSpacingSlot(slot, position);
             indexedRivals++;
         }
 

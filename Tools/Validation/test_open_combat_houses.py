@@ -104,7 +104,12 @@ class OpenCombatHouseContracts(unittest.TestCase):
         self.assertIn("leaf.position : transform.position;", panel)
         self.assertIn("house.InverseTransformPoint(closedLeafCenter)", panel)
         self.assertIn("Vector3 middle = worldDoorwayCenter;", panel)
-        self.assertIn("private readonly Collider[] crowdedBlockers = new Collider[64];", panel)
+        query = panel.split("private bool ClosingBlocked()", 1)[1].split("public void ApplyDamage", 1)[0]
+        self.assertNotIn("new Collider[", panel.split("private bool ClosingBlocked()", 1)[0])
+        self.assertLess(query.index("if (blockers == null) blockers = new Collider[16];"),
+                        query.index("Physics.OverlapBoxNonAlloc"))
+        self.assertLess(query.index("if (hits >= blockers.Length)"),
+                        query.index("if (crowdedBlockers == null) crowdedBlockers = new Collider[64];"))
         self.assertIn("Collider[] candidates = blockers;", panel)
         self.assertIn("candidates = crowdedBlockers;", panel)
         self.assertIn("if (hits >= crowdedBlockers.Length)", panel)

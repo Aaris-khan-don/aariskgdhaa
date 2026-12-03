@@ -41,7 +41,7 @@ namespace Aaris.MapReview
         }
         private readonly List<MedicalSite> medicalSites = new List<MedicalSite>(80);
         private readonly List<MedicalSite> activeMedicalSites = new List<MedicalSite>(MaxMedicalVisuals);
-        private bool medicalSitesLoaded;
+        private bool medicalSitesLoaded, medicalCandidatesCached;
         private int medicalSpawnCursor = -1, medicalCandidateCount;
         private AarisChunkSpatialIndex medicalSiteIndex;
         private Vector2 medicalScanOrigin;
@@ -692,10 +692,14 @@ namespace Aaris.MapReview
 
         private void RefreshMedicalCandidates(Vector3 playerPosition)
         {
-            medicalScanOrigin = new Vector2(playerPosition.x, playerPosition.z);
+            medicalSpawnCursor = 0;
+            Vector2 position = new Vector2(playerPosition.x, playerPosition.z);
+            if (medicalCandidatesCached && (position - medicalScanOrigin).sqrMagnitude <=
+                MedicalScanMovementMetres * MedicalScanMovementMetres) return;
+            medicalScanOrigin = position;
             medicalCandidateCount = medicalSiteIndex.Query(playerPosition.x, playerPosition.z,
                 MedicalActivationMetres + MedicalScanMovementMetres, preserveSourceOrder: true);
-            medicalSpawnCursor = 0;
+            medicalCandidatesCached = true;
         }
 
         private void StreamMedicalSites()

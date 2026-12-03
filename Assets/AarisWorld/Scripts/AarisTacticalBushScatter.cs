@@ -13,6 +13,8 @@ namespace Aaris.MapReview
         // The longest authored rifle range is 480m, including on the lowest
         // graphics tier. Scopes and distance caps for grass cannot remove cover.
         private const float CoverDistance = 600f;
+        private const float GridCellMetres = 160f;
+        private const float QueryTravelMetres = 32f;
         private const float WindMargin = 0.50f;
 
         [SerializeField] private TextAsset placements;
@@ -22,6 +24,10 @@ namespace Aaris.MapReview
         private readonly Plane[] planes = new Plane[6];
         private readonly Matrix4x4[] visible = new Matrix4x4[BatchSize];
         private Bush[] bushes;
+        private AarisChunkSpatialIndex spatialIndex;
+        private Vector2 queryOrigin;
+        private int candidateCount;
+        private bool hasCandidates;
 
         private readonly struct Bush
         {
@@ -68,6 +74,17 @@ namespace Aaris.MapReview
                     return;
                 loaded[i] = new Bush(bounds, position, width, height, yaw);
             }
+            // A camera can travel 32 m before the expanded XZ query needs rebuilding.
+            // Index the wind-expanded sphere footprint so edge bushes stay eligible.
+            if (loaded.Length > BatchSize)
+            {
+                spatialIndex = new AarisChunkSpatialIndex(loaded.Length, GridCellMetres);
+                for (int i = 0; i < loaded.Length; i++)
+                {
+                    ref readonly Bush bush = ref loaded[i];
+                    spatialIndex.Add(i, bush.centre.x, bush.centre.z, bush.radius, bush.radius);
+                }
+            }
             bushes = loaded;
             RenderPipelineManager.beginCameraRendering += Submit;
         }
@@ -76,6 +93,8 @@ namespace Aaris.MapReview
         {
             RenderPipelineManager.beginCameraRendering -= Submit;
             bushes = null;
+            spatialIndex = null;
+            hasCandidates = false;
         }
 
         private void Submit(ScriptableRenderContext context, Camera camera)
@@ -100,9 +119,12 @@ namespace Aaris.MapReview
             };
             int count = 0;
             Bounds batchBounds = default;
-            for (int i = 0; i < bushes.Length; i++)
+            int candidates = NearbyCandidates(eye);
+            int limit = candidates < 0 ? bushes.Length : candidates;
+            for (int i = 0; i < limit; i++)
             {
-                ref readonly Bush bush = ref bushes[i];
+                int index = candidates < 0 ? i : spatialIndex.CandidateAt(i);
+                ref readonly Bush bush = ref bushes[index];
                 if ((bush.centre - eye).sqrMagnitude > bush.cullDistanceSquared || !InFrustum(bush))
                     continue;
                 var bounds = new Bounds(bush.centre, Vector3.one * (2f * bush.radius));
@@ -121,6 +143,21 @@ namespace Aaris.MapReview
                 render.worldBounds = batchBounds;
                 Graphics.RenderMeshInstanced(render, mesh, 0, visible, count);
             }
+        }
+
+        private int NearbyCandidates(Vector3 eye)
+        {
+            // Small sets (including single-bush Editor previews) are cheaper to scan.
+            if (spatialIndex == null || bushes.Length <= BatchSize) return -1;
+            Vector2 position = new Vector2(eye.x, eye.z);
+            if (!hasCandidates || (position - queryOrigin).sqrMagnitude > QueryTravelMetres * QueryTravelMetres)
+            {
+                candidateCount = spatialIndex.Query(eye.x, eye.z, CoverDistance + QueryTravelMetres,
+                    preserveSourceOrder: true);
+                queryOrigin = position;
+                hasCandidates = true;
+            }
+            return candidateCount;
         }
 
         private bool InFrustum(in Bush bush)
