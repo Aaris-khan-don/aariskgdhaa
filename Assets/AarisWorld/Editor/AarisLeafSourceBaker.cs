@@ -23,13 +23,14 @@ namespace Aaris.MapReview.Editor
         private const string Folder = "Assets/Resources/Foliage";
         private const string IndexPath = Folder + "/leaf_sources.bytes";
         private const string AtlasPath = Folder + "/leaf_atlas.png";
+        private const string CurvedLeafShader = "Aaris/Nature/SpeedTree8Mobile";
         private const int AtlasSize = 512, Grid = 8, TileSize = AtlasSize / Grid, Padding = 3;
         private const int ContentSize = TileSize - Padding * 2;
         private const int SamplesPerPrototype = 8, AnchorsPerTree = 4;
 
         private sealed class Card
         {
-            internal Vector3 center, normal;
+            internal Vector3 center, renderedCenter, normal;
             internal Vector2 low = Vector2.one * float.MaxValue;
             internal Vector2 high = Vector2.one * float.MinValue;
             internal int samples, tile = -1;
@@ -206,7 +207,7 @@ namespace Aaris.MapReview.Editor
                     Vector3 normal = normals.MultiplyVector(card.normal).normalized;
                     state.records.Add(new Record
                     {
-                        tree = treeId, root = root, position = matrix.MultiplyPoint3x4(card.center),
+                        tree = treeId, root = root, position = matrix.MultiplyPoint3x4(card.renderedCenter),
                         normal = normal, height = Mathf.Clamp(prototype.height * tree.heightScale, 0.25f, 200f),
                         uv = TileRect(card.tile)
                     });
@@ -301,6 +302,7 @@ namespace Aaris.MapReview.Editor
                 Texture2D texture = material != null && material.HasProperty("_MainTex")
                     ? material.GetTexture("_MainTex") as Texture2D : null;
                 if (texture == null) continue;
+                bool curvesFixedLeaves = material.shader != null && material.shader.name == CurvedLeafShader;
                 SubMeshDescriptor description = data.GetSubMesh(submesh);
                 if (description.topology != MeshTopology.Triangles || description.indexCount < 3) continue;
                 using var indices = new NativeArray<int>(description.indexCount, Allocator.Temp);
@@ -348,7 +350,10 @@ namespace Aaris.MapReview.Editor
                     int component = CardRoot(parents, t);
                     if (!cards.TryGetValue(component, out Card card))
                     {
-                        Vector3 geometricNormal = Vector3.Cross(vertices[ib] - vertices[ia], vertices[ic] - vertices[ia]);
+                        Vector3 first = RenderedLeafVertex(vertices[ia], uv1[ia], uv2[ia], uv3[ia].w, curvesFixedLeaves);
+                        Vector3 second = RenderedLeafVertex(vertices[ib], uv1[ib], uv2[ib], uv3[ib].w, curvesFixedLeaves);
+                        Vector3 third = RenderedLeafVertex(vertices[ic], uv1[ic], uv2[ic], uv3[ic].w, curvesFixedLeaves);
+                        Vector3 geometricNormal = Vector3.Cross(second - first, third - first);
                         card = new Card { texture = texture, normal = normalMatrix.MultiplyVector(geometricNormal).normalized };
                         cards.Add(component, card);
                         Vector3 anchor = new Vector3(uv1[ia].z, uv1[ia].w, uv2[ia].w);
@@ -367,6 +372,8 @@ namespace Aaris.MapReview.Editor
                         card.low = Vector2.Min(card.low, uv); card.high = Vector2.Max(card.high, uv);
                         card.triangles.Add(uv);
                         card.center += matrix.MultiplyPoint3x4(vertices[id]);
+                        card.renderedCenter += matrix.MultiplyPoint3x4(
+                            RenderedLeafVertex(vertices[id], uv1[id], uv2[id], uv3[id].w, curvesFixedLeaves));
                         card.samples++;
                     }
                 }
@@ -380,9 +387,29 @@ namespace Aaris.MapReview.Editor
                     else if (card.samples > 0)
                     {
                         card.center /= card.samples;
-                        if (Finite(card.center) && Finite(card.normal)) result.Add(card);
+                        card.renderedCenter /= card.samples;
+                        if (Finite(card.center) && Finite(card.renderedCenter) && Finite(card.normal)) result.Add(card);
                     }
             }
+        }
+
+        private static Vector3 RenderedLeafVertex(Vector3 vertex, Vector4 uv1, Vector4 uv2,
+            float packedGeometry, bool curvesFixedLeaves)
+        {
+            int geometry = (int)(packedGeometry + 0.25f);
+            if (!curvesFixedLeaves || (geometry != 2 && geometry != 4)) return vertex;
+
+            // Match AarisPitchLeafCard in AarisSpeedTree8MobilePasses.hlsl.
+            // Keep the raw positions for card grouping and atlas ordering.
+            Vector3 hinge = new Vector3(uv1.z, uv1.w, uv2.w);
+            var fromHinge = new Vector2(vertex.x - hinge.x, vertex.z - hinge.z);
+            float phase = Vector3.Dot(hinge, new Vector3(0.17f, 0.29f, 0.41f));
+            phase -= Mathf.Floor(phase);
+            var tilt = new Vector2((phase - 0.5f) * 0.32f, geometry == 4 ? -0.12f : 0.12f);
+            float curl = 0.085f + 0.065f * phase;
+            float loft = Vector2.Dot(fromHinge, tilt) - curl * fromHinge.sqrMagnitude;
+            vertex.y += Mathf.Clamp(loft, -0.20f, 0.20f);
+            return vertex;
         }
 
         private static int CardVertexId(Dictionary<CardVertex, int> vertices, Vector3 position, Vector2 uv)

@@ -208,10 +208,31 @@ void AarisShapeTreeRoot(inout SpeedTreeVertexInput input, float geometryType)
     float ridge = min(axisDistance.x, axisDistance.y) * invRadius;
     float taper = saturate(1.0 - root.y * 1.111111);
     float contact = taper * taper;
-    float spread = 0.085 + 0.095 * ridge * ridge;
-    root.xz += radial * (min(spread * contact, 0.035 * invRadius) * shaft);
-    root.y -= 0.055 * contact * shaft;
+    float spread = 0.12 + 0.24 * ridge * ridge;
+    root.xz += radial * (min(spread * contact, 0.078 * invRadius) * shaft);
+    root.y -= 0.092 * contact * shaft;
     input.vertex.xyz = root;
+}
+
+// Break up flat rows of fixed leaf cards using their authored attachment
+// points. The limited curl leaves each hinge pinned and runs in every pass
+// that consumes the rest pose, including shadows and depth. Camera-facing
+// needles, the branches they hang from, and the distant atlas keep their pose.
+void AarisPitchLeafCard(inout SpeedTreeVertexInput input, bool alternate)
+{
+    float3 anchor = float3(input.texcoord1.zw, input.texcoord2.w);
+    float2 fromHinge = input.vertex.xz - anchor.xz;
+    float phase = frac(dot(anchor, float3(0.17, 0.29, 0.41)));
+    float2 tilt = float2((phase - 0.5) * 0.32, alternate ? -0.12 : 0.12);
+    float curl = 0.085 + 0.065 * phase;
+    float loft = dot(fromHinge, tilt) - curl * dot(fromHinge, fromHinge);
+    const float maxLoft = 0.20;
+    input.vertex.y += clamp(loft, -maxLoft, maxLoft);
+    float2 slope = (tilt - 2.0 * curl * fromHinge) * step(abs(loft), maxLoft);
+    input.normal.xz -= input.normal.y * slope;
+    #if defined(EFFECT_BUMP)
+        input.tangent.y += dot(input.tangent.xz, slope);
+    #endif
 }
 #endif
 
@@ -232,6 +253,8 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
         leafTwo = true;
     }
     AarisShapeTreeRoot(input, geometryType);
+    UNITY_BRANCH if (geometryType > GEOM_TYPE_FROND && geometryType < GEOM_TYPE_FACINGLEAF)
+        AarisPitchLeafCard(input, leafTwo);
 
     // leaf facing
     if (geometryType == GEOM_TYPE_FACINGLEAF)
@@ -447,7 +470,7 @@ half AarisBarkCanopyAO(float heightOS, float heightWS)
 #if defined(EFFECT_BUMP)
 half3 AarisBarkRelief(half3 normalTS, half rootContact)
 {
-    normalTS.xy *= 1.38h - 0.23h * rootContact;
+    normalTS.xy *= half2(1.50h, 1.30h) - 0.20h * rootContact;
     return normalTS;
 }
 #endif
@@ -679,7 +702,7 @@ half3 AarisLeafTransmissionColor(half3 albedo)
 half3 AarisLeafSky(half3 normalWS, half3 bakedGI, half occlusion)
 {
     half up = saturate(normalWS.y * 0.5h + 0.5h);
-    half3 hemiTint = lerp(half3(1.035h, 0.99h, 0.92h),
+    half3 hemiTint = lerp(half3(1.095h, 1.05h, 0.98h),
                           half3(0.93h, 1.0h, 1.07h), up);
     half hemiStrength = 0.17h + 0.07h * up;
     return bakedGI * hemiTint * (_SubsurfaceIndirect * hemiStrength * occlusion);

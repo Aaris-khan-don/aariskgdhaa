@@ -5,7 +5,9 @@ This check is not a substitute for Unity compilation or screenshot comparison.
 Run: python3 Tools/Validation/test_mobile_foliage_illusion_contract.py
 """
 import json
+import math
 import re
+import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,7 +47,14 @@ def check_graph():
                       5: "PerInstanceRandom (Custom Interpolator)", 6: "Property"}
     outputs = {nodes[e["m_InputSlot"]["m_Node"]["m_Id"]]["m_Name"]
                for e in edges if e["m_OutputSlot"]["m_Node"]["m_Id"] == ground["m_ObjectId"]}
-    assert outputs == {"SurfaceDescription.BaseColor", "Multiply", "Power"}
+    powers = [b for b in blocks if b.get("m_FunctionName") == "AarisDetailPositivePower"]
+    assert len(powers) == 3
+    for power in powers:
+        assert power["m_FunctionSource"] == ground["m_FunctionSource"]
+        slots = [nodes[s["m_Id"]] for s in power["m_Slots"]]
+        assert len(slots) == 3
+        assert all(s["m_Type"].endswith(".Vector1MaterialSlot") for s in slots)
+    assert outputs == {"SurfaceDescription.BaseColor", "Multiply", powers[0]["m_Name"]}
 
     def destinations(node, port):
         return [(nodes[e["m_InputSlot"]["m_Node"]["m_Id"]], e["m_InputSlot"]["m_SlotId"])
@@ -55,7 +64,8 @@ def check_graph():
     pack = next(b for b in blocks if b.get("m_FunctionName") == "AarisPackDetailGround")
     [(interpolator, _)] = destinations(pack, 3)
     assert interpolator["m_SerializedDescriptor"] == "VertexDescription.TerrainColorMatch#4"
-    assert [(n["m_Name"], p) for n, p in destinations(ground, 4)] == [("Power", 0)]
+    assert [(n.get("m_FunctionName"), p) for n, p in destinations(ground, 4)] == [
+        ("AarisDetailPositivePower", 0)]
     keep = next(b for b in blocks if b.get("m_FunctionName") == "AarisDetailKeepCanopyNormal")
     branches = destinations(keep, 3)
     assert len(branches) == 2 and all(n["m_Name"] == "Branch" and p == 0 for n, p in branches)
@@ -63,6 +73,36 @@ def check_graph():
                for branch, _ in branches for n, _ in destinations(branch, 3))
     [(frame, port)] = destinations(interaction[0], 5)
     assert frame["m_FunctionName"] == "AarisDetailCanopyFrame" and port == 8
+
+    # A native warning in every pass came from Wind's UV1.y power, not
+    # the three top-level distance/height powers. Preserve its actual scalar
+    # inputs and keep the domain guard free of any render-pipeline include.
+    wind_blocks = [json.loads(chunk) for chunk in re.split(r"\n\s*\n(?=\{)",
+        (FOLIAGE / "SubGraphs/Wind.shadersubgraph").read_text())]
+    wind_nodes = {b["m_ObjectId"]: b for b in wind_blocks if "m_ObjectId" in b}
+    wind_power = next(b for b in wind_blocks if b.get("m_FunctionName") == "AarisWindPositivePower")
+    assert wind_power["m_SourceType"] == 1 and wind_power["m_FunctionSource"] == ""
+    assert re.fullmatch(r"Out\s*=\s*pow\(abs\(A\),\s*B\);\s*", wind_power["m_FunctionBody"])
+    assert all(wind_nodes[s["m_Id"]]["m_Type"].endswith(".Vector1MaterialSlot")
+               for s in wind_power["m_Slots"])
+
+    def wind_input(node, port):
+        sources = [e["m_OutputSlot"] for e in wind_blocks[0]["m_Edges"]
+                   if e["m_InputSlot"]["m_Node"]["m_Id"] == node["m_ObjectId"]
+                   and e["m_InputSlot"]["m_SlotId"] == port]
+        assert len(sources) == 1
+        return wind_nodes[sources[0]["m_Node"]["m_Id"]]
+
+    uv_y = wind_input(wind_power, 0)
+    assert uv_y["m_Type"].endswith(".SwizzleNode") and uv_y["convertedMask"] == "y"
+    uv = wind_input(uv_y, 0)
+    assert uv["m_Type"].endswith(".UVNode") and uv["m_OutputChannel"] == 1
+    exponent = wind_input(wind_power, 1)
+    assert exponent["m_Type"].endswith(".ClampNode")
+    exponent_slots = {wind_nodes[s["m_Id"]]["m_Id"]: wind_nodes[s["m_Id"]]
+                      for s in exponent["m_Slots"]}
+    assert math.isclose(exponent_slots[1]["m_Value"]["x"], .1, abs_tol=1e-7)
+    assert exponent_slots[2]["m_Value"]["x"] == 16.0
 
 
 def check_interaction():
@@ -182,14 +222,15 @@ def check_red_bush_broadphase():
 
 def check_mobile_transmission():
     shader = (FOLIAGE / "CustomFunctions/PseudoSubsurface.hlsl").read_text()
-    assert "void PseudoSubsurface_half" in shader
-    assert "GetMainLight()" in shader
-    assert "GetCameraPositionWS()" in shader
-    assert "distanceSq >= 8100.0" in shader
-    assert shader.index("distanceSq >= 8100.0") < shader.index("GetMainLight()")
-    assert "0.00016460905" in shader and "ssAmount *= illusionFade" in shader
-    assert "skyFill" in shader and "rim" in shader and "hemiFill" in shader
-    assert "acos(" not in shader and "pow(" not in shader
+    assert shader.count("Out = pow(abs(A), B);") == 2
+    transmission = shader[shader.index("void PseudoSubsurface_half"):]
+    assert "GetMainLight()" in transmission
+    assert "GetCameraPositionWS()" in transmission
+    assert transmission.index("half3 result = 0.0h;") < transmission.index("distanceSq < 8100.0")
+    assert transmission.index("distanceSq < 8100.0") < transmission.index("GetMainLight()")
+    assert "0.00016460905" in transmission and ") * illusionFade;" in transmission
+    assert "skyFill" in transmission and "rim" in transmission and "hemiFill" in transmission
+    assert "acos(" not in transmission and "pow(" not in transmission
     assert "TransformWorldToShadowCoord" not in shader
     assert "void AarisDetailGround_half" in shader
     assert "saturate(1.0h - 2.0h * Height01)" in shader
@@ -582,8 +623,14 @@ def check_mobile_leaf_wind():
     assert source.index("AarisShapeTreeRoot(input, geometryType);") < source.index("float height01 = input.vertex.y")
     assert "root.y >= 0.90" in source and "radius >= 0.65" in source
     assert "float ridge = min(axisDistance.x, axisDistance.y) * invRadius" in source
-    assert "root.y -= 0.055 * contact * shaft" in source
-    assert "0.035 * invRadius" in source
+    assert "root.y -= 0.092 * contact * shaft" in source
+    assert "0.078 * invRadius" in source
+    # Leaf pitch must reach the same positions in color, depth, and shadows.
+    after_root = source[source.index("AarisShapeTreeRoot(input, geometryType);"):]
+    before_facing = after_root[:after_root.index("// leaf facing")]
+    assert "geometryType > GEOM_TYPE_FROND && geometryType < GEOM_TYPE_FACINGLEAF" in before_facing
+    assert "AarisPitchLeafCard(input, leafTwo);" in before_facing
+    assert "EFFECT_SUBSURFACE" not in before_facing
     mobile = re.search(r"#if defined\(SHADER_API_MOBILE\)([^#]+)#else", source)[1]
     assert "fullSwayDistanceSq = 60.0 * 60.0" in mobile
     assert "endSwayDistanceSq = 85.0 * 85.0" in mobile
@@ -993,6 +1040,55 @@ def check_vertical_canopy_exposure_math():
                 assert delta == (0.0,0.0,-0.0)
 
 
+def check_tactical_bush_scatter():
+    world = ROOT / "Assets/AarisWorld"
+    terrain = FOLIAGE.parent
+    model = terrain / "Prefabs/Details/Models/TacticalBush.asset"
+    material = world / "Generated/TacticalBush.mat"
+    placements = world / "Generated/TacticalBushPlacements.bytes"
+    script = world / "Scripts/AarisTacticalBushScatter.cs"
+    scene = (terrain / "Scenes/TerrainDemoScene.unity").read_text()
+    terrain_root = scene[scene.index("--- !u!1 &10998"):scene.index("--- !u!1 &11008")]
+    assert "m_Name: Terrain_2x2" in terrain_root
+    assert "m_EditorClassIdentifier: Assembly-CSharp::Aaris.MapReview.AarisTacticalBushScatter" in terrain_root
+    for asset in (model, material, placements, script):
+        guid = re.search(r"(?m)^guid: ([a-f0-9]{32})$", Path(str(asset) + ".meta").read_text())[1]
+        assert f"guid: {guid}" in terrain_root
+
+    mesh = model.read_text()
+    assert "indexCount: 819" in mesh and "m_VertexCount: 284" in mesh
+    vertices = list(struct.iter_unpack("<14f", bytes.fromhex(
+        re.search(r"(?m)^    _typelessdata: ([0-9a-f]+)$", mesh)[1])))
+    assert len(vertices) == 284 and all(math.isfinite(value) for vertex in vertices for value in vertex)
+    assert abs(max(v[1] for v in vertices) - .80768806) < 1e-6
+    assert min(v[1] for v in vertices) < 0
+    indices = bytes.fromhex(re.search(r"(?m)^  m_IndexBuffer: ([0-9a-f]+)$", mesh)[1])
+    assert len(indices) == 819 * 2 and max(index for index, in struct.iter_unpack("<H", indices)) < 284
+
+    magic, count = struct.unpack_from("<4sI", placements.read_bytes())
+    assert magic == b"AB01" and count == 328
+    positions = list(struct.iter_unpack("<6f", placements.read_bytes()[8:]))
+    assert len(positions) == count and len({(x, z) for x, _, z, *_ in positions}) == count
+    assert all(math.isfinite(value) for position in positions for value in position)
+    assert all(-1000 < x < 1000 and -1000 < z < 1000 and y > -36
+               and 2.50 <= width <= 2.77 and 1.52 <= height <= 1.65 and 0 <= yaw < 360
+               for x, y, z, width, height, yaw in positions)
+    quadrants = {(int((x + 1000) / 500), int((z + 1000) / 500)) for x, _, z, *_ in positions}
+    assert len(quadrants) == 16
+
+    mat = material.read_text()
+    atlas = (terrain / "Prefabs/Details/Textures/Bush_A_BaseColor.tif.meta").read_text()
+    assert "m_EnableInstancingVariants: 1" in mat and "_ALPHATEST_ON" in mat and "_ZWrite: 1" in mat
+    assert "mipMapsPreserveCoverage: 1" in atlas
+    cutoff = re.search(r"alphaTestReferenceValue: (\S+)", atlas)[1]
+    assert f"Vector1_a5b8b09028ce49a39f4d090894c89e22: {cutoff}" in mat
+    assert "Distance_Fade_End: 32768" in mat
+    submit = script.read_text()
+    assert "CoverDistance = 600f" in submit and "BatchSize = 96" in submit
+    assert "RenderMeshInstanced" in submit and "worldBounds = batchBounds" in submit
+    assert "shadowCastingMode = ShadowCastingMode.Off" in submit
+
+
 if __name__ == "__main__":
     check_graph()
     check_interaction()
@@ -1014,5 +1110,6 @@ if __name__ == "__main__":
     check_canopy_asset_bindings()
     check_canopy_math()
     check_vertical_canopy_exposure_math()
+    check_tactical_bush_scatter()
     print("AARIS_MOBILE_FOLIAGE_CONTRACT_PASS")
-    print("20 foliage source/math groups checked")
+    print("21 foliage source/math groups checked")

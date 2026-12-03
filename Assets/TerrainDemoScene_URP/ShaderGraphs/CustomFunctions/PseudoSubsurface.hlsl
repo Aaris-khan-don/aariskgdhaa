@@ -1,6 +1,18 @@
 #ifndef AARIS_PSEUDO_SUBSURFACE_INCLUDED
 #define AARIS_PSEUDO_SUBSURFACE_INCLUDED
 
+// These graph inputs are normalised distance/height weights. Make the
+// nonnegative domain explicit for both native shader compiler precisions.
+void AarisDetailPositivePower_float(float A, float B, out float Out)
+{
+    Out = pow(abs(A), B);
+}
+
+void AarisDetailPositivePower_half(half A, half B, out half Out)
+{
+    Out = pow(abs(A), B);
+}
+
 void AarisPackDetailGround_float(float3 TerrainColor, float3 RestPositionOS,
     float GroundHeight, out float4 Out)
 {
@@ -61,52 +73,40 @@ void AarisDetailKeepCanopyNormal_half(bool FrontFace, half4 Profile, out bool Ou
 void PseudoSubsurface_half(float3 WorldPosition, half3 WorldNormal, half3 SSRadius,
                            half ShadowResponse, out half3 ssAmount)
 {
-#ifdef SHADERGRAPH_PREVIEW
-    half3 color = half3(0.0h, 0.0h, 0.0h);
-    half3 ambient = half3(0.0h, 0.0h, 0.0h);
-    half3 lightDir = normalize(half3(0.707h, 0.5h, 0.707h));
-#else
+    half3 result = 0.0h;
+#ifndef SHADERGRAPH_PREVIEW
     // Far detail cards keep normal URP Lit, but skip this additive illusion.
-    // Squared distance avoids sqrt and the branch is spatially coherent.
     float3 cameraDelta = WorldPosition - GetCameraPositionWS();
     float distanceSq = dot(cameraDelta, cameraDelta);
-    UNITY_BRANCH if (distanceSq >= 8100.0)
+    UNITY_BRANCH if (distanceSq < 8100.0)
     {
-        ssAmount = 0.0h;
-        return;
+        // Full fake transmission through 45 m, smoothly gone by 90 m.
+        half illusionFade = (half)saturate((8100.0 - distanceSq) * 0.00016460905);
+        illusionFade = illusionFade * illusionFade * (3.0h - 2.0h * illusionFade);
+        Light mainLight = GetMainLight();
+        half3 color = mainLight.color * saturate(mainLight.distanceAttenuation);
+        half3 ambient = max(half3(unity_SHAr.w, unity_SHAg.w, unity_SHAb.w), 0.0h);
+        half3 n = SafeNormalize(WorldNormal);
+        // Authored SSS values range from 0.5 to 4, not just 0 to 1.
+        half radius = saturate(0.25h * SSRadius.x);
+        half ndl = dot(n, mainLight.direction);
+        half back = saturate((radius - ndl) / (1.0h + radius));
+        half wrapped = back * back * (3.0h - 2.0h * back);
+        half edge = 1.0h - saturate(abs(ndl));
+        half rim = edge * edge;
+        half up = saturate(n.y * 0.5h + 0.5h);
+        half skyFill = 0.035h + 0.020h * up;
+        half3 hemiFill = lerp(half3(1.035h, 0.99h, 0.92h),
+                              half3(0.94h, 1.0h, 1.06h), up);
+        half transmission = (0.14h + 0.23h * radius) * wrapped
+            + 0.10h * rim * (0.35h + 0.65h * back);
+        half3 warmSun = half3(1.04h, 1.0h, 0.86h);
+        half response = 1.0h - 0.20h * saturate(ShadowResponse);
+        result = max(0.0h, color * response * transmission * warmSun
+            + ambient * skyFill * hemiFill) * illusionFade;
     }
-    // Full fake transmission through 45 m, smoothly gone by 90 m.
-    half illusionFade = (half)saturate((8100.0 - distanceSq) * 0.00016460905);
-    illusionFade = illusionFade * illusionFade * (3.0h - 2.0h * illusionFade);
-    Light mainLight = GetMainLight();
-    half3 color = mainLight.color * saturate(mainLight.distanceAttenuation);
-    half3 lightDir = mainLight.direction;
-    half3 ambient = max(half3(unity_SHAr.w, unity_SHAg.w, unity_SHAb.w), 0.0h);
 #endif
-    half3 n = SafeNormalize(WorldNormal);
-    // Authored SSS values range from 0.5 to 4, not just 0 to 1.
-    half radius = saturate(0.25h * SSRadius.x);
-    half ndl = dot(n, lightDir);
-    half back = saturate((radius - ndl) / (1.0h + radius));
-    half wrapped = back * back * (3.0h - 2.0h * back);
-    half edge = 1.0h - saturate(abs(ndl));
-    half rim = edge * edge;
-    half up = saturate(n.y * 0.5h + 0.5h);
-    // Hemisphere-only fill costs no extra light/shadow lookup.
-    half skyFill = 0.035h + 0.020h * up;
-    half3 hemiFill = lerp(half3(1.035h, 0.99h, 0.92h),
-                          half3(0.94h, 1.0h, 1.06h), up);
-    // Reuse back so front-lit cards lose a uniform fake halo while true
-    // backlit edges retain the prior peak. No new light or texture lookup.
-    half transmission = (0.14h + 0.23h * radius) * wrapped
-        + 0.10h * rim * (0.35h + 0.65h * back);
-    half3 warmSun = half3(1.04h, 1.0h, 0.86h);
-    half response = 1.0h - 0.20h * saturate(ShadowResponse);
-    ssAmount = max(0.0h, color * response * transmission * warmSun
-        + ambient * skyFill * hemiFill);
-#ifndef SHADERGRAPH_PREVIEW
-    ssAmount *= illusionFade;
-#endif
+    ssAmount = result;
 }
 
 #endif
