@@ -247,6 +247,8 @@ namespace Aaris.MapReview
 
         private void Awake()
         {
+            // The immediate-mode controls use explicit rectangles.
+            useGUILayout = false;
             EnforceNaturalLocomotionPace();
             controller = GetComponent<CharacterController>();
             // Resolve normal gameplay components once. Optional components added

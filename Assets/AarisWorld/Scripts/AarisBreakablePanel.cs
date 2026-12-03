@@ -20,8 +20,8 @@ namespace Aaris.MapReview
         private float health, lastNear = -999f, currentAngle, openDirection = 1f;
         private bool isDoor, destroyed;
         private int lastSwingDirection;
-        private readonly Collider[] blockers = new Collider[16];
-        private readonly Collider[] crowdedBlockers = new Collider[64];
+        private Collider[] blockers;
+        private Collider[] crowdedBlockers;
 
         public bool IsBroken => destroyed;
         public float CurrentHealth => Mathf.Max(0f, health);
@@ -123,6 +123,8 @@ namespace Aaris.MapReview
             // collider still rotates with its hinge and is never disabled.
             Vector3 middle = worldDoorwayCenter;
             Vector3 halfExtents = new Vector3(.9f, 1.20f, .95f);
+            // Windows never close. Allocate door scratch only when a closing query needs it.
+            if (blockers == null) blockers = new Collider[16];
             int hits = Physics.OverlapBoxNonAlloc(middle, halfExtents,
                 blockers, house.rotation, Physics.DefaultRaycastLayers,
                 QueryTriggerInteraction.Ignore);
@@ -132,6 +134,7 @@ namespace Aaris.MapReview
                 // A full NonAlloc buffer is unordered and incomplete. Dense
                 // foliage/house colliders must not keep a clear door open forever
                 // merely because harmless terrain/self contacts filled 16 slots.
+                if (crowdedBlockers == null) crowdedBlockers = new Collider[64];
                 candidates = crowdedBlockers;
                 hits = Physics.OverlapBoxNonAlloc(middle, halfExtents,
                     crowdedBlockers, house.rotation, Physics.DefaultRaycastLayers,

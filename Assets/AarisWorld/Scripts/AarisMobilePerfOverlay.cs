@@ -80,6 +80,8 @@ namespace Aaris.MapReview
 
         private void Awake()
         {
+            // The immediate-mode controls use explicit rectangles.
+            useGUILayout = false;
             if (instance != null && instance != this)
             {
                 Destroy(gameObject);
