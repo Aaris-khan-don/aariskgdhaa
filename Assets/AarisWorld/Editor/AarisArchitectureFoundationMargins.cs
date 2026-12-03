@@ -18,7 +18,6 @@ namespace Aaris.MapReview.Editor
     /// </summary>
     public static class AarisArchitectureFoundationMargins
     {
-        const string PreviousReceipt = "/tmp/aaris-world-upgrade/house-apply-receipt.json";
         static readonly Regex MarginAssetPath = new Regex("^Assets/AarisWorld/Generated/BattleRoyaleHomes/Geometry_[0-9a-f]{12}/FoundationMargins/[^/]+\\.asset$");
         public static bool IsGeneratedMarginPath(string path)
         { return !string.IsNullOrEmpty(path) && MarginAssetPath.IsMatch(path); }
@@ -83,8 +82,7 @@ namespace Aaris.MapReview.Editor
             Check(main.IsValid() && main.isLoaded && houses != null && houses.Length == 83, "saved Main and all 83 houses are required");
             var transforms = main.GetRootGameObjects().SelectMany(x => x.GetComponentsInChildren<Transform>(true))
                 .GroupBy(x => x.name).ToDictionary(x => x.Key, x => x.ToArray(), StringComparer.Ordinal);
-            var previous = File.Exists(PreviousReceipt)
-                ? JsonUtility.FromJson<AarisBattleRoyaleHouseBaker.Manifest>(File.ReadAllText(PreviousReceipt)) : null;
+            var previous = AarisBattleRoyaleHouseBaker.PreviousReceipt();
             var pads = new List<Pad>();
             foreach (var house in houses)
             {

@@ -89,23 +89,81 @@ def ocean(folder,template):
     m=surface(folder/'Ocean.asset',flat,idx,np.full(len(flat),SEA),template)
     return m,mat
 
-def port_dock(path,x0,x1,z,ground,template):
-    positions=[];normals=[];uvs=[];indices=[]
-    def box(center,size):
-        c=np.array(center);s=np.array(size)/2
-        corners=np.array([[-1,-1,-1],[-1,-1,1],[-1,1,-1],[-1,1,1],[1,-1,-1],[1,-1,1],[1,1,-1],[1,1,1]])*s+c
-        for face,n in [([0,1,3,2],[-1,0,0]),([4,6,7,5],[1,0,0]),([0,4,5,1],[0,-1,0]),([2,3,7,6],[0,1,0]),([0,2,6,4],[0,0,-1]),([1,5,7,3],[0,0,1])]:
-            p=corners[face];start=len(positions);tri=np.array([0,1,2,0,2,3]).reshape(-1,3)
-            if np.dot(np.cross(p[1]-p[0],p[2]-p[0]),n)<0:tri=tri[:,[0,2,1]]
-            positions.extend(p);normals.extend([n]*4);uvs.extend([[0,0],[0,2],[2,2],[2,0]]);indices.extend((tri+start).reshape(-1))
-    # A 1:15 access ramp rises from the surrounding apron onto the original quay deck.
-    ramp_x=np.array([[x0-8,z-4],[x0-8,z+4],[x0+10,z+4],[x0+10,z-4]])
-    positions.extend(np.column_stack((ramp_x[:,0],[ground+.02,ground+.02,ground+1.2,ground+1.2],ramp_x[:,1])));normals.extend([[0,1,0]]*4);uvs.extend([[0,0],[0,2],[4,2],[4,0]]);indices.extend([0,1,2,0,2,3])
-    box(((x0+10+x1)/2,ground+.8,z),(x1-x0-10,.8,8))
-    box((x1-5,ground+.8,z),(10,.8,38))
-    for x in np.arange(x0+14,x1,18):
-        for zz in [z-3,z+3]:box((x,(ground+1.0+SEA-32)/2,zz),(1,ground+1.0-(SEA-32),1))
-    for zz in [z-4,z+4]:
-        box(((x0+12+x1-10)/2,ground+2.1,zz),(x1-10-x0-12,.12,.12))
-        for x in np.arange(x0+12,x1-10,9):box((x,ground+1.65,zz),(.13,.9,.13))
-    return mesh_asset(path,positions,normals,uvs,indices,template)
+def port_dock(path, x0, x1, shore_z, deck_z, ground, template):
+    positions, normals, uvs, indices = [], [], [], []
+    quad = ((0, 1, 2), (0, 2, 3))
+    box_uv = ((0, 0), (0, 2), (2, 2), (2, 0))
+    box_sides_and_bottom = (
+        ([0, 1, 3, 2], [-1, 0, 0]), ([4, 6, 7, 5], [1, 0, 0]),
+        ([0, 4, 5, 1], [0, -1, 0]), ([0, 2, 6, 4], [0, 0, -1]),
+        ([1, 5, 7, 3], [0, 0, 1]),
+    )
+    box_faces = (*box_sides_and_bottom, ([2, 3, 7, 6], [0, 1, 0]))
+
+    def face(points, normal, uv, triangles=quad):
+        triangles = np.asarray(triangles)
+        a, b, c = points[triangles[0]]
+        if np.dot(np.cross(b - a, c - a), normal) < 0:
+            triangles = triangles[:, [0, 2, 1]]
+        indices.extend((triangles + len(positions)).ravel())
+        positions.extend(points)
+        normals.extend([normal] * len(points))
+        uvs.extend(uv)
+
+    def box(center, size, faces=box_faces):
+        corners = np.array([
+            [-1, -1, -1], [-1, -1, 1], [-1, 1, -1], [-1, 1, 1],
+            [1, -1, -1], [1, -1, 1], [1, 1, -1], [1, 1, 1],
+        ]) * (np.asarray(size) / 2) + center
+        for corner_indices, normal in faces:
+            face(corners[corner_indices], normal, box_uv)
+
+    deck_start, junction = x0 + 10, x1 - 10
+    deck_top, deck_bottom = ground + 1.2, ground + .4
+    ramp = np.array([
+        [x0 - 8, ground + .02, shore_z - 4],
+        [x0 - 8, ground + .02, shore_z + 4],
+        [deck_start, deck_top, deck_z + 4],
+        [deck_start, deck_top, deck_z - 4],
+    ])
+    ramp_normal = np.cross(ramp[1] - ramp[0], ramp[2] - ramp[0])
+    face(ramp, ramp_normal / np.linalg.norm(ramp_normal), ramp[:, [0, 2]] / 4)
+
+    # One connected footprint removes overlapping triangles at the crosshead.
+    # The shared edges carry the same world-aligned concrete UVs as the ramp.
+    outline = np.array([
+        [deck_start, deck_z - 4], [deck_start, deck_z + 4],
+        [junction, deck_z + 4], [junction, deck_z + 19],
+        [x1, deck_z + 19], [x1, deck_z - 19],
+        [junction, deck_z - 19], [junction, deck_z - 4],
+    ])
+    deck_triangles = (
+        (0, 1, 2), (0, 2, 7),
+        (4, 5, 6), (4, 6, 7), (4, 7, 2), (4, 2, 3),
+    )
+    for y, normal in ((deck_top, [0, 1, 0]), (deck_bottom, [0, -1, 0])):
+        points = np.column_stack((outline[:, 0], np.full(len(outline), y), outline[:, 1]))
+        face(points, normal, outline / 4, deck_triangles)
+
+    for start, end in zip(outline, np.roll(outline, -1, axis=0)):
+        edge = end - start
+        length = np.linalg.norm(edge)
+        points = np.array([
+            [start[0], deck_bottom, start[1]], [end[0], deck_bottom, end[1]],
+            [end[0], deck_top, end[1]], [start[0], deck_top, start[1]],
+        ])
+        normal = np.array([-edge[1], 0, edge[0]]) / length
+        uv = np.column_stack((points[:, [0, 2]] @ (edge / length), points[:, 1])) / 4
+        face(points, normal, uv)
+
+    # Pile caps sit inside the deck. Keep the exposed faces and omit the buried caps.
+    for x in np.arange(x0 + 14, x1, 18):
+        for z in (deck_z - 3, deck_z + 3):
+            top, bottom = ground + 1.0, SEA - 32
+            box((x, (top + bottom) / 2, z), (1, top - bottom, 1), box_sides_and_bottom)
+    for z in (deck_z - 4, deck_z + 4):
+        rail_start = x0 + 12
+        box(((rail_start + junction) / 2, ground + 2.1, z), (junction - rail_start, .12, .12))
+        for x in np.arange(rail_start, junction, 9):
+            box((x, ground + 1.65, z), (.13, .9, .13))
+    return mesh_asset(path, positions, normals, uvs, indices, template)

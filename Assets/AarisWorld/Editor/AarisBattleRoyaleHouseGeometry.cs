@@ -9,7 +9,7 @@ namespace Aaris.MapReview.Editor
     /// <summary>Offline, metre-based architectural recipes. No runtime generation or per-frame allocation.</summary>
     public static class AarisBattleRoyaleHouseGeometry
     {
-        public const string Revision = "rural-open-homes-v5-domestic-construction";
+        public const string Revision = "rural-open-homes-v8-interior-reflectance";
         internal const int BreachedMasonryStyle = 3;
         public const float FloorHeight = 3.1f;
         // Real clear apertures, measured in world metres. A 1.80 x .62 m
@@ -95,14 +95,17 @@ namespace Aaris.MapReview.Editor
                 bool inside = outward == 0 || face * outward < -.5f;
                 float baseHeight = .16f + .06f * Mathf.Sin(h * .91f + phase) + .04f * Mathf.Sin(h * 2.17f - phase);
                 float baseDirt = floorY < .1f ? .15f * (1 - Smooth(baseHeight, baseHeight + .55f, y)) : .05f * (1 - Smooth(0, .18f, y));
-                float upperContact = (inside ? .11f : .16f) * (1 - Smooth(0, .31f, FloorHeight - y));
-                float cornerContact = .07f * (1 - Smooth(0, .28f, length * .5f - Mathf.Abs(h)));
-                float revealContact = 0, sillStain = 0;
+                float upperContact = (inside ? .11f * (1 - Smooth(0, .31f, FloorHeight - y)) :
+                    .12f * (1 - Smooth(0, .18f, FloorHeight - y)));
+                float cornerContact = (inside ? .07f : .04f) * (1 - Smooth(0, .28f, length * .5f - Mathf.Abs(h)));
+                float revealContact = 0, sillStain = 0, windowBounce = 0;
                 foreach (Opening hole in openings)
                 {
                     float dx = Mathf.Max(Mathf.Abs(h - hole.center) - hole.width * .5f, 0);
                     float dy = Mathf.Max(Mathf.Max(hole.sill - y, y - hole.sill - hole.height), 0);
                     revealContact = Mathf.Max(revealContact, .075f * (1 - Smooth(.015f, .24f, Mathf.Sqrt(dx * dx + dy * dy))));
+                    if (inside && (hole.kind == "window" || hole.kind == "doorway"))
+                        windowBounce = Mathf.Max(windowBounce, .10f * (1 - Smooth(.10f, 1.12f, Mathf.Sqrt(dx * dx + dy * dy))));
                     if (inside || timber || hole.kind != "window") continue;
                     float below = hole.sill - y;
                     float sillEdge = Mathf.Abs(Mathf.Abs(h - hole.center) - hole.width * .5f);
@@ -115,14 +118,24 @@ namespace Aaris.MapReview.Editor
                 // Interior limewash and the ground-storey mineral plinth are
                 // pigments carried in vertex RGB, not extra surface overlays.
                 // The real openings are untouched and remain full clear width.
-                if (inside && !timber) tint = Color.Lerp(tint, new Color(.93f,.91f,.84f), .76f);
+                if (inside && !timber)
+                {
+                    tint = Color.Lerp(tint, new Color(.93f,.91f,.84f), .76f);
+                    // Reuse the existing wall rows for a worn skirting band.
+                    // Stop at the broad faces so thresholds and jambs stay clean.
+                    if (Mathf.Abs(face) > .9f && floorY < .1f)
+                    {
+                        float skirting = 1f - Smooth(.045f, .18f, y);
+                        tint = Color.Lerp(tint, new Color(.63f,.59f,.51f), .34f * skirting);
+                    }
+                }
                 else if (!inside && !timber && floorY < .1f)
                 {
-                    float plinth = 1 - Smooth(.30f, .55f + baseHeight * .35f, y);
-                    tint = Color.Lerp(tint, new Color(.38f,.36f,.31f), .89f * plinth);
-                    float dampHeight = 1.08f + .42f * patch;
+                    float plinth = 1 - Smooth(.17f, .34f + baseHeight * .24f, y);
+                    tint = Color.Lerp(tint, new Color(.44f,.42f,.36f), .66f * plinth);
+                    float dampHeight = .76f + .38f * patch;
                     float moisture = (1 - Smooth(.45f, dampHeight, y)) * (1 - plinth);
-                    tint = Color.Lerp(tint, new Color(.61f,.55f,.46f), .26f * moisture);
+                    tint = Color.Lerp(tint, new Color(.61f,.55f,.46f), .20f * moisture);
                 }
                 // Softer, irregular wash below the sill uses the existing
                 // facade vertices and leaves the interior limewash clean.
@@ -130,7 +143,7 @@ namespace Aaris.MapReview.Editor
                 float faceTone = inside ? .98f : 1f;
                 if (Mathf.Abs(face) < .5f && Mathf.Abs(normal.y) < .5f) faceTone *= .86f; // Actual 26 cm jamb reveal.
                 if (normal.y < -.5f) faceTone *= .88f; // Actual lintel underside.
-                float shade = Mathf.Clamp((faceTone - baseDirt - upperContact - cornerContact - revealContact) * broadVariation, .68f, 1.07f);
+                float shade = Mathf.Clamp((faceTone - baseDirt - upperContact - cornerContact - revealContact + windowBounce) * broadVariation, .68f, 1.07f);
                 return new Color(tint.r * shade, tint.g * shade, tint.b * shade, 1);
             }
             static float Smooth(float a, float b, float value) { return Mathf.SmoothStep(0, 1, Mathf.InverseLerp(a, b, value)); }
@@ -155,7 +168,10 @@ namespace Aaris.MapReview.Editor
                 for (int i = 0; i < 4; i++)
                 {
                     positions.Add(spec.localOrigin + p[i] / spec.scale);
-                    uv.Add(new Vector2(Vector3.Dot(p[i], axisU), Vector3.Dot(p[i], axisV)));
+                    var uvMetres = new Vector2(Vector3.Dot(p[i], axisU), Vector3.Dot(p[i], axisV));
+                    if (roomContact && spec.style == 2 && material == 0)
+                        uvMetres.y = uvMetres.y * .80f + spec.variant * .29f;
+                    uv.Add(uvMetres);
                     // Vertex illumination is a modest contact/dust term, never painted black.
                     float dirt = Mathf.Lerp(.80f, 1f, Mathf.Clamp01((p[i].y + .05f) / 1.45f));
                     colors.Add(treatment != null ? treatment.Colour(p[i], normal, tint) : roomContact ? RoomColour(p[i],normal,tint,ao*dirt) :
@@ -183,7 +199,7 @@ namespace Aaris.MapReview.Editor
                 Vector3 ia = new Vector3(apex.x+Mathf.Sign(a.x-apex.x)*innerHalf,innerBase,a.z);
                 Vector3 ib = new Vector3(apex.x,innerPeak,apex.z);
                 Vector3 ic = new Vector3(apex.x+Mathf.Sign(c.x-apex.x)*innerHalf,innerBase,c.z);
-                Color edge = Tone(tint,.83f), inner = Tone(tint,1.01f);
+                Color edge = Tone(tint,.93f), inner = Tone(tint,1.01f);
                 Triangle(a,apex,ib,0,edge,edge,inner); Triangle(a,ib,ia,0,edge,inner,inner);
                 Triangle(apex,c,ic,0,edge,edge,inner); Triangle(apex,ic,ib,0,edge,inner,inner);
                 Triangle(c,a,ia,0,edge,edge,inner); Triangle(c,ia,ic,0,edge,inner,inner);
@@ -262,7 +278,31 @@ namespace Aaris.MapReview.Editor
                 float contact = 1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,.48f,edge));
                 float face = normal.y < 0 ? .84f-.12f*contact : 1-.18f*contact;
                 float variation = 1+.018f*Mathf.Sin(p.x*.87f+spec.style)*Mathf.Sin(p.z*.71f);
-                return Tone(tint,Mathf.Clamp(baseTone*face*variation,.68f,1.03f));
+                // Diffuse sky through the real front window and doorway produces
+                // a broad tonal cue on the existing floor vertices.
+                float centre = (minX + maxX) * .5f, span = maxX - minX;
+                float window = 1 - WallDaylightFade(Mathf.Abs(p.x - (centre + span * .235f)), .25f, Mathf.Max(2.40f, span * .33f));
+                float doorway = 1 - WallDaylightFade(Mathf.Abs(p.x - (centre - span * .215f)), .25f, 2.2f);
+                float front = Mathf.Max(window, .85f * doorway) * (1 - WallDaylightFade(p.z-minZ, .18f, 3.35f));
+                bool upperRoom = p.y >= FloorHeight - .33f;
+                float backX = centre + span * (spec.style >= 6 || upperRoom ? -.215f : .215f);
+                float fromBack = 1 - WallDaylightFade(maxZ-p.z, .18f, 3.15f);
+                float back = (1 - WallDaylightFade(Mathf.Abs(p.x-backX), .35f, 2.55f)) * fromBack;
+                float daylight = Mathf.Max(front, .82f * back);
+                float roofHeight = FloorHeight * (spec.style >= 5 ? 2 : 1);
+                if (p.y >= roofHeight || p.x < minX || p.x > maxX || p.z < minZ || p.z > maxZ)
+                    daylight = 0;
+                float finish = baseTone * face * variation * (1 + daylight * (normal.y >= 0 ? .19f : .055f));
+                // Interior ceiling plaster reflects more ambient light than the
+                // floor. Keep exposed soffits and buried slab undersides out of it.
+                bool roomCeiling = normal.y < -.9f && p.y > 2.35f && p.y < roofHeight &&
+                    p.x >= minX && p.x <= maxX && p.z >= minZ && p.z <= maxZ;
+                if (roomCeiling) return Tone(tint, Mathf.Clamp(finish, .68f, 1.10f) * 1.24f);
+                return Tone(tint, Mathf.Clamp(finish, .68f, 1.10f));
+            }
+            static float WallDaylightFade(float value, float start, float end)
+            {
+                return Mathf.SmoothStep(0, 1, Mathf.InverseLerp(start, end, value));
             }
             void RoomFace(Vector3 a, Vector3 b, Vector3 c, Vector3 d, int material, Color tint, float ao)
             {
@@ -310,11 +350,14 @@ namespace Aaris.MapReview.Editor
                     // Cool concrete ground floors, slightly warmer upper floors,
                     // and pale soffits read independently of plaster walls.
                     // Keep the same mesh, UV scale and shared Trim material.
-                    Color floor = center.y < .1f ? new Color(.60f,.64f,.63f) : new Color(.73f,.70f,.63f);
-                    if (spec.style == 2) floor = new Color(.67f,.61f,.51f);
+                    Color floor = center.y < .1f ? new Color(.65f,.66f,.62f) : new Color(.75f,.71f,.63f);
+                    bool timberFloor = spec.style == 2 && center.y < .1f && role != SurfaceRole.FlatRoof;
+                    if (timberFloor) floor = new Color(1.31f,1.25f,1.18f);
                     if (role == SurfaceRole.FlatRoof) floor = new Color(.48f,.49f,.46f);
                     Color ceiling = new Color(.94f,.92f,.85f);
-                    RoomFace(p[3],p[7],p[6],p[2],material,floor,ao);
+                    // The cabin already uses Timber in slot zero for its walls.
+                    // The floorboards use that same slot and metre-scale UVs.
+                    RoomFace(p[3],p[7],p[6],p[2],timberFloor ? 0 : material,floor,ao);
                     RoomFace(p[0],p[1],p[5],p[4],material,ceiling,ao);
                 }
                 else if (lod == 0 && role == SurfaceRole.StairTread)
@@ -385,7 +428,7 @@ namespace Aaris.MapReview.Editor
                 roof = Color.Lerp(new Color(.64f,.57f,.49f),new Color(.48f,.53f,.55f),(variant % 3) * .25f);
                 // Timber framing shares the actual timber surface. Plaster frames
                 // compensate for the darker shared concrete material without a new material.
-                frame = s.style == 2 ? new Color(.66f,.65f,.59f) : new Color(.98f,.97f,.93f);
+                frame = s.style == 2 ? new Color(.79f,.74f,.66f) : new Color(.98f,.97f,.93f);
                 roofFrame = s.style == 2 ? new Color(.46f,.44f,.38f) : new Color(.56f,.59f,.58f);
             }
             internal void Box(Vector3 center, Vector3 size, int material, bool solid = true, int maxLod = 2,
@@ -575,7 +618,10 @@ namespace Aaris.MapReview.Editor
             // Low, broken-up foundation courses and corner piers establish contact without sealing openings.
             for (int side = -1; side <= 1; side += 2)
             {
-                b.Box(new Vector3(cx + side*(w*.5f-.08f),-.20f,0),new Vector3(.35f,.40f,d-.24f),2,false,1,default(Quaternion),.92f,new Color(.44f,.43f,.38f));
+                // The course overlaps the slab beneath the side wall. Recess its
+                // top by 16 mm so the two upward faces never share the floor plane.
+                b.Box(new Vector3(cx + side*(w*.5f-.08f),-.208f,0),new Vector3(.35f,.384f,d-.24f),2,false,1,
+                    default(Quaternion),.92f,new Color(.38f,.36f,.32f));
                 if (!ruined || side > 0)
                     b.Box(new Vector3(cx+side*(w*.5f-.03f),FloorHeight*floors*.5f,-d*.5f),new Vector3(.16f,FloorHeight*floors,.33f),b.FrameMaterial,false,0,default(Quaternion),.98f,b.frame);
             }

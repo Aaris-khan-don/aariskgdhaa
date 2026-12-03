@@ -216,9 +216,14 @@ def scene_build(t,sites,roads,buildings,spawns,models,template,terrain_template,
         if 'canal_basin' in b:
             x,z=b['canal_basin']['center_xz_m'];m=surfaces.rect(geom/'CanalWater.asset',x,z,27.8,7.8,b['ground_y_m']-.25,template)
             world.model('CanalWater_VisualOnly',m['guid'],[mat],parent=parents[b['district']],collider=False,lod=False)
-    port=next(s for s in sites if s['name']=='EasternPort');y=port['height'];z=port['z']+25
-    # Dock meets the source quay's 1.2m deck via a shallow native ramp, then reaches the sea.
-    dock=surfaces.port_dock(geom/'PortDock.asset',port['x']+models['Harbour']['dimensions_m'][0]/2+10,966,z,y,template)
+    port = next(s for s in sites if s['name'] == 'EasternPort')
+    shore_z = port['z'] + 25
+    # The ramp preserves the quay connection. The deck clears the garage and its stair approach.
+    dock = surfaces.port_dock(
+        geom / 'PortDock.asset',
+        port['x'] + models['Harbour']['dimensions_m'][0] / 2 + 10,
+        966, shore_z, shore_z + 14, port['height'], template,
+    )
     world.model('Port_Sea_Pier',dock['guid'],[mats['Concrete']],parent=parents['EasternPort'],collider=True,lod=False)
     _,spawnroot,_=world.object('VehicleSpawns',parent=root,static=False)
     for sp in spawns:world.object(sp['name'],position=sp['position_m'],yaw=sp['yaw_degrees'],parent=spawnroot,static=False)

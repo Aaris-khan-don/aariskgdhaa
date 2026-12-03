@@ -110,7 +110,7 @@ namespace Aaris.MapReview.Editor
             using (var digest = SHA256.Create()) return BitConverter.ToString(digest.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();
         }
         static string FileHash(string path) { return Hash(File.ReadAllBytes(path)); }
-        static Manifest PreviousReceipt()
+        internal static Manifest PreviousReceipt()
         {
             // A present failed/interrupted private receipt remains authoritative.
             // Never hide it behind an older successful checkpoint. The durable

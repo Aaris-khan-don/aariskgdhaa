@@ -389,3 +389,7 @@ Assets/AarisWorld/Generated/TreeMass/Pine_C_LOD2.asset filter=lfs diff=lfs merge
 Assets/AarisWorld/Generated/TreeMass/Pine_D_LOD0.asset filter=lfs diff=lfs merge=lfs -text
 Assets/AarisWorld/Generated/TreeMass/Pine_D_LOD1.asset filter=lfs diff=lfs merge=lfs -text
 Assets/AarisWorld/Generated/TreeMass/Pine_D_LOD2.asset filter=lfs diff=lfs merge=lfs -text
+
+# Native house and expansion meshes
+/Assets/AarisWorld/Generated/BattleRoyaleHomes/Geometry_a8500540def4/**/*.asset filter=lfs diff=lfs merge=lfs -text
+/Assets/AarisWorld/Generated/BattleRoyaleHomes/Expansion_20261203T0700193855050Z/**/*.asset filter=lfs diff=lfs merge=lfs -text
