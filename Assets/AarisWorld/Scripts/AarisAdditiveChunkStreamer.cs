@@ -341,16 +341,16 @@ namespace Aaris.MapReview
                         ObserveReadiness(i, now - states[i].readinessStartedAt);
                         states[i].readinessStartedAt = 0f;
                     }
-                    if (distance <= exitSquared)
-                    {
+                    bool refreshFocus = distance <= exitSquared;
 #if UNITY_ANDROID && !UNITY_EDITOR
-                        // A camera-prefetched stage may still be yielding its slot.
-                        if (i == cameraWarmCell && stage.IsRetiring && distance > entrySquared)
-                            returningWarmStage = stage;
-                        else
-#endif
-                            stage.SetFocus(current, distance <= entrySquared);
+                    // A camera-prefetched stage may still be yielding its slot.
+                    if (refreshFocus && i == cameraWarmCell && stage.IsRetiring && distance > entrySquared)
+                    {
+                        returningWarmStage = stage;
+                        refreshFocus = false;
                     }
+#endif
+                    if (refreshFocus) stage.SetFocus(current, distance <= entrySquared);
                 }
 #endif
                 if (distance > entrySquared && distance <= exitSquared)
