@@ -44,9 +44,11 @@ assert 'float candidateDistance = candidateOffset.sqrMagnitude;' in combat
 assert 'distance = candidateDistance;' in combat
 assert 'IAarisDamageable receiver = FindPunchReceiver(collider);' in combat
 assert 'receiver != null && HasPunchLineOfSight(origin, nearest, receiver, mask)' in combat
-assert 'Physics.RaycastNonAlloc(origin, delta / length' in combat
-assert 'if (count >= punchRayHits.Length)' in combat
-assert 'hits = Physics.RaycastAll(origin, delta / length, length,' in combat
+assert "AarisPhysicsHitBuffer.Raycast(new Ray(origin, delta / length)," in combat
+assert "length, mask, ref punchRayHits, 128, out RaycastHit[] hits)" in combat
+query_buffer = (r/'Assets/AarisWorld/Scripts/AarisPhysicsHitBuffer.cs').read_text()
+assert 'if (count >= retained.Length)' in query_buffer
+assert 'hits = Physics.RaycastAll(ray, distance,' in query_buffer
 assert 'FindPunchReceiver(obstacle) == receiver' in combat
 assert manifest.get('com.unity.modules.physics')=='1.0.0'
 wf=(r/'.github/workflows/aaris-codespaces-control.yml').read_text()

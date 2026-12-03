@@ -128,7 +128,7 @@ namespace Aaris.MapReview
         private const float SeaLevel = -38.07552f;
         private const float CandidateCellMetres = 64f;
 
-        private readonly List<AarisWeaponPickup> active = new List<AarisWeaponPickup>(32);
+        private readonly List<AarisWeaponPickup> active = new List<AarisWeaponPickup>(MaximumActiveLoot);
 #if UNITY_ANDROID && !UNITY_EDITOR
         // A tiny, lazy, exact-spec idle pool: never preinstantiate guns on boot.
         // 2 GB phones hold no spare native models; even 4/6 GB retain at most
@@ -173,6 +173,9 @@ namespace Aaris.MapReview
         private AarisLootCandidate[] candidates;
         private AarisWeaponSpec[] choices;
         private bool[] consumed;
+        // Only nonnegative authored/tree slots own an indexed visual. Player drops
+        // keep their separate record and an externally destroyed visual compares null.
+        private AarisWeaponPickup[] candidateVisuals;
         private float[] nextCandidateProbeAt;
         // Rotate blocked slots between retry windows; do not repeat the same
         // two blocked positions for the whole match.
@@ -481,6 +484,7 @@ namespace Aaris.MapReview
         {
             candidates = allCandidates.ToArray();
             consumed = new bool[candidates.Length];
+            candidateVisuals = new AarisWeaponPickup[candidates.Length];
             nextCandidateProbeAt = new float[candidates.Length];
             alternateProbeSweep = new byte[candidates.Length];
             choices = new AarisWeaponSpec[candidates.Length];
@@ -1197,7 +1201,10 @@ namespace Aaris.MapReview
             // Commit the loot transaction only after the new gun is held.
             int id = pickup.CandidateIndex;
             if (id >= 0)
+            {
                 consumed[id] = true;
+                candidateVisuals[id] = null;
+            }
             else
                 DeleteDrop(id);
             pickup.CommitConsumed();
@@ -1230,10 +1237,10 @@ namespace Aaris.MapReview
             {
                 AarisWeaponPickup pickup = active[i];
                 if (pickup == null || pickup.IsConsumed || pickup.State == null ||
-                    !pickup.gameObject.activeInHierarchy || IsBlockedDrop(pickup))
+                    !pickup.gameObject.activeInHierarchy)
                     continue;
                 if ((pickup.transform.position - position).sqrMagnitude >
-                    PickupDistance * PickupDistance) continue;
+                    PickupDistance * PickupDistance || IsBlockedDrop(pickup)) continue;
                 // Never consume or reserve a floor gun through solid cover.
                 if (!HasClearPickupPath(rival, pickup.transform.position)) continue;
                 if (!pickup.TryReserve()) continue;
@@ -1246,6 +1253,7 @@ namespace Aaris.MapReview
                         continue;
                     }
                     consumed[id] = true;
+                    candidateVisuals[id] = null;
                 }
                 else DeleteDrop(id);
                 // Transfer the actual immutable floor state, not merely its
@@ -1357,6 +1365,7 @@ namespace Aaris.MapReview
                         var rec = FindDrop(pickup.CandidateIndex);
                         if (rec != null) rec.visible = null;
                     }
+                    else candidateVisuals[pickup.CandidateIndex] = null;
                     active.RemoveAt(i);
 #if UNITY_ANDROID && !UNITY_EDITOR
                     // Retiring up to six imported gun hierarchies is native
@@ -1523,6 +1532,7 @@ namespace Aaris.MapReview
                     }
                 }
                 active.Add(pickup);
+                candidateVisuals[i] = pickup;
                 if (Debug.isDebugBuild)
                     Debug.Log("AARIS_LOOT_PLACED " + choices[i].id +
                         " kind=" + c.kind + " origin=" + c.origin +
@@ -1636,9 +1646,7 @@ namespace Aaris.MapReview
 
         private bool IsCurrentlyActive(int candidateIndex)
         {
-            foreach (var item in active)
-                if (item != null && item.CandidateIndex == candidateIndex) return true;
-            return false;
+            return candidateVisuals[candidateIndex] != null;
         }
     }
 }

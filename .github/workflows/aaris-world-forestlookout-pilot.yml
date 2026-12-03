@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'Assets/AarisWorld/Scripts/AarisChunkFallbackVisibility.cs'
+      - 'Assets/AarisWorld/Scripts/AarisChunkHlodGroup.cs'
       - 'Assets/AarisWorld/Editor/AarisForestLookoutPartitionPilot.cs'
       - 'Tools/Validation/WorldChunkFallbackVisibilityTests.cs'
       - 'Tools/Validation/test_forestlookout_partition_pilot.py'
@@ -11,6 +12,7 @@ on:
   push:
     paths:
       - 'Assets/AarisWorld/Scripts/AarisChunkFallbackVisibility.cs'
+      - 'Assets/AarisWorld/Scripts/AarisChunkHlodGroup.cs'
       - 'Assets/AarisWorld/Editor/AarisForestLookoutPartitionPilot.cs'
       - 'Tools/Validation/WorldChunkFallbackVisibilityTests.cs'
       - 'Tools/Validation/test_forestlookout_partition_pilot.py'
@@ -49,8 +51,9 @@ jobs:
             sudo apt-get update -qq
             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mono-mcs mono-runtime
           fi
-          mcs -warnaserror -out:/tmp/aaris-world-fallback-test.exe \
+          mcs -define:UNITY_6000_0_OR_NEWER -warnaserror -out:/tmp/aaris-world-fallback-test.exe \
             Tools/Validation/WorldChunkFallbackVisibilityTests.cs \
-            Assets/AarisWorld/Scripts/AarisChunkFallbackVisibility.cs
+            Assets/AarisWorld/Scripts/AarisChunkFallbackVisibility.cs \
+            Assets/AarisWorld/Scripts/AarisChunkHlodGroup.cs
           mono /tmp/aaris-world-fallback-test.exe
           echo "Production fallback compiled and event-lifecycle verified; Unity Editor scene and Android FPS still unverified."

@@ -36,7 +36,7 @@ namespace Aaris.MapReview
         private readonly Collider[] crowdedHits = new Collider[128];
         // Contact-time melee rays reuse one buffer, independently of the
         // overlap candidates which remain live throughout target selection.
-        private readonly RaycastHit[] punchRayHits = new RaycastHit[32];
+        private RaycastHit[] punchRayHits = new RaycastHit[32];
         // Reuse one component list for damage-receiver lookup on rare melee attacks.
         private readonly List<Component> punchComponents = new List<Component>(8);
         private PlayerStance stance;
@@ -678,17 +678,10 @@ namespace Aaris.MapReview
             Vector3 delta = destination - origin;
             if (delta.sqrMagnitude <= 0.0025f) return true;
             float length = delta.magnitude;
-            int count = Physics.RaycastNonAlloc(origin, delta / length,
-                punchRayHits, length, mask, QueryTriggerInteraction.Ignore);
-            RaycastHit[] hits = punchRayHits;
-            if (count >= punchRayHits.Length)
-            {
-                // A saturated unsorted buffer can omit real cover behind an
-                // ignored arm/limb. Only the rare overflow allocates a full set.
-                hits = Physics.RaycastAll(origin, delta / length, length,
-                    mask, QueryTriggerInteraction.Ignore);
-                count = hits.Length;
-            }
+            // Keep the larger scratch after a crowded contact. The shared query
+            // still returns all hits when even the retained buffer saturates.
+            int count = AarisPhysicsHitBuffer.Raycast(new Ray(origin, delta / length),
+                length, mask, ref punchRayHits, 128, out RaycastHit[] hits);
             for (int i = 0; i < count; i++)
             {
                 Collider obstacle = hits[i].collider;

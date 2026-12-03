@@ -155,6 +155,8 @@ namespace Aaris.MapReview.Editor
                 worldType.GetField("inventory", Private).SetValue(world, inventory);
                 worldType.GetField("player", Private).SetValue(world, player.transform);
                 worldType.GetField("consumed", Private).SetValue(world, new bool[2]);
+                var candidateVisuals = new AarisWeaponPickup[2];
+                worldType.GetField("candidateVisuals", Private).SetValue(world, candidateVisuals);
                 var active = (List<AarisWeaponPickup>)worldType.GetField("active", Private).GetValue(world);
                 var drop = new AarisWeaponState(AarisWeaponCatalog.Get("SMG"), 1u);
                 var authored = new AarisWeaponState(AarisWeaponCatalog.Get("AssaultRifle"), 2u);
@@ -182,6 +184,7 @@ namespace Aaris.MapReview.Editor
                     var pickup = item.AddComponent<AarisWeaponPickup>();
                     Check(pickup.Initialize(authored, index), "Authored floor weapon model loads");
                     active.Add(pickup);
+                    candidateVisuals[index] = pickup;
                     return pickup;
                 }
                 bool Refresh() => (bool)worldType.GetMethod("RefreshPickups", Private)
@@ -191,6 +194,7 @@ namespace Aaris.MapReview.Editor
                 Physics.SyncTransforms();
                 Check(Refresh() && automatic.IsConsumed && !droppedPickup.IsConsumed,
                     "Initial auto-pickup selects reachable authored loot past a nearer manual drop");
+                Check(candidateVisuals[0] == null, "Picking a floor weapon releases its indexed visual");
                 var otherAuthored = AddAuthoredPickup(1);
                 world.RequestPickup();
                 Check(Refresh() && droppedPickup.IsConsumed && !otherAuthored.IsConsumed && inventory.HasStowedGun,

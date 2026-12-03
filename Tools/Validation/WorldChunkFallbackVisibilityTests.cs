@@ -20,7 +20,7 @@ namespace UnityEngine
     {
         public RuntimeInitializeOnLoadMethodAttribute(RuntimeInitializeLoadType loadType) { }
     }
-    public class MonoBehaviour { }
+    public class MonoBehaviour { public bool isActiveAndEnabled = true; }
     public sealed class Renderer
     {
         private bool visible = true;
@@ -233,6 +233,32 @@ internal static class WorldChunkFallbackVisibilityTests
         SceneManager.RaiseUnload(target, pathKnown: false);
         Assert(stagedRenderers[0].enabled && stagedRenderers[1].enabled,
                "Retiring the staged scene must restore every silhouette");
+#if UNITY_6000_0_OR_NEWER
+        var group = new AarisChunkHlodGroup();
+        var proxy = new Renderer();
+        Set(group, "proxy", proxy);
+        Set(group, "members", staged);
+        Call(group, "OnEnable");
+        Assert(proxy.enabled && !stagedRenderers[0].enabled && !stagedRenderers[1].enabled,
+               "All-fallback group must submit only its combined proxy");
+        stageHandle = SceneManager.RaiseLoad(target, beforeNotify: handle =>
+            AarisChunkFallbackVisibility.RegisterStagedScene(handle, new HashSet<string>()));
+        AarisChunkFallbackVisibility.SetStagedVisual(stageHandle, "Building0", true);
+        Assert(!proxy.enabled && !stagedRenderers[0].enabled && stagedRenderers[1].enabled,
+               "First detail must expose the remaining individual silhouettes");
+        int siblingReads = stagedRenderers[0].reads;
+        AarisChunkFallbackVisibility.SetStagedVisual(stageHandle, "Building1", true);
+        AarisChunkFallbackVisibility.SetStagedVisual(stageHandle, "Building1", false);
+        Assert(stagedRenderers[0].reads == siblingReads && stagedRenderers[1].enabled,
+               "Mixed-to-mixed transitions must leave unrelated renderers untouched");
+        SceneManager.RaiseUnload(target, pathKnown: false);
+        Assert(proxy.enabled && !stagedRenderers[0].enabled && !stagedRenderers[1].enabled,
+               "Final retirement must reinstate the combined proxy");
+        AarisChunkFallbackVisibility.UnregisterStagedScene(stageHandle);
+        Call(group, "OnDisable");
+        Assert(!proxy.enabled && stagedRenderers[0].enabled && stagedRenderers[1].enabled,
+               "Unbinding must release individual silhouettes");
+#endif
         foreach (var member in staged) Call(member, "OnDisable");
 
         Console.WriteLine("WORLD_CHUNK_FALLBACK_RUNTIME_PASS checks=" + checks);

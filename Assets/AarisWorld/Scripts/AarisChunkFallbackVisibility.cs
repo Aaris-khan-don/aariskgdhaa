@@ -188,7 +188,7 @@ namespace Aaris.MapReview
             WantsSilhouette = visible;
             if (hlod != null)
             {
-                hlod.Refresh();
+                hlod.Refresh(this);
                 return;
             }
 #endif

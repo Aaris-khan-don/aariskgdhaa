@@ -27,18 +27,27 @@ namespace Aaris.MapReview
                 if (member != null) member.UnbindHlod(this);
         }
 
-        internal void Refresh()
+        internal void Refresh(AarisChunkFallbackVisibility changed = null)
         {
             if (proxy == null || !isActiveAndEnabled) return;
-            bool showProxy = true;
-            foreach (AarisChunkFallbackVisibility member in members)
+            bool proxyWasVisible = proxy.enabled;
+            bool showProxy = changed == null || changed.WantsSilhouette;
+            if (showProxy)
             {
-                if (member != null && member.WantsSilhouette) continue;
-                showProxy = false;
-                break;
+                foreach (AarisChunkFallbackVisibility member in members)
+                {
+                    if (member != null && member.WantsSilhouette) continue;
+                    showProxy = false;
+                    break;
+                }
             }
-
-            if (proxy.enabled != showProxy) proxy.enabled = showProxy;
+            // A staged transition inside a mixed group affects only that member.
+            if (changed != null && showProxy == proxyWasVisible)
+            {
+                changed.SetSilhouetteRenderers(!showProxy && changed.WantsSilhouette);
+                return;
+            }
+            if (proxyWasVisible != showProxy) proxy.enabled = showProxy;
             foreach (AarisChunkFallbackVisibility member in members)
                 if (member != null) member.SetSilhouetteRenderers(!showProxy && member.WantsSilhouette);
         }
