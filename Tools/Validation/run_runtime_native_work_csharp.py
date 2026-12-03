@@ -43,6 +43,7 @@ def fixture_source():
              braced(cover_template, 'internal sealed class AarisArchitecturalCover') + '\n}')
     director = (SRC / 'AarisOfflineBRDirector.cs').read_text()
     draw = 'private void DrawBoundary()\n{' + braced(director, 'private void DrawBoundary()') + '\n}'
+    draw += '\nprivate void SampleBoundarySlice()\n{' + braced(director, 'private void SampleBoundarySlice()') + '\n}'
     template = (ROOT / 'Tools/Validation/RuntimeNativeWorkTests.cs').read_text()
     for marker, text in {
         '/* GRID_BODY */': braced(refresh, 'foreach (int i in entries)'),

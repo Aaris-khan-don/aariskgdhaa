@@ -405,6 +405,7 @@ namespace Aaris.MapReview
         private bool started, spawnComplete;
         private Canvas statusCanvas;
         private Text status;
+        private (bool complete, int count, int metres, int seconds, bool outside, bool final)? shownStatus;
         private Text recentKillFeed;
         private float killFeedClearAt;
         private GameObject playerKillBanner;
@@ -413,6 +414,9 @@ namespace Aaris.MapReview
         private int playerEliminations;
         private LineRenderer boundary;
         private readonly Vector3[] boundaryPoints = new Vector3[65];
+        private int boundaryCursor = -1;
+        private Vector2 samplingCenter;
+        private float samplingRadius;
         private LineRenderer drawnBoundary;
         private Vector2 drawnBoundaryCenter;
         private float drawnBoundaryRadius;
@@ -837,7 +841,9 @@ namespace Aaris.MapReview
                 nextDamageTick = Time.time + 2f;
                 ApplyZoneDamage();
             }
-            if (boundary != null && Time.time >= nextRingDraw)
+            if (boundaryCursor >= 0)
+                SampleBoundarySlice();
+            else if (boundary != null && Time.time >= nextRingDraw)
             {
                 nextRingDraw = Time.time + 2f;
                 DrawBoundary();
@@ -2362,15 +2368,23 @@ namespace Aaris.MapReview
                     wait = Mathf.Max(0f, CloseStarts[i] - elapsed);
                     break;
                 }
-            string label = Outside(player.position) ? "OUTSIDE ZONE" :
-                wait > 0f ? "CLOSE IN " + Mathf.CeilToInt(wait) + "s" : "ZONE MOVING";
+            bool outside = Outside(player.position);
+            int seconds = outside ? 0 : Mathf.CeilToInt(wait);
+            bool final = !outside && elapsed >= CloseEnds[CloseEnds.Length - 1];
+            int metres = Mathf.CeilToInt(radius);
+            int count = spawnComplete ? activeRivals + 1 : spawnedRivals;
+            var snapshot = (spawnComplete, count, metres, seconds, outside, final);
+            if (shownStatus.HasValue && shownStatus.Value.Equals(snapshot)) return;
+            shownStatus = snapshot;
+            string label = outside ? "OUTSIDE ZONE" : seconds > 0 ? "CLOSE IN " + seconds + "s" :
+                final ? "FINAL ZONE" : "ZONE MOVING";
             // Until a valid rival actually exists, ALIVE 1 incorrectly
             // tells the player the BR has already been won.
             string participants = spawnComplete
                 ? "ALIVE " + (activeRivals + 1)
                 : "RIVALS " + spawnedRivals + "/" + RivalCount;
             status.text = participants +
-                "    ZONE " + Mathf.CeilToInt(radius) + "m    " + label;
+                "    ZONE " + metres + "m    " + label;
         }
 
         private static bool TryAcquireAimFallback(Vector3 origin, Vector3 forward,
@@ -2466,6 +2480,7 @@ namespace Aaris.MapReview
             rect.anchorMin = rect.anchorMax = new Vector2(.5f, .98f);
             rect.sizeDelta = new Vector2(670f, 44f);
             status = labelRoot.GetComponent<Text>();
+            shownStatus = null;
             status.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             status.fontSize = 18;
             status.alignment = TextAnchor.MiddleCenter;
@@ -2518,19 +2533,33 @@ namespace Aaris.MapReview
                 if (!boundary.enabled) boundary.enabled = true;
                 return;
             }
-            for (int i = 0; i < 65; i++)
+            samplingCenter = center;
+            samplingRadius = radius;
+            boundaryCursor = 0;
+            SampleBoundarySlice();
+        }
+
+        private void SampleBoundarySlice()
+        {
+            if (boundary == null) { boundaryCursor = -1; return; }
+            // Keep the last complete line visible while sampling the next snapshot.
+            // Eight height queries per frame bounds the periodic moving-zone spike.
+            int end = Math.Min(boundaryCursor + 8, boundaryPoints.Length);
+            for (int i = boundaryCursor; i < end; i++)
             {
                 float angle = i * Mathf.PI * 2f / 64f;
-                float x = center.x + Mathf.Cos(angle) * radius;
-                float z = center.y + Mathf.Sin(angle) * radius;
+                float x = samplingCenter.x + Mathf.Cos(angle) * samplingRadius;
+                float z = samplingCenter.y + Mathf.Sin(angle) * samplingRadius;
                 float ground = TryGetGround(x, z, out float sample) ? sample : OceanCutoff;
                 boundaryPoints[i] = new Vector3(x, ground + 1.2f, z);
             }
-            // One native batch upload preserves all 65 original points.
+            boundaryCursor = end;
+            if (end < boundaryPoints.Length) return;
+            boundaryCursor = -1;
             boundary.SetPositions(boundaryPoints);
             drawnBoundary = boundary;
-            drawnBoundaryCenter = center;
-            drawnBoundaryRadius = radius;
+            drawnBoundaryCenter = samplingCenter;
+            drawnBoundaryRadius = samplingRadius;
             if (!boundary.enabled) boundary.enabled = true;
         }
 
@@ -3404,29 +3433,29 @@ namespace Aaris.MapReview
             }
             visual.name = "Rival humanoid visual";
             visualRoot = visual;
+            CacheDetailedRenderers();
             if (!reusedRig)
             {
-            foreach (var c in visual.GetComponentsInChildren<Collider>(true))
-            { c.enabled = false; Destroy(c); }
-            foreach (var body in visual.GetComponentsInChildren<Rigidbody>(true))
-            { body.isKinematic = true; body.detectCollisions = false; }
-            // The conversion cache is on the match director; one rig is
-            // imported once and six opponents reuse the same URP materials.
-            foreach (var renderer in visual.GetComponentsInChildren<Renderer>(true))
-            {
-                Material[] materials = renderer.sharedMaterials;
-                bool changed = false;
-                for (int i = 0; i < materials.Length; i++)
+                foreach (var c in visual.GetComponentsInChildren<Collider>(true))
+                { c.enabled = false; Destroy(c); }
+                foreach (var body in visual.GetComponentsInChildren<Rigidbody>(true))
+                { body.isKinematic = true; body.detectCollisions = false; }
+                // The conversion cache is on the match director; one rig is
+                // imported once and six opponents reuse the same URP materials.
+                foreach (var renderer in detailedRenderers)
                 {
-                    Material compatible = owner.CompatibleRivalMaterial(materials[i]);
-                    if (compatible == materials[i]) continue;
-                    materials[i] = compatible;
-                    changed = true;
+                    Material[] materials = renderer.sharedMaterials;
+                    bool changed = false;
+                    for (int i = 0; i < materials.Length; i++)
+                    {
+                        Material compatible = owner.CompatibleRivalMaterial(materials[i]);
+                        if (compatible == materials[i]) continue;
+                        materials[i] = compatible;
+                        changed = true;
+                    }
+                    if (changed) renderer.sharedMaterials = materials;
                 }
-                if (changed) renderer.sharedMaterials = materials;
             }
-            }
-            CacheDetailedRenderers();
             var animator = visual.GetComponentInChildren<Animator>(true);
             if (animator == null) animator = visual.AddComponent<Animator>();
             detailedAnimator = animator;
@@ -3435,9 +3464,9 @@ namespace Aaris.MapReview
                 animator.avatar = cachedAvatar;
             // Native skinning must not continue while the rig is off-screen.
             // Keep the original high-quality close mesh and its materials.
-            foreach (SkinnedMeshRenderer skin in
-                visual.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                skin.updateWhenOffscreen = false;
+            foreach (Renderer renderer in detailedRenderers)
+                if (renderer is SkinnedMeshRenderer skin)
+                    skin.updateWhenOffscreen = false;
             // Recycled rigs already have their exact authored skeleton fitted
             // and cached LOCAL transform. Applying the scale again would
             // shrink the model each time a bot returns from 190 metres away.
@@ -3446,7 +3475,7 @@ namespace Aaris.MapReview
             {
                 Bounds bounds = new Bounds();
                 bool found = false;
-                foreach (var render in visual.GetComponentsInChildren<Renderer>(true))
+                foreach (var render in detailedRenderers)
                 {
                     if (!render.enabled || !render.gameObject.activeInHierarchy) continue;
                     if (!found) { bounds = render.bounds; found = true; }
@@ -3457,7 +3486,7 @@ namespace Aaris.MapReview
                     float scale = Mathf.Clamp(1.74f / bounds.size.y, .02f, 25f);
                     visual.transform.localScale *= scale;
                     float low = float.PositiveInfinity;
-                    foreach (var render in visual.GetComponentsInChildren<Renderer>(true))
+                    foreach (var render in detailedRenderers)
                         if (render.enabled && render.gameObject.activeInHierarchy)
                             low = Mathf.Min(low, render.bounds.min.y);
                     if (!float.IsInfinity(low))

@@ -70,13 +70,30 @@ namespace Aaris.MapReview
             paint.SetFloat("_Opacity",.28f);
             // Road meshes sit up to 0.12 m above the TerrainCollider.
             paint.SetFloat("_ReceiverDepthBias", .13f);
-            quad=new Mesh { name="Aaris shared subject contact quad",hideFlags=HideFlags.HideAndDontSave };
-            quad.vertices=new[] {new Vector3(-.5f,0,-.5f),new Vector3(-.5f,0,.5f),
-                new Vector3(.5f,0,.5f),new Vector3(.5f,0,-.5f)};
-            quad.uv=new[] {Vector2.zero,Vector2.up,Vector2.one,Vector2.right};
-            quad.triangles=new[] {0,1,2,0,2,3};
-            quad.RecalculateBounds();
-            quad.UploadMeshData(true);
+            quad = CreateContactMesh();
+        }
+
+        internal static Mesh CreateContactMesh()
+        {
+            // The contact shader is neutral outside the inscribed circle.
+            // Clip only its empty corners (slightly outside the tangent to allow for half precision).
+            const float side = .208f;
+            var points = new[] {
+                new Vector3(-.5f, 0f, -side), new Vector3(-.5f, 0f, side),
+                new Vector3(-side, 0f, .5f), new Vector3(side, 0f, .5f),
+                new Vector3(.5f, 0f, side), new Vector3(.5f, 0f, -side),
+                new Vector3(side, 0f, -.5f), new Vector3(-side, 0f, -.5f)
+            };
+            var uv = new Vector2[points.Length];
+            for (int i = 0; i < points.Length; i++)
+                uv[i] = new Vector2(points[i].x + .5f, points[i].z + .5f);
+            var mesh = new Mesh { name = "Aaris soft ground contact", hideFlags = HideFlags.HideAndDontSave };
+            mesh.vertices = points;
+            mesh.uv = uv;
+            mesh.triangles = new[] { 0,1,2, 0,2,3, 0,3,4, 0,4,5, 0,5,6, 0,6,7 };
+            mesh.RecalculateBounds();
+            mesh.UploadMeshData(true);
+            return mesh;
         }
 
         private static Vector3 Anchor(ref Entry e)
@@ -132,7 +149,7 @@ namespace Aaris.MapReview
             {
                 ref Entry e=ref entries[i];
                 e.candidate=false;
-                if (e.root==null || !e.root.gameObject.activeInHierarchy ||
+                if (ReferenceEquals(e.root, null) || e.root==null || !e.root.gameObject.activeInHierarchy ||
                     (e.visual!=null && !e.visual.gameObject.activeInHierarchy) ||
                     (e.capsule!=null && (!e.capsule.enabled || !e.capsule.isGrounded)))
                 {e.valid=false;continue;}

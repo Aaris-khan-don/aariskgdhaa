@@ -724,7 +724,8 @@ namespace Aaris.MapReview
                 Material navy = Paint(ref canopyBlue, new Color(0.05f, 0.23f, 0.39f));
                 Material ivory = Paint(ref canopyWhite, new Color(0.91f, 0.91f, 0.83f));
                 Material orange = Paint(ref canopyOrange, new Color(0.97f, 0.45f, 0.13f));
-                foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
+                var wings = model.GetComponentsInChildren<Renderer>(true);
+                foreach (var renderer in wings)
                 {
                     var slots = renderer.sharedMaterials;
                     for (int i = 0; i < slots.Length; i++)
@@ -743,7 +744,6 @@ namespace Aaris.MapReview
                 // the canopy underneath the player, making him appear to
                 // stand ON the parachute. This is one bounds pass per drop,
                 // never a per-frame mesh modification or scene change.
-                var wings = model.GetComponentsInChildren<Renderer>(true);
                 Bounds wingBounds = new Bounds();
                 bool foundWing = false;
                 foreach (var wing in wings)
@@ -766,15 +766,12 @@ namespace Aaris.MapReview
                     Paint(ref canopyWhite, new Color(0.91f, 0.91f, 0.83f)),
                     Paint(ref canopyOrange, new Color(0.97f, 0.45f, 0.13f))
                 };
-                for (int panel = 0; panel < 7; panel++)
-                {
-                    var segment = new GameObject("CurvedCanopyPanel_" + panel);
-                    segment.transform.SetParent(rig, false);
-                    var filter = segment.AddComponent<MeshFilter>();
-                    filter.sharedMesh = PanelMesh(panel, 7);
-                    var renderer = segment.AddComponent<MeshRenderer>();
-                    renderer.sharedMaterial = paints[panel == 3 ? 2 : panel % 2];
-                }
+                var wing = new GameObject("Curved canopy", typeof(MeshFilter), typeof(MeshRenderer));
+                wing.transform.SetParent(rig, false);
+                Mesh mesh = BuildFallbackCanopyMesh();
+                wing.AddComponent<AarisOwnedMeshCleanup>().Track(mesh);
+                wing.GetComponent<MeshFilter>().sharedMesh = mesh;
+                wing.GetComponent<MeshRenderer>().sharedMaterials = paints;
             }
 
             Material cords = Paint(ref rope, new Color(0.09f, 0.12f, 0.15f));
@@ -794,49 +791,51 @@ namespace Aaris.MapReview
             return new Vector3(x, y, z);
         }
 
-        private static Mesh PanelMesh(int panel, int count)
+        private static Mesh BuildFallbackCanopyMesh()
         {
-            const int along = 6, across = 8;
-            var points = new Vector3[(along + 1) * (across + 1) * 2];
+            const int panels = 7, along = 6, across = 8;
+            const int sideVertices = (along + 1) * (across + 1);
+            const int panelIndices = along * across * 12;
+            var points = new Vector3[panels * 2 * sideVertices];
             var uv = new Vector2[points.Length];
-            int rowSize = (along + 1) * (across + 1);
-            for (int side = 0; side < 2; side++)
-            for (int i = 0; i <= along; i++)
-            for (int j = 0; j <= across; j++)
+            // Four blue panels, two ivory panels and the orange centre stripe.
+            var triangles = new[] { new int[4 * panelIndices], new int[2 * panelIndices], new int[panelIndices] };
+            var cursors = new int[triangles.Length];
+            for (int panel = 0; panel < panels; panel++)
             {
-                float s = Mathf.Lerp(-1f, 1f, (panel + i / (float)along) / count);
-                float chord = j / (float)across;
-                int idx = side * rowSize + i * (across + 1) + j;
-                points[idx] = CanopyPoint(s, chord) + Vector3.up * (side == 0 ? 0.012f : -0.012f);
-                uv[idx] = new Vector2((s + 1f) * 0.5f, chord);
-            }
-            var triangles = new int[along * across * 12];
-            int t = 0;
-            for (int side = 0; side < 2; side++)
-            for (int i = 0; i < along; i++)
-            for (int j = 0; j < across; j++)
-            {
-                int a = side * rowSize + i * (across + 1) + j;
-                int b = a + across + 1;
-                int c = a + 1;
-                int d = b + 1;
-                if (side == 0)
+                int finish = panel == 3 ? 2 : panel % 2;
+                int[] indices = triangles[finish];
+                int cursor = cursors[finish];
+                for (int side = 0; side < 2; side++)
                 {
-                    triangles[t++] = a; triangles[t++] = b; triangles[t++] = c;
-                    triangles[t++] = c; triangles[t++] = b; triangles[t++] = d;
+                    int offset = (panel * 2 + side) * sideVertices;
+                    for (int i = 0; i <= along; i++)
+                    for (int j = 0; j <= across; j++)
+                    {
+                        float s = Mathf.Lerp(-1f, 1f, (panel + i / (float)along) / panels);
+                        float chord = j / (float)across;
+                        int a = offset + i * (across + 1) + j;
+                        points[a] = CanopyPoint(s, chord) + Vector3.up * (side == 0 ? .012f : -.012f);
+                        uv[a] = new Vector2((s + 1f) * .5f, chord);
+                        if (i == along || j == across) continue;
+                        int b = a + across + 1, c = a + 1;
+                        indices[cursor++] = a;
+                        indices[cursor++] = side == 0 ? b : c;
+                        indices[cursor++] = side == 0 ? c : b;
+                        indices[cursor++] = c;
+                        indices[cursor++] = side == 0 ? b : b + 1;
+                        indices[cursor++] = side == 0 ? b + 1 : b;
+                    }
                 }
-                else
-                {
-                    triangles[t++] = a; triangles[t++] = c; triangles[t++] = b;
-                    triangles[t++] = c; triangles[t++] = d; triangles[t++] = b;
-                }
+                cursors[finish] = cursor;
             }
-            var mesh = new Mesh { name = "AarisOriginal_ElongatedPanel_" + panel };
-            mesh.vertices = points;
-            mesh.uv = uv;
-            mesh.triangles = triangles;
+            var mesh = new Mesh { name = "Aaris elongated canopy panels", vertices = points, uv = uv };
+            mesh.subMeshCount = triangles.Length;
+            for (int i = 0; i < triangles.Length; i++)
+                mesh.SetTriangles(triangles[i], i, false);
             mesh.RecalculateBounds();
             mesh.RecalculateNormals();
+            mesh.UploadMeshData(true);
             return mesh;
         }
     }

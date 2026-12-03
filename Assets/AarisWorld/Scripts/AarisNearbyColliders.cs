@@ -17,7 +17,7 @@ namespace Aaris.MapReview
         [SerializeField] private Transform target;
         [SerializeField] private Collider[] obstacles;
         [SerializeField] private float activationDistance = 55;
-        [SerializeField] private float cellSize = 250;
+        [SerializeField] private float cellSize = 96;
         private Bounds[] worldBounds;
         private Bounds[] localBoxBounds;
         private Matrix4x4[] worldToBox;

@@ -51,15 +51,7 @@ namespace Aaris.MapReview
                 enableInstancing = true,
                 hideFlags = HideFlags.HideAndDontSave
             };
-            mesh = new Mesh { name = "Aaris shared foot contact quad",
-                hideFlags = HideFlags.HideAndDontSave };
-            mesh.vertices = new[] { new Vector3(-.5f, 0f, -.5f),
-                new Vector3(-.5f, 0f, .5f), new Vector3(.5f, 0f, .5f),
-                new Vector3(.5f, 0f, -.5f) };
-            mesh.uv = new[] { Vector2.zero, Vector2.up, Vector2.one, Vector2.right };
-            mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
-            mesh.RecalculateBounds();
-            mesh.UploadMeshData(true);
+            mesh = AarisSubjectContacts.CreateContactMesh();
         }
 
         internal void Clear(int slot)

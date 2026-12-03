@@ -109,6 +109,9 @@ internal sealed class BoundaryFixture
 {
     internal LineRenderer boundary;
     private readonly Vector3[] boundaryPoints=new Vector3[65];
+    private int boundaryCursor = -1;
+    private Vector2 samplingCenter;
+    private float samplingRadius;
     private LineRenderer drawnBoundary;
     private Vector2 drawnBoundaryCenter;
     private float drawnBoundaryRadius;
@@ -116,7 +119,12 @@ internal sealed class BoundaryFixture
     internal float radius;
     internal int terrainCalls;
     private const float OceanCutoff=-37.35f;
-    internal void Draw() { DrawBoundary(); }
+    internal void Tick()
+    {
+        if (boundaryCursor >= 0) SampleBoundarySlice();
+        else DrawBoundary();
+    }
+    internal void Draw() { Tick(); while (boundaryCursor >= 0) Tick(); }
     private bool TryGetGround(float x,float z,out float ground)
     { terrainCalls++; ground=x*.002f+z*.003f; return !(x>600f && z>600f); }
     /* DRAW_METHOD */
@@ -240,7 +248,16 @@ internal static class RuntimeNativeWorkTests
     private static void Ring()
     {
         var f=new BoundaryFixture { boundary=new LineRenderer(),center=new Vector2(10,-30),radius=400 };
-        f.Draw();
+        f.Tick();
+        Check(f.boundary.uploads==0 && f.terrainCalls==8, "First ring slice exceeded budget");
+        f.center = new Vector2(110, 210); f.radius=600;
+        for (int i=1; i<8; i++)
+        {
+            f.Tick();
+            Check(f.boundary.uploads==0 && f.terrainCalls==8*(i+1), "Partial ring published");
+        }
+        f.Tick();
+        f.center=new Vector2(10,-30); f.radius=400;
         Check(f.boundary.uploads==1 && f.terrainCalls==65,"Initial ring incomplete");
         for(int i=0;i<65;i++)
         {
