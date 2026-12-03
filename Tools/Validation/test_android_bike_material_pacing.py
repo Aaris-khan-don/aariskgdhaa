@@ -25,7 +25,7 @@ class BikeMaterialPacingContract(unittest.TestCase):
         self.assertLess(update.index("if (!bikeMaterialsReady) return;"),
                         update.index("CreateBike(nearest.point, spot)"))
         self.assertEqual(BIKE.count("bikeMaterialsReady = true;"), 1)
-        self.assertLess(BIKE.index("paintVariants[i].SetColor(\"_BaseColor\", paints[i]);"),
+        self.assertLess(BIKE.index("SetBikePaintColour(paintVariants[i], paints[i]);"),
                         BIKE.index("bikeMaterialsReady = true;"))
 
     def test_native_material_work_is_spread_and_admitted(self):
@@ -79,8 +79,8 @@ class BikeMaterialPacingContract(unittest.TestCase):
             "private const float LoadRadius = 45f;",
             "private const float PrewarmRadius = 110f;",
             "private const float UnloadRadius = 66f;",
-            "new Color(.36f,.054f,.062f)",
-            'surfaces[0].EnableKeyword("_CLEARCOAT");',
+            "new Color(.23f,.025f,.037f)",
+            'surfaces[0].EnableKeyword("_AARIS_AUTOMOTIVE_FINISH");',
             'surfaces[i].EnableKeyword("_EMISSION");',
             "Instantiate(bikeSource, root.transform, false);",
             "ReuseBike(parkedBikePool.Pop(), nearest.point, spot)",
@@ -90,7 +90,7 @@ class BikeMaterialPacingContract(unittest.TestCase):
             self.assertIn(token, BIKE)
         # Exactly one material factory for palette slots and one paint-variant clone.
         self.assertEqual(BIKE.count("new Material("), 2)
-        self.assertIn("new Material(i == 0 || i == 2 ? coatShader : shader)", BIKE)
+        self.assertIn("new Material(i == 0 ? paintShader : (i == 2 || i == 5) ? coatShader : shader)", BIKE)
         self.assertEqual(BIKE.count("new Material(surfaces[0])"), 1)
         self.assertNotIn("QualitySettings.masterTextureLimit =", BIKE)
         self.assertNotIn("renderScale =", BIKE)

@@ -55,7 +55,7 @@ namespace Aaris.MapReview
             public Material material;
             public int index;
             public Color fresh;
-            public bool atlas, civilian;
+            public bool atlas, civilian, automotive;
         }
         private readonly List<BodyPaintSlot> bodyPaintSlots =
             new List<BodyPaintSlot>(6);
@@ -73,6 +73,12 @@ namespace Aaris.MapReview
         // Each lamp renderer groups the lenses that change state together.
         // Every car shares the World-owned URP materials.
         private Renderer frontLamps, rearLamps, reversingLamps;
+        private bool authoredLampGeometry;
+        // One cached layout for the exact GT ClearLens slot; no per-state arrays.
+        private Renderer authoredHeadlampRenderer;
+        private Material[] authoredHeadlampMaterials;
+        private Material authoredHeadlampOriginal;
+        private int authoredHeadlampSlot = -1;
         private Vector3 frontLampMidpoint;
         private Material headlampGlass, headlampOn, taillampGlass, brakeLamp;
         private Light roadHeadlight;
@@ -767,6 +773,54 @@ namespace Aaris.MapReview
             return true;
         }
 
+        // The verified GT lens is a dedicated, untextured material submesh of
+        // the existing chassis renderer. Keep its curved source geometry and
+        // GPU-only body mesh; never read or duplicate the large body vertices.
+        private void BindAuthoredHeadlampSurface()
+        {
+            if (!authoredLampGeometry || VehicleId != "GT" ||
+                representativeBodyRenderer == null) return;
+            var filter = representativeBodyRenderer.GetComponent<MeshFilter>();
+            if (filter == null || filter.sharedMesh == null) return;
+            Material[] slots = representativeBodyRenderer.sharedMaterials;
+            int count = Mathf.Min(slots.Length, filter.sharedMesh.subMeshCount);
+            for (int i = 0; i < count; i++)
+            {
+                Material source = slots[i];
+                if (source == null || source.name != "AarisRoadGT_ClearLens") continue;
+                // Preserve a future textured lens by keeping the generic path.
+                if ((source.HasProperty("_BaseMap") && source.GetTexture("_BaseMap") != null) ||
+                    (source.HasProperty("_BumpMap") && source.GetTexture("_BumpMap") != null) ||
+                    (source.HasProperty("_EmissionMap") && source.GetTexture("_EmissionMap") != null)) continue;
+                authoredHeadlampRenderer = representativeBodyRenderer;
+                authoredHeadlampMaterials = slots;
+                authoredHeadlampOriginal = source;
+                authoredHeadlampSlot = i;
+                return;
+            }
+        }
+
+        // Called on the existing lamp-state transition only (also used by the
+        // native visual fixture). Preserve every other material/indexed paint
+        // block and restore the original lens when parked, pooled or disabled.
+        private void SetHeadlampSurface(bool active)
+        {
+            if (frontLamps == null) return;
+            if (authoredHeadlampRenderer != null)
+            {
+                Material target = active ? headlampOn : authoredHeadlampOriginal;
+                if (authoredHeadlampMaterials[authoredHeadlampSlot] != target)
+                {
+                    authoredHeadlampMaterials[authoredHeadlampSlot] = target;
+                    authoredHeadlampRenderer.sharedMaterials = authoredHeadlampMaterials;
+                }
+                frontLamps.enabled = false;
+                return;
+            }
+            frontLamps.sharedMaterial = active ? headlampOn : headlampGlass;
+            frontLamps.enabled = !authoredLampGeometry || active;
+        }
+
         private static CombineInstance LampPart(Mesh mesh, Vector3 position,
             Vector3 dimensions, Quaternion rotation)
         {
@@ -801,7 +855,7 @@ namespace Aaris.MapReview
             Material frontGlass, Material frontActive,
             Material backGlass, Material backBrake, Material reverseWhite,
             Mesh sharedLensMesh, Material darkBezel,
-            Transform viewer = null)
+            Transform viewer = null, bool hasAuthoredLenses = false)
         {
             if (frontGlass == null || frontActive == null ||
                 backGlass == null || backBrake == null || reverseWhite == null ||
@@ -812,57 +866,134 @@ namespace Aaris.MapReview
             headlampOn = frontActive;
             taillampGlass = backGlass;
             brakeLamp = backBrake;
+            authoredLampGeometry = hasAuthoredLenses;
 
-            // Distinct nose and rear elevations; the prior identical Y value
-            // made van brake lamps sit at sedan-headlight height. Widths now
-            // follow the fitted car, rather than forcing 0.24m toy rectangles.
+            // fittedBounds is CHASSIS-local. Absolute positive-Y clamps add
+            // the suspension/root height again and leave lenses above the bonnet.
             float width = fittedBounds.size.x;
             float height = fittedBounds.size.y;
-            float halfTrack = Mathf.Clamp(width * .385f, .48f, .84f);
-            float frontY = Mathf.Clamp(
-                fittedBounds.center.y + height * .15f, .55f, 1.06f);
-            float backY = Mathf.Clamp(
-                fittedBounds.center.y + height * .22f, .62f, 1.24f);
-            float frontZ = fittedBounds.max.z + .017f;
-            float backZ = fittedBounds.min.z - .017f;
-            float lampWidth = Mathf.Clamp(width * .174f, .26f, .39f);
-            float lampHeight = Mathf.Clamp(height * .097f, .10f, .17f);
+            float length = fittedBounds.size.z;
+            float frontFraction = .29f, rearFraction = .38f;
+            float frontTrack = .355f, rearTrack = .355f;
+            float frontInset = .025f, rearInset = .012f;
+            if (VehicleId == "SUV") { frontFraction = .26f; rearFraction = .30f; }
+            if (VehicleId == "Utility") { frontFraction = .30f; rearFraction = .37f; }
+            if (VehicleId == "GT")
+            {
+                // Measured from the authored ClearLens/RedLens vertex bounds.
+                frontFraction = .398f; rearFraction = .639f;
+                frontTrack = .330f; rearTrack = .215f;
+                frontInset = .019f; rearInset = .010f;
+            }
+            // Atlas lens centres and spans were measured from the original
+            // FBX UV polygons, normalized to the _body mesh (not the spare or wheels).
+            // Apply these profiles only when the embedded authored model is active.
+            bool measuredAtlas = authoredLampGeometry &&
+                (VehicleId == "Hatchback" || VehicleId == "SUV" || VehicleId == "Utility");
+            bool singleRearBar = measuredAtlas && VehicleId == "Hatchback";
+            float frontWidth = .174f, frontHeight = .097f;
+            float rearWidth = frontWidth, rearHeight = frontHeight;
+            if (measuredAtlas && VehicleId == "Hatchback")
+            {
+                frontTrack = .249434f; frontFraction = .287709f; frontInset = .020550f;
+                rearTrack = 0f; rearFraction = .395419f; rearInset = .025129f;
+                frontWidth = .175939f; frontHeight = .094655f;
+                rearWidth = .668782f; rearHeight = .056979f;
+            }
+            else if (measuredAtlas && VehicleId == "SUV")
+            {
+                frontTrack = .266070f; frontFraction = .300188f; frontInset = .020055f;
+                rearTrack = .347559f; rearFraction = .334664f; rearInset = .013476f;
+                frontWidth = .172756f; frontHeight = .086005f;
+                rearWidth = .069129f; rearHeight = .144724f;
+            }
+            else if (measuredAtlas && VehicleId == "Utility")
+            {
+                frontTrack = .287830f; frontFraction = .345433f; frontInset = .025726f;
+                rearTrack = .395821f; rearFraction = .338986f; rearInset = .026131f;
+                frontWidth = .161358f; frontHeight = .109812f;
+                rearWidth = .062065f; rearHeight = .225320f;
+            }
+            float centreX = fittedBounds.center.x;
+            float halfTrack = width * frontTrack;
+            float backTrack = width * rearTrack;
+            float frontY = fittedBounds.min.y + height * frontFraction;
+            float backY = fittedBounds.min.y + height * rearFraction;
+            float frontZ = fittedBounds.max.z - length * frontInset + .005f;
+            // SUV/pickup depths use the outer authored lens triangles within
+            // the existing brake footprint, not the recessed housing centre.
+            // A 2 mm gap clears that surface; reverse remains 2 mm ahead of red.
+            float rearFaceClearance = measuredAtlas && !singleRearBar ? .002f : .005f;
+            float backZ = fittedBounds.min.z + length * rearInset - rearFaceClearance;
+            float lampWidth = measuredAtlas ? width * frontWidth : Mathf.Clamp(width * .174f, .26f, .39f);
+            float lampHeight = measuredAtlas ? height * frontHeight : Mathf.Clamp(height * .097f, .10f, .17f);
             var lampSize = new Vector3(lampWidth, lampHeight, 1f);
-            var bezelSize = new Vector3(lampWidth * 1.20f,
-                lampHeight * 1.32f, 1f);
+            var rearSize = measuredAtlas ? new Vector3(width * rearWidth, height * rearHeight, 1f)
+                : VehicleId == "GT" ? new Vector3(width * .35f, height * .042f, 1f) : lampSize;
+            var bezelSize = new Vector3(lampWidth * 1.10f,
+                lampHeight * 1.14f, 1f);
             Transform lampChassis =
                 visualBodyPivot != null ? visualBodyPivot : transform;
-            // A single parent controls distance culling and owns the four meshes.
+            // A single parent controls distance culling and owns the same groups.
             lampDetailViewer = viewer;
             lampDetailRoot = new GameObject("Mobile Vehicle Lamp Detail");
             lampDetailRoot.transform.SetParent(lampChassis, false);
             var owner = lampDetailRoot.AddComponent<AarisOwnedMeshCleanup>();
             var bezel = new CombineInstance[4];
             var front = new CombineInstance[2];
-            var rear = new CombineInstance[2];
+            var rear = new CombineInstance[singleRearBar ? 1 : 2];
             var reverse = new CombineInstance[2];
             Quaternion backward = Quaternion.Euler(0f, 180f, 0f);
             var reverseSize = new Vector3(lampWidth * .38f, lampHeight * .56f, 1f);
-            frontLampMidpoint = new Vector3(0f, frontY, frontZ);
+            float reverseTrack = backTrack * .68f;
+            float reverseY = backY - lampHeight * .96f;
+            float reverseZ = backZ;
+            if (singleRearBar)
+            {
+                // These two white inserts are authored within the Hatchback's
+                // rear lens bar. Keep the active white lens just in front of red.
+                reverseTrack = width * .19965f;
+                reverseY = fittedBounds.min.y + height * .39536f;
+                reverseZ = fittedBounds.min.z + length * .02211f - .007f;
+                reverseSize = new Vector3(width * .07596f, height * .03261f, 1f);
+            }
+            else if (measuredAtlas)
+            {
+                // SUV/pickup have narrow vertical housings: contain the existing
+                // reverse indicator within their lower portion instead of below it.
+                reverseTrack = backTrack;
+                reverseY = backY - rearSize.y * .28f;
+                reverseZ = backZ - .002f;
+                reverseSize = new Vector3(rearSize.x * .62f, rearSize.y * .22f, 1f);
+            }
+            frontLampMidpoint = new Vector3(centreX, frontY, frontZ);
             for (int side = 0; side < 2; side++)
             {
-                float x = side == 0 ? -halfTrack : halfTrack;
+                float x = centreX + (side == 0 ? -halfTrack : halfTrack);
+                float rearX = centreX + (side == 0 ? -backTrack : backTrack);
                 bezel[side] = LampPart(sharedLensMesh,
                     new Vector3(x, frontY, frontZ - .007f),
                     bezelSize, Quaternion.identity);
                 bezel[side + 2] = LampPart(sharedLensMesh,
-                    new Vector3(x, backY, backZ + .007f),
+                    new Vector3(rearX, backY, backZ + .007f),
                     bezelSize, backward);
                 front[side] = LampPart(sharedLensMesh,
                     new Vector3(x, frontY, frontZ), lampSize,
                     Quaternion.identity);
-                rear[side] = LampPart(sharedLensMesh,
-                    new Vector3(x, backY, backZ), lampSize, backward);
+                if (!singleRearBar)
+                    rear[side] = LampPart(sharedLensMesh,
+                        new Vector3(rearX, backY, backZ), rearSize, backward);
+                float reverseX = centreX + (side == 0 ? -reverseTrack : reverseTrack);
                 reverse[side] = LampPart(sharedLensMesh,
-                    new Vector3(x * .68f, backY - lampHeight * .96f, backZ),
-                    reverseSize, backward);
+                    new Vector3(reverseX, reverseY, reverseZ), reverseSize, backward);
             }
-            CreateLampGroup(owner, "Headlight and Taillight Bezels", darkBezel, bezel);
+            if (singleRearBar)
+                rear[0] = LampPart(sharedLensMesh,
+                    new Vector3(centreX, backY, backZ), rearSize, backward);
+            // Authored cars already have recessed lens housings. Keep those
+            // visible while parked instead of drawing a second opaque sticker.
+            if (!authoredLampGeometry)
+                CreateLampGroup(owner, "Headlight and Taillight Bezels", darkBezel, bezel);
             frontLamps = CreateLampGroup(owner, "Beveled Headlamps", headlampGlass, front);
             rearLamps = CreateLampGroup(owner, "Beveled Brake Lamps", taillampGlass, rear);
             reversingLamps = CreateLampGroup(owner, "Recessed Reverse Lamps", reverseWhite, reverse);
@@ -870,6 +1001,7 @@ namespace Aaris.MapReview
             // The 10-car mobile stream needs *zero* idle Light components.
             // A single player-car spotlight is created only on first entry.
             // Parked cars still show the original shared URP lens materials.
+            BindAuthoredHeadlampSurface();
             lastLampState = -1;
             RefreshExteriorLights();
         }
@@ -952,9 +1084,12 @@ namespace Aaris.MapReview
             int changed = lastLampState ^ lampState;
             lastLampState = lampState;
             if ((changed & 1) != 0)
-                frontLamps.sharedMaterial = driving ? headlampOn : headlampGlass;
+                SetHeadlampSurface(driving);
             if ((changed & 2) != 0)
+            {
                 rearLamps.sharedMaterial = braking ? brakeLamp : taillampGlass;
+                rearLamps.enabled = !authoredLampGeometry || braking;
+            }
             if ((changed & 4) != 0) reversingLamps.enabled = reversing;
             if ((changed & 8) != 0 && roadHeadlight != null)
                 roadHeadlight.enabled = roadBeam;
@@ -1084,7 +1219,8 @@ namespace Aaris.MapReview
                         StringComparison.OrdinalIgnoreCase) >= 0;
                     bool sedan = label.IndexOf("AarisCivilianSurface",
                         StringComparison.OrdinalIgnoreCase) >= 0;
-                    if (!separate && !atlas && !sedan) continue;
+                    bool automotive = AarisVehicleWorld.UsesAutomotivePaint(material);
+                    if (!automotive && (!separate || atlas || sedan)) continue;
                     // Restore damage from the exact same premium swatch.
                     // A driven GT must not snap back to imported dark red.
                     Color fresh = AarisVehicleWorld.SelectPaintTint(
@@ -1092,7 +1228,7 @@ namespace Aaris.MapReview
                     bodyPaintSlots.Add(new BodyPaintSlot
                     {
                         renderer = renderer, material = material, index = slot,
-                        fresh = fresh, atlas = atlas, civilian = sedan
+                        fresh = fresh, atlas = atlas, civilian = sedan, automotive = automotive
                     });
                 }
             }
@@ -1121,7 +1257,7 @@ namespace Aaris.MapReview
                     fresh.g * darkness, fresh.b * darkness, fresh.a);
                 bodyPaintBlock.Clear();
                 entry.renderer.GetPropertyBlock(bodyPaintBlock, entry.index);
-                bodyPaintBlock.SetColor("_BaseColor", worn);
+                bodyPaintBlock.SetColor(entry.automotive ? "_AarisPaintColor" : "_BaseColor", worn);
                 entry.renderer.SetPropertyBlock(bodyPaintBlock, entry.index);
             }
         }

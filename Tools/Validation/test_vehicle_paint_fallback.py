@@ -17,11 +17,19 @@ class VehiclePaintAndFallback(unittest.TestCase):
         self.assertNotIn("GetHashCode()", WORLD.split("private static int StablePaintVariant(", 1)[1].split("private static void PaintVerifiedBodySlots", 1)[0].replace("String.GetHashCode is not a persistence key.", ""))
         paint = WORLD.split("private static void PaintVerifiedBodySlots(", 1)[1].split("private void FallBackToVerifiedModel(", 1)[0]
         for term in ('new MaterialPropertyBlock()', 'renderer.GetPropertyBlock(block, slot)', 'renderer.SetPropertyBlock(block, slot)',
-                     'label.IndexOf("AarisPaint"', 'label.IndexOf("body_pbr"', 'if (!separatePaint && !bodyAtlas && !civilianPaint) continue;'):
+                     'label.IndexOf("AarisPaint"', 'label.IndexOf("body_pbr"',
+                     'UsesAutomotivePaint(material)',
+                     'if (!automotive && (!separatePaint || bodyAtlas || civilianPaint)) continue;',
+                     'block.SetColor(automotive ? "_AarisPaintColor" : "_BaseColor",'):
             self.assertIn(term, paint)
-        self.assertIn("Color.Lerp(Color.white, paint, .30f)", WORLD)
         self.assertIn('label.IndexOf("AarisCivilianSurface"', paint)
-        self.assertIn("Color.Lerp(Color.white, paint, .45f)", WORLD)
+        tint = WORLD.split("internal static Color SelectPaintTint(", 1)[1].split(
+            "private static void PaintVerifiedBodySlots(", 1)[0]
+        self.assertIn("if (UsesAutomotivePaint(material))", tint)
+        self.assertIn("return new Color(paint.r, paint.g, paint.b, 1f);", tint)
+        self.assertIn('Color original = material.GetColor("_BaseColor");', tint)
+        self.assertIn("if (bodyAtlas || civilianPaint) return original;", tint)
+        self.assertNotIn("Color.Lerp(Color.white, paint", tint)
         self.assertNotIn("renderer.material", paint)
         self.assertNotIn("new Material(", paint)
 
@@ -51,10 +59,15 @@ class VehiclePaintAndFallback(unittest.TestCase):
         for shade in ("ceramic pearl", "satin titanium", "graphite blue steel", "deep burgundy", "navy sapphire", "muted olive", "antique champagne", "dark petrol teal"):
             self.assertIn(shade, palette)
         paint = WORLD.split("private static void PaintVerifiedBodySlots(", 1)[1].split("private void FallBackToVerifiedModel(", 1)[0]
-        self.assertIn("if (separatePaint || civilianPaint)", paint)
+        self.assertIn("if (automotive)", paint)
+        finish = paint.split("if (automotive)", 1)[1].split("else", 1)[0]
+        for term in ('block.SetFloat("_AarisPaintMetallic", metallic)',
+                     'block.SetFloat("_AarisPaintSmoothness", smoothness)',
+                     'block.SetFloat("_ClearCoatMask", coat)'):
+            self.assertIn(term, finish)
         self.assertIn('block.SetFloat("_Smoothness"', paint)
         self.assertIn('block.SetFloat("_Metallic"', paint)
-        self.assertLess(paint.index("if (!separatePaint && !bodyAtlas && !civilianPaint) continue;"), paint.index("if (separatePaint || civilianPaint)"))
+        self.assertLess(paint.index("if (!automotive && (!separatePaint || bodyAtlas || civilianPaint)) continue;"), paint.index("if (automotive)"))
         self.assertNotIn("renderer.material", paint)
         self.assertNotIn("new Material(", paint)
 

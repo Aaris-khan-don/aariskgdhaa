@@ -1,21 +1,21 @@
 {
   "vehicles": [
     {
-      "id": "Sedan",
-      "modelResource": "AarisVehicles/Models/sedan",
-      "authoredModelResource": "AarisVehicles/Authored/CivilianSedan",
-      "authoredWheelResource": "AarisVehicles/Authored/CivilianWheel",
+      "id": "Hatchback",
+      "modelResource": "AarisVehicles/Models/hatchback-sports",
       "weight": 4,
-      "maxSpeedMetres": 25.5,
-      "massKg": 1250,
-      "wheelResource": "AarisVehicles/Models/wheel-default",
+      "maxSpeedMetres": 24,
+      "massKg": 1040,
+      "wheelResource": "AarisVehicles/Models/wheel-racing",
+      "authoredModelResource": "AarisVehicles/Authored/1990s-hatchback",
+      "fallbackAuthoredModelResource": "AarisVehicles/Authored/QuaterniusCompact",
       "drivetrain": "FWD",
-      "tyreGripScale": 1,
-      "suspensionScale": 1,
-      "steeringScale": 1,
-      "suspensionTravelScale": 0.96,
-      "referenceWidthMetres": 1.96,
-      "referenceLengthMetres": 4.5
+      "tyreGripScale": 1.04,
+      "suspensionScale": 0.97,
+      "steeringScale": 1.08,
+      "suspensionTravelScale": 0.94,
+      "referenceWidthMetres": 1.81,
+      "referenceLengthMetres": 3.9
     },
     {
       "id": "SUV",
@@ -35,27 +35,10 @@
       "referenceLengthMetres": 4.8
     },
     {
-      "id": "Sports",
-      "modelResource": "AarisVehicles/Models/sedan-sports",
-      "weight": 4,
-      "maxSpeedMetres": 28,
-      "massKg": 1140,
-      "wheelResource": "AarisVehicles/Models/wheel-racing",
-      "authoredModelResource": "AarisVehicles/Authored/1990s-sports-car",
-      "fallbackAuthoredModelResource": "AarisVehicles/Authored/QuaterniusSports",
-      "drivetrain": "RWD",
-      "tyreGripScale": 1.09,
-      "suspensionScale": 1.16,
-      "steeringScale": 1.12,
-      "suspensionTravelScale": 0.84,
-      "referenceWidthMetres": 1.99,
-      "referenceLengthMetres": 4.46
-    },
-    {
       "id": "GT",
       "modelResource": "AarisVehicles/Models/sedan-sports",
       "authoredModelResource": "AarisVehicles/PremiumRoadGT/AarisRoadGT",
-      "weight": 4,
+      "weight": 2,
       "maxSpeedMetres": 27.5,
       "massKg": 1160,
       "wheelResource": "AarisVehicles/Models/wheel-racing",
@@ -67,39 +50,6 @@
       "fallbackAuthoredModelResource": "AarisVehicles/Authored/QuaterniusSports",
       "referenceWidthMetres": 2.08,
       "referenceLengthMetres": 4.48
-    },
-    {
-      "id": "Hatchback",
-      "modelResource": "AarisVehicles/Models/hatchback-sports",
-      "weight": 4,
-      "maxSpeedMetres": 24,
-      "massKg": 1040,
-      "wheelResource": "AarisVehicles/Models/wheel-racing",
-      "authoredModelResource": "AarisVehicles/Authored/1990s-hatchback",
-      "fallbackAuthoredModelResource": "AarisVehicles/Authored/QuaterniusCompact",
-      "drivetrain": "FWD",
-      "tyreGripScale": 1.04,
-      "suspensionScale": 0.97,
-      "steeringScale": 1.08,
-      "suspensionTravelScale": 0.94,
-      "referenceWidthMetres": 1.81,
-      "referenceLengthMetres": 3.9
-    },
-    {
-      "id": "Van",
-      "modelResource": "AarisVehicles/Models/van",
-      "weight": 2,
-      "maxSpeedMetres": 20,
-      "massKg": 1950,
-      "wheelResource": "AarisVehicles/Models/wheel-truck",
-      "authoredModelResource": "AarisVehicles/Authored/1980s-van",
-      "drivetrain": "RWD",
-      "tyreGripScale": 0.91,
-      "suspensionScale": 1.04,
-      "steeringScale": 0.82,
-      "suspensionTravelScale": 1.07,
-      "referenceWidthMetres": 2.05,
-      "referenceLengthMetres": 5.08
     },
     {
       "id": "Utility",
@@ -116,22 +66,6 @@
       "suspensionTravelScale": 1.16,
       "referenceWidthMetres": 2.1,
       "referenceLengthMetres": 5.42
-    },
-    {
-      "id": "Buggy",
-      "modelResource": "AarisVehicles/Models/truck-flat",
-      "weight": 2,
-      "maxSpeedMetres": 25,
-      "massKg": 1130,
-      "wheelResource": "AarisVehicles/Models/wheel-truck",
-      "authoredModelResource": "AarisVehicles/Authored/AarisBuggy",
-      "drivetrain": "AWD",
-      "tyreGripScale": 1.1,
-      "suspensionScale": 0.94,
-      "steeringScale": 1.1,
-      "suspensionTravelScale": 1.24,
-      "referenceWidthMetres": 1.9,
-      "referenceLengthMetres": 3.45
     }
   ]
 }

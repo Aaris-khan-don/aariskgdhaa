@@ -36,23 +36,25 @@ class OriginalBuggyTests(unittest.TestCase):
             guids.append(found.group(1))
         self.assertEqual(len(set(guids)),2)
 
-    def test_catalog_physics_paint_and_urp_clearcoat_contracts(self):
+    def test_inactive_buggy_and_four_style_catalog_contracts(self):
         cars=json.loads((R/"Assets/Resources/AarisVehicles/vehicle_catalog.json").read_text())["vehicles"]
-        # New vehicle types are welcome; protect the original fleet and unique IDs.
-        self.assertGreaterEqual(len(cars), 7)
+        # Preserve the original buggy source art, but only four requested styles spawn.
+        self.assertEqual(len(cars), 4)
         ids = [v["id"] for v in cars]
         self.assertEqual(len(ids), len(set(ids)))
-        buggy=next(v for v in cars if v["id"]=="Buggy")
-        self.assertEqual(buggy["authoredModelResource"],"AarisVehicles/Authored/AarisBuggy")
-        self.assertEqual(buggy["modelResource"],"AarisVehicles/Models/truck-flat")
-        self.assertEqual(buggy["wheelResource"],"AarisVehicles/Models/wheel-truck")
-        self.assertEqual(buggy["drivetrain"],"AWD")
-        self.assertTrue(8<=buggy["maxSpeedMetres"]<=28)
+        self.assertEqual(set(ids), {"Hatchback", "SUV", "GT", "Utility"})
+        for car in cars:
+            for field in ("modelResource", "authoredModelResource", "fallbackAuthoredModelResource"):
+                self.assertNotEqual(car.get(field), "AarisVehicles/Authored/AarisBuggy")
         source=(R/"Assets/AarisWorld/Scripts/AarisVehicleWorld.cs").read_text()
-        for label in ('case "Buggy"','label.Contains("seat")',
+        paint = source.split("private static void PaintVerifiedBodySlots(", 1)[1].split(
+            "private void FallBackToVerifiedModel(", 1)[0]
+        self.assertEqual(re.findall(r'case "([^"]+)":', paint),
+                         ["Hatchback", "SUV", "GT", "Utility"])
+        for label in ('label.Contains("seat")',
                       'label.Contains("aarispaint")',
                       'result.EnableKeyword("_CLEARCOAT");',
-                      'if (material.HasProperty("_ClearCoatMask"))'):
+                      'result.HasProperty("_ClearCoatMask")'):
             self.assertIn(label,source)
         mat=(ART/"AarisCivilianSurface.mat").read_text()
         self.assertIn("  - _CLEARCOAT",mat)

@@ -8,12 +8,21 @@ W=(R/'Assets/AarisWorld/Scripts/AarisVehicleWorld.cs').read_text()
 C=json.loads((R/'Assets/Resources/AarisVehicles/vehicle_catalog.json').read_text())
 class TestHandlingProfiles(unittest.TestCase):
  def test_catalog_and_drivetrain(self):
-  expected={'Sedan':'FWD','SUV':'AWD','Sports':'RWD','GT':'RWD',
-            'Hatchback':'FWD','Van':'RWD','Utility':'AWD',
-            'Buggy':'AWD'}
+  expected={'Hatchback':'FWD','SUV':'AWD','GT':'RWD','Utility':'AWD'}
+  self.assertEqual(len(C['vehicles']),4)
+  # Preserve handling; GT share stays near the original eight-car fleet.
+  tuning_keys=('weight','maxSpeedMetres','massKg','tyreGripScale',
+               'suspensionScale','steeringScale','suspensionTravelScale')
+  tuning={
+   'Hatchback':(4,24,1040,1.04,.97,1.08,.94),
+   'SUV':(5,23.5,1650,.98,1.08,.9,1.1),
+   'GT':(2,27.5,1160,1.08,1.12,1.1,.86),
+   'Utility':(2,21,2050,.94,1.08,.88,1.16),
+  }
   self.assertEqual({v['id'] for v in C['vehicles']},set(expected))
   for v in C['vehicles']:
    self.assertEqual(v['drivetrain'],expected[v['id']])
+   self.assertEqual(tuple(v[k] for k in tuning_keys),tuning[v['id']])
    self.assertTrue(.88<=v['tyreGripScale']<=1.12)
    self.assertTrue(.86<=v['suspensionScale']<=1.18)
    self.assertTrue(.78<=v['steeringScale']<=1.16)
@@ -36,10 +45,13 @@ class TestHandlingProfiles(unittest.TestCase):
  def test_paint_is_only_on_verified_body_panels(self):
   paint=W.split('private static void PaintVerifiedBodySlots(',1)[1].split(
    'private void FallBackToVerifiedModel(',1)[0]
-  for label in ('case "SUV"','case "Sports"','case "Utility"',
-                'if (separatePaint || civilianPaint)',
+  for label in ('case "Hatchback"','case "SUV"','case "GT"','case "Utility"',
+                'bool automotive = UsesAutomotivePaint(material);',
+                'if (!automotive && (!separatePaint || bodyAtlas || civilianPaint)) continue;',
+                'block.SetColor(automotive ? "_AarisPaintColor" : "_BaseColor",',
                 'renderer.GetPropertyBlock(block, slot);',
                 'renderer.SetPropertyBlock(block, slot);'):
    self.assertIn(label,paint)
   self.assertNotIn('renderer.material',paint)
+  self.assertNotIn('new Material(',paint)
 if __name__=='__main__': unittest.main()

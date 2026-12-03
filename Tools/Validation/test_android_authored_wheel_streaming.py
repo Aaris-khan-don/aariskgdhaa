@@ -72,9 +72,12 @@ class AuthoredWheelAsyncRegression(unittest.TestCase):
                       self.prefetch)
 
     def test_original_visual_models_and_limits_retained(self):
-        sedan = next(t for t in CATALOG["vehicles"] if t["id"] == "Sedan")
-        self.assertTrue(sedan["authoredModelResource"])
-        self.assertTrue(sedan["authoredWheelResource"])
+        self.assertEqual([item["id"] for item in CATALOG["vehicles"]],
+                         ["Hatchback", "SUV", "GT", "Utility"])
+        for item in CATALOG["vehicles"]:
+            with self.subTest(vehicle=item["id"]):
+                self.assertTrue(item["authoredModelResource"])
+                self.assertTrue(item["wheelResource"])
         self.assertIn("MaximumNearbyVehicles = 10", SOURCE)
         self.assertIn("LoadRadius = 105f", SOURCE)
         self.assertIn("UnloadRadius = 160f", SOURCE)

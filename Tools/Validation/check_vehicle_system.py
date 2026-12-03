@@ -47,6 +47,7 @@ def test():
     pts=loc["candidates"]
     hubs=[x for x in pts if x["kind"]=="hub"]
     roadside=[x for x in pts if x["kind"]=="roadside"]
+    assert len(pts)==78
     assert len(hubs)==45 and len(roadside)==loc["roadsideCount"]==33
     source_hubs={p["name"]:p for p in source["vehicle_spawns"]}
     for p in hubs:
@@ -69,20 +70,27 @@ def test():
                    for box in source["buildings"])
 
     types=catalog["vehicles"]
-    assert {x["modelResource"].split("/")[-1] for x in types}==set(HASHES)-{
-        "wheel-default","wheel-racing","wheel-truck"}
+    expected_models = {
+        "Hatchback": ("hatchback-sports", "wheel-racing"),
+        "SUV": ("suv", "wheel-default"),
+        "GT": ("sedan-sports", "wheel-racing"),
+        "Utility": ("truck-flat", "wheel-truck"),
+    }
+    assert len(types)==len(expected_models)==4
+    assert {x["id"] for x in types}==set(expected_models)
+    for item in types:
+        model, wheel = expected_models[item["id"]]
+        assert item["modelResource"] == f"AarisVehicles/Models/{model}"
+        assert item["wheelResource"] == f"AarisVehicles/Models/{wheel}"
     assert {x["wheelResource"].split("/")[-1] for x in types}=={
         "wheel-default","wheel-racing","wheel-truck"}
     assert all(8<=x["maxSpeedMetres"]<=28 and 800<x["massKg"]<2400
                and x["weight"]>0 for x in types)
-    # The new sedan art replaces one catalog presentation, keeping the
-    # existing FBX pair available as a unit if its authored import fails.
-    sedan = next(x for x in types if x["id"] == "Sedan")
-    assert sedan["modelResource"] == "AarisVehicles/Models/sedan"
-    assert sedan["wheelResource"] == "AarisVehicles/Models/wheel-default"
-    for key, mesh, maximum in (("authoredModelResource", "AarisCivilSedan", 1700),
-                               ("authoredWheelResource", "AarisCivilWheel", 300)):
-        prefab = ROOT / "Assets/Resources" / (sedan[key] + ".prefab")
+    # Keep inactive original Sedan source geometry/provenance checks independent
+    # of the active four-style roster; no source or fallback assets are deleted.
+    for prefab_name, mesh, maximum in (("CivilianSedan", "AarisCivilSedan", 1700),
+                                      ("CivilianWheel", "AarisCivilWheel", 300)):
+        prefab = RES / "Authored" / (prefab_name + ".prefab")
         assert prefab.is_file() and prefab.with_suffix(".prefab.meta").is_file()
         path = RES / "Authored" / (mesh + ".obj")
         lines = path.read_text().splitlines()
@@ -93,17 +101,16 @@ def test():
         png = (RES / "Authored" / (texture + ".png")).read_bytes()
         assert int.from_bytes(png[16:20], "big") == int.from_bytes(png[20:24], "big") == 128
     authored_by_type = {
-        "SUV":"1990s-suv",
-        "Sports":"1990s-sports-car",
         "Hatchback":"1990s-hatchback",
-        "Van":"1980s-van",
+        "SUV":"1990s-suv",
         "Utility":"1990s-pickup-truck",
     }
     for vehicle_id, slug in authored_by_type.items():
         item = next(x for x in types if x["id"] == vehicle_id)
         assert item["authoredModelResource"] == f"AarisVehicles/Authored/{slug}"
+    # Preserve integrity checks for all licensed source art, including inactive types.
+    for slug, (expected, size) in AUTHORED.items():
         body = RES / "Authored" / f"{slug}.fbx"
-        expected, size = AUTHORED[slug]
         assert body.is_file() and body.stat().st_size == size, ("authored FBX missing", slug)
         assert hashlib.sha256(body.read_bytes()).hexdigest() == expected, ("authored FBX changed", slug)
         assert body.read_bytes().startswith(b"Kaydara FBX Binary"), slug
@@ -112,19 +119,18 @@ def test():
     assert "CC0-1.0" in source_note and "never downloaded at game runtime" in source_note
     for slug, (expected, _) in AUTHORED.items():
         assert slug in source_note and expected in source_note
-    # Three real-proportion CC0 Quaternius bodies replace the stylized
-    # legacy presentation while retaining the existing WheelCollider/wheel art.
-    realistic = {
-        "SUV": ("AarisVehicles/Authored/QuaterniusSUV", "QuaterniusSUV", 1000,
-                (2.111102, 1.527851, 4.209349)),
-        "Sports": ("AarisVehicles/Authored/QuaterniusSports", "QuaterniusSports", 900,
-                   (1.804519, 1.155404, 3.968707)),
-        "Hatchback": ("AarisVehicles/Authored/QuaterniusCompact", "QuaterniusCompact", 900,
-                      (1.638448, 1.145616, 3.309623)),
-    }
-    for vehicle_id, (resource, mesh, max_faces, expected_size) in realistic.items():
+    # Every retained authored fallback remains independently addressable.
+    for vehicle_id, mesh in (("Hatchback", "QuaterniusCompact"),
+                             ("SUV", "QuaterniusSUV"), ("GT", "QuaterniusSports")):
         item = next(x for x in types if x["id"] == vehicle_id)
-        assert item["fallbackAuthoredModelResource"] == resource
+        assert item["fallbackAuthoredModelResource"] == f"AarisVehicles/Authored/{mesh}"
+    # Retain geometry, bounds and provenance coverage for every licensed source body.
+    realistic = {
+        "QuaterniusSUV": (1000, (2.111102, 1.527851, 4.209349)),
+        "QuaterniusSports": (900, (1.804519, 1.155404, 3.968707)),
+        "QuaterniusCompact": (900, (1.638448, 1.145616, 3.309623)),
+    }
+    for mesh, (max_faces, expected_size) in realistic.items():
         path = RES / "Authored" / (mesh + ".obj")
         assert path.is_file() and path.with_suffix(".obj.meta").is_file()
         lines = path.read_text().splitlines()
@@ -140,7 +146,7 @@ def test():
         maxs = [max(v[i] for v in vertices) for i in range(3)]
         size = (maxs[0]-mins[0], maxs[1]-mins[1], maxs[2]-mins[2])
         assert all(abs(a-b) < 0.005 for a,b in zip(size, expected_size)), (
-            vehicle_id, size)
+            mesh, size)
         mtl = RES / "Authored" / (mesh + ".mtl")
         assert mtl.is_file() and mtl.with_suffix(".mtl.meta").is_file()
     provenance = (ROOT / "Docs/ASSET_PROVENANCE_QUATERNIUS_CARS.md").read_text()
@@ -655,7 +661,7 @@ def test():
         assert len(seen)>=14
         assert 40<=len(selected)<=44,(seed,len(selected))
     print("PASS: 45 real garages +33 authored roadside points, 14 500m sectors, "
-          "300 balanced 44-car plans, 6 real car + 3 real wheel FBX models, "
+          "300 balanced 44-car plans, 4 active styles with verified source meshes and 3 wheel FBXs, "
           "WheelCollider physics, safe enter/exit and 4-arrow mobile UX.")
     print("NOT TESTED: Unity Editor FBX import, in-game car handling, Android rendering/FPS.")
 

@@ -62,42 +62,39 @@ class VehicleVisualFidelity(unittest.TestCase):
         self.assertIn("renderer.sharedMaterial = material;", renderer)
         self.assertIn("mesh.CombineMeshes(parts, true, true);", renderer)
         self.assertIn("owner.Track(mesh);", renderer)
-        for forbidden in ("CreatePrimitive(", "Collider", "new Mesh(", "new Material("):
+        self.assertEqual(renderer.count("new Mesh"), 1)
+        for forbidden in ("CreatePrimitive(", "Collider", "new Material("):
             self.assertNotIn(forbidden, renderer)
         self.assertIn("sharedLampLensMesh = BuildLampLensMesh();", WORLD)
         self.assertIn("if (sharedLampLensMesh != null) Destroy(sharedLampLensMesh);", WORLD)
 
-    def test_lamp_clusters_scale_to_six_body_types_and_no_shadow(self):
+    def test_authored_lamp_profiles_use_body_bounds_and_keep_group_budget(self):
         cfg = MOTOR.split("public void ConfigureExteriorLights(", 1)[1].split(
             "private void EnsureRoadHeadlight()", 1)[0]
-        for piece in (
-            "float halfTrack = Mathf.Clamp(width * .385f, .48f, .84f)",
-            "fittedBounds.max.z + .017f",
-            "fittedBounds.min.z - .017f",
-            "lampWidth * 1.20f",
-            "lampHeight * 1.32f",
-            "Headlight and Taillight Bezels",
-            "Beveled Headlamp", "Beveled Brake Lamp",
-            "Recessed Reverse Lamp"
-        ):
+        for piece in ("bool measuredAtlas = authoredLampGeometry &&",
+                      'measuredAtlas && VehicleId == "Hatchback"',
+                      'measuredAtlas && VehicleId == "SUV"',
+                      'measuredAtlas && VehicleId == "Utility"',
+                      "float centreX = fittedBounds.center.x;",
+                      "fittedBounds.min.y + height * frontFraction",
+                      "fittedBounds.min.y + height * rearFraction",
+                      "fittedBounds.max.z - length * frontInset + .005f",
+                      "fittedBounds.min.z + length * rearInset - rearFaceClearance",
+                      "float rearFaceClearance = measuredAtlas && !singleRearBar ? .002f : .005f;",
+                      "var rear = new CombineInstance[singleRearBar ? 1 : 2];",
+                      "new Vector3(centreX, backY, backZ), rearSize, backward",
+                      "reverseY = backY - rearSize.y * .28f;",
+                      "reverseZ = backZ - .002f;",
+                      "Headlight and Taillight Bezels", "Beveled Headlamp",
+                      "Beveled Brake Lamp", "Recessed Reverse Lamp"):
             self.assertIn(piece, cfg)
+        self.assertEqual(cfg.count("CreateLampGroup(owner,"), 4)
         self.assertEqual(cfg.count("AddComponent<Light>()"), 0)
         lazy = MOTOR.split("private void EnsureRoadHeadlight()", 1)[1].split(
             "private void RefreshExteriorLights()", 1)[0]
         self.assertIn("LightShadows.None", lazy)
         self.assertEqual(lazy.count("AddComponent<Light>()"), 1)
         self.assertIn("roadHeadlight.enabled = false;", lazy)
-        for width, height, length in (
-            (1.8, 1.5, 4.1), (1.9, 1.2, 4.4), (2.05, 1.93, 4.9),
-            (1.9, 1.9, 4.7), (2.0, 1.9, 5.3), (1.85, 1.35, 4.2)
-        ):
-            half_track = min(.84, max(.48, width * .385))
-            lamp_w = min(.39, max(.26, width * .174))
-            lamp_h = min(.17, max(.10, height * .097))
-            self.assertGreater(half_track - lamp_w * .5, 0)
-            self.assertLess(half_track + lamp_w * .6, width * .5 + .1)
-            self.assertGreater(lamp_h, .09)
-            self.assertGreater(length, 3.5)
 
     def test_suv_spare_wheel_does_not_move_rear_lamps_into_air(self):
         helper = WORLD.split("private static bool TryGetAuthoredLampBodyBounds(", 1)[1].split(
@@ -126,16 +123,17 @@ class VehicleVisualFidelity(unittest.TestCase):
         self.assertIn('label.IndexOf("body_pbr"', method)
         self.assertIn('label.IndexOf("AarisPaint"', method)
         self.assertIn('label.IndexOf("AarisCivilianSurface"', method)
-        self.assertIn("if (!separate && !atlas && !sedan) continue;", method)
+        self.assertIn("if (!automotive && (!separate || atlas || sedan)) continue;", method)
         self.assertIn("Color fresh = AarisVehicleWorld.SelectPaintTint(", method)
         helper = WORLD.split("internal static Color SelectPaintTint(", 1)[1].split(
             "private static void PaintVerifiedBodySlots(", 1)[0]
         self.assertIn('material.GetColor("_BaseColor")', helper)
-        self.assertIn("original.r * paintFactor.r", helper)
+        self.assertIn("if (bodyAtlas || civilianPaint) return original;", helper)
+        self.assertIn("if (UsesAutomotivePaint(material))", helper)
         self.assertIn("fresh = fresh, atlas = atlas", method)
         self.assertIn("entry.atlas ? .73f : .52f", method)
         self.assertIn('entry.renderer.GetPropertyBlock(bodyPaintBlock, entry.index);', method)
-        self.assertIn('bodyPaintBlock.SetColor("_BaseColor", worn);', method)
+        self.assertIn('bodyPaintBlock.SetColor(entry.automotive ? "_AarisPaintColor" : "_BaseColor", worn);', method)
         self.assertIn("entry.renderer.SetPropertyBlock(bodyPaintBlock, entry.index);", method)
         self.assertIn("Mathf.Abs(lastBodyWear - damage01) < .015f", method)
         self.assertNotIn("renderer.material", method)

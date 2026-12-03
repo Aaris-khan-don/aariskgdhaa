@@ -30,17 +30,21 @@ def method(signature):
 
 WRAPPER = method("private void SetupMaterials()")
 BUILDER = method("private System.Collections.IEnumerator BuildMaterialsAcrossFrames(bool stagger)")
+PAINT = method("private static void SetBikePaintColour(Material material, Color tone)")
 HARNESS = """using System;
+using System.Collections.Generic;
 namespace Aaris.MapReview
 {
     internal sealed class Shader
     {
         internal static bool subjectSupported = true;
+        internal static bool automotiveSupported = true;
         internal bool isSupported;
         internal string name;
         public static Shader Find(string name)
         {
-            bool supported = name != "Aaris/Mobile Subject Lit" || subjectSupported;
+            bool supported = name == "Aaris/Mobile Subject Lit" ? subjectSupported :
+                name == "Aaris/Mobile Automotive Lit" ? automotiveSupported : true;
             return new Shader { name = name, isSupported = supported };
         }
     }
@@ -55,6 +59,7 @@ namespace Aaris.MapReview
         public float r, g, b;
         public Color(float red, float green, float blue)
         { r = red; g = green; b = blue; }
+        public static Color white { get { return new Color(1f,1f,1f); } }
         public static Color operator *(Color c, float scale)
         { return new Color(c.r * scale, c.g * scale, c.b * scale); }
     }
@@ -65,12 +70,21 @@ namespace Aaris.MapReview
         public string name;
         public bool enableInstancing;
         public Shader shader;
+        internal readonly Dictionary<string,Color> colors = new Dictionary<string,Color>();
+        internal readonly HashSet<string> keywords = new HashSet<string>();
         public Material(Shader shader) { this.shader = shader; created++; }
-        public Material(Material original) { shader = original.shader; created++; }
-        public void SetColor(string key, Color value) { }
+        public Material(Material original)
+        {
+            shader = original.shader; created++;
+            foreach (var item in original.colors) colors[item.Key] = item.Value;
+            keywords.UnionWith(original.keywords);
+        }
+        public void SetColor(string key, Color value) { colors[key] = value; }
         public void SetFloat(string key, float value) { }
-        public bool HasProperty(string key) { return true; }
-        public void EnableKeyword(string name) { }
+        public bool HasProperty(string key)
+        { return !key.StartsWith("_Aaris") || shader.name == "Aaris/Mobile Automotive Lit"; }
+        public void EnableKeyword(string name) { keywords.Add(name); }
+        public void DisableKeyword(string name) { keywords.Remove(name); }
     }
 
     internal static class AarisMobileStreamingFrameGate
@@ -91,6 +105,8 @@ namespace Aaris.MapReview
         __WRAPPER__
 
         __BUILDER__
+
+        __PAINT__
 
         public static void Main()
         {
@@ -131,10 +147,37 @@ namespace Aaris.MapReview
                 throw new Exception("Original paint slot alias changed");
             for (int i = 0; i < bike.surfaces.Length; i++)
             {
-                bool coated = i == 0 || i == 2;
-                if ((bike.surfaces[i].shader.name == "Aaris/Mobile Subject Lit") != coated)
+                string expectedShader = i == 0 ? "Aaris/Mobile Automotive Lit" :
+                    (i == 2 || i == 5) ? "Aaris/Mobile Subject Lit" : "Universal Render Pipeline/Lit";
+                if (bike.surfaces[i].shader.name != expectedShader)
                     throw new Exception("Incorrect subject finish for slot " + i);
+                if (bike.surfaces[i].keywords.Contains("_AARIS_AUTOMOTIVE_FINISH") != (i == 0))
+                    throw new Exception("Automotive finish leaked to a non-paint surface");
+                if (bike.surfaces[i].keywords.Contains("_EMISSION") != (i == 6))
+                    throw new Exception("Parked emission must be limited to the rear lens");
+                if (bike.surfaces[i].keywords.Contains("_CLEARCOAT"))
+                    throw new Exception("Undeclared legacy coat keyword retained");
             }
+            for (int i = 0; i < bike.paintVariants.Length; i++)
+            {
+                Color baseTone = bike.paintVariants[i].colors["_BaseColor"];
+                if (baseTone.r != 1f || baseTone.g != 1f || baseTone.b != 1f)
+                    throw new Exception("Dedicated pigment was multiplied by a second tint");
+                if (!bike.paintVariants[i].keywords.Contains("_AARIS_AUTOMOTIVE_FINISH"))
+                    throw new Exception("Paint clone lost its shared finish variant");
+            }
+            if (Math.Abs(bike.paintVariants[1].colors["_AarisPaintColor"].r - .23f) > .00001f)
+                throw new Exception("Paint clone was not assigned its selected pigment");
+            Shader.automotiveSupported = false;
+            var paintFallback = new BikeBuildFixture();
+            paintFallback.SetupMaterials();
+            if (paintFallback.surfaces[0].shader.name != "Universal Render Pipeline/Lit" ||
+                paintFallback.surfaces[2].shader.name != "Aaris/Mobile Subject Lit" ||
+                paintFallback.surfaces[5].shader.name != "Aaris/Mobile Subject Lit")
+                throw new Exception("Paint fallback incorrectly changed the alloy or headlamp shader");
+            if (Math.Abs(paintFallback.paintVariants[1].colors["_BaseColor"].r - .23f) > .00001f ||
+                paintFallback.paintVariants[1].colors.ContainsKey("_AarisPaintColor"))
+                throw new Exception("Ordinary Lit fallback lost its visible selected color");
             Shader.subjectSupported = false;
             var fallback = new BikeBuildFixture();
             fallback.SetupMaterials();
@@ -145,7 +188,7 @@ namespace Aaris.MapReview
         }
     }
 }
-""".replace("__WRAPPER__", WRAPPER).replace("__BUILDER__", BUILDER)
+""".replace("__WRAPPER__", WRAPPER).replace("__BUILDER__", BUILDER).replace("__PAINT__", PAINT)
 
 
 def main():

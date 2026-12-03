@@ -2,6 +2,7 @@
 """Offline automotive polish regression; not proof of a Unity render or drive."""
 import json
 import math
+import re
 import unittest
 from pathlib import Path
 
@@ -9,16 +10,18 @@ ROOT = Path(__file__).resolve().parents[2]
 WORLD = (ROOT / "Assets/AarisWorld/Scripts/AarisVehicleWorld.cs").read_text()
 MOTOR = (ROOT / "Assets/AarisWorld/Scripts/AarisVehicleMotor.cs").read_text()
 SESSION = (ROOT / "Assets/AarisWorld/Scripts/AarisVehicleSession.cs").read_text()
+AUTOMOTIVE_INPUT = (ROOT / "Assets/Resources/AarisAutomotiveInput.hlsl").read_text()
 CATALOG = json.loads((ROOT / "Assets/Resources/AarisVehicles/vehicle_catalog.json").read_text())
 
 
 class AutomotiveRefinement(unittest.TestCase):
     def test_catalog_has_distinct_stroke_profiles_and_safe_bounds(self):
         ride = {v["id"]: v["suspensionTravelScale"] for v in CATALOG["vehicles"]}
-        self.assertEqual(len(ride), 8)
-        self.assertLess(ride["Sports"], ride["Sedan"])
-        self.assertGreater(ride["SUV"], ride["Sedan"])
-        self.assertGreater(ride["Buggy"], ride["SUV"])
+        self.assertEqual(len(CATALOG["vehicles"]), 4)
+        self.assertEqual(set(ride), {"Hatchback", "SUV", "GT", "Utility"})
+        self.assertLess(ride["GT"], ride["Hatchback"])
+        self.assertGreater(ride["SUV"], ride["Hatchback"])
+        self.assertGreater(ride["Utility"], ride["SUV"])
         self.assertLessEqual(max(ride.values()), 1.25)
         for factor in ride.values():
             stroke = min(.31, max(.18, .24 * factor))
@@ -78,19 +81,27 @@ class AutomotiveRefinement(unittest.TestCase):
     def test_shared_pbr_textures_no_per_frame_allocations(self):
         method = WORLD.split("private Material AuthoredUrpMaterial(", 1)[1].split(
             "private void ApplyAuthoredMaterials(", 1)[0]
+        masks = WORLD.split("private static bool TryGetAuthoredPaintMask(", 1)[1].split(
+            "private static bool ConfigureAutomotivePaint(", 1)[0]
+        self.assertIn("authoredMaterialCache.TryGetValue(source, out Material cached)", method)
         self.assertIn("authoredMaterialCache[source] = polished;", method)
         self.assertIn("new Material(source)", method)
-        self.assertIn("sourceLabel.Contains(\"body_pbr\")", method)
-        self.assertIn("sourceLabel.Contains(\"aarisglass\")", method)
-        self.assertIn("sourceLabel.Contains(\"aarispaint\")", method)
-        self.assertIn("polished.EnableKeyword(\"_CLEARCOAT\")", method)
-        self.assertIn("if (!dedicatedPaint && !mixedBodyAtlas && !separateGlass)", method)
+        self.assertIn("ConfigureAutomotivePaint(polished, maskMode, referenceLuma)", method)
+        self.assertIn("ConfigureOpaqueVehicleGlass(polished)", method)
+        self.assertIn('sourceLabel.Contains("glass") || sourceLabel.Contains("window")', method)
+        self.assertIn('if (!paint && !separateGlass && !tyre && !rim && !trim) return source;', method)
+        self.assertEqual(set(re.findall(r'Contains\("([^"\n]+_body_pbr)"\)', masks)),
+            {'1990s-hatchback_body_pbr','1990s-suv_body_pbr','1990s-pickup-truck_body_pbr'})
+        self.assertIn('if (label.Contains("aarispaint")) return true;', masks)
+        self.assertIn('source.GetTexture("_MetallicGlossMap") != null', masks)
+        self.assertIn('source.IsKeywordEnabled("_METALLICSPECGLOSSMAP")', masks)
+        self.assertIn('mode = 2f;', masks)
         self.assertNotIn("renderer.material", method)
         for src in ("_BaseMap", "_BumpMap", "_MetallicGlossMap"):
             self.assertIn(src, method)
         self.assertIn("foreach (Material converted in authoredMaterialCache.Values)", WORLD)
-        self.assertIn("paletteMaterial.SetFloat(\"_Metallic\", .24f);", WORLD)
-        self.assertIn("wheelPaletteMaterial.SetFloat(\"_Smoothness\", .18f);", WORLD)
+        self.assertIn('paletteMaterial.SetFloat("_Metallic", .24f);', WORLD)
+        self.assertIn('wheelPaletteMaterial.SetFloat("_Smoothness", .18f);', WORLD)
 
     def test_service_brakes_match_direction_not_lateral_speed(self):
         apply = MOTOR.split("private void ApplyWheelForces(", 1)[1].split(
@@ -113,56 +124,57 @@ class AutomotiveRefinement(unittest.TestCase):
                 self.assertAlmostEqual(sum(brake * b for b in biases), 4 * brake)
         self.assertIn("appliedServiceBrakeDirection = 0;", MOTOR)
 
-    def test_paint_keeps_imported_surface_tone_and_clearcoat_keyword(self):
-        method = WORLD.split("private Material AuthoredUrpMaterial(", 1)[1].split(
-            "private void ApplyAuthoredMaterials(", 1)[0]
+    def test_paint_uses_verified_mask_without_recolouring_other_atlas_surfaces(self):
+        configure = WORLD.split("private static bool ConfigureAutomotivePaint(", 1)[1].split(
+            "private static void ConfigureOpaqueVehicleGlass(", 1)[0]
         body = WORLD.split("private static void PaintVerifiedBodySlots(", 1)[1].split(
             "private void FallBackToVerifiedModel(", 1)[0]
-        build = WORLD.split("private bool Build(", 1)[1].split(
-            "private void Update()", 1)[0]
-        self.assertIn('sourceLabel.Contains("aarisciviliansurface")', method)
-        self.assertIn('polished.EnableKeyword("_CLEARCOAT")', method)
+        build = WORLD.split("private bool Build(", 1)[1].split("private void Update()", 1)[0]
         self.assertIn("record.type.preserveAuthoredUrpMaterials)", build)
         self.assertIn("ApplyAuthoredMaterials(renderers);", build)
-        helper = WORLD.split("internal static Color SelectPaintTint(", 1)[1].split(
-            "private static void PaintVerifiedBodySlots(", 1)[0]
-        self.assertIn("Color tint = SelectPaintTint(", body)
-        self.assertIn('material.GetColor("_BaseColor")', helper)
-        for field in ("original.r * paintFactor.r",
-                      "original.g * paintFactor.g",
-                      "original.b * paintFactor.b",
-                      "original.a"):
-            self.assertIn(field, helper)
+        self.assertIn('AarisShaderCache.Find("Aaris/Mobile Automotive Lit")', configure)
+        self.assertIn('material.EnableKeyword("_AARIS_AUTOMOTIVE_FINISH")', configure)
+        self.assertIn('material.DisableKeyword("_CLEARCOAT")', configure)
+        self.assertIn('material.DisableKeyword("_CLEARCOATMAP")', configure)
+        self.assertIn('material.SetFloat("_AarisPaintMaskMode", maskMode)', configure)
+        self.assertIn('if (!automotive && (!separatePaint || bodyAtlas || civilianPaint)) continue;', body)
+        self.assertIn('block.SetColor(automotive ? "_AarisPaintColor" : "_BaseColor",', body)
+        mask = AUTOMOTIVE_INPUT.split('half AarisAutomotivePaintMask(',1)[1].split(
+            'inline void InitializeAarisAutomotiveSurfaceData(',1)[0]
+        self.assertIn('metallicSample.g', mask)
+        self.assertNotIn('SAMPLE_TEXTURE2D', mask)
+        self.assertIn('paintMask = AarisAutomotivePaintMask(uv, specGloss);', AUTOMOTIVE_INPUT)
+        for field, original, paint in (('albedo','outSurfaceData.albedo','pigment'),
+                                      ('metallic','outSurfaceData.metallic','saturate(_AarisPaintMetallic)'),
+                                      ('smoothness','outSurfaceData.smoothness','saturate(_AarisPaintSmoothness)')):
+            self.assertIn(f'outSurfaceData.{field} = lerp({original}, {paint}, paintMask);', AUTOMOTIVE_INPUT)
         self.assertNotIn("new Material(", body)
         self.assertNotIn("renderer.material", body)
 
-    def test_body_wear_retains_original_pbr_paint_at_zero_damage(self):
+    def test_body_wear_retains_spawn_paint_and_indexed_property_overrides(self):
         wear = MOTOR.split("public void ConfigureBodyWear(", 1)[1].split(
             "public void ConfigureRearTyreTraces(", 1)[0]
-        world = WORLD.split("private static void PaintVerifiedBodySlots(", 1)[1].split(
+        spawn = WORLD.split("private static void PaintVerifiedBodySlots(", 1)[1].split(
             "private void FallBackToVerifiedModel(", 1)[0]
-        self.assertIn("Color fresh = AarisVehicleWorld.SelectPaintTint(", wear)
-        self.assertIn("Color tint = SelectPaintTint(", world)
         helper = WORLD.split("internal static Color SelectPaintTint(", 1)[1].split(
             "private static void PaintVerifiedBodySlots(", 1)[0]
-        self.assertIn('material.GetColor("_BaseColor")', helper)
-        for term in ("original.r * paintFactor.r",
-                     "original.g * paintFactor.g",
-                     "original.b * paintFactor.b", "original.a"):
-            self.assertIn(term, helper)
+        self.assertIn("Color fresh = AarisVehicleWorld.SelectPaintTint(", wear)
+        self.assertIn("SelectPaintTint(material, paint, bodyAtlas, civilianPaint)", spawn)
+        self.assertIn('if (UsesAutomotivePaint(material))', helper)
+        self.assertIn('if (bodyAtlas || civilianPaint) return original;', helper)
         self.assertIn("? paint : Color.Lerp(original, paint, .85f)", helper)
-        self.assertIn("fresh = fresh, atlas = atlas", wear)
-        self.assertNotIn("fresh = tint", wear)
+        self.assertIn("fresh = fresh, atlas = atlas, civilian = sedan, automotive = automotive", wear)
+        self.assertIn("if (!automotive && (!separate || atlas || sedan)) continue;", wear)
+        # Zero damage starts at the shared spawn swatch; wear changes the paint
+        # property only and merges the existing indexed metallic/coat overrides.
+        self.assertIn("float fade = Mathf.Clamp01(damage01 / .85f);", wear)
+        self.assertIn("float darkness = Mathf.Lerp(1f,", wear)
+        self.assertIn("Color fresh = entry.fresh;", wear)
+        self.assertIn("fresh.g * darkness, fresh.b * darkness, fresh.a", wear)
         self.assertIn("entry.renderer.GetPropertyBlock(bodyPaintBlock, entry.index)", wear)
-        self.assertIn('bodyPaintBlock.SetColor("_BaseColor", worn)', wear)
-        # The zero-damage wear pass must produce the spawn tint exactly.
-        for base in ((.12, .24, .45, .5), (.70, .64, .60, 1)):
-            for paint in ((.4, .8, .3), (.95, .2, .1)):
-                for coverage in (.3, .45):
-                    tint = [1 - coverage + coverage * c for c in paint]
-                    fresh = [base[i] * tint[i] for i in range(3)] + [base[3]]
-                    self.assertNotAlmostEqual(fresh[0], tint[0])
-                    self.assertEqual(fresh[3], base[3])
+        self.assertIn('bodyPaintBlock.SetColor(entry.automotive ? "_AarisPaintColor" : "_BaseColor", worn)', wear)
+        self.assertIn("entry.renderer.SetPropertyBlock(bodyPaintBlock, entry.index)", wear)
+        self.assertNotIn('entry.material.Set', wear)
         self.assertNotIn("new Material(", wear)
 
     def test_grounded_aero_load_is_mass_bounded_without_duplicate_queries(self):

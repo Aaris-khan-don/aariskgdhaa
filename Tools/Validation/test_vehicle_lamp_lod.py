@@ -15,15 +15,24 @@ def hidden_at(distance, previously_hidden, occupied=False):
 
 
 class VehicleLampLod(unittest.TestCase):
-    def test_four_exact_lamp_groups_use_one_lod_mount(self):
+    def test_bounded_lamp_groups_use_one_lod_mount(self):
         method = MOTOR.split("public void ConfigureExteriorLights(", 1)[1].split(
             "private void UpdateLampDetailLod()", 1)[0]
         self.assertIn('lampDetailRoot = new GameObject("Mobile Vehicle Lamp Detail");', method)
         self.assertIn("lampDetailRoot.transform.SetParent(lampChassis, false);", method)
         self.assertEqual(method.count("CreateLampGroup(owner,"), 4)
         self.assertIn("lampDetailRoot.AddComponent<AarisOwnedMeshCleanup>();", method)
-        for group, length in (("bezel", 4), ("front", 2), ("rear", 2), ("reverse", 2)):
+        for group, length in (("bezel", 4), ("front", 2), ("reverse", 2)):
             self.assertIn(f"var {group} = new CombineInstance[{length}];", method)
+        self.assertIn("var rear = new CombineInstance[singleRearBar ? 1 : 2];", method)
+        self.assertIn("if (!authoredLampGeometry)", method)
+        refresh = MOTOR.split("private void RefreshExteriorLights()", 1)[1]
+        self.assertIn("SetHeadlampSurface(driving);", refresh)
+        surface = MOTOR.split("private void SetHeadlampSurface(bool active)", 1)[1].split(
+            "private static CombineInstance LampPart(", 1)[0]
+        self.assertIn("frontLamps.enabled = !authoredLampGeometry || active;", surface)
+        self.assertIn("frontLamps.enabled = false;", surface)
+        self.assertIn("rearLamps.enabled = !authoredLampGeometry || braking;", refresh)
         self.assertIn("lastLampState = -1;", method)
         refresh = MOTOR.split("private void RefreshExteriorLights()", 1)[1]
         self.assertIn("reversingLamps.enabled = reversing;", refresh)
@@ -52,7 +61,7 @@ class VehicleLampLod(unittest.TestCase):
                         late.index("if (parkedSleeping && sleepingWheelPoseCurrent"))
         setup = WORLD.split("private bool Build(", 1)[1].split(
             "private void Update()", 1)[0]
-        self.assertIn("reverseLampMaterial, sharedLampLensMesh, lampBezelMaterial,\n                player);", setup)
+        self.assertIn("reverseLampMaterial, sharedLampLensMesh, lampBezelMaterial,\n                player, record.type.useEmbeddedAuthoredWheels);", setup)
         lod = MOTOR.split("private void UpdateLampDetailLod()", 1)[1].split(
             "private void EnsureRoadHeadlight()", 1)[0]
         self.assertNotIn("WheelCollider", lod)

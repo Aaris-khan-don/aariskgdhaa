@@ -49,6 +49,7 @@ namespace Aaris.MapReview
         {
             "Universal Render Pipeline/Lit",
             "Aaris/Mobile Subject Lit",
+            "Aaris/Mobile Automotive Lit",
             "Universal Render Pipeline/Simple Lit",
             "Universal Render Pipeline/Terrain/Lit",
             "Universal Render Pipeline/Unlit",

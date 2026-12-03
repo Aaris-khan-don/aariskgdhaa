@@ -701,14 +701,15 @@ namespace Aaris.MapReview
 
             headlampGlassMaterial = CreateLampMaterial(shader, "Headlamp Glass",
                 new Color(.53f, .63f, .70f), Color.black);
+            // Bounded emitters retain lens shading in LDR without bloom.
             headlampOnMaterial = CreateLampMaterial(shader, "Active Headlights",
-                new Color(1f, .94f, .75f), new Color(1.8f, 1.65f, 1.25f));
+                new Color(.62f, .70f, .78f), new Color(.52f, .58f, .66f));
             taillampGlassMaterial = CreateLampMaterial(shader, "Rear Red Lenses",
                 new Color(.42f, .028f, .024f), Color.black);
             brakeLampMaterial = CreateLampMaterial(shader, "Active Brake Lamps",
-                new Color(1f, .065f, .045f), new Color(2.2f, .06f, .025f));
+                new Color(.48f, .025f, .032f), new Color(.65f, .02f, .012f));
             reverseLampMaterial = CreateLampMaterial(shader, "Reverse Lamps",
-                new Color(.90f, .97f, 1f), new Color(1.7f, 1.85f, 2f));
+                new Color(.62f, .70f, .78f), new Color(.60f, .68f, .76f));
             sharedLampLensMesh = BuildLampLensMesh();
             lampBezelMaterial = CreateLampMaterial(shader, "Lamp Dark Bezels",
                 new Color(.035f, .045f, .052f), Color.black);
@@ -1050,9 +1051,88 @@ namespace Aaris.MapReview
             }
         }
 
+
+        internal static bool UsesAutomotivePaint(Material material)
+        {
+            return material != null && material.shader != null &&
+                material.shader.name == "Aaris/Mobile Automotive Lit" &&
+                material.HasProperty("_AarisPaintColor") &&
+                material.IsKeywordEnabled("_AARIS_AUTOMOTIVE_FINISH");
+        }
+
+        private static bool TryGetAuthoredPaintMask(Material source,
+            out float mode, out float referenceLuma)
+        {
+            mode = 0f; referenceLuma = 1f;
+            string label = source.name.ToLowerInvariant();
+            if (label.Contains("aarispaint")) return true;
+            // Exact verified body atlases only. G is linear paint coverage;
+            // original metallic R, unused B and smoothness A stay unchanged.
+            if (label.Contains("1990s-hatchback_body_pbr")) referenceLuma = .40400490f;
+            else if (label.Contains("1990s-suv_body_pbr")) referenceLuma = .47602960f;
+            else if (label.Contains("1990s-pickup-truck_body_pbr")) referenceLuma = .51550294f;
+            else return false;
+            mode = 2f;
+            return source.HasProperty("_MetallicGlossMap") &&
+                source.GetTexture("_MetallicGlossMap") != null &&
+                source.IsKeywordEnabled("_METALLICSPECGLOSSMAP");
+        }
+
+        private static bool ConfigureAutomotivePaint(Material material,
+            float maskMode, float referenceLuma)
+        {
+            Shader shader = AarisShaderCache.Find("Aaris/Mobile Automotive Lit");
+            if (shader == null || !shader.isSupported) return false;
+            string[] keywords = material.shaderKeywords;
+            material.shader = shader;
+            material.shaderKeywords = keywords;
+            material.DisableKeyword("_CLEARCOAT");
+            material.DisableKeyword("_CLEARCOATMAP");
+            material.DisableKeyword("_SPECULAR_SETUP");
+            material.SetFloat("_WorkflowMode", 1f);
+            material.EnableKeyword("_AARIS_AUTOMOTIVE_FINISH");
+            material.SetFloat("_AarisAutomotiveFinish", 1f);
+            material.SetFloat("_AarisPaintMaskMode", maskMode);
+            material.SetFloat("_AarisPaintReferenceLuma", referenceLuma);
+            material.SetColor("_AarisPaintColor", Color.white);
+            material.SetFloat("_AarisPaintMetallic", .26f);
+            material.SetFloat("_AarisPaintSmoothness", .68f);
+            material.SetFloat("_AarisReflectionStrength", .65f);
+            material.SetFloat("_AarisSpecularAA", .25f);
+            material.SetFloat("_ClearCoatMask", .42f);
+            material.SetFloat("_ClearCoatSmoothness", .84f);
+            return true;
+        }
+
+        private static void ConfigureOpaqueVehicleGlass(Material material)
+        {
+            UseSubjectReflections(material);
+            material.SetColor("_BaseColor", new Color(.035f, .055f, .072f, 1f));
+            material.SetFloat("_Metallic", .02f);
+            material.SetFloat("_Smoothness", .78f);
+            material.SetFloat("_Surface", 0f);
+            material.SetFloat("_Blend", 0f);
+            material.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
+            material.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.Zero);
+            material.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+            material.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.Zero);
+            material.SetFloat("_ZWrite", 1f);
+            material.SetFloat("_AlphaClip", 0f);
+            material.SetFloat("_AlphaToMask", 0f);
+            material.SetOverrideTag("RenderType", "Opaque");
+            material.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            material.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            material.DisableKeyword("_ALPHAMODULATE_ON");
+            material.DisableKeyword("_ALPHATEST_ON");
+            material.DisableKeyword("_CLEARCOAT");
+            material.DisableKeyword("_CLEARCOATMAP");
+            material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Geometry;
+        }
+
         private Material AuthoredUrpMaterial(Material source)
         {
             if (source == null) return paletteMaterial;
+            if (source.shader != null && source.shader.name == "Aaris/Mobile Automotive Lit") return source;
             if (authoredMaterialCache.TryGetValue(source, out Material cached) &&
                 cached != null) return cached;
             // Most vendor FBXs already import valid URP Lit PBR textures.
@@ -1063,73 +1143,36 @@ namespace Aaris.MapReview
                 source.shader.name == "Universal Render Pipeline/Lit")
             {
                 string sourceLabel = source.name.ToLowerInvariant();
-                bool dedicatedPaint = sourceLabel.Contains("aarispaint") ||
-                    sourceLabel.Contains("aarisciviliansurface");
-                bool mixedBodyAtlas = sourceLabel.Contains("body_pbr");
-                bool separateGlass = sourceLabel.Contains("aarisglass") ||
-                    sourceLabel.Contains("window") ||
-                    sourceLabel.Contains("_glass") ||
-                    sourceLabel.EndsWith("glass", StringComparison.Ordinal);
-                if (!dedicatedPaint && !mixedBodyAtlas && !separateGlass)
-                    return source;
-                var polished = new Material(source)
-                {
-                    name = "Aaris Automotive " + source.name,
-                    enableInstancing = true
-                };
-                Shader subject = AarisShaderCache.Find("Aaris/Mobile Subject Lit");
-                if (subject != null && subject.isSupported &&
-                    polished.HasProperty("_Surface") && polished.GetFloat("_Surface") < .5f)
-                {
-                    polished.shader = subject;
-                    polished.shaderKeywords = source.shaderKeywords;
-                }
-                if (mixedBodyAtlas && polished.HasProperty("_Smoothness"))
-                {
-                    // An opaque baked body texture also contains lights and
-                    // windows. Capping its overly mirror-like smoothness
-                    // avoids a chrome/toy look without repainting those UVs.
-                    polished.SetFloat("_Smoothness", Mathf.Clamp(
-                        source.GetFloat("_Smoothness"), .46f, .68f));
-                }
-                else if (dedicatedPaint)
-                {
-                    if (polished.HasProperty("_Metallic"))
-                        polished.SetFloat("_Metallic", .36f);
-                    if (polished.HasProperty("_Smoothness"))
-                        polished.SetFloat("_Smoothness", .66f);
-                    if (polished.HasProperty("_ClearCoatMask"))
-                    {
-                        polished.SetFloat("_ClearCoatMask", .42f);
-                        if (polished.HasProperty("_ClearCoatSmoothness"))
-                            polished.SetFloat("_ClearCoatSmoothness", .76f);
-                        polished.EnableKeyword("_CLEARCOAT");
-                    }
-                }
+                bool paint = TryGetAuthoredPaintMask(source, out float maskMode, out float referenceLuma);
+                bool separateGlass = sourceLabel.Contains("glass") || sourceLabel.Contains("window");
+                bool tyre = sourceLabel.Contains("_tire_x") || sourceLabel.Contains("_tyre_x") ||
+                    sourceLabel.Contains("aarisrubber") || sourceLabel.Contains("aaristire");
+                bool rim = sourceLabel.Contains("_rim_x") || sourceLabel.Contains("_hubcap_x") ||
+                    sourceLabel.Contains("aarismetal") || sourceLabel.Contains("alloy") || sourceLabel.Contains("chrome");
+                bool trim = sourceLabel.Contains("_trim_charcoal_x") || sourceLabel.Contains("_rubber_trim_x") ||
+                    sourceLabel.Contains("aarisdark");
+                if (!paint && !separateGlass && !tyre && !rim && !trim) return source;
+                var polished = new Material(source) { name = "Aaris Automotive " + source.name, enableInstancing = true };
+                if (paint && (!source.HasProperty("_Surface") || source.GetFloat("_Surface") < .5f))
+                    ConfigureAutomotivePaint(polished, maskMode, referenceLuma);
                 else if (separateGlass)
+                    ConfigureOpaqueVehicleGlass(polished);
+                else if (tyre || trim)
                 {
-                    // Remain in the original opaque/transparent render mode.
-                    // Never switch to transparency: extra sorting/overdraw
-                    // hurts 2 GB Android phones, and some models lack an
-                    // interior that could be seen through the window.
-                    if (polished.HasProperty("_BaseColor"))
-                    {
-                        Color original = source.GetColor("_BaseColor");
-                        Color tint = new Color(.10f, .16f, .22f, original.a);
-                        polished.SetColor("_BaseColor",
-                            Color.Lerp(original, tint, .34f));
-                    }
-                    if (polished.HasProperty("_Metallic"))
-                        polished.SetFloat("_Metallic", .05f);
-                    if (polished.HasProperty("_Smoothness"))
-                        polished.SetFloat("_Smoothness", .83f);
-                    // Give separate glass a restrained neutral reflection
-                    // alongside the tint, in the existing opaque pass.
-                    if (polished.shader == subject)
-                    {
-                        polished.SetFloat("_ClearCoatMask", .20f);
-                        polished.SetFloat("_ClearCoatSmoothness", .92f);
-                    }
+                    // Explicit rubber/trim slots: keep authored texture and normal detail.
+                    Color original = source.GetColor("_BaseColor");
+                    float scale = tyre ? .42f : .62f;
+                    polished.SetColor("_BaseColor", new Color(original.r * scale,
+                        original.g * scale, original.b * scale, original.a));
+                    polished.SetFloat("_Metallic", 0f);
+                    polished.SetFloat("_Smoothness", tyre ? .22f : .28f);
+                }
+                else if (rim)
+                {
+                    UseSubjectReflections(polished);
+                    polished.SetColor("_BaseColor", new Color(.36f, .39f, .42f, 1f));
+                    polished.SetFloat("_Metallic", .86f);
+                    polished.SetFloat("_Smoothness", .48f);
                 }
                 authoredMaterialCache[source] = polished;
                 return polished;
@@ -1236,6 +1279,7 @@ namespace Aaris.MapReview
             }
             else if (bareMetal)
             {
+                UseSubjectReflections(result);
                 // Exposed alloy is a separate PBR material from matte rubber.
                 if (result.HasProperty("_Metallic")) result.SetFloat("_Metallic", .66f);
                 if (result.HasProperty("_Smoothness")) result.SetFloat("_Smoothness", .52f);
@@ -1257,8 +1301,26 @@ namespace Aaris.MapReview
                     result.EnableKeyword("_CLEARCOAT");
                 }
             }
+            if (glass) ConfigureOpaqueVehicleGlass(result);
+            else if (TryGetAuthoredPaintMask(result, out float convertedMaskMode, out float convertedReferenceLuma))
+                ConfigureAutomotivePaint(result, convertedMaskMode, convertedReferenceLuma);
             authoredMaterialCache[source] = result;
             return result;
+        }
+
+        // Only dedicated glass and alloy slots use this existing bounded
+        // sky/horizon fill so these surfaces remain readable without a
+        // scene reflection environment. Keep
+        // their authored maps/keywords and the same cached material; paint
+        // atlases and rubber retain their separate routes. No new pass,
+        // texture lookup, transparent surface, or reflection probe.
+        private static void UseSubjectReflections(Material material)
+        {
+            Shader shader = AarisShaderCache.Find("Aaris/Mobile Subject Lit");
+            if (shader == null || !shader.isSupported) return;
+            string[] keywords = material.shaderKeywords;
+            material.shader = shader;
+            material.shaderKeywords = keywords;
         }
 
         private void ApplyAuthoredMaterials(IReadOnlyList<Renderer> renderers)
@@ -1743,52 +1805,28 @@ namespace Aaris.MapReview
         internal static Color SelectPaintTint(Material material, Color paint,
             bool bodyAtlas, bool civilianPaint)
         {
+            if (UsesAutomotivePaint(material))
+                return new Color(paint.r, paint.g, paint.b, 1f);
             Color original = material.GetColor("_BaseColor");
-            if (!bodyAtlas && !civilianPaint)
-            {
-                Texture baseMap = material.HasProperty("_BaseMap")
-                    ? material.GetTexture("_BaseMap") : null;
-                Color dedicated = baseMap == null ||
-                    baseMap == Texture2D.whiteTexture
-                    ? paint : Color.Lerp(original, paint, .85f);
-                return new Color(dedicated.r, dedicated.g, dedicated.b, original.a);
-            }
-            Color paintFactor = bodyAtlas
-                ? Color.Lerp(Color.white, paint, .30f)
-                : Color.Lerp(Color.white, paint, .45f);
-            return new Color(original.r * paintFactor.r,
-                original.g * paintFactor.g, original.b * paintFactor.b, original.a);
+            // Without an explicit paint mask, never tint a shared atlas.
+            if (bodyAtlas || civilianPaint) return original;
+            Texture baseMap = material.HasProperty("_BaseMap") ? material.GetTexture("_BaseMap") : null;
+            Color dedicated = baseMap == null || baseMap == Texture2D.whiteTexture
+                ? paint : Color.Lerp(original, paint, .85f);
+            return new Color(dedicated.r, dedicated.g, dedicated.b, original.a);
         }
 
         private static void PaintVerifiedBodySlots(GameObject model,
             AarisVehicleRecord record)
         {
-            Color paint = BodyPaintColours[StablePaintVariant(
-                record.point.id, record.type.id)];
-            // Only executed at spawn, never per frame. A per-renderer indexed
-            // property block keeps the original shared URP PBR material/normal
-            // maps intact and does not allocate unique material instances.
-            // Paint-only per-car finish: never re-shade glass, wheel rubber,
-            // light lenses, decals or the shared PBR texture atlas.
-            float targetMetallic = .34f, targetSmoothness = .64f;
-            float paintClearCoat = .31f;
+            Color paint = BodyPaintColours[StablePaintVariant(record.point.id, record.type.id)];
+            float metallic = .26f, smoothness = .65f, coat = .42f;
             switch (record.type.id)
             {
-                case "SUV":
-                    targetMetallic = .25f; targetSmoothness = .55f;
-                    paintClearCoat = .13f; break;
-                case "Buggy":
-                    targetMetallic = .23f; targetSmoothness = .47f;
-                    paintClearCoat = .08f; break;
-                case "Sports":
-                    targetMetallic = .40f; targetSmoothness = .69f;
-                    paintClearCoat = .42f; break;
-                case "GT":
-                    targetMetallic = .41f; targetSmoothness = .70f;
-                    paintClearCoat = .45f; break;
-                case "Hatchback": targetMetallic = .29f; targetSmoothness = .59f; break;
-                case "Van": targetMetallic = .21f; targetSmoothness = .49f; break;
-                case "Utility": targetMetallic = .21f; targetSmoothness = .50f; break;
+                case "Hatchback": metallic = .20f; smoothness = .64f; coat = .36f; break;
+                case "SUV": metallic = .24f; smoothness = .64f; coat = .38f; break;
+                case "GT": metallic = .28f; smoothness = .72f; coat = .52f; break;
+                case "Utility": metallic = .18f; smoothness = .60f; coat = .28f; break;
             }
             var block = new MaterialPropertyBlock();
             foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
@@ -1798,40 +1836,27 @@ namespace Aaris.MapReview
                 for (int slot = 0; slot < materials.Length; slot++)
                 {
                     Material material = materials[slot];
-                    if (material == null || !material.HasProperty("_BaseColor"))
-                        continue;
+                    if (material == null || !material.HasProperty("_BaseColor")) continue;
+                    bool automotive = UsesAutomotivePaint(material);
                     string label = material.name;
-                    bool separatePaint = label.IndexOf("AarisPaint",
-                        StringComparison.OrdinalIgnoreCase) >= 0;
-                    bool bodyAtlas = label.IndexOf("body_pbr",
-                        StringComparison.OrdinalIgnoreCase) >= 0;
-                    // The sedan has a separate, verified URP painted body
-                    // rather than a body_pbr atlas. Keep its original PBR
-                    // maps and let it take part in stable car paint variants.
-                    bool civilianPaint = label.IndexOf("AarisCivilianSurface",
-                        StringComparison.OrdinalIgnoreCase) >= 0;
-                    if (!separatePaint && !bodyAtlas && !civilianPaint) continue;
-                    // Subtle for a multi-purpose body texture: paint variation
-                    // must not wash out the authored windows/decals/headlights.
-                    Color tint = SelectPaintTint(
-                        material, paint, bodyAtlas, civilianPaint);
+                    bool separatePaint = label.IndexOf("AarisPaint", StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool bodyAtlas = label.IndexOf("body_pbr", StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool civilianPaint = label.IndexOf("AarisCivilianSurface", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (!automotive && (!separatePaint || bodyAtlas || civilianPaint)) continue;
                     block.Clear();
                     renderer.GetPropertyBlock(block, slot);
-                    block.SetColor("_BaseColor", tint);
-                    // Only clearcoat separate body-paint panels: never tint
-                    // glazing, lamps, wheel rubber or PBR body atlases.
-                    if (separatePaint || civilianPaint)
+                    block.SetColor(automotive ? "_AarisPaintColor" : "_BaseColor",
+                        SelectPaintTint(material, paint, bodyAtlas, civilianPaint));
+                    if (automotive)
                     {
-                        if (material.HasProperty("_Smoothness"))
-                            block.SetFloat("_Smoothness", Mathf.Clamp(
-                                Mathf.Lerp(material.GetFloat("_Smoothness"),
-                                    targetSmoothness, .76f), .38f, .78f));
-                        if (material.HasProperty("_Metallic"))
-                            block.SetFloat("_Metallic", Mathf.Clamp(
-                                Mathf.Lerp(material.GetFloat("_Metallic"),
-                                    targetMetallic, .76f), .16f, .50f));
-                        if (material.HasProperty("_ClearCoatMask"))
-                            block.SetFloat("_ClearCoatMask", paintClearCoat);
+                        block.SetFloat("_AarisPaintMetallic", metallic);
+                        block.SetFloat("_AarisPaintSmoothness", smoothness);
+                        block.SetFloat("_ClearCoatMask", coat);
+                    }
+                    else
+                    {
+                        block.SetFloat("_Metallic", metallic);
+                        block.SetFloat("_Smoothness", smoothness);
                     }
                     renderer.SetPropertyBlock(block, slot);
                 }
@@ -2318,6 +2343,18 @@ namespace Aaris.MapReview
             // real wheel renderers have already been detached to Rigidbody
             // space by AttachEmbeddedWheelModels. This keeps tire contact and
             // physics fixed while headlights/exhaust follow the body itself.
+            // The GT's imported tyre track is wider than its painted shell.
+            // Correct only the detached cosmetic body, retaining every wheel
+            // centre, collider, suspension value and the 2.08 m fleet footprint.
+            if (record.type.id == "GT" && record.type.useEmbeddedAuthoredWheels &&
+                record.type.authoredModelResource == "AarisVehicles/PremiumRoadGT/AarisRoadGT" &&
+                TryGetVisualBoundsLocal(root.transform, mesh.transform, out Bounds gtShell))
+            {
+                float fit = Mathf.Clamp(widthMetres * .97f /
+                    Mathf.Max(.01f, gtShell.size.x), 1f, 1.18f);
+                Vector3 gtBodyScale = mesh.transform.localScale;
+                mesh.transform.localScale = new Vector3(gtBodyScale.x * fit, gtBodyScale.y, gtBodyScale.z);
+            }
             motor.ConfigureBodyDynamics(mesh.transform);
             // Do this only after the body was reoriented, scaled, and the
             // authored wheel set passed inspection. Lamp placement is in the
@@ -2327,11 +2364,14 @@ namespace Aaris.MapReview
                 TryGetAuthoredLampBodyBounds(root.transform, mesh.transform,
                     lampBounds, out Bounds bodyOnly))
                 lampBounds = bodyOnly;
+            if (record.type.id == "GT" && record.type.useEmbeddedAuthoredWheels &&
+                TryGetVisualBoundsLocal(root.transform, mesh.transform, out Bounds gtLampBounds))
+                lampBounds = gtLampBounds;
             motor.ConfigureExteriorLights(lampBounds,
                 headlampGlassMaterial, headlampOnMaterial,
                 taillampGlassMaterial, brakeLampMaterial,
                 reverseLampMaterial, sharedLampLensMesh, lampBezelMaterial,
-                player);
+                player, record.type.useEmbeddedAuthoredWheels);
             motor.ConfigureRearTyreTraces(skidMarkMaterial);
             motor.ConfigureExhaust(exhaustMaterial, bounds);
             motor.RestoreStreamedDamage(record.damage01);

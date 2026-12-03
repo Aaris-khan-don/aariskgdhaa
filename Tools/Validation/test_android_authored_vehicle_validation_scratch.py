@@ -10,7 +10,7 @@ SRC=(Path(__file__).resolve().parents[2]/
 class AuthoredVehicleValidationScratch(unittest.TestCase):
     def test_wheel_catalogue_has_no_array_or_lowercase_per_node(self):
         body=SRC.split("private static bool HasEmbeddedWheelSet(GameObject source)",1)[1].split(
-            "private Material AuthoredUrpMaterial(",1)[0]
+            "internal static bool UsesAutomotivePaint(",1)[0]
         self.assertIn("source.GetComponentsInChildren<Transform>(true, all);",body)
         for token in ("List<Transform> all = namedWheelQueryScratch;",
                       "StringComparison.OrdinalIgnoreCase",

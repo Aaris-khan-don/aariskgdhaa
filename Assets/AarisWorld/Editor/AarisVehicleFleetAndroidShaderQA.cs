@@ -1,0 +1,429 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using UnityEditor;
+using UnityEditor.Rendering;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+using Object = UnityEngine.Object;
+
+namespace Aaris.MapReview.Editor
+{
+    // Temporary companion to AarisVehicleFleetVisualQA. No player build or asset writes.
+    public static class AarisVehicleFleetAndroidShaderQA
+    {
+        const string Automotive = "_AARIS_AUTOMOTIVE_FINISH";
+        const string AutomotiveShader = "Aaris/Mobile Automotive Lit";
+        static readonly string[] FleetIds = { "Hatchback", "SUV", "GT", "Utility", "Bike" };
+        const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+        static readonly Type Fixture = typeof(AarisVehicleFleetVisualQA);
+        static readonly ShaderCompilerPlatform[] Platforms = { ShaderCompilerPlatform.GLES3x, ShaderCompilerPlatform.Vulkan };
+        static readonly Dictionary<Shader, Forward> forwards = new Dictionary<Shader, Forward>();
+        static readonly Dictionary<string, Request> requests = new Dictionary<string, Request>(StringComparer.Ordinal);
+        static readonly HashSet<string> automotiveSubjects = new HashSet<string>(StringComparer.Ordinal);
+        static Evidence evidence;
+        static string directory;
+
+        [Serializable] sealed class Evidence
+        {
+            public string result = "RUNNING", unity, activeBuildTarget;
+            public string target = "Android";
+            public string editorGraphicsAPI;
+            public string srpBatcherScope = "Native current-Editor shader/subshader layout compatibility using Unity Shader Inspector semantics. This is not Android driver, renderer/property-block batching, draw-count, or performance evidence.";
+            public string scope = "Native shader-only cross-compilation of production fleet forward-pass material variants, including cached car lamp on/off materials, and declared instancing/linear-fog exercises. No Android player build, stripping verification, device rendering, or performance measurement.";
+            public bool androidBuildSupport, requireAutomotive, androidShaderCompilationMeasured;
+            public string[] configuredAndroidGraphicsAPIs;
+            public int nativeErrorCount;
+            public List<string> errors = new List<string>(), nativeErrors = new List<string>();
+            public List<Capability> capabilities = new List<Capability>();
+            public List<Subject> subjects = new List<Subject>();
+            public List<Declaration> shaders = new List<Declaration>();
+            public List<MaterialState> materials = new List<MaterialState>();
+            public List<PaintBinding> paintBindings = new List<PaintBinding>();
+            public List<ProgramResult> programs = new List<ProgramResult>();
+        }
+        [Serializable] sealed class Capability { public string platform, detail; public bool available; }
+        [Serializable] sealed class Subject { public string id, actualBodyAsset, actualWheelAsset; public bool factoryBuilt, usedFallback; }
+        [Serializable] sealed class Declaration
+        {
+            public string shader, assetPath, dependencyHash, pass, lightMode;
+            public int subshader, passIndex;
+            public bool vertexStage, fragmentStage;
+            public string[] declaredKeywords, forwardKeywords;
+            public SrpBatcherState srpBatcher;
+        }
+        [Serializable] sealed class SrpBatcherState
+        {
+            public string result = "NOT_MEASURED", reason = "", detail = "";
+            public int activeSubshader = -1, nativeCode = -1;
+            public bool setPassReturnedTrue, nativeCodeRead;
+        }
+        [Serializable] sealed class MaterialState
+        {
+            public string subject, material, shader, origin;
+            public bool instancingConfigured;
+            public string[] reportedKeywords, enabledKeywords, forwardKeywords, undeclaredKeywords, keywordsOutsideForwardPass;
+        }
+        [Serializable] sealed class PaintBinding
+        {
+            public string subject, renderer, material, shader, metallicMap;
+            public int slot;
+            public bool indexedPaintOverride;
+            public float maskMode, referenceLuma;
+            public Color paint;
+        }
+        [Serializable] sealed class ProgramResult
+        {
+            public string shader, pass, platform, stage = "Vertex (combined vertex and fragment)", payload, sha256;
+            public string[] keywords, origins;
+            public bool nativeSuccess, passed;
+            public int payloadBytes;
+            public List<string> warnings = new List<string>(), errors = new List<string>(), messages = new List<string>();
+        }
+        sealed class Forward { public Shader shader; public ShaderData.Pass pass; public Declaration declaration; public HashSet<string> keywords; }
+        sealed class Request { public Forward forward; public string[] keywords; public readonly List<string> origins = new List<string>(); }
+        sealed class Blocked : Exception { public Blocked(string message) : base(message) { } }
+
+        static void Need(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+        static FieldInfo Field(Type type, string name) => type.GetField(name, All) ?? throw new MissingFieldException(type.FullName, name);
+        static object Read(object instance, string name) => Field(instance.GetType(), name).GetValue(instance);
+        static void Write(object instance, string name, object value) => Field(instance.GetType(), name).SetValue(instance, value);
+        static object FixtureCall(string name, params object[] args) => Fixture.GetMethod(name, All).Invoke(null, args);
+        static object FixtureRead(string name) => Field(Fixture, name).GetValue(null);
+        static string[] Ordered(IEnumerable<string> names) => names.Where(x => !string.IsNullOrEmpty(x)).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        static void Save() => File.WriteAllText(Path.Combine(directory, "android-shader-evidence.json"), JsonUtility.ToJson(evidence, true));
+        static void Log(string message, string trace, LogType type)
+        {
+            if (type != LogType.Error && type != LogType.Exception && type != LogType.Assert) return;
+            evidence.nativeErrorCount++;
+            if (evidence.nativeErrors.Count < 32) evidence.nativeErrors.Add(type + ": " + message + "\n" + trace);
+        }
+
+        static void CheckCapabilities()
+        {
+            evidence.androidBuildSupport = BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Android, BuildTarget.Android);
+            evidence.configuredAndroidGraphicsAPIs = evidence.androidBuildSupport
+                ? PlayerSettings.GetGraphicsAPIs(BuildTarget.Android).Select(x => x.ToString()).ToArray() : Array.Empty<string>();
+            // Exact overload verified in UnityCsReference tag 6000.3.26f1. Do not guess if unavailable.
+            var method = typeof(ShaderUtil).GetMethod("CanBuildShadersFor", BindingFlags.NonPublic | BindingFlags.Static,
+                null, new[] { typeof(ShaderCompilerPlatform), typeof(BuildTarget) }, null);
+            foreach (var platform in Platforms)
+            {
+                var item = new Capability { platform = platform.ToString() }; evidence.capabilities.Add(item);
+                if (!evidence.androidBuildSupport) item.detail = "Android build support unavailable; native compiler probe skipped.";
+                else if (method == null) item.detail = "Exact CanBuildShadersFor(ShaderCompilerPlatform, BuildTarget) API unavailable.";
+                else
+                {
+                    try { item.available = (bool)method.Invoke(null, new object[] { platform, BuildTarget.Android }); item.detail = item.available ? "Native compiler reports available." : "Native compiler reports unavailable."; }
+                    catch (Exception e) { item.detail = e.GetBaseException().ToString(); }
+                }
+            }
+            if (!evidence.androidBuildSupport || evidence.capabilities.Any(x => !x.available))
+                throw new Blocked("Required Android module/compiler availability is not established for both GLES3x and Vulkan.");
+        }
+
+        static Forward ForwardFor(Shader shader)
+        {
+            if (forwards.TryGetValue(shader, out var existing)) return existing;
+            var data = ShaderUtil.GetShaderData(shader);
+            Need(data.SubshaderCount > 0, "Shader has no subshader: " + shader.name);
+            var subshader = data.GetSubshader(0); Forward found = null;
+            for (int i = 0; i < subshader.PassCount; i++)
+            {
+                var pass = subshader.GetPass(i); string mode = pass.FindTagValue(new ShaderTagId("LightMode")).name;
+                if (mode != "UniversalForward" && mode != "UniversalForwardOnly" && mode != "SRPDefaultUnlit") continue;
+                Need(found == null, "Ambiguous forward passes; review shader explicitly: " + shader.name);
+                var id = new PassIdentifier(0, (uint)i);
+                var declaration = new Declaration { shader = shader.name, assetPath = AssetDatabase.GetAssetPath(shader),
+                    subshader = 0, passIndex = i, pass = pass.Name, lightMode = mode,
+                    vertexStage = pass.HasShaderStage(ShaderType.Vertex), fragmentStage = pass.HasShaderStage(ShaderType.Fragment),
+                    declaredKeywords = Ordered(shader.keywordSpace.keywordNames),
+                    forwardKeywords = Ordered(ShaderUtil.GetPassKeywords(shader, id).Select(x => x.name)) };
+                declaration.dependencyHash = AssetDatabase.GetAssetDependencyHash(declaration.assetPath).ToString();
+                Need(declaration.vertexStage && declaration.fragmentStage, "Forward pass lacks vertex/fragment stages: " + shader.name);
+                found = new Forward { shader = shader, pass = pass, declaration = declaration,
+                    keywords = new HashSet<string>(declaration.forwardKeywords, StringComparer.Ordinal) };
+            }
+            Need(found != null, "No explicit forward pass in first subshader: " + shader.name);
+            forwards.Add(shader, found); evidence.shaders.Add(found.declaration); return found;
+        }
+
+        static void AddRequest(Forward forward, IEnumerable<string> keywords, string origin)
+        {
+            string[] sorted = Ordered(keywords);
+            Need(sorted.All(forward.keywords.Contains), "Requested keyword missing from forward pass: " + origin);
+            string key = forward.shader.GetInstanceID() + "|" + string.Join(" ", sorted);
+            if (!requests.TryGetValue(key, out var request))
+            { request = new Request { forward = forward, keywords = sorted }; requests.Add(key, request); }
+            if (!request.origins.Contains(origin)) request.origins.Add(origin);
+        }
+
+        static void CollectPaintBinding(Renderer renderer, Material material, int slot, string subject)
+        {
+            if (!material.IsKeywordEnabled(Automotive)) return;
+            Need(material.shader.name == AutomotiveShader, "Unexpected shader owns automotive keyword: " + material.shader.name);
+            foreach (string property in new[] { "_AarisPaintColor", "_AarisPaintMaskMode", "_AarisPaintReferenceLuma",
+                "_AarisPaintMetallic", "_AarisPaintSmoothness", "_AarisSpecularAA" })
+                Need(material.HasProperty(property), "Automotive material lacks " + property + ": " + material.name);
+            var block = new MaterialPropertyBlock(); renderer.GetPropertyBlock(block, slot);
+            float mode = block.HasProperty("_AarisPaintMaskMode") ? block.GetFloat("_AarisPaintMaskMode") : material.GetFloat("_AarisPaintMaskMode");
+            float reference = block.HasProperty("_AarisPaintReferenceLuma") ? block.GetFloat("_AarisPaintReferenceLuma") : material.GetFloat("_AarisPaintReferenceLuma");
+            bool dedicated = subject == "GT" || subject == "Bike";
+            Need(Mathf.Approximately(mode, dedicated ? 0f : 2f), "Unexpected production paint mask mode: " + subject + "/" + material.name);
+            Need(reference > 0f && !float.IsNaN(reference) && !float.IsInfinity(reference), "Invalid paint reference luminance.");
+            Texture metallicMap = material.GetTexture("_MetallicGlossMap");
+            if (!dedicated) Need(metallicMap != null && material.IsKeywordEnabled("_METALLICSPECGLOSSMAP"),
+                "Mixed atlas paint requires its existing metallic-map G mask: " + subject);
+            bool indexed = block.HasColor("_AarisPaintColor");
+            if (subject != "Bike") Need(indexed, "Car paint must be bound through its actual indexed property block: " + subject);
+            evidence.paintBindings.Add(new PaintBinding { subject = subject, renderer = renderer.name,
+                material = material.name, shader = material.shader.name, slot = slot, maskMode = mode,
+                referenceLuma = reference, indexedPaintOverride = indexed,
+                paint = indexed ? block.GetColor("_AarisPaintColor") : material.GetColor("_AarisPaintColor"),
+                metallicMap = metallicMap == null ? null : AssetDatabase.GetAssetPath(metallicMap) });
+            automotiveSubjects.Add(subject);
+        }
+
+        static void CollectMaterial(Material material, string subject, string binding)
+        {
+            Need(material != null && material.shader != null, "Missing material/shader: " + subject + "/" + binding);
+            var shader = material.shader; var forward = ForwardFor(shader);
+            var raw = Ordered(material.shaderKeywords);
+            var enabled = Ordered(material.enabledKeywords.Where(x => x.isValid).Select(x => x.name));
+            Need(Ordered(raw.Where(x => shader.keywordSpace.FindKeyword(x).isValid)).SequenceEqual(enabled),
+                "Material keyword APIs disagree: " + subject + "/" + material.name);
+            var actual = enabled.Where(forward.keywords.Contains).ToArray();
+            string origin = subject + "/" + binding + "/" + material.name;
+            var state = new MaterialState { subject = subject, material = material.name, shader = shader.name, origin = origin,
+                instancingConfigured = material.enableInstancing, reportedKeywords = raw, enabledKeywords = enabled,
+                forwardKeywords = actual, undeclaredKeywords = raw.Where(x => !shader.keywordSpace.FindKeyword(x).isValid).ToArray(),
+                keywordsOutsideForwardPass = enabled.Where(x => !forward.keywords.Contains(x)).ToArray() };
+            evidence.materials.Add(state);
+            Need(!enabled.Contains(Automotive) || actual.Contains(Automotive), "Automotive keyword is not in material's forward pass.");
+            AddRequest(forward, actual, origin + ": material");
+            var exercised = new HashSet<string>(actual, StringComparer.Ordinal);
+            if (forward.keywords.Contains("FOG_LINEAR"))
+            { exercised.Remove("FOG_EXP"); exercised.Remove("FOG_EXP2"); exercised.Add("FOG_LINEAR"); }
+            if (material.enableInstancing && forward.keywords.Contains("INSTANCING_ON")) exercised.Add("INSTANCING_ON");
+            AddRequest(forward, exercised, origin + ": declared instancing/linear-fog exercise");
+            if (actual.Contains(Automotive))
+            {
+                AddRequest(forward, actual.Where(x => x != Automotive), origin + ": automotive-off control");
+                exercised.Remove(Automotive);
+                AddRequest(forward, exercised, origin + ": automotive-off instancing/fog control");
+            }
+        }
+
+        static void CollectMotorLampMaterials(GameObject root, string subject)
+        {
+            var motor = root.GetComponent<AarisVehicleMotor>();
+            Need(motor != null, "Missing production car motor for lamp collection: " + subject);
+            // Parked authored cars hide their extra lens renderers. Read the actual
+            // cached materials without enabling renderers, driving inputs or keywords.
+            foreach (string field in new[] { "headlampGlass", "headlampOn", "taillampGlass", "brakeLamp" })
+            {
+                var material = Read(motor, field) as Material;
+                CollectMaterial(material, subject, "motor." + field);
+            }
+            var reversing = Read(motor, "reversingLamps") as Renderer;
+            Need(reversing != null, "Missing production reverse-lamp renderer: " + subject);
+            CollectMaterial(reversing.sharedMaterial, subject, "motor.reversingLamps.sharedMaterial");
+        }
+
+        static void Collect(GameObject root, string subject)
+        {
+            var seen = new HashSet<Material>();
+            foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!renderer.enabled || renderer.forceRenderingOff || !renderer.gameObject.activeInHierarchy ||
+                    !(renderer is MeshRenderer || renderer is SkinnedMeshRenderer)) continue;
+                Material[] materials = renderer.sharedMaterials;
+                for (int slot = 0; slot < materials.Length; slot++)
+                {
+                    Material material = materials[slot];
+                    if (material == null) continue;
+                    Need(material.shader != null, "Missing shader: " + subject + "/" + material.name);
+                    CollectPaintBinding(renderer, material, slot, subject);
+                    if (!seen.Add(material)) continue;
+                    CollectMaterial(material, subject, "visible." + renderer.name + ".slot" + slot);
+                }
+            }
+            Need(seen.Count > 0, "No visible production materials: " + subject);
+            if (subject != "Bike") CollectMotorLampMaterials(root, subject);
+        }
+
+        static void CollectProductionFleet()
+        {
+            object oldEvidence = FixtureRead("evidence");
+            object fixtureEvidence = Activator.CreateInstance(Fixture.GetNestedType("Evidence", BindingFlags.NonPublic), true);
+            Field(Fixture, "evidence").SetValue(null, fixtureEvidence);
+            Type subjectType = Fixture.GetNestedType("Subject", BindingFlags.NonPublic);
+            AarisVehicleWorld world = null; AarisRoadsideBikeScenery bike = null;
+            SimulationMode oldMode = Physics.simulationMode; GameObject floor = null;
+            try
+            {
+                Physics.simulationMode = SimulationMode.Script;
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                // Match the capture fixture's 40 m physical floor; no camera or render-pipeline override is needed.
+                floor = GameObject.CreatePrimitive(PrimitiveType.Plane); floor.name = "Android shader QA ground";
+                floor.transform.localScale = Vector3.one * 4f;
+                world = new GameObject("Android shader QA production factory").AddComponent<AarisVehicleWorld>(); world.enabled = false;
+                Need((bool)typeof(AarisVehicleWorld).GetMethod("Setup", All, null, Type.EmptyTypes, null).Invoke(world, null), "Vehicle Setup failed.");
+                string[] ids = FleetIds; int[] colours = { 0, 2, 3, 5, 0 };
+                for (int i = 0; i < ids.Length; i++)
+                {
+                    object subject = Activator.CreateInstance(subjectType, true);
+                    Write(subject, "id", ids[i]); Write(subject, "paintVariant", colours[i]);
+                    Write(subject, "pointId", FixtureCall("PaintPoint", ids[i], colours[i]));
+                    GameObject root = null;
+                    try
+                    {
+                        if (ids[i] == "Bike")
+                        { bike = new GameObject("Android shader QA bike factory").AddComponent<AarisRoadsideBikeScenery>(); bike.enabled = false; root = (GameObject)FixtureCall("BuildBike", bike, subject); }
+                        else root = (GameObject)FixtureCall("BuildCar", world, subject);
+                        evidence.subjects.Add(new Subject { id = ids[i], actualBodyAsset = (string)Read(subject, "actualBodyAsset"),
+                            actualWheelAsset = (string)Read(subject, "actualWheelAsset"), factoryBuilt = (bool)Read(subject, "factoryBuilt"), usedFallback = (bool)Read(subject, "usedFallback") });
+                        Collect(root, ids[i]);
+                    }
+                    finally
+                    { FixtureCall("DestroySubject", root); if (world != null) while (world.transform.childCount > 0) FixtureCall("DestroySubject", world.transform.GetChild(0).gameObject); }
+                }
+                var errors = (IList)Read(fixtureEvidence, "errors");
+                Need(errors.Count == 0, "Production factory fixture reported errors: " + string.Join(" | ", errors.Cast<object>()));
+                Need(evidence.subjects.Count == 5 && evidence.subjects.All(x => x.factoryBuilt && !x.usedFallback), "Incomplete production fleet.");
+                if (evidence.requireAutomotive)
+                    Need(FleetIds.All(automotiveSubjects.Contains),
+                        "Automotive mode requires real paint bindings on all five selected subjects. Missing: " +
+                        string.Join(", ", FleetIds.Where(x => !automotiveSubjects.Contains(x))));
+            }
+            finally
+            {
+                try
+                {
+                    FixtureCall("DisposeFactory", bike); FixtureCall("DisposeFactory", world);
+                    if (floor != null) Object.DestroyImmediate(floor);
+                }
+                finally
+                {
+                    Physics.simulationMode = oldMode;
+                    Field(Fixture, "evidence").SetValue(null, oldEvidence);
+                }
+            }
+        }
+
+        static void CollectSrpBatcherCompatibility()
+        {
+            // UnityCsReference 6000.3.26f1 ShaderInspector: refresh with SetPass(0),
+            // query the active subshader, code 0 is compatible; ask a reason only
+            // for nonzero codes. Record facts without adding a batching gate.
+            var codeMethod = typeof(ShaderUtil).GetMethod("GetSRPBatcherCompatibilityCode", BindingFlags.NonPublic | BindingFlags.Static,
+                null, new[] { typeof(Shader), typeof(int) }, null);
+            var reasonMethod = typeof(ShaderUtil).GetMethod("GetSRPBatcherCompatibilityIssueReason", BindingFlags.NonPublic | BindingFlags.Static,
+                null, new[] { typeof(Shader), typeof(int), typeof(int) }, null);
+            foreach (var forward in forwards.Values.OrderBy(x => x.shader.name, StringComparer.Ordinal))
+            {
+                var item = new SrpBatcherState(); forward.declaration.srpBatcher = item;
+                Material check = null;
+                try
+                {
+                    if (GraphicsSettings.currentRenderPipeline == null)
+                    { item.detail = "No current SRP; Unity Shader Inspector does not perform this check."; continue; }
+                    if (codeMethod == null || reasonMethod == null)
+                    { item.detail = "Exact native SRP compatibility API signatures unavailable."; continue; }
+                    check = new Material(forward.shader) { hideFlags = HideFlags.HideAndDontSave };
+                    item.setPassReturnedTrue = check.SetPass(0);
+                    item.activeSubshader = ShaderUtil.GetShaderData(forward.shader).ActiveSubshaderIndex;
+                    if (item.activeSubshader != forward.declaration.subshader)
+                    { item.detail = "Collected subshader is not current in this Editor; the Inspector refresh does not establish its compatibility."; continue; }
+                    item.nativeCode = (int)codeMethod.Invoke(null, new object[] { forward.shader, item.activeSubshader });
+                    item.nativeCodeRead = true;
+                    item.result = item.nativeCode == 0 ? "compatible" : "not compatible";
+                    if (item.nativeCode != 0)
+                        item.reason = (string)reasonMethod.Invoke(null, new object[] { forward.shader, item.activeSubshader, item.nativeCode });
+                }
+                catch (Exception e) { item.detail = e.GetBaseException().ToString(); }
+                finally { if (check != null) Object.DestroyImmediate(check); }
+            }
+            Save();
+        }
+
+        static void CompilePrograms()
+        {
+            Need(requests.Count > 0, "No material variants collected.");
+            foreach (var request in requests.Values.OrderBy(x => x.forward.shader.name, StringComparer.Ordinal).ThenBy(x => string.Join(" ", x.keywords), StringComparer.Ordinal))
+            foreach (var platform in Platforms)
+            {
+                var result = new ProgramResult { shader = request.forward.shader.name, pass = request.forward.pass.Name,
+                    platform = platform.ToString(), keywords = request.keywords, origins = request.origins.ToArray() };
+                evidence.programs.Add(result);
+                try
+                {
+                    // Both platforms bundle stages here. A separate Fragment call may legitimately return no bytes.
+                    var compiled = request.forward.pass.CompileVariant(ShaderType.Vertex, request.keywords, platform, BuildTarget.Android);
+                    result.nativeSuccess = compiled.Success; result.payloadBytes = compiled.ShaderData == null ? 0 : compiled.ShaderData.Length;
+                    if (compiled.Messages != null) foreach (var message in compiled.Messages)
+                    {
+                        string text = message.severity + ": " + message.message; result.messages.Add(text);
+                        if (message.severity == ShaderCompilerMessageSeverity.Error) result.errors.Add(text);
+                        else if (message.severity == ShaderCompilerMessageSeverity.Warning) result.warnings.Add(text);
+                    }
+                    if (result.payloadBytes > 0)
+                    {
+                        result.payload = "program-" + evidence.programs.Count.ToString("D3") + "-" + platform + ".bin";
+                        File.WriteAllBytes(Path.Combine(directory, result.payload), compiled.ShaderData);
+                        using (var hash = SHA256.Create()) result.sha256 = BitConverter.ToString(hash.ComputeHash(compiled.ShaderData)).Replace("-", "").ToLowerInvariant();
+                    }
+                    result.passed = compiled.Success && result.payloadBytes > 0 && result.errors.Count == 0;
+                    if (!result.passed) evidence.errors.Add("Compile failed/empty: " + result.shader + "/" + result.platform + " [" + string.Join(" ", result.keywords) + "]");
+                }
+                catch (Exception e) { result.errors.Add(e.GetBaseException().ToString()); evidence.errors.Add("Compile exception: " + result.shader + "/" + result.platform); }
+                Save();
+            }
+            foreach (var shader in forwards.Keys) foreach (var message in ShaderUtil.GetShaderMessages(shader))
+                if (message.severity == ShaderCompilerMessageSeverity.Error) evidence.errors.Add("Shader import/compiler error: " + shader.name + ": " + message.message);
+            Need(evidence.programs.Count == requests.Count * Platforms.Length && evidence.programs.All(x => x.passed), "One or more required combined programs failed.");
+        }
+
+        public static void Run()
+        {
+            string requested = Environment.GetEnvironmentVariable("AARIS_FLEET_ANDROID_QA_DIR");
+            Need(!string.IsNullOrWhiteSpace(requested), "AARIS_FLEET_ANDROID_QA_DIR must explicitly name a /tmp directory.");
+            directory = Path.GetFullPath(requested); Need(directory.StartsWith("/tmp/", StringComparison.Ordinal), "Output must stay under /tmp.");
+            Need(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode &&
+                SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null, "Batch Editor with native graphics required for production material selection.");
+            Directory.CreateDirectory(directory); forwards.Clear(); requests.Clear(); automotiveSubjects.Clear();
+            evidence = new Evidence { unity = Application.unityVersion, activeBuildTarget = EditorUserBuildSettings.activeBuildTarget.ToString(),
+                editorGraphicsAPI = SystemInfo.graphicsDeviceType.ToString(),
+                requireAutomotive = Environment.GetEnvironmentVariable("AARIS_FLEET_REQUIRE_AUTOMOTIVE") == "1" };
+            bool oldAsync = ShaderUtil.allowAsyncCompilation; int exit = 1;
+            Application.logMessageReceived += Log;
+            try
+            {
+                CheckCapabilities(); ShaderUtil.allowAsyncCompilation = false; CollectProductionFleet(); CollectSrpBatcherCompatibility(); CompilePrograms();
+                Need(evidence.errors.Count == 0 && evidence.nativeErrorCount == 0, "Native compiler/factory errors were logged.");
+                evidence.androidShaderCompilationMeasured = true; evidence.result = "PASS"; exit = 0;
+            }
+            catch (Blocked e) { evidence.result = "BLOCKED"; evidence.errors.Add(e.Message); exit = 2; }
+            catch (Exception e) { evidence.result = "FAIL"; evidence.errors.Add(e.GetBaseException().ToString()); }
+            finally
+            {
+                try
+                {
+                    ShaderUtil.allowAsyncCompilation = oldAsync;
+                    if (evidence.nativeErrorCount > 0) { evidence.result = "FAIL"; evidence.androidShaderCompilationMeasured = false; exit = 1; }
+                    Save();
+                }
+                finally { Application.logMessageReceived -= Log; }
+            }
+            Debug.Log("AARIS_FLEET_ANDROID_SHADER_QA_" + evidence.result + " programs=" + evidence.programs.Count + " nativeErrors=" + evidence.nativeErrorCount);
+            EditorApplication.Exit(exit);
+        }
+    }
+}
+#endif

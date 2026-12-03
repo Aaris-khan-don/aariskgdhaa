@@ -1,47 +1,47 @@
 newmtl Paint
-Kd 0.095 0.200 0.340
+Kd 0.060 0.130 0.220
 Ka 0 0 0
 Ks 0.2 0.2 0.2
 Ns 60
 
 newmtl Tyre
-Kd 0.035 0.039 0.045
+Kd 0.035 0.039 0.044
 Ka 0 0 0
 Ks 0.2 0.2 0.2
 Ns 60
 
 newmtl Rim
-Kd 0.530 0.580 0.640
+Kd 0.280 0.310 0.340
 Ka 0 0 0
 Ks 0.2 0.2 0.2
 Ns 60
 
 newmtl Engine
-Kd 0.170 0.190 0.220
+Kd 0.075 0.083 0.092
 Ka 0 0 0
 Ks 0.2 0.2 0.2
 Ns 60
 
 newmtl Seat
-Kd 0.058 0.063 0.071
+Kd 0.025 0.030 0.033
 Ka 0 0 0
 Ks 0.2 0.2 0.2
 Ns 60
 
 newmtl Headlamp
-Kd 0.950 0.910 0.740
+Kd 0.320 0.400 0.480
 Ka 0 0 0
 Ks 0.2 0.2 0.2
 Ns 60
 
 newmtl TailLamp
-Kd 0.760 0.055 0.038
+Kd 0.380 0.012 0.020
 Ka 0 0 0
 Ks 0.2 0.2 0.2
 Ns 60
 
 newmtl Amber
-Kd 0.920 0.450 0.040
+Kd 0.550 0.190 0.018
 Ka 0 0 0
 Ks 0.2 0.2 0.2
 Ns 60

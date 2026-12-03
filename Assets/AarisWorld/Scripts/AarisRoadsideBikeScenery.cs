@@ -73,6 +73,7 @@ namespace Aaris.MapReview
         private sealed class BikeVisualCache
         {
             internal Renderer[] renderers;
+            internal Transform meshRoot;
             // Cached original surface slots for all four authored paint finishes.
             // Repainting a recycled bike never instantiates a new Material.
             internal Material[][][] paintLayouts;
@@ -173,11 +174,13 @@ namespace Aaris.MapReview
             if (shader == null) { enabled = false; yield break; }
             Shader coatShader = AarisShaderCache.Find("Aaris/Mobile Subject Lit");
             if (coatShader == null || !coatShader.isSupported) coatShader = shader;
+            Shader paintShader = AarisShaderCache.Find("Aaris/Mobile Automotive Lit");
+            if (paintShader == null || !paintShader.isSupported) paintShader = shader;
             Color[] tones = {
-                new Color(.08f,.23f,.40f), new Color(.034f,.039f,.048f),
-                new Color(.57f,.61f,.67f), new Color(.15f,.17f,.20f),
-                new Color(.055f,.062f,.075f), new Color(.94f,.91f,.72f),
-                new Color(.78f,.038f,.02f), new Color(.98f,.43f,.035f)
+                new Color(.06f,.13f,.22f), new Color(.035f,.039f,.044f),
+                new Color(.28f,.31f,.34f), new Color(.075f,.083f,.092f),
+                new Color(.025f,.030f,.033f), new Color(.32f,.40f,.48f),
+                new Color(.38f,.012f,.020f), new Color(.55f,.19f,.018f)
             };
             for (int i = 0; i < surfaces.Length; i++)
             {
@@ -193,40 +196,49 @@ namespace Aaris.MapReview
                     if (!isActiveAndEnabled) yield break;
                 }
 #endif
-                surfaces[i] = new Material(i == 0 || i == 2 ? coatShader : shader)
+                surfaces[i] = new Material(i == 0 ? paintShader : (i == 2 || i == 5) ? coatShader : shader)
                 {
                     name = "Aaris Road Bike " + i,
                     enableInstancing = true
                 };
                 surfaces[i].SetColor("_BaseColor", tones[i]);
-                // Separate rubber, satin bodywork, exposed alloy, leather
-                // and glass; eight shared URP Lit materials for all bikes.
+                // Keep rubber, satin engine, machined alloy and recessed lens
+                // contrast in the same eight immutable shared surface slots.
                 surfaces[i].SetFloat("_Metallic",
-                    i == 0 ? .48f : i == 2 ? .82f :
-                    i == 3 ? .43f : .03f);
+                    i == 0 ? .26f : i == 2 ? .82f :
+                    i == 3 ? .43f : i == 5 ? .22f : .0f);
                 surfaces[i].SetFloat("_Smoothness",
-                    i == 0 ? .65f : i == 1 ? .14f :
-                    i == 2 ? .72f : i == 3 ? .37f :
-                    i == 4 ? .16f : .67f);
+                    i == 0 ? .66f : i == 1 ? .16f :
+                    i == 2 ? .56f : i == 3 ? .28f :
+                    i == 4 ? .21f : i == 5 ? .86f :
+                    i == 6 ? .78f : .67f);
                 // Parked, switched-off motorcycles are NOT floodlights.
-                // Only the lens emits a faint authored colour without
-                // extra shadowing or per-frame light GameObjects.
-                if (i == 5 || i == 6)
+                // The headlamp uses a bounded reflected sky response. Only
+                // the rear lens retains its faint authored red emission.
+                if (i == 6)
                 {
-                    surfaces[i].SetColor("_EmissionColor", tones[i] * .085f);
+                    surfaces[i].SetColor("_EmissionColor", tones[i] * .02f);
                     surfaces[i].EnableKeyword("_EMISSION");
                 }
             }
-            // Paint-only clear coat gives fairing curvature a restrained
-            // automotive specular lobe. Do not coat tyres, alloy, seat or lamps;
-            // the four bike colours all reuse this one lit shader variant.
-            if (surfaces[0].HasProperty("_ClearCoatMask"))
+            // This is an untextured, dedicated paint surface. The automotive
+            // shader owns only its pigment; the seven other surfaces are never
+            // opted into its paint model or additional shader keywords.
+            if (surfaces[0].HasProperty("_AarisPaintColor"))
             {
-                surfaces[0].SetFloat("_ClearCoatMask", .27f);
-                if (surfaces[0].HasProperty("_ClearCoatSmoothness"))
-                    surfaces[0].SetFloat("_ClearCoatSmoothness", .75f);
-                surfaces[0].EnableKeyword("_CLEARCOAT");
+                surfaces[0].SetFloat("_AarisPaintMaskMode", 0f);
+                surfaces[0].SetFloat("_AarisPaintReferenceLuma", 1f);
+                surfaces[0].SetFloat("_AarisPaintMetallic", .26f);
+                surfaces[0].SetFloat("_AarisPaintSmoothness", .66f);
+                surfaces[0].SetFloat("_ClearCoatMask", .45f);
+                surfaces[0].SetFloat("_ClearCoatSmoothness", .84f);
+                surfaces[0].SetFloat("_AarisReflectionStrength", .65f);
+                surfaces[0].SetFloat("_AarisSpecularAA", .25f);
+                surfaces[0].DisableKeyword("_CLEARCOAT");
+                surfaces[0].DisableKeyword("_CLEARCOATMAP");
+                surfaces[0].EnableKeyword("_AARIS_AUTOMOTIVE_FINISH");
             }
+            SetBikePaintColour(surfaces[0], tones[0]);
             // Three extra shared paint finishes; never create a material per bike.
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Clear-coat clones do not share the surface-import frame on
@@ -242,10 +254,10 @@ namespace Aaris.MapReview
 #endif
             paintVariants[0] = surfaces[0];
             Color[] paints = {
-                new Color(.08f,.23f,.40f),
-                new Color(.36f,.054f,.062f),
-                new Color(.095f,.11f,.13f),
-                new Color(.05f,.30f,.26f)
+                new Color(.06f,.13f,.22f),
+                new Color(.23f,.025f,.037f),
+                new Color(.08f,.09f,.10f),
+                new Color(.03f,.14f,.12f)
             };
             for (int i = 1; i < paintVariants.Length; i++)
             {
@@ -254,9 +266,19 @@ namespace Aaris.MapReview
                     name = "Aaris Road Bike Paint " + i,
                     enableInstancing = true
                 };
-                paintVariants[i].SetColor("_BaseColor", paints[i]);
+                SetBikePaintColour(paintVariants[i], paints[i]);
             }
             bikeMaterialsReady = true;
+        }
+
+        private static void SetBikePaintColour(Material material, Color tone)
+        {
+            if (material.HasProperty("_AarisPaintColor"))
+            {
+                material.SetColor("_BaseColor", Color.white);
+                material.SetColor("_AarisPaintColor", tone);
+            }
+            else material.SetColor("_BaseColor", tone);
         }
 
         private void OnEnable() { Application.lowMemory += OnLowMemory; }
@@ -535,6 +557,7 @@ namespace Aaris.MapReview
             root.name = "Aaris parked motorcycle " + point.id;
             root.transform.SetPositionAndRotation(position,
                 Quaternion.Euler(0f, point.yaw, 0f));
+            GroundBikeVisual(cache.meshRoot, position);
             int color = StablePaintIndex(point.id);
             for (int i = 0; i < cache.renderers.Length; i++)
             {
@@ -754,6 +777,25 @@ namespace Aaris.MapReview
             return layouts;
         }
 
+        private static void GroundBikeVisual(Transform visual, Vector3 parkingAnchor)
+        {
+            if (visual == null) return;
+            // Parking keeps its existing 35 mm physics-root clearance. Move
+            // only the imported visual, once per placement, after its lean.
+            // These tyre support points are authored at y=0 by the generator;
+            // a rotated whole-bike AABB includes empty corners below the tyres.
+            if (!Physics.Raycast(parkingAnchor + Vector3.up * .25f, Vector3.down,
+                out RaycastHit floor, .65f, Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore) || floor.normal.y < .965f) return;
+            float wheelY = Mathf.Min(
+                visual.TransformPoint(new Vector3(0f, 0f, -.735f)).y,
+                visual.TransformPoint(new Vector3(0f, 0f, .735f)).y);
+            float correction = floor.point.y + .001f - wheelY;
+            // A changed import or unrelated surface must not sink the mesh.
+            if (Mathf.Abs(correction) <= .08f)
+                visual.position += Vector3.up * correction;
+        }
+
         private GameObject CreateBike(AarisVehiclePoint point, Vector3 location)
         {
             var root = new GameObject("Aaris parked motorcycle " + point.id);
@@ -776,6 +818,7 @@ namespace Aaris.MapReview
             // Static left-side kickstand pose; do not rotate or tilt the
             // physics root / parking test. Preserve importer axis correction.
             imported.transform.localRotation *= Quaternion.Euler(0f, 0f, 3.5f);
+            GroundBikeVisual(imported.transform, location);
             // One shared URP material per authored surface, reused across
             // all visible bikes. No per-bike Material instances or per-frame GC.
             // This matches OBJ usemtl section order, NOT palette declaration
@@ -808,7 +851,7 @@ namespace Aaris.MapReview
             collider.center = new Vector3(0f, .76f, 0f);
             collider.size = new Vector3(.96f, 1.47f, 2.27f);
             bikeVisuals.Add(root, new BikeVisualCache {
-                renderers = renderers, paintLayouts = layouts
+                renderers = renderers, meshRoot = imported.transform, paintLayouts = layouts
             });
             AarisSubjectContacts.Register(root.transform,
                 new Vector2(1.10f, 2.35f), .24f, 26f);

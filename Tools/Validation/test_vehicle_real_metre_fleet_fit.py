@@ -15,15 +15,14 @@ MOTOR = (ROOT / "Assets/AarisWorld/Scripts/AarisVehicleMotor.cs").read_text()
 CATALOG = json.loads((ROOT / "Assets/Resources/AarisVehicles/vehicle_catalog.json").read_text())
 
 DIMENSIONS = {
-    "Sedan": (1.96, 4.50), "SUV": (2.10, 4.80),
-    "Sports": (1.99, 4.46), "GT": (2.08, 4.48),
-    "Hatchback": (1.81, 3.90), "Van": (2.05, 5.08),
-    "Utility": (2.10, 5.42), "Buggy": (1.90, 3.45),
+    "Hatchback": (1.81, 3.90), "SUV": (2.10, 4.80),
+    "GT": (2.08, 4.48), "Utility": (2.10, 5.42),
 }
 
 
 class RealMetreVehicleFit(unittest.TestCase):
-    def test_all_eight_vehicle_archetypes_fit_road_without_flattening(self):
+    def test_all_four_vehicle_archetypes_fit_road_without_flattening(self):
+        self.assertEqual(len(CATALOG["vehicles"]), 4)
         self.assertEqual({v["id"] for v in CATALOG["vehicles"]}, set(DIMENSIONS))
         for v in CATALOG["vehicles"]:
             width, length = DIMENSIONS[v["id"]]
@@ -38,8 +37,8 @@ class RealMetreVehicleFit(unittest.TestCase):
             self.assertGreater(width / 1.78, .90)
             self.assertLess(width / 1.78, 1.18)
             self.assertLess(width / length, .60)
-        self.assertLess(DIMENSIONS["Hatchback"][1], DIMENSIONS["Sedan"][1])
-        self.assertGreater(DIMENSIONS["Van"][1], DIMENSIONS["Sedan"][1])
+        self.assertLess(DIMENSIONS["Hatchback"][1], DIMENSIONS["GT"][1])
+        self.assertGreater(DIMENSIONS["Utility"][1], DIMENSIONS["GT"][1])
         self.assertGreater(DIMENSIONS["SUV"][0], DIMENSIONS["Hatchback"][0])
 
     def test_uniform_scale_preserves_body_and_axle_aspect(self):
@@ -52,11 +51,42 @@ class RealMetreVehicleFit(unittest.TestCase):
         self.assertIn("Mathf.Min(widthMetres / bounds.size.x,", fit)
         self.assertIn("lengthMetres / bounds.size.z)", fit)
         self.assertIn("mesh.transform.localScale *= Mathf.Clamp(scale, .01f, 50f)", fit)
-        self.assertNotIn("mesh.transform.localScale = new Vector3(", fit)
+        # The physical fit still preserves the rolling tyre axes. A later
+        # source-specific GT correction may widen only the detached body shell.
+        pre_physics, post_physics = fit.split("motor.FitShellAndWheelbase(bounds);", 1)
+        self.assertNotIn("mesh.transform.localScale = new Vector3(", pre_physics)
+        self.assertIn("new Vector3(lateral, rolling, rolling)", pre_physics)
+        self.assertEqual(fit.count("motor.FitShellAndWheelbase("), 1)
+        guard = ('if (record.type.id == "GT" && record.type.useEmbeddedAuthoredWheels &&\n'
+                 '                record.type.authoredModelResource == '
+                 '"AarisVehicles/PremiumRoadGT/AarisRoadGT" &&')
+        self.assertEqual(post_physics.count(guard), 1)
+        self.assertLess(post_physics.index("motor.AttachEmbeddedWheelModels(mesh.transform)"),
+                        post_physics.index("if (!wheelsAttached)"))
+        self.assertLess(post_physics.index("if (!wheelsAttached)"),
+                        post_physics.index(guard))
+        attachment_guard = post_physics.split("if (!wheelsAttached)", 1)[1].split(guard, 1)[0]
+        self.assertIn('FallBackToVerifiedModel(typeIndex, "wheel attachment")', attachment_guard)
+        self.assertIn("return false;", attachment_guard)
+        cosmetic = post_physics[post_physics.index(guard):].split(
+            "motor.ConfigureBodyDynamics(mesh.transform);", 1)[0]
+        for token in (
+            'record.type.authoredModelResource == "AarisVehicles/PremiumRoadGT/AarisRoadGT"',
+            "TryGetVisualBoundsLocal(root.transform, mesh.transform, out Bounds gtShell)",
+            "float fit = Mathf.Clamp(widthMetres * .97f /",
+            "Mathf.Max(.01f, gtShell.size.x), 1f, 1.18f)",
+            "Vector3 gtBodyScale = mesh.transform.localScale;",
+            "mesh.transform.localScale = new Vector3(gtBodyScale.x * fit, gtBodyScale.y, gtBodyScale.z);",
+        ):
+            self.assertIn(token, cosmetic)
+        self.assertEqual(fit.count("mesh.transform.localScale = new Vector3("), 1)
+        for forbidden in ("FitShellAndWheelbase(", "AttachEmbeddedWheelModels(",
+                          "ConfigureHandling(", "WheelCollider"):
+            self.assertNotIn(forbidden, cosmetic)
         for name, body_w, body_l in (
             ("Hatchback", 2.00, 4.10), ("SUV", 2.15, 5.30),
-            ("GT", 2.09, 4.63), ("Van", 2.10, 5.10),
-            ("Buggy", 1.81, 3.25)):
+            ("GT", 2.09, 4.63), ("Utility", 2.10, 5.80),
+            ("Utility", 1.81, 4.65)):
             desired_w, desired_l = DIMENSIONS[name]
             factor = min(desired_w / body_w, desired_l / body_l)
             final_w, final_l = body_w * factor, body_l * factor
@@ -106,16 +136,24 @@ class RealMetreVehicleFit(unittest.TestCase):
         tint = WORLD.split("private static void PaintVerifiedBodySlots(", 1)[1].split(
             "private void FallBackToVerifiedModel(", 1)[0]
         gt_paint = tint.split('case "GT":', 1)[1].split("break;", 1)[0]
-        gt_coat = float(re.search(r"paintClearCoat = ([0-9.]+)f;", gt_paint)[1])
-        self.assertGreaterEqual(gt_coat, .35)
-        self.assertLessEqual(gt_coat, .47)
-        self.assertIn("if (separatePaint || civilianPaint)", tint)
+        gt_coat = float(re.search(r"coat = ([0-9.]+)f;", gt_paint)[1])
+        self.assertAlmostEqual(gt_coat, .52, places=5)
+        self.assertIn("if (!automotive && (!separatePaint || bodyAtlas || civilianPaint)) continue;", tint)
+        self.assertIn('block.SetColor(automotive ? "_AarisPaintColor" : "_BaseColor",', tint)
         self.assertIn("renderer.SetPropertyBlock(block, slot)", tint)
         material = WORLD.split("private Material AuthoredUrpMaterial(", 1)[1].split(
             "private void ApplyAuthoredMaterials(", 1)[0]
-        self.assertIn('sourceLabel.Contains("_glass")', material)
-        self.assertIn('sourceLabel.Contains("window")', material)
-        self.assertIn('polished.SetFloat("_Smoothness", .83f)', material)
+        self.assertIn('sourceLabel.Contains("glass") || sourceLabel.Contains("window")', material)
+        self.assertIn('ConfigureOpaqueVehicleGlass(polished)', material)
+        glass = WORLD.split("private static void ConfigureOpaqueVehicleGlass(",1)[1].split(
+            "private Material AuthoredUrpMaterial(",1)[0]
+        for setting in ('material.SetFloat("_Smoothness", .78f)',
+                        'material.SetFloat("_Surface", 0f)',
+                        'material.SetFloat("_ZWrite", 1f)',
+                        'material.SetOverrideTag("RenderType", "Opaque")',
+                        'material.DisableKeyword("_SURFACE_TYPE_TRANSPARENT")',
+                        'material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Geometry'):
+            self.assertIn(setting, glass)
         self.assertIn("authoredMaterialCache[source] = polished", material)
         self.assertNotIn("renderer.material", material)
 

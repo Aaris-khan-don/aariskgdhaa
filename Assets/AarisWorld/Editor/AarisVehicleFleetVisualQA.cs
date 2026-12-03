@@ -1,0 +1,721 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using Unity.Collections;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+
+namespace Aaris.MapReview.Editor
+{
+    // Batch-only evidence fixture. Uses production factories and never saves assets/scenes.
+    public static class AarisVehicleFleetVisualQA
+    {
+        const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic |
+            BindingFlags.Instance | BindingFlags.Static;
+        const int Width = 1280, Height = 720;
+        static readonly Type World = typeof(AarisVehicleWorld), Bike = typeof(AarisRoadsideBikeScenery);
+        static readonly Assembly Game = World.Assembly;
+        static readonly Type Record = Game.GetType("Aaris.MapReview.AarisVehicleRecord", true);
+        static readonly Type Point = Game.GetType("Aaris.MapReview.AarisVehiclePoint", true);
+        static string directory;
+        static Camera camera;
+        static GameObject floor;
+        static Material floorMaterial;
+        static UniversalRenderer studioRenderer;
+        static DepthPrimingMode previousDepthPriming;
+        static Evidence evidence;
+        static readonly string[] SubjectIds = { "Hatchback", "SUV", "GT", "Utility", "Bike" };
+        static readonly int[] PaintVariants = { 0, 2, 3, 5, 0 };
+        static readonly string[] ViewNames = { "front", "rear", "side", "low", "paint", "glass", "wheel", "headlight", "taillight" };
+        static readonly string[] ActiveViewNames = { "active-front", "active-brake", "active-reverse" };
+        static bool activeLampLayout;
+        static string diagnosticMaterial, diagnosticSurface;
+        static int ExpectedImages => activeLampLayout ? 57 : 45;
+        static int ViewCount(Subject s) => ViewNames.Length + (activeLampLayout && s.id != "Bike" ? ActiveViewNames.Length : 0);
+        enum Phase { Build, Inspect, Shot, Cleanup }
+        static Phase phase;
+        static int subjectIndex, viewIndex;
+        static bool running, stepping, finishing;
+        static AarisVehicleWorld world;
+        static AarisRoadsideBikeScenery bike;
+        static GameObject subject;
+        static Subject currentSubject;
+        static SavedSettings saved;
+        static Progress progress;
+        sealed class SavedSettings
+        {
+            internal bool asyncCompilation = ShaderUtil.allowAsyncCompilation;
+            internal SimulationMode simulation = Physics.simulationMode;
+            internal int antiAliasing = QualitySettings.antiAliasing;
+            internal bool lodCrossFade = QualitySettings.enableLODCrossFade;
+            internal bool srpBatching = GraphicsSettings.useScriptableRenderPipelineBatching;
+            internal bool linearLights = GraphicsSettings.lightsUseLinearIntensity;
+            internal bool colorTemperature = GraphicsSettings.lightsUseColorTemperature;
+            internal AmbientMode ambient = RenderSettings.ambientMode;
+            internal Color sky = RenderSettings.ambientSkyColor, equator = RenderSettings.ambientEquatorColor, ground = RenderSettings.ambientGroundColor;
+            internal float intensity = RenderSettings.ambientIntensity;
+            internal bool fog = RenderSettings.fog;
+            internal Material skybox = RenderSettings.skybox;
+            internal Light sun = RenderSettings.sun;
+        }
+        [Serializable] sealed class Progress
+        {
+            public string phase, subject, view, utc;
+            public int completedImages, completedSubjects, editorUpdates;
+            public double started, elapsed;
+        }
+        [Serializable] sealed class Evidence
+        {
+            public string stage, unity, graphicsApi, graphicsDevice, result;
+            public bool hardwarePerformanceMeasured, androidShaderCompilationMeasured;
+            public bool productionContactBatchCaptured;
+            public int runtimeErrorCount, runtimeExceptionCount, runtimeAssertCount;
+            public bool stagedEditorCapture = true;
+            public bool forcedActiveLampLayout;
+            public int completedImages, completedSubjects, editorUpdates;
+            public int qualityAntiAliasingBefore, qualityAntiAliasingInitialized, qualityAntiAliasingRestored;
+            public bool qualityLODCrossFadeBefore, qualityLODCrossFadeInitialized, qualityLODCrossFadeRestored;
+            public bool settingsRestored;
+            public string scope = "Native Editor factory studio; full production bodies, paint, wheels and parked lamp state. Play-only contact registration is skipped. Renderer slots are not measured GPU draw calls.";
+            public List<Subject> subjects = new List<Subject>();
+            public List<string> errors = new List<string>();
+            public List<string> runtimeErrors = new List<string>();
+        }
+        [Serializable] sealed class Subject
+        {
+            public string id, pointId, requestedResource, actualBodyAsset, actualWheelAsset, error;
+            public bool factoryBuilt, usedFallback, groundedFourWheels;
+            public int paintVariant, renderers, materialSlots, uniqueMaterials, uniqueTextures;
+            public int propertyBlockRenderers, wheelColliders, groundedWheels;
+            public long triangles, vertices, textureResidentBytes;
+            public Vector3 boundsCenter, boundsSize, bodyCenter, bodySize, frontLampCenter, rearLampCenter;
+            public List<Shot> shots = new List<Shot>();
+            public List<string> materialNames = new List<string>();
+            public List<BikeTyreGround> bikeTyreGround = new List<BikeTyreGround>();
+        }
+        [Serializable] sealed class BikeTyreGround
+        {
+            public string wheel, material = "Aaris Road Bike 1", detail = "";
+            public string scope = "Imported static tyre-submesh vertices split by root-local Z; signed vertical distance to the studio floor. Read-only geometry evidence, not WheelCollider contact or driving physics.";
+            public bool measured, groundHit;
+            public int indexedVertices;
+            public float tyreWorldMinY, groundDistance, groundRayDistance;
+            public Vector3 tyreLowestWorldPoint, groundPoint, groundNormal;
+        }
+        [Serializable] sealed class Shot
+        {
+            public string file, view;
+            public bool forcedActiveLensLayout;
+            public string forcedLampMaterial, forcedLampSurface;
+            public int foregroundPixels, magentaPixels;
+            public Vector3 eye, target;
+        }
+        static object Get(object target, string name) => target.GetType().GetField(name, All).GetValue(target);
+        static void Set(object target, string name, object value) => target.GetType().GetField(name, All).SetValue(target, value);
+        static object Call(object target, string name, params object[] args) => target.GetType().GetMethod(name, All).Invoke(target, args);
+        static void Need(bool value, string message) { if (!value) throw new InvalidOperationException(message); }
+        static void CaptureLog(string message, string trace, LogType type)
+        {
+            if (type != LogType.Error && type != LogType.Exception && type != LogType.Assert) return;
+            evidence.runtimeErrorCount++;
+            if (type == LogType.Exception) evidence.runtimeExceptionCount++;
+            if (type == LogType.Assert) evidence.runtimeAssertCount++;
+            if (evidence.runtimeErrors.Count < 32) evidence.runtimeErrors.Add(type + ": " + message + "\n" + trace);
+        }
+        static object NewPoint(string id) { var p = Activator.CreateInstance(Point, true); Set(p, "id", id); return p; }
+        static string PaintPoint(string id, int variant)
+        {
+            MethodInfo method = (id == "Bike" ? Bike : World).GetMethod(
+                id == "Bike" ? "StablePaintIndex" : "StablePaintVariant", All);
+            for (int i = 0; i < 2048; i++)
+            {
+                string p = "fleet-studio-" + id + "-" + i;
+                object[] args = id == "Bike" ? new object[] { p } : new object[] { p, id };
+                if ((int)method.Invoke(null, args) == variant) return p;
+            }
+            throw new InvalidOperationException("Stable paint variant missing: " + id);
+        }
+        static bool Visible(Renderer r) => r != null && r.enabled && !r.forceRenderingOff &&
+            r.gameObject.activeInHierarchy && (r is MeshRenderer || r is SkinnedMeshRenderer);
+        static Bounds BoundsOf(GameObject root)
+        {
+            Bounds b = default; bool found = false;
+            foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true)) if (Visible(r))
+            { if (!found) { b = r.bounds; found = true; } else b.Encapsulate(r.bounds); }
+            Need(found && b.size.sqrMagnitude > .01f, "No visible factory geometry: " + root.name); return b;
+        }
+        static void Inspect(GameObject root, Subject s)
+        {
+            Bounds b = BoundsOf(root); s.boundsCenter = b.center; s.boundsSize = b.size;
+            var motor = root.GetComponent<AarisVehicleMotor>();
+            if (motor != null)
+            {
+                var pivot = (Transform)Get(motor, "visualBodyPivot");
+                if (pivot != null && pivot.childCount > 0)
+                { Bounds body = BoundsOf(pivot.GetChild(0).gameObject); s.bodyCenter = body.center; s.bodySize = body.size; }
+                var front = Get(motor, "frontLamps") as Renderer;
+                var rear = Get(motor, "rearLamps") as Renderer;
+                if (front != null) s.frontLampCenter = front.bounds.center;
+                if (rear != null) s.rearLampCenter = rear.bounds.center;
+            }
+            var materials = new HashSet<Material>(); var textures = new HashSet<Texture>();
+            foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true)) if (Visible(r))
+            {
+                s.renderers++; if (r.HasPropertyBlock()) s.propertyBlockRenderers++;
+                Mesh mesh = r is SkinnedMeshRenderer skin ? skin.sharedMesh : r.GetComponent<MeshFilter>()?.sharedMesh;
+                if (mesh != null) { s.vertices += mesh.vertexCount; for (int n = 0; n < mesh.subMeshCount; n++)
+                    if (mesh.GetTopology(n) == MeshTopology.Triangles) s.triangles += (long)mesh.GetIndexCount(n) / 3; }
+                s.materialSlots += r.sharedMaterials.Length;
+                foreach (Material m in r.sharedMaterials) if (m != null && materials.Add(m))
+                {
+                    s.materialNames.Add(m.name + " | " + (m.shader == null ? "MISSING" : m.shader.name));
+                    Need(m.shader != null && m.shader.isSupported, "Unsupported material: " + m.name);
+                    foreach (string property in m.GetTexturePropertyNames())
+                    { Texture t = m.GetTexture(property); if (t != null) textures.Add(t); }
+                }
+            }
+            s.uniqueMaterials = materials.Count; s.uniqueTextures = textures.Count;
+            foreach (Texture t in textures) s.textureResidentBytes += UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(t);
+            if (s.id == "Bike") InspectBikeTyreGround(root, s);
+        }
+        static void InspectBikeTyreGround(GameObject root, Subject s)
+        {
+            // Read the rendered imported tyre surface, not a rotated renderer AABB
+            // or the generator's nominal support points. Do not move any object.
+            var front = new BikeTyreGround { wheel = "front" };
+            var rear = new BikeTyreGround { wheel = "rear" };
+            s.bikeTyreGround.Add(front); s.bikeTyreGround.Add(rear);
+            foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+            {
+                var renderer = filter.GetComponent<MeshRenderer>();
+                if (!Visible(renderer)) continue;
+                Mesh mesh = filter.sharedMesh; if (mesh == null) continue;
+                Material[] slots = renderer.sharedMaterials;
+                for (int slot = 0; slot < slots.Length && slot < mesh.subMeshCount; slot++)
+                {
+                    if (slots[slot] == null || !string.Equals(slots[slot].name,
+                        "Aaris Road Bike 1", StringComparison.Ordinal)) continue;
+                    // Editor snapshots read GPU-only imported meshes without changing
+                    // importer readability or retaining a player-side CPU mesh copy.
+                    using (Mesh.MeshDataArray snapshot = MeshUtility.AcquireReadOnlyMeshData(mesh))
+                    {
+                        Mesh.MeshData data = snapshot[0];
+                        using (var vertices = new NativeArray<Vector3>(data.vertexCount, Allocator.Temp))
+                        using (var indices = new NativeArray<int>(data.GetSubMesh(slot).indexCount, Allocator.Temp))
+                        {
+                            data.GetVertices(vertices); data.GetIndices(indices, slot, true);
+                            var seen = new HashSet<int>();
+                            foreach (int index in indices)
+                            {
+                                // Count each referenced vertex once, independent of triangle sharing.
+                                if (!seen.Add(index)) continue;
+                                Need(index >= 0 && index < vertices.Length, "Invalid imported tyre index");
+                                Vector3 point = filter.transform.TransformPoint(vertices[index]);
+                                BikeTyreGround item = root.transform.InverseTransformPoint(point).z >= 0f ? front : rear;
+                                item.indexedVertices++;
+                                if (!item.measured || point.y < item.tyreWorldMinY)
+                                { item.tyreWorldMinY = point.y; item.tyreLowestWorldPoint = point; }
+                                item.measured = true;
+                            }
+                        }
+                    }
+                }
+            }
+            Collider receiver = floor == null ? null : floor.GetComponent<Collider>();
+            foreach (BikeTyreGround item in s.bikeTyreGround)
+            {
+                if (!item.measured)
+                { if (string.IsNullOrEmpty(item.detail)) item.detail = "No visible indexed tyre vertices matched the production material."; continue; }
+                if (receiver == null) { item.detail = "Studio floor collider unavailable."; continue; }
+                // Query this receiver directly: the motorcycle BoxCollider cannot
+                // intercept the ray or masquerade as the supporting road surface.
+                var ray = new Ray(item.tyreLowestWorldPoint + Vector3.up * .25f, Vector3.down);
+                item.groundHit = receiver.Raycast(ray, out RaycastHit hit, 1f);
+                if (!item.groundHit) { item.detail = "No studio-floor hit within the one-metre downward diagnostic ray."; continue; }
+                item.groundPoint = hit.point; item.groundNormal = hit.normal;
+                item.groundRayDistance = hit.distance;
+                item.groundDistance = item.tyreWorldMinY - hit.point.y;
+                // Positive means an actual geometric gap; negative means penetration.
+                // Report it without changing the photograph or treating it as a pass/fail gate.
+            }
+        }
+        static void SetupStudio()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            RenderSettings.skybox = null; RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(.65f, .70f, .77f);
+            RenderSettings.ambientEquatorColor = new Color(.39f, .43f, .46f);
+            RenderSettings.ambientGroundColor = new Color(.23f, .24f, .23f);
+            RenderSettings.ambientIntensity = 1f; RenderSettings.fog = false;
+            Light sun = new GameObject("Fleet QA fixed daylight").AddComponent<Light>();
+            sun.type = LightType.Directional; sun.intensity = 1.25f;
+            sun.color = new Color(1f, .96f, .87f); sun.shadows = LightShadows.Soft;
+            sun.transform.rotation = Quaternion.Euler(47f, -35f, 0f); RenderSettings.sun = sun;
+            floor = GameObject.CreatePrimitive(PrimitiveType.Plane); floor.name = "Fleet QA road receiver";
+            floor.transform.localScale = Vector3.one * 4f;
+            floorMaterial = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            floorMaterial.SetColor("_BaseColor", new Color(.27f, .30f, .27f));
+            floorMaterial.SetFloat("_Smoothness", .16f); floor.GetComponent<Renderer>().sharedMaterial = floorMaterial;
+            camera = new GameObject("Fleet QA native camera").AddComponent<Camera>();
+            camera.enabled = false; camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(.36f, .43f, .51f); camera.allowHDR = false;
+            camera.nearClipPlane = .025f; camera.farClipPlane = 100f;
+            camera.fieldOfView = 38f; camera.aspect = Width / (float)Height;
+            var urp = camera.GetUniversalAdditionalCameraData(); urp.renderPostProcessing = false;
+            urp.antialiasing = AntialiasingMode.None; urp.requiresDepthTexture = false; urp.requiresColorTexture = false;
+            // Android Auto depth priming is disabled by URP. The Linux offscreen
+            // studio must not enter its desktop-only depth prepass/equal-test path.
+            camera.Render(); // Initialize the SRP before selecting its live renderer instance.
+            studioRenderer = urp.scriptableRenderer as UniversalRenderer;
+            Need(studioRenderer != null, "A Universal forward renderer is required");
+            previousDepthPriming = studioRenderer.depthPrimingMode;
+            studioRenderer.depthPrimingMode = DepthPrimingMode.Disabled;
+            evidence.scope += " Desktop depth priming disabled on the temporary renderer instance; asset settings are unchanged.";
+        }
+        static GameObject BuildCar(AarisVehicleWorld world, Subject s)
+        {
+            Array types = (Array)Get(world, "vehicleTypes"); int index = -1;
+            for (int i = 0; i < types.Length; i++) if ((string)Get(types.GetValue(i), "id") == s.id) { index = i; break; }
+            Need(index >= 0, "Catalogue missing " + s.id); object type = types.GetValue(index);
+            s.requestedResource = (string)Get(type, "authoredModelResource");
+            Need(!string.IsNullOrEmpty(s.requestedResource), "No authored resource for " + s.id);
+            GameObject source = Resources.Load<GameObject>(s.requestedResource);
+            Need(source != null, "Authored resource missing: " + s.requestedResource);
+            Call(world, "CommitAuthoredBody", index, source, null);
+            ((bool[])Get(world, "authoredBodyResolved"))[index] = true;
+            GameObject actual = ((GameObject[])Get(world, "prefabs"))[index];
+            s.actualBodyAsset = AssetDatabase.GetAssetPath(actual);
+            s.actualWheelAsset = AssetDatabase.GetAssetPath(((GameObject[])Get(world, "wheelPrefabs"))[index]);
+            s.usedFallback = actual != source;
+            Need(!s.usedFallback, "Factory retained fallback; authored body/wheel contract failed: " + s.id);
+            object record = Activator.CreateInstance(Record, true);
+            Set(record, "point", NewPoint(s.pointId)); Set(record, "type", type);
+            Set(record, "rotation", Quaternion.identity); Set(record, "position", Vector3.up * .72f);
+            s.factoryBuilt = (bool)Call(world, "Build", record, Vector3.up * .72f);
+            // Capture the post-Build source too: Build may reject an import and select a verified fallback.
+            actual = ((GameObject[])Get(world, "prefabs"))[index]; s.usedFallback |= actual != source;
+            s.actualBodyAsset = AssetDatabase.GetAssetPath(actual);
+            s.actualWheelAsset = AssetDatabase.GetAssetPath(((GameObject[])Get(world, "wheelPrefabs"))[index]);
+            Need(s.factoryBuilt && !s.usedFallback, "Production Build rejected " + s.id + "; fallback=" + s.usedFallback);
+            var motor = (AarisVehicleMotor)Get(record, "visible"); Need(motor != null, "Factory produced no motor");
+            WheelCollider[] wheels = motor.GetComponentsInChildren<WheelCollider>(); s.wheelColliders = wheels.Length;
+            Need(wheels.Length == 4, "Factory did not attach exactly four real WheelColliders");
+            // A newly built WheelCollider rig has no valid settled native pose until physics advances.
+            Physics.SyncTransforms(); var physics = motor.gameObject.scene.GetPhysicsScene();
+            for (int frame = 0; frame < 160; frame++) { Call(motor, "FixedUpdate"); physics.Simulate(.02f); }
+            Call(motor, "SyncVisibleWheels"); Physics.SyncTransforms();
+            foreach (var wheel in wheels) if (wheel.GetGroundHit(out WheelHit hit)) s.groundedWheels++;
+            s.groundedFourWheels = s.groundedWheels == 4;
+            if (!s.groundedFourWheels) evidence.errors.Add(s.id + " settled wheel contacts=" + s.groundedWheels + "/4");
+            return motor.gameObject;
+        }
+        static GameObject BuildBike(AarisRoadsideBikeScenery factory, Subject s)
+        {
+            s.requestedResource = "AarisVehicles/Authored/AarisRoadBike";
+            GameObject source = Resources.Load<GameObject>(s.requestedResource); Need(source != null, "Bike source missing");
+            s.actualBodyAsset = AssetDatabase.GetAssetPath(source); Set(factory, "bikeSource", source);
+            Call(factory, "SetupMaterials"); var root = (GameObject)Call(factory, "CreateBike", NewPoint(s.pointId), Vector3.zero);
+            s.factoryBuilt = root != null; Need(s.factoryBuilt, "Production CreateBike failed");
+            Physics.SyncTransforms(); return root;
+        }
+        static Vector3 LampTarget(GameObject root, string field, Bounds b, bool front)
+        {
+            var motor = root.GetComponent<AarisVehicleMotor>();
+            Renderer r = motor == null ? null : Get(motor, field) as Renderer;
+            if (r != null) { Bounds lamp = r.bounds; return lamp.center + Vector3.left * lamp.extents.x * .67f; }
+            return b.center + new Vector3(-b.size.x * .16f, b.size.y * .03f, b.size.z * (front ? .42f : -.42f));
+        }
+        static void WriteView(GameObject root, Subject s, int view)
+        {
+            if (view >= ViewNames.Length) { WriteActiveLamps(root, s, view - ViewNames.Length); return; }
+            Bounds b = BoundsOf(root); float size = Mathf.Max(b.size.x, b.size.z);
+            switch (view)
+            {
+                case 0: WriteShot(root, s, "front", b.center, new Vector3(-1, .56f, 1.55f), size * 1.5f); return;
+                case 1: WriteShot(root, s, "rear", b.center, new Vector3(1, .48f, -1.55f), size * 1.5f); return;
+                case 2: WriteShot(root, s, "side", b.center, new Vector3(-1, .18f, .025f), size * 1.45f); return;
+                case 3: WriteShot(root, s, "low", b.center - Vector3.up * b.size.y * .19f, new Vector3(-1, .02f, 1.65f), size * 1.5f, true); return;
+                case 4: WriteShot(root, s, "paint", b.center + new Vector3(0, b.size.y * .14f, b.size.z * .23f), new Vector3(-.72f, .75f, 1), size * .48f); return;
+            }
+            // The current bike has no windscreen; its lens is the actual glass-like surface.
+            Vector3 glassAim = s.id == "Bike" ? LampTarget(root, "frontLamps", b, true) : b.center + new Vector3(0, b.size.y * .24f, b.size.z * .06f);
+            if (view == 5) { WriteShot(root, s, "glass", glassAim, new Vector3(-1, .35f, 1.1f), size * .48f); return; }
+            var motor = root.GetComponent<AarisVehicleMotor>(); Transform wheel = motor == null ? null : ((Transform[])Get(motor, "visualWheels"))[0];
+            Vector3 wheelAim = wheel == null ? b.center + new Vector3(-b.extents.x * .18f, -b.size.y * .27f, b.size.z * .32f) : BoundsOf(wheel.gameObject).center;
+            if (view == 6) { WriteShot(root, s, "wheel", wheelAim, new Vector3(-1, .13f, .18f), s.id == "Bike" ? 1.1f : 1.4f); return; }
+            if (view == 7) { WriteShot(root, s, "headlight", LampTarget(root, "frontLamps", b, true), new Vector3(-.4f, .12f, 1), s.id == "Bike" ? 1.1f : 1.5f); return; }
+            Need(view == 8, "Invalid view index");
+            WriteShot(root, s, "taillight", LampTarget(root, "rearLamps", b, false), new Vector3(-.4f, .12f, -1), s.id == "Bike" ? 1.1f : 1.5f);
+        }
+        static void WriteActiveLamps(GameObject root, Subject s, int view)
+        {
+            Need(activeLampLayout && s.id != "Bike" && view >= 0 && view < ActiveViewNames.Length, "Invalid active-lamp diagnostic");
+            var motor = root.GetComponent<AarisVehicleMotor>(); Need(motor != null, "Active lens layout requires the production car motor");
+            // Frame against the parked body before activating any extra lens geometry.
+            Bounds b = BoundsOf(root); float size = Mathf.Max(b.size.x, b.size.z);
+            string field = view == 0 ? "frontLamps" : view == 1 ? "rearLamps" : "reversingLamps";
+            var renderer = Get(motor, field) as Renderer;
+            Need(renderer != null && renderer.gameObject.activeInHierarchy, "Missing active lamp group: " + field);
+            Material material = view == 0 ? Get(motor, "headlampOn") as Material :
+                view == 1 ? Get(motor, "brakeLamp") as Material : renderer.sharedMaterial;
+            Need(material != null && material.shader != null && material.shader.isSupported, "Unsupported active lamp material: " + field);
+            if (view == 0 && s.id == "GT")
+            { WriteAuthoredHeadlamps(root, s, motor, renderer, material, b, size); return; }
+            Material[] originalMaterials = renderer.sharedMaterials;
+            bool originalEnabled = renderer.enabled, originalForcedOff = renderer.forceRenderingOff;
+            string previousDiagnostic = diagnosticMaterial;
+            try
+            {
+                // Cosmetic layout only. Do not enter a car, create a Light, change
+                // driver/brake/reverse inputs, simulate motion or alter the root.
+                diagnosticMaterial = material.name + " | " + material.shader.name;
+                renderer.sharedMaterial = material; renderer.enabled = true; renderer.forceRenderingOff = false;
+                WriteShot(root, s, ActiveViewNames[view], b.center,
+                    new Vector3(0f, .12f, view == 0 ? 1f : -1f), size * 1.25f);
+            }
+            finally
+            {
+                diagnosticMaterial = previousDiagnostic;
+                if (renderer != null)
+                {
+                    renderer.sharedMaterials = originalMaterials;
+                    renderer.enabled = originalEnabled; renderer.forceRenderingOff = originalForcedOff;
+                }
+            }
+        }
+        static void CheckPaintOverrides(Renderer renderer, Material[] layout, Vector4[] colors, bool[] empty)
+        {
+            var block = new MaterialPropertyBlock();
+            for (int i = 0; i < layout.Length; i++)
+            {
+                if (layout[i] == null || !layout[i].HasProperty("_AarisPaintColor")) continue;
+                renderer.GetPropertyBlock(block, i);
+                Need(block.isEmpty == empty[i] && block.GetVector("_AarisPaintColor").Equals(colors[i]),
+                    "Authored headlamp material swap changed indexed paint override at slot " + i);
+            }
+        }
+        static void WriteAuthoredHeadlamps(GameObject root, Subject s, AarisVehicleMotor motor,
+            Renderer generic, Material active, Bounds bounds, float size)
+        {
+            var authored = Get(motor, "authoredHeadlampRenderer") as Renderer;
+            var cached = Get(motor, "authoredHeadlampMaterials") as Material[];
+            var originalLens = Get(motor, "authoredHeadlampOriginal") as Material;
+            int slot = (int)Get(motor, "authoredHeadlampSlot");
+            Need(Visible(authored) && authored != generic && originalLens != null &&
+                originalLens.name == "AarisRoadGT_ClearLens" && cached != null &&
+                slot >= 0 && slot < cached.Length, "GT active-front requires its verified authored ClearLens binding");
+            Material[] originalCached = (Material[])cached.Clone(), originalActual = authored.sharedMaterials;
+            Material[] originalGeneric = generic.sharedMaterials;
+            Need(originalActual.Length == cached.Length, "GT authored headlamp slot layout mismatch");
+            bool authoredEnabled = authored.enabled, authoredForcedOff = authored.forceRenderingOff;
+            bool genericEnabled = generic.enabled, genericForcedOff = generic.forceRenderingOff;
+            var paintColors = new Vector4[originalActual.Length];
+            var paintEmpty = new bool[originalActual.Length];
+            var block = new MaterialPropertyBlock();
+            for (int i = 0; i < originalActual.Length; i++)
+            {
+                if (originalActual[i] == null || !originalActual[i].HasProperty("_AarisPaintColor")) continue;
+                authored.GetPropertyBlock(block, i);
+                paintColors[i] = block.GetVector("_AarisPaintColor"); paintEmpty[i] = block.isEmpty;
+            }
+            string previousMaterial = diagnosticMaterial, previousSurface = diagnosticSurface;
+            try
+            {
+                // Exercise the actual production slot swap, retaining the original
+                // curved mesh. This is forced cosmetic layout, not driving state.
+                Call(motor, "SetHeadlampSurface", true);
+                Material[] actual = authored.sharedMaterials;
+                Need(actual.Length == originalActual.Length && actual[slot] == active &&
+                    cached[slot] == active && !generic.enabled, "GT active-front did not select the authored lens surface");
+                for (int i = 0; i < actual.Length; i++)
+                    if (i != slot) Need(actual[i] == originalActual[i], "GT headlamp swap changed another material slot");
+                CheckPaintOverrides(authored, originalActual, paintColors, paintEmpty);
+                diagnosticMaterial = active.name + " | " + active.shader.name;
+                diagnosticSurface = "Authored renderer " + authored.name + ", slot " + slot +
+                    ", source AarisRoadGT_ClearLens; indexed paint overrides preserved";
+                WriteShot(root, s, ActiveViewNames[0], bounds.center, new Vector3(0f, .12f, 1f), size * 1.25f);
+            }
+            finally
+            {
+                diagnosticMaterial = previousMaterial; diagnosticSurface = previousSurface;
+                Array.Copy(originalCached, cached, originalCached.Length);
+                try
+                {
+                    if (authored != null)
+                    {
+                        authored.sharedMaterials = originalActual;
+                        authored.enabled = authoredEnabled; authored.forceRenderingOff = authoredForcedOff;
+                        CheckPaintOverrides(authored, originalActual, paintColors, paintEmpty);
+                    }
+                }
+                finally
+                {
+                    if (generic != null)
+                    {
+                        generic.sharedMaterials = originalGeneric;
+                        generic.enabled = genericEnabled; generic.forceRenderingOff = genericForcedOff;
+                    }
+                }
+            }
+        }
+        static void WriteShot(GameObject root, Subject s, string view, Vector3 target, Vector3 direction, float distance, bool low = false)
+        {
+            camera.transform.position = target + direction.normalized * distance;
+            if (low) camera.transform.position = new Vector3(camera.transform.position.x, .16f, camera.transform.position.z);
+            camera.transform.LookAt(target); var shot = new Shot { view = view, file = s.id.ToLowerInvariant() + "_" + view + ".png", eye = camera.transform.position, target = target,
+                forcedActiveLensLayout = diagnosticMaterial != null, forcedLampMaterial = diagnosticMaterial, forcedLampSurface = diagnosticSurface };
+            var rt = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32);
+            RenderTexture old = RenderTexture.active; var output = new Texture2D(Width, Height, TextureFormat.RGB24, false);
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            var wasForcedOff = new bool[renderers.Length];
+            for (int i = 0; i < renderers.Length; i++) wasForcedOff[i] = renderers[i].forceRenderingOff;
+            try
+            {
+                camera.targetTexture = rt;
+                for (int i = 0; i < renderers.Length; i++) renderers[i].forceRenderingOff = true;
+                ReportProgress("render-background");
+                camera.Render(); RenderTexture.active = rt;
+                ReportProgress("readback-background");
+                output.ReadPixels(new Rect(0, 0, Width, Height), 0, 0); output.Apply(); Color32[] background = output.GetPixels32();
+                for (int i = 0; i < renderers.Length; i++) renderers[i].forceRenderingOff = wasForcedOff[i];
+                ReportProgress("render-subject-warmup"); camera.Render();
+                ReportProgress("render-subject-final"); camera.Render(); RenderTexture.active = rt;
+                ReportProgress("readback-subject");
+                output.ReadPixels(new Rect(0, 0, Width, Height), 0, 0); output.Apply(); Color32[] pixels = output.GetPixels32();
+                for (int i = 0; i < pixels.Length; i++)
+                {
+                    Color32 c = pixels[i], p = background[i];
+                    if (c.r > 220 && c.b > 220 && c.g < 50) shot.magentaPixels++;
+                    if (Math.Abs(c.r - p.r) + Math.Abs(c.g - p.g) + Math.Abs(c.b - p.b) > 24) shot.foregroundPixels++;
+                }
+                ReportProgress("encode-png");
+                File.WriteAllBytes(Path.Combine(directory, shot.file), output.EncodeToPNG()); s.shots.Add(shot);
+                Need(shot.foregroundPixels > pixels.Length / 400, "No visible native subject: " + shot.file);
+                Need(shot.magentaPixels < 20, "Error-magenta in native image: " + shot.file);
+            }
+            finally
+            {
+                for (int i = 0; i < renderers.Length; i++) if (renderers[i] != null) renderers[i].forceRenderingOff = wasForcedOff[i];
+                camera.targetTexture = null; RenderTexture.active = old; Object.DestroyImmediate(output); RenderTexture.ReleaseTemporary(rt);
+            }
+        }
+        // Production teardown uses Destroy (Play Mode). Release only owned transient data first,
+        // then clear its references so Editor teardown never tries to Destroy imported assets.
+        static void DestroySubject(GameObject root)
+        {
+            if (root == null) return; var owned = new HashSet<Mesh>();
+            foreach (var cleanup in root.GetComponentsInChildren<AarisOwnedMeshCleanup>(true))
+            {
+                var meshes = (List<Mesh>)Get(cleanup, "ownedMeshes");
+                foreach (Mesh mesh in meshes) if (mesh != null && !EditorUtility.IsPersistent(mesh)) owned.Add(mesh);
+                meshes.Clear(); // Empty every owner's list before any Mesh or GameObject destruction.
+            }
+            foreach (Mesh mesh in owned) if (mesh != null) Object.DestroyImmediate(mesh);
+            Object.DestroyImmediate(root);
+        }
+        static void DisposeFactory(Component factory)
+        {
+            if (factory == null) return; var owned = new HashSet<Object>();
+            foreach (FieldInfo field in factory.GetType().GetFields(All))
+            {
+                if (field.IsStatic) continue; object value = field.GetValue(factory);
+                if ((value is Material || value is Mesh) && value is Object obj && !EditorUtility.IsPersistent(obj))
+                { owned.Add(obj); field.SetValue(factory, null); }
+                else if (value is Material[] array) { foreach (var item in array) if (item != null && !EditorUtility.IsPersistent(item)) owned.Add(item); Array.Clear(array, 0, array.Length); }
+                else if (field.Name == "authoredMaterialCache" && value is IDictionary cache)
+                { foreach (object item in cache.Values) if (item is Object obj2 && !EditorUtility.IsPersistent(obj2)) owned.Add(obj2); cache.Clear(); }
+            }
+            DestroySubject(factory.gameObject); foreach (Object item in owned) if (item != null) Object.DestroyImmediate(item);
+        }
+        static void Save() => File.WriteAllText(Path.Combine(directory, "evidence.json"), JsonUtility.ToJson(evidence, true));
+        static void ReportProgress(string step, bool log = false)
+        {
+            progress.phase = step; progress.subject = currentSubject?.id ?? "";
+            progress.view = currentSubject != null && viewIndex < ViewCount(currentSubject) ?
+                (viewIndex < ViewNames.Length ? ViewNames[viewIndex] : ActiveViewNames[viewIndex - ViewNames.Length]) : "";
+            progress.utc = DateTime.UtcNow.ToString("O");
+            progress.elapsed = EditorApplication.timeSinceStartup - progress.started;
+            progress.completedImages = evidence.completedImages;
+            progress.completedSubjects = evidence.completedSubjects; progress.editorUpdates = evidence.editorUpdates;
+            File.WriteAllText(Path.Combine(directory, "progress.json"), JsonUtility.ToJson(progress, true));
+            if (log) Debug.Log("AARIS_FLEET_QA_PROGRESS " + step + " subject=" + progress.subject +
+                " view=" + progress.view + " images=" + progress.completedImages + " editorUpdates=" + progress.editorUpdates);
+        }
+        static void RecordFailure(string context, Exception error)
+        {
+            string message = context + ": " + error.GetBaseException();
+            evidence.errors.Add(message); Debug.LogError(message);
+        }
+        static void CleanupCurrent()
+        {
+            DestroySubject(subject); subject = null;
+            if (world != null) while (world.transform.childCount > 0) DestroySubject(world.transform.GetChild(0).gameObject);
+            if (bike != null) while (bike.transform.childCount > 0) DestroySubject(bike.transform.GetChild(0).gameObject);
+        }
+        static void UpdateCapture()
+        {
+            if (!running || stepping) return;
+            stepping = true; evidence.editorUpdates++;
+            try
+            {
+                if (phase == Phase.Build)
+                {
+                    if (subjectIndex == SubjectIds.Length) { Finish(); return; }
+                    currentSubject = new Subject { id = SubjectIds[subjectIndex], paintVariant = PaintVariants[subjectIndex] };
+                    evidence.subjects.Add(currentSubject); viewIndex = 0;
+                    currentSubject.pointId = PaintPoint(currentSubject.id, currentSubject.paintVariant);
+                    ReportProgress("build-subject", true); Save();
+                    if (currentSubject.id == "Bike")
+                    {
+                        bike = new GameObject("Fleet QA actual production bike factory").AddComponent<AarisRoadsideBikeScenery>();
+                        bike.enabled = false; subject = BuildBike(bike, currentSubject);
+                    }
+                    else subject = BuildCar(world, currentSubject);
+                    // Return to the Editor loop after registration and the exact existing physics settle.
+                    phase = Phase.Inspect; ReportProgress("subject-built", true); Save(); return;
+                }
+                if (phase == Phase.Inspect)
+                {
+                    Inspect(subject, currentSubject); phase = Phase.Shot;
+                    ReportProgress("subject-inspected", true); Save(); return;
+                }
+                if (phase == Phase.Shot)
+                {
+                    ReportProgress("shot-begin", true);
+                    WriteView(subject, currentSubject, viewIndex);
+                    evidence.completedImages++; ReportProgress("shot-complete", true); Save();
+                    viewIndex++;
+                    if (viewIndex == ViewCount(currentSubject)) phase = Phase.Cleanup;
+                    return; // Exactly one view (the same three camera draws) per Editor update.
+                }
+                ReportProgress("cleanup-subject", true); CleanupCurrent();
+                if (currentSubject.error == null && currentSubject.shots.Count == ViewCount(currentSubject))
+                    evidence.completedSubjects++;
+                currentSubject = null; subjectIndex++; viewIndex = 0; phase = Phase.Build;
+                ReportProgress("subject-finished", true); Save();
+            }
+            catch (Exception e)
+            {
+                if (currentSubject != null && phase != Phase.Cleanup)
+                {
+                    currentSubject.error = e.GetBaseException().ToString(); RecordFailure(currentSubject.id, e);
+                    phase = Phase.Cleanup;
+                    try { ReportProgress("subject-failed", true); Save(); }
+                    catch (Exception saveError) { RecordFailure("Progress save", saveError); Finish(); }
+                }
+                else { RecordFailure("Capture update", e); Finish(); }
+            }
+            finally
+            {
+                stepping = false;
+                if (running) EditorApplication.QueuePlayerLoopUpdate();
+            }
+        }
+        static void Attempt(Action cleanup, string label)
+        {
+            try { cleanup(); } catch (Exception e) { RecordFailure(label, e); }
+        }
+        static void Finish()
+        {
+            if (finishing) return;
+            finishing = true; running = false; EditorApplication.update -= UpdateCapture;
+            // Each cleanup is isolated so one failed ownership callback cannot skip other restoration.
+            Attempt(CleanupCurrent, "Subject cleanup");
+            Attempt(() => { if (studioRenderer != null) studioRenderer.depthPrimingMode = previousDepthPriming; }, "Depth priming restore");
+            Attempt(() => DisposeFactory(bike), "Bike factory cleanup");
+            Attempt(() => DisposeFactory(world), "Car factory cleanup");
+            Attempt(() => { if (camera != null) Object.DestroyImmediate(camera.gameObject); }, "Camera cleanup");
+            Attempt(() => { if (floor != null) Object.DestroyImmediate(floor); }, "Floor cleanup");
+            Attempt(() => { if (floorMaterial != null) Object.DestroyImmediate(floorMaterial); }, "Floor material cleanup");
+            Attempt(() => { if (RenderSettings.sun != null) Object.DestroyImmediate(RenderSettings.sun.gameObject); }, "Sun cleanup");
+            Attempt(() =>
+            {
+                ShaderUtil.allowAsyncCompilation = saved.asyncCompilation; Physics.simulationMode = saved.simulation;
+                RenderSettings.ambientMode = saved.ambient; RenderSettings.ambientSkyColor = saved.sky;
+                RenderSettings.ambientEquatorColor = saved.equator; RenderSettings.ambientGroundColor = saved.ground;
+                RenderSettings.ambientIntensity = saved.intensity; RenderSettings.fog = saved.fog;
+                RenderSettings.skybox = saved.skybox; RenderSettings.sun = saved.sun != null ? saved.sun : null;
+                // URP's first construction synchronizes these engine globals from its asset.
+                // Restore the pre-studio values, without writing the URP asset or saving settings.
+                QualitySettings.antiAliasing = saved.antiAliasing; QualitySettings.enableLODCrossFade = saved.lodCrossFade;
+                GraphicsSettings.useScriptableRenderPipelineBatching = saved.srpBatching;
+                GraphicsSettings.lightsUseLinearIntensity = saved.linearLights;
+                GraphicsSettings.lightsUseColorTemperature = saved.colorTemperature;
+                evidence.qualityAntiAliasingRestored = QualitySettings.antiAliasing;
+                evidence.qualityLODCrossFadeRestored = QualitySettings.enableLODCrossFade;
+                evidence.settingsRestored = QualitySettings.antiAliasing == saved.antiAliasing &&
+                    QualitySettings.enableLODCrossFade == saved.lodCrossFade &&
+                    ShaderUtil.allowAsyncCompilation == saved.asyncCompilation && Physics.simulationMode == saved.simulation &&
+                    GraphicsSettings.useScriptableRenderPipelineBatching == saved.srpBatching &&
+                    GraphicsSettings.lightsUseLinearIntensity == saved.linearLights &&
+                    GraphicsSettings.lightsUseColorTemperature == saved.colorTemperature &&
+                    RenderSettings.ambientMode == saved.ambient && RenderSettings.ambientSkyColor == saved.sky &&
+                    RenderSettings.ambientEquatorColor == saved.equator && RenderSettings.ambientGroundColor == saved.ground &&
+                    RenderSettings.ambientIntensity == saved.intensity && RenderSettings.fog == saved.fog &&
+                    RenderSettings.skybox == saved.skybox && RenderSettings.sun == (saved.sun != null ? saved.sun : null);
+            }, "Global settings restore");
+            if (!evidence.settingsRestored) evidence.errors.Add("Studio global settings were not restored");
+            if (evidence.completedImages != ExpectedImages || evidence.completedSubjects != 5 || evidence.subjects.Count != 5)
+                evidence.errors.Add("Incomplete fleet: subjects=" + evidence.completedSubjects + " images=" + evidence.completedImages);
+            if (evidence.runtimeErrorCount > 0) evidence.errors.Add("Native Unity Error/Exception/Assert logs=" + evidence.runtimeErrorCount);
+            int exit = 1;
+            try
+            {
+                evidence.result = evidence.errors.Count == 0 && evidence.runtimeErrorCount == 0 ? "PASS" : "FAIL";
+                ReportProgress("finished", true); Save();
+                // Log callbacks remain subscribed through all cleanup and evidence writes.
+                if (evidence.runtimeErrorCount == 0 && evidence.errors.Count == 0) exit = 0;
+                else if (evidence.result != "FAIL") { evidence.result = "FAIL"; Save(); }
+            }
+            catch (Exception e)
+            {
+                RecordFailure("Final evidence save", e); evidence.result = "FAIL";
+                try { Save(); } catch (Exception finalSaveError) { Debug.LogError("Could not save failure evidence: " + finalSaveError); }
+            }
+            finally { Application.logMessageReceived -= CaptureLog; }
+            if (exit == 0) Debug.Log("AARIS_FLEET_NATIVE_QA_PASS subjects=5 images=" + ExpectedImages + " runtimeErrors=0");
+            else Debug.LogError("AARIS_FLEET_NATIVE_QA_FAIL images=" + evidence.completedImages + " runtimeErrors=" + evidence.runtimeErrorCount);
+            EditorApplication.Exit(exit);
+        }
+        public static void Capture()
+        {
+            string requested = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_DIR");
+            Need(!string.IsNullOrWhiteSpace(requested), "AARIS_FLEET_QA_DIR must explicitly name a /tmp directory");
+            directory = Path.GetFullPath(requested); Need(directory.StartsWith("/tmp/", StringComparison.Ordinal), "QA output must stay under /tmp");
+            Need(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null, "Batch native graphics required");
+            Need(!Array.Exists(Environment.GetCommandLineArgs(), value => string.Equals(value, "-quit", StringComparison.OrdinalIgnoreCase)),
+                "Do not pass -quit: staged capture exits after its final Editor update");
+            Need(!running && !finishing, "A fleet capture is already active in this Editor");
+            Directory.CreateDirectory(directory); evidence = new Evidence { stage = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_LABEL") ?? "unspecified", unity = Application.unityVersion, graphicsApi = SystemInfo.graphicsDeviceType.ToString(), graphicsDevice = SystemInfo.graphicsDeviceName, result = "RUNNING" };
+            saved = new SavedSettings(); progress = new Progress { started = EditorApplication.timeSinceStartup };
+            activeLampLayout = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_ACTIVE_LAMPS") == "1";
+            evidence.forcedActiveLampLayout = activeLampLayout;
+            if (activeLampLayout) evidence.scope += " Extra car views show forced active lens layout, not driving physics: production headlampOn/brakeLamp materials and reverse-lens renderer, restored after each view.";
+            evidence.qualityAntiAliasingBefore = saved.antiAliasing; evidence.qualityLODCrossFadeBefore = saved.lodCrossFade;
+            subjectIndex = 0; viewIndex = 0; phase = Phase.Build; running = true;
+            Application.logMessageReceived += CaptureLog;
+            try
+            {
+                ReportProgress("studio-setup", true); Save();
+                ShaderUtil.allowAsyncCompilation = false; Physics.simulationMode = SimulationMode.Script; SetupStudio();
+                evidence.qualityAntiAliasingInitialized = QualitySettings.antiAliasing;
+                evidence.qualityLODCrossFadeInitialized = QualitySettings.enableLODCrossFade;
+                world = new GameObject("Fleet QA actual production car factory").AddComponent<AarisVehicleWorld>(); world.enabled = false;
+                Need((bool)World.GetMethod("Setup", All, null, Type.EmptyTypes, null).Invoke(world, null), "Production vehicle Setup failed");
+                ReportProgress("studio-ready", true); Save();
+                EditorApplication.update += UpdateCapture;
+                EditorApplication.QueuePlayerLoopUpdate();
+            }
+            catch (Exception e) { RecordFailure("Studio setup", e); Finish(); }
+        }
+    }
+}
+#endif

@@ -1,6 +1,7 @@
 """Standalone static mesh and runtime checks for original parked-bike scenery."""
 import re
 import unittest
+from math import cos, sin, radians, sqrt, isfinite
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 ASSET = ROOT / "Assets/Resources/AarisVehicles/Authored"
@@ -108,13 +109,52 @@ class BikeVisuals(unittest.TestCase):
         source = SCRIPT.read_text()
         setup = source.split("private void SetupMaterials()", 1)[1].split(
             "private void Update()", 1)[0]
-        self.assertIn('surfaces[0].SetFloat("_ClearCoatMask", .27f)', setup)
-        self.assertIn('surfaces[0].SetFloat("_ClearCoatSmoothness", .75f)', setup)
-        self.assertEqual(setup.count('EnableKeyword("_CLEARCOAT")'), 1)
+        self.assertIn('AarisShaderCache.Find("Aaris/Mobile Automotive Lit")', setup)
+        self.assertIn('surfaces[0].SetFloat("_AarisPaintMaskMode", 0f)', setup)
+        self.assertIn('surfaces[0].SetFloat("_ClearCoatMask", .45f)', setup)
+        self.assertIn('surfaces[0].SetFloat("_ClearCoatSmoothness", .84f)', setup)
+        self.assertEqual(setup.count('EnableKeyword("_AARIS_AUTOMOTIVE_FINISH")'), 1)
+        self.assertNotIn('EnableKeyword("_CLEARCOAT")', setup)
+        self.assertIn('SetBikePaintColour(paintVariants[i], paints[i]);', setup)
         self.assertIn("paintVariants[i] = new Material(surfaces[0])", setup)
         self.assertNotIn("new Texture2D(", source)
         self.assertNotIn("new Material(", source.split("private void Update()", 1)[1].split(
             "private void OnDestroy()", 1)[0])
+
+    def test_authored_normals_and_triangles_are_valid(self):
+        vertices, normals, triangles = [], [], []
+        for line in (ASSET / "AarisRoadBike.obj").read_text().splitlines():
+            if line.startswith("v "): vertices.append(tuple(map(float, line.split()[1:])))
+            elif line.startswith("vn "): normals.append(tuple(map(float, line.split()[1:])))
+            elif line.startswith("f "): triangles.append([tuple(map(int, word.split("//"))) for word in line.split()[1:]])
+        self.assertTrue(normals, "Explicit imported normals are required for controlled highlights")
+        self.assertTrue(all(isfinite(x) for v in vertices + normals for x in v))
+        for n in normals: self.assertAlmostEqual(sqrt(sum(x*x for x in n)), 1., places=4)
+        for indices in triangles:
+            self.assertTrue(all(1 <= p <= len(vertices) and 1 <= n <= len(normals) for p, n in indices))
+            p = [vertices[i-1] for i, _ in indices]
+            ab, ac = [[p[k][j]-p[0][j] for j in range(3)] for k in (1, 2)]
+            face = (ab[1]*ac[2]-ab[2]*ac[1], ab[2]*ac[0]-ab[0]*ac[2], ab[0]*ac[1]-ab[1]*ac[0])
+            self.assertGreater(sum(x*x for x in face), 1e-20, "Degenerate triangle")
+            mean = [sum(normals[n-1][j] for _, n in indices) / 3 for j in range(3)]
+            self.assertGreater(sum(face[j]*mean[j] for j in range(3)), 0., "Supplied normals oppose the visible face")
+
+    def test_tyres_have_real_contact_points_after_parked_lean(self):
+        vertices, tyre_indices, material = [], set(), None
+        for line in (ASSET / "AarisRoadBike.obj").read_text().splitlines():
+            if line.startswith("v "): vertices.append(tuple(map(float, line.split()[1:])))
+            elif line.startswith("usemtl "): material = line.split()[1]
+            elif line.startswith("f ") and material == "Tyre":
+                tyre_indices.update(int(word.split("/")[0])-1 for word in line.split()[1:])
+        self.assertTrue(tyre_indices)
+        tyres = [vertices[i] for i in tyre_indices]
+        for angle in (0., 3.5, -3.5):
+            for front in (False, True):
+                wheel = [p for p in tyres if (p[2] > 0) == front]
+                self.assertTrue(wheel)
+                lowest = min(p[0]*sin(radians(angle))+p[1]*cos(radians(angle)) for p in wheel)
+                self.assertAlmostEqual(lowest, 0., delta=.002,
+                    msg="Actual tyre vertices must touch the authored plane; a whole-bike AABB is insufficient")
 
     def test_parked_model_must_have_active_real_geometry(self):
         source = SCRIPT.read_text()

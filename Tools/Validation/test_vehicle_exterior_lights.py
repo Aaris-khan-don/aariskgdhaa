@@ -31,11 +31,18 @@ class VehicleExteriorLighting(unittest.TestCase):
             "private void RefreshExteriorLights()", 1)[0]
         self.assertIn("float width = fittedBounds.size.x;", lights)
         self.assertIn("float height = fittedBounds.size.y;", lights)
-        self.assertIn("fittedBounds.max.z + .017f", lights)
-        self.assertIn("fittedBounds.min.z - .017f", lights)
+        self.assertIn("fittedBounds.max.z - length * frontInset + .005f", lights)
+        self.assertIn("fittedBounds.min.z + length * rearInset - rearFaceClearance", lights)
+        self.assertIn("float rearFaceClearance = measuredAtlas && !singleRearBar ? .002f : .005f;", lights)
         self.assertIn("new Vector3(x, frontY, frontZ)", lights)
-        self.assertIn("new Vector3(x, backY, backZ)", lights)
-        self.assertIn("lampWidth * 1.20f", lights)
+        self.assertIn("new Vector3(rearX, backY, backZ)", lights)
+        self.assertIn("lampWidth * 1.10f", lights)
+        self.assertIn("bool measuredAtlas = authoredLampGeometry &&", lights)
+        for vehicle in ("Hatchback", "SUV", "Utility"):
+            self.assertIn('measuredAtlas && VehicleId == "' + vehicle + '"', lights)
+        self.assertIn("float frontY = fittedBounds.min.y + height * frontFraction;", lights)
+        self.assertIn("float backY = fittedBounds.min.y + height * rearFraction;", lights)
+        self.assertNotIn("Mathf.Clamp(fittedBounds.min.y", lights)
         self.assertIn("sharedLampLensMesh, lampBezelMaterial", builder)
 
     def test_never_add_interactive_collision_to_lamp_visuals(self):
@@ -70,6 +77,8 @@ class VehicleExteriorLighting(unittest.TestCase):
         self.assertIn("if (lampBezelMaterial != null) Destroy(lampBezelMaterial);", WORLD)
         lights = MOTOR.split("private void RefreshExteriorLights()", 1)[1].split(
             "private void SyncVisibleWheels()", 1)[0]
+        lights += MOTOR.split("private void SetHeadlampSurface(bool active)", 1)[1].split(
+            "private static CombineInstance LampPart(", 1)[0]
         self.assertNotIn("new Material(", lights)
         self.assertNotIn("Instantiate(", lights)
         self.assertNotIn("GetComponent(", lights)
@@ -121,7 +130,10 @@ class VehicleExteriorLighting(unittest.TestCase):
         self.assertLess(segment.index("sun == null"), segment.index("return true;"))
         light = MOTOR.split("private void RefreshExteriorLights()", 1)[1].split(
             "private void SyncVisibleWheels()", 1)[0]
-        self.assertIn("frontLamps.sharedMaterial =", light)
+        self.assertIn("SetHeadlampSurface(driving);", light)
+        surface = MOTOR.split("private void SetHeadlampSurface(bool active)", 1)[1].split(
+            "private static CombineInstance LampPart(", 1)[0]
+        self.assertIn("frontLamps.sharedMaterial = active ? headlampOn : headlampGlass;", surface)
         self.assertIn("roadHeadlight.enabled = roadBeam;", light)
 
     def test_daylight_beam_thresholds_are_bounded(self):
@@ -144,7 +156,7 @@ class VehicleExteriorLighting(unittest.TestCase):
         self.assertIn("forward < -.08f", lights)
         self.assertIn("reversingLamps.enabled = reversing;", lights)
         self.assertIn("rearLamps.sharedMaterial =", lights)
-        self.assertIn("frontLamps.sharedMaterial =", lights)
+        self.assertIn("SetHeadlampSurface(driving);", lights)
         taking = MOTOR.split("public bool TryTakeDriver(", 1)[1].split(
             "public void SetInput(", 1)[0]
         self.assertIn("ApplyWheelForces(0f, 155f);", taking)

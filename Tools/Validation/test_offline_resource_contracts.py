@@ -19,7 +19,8 @@ class OfflineResourceContractTest(unittest.TestCase):
         weapon = json.loads((RES / "AarisWeapons/weapon_catalog.json").read_text())
         vehicle = json.loads((RES / "AarisVehicles/vehicle_catalog.json").read_text())
         self.assertGreaterEqual(len(weapon["weapons"]), 5)
-        self.assertGreaterEqual(len(vehicle["vehicles"]), 6)
+        self.assertEqual([item["id"] for item in vehicle["vehicles"]],
+                         ["Hatchback", "SUV", "GT", "Utility"])
         for records in (weapon["weapons"], vehicle["vehicles"]):
             ids = [item["id"] for item in records]
             self.assertEqual(len(ids), len(set(ids)))

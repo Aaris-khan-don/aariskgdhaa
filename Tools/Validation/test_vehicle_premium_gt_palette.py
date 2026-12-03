@@ -12,7 +12,8 @@ CATALOG = json.loads((ROOT / 'Assets/Resources/AarisVehicles/vehicle_catalog.jso
 class PremiumVehicleFleet(unittest.TestCase):
     def test_distinct_gt_uses_existing_licensed_body(self):
         vehicles = {x['id']: x for x in CATALOG['vehicles']}
-        self.assertEqual(len(vehicles), 8)
+        self.assertEqual(len(CATALOG['vehicles']), 4)
+        self.assertEqual(set(vehicles), {'Hatchback', 'SUV', 'GT', 'Utility'})
         gt = vehicles['GT']
         self.assertEqual(gt['authoredModelResource'],
                          'AarisVehicles/PremiumRoadGT/AarisRoadGT')
@@ -36,9 +37,8 @@ class PremiumVehicleFleet(unittest.TestCase):
             self.assertTrue(Path(str(part)+'.meta').exists())
         self.assertIn('AarisPaint_RoadGT',
                       (premium / 'AarisRoadGT.mtl').read_text())
-        self.assertGreaterEqual(gt['weight'] + vehicles['Sports']['weight'], 8)
-        self.assertLess(vehicles['Sedan']['weight'],
-                        gt['weight'] + vehicles['Sports']['weight'])
+        self.assertEqual({name: item['weight'] for name, item in vehicles.items()},
+                         {'Hatchback': 4, 'SUV': 5, 'GT': 2, 'Utility': 2})
 
     def test_premium_palette_readable_and_not_neon(self):
         section = WORLD.split('private static readonly Color[] BodyPaintColours =',1)[1].split(
@@ -51,24 +51,28 @@ class PremiumVehicleFleet(unittest.TestCase):
             self.assertLessEqual(max(rgb), .92)
             self.assertGreater(min(rgb), .10)
 
-    def test_untextured_body_takes_colour_not_imported_red(self):
+    def test_explicit_paint_replaces_pigment_and_unmasked_atlas_stays_authored(self):
         code = WORLD.split('internal static Color SelectPaintTint(',1)[1].split(
             'private static void PaintVerifiedBodySlots(',1)[0]
+        self.assertIn('if (UsesAutomotivePaint(material))', code)
+        self.assertIn('return new Color(paint.r, paint.g, paint.b, 1f);', code)
+        self.assertIn('if (bodyAtlas || civilianPaint) return original;', code)
         self.assertIn('baseMap == Texture2D.whiteTexture', code)
         self.assertIn('? paint : Color.Lerp(original, paint, .85f)', code)
         self.assertIn('return new Color(dedicated.r, dedicated.g, dedicated.b, original.a);', code)
-        self.assertIn('Color.Lerp(Color.white, paint, .30f)', code)
-        self.assertIn('Color.Lerp(Color.white, paint, .45f)', code)
+        self.assertNotIn('Color.Lerp(Color.white, paint,', code)
 
     def test_wear_and_spawn_use_identical_colour(self):
-        self.assertIn('Color tint = SelectPaintTint(', WORLD)
+        spawn = WORLD.split('private static void PaintVerifiedBodySlots(',1)[1].split(
+            'private void FallBackToVerifiedModel(',1)[0]
+        self.assertIn('SelectPaintTint(material, paint, bodyAtlas, civilianPaint)', spawn)
         self.assertIn('Color fresh = AarisVehicleWorld.SelectPaintTint(', MOTOR)
-        self.assertIn('renderer.GetPropertyBlock(block, slot)', WORLD)
-        self.assertIn('renderer.SetPropertyBlock(block, slot)', WORLD)
+        self.assertIn('automotive ? "_AarisPaintColor" : "_BaseColor"', spawn)
+        self.assertIn('entry.automotive ? "_AarisPaintColor" : "_BaseColor"', MOTOR)
+        self.assertIn('renderer.GetPropertyBlock(block, slot)', spawn)
+        self.assertIn('renderer.SetPropertyBlock(block, slot)', spawn)
         self.assertIn('entry.renderer.GetPropertyBlock(bodyPaintBlock, entry.index)', MOTOR)
-        self.assertNotIn('new Material(', WORLD.split(
-            'private static void PaintVerifiedBodySlots(',1)[1].split(
-            'private void FallBackToVerifiedModel(',1)[0])
+        self.assertNotIn('new Material(', spawn)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
