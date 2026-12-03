@@ -74,13 +74,13 @@ Shader "Aaris/Mobile Weathered Architecture"
             // interior floors and steps. Upward surfaces keep a wider range
             // for real daylight reaching through an opening.
             half upFacing = saturate((n.normalWS.y - 0.5h) * 4.0h);
-            half wallVisibility = smoothstep(0.62h, 0.91h, skyVisibility);
-            half floorVisibility = smoothstep(0.38h, 0.78h, skyVisibility);
+            half wallVisibility = smoothstep(0.58h, 0.87h, skyVisibility);
+            half floorVisibility = smoothstep(0.32h, 0.76h, skyVisibility);
 
             // Broad reflected light lifts room walls and the tops of steps.
             // Downward faces retain shadow so the stairs read as separate planes.
             half shelter = saturate((1.0h - skyVisibility) * 3.25h);
-            half bounceResponse = 1.38h + 1.16h * saturate(n.normalWS.y + 0.88h) + 2.27h * upFacing;
+            half bounceResponse = 1.58h + 0.93h * saturate(n.normalWS.y + 0.88h) + 2.24h * upFacing;
             half reflected = _AmbientFloor * bounceResponse * shelter * (0.83h + 0.18h * skyVisibility);
             output.ambient = max(lerp(_AmbientFloor.xxx, sky, ambientVisibility),
                 reflected * half3(1.04h, 1.0h, 0.94h));

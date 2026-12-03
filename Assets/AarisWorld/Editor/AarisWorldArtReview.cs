@@ -39,7 +39,7 @@ namespace Aaris.MapReview.Editor
         static readonly Regex ChunkName = new Regex("^Aaris_(District_[A-Za-z]+|ForestLookout)_Detail\\.unity$");
         static readonly Regex CompilerError = new Regex(@"\berror\s+CS\d{4}\b");
         static readonly string[] HouseViews = { "front", "rear", "side", "interior", "roof", "street",
-            "stairs_lower", "stairs_upper", "district" };
+            "stairs_lower", "stairs_upper", "district", "wall_detail", "foundation", "entry_interior", "window_view", "upper_room" };
 
         [Serializable] public sealed class Request
         {
@@ -70,7 +70,7 @@ namespace Aaris.MapReview.Editor
             public string supplementalEvidence, sourceRoute;
             public Vector3 supportedFeet, structuralAim;
             public Vector3 position, rotation;
-            public float fieldOfView = 58f, orthographicSize;
+            public float fieldOfView = 58f, orthographicSize, farClipPlane;
             public bool orthographic;
         }
         [Serializable] public sealed class CameraPlan
@@ -145,6 +145,8 @@ namespace Aaris.MapReview.Editor
             public SourceFile[] sourceFiles;
         }
 
+        static readonly Dictionary<string, GameObject> buildings = new Dictionary<string, GameObject>(StringComparer.Ordinal);
+        static Dictionary<string, AarisBattleRoyaleHouseBaker.House> authoredHomes;
         static Request request;
         static Report report;
         static CameraPlan plan;
@@ -338,6 +340,8 @@ namespace Aaris.MapReview.Editor
             report.shadowDistance = report.settingsAtStart.shadowDistance;
             previousActive = SceneManager.GetActiveScene();
             sourceHashes.Clear(); rendererStates.Clear(); addedScenes.Clear(); activatedVisuals.Clear(); homes.Clear(); frames.Clear();
+            buildings.Clear();
+            authoredHomes = null;
             cursor = 0; busy = true; began = EditorApplication.timeSinceStartup;
             if (request.operation != "inventory")
             {
@@ -386,7 +390,13 @@ namespace Aaris.MapReview.Editor
                 {
                     if (root.activeInHierarchy) detailRoots.Add(root.name);
                     string type = HouseType(root);
-                    if (type == null) continue;
+                    if (type == null)
+                    {
+                        if ((request.operation == "selection" || request.operation == "repeat") && root.GetComponent<LODGroup>() != null &&
+                            root.GetComponentsInChildren<MeshRenderer>(true).Any(renderer => renderer.GetComponent<MeshFilter>()?.sharedMesh != null))
+                            buildings.Add(root.name, root);
+                        continue;
+                    }
                     Require(!homes.ContainsKey(root.name), "DUPLICATE_HOUSE_NAME");
                     homes.Add(root.name, root);
                     Bounds b = VisualBounds(root);
@@ -466,10 +476,18 @@ namespace Aaris.MapReview.Editor
                 var selectedShots = new List<Shot>(request.selections.Length);
                 foreach (CaptureSelection selection in request.selections)
                 {
-                    Require(homes.TryGetValue(selection.target, out GameObject house), "SELECTION_HOUSE_NOT_FOUND");
-                    Shot shot = HouseShot(house, HouseType(house), selection.view);
+                    string type;
+                    if (homes.TryGetValue(selection.target, out GameObject house))
+                        type = HouseType(house);
+                    else
+                    {
+                        Require(buildings.TryGetValue(selection.target, out house), "SELECTION_BUILDING_NOT_FOUND");
+                        type = "landmark";
+                    }
+                    Shot shot = HouseShot(house, type, selection.view);
                     // Keep legacy survey IDs unchanged while identifying every selected root exactly.
                     shot.id = house.name + "_" + selection.view;
+                    if (!shot.orthographic) shot.farClipPlane = 160f;
                     selectedShots.Add(shot);
                 }
                 plan = new CameraPlan { shots = selectedShots.ToArray() };
@@ -478,7 +496,7 @@ namespace Aaris.MapReview.Editor
             foreach (Shot shot in plan.shots)
             {
                 ValidateShot(shot);
-                Require(shot.type == "map" || homes.ContainsKey(shot.target ?? ""), "BASELINE_TARGET_MISSING");
+                Require(shot.type == "map" || homes.ContainsKey(shot.target ?? "") || buildings.ContainsKey(shot.target ?? ""), "BASELINE_TARGET_MISSING");
                 if (shot.view == "stairs_lower" || shot.view == "stairs_upper")
                 {
                     StairCameraGeometry geometry = StairGeometry(homes[shot.target]);
@@ -551,6 +569,9 @@ namespace Aaris.MapReview.Editor
             Bounds b = VisualBounds(house);
             Quaternion yaw = Quaternion.Euler(0, house.transform.eulerAngles.y, 0);
             float horizontal = Mathf.Max(b.size.x, b.size.z);
+            if (view == "wall_detail" || view == "foundation" || view == "entry_interior" ||
+                view == "window_view" || view == "upper_room")
+                return ArchitectureDetailShot(house, type, view, b, yaw);
             if (view == "street") return StreetShot(house, type, b, yaw);
             if (view == "stairs_lower" || view == "stairs_upper") return StairShot(house, type, view);
             if (view == "district") return DistrictShot(house, type);
@@ -571,6 +592,93 @@ namespace Aaris.MapReview.Editor
             return new Shot { id = type + "_" + view, target = house.name, type = type, view = view,
                 position = position, rotation = Quaternion.LookRotation(target - position, Vector3.up).eulerAngles };
         }
+        static Shot ArchitectureDetailShot(GameObject root, string type, string view, Bounds bounds, Quaternion yaw)
+        {
+            if (view == "wall_detail" || view == "foundation")
+                return FacadeDetailShot(root, type, view, bounds, yaw);
+
+            if (authoredHomes == null)
+            {
+                const string path = "Assets/AarisWorld/Generated/BattleRoyaleHomes/AuthoringManifest.json";
+                var receipt = JsonUtility.FromJson<AarisBattleRoyaleHouseBaker.Manifest>(File.ReadAllText(path));
+                Require(receipt != null && receipt.houses != null, "AUTHORED_ROOM_ROUTES_MISSING");
+                authoredHomes = receipt.houses.ToDictionary(row => row.name, StringComparer.Ordinal);
+            }
+            Require(authoredHomes.TryGetValue(root.name, out var recipe), "NO_AUTHORED_ROOM_FOR_VIEW");
+            Transform room = root.transform;
+            Require(Vector3.Distance(room.position, recipe.position) < .001f &&
+                Quaternion.Angle(room.rotation, recipe.rotation) < .01f, "AUTHORED_ROOM_POSE_CHANGED");
+            Vector3 feet, eye, aim;
+            string routeKind;
+            if (view == "window_view")
+            {
+                var spec = recipe.specification;
+                var window = recipe.apertures.Where(x => x.kind == "window" &&
+                    (x.center.z - spec.localOrigin.z) * spec.scale < -(spec.depth - .42f) * .49f &&
+                    (x.center.y - spec.localOrigin.y) * spec.scale < AarisBattleRoyaleHouseGeometry.FloorHeight)
+                    .OrderBy(x => x.center.y).ThenBy(x => x.center.x).FirstOrDefault();
+                Require(window.kind == "window", "GROUND_FRONT_WINDOW_MISSING");
+                Vector3 sillView = room.TransformPoint(window.center), outside = -(yaw * Vector3.forward);
+                eye = sillView - outside * 1.05f;
+                aim = sillView + outside * 6f;
+                feet = eye;
+                feet.y = room.TransformPoint(spec.localOrigin).y;
+                routeKind = "ground_front_window_opening";
+            }
+            else
+            {
+                bool upper = view == "upper_room";
+                var route = recipe.traversalRoutes.FirstOrDefault(x => upper
+                    ? x.kind == "interior_L_stairs" || x.kind == "interior_U_stairs" || x.kind == "exterior_stairs"
+                    : x.kind == "front_entry");
+                Require(route.points != null && route.points.Length >= 2, "AUTHORED_ENTRY_ROUTE_MISSING");
+                feet = room.TransformPoint(route.points[route.points.Length - 1]);
+                eye = feet + Vector3.up * 1.60f;
+                Vector3 forward = room.TransformVector(route.points[route.points.Length - 1] - route.points[route.points.Length - 2]);
+                forward.y = 0;
+                Require(forward.sqrMagnitude > .001f, "AUTHORED_ENTRY_DIRECTION_MISSING");
+                aim = eye + forward.normalized * 4f - Vector3.up * .38f;
+                routeKind = route.kind;
+            }
+            return new Shot { id = type + "_" + view, target = root.name, type = type, view = view,
+                position = eye, rotation = Quaternion.LookRotation(aim - eye, Vector3.up).eulerAngles,
+                fieldOfView = view == "window_view" ? 61f : 67f, supportedFeet = feet, structuralAim = aim,
+                sourceRoute = routeKind, supplementalEvidence = "Camera pose derived from saved authored rooms and apertures." };
+        }
+        static Shot FacadeDetailShot(GameObject root, string type, string view, Bounds bounds, Quaternion yaw)
+        {
+            Vector3 right = yaw * Vector3.right, forward = yaw * Vector3.forward;
+            MeshFilter close = root.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(filter => filter.sharedMesh != null);
+            Bounds local = close != null && close.sharedMesh != null
+                ? close.sharedMesh.bounds : new Bounds(Vector3.zero, bounds.size / root.transform.lossyScale.x);
+            Vector3 point = root.transform.TransformPoint(new Vector3(local.center.x, local.center.y, local.min.z));
+            if (view == "foundation")
+            {
+                float height = float.PositiveInfinity;
+                foreach (float x in new[] { local.min.x, local.max.x })
+                    foreach (float z in new[] { local.min.z, local.max.z })
+                    {
+                        Vector3 corner = root.transform.TransformPoint(new Vector3(x, local.min.y, z));
+                        if (!TryTerrainHeight(corner, out float ground) || ground >= height) continue;
+                        height = ground;
+                        point = corner;
+                    }
+                if (!float.IsPositiveInfinity(height)) point.y = height + .29f;
+            }
+            else
+            {
+                if (TryTerrainHeight(point, out float height)) point.y = height + Mathf.Min(2.15f, bounds.size.y * .52f);
+            }
+            Vector3 offset = Vector3.ProjectOnPlane(point - bounds.center, Vector3.up);
+            if (offset.sqrMagnitude < .01f) offset = -forward;
+            Vector3 direction = view == "foundation" ? offset.normalized : (-forward - .35f * right).normalized;
+            Vector3 eye = point + direction * (view == "foundation" ? 4.2f : 3.6f) + Vector3.up * .52f;
+            if (TryTerrainHeight(eye, out float eyeGround)) eye.y = Mathf.Max(eye.y, eyeGround + 1.12f);
+            return new Shot { id = type + "_" + view, target = root.name, type = type, view = view,
+                position = eye, rotation = Quaternion.LookRotation(point - eye, Vector3.up).eulerAngles,
+                fieldOfView = 56f, structuralAim = point };
+        }
+
         struct CameraSolid
         {
             internal Matrix4x4 inverse;
@@ -817,12 +925,13 @@ namespace Aaris.MapReview.Editor
                 Mathf.Abs(shot.position.x) <= 2200 && Mathf.Abs(shot.position.z) <= 2200 &&
                 shot.position.y >= -500 && shot.position.y <= 4000 && IsFinite(shot.fieldOfView) &&
                 shot.fieldOfView >= 20 && shot.fieldOfView <= 100 && IsFinite(shot.orthographicSize) &&
+                    IsFinite(shot.farClipPlane) && (shot.farClipPlane == 0f || (shot.farClipPlane >= 40f && shot.farClipPlane <= 5000f)) &&
                 (!shot.orthographic || (shot.orthographicSize > 0 && shot.orthographicSize <= 1500)), "INVALID_CAMERA_PARAMETERS");
         }
         static Frame Capture(Shot shot, string output)
         {
             ValidateShot(shot);
-            if (homes.TryGetValue(shot.target, out GameObject subject))
+            if (homes.TryGetValue(shot.target, out GameObject subject) || buildings.TryGetValue(shot.target, out subject))
                 Require(subject.activeInHierarchy && subject.GetComponentsInChildren<MeshRenderer>().Any(meshRenderer =>
                     meshRenderer.enabled && !meshRenderer.forceRenderingOff &&
                     meshRenderer.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh != null),
@@ -834,7 +943,8 @@ namespace Aaris.MapReview.Editor
             var go = new GameObject("__AarisPrivateWorldArtCamera");
             go.hideFlags = HideFlags.HideAndDontSave;
             Camera camera = go.AddComponent<Camera>();
-            camera.enabled = false; camera.nearClipPlane = .06f; camera.farClipPlane = 5000f;
+            camera.enabled = false; camera.nearClipPlane = .06f;
+            camera.farClipPlane = shot.farClipPlane > 0f ? shot.farClipPlane : 5000f;
             camera.clearFlags = CameraClearFlags.Skybox; camera.allowHDR = true;
             camera.fieldOfView = shot.fieldOfView; camera.orthographic = shot.orthographic;
             camera.orthographicSize = shot.orthographicSize;
@@ -936,7 +1046,7 @@ namespace Aaris.MapReview.Editor
                 // may begin immediately. Release only this request's one lock,
                 // even if restoration/settings/readback/report I/O threw.
                 busy = false; plan = null;
-                rendererStates.Clear(); addedScenes.Clear(); activatedVisuals.Clear(); homes.Clear(); sourceHashes.Clear();
+                rendererStates.Clear(); addedScenes.Clear(); activatedVisuals.Clear(); homes.Clear(); buildings.Clear(); authoredHomes = null; sourceHashes.Clear();
                 if (ownsReloadLock)
                 {
                     ownsReloadLock = false;
