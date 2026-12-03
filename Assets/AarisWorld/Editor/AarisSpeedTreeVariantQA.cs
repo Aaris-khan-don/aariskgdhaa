@@ -27,13 +27,17 @@ namespace Aaris.MapReview.Editor
         };
 
         private enum Surface { Leaf, Bark, Billboard, BillboardWithoutExtra }
-        private static IEnumerable<(Surface surface, string wind)> Variants()
+        private static IEnumerable<(Surface surface, string wind, bool crossFade)> Variants()
         {
             foreach (string wind in WindKeywords)
-                yield return (Surface.Leaf, wind);
-            yield return (Surface.Bark, "");
-            yield return (Surface.Billboard, "_WINDQUALITY_NONE");
-            yield return (Surface.BillboardWithoutExtra, "_WINDQUALITY_NONE");
+            {
+                yield return (Surface.Leaf, wind, false);
+                yield return (Surface.Leaf, wind, true);
+            }
+            yield return (Surface.Bark, "", false);
+            yield return (Surface.Bark, "", true);
+            yield return (Surface.Billboard, "_WINDQUALITY_NONE", true);
+            yield return (Surface.BillboardWithoutExtra, "_WINDQUALITY_NONE", true);
         }
 
         [MenuItem("Aaris/CI/Verify SpeedTree native wind variants")]
@@ -81,7 +85,7 @@ namespace Aaris.MapReview.Editor
             report.AppendLine("COMPILED=" + compiled + " FAILED=" + failed +
                 " UNAVAILABLE=" + unavailable + " WARNINGS=" + warnings);
             // Unavailable platforms are never represented as a successful run.
-            bool passed = failed == 0 && unavailable == 0 && compiled > 0;
+            bool passed = failed == 0 && unavailable == 0 && warnings == 0 && compiled > 0;
             report.AppendLine(passed ? "AARIS_SPEEDTREE_VARIANTS_PASS" : "AARIS_SPEEDTREE_VARIANTS_FAIL");
             string mode = desktop && android ? "all" : (desktop ? "desktop" : "android");
             string directory = Path.Combine(Path.GetTempPath(), "aaris-speedtree-variant-qa");
@@ -110,16 +114,16 @@ namespace Aaris.MapReview.Editor
                     report.AppendLine("FAIL missing-pass " + passName);
                     continue;
                 }
-                foreach (var (surface, wind) in Variants())
+                foreach (var (surface, wind, crossFade) in Variants())
                 {
                     string label = platform + "/" + passName + "/" + surface + "/" +
-                        (wind.Length == 0 ? "Fastest" : wind);
+                        (wind.Length == 0 ? "Fastest" : wind) + (crossFade ? "/CrossFade" : "/MeshLOD");
                     try
                     {
                         // GLCore/GLES/Vulkan combine vertex and fragment stages
                         // in the Vertex compile request (Unity ShaderData API).
                         ShaderData.VariantCompileInfo variant = pass.CompileVariant(
-                            ShaderType.Vertex, Keywords(passName, surface, wind), platform, target);
+                            ShaderType.Vertex, Keywords(passName, surface, wind, crossFade), platform, target);
                         bool hasErrors = false;
                         if (variant.Messages != null)
                         {
@@ -159,13 +163,12 @@ namespace Aaris.MapReview.Editor
             }
         }
 
-        private static string[] Keywords(string passName, Surface surface, string wind)
+        private static string[] Keywords(string passName, Surface surface, string wind, bool crossFade)
         {
             bool billboard = surface == Surface.Billboard || surface == Surface.BillboardWithoutExtra;
-            var keywords = new List<string>
-            {
-                "INSTANCING_ON", billboard ? "LOD_FADE_CROSSFADE" : "LOD_FADE_PERCENTAGE"
-            };
+            var keywords = new List<string> { "INSTANCING_ON" };
+            if (crossFade) keywords.Add("LOD_FADE_CROSSFADE");
+            if (!billboard) keywords.Add("LOD_FADE_PERCENTAGE");
             if (wind.Length != 0) keywords.Add(wind);
             if (billboard) keywords.Add("EFFECT_BILLBOARD");
             if (passName == "ForwardLit" || passName == "DepthNormals")

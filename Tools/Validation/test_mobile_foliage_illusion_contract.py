@@ -74,6 +74,36 @@ def check_graph():
     [(frame, port)] = destinations(interaction[0], 5)
     assert frame["m_FunctionName"] == "AarisDetailCanopyFrame" and port == 8
 
+    # A native warning in every pass came from Wind's UV1.y power, not
+    # the three top-level distance/height powers. Preserve its actual scalar
+    # inputs and keep the domain guard free of any render-pipeline include.
+    wind_blocks = [json.loads(chunk) for chunk in re.split(r"\n\s*\n(?=\{)",
+        (FOLIAGE / "SubGraphs/Wind.shadersubgraph").read_text())]
+    wind_nodes = {b["m_ObjectId"]: b for b in wind_blocks if "m_ObjectId" in b}
+    wind_power = next(b for b in wind_blocks if b.get("m_FunctionName") == "AarisWindPositivePower")
+    assert wind_power["m_SourceType"] == 1 and wind_power["m_FunctionSource"] == ""
+    assert re.fullmatch(r"Out\s*=\s*pow\(abs\(A\),\s*B\);\s*", wind_power["m_FunctionBody"])
+    assert all(wind_nodes[s["m_Id"]]["m_Type"].endswith(".Vector1MaterialSlot")
+               for s in wind_power["m_Slots"])
+
+    def wind_input(node, port):
+        sources = [e["m_OutputSlot"] for e in wind_blocks[0]["m_Edges"]
+                   if e["m_InputSlot"]["m_Node"]["m_Id"] == node["m_ObjectId"]
+                   and e["m_InputSlot"]["m_SlotId"] == port]
+        assert len(sources) == 1
+        return wind_nodes[sources[0]["m_Node"]["m_Id"]]
+
+    uv_y = wind_input(wind_power, 0)
+    assert uv_y["m_Type"].endswith(".SwizzleNode") and uv_y["convertedMask"] == "y"
+    uv = wind_input(uv_y, 0)
+    assert uv["m_Type"].endswith(".UVNode") and uv["m_OutputChannel"] == 1
+    exponent = wind_input(wind_power, 1)
+    assert exponent["m_Type"].endswith(".ClampNode")
+    exponent_slots = {wind_nodes[s["m_Id"]]["m_Id"]: wind_nodes[s["m_Id"]]
+                      for s in exponent["m_Slots"]}
+    assert math.isclose(exponent_slots[1]["m_Value"]["x"], .1, abs_tol=1e-7)
+    assert exponent_slots[2]["m_Value"]["x"] == 16.0
+
 
 def check_interaction():
     shader = (FOLIAGE / "CustomFunctions/AarisGrassInteraction.hlsl").read_text()
