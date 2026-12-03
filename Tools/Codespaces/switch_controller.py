@@ -56,6 +56,15 @@ CODESPACE_OPEN_STATES = {
 }
 MINIMAL_DEVCONTAINER = ".devcontainer/minimal-ubuntu/devcontainer.json"
 MINIMAL_DEVCONTAINER_BLOB = "e2d51687c2dd7ac89f2561aeef25b941492c1023"
+CONTAINER_MESSAGES = {
+    "CODESPACE_CONTAINER_PENDING": "GitHub के rebuild की पुष्टि बाकी है। CD --resume उसी request की स्थिति जाँचेगा।",
+    "CODESPACE_CONTAINER_DECLINED": "Rebuild स्थगित है। तैयार होने पर CD --resume चलाएँ।",
+    "CODESPACE_CONTAINER_BUILD_FAILED": "GitHub ने container दोबारा नहीं बनाया। इसका नवीनतम creation log देखें। नए recovery attempt की पुष्टि होने पर CD --resume फिर rebuild का विकल्प देगा।",
+    "CODESPACE_CONTAINER_REVIEW": "इस Codespace की पहचान या startup files की जाँच ज़रूरी है। इसका creation log और devcontainer देखें।",
+    "CODESPACE_CONTAINER_UNCONFIRMED": "GitHub पर इस rebuild का परिणाम अस्पष्ट है। इसी Codespace का creation log देखें। अगली जाँच कोई नया rebuild नहीं भेजेगी।",
+    "CODESPACE_CONTAINER_REJECTED": "GitHub ने rebuild अस्वीकार किया। Hosting खाते की Codespaces अनुमति, quota और billing देखें।",
+    "SUPPORTED_UBUNTU_2204_REQUIRED": "इस project के लिए Ubuntu 22.04 चाहिए। चुने हुए Codespace की devcontainer configuration और creation log देखें।",
+}
 GITHUB_DEVICE_URL = "https://github.com/login/device"
 CF_PREPARATION_RELEASES = {
     "2c81c2853955ee47a6b26414c7ab0d277665a100",
@@ -331,7 +340,9 @@ class Reporter:
     def error(self, failure, *, terminal_verified=False):
         # Never interpolate provider stderr, URLs, arbitrary exception text or env.
         code = failure.code if re.fullmatch(r"[A-Z][A-Z0-9_]{1,119}", failure.code) else "UNCLASSIFIED_SETUP_FAILURE"
-        if terminal_verified:
+        if code.startswith("CODESPACE_CONTAINER_") or code == "SUPPORTED_UBUNTU_2204_REQUIRED":
+            print("\n⏸ Unity setup रुका है। " + CONTAINER_MESSAGES.get(code, "इस Codespace की devcontainer configuration और creation log देखें।"), file=self.stream)
+        elif terminal_verified:
             print("\n❌ आगे का setup रुका। Cloudflare terminal का verified handover सेव है। CD --resume से आगे बढ़ें।", file=self.stream)
         else:
             print("\n❌ Setup रुका; पूरा setup दोबारा शुरू न करें। वही command resume करेगी.", file=self.stream)
@@ -457,6 +468,7 @@ class Controller:
         if self.config.get("canonical") != CANONICAL or self.config.get("branch") != BRANCH:
             raise SetupError("CANONICAL_CENTER_MISMATCH")
         self.op = None
+        self.container = {}
         self.lock = Lock((self.base if base is not None else private_dir(Path.home() / ".config/aaris-ai")) / "switch.lock")
         self.scratch = Path(tempfile.mkdtemp(prefix="aaris-switch-", dir=os.environ.get("TMPDIR")))
         self.scratch.chmod(0o700)
@@ -1850,12 +1862,141 @@ print('AARIS_PROVISION_HELPER_VERIFIED')
         self.op["provision_installed"] = True
         self.save()
 
-    def discover_project(self):
+    def rebuild_target(self, selection, timeout=10):
+        machine = self.op["machine"]
+        active = self.config.get("active") or {}
+        if (not selection or self.selected_machine_differs(self.op, selection)
+                or active.get("machine") != machine or active.get("broker_url") != self.op.get("broker_url")
+                or type(selection.get("machine_id")) is not int):
+            raise SetupError("CODESPACE_CONTAINER_REVIEW")
+        info = self.gh_json(["api", "user/codespaces/" + machine], selection["hosting_profile"],
+                            transport_limit=timeout)
+        if "hosting_user_id" not in self.op:
+            # Legacy committed journals predate numeric hosting IDs. Bind to the
+            # verified selection only after matching the actual owner and name.
+            if (not isinstance(info, dict) or (info.get("owner") or {}).get("id") != selection.get("hosting_user_id")
+                    or info.get("name") != machine):
+                raise SetupError("CODESPACE_CONTAINER_REVIEW")
+            self.op["hosting_user_id"] = selection["hosting_user_id"]
+        self.verify_codespace_owner(info)
+        if (info["id"] != selection["machine_id"] or info["name"] != machine
+                or info["owner"]["id"] != selection["hosting_user_id"]
+                or info["repository"]["full_name"].lower() != selection["machine_repository"].lower()
+                or info.get("devcontainer_path") != MINIMAL_DEVCONTAINER):
+            raise SetupError("CODESPACE_CONTAINER_REVIEW")
+        self.op["hosting_profile"] = selection["hosting_profile"]
+        return info
+
+    def rebuilt_handover(self, selection):
+        # A replaced home may no longer contain the old grant, SSH key or helpers.
+        # Preserve the old journal; publish exactly one new signed handover for
+        # this same machine and pinned game SHA, even if the phone disconnects.
+        parent = self.op
+        receipt = parent["container_rebuild"]
+        if "handover" not in receipt:
+            receipt["handover"] = secrets.token_hex(16)
+            self.save()
+        ident = receipt["handover"]
+        if not OP_RE.fullmatch(str(ident)):
+            raise SetupError("OPERATION_IDENTITY_INVALID")
+        directory = private_dir(self.base / "operations" / ident)
+        path = directory / "operation.json"
+        child = read_json(path)
+        expected = {k: parent[k] for k in ("machine", "hosting_login", "source_sha",
+                                            "project_sha", "broker_url")}
+        expected.update(hosting_user_id=selection["hosting_user_id"], recovery_parent=parent["id"])
+        if child:
+            if child.get("id") != ident or any(child.get(k) != v for k, v in expected.items()):
+                raise SetupError("CODESPACE_CONTAINER_REVIEW")
+        else:
+            child = {**expected, "id": ident, "canonical": CANONICAL, "command": "codespace",
+                     "created": int(time.time()), "phase": "START", "status": "RUNNING",
+                     "hosting_profile": selection["hosting_profile"], "codespace_selection_id": selection["id"],
+                     "project_target": self.project_target().receipt(), "project_dir": parent["project_dir"],
+                     "committed": False, "cd_runtime_contract": CD_RUNTIME_CONTRACT}
+            atomic_json(path, child)
+        self.config["operation"] = ident
+        self.op = child
+        self.save()
+        self.reporter.note("Ubuntu 22.04 तैयार है। इसी Codespace का Cloudflare और Git connection फिर से जोड़ा जा रहा है।")
+        return "REBUILT_CONTAINER"
+
+    def watch_container_rebuild(self, selection):
+        receipt = self.op["container_rebuild"]
+        if not selection or receipt.get("machine_id") != selection.get("machine_id"):
+            raise SetupError("CODESPACE_CONTAINER_REVIEW")
+        aged = time.time() - receipt["requested_at"] > 180
+        deadline = time.monotonic() + (15 if aged else 45)
+        self.reporter.note("GitHub rebuild की स्थिति देख रहे हैं। प्रगति इसी operation में सेव है।")
+        while time.monotonic() < deadline:
+            remaining = max(1, deadline - time.monotonic())
+            info = self.rebuild_target(selection, min(8, remaining))
+            if info["state"] == "Available" and time.monotonic() < deadline:
+                try:
+                    self.discover_project(timeout=min(12, max(1, deadline - time.monotonic())))
+                except SetupError as exc:
+                    if exc.code not in ("TRANSPORT_OUTCOME_UNCONFIRMED", "PROVIDER_COMMAND_FAILED"):
+                        raise
+                else:
+                    if self.container["kind"] == "ubuntu":
+                        return self.rebuilt_handover(selection)
+                    if self.container.get("kind") == "recovery" and self.container.get("episode") != receipt["episode"]:
+                        # A distinct recovery boot proves the preceding rebuild
+                        # finished unsuccessfully. A later explicit retry gets
+                        # a new consent prompt, never a replay of this request.
+                        self.op["previous_container_rebuild"] = self.op.pop("container_rebuild")
+                        self.save()
+                        raise SetupError("CODESPACE_CONTAINER_BUILD_FAILED")
+                    if self.container.get("kind") != "recovery":
+                        raise SetupError("CODESPACE_CONTAINER_BUILD_FAILED")
+                    if aged and info["state"] == "Available":
+                        raise SetupError("CODESPACE_CONTAINER_UNCONFIRMED")
+            elif info["state"] not in ("Available", "Rebuilding", "Updating", "Starting",
+                                       "Provisioning", "Queued", "Awaiting"):
+                raise SetupError("CODESPACE_CONTAINER_BUILD_FAILED")
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(8, remaining))
+        raise SetupError("CODESPACE_CONTAINER_PENDING", rc=75)
+
+    def repair_container(self, selection):
+        info = self.rebuild_target(selection)
+        if (info["state"] != "Available" or self.container.get("config") != MINIMAL_DEVCONTAINER_BLOB
+                or not re.fullmatch(r"[0-9a-f]{64}", str(self.container.get("episode", "")))):
+            raise SetupError("CODESPACE_CONTAINER_REVIEW")
+        _, hook = self.gh(["api", f"repos/{CANONICAL}/contents/Tools/Turbo/ensure_agent.sh?ref=" + self.op["source_sha"],
+                           "--jq", ".sha"], self.master(), transport_limit=10)
+        if not SHA_RE.fullmatch(hook.strip()) or self.container.get("startup") != hook.strip():
+            raise SetupError("CODESPACE_CONTAINER_REVIEW")
+        self.reporter.note("GitHub ने Alpine recovery container खोला है। Ubuntu 22.04 के लिए इसी Codespace का सामान्य rebuild चाहिए।")
+        self.reporter.note("गेम और /workspaces की फ़ाइलें रहेंगी। चल रहे काम रुकेंगे और container के home व /tmp में किए बदलाव हटेंगे।")
+        if not sys.stdin.isatty() or input("इसी Codespace को rebuild करें? [y/N]: ").strip().lower() not in ("y", "yes"):
+            raise SetupError("CODESPACE_CONTAINER_DECLINED")
+        previous_handover = self.op.get("agent_ready") is True
+        self.op["container_rebuild"] = {"machine_id": info["id"], "episode": self.container["episode"],
+                                        "requested_at": int(time.time())}
+        self.op["agent_ready"] = False
+        self.phase("CONTAINER_REBUILD", "इसी Codespace का Ubuntu container फिर बनाया जा रहा है")
+        try:
+            rc, output = self.gh(["codespace", "rebuild", "-c", info["name"]], self.hosting_profile(),
+                                 check=False, transport_limit=20)
+        except SetupError as exc:
+            if exc.code != "TRANSPORT_OUTCOME_UNCONFIRMED":
+                raise
+        else:
+            if rc and re.search(r"\bHTTP (?:400|401|402|403|404|422)\b", output, re.I):
+                self.op.pop("container_rebuild")
+                self.op["agent_ready"] = previous_handover
+                self.save()
+                raise SetupError("CODESPACE_CONTAINER_REJECTED")
+        return self.watch_container_rebuild(selection)
+
+    def discover_project(self, timeout=18):
         # Codespaces names its checkout after the repository. A retained machine
         # may use another folder; verify remotes and Unity markers over exact SSH.
         target = self.project_target()
         allowed = [CANONICAL.lower(), target.repository.lower(), f"{self.op['hosting_login']}/{HOST_REPO_NAME}".lower()]
-        program = r'''import json,pathlib,re,subprocess
+        program = r'''import json,os,pathlib,pwd,re,subprocess
 allowed=ALLOWED
 projects=[]
 for path in pathlib.Path('/workspaces').iterdir():
@@ -1870,15 +2011,22 @@ for path in pathlib.Path('/workspaces').iterdir():
   match=re.fullmatch(r'(?:https://github\.com/|git@github(?:\.com|-aaris-master-[0-9]+):)([^/]+/[^/]+?)(?:\.git)?',url,re.I)
   if match and match.group(1).lower() in allowed: matched=True
  if matched: projects.append(str(path.resolve()))
-print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
+facts=container_facts(pathlib.Path(projects[0])) if len(projects)==1 else {}
+installed=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)/'.local/share/aaris-turbo/transaction_install.py'
+print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':facts,'supervisor_present':installed.is_file()}))
 '''.replace("ALLOWED", repr(allowed)).replace("CANONICAL_VALUE", repr(CANONICAL))
+        program = (ROOT / "container_probe.py").read_text() + "\n" + program
         _, out = self.gh(["codespace", "ssh", "-c", self.op["machine"], "--",
-                          "python3 -c " + shlex.quote(program)], self.hosting_profile())
+                          "python3 -I -c " + shlex.quote(program)], self.hosting_profile(), transport_limit=timeout)
         try:
             result = json.loads(out.strip())
             projects = result["projects"]
             if result.get("canonical") != CANONICAL or not isinstance(projects, list) or len(projects) != 1:
                 raise ValueError()
+            self.container = result["container"]
+            if not isinstance(self.container, dict) or self.container.get("kind") not in ("ubuntu", "unsupported", "recovery"):
+                raise ValueError()
+            self.supervisor_present = result.get("supervisor_present")
             value = projects[0]
             path = Path(value)
             if (not isinstance(value, str) or not path.is_absolute() or path.parent != Path("/workspaces")
@@ -2009,6 +2157,11 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
             raise SetupError("SAVED_BROKER_IDENTITY_MISSING_RECONCILE_REQUIRED")
         self.op["broker_url"] = broker
         self.save()
+        if self.op.get("container_rebuild"):
+            selection = self.read_codespace_selection("codespace_selected")
+            if self.selected_machine_differs(self.op, selection):
+                return "NEXT_SELECTION"
+            return self.watch_container_rebuild(selection)
         if self.op.get("agent_ready"):
             self.reporter.note("ℹ️ इसी Codespace का Cloudflare terminal handover सत्यापित और सेव है।")
         if not self.op.get("committed"):
@@ -2047,6 +2200,20 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
             self.op["project_sha"] = self.latest_sha(target)
             self.save()
         self.discover_project()
+        if self.container.get("kind") == "recovery":
+            return self.repair_container(selection)
+        if (self.container.get("kind") == "ubuntu" and self.supervisor_present is False
+                and self.op.get("last_error") in ("SUPPORTED_UBUNTU_2204_REQUIRED", "CODESPACE_CONTAINER_DECLINED",
+                                                      "CODESPACE_CONTAINER_BUILD_FAILED")):
+            # The owner may already have rebuilt this exact host from GitHub.
+            info = self.rebuild_target(selection)
+            self.op["container_rebuild"] = {"machine_id": info["id"], "episode": "external",
+                                            "requested_at": int(time.time())}
+            self.op["agent_ready"] = False
+            self.save()
+            return self.rebuilt_handover(selection)
+        if self.container.get("kind") == "unsupported":
+            raise SetupError("SUPPORTED_UBUNTU_2204_REQUIRED")
         if self.op.get("git_bridge_ready"):
             probe = "import os,pathlib,pwd,sys; p=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)/'.config/aaris-ai'/" + repr(target.key_name) + "; sys.exit(0 if p.is_file() and not p.is_symlink() and p.stat().st_size else 1)"
             rc, _ = self.gh(["codespace", "ssh", "-c", self.op["machine"], "--",
@@ -2109,7 +2276,9 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
             result["pending_handover"] = {k: op.get(k) for k in (
                 "machine", "phase", "status", "last_error", "handover_state", "handover_error")}
             result["pending_handover"]["matches_selected"] = bool(selected and op.get("machine") == selected["machine"])
-        if remote and op.get("provision_installed"):
+        if op.get("container_rebuild"):
+            result["container_rebuild"] = {"machine": machine, "requested_at": op["container_rebuild"].get("requested_at")}
+        elif remote and op.get("provision_installed"):
             try:
                 result["provision"] = self.provision("status")
             except SetupError as exc:
@@ -2239,6 +2408,8 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects}))
             for attempt in range(2):
                 try:
                     result = self.do_codespace()
+                    if result == "REBUILT_CONTAINER":
+                        result = self.do_codespace()
                     if result != "NEXT_SELECTION":
                         return
                     if not resume or attempt:
