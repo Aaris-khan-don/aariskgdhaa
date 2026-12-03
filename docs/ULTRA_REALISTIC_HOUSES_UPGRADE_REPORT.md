@@ -1,10 +1,10 @@
 # ARIS घर और बिल्डिंग अपग्रेड
 
-3 दिसंबर 2026 · [Draft PR #78](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/78)
+3 दिसंबर 2026 · [PR #78](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/78)
 
 ## रिलीज़ की स्थिति
 
-`main` का शुरुआती commit `352c613` और इस समीक्षा का शुरुआती Draft `a38bea6` है। 11 आवासीय जिलों में प्रतिनिधि exterior और interior कैमरों की समीक्षा हुई। को-पायलट की पूरी मैप स्वीकृति और Snapdragon 680 की तुलना लंबित हैं। ये दोनों जाँचें `main` मर्ज और अंतिम फ़ोटो ZIP की शर्तें हैं।
+`main` का शुरुआती commit `352c613` और इस समीक्षा का शुरुआती Draft `a38bea6` है। 11 आवासीय जिलों में प्रतिनिधि exterior और interior कैमरों की समीक्षा हुई। स्वामी के निर्देश पर PR के उपलब्ध बदलाव `main` में मर्ज किए जा रहे हैं। पूरे मैप की दृश्य स्वीकृति, Snapdragon 680 की तुलना और अंतिम फ़ोटो ZIP लंबित हैं।
 
 ## फ़ोटो राउंड और दोनों समीक्षकों के फैसले
 
@@ -40,4 +40,4 @@ Old Village और Valley की पहले से प्रकाशित �
 
 GitHub sign-in के बाद वही मौजूदा Codespace खुला और Cloudflare से `/workspaces/Unity-Game-Aris` में कमांड सफल रही। सक्रिय checkout में foliage ब्रांच के असंबंधित स्थानीय edits मौजूद थे। Unity परीक्षण अलग `/tmp` प्रोजेक्ट कॉपियों में किए गए।
 
-सीढ़ियों का material, गोदाम का UV सुधार और घाट का generator Draft में हैं। नई घाट mesh Codespace की समीक्षा कॉपी में सत्यापित है। canonical GitHub repo में Codespace खाते का access स्तर read है और नए LFS object का upload अस्वीकृत हुआ। मालूम mesh SHA-256 `313e117c9b11a0a771efb0bc384b604f003e4dfc03c658d37ab293f1cb9831bd` है। फ़ोटो और test logs Codespace की निजी समीक्षा में हैं।
+सीढ़ियों का material, गोदाम का UV सुधार और घाट का generator इस PR में हैं। गेम में बेक की हुई घाट asset पहले से मोड़े गए 820 vertices और 410 triangles वाले mesh का उपयोग करती है। 780 vertices और 394 triangles वाली नई mesh Codespace की समीक्षा कॉपी में सत्यापित है। canonical GitHub repo में Codespace खाते का access स्तर read है और नए LFS object का upload अस्वीकृत हुआ। मालूम mesh SHA-256 `313e117c9b11a0a771efb0bc384b604f003e4dfc03c658d37ab293f1cb9831bd` है। फ़ोटो और test logs Codespace की निजी समीक्षा में हैं।
