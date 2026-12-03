@@ -1,0 +1,35 @@
+name: Publish final Aaris architecture photos
+on:
+  push:
+    branches: [codex/publish-architecture-photos-20261203]
+    paths:
+      - 'screenshots/aaris-old-village-cabin-exterior.jpg'
+      - 'screenshots/aaris-valley-house-interior-stairs.jpg'
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository_id == '1476186335' && github.ref == 'refs/heads/codex/publish-architecture-photos-20261203'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Attach the verified Unity photos
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c <<'SUMS'
+          3352108945fb05b3d3118694091b1959a3c9d10edc51e3a68abab230b6fb7658  screenshots/aaris-old-village-cabin-exterior.jpg
+          ba6faba16814438e3d125e0fc2c9f3b8e079b689d1987c2e9803fbb61d0d86eb  screenshots/aaris-valley-house-interior-stairs.jpg
+          SUMS
+          gh release create 'architecture-photos-20261203' 'screenshots/aaris-old-village-cabin-exterior.jpg' 'screenshots/aaris-valley-house-interior-stairs.jpg' \
+            --repo "$GITHUB_REPOSITORY" \
+            --target '352c613fa986f85317a6f1e467a5d577d9d063ea' \
+            --title 'Aaris architecture photos' \
+            --notes 'Final Unity captures of the Old Village cabin exterior and the Valley house interior stairs.' \
+            --prerelease --latest=false
