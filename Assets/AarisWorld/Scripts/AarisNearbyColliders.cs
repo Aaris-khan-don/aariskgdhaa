@@ -360,7 +360,7 @@ namespace Aaris.MapReview
 
         private void FixedUpdate()
         {
-            if (!indexReady || target == null ||
+            if (!indexReady || target == null || worldBounds == null ||
                 (AarisVehicleMotor.TrackedPhysicsResidentCount == 0 &&
                  vehiclePhysicsPins.Count == 0)) return;
             // Execution order -250 runs before the vehicle motor (-40) and
@@ -369,7 +369,7 @@ namespace Aaris.MapReview
             if (!AarisVehicleMotor.CollectPhysicsResidencyBounds(vehiclePhysicsPins))
                 return;
             VehicleSupportRefreshCount++;
-            RefreshNow(false);
+            RefreshWithVehicleBounds(false);
         }
 
         private bool IsVehicleSupportPinned(int index)
@@ -454,6 +454,12 @@ namespace Aaris.MapReview
         {
             if (!indexReady || target == null || worldBounds == null) return;
             AarisVehicleMotor.CollectPhysicsResidencyBounds(vehiclePhysicsPins);
+            RefreshWithVehicleBounds(forcePhysicsSync);
+        }
+
+        private void RefreshWithVehicleBounds(bool forcePhysicsSync)
+        {
+            // FixedUpdate has already collected the current vehicle bounds.
             // Forced startup/teleport refreshes can invoke Physics.SyncTransforms:
             // keep their original native-frame reservation. Routine movement
             // refreshes reserve only if a collider is actually re-enabled;

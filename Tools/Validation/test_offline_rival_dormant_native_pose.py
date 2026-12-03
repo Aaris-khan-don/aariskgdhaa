@@ -19,7 +19,7 @@ class DormantPoseBudget(unittest.TestCase):
     def test_hidden_dormant_aim_pruned_before_native_pose(self):
         self.assertIn("IsDormantAimInvisible => centrallyDormant && !lastCameraRelevant;", SRC)
         for section in (MAIN, FALLBACK):
-            gate = section.index("if (bot.IsDormantAimInvisible) continue;")
+            gate = section.index("bot.IsDormantAimInvisible) continue;")
             getter = section.index("Vector3 delta = bot.transform.position")
             self.assertLess(gate, getter)
             self.assertLess(getter, section.index("if (!bot.HasVisibleBody) continue;"))

@@ -32,7 +32,7 @@ def braced(text, anchor):
 
 def fixture_source():
     nearby = (SRC / 'AarisNearbyColliders.cs').read_text()
-    refresh = braced(nearby, 'private void RefreshNow(bool forcePhysicsSync)')
+    refresh = braced(nearby, 'private void RefreshWithVehicleBounds(bool forcePhysicsSync)')
     probe = braced(nearby, 'internal bool HasPotentialInactiveObstacle(')
     expressions = re.findall(r'if \((worldBounds\[i\]\.Intersects\(probe\)[\s\S]*?)\)\s*return true;', probe)
     assert len(expressions) == 2 and expressions[0].split() == expressions[1].split()

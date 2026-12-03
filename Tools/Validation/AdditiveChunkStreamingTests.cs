@@ -772,6 +772,24 @@ internal static class AdditiveChunkStreamingTests
         Check(pathological.Query(0f, 0f, 150f) == -1,
             "extreme authored bounds must fail open to complete scan");
 
+        // Supply positions share the broad phase with authored chunks.
+        // A 64m bin query must retain the original source order even when
+        // adjacent cells are visited in world order across negative seams.
+        var supplies = new AarisChunkSpatialIndex(5, 64d);
+        supplies.Add(0, 1f, 1f, 0f, 0f);
+        supplies.Add(1, -64f, -64f, 0f, 0f);
+        supplies.Add(2, 320f, 320f, 0f, 0f);
+        supplies.Add(3, -15f, 2f, 0f, 0f);
+        supplies.Add(4, 7f, -16f, 0f, 0f);
+        int supplyCount = supplies.Query(-15f, -15f, 50f, preserveSourceOrder: true);
+        Check(supplyCount == 4 && supplies.CandidateAt(0) == 0 &&
+            supplies.CandidateAt(1) == 1 && supplies.CandidateAt(2) == 3 &&
+            supplies.CandidateAt(3) == 4,
+            "supply broad phase covers adjacent cells in source order");
+        Check(supplies.Query(320f, 320f, 50f, preserveSourceOrder: true) == 1 &&
+            supplies.CandidateAt(0) == 2,
+            "teleport discards the previous supply candidate set");
+
         // A 512-cell empty world used to scan every state on every poll.
         // Residency reconciliation must be independent of unloaded cell count.
         ResetScene();

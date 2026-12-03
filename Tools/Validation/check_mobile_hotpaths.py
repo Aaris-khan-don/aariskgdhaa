@@ -829,9 +829,13 @@ def audit():
     # A duplicated Unity MonoBehaviour callback with the same signature
     # fails C# compilation (CS0111) before gameplay can even start.
     # Keep exactly one lifecycle cleanup for a canceled Gloo preview.
-    assert gloo.count("private void OnDisable() => CancelAim();") == 1, (
+    assert gloo.count("private void OnDisable()") == 1, (
         "Duplicate Gloo Wall OnDisable breaks Unity compilation"
     )
+    disable = gloo.split("private void OnDisable()", 1)[1].split("private void OnDestroy", 1)[0]
+    assert "CancelAim();" in disable
+    assert "Application.lowMemory -= OnLowMemory;" in disable
+    assert "ReleaseIdleWall();" in disable
 
     # Gloo preview's blue/red color depends only on placement validity.
     # Sustained aiming should not resend the same property block on each frame.
@@ -850,7 +854,7 @@ def audit():
     assert "proposedRotation = Quaternion.LookRotation(ahead, Vector3.up);" in placement
     assert "Quaternion.LookRotation(-ahead, Vector3.up)" not in placement
     assert "ghost.transform.SetPositionAndRotation(proposedPoint, proposedRotation);" in placement
-    assert "root.transform.SetPositionAndRotation(point, rotation);" in release
+    assert "cover.transform.SetPositionAndRotation(point, rotation);" in release
     # Keep the procedural fallback wings bent the same way as the authored OBJ.
     assert "new Vector3(-1.46f, 0f, -0.25f)" in gloo
     assert "new Vector3(1.46f, 0f, -0.25f)" in gloo

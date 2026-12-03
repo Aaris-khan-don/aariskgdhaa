@@ -141,9 +141,6 @@ namespace Aaris.MapReview
         private static RaycastHit[] muzzleAssistHits = new RaycastHit[48];
         // Preallocated main-thread Red-Lock shortlist: never scan PhysX for all 100 actors.
         private const int AimBudget = 3;
-        // Cache follows all authored physical and virtual rival moves.
-        // 10m slack covers camera/aim-height offset and far-tick movement.
-        private const float AimSpatialSlack = 10f;
         private static readonly AarisOfflineRival[] aimBots = new AarisOfflineRival[AimBudget];
         private static readonly Vector3[] aimDirs = new Vector3[AimBudget];
         private static readonly float[] aimRanges = new float[AimBudget];
@@ -2242,8 +2239,6 @@ namespace Aaris.MapReview
                 }
             }
             float maximumRangeSqr = range * range;
-            float cachedCullRange = range + AimSpatialSlack;
-            float cachedCullRangeSqr = cachedCullRange * cachedCullRange;
             float minimumDot = Mathf.Cos(coneDegrees * Mathf.Deg2Rad);
             // Find the three most centered visible bodies in ONE scan, not
             // three full 100-rival scans on every 90ms HUD update/shot.
@@ -2254,17 +2249,10 @@ namespace Aaris.MapReview
             for (int i = 0; i < activeDirector.rivals.Length; i++)
             {
                 AarisOfflineRival bot = activeDirector.rivals[i];
+                // A centrally dormant, hidden fighter has no aimable body.
+                // These managed checks avoid Unity liveness and pose queries.
+                if (ReferenceEquals(bot, null) || bot.IsDormantAimInvisible) continue;
                 if (bot == null || !bot.IsAlive) continue;
-                // Reject only centrally-dormant remote entries before native pose.
-                // Active visible actors use live geometry even after teleports.
-                if (activeDirector.rivalSpatialRegistered[i] &&
-                    bot.IsDormantAimInvisible &&
-                    (activeDirector.rivalSpatialPositions[i] - origin).sqrMagnitude >
-                    cachedCullRangeSqr) continue;
-                // A dormant hidden fighter has no physical aim receiver;
-                // skip its native position access even inside a 4x range.
-                // Active or camera-visible targets keep exact LOS/geometry.
-                if (bot.IsDormantAimInvisible) continue;
                 Vector3 delta = bot.transform.position + Vector3.up * 1.12f - origin;
                 float sqrDistance = delta.sqrMagnitude;
                 if (sqrDistance < .0625f || sqrDistance > maximumRangeSqr) continue;
@@ -2328,8 +2316,9 @@ namespace Aaris.MapReview
                     return true;
                 }
             }
-            // Keep the original top-three fast path; only investigate the
-            // next three when every centered body is physically obstructed.
+            // Fewer than three candidates means this scan already tried
+            // every eligible body. Only a full shortlist can have reserves.
+            if (third == null) return false;
             return TryAcquireAimFallback(origin, cameraForward, shooter,
                 maximumRangeSqr, minimumDot, first, second, third, out aimedDirection,
                 out lockedRival);
@@ -2392,22 +2381,13 @@ namespace Aaris.MapReview
         {
             aimedDirection = Vector3.zero;
             lockedRival = null;
-            float cachedCullRange = Mathf.Sqrt(maxRangeSqr) + AimSpatialSlack;
-            float cachedCullRangeSqr = cachedCullRange * cachedCullRange;
             int used = 0;
             for (int i = 0; i < activeDirector.rivals.Length; i++)
             {
                 AarisOfflineRival bot = activeDirector.rivals[i];
+                if (ReferenceEquals(bot, null) || bot.IsDormantAimInvisible) continue;
                 if (bot == null || bot == first || bot == second || bot == third ||
                     !bot.IsAlive) continue;
-                if (activeDirector.rivalSpatialRegistered[i] &&
-                    bot.IsDormantAimInvisible &&
-                    (activeDirector.rivalSpatialPositions[i] - origin).sqrMagnitude >
-                    cachedCullRangeSqr) continue;
-                // A dormant hidden fighter has no physical aim receiver;
-                // skip its native position access even inside a 4x range.
-                // Active or camera-visible targets keep exact LOS/geometry.
-                if (bot.IsDormantAimInvisible) continue;
                 Vector3 delta = bot.transform.position + Vector3.up * 1.12f - origin;
                 float sqr = delta.sqrMagnitude;
                 if (sqr < .0625f || sqr > maxRangeSqr) continue;
