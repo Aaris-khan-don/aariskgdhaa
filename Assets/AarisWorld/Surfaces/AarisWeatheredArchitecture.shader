@@ -65,9 +65,27 @@ Shader "Aaris/Mobile Weathered Architecture"
             output.normalWS = n.normalWS;
             output.tangentWS = half4(n.tangentWS, input.tangentOS.w * GetOddNegativeScale());
             output.uv = TRANSFORM_TEX(input.uv, _BaseMap);
-            output.color = input.color;
+            half skyVisibility = saturate(input.color.a);
+            // Keep a diffuse floor in deep rooms and let the existing baked
+            // visibility raise it smoothly toward the scene's open-air fill.
+            half3 sky = max(SampleSH(n.normalWS), _AmbientFloor.xxx);
+            half ambientVisibility = skyVisibility * (0.82h + 0.18h * skyVisibility);
+            // Baked sky visibility also suppresses filtered sun leaks on
+            // interior floors and steps. Upward surfaces keep a wider range
+            // for real daylight reaching through an opening.
+            half upFacing = saturate((n.normalWS.y - 0.5h) * 4.0h);
+            half wallVisibility = smoothstep(0.62h, 0.91h, skyVisibility);
+            half floorVisibility = smoothstep(0.38h, 0.78h, skyVisibility);
+
+            // Broad reflected light lifts room walls and the tops of steps.
+            // Downward faces retain shadow so the stairs read as separate planes.
+            half shelter = saturate((1.0h - skyVisibility) * 3.25h);
+            half bounceResponse = 1.38h + 1.16h * saturate(n.normalWS.y + 0.88h) + 2.27h * upFacing;
+            half reflected = _AmbientFloor * bounceResponse * shelter * (0.83h + 0.18h * skyVisibility);
+            output.ambient = max(lerp(_AmbientFloor.xxx, sky, ambientVisibility),
+                reflected * half3(1.04h, 1.0h, 0.94h));
+            output.color = half4(input.color.rgb, lerp(wallVisibility, floorVisibility, upFacing));
             output.fog = ComputeFogFactor(p.positionCS.z);
-            output.ambient = max(SampleSH(n.normalWS) * saturate(input.color.a), _AmbientFloor.xxx);
             return output;
         }
         half3 ArchitectureNormal(Varyings input)
@@ -104,15 +122,8 @@ Shader "Aaris/Mobile Weathered Architecture"
                 half luminance = dot(surface, half3(0.2126h, 0.7152h, 0.0722h));
                 half3 albedo = lerp(luminance.xxx, surface, _AlbedoSaturation) * _BaseColor.rgb * input.color.rgb;
                 Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS), input.positionWS, half4(1,1,1,1));
-                // Baked structural visibility confines direct-light leakage at
-                // enclosed wall/ceiling joints when mobile shadow filtering spans
-                // outside the shell. Exposed surfaces keep the realtime sunlight.
-                // This is authored contact occlusion, not a directional-light bake.
-                // Upward floors, stair treads and pitched roofs retain realtime sunlight.
-                // Use the geometric normal so surface grain cannot move this guard.
-                half upFacing = smoothstep(0.5h, 0.75h, normalize(input.normalWS).y);
-                half contactVisibility = lerp(smoothstep(0.65h, 0.92h, saturate(input.color.a)), 1.0h, upFacing);
-                half direct = saturate(dot(n, sun.direction)) * sun.distanceAttenuation * sun.shadowAttenuation * contactVisibility;
+                half direct = saturate(dot(n, sun.direction)) * sun.distanceAttenuation *
+                    sun.shadowAttenuation * input.color.a;
                 half3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
                 half3 h = SafeNormalize(sun.direction + view);
                 half shine = pow(saturate(dot(n, h)), lerp(12.0h, 64.0h, _Smoothness)) * _SpecularStrength * direct;

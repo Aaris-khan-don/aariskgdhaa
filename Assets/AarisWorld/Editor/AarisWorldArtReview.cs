@@ -154,6 +154,7 @@ namespace Aaris.MapReview.Editor
         static readonly HashSet<object> compilationContexts = new HashSet<object>();
         static Scene previousActive;
         static readonly List<Scene> addedScenes = new List<Scene>();
+        static readonly List<GameObject> activatedVisuals = new List<GameObject>();
         static readonly Dictionary<Renderer, bool> rendererStates = new Dictionary<Renderer, bool>();
         static readonly Dictionary<string, string> sourceHashes = new Dictionary<string, string>();
         static readonly List<Frame> frames = new List<Frame>();
@@ -336,7 +337,7 @@ namespace Aaris.MapReview.Editor
             report.renderScale = report.settingsAtStart.renderScale;
             report.shadowDistance = report.settingsAtStart.shadowDistance;
             previousActive = SceneManager.GetActiveScene();
-            sourceHashes.Clear(); rendererStates.Clear(); addedScenes.Clear(); homes.Clear(); frames.Clear();
+            sourceHashes.Clear(); rendererStates.Clear(); addedScenes.Clear(); activatedVisuals.Clear(); homes.Clear(); frames.Clear();
             cursor = 0; busy = true; began = EditorApplication.timeSinceStartup;
             if (request.operation != "inventory")
             {
@@ -376,9 +377,14 @@ namespace Aaris.MapReview.Editor
                 }
                 Require(detail.IsValid() && detail.isLoaded, "DETAIL_SCENE_NOT_LOADED");
                 report.detailScenes++;
-                foreach (GameObject root in detail.GetRootGameObjects())
+                GameObject[] roots = detail.GetRootGameObjects();
+                if (request.operation != "inventory")
+                    foreach (GameObject root in roots)
+                        if (root.TryGetComponent<AarisChunkVisualStage>(out var stage))
+                            ActivateStagedVisuals(stage);
+                foreach (GameObject root in roots)
                 {
-                    detailRoots.Add(root.name);
+                    if (root.activeInHierarchy) detailRoots.Add(root.name);
                     string type = HouseType(root);
                     if (type == null) continue;
                     Require(!homes.ContainsKey(root.name), "DUPLICATE_HOUSE_NAME");
@@ -411,11 +417,25 @@ namespace Aaris.MapReview.Editor
                     if (!child.name.StartsWith(prefix, StringComparison.Ordinal) ||
                         !detailRoots.Contains(child.name.Substring(prefix.Length))) continue;
                     foreach (Renderer renderer in child.GetComponentsInChildren<Renderer>(true))
-                        if (!rendererStates.ContainsKey(renderer))
-                        {
-                            rendererStates.Add(renderer, renderer.enabled);
-                            renderer.enabled = false;
-                        }
+                        HideForReview(renderer);
+                }
+            // A single HLOD proxy can cover several detailed roots. Only hide
+            // it once that full group is present in this review.
+            foreach (GameObject root in main.GetRootGameObjects())
+                foreach (var group in root.GetComponentsInChildren<AarisChunkHlodGroup>(true))
+                {
+                    var data = new SerializedObject(group);
+                    SerializedProperty members = data.FindProperty("members");
+                    if (members == null || members.arraySize == 0) continue;
+                    bool covered = true;
+                    for (int i = 0; i < members.arraySize && covered; i++)
+                    {
+                        var member = members.GetArrayElementAtIndex(i).objectReferenceValue;
+                        if (member == null) { covered = false; continue; }
+                        string visual = new SerializedObject(member).FindProperty("stagedVisualName").stringValue;
+                        covered = detailRoots.Contains(visual);
+                    }
+                    if (covered) HideForReview(data.FindProperty("proxy").objectReferenceValue as Renderer);
                 }
             report.terrainTiles = Terrain.activeTerrains.Length;
             Require(report.terrainTiles == 4, "FOUR_NATIVE_TERRAINS_REQUIRED");
@@ -472,6 +492,27 @@ namespace Aaris.MapReview.Editor
             File.WriteAllText(Path.Combine(output, "cameras.json"), JsonUtility.ToJson(plan, true));
             report.status = "capturing"; report.reason = "NATIVE_CAMERA_READBACK_IN_PROGRESS";
             WriteStatus();
+        }
+
+        static void ActivateStagedVisuals(AarisChunkVisualStage stage)
+        {
+            SerializedProperty roots = new SerializedObject(stage).FindProperty("visualRoots");
+            Require(roots != null && roots.isArray, "STAGED_VISUAL_LIST_MISSING");
+            for (int i = 0; i < roots.arraySize; i++)
+            {
+                var root = roots.GetArrayElementAtIndex(i).objectReferenceValue as GameObject;
+                Require(root != null && root.scene == stage.gameObject.scene && root.transform.parent == null,
+                    "INVALID_STAGED_VISUAL_ROOT");
+                if (root.activeSelf) continue;
+                activatedVisuals.Add(root);
+                root.SetActive(true);
+            }
+        }
+        static void HideForReview(Renderer renderer)
+        {
+            if (renderer == null || rendererStates.ContainsKey(renderer)) return;
+            rendererStates.Add(renderer, renderer.enabled);
+            renderer.enabled = false;
         }
 
         static CameraPlan SurveyPlan()
@@ -781,6 +822,11 @@ namespace Aaris.MapReview.Editor
         static Frame Capture(Shot shot, string output)
         {
             ValidateShot(shot);
+            if (homes.TryGetValue(shot.target, out GameObject subject))
+                Require(subject.activeInHierarchy && subject.GetComponentsInChildren<MeshRenderer>().Any(meshRenderer =>
+                    meshRenderer.enabled && !meshRenderer.forceRenderingOff &&
+                    meshRenderer.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh != null),
+                    "CAPTURE_SUBJECT_HAS_NO_ACTIVE_MESH");
             var result = new Frame { id = shot.id, file = shot.id + ".png", validation = "not_evaluated" };
             result.settingsBefore = CurrentSettings();
             string path = Path.Combine(output, result.file);
@@ -853,6 +899,13 @@ namespace Aaris.MapReview.Editor
                 try
                 {
                     foreach (var state in rendererStates) if (state.Key != null) state.Key.enabled = state.Value;
+                    for (int i = activatedVisuals.Count - 1; i >= 0; i--)
+                    {
+                        GameObject root = activatedVisuals[i];
+                        if (root == null) { restored = false; continue; }
+                        root.SetActive(false);
+                        if (root.activeSelf || root.scene.isDirty) restored = false;
+                    }
                     for (int i = addedScenes.Count - 1; i >= 0; i--)
                     {
                         Scene scene = addedScenes[i];
@@ -883,7 +936,7 @@ namespace Aaris.MapReview.Editor
                 // may begin immediately. Release only this request's one lock,
                 // even if restoration/settings/readback/report I/O threw.
                 busy = false; plan = null;
-                rendererStates.Clear(); addedScenes.Clear(); homes.Clear(); sourceHashes.Clear();
+                rendererStates.Clear(); addedScenes.Clear(); activatedVisuals.Clear(); homes.Clear(); sourceHashes.Clear();
                 if (ownsReloadLock)
                 {
                     ownsReloadLock = false;

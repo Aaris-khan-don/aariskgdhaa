@@ -73,7 +73,7 @@ namespace Aaris.MapReview.Editor
             { center = c; width = w; sill = s; height = h; kind = k; }
         }
         // Visual-only roles. They never enter collider generation or route planning.
-        enum SurfaceRole { General, StairRamp, StairTread, StairLanding }
+        enum SurfaceRole { General, StairRamp, StairTread, StairLanding, FlatRoof, Parapet }
         // Authored surface colour, not measured AO or a baked lightmap. The short
         // colour bands need their own visual vertices; a four-corner wall would
         // spread the same tint over the entire storey.
@@ -97,23 +97,36 @@ namespace Aaris.MapReview.Editor
                 float baseDirt = floorY < .1f ? .15f * (1 - Smooth(baseHeight, baseHeight + .55f, y)) : .05f * (1 - Smooth(0, .18f, y));
                 float upperContact = (inside ? .11f : .16f) * (1 - Smooth(0, .31f, FloorHeight - y));
                 float cornerContact = .07f * (1 - Smooth(0, .28f, length * .5f - Mathf.Abs(h)));
-                float revealContact = 0;
+                float revealContact = 0, sillStain = 0;
                 foreach (Opening hole in openings)
                 {
                     float dx = Mathf.Max(Mathf.Abs(h - hole.center) - hole.width * .5f, 0);
                     float dy = Mathf.Max(Mathf.Max(hole.sill - y, y - hole.sill - hole.height), 0);
                     revealContact = Mathf.Max(revealContact, .075f * (1 - Smooth(.015f, .24f, Mathf.Sqrt(dx * dx + dy * dy))));
+                    if (inside || timber || hole.kind != "window") continue;
+                    float below = hole.sill - y;
+                    float sillEdge = Mathf.Abs(Mathf.Abs(h - hole.center) - hole.width * .5f);
+                    float runoffLength = .58f + .18f * Mathf.Sin(hole.center * .93f + phase);
+                    float runoff = Smooth(-.025f, .08f, below) * (1 - Smooth(.12f, runoffLength, below));
+                    sillStain = Mathf.Max(sillStain, runoff * (1 - Smooth(.045f, .24f, sillEdge)));
                 }
-                float broadVariation = 1 + .045f * Mathf.Sin(h * .61f + phase) * Mathf.Sin(y * 1.37f + .8f) + .025f * Mathf.Sin(h * 1.43f + y * .77f - phase);
+                float patch = Mathf.PerlinNoise(h * .24f + phase, point.y * .46f + phase * .41f + outward * 1.8f);
+                float broadVariation = 1 + (inside ? .11f : timber ? .24f : .48f) * (Smooth(.20f, .82f, patch) - .5f);
                 // Interior limewash and the ground-storey mineral plinth are
                 // pigments carried in vertex RGB, not extra surface overlays.
                 // The real openings are untouched and remain full clear width.
                 if (inside && !timber) tint = Color.Lerp(tint, new Color(.93f,.91f,.84f), .76f);
                 else if (!inside && !timber && floorY < .1f)
                 {
-                    float plinth = 1 - Smooth(.40f,.60f,y);
-                    tint = Color.Lerp(tint, new Color(.48f,.51f,.49f), .67f * plinth);
+                    float plinth = 1 - Smooth(.30f, .55f + baseHeight * .35f, y);
+                    tint = Color.Lerp(tint, new Color(.38f,.36f,.31f), .89f * plinth);
+                    float dampHeight = 1.08f + .42f * patch;
+                    float moisture = (1 - Smooth(.45f, dampHeight, y)) * (1 - plinth);
+                    tint = Color.Lerp(tint, new Color(.61f,.55f,.46f), .26f * moisture);
                 }
+                // Softer, irregular wash below the sill uses the existing
+                // facade vertices and leaves the interior limewash clean.
+                tint = Color.Lerp(tint, new Color(.41f,.38f,.32f), .44f * sillStain);
                 float faceTone = inside ? .98f : 1f;
                 if (Mathf.Abs(face) < .5f && Mathf.Abs(normal.y) < .5f) faceTone *= .86f; // Actual 26 cm jamb reveal.
                 if (normal.y < -.5f) faceTone *= .88f; // Actual lintel underside.
@@ -283,7 +296,8 @@ namespace Aaris.MapReview.Editor
                     new Vector3(-e.x,-e.y,e.z), new Vector3(e.x,-e.y,e.z), new Vector3(e.x,e.y,e.z), new Vector3(-e.x,e.y,e.z)
                 };
                 for (int i = 0; i < 8; i++) p[i] = center + rotation * p[i];
-                bool stair = lod >= 0 && role != SurfaceRole.General;
+                bool stair = lod >= 0 && (role == SurfaceRole.StairRamp || role == SurfaceRole.StairTread ||
+                    role == SurfaceRole.StairLanding);
                 Color side = stair ? new Color(.53f,.56f,.54f) : tint;
                 Quad(p[1],p[0],p[3],p[2],material,side,ao);
                 Quad(p[4],p[5],p[6],p[7],material,side,ao);
@@ -298,6 +312,7 @@ namespace Aaris.MapReview.Editor
                     // Keep the same mesh, UV scale and shared Trim material.
                     Color floor = center.y < .1f ? new Color(.60f,.64f,.63f) : new Color(.73f,.70f,.63f);
                     if (spec.style == 2) floor = new Color(.67f,.61f,.51f);
+                    if (role == SurfaceRole.FlatRoof) floor = new Color(.48f,.49f,.46f);
                     Color ceiling = new Color(.94f,.92f,.85f);
                     RoomFace(p[3],p[7],p[6],p[2],material,floor,ao);
                     RoomFace(p[0],p[1],p[5],p[4],material,ceiling,ao);
@@ -314,7 +329,9 @@ namespace Aaris.MapReview.Editor
                 }
                 else
                 {
-                    Quad(p[3],p[7],p[6],p[2],material,stair ? new Color(.74f,.76f,.72f) : tint,ao);
+                    Color top = stair ? new Color(.74f,.76f,.72f) : tint;
+                    if (role == SurfaceRole.Parapet) top = Color.Lerp(top, new Color(.47f,.49f,.46f), .55f);
+                    Quad(p[3],p[7],p[6],p[2],material,top,ao);
                     Quad(p[0],p[1],p[5],p[4],material,side,ao);
                 }
             }
@@ -371,7 +388,10 @@ namespace Aaris.MapReview.Editor
                 frame = s.style == 2 ? new Color(.66f,.65f,.59f) : new Color(.98f,.97f,.93f);
                 roofFrame = s.style == 2 ? new Color(.46f,.44f,.38f) : new Color(.56f,.59f,.58f);
             }
-            internal void Box(Vector3 center, Vector3 size, int material, bool solid = true, int maxLod = 2, Quaternion rotation = default(Quaternion), float ao = 1f, Color? color = null, WallTreatment treatment = null, SurfaceRole role = SurfaceRole.General)
+            internal void Box(Vector3 center, Vector3 size, int material, bool solid = true, int maxLod = 2,
+                Quaternion rotation = default(Quaternion), float ao = 1f, Color? color = null,
+                WallTreatment treatment = null, SurfaceRole role = SurfaceRole.General,
+                Vector3 visualMinInset = default, Vector3 visualMaxInset = default)
             {
                 if (size.x < .001f || size.y < .001f || size.z < .001f) return;
                 // Quaternion == compares orientation using a dot product; the
@@ -381,8 +401,17 @@ namespace Aaris.MapReview.Editor
                 // A far LOD must never hide a persistent physical or ballistic obstacle.
                 if (solid) maxLod = 2;
                 Color tint = color ?? (material == 0 ? wall : material == 1 ? roof : trim);
+                Vector3 visualSize = size - visualMinInset - visualMaxInset;
+                Vector3 visualCenter = center + rotation * ((visualMinInset - visualMaxInset) * .5f);
                 for (int i = 0; i <= maxLod; i++)
-                    if (treatment == null) visual[i].Box(center, size, rotation, material, tint, ao, role);
+                    if (treatment == null)
+                    {
+                        // Near treads conceal the inset ramp stringer. Keep the
+                        // far ramp flush with the full-width collision envelope.
+                        Vector3 lodSize = i == 0 && role == SurfaceRole.StairRamp
+                            ? visualSize - Vector3.right * .02f : visualSize;
+                        visual[i].Box(visualCenter, lodSize, rotation, material, tint, ao, role);
+                    }
                     else visual[i].WallBox(center,size,tint,treatment);
                 if (!solid) return;
                 collision.Box(center, size, rotation, 0, Color.white);
@@ -408,19 +437,23 @@ namespace Aaris.MapReview.Editor
                 // Overlap the real solid by 2cm at each end. Native support rays
                 // at a route endpoint must hit the ramp plane or its landing,
                 // not the sloping end cap selected at a coincident face seam.
-                Box(center, new Vector3(width, thickness, delta.magnitude + .04f), 2, true, 2, rotation, .92f, role: addRoute ? SurfaceRole.StairRamp : SurfaceRole.General);
+                Box(center, new Vector3(width, thickness, delta.magnitude + .04f), 2, true, 2, rotation, .92f,
+                    role: addRoute ? SurfaceRole.StairRamp : SurfaceRole.General,
+                    visualMaxInset: Vector3.forward * .02f);
                 float rise = Mathf.Abs(delta.y), run = new Vector2(delta.x, delta.z).magnitude;
                 if (addRoute)
                 {
                     int steps = Mathf.CeilToInt(rise / .155f);
                     Vector3 horizontal = new Vector3(delta.x, 0, delta.z).normalized;
                     Quaternion stepRotation = Quaternion.LookRotation(horizontal);
+                    float treadHeight = rise / Mathf.Max(steps, 1) + .02f;
                     for (int i = 0; i < steps; i++)
                     {
                         float t = (i + .5f) / steps;
                         Vector3 p = Vector3.Lerp(from, to, t);
-                        p.y = from.y + delta.y * ((i + 1f) / steps) - .055f;
-                        Box(p, new Vector3(width, .11f, run / steps + .012f), 2, false, 0, stepRotation, .95f, role: SurfaceRole.StairTread);
+                        p.y = from.y + delta.y * ((i + 1f) / steps) - treadHeight * .5f;
+                        Box(p, new Vector3(width, treadHeight, run / steps), 2, false, 0, stepRotation, .95f,
+                            role: SurfaceRole.StairTread);
                     }
                     routes.Add(new StairRoute {
                         kind = kind, clearWidth = width, slopeDegrees = Mathf.Atan2(rise, run) * Mathf.Rad2Deg,
@@ -464,9 +497,17 @@ namespace Aaris.MapReview.Editor
                     foreach (float sign in new[] { -1f, 1f })
                     {
                         Vector3 jamb = p + (alongX ? Vector3.right : Vector3.forward) * sign * (hole.width * .5f + frameWidth * .5f);
-                        Box(jamb + exterior * .035f, alongX ? new Vector3(frameWidth,hole.height,.38f) : new Vector3(.38f,hole.height,frameWidth), FrameMaterial, false, 0, default(Quaternion), .98f,frame);
+                        Color jambTint = spec.style == 2 ? frame : new Color(.74f,.76f,.70f);
+                        Box(jamb + exterior * .035f, alongX ? new Vector3(frameWidth,hole.height,.38f) : new Vector3(.38f,hole.height,frameWidth),
+                            FrameMaterial, false, 0, default(Quaternion), .98f,jambTint);
                     }
-                    if (hole.sill > .1f) Box(p - Vector3.up * (hole.height * .5f + .04f) + exterior * .04f, alongX ? new Vector3(hole.width + .22f,.08f,.54f) : new Vector3(.54f,.08f,hole.width + .22f), FrameMaterial, false, 1,default(Quaternion),1,frame);
+                    if (hole.sill > .1f)
+                    {
+                        Color sill = spec.style == 2 ? Tone(frame, .78f) : new Color(.78f,.73f,.62f);
+                        Box(p - Vector3.up * (hole.height * .5f + .04f) + exterior * .04f,
+                            alongX ? new Vector3(hole.width + .22f,.08f,.54f) : new Vector3(.54f,.08f,hole.width + .22f),
+                            FrameMaterial, false, 1, color: sill);
+                    }
                 }
                 void Segment(float a, float b, float low, float high)
                 {
@@ -534,7 +575,7 @@ namespace Aaris.MapReview.Editor
             // Low, broken-up foundation courses and corner piers establish contact without sealing openings.
             for (int side = -1; side <= 1; side += 2)
             {
-                b.Box(new Vector3(cx + side*(w*.5f-.08f),-.20f,0),new Vector3(.35f,.40f,d-.24f),2,false,1,default(Quaternion),.92f,new Color(.53f,.57f,.55f));
+                b.Box(new Vector3(cx + side*(w*.5f-.08f),-.20f,0),new Vector3(.35f,.40f,d-.24f),2,false,1,default(Quaternion),.92f,new Color(.44f,.43f,.38f));
                 if (!ruined || side > 0)
                     b.Box(new Vector3(cx+side*(w*.5f-.03f),FloorHeight*floors*.5f,-d*.5f),new Vector3(.16f,FloorHeight*floors,.33f),b.FrameMaterial,false,0,default(Quaternion),.98f,b.frame);
             }
@@ -544,7 +585,8 @@ namespace Aaris.MapReview.Editor
                 float level = two ? FloorHeight : FloorHeight+.11f;
                 float x = fullW*.5f-.91f, startZ = d*.5f-7.47f, endZ = d*.5f-1.72f;
                 b.Ramp(new Vector3(x,spec.stairGround,startZ),new Vector3(x,level,endZ),1.68f,two ? "exterior_straight" : "exterior_roof");
-                b.Box(new Vector3(x,level-.10f,d*.5f-.90f),new Vector3(1.82f,.20f,1.64f),2,role:SurfaceRole.StairLanding);
+                b.Box(new Vector3(x,level-.10f,d*.5f-.90f),new Vector3(1.82f,.20f,1.64f),2,
+                    role: SurfaceRole.StairLanding, visualMinInset: two ? Vector3.zero : Vector3.right * .03f);
                 b.Route(two ? "exterior_stairs" : "roof_stairs",1.68f,new Vector3(x,spec.stairGround,startZ),new Vector3(x,level,endZ),new Vector3(x,level,d*.5f-.94f),new Vector3(cx+w*.5f-.85f,level,d*.5f-.94f));
                 b.Beam(new Vector3(x+.88f,spec.stairGround+.94f,startZ),new Vector3(x+.88f,level+.94f,endZ),.065f,.065f,2,false);
             }
@@ -568,27 +610,38 @@ namespace Aaris.MapReview.Editor
                     {
                         b.Box(new Vector3(maxX-.99f,FloorHeight*.5f-.10f,maxZ-.99f),new Vector3(1.78f,.20f,1.78f),2,role:SurfaceRole.StairLanding);
                         b.Ramp(new Vector3(maxX-1.88f,FloorHeight*.5f,maxZ-.99f),new Vector3(maxX-4.53f,FloorHeight,maxZ-.99f),1.62f,"interior_L_upper");
-                        b.Box(new Vector3(maxX-4.87f,FloorHeight-.10f,maxZ-.99f),new Vector3(.72f,.20f,1.78f),2,role:SurfaceRole.StairLanding);
+                        float landingX = maxX - 4.87f;
+                        b.Box(new Vector3(landingX,FloorHeight-.10f,maxZ-.99f),new Vector3(.72f,.20f,1.78f),2,
+                            role: SurfaceRole.StairLanding, visualMinInset: Vector3.right * (holeX - landingX + .36f),
+                            visualMaxInset: Vector3.right * .02f);
                         b.Route("interior_L_stairs",1.62f,new Vector3(x,0,z0),new Vector3(x,FloorHeight*.5f,z1),new Vector3(x,FloorHeight*.5f,maxZ-.99f),new Vector3(maxX-1.88f,FloorHeight*.5f,maxZ-.99f),new Vector3(maxX-4.53f,FloorHeight,maxZ-.99f),new Vector3(maxX-4.95f,FloorHeight,maxZ-.99f));
                     }
                     else
                     {
                         b.Box(new Vector3(maxX-1.88f,FloorHeight*.5f-.10f,maxZ-.99f),new Vector3(3.56f,.20f,1.78f),2,role:SurfaceRole.StairLanding);
                         b.Ramp(new Vector3(maxX-2.77f,FloorHeight*.5f,z1),new Vector3(maxX-2.77f,FloorHeight,z0),1.62f,"interior_U_upper");
-                        b.Box(new Vector3(maxX-2.77f,FloorHeight-.10f,z0-.35f),new Vector3(1.78f,.20f,.72f),2,role:SurfaceRole.StairLanding);
+                        float landingZ = z0 - .35f;
+                        b.Box(new Vector3(maxX-2.77f,FloorHeight-.10f,landingZ),new Vector3(1.78f,.20f,.72f),2,
+                            role: SurfaceRole.StairLanding, visualMinInset: Vector3.forward * (holeZ - landingZ + .36f),
+                            visualMaxInset: Vector3.forward * .01f);
                         b.Route("interior_U_stairs",1.62f,new Vector3(x,0,z0),new Vector3(x,FloorHeight*.5f,z1),new Vector3(x,FloorHeight*.5f,maxZ-.99f),new Vector3(maxX-2.77f,FloorHeight*.5f,maxZ-.99f),new Vector3(maxX-2.77f,FloorHeight*.5f,z1),new Vector3(maxX-2.77f,FloorHeight,z0),new Vector3(maxX-2.77f,FloorHeight,z0-.42f));
                     }
                 }
-                // Recessed balcony door is traversable; the shallow apron creates real facade depth.
-                b.Box(new Vector3(doorX,FloorHeight-.10f,-d*.5f-.62f),new Vector3(3.25f,.20f,1.34f),2);
+                // Join the visible surfaces at their seam while retaining the
+                // overlapping supports used by the native movement routes.
+                b.Box(new Vector3(doorX,FloorHeight-.10f,-d*.5f-.62f),new Vector3(3.25f,.20f,1.34f),2,
+                    visualMaxInset:Vector3.forward*.05f);
                 b.Box(new Vector3(doorX,FloorHeight+.42f,-d*.5f-1.25f),new Vector3(3.25f,.84f,.16f),0);
-                foreach (float sign in new[] {-1f,1f}) b.Box(new Vector3(doorX+sign*1.56f,FloorHeight+.42f,-d*.5f-.62f),new Vector3(.14f,.84f,1.20f),0);
+                foreach (float sign in new[] {-1f,1f})
+                    b.Box(new Vector3(doorX+sign*1.56f,FloorHeight+.42f,-d*.5f-.62f),new Vector3(.14f,.84f,1.20f),0,
+                        visualMinInset:Vector3.forward*.05f);
                 // A real coping profile gives the balcony a substantial edge.
                 // All three caps are solid at every LOD and sit above the guard,
                 // beyond the room-to-balcony walk line and its shoulder envelope.
                 b.Box(new Vector3(doorX,FloorHeight+.89f,-d*.5f-1.25f),new Vector3(3.39f,.10f,.27f),2,color:b.roofFrame);
                 foreach (float sign in new[] {-1f,1f})
-                    b.Box(new Vector3(doorX+sign*1.56f,FloorHeight+.89f,-d*.5f-.62f),new Vector3(.25f,.10f,1.18f),2,color:b.roofFrame);
+                    b.Box(new Vector3(doorX+sign*1.56f,FloorHeight+.89f,-d*.5f-.62f),new Vector3(.25f,.10f,1.18f),2,
+                        color:b.roofFrame,visualMinInset:Vector3.forward*.095f);
                 if (spec.style == 6)
                 {
                     // Masonry brackets support the farmhouse balcony from the
@@ -612,8 +665,8 @@ namespace Aaris.MapReview.Editor
                 // an aperture and its 2 cm projection is ornament, not cover.
                 foreach (float sign in new[] {-1f,1f})
                 {
-                    b.Box(new Vector3(cx,FloorHeight-.165f,sign*(d*.5f+.13f)),new Vector3(w+.26f,.13f,.04f),2,false,1,default(Quaternion),.98f,new Color(.92f,.92f,.89f));
-                    b.Box(new Vector3(cx+sign*(w*.5f+.13f),FloorHeight-.165f,0),new Vector3(.04f,.13f,d+.26f),2,false,1,default(Quaternion),.98f,new Color(.92f,.92f,.89f));
+                    b.Box(new Vector3(cx,FloorHeight-.165f,sign*(d*.5f+.13f)),new Vector3(w+.30f,.13f,.04f),2,false,1,default(Quaternion),.98f,new Color(.92f,.92f,.89f));
+                    b.Box(new Vector3(cx+sign*(w*.5f+.13f),FloorHeight-.165f,0),new Vector3(.04f,.13f,d+.22f),2,false,1,default(Quaternion),.98f,new Color(.92f,.92f,.89f));
                 }
             }
             bool pitched = spec.style == 1 || spec.style == 2 || spec.style == 4 || spec.style == 6;
@@ -657,8 +710,10 @@ namespace Aaris.MapReview.Editor
             {
                 float roofWidth = ruined ? w-1.95f : w;
                 float roofCx = ruined ? cx+.975f : cx;
-                b.Box(new Vector3(roofCx,roofY+.02f,0),new Vector3(roofWidth+.26f,.18f,d+.26f),2);
-                if (!ruined) b.Box(new Vector3(cx,roofY+.38f,-d*.5f),new Vector3(w+.12f,.72f,.22f),0);
+                b.Box(new Vector3(roofCx,roofY+.02f,0),new Vector3(roofWidth+.26f,.18f,d+.26f),2,
+                    role: SurfaceRole.FlatRoof);
+                if (!ruined) b.Box(new Vector3(cx,roofY+.38f,-d*.5f),new Vector3(w+.12f,.72f,.22f),0,
+                    role: SurfaceRole.Parapet);
                 else
                 {
                     // Stepped surviving masonry makes the missing corner read
@@ -670,8 +725,10 @@ namespace Aaris.MapReview.Editor
                     b.Box(new Vector3(edge+a+middle*.5f,roofY+.38f,-d*.5f),new Vector3(middle,.72f,.22f),0);
                     b.Box(new Vector3(edge+a+middle+c*.5f,roofY+.27f,-d*.5f),new Vector3(c,.50f,.22f),0);
                 }
-                b.Box(new Vector3(roofCx,roofY+.38f,d*.5f),new Vector3(roofWidth+.12f,.72f,.22f),0);
-                if (!ruined) b.Box(new Vector3(cx-w*.5f,roofY+.38f,0),new Vector3(.22f,.72f,d),0);
+                b.Box(new Vector3(roofCx,roofY+.38f,d*.5f),new Vector3(roofWidth+.12f,.72f,.22f),0,
+                    role: SurfaceRole.Parapet);
+                if (!ruined) b.Box(new Vector3(cx-w*.5f,roofY+.38f,0),new Vector3(.22f,.72f,d),0,
+                    role: SurfaceRole.Parapet);
                 if (spec.style == 0)
                 {
                     float gapStart = d*.5f-1.80f, gapEnd = d*.5f-.08f;
@@ -679,7 +736,8 @@ namespace Aaris.MapReview.Editor
                     b.Box(new Vector3(cx+w*.5f,roofY+.38f,(gapEnd+d*.5f)*.5f),new Vector3(.22f,.72f,d*.5f-gapEnd),0);
                     b.apertures.Add(new Aperture { kind = "roof_exit", center = spec.localOrigin+new Vector3(cx+w*.5f,roofY+.11f+1.35f,d*.5f-.94f)/spec.scale, size = new Vector3(1.72f,2.70f,.26f)/spec.scale, rotation = Quaternion.Euler(0,90,0) });
                 }
-                else b.Box(new Vector3(cx+w*.5f,roofY+.38f,0),new Vector3(.22f,.72f,d),0);
+                else b.Box(new Vector3(cx+w*.5f,roofY+.38f,0),new Vector3(.22f,.72f,d),0,
+                    role: SurfaceRole.Parapet);
                 if (!ruined) b.Box(new Vector3(cx,roofY+.77f,-d*.5f),new Vector3(w+.22f,.08f,.34f),2,false,1,color:b.roofFrame);
                 b.Box(new Vector3(roofCx,roofY+.77f,d*.5f),new Vector3(roofWidth+.22f,.08f,.34f),2,false,1,color:b.roofFrame);
             }

@@ -17,7 +17,7 @@ using UnityEngine.SceneManagement;
 namespace Aaris.MapReview.Editor
 {
     /// <summary>
-    /// Read-only native asset budgets and GLES3 shader programs for the authored
+    /// Read-only native asset budgets and Android GLES3/Vulkan shader programs for the authored
     /// houses. Work is bounded across Editor updates. This neither builds an APK
     /// nor measures Android frame time, GPU memory, thermals or battery use.
     /// </summary>
@@ -33,6 +33,9 @@ namespace Aaris.MapReview.Editor
         static readonly string[] MaterialNames = { "Wall", "Roof", "Trim", "Timber", "Brick" };
         static readonly string[] PassNames = { "ForwardLit", "ShadowCaster", "DepthOnly", "DepthNormals" };
         static readonly int[] TriangleLimits = { 8000, 3000, 1200 };
+        const int KeywordPlanSize = 170;
+        static readonly ShaderCompilerPlatform[] Platforms = { ShaderCompilerPlatform.GLES3x, ShaderCompilerPlatform.Vulkan };
+        static int PlannedPrograms => KeywordPlanSize * Platforms.Length;
 
         [Serializable] public sealed class MaterialRecord
         {
@@ -89,14 +92,14 @@ namespace Aaris.MapReview.Editor
         [Serializable] public sealed class Receipt
         {
             public string status, reason, run, unity, beganUtc, finishedUtc, reportPath, activeEditorTarget;
-            public string scope = "Native saved-house budgets and explicit GLES3 shader keyword programs only. No APK build, target-device FPS, complete project compile, or runtime placement certification.";
+            public string scope = "Native saved-house budgets and explicit Android GLES3 and Vulkan shader programs. The audit does not measure target-device frame time.";
             public string memoryScope = "ASTC6x6 block payload estimate includes mip blocks only. Current Editor native-object bytes are not Android residency or process RAM.";
-            public string variantScope = "170 explicit pass/instancing/fog/main-shadow/soft-shadow/punctual/oct-normal permutations of this shader. Unity-injected stereo/DOTS/build-stripping variants are outside this audit.";
+            public string variantScope = "170 explicit keyword permutations per compiler for pass, instancing, fog, shadow and normal encoding. Unity-injected stereo, DOTS and build stripping are outside this audit.";
             public bool androidPlayerModuleAvailable, automaticAndroidApis, assetGatePassed,
                 shaderGatePassed, sourceFilesUnchanged;
             public string[] androidApis, failures, observedUnityErrors;
             public int homes, sharedMaterials, sharedTextures, plannedVariants, completedVariants,
-                failedVariants, unavailableVariants, observedUnityErrorCount;
+                failedVariants, unavailableVariants, shaderWarnings, observedUnityErrorCount;
             public int totalVaultLinks, expectedVaultLinks;
             public int foundationPads, foundationHousesWithoutPads, foundationTriangles;
             public long[] totalTrianglesPerLod, nonemptySubmeshesPerLod;
@@ -110,13 +113,18 @@ namespace Aaris.MapReview.Editor
             public SourceRecord[] sources;
             public RenderContext beforeContext, afterContext;
         }
-        sealed class Job { internal ShaderData.Pass pass; internal string[] keywords; }
+        sealed class Job
+        {
+            internal ShaderData.Pass pass;
+            internal string[] keywords;
+            internal ShaderCompilerPlatform platform;
+        }
         static bool busy;
         static Receipt receipt;
         static readonly List<string> failures = new List<string>();
         static readonly List<string> observed = new List<string>();
         static readonly List<VariantRecord> variants = new List<VariantRecord>();
-        static readonly List<Job> jobs = new List<Job>(170);
+        static readonly List<Job> jobs = new List<Job>(PlannedPrograms);
         static readonly Dictionary<string, string> sourceHashes = new Dictionary<string, string>(StringComparer.Ordinal);
         static int cursor;
         static double nextTick;
@@ -129,7 +137,7 @@ namespace Aaris.MapReview.Editor
             EditorApplication.quitting += Interrupted;
         }
 
-        [MenuItem("Aaris/CI/Audit authored houses and Android GLES3 programs")]
+        [MenuItem("Aaris/CI/Audit authored houses and Android shader programs")]
         public static void Run()
         {
             if (busy) throw new InvalidOperationException("ARCHITECTURE_AUDIT_ALREADY_RUNNING");
@@ -238,13 +246,14 @@ namespace Aaris.MapReview.Editor
 
         static void InspectHomes(HashSet<Material> shared, Shader shader)
         {
-            Check(File.Exists(HouseReceiptPath), "SAVED_HOUSE_APPLY_RECEIPT_REQUIRED");
-            var manifest = JsonUtility.FromJson<AarisBattleRoyaleHouseBaker.Manifest>(File.ReadAllText(HouseReceiptPath));
+            string manifestPath = File.Exists(HouseReceiptPath) ? HouseReceiptPath : Root + "/AuthoringManifest.json";
+            Check(File.Exists(manifestPath), "SAVED_HOUSE_APPLY_RECEIPT_REQUIRED");
+            var manifest = JsonUtility.FromJson<AarisBattleRoyaleHouseBaker.Manifest>(File.ReadAllText(manifestPath));
             Check(manifest != null && manifest.status == "authored_pending_native_visual_and_traversal_review" &&
                 manifest.residentialRoots == 83 && manifest.detailScenes == 13 && manifest.houses != null && manifest.houses.Length == 83 &&
                 manifest.previewFingerprint != null && manifest.previewFingerprint.Length == 64 && manifest.previewFingerprint.All(Uri.IsHexDigit),
                 "COMPLETE_HOUSE_APPLY_RECEIPT_REQUIRED");
-            TrackSource(HouseReceiptPath);
+            TrackSource(manifestPath);
             var authored = manifest.houses.ToDictionary(h => h.scene + "/" + h.name, StringComparer.Ordinal);
             string geometryFolder = Root + "/Geometry_" + manifest.previewFingerprint.Substring(0, 12);
             string[] chunks = Directory.GetFiles(ChunkFolder, "Aaris_*_Detail.unity").OrderBy(p => p, StringComparer.Ordinal).ToArray();
@@ -487,14 +496,16 @@ namespace Aaris.MapReview.Editor
                 JobFor(passes["DepthNormals"], instanced);
                 JobFor(passes["DepthNormals"], instanced, "_GBUFFER_NORMALS_OCT");
             }
-            Check(jobs.Count == 170, "EXPLICIT_SHADER_VARIANT_PLAN_INCOMPLETE");
+            Check(jobs.Count == PlannedPrograms, "EXPLICIT_SHADER_VARIANT_PLAN_INCOMPLETE");
         }
         static void JobFor(ShaderData.Pass pass, bool instanced, params string[] options)
         {
             var keywords = new List<string>(5);
             if (instanced) keywords.Add("INSTANCING_ON");
             keywords.AddRange(options.Where(s => !string.IsNullOrEmpty(s)));
-            jobs.Add(new Job { pass = pass, keywords = keywords.ToArray() });
+            string[] variantKeywords = keywords.ToArray();
+            foreach (ShaderCompilerPlatform platform in Platforms)
+                jobs.Add(new Job { pass = pass, keywords = variantKeywords, platform = platform });
         }
         static void Tick()
         {
@@ -519,13 +530,14 @@ namespace Aaris.MapReview.Editor
         }
         static void Compile(Job job)
         {
-            var row = new VariantRecord { pass = job.pass.Name, keywords = string.Join("+", job.keywords), platform = "GLES3x/Android" };
+            var row = new VariantRecord { pass = job.pass.Name, keywords = string.Join("+", job.keywords),
+                platform = job.platform + "/Android" };
             try
             {
-                // Unity's GLES backend returns the combined vertex/fragment
-                // program for this Vertex request, as in the existing tree QA.
+                // Unity returns all stages in one Vertex request for both
+                // GLES3x (source program) and Vulkan (native bytecode).
                 ShaderData.VariantCompileInfo result = job.pass.CompileVariant(ShaderType.Vertex,
-                    job.keywords, ShaderCompilerPlatform.GLES3x, BuildTarget.Android);
+                    job.keywords, job.platform, BuildTarget.Android);
                 var errors = new List<string>(); var warnings = new List<string>();
                 if (result.Messages != null)
                     foreach (ShaderMessage message in result.Messages)
@@ -535,10 +547,13 @@ namespace Aaris.MapReview.Editor
                         else warnings.Add(text);
                     }
                 row.programBytes = result.ShaderData != null ? result.ShaderData.Length : 0;
-                row.combinedFragmentStage = row.programBytes > 0 && System.Text.Encoding.UTF8.GetString(result.ShaderData).Contains("#ifdef FRAGMENT");
-                if (!row.combinedFragmentStage) errors.Add("GLES_COMBINED_FRAGMENT_PROGRAM_NOT_VERIFIED");
+                bool gles = job.platform == ShaderCompilerPlatform.GLES3x;
+                row.combinedFragmentStage = row.programBytes > 0 && (!gles ||
+                    System.Text.Encoding.UTF8.GetString(result.ShaderData).Contains("#ifdef FRAGMENT"));
+                if (gles && !row.combinedFragmentStage) errors.Add("GLES_COMBINED_FRAGMENT_PROGRAM_NOT_VERIFIED");
                 row.errors = errors.ToArray(); row.warnings = warnings.ToArray();
-                row.success = result.Success && row.programBytes > 0 && errors.Count == 0;
+                receipt.shaderWarnings += warnings.Count;
+                row.success = result.Success && row.combinedFragmentStage && errors.Count == 0 && warnings.Count == 0;
                 if (!row.success) receipt.failedVariants++;
             }
             catch (NotSupportedException error)
@@ -560,12 +575,13 @@ namespace Aaris.MapReview.Editor
             {
                 receipt.sourceFilesUnchanged = sourceHashes.All(p => File.Exists(p.Key) && HashFile(p.Key) == p.Value);
                 if (!receipt.sourceFilesUnchanged) failures.Add("AUDITED_SOURCE_BYTES_CHANGED");
-                receipt.shaderGatePassed = jobs.Count == 170 && cursor == jobs.Count &&
-                    receipt.failedVariants == 0 && receipt.unavailableVariants == 0 && variants.All(v => v.success);
+                receipt.shaderGatePassed = jobs.Count == PlannedPrograms && cursor == jobs.Count &&
+                    receipt.failedVariants == 0 && receipt.unavailableVariants == 0 &&
+                    receipt.shaderWarnings == 0 && variants.All(v => v.success);
                 receipt.afterContext = Context();
                 receipt.status = receipt.assetGatePassed && receipt.shaderGatePassed && failures.Count == 0 &&
                     receipt.observedUnityErrorCount == 0 ? "passed" : "failed";
-                receipt.reason = receipt.status == "passed" ? "NATIVE_ASSET_BUDGETS_AND_SHIPPED_GLES3_PROGRAMS_VERIFIED" :
+                receipt.reason = receipt.status == "passed" ? "NATIVE_ASSET_BUDGETS_AND_ANDROID_GLES3_VULKAN_PROGRAMS_VERIFIED" :
                     "SEE_ASSET_FAILURES_NATIVE_COMPILER_RESULTS_AND_OBSERVED_ERRORS";
                 receipt.finishedUtc = DateTime.UtcNow.ToString("O");
                 Write();

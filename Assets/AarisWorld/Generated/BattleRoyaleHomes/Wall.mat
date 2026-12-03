@@ -35,9 +35,9 @@ Material:
     m_Floats:
     - _AlbedoSaturation: 0.32
     - _AmbientFloor: 0.09
-    - _BumpScale: 0.62
+    - _BumpScale: 0.74
     - _Smoothness: 0.08
-    - _SpecularStrength: 0.018
+    - _SpecularStrength: 0.014
     m_Colors:
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []

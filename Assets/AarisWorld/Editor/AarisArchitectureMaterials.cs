@@ -28,9 +28,9 @@ namespace Aaris.MapReview.Editor
                 ConfigureTexture(surface + "_diff_1k.jpg", false);
                 ConfigureTexture(surface + "_nor_gl_1k.png", true);
             }
-            CreateMaterial("Wall", "plastered_wall", shader, Color.white, .62f, .08f, .018f, .5f, .32f);
+            CreateMaterial("Wall", "plastered_wall", shader, Color.white, .74f, .08f, .014f, .5f, .32f);
             CreateMaterial("Roof", "roof_tiles", shader, new Color(.90f,.90f,.90f), .90f, .12f, .024f, .5f, .35f);
-            CreateMaterial("Trim", "plastered_wall", shader, new Color(.80f,.82f,.81f), .42f, .10f, .025f, .5f, .25f);
+            CreateMaterial("Trim", "plastered_wall", shader, new Color(.80f,.82f,.81f), .48f, .08f, .020f, .5f, .25f);
             CreateMaterial("Timber", "weathered_planks", shader, new Color(1.30f,1.27f,1.19f), .75f, .12f, .032f, .5f);
             CreateMaterial("Brick", "damaged_plaster", shader, Color.white, .78f, .06f, .016f, 1f / 1.9f);
             AssetDatabase.SaveAssets();
