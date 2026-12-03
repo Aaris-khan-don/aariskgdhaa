@@ -188,7 +188,7 @@ namespace Aaris.MapReview.Editor
                     world.y = Ground(world) + (ring == 3 ? -.026f : ring == 2 ? .010f : .018f);
                     vertices.Add(pad.filter.transform.InverseTransformPoint(world));
                     uv.Add(new Vector2(world.x, world.z));
-                    float shade = (ring == 0 ? .64f : ring == 1 ? .84f : ring == 2 ? .79f : .67f) *
+                    float shade = (ring == 0 ? .61f : ring == 1 ? .63f : ring == 2 ? .60f : .56f) *
                         Mathf.Lerp(.94f, 1.06f, wave);
                     colors.Add(new Color(shade * .93f, shade * .88f, shade * .76f, 1));
                 }
@@ -216,6 +216,37 @@ namespace Aaris.MapReview.Editor
             mesh.RecalculateNormals(); mesh.RecalculateTangents(); mesh.RecalculateBounds();
             return mesh;
         }
+        internal static int RefreshSavedAppearance(Scene main, AarisBattleRoyaleHouseBaker.House[] houses,
+            HashSet<string> selected)
+        {
+            var prepared = new List<(Mesh target, Color[] colors)>();
+            foreach (Pad pad in Inspect(main, houses))
+            {
+                if (selected != null && !selected.Contains(pad.house.name)) continue;
+                Mesh saved = pad.filter.sharedMesh;
+                Check(IsGeneratedMarginPath(AssetDatabase.GetAssetPath(saved)) && saved.isReadable,
+                    "refresh requires a saved native margin " + pad.house.name);
+                Mesh candidate = Build(pad);
+                try
+                {
+                    Vector3[] current = saved.vertices, rebuilt = candidate.vertices;
+                    Check(current.Length == rebuilt.Length && current.Where((point, i) =>
+                        (point - rebuilt[i]).sqrMagnitude > .000001f).Any() == false &&
+                        saved.GetIndices(0).SequenceEqual(candidate.GetIndices(0)),
+                        "refresh changed margin geometry " + pad.house.name);
+                    prepared.Add((saved, candidate.colors));
+                }
+                finally { UnityEngine.Object.DestroyImmediate(candidate); }
+            }
+            foreach (var entry in prepared)
+            {
+                entry.target.colors = entry.colors;
+                EditorUtility.SetDirty(entry.target);
+                AssetDatabase.SaveAssetIfDirty(entry.target);
+            }
+            return prepared.Count;
+        }
+
         public static Evidence Preview(Scene main, AarisBattleRoyaleHouseBaker.House[] houses)
         {
             List<Pad> pads = Inspect(main, houses);

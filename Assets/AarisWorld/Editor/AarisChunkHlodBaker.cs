@@ -43,21 +43,9 @@ namespace Aaris.MapReview.Editor
                 FindObjectsInactive.Include, FindObjectsSortMode.None);
             foreach (AarisChunkFallbackVisibility member in members.OrderBy(m => m.name, StringComparer.Ordinal))
             {
+                if (!TryReadSilhouette(member, out Source source)) continue;
+                MeshRenderer renderer = source.renderer;
                 SerializedObject state = new SerializedObject(member);
-                SerializedProperty silhouettes = state.FindProperty("silhouetteRenderers");
-                if (silhouettes.arraySize != 1 ||
-                    !(silhouettes.GetArrayElementAtIndex(0).objectReferenceValue is MeshRenderer renderer) ||
-                    !renderer.TryGetComponent<MeshFilter>(out MeshFilter filter) || filter.sharedMesh == null ||
-                    renderer.lightmapIndex < 0xFFFE && renderer.lightmapIndex >= 0 ||
-                    renderer.transform.localToWorldMatrix.determinant <= 0f)
-                    continue;
-
-                Mesh mesh = filter.sharedMesh;
-                Material[] materials = renderer.sharedMaterials;
-                if (materials.Length != mesh.subMeshCount || materials.Length == 0 ||
-                    materials.Any(m => m == null || m.renderQueue > (int)RenderQueue.GeometryLast))
-                    continue;
-
                 Vector3 p = renderer.bounds.center;
                 string path = state.FindProperty("chunkScenePath").stringValue;
                 // Spatial grouping and matching renderer state preserve
@@ -74,7 +62,7 @@ namespace Aaris.MapReview.Editor
                     group = new List<Source>();
                     sources.Add(key, group);
                 }
-                group.Add(new Source { member = member, renderer = renderer, mesh = mesh, materials = materials });
+                group.Add(source);
             }
 
             int groupCount = 0, inputDraws = 0, outputDraws = 0;
@@ -144,6 +132,95 @@ namespace Aaris.MapReview.Editor
             if (!EditorSceneManager.SaveScene(scene)) throw new InvalidOperationException("HLOD scene save failed.");
             Debug.Log($"AARIS_HLOD_BAKED groups={groupCount} regions={regions.Count} " +
                 $"source_material_slots={inputDraws} proxy_material_slots={outputDraws}");
+        }
+
+        [MenuItem("Aaris/World/Refresh Saved District HLOD Meshes")]
+        public static void RefreshSavedMeshes()
+        {
+            Scene main = SceneManager.GetSceneByPath(MainScene);
+            if (!main.IsValid() || !main.isLoaded || main.isDirty ||
+                EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling)
+                throw new InvalidOperationException("Open the saved main scene in idle Edit Mode.");
+
+            var changes = new List<(Mesh saved, Mesh updated)>();
+            try
+            {
+                var groups = main.GetRootGameObjects().SelectMany(root =>
+                    root.GetComponentsInChildren<AarisChunkHlodGroup>(true)).ToArray();
+                if (groups.Length == 0) throw new InvalidOperationException("Saved district HLOD groups are missing.");
+                foreach (AarisChunkHlodGroup group in groups)
+                {
+                    var data = new SerializedObject(group);
+                    var proxy = data.FindProperty("proxy").objectReferenceValue as MeshRenderer;
+                    var members = data.FindProperty("members");
+                    if (proxy == null || proxy.transform.rotation != Quaternion.identity ||
+                        proxy.transform.lossyScale != Vector3.one ||
+                        !proxy.TryGetComponent<MeshFilter>(out var filter) || filter.sharedMesh == null ||
+                        !AssetDatabase.GetAssetPath(filter.sharedMesh).StartsWith(Folder + "/", StringComparison.Ordinal) ||
+                        members.arraySize < 2)
+                        throw new InvalidOperationException("Invalid saved HLOD layout for " + group.name);
+
+                    var sources = new List<Source>(members.arraySize);
+                    for (int i = 0; i < members.arraySize; i++)
+                    {
+                        var member = members.GetArrayElementAtIndex(i).objectReferenceValue as AarisChunkFallbackVisibility;
+                        if (!TryReadSilhouette(member, out Source source))
+                            throw new InvalidOperationException("Invalid saved HLOD member for " + group.name);
+                        sources.Add(source);
+                    }
+                    Material[] materials = proxy.sharedMaterials;
+                    Mesh saved = filter.sharedMesh;
+                    var usedMaterials = sources.SelectMany(source => source.materials).ToHashSet();
+                    if (materials.Length != saved.subMeshCount || !usedMaterials.SetEquals(materials))
+                        throw new InvalidOperationException("Saved HLOD material layout changed for " + group.name);
+
+                    Mesh updated = Combine(sources, materials, proxy.transform.position);
+                    if (updated == null) throw new InvalidOperationException("Rebuild failed for " + group.name);
+                    changes.Add((saved, updated));
+                    if (updated.subMeshCount != saved.subMeshCount || updated.vertexCount > saved.vertexCount ||
+                        (updated.bounds.center - saved.bounds.center).sqrMagnitude > .0016f ||
+                        (updated.bounds.size - saved.bounds.size).sqrMagnitude > .0064f)
+                        throw new InvalidOperationException("Saved HLOD budget or bounds changed for " + group.name);
+                    for (int i = 0; i < saved.subMeshCount; i++)
+                        if (updated.GetIndexCount(i) > saved.GetIndexCount(i))
+                            throw new InvalidOperationException("Saved HLOD triangle budget grew for " + group.name);
+                }
+
+                foreach (var change in changes)
+                {
+                    change.updated.name = change.saved.name;
+                    EditorUtility.CopySerialized(change.updated, change.saved);
+                    EditorUtility.SetDirty(change.saved);
+                    AssetDatabase.SaveAssetIfDirty(change.saved);
+                }
+                Debug.Log($"Aaris refreshed {changes.Count} district HLOD mesh assets.");
+            }
+            finally
+            {
+                foreach (var change in changes) UnityEngine.Object.DestroyImmediate(change.updated);
+            }
+        }
+
+        private static bool TryReadSilhouette(AarisChunkFallbackVisibility member, out Source source)
+        {
+            source = null;
+            if (member == null) return false;
+            SerializedProperty silhouettes = new SerializedObject(member).FindProperty("silhouetteRenderers");
+            if (silhouettes.arraySize != 1 ||
+                !(silhouettes.GetArrayElementAtIndex(0).objectReferenceValue is MeshRenderer renderer) ||
+                !renderer.TryGetComponent<MeshFilter>(out MeshFilter filter) || filter.sharedMesh == null ||
+                (renderer.lightmapIndex < 0xFFFE && renderer.lightmapIndex >= 0) ||
+                renderer.transform.localToWorldMatrix.determinant <= 0f)
+                return false;
+
+            Mesh mesh = filter.sharedMesh;
+            Material[] materials = renderer.sharedMaterials;
+            if (materials.Length != mesh.subMeshCount || materials.Length == 0 ||
+                materials.Any(m => m == null || m.renderQueue > (int)RenderQueue.GeometryLast))
+                return false;
+
+            source = new Source { member = member, renderer = renderer, mesh = mesh, materials = materials };
+            return true;
         }
 
         private static Mesh Combine(List<Source> sources, Material[] materials, Vector3 origin)
