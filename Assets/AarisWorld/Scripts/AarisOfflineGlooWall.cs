@@ -34,6 +34,8 @@ namespace Aaris.MapReview
         private float nextOptionalComponentRefresh;
         private GameObject ghost;
         private Renderer[] ghostRenderers;
+        private AarisGlooWallHealth idleWall;
+        private float allowWallPoolingAt;
         private Vector3 proposedPoint;
         private Quaternion proposedRotation;
         private bool aiming, placementValid;
@@ -161,10 +163,17 @@ namespace Aaris.MapReview
             Quaternion rotation = proposedRotation;
             CancelAim();
             if (!allowed) return;
-            var root = AarisGlooWallVisuals.Create("GlooWall_Deployed", false);
-            root.transform.SetPositionAndRotation(point, rotation);
-            var cover = root.AddComponent<AarisGlooWallHealth>();
+            AarisGlooWallHealth cover = idleWall;
+            idleWall = null;
+            if (cover == null)
+            {
+                var root = AarisGlooWallVisuals.Create("GlooWall_Deployed", false);
+                cover = root.AddComponent<AarisGlooWallHealth>();
+                cover.PoolOwner = this;
+            }
+            cover.transform.SetPositionAndRotation(point, rotation);
             cover.Initialize(wallHealth, wallLifetime);
+            if (!cover.gameObject.activeSelf) cover.gameObject.SetActive(true);
             carriedWalls--;
             nextDeployment = Time.time + deploymentCooldown;
             AarisAudioDirector.GlooDeployed(point);
@@ -375,7 +384,38 @@ namespace Aaris.MapReview
 
         private void OnApplicationPause(bool paused) { if (paused) CancelAim(); }
         private void OnApplicationFocus(bool focused) { if (!focused) CancelAim(); }
-        private void OnDisable() => CancelAim();
+        // Keep one inactive hierarchy for a subsequent deploy. Active walls
+        // retain their original collision and lifetime independently of the HUD.
+        internal bool TryRetainWall(AarisGlooWallHealth wall)
+        {
+            if (!isActiveAndEnabled || idleWall != null ||
+                Time.unscaledTime < allowWallPoolingAt) return false;
+            idleWall = wall;
+            wall.gameObject.SetActive(false);
+            return true;
+        }
+
+        private void ReleaseIdleWall()
+        {
+            if (idleWall != null) Destroy(idleWall.gameObject);
+            idleWall = null;
+        }
+
+        private void OnLowMemory()
+        {
+            allowWallPoolingAt = Time.unscaledTime + 60f;
+            ReleaseIdleWall();
+        }
+
+        private void OnEnable() { Application.lowMemory += OnLowMemory; }
+
+        private void OnDisable()
+        {
+            Application.lowMemory -= OnLowMemory;
+            CancelAim();
+            ReleaseIdleWall();
+        }
+
         private void OnDestroy() { if (ghost != null) Destroy(ghost); }
     }
 
@@ -389,14 +429,23 @@ namespace Aaris.MapReview
         private bool initialized;
 
         public float CurrentHealth => health;
+        internal AarisOfflineGlooWall PoolOwner { get; set; }
 
         public void Initialize(float hp, float lifetime)
         {
+            if (renderers == null)
+            {
+                visual = transform.Find("VisualRoot");
+                renderers = GetComponentsInChildren<Renderer>();
+            }
+            else if (health < maximum)
+            {
+                AarisGlooWallVisuals.TintDamage(renderers, 1f);
+            }
             maximum = Mathf.Max(1f, hp);
             health = maximum;
             expiry = Time.time + Mathf.Max(0.2f, lifetime);
-            visual = transform.Find("VisualRoot");
-            renderers = GetComponentsInChildren<Renderer>();
+            reveal = 0f;
             if (visual != null) visual.localScale = new Vector3(1f, 0.025f, 1f);
             initialized = true;
         }
@@ -404,7 +453,7 @@ namespace Aaris.MapReview
         private void Update()
         {
             if (!initialized) return;
-            if (Time.time >= expiry) { Destroy(gameObject); return; }
+            if (Time.time >= expiry) { Retire(); return; }
             if (reveal < 1f)
             {
                 reveal = Mathf.Min(1f, reveal + Time.deltaTime / 0.12f);
@@ -421,7 +470,14 @@ namespace Aaris.MapReview
             // Preserve the authored ice and frost submaterials even after damage.
             // Damage shifts each existing layer independently toward cracked ice.
             AarisGlooWallVisuals.TintDamage(renderers, health / maximum);
-            if (health <= 0f) Destroy(gameObject);
+            if (health <= 0f) Retire();
+        }
+
+        private void Retire()
+        {
+            initialized = false;
+            if (PoolOwner == null || !PoolOwner.TryRetainWall(this))
+                Destroy(gameObject);
         }
     }
 
@@ -449,12 +505,15 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
         internal static IEnumerator PrewarmAuthoredArt()
         {
-            // Requests are sequential and low priority. Unity still performs
-            // asset integration on its main thread, but not in scene Start().
-            if (!prefabResolved)
+            // Use the same admission and import settle budget as other
+            // optional Android assets. An immediate deployment can still load
+            // its original art through the synchronous first-use fallback.
+            ResourceRequest model = null;
+            while (!prefabResolved && (model = AarisMobileStreamingFrameGate
+                       .TryStartOptionalLoadAsync<GameObject>("AarisCombat/GlooWall")) == null)
+                yield return null;
+            if (model != null)
             {
-                ResourceRequest model = Resources.LoadAsync<GameObject>("AarisCombat/GlooWall");
-                model.priority = -1;
                 yield return model;
                 if (!prefabResolved)
                 {
@@ -464,14 +523,18 @@ namespace Aaris.MapReview
             }
             if (cachedAuthoredPrefab == null || finishesResolved) yield break;
             yield return null;
-            ResourceRequest ice = Resources.LoadAsync<Material>(
-                "AarisCombat/Materials/GlooWall-ArcticBlue");
-            ice.priority = -1;
+            ResourceRequest ice = null;
+            while (!finishesResolved && (ice = AarisMobileStreamingFrameGate
+                       .TryStartOptionalLoadAsync<Material>("AarisCombat/Materials/GlooWall-ArcticBlue")) == null)
+                yield return null;
+            if (ice == null) yield break;
             yield return ice;
             yield return null;
-            ResourceRequest frost = Resources.LoadAsync<Material>(
-                "AarisCombat/Materials/GlooWall-FrostHighlight");
-            frost.priority = -1;
+            ResourceRequest frost = null;
+            while (!finishesResolved && (frost = AarisMobileStreamingFrameGate
+                       .TryStartOptionalLoadAsync<Material>("AarisCombat/Materials/GlooWall-FrostHighlight")) == null)
+                yield return null;
+            if (frost == null) yield break;
             yield return frost;
             if (!finishesResolved)
             {
@@ -619,6 +682,7 @@ namespace Aaris.MapReview
         public static void TintDamage(Renderer[] renderers, float healthFraction)
         {
             if (renderers == null) return;
+            bool undamaged = healthFraction >= 1f;
             float cracks = 1f - Mathf.Clamp01(healthFraction);
             Color damage = Color.Lerp(Color.white, new Color(1f, .53f, .48f), cracks);
             foreach (var renderer in renderers)
@@ -627,6 +691,11 @@ namespace Aaris.MapReview
                 renderer.GetSharedMaterials(damageSlots);
                 for (int slot = 0; slot < damageSlots.Count; slot++)
                 {
+                    if (undamaged)
+                    {
+                        renderer.SetPropertyBlock(null, slot);
+                        continue;
+                    }
                     Material finish = damageSlots[slot];
                     if (finish == null) continue;
                     Color authored = finish.HasProperty("_BaseColor")

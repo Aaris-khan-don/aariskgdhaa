@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""100-bot aim/Red-Lock spatial rejection contract and conservative parity."""
+"""100-bot aim filtering, live positions and bounded reserve selection."""
 from pathlib import Path
 import random
 import unittest
@@ -11,66 +11,41 @@ MAIN = SRC.split("internal static bool TryAcquireAimTarget(", 1)[1].split(
 FALLBACK = SRC.split("private static bool TryAcquireAimFallback(", 1)[1].split(
     "private void CreateStatus(", 1)[0]
 
-def square_distance(a,b):
-    return sum((v-w)**2 for v,w in zip(a,b))
 
-class AimSpatialFilter(unittest.TestCase):
-    def test_both_scans_prefilter_before_native_pose_and_keep_physical_los(self):
-        self.assertIn("private const float AimSpatialSlack = 10f;", SRC)
+class AimCandidateScan(unittest.TestCase):
+    def test_hidden_candidates_are_rejected_before_native_liveness_and_pose(self):
         self.assertIn("IsDormantAimInvisible => centrallyDormant && !lastCameraRelevant;", SRC)
         self.assertIn('new ProfilerMarker("Aaris.AI.AimTargetCandidates")', SRC)
         self.assertIn("using var aiProfilerScope = k_AimSelection.Auto();", MAIN)
         for section in (MAIN, FALLBACK):
-            for expr in ("activeDirector.rivalSpatialRegistered[i] &&",
-                         "bot.IsDormantAimInvisible &&",
-                         "activeDirector.rivalSpatialPositions[i] - origin",
-                         "cachedCullRangeSqr) continue;",
-                         "if (!bot.HasVisibleBody) continue;",
-                         "Vector3 delta = bot.transform.position"):
-                self.assertIn(expr, section)
-            self.assertLess(section.index("rivalSpatialRegistered[i] &&"),
-                            section.index("if (!bot.HasVisibleBody) continue;"))
-            self.assertGreater(section.index("if (!bot.HasVisibleBody) continue;"),
-                               section.index("Vector3 delta = bot.transform.position"))
+            guard = section.index("ReferenceEquals(bot, null) || bot.IsDormantAimInvisible")
+            live = section.index("if (bot == null ||")
+            position = section.index("Vector3 delta = bot.transform.position")
+            visible = section.index("if (!bot.HasVisibleBody) continue;")
+            self.assertLess(guard, live)
+            self.assertLess(live, position)
+            self.assertLess(position, visible)
+            self.assertNotIn("rivalSpatialPositions", section)
         self.assertIn("MuzzlePathOpenTo(shooter, candidate.transform, closestPoint)", MAIN)
         self.assertIn("MuzzlePathOpenTo(shooter, bot.transform, point)", FALLBACK)
 
-    def test_range_parity_under_time_sliced_movement_and_camera_height(self):
-        randomizer = random.Random(120261123)
-        for _ in range(200):
-            eye=(randomizer.uniform(-900,900),randomizer.uniform(0,80),
-                 randomizer.uniform(-900,900))
-            limit=randomizer.choice((38.,100.,155.,480.))
-            for i in range(100):
-                real=(eye[0]+randomizer.uniform(-limit-15,limit+15),
-                      eye[1]+randomizer.uniform(-4,4),
-                      eye[2]+randomizer.uniform(-limit-15,limit+15))
-                cached=tuple(v+randomizer.uniform(-3,3) for v in real)
-                exact=(real[0], real[1]+1.12, real[2])
-                is_valid=square_distance(exact,eye)<=limit**2
-                unregistered=(i%11==0)
-                # Distant actors with a live/visible body NEVER trust the
-                # spatial cache to reject a target after an external teleport.
-                dormant_hidden = (i % 13 == 0)
-                would_skip=(not unregistered and dormant_hidden and
-                            square_distance(cached,eye)>(limit+10.)**2)
-                if is_valid:
-                    self.assertFalse(would_skip, (i,limit,real,cached))
+    def test_reserves_only_when_primary_shortlist_is_full(self):
+        self.assertLess(MAIN.index("if (third == null) return false;"),
+                        MAIN.index("return TryAcquireAimFallback("))
+        rng = random.Random(120261123)
+        for count in range(101):
+            # Scores are kept in roster order for ties. A true LOS cannot be
+            # inferred from score or an old spatial snapshot.
+            slots = [(i, rng.randrange(5), rng.random() < .17) for i in range(count)]
+            ordered = sorted(slots, key=lambda slot: -slot[1])
+            expected = next((i for i, _, los in ordered[:6] if los), None)
+            shortlist = ordered[:3]
+            primary = next((i for i, _, los in shortlist if los), None)
+            actual = primary
+            if actual is None and len(shortlist) == 3:
+                actual = next((i for i, _, los in ordered[3:6] if los), None)
+            self.assertEqual(expected, actual)
 
-    def test_teleported_visible_actor_bypasses_stale_dormant_cache(self):
-        real=(1.3,0.,25.)
-        stale=(900.,0.,900.)
-        eye=(0.,1.35,0.)
-        self.assertLess(square_distance((real[0],real[1]+1.12,real[2]),eye),40.**2)
-        self.assertGreater(square_distance(stale,eye),(40.+10.)**2)
-        is_dormant_aim_invisible=False  # Actual visible actor
-        self.assertFalse(is_dormant_aim_invisible and
-                         square_distance(stale,eye)>(40.+10.)**2)
 
-    def test_unregistered_candidates_are_not_discarded(self):
-        self.assertIn("if (activeDirector.rivalSpatialRegistered[i] &&", MAIN)
-        self.assertIn("if (activeDirector.rivalSpatialRegistered[i] &&", FALLBACK)
-        self.assertEqual(SRC.count("Aaris.AI.AimTargetCandidates"),1)
-
-if __name__=="__main__":
+if __name__ == "__main__":
     unittest.main()

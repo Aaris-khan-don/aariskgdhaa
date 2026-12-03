@@ -20,6 +20,8 @@ namespace Aaris.MapReview
         [SerializeField, Range(1, 5)] private int maxMedkits = 5;
         [SerializeField, Range(25f, 100f)] private float medicalHealing = 75f;
         private const int MaxMedicalVisuals = 8;
+        private const float MedicalActivationMetres = 42f;
+        private const float MedicalScanMovementMetres = 8f;
         private const float SupplyCueRange = 6.5f;
         private const float SupplyCueInterval = 0.24f;
         // Release only inactive cached medical/helmet models on Android
@@ -40,7 +42,9 @@ namespace Aaris.MapReview
         private readonly List<MedicalSite> medicalSites = new List<MedicalSite>(80);
         private readonly List<MedicalSite> activeMedicalSites = new List<MedicalSite>(MaxMedicalVisuals);
         private bool medicalSitesLoaded;
-        private int medicalSpawnCursor = -1;
+        private int medicalSpawnCursor = -1, medicalCandidateCount;
+        private AarisChunkSpatialIndex medicalSiteIndex;
+        private Vector2 medicalScanOrigin;
         private float nextMedicalPickup, nextSupplyCue;
         private LineRenderer supplyCue;
         private Transform supplyCueTarget;
@@ -686,6 +690,14 @@ namespace Aaris.MapReview
             supplyCue.enabled = true;
         }
 
+        private void RefreshMedicalCandidates(Vector3 playerPosition)
+        {
+            medicalScanOrigin = new Vector2(playerPosition.x, playerPosition.z);
+            medicalCandidateCount = medicalSiteIndex.Query(playerPosition.x, playerPosition.z,
+                MedicalActivationMetres + MedicalScanMovementMetres, preserveSourceOrder: true);
+            medicalSpawnCursor = 0;
+        }
+
         private void StreamMedicalSites()
         {
             if (!medicalSitesLoaded)
@@ -698,8 +710,15 @@ namespace Aaris.MapReview
 #endif
                 medicalSitesLoaded = true;
                 LoadMedicalSites();
+                if (medicalSites.Count == 0) return;
+                medicalSiteIndex = new AarisChunkSpatialIndex(medicalSites.Count, 64d);
+                for (int i = 0; i < medicalSites.Count; i++)
+                {
+                    Vector3 position = medicalSites[i].position;
+                    medicalSiteIndex.Add(i, position.x, position.z, 0f, 0f);
+                }
             }
-            if (medicalSites.Count == 0) return;
+            if (medicalSiteIndex == null) return;
 
             float now = Time.unscaledTime;
             bool refresh = medicalSpawnCursor < 0 && now >= nextMedicalScan;
@@ -709,7 +728,7 @@ namespace Aaris.MapReview
             if (refresh)
             {
                 nextMedicalScan = now + 0.65f;
-                medicalSpawnCursor = 0;
+                RefreshMedicalCandidates(playerPosition);
             }
             if (checkPickup) nextMedicalPickup = now + 0.08f;
 
@@ -750,10 +769,17 @@ namespace Aaris.MapReview
             }
 
             if (medicalSpawnCursor < 0) return;
+            // The extra query margin keeps a resumed scan valid during movement.
+            // A larger move (including a teleport) requires a fresh local scan.
+            Vector2 playerXZ = new Vector2(playerPosition.x, playerPosition.z);
+            if ((playerXZ - medicalScanOrigin).sqrMagnitude >
+                MedicalScanMovementMetres * MedicalScanMovementMetres)
+                RefreshMedicalCandidates(playerPosition);
+            int scanCount = medicalCandidateCount >= 0 ? medicalCandidateCount : medicalSites.Count;
             int probes = 0;
             int candidateChecks = 0;
             bool budgetCandidateChecks = Application.platform == RuntimePlatform.Android;
-            while (medicalSpawnCursor < medicalSites.Count && activeMedicalSites.Count < MaxMedicalVisuals)
+            while (medicalSpawnCursor < scanCount && activeMedicalSites.Count < MaxMedicalVisuals)
             {
                 // Check BEFORE advancing the cursor: no authored site is lost.
                 // Continue the same scan on the next rendered frame, while
@@ -761,12 +787,16 @@ namespace Aaris.MapReview
                 if (budgetCandidateChecks &&
                     candidateChecks >= MaxMobileMedicalCandidateChecksPerFrame)
                     return;
-                var site = medicalSites[medicalSpawnCursor++];
+                int ordinal = medicalSpawnCursor++;
+                int siteIndex = medicalCandidateCount >= 0
+                    ? medicalSiteIndex.CandidateAt(ordinal) : ordinal;
+                var site = medicalSites[siteIndex];
                 candidateChecks++;
                 if (site.taken || site.visual != null || now < site.retry) continue;
                 float dx = site.position.x - playerPosition.x;
                 float dz = site.position.z - playerPosition.z;
-                if (dx * dx + dz * dz > 42f * 42f) continue;
+                if (dx * dx + dz * dz > MedicalActivationMetres * MedicalActivationMetres)
+                    continue;
                 if (TrySpawnMedicalCase(site, out bool deferredByBudget))
                     activeMedicalSites.Add(site);
                 else if (deferredByBudget)
@@ -781,7 +811,7 @@ namespace Aaris.MapReview
                 // Spread floor/overlap queries and new hierarchies across
                 // rendered frames. Resume at the same authored slot order.
                 if (++probes == MaxMedicalSpawnProbesPerFrame &&
-                    medicalSpawnCursor < medicalSites.Count && activeMedicalSites.Count < MaxMedicalVisuals)
+                    medicalSpawnCursor < scanCount && activeMedicalSites.Count < MaxMedicalVisuals)
                     return;
             }
             medicalSpawnCursor = -1;

@@ -361,7 +361,7 @@ assert 'Quaternion.LookRotation(-ahead, Vector3.up)' not in gloo
 assert 'proposedPoint = player + ahead * Mathf.Max(minimumDistance, distance);' in gloo
 # Placement preview and committed cover must agree on the rotation.
 assert 'ghost.transform.SetPositionAndRotation(proposedPoint, proposedRotation);' in gloo
-assert 'root.transform.SetPositionAndRotation(point, rotation);' in gloo
+assert 'cover.transform.SetPositionAndRotation(point, rotation);' in gloo
 assert 'rotation = proposedRotation;' in gloo
 assert 'new Vector3(-1.46f, 0f, -0.25f)' in gloo
 assert 'new Vector3(1.46f, 0f, -0.25f)' in gloo

@@ -36,5 +36,21 @@ class ColliderXZTests(unittest.TestCase):
         self.assertIn("if (forcePhysicsSync) Physics.SyncTransforms();", SRC)
 
 
+    def test_vehicle_changed_bounds_are_sampled_once_per_fixed_refresh(self):
+        fixed_step = SRC.split("private void FixedUpdate()", 1)[1].split(
+            "private bool IsVehicleSupportPinned", 1)[0]
+        live_refresh = SRC.split("private void RefreshNow(bool forcePhysicsSync)", 1)[1].split(
+            "private void RefreshWithVehicleBounds", 1)[0]
+        sampled_refresh = SRC.split("private void RefreshWithVehicleBounds", 1)[1].split(
+            "private void FlushPendingColliderReleases()", 1)[0]
+        collect = "AarisVehicleMotor.CollectPhysicsResidencyBounds(vehiclePhysicsPins)"
+        self.assertIn(f"if (!{collect})", fixed_step)
+        self.assertIn("RefreshWithVehicleBounds(false);", fixed_step)
+        self.assertNotIn("RefreshNow(", fixed_step)
+        self.assertLess(live_refresh.index(collect), live_refresh.index(
+            "RefreshWithVehicleBounds(forcePhysicsSync);"))
+        self.assertNotIn(collect, sampled_refresh)
+
+
 if __name__ == "__main__":
     unittest.main()

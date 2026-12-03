@@ -38,19 +38,19 @@ class DeferredGlooArt(unittest.TestCase):
 
     def test_one_at_a_time_android_requests(self):
         prewarm = between("internal static IEnumerator PrewarmAuthoredArt()", "#endif")
-        self.assertIn('Resources.LoadAsync<GameObject>("AarisCombat/GlooWall")', prewarm)
-        self.assertIn('Resources.LoadAsync<Material>(', prewarm)
+        self.assertIn('TryStartOptionalLoadAsync<GameObject>("AarisCombat/GlooWall")', prewarm)
+        self.assertEqual(prewarm.count("TryStartOptionalLoadAsync<Material>("), 2)
+        self.assertNotIn("Resources.LoadAsync", prewarm)
         self.assertIn('"AarisCombat/Materials/GlooWall-ArcticBlue"', prewarm)
         self.assertIn('"AarisCombat/Materials/GlooWall-FrostHighlight"', prewarm)
         self.assertLess(prewarm.index("yield return model;"),
-                        prewarm.index("ResourceRequest ice ="))
+                        prewarm.index("ResourceRequest ice = null;"))
         self.assertLess(prewarm.index("yield return ice;"),
-                        prewarm.index("ResourceRequest frost ="))
+                        prewarm.index("ResourceRequest frost = null;"))
         self.assertLess(prewarm.index("yield return frost;"),
                         prewarm.index("finishesResolved = true;"))
-        self.assertIn("model.priority = -1;", prewarm)
-        self.assertIn("ice.priority = -1;", prewarm)
-        self.assertIn("frost.priority = -1;", prewarm)
+        self.assertIn("if (ice == null) yield break;", prewarm)
+        self.assertIn("if (frost == null) yield break;", prewarm)
         self.assertNotIn("Instantiate(", prewarm)
         self.assertNotIn("new GameObject(", prewarm)
 

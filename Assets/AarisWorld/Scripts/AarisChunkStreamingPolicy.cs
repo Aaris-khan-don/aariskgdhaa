@@ -116,15 +116,14 @@ namespace Aaris.MapReview
     }
 
     /// <summary>
-    /// Allocation-free per-poll broad phase for authored scene chunks.
-    /// Only built for larger manifests. Each valid cell is inserted into 256 m
-    /// XZ buckets; very large cells go through a separate exact AABB check.
+    /// Allocation-free XZ broad phase for authored scene bounds and points.
+    /// Scene streaming uses 256 m buckets. Very large bounds are checked separately.
     /// Unsafe/extreme coordinates and oversized indexes fail OPEN to the
     /// old complete scan instead of hiding necessary world geometry.
     /// </summary>
     internal sealed class AarisChunkSpatialIndex
     {
-        private const double BucketMeters = 256d;
+        private readonly double bucketMeters;
         private const int MaxBucketsPerCell = 64;
         private const int MaxQueryBuckets = 128;
         private const int MaxTotalEntries = 65536;
@@ -145,8 +144,11 @@ namespace Aaris.MapReview
             internal double x, z, halfX, halfZ;
         }
 
-        internal AarisChunkSpatialIndex(int cellCount)
+        internal AarisChunkSpatialIndex(int cellCount, double bucketMeters = 256d)
         {
+            if (!(bucketMeters > 0d) || double.IsInfinity(bucketMeters))
+                throw new ArgumentOutOfRangeException(nameof(bucketMeters));
+            this.bucketMeters = bucketMeters;
             visited = new int[cellCount];
             candidates = new int[cellCount];
         }
@@ -156,14 +158,14 @@ namespace Aaris.MapReview
             return ((long)x << 32) | (uint)z;
         }
 
-        private static bool ToRange(double min, double max, out int first, out int last)
+        private bool ToRange(double min, double max, out int first, out int last)
         {
             first = last = 0;
             if (double.IsNaN(min) || double.IsNaN(max) ||
                 double.IsInfinity(min) || double.IsInfinity(max) ||
                 min > max) return false;
-            double lo = Math.Floor(min / BucketMeters);
-            double hi = Math.Floor(max / BucketMeters);
+            double lo = Math.Floor(min / bucketMeters);
+            double hi = Math.Floor(max / bucketMeters);
             // Keep cast and loop arithmetic safe, even on malformed scenes
             // or a player teleported far outside the intended world.
             if (lo < -1000000000d || hi > 1000000000d) return false;
@@ -230,7 +232,7 @@ namespace Aaris.MapReview
         /// The query is an AABB BROAD PHASE; caller still checks exact radial
         /// hysteresis and predicted distances before admitting any scene load.
         /// </summary>
-        internal int Query(float x, float z, float radius)
+        internal int Query(float x, float z, float radius, bool preserveSourceOrder = false)
         {
             if (fullScan || radius < 0f) return -1;
             int x0, x1, z0, z1;
@@ -266,6 +268,7 @@ namespace Aaris.MapReview
                     Math.Abs((double)z - cell.z) <= (double)radius + cell.halfZ)
                     AddCandidate(cell.index);
             }
+            if (preserveSourceOrder) Array.Sort(candidates, 0, candidateCount);
             return candidateCount;
         }
 
