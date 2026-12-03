@@ -30,7 +30,7 @@ namespace Aaris.MapReview
         private Coroutine deferredIndexBuild;
         private int indexCursor;
         private bool indexReady;
-        private readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>();
+        private readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>(AarisSpatialCellComparer.Instance);
         // A single unexpectedly huge imported MeshCollider must not make one
         // Android indexing frame expand millions of cell entries. Large
         // authored shapes stay physical and are queried by their cached bounds.

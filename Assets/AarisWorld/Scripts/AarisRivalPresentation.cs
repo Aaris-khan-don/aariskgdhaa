@@ -12,7 +12,6 @@ namespace Aaris.MapReview
     /// </summary>
     internal sealed class AarisRivalPresentation : IDisposable
     {
-        private readonly Matrix4x4[] matrices;
         private readonly Matrix4x4[] drawMatrices;
         private readonly Vector3[] groundPoints, groundNormals, positions;
         private readonly Transform[] actors;
@@ -22,13 +21,13 @@ namespace Aaris.MapReview
         private readonly bool supported;
         private Mesh mesh;
         private Material material;
+        private float latestContactExpiry;
         private int probeFrame = -1, probesThisFrame;
         internal int LastDrawCount { get; private set; }
         internal int LastProbeCount => probesThisFrame;
 
         internal AarisRivalPresentation(int capacity)
         {
-            matrices = new Matrix4x4[capacity];
             drawMatrices = new Matrix4x4[capacity];
             groundPoints = new Vector3[capacity];
             groundNormals = new Vector3[capacity];
@@ -75,6 +74,7 @@ namespace Aaris.MapReview
             positions[slot] = position;
             distancesSquared[slot] = playerDistanceSqr;
             eligibleUntil[slot] = now + .12f;
+            latestContactExpiry = Mathf.Max(latestContactExpiry, eligibleUntil[slot]);
             // Submission never spends the shared probe budget. LateUpdate
             // selects the oldest due contacts across the complete visible set,
             // so fixed bot Update order cannot starve later roster slots.
@@ -87,18 +87,27 @@ namespace Aaris.MapReview
                 probeFrame = frame;
                 probesThisFrame = 0;
             }
-            while (probesThisFrame < 2)
+            if (probesThisFrame >= 2 || now >= latestContactExpiry) return;
+            int first = -1, second = -1;
+            for (int i = 0; i < eligibleUntil.Length; i++)
             {
-                int selected = -1;
-                float oldest = float.PositiveInfinity;
-                for (int i = 0; i < eligibleUntil.Length; i++)
-                    if (eligibleUntil[i] > now && nextProbe[i] <= now && nextProbe[i] < oldest)
-                    { selected = i; oldest = nextProbe[i]; }
-                if (selected < 0) return;
-                probesThisFrame++;
-                nextProbe[selected] = now + .25f;
-                ProbeSurface(selected);
+                if (eligibleUntil[i] <= now || nextProbe[i] > now) continue;
+                if (first < 0 || nextProbe[i] < nextProbe[first])
+                {
+                    second = first;
+                    first = i;
+                }
+                else if (second < 0 || nextProbe[i] < nextProbe[second]) second = i;
             }
+            if (first >= 0) ProbeDue(first, now);
+            if (second >= 0 && probesThisFrame < 2) ProbeDue(second, now);
+        }
+
+        private void ProbeDue(int slot, float now)
+        {
+            probesThisFrame++;
+            nextProbe[slot] = now + .25f;
+            ProbeSurface(slot);
         }
 
         private void ProbeSurface(int slot)
@@ -125,7 +134,7 @@ namespace Aaris.MapReview
             }
         }
 
-        private bool PrepareContactMatrix(int slot, float now)
+        private bool PrepareContactMatrix(int slot, int drawIndex)
         {
             if (!grounded[slot]) return false;
             Vector3 position = positions[slot];
@@ -149,7 +158,7 @@ namespace Aaris.MapReview
                 return false;
             }
             float fade = Mathf.Clamp01((65f - Mathf.Sqrt(distancesSquared[slot])) / 15f);
-            matrices[slot] = Matrix4x4.TRS(new Vector3(position.x, groundY + .018f, position.z),
+            drawMatrices[drawIndex] = Matrix4x4.TRS(new Vector3(position.x, groundY + .018f, position.z),
                 Quaternion.FromToRotation(Vector3.up, normal),
                 new Vector3(.86f * fade, 1f, .66f * fade));
             return true;
@@ -161,11 +170,12 @@ namespace Aaris.MapReview
             if (!supported || material == null || mesh == null || camera == null ||
                 !camera.isActiveAndEnabled) return;
             ProbePendingContacts(now, Time.frameCount);
+            if (now >= latestContactExpiry) return;
             // Graphics instancing performs group culling. Visibility/grounding
             // is checked for EACH rival before adding it to this batch.
             for (int i = 0; i < eligibleUntil.Length; i++)
-                if (eligibleUntil[i] > now && PrepareContactMatrix(i, now))
-                    drawMatrices[LastDrawCount++] = matrices[i];
+                if (eligibleUntil[i] > now && PrepareContactMatrix(i, LastDrawCount))
+                    LastDrawCount++;
             if (LastDrawCount == 0) return;
             Graphics.DrawMeshInstanced(mesh, 0, material, drawMatrices, LastDrawCount,
                 null, ShadowCastingMode.Off, false, 0, camera, LightProbeUsage.Off);

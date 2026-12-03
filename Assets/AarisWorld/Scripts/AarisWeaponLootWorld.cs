@@ -160,7 +160,7 @@ namespace Aaris.MapReview
         // are considered for instantiation each 330ms. No world/loot state is
         // discarded when the player moves out of range.
         private readonly Dictionary<long, List<int>> candidateCells =
-            new Dictionary<long, List<int>>();
+            new Dictionary<long, List<int>>(AarisSpatialCellComparer.Instance);
         private readonly List<int> nearbyCandidateIndices = new List<int>(32);
         // The four persistent terrain tiles do not change on ordinary loot polls.
         // Cache the native active-terrain array; refresh if the world was not ready.
