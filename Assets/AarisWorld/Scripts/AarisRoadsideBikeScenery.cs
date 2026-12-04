@@ -136,7 +136,7 @@ namespace Aaris.MapReview
                 return;
             }
             AarisVehiclePointsFile file;
-            try { file = JsonUtility.FromJson<AarisVehiclePointsFile>(data.text); }
+            try { file = AarisVehiclePointManifest.ReadPoints(data); }
             catch (Exception e)
             {
                 Debug.LogWarning("Aaris bikes: invalid road nodes (" + e.GetType().Name + ").");
