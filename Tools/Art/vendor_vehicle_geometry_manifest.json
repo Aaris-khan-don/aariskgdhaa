@@ -5,16 +5,16 @@
   "original_revision": "827109764cd2eeb79b82b83cf052a1b0c7bc98cc",
   "generator": {
     "path": "Tools/Art/refine_vendor_vehicle_geometry.py",
-    "sha256": "cae50e86ad941e6ff9de06fba004ef7a2876bd3091b455577a17bf1cd0092761"
+    "sha256": "245b07c5625f05e5c3dd89da29c405bb7e027e92ccea99dacba040e89e9f7e46"
   },
   "numeric_quantization": 1e-08,
   "vehicles": {
     "1990s-hatchback": {
       "source_sha256": "9266b0ac0bbccee09cb03a3ade7a17483d641fbe8d4baffbf6fd6bcb0271c932",
-      "asset_sha256": "50d0a75e2cb87569689633d215f40d5cea91c1e41bc2370f4fdcf91e802a4576",
-      "asset_bytes": 2110324,
+      "asset_sha256": "9d2a5edd27298d41c042cc918688bb9a15d26035a5737a4d4a1f7bb75fb721dc",
+      "asset_bytes": 2107134,
       "source_triangles": 18484,
-      "asset_triangles": 15622,
+      "asset_triangles": 15684,
       "source_metadata_sha256": "0046b8be3a0bd9e82620f005366f1886d74c7e76e1b8b7580d7d6f4f03b90e80",
       "geometry": {
         "1990s-hatchback_body": {
@@ -57,7 +57,7 @@
             "max_normal_length_error": 1.5870146796714835e-07
           },
           "asset": {
-            "triangles": 11302,
+            "triangles": 11364,
             "bounds": [
               [
                 -0.9279516935348511,
@@ -70,13 +70,13 @@
                 1.555
               ]
             ],
-            "normal_vectors": 9193,
+            "normal_vectors": 9328,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "7fa5226fe4f15f541ed08b756ea896fa82b4618cc533692c3c99cc4f40fc88d5",
-          "nonshading_geometry_sha256": "44f4ad5d99a6ab25fa1f6b3a582622f5ed45f58deb5c950d4dfaad0616dd0bf2",
+          "numeric_sha256_1e8": "377c247075dfe1b663dc12e4430791a814f2d690ee4cad03d7916ce58f8c3cf5",
+          "nonshading_geometry_sha256": "972e433f6bad960e0785860de7acbeae715af9a5ee2a26973dc6d32a5ddd179a",
           "smooth_hull_normal_audit": {
             "source_smooth_corners_compared": 9378,
             "source_hard_or_invalid_corners_excluded": 0,
@@ -86,7 +86,7 @@
             "maximum_candidate_normal_difference_degrees": 0.0
           },
           "orientation_audit": {
-            "common_unique_uv_faces_compared": 7718,
+            "common_unique_uv_faces_compared": 7558,
             "significant_reversals": 0,
             "microscopic_reversals_below_1e_minus7_square_metres": 0
           }
@@ -150,7 +150,7 @@
             "normal_vectors": 1043,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
-            "max_normal_length_error": 2.220446049250313e-16
+            "max_normal_length_error": 3.3306690738754696e-16
           },
           "numeric_sha256_1e8": "ac27e44d33e6db471bc5fc51d7ea292f24e9a253b36c4df17a20c5ab9651a503",
           "nonshading_geometry_sha256": "ec55d5cfca0c6b48aabe86864b5e820eb9924bc1a70d419f594b55a6a377145d",
@@ -326,7 +326,7 @@
             "normal_vectors": 1043,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
-            "max_normal_length_error": 2.220446049250313e-16
+            "max_normal_length_error": 3.3306690738754696e-16
           },
           "numeric_sha256_1e8": "ac27e44d33e6db471bc5fc51d7ea292f24e9a253b36c4df17a20c5ab9651a503",
           "nonshading_geometry_sha256": "ec55d5cfca0c6b48aabe86864b5e820eb9924bc1a70d419f594b55a6a377145d",
@@ -532,10 +532,10 @@
     },
     "1990s-suv": {
       "source_sha256": "64069497f9c436ef8c2d8b197c51e8abf8c9f9656bedfe6834f04c9996673f1b",
-      "asset_sha256": "7b006e7ddc7a3a5aa2f17415e911993640cfa32776b84837857d098f7c676492",
-      "asset_bytes": 2574948,
+      "asset_sha256": "48f187761d1cb98873ecd7600fc2fd1b43feb8252daa799a1b97bf06aa91d64b",
+      "asset_bytes": 2551464,
       "source_triangles": 19885,
-      "asset_triangles": 17340,
+      "asset_triangles": 17176,
       "source_metadata_sha256": "0132c669b0e29466dc85a07065e3e22e75cd9dc71b4d62a1c6f9585039109bea",
       "geometry": {
         "1990s-suv_body": {
@@ -578,12 +578,12 @@
             "max_normal_length_error": 1.7007234576205121e-07
           },
           "asset": {
-            "triangles": 12148,
+            "triangles": 11984,
             "bounds": [
               [
                 -0.9732704758644104,
                 -2.2304344177246094,
-                0.29718017578125
+                0.29585222813622075
               ],
               [
                 0.9732705950737,
@@ -591,13 +591,13 @@
                 1.8650750049352647
               ]
             ],
-            "normal_vectors": 10341,
+            "normal_vectors": 10284,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "b1914df4fa4562c54c64bd78aa1184197bcf70b448318bbfb37de426d708075a",
-          "nonshading_geometry_sha256": "012ca2dc2b4bff910b775833ce3a87ca665f82f6989ff98e9160cda4ef7d3db8",
+          "numeric_sha256_1e8": "db680b73036eef9f15f75047c500e012f49c3792bef0d655c724d5a1b802e83e",
+          "nonshading_geometry_sha256": "5e38e9a5d49694e5c3f024238510b41a20559dc3b8f636377e46029c849d7c93",
           "smooth_hull_normal_audit": {
             "source_smooth_corners_compared": 9128,
             "source_hard_or_invalid_corners_excluded": 0,
@@ -607,7 +607,7 @@
             "maximum_candidate_normal_difference_degrees": 0.0
           },
           "orientation_audit": {
-            "common_unique_uv_faces_compared": 8426,
+            "common_unique_uv_faces_compared": 8036,
             "significant_reversals": 0,
             "microscopic_reversals_below_1e_minus7_square_metres": 0
           }
@@ -1119,10 +1119,10 @@
     },
     "1990s-pickup-truck": {
       "source_sha256": "a561a47fe2b92404a7a35d32be209d4d618a6b5e9475e70cfa4dc1394fc6ab5d",
-      "asset_sha256": "28645ef2e79fcdc9fcef7789376ce39ae5593d0a7480746e16bd3b6465752c0a",
-      "asset_bytes": 2480409,
+      "asset_sha256": "56a478cb5bfb5a71494ec4c7403b06a30725fcf98e9a6de67cf6b4ae0a7002f1",
+      "asset_bytes": 2445135,
       "source_triangles": 18384,
-      "asset_triangles": 16510,
+      "asset_triangles": 16210,
       "source_metadata_sha256": "1cb4209650f16baec03983a258715aed9e72ed73705d90b25239db027103b940",
       "geometry": {
         "1990s-pickup-truck_body": {
@@ -1165,12 +1165,12 @@
             "max_normal_length_error": 0.9999520341562739
           },
           "asset": {
-            "triangles": 12046,
+            "triangles": 11746,
             "bounds": [
               [
                 -1.0132704973220825,
                 -2.620450496673584,
-                0.29715365171432495
+                0.29585222813622075
               ],
               [
                 1.0132707357406616,
@@ -1178,13 +1178,13 @@
                 1.905
               ]
             ],
-            "normal_vectors": 10297,
+            "normal_vectors": 10129,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "596372dc54a90e147fdc1280c59c78985be9d9d504b2b39af23a0f67ee338bc5",
-          "nonshading_geometry_sha256": "8865c32a59e64e028c3abbf9c016d2619362c7e44fd768d74a4eef48dab97b5b",
+          "numeric_sha256_1e8": "ddc2bc4b3134a7888c97caf565140a0de73717c75b9a84a35372d17077deb8e9",
+          "nonshading_geometry_sha256": "96bc2e051b995e8ac240fe2236d6250a05066e8f91fc367f88c705e4804eb6fd",
           "smooth_hull_normal_audit": {
             "source_smooth_corners_compared": 9098,
             "source_hard_or_invalid_corners_excluded": 226,
@@ -1194,7 +1194,7 @@
             "maximum_candidate_normal_difference_degrees": 0.0
           },
           "orientation_audit": {
-            "common_unique_uv_faces_compared": 8350,
+            "common_unique_uv_faces_compared": 7820,
             "significant_reversals": 0,
             "microscopic_reversals_below_1e_minus7_square_metres": 0
           },

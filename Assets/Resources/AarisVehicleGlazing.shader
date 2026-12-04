@@ -74,12 +74,12 @@ Shader "Aaris/Mobile Vehicle Glazing"
                 half gradient = min(0.16h, 0.75h * fwidth(horizonY));
                 half width = 0.025h + gradient;
                 half horizon = saturate(1.0h - abs(horizonY) / width);
-                half sky = smoothstep(-0.18h, 0.44h, reflection.y);
-                // A darker field and narrow reflected horizon separate smoked
-                // glass from a uniformly grey plastic pane. The derivative
-                // footprint still widens subpixel bands at distance.
-                half3 reflected = lerp(half3(0.012h, 0.016h, 0.021h),
-                    half3(0.12h, 0.18h, 0.23h), sky);
+                // A bright horizon grades into blue overhead. Near-normal views
+                // still transmit the cabin through the existing Fresnel term.
+                half sky = smoothstep(-0.12h, 0.18h, horizonY);
+                half3 daylight = lerp(half3(0.45h, 0.53h, 0.59h),
+                    half3(0.13h, 0.25h, 0.39h), saturate(reflection.y));
+                half3 reflected = lerp(half3(0.012h, 0.016h, 0.021h), daylight, sky);
                 reflected += half3(0.60h, 0.68h, 0.75h) * (horizon * horizon);
 
                 // Single back-face-culled pane over the depth-tested cabin.

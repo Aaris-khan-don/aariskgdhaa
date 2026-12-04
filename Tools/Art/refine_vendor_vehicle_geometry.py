@@ -771,12 +771,96 @@ def glass_gaskets(mesh,window,kind):
     return {"windows":len(components(v,faces)),"edge_segments":total,"triangles":total*2,
             "outer_rubber_width_metres":.0035,"inner_frit_width_metres":.0065}
 
+def grille_cassette(mesh, islands, hull, kind):
+    # Replace the solid oval and its chrome strips with a stamped grille frame.
+    # Its back panel clears the painted nose. The tilted blades expose that
+    # dark panel between their leading edges when viewed from above.
+    counts = {"hatchback": (160, 0), "suv": (170, 2), "pickup": (200, 3)}
+    shell_count, blade_count = counts[kind]
+    shell, = [c for c in islands if len(c["faces"]) == shell_count
+              and c["hi"][1] < -1.8 and c["lo"][0] < -.2 < .2 < c["hi"][0]]
+    lo, hi = shell["lo"], shell["hi"]
+    strips = [c for c in islands if len(c["faces"]) == 110
+              and lo[2] < c["lo"][2] < hi[2] and c["hi"][1] < -1.8
+              and c["lo"][0] < -.2 < .2 < c["hi"][0]]
+    if len(strips) != blade_count:
+        raise ValueError("Unexpected original grille assembly")
+    rear = min(hull["lo"][1] - .002, lo[1] + .015)
+    front = rear - .035
+    half = (hi[0] - lo[0]) * .51
+    mid = (lo[2] + hi[2]) * .5
+    height = max((hi[2] - lo[2]) * .5, .051)
+    def outline(y, inset):
+        w, h = half - inset, height - inset
+        return [(x, y, mid+z) for x,z in
+                ((-w+.018,-h),(w-.018,-h),(w,-h+.014),(w,h-.010),
+                 (w-.012,h),(-w+.012,h),(-w,h-.010),(-w,-h+.014))]
+    outer, lip, back = outline(front, 0), outline(front,.006), outline(rear,.012)
+    for i, p in enumerate(outer):
+        j = (i+1) % len(outer)
+        mesh.quad(p,outer[j],lip[j],lip[i],"dark",(0,-1,0))
+        inward = (-lip[i][0]-lip[j][0],0,2*mid-lip[i][2]-lip[j][2])
+        mesh.quad(lip[i],lip[j],back[j],back[i],"dark",inward)
+    mesh.polygon(back,"dark",(0,-1,0))
+    blades = {"hatchback":2,"suv":3,"pickup":4}[kind]
+    for i in range(blades):
+        z = mid-height+.010+(i+1)*(2*height-.020)/(blades+1)
+        w = half-.010
+        # 3 mm bright leading edge, broad graphite upper return.
+        a,b = (-w,front+.004,z),(w,front+.004,z)
+        c,d = (w,front+.004,z+.003),(-w,front+.004,z+.003)
+        mesh.quad(a,b,c,d,"metal",(0,-1,0))
+        mesh.quad(d,c,(w,rear-.004,z+.009),(-w,rear-.004,z+.009),"dark",(0,0,1))
+    return {face for part in [shell]+strips for face in part["faces"]}
+
+
+def wheelhouse_liners(detail, kind):
+    # Continuous, inward-facing wheel tubs sit inside the painted arch lip.
+    # A solid inboard wall closes the view through to the opposite fender.
+    front, rear, hub_z, arch_radius, inner_x = {
+        "hatchback": (-1.22,1.20,.31,.369,.600),
+        "suv": (-1.30,1.30,.37,.439,.620),
+        "pickup": (-1.62,1.62,.37,.439,.640),
+    }[kind]
+    radius = arch_radius-.012
+    for axle in (front,rear):
+        for sign in (-1,1):
+            inside, lip = sign*(inner_x-.18), sign*(inner_x+.19)
+            center = (inside,axle,hub_z)
+            for i in range(14):
+                a,b=[math.radians(-100+200*k/14) for k in (i,i+1)]
+                y0,z0=axle+radius*math.sin(a),hub_z+radius*math.cos(a)
+                y1,z1=axle+radius*math.sin(b),hub_z+radius*math.cos(b)
+                near,far=(inside,y0,z0),(inside,y1,z1)
+                detail.polygon((center,near,far),"dark",(sign,0,0))
+                inward=(0,2*axle-y0-y1,2*hub_z-z0-z1)
+                detail.quad(near,far,(lip,y1,z1),(lip,y0,z0),"dark",inward)
+
+
+def parked_wipers(mesh, kind):
+    d = CABIN_DESIGNS[kind]
+    slope = (d["front_roof"]-d["front_base"])/(d["roof_edge"]-d["base_z"])
+    def surface(x,z,lift):
+        return (x,d["front_base"]+(z-d["base_z"])*slope-lift,z)
+    def strip(a,b,width,lift):
+        dx,dz=b[0]-a[0],b[1]-a[1]
+        scale=width*.5/math.hypot(dx,dz)
+        nx,nz=-dz*scale,dx*scale
+        mesh.quad(surface(a[0]+nx,a[1]+nz,lift),surface(b[0]+nx,b[1]+nz,lift),
+                  surface(b[0]-nx,b[1]-nz,lift),surface(a[0]-nx,a[1]-nz,lift),"dark",(0,-1,0))
+    sill = d["front_glass_bottom"]
+    for pivot in (-.19,.43):
+        strip((pivot,sill-.015),(pivot-.10,sill+.049),.014,.009)
+        strip((pivot-.37,sill+.064),(pivot+.13,sill+.035),.013,.013)
+
+
 def finish_body_detail(g,window,kind,cabin):
     vertices,faces,uv,uvi,materials=geometry(g);islands=components(vertices,faces)
     detail=BodyDetailMesh(kind);surface=BodySurface(vertices,faces,[islands[0]])
     covers=[c for c in islands if len(c["faces"]) in (182,189) and c["hi"][1]<-1.8 and c["lo"][2]>.50]
     if len(covers)!=2:raise ValueError("Expected two original opaque lamp covers")
-    remove=set();lamps=[]
+    remove=grille_cassette(detail,islands,islands[0],kind);lamps=[]
+    parked_wipers(detail,kind)
     for cover in covers:
         lo,hi=cover["lo"],cover["hi"]
         related=[c for c in islands if len(c["faces"]) in (130,60) and c["hi"][1]<-1.8
@@ -815,6 +899,7 @@ def finish_body_detail(g,window,kind,cabin):
     # Mirror lower cases and narrow B-pillars are mechanical dark trim. Their
     # existing positions and exterior top-cap paint UVs remain untouched.
     recolor={};mirror_faces=0;pillar_faces=0
+    wheelhouse_liners(detail,kind)
     for c in islands:
         n=len(c["faces"]);lo,hi=c["lo"],c["hi"];size=sub(hi,lo);center=mul(add(lo,hi),.5)
         if n==140 and size[0]<.22 and size[1]<.16 and size[2]<.18 and abs(center[0])>.8:
@@ -844,7 +929,7 @@ def finish_body_detail(g,window,kind,cabin):
     g.one("LayerElementNormal").one("Normals").set([x for n in old_normals for x in n])
     g.one("LayerElementNormal").one("NormalsIndex").set(new_ni)
     set_geometry(g,new_v,new_faces,new_uv,new_uvi,new_m,new_v,crease=math.radians(42))
-    return {"replaced_opaque_lamp_triangles":len(remove),"added_detail_triangles":len(detail.f),
+    return {"replaced_grille_and_lamp_triangles":len(remove),"added_detail_triangles":len(detail.f),
             "body_triangles_after_details":len(new_faces),"lamps":lamps,"window_gaskets":gaskets,
             "panel_cutlines":panel_reports,"mirror_trim_triangles":mirror_faces,
             "black_b_pillar_triangles":pillar_faces,"new_material_slots":0,
