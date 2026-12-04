@@ -617,6 +617,15 @@ namespace Aaris.MapReview
                 if (!ghost) AuthoredFinishes(out ice, out frost);
                 foreach (var renderer in art.GetComponentsInChildren<Renderer>(true))
                 {
+                    if (ghost && renderer.TryGetComponent<AarisGlooPreviewGeometry>(out var previewGeometry) &&
+                        previewGeometry.mesh != null && renderer.TryGetComponent<MeshFilter>(out var filter))
+                    {
+                        filter.sharedMesh = previewGeometry.mesh;
+                        // sharedMaterial alone would leave the second material slot
+                        // in place and Unity would draw the last submesh twice.
+                        renderer.sharedMaterials = new[] { material };
+                        continue;
+                    }
                     var slots = renderer.sharedMaterials;
                     for (int i = 0; i < slots.Length; i++)
                     {
