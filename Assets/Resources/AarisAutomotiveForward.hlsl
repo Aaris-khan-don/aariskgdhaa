@@ -13,8 +13,8 @@ void AarisAutomotivePassFragment(Varyings input, out half4 outColor : SV_Target0
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
     SurfaceData surfaceData;
-    half paintMask;
-    InitializeAarisAutomotiveSurfaceData(input.uv, surfaceData, paintMask);
+    half paintMask, lensMask;
+    InitializeAarisAutomotiveSurfaceData(input.uv, surfaceData, paintMask, lensMask);
 #ifdef LOD_FADE_CROSSFADE
     LODFadeCrossFade(input.positionCS);
 #endif
@@ -25,7 +25,7 @@ void AarisAutomotivePassFragment(Varyings input, out half4 outColor : SV_Target0
     ApplyDecalToSurfaceData(input.positionCS, surfaceData, inputData);
 #endif
     InitializeBakedGIData(input, inputData);
-    half4 color = AarisAutomotivePBR(inputData, surfaceData, paintMask);
+    half4 color = AarisAutomotivePBR(inputData, surfaceData, paintMask, lensMask);
     color.rgb = MixFog(color.rgb, inputData.fogCoord);
     color.a = OutputAlpha(color.a, IsSurfaceTypeTransparent(_Surface));
     outColor = color;

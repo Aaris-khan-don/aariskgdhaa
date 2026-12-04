@@ -262,7 +262,7 @@ half3 ApplyDetailNormal(float2 detailUv, half3 normalTS, half detailMask)
 
 
 // The metallic-map sample is already required by the authored surface.
-// Its unused G/B channel carries coverage; no additional texture lookup.
+// Green carries verified vendor paint coverage; blue identifies its lens islands.
 half AarisAutomotivePaintMask(float2 uv, half4 metallicSample)
 {
 #if defined(_AARIS_AUTOMOTIVE_FINISH)
@@ -280,13 +280,15 @@ half AarisAutomotivePaintMask(float2 uv, half4 metallicSample)
     return 0.0h;
 }
 
-inline void InitializeAarisAutomotiveSurfaceData(float2 uv, out SurfaceData outSurfaceData, out half paintMask)
+inline void InitializeAarisAutomotiveSurfaceData(float2 uv, out SurfaceData outSurfaceData,
+    out half paintMask, out half lensMask)
 {
     half4 albedoAlpha = SampleAlbedoAlpha(uv, TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap));
     outSurfaceData.alpha = Alpha(albedoAlpha.a, _BaseColor, _Cutoff);
 
     half4 specGloss = SampleMetallicSpecGloss(uv, albedoAlpha.a);
     paintMask = AarisAutomotivePaintMask(uv, specGloss);
+    lensMask = 0.0h;
     outSurfaceData.albedo = albedoAlpha.rgb * _BaseColor.rgb;
     outSurfaceData.albedo = AlphaModulate(outSurfaceData.albedo, outSurfaceData.alpha);
 
@@ -328,13 +330,29 @@ inline void InitializeAarisAutomotiveSurfaceData(float2 uv, out SurfaceData outS
     outSurfaceData.albedo = lerp(outSurfaceData.albedo, pigment, paintMask);
     outSurfaceData.metallic = lerp(outSurfaceData.metallic, saturate(_AarisPaintMetallic), paintMask);
     outSurfaceData.smoothness = lerp(outSurfaceData.smoothness, saturate(_AarisPaintSmoothness), paintMask);
+#if defined(_METALLICSPECGLOSSMAP) && !defined(_SPECULAR_SETUP)
+    // Mode 2 identifies these exact three vendor atlases. Preserve paint at
+    // the mip boundary, and keep the original red/amber/clear image detail.
+    if (_AarisPaintMaskMode >= 1.5h && _AarisPaintMaskMode < 2.5h)
+    {
+        lensMask = saturate(specGloss.b) * (1.0h - paintMask);
+        half3 lensBase = outSurfaceData.albedo;
+        half lensLuma = dot(lensBase, half3(0.2126h, 0.7152h, 0.0722h));
+        half chroma = max(lensBase.r, max(lensBase.g, lensBase.b))
+            - min(lensBase.r, min(lensBase.g, lensBase.b));
+        half3 tint = lerp(lensLuma.xxx, lensBase, saturate(chroma * 5.0h));
+        outSurfaceData.albedo = lerp(lensBase, tint * 0.50h, lensMask);
+        outSurfaceData.metallic = lerp(outSurfaceData.metallic, 0.18h, lensMask);
+        outSurfaceData.smoothness = lerp(outSurfaceData.smoothness, 0.76h, lensMask);
+    }
+#endif
 #endif
 }
 
 inline void InitializeStandardLitSurfaceData(float2 uv, out SurfaceData outSurfaceData)
 {
-    half paintMask;
-    InitializeAarisAutomotiveSurfaceData(uv, outSurfaceData, paintMask);
+    half paintMask, lensMask;
+    InitializeAarisAutomotiveSurfaceData(uv, outSurfaceData, paintMask, lensMask);
 }
 
 #endif // UNIVERSAL_INPUT_SURFACE_PBR_INCLUDED

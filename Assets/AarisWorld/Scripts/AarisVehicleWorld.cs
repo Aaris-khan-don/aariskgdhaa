@@ -1162,7 +1162,8 @@ namespace Aaris.MapReview
                 bool paint = TryGetAuthoredPaintMask(source, out float maskMode, out float referenceLuma);
                 bool separateGlass = sourceLabel.Contains("glass") || sourceLabel.Contains("window");
                 bool tyre = sourceLabel.Contains("_tire_x") || sourceLabel.Contains("_tyre_x") ||
-                    sourceLabel.Contains("aarisrubber") || sourceLabel.Contains("aaristire");
+                    sourceLabel.Contains("aarisrubber") || sourceLabel.Contains("aaristire") ||
+                    sourceLabel == "aarisroadgt_tyre";
                 bool rim = sourceLabel.Contains("_rim_x") || sourceLabel.Contains("_hubcap_x") ||
                     sourceLabel.Contains("aarismetal") || sourceLabel.Contains("alloy") || sourceLabel.Contains("chrome");
                 bool trim = sourceLabel.Contains("_trim_charcoal_x") || sourceLabel.Contains("_rubber_trim_x") ||
@@ -1177,18 +1178,20 @@ namespace Aaris.MapReview
                 {
                     // Explicit rubber/trim slots: keep authored texture and normal detail.
                     Color original = source.GetColor("_BaseColor");
-                    float scale = tyre ? .42f : .62f;
+                    float scale = tyre ? .59f : .62f;
                     polished.SetColor("_BaseColor", new Color(original.r * scale,
                         original.g * scale, original.b * scale, original.a));
                     polished.SetFloat("_Metallic", 0f);
-                    polished.SetFloat("_Smoothness", tyre ? .22f : .28f);
+                    polished.SetFloat("_Smoothness", tyre ? .17f : .28f);
+                    if (tyre && source.IsKeywordEnabled("_NORMALMAP"))
+                        polished.SetFloat("_BumpScale", 1.16f);
                 }
                 else if (rim)
                 {
                     UseSubjectReflections(polished);
-                    polished.SetColor("_BaseColor", new Color(.36f, .39f, .42f, 1f));
-                    polished.SetFloat("_Metallic", .86f);
-                    polished.SetFloat("_Smoothness", .48f);
+                    polished.SetColor("_BaseColor", new Color(.28f, .30f, .33f, 1f));
+                    polished.SetFloat("_Metallic", .82f);
+                    polished.SetFloat("_Smoothness", .43f);
                 }
                 authoredMaterialCache[source] = polished;
                 return polished;
@@ -1342,6 +1345,67 @@ namespace Aaris.MapReview
             string[] keywords = material.shaderKeywords;
             material.shader = shader;
             material.shaderKeywords = keywords;
+        }
+
+        private Material glazingMaterial, cabinMaterial;
+        private readonly Mesh[] cabinMeshes = new Mesh[3];
+
+        private void FitAuthoredGlazing(GameObject body, Transform chassis, GameObject source, string id)
+        {
+            int profile;
+            string windowName;
+            switch (id)
+            {
+                case "Hatchback": profile = 0; windowName = "1990s-hatchback_window_glass_x"; break;
+                case "SUV": profile = 1; windowName = "1990s-suv_window_glass_x"; break;
+                case "Utility": profile = 2; windowName = "1990s-pickup-truck_window_glass_x"; break;
+                case "GT": profile = -1; windowName = "AarisRoadGT_Glass"; break;
+                default: return;
+            }
+
+            // Only the exact fleet sources have verified cabin openings. Legacy
+            // fallback panes continue to draw opaque over their closed shells.
+            string expectedSource = windowName.Substring(0, windowName.LastIndexOf(
+                profile < 0 ? "_Glass" : "_window_glass_x", StringComparison.Ordinal));
+            if (!string.Equals(source.name, expectedSource, StringComparison.Ordinal)) return;
+            Shader glass = AarisShaderCache.Find("Aaris/Mobile Vehicle Glazing");
+            if (glass == null || !glass.isSupported) return;
+
+            body.GetComponentsInChildren<Renderer>(true, buildRenderers);
+            try
+            {
+                foreach (Renderer renderer in buildRenderers)
+                {
+                    if (renderer == null || !renderer.enabled || renderer.forceRenderingOff) continue;
+                    Material[] slots = renderer.sharedMaterials;
+                    for (int i = 0; i < slots.Length; i++)
+                    {
+                        if (slots[i] == null || slots[i].name != "Aaris Automotive " + windowName) continue;
+                        if (profile >= 0)
+                        {
+                            // Vendor glazing is a dedicated mesh. Place the trim and
+                            // seats against these fitted bounds instead of the shell AABB.
+                            if (slots.Length != 1 || !TryGetVisualBoundsLocal(chassis,
+                                renderer.transform, out Bounds windows) ||
+                                windows.size.x < .8f || windows.size.y < .20f || windows.size.z < .75f)
+                                return;
+                            Shader interior = AarisShaderCache.Find("Aaris/Mobile Vehicle Interior");
+                            if (interior == null || !interior.isSupported) return;
+                            if (cabinMaterial == null)
+                                cabinMaterial = new Material(interior) { name = "Aaris Interior Trim", enableInstancing = true };
+                            if (cabinMeshes[profile] == null)
+                                cabinMeshes[profile] = AarisVehicleCabin.Build(profile);
+                            AarisVehicleCabin.Add(body.transform, chassis, windows, cabinMeshes[profile], cabinMaterial);
+                        }
+                        if (glazingMaterial == null)
+                            glazingMaterial = new Material(glass) { name = "Aaris Smoked Glazing", enableInstancing = true };
+                        slots[i] = glazingMaterial;
+                        renderer.sharedMaterials = slots;
+                        return;
+                    }
+                }
+            }
+            finally { buildRenderers.Clear(); }
         }
 
         private void ApplyAuthoredMaterials(IReadOnlyList<Renderer> renderers)
@@ -2377,6 +2441,8 @@ namespace Aaris.MapReview
                 mesh.transform.localScale = new Vector3(gtBodyScale.x * fit, gtBodyScale.y, gtBodyScale.z);
             }
             motor.ConfigureBodyDynamics(mesh.transform);
+            if (importedCar)
+                FitAuthoredGlazing(mesh, root.transform, source, record.type.id);
             // Do this only after the body was reoriented, scaled, and the
             // authored wheel set passed inspection. Lamp placement is in the
             // same fitted local chassis space as the physical wheelbase.
@@ -2801,6 +2867,10 @@ namespace Aaris.MapReview
             foreach (Material converted in authoredMaterialCache.Values)
                 if (converted != null) Destroy(converted);
             authoredMaterialCache.Clear();
+            if (glazingMaterial != null) Destroy(glazingMaterial);
+            if (cabinMaterial != null) Destroy(cabinMaterial);
+            foreach (Mesh cabin in cabinMeshes)
+                if (cabin != null) Destroy(cabin);
         }
 
         public AarisVehicleMotor NearestAvailable(Vector3 origin, float maxDistance)

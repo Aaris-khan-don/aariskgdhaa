@@ -14,6 +14,7 @@ namespace Aaris.MapReview
     public sealed class AarisRoadsideBikeScenery : MonoBehaviour
     {
         private const string ModelResource = "AarisVehicles/Authored/AarisRoadBike";
+        private const string FarModelResource = "AarisVehicles/Authored/AarisRoadBike_LOD1";
         private const int MaximumVisibleBikes = 3;
         private const float LoadRadius = 45f;
         // Start the same authored model import before it becomes visible.
@@ -43,6 +44,9 @@ namespace Aaris.MapReview
         private AarisNearbyColliders nearbyColliders;
         private GameObject bikeSource;
         private ResourceRequest bikePrewarm;
+        private GameObject bikeFarSource;
+        private ResourceRequest bikeFarPrewarm;
+        private bool bikeFarResolved;
         // A material-integration slice may span several frames on budget GPUs.
         // Never render a bike with a partially initialized material palette.
         private bool bikeMaterialsReady;
@@ -177,9 +181,9 @@ namespace Aaris.MapReview
             Shader paintShader = AarisShaderCache.Find("Aaris/Mobile Automotive Lit");
             if (paintShader == null || !paintShader.isSupported) paintShader = shader;
             Color[] tones = {
-                new Color(.06f,.13f,.22f), new Color(.035f,.039f,.044f),
-                new Color(.28f,.31f,.34f), new Color(.075f,.083f,.092f),
-                new Color(.025f,.030f,.033f), new Color(.32f,.40f,.48f),
+                new Color(.06f,.13f,.22f), new Color(.047f,.049f,.051f),
+                new Color(.25f,.28f,.31f), new Color(.085f,.090f,.096f),
+                new Color(.030f,.032f,.035f), new Color(.20f,.25f,.30f),
                 new Color(.38f,.012f,.020f), new Color(.55f,.19f,.018f)
             };
             for (int i = 0; i < surfaces.Length; i++)
@@ -206,12 +210,17 @@ namespace Aaris.MapReview
                 // contrast in the same eight immutable shared surface slots.
                 surfaces[i].SetFloat("_Metallic",
                     i == 0 ? .26f : i == 2 ? .82f :
-                    i == 3 ? .43f : i == 5 ? .22f : .0f);
+                    i == 3 ? .30f : i == 5 ? .14f : .0f);
                 surfaces[i].SetFloat("_Smoothness",
                     i == 0 ? .66f : i == 1 ? .16f :
-                    i == 2 ? .56f : i == 3 ? .28f :
+                    i == 2 ? .49f : i == 3 ? .30f :
                     i == 4 ? .21f : i == 5 ? .86f :
                     i == 6 ? .78f : .67f);
+                if (i == 5 && surfaces[i].HasProperty("_ClearCoatMask"))
+                {
+                    surfaces[i].SetFloat("_ClearCoatMask", .62f);
+                    surfaces[i].SetFloat("_ClearCoatSmoothness", .86f);
+                }
                 // Parked, switched-off motorcycles are NOT floodlights.
                 // The headlamp uses a bounded reflected sky response. Only
                 // the rear lens retains its faint authored red emission.
@@ -441,6 +450,22 @@ namespace Aaris.MapReview
             if (!bikeMaterialsReady) return;
             // Do not hold onto a completed Unity coroutine handle.
             bikeMaterialsBuild = null;
+            if (!bikeFarResolved)
+            {
+                if (bikeFarPrewarm == null)
+                {
+                    bikeFarPrewarm = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(FarModelResource);
+                    return;
+                }
+                if (!bikeFarPrewarm.isDone) return;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;
+#endif
+                bikeFarSource = bikeFarPrewarm.asset as GameObject;
+                bikeFarPrewarm = null;
+                bikeFarResolved = true;
+                return;
+            }
             int visibleCount = 0, unloaded = 0;
             foreach (var plan in plans)
             {
@@ -819,6 +844,31 @@ namespace Aaris.MapReview
             // physics root / parking test. Preserve importer axis correction.
             imported.transform.localRotation *= Quaternion.Euler(0f, 0f, 3.5f);
             GroundBikeVisual(imported.transform, location);
+            Renderer[] close = renderers;
+            Renderer[] distant = null;
+            if (bikeFarSource != null)
+            {
+                GameObject reduced = Instantiate(bikeFarSource, root.transform, false);
+                reduced.name = "Road motorcycle distant mesh";
+                reduced.transform.SetLocalPositionAndRotation(imported.transform.localPosition,
+                    imported.transform.localRotation);
+                reduced.transform.localScale = imported.transform.localScale;
+                reduced.transform.SetParent(imported.transform, true);
+                distant = reduced.GetComponentsInChildren<Renderer>(true);
+                if (HasVisibleBikeMesh(distant))
+                {
+                    foreach (var renderer in distant) renderer.shadowCastingMode = ShadowCastingMode.Off;
+                    renderers = new Renderer[close.Length + distant.Length];
+                    Array.Copy(close, renderers, close.Length);
+                    Array.Copy(distant, 0, renderers, close.Length, distant.Length);
+                }
+                else
+                {
+                    distant = null;
+                    reduced.SetActive(false);
+                    Destroy(reduced);
+                }
+            }
             // One shared URP material per authored surface, reused across
             // all visible bikes. No per-bike Material instances or per-frame GC.
             // This matches OBJ usemtl section order, NOT palette declaration
@@ -834,8 +884,9 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
                 // On low-RAM phones, eight motorcycle material slots do not
                 // need eight additional realtime shadow-pass submissions.
-                if (SystemInfo.systemMemorySize > 0 &&
-                    SystemInfo.systemMemorySize <= 3072)
+                if ((SystemInfo.systemMemorySize > 0 &&
+                    SystemInfo.systemMemorySize <= 3072) ||
+                    AarisMobileRuntime.UseConstrainedGpuStreamingBudget())
                     renderer.shadowCastingMode = ShadowCastingMode.Off;
 #endif
             }
@@ -845,7 +896,10 @@ namespace Aaris.MapReview
             var lod = root.AddComponent<LODGroup>();
             lod.fadeMode = LODFadeMode.None;
             lod.animateCrossFading = false;
-            lod.SetLODs(new[] { new LOD(.012f, renderers) });
+            if (distant == null)
+                lod.SetLODs(new[] { new LOD(.012f, renderers) });
+            else
+                lod.SetLODs(new[] { new LOD(.09f, close), new LOD(.012f, distant) });
             lod.RecalculateBounds();
             var collider = root.AddComponent<BoxCollider>();
             collider.center = new Vector3(0f, .76f, 0f);

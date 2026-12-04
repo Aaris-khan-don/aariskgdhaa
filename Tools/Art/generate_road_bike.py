@@ -140,16 +140,19 @@ def loft(material, sections, sides=16, lower_taper=1.0):
     add(material, points[-sides:], [(0,i,i+1) for i in range(1,sides-1)], False)
 
 
-def tyre(cz, width):
+def tyre(cz, width, coarse=False):
     # One closed tyre with an inset bead, rounded sidewalls and shallow diagonal
     # tread channels. The grooves are geometry in the existing rubber surface.
     profile = ((-.88*width,.255),(-width,.285),(-.80*width,.318),
                (-.38*width,.329),(0,.332),(.38*width,.329),
                (.80*width,.318),(width,.285),(.88*width,.255),(0,.248))
-    sides, points = 48, []
+    if coarse:
+        profile = ((-.86*width,.253),(-width,.292),(-.54*width,.322),
+                   (0,.332),(.54*width,.322),(width,.292),(.86*width,.253))
+    sides, points = (24 if coarse else 40), []
     for u in range(sides):
         for x, radius in profile:
-            groove = .003 if u % 4 == 1 and radius >= .318 else 0
+            groove = .0045 if not coarse and u % 4 == 1 and radius >= .318 else 0
             # Symmetric chevron: no alternating high-frequency metal sparkle.
             angle = 2*pi*u/sides + .035*abs(x)/width
             points.append((x, .332+(radius-groove)*cos(angle), cz+(radius-groove)*sin(angle)))
@@ -186,28 +189,40 @@ def fender(cz, material, width, start=-1.22, end=1.22):
     add(material, points[-count:], [(count-1,i+1,i) for i in range(count-2)], False)
 
 
+def brake(z, front):
+    # Radial cutouts leave a true view through the front/rear rotor.
+    x = -.079 if front else -.090
+    outer = .151 if front else .117
+    center = (x,.332,z)
+    ring("Rim", center, (1,0,0),
+         ((-.003,outer-.017),(-.003,outer),(.003,outer),(.003,outer-.017)), 24)
+    ring("Engine", center, (1,0,0),
+         ((-.004,.055),(-.004,outer-.036),(.004,outer-.036),(.004,.055)), 16)
+    for i in range(8):
+        t = 2*pi*i/8
+        tube("Rim", (x,.332+(outer-.041)*cos(t),z+(outer-.041)*sin(t)),
+             (x,.332+(outer-.014)*cos(t+.08),z+(outer-.014)*sin(t+.08)),
+             .006, 5)
+    box("Engine",(x-.023,.382,z-outer+.012),(.052,.078,.050 if front else .043))
+    box("Rim",(x-.050,.386,z-outer+.020),(.009,.048,.027))
+
+
 def build():
     # 1.47 m wheelbase, 0.86 m saddle, 2.13 m overall length: one coherent
     # compact roadster. All components remain inside the existing parking bay.
     for z, width in ((-.735,.080),(.735,.065)):
         tyre(z, width)
         ring("Rim", (0,.332,z), (1,0,0),
-             ((-.052,.228),(-.058,.246),(-.045,.255),(.045,.255),(.058,.246),(.052,.228)), 28)
+             ((-.052,.228),(-.058,.246),(-.045,.255),(.045,.255),(.058,.246),(.052,.228)), 24)
         ring("Engine", (0,.332,z), (1,0,0),
-             ((-.047,.215),(-.047,.230),(.047,.230),(.047,.215)), 24)
-        tube("Engine", (-.085,.332,z),(.085,.332,z),.053,16)
+             ((-.047,.215),(-.047,.230),(.047,.230),(.047,.215)), 20)
+        tube("Engine", (-.085,.332,z),(.085,.332,z),.053,12)
         for i in range(5):
             angle = 2*pi*i/5
             for offset in (-.085,.085):
                 tube("Rim", (0,.332+.050*cos(angle),z+.050*sin(angle)),
                      (0,.332+.229*cos(angle+offset),z+.229*sin(angle+offset)),.012,6)
-        ring("Rim", (-.080,.332,z), (1,0,0),
-             ((-.003,.068),(-.003,.167),(.003,.167),(.003,.068)), 24)
-        box("Engine", (-.097,.397,z-.117),(.048,.089,.058))
-        for i in range(3):
-            angle = 2*pi*i/3
-            tube("Engine",(-.085,.332+.134*cos(angle),z+.134*sin(angle)),
-                 (-.084,.332+.153*cos(angle+.09),z+.153*sin(angle+.09)),.004,4)
+        brake(z, z > 0)
 
     # Dark swingarm, triangular frame, believable fork rake and exposed inner
     # stanchions. Alloy is reserved for machined portions, not the whole chassis.
@@ -217,9 +232,9 @@ def build():
         tube("Engine", (x,.44,-.12),(x,.87,.30),.025,10)
         tube("Engine", (x,.87,.30),(x,.82,-.52),.024,10)
         tube("Engine", (x,.82,-.52),(x,.44,-.12),.023,10)
-        tube("Engine", (sign*.11,.35,.735),(sign*.11,.61,.650),.034,12)
-        tube("Rim", (sign*.11,.60,.653),(sign*.11,.89,.555),.024,12)
-        tube("Engine", (sign*.11,.87,.562),(sign*.11,1.085,.490),.037,12)
+        tube("Engine", (sign*.11,.35,.735),(sign*.11,.61,.620),.030,10)
+        tube("Rim", (sign*.11,.60,.624),(sign*.11,.89,.492),.021,10)
+        tube("Engine", (sign*.11,.87,.500),(sign*.11,1.085,.405),.033,10)
         tube("Engine", (x,.40,-.64),(x,.82,-.41),.026,10)
         for n in range(3):
             t = .28+.21*n
@@ -229,14 +244,15 @@ def build():
         tube("Engine",(sign*.105,1.035,.505),(sign*.27,1.08,.37),.019,10)
         tube("Rim",(sign*.27,1.08,.37),(sign*.35,1.08,.34),.019,10)
         tube("Seat",(sign*.35,1.08,.34),(sign*.43,1.08,.32),.025,10)
+        tube("Rim",(sign*.30,1.07,.394),(sign*.411,1.057,.390),.006,7)
         tube("Engine",(sign*.32,1.085,.35),(sign*.38,1.265,.29),.010,8)
         # Compact mirrors: shallow black shell with a separate machined face.
         tube("Engine",(sign*.39,1.275,.285),(sign*.39,1.275,.267),.053,12)
         tube("Rim",(sign*.39,1.275,.266),(sign*.39,1.275,.263),.044,12)
         tube("Rim",(sign*.15,.40,-.15),(sign*.28,.40,-.15),.012,8)
         tube("Seat",(sign*.25,.40,-.15),(sign*.31,.40,-.15),.019,8)
-    tube("Engine",(-.15,1.02,.51),(.15,1.02,.51),.026,12)
-    tube("Engine",(-.14,.89,.55),(.14,.89,.55),.024,12)
+    tube("Engine",(-.15,1.02,.435),(.15,1.02,.435),.026,10)
+    tube("Engine",(-.14,.89,.492),(.14,.89,.492),.024,10)
 
     # Defined crankcase and separated cooling fins replace a round engine blob.
     box("Engine",(0,.62,.045),(.27,.27,.27))
@@ -244,7 +260,7 @@ def build():
     for sign in (-1,1):
         tube("Rim",(sign*.166,.485,-.055),(sign*.174,.485,-.055),.092,12)
     for n in range(6):
-        box("Rim",(0,.575+n*.029,.045),(.306,.008,.278))
+        box("Engine",(0,.575+n*.029,.045),(.306,.008,.278))
     box("Engine",(0,.670,.236),(.262,.225,.030))
     for n in range(6):
         box("Rim",(0,.584+n*.035,.254),(.231,.006,.008))
@@ -254,14 +270,22 @@ def build():
     tube("Rim",(.235,.35,-.20),(.275,.42,-.68),.054,12,.066)
     tube("Engine",(.275,.42,-.68),(.283,.435,-.765),.053,12)
     tube("Rim",(.283,.435,-.765),(.284,.437,-.778),.056,12)
+    # Left-side roller chain follows the cast swingarm around two sprockets.
+    for z, radius in ((-.735,.101),(-.19,.052)):
+        ring("Engine",(-.128,.332,z),(1,0,0),
+             ((-.009,radius-.018),(-.009,radius),(.009,radius),
+              (.009,radius-.018)),10)
+    for side in (-1,1):
+        tube("Engine",(-.128,.332+.101*side,-.735),
+             (-.128,.332+.052*side,-.19),.008,6)
 
     # Lower knee pockets, a continuous tank/saddle junction and a low tail cowl.
     loft("Paint",((-.37,.875,.090,.052),(-.28,.91,.158,.095),
                   (-.10,.93,.202,.132),(.10,.93,.198,.140),
                   (.27,.90,.136,.105),(.34,.875,.068,.055)),20,.80)
-    loft("Seat",((-.91,.874,.100,.025),(-.79,.885,.157,.032),
-                 (-.63,.873,.170,.030),(-.47,.841,.148,.029),
-                 (-.34,.842,.095,.024)),16)
+    loft("Seat",((-.91,.863,.100,.024),(-.79,.874,.149,.028),
+                 (-.63,.863,.154,.026),(-.47,.827,.135,.022),
+                 (-.34,.831,.095,.020)),16)
     loft("Paint",((-.955,.817,.070,.025),(-.85,.826,.136,.042),
                   (-.66,.808,.151,.046),(-.43,.793,.115,.041)),16)
     loft("Engine",((-.52,.747,.125,.045),(-.24,.751,.137,.066),
@@ -278,9 +302,11 @@ def build():
     ring("Rim",(0,.968,.615),(0,0,1),
          ((-.006,.096),(-.006,.111),(.008,.111),(.014,.101),(.010,.092)),24)
     lens((0,.968,.620),.090,.006,24)
-    ring("Rim",(0,.968,.627),(0,0,1),
-         ((-.002,.026),(-.002,.035),(.002,.035),(.002,.026)),16)
-    lens((0,.968,.630),.025,.004,16)
+    ring("Engine",(0,.968,.627),(0,0,1),
+         ((-.002,.032),(-.002,.044),(.004,.044),(.004,.032)),16)
+    ring("Rim",(0,.968,.632),(0,0,1),
+         ((-.002,.026),(-.002,.032),(.002,.032),(.002,.026)),16)
+    lens((0,.968,.635),.025,.004,16)
     for y in (-.042,.042):
         box("Rim",(0,.968+y,.627),(.100,.006,.003))
     for sign in (-1,1):
@@ -299,10 +325,44 @@ def build():
     box("Engine",(-.34,.024,-.30),(.055,.006,.044))
 
 
-def write(out):
+def build_far():
+    # Preserve the roadster silhouette using four existing surfaces. Slots for
+    # seat stitching, lenses, indicators, fin stacks and thin hardware drop out.
+    for z, width in ((-.735,.080),(.735,.065)):
+        tyre(z, width, coarse=True)
+        ring("Rim",(0,.332,z),(1,0,0),
+             ((-.045,.223),(-.046,.251),(.046,.251),(.045,.223)),16)
+        for angle in range(0,360,72):
+            t = angle*pi/180
+            tube("Rim",(0,.332,z),(0,.332+.238*cos(t),z+.238*sin(t)),.014,5)
+    loft("Paint",((-.36,.875,.09,.05),(-.23,.916,.18,.10),
+                  (.09,.93,.195,.13),(.34,.875,.068,.055)),10,.80)
+    loft("Engine",((-.94,.855,.10,.027),(-.76,.862,.15,.035),
+                   (-.57,.844,.15,.032),(-.34,.827,.095,.025)),10)
+    loft("Paint",((-.955,.817,.07,.025),(-.84,.821,.136,.04),
+                  (-.43,.793,.115,.041)),8)
+    for x in (-.11,.11):
+        tube("Engine",(x,.34,.735),(x,1.07,.405),.027,6)
+        tube("Engine",(x,.33,-.735),(x,.65,-.03),.027,6)
+        tube("Engine",(x,.62,-.12),(x,.86,.29),.026,6)
+        side = -1 if x < 0 else 1
+        tube("Engine",(x,1.04,.45),(side*.43,1.08,.32),.018,6)
+        tube("Engine",(side*.32,1.08,.35),(side*.38,1.275,.29),.009,5)
+        tube("Engine",(side*.39,1.275,.285),(side*.39,1.275,.266),.05,8)
+    box("Engine",(0,.62,.04),(.29,.28,.31))
+    tube("Rim",(.20,.34,-.17),(.278,.42,-.75),.050,8,.063)
+    tube("Rim",(0,.968,.486),(0,.968,.631),.102,12)
+    fender(.735,"Paint",.087)
+    tube("Engine",(-.13,.37,-.20),(-.34,.025,-.30),.013,6)
+
+
+def write(out, name=NAME):
     triangles = sum(map(len, faces.values()))
-    if set(faces) != set(PALETTE) or triangles > 8500:
-        raise ValueError("Eight-surface / 8500 triangle bike budget exceeded")
+    active = tuple(surface for surface in SURFACE_ORDER if surface in faces)
+    if name == NAME and (set(active) != set(PALETTE) or triangles > 8500):
+        raise ValueError("Eight-surface / 8500 triangle close bike budget exceeded")
+    if name != NAME and (len(active) != 4 or triangles > 2400):
+        raise ValueError("Four-surface / 2400 triangle distant bike budget exceeded")
     if not all(isfinite(q) for v in verts+normals for q in v):
         raise ValueError("Non-finite motorcycle geometry")
     # OBJ position and normal indices are independent. Weld repeated positions
@@ -320,12 +380,12 @@ def write(out):
     if len(positions) > 5000:
         raise ValueError("Existing 5000 source-position bike budget exceeded")
     out.mkdir(parents=True, exist_ok=True)
-    obj = out / (NAME+".obj")
+    obj = out / (name+".obj")
     lines = ["# Aaris original roadster geometry - no third-party assets",
-             "mtllib "+NAME+".mtl", "o "+NAME]
+             "mtllib "+NAME+".mtl", "o "+name]
     lines.extend("v %.6f %.6f %.6f" % v for v in positions)
     lines.extend("vn %.6f %.6f %.6f" % n for n in directions)
-    for material in SURFACE_ORDER:
+    for material in active:
         lines.extend(("usemtl "+material, "s 1"))
         lines.extend("f "+" ".join("%d//%d" % (position_ids[i-1],normal_ids[i-1])
                                   for i in face) for face in faces[material])
@@ -337,7 +397,10 @@ def write(out):
         meta = path.with_name(path.name+".meta")
         if meta.exists():
             continue  # Preserve the actual import contract and existing GUID.
-        guid = uuid.uuid5(uuid.NAMESPACE_URL,"aaris-original-roadside-bike-"+path.suffix).hex
+        key = "aaris-original-roadside-bike-" + path.suffix
+        if name != NAME:
+            key += "-" + name
+        guid = uuid.uuid5(uuid.NAMESPACE_URL,key).hex
         if path.suffix == ".obj":
             template = ROOT/"Assets/Resources/AarisVehicles/Authored/QuaterniusSports.obj.meta"
             original = template.read_text()
@@ -354,3 +417,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     build()
     write(args.output_dir.resolve())
+    verts.clear()
+    normals.clear()
+    faces.clear()
+    build_far()
+    write(args.output_dir.resolve(), NAME + "_LOD1")

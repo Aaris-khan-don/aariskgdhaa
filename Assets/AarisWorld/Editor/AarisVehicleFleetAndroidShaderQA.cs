@@ -319,6 +319,34 @@ namespace Aaris.MapReview.Editor
 
         static void CollectSrpBatcherCompatibility()
         {
+            var camera = new GameObject("Android shader SRP probe camera").AddComponent<Camera>();
+            var sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            var target = RenderTexture.GetTemporary(64, 64, 24);
+            bool previousBatcher = GraphicsSettings.useScriptableRenderPipelineBatching;
+            try
+            {
+                GraphicsSettings.useScriptableRenderPipelineBatching = true;
+                camera.enabled = false;
+                camera.targetTexture = target;
+                camera.allowHDR = false;
+                camera.allowMSAA = false;
+                camera.transform.position = new Vector3(0f, 0f, -3f);
+                var sample = sphere.GetComponent<Renderer>();
+                sample.shadowCastingMode = ShadowCastingMode.Off;
+                CollectSrpBatcherLayout(camera, sample);
+            }
+            finally
+            {
+                GraphicsSettings.useScriptableRenderPipelineBatching = previousBatcher;
+                camera.targetTexture = null;
+                Object.DestroyImmediate(sphere);
+                Object.DestroyImmediate(camera.gameObject);
+                RenderTexture.ReleaseTemporary(target);
+            }
+        }
+
+        static void CollectSrpBatcherLayout(Camera camera, Renderer sample)
+        {
             // UnityCsReference 6000.3.26f1 ShaderInspector: refresh with SetPass(0),
             // query the active subshader, code 0 is compatible; ask a reason only
             // for nonzero codes. Record facts without adding a batching gate.
@@ -337,18 +365,26 @@ namespace Aaris.MapReview.Editor
                     if (codeMethod == null || reasonMethod == null)
                     { item.detail = "Exact native SRP compatibility API signatures unavailable."; continue; }
                     check = new Material(forward.shader) { hideFlags = HideFlags.HideAndDontSave };
+                    sample.sharedMaterial = check;
+                    camera.Render();
                     item.setPassReturnedTrue = check.SetPass(0);
                     item.activeSubshader = ShaderUtil.GetShaderData(forward.shader).ActiveSubshaderIndex;
                     if (item.activeSubshader != forward.declaration.subshader)
                     { item.detail = "Collected subshader is not current in this Editor; the Inspector refresh does not establish its compatibility."; continue; }
                     item.nativeCode = (int)codeMethod.Invoke(null, new object[] { forward.shader, item.activeSubshader });
                     item.nativeCodeRead = true;
+                    if (item.nativeCode == 1)
+                    { item.detail = "Native shader layout was not initialized by the probe."; continue; }
                     item.result = item.nativeCode == 0 ? "compatible" : "not compatible";
                     if (item.nativeCode != 0)
                         item.reason = (string)reasonMethod.Invoke(null, new object[] { forward.shader, item.activeSubshader, item.nativeCode });
                 }
                 catch (Exception e) { item.detail = e.GetBaseException().ToString(); }
-                finally { if (check != null) Object.DestroyImmediate(check); }
+                finally
+                {
+                    sample.sharedMaterial = null;
+                    if (check != null) Object.DestroyImmediate(check);
+                }
             }
             Save();
         }
