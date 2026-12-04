@@ -52,8 +52,14 @@ class AndroidDisabledAdditionalLightsTests(unittest.TestCase):
                         ensure.index("beamObject.AddComponent<Light>()"))
         refresh = VEHICLE[VEHICLE.index("private void RefreshExteriorLights()"):
                           VEHICLE.index("public void ConfigureBodyDynamics(")]
-        self.assertIn("driving ? headlampOn : headlampGlass", refresh)
+        self.assertIn("SetHeadlampSurface(driving);", refresh)
         self.assertIn("roadHeadlight != null && NeedsRoadBeam()", refresh)
+        surface = VEHICLE[VEHICLE.index("private void SetHeadlampSurface(bool active)"):
+                          VEHICLE.index("private static CombineInstance LampPart(")]
+        self.assertIn("active ? headlampOn : authoredHeadlampOriginal", surface)
+        self.assertIn("authoredHeadlampMaterials[authoredHeadlampSlot] = target;", surface)
+        self.assertIn("frontLamps.enabled = false;", surface)
+        self.assertIn("frontLamps.sharedMaterial = active ? headlampOn : headlampGlass;", surface)
 
     def test_combat_vfx_shader_resolution_uses_shared_cache(self):
         self.assertNotIn("Shader.Find(", GUN)
