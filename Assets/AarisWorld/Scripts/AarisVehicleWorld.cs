@@ -231,6 +231,8 @@ namespace Aaris.MapReview
         // Nonalloc native component scans are reused across nearby car spawns.
         private readonly List<Collider> buildColliders = new List<Collider>(48);
         private readonly List<Renderer> buildRenderers = new List<Renderer>(48);
+        private readonly List<Material> buildMaterialSlots = new List<Material>(8);
+        [ThreadStatic] private static MaterialPropertyBlock paintBlock;
         // All fallback submeshes point to one existing scene-owned URP material.
         private readonly Dictionary<int, Material[]> paletteSlotLayouts =
             new Dictionary<int, Material[]>();
@@ -1506,21 +1508,22 @@ namespace Aaris.MapReview
             Shader glass = AarisShaderCache.Find("Aaris/Mobile Vehicle Glazing");
             if (glass == null || !glass.isSupported) return;
 
+            string convertedWindowName = "Aaris Automotive " + windowName;
             body.GetComponentsInChildren<Renderer>(true, buildRenderers);
             try
             {
                 foreach (Renderer renderer in buildRenderers)
                 {
                     if (renderer == null || !renderer.enabled || renderer.forceRenderingOff) continue;
-                    Material[] slots = renderer.sharedMaterials;
-                    for (int i = 0; i < slots.Length; i++)
+                    renderer.GetSharedMaterials(buildMaterialSlots);
+                    for (int i = 0; i < buildMaterialSlots.Count; i++)
                     {
-                        if (slots[i] == null || slots[i].name != "Aaris Automotive " + windowName) continue;
+                        if (buildMaterialSlots[i] == null || buildMaterialSlots[i].name != convertedWindowName) continue;
                         if (profile >= 0)
                         {
                             // Vendor glazing is a dedicated mesh. Place the trim and
                             // seats against these fitted bounds instead of the shell AABB.
-                            if (slots.Length != 1 || !TryGetVisualBoundsLocal(chassis,
+                            if (buildMaterialSlots.Count != 1 || !TryGetVisualBoundsLocal(chassis,
                                 renderer.transform, out Bounds windows) ||
                                 windows.size.x < .8f || windows.size.y < .20f || windows.size.z < .75f)
                                 return;
@@ -1534,13 +1537,13 @@ namespace Aaris.MapReview
                         }
                         if (glazingMaterial == null)
                             glazingMaterial = new Material(glass) { name = "Aaris Smoked Glazing", enableInstancing = true };
-                        slots[i] = glazingMaterial;
-                        renderer.sharedMaterials = slots;
+                        buildMaterialSlots[i] = glazingMaterial;
+                        renderer.SetSharedMaterials(buildMaterialSlots);
                         return;
                     }
                 }
             }
-            finally { buildRenderers.Clear(); }
+            finally { buildMaterialSlots.Clear(); buildRenderers.Clear(); }
         }
 
         private void ApplyAuthoredMaterials(IReadOnlyList<Renderer> renderers)
@@ -1549,12 +1552,11 @@ namespace Aaris.MapReview
             {
                 Renderer renderer = renderers[r];
                 if (renderer == null) continue;
-                Material[] source = renderer.sharedMaterials;
-                if (source == null || source.Length == 0) continue;
-                Material[] converted = new Material[source.Length];
-                for (int i = 0; i < source.Length; i++)
-                    converted[i] = AuthoredUrpMaterial(source[i]);
-                renderer.sharedMaterials = converted;
+                renderer.GetSharedMaterials(buildMaterialSlots);
+                if (buildMaterialSlots.Count == 0) continue;
+                for (int i = 0; i < buildMaterialSlots.Count; i++)
+                    buildMaterialSlots[i] = AuthoredUrpMaterial(buildMaterialSlots[i]);
+                renderer.SetSharedMaterials(buildMaterialSlots);
             }
         }
 
@@ -2048,38 +2050,50 @@ namespace Aaris.MapReview
                 case "GT": metallic = .27f; smoothness = .53f; coat = .60f; break;
                 case "Utility": metallic = .16f; smoothness = .42f; coat = .38f; break;
             }
-            var block = new MaterialPropertyBlock();
-            foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
+            var renderers = validationRenderers ?? (validationRenderers = new List<Renderer>(48));
+            var materials = validationMaterials ?? (validationMaterials = new List<Material>(8));
+            try
             {
-                if (renderer == null) continue;
-                var materials = renderer.sharedMaterials;
-                for (int slot = 0; slot < materials.Length; slot++)
+                var block = paintBlock ?? (paintBlock = new MaterialPropertyBlock());
+                model.GetComponentsInChildren<Renderer>(true, renderers);
+                foreach (var renderer in renderers)
                 {
-                    Material material = materials[slot];
-                    if (material == null || !material.HasProperty("_BaseColor")) continue;
-                    bool automotive = UsesAutomotivePaint(material);
-                    string label = material.name;
-                    bool separatePaint = label.IndexOf("AarisPaint", StringComparison.OrdinalIgnoreCase) >= 0;
-                    bool bodyAtlas = label.IndexOf("body_pbr", StringComparison.OrdinalIgnoreCase) >= 0;
-                    bool civilianPaint = label.IndexOf("AarisCivilianSurface", StringComparison.OrdinalIgnoreCase) >= 0;
-                    if (!automotive && (!separatePaint || bodyAtlas || civilianPaint)) continue;
-                    block.Clear();
-                    renderer.GetPropertyBlock(block, slot);
-                    block.SetColor(automotive ? "_AarisPaintColor" : "_BaseColor",
-                        SelectPaintTint(material, paint, bodyAtlas, civilianPaint));
-                    if (automotive)
+                    if (renderer == null) continue;
+                    renderer.GetSharedMaterials(materials);
+                    for (int slot = 0; slot < materials.Count; slot++)
                     {
-                        block.SetFloat("_AarisPaintMetallic", metallic);
-                        block.SetFloat("_AarisPaintSmoothness", smoothness);
-                        block.SetFloat("_ClearCoatMask", coat);
+                        Material material = materials[slot];
+                        if (material == null || !material.HasProperty("_BaseColor")) continue;
+                        bool automotive = UsesAutomotivePaint(material);
+                        string label = material.name;
+                        bool separatePaint = label.IndexOf("AarisPaint", StringComparison.OrdinalIgnoreCase) >= 0;
+                        bool bodyAtlas = label.IndexOf("body_pbr", StringComparison.OrdinalIgnoreCase) >= 0;
+                        bool civilianPaint = label.IndexOf("AarisCivilianSurface", StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (!automotive && (!separatePaint || bodyAtlas || civilianPaint)) continue;
+                        block.Clear();
+                        renderer.GetPropertyBlock(block, slot);
+                        block.SetColor(automotive ? "_AarisPaintColor" : "_BaseColor",
+                            SelectPaintTint(material, paint, bodyAtlas, civilianPaint));
+                        if (automotive)
+                        {
+                            block.SetFloat("_AarisPaintMetallic", metallic);
+                            block.SetFloat("_AarisPaintSmoothness", smoothness);
+                            block.SetFloat("_ClearCoatMask", coat);
+                        }
+                        else
+                        {
+                            block.SetFloat("_Metallic", metallic);
+                            block.SetFloat("_Smoothness", smoothness);
+                        }
+                        renderer.SetPropertyBlock(block, slot);
                     }
-                    else
-                    {
-                        block.SetFloat("_Metallic", metallic);
-                        block.SetFloat("_Smoothness", smoothness);
-                    }
-                    renderer.SetPropertyBlock(block, slot);
                 }
+            }
+            finally
+            {
+                renderers.Clear();
+                materials.Clear();
+                paintBlock?.Clear();
             }
         }
 
@@ -2413,7 +2427,8 @@ namespace Aaris.MapReview
                     renderer.sharedMaterials = materials;
                 }
             }
-            // Paint re-queries visuals, so no cached reference keeps a retired car alive.
+            // Scratch buffers must release references after vehicle construction.
+            buildMaterialSlots.Clear();
             buildColliders.Clear();
             buildRenderers.Clear();
             PaintVerifiedBodySlots(mesh, record);
