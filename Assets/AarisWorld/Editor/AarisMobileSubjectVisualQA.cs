@@ -572,7 +572,7 @@ namespace Aaris.MapReview.Editor
             File.AppendAllText(Path.Combine(directory, "contact-review.txt"),
                 label + " speed_mps=" + motor.TotalSpeedMetresPerSecond.ToString("F2",
                     System.Globalization.CultureInfo.InvariantCulture) + Environment.NewLine);
-            return new ContactPhoto(car, eye, target, directory, label, grounded ? 1 : 0, true);
+            return new ContactPhoto(car, eye, target, directory, label, grounded ? 5 : 0, true);
         }
 
         // The two enabled observers are rendered in the same player frame.

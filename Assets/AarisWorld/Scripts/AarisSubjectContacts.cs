@@ -14,15 +14,16 @@ namespace Aaris.MapReview
             internal CharacterController capsule;
             internal AarisVehicleMotor vehicle;
             internal Vector2 size;
-            internal float range, clearance, anchorOffset, nextProbe;
+            internal float range, clearance, anchorOffset, nextProbe, bikeAxleHalfSpan;
             internal Vector3 sample, normal;
             internal bool valid, candidate, wheelPlane;
         }
         private const int Capacity=96;
         private static AarisSubjectContacts instance;
         private readonly Entry[] entries=new Entry[Capacity];
-        // One or two quads per subject, all submitted in a single batch.
-        private readonly Matrix4x4[] matrices = new Matrix4x4[Capacity * 2];
+        // Body plus four tyres is the largest stamp group. 480 matrices
+        // fit Unity's 511-instance limit with both transform matrices.
+        private readonly Matrix4x4[] matrices = new Matrix4x4[Capacity * 5];
         private readonly RaycastHit[] hits=new RaycastHit[16];
         private readonly Plane[] frustum=new Plane[6];
         private Camera cameraCache;
@@ -38,7 +39,7 @@ namespace Aaris.MapReview
         internal static void Register(Transform root, Vector2 size, float clearance,
             float range, CharacterController capsule = null, Transform visual = null,
             float anchorOffset = 0f, Transform leftFoot = null, Transform rightFoot = null,
-            AarisVehicleMotor vehicle = null)
+            AarisVehicleMotor vehicle = null, float bikeAxleHalfSpan = 0f)
         {
             if (!Application.isPlaying || !SystemInfo.supportsInstancing || root==null) return;
             if (instance==null)
@@ -57,7 +58,7 @@ namespace Aaris.MapReview
             instance.entries[free]=new Entry {
                 root = root, visual = visual, capsule = capsule, size = size,
                 range = range, clearance = clearance, anchorOffset = anchorOffset,
-                leftFoot = leftFoot, rightFoot = rightFoot, vehicle = vehicle
+                leftFoot = leftFoot, rightFoot = rightFoot, vehicle = vehicle, bikeAxleHalfSpan = bikeAxleHalfSpan
             };
         }
 
@@ -210,6 +211,10 @@ namespace Aaris.MapReview
                 {
                     AddContact(new Vector3(p.x, y, p.z), n, rotation,
                         e.size.x * fade, (prone ? 1.5f : e.size.y) * fade);
+                    // Reuse this receiver plane and the wheels' existing visual
+                    // poses. Far subjects keep the single body contact.
+                    if (fade >= .42f)
+                        AddTyreContacts(ref e, rotation, fade);
                 }
             }
             if (LastDrawCount == 0) return;
@@ -250,6 +255,35 @@ namespace Aaris.MapReview
             if (scale <= .02f) return;
             AddContact(new Vector3(foot.x, floor, foot.z), e.normal, rotation,
                 .30f * scale, .43f * scale);
+        }
+
+        private void AddTyreContacts(ref Entry e, Quaternion rotation, float fade)
+        {
+            if (e.vehicle != null)
+            {
+                for (int i = 0; i < 4; i++)
+                    if (e.vehicle.TryGetTyreContactCentre(i, out Vector3 centre, out float radius))
+                        AddTyreContact(ref e, centre, rotation, radius, fade);
+            }
+            else if (e.bikeAxleHalfSpan > 0f && e.visual != null)
+            {
+                float radius = .332f * Mathf.Abs(e.visual.lossyScale.y);
+                Vector3 axle = new Vector3(0f, .332f, e.bikeAxleHalfSpan);
+                AddTyreContact(ref e, e.visual.TransformPoint(axle), rotation, radius, fade);
+                axle.z = -axle.z;
+                AddTyreContact(ref e, e.visual.TransformPoint(axle), rotation, radius, fade);
+            }
+        }
+
+        private void AddTyreContact(ref Entry e, Vector3 centre, Quaternion rotation,
+            float radius, float fade)
+        {
+            float floor = PlaneHeight(e.sample, e.normal, centre);
+            // Avoid grounding a lifted tyre on the shared chassis plane.
+            if (Mathf.Abs(centre.y - floor - radius) > .09f) return;
+            float width = (e.vehicle == null ? .75f : .95f) * radius * fade;
+            AddContact(new Vector3(centre.x, floor, centre.z), e.normal, rotation,
+                width, 1.43f * radius * fade);
         }
 
         private void AddContact(Vector3 position, Vector3 normal, Quaternion rotation,

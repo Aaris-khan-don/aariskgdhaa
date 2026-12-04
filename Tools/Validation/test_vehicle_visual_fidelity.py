@@ -3,6 +3,7 @@
 lights, and non-destructive damage tint. Unity/Android renders still required.
 """
 import hashlib
+import json
 import math
 import re
 import unittest
@@ -25,8 +26,19 @@ EXPECTED_CC0_FBX = {
 
 class VehicleVisualFidelity(unittest.TestCase):
     def test_real_vendor_fbx_and_embedded_axles_not_changed(self):
+        # Three reviewed derivatives retain their exact original provenance;
+        # the untouched van and sports car keep their original binary pins.
+        manifest = json.loads((ROOT / "Tools/Art/vendor_vehicle_geometry_manifest.json").read_text())
+        self.assertEqual(manifest["schema_version"], 1)
+        self.assertEqual(set(manifest["vehicles"]),
+                         {"1990s-hatchback", "1990s-suv", "1990s-pickup-truck"})
         for name, checksum in EXPECTED_CC0_FBX.items():
             with self.subTest(name=name):
+                if name in manifest["vehicles"]:
+                    reviewed = manifest["vehicles"][name]
+                    self.assertEqual(reviewed["source_sha256"], checksum)
+                    checksum = reviewed["asset_sha256"]
+                    self.assertRegex(checksum, r"^[0-9a-f]{64}$")
                 body = AUTHORED / (name + ".fbx")
                 raw = body.read_bytes()
                 self.assertGreater(len(raw), 1_900_000)

@@ -66,7 +66,7 @@ class AxleRoadFailClosed(unittest.TestCase):
         self.assertLess(embedded.index("AreAuthoredWheelAxlesPlausible(bounds)"),
                         embedded.index("wheelVisual.SetParent(transform, true)"))
         self.assertLess(embedded.index("AreAuthoredWheelAxlesPlausible(bounds)"),
-                        embedded.index("wheels[i].transform.localPosition = bounds[i].center"))
+                        embedded.index("wheels[i].transform.localPosition ="))
         helper = MOTOR.split("private static bool AreAuthoredWheelAxlesPlausible(", 1)[1].split(
             "// Flush chamfered lamp polygons", 1)[0]
         self.assertIn("frontTrack = fr.x - fl.x", helper)

@@ -2,7 +2,7 @@ Shader "Aaris/Mobile Vehicle Glazing"
 {
     Properties
     {
-        _TransmissionTint("Transmission tint", Vector) = (0.029,0.041,0.042,1)
+        _TransmissionTint("Transmission tint", Vector) = (0.009,0.014,0.017,1)
     }
 
     SubShader
@@ -72,22 +72,25 @@ Shader "Aaris/Mobile Vehicle Glazing"
                 half3 reflection = reflect(-viewWS, normalWS);
                 half horizonY = reflection.y - (0.04h + 0.06h * reflection.x);
                 half gradient = min(0.16h, 0.75h * fwidth(horizonY));
-                half width = 0.055h + gradient;
+                half width = 0.025h + gradient;
                 half horizon = saturate(1.0h - abs(horizonY) / width);
                 half sky = smoothstep(-0.18h, 0.44h, reflection.y);
-                half3 reflected = lerp(half3(0.035h, 0.039h, 0.044h),
-                    half3(0.34h, 0.42h, 0.49h), sky);
-                reflected += half3(0.25h, 0.27h, 0.28h) * (horizon * horizon);
+                // A darker field and narrow reflected horizon separate smoked
+                // glass from a uniformly grey plastic pane. The derivative
+                // footprint still widens subpixel bands at distance.
+                half3 reflected = lerp(half3(0.012h, 0.016h, 0.021h),
+                    half3(0.12h, 0.18h, 0.23h), sky);
+                reflected += half3(0.60h, 0.68h, 0.75h) * (horizon * horizon);
 
                 // Single back-face-culled pane over the depth-tested cabin.
                 // A dark smoked tint leaves the geometry visible head-on.
                 float distanceSquared = dot(input.positionWS - _WorldSpaceCameraPos,
                     input.positionWS - _WorldSpaceCameraPos);
                 half distanceTint = smoothstep(18.0 * 18.0, 35.0 * 35.0, distanceSquared);
-                half tint = lerp(0.41h + 0.13h * edge2, 0.92h, distanceTint);
+                half tint = lerp(0.62h + 0.08h * edge2, 0.92h, distanceTint);
                 half alpha = fresnel + (1.0h - fresnel) * tint;
                 half3 premultiplied = fresnel * reflected
-                    + (alpha - fresnel) * _TransmissionTint.rgb;
+                    + (alpha - fresnel) * (_TransmissionTint.rgb * 0.45h);
                 // All terms above are premultiplied, including the fog contribution.
                 return half4(MixFog(premultiplied / max(alpha, 0.01h), input.normalFog.w) * alpha, alpha);
             }

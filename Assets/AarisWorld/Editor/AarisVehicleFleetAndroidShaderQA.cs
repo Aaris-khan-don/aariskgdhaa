@@ -20,6 +20,7 @@ namespace Aaris.MapReview.Editor
     {
         const string Automotive = "_AARIS_AUTOMOTIVE_FINISH";
         const string AutomotiveShader = "Aaris/Mobile Automotive Lit";
+        const string GlazingShader = "Aaris/Mobile Vehicle Glazing";
         static readonly string[] FleetIds = { "Hatchback", "SUV", "GT", "Utility", "Bike" };
         const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
         static readonly Type Fixture = typeof(AarisVehicleFleetVisualQA);
@@ -27,6 +28,7 @@ namespace Aaris.MapReview.Editor
         static readonly Dictionary<Shader, Forward> forwards = new Dictionary<Shader, Forward>();
         static readonly Dictionary<string, Request> requests = new Dictionary<string, Request>(StringComparer.Ordinal);
         static readonly HashSet<string> automotiveSubjects = new HashSet<string>(StringComparer.Ordinal);
+        static readonly HashSet<string> glazingSubjects = new HashSet<string>(StringComparer.Ordinal);
         static Evidence evidence;
         static string directory;
 
@@ -37,6 +39,7 @@ namespace Aaris.MapReview.Editor
             public string editorGraphicsAPI;
             public string srpBatcherScope = "Native current-Editor shader/subshader layout compatibility using Unity Shader Inspector semantics. This is not Android driver, renderer/property-block batching, draw-count, or performance evidence.";
             public string scope = "Native shader-only cross-compilation of production fleet forward-pass material variants, including cached car lamp on/off materials, and declared instancing/linear-fog exercises. No Android player build, stripping verification, device rendering, or performance measurement.";
+            public string opticalCoverageScope = "Real enabled/active car renderer bindings must include glazing. Every automotive paint binding must have finite positive effective normal-variance AA. Per-platform counts identify successful combined forward programs for the named glazing derivative path and automotive/lens keyword branches; they are compilation evidence, not Android pixel execution, derivative-quality measurements, or disassembly. Vendor lens mode2 is a runtime uniform/texture branch within the automotive+metallic-map program. Stock URP GT clear lenses are compiled as collected materials but do not acquire the custom automotive AA. Global lighting/shadow/Forward+ combinations, non-forward passes, player stripping and device drivers are outside this fixture.";
             public bool androidBuildSupport, requireAutomotive, androidShaderCompilationMeasured;
             public string[] configuredAndroidGraphicsAPIs;
             public int nativeErrorCount;
@@ -46,6 +49,8 @@ namespace Aaris.MapReview.Editor
             public List<Declaration> shaders = new List<Declaration>();
             public List<MaterialState> materials = new List<MaterialState>();
             public List<PaintBinding> paintBindings = new List<PaintBinding>();
+            public List<GlazingBinding> glazingBindings = new List<GlazingBinding>();
+            public List<OpticalCoverage> opticalCoverage = new List<OpticalCoverage>();
             public List<ProgramResult> programs = new List<ProgramResult>();
         }
         [Serializable] sealed class Capability { public string platform, detail; public bool available; }
@@ -75,8 +80,22 @@ namespace Aaris.MapReview.Editor
             public string subject, renderer, material, shader, metallicMap;
             public int slot;
             public bool indexedPaintOverride;
-            public float maskMode, referenceLuma;
+            public bool indexedSpecularAAOverride, rendererSpecularAAOverride;
+            public float maskMode, referenceLuma, effectiveSpecularAA;
             public Color paint;
+        }
+        [Serializable] sealed class GlazingBinding
+        {
+            public string subject, renderer, material, shader;
+            public int slot;
+            public bool indexedTransmissionTintOverride, rendererTransmissionTintOverride;
+            public Color effectiveTransmissionTint;
+        }
+        [Serializable] sealed class OpticalCoverage
+        {
+            public string platform;
+            public int glazingCombinedPrograms, automotiveCombinedPrograms, vendorAtlasLensCombinedPrograms;
+            public bool glazingDerivativeBranchCompiled, automotiveDerivativeBranchCompiled, vendorLensBranchCompiled;
         }
         [Serializable] sealed class ProgramResult
         {
@@ -164,6 +183,15 @@ namespace Aaris.MapReview.Editor
             if (!request.origins.Contains(origin)) request.origins.Add(origin);
         }
 
+        static MaterialPropertyBlock EffectiveBlock(Renderer renderer, int slot, out bool indexed)
+        {
+            // Unity uses the per-material block when present, otherwise the
+            // per-renderer block. It does not merge the two blocks.
+            var block = new MaterialPropertyBlock(); renderer.GetPropertyBlock(block, slot);
+            indexed = !block.isEmpty; if (!indexed) renderer.GetPropertyBlock(block);
+            return block;
+        }
+
         static void CollectPaintBinding(Renderer renderer, Material material, int slot, string subject)
         {
             if (!material.IsKeywordEnabled(Automotive)) return;
@@ -171,23 +199,41 @@ namespace Aaris.MapReview.Editor
             foreach (string property in new[] { "_AarisPaintColor", "_AarisPaintMaskMode", "_AarisPaintReferenceLuma",
                 "_AarisPaintMetallic", "_AarisPaintSmoothness", "_AarisSpecularAA" })
                 Need(material.HasProperty(property), "Automotive material lacks " + property + ": " + material.name);
-            var block = new MaterialPropertyBlock(); renderer.GetPropertyBlock(block, slot);
+            MaterialPropertyBlock block = EffectiveBlock(renderer, slot, out bool indexedBlock);
             float mode = block.HasProperty("_AarisPaintMaskMode") ? block.GetFloat("_AarisPaintMaskMode") : material.GetFloat("_AarisPaintMaskMode");
             float reference = block.HasProperty("_AarisPaintReferenceLuma") ? block.GetFloat("_AarisPaintReferenceLuma") : material.GetFloat("_AarisPaintReferenceLuma");
+            bool overrideAA = block.HasProperty("_AarisSpecularAA");
+            float aa = overrideAA ? block.GetFloat("_AarisSpecularAA") : material.GetFloat("_AarisSpecularAA");
             bool dedicated = subject == "GT" || subject == "Bike";
             Need(Mathf.Approximately(mode, dedicated ? 0f : 2f), "Unexpected production paint mask mode: " + subject + "/" + material.name);
             Need(reference > 0f && !float.IsNaN(reference) && !float.IsInfinity(reference), "Invalid paint reference luminance.");
+            Need(aa > 0f && !float.IsNaN(aa) && !float.IsInfinity(aa),
+                "Production automotive normal-variance AA must be finite and positive: " + subject + "/" + material.name);
             Texture metallicMap = material.GetTexture("_MetallicGlossMap");
             if (!dedicated) Need(metallicMap != null && material.IsKeywordEnabled("_METALLICSPECGLOSSMAP"),
                 "Mixed atlas paint requires its existing metallic-map G mask: " + subject);
-            bool indexed = block.HasColor("_AarisPaintColor");
+            bool indexed = indexedBlock && block.HasColor("_AarisPaintColor");
             if (subject != "Bike") Need(indexed, "Car paint must be bound through its actual indexed property block: " + subject);
             evidence.paintBindings.Add(new PaintBinding { subject = subject, renderer = renderer.name,
                 material = material.name, shader = material.shader.name, slot = slot, maskMode = mode,
-                referenceLuma = reference, indexedPaintOverride = indexed,
-                paint = indexed ? block.GetColor("_AarisPaintColor") : material.GetColor("_AarisPaintColor"),
+                referenceLuma = reference, indexedPaintOverride = indexed, indexedSpecularAAOverride = indexedBlock && overrideAA,
+                rendererSpecularAAOverride = !indexedBlock && overrideAA, effectiveSpecularAA = aa,
+                paint = block.HasColor("_AarisPaintColor") ? block.GetColor("_AarisPaintColor") : material.GetColor("_AarisPaintColor"),
                 metallicMap = metallicMap == null ? null : AssetDatabase.GetAssetPath(metallicMap) });
             automotiveSubjects.Add(subject);
+        }
+
+        static void CollectGlazingBinding(Renderer renderer, Material material, int slot, string subject)
+        {
+            if (subject == "Bike" || material.shader.name != GlazingShader) return;
+            Need(material.HasProperty("_TransmissionTint"), "Production glazing tint property is missing: " + subject);
+            MaterialPropertyBlock block = EffectiveBlock(renderer, slot, out bool indexedBlock);
+            bool overrideTint = block.HasColor("_TransmissionTint");
+            evidence.glazingBindings.Add(new GlazingBinding { subject = subject, renderer = renderer.name,
+                material = material.name, shader = material.shader.name, slot = slot, indexedTransmissionTintOverride = indexedBlock && overrideTint,
+                rendererTransmissionTintOverride = !indexedBlock && overrideTint,
+                effectiveTransmissionTint = overrideTint ? block.GetColor("_TransmissionTint") : material.GetColor("_TransmissionTint") });
+            glazingSubjects.Add(subject);
         }
 
         static void CollectMaterial(Material material, string subject, string binding)
@@ -250,6 +296,7 @@ namespace Aaris.MapReview.Editor
                     if (material == null) continue;
                     Need(material.shader != null, "Missing shader: " + subject + "/" + material.name);
                     CollectPaintBinding(renderer, material, slot, subject);
+                    CollectGlazingBinding(renderer, material, slot, subject);
                     if (!seen.Add(material)) continue;
                     CollectMaterial(material, subject, "visible." + renderer.name + ".slot" + slot);
                 }
@@ -261,6 +308,7 @@ namespace Aaris.MapReview.Editor
         static void CollectProductionFleet()
         {
             object oldEvidence = FixtureRead("evidence");
+            object oldFloor = FixtureRead("floor");
             object fixtureEvidence = Activator.CreateInstance(Fixture.GetNestedType("Evidence", BindingFlags.NonPublic), true);
             Field(Fixture, "evidence").SetValue(null, fixtureEvidence);
             Type subjectType = Fixture.GetNestedType("Subject", BindingFlags.NonPublic);
@@ -273,6 +321,12 @@ namespace Aaris.MapReview.Editor
                 // Match the capture fixture's 40 m physical floor; no camera or render-pipeline override is needed.
                 floor = GameObject.CreatePrimitive(PrimitiveType.Plane); floor.name = "Android shader QA ground";
                 floor.transform.localScale = Vector3.one * 4f;
+                // BuildCar now records real wheel-to-floor geometry evidence.
+                // Give it this fixture's existing physical receiver, then restore
+                // the previous static reference alongside its evidence object.
+                Need(floor.GetComponent<Collider>() != null, "Android shader QA floor collider is missing");
+                Field(Fixture, "floor").SetValue(null, floor);
+                Physics.SyncTransforms();
                 world = new GameObject("Android shader QA production factory").AddComponent<AarisVehicleWorld>(); world.enabled = false;
                 Need((bool)typeof(AarisVehicleWorld).GetMethod("Setup", All, null, Type.EmptyTypes, null).Invoke(world, null), "Vehicle Setup failed.");
                 string[] ids = FleetIds; int[] colours = { 0, 2, 3, 5, 0 };
@@ -297,6 +351,9 @@ namespace Aaris.MapReview.Editor
                 var errors = (IList)Read(fixtureEvidence, "errors");
                 Need(errors.Count == 0, "Production factory fixture reported errors: " + string.Join(" | ", errors.Cast<object>()));
                 Need(evidence.subjects.Count == 5 && evidence.subjects.All(x => x.factoryBuilt && !x.usedFallback), "Incomplete production fleet.");
+                Need(FleetIds.Where(x => x != "Bike").All(glazingSubjects.Contains),
+                    "Actual enabled car renderer glazing is missing: " +
+                    string.Join(", ", FleetIds.Where(x => x != "Bike" && !glazingSubjects.Contains(x))));
                 if (evidence.requireAutomotive)
                     Need(FleetIds.All(automotiveSubjects.Contains),
                         "Automotive mode requires real paint bindings on all five selected subjects. Missing: " +
@@ -312,6 +369,7 @@ namespace Aaris.MapReview.Editor
                 finally
                 {
                     Physics.simulationMode = oldMode;
+                    Field(Fixture, "floor").SetValue(null, oldFloor);
                     Field(Fixture, "evidence").SetValue(null, oldEvidence);
                 }
             }
@@ -424,6 +482,27 @@ namespace Aaris.MapReview.Editor
             foreach (var shader in forwards.Keys) foreach (var message in ShaderUtil.GetShaderMessages(shader))
                 if (message.severity == ShaderCompilerMessageSeverity.Error) evidence.errors.Add("Shader import/compiler error: " + shader.name + ": " + message.message);
             Need(evidence.programs.Count == requests.Count * Platforms.Length && evidence.programs.All(x => x.passed), "One or more required combined programs failed.");
+            foreach (ShaderCompilerPlatform platform in Platforms)
+            {
+                string name = platform.ToString();
+                var coverage = new OpticalCoverage { platform = name };
+                foreach (ProgramResult program in evidence.programs.Where(x => x.passed && x.platform == name))
+                {
+                    if (program.shader == GlazingShader) coverage.glazingCombinedPrograms++;
+                    if (program.shader != AutomotiveShader || !program.keywords.Contains(Automotive) || program.keywords.Contains("DEBUG_DISPLAY")) continue;
+                    coverage.automotiveCombinedPrograms++;
+                    if (program.keywords.Contains("_METALLICSPECGLOSSMAP") && !program.keywords.Contains("_SPECULAR_SETUP"))
+                        coverage.vendorAtlasLensCombinedPrograms++;
+                }
+                coverage.glazingDerivativeBranchCompiled = coverage.glazingCombinedPrograms > 0;
+                coverage.automotiveDerivativeBranchCompiled = coverage.automotiveCombinedPrograms > 0;
+                coverage.vendorLensBranchCompiled = coverage.vendorAtlasLensCombinedPrograms > 0;
+                evidence.opticalCoverage.Add(coverage);
+                Need(coverage.glazingDerivativeBranchCompiled, "No glazing forward program compiled for " + name);
+                if (evidence.requireAutomotive)
+                    Need(coverage.automotiveDerivativeBranchCompiled && coverage.vendorLensBranchCompiled,
+                        "Required automotive/lens forward branch missing for " + name);
+            }
         }
 
         public static void Run()
@@ -433,7 +512,7 @@ namespace Aaris.MapReview.Editor
             directory = Path.GetFullPath(requested); Need(directory.StartsWith("/tmp/", StringComparison.Ordinal), "Output must stay under /tmp.");
             Need(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode &&
                 SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null, "Batch Editor with native graphics required for production material selection.");
-            Directory.CreateDirectory(directory); forwards.Clear(); requests.Clear(); automotiveSubjects.Clear();
+            Directory.CreateDirectory(directory); forwards.Clear(); requests.Clear(); automotiveSubjects.Clear(); glazingSubjects.Clear();
             evidence = new Evidence { unity = Application.unityVersion, activeBuildTarget = EditorUserBuildSettings.activeBuildTarget.ToString(),
                 editorGraphicsAPI = SystemInfo.graphicsDeviceType.ToString(),
                 requireAutomotive = Environment.GetEnvironmentVariable("AARIS_FLEET_REQUIRE_AUTOMOTIVE") == "1" };
