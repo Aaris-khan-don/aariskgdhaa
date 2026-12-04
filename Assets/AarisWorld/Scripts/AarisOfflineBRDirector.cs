@@ -232,16 +232,21 @@ namespace Aaris.MapReview
         {
             if (slot < 0 || slot >= RivalCount || !dormantRivalSlots[slot])
                 return;
-            dormantRivalWakeTimes[slot] = wakeAt;
+            float previous = dormantRivalWakeTimes[slot];
             int index = dormantRivalHeapPositions[slot] - 1;
+            if (index >= 0 && previous == wakeAt) return;
+            dormantRivalWakeTimes[slot] = wakeAt;
             if (index < 0)
             {
                 index = dormantRivalHeapCount++;
                 dormantRivalHeap[index] = slot;
                 dormantRivalHeapPositions[slot] = index + 1;
+                SiftDormantHeapUp(index);
             }
-            index = SiftDormantHeapUp(index);
-            SiftDormantHeapDown(index);
+            else if (wakeAt < previous)
+                SiftDormantHeapUp(index);
+            else
+                SiftDormantHeapDown(index);
             RefreshDormantHeapDeadline();
         }
 
@@ -326,8 +331,15 @@ namespace Aaris.MapReview
             // the heap replaces a full 100-slot roster scan with O(log 100)
             // rescheduling and performs no allocation or Unity search.
             int processed = 0;
+            bool budgeted = AarisMobileStreamingFrameGate.IsConstrainedDevice();
+            long start = budgeted ? AarisMobileStreamingFrameGate.Timestamp() : 0;
             while (dormantRivalHeapCount != 0 && processed < RivalCount)
             {
+                // Camera cuts and late frames can make all sleepers due together.
+                // Leave overdue entries in deadline order. Active combatants run separately.
+                if (budgeted && processed >= 8 &&
+                    (processed >= 32 || AarisMobileStreamingFrameGate.ElapsedMs(start) >= 1f))
+                    break;
                 int slot = dormantRivalHeap[0];
                 if (dormantRivalWakeTimes[slot] > now) break;
                 RemoveDormantHeapAt(0);

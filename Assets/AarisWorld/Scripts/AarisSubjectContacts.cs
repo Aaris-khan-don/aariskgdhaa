@@ -15,7 +15,7 @@ namespace Aaris.MapReview
             internal AarisVehicleMotor vehicle;
             internal Vector2 size;
             internal float range, clearance, anchorOffset, nextProbe, bikeAxleHalfSpan;
-            internal Vector3 sample, normal;
+            internal Vector3 sample, normal, frameAnchor;
             internal bool valid, candidate, wheelPlane;
         }
         private const int Capacity=96;
@@ -108,7 +108,7 @@ namespace Aaris.MapReview
         private void Probe(ref Entry e)
         {
             e.valid=false;
-            Vector3 p=Anchor(ref e);
+            Vector3 p = e.frameAnchor;
             int count=Physics.RaycastNonAlloc(p+Vector3.up*.45f,Vector3.down,
                 hits,.45f+e.clearance,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore);
             if (count>=hits.Length) return;
@@ -159,6 +159,7 @@ namespace Aaris.MapReview
                     !GeometryUtility.TestPlanesAABB(frustum,new Bounds(p,
                         new Vector3(e.size.x,2f,e.size.y)))) {e.valid=false;continue;}
                 e.candidate = true;
+                e.frameAnchor = p;
                 bool useWheelPlane = e.vehicle != null && e.vehicle.IsOccupied;
                 if (useWheelPlane != e.wheelPlane)
                 {
@@ -188,7 +189,7 @@ namespace Aaris.MapReview
             {
                 ref Entry e=ref entries[i];
                 if (!e.candidate || !e.valid) continue;
-                Vector3 p = Anchor(ref e), n = e.normal, s = e.sample;
+                Vector3 p = e.frameAnchor, n = e.normal, s = e.sample;
                 float dx = p.x - s.x, dz = p.z - s.z;
                 // A wheel plane can be off-centre if one side is unloaded.
                 float maxOffset = e.wheelPlane ? 2.5f : .65f;
