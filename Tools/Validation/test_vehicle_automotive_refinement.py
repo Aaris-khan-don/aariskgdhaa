@@ -11,6 +11,7 @@ WORLD = (ROOT / "Assets/AarisWorld/Scripts/AarisVehicleWorld.cs").read_text()
 MOTOR = (ROOT / "Assets/AarisWorld/Scripts/AarisVehicleMotor.cs").read_text()
 SESSION = (ROOT / "Assets/AarisWorld/Scripts/AarisVehicleSession.cs").read_text()
 AUTOMOTIVE_INPUT = (ROOT / "Assets/Resources/AarisAutomotiveInput.hlsl").read_text()
+AUTOMOTIVE_LIGHTING = (ROOT / "Assets/Resources/AarisAutomotiveLighting.hlsl").read_text()
 CATALOG = json.loads((ROOT / "Assets/Resources/AarisVehicles/vehicle_catalog.json").read_text())
 
 
@@ -150,6 +151,16 @@ class AutomotiveRefinement(unittest.TestCase):
             self.assertIn(f'outSurfaceData.{field} = lerp({original}, {paint}, paintMask);', AUTOMOTIVE_INPUT)
         self.assertNotIn("new Material(", body)
         self.assertNotIn("renderer.material", body)
+
+    def test_analytic_coat_flop_and_cavity_reuse_existing_surface_data(self):
+        lighting = AUTOMOTIVE_LIGHTING
+        self.assertIn("AarisAutomotiveHorizon", lighting)
+        self.assertIn("_AarisPaintMetallic * paintMask", lighting)
+        self.assertIn("(1.0h - surfaceData.occlusion) * 1.5h", lighting)
+        self.assertIn("varianceRoughness", lighting)
+        self.assertIn("peak - 0.90h", lighting)
+        self.assertNotIn("SAMPLE_TEXTURE2D", lighting)
+        self.assertNotIn("_CameraDepthTexture", lighting)
 
     def test_body_wear_retains_spawn_paint_and_indexed_property_overrides(self):
         wear = MOTOR.split("public void ConfigureBodyWear(", 1)[1].split(
