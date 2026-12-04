@@ -279,8 +279,9 @@ def test():
     assert "var h = supportHits[i];" in world
     assert "if (count >= collisionHits.Length)" in world
     assert "obstacles = Physics.OverlapBox(center, halfExtents, angle," in world
-    assert "var obstacle = obstacles[i];" in world
-    assert "obstacle is TerrainCollider" in world
+    assert world.index("ContainsNonTerrain(collisionHits, count)") < world.index("if (count >= collisionHits.Length)")
+    assert "ContainsNonTerrain(obstacles, obstacles.Length)" in world
+    assert "hits[i] != null && !(hits[i] is TerrainCollider)" in ray_helper
     # The authored terrain tiles are offset at world Y=-120. Native Unity
     # Physics.Raycast missed the ground by exactly 120 metres when this
     # offset was omitted, rejecting all garage and roadside vehicles.
@@ -308,7 +309,7 @@ def test():
     # while unvisited authored road markers still require nearby terrain.
     assert "if (!record.previouslySpawned && Mathf.Abs(ground - authoredY) > 2.5f) return false;" in physical, (
         "Previously driven bridge car would vanish after streaming out")
-    assert "if (obstacle == null || obstacle is TerrainCollider) continue;" in physical, (
+    assert "if (AarisPhysicsHitBuffer.ContainsNonTerrain(collisionHits, count)) return false;" in physical, (
         "Vehicle fallback must ignore null/terrain hits without ignoring solid obstacles")
     assert "record.visible.CanPark" in world and "record.visible.IsOccupied" in world
     assert "Resources.Load<GameObject>(item.modelResource)" in world

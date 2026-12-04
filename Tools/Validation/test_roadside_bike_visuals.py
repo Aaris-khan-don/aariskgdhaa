@@ -204,22 +204,26 @@ class BikeVisuals(unittest.TestCase):
             "if (count >= denseSupportHits.Length)",
             "Physics.RaycastAll(origin, Vector3.down,",
             "RaycastHit hit = floorHits[i];",
-            "Collider[] foundColliders = blockingHits;",
+            "ContainsNonTerrain(blockingHits, obstacles)",
             "if (obstacles >= blockingHits.Length)",
             "if (obstacles >= denseBlockingHits.Length)",
             "Physics.OverlapBox(center, half, rotation,",
-            "Collider collider = foundColliders[i];",
+            "ContainsNonTerrain(denseBlockingHits, obstacles)",
             "if (hit.collider == null || hit.normal.y < .965f)",
             "HasPotentialInactiveObstacle(center,half,rotation)",
-            "if (collider != null && !(collider is TerrainCollider))",
+            "ContainsNonTerrain(foundColliders, foundColliders.Length)",
         ):
             self.assertIn(required, parking)
         self.assertNotIn("if (count >= supportHits.Length) continue;", parking)
         self.assertNotIn("if (obstacles >= blockingHits.Length) continue;", parking)
         self.assertLess(parking.index("Physics.RaycastAll("),
                         parking.index("float nearestError = 1.5f;"))
+        self.assertLess(parking.index("ContainsNonTerrain(blockingHits, obstacles)"),
+                        parking.index("if (obstacles >= blockingHits.Length)"))
+        self.assertLess(parking.index("ContainsNonTerrain(denseBlockingHits, obstacles)"),
+                        parking.index("if (obstacles >= denseBlockingHits.Length)"))
         self.assertLess(parking.index("Physics.OverlapBox(center, half, rotation,"),
-                        parking.index("bool blocked = false;"))
+                        parking.index("ContainsNonTerrain(foundColliders, foundColliders.Length)"))
 
 
 if __name__ == "__main__":

@@ -9,7 +9,8 @@ namespace UnityEngine
     public struct Ray { public int token; }
     public struct RaycastHit { public int id; public float distance; }
     public struct Vector3 { public int token; }
-    public sealed class Collider { public int id; }
+    public class Collider { public int id; }
+    public sealed class TerrainCollider : Collider { }
     public enum QueryTriggerInteraction { UseGlobal, Ignore, Collide }
     public static class Physics
     {
@@ -231,6 +232,12 @@ internal static class PhysicsHitBufferTests
     }
     public static void Main()
     {
+        var placement = new UnityEngine.Collider[] {
+            new UnityEngine.TerrainCollider(), null, new UnityEngine.Collider()
+        };
+        if (AarisPhysicsHitBuffer.ContainsNonTerrain(placement, 2) ||
+            !AarisPhysicsHitBuffer.ContainsNonTerrain(placement, 3))
+            throw new Exception("Placement considered stale slots or ignored a solid blocker");
         OverlapBoundariesAndReuse(16, 128);
         BoundariesAndReuse(false, 12, 128); // Two feet share one owner buffer.
         BoundariesAndReuse(false, 48, 256); // Gun camera + muzzle + pellets.

@@ -686,7 +686,7 @@ namespace Aaris.MapReview
                 int obstacles = Physics.OverlapBoxNonAlloc(center, half,
                     blockingHits, rotation, Physics.DefaultRaycastLayers,
                     QueryTriggerInteraction.Ignore);
-                Collider[] foundColliders = blockingHits;
+                if (AarisPhysicsHitBuffer.ContainsNonTerrain(blockingHits, obstacles)) continue;
                 if (obstacles >= blockingHits.Length)
                 {
                     // Never accept a partial overlap set as clear; retry with
@@ -694,25 +694,15 @@ namespace Aaris.MapReview
                     obstacles = Physics.OverlapBoxNonAlloc(center, half,
                         denseBlockingHits, rotation, Physics.DefaultRaycastLayers,
                         QueryTriggerInteraction.Ignore);
-                    foundColliders = denseBlockingHits;
+                    if (AarisPhysicsHitBuffer.ContainsNonTerrain(denseBlockingHits, obstacles)) continue;
                     if (obstacles >= denseBlockingHits.Length)
                     {
-                        foundColliders = Physics.OverlapBox(center, half, rotation,
+                        Collider[] foundColliders = Physics.OverlapBox(center, half, rotation,
                             Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                        obstacles = foundColliders.Length;
+                        if (AarisPhysicsHitBuffer.ContainsNonTerrain(foundColliders, foundColliders.Length))
+                            continue;
                     }
                 }
-                bool blocked = false;
-                for (int i = 0; i < obstacles; i++)
-                {
-                    Collider collider = foundColliders[i];
-                    if (collider != null && !(collider is TerrainCollider))
-                    {
-                        blocked = true;
-                        break;
-                    }
-                }
-                if (blocked) continue;
                 spot = ground + Vector3.up * .035f;
                 return true;
             }

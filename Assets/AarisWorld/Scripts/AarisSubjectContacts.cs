@@ -150,7 +150,14 @@ namespace Aaris.MapReview
             {
                 ref Entry e=ref entries[i];
                 e.candidate=false;
-                if (ReferenceEquals(e.root, null) || e.root==null || !e.root.gameObject.activeInHierarchy ||
+                if (ReferenceEquals(e.root, null)) continue;
+                if (e.root == null)
+                {
+                    // Release destroyed Unity wrappers once, including their component references.
+                    e = default;
+                    continue;
+                }
+                if (!e.root.gameObject.activeInHierarchy ||
                     (e.visual!=null && !e.visual.gameObject.activeInHierarchy) ||
                     (e.capsule!=null && (!e.capsule.enabled || !e.capsule.isGrounded)))
                 {e.valid=false;continue;}
