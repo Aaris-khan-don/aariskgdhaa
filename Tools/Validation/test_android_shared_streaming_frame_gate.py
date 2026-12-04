@@ -106,10 +106,10 @@ class SharedStreamingAdmission(unittest.TestCase):
     def test_bike_prewarm_materials_and_new_rigs_share_slot(self):
         body = BIKE.split("private void Update()", 1)[1].split(
             "private GameObject ReuseBike(", 1)[0]
-        # Source import and new rig spawn claim in Update. The palette
-        # restart and FIRST pair claim separately inside the coroutine, so
-        # the restart never burns an admission with zero material work.
-        self.assertEqual(body.count(CLAIM), 2)
+        # Close and distant source integration each claim separately in
+        # Update, as does rig creation. Palette work keeps its own admissions
+        # in the coroutine, including after an interrupted build.
+        self.assertEqual(body.count(CLAIM), 3)
         palette = BIKE.split(
             "private System.Collections.IEnumerator BuildMaterialsAcrossFrames(bool stagger)", 1
         )[1].split("private void OnEnable()", 1)[0]
@@ -122,6 +122,16 @@ class SharedStreamingAdmission(unittest.TestCase):
         self.assertLess(body.index("if (!bikePrewarm.isDone) return;"),
                         body.index(CLAIM))
         self.assertLess(body.index(CLAIM), body.index("SetupMaterials();"))
+        distant = body.split("if (!bikeFarResolved)", 1)[1].split("int visibleCount", 1)[0]
+        load = "bikeFarPrewarm = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(FarModelResource);"
+        ready = "if (!bikeFarPrewarm.isDone) return;"
+        integrate = "bikeFarSource = bikeFarPrewarm.asset as GameObject;"
+        self.assertEqual(distant.count(CLAIM), 1)
+        self.assertLess(distant.index(load), distant.index(ready))
+        self.assertLess(distant.index(ready), distant.index(CLAIM))
+        self.assertLess(distant.index(CLAIM), distant.index(integrate))
+        self.assertIn("bikeFarPrewarm = null;\n                bikeFarResolved = true;\n                return;", distant)
+        self.assertLess(body.index("if (!bikeFarResolved)"), body.index("CreateBike(nearest.point, spot)"))
         self.assertLess(body.index("TryParkingSpot(nearest.point, out Vector3 spot)"),
                         body.rindex(CLAIM))
         self.assertIn("parkedVictim == null && parkedBikePool.Count == 0", body)
