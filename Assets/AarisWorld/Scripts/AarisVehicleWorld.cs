@@ -2100,10 +2100,10 @@ namespace Aaris.MapReview
             float metallic = .26f, smoothness = .65f, coat = .42f;
             switch (record.type.id)
             {
-                case "Hatchback": metallic = .19f; smoothness = .40f; coat = .48f; break;
-                case "SUV": metallic = .23f; smoothness = .46f; coat = .46f; break;
-                case "GT": metallic = .27f; smoothness = .53f; coat = .60f; break;
-                case "Utility": metallic = .16f; smoothness = .42f; coat = .38f; break;
+                case "Hatchback": metallic = .19f; smoothness = .62f; coat = .48f; break;
+                case "SUV": metallic = .23f; smoothness = .60f; coat = .46f; break;
+                case "GT": metallic = .27f; smoothness = .64f; coat = .60f; break;
+                case "Utility": metallic = .16f; smoothness = .56f; coat = .38f; break;
             }
             var renderers = validationRenderers ?? (validationRenderers = new List<Renderer>(48));
             var materials = validationMaterials ?? (validationMaterials = new List<Material>(8));
@@ -2642,7 +2642,7 @@ namespace Aaris.MapReview
                 record.type.authoredModelResource == "AarisVehicles/PremiumRoadGT/AarisRoadGT" &&
                 TryGetVisualBoundsLocal(root.transform, mesh.transform, out Bounds gtShell))
             {
-                float fit = Mathf.Clamp(widthMetres * .97f /
+                float fit = Mathf.Clamp(widthMetres /
                     Mathf.Max(.01f, gtShell.size.x), 1f, 1.18f);
                 Vector3 gtBodyScale = mesh.transform.localScale;
                 mesh.transform.localScale = new Vector3(gtBodyScale.x * fit, gtBodyScale.y, gtBodyScale.z);

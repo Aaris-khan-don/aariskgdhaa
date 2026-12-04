@@ -27,6 +27,25 @@ ORIGINALS = {
     "1990s-pickup-truck": ("a561a47fe2b92404a7a35d32be209d4d618a6b5e9475e70cfa4dc1394fc6ab5d", 18384),
 }
 AXLES = ("wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr")
+GEOMETRY_REVISION = 7
+KINDS = {"1990s-hatchback": "hatchback", "1990s-suv": "suv", "1990s-pickup-truck": "pickup"}
+# These reviewed limits are deliberately independent of the generator. A new
+# manifest cannot silently approve either a larger mesh or an arbitrary stance.
+CURRENT_TRIANGLE_CEILINGS = {"1990s-hatchback": 15684, "1990s-suv": 17176, "1990s-pickup-truck": 16210}
+WHEEL_LATERAL_TRANSFORMS = {
+    "hatchback": {"width_scale": 1.06, "outward_offset_metres": .032},
+    "suv": {"width_scale": 1.08, "outward_offset_metres": .040},
+    "pickup": {"width_scale": 1.12, "outward_offset_metres": .035},
+}
+PHYSICAL_ENVELOPES = {
+    "hatchback": {"width": (1.90, 1.94), "length": (4.00, 4.10), "height": (1.39, 1.41),
+                  "tyre_width": (.220, .225), "track": (1.50, 1.51), "wheelbase": (2.418, 2.422)},
+    "suv": {"width": (2.06, 2.09), "length": (4.68, 4.71), "height": (1.85, 1.88),
+            "tyre_width": (.268, .272), "track": (1.61, 1.63), "wheelbase": (2.598, 2.602)},
+    "pickup": {"width": (2.14, 2.18), "length": (5.30, 5.34), "height": (1.89, 1.92),
+               "tyre_width": (.278, .282), "track": (1.68, 1.70), "wheelbase": (3.238, 3.242)},
+}
+LATERAL_TRANSFORM_TOLERANCE = 1e-8
 
 
 def require(condition, message):
@@ -174,6 +193,133 @@ def rubber_record(g, refiner):
             "outer_tread_profile_points": len(outside)}
 
 
+def outer_tread_points(g, refiner):
+    vertices, faces, _, _, materials = refiner.geometry(g)
+    points = sorted({vertices[i] for no, material in enumerate(materials) if material == 0 for i in faces[no]})
+    radius = max(math.hypot(p[1], p[2]) for p in points)
+    return sorted(p for p in points if math.hypot(p[1], p[2]) >= .92*radius)
+
+
+def quantized_points_digest(points):
+    return sha(canonical([[round(x*1e8) for x in p] for p in points]))
+
+
+def wheel_lateral_spec(kind, label):
+    require(label.endswith(tuple("_" + axle for axle in AXLES)), "Unknown wheel side: " + label)
+    return {**WHEEL_LATERAL_TRANSFORMS[kind],
+            "outward_sign": 1 if label.endswith(("_fl", "_rl")) else -1}
+
+
+def validate_rubber_envelope(original, measured, spec):
+    """Only the reviewed X widening/translation may change the rolling envelope."""
+    require(original["triangles"] == measured["triangles"], "Original rubber topology budget changed")
+    require(original["ordered_uv_sha256"] == measured["ordered_uv_sha256"], "Original tyre UV corners changed")
+    require(original["outer_tread_profile_points"] == measured["outer_tread_profile_points"], "Original tread point count changed")
+    require(abs(original["outer_radius"] - measured["outer_radius"]) < LATERAL_TRANSFORM_TOLERANCE,
+            "Original rolling radius changed")
+    for source, actual in zip(original["bounds"], measured["bounds"]):
+        expected_x = source[0]*spec["width_scale"] + spec["outward_sign"]*spec["outward_offset_metres"]
+        require(abs(actual[0] - expected_x) < LATERAL_TRANSFORM_TOLERANCE, "Tyre X extent differs from reviewed widening/track transform")
+        require(max(abs(actual[k] - source[k]) for k in (1, 2)) < LATERAL_TRANSFORM_TOLERANCE,
+                "Original tyre radial Y/Z envelope changed")
+
+
+def reviewed_rubber_record(source, current, kind, label, refiner):
+    original, measured = rubber_record(source, refiner), rubber_record(current, refiner)
+    spec = wheel_lateral_spec(kind, label)
+    validate_rubber_envelope(original, measured, spec)
+    before, after = outer_tread_points(source, refiner), outer_tread_points(current, refiner)
+    expected = sorted((p[0]*spec["width_scale"] + spec["outward_sign"]*spec["outward_offset_metres"], p[1], p[2]) for p in before)
+    require(len(expected) == len(after), "Outer tread correspondence changed")
+    maximum_error = max(abs(a[k] - b[k]) for a, b in zip(expected, after) for k in range(3))
+    require(maximum_error < LATERAL_TRANSFORM_TOLERANCE, "Outer tread changed beyond reviewed X transform")
+    radial_digest = lambda points: sha(packed_doubles(x for p in points for x in p[1:]))
+    require(radial_digest(before) == radial_digest(after), "Original outer tread Y/Z points changed")
+    return {"original_rubber": original, "reviewed_rubber": measured,
+            "rubber_lateral_transform": {**spec,
+                "maximum_outer_tread_transform_error_metres": maximum_error,
+                "tolerance_metres": LATERAL_TRANSFORM_TOLERANCE,
+                "original_outer_tread_yz_sha256": radial_digest(before),
+                "expected_outer_tread_xyz_sha256_1e8": quantized_points_digest(expected)}}
+
+
+def verify_reviewed_rubber(g, contract, kind, label, refiner):
+    spec = wheel_lateral_spec(kind, label)
+    recorded = contract["rubber_lateral_transform"]
+    require(all(recorded.get(key) == value for key, value in spec.items()), "Unreviewed tyre width/track specification")
+    require(recorded.get("tolerance_metres") == LATERAL_TRANSFORM_TOLERANCE and
+            0 <= recorded["maximum_outer_tread_transform_error_metres"] < LATERAL_TRANSFORM_TOLERANCE,
+            "Reviewed source-to-tyre transform audit failed")
+    measured = rubber_record(g, refiner)
+    require(measured == contract["reviewed_rubber"], "Reviewed tyre geometry/UV data changed")
+    validate_rubber_envelope(contract["original_rubber"], measured, spec)
+    points = outer_tread_points(g, refiner)
+    require(sha(packed_doubles(x for p in points for x in p[1:])) == recorded["original_outer_tread_yz_sha256"],
+            "Original outer tread Y/Z profile changed")
+    require(quantized_points_digest(points) == recorded["expected_outer_tread_xyz_sha256_1e8"],
+            "Tyre tread differs from expected bounded X transform")
+
+
+def physical_dimensions_record(fbx, kind, refiner):
+    """Measure actual vertices plus original node translations, before Unity fit.
+
+    These FBX mesh nodes share one rigid parent. Their authored frame is X
+    across the vehicle, Y along it, Z up; root -90 degree conversion is rigid.
+    The original metadata is separately pinned, so none of the dimensions are
+    inferred from stale vendor descriptions or from the runtime catalogue.
+    """
+    models, parents, _ = model_links(fbx)
+    model_parents = {c.props[1].value: c.props[2].value for c in fbx.one("Connections").find("C")
+                     if c.props[1].value in models}
+    common_parents, all_points, wheels = set(), [], {}
+    for g in fbx.one("Objects").find("Geometry"):
+        label = g.props[1].value.split("\0", 1)[0]
+        model_id = parents[g.props[0].value]
+        common_parents.add(model_parents[model_id])
+        properties = model_properties(models[model_id])
+        for key in ("Lcl Rotation", "PreRotation", "PostRotation", "GeometricRotation", "GeometricTranslation"):
+            require(all(abs(x) < 1e-8 for x in properties.get(key, (0, 0, 0))), "Unexpected non-translational mesh frame")
+        for key in ("Lcl Scaling", "GeometricScaling"):
+            require(all(abs(x - 1) < 1e-8 for x in properties.get(key, (1, 1, 1))), "Unexpected mesh node scale")
+        translation = properties.get("Lcl Translation", (0, 0, 0))
+        vertices = refiner.geometry(g)[0]
+        points = [tuple(p[k] + translation[k] for k in range(3)) for p in vertices]
+        all_points.extend(points)
+        if "_wheel_" in label:
+            lo, hi = extent(points)
+            rubber = rubber_record(g, refiner)
+            axle = next(axle for axle in AXLES if label.endswith("_" + axle))
+            require(axle not in wheels, "Duplicate physical axle")
+            wheels[axle] = {"center_metres": [(lo[k] + hi[k])*.5 for k in range(3)],
+                            "tyre_width_metres": rubber["bounds"][1][0] - rubber["bounds"][0][0],
+                            "rolling_radius_metres": rubber["outer_radius"]}
+            require(max(abs((hi[k] - lo[k]) - (rubber["bounds"][1][k] - rubber["bounds"][0][k])) for k in range(3)) < 1e-8,
+                    "Wheel detail protrudes outside the reviewed tyre envelope")
+    require(len(common_parents) == 1 and set(wheels) == set(AXLES), "Physical dimension frame or axle set changed")
+    lo, hi = extent(all_points)
+    dimensions = {key: hi[k] - lo[k] for k, key in enumerate(("width", "length", "height"))}
+    tracks = {name: abs(wheels[left]["center_metres"][0] - wheels[right]["center_metres"][0])
+              for name, left, right in (("front", "wheel_fl", "wheel_fr"), ("rear", "wheel_rl", "wheel_rr"))}
+    wheelbases = {side: abs(wheels[rear]["center_metres"][1] - wheels[front]["center_metres"][1])
+                  for side, front, rear in (("left", "wheel_fl", "wheel_rl"), ("right", "wheel_fr", "wheel_rr"))}
+    def bounded(key, value):
+        low, high = PHYSICAL_ENVELOPES[kind][key]
+        require(low <= value <= high, "Actual " + kind + " " + key + " outside reviewed physical range: " + str(value))
+    for key, value in dimensions.items():
+        bounded(key, value)
+    for wheel in wheels.values():
+        bounded("tyre_width", wheel["tyre_width_metres"])
+    for value in tracks.values():
+        bounded("track", value)
+    for value in wheelbases.values():
+        bounded("wheelbase", value)
+    return stable_measurement({"scope": "actual FBX vertices and original translations before Unity runtime fitting",
+        "axes": "X width, Y longitudinal, Z up; metres", "bounds_metres": (lo, hi),
+        "dimensions_metres": dimensions, "wheel_centers_and_tyres": wheels,
+        "track_width_metres": tracks, "wheelbase_metres": wheelbases,
+        "reviewed_ranges_metres": PHYSICAL_ENVELOPES[kind]})
+
+
 def source_orientation_audit(old, current, refiner):
     """Match untouched UV corners, then compare actual face winding in 3D.
 
@@ -270,7 +416,7 @@ def authored_glazing_record(body,window,kind,refiner):
         require(valid,'Missing pillar edge')
         return max(valid,key=lambda p:p[0])[1]
     a_gaps=[];rear_gaps=[];head_rails=[]
-    roof_half={'hatchback':.67,'suv':.72,'pickup':.765}[kind]
+    roof_half={'hatchback':.700,'suv':.785,'pickup':.830}[kind]
     roof_points=[p for p in body_v if abs(abs(p[0])-roof_half)<1e-6]
     require(roof_points,'Missing physical roof edge')
     roof_z=max(p[2] for p in roof_points)
@@ -363,6 +509,7 @@ def record_vehicle(name, original, candidate, refiner):
     current_nodes = {g.props[1].value.split("\0", 1)[0]: g for g in current.one("Objects").find("Geometry")}
     require(original_nodes.keys() == current_nodes.keys(), "Geometry identities changed")
     models, parents, palettes = model_links(old)
+    kind = KINDS[name]
     geometry = {}
     for label, source in original_nodes.items():
         asset = current_nodes[label]
@@ -378,13 +525,10 @@ def record_vehicle(name, original, candidate, refiner):
                  "material_ids": palettes[model_id], "source": source_quality, "asset": asset_quality,
                  "numeric_sha256_1e8": numeric_digest(asset, refiner),"nonshading_geometry_sha256":nonshading_geometry_digest(asset,refiner)}
         if "_wheel_" in label:
-            source_rubber, asset_rubber = rubber_record(source, refiner), rubber_record(asset, refiner)
-            require(source_rubber == asset_rubber, "Tyre envelope, tread points or UVs changed: " + label)
+            entry.update(reviewed_rubber_record(source, asset, kind, label, refiner))
             require(asset_quality["triangles"] <= source_quality["triangles"], "Wheel geometry budget increased")
-            entry["original_rubber"] = source_rubber
             entry["orientation_audit"] = source_orientation_audit(source, asset, refiner)
         elif label.endswith("_windows"):
-            kind={"1990s-hatchback":"hatchback","1990s-suv":"suv","1990s-pickup-truck":"pickup"}[name]
             body=next(node for key,node in current_nodes.items() if key.endswith("_body"))
             entry["authored_glazing"]=authored_glazing_record(body,asset,kind,refiner)
         elif label.endswith("_body"):
@@ -396,18 +540,21 @@ def record_vehicle(name, original, candidate, refiner):
         geometry[label] = entry
     before = sum(g["source"]["triangles"] for g in geometry.values())
     after = sum(g["asset"]["triangles"] for g in geometry.values())
-    require(before == ORIGINALS[name][1] and after <= before, "Vehicle triangle budget increased")
+    require(before == ORIGINALS[name][1] and after <= before and after <= CURRENT_TRIANGLE_CEILINGS[name],
+            "Vehicle triangle budget increased beyond original or current shipped ceiling")
     for axle in AXLES:
         require(sum(label.endswith("_" + axle) for label in geometry) == 1, "Missing/duplicate axle")
     return {"source_sha256": ORIGINALS[name][0], "asset_sha256": sha(candidate),
             "asset_bytes": len(candidate),
             "source_triangles": before, "asset_triangles": after,
+            "current_shipped_triangle_ceiling": CURRENT_TRIANGLE_CEILINGS[name],
+            "physical_dimensions": physical_dimensions_record(current, kind, refiner),
             "source_metadata_sha256": old_metadata, "geometry": geometry}
 
 
 def build_manifest(source_dir, asset_dir, generator_path):
     refiner = load_refiner(generator_path)
-    return {"schema_version": 1, "geometry_revision": 6, "shading_revision":1, "original_revision": ORIGINAL_REVISION,
+    return {"schema_version": 1, "geometry_revision": GEOMETRY_REVISION, "shading_revision":1, "original_revision": ORIGINAL_REVISION,
             "generator": {"path": str(GENERATOR_PATH), "sha256": sha(generator_path.read_bytes())},
             "numeric_quantization": 1e-8,
             "vehicles": {name: record_vehicle(name, (source_dir/(name+".fbx")).read_bytes(),
@@ -416,7 +563,7 @@ def build_manifest(source_dir, asset_dir, generator_path):
 
 
 def verify_manifest(manifest, asset_dir, generator_path):
-    require(manifest["schema_version"] == 1 and manifest["geometry_revision"] == 6 and manifest.get("shading_revision")==1, "Unsupported geometry/shading manifest")
+    require(manifest["schema_version"] == 1 and manifest["geometry_revision"] == GEOMETRY_REVISION and manifest.get("shading_revision")==1, "Unsupported geometry/shading manifest")
     require(manifest["original_revision"] == ORIGINAL_REVISION, "Source revision changed")
     require(set(manifest["vehicles"]) == set(ORIGINALS), "Unexpected revised vehicle set")
     require(manifest["generator"]["path"] == str(GENERATOR_PATH), "Unexpected generator path")
@@ -425,6 +572,9 @@ def verify_manifest(manifest, asset_dir, generator_path):
     checked = []
     for name, expected in manifest["vehicles"].items():
         require(expected["source_sha256"] == ORIGINALS[name][0], "Source identity changed")
+        require(expected["source_triangles"] == ORIGINALS[name][1], "Original triangle count changed")
+        require(expected["current_shipped_triangle_ceiling"] == CURRENT_TRIANGLE_CEILINGS[name], "Current mesh budget changed")
+        kind = KINDS[name]
         raw = (asset_dir/(name+".fbx")).read_bytes()
         require(len(raw) == expected["asset_bytes"] and sha(raw) == expected["asset_sha256"],
                 "Reviewed asset size or hash changed: " + name)
@@ -454,18 +604,23 @@ def verify_manifest(manifest, asset_dir, generator_path):
                 audit=contract["smooth_hull_normal_audit"]
                 require(audit["source_smooth_corners_compared"]>1000 and audit["new_breaks_over_one_degree"]==0,"Reviewed source-smooth normal continuity failed")
             if "authored_glazing" in contract:
-                kind={"1990s-hatchback":"hatchback","1990s-suv":"suv","1990s-pickup-truck":"pickup"}[name]
                 body=next(node for key,node in actual.items() if key.endswith("_body"))
                 require(authored_glazing_record(body,g,kind,refiner)==contract["authored_glazing"],"Actual aperture/pillar geometry changed")
             if "actual_cab_bed_gap" in contract:
                 require(actual_pickup_gap_record(g,refiner)==contract["actual_cab_bed_gap"],"Actual cab/bed air gap changed")
-            if "original_rubber" in contract:
-                require(rubber_record(g, refiner) == contract["original_rubber"], "Original tyre profile/UV contract changed")
+            if "_wheel_" in label:
+                verify_reviewed_rubber(g, contract, kind, label, refiner)
                 require(measured["triangles"] <= contract["source"]["triangles"], "Wheel triangle budget increased")
             total += measured["triangles"]
-        require(total == expected["asset_triangles"] and total <= ORIGINALS[name][1], "Whole-vehicle triangle budget exceeded")
+        require(total == expected["asset_triangles"] and total <= ORIGINALS[name][1] and total <= CURRENT_TRIANGLE_CEILINGS[name],
+                "Whole-vehicle triangle budget exceeded")
+        dimensions = physical_dimensions_record(fbx, kind, refiner)
+        require(dimensions == expected["physical_dimensions"], "Actual vehicle/tyre/track dimensions changed")
         checked.append({"vehicle": name, "triangles": total, "original_triangles": ORIGINALS[name][1],
-                        "geometry_nodes": len(actual), "original_axles_preserved": True})
+                        "current_shipped_triangle_ceiling": CURRENT_TRIANGLE_CEILINGS[name],
+                        "geometry_nodes": len(actual), "original_axles_preserved": True,
+                        "physical_dimensions_metres": dimensions["dimensions_metres"],
+                        "track_width_metres": dimensions["track_width_metres"]})
     return checked
 
 

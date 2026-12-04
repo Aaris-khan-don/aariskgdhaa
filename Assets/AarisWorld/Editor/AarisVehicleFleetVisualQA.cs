@@ -40,11 +40,25 @@ namespace Aaris.MapReview.Editor
         static readonly string[] ActiveViewNames = { "active-front", "active-brake", "active-reverse" };
         static bool activeLampLayout;
         static bool scaleViews;
+        static bool carsOnly;
+        static bool heroViews;
         static string diagnosticMaterial, diagnosticSurface;
-        static int ExpectedImages => (activeLampLayout ? 57 : 45) + (scaleViews ? 6 : 0);
-        static int ViewCount(Subject s) => ViewNames.Length +
-            (scaleViews ? (s.id == "Bike" ? 2 : 1) : 0) +
-            (activeLampLayout && s.id != "Bike" ? ActiveViewNames.Length : 0);
+        // The optional car scope omits the final Bike entry; the default fleet is unchanged.
+        static int ExpectedSubjects => carsOnly ? SubjectIds.Length - 1 : SubjectIds.Length;
+        static int ExpectedImages
+        {
+            get
+            {
+                int images = 0;
+                for (int i = 0; i < ExpectedSubjects; i++) images += ViewCount(SubjectIds[i]);
+                return images;
+            }
+        }
+        static int ViewCount(Subject s) => ViewCount(s.id);
+        static int ViewCount(string id) => ViewNames.Length +
+            (scaleViews ? (id == "Bike" ? 2 : 1) : 0) +
+            (heroViews && id != "Bike" ? 1 : 0) +
+            (activeLampLayout && id != "Bike" ? ActiveViewNames.Length : 0);
         static string ViewName(Subject s, int index)
         {
             if (index < ViewNames.Length) return ViewNames[index];
@@ -53,6 +67,11 @@ namespace Aaris.MapReview.Editor
             {
                 if (index == 0) return "player-scale";
                 if (s.id == "Bike") return "engine";
+                index--;
+            }
+            if (heroViews && s.id != "Bike")
+            {
+                if (index == 0) return "hero";
                 index--;
             }
             return ActiveViewNames[index];
@@ -96,7 +115,8 @@ namespace Aaris.MapReview.Editor
             public bool productionContactBatchCaptured;
             public int runtimeErrorCount, runtimeExceptionCount, runtimeAssertCount;
             public bool stagedEditorCapture = true;
-            public bool forcedActiveLampLayout;
+            public bool forcedActiveLampLayout, carsOnly, heroViews;
+            public int expectedSubjects, expectedImages;
             public int completedImages, completedSubjects, editorUpdates;
             public int qualityAntiAliasingBefore, qualityAntiAliasingInitialized, qualityAntiAliasingRestored;
             public bool qualityLODCrossFadeBefore, qualityLODCrossFadeInitialized, qualityLODCrossFadeRestored;
@@ -165,7 +185,19 @@ namespace Aaris.MapReview.Editor
             public bool forcedActiveLensLayout;
             public string forcedLampMaterial, forcedLampSurface;
             public int foregroundPixels, magentaPixels;
+            public float fieldOfView;
             public Vector3 eye, target;
+            public CaptureState capture;
+        }
+        [Serializable] sealed class CaptureState
+        {
+            public string request = "UniversalRenderPipeline.SingleCameraRequest";
+            public int cameraCullingMask, cameraScene, activeScene, subjectScene, floorScene, floorLayer;
+            public bool cullingParametersAvailable, floorLayerInCameraMask, floorBoundsInFrustum, subjectBoundsInFrustum;
+            public uint effectiveCullingMask, floorRenderingLayerMask;
+            public string cullingOptions, floorShader, liveRenderer, depthPriming;
+            public bool floorActive, floorEnabled, floorForcedOff, floorShaderSupported, sameStudioRenderer;
+            public int floorRenderQueue, visibleSubjectRenderers, cameraLayerIncludedSubjectRenderers;
         }
         static object Get(object target, string name) => target.GetType().GetField(name, All).GetValue(target);
         static void Set(object target, string name, object value) => target.GetType().GetField(name, All).SetValue(target, value);
@@ -565,6 +597,7 @@ namespace Aaris.MapReview.Editor
             {
                 string name = ViewName(s, view);
                 if (name == "player-scale") { WritePlayerScale(root, s, b); return; }
+                if (name == "hero") { WriteHero(root, s, b); return; }
                 if (name == "engine")
                 {
                     WriteShot(root, s, name, new Vector3(0f, .59f, -.15f),
@@ -591,6 +624,42 @@ namespace Aaris.MapReview.Editor
             if (view == 7) { WriteShot(root, s, "headlight", LampTarget(root, "frontLamps", b, true), new Vector3(-.4f, .12f, 1), s.id == "Bike" ? 1.1f : 1.5f); return; }
             Need(view == 8, "Invalid view index");
             WriteShot(root, s, "taillight", LampTarget(root, "rearLamps", b, false), new Vector3(-.4f, .12f, -1), s.id == "Bike" ? 1.1f : 1.5f);
+        }
+        static void WriteHero(GameObject root, Subject s, Bounds b)
+        {
+            Need(s.id != "Bike" && (scalePlayer == null || !scalePlayer.gameObject.activeInHierarchy),
+                "Hero capture requires one car without the player reference");
+            float previousFieldOfView = camera.fieldOfView;
+            bool previousOrthographic = camera.orthographic;
+            try
+            {
+                camera.orthographic = false; camera.fieldOfView = 32f;
+                Vector3 target = b.center, azimuth = new Vector3(-1f, 0f, 1.55f).normalized;
+                Vector3 eye = default;
+                float distance = Mathf.Max(b.size.x, b.size.z);
+                bool framed = false;
+                // Fixed road-level eye and light; fit all eight full-car bounds
+                // corners inside 8% horizontal / 10% vertical image margins.
+                for (int attempt = 0; attempt < 24 && !framed; attempt++)
+                {
+                    eye = target + azimuth * distance; eye.y = 1.10f;
+                    camera.transform.position = eye; camera.transform.LookAt(target);
+                    framed = true;
+                    for (int corner = 0; corner < 8; corner++)
+                    {
+                        Vector3 point = new Vector3((corner & 1) == 0 ? b.min.x : b.max.x,
+                            (corner & 2) == 0 ? b.min.y : b.max.y, (corner & 4) == 0 ? b.min.z : b.max.z);
+                        Vector3 viewport = camera.WorldToViewportPoint(point);
+                        if (viewport.z <= camera.nearClipPlane || viewport.x < .08f || viewport.x > .92f ||
+                            viewport.y < .10f || viewport.y > .90f) { framed = false; break; }
+                    }
+                    if (!framed) distance *= 1.06f;
+                }
+                Need(framed, "Could not frame the complete hero car: " + s.id);
+                Vector3 offset = eye - target;
+                WriteShot(root, s, "hero", target, offset, offset.magnitude);
+            }
+            finally { camera.fieldOfView = previousFieldOfView; camera.orthographic = previousOrthographic; }
         }
         static void BuildPlayerScaleReference()
         {
@@ -776,11 +845,57 @@ namespace Aaris.MapReview.Editor
                 }
             }
         }
+        static CaptureState InspectCaptureState(GameObject root)
+        {
+            Renderer receiver = floor.GetComponent<Renderer>();
+            var planes = GeometryUtility.CalculateFrustumPlanes(camera);
+            ScriptableRenderer live = camera.GetUniversalAdditionalCameraData().scriptableRenderer;
+            var state = new CaptureState
+            {
+                cameraCullingMask = camera.cullingMask, cameraScene = camera.gameObject.scene.handle,
+                activeScene = SceneManager.GetActiveScene().handle, subjectScene = root.scene.handle,
+                floorScene = floor.scene.handle, floorLayer = floor.layer,
+                floorLayerInCameraMask = (camera.cullingMask & (1 << floor.layer)) != 0,
+                floorBoundsInFrustum = GeometryUtility.TestPlanesAABB(planes, receiver.bounds),
+                subjectBoundsInFrustum = GeometryUtility.TestPlanesAABB(planes, BoundsOf(root)),
+                floorActive = floor.activeInHierarchy, floorEnabled = receiver.enabled,
+                floorForcedOff = receiver.forceRenderingOff, floorRenderingLayerMask = receiver.renderingLayerMask,
+                floorShader = floorMaterial.shader == null ? "missing" : floorMaterial.shader.name,
+                floorShaderSupported = floorMaterial.shader != null && floorMaterial.shader.isSupported,
+                floorRenderQueue = floorMaterial.renderQueue,
+                liveRenderer = live == null ? "missing" : live.GetType().FullName,
+                sameStudioRenderer = ReferenceEquals(live, studioRenderer),
+                depthPriming = live is UniversalRenderer universal ? universal.depthPrimingMode.ToString() : "not UniversalRenderer"
+            };
+            state.cullingParametersAvailable = camera.TryGetCullingParameters(out var culling);
+            if (state.cullingParametersAvailable)
+            {
+                state.effectiveCullingMask = culling.cullingMask;
+                state.cullingOptions = culling.cullingOptions.ToString();
+            }
+            foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!Visible(renderer)) continue;
+                state.visibleSubjectRenderers++;
+                if ((camera.cullingMask & (1 << renderer.gameObject.layer)) != 0)
+                    state.cameraLayerIncludedSubjectRenderers++;
+            }
+            return state;
+        }
+        static void RenderStudio(RenderTexture destination)
+        {
+            // URP's synchronous off-loop request completes before CPU readback.
+            // Keep the same camera, render target, lighting and production materials.
+            var request = new UniversalRenderPipeline.SingleCameraRequest { destination = destination };
+            Need(RenderPipeline.SupportsRenderRequest(camera, request), "URP single-camera render requests are unavailable");
+            RenderPipeline.SubmitRenderRequest(camera, request);
+        }
         static void WriteShot(GameObject root, Subject s, string view, Vector3 target, Vector3 direction, float distance, bool low = false)
         {
             camera.transform.position = target + direction.normalized * distance;
             if (low) camera.transform.position = new Vector3(camera.transform.position.x, .16f, camera.transform.position.z);
             camera.transform.LookAt(target); var shot = new Shot { view = view, file = s.id.ToLowerInvariant() + "_" + view + ".png", eye = camera.transform.position, target = target,
+                fieldOfView = camera.fieldOfView,
                 forcedActiveLensLayout = diagnosticMaterial != null, forcedLampMaterial = diagnosticMaterial, forcedLampSurface = diagnosticSurface };
             var rt = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32);
             RenderTexture old = RenderTexture.active; var output = new Texture2D(Width, Height, TextureFormat.RGB24, false);
@@ -790,14 +905,16 @@ namespace Aaris.MapReview.Editor
             try
             {
                 camera.targetTexture = rt;
+                shot.capture = InspectCaptureState(root);
+                Debug.Log("AARIS_FLEET_CAPTURE_STATE " + s.id + "/" + view + " " + JsonUtility.ToJson(shot.capture));
                 for (int i = 0; i < renderers.Length; i++) renderers[i].forceRenderingOff = true;
                 ReportProgress("render-background");
-                camera.Render(); RenderTexture.active = rt;
+                RenderStudio(rt); RenderTexture.active = rt;
                 ReportProgress("readback-background");
                 output.ReadPixels(new Rect(0, 0, Width, Height), 0, 0); output.Apply(); Color32[] background = output.GetPixels32();
                 for (int i = 0; i < renderers.Length; i++) renderers[i].forceRenderingOff = wasForcedOff[i];
-                ReportProgress("render-subject-warmup"); camera.Render();
-                ReportProgress("render-subject-final"); camera.Render(); RenderTexture.active = rt;
+                ReportProgress("render-subject-warmup"); RenderStudio(rt);
+                ReportProgress("render-subject-final"); RenderStudio(rt); RenderTexture.active = rt;
                 ReportProgress("readback-subject");
                 output.ReadPixels(new Rect(0, 0, Width, Height), 0, 0); output.Apply(); Color32[] pixels = output.GetPixels32();
                 for (int i = 0; i < pixels.Length; i++)
@@ -879,7 +996,7 @@ namespace Aaris.MapReview.Editor
             {
                 if (phase == Phase.Build)
                 {
-                    if (subjectIndex == SubjectIds.Length) { Finish(); return; }
+                    if (subjectIndex == ExpectedSubjects) { Finish(); return; }
                     currentSubject = new Subject { id = SubjectIds[subjectIndex], paintVariant = PaintVariants[subjectIndex] };
                     evidence.subjects.Add(currentSubject); viewIndex = 0;
                     currentSubject.pointId = PaintPoint(currentSubject.id, currentSubject.paintVariant);
@@ -975,7 +1092,7 @@ namespace Aaris.MapReview.Editor
                     RenderSettings.skybox == saved.skybox && RenderSettings.sun == (saved.sun != null ? saved.sun : null);
             }, "Global settings restore");
             if (!evidence.settingsRestored) evidence.errors.Add("Studio global settings were not restored");
-            if (evidence.completedImages != ExpectedImages || evidence.completedSubjects != 5 || evidence.subjects.Count != 5)
+            if (evidence.completedImages != ExpectedImages || evidence.completedSubjects != ExpectedSubjects || evidence.subjects.Count != ExpectedSubjects)
                 evidence.errors.Add("Incomplete fleet: subjects=" + evidence.completedSubjects + " images=" + evidence.completedImages);
             if (evidence.runtimeErrorCount > 0) evidence.errors.Add("Native Unity Error/Exception/Assert logs=" + evidence.runtimeErrorCount);
             int exit = 1;
@@ -993,7 +1110,7 @@ namespace Aaris.MapReview.Editor
                 try { Save(); } catch (Exception finalSaveError) { Debug.LogError("Could not save failure evidence: " + finalSaveError); }
             }
             finally { Application.logMessageReceived -= CaptureLog; }
-            if (exit == 0) Debug.Log("AARIS_FLEET_NATIVE_QA_PASS subjects=5 images=" + ExpectedImages + " runtimeErrors=0");
+            if (exit == 0) Debug.Log("AARIS_FLEET_NATIVE_QA_PASS subjects=" + ExpectedSubjects + " images=" + ExpectedImages + " runtimeErrors=0");
             else Debug.LogError("AARIS_FLEET_NATIVE_QA_FAIL images=" + evidence.completedImages + " runtimeErrors=" + evidence.runtimeErrorCount);
             EditorApplication.Exit(exit);
         }
@@ -1010,8 +1127,17 @@ namespace Aaris.MapReview.Editor
             saved = new SavedSettings(); progress = new Progress { started = EditorApplication.timeSinceStartup };
             activeLampLayout = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_ACTIVE_LAMPS") == "1";
             scaleViews = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_SCALE") == "1";
+            carsOnly = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_CARS_ONLY") == "1";
+            heroViews = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_HERO") == "1";
+            Need(SubjectIds[SubjectIds.Length - 1] == "Bike", "The optional car scope requires Bike to be the final fleet entry");
             evidence.forcedActiveLampLayout = activeLampLayout;
+            evidence.carsOnly = carsOnly;
+            evidence.heroViews = heroViews;
+            evidence.expectedSubjects = ExpectedSubjects; evidence.expectedImages = ExpectedImages;
+            evidence.scope += carsOnly ? " Cars-only capture: Hatchback, SUV, GT and Utility; Bike is excluded." :
+                " Default fleet capture includes Hatchback, SUV, GT, Utility and Bike.";
             if (scaleViews) evidence.scope += " Scale views use the production player model in its authored pose at the game's configured standing height.";
+            if (heroViews) evidence.scope += " Extra car hero views use a 1.10m camera height and 32-degree vertical field of view with full-car framing margins; production assets and fixed studio lighting are unchanged.";
             if (activeLampLayout) evidence.scope += " Extra car views show forced active lens layout, not driving physics: production headlampOn/brakeLamp materials and reverse-lens renderer, restored after each view.";
             evidence.qualityAntiAliasingBefore = saved.antiAliasing; evidence.qualityLODCrossFadeBefore = saved.lodCrossFade;
             subjectIndex = 0; viewIndex = 0; phase = Phase.Build; running = true;

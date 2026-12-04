@@ -280,6 +280,23 @@ half AarisAutomotivePaintMask(float2 uv, half4 metallicSample)
     return 0.0h;
 }
 
+// Only verified mode-2 optical coverage calls this response. The source
+// atlases contain pale coral tail lenses, not ruby red. Red dominance plus
+// a small green/blue separation selects those lenses; amber and clear/blue
+// optics remain untouched. Classify the original atlas colour before any paint
+// override; retain the red-channel texture variation in the final response.
+half3 AarisAutomotiveRubyLens(half3 lensBase, half3 authoredColor, half lensMask)
+{
+    half redScale = max(authoredColor.r, 0.01h);
+    half redDominance = (authoredColor.r - max(authoredColor.g, authoredColor.b)) / redScale;
+    half amberSeparation = max(authoredColor.g - authoredColor.b, 0.0h) / redScale;
+    half rubyCoverage = smoothstep(0.42h, 0.62h, redDominance)
+        * (1.0h - smoothstep(0.12h, 0.16h, amberSeparation))
+        * saturate(lensMask);
+    half3 ruby = lensBase.r * half3(0.90h, 0.024h, 0.035h);
+    return lerp(lensBase, ruby, rubyCoverage);
+}
+
 inline void InitializeAarisAutomotiveSurfaceData(float2 uv, out SurfaceData outSurfaceData,
     out half paintMask, out half lensMask)
 {
@@ -336,7 +353,7 @@ inline void InitializeAarisAutomotiveSurfaceData(float2 uv, out SurfaceData outS
     if (_AarisPaintMaskMode >= 1.5h && _AarisPaintMaskMode < 2.5h)
     {
         lensMask = saturate(specGloss.b) * (1.0h - paintMask);
-        half3 lensBase = outSurfaceData.albedo;
+        half3 lensBase = AarisAutomotiveRubyLens(outSurfaceData.albedo, albedoAlpha.rgb, lensMask);
         half lensLuma = dot(lensBase, half3(0.2126h, 0.7152h, 0.0722h));
         half chroma = max(lensBase.r, max(lensBase.g, lensBase.b))
             - min(lensBase.r, min(lensBase.g, lensBase.b));

@@ -13,11 +13,30 @@ ROOT = Path(__file__).resolve().parents[2]
 WORLD = (ROOT / "Assets/AarisWorld/Scripts/AarisVehicleWorld.cs").read_text()
 MOTOR = (ROOT / "Assets/AarisWorld/Scripts/AarisVehicleMotor.cs").read_text()
 CATALOG = json.loads((ROOT / "Assets/Resources/AarisVehicles/vehicle_catalog.json").read_text())
+LAYOUT = json.loads((ROOT / "Docs/MAP_LAYOUT.json").read_text())
+CANDIDATES = json.loads((ROOT / "Assets/Resources/AarisVehicles/vehicle_candidates.json").read_text())
 
 DIMENSIONS = {
-    "Hatchback": (1.81, 3.90), "SUV": (2.10, 4.80),
-    "GT": (2.08, 4.48), "Utility": (2.10, 5.42),
+    "Hatchback": (2.02, 4.28), "SUV": (2.15, 4.80),
+    "GT": (2.08, 4.48), "Utility": (2.15, 5.42),
 }
+
+
+def parking_building_gap(point, half_width, half_length, building):
+    """Independent separating-axis gap: oriented parking box vs map AABB."""
+    angle = math.radians(point["yaw"])
+    right = (math.cos(angle), -math.sin(angle))
+    forward = (math.sin(angle), math.cos(angle))
+    x0, z0, x1, z1 = building["aabb_xz_m"]
+    delta = ((x0 + x1) / 2 - point["x"], (z0 + z1) / 2 - point["z"])
+    building_half = ((x1 - x0) / 2, (z1 - z0) / 2)
+    gaps = []
+    for axis in ((1., 0.), (0., 1.), right, forward):
+        building_radius = sum(h * abs(a) for h, a in zip(building_half, axis))
+        vehicle_radius = (half_width * abs(sum(a * b for a, b in zip(axis, right))) +
+                          half_length * abs(sum(a * b for a, b in zip(axis, forward))))
+        gaps.append(abs(sum(a * b for a, b in zip(delta, axis))) - building_radius - vehicle_radius)
+    return max(gaps)
 
 
 class RealMetreVehicleFit(unittest.TestCase):
@@ -31,11 +50,13 @@ class RealMetreVehicleFit(unittest.TestCase):
             self.assertGreater(width, 1.60)
             self.assertGreater(length, 3.35)
             # Per-class road-clearance overlap follows these proportions.
-            self.assertLess(width, 2.25)
+            self.assertLessEqual(width, 2.15)
             self.assertLess(length, 5.50)
             # The saved playable avatar measures 1.78 metres tall.
+            # A 2.15 m wide SUV/pickup envelope is 1.208 avatar heights;
+            # the former 1.18 ratio silently imposed the old 2.10 m cap.
             self.assertGreater(width / 1.78, .90)
-            self.assertLess(width / 1.78, 1.18)
+            self.assertLess(width / 1.78, 1.21)
             self.assertLess(width / length, .60)
         self.assertLess(DIMENSIONS["Hatchback"][1], DIMENSIONS["GT"][1])
         self.assertGreater(DIMENSIONS["Utility"][1], DIMENSIONS["GT"][1])
@@ -73,7 +94,7 @@ class RealMetreVehicleFit(unittest.TestCase):
         for token in (
             'record.type.authoredModelResource == "AarisVehicles/PremiumRoadGT/AarisRoadGT"',
             "TryGetVisualBoundsLocal(root.transform, mesh.transform, out Bounds gtShell)",
-            "float fit = Mathf.Clamp(widthMetres * .97f /",
+            "float fit = Mathf.Clamp(widthMetres /",
             "Mathf.Max(.01f, gtShell.size.x), 1f, 1.18f)",
             "Vector3 gtBodyScale = mesh.transform.localScale;",
             "mesh.transform.localScale = new Vector3(gtBodyScale.x * fit, gtBodyScale.y, gtBodyScale.z);",
@@ -204,6 +225,26 @@ class RealMetreVehicleFit(unittest.TestCase):
             self.assertLess(half_w * 2, 2.55)
             self.assertLess(half_l * 2, 6.0)
         self.assertGreater(DIMENSIONS["Utility"][1], DIMENSIONS["SUV"][1])
+
+    def test_authored_parking_envelopes_still_clear_map_buildings(self):
+        # The historical 4.7 m check is a minimum, not a fixed parking length.
+        # Long vehicles already expand it through the production resolver.
+        # Audit actual node positions/yaws against authored building bounds;
+        # live terrain, later streamed solids and corner support remain the
+        # responsibility of TryResolve's unchanged native physics checks.
+        points = CANDIDATES["candidates"]
+        self.assertEqual(len(points), 78)
+        self.assertEqual(sum(p["kind"] == "hub" for p in points), 45)
+        self.assertEqual(sum(p["kind"] == "roadside" for p in points), 33)
+        self.assertIn("TargetVehicles = 44", WORLD)
+        for name, (width, length) in DIMENSIONS.items():
+            half_width = max(1.14, width * .55)
+            half_length = max(2.35, length * .55)
+            for point in points:
+                gap = min(parking_building_gap(point, half_width, half_length, building)
+                          for building in LAYOUT["buildings"])
+                self.assertGreater(gap, 0.,
+                    f"{name} clearance probe overlaps an authored building at {point['id']}")
 
 
 if __name__ == "__main__":

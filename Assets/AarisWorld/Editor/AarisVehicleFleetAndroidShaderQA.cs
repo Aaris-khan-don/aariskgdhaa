@@ -26,6 +26,7 @@ namespace Aaris.MapReview.Editor
         static readonly Type Fixture = typeof(AarisVehicleFleetVisualQA);
         static readonly ShaderCompilerPlatform[] Platforms = { ShaderCompilerPlatform.GLES3x, ShaderCompilerPlatform.Vulkan };
         static readonly Dictionary<Shader, Forward> forwards = new Dictionary<Shader, Forward>();
+        static readonly Dictionary<Shader, List<Forward>> glazingDepths = new Dictionary<Shader, List<Forward>>();
         static readonly Dictionary<string, Request> requests = new Dictionary<string, Request>(StringComparer.Ordinal);
         static readonly HashSet<string> automotiveSubjects = new HashSet<string>(StringComparer.Ordinal);
         static readonly HashSet<string> glazingSubjects = new HashSet<string>(StringComparer.Ordinal);
@@ -38,8 +39,8 @@ namespace Aaris.MapReview.Editor
             public string target = "Android";
             public string editorGraphicsAPI;
             public string srpBatcherScope = "Native current-Editor shader/subshader layout compatibility using Unity Shader Inspector semantics. This is not Android driver, renderer/property-block batching, draw-count, or performance evidence.";
-            public string scope = "Native shader-only cross-compilation of production fleet forward-pass material variants, including cached car lamp on/off materials, and declared instancing/linear-fog exercises. No Android player build, stripping verification, device rendering, or performance measurement.";
-            public string opticalCoverageScope = "Real enabled/active car renderer bindings must include glazing. Every automotive paint binding must have finite positive effective normal-variance AA. Per-platform counts identify successful combined forward programs for the named glazing derivative path and automotive/lens keyword branches; they are compilation evidence, not Android pixel execution, derivative-quality measurements, or disassembly. Vendor lens mode2 is a runtime uniform/texture branch within the automotive+metallic-map program. Stock URP GT clear lenses are compiled as collected materials but do not acquire the custom automotive AA. Global lighting/shadow/Forward+ combinations, non-forward passes, player stripping and device drivers are outside this fixture.";
+            public string scope = "Native shader-only cross-compilation of production fleet forward-pass material variants, including cached car lamp on/off materials and declared instancing/linear-fog exercises, plus the opaque car glazing DepthOnly and DepthNormalsOnly programs. No Android player build, stripping verification, device rendering, or performance measurement.";
+            public string opticalCoverageScope = "Real enabled/active car renderer bindings must include glazing. Every automotive paint binding must have finite positive effective normal-variance AA. Per-platform counts identify successful combined forward programs for the named glazing derivative path and automotive/lens keyword branches; they are compilation evidence, not Android pixel execution, derivative-quality measurements, or disassembly. Vendor lens mode2 is a runtime uniform/texture branch within the automotive+metallic-map program. Stock URP GT clear lenses are compiled as collected materials but do not acquire the custom automotive AA. Global lighting/shadow/Forward+ combinations, non-forward passes other than the named car glazing depth passes, player stripping and device drivers are outside this fixture.";
             public bool androidBuildSupport, requireAutomotive, androidShaderCompilationMeasured;
             public string[] configuredAndroidGraphicsAPIs;
             public int nativeErrorCount;
@@ -51,6 +52,9 @@ namespace Aaris.MapReview.Editor
             public List<PaintBinding> paintBindings = new List<PaintBinding>();
             public List<GlazingBinding> glazingBindings = new List<GlazingBinding>();
             public List<OpticalCoverage> opticalCoverage = new List<OpticalCoverage>();
+            public string glazingDepthScope = "Actual opaque car glazing bindings require enabled DepthOnly and DepthNormals passes. GLES3x/Vulkan compile plain and instanced depth programs plus both world-normal and octahedral-normal packing paths. This is compilation evidence; depth-priming visibility, raster depth agreement and driver execution require separate native captures.";
+            public List<Declaration> glazingDepthDeclarations = new List<Declaration>();
+            public List<GlazingDepthCoverage> glazingDepthCoverage = new List<GlazingDepthCoverage>();
             public List<ProgramResult> programs = new List<ProgramResult>();
         }
         [Serializable] sealed class Capability { public string platform, detail; public bool available; }
@@ -89,6 +93,9 @@ namespace Aaris.MapReview.Editor
             public string subject, renderer, material, shader;
             public int slot;
             public bool indexedTransmissionTintOverride, rendererTransmissionTintOverride;
+            public int renderQueue;
+            public string renderType;
+            public bool depthOnlyEnabled, depthNormalsEnabled;
             public Color effectiveTransmissionTint;
         }
         [Serializable] sealed class OpticalCoverage
@@ -97,9 +104,15 @@ namespace Aaris.MapReview.Editor
             public int glazingCombinedPrograms, automotiveCombinedPrograms, vendorAtlasLensCombinedPrograms;
             public bool glazingDerivativeBranchCompiled, automotiveDerivativeBranchCompiled, vendorLensBranchCompiled;
         }
+        [Serializable] sealed class GlazingDepthCoverage
+        {
+            public string platform;
+            public int depthOnlyPrograms, depthNormalsPrograms;
+            public bool instancedDepthOnly, instancedDepthNormals, plainNormalPacking, octahedralNormalPacking;
+        }
         [Serializable] sealed class ProgramResult
         {
-            public string shader, pass, platform, stage = "Vertex (combined vertex and fragment)", payload, sha256;
+            public string shader, pass, lightMode, platform, stage = "Vertex (combined vertex and fragment)", payload, sha256;
             public string[] keywords, origins;
             public bool nativeSuccess, passed;
             public int payloadBytes;
@@ -173,11 +186,68 @@ namespace Aaris.MapReview.Editor
             forwards.Add(shader, found); evidence.shaders.Add(found.declaration); return found;
         }
 
+        static List<Forward> GlazingDepthFor(Shader shader)
+        {
+            if (glazingDepths.TryGetValue(shader, out var existing)) return existing;
+            Need(shader.name == GlazingShader, "Depth companion is restricted to car glazing.");
+            var data = ShaderUtil.GetShaderData(shader);
+            Need(data.SubshaderCount > 0, "Glazing has no subshader.");
+            var subshader = data.GetSubshader(0);
+            var found = new List<Forward>();
+            foreach (string mode in new[] { "DepthOnly", "DepthNormalsOnly" })
+            {
+                Forward selected = null;
+                for (int i = 0; i < subshader.PassCount; i++)
+                {
+                    var pass = subshader.GetPass(i);
+                    if (pass.FindTagValue(new ShaderTagId("LightMode")).name != mode) continue;
+                    Need(selected == null, "Ambiguous glazing depth pass: " + mode);
+                    var id = new PassIdentifier(0, (uint)i);
+                    var declaration = new Declaration { shader = shader.name, assetPath = AssetDatabase.GetAssetPath(shader),
+                        subshader = 0, passIndex = i, pass = pass.Name, lightMode = mode,
+                        vertexStage = pass.HasShaderStage(ShaderType.Vertex), fragmentStage = pass.HasShaderStage(ShaderType.Fragment),
+                        declaredKeywords = Ordered(shader.keywordSpace.keywordNames),
+                        forwardKeywords = Ordered(ShaderUtil.GetPassKeywords(shader, id).Select(x => x.name)) };
+                    declaration.dependencyHash = AssetDatabase.GetAssetDependencyHash(declaration.assetPath).ToString();
+                    Need(declaration.vertexStage && declaration.fragmentStage, "Glazing depth pass lacks vertex/fragment stages: " + mode);
+                    selected = new Forward { shader = shader, pass = pass, declaration = declaration,
+                        keywords = new HashSet<string>(declaration.forwardKeywords, StringComparer.Ordinal) };
+                }
+                Need(selected != null, "Required glazing depth pass is missing: " + mode);
+                found.Add(selected); evidence.glazingDepthDeclarations.Add(selected.declaration);
+            }
+            glazingDepths.Add(shader, found);
+            return found;
+        }
+
+        static void CollectGlazingDepthRequests(Material material, string origin)
+        {
+            foreach (var depth in GlazingDepthFor(material.shader))
+            {
+                Need(material.GetShaderPassEnabled(depth.declaration.lightMode), "Production glazing depth pass is disabled: " + depth.declaration.lightMode);
+                var actual = material.enabledKeywords.Where(x => x.isValid).Select(x => x.name).Where(depth.keywords.Contains);
+                AddRequest(depth, actual, origin + ": depth material");
+                var exercised = new HashSet<string>(actual, StringComparer.Ordinal);
+                Need(material.enableInstancing && depth.keywords.Contains("INSTANCING_ON"),
+                    "Production glazing depth pass must retain declared instancing: " + depth.pass.Name);
+                exercised.Add("INSTANCING_ON");
+                AddRequest(depth, exercised, origin + ": instanced depth exercise");
+                if (depth.declaration.lightMode == "DepthNormalsOnly")
+                {
+                    Need(depth.keywords.Contains("_GBUFFER_NORMALS_OCT"), "Glazing depth normals lack URP packing variant.");
+                    exercised.Remove("_GBUFFER_NORMALS_OCT");
+                    AddRequest(depth, exercised, origin + ": world-normal packing exercise");
+                    exercised.Add("_GBUFFER_NORMALS_OCT");
+                    AddRequest(depth, exercised, origin + ": octahedral-normal packing exercise");
+                }
+            }
+        }
+
         static void AddRequest(Forward forward, IEnumerable<string> keywords, string origin)
         {
             string[] sorted = Ordered(keywords);
-            Need(sorted.All(forward.keywords.Contains), "Requested keyword missing from forward pass: " + origin);
-            string key = forward.shader.GetInstanceID() + "|" + string.Join(" ", sorted);
+            Need(sorted.All(forward.keywords.Contains), "Requested keyword missing from pass: " + origin);
+            string key = forward.shader.GetInstanceID() + "|" + forward.declaration.passIndex + "|" + string.Join(" ", sorted);
             if (!requests.TryGetValue(key, out var request))
             { request = new Request { forward = forward, keywords = sorted }; requests.Add(key, request); }
             if (!request.origins.Contains(origin)) request.origins.Add(origin);
@@ -227,11 +297,20 @@ namespace Aaris.MapReview.Editor
         {
             if (subject == "Bike" || material.shader.name != GlazingShader) return;
             Need(material.HasProperty("_TransmissionTint"), "Production glazing tint property is missing: " + subject);
+            string renderType = material.GetTag("RenderType", false);
+            bool depthOnlyEnabled = material.FindPass("DepthOnly") >= 0 && material.GetShaderPassEnabled("DepthOnly");
+            bool depthNormalsEnabled = material.FindPass("DepthNormals") >= 0 && material.GetShaderPassEnabled("DepthNormalsOnly");
+            Need(renderType == "Opaque" && material.renderQueue >= (int)RenderQueue.Geometry &&
+                material.renderQueue <= (int)RenderQueue.GeometryLast && !material.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT"),
+                "Production car glazing must render opaque: " + subject);
+            Need(depthOnlyEnabled && depthNormalsEnabled, "Production car glazing lacks an enabled depth companion: " + subject);
             MaterialPropertyBlock block = EffectiveBlock(renderer, slot, out bool indexedBlock);
             bool overrideTint = block.HasColor("_TransmissionTint");
             evidence.glazingBindings.Add(new GlazingBinding { subject = subject, renderer = renderer.name,
                 material = material.name, shader = material.shader.name, slot = slot, indexedTransmissionTintOverride = indexedBlock && overrideTint,
                 rendererTransmissionTintOverride = !indexedBlock && overrideTint,
+                renderQueue = material.renderQueue, renderType = renderType,
+                depthOnlyEnabled = depthOnlyEnabled, depthNormalsEnabled = depthNormalsEnabled,
                 effectiveTransmissionTint = overrideTint ? block.GetColor("_TransmissionTint") : material.GetColor("_TransmissionTint") });
             glazingSubjects.Add(subject);
         }
@@ -253,6 +332,7 @@ namespace Aaris.MapReview.Editor
             evidence.materials.Add(state);
             Need(!enabled.Contains(Automotive) || actual.Contains(Automotive), "Automotive keyword is not in material's forward pass.");
             AddRequest(forward, actual, origin + ": material");
+            if (shader.name == GlazingShader) CollectGlazingDepthRequests(material, origin);
             var exercised = new HashSet<string>(actual, StringComparer.Ordinal);
             if (forward.keywords.Contains("FOG_LINEAR"))
             { exercised.Remove("FOG_EXP"); exercised.Remove("FOG_EXP2"); exercised.Add("FOG_LINEAR"); }
@@ -450,10 +530,11 @@ namespace Aaris.MapReview.Editor
         static void CompilePrograms()
         {
             Need(requests.Count > 0, "No material variants collected.");
-            foreach (var request in requests.Values.OrderBy(x => x.forward.shader.name, StringComparer.Ordinal).ThenBy(x => string.Join(" ", x.keywords), StringComparer.Ordinal))
+            foreach (var request in requests.Values.OrderBy(x => x.forward.shader.name, StringComparer.Ordinal).ThenBy(x => x.forward.declaration.passIndex).ThenBy(x => string.Join(" ", x.keywords), StringComparer.Ordinal))
             foreach (var platform in Platforms)
             {
                 var result = new ProgramResult { shader = request.forward.shader.name, pass = request.forward.pass.Name,
+                    lightMode = request.forward.declaration.lightMode,
                     platform = platform.ToString(), keywords = request.keywords, origins = request.origins.ToArray() };
                 evidence.programs.Add(result);
                 try
@@ -488,12 +569,34 @@ namespace Aaris.MapReview.Editor
                 var coverage = new OpticalCoverage { platform = name };
                 foreach (ProgramResult program in evidence.programs.Where(x => x.passed && x.platform == name))
                 {
-                    if (program.shader == GlazingShader) coverage.glazingCombinedPrograms++;
+                    if (program.shader == GlazingShader && program.lightMode == "UniversalForwardOnly")
+                        coverage.glazingCombinedPrograms++;
                     if (program.shader != AutomotiveShader || !program.keywords.Contains(Automotive) || program.keywords.Contains("DEBUG_DISPLAY")) continue;
                     coverage.automotiveCombinedPrograms++;
                     if (program.keywords.Contains("_METALLICSPECGLOSSMAP") && !program.keywords.Contains("_SPECULAR_SETUP"))
                         coverage.vendorAtlasLensCombinedPrograms++;
                 }
+                var depthCoverage = new GlazingDepthCoverage { platform = name };
+                foreach (ProgramResult program in evidence.programs.Where(x => x.passed && x.platform == name && x.shader == GlazingShader))
+                {
+                    if (program.lightMode == "DepthOnly")
+                    {
+                        depthCoverage.depthOnlyPrograms++;
+                        depthCoverage.instancedDepthOnly |= program.keywords.Contains("INSTANCING_ON");
+                    }
+                    else if (program.lightMode == "DepthNormalsOnly")
+                    {
+                        depthCoverage.depthNormalsPrograms++;
+                        depthCoverage.instancedDepthNormals |= program.keywords.Contains("INSTANCING_ON");
+                        depthCoverage.octahedralNormalPacking |= program.keywords.Contains("_GBUFFER_NORMALS_OCT");
+                        depthCoverage.plainNormalPacking |= !program.keywords.Contains("_GBUFFER_NORMALS_OCT");
+                    }
+                }
+                evidence.glazingDepthCoverage.Add(depthCoverage);
+                Need(depthCoverage.depthOnlyPrograms > 0 && depthCoverage.depthNormalsPrograms > 0 &&
+                    depthCoverage.instancedDepthOnly && depthCoverage.instancedDepthNormals &&
+                    depthCoverage.plainNormalPacking && depthCoverage.octahedralNormalPacking,
+                    "Required opaque glazing depth/normal program coverage is incomplete for " + name);
                 coverage.glazingDerivativeBranchCompiled = coverage.glazingCombinedPrograms > 0;
                 coverage.automotiveDerivativeBranchCompiled = coverage.automotiveCombinedPrograms > 0;
                 coverage.vendorLensBranchCompiled = coverage.vendorAtlasLensCombinedPrograms > 0;
@@ -512,7 +615,7 @@ namespace Aaris.MapReview.Editor
             directory = Path.GetFullPath(requested); Need(directory.StartsWith("/tmp/", StringComparison.Ordinal), "Output must stay under /tmp.");
             Need(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode &&
                 SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null, "Batch Editor with native graphics required for production material selection.");
-            Directory.CreateDirectory(directory); forwards.Clear(); requests.Clear(); automotiveSubjects.Clear(); glazingSubjects.Clear();
+            Directory.CreateDirectory(directory); forwards.Clear(); glazingDepths.Clear(); requests.Clear(); automotiveSubjects.Clear(); glazingSubjects.Clear();
             evidence = new Evidence { unity = Application.unityVersion, activeBuildTarget = EditorUserBuildSettings.activeBuildTarget.ToString(),
                 editorGraphicsAPI = SystemInfo.graphicsDeviceType.ToString(),
                 requireAutomotive = Environment.GetEnvironmentVariable("AARIS_FLEET_REQUIRE_AUTOMOTIVE") == "1" };

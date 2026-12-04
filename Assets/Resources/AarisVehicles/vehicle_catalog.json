@@ -14,8 +14,8 @@
       "suspensionScale": 0.97,
       "steeringScale": 1.08,
       "suspensionTravelScale": 0.94,
-      "referenceWidthMetres": 1.81,
-      "referenceLengthMetres": 3.9
+      "referenceWidthMetres": 2.02,
+      "referenceLengthMetres": 4.28
     },
     {
       "id": "SUV",
@@ -31,7 +31,7 @@
       "suspensionScale": 1.08,
       "steeringScale": 0.9,
       "suspensionTravelScale": 1.1,
-      "referenceWidthMetres": 2.1,
+      "referenceWidthMetres": 2.15,
       "referenceLengthMetres": 4.8
     },
     {
@@ -64,7 +64,7 @@
       "suspensionScale": 1.08,
       "steeringScale": 0.88,
       "suspensionTravelScale": 1.16,
-      "referenceWidthMetres": 2.1,
+      "referenceWidthMetres": 2.15,
       "referenceLengthMetres": 5.42
     }
   ]
