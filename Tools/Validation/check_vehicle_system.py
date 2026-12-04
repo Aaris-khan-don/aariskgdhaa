@@ -108,13 +108,24 @@ def test():
     for vehicle_id, slug in authored_by_type.items():
         item = next(x for x in types if x["id"] == vehicle_id)
         assert item["authoredModelResource"] == f"AarisVehicles/Authored/{slug}"
-    # Preserve integrity checks for all licensed source art, including inactive types.
+    # Active derivatives are checked against their reviewed bake, with the
+    # original FBX hashes still pinned against the upstream CC0 provenance.
+    manifest = json.loads((ROOT / "Tools/Art/vendor_vehicle_geometry_manifest.json").read_text())
+    assert manifest["schema_version"] == 1
+    geometry = manifest["vehicles"]
+    assert set(geometry) == set(authored_by_type.values())
     for slug, (expected, size) in AUTHORED.items():
         body = RES / "Authored" / f"{slug}.fbx"
-        assert body.is_file() and body.stat().st_size == size, ("authored FBX missing", slug)
-        assert hashlib.sha256(body.read_bytes()).hexdigest() == expected, ("authored FBX changed", slug)
-        assert body.read_bytes().startswith(b"Kaydara FBX Binary"), slug
-        assert body.with_name(body.name + ".meta").is_file(), ("stable authored GUID missing", slug)
+        metadata = body.with_suffix(".fbx.meta")
+        assert body.is_file() and metadata.is_file(), ("authored FBX or metadata missing", slug)
+        if slug in geometry:
+            bake = geometry[slug]
+            assert bake["source_sha256"] == expected, ("source provenance changed", slug)
+            expected, size = bake["asset_sha256"], bake["asset_bytes"]
+            assert re.search(r"(?m)^guid: [a-f0-9]{32}$", metadata.read_text("utf8")), slug
+        data = body.read_bytes()
+        assert len(data) == size and hashlib.sha256(data).hexdigest() == expected, ("authored FBX changed", slug)
+        assert data.startswith(b"Kaydara FBX Binary"), slug
     source_note = (RES/"Authored"/"GRAB3D_CC0_SOURCES.txt").read_text("utf8")
     assert "CC0-1.0" in source_note and "never downloaded at game runtime" in source_note
     for slug, (expected, _) in AUTHORED.items():
@@ -447,7 +458,10 @@ def test():
         "private void SyncVisibleWheels()", 1)[0]
     assert "transform, found[i], out bounds[i]" in embedded
     assert "Mathf.Max(bounds[i].size.y, bounds[i].size.z)" in embedded
-    assert "wheels[i].transform.localPosition = bounds[i].center;" in embedded
+    assert re.search(r"float restExtension = wheels\[i\]\.suspensionDistance \*\s*"
+                     r"\(1f - wheels\[i\]\.suspensionSpring\.targetPosition\);", embedded)
+    assert re.search(r"wheels\[i\]\.transform\.localPosition =\s*"
+                     r"bounds\[i\]\.center \+ Vector3.up \* restExtension;", embedded)
     assert "worldBounds" not in embedded
     assert embedded.index("out bounds[i]") < embedded.index("obstacle.enabled = false")
     assert "Transform subtree, out Bounds combined" in world

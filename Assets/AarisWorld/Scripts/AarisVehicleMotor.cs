@@ -232,6 +232,9 @@ namespace Aaris.MapReview
         // Gate the small lamp groups at distant parking spots.
         private GameObject lampDetailRoot;
         private Transform lampDetailViewer;
+        private AarisVehicleMeshLod vehicleMeshLod;
+        private Transform[] brakeCalipers;
+        internal GameObject BrakeCaliperRoot { get; private set; }
         private float nextLampDetailSampleAt;
         private bool lampDetailHidden;
         private const float LampDetailFarDistanceSq = 68f * 68f;
@@ -255,6 +258,19 @@ namespace Aaris.MapReview
         // inferring skid from chassis velocity, with no additional ray/query.
         public float TyreSlip => tyreSlip;
         public bool IsOccupied => driver != null;
+
+        internal bool TryGetTyreContactCentre(int index, out Vector3 centre, out float radius)
+        {
+            Transform visual = visualWheels[index];
+            WheelCollider wheel = wheels[index];
+            centre = default;
+            radius = 0f;
+            if (visual == null || wheel == null) return false;
+
+            centre = visual.position + visual.rotation * visualWheelCenterOffsets[index];
+            radius = wheel.radius;
+            return radius > 0f;
+        }
 
         internal bool TryGetWheelShadowPlane(out Vector3 point, out Vector3 normal)
         {
@@ -689,7 +705,14 @@ namespace Aaris.MapReview
                     // and center in that same frame used by WheelCollider.
                     float diameter = Mathf.Max(bounds[i].size.y, bounds[i].size.z);
                     wheels[i].radius = Mathf.Clamp(diameter * 0.5f, .27f, .46f);
-                    wheels[i].transform.localPosition = bounds[i].center;
+                    // WheelCollider travel extends DOWN from its mount. Align
+                    // the authored mesh centre with the spring rest point, not
+                    // the fully compressed end of travel (Unity wheel tutorial).
+                    // Keep track, radius and physical wheel/mesh pose identical.
+                    float restExtension = wheels[i].suspensionDistance *
+                        (1f - wheels[i].suspensionSpring.targetPosition);
+                    wheels[i].transform.localPosition =
+                        bounds[i].center + Vector3.up * restExtension;
 
                     Quaternion restOffset =
                         Quaternion.Inverse(transform.rotation) * wheelVisual.rotation;
@@ -1008,13 +1031,58 @@ namespace Aaris.MapReview
 
         // A sleeping parked car still needs to restore details when the
         // player walks back. Sampling is time-sliced and allocation-free.
+        internal void ConfigureBrakeCalipers(Mesh mesh, Material material)
+        {
+            var root = new GameObject("Wheel brake calipers");
+            root.transform.SetParent(transform, false);
+            BrakeCaliperRoot = root;
+            brakeCalipers = new Transform[wheels.Length];
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                var housing = new GameObject("Cast brake housing");
+                housing.transform.SetParent(root.transform, false);
+                housing.transform.localScale = Vector3.one * (wheels[i].radius / .34f);
+                housing.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = housing.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                brakeCalipers[i] = housing.transform;
+            }
+            SyncVisibleWheels();
+        }
+
+        private void SyncBrakeCaliper(int index, Vector3 wheelCentre)
+        {
+            WheelCollider wheel = wheels[index];
+            bool gt = VehicleId == "GT";
+            float axial = gt && index >= 2 ? .040f : .013f;
+            float radius = wheel.radius * (gt ? .58f : .48f);
+            Vector3 mount = new Vector3((index & 1) == 0 ? -axial : axial,
+                radius * .82f, -radius * .57f);
+            // The carrier steers and follows suspension travel. Only the
+            // rotor and rim take the spin returned by GetWorldPose.
+            Quaternion carrier = transform.rotation * Quaternion.Euler(0f, wheel.steerAngle, 0f);
+            brakeCalipers[index].SetPositionAndRotation(wheelCentre + carrier * mount,
+                carrier * Quaternion.Euler(-35f, 0f, 0f));
+        }
+
+        public void ConfigureMeshLod(Transform viewer)
+        {
+            lampDetailViewer = viewer;
+            if (vehicleMeshLod == null)
+                vehicleMeshLod = new AarisVehicleMeshLod(gameObject, VehicleId);
+        }
+
         private void UpdateLampDetailLod()
         {
-            if (lampDetailRoot == null || lampDetailViewer == null ||
+            if (lampDetailViewer == null ||
                 Time.unscaledTime < nextLampDetailSampleAt) return;
             nextLampDetailSampleAt = Time.unscaledTime + .4f;
             float distanceSq = (transform.position -
                 lampDetailViewer.position).sqrMagnitude;
+            // Reuse this existing 0.4 s sample; mesh LOD never changes physics.
+            vehicleMeshLod?.Sample(distanceSq, driver != null);
+            if (lampDetailRoot == null) return;
             bool hide = driver == null && distanceSq >
                 (lampDetailHidden ? LampDetailNearDistanceSq :
                     LampDetailFarDistanceSq);
@@ -1382,6 +1450,8 @@ namespace Aaris.MapReview
         internal void ReactivateParkedVehicle(Vector3 position, Quaternion rotation,
             float savedDamage, Color paint)
         {
+            vehicleMeshLod?.Restore();
+            nextLampDetailSampleAt = 0f;
             // The inactive hierarchy has no registered shape at its old bay.
             // Relocate before enabling it, then reset the physics pose and
             // interpolation to this bay before any Update or FixedUpdate.
@@ -1501,6 +1571,8 @@ namespace Aaris.MapReview
                     visualRotation * visualWheelCenterOffsets[i];
                 visualWheels[i].SetPositionAndRotation(
                     worldPosition - visualCentreOffsetWorld, visualRotation);
+                if (BrakeCaliperRoot != null && BrakeCaliperRoot.activeSelf)
+                    SyncBrakeCaliper(i, worldPosition);
             }
         }
 
@@ -1565,6 +1637,7 @@ namespace Aaris.MapReview
                 !isActiveAndEnabled || IsOccupied || body == null ||
                 !IsSafeToExit) return false;
             driver = session;
+            vehicleMeshLod?.Sample(0f, true);
             wheelShadowSampleTime = float.NegativeInfinity;
             // A streamed parked car may have been asleep for minutes.
             // PhysX is not guaranteed to wake just because we replaced the

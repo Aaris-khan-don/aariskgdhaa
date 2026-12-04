@@ -120,6 +120,35 @@ namespace Aaris.MapReview.Editor
             public List<Shot> shots = new List<Shot>();
             public List<string> materialNames = new List<string>();
             public List<BikeTyreGround> bikeTyreGround = new List<BikeTyreGround>();
+            public List<CarWheelFit> carWheelFit = new List<CarWheelFit>();
+        }
+        [Serializable] sealed class CarWheelFit
+        {
+            public int index;
+            public string wheel, visual;
+            public string scope = "Read-only factory wheel geometry and native pose before/after 160 fixed 0.02 s studio steps. Before-settle native poses are uninitialized evidence, not driving or handset performance proof.";
+            public bool authoredGeometryMeasured;
+            public string authoredGeometrySource;
+            public Vector3 authoredGeometryCenterLocal, authoredGeometrySizeLocal;
+            public Vector3 visualCenterOffset;
+            public Quaternion visualRotationOffset;
+            public CarWheelState beforeSettle, afterSettle;
+        }
+        [Serializable] sealed class CarWheelState
+        {
+            public Vector3 rootWorldPosition, colliderMountLocal, colliderCenterLocal;
+            public Quaternion poseRotationWorld;
+            public Vector3 colliderCenterWorld, suspensionAxisWorld, colliderLossyScale;
+            public Vector3 poseLocal, poseWorld, offsetVisualCenterWorld;
+            public Vector3 geometryCenterWorld, geometryCenterLocal, geometrySizeLocal;
+            public Vector3 tyreLowestWorldPoint, nativeGroundPoint, nativeGroundNormal;
+            public Vector3 geometryGroundPoint, geometryGroundNormal;
+            public float radius, radiusWorld, suspensionDistance, targetPosition, sprungMass, spring, damper;
+            public float poseDeltaYFromMount, poseDeltaYFromColliderCenter;
+            public float offsetCenterPoseError, geometryCenterPoseError;
+            public float nativeGroundForce, nativePoseGroundGap, tyreWorldMinY, geometryGroundGap;
+            public int indexedVertices;
+            public bool geometryMeasured, nativeGroundHit, geometryGroundHit;
         }
         [Serializable] sealed class BikeTyreGround
         {
@@ -237,6 +266,148 @@ namespace Aaris.MapReview.Editor
             }
             return (triangles, slots);
         }
+        static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+        static bool Finite(Vector3 value) => Finite(value.x) && Finite(value.y) && Finite(value.z);
+
+        static CarWheelState MeasureCarWheelState(AarisVehicleMotor motor, WheelCollider wheel,
+            Transform visual, Vector3 centerOffset)
+        {
+            Transform chassis = motor.transform;
+            JointSpring suspension = wheel.suspensionSpring;
+            var state = new CarWheelState
+            {
+                rootWorldPosition = chassis.position,
+                colliderMountLocal = chassis.InverseTransformPoint(wheel.transform.position),
+                colliderCenterLocal = wheel.center,
+                colliderCenterWorld = wheel.transform.TransformPoint(wheel.center),
+                suspensionAxisWorld = wheel.transform.up,
+                colliderLossyScale = wheel.transform.lossyScale,
+                radius = wheel.radius,
+                radiusWorld = wheel.radius * Mathf.Abs(wheel.transform.lossyScale.y),
+                suspensionDistance = wheel.suspensionDistance,
+                targetPosition = suspension.targetPosition,
+                sprungMass = wheel.sprungMass,
+                spring = suspension.spring,
+                damper = suspension.damper,
+                offsetVisualCenterWorld = visual.position + visual.rotation * centerOffset
+            };
+            Need(Finite(state.radius) && state.radius > 0f && Finite(state.radiusWorld) && state.radiusWorld > 0f &&
+                Finite(state.suspensionDistance) && state.suspensionDistance >= 0f &&
+                Finite(state.targetPosition) && state.targetPosition >= 0f && state.targetPosition <= 1f &&
+                Finite(state.sprungMass) && state.sprungMass >= 0f && Finite(state.spring) && state.spring >= 0f &&
+                Finite(state.damper) && state.damper >= 0f, "Invalid wheel measurement parameters: " + wheel.name);
+            wheel.GetWorldPose(out Vector3 pose, out Quaternion rotation);
+            state.poseRotationWorld = rotation;
+            state.poseWorld = pose; state.poseLocal = chassis.InverseTransformPoint(pose);
+            state.poseDeltaYFromMount = state.poseLocal.y - state.colliderMountLocal.y;
+            state.poseDeltaYFromColliderCenter = Vector3.Dot(pose - state.colliderCenterWorld, state.suspensionAxisWorld);
+            state.offsetCenterPoseError = Vector3.Distance(state.offsetVisualCenterWorld, pose);
+            Need(Finite(state.rootWorldPosition) && Finite(state.colliderMountLocal) && Finite(state.colliderCenterLocal) &&
+                Finite(state.colliderCenterWorld) && Finite(state.suspensionAxisWorld) && Finite(state.colliderLossyScale) &&
+                Finite(pose) && Finite(state.poseLocal) && Finite(state.offsetVisualCenterWorld) &&
+                Finite(state.offsetCenterPoseError), "Non-finite wheel pose evidence: " + wheel.name);
+
+            // Measure actual referenced vertices, including importer-only GPU mesh data.
+            // A renderer AABB or nominal radius cannot establish actual tyre contact.
+            Bounds worldBounds = default, localBounds = default;
+            foreach (MeshFilter filter in visual.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (!Visible(filter.GetComponent<MeshRenderer>()) || filter.sharedMesh == null) continue;
+                using (Mesh.MeshDataArray snapshot = MeshUtility.AcquireReadOnlyMeshData(filter.sharedMesh))
+                {
+                    Mesh.MeshData data = snapshot[0];
+                    using (var vertices = new NativeArray<Vector3>(data.vertexCount, Allocator.Temp))
+                    {
+                        data.GetVertices(vertices); var seen = new HashSet<int>();
+                        for (int sub = 0; sub < data.subMeshCount; sub++)
+                        using (var indices = new NativeArray<int>(data.GetSubMesh(sub).indexCount, Allocator.Temp))
+                        {
+                            data.GetIndices(indices, sub, true);
+                            foreach (int index in indices)
+                            {
+                                if (!seen.Add(index)) continue;
+                                Need(index >= 0 && index < vertices.Length, "Invalid measured wheel vertex index");
+                                Vector3 point = filter.transform.TransformPoint(vertices[index]);
+                                Vector3 local = chassis.InverseTransformPoint(point);
+                                Need(Finite(point) && Finite(local), "Non-finite measured wheel vertex");
+                                if (!state.geometryMeasured)
+                                {
+                                    worldBounds = new Bounds(point, Vector3.zero); localBounds = new Bounds(local, Vector3.zero);
+                                    state.tyreLowestWorldPoint = point; state.geometryMeasured = true;
+                                }
+                                else
+                                {
+                                    worldBounds.Encapsulate(point); localBounds.Encapsulate(local);
+                                    if (point.y < state.tyreLowestWorldPoint.y) state.tyreLowestWorldPoint = point;
+                                }
+                                state.indexedVertices++;
+                            }
+                        }
+                    }
+                }
+            }
+            Need(state.geometryMeasured && state.indexedVertices > 0 && Finite(localBounds.size) &&
+                localBounds.size.x > 0f && localBounds.size.y > 0f && localBounds.size.z > 0f,
+                "Missing/degenerate wheel geometry evidence: " + wheel.name);
+            state.geometryCenterWorld = worldBounds.center;
+            state.geometryCenterLocal = localBounds.center; state.geometrySizeLocal = localBounds.size;
+            state.geometryCenterPoseError = Vector3.Distance(worldBounds.center, pose);
+            state.tyreWorldMinY = state.tyreLowestWorldPoint.y;
+            state.nativeGroundHit = wheel.GetGroundHit(out WheelHit nativeHit);
+            if (state.nativeGroundHit)
+            {
+                state.nativeGroundPoint = nativeHit.point; state.nativeGroundNormal = nativeHit.normal;
+                state.nativeGroundForce = nativeHit.force;
+                state.nativePoseGroundGap = Vector3.Dot(pose - nativeHit.point, state.suspensionAxisWorld) - state.radiusWorld;
+                Need(Finite(nativeHit.point) && Finite(nativeHit.normal) && Finite(nativeHit.force) && Finite(state.nativePoseGroundGap),
+                    "Non-finite native wheel contact evidence: " + wheel.name);
+            }
+            Collider receiver = floor == null ? null : floor.GetComponent<Collider>();
+            Need(receiver != null, "Studio floor receiver missing for car wheel evidence");
+            var ray = new Ray(state.tyreLowestWorldPoint + Vector3.up * .5f, Vector3.down);
+            state.geometryGroundHit = receiver.Raycast(ray, out RaycastHit ground, 5f);
+            if (state.geometryGroundHit)
+            {
+                state.geometryGroundPoint = ground.point; state.geometryGroundNormal = ground.normal;
+                state.geometryGroundGap = state.tyreWorldMinY - ground.point.y;
+                Need(Finite(ground.point) && Finite(ground.normal) && Finite(state.geometryGroundGap),
+                    "Non-finite geometric wheel contact evidence: " + wheel.name);
+            }
+            // Signed gaps and pose deltas are observations, never success thresholds.
+            return state;
+        }
+
+        static void MeasureCarWheelFits(AarisVehicleMotor motor, Subject s, bool afterSettle)
+        {
+            var wheels = (WheelCollider[])Get(motor, "wheels");
+            var visuals = (Transform[])Get(motor, "visualWheels");
+            var offsets = (Vector3[])Get(motor, "visualWheelCenterOffsets");
+            var rotations = (Quaternion[])Get(motor, "visualWheelRotationOffsets");
+            var authored = (Bounds[])Get(motor, "embeddedWheelBounds");
+            Need(wheels.Length == 4 && visuals.Length == 4 && offsets.Length == 4 && rotations.Length == 4 && authored.Length == 4,
+                "Unexpected production wheel evidence layout");
+            Need(!afterSettle || s.carWheelFit.Count == wheels.Length, "Before-settle wheel evidence missing");
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                Need(wheels[i] != null && visuals[i] != null && Finite(offsets[i]), "Incomplete production wheel evidence");
+                if (!afterSettle)
+                {
+                    // AttachEmbeddedWheelModels retains these original bounds after detaching/synchronizing.
+                    // Separate-wheel sources do not provide them; never relabel an unsettled pose as authored geometry.
+                    bool measured = Finite(authored[i].center) && Finite(authored[i].size) &&
+                        authored[i].size.x > 0f && authored[i].size.y > 0f && authored[i].size.z > 0f;
+                    var fit = new CarWheelFit { index = i, wheel = wheels[i].name, visual = visuals[i].name,
+                        authoredGeometryMeasured = measured,
+                        authoredGeometrySource = measured ? "Retained pre-detach embeddedWheelBounds in chassis space" : "Unavailable for separate-wheel attachment; collider mount is recorded independently",
+                        visualCenterOffset = offsets[i], visualRotationOffset = rotations[i] };
+                    if (measured) { fit.authoredGeometryCenterLocal = authored[i].center; fit.authoredGeometrySizeLocal = authored[i].size; }
+                    fit.beforeSettle = MeasureCarWheelState(motor, wheels[i], visuals[i], offsets[i]);
+                    s.carWheelFit.Add(fit);
+                }
+                else s.carWheelFit[i].afterSettle = MeasureCarWheelState(motor, wheels[i], visuals[i], offsets[i]);
+            }
+        }
+
         static void InspectBikeTyreGround(GameObject root, Subject s)
         {
             // Read the rendered imported tyre surface, not a rotated renderer AABB
@@ -361,8 +532,10 @@ namespace Aaris.MapReview.Editor
             Need(wheels.Length == 4, "Factory did not attach exactly four real WheelColliders");
             // A newly built WheelCollider rig has no valid settled native pose until physics advances.
             Physics.SyncTransforms(); var physics = motor.gameObject.scene.GetPhysicsScene();
+            MeasureCarWheelFits(motor, s, false);
             for (int frame = 0; frame < 160; frame++) { Call(motor, "FixedUpdate"); physics.Simulate(.02f); }
             Call(motor, "SyncVisibleWheels"); Physics.SyncTransforms();
+            MeasureCarWheelFits(motor, s, true);
             foreach (var wheel in wheels) if (wheel.GetGroundHit(out WheelHit hit)) s.groundedWheels++;
             s.groundedFourWheels = s.groundedWheels == 4;
             if (!s.groundedFourWheels) evidence.errors.Add(s.id + " settled wheel contacts=" + s.groundedWheels + "/4");

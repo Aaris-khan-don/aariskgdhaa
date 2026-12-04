@@ -341,9 +341,25 @@ inline void InitializeAarisAutomotiveSurfaceData(float2 uv, out SurfaceData outS
         half chroma = max(lensBase.r, max(lensBase.g, lensBase.b))
             - min(lensBase.r, min(lensBase.g, lensBase.b));
         half3 tint = lerp(lensLuma.xxx, lensBase, saturate(chroma * 5.0h));
-        outSurfaceData.albedo = lerp(lensBase, tint * 0.50h, lensMask);
-        outSurfaceData.metallic = lerp(outSurfaceData.metallic, 0.18h, lensMask);
-        outSurfaceData.smoothness = lerp(outSurfaceData.smoothness, 0.76h, lensMask);
+        // Clear projector caps have very little diffuse colour. Saturated
+        // ruby/amber glass keeps its authored pigment. Separate unmasked
+        // chrome reflector bowls retain their existing metal response.
+        half saturation = chroma / max(max(lensBase.r, max(lensBase.g, lensBase.b)), 0.01h);
+        half colouredLens = smoothstep(0.24h, 0.52h, saturation);
+        half diffuseScale = lerp(0.10h, 0.36h, colouredLens);
+        outSurfaceData.albedo = lerp(lensBase, tint * diffuseScale, lensMask);
+        outSurfaceData.metallic = lerp(outSurfaceData.metallic, 0.03h, lensMask);
+        outSurfaceData.smoothness = lerp(outSurfaceData.smoothness, 0.89h, lensMask);
+
+        // These three verified atlases encode bare reflector/grille metal at
+        // R ~= 81/255, with G/B zero. Their bright albedo otherwise remains
+        // mostly diffuse and reads as a white plastic ring. Restore a metal
+        // response only to that existing semantic coverage; R0 cabin/trim,
+        // G paint and B optical lenses retain their own surface treatment.
+        half bareMetal = smoothstep(0.24h, 0.31h, specGloss.r)
+            * saturate(1.0h - paintMask - lensMask);
+        outSurfaceData.metallic = lerp(outSurfaceData.metallic, 0.90h, bareMetal);
+        outSurfaceData.smoothness = lerp(outSurfaceData.smoothness, 0.76h, bareMetal);
     }
 #endif
 #endif

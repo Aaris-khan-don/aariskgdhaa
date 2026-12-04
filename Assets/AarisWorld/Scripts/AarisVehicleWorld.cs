@@ -209,6 +209,8 @@ namespace Aaris.MapReview
         // cubes (with default Colliders) or per-instance mesh allocations.
         private Mesh sharedLampLensMesh;
         private Material lampBezelMaterial;
+        private Mesh sharedBrakeCaliperMesh;
+        private Material sharedBrakeCaliperMaterial;
         // One scene-owned URP mark material shared by both rear trails on
         // every streamed car, instead of allocating one material per wheel.
         private Material skidMarkMaterial;
@@ -220,6 +222,12 @@ namespace Aaris.MapReview
         // per-car material duplication on low-memory Android devices.
         private readonly Dictionary<Material, Material> authoredMaterialCache =
             new Dictionary<Material, Material>();
+        // The vendor FBXs repeat identical wheel materials under .001/.002
+        // names. Share only fully equivalent sources of the same surface kind;
+        // source names, renderer property blocks and mesh slots stay independent.
+        private readonly List<Material> sharedWheelSources = new List<Material>(12);
+        private readonly List<Material> sharedWheelMaterials = new List<Material>(12);
+        private readonly List<int> sharedWheelKinds = new List<int>(12);
         // Nonalloc native component scans are reused across nearby car spawns.
         private readonly List<Collider> buildColliders = new List<Collider>(48);
         private readonly List<Renderer> buildRenderers = new List<Renderer>(48);
@@ -813,6 +821,62 @@ namespace Aaris.MapReview
             return lamp;
         }
 
+        private void AttachBrakeCalipers(AarisVehicleMotor motor)
+        {
+            if (sharedBrakeCaliperMesh == null)
+            {
+                // Chamfered cast housing in metres. X is the axle,
+                // Y is radial and Z follows the disc circumference.
+                Vector2[] outline =
+                {
+                    new Vector2(-.039f, -.074f), new Vector2(-.015f, -.094f),
+                    new Vector2(.030f, -.089f), new Vector2(.048f, -.060f),
+                    new Vector2(.046f, .050f), new Vector2(.015f, .086f),
+                    new Vector2(-.026f, .081f), new Vector2(-.042f, .050f)
+                };
+                float[] depth = { -.021f, -.014f, .013f, .021f };
+                int count = outline.Length;
+                var vertices = new Vector3[count * depth.Length];
+                var indices = new List<int>(180);
+                for (int ring = 0; ring < depth.Length; ring++)
+                {
+                    float scale = ring == 0 || ring == depth.Length - 1 ? .81f : 1f;
+                    for (int i = 0; i < count; i++)
+                    {
+                        int at = ring * count + i;
+                        vertices[at] = new Vector3(depth[ring], outline[i].x * scale, outline[i].y * scale);
+                        if (ring == 0) continue;
+                        int next = ring * count + (i + 1) % count;
+                        indices.Add(at - count); indices.Add(next - count); indices.Add(at);
+                        indices.Add(next - count); indices.Add(next); indices.Add(at);
+                    }
+                }
+                int face = vertices.Length - count;
+                for (int i = 1; i + 1 < count; i++)
+                {
+                    indices.Add(0); indices.Add(i + 1); indices.Add(i);
+                    indices.Add(face); indices.Add(face + i); indices.Add(face + i + 1);
+                }
+                sharedBrakeCaliperMesh = new Mesh { name = "Aaris shared cast brake housing" };
+                sharedBrakeCaliperMesh.vertices = vertices;
+                sharedBrakeCaliperMesh.SetTriangles(indices, 0);
+                sharedBrakeCaliperMesh.RecalculateNormals();
+                sharedBrakeCaliperMesh.UploadMeshData(true);
+
+                sharedBrakeCaliperMaterial = new Material(lampBezelMaterial)
+                {
+                    name = "Aaris shared cast brake metal",
+                    enableInstancing = true
+                };
+                sharedBrakeCaliperMaterial.SetColor("_BaseColor", new Color(.27f, .20f, .16f));
+                sharedBrakeCaliperMaterial.SetFloat("_Metallic", .34f);
+                sharedBrakeCaliperMaterial.SetFloat("_Smoothness", .36f);
+                if (sharedBrakeCaliperMaterial.HasProperty("_ClearCoatMask"))
+                    sharedBrakeCaliperMaterial.SetFloat("_ClearCoatMask", 0f);
+            }
+            motor.ConfigureBrakeCalipers(sharedBrakeCaliperMesh, sharedBrakeCaliperMaterial);
+        }
+
         // Skid traces live for only a couple of seconds. URP transparent
         // rendering produces thin road-bound strokes, not thick black ribbons.
         // The shared material exists once per scene, never per skid/frame.
@@ -1145,6 +1209,55 @@ namespace Aaris.MapReview
             material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Geometry;
         }
 
+        private static bool SameWheelMaterialSource(Material a, Material b)
+        {
+            if (a == null || b == null || a.shader != b.shader ||
+                a.renderQueue != b.renderQueue || a.enableInstancing != b.enableInstancing ||
+                a.doubleSidedGI != b.doubleSidedGI || a.globalIlluminationFlags != b.globalIlluminationFlags)
+                return false;
+            string[] keys = a.shaderKeywords;
+            if (keys.Length != b.shaderKeywords.Length) return false;
+            foreach (string key in keys) if (!b.IsKeywordEnabled(key)) return false;
+            // Restricted to authored wheel sources; compare all shader values,
+            // including future maps and their UV transforms, before sharing.
+            Shader shader = a.shader;
+            for (int i = 0; i < shader.GetPropertyCount(); i++)
+            {
+                int property = shader.GetPropertyNameId(i);
+                switch (shader.GetPropertyType(i))
+                {
+                    case UnityEngine.Rendering.ShaderPropertyType.Color:
+                        if (!a.GetColor(property).Equals(b.GetColor(property))) return false;
+                        break;
+                    case UnityEngine.Rendering.ShaderPropertyType.Vector:
+                        if (!a.GetVector(property).Equals(b.GetVector(property))) return false;
+                        break;
+                    case UnityEngine.Rendering.ShaderPropertyType.Texture:
+                        if (a.GetTexture(property) != b.GetTexture(property) ||
+                            !a.GetTextureOffset(property).Equals(b.GetTextureOffset(property)) ||
+                            !a.GetTextureScale(property).Equals(b.GetTextureScale(property))) return false;
+                        break;
+                    case UnityEngine.Rendering.ShaderPropertyType.Int:
+                        if (a.GetInteger(property) != b.GetInteger(property)) return false;
+                        break;
+                    default:
+                        if (!a.GetFloat(property).Equals(b.GetFloat(property))) return false;
+                        break;
+                }
+            }
+            if (a.GetTag("RenderType", false) != b.GetTag("RenderType", false) ||
+                a.GetTag("Queue", false) != b.GetTag("Queue", false) ||
+                a.GetTag("DisableBatching", false) != b.GetTag("DisableBatching", false) ||
+                a.GetTag("ForceNoShadowCasting", false) != b.GetTag("ForceNoShadowCasting", false))
+                return false;
+            for (int i = 0; i < a.passCount; i++)
+            {
+                string pass = a.GetPassName(i);
+                if (a.GetShaderPassEnabled(pass) != b.GetShaderPassEnabled(pass)) return false;
+            }
+            return true;
+        }
+
         private Material AuthoredUrpMaterial(Material source)
         {
             if (source == null) return paletteMaterial;
@@ -1164,11 +1277,24 @@ namespace Aaris.MapReview
                 bool tyre = sourceLabel.Contains("_tire_x") || sourceLabel.Contains("_tyre_x") ||
                     sourceLabel.Contains("aarisrubber") || sourceLabel.Contains("aaristire") ||
                     sourceLabel == "aarisroadgt_tyre";
-                bool rim = sourceLabel.Contains("_rim_x") || sourceLabel.Contains("_hubcap_x") ||
+                bool steelRotor = sourceLabel.Contains("_hubcap_x");
+                bool rim = sourceLabel.Contains("_rim_x") || steelRotor ||
                     sourceLabel.Contains("aarismetal") || sourceLabel.Contains("alloy") || sourceLabel.Contains("chrome");
                 bool trim = sourceLabel.Contains("_trim_charcoal_x") || sourceLabel.Contains("_rubber_trim_x") ||
                     sourceLabel.Contains("aarisdark");
                 if (!paint && !separateGlass && !tyre && !rim && !trim) return source;
+                bool vendorWheel = sourceLabel.Contains("_tire_x") || sourceLabel.Contains("_tyre_x") ||
+                    sourceLabel.Contains("_rim_x") || sourceLabel.Contains("_hubcap_x") ||
+                    sourceLabel.Contains("_trim_charcoal_x");
+                int wheelKind = tyre ? 0 : steelRotor ? 3 : rim ? 1 : trim ? 2 : -1;
+                if (vendorWheel && wheelKind >= 0)
+                    for (int i = 0; i < sharedWheelSources.Count; i++)
+                        if (sharedWheelKinds[i] == wheelKind && sharedWheelMaterials[i] != null &&
+                            SameWheelMaterialSource(source, sharedWheelSources[i]))
+                        {
+                            authoredMaterialCache[source] = sharedWheelMaterials[i];
+                            return sharedWheelMaterials[i];
+                        }
                 var polished = new Material(source) { name = "Aaris Automotive " + source.name, enableInstancing = true };
                 if (paint && (!source.HasProperty("_Surface") || source.GetFloat("_Surface") < .5f))
                     ConfigureAutomotivePaint(polished, maskMode, referenceLuma);
@@ -1189,11 +1315,20 @@ namespace Aaris.MapReview
                 else if (rim)
                 {
                     UseSubjectReflections(polished);
-                    polished.SetColor("_BaseColor", new Color(.28f, .30f, .33f, 1f));
-                    polished.SetFloat("_Metallic", .82f);
-                    polished.SetFloat("_Smoothness", .43f);
+                    // The existing hubcap slot carries recessed brake steel;
+                    // keep it distinct from the brighter outer alloy and lugs.
+                    polished.SetColor("_BaseColor", steelRotor
+                        ? new Color(.14f, .15f, .17f, 1f) : new Color(.28f, .30f, .33f, 1f));
+                    polished.SetFloat("_Metallic", steelRotor ? .75f : .82f);
+                    polished.SetFloat("_Smoothness", steelRotor ? .30f : .43f);
                 }
                 authoredMaterialCache[source] = polished;
+                if (vendorWheel && wheelKind >= 0)
+                {
+                    sharedWheelSources.Add(source);
+                    sharedWheelMaterials.Add(polished);
+                    sharedWheelKinds.Add(wheelKind);
+                }
                 return polished;
             }
             Shader shader = AarisShaderCache.Find("Universal Render Pipeline/Lit");
@@ -2464,6 +2599,13 @@ namespace Aaris.MapReview
             motor.RestoreStreamedDamage(record.damage01);
             motor.ConfigureBodyWear(mesh.transform, BodyPaintColours[
                 StablePaintVariant(record.point.id, record.type.id)]);
+            // Request only this car type's optional mesh library, after its
+            // final imported body, wheels, glass and cabin have been attached.
+            if (importedCar && record.type.useEmbeddedAuthoredWheels)
+            {
+                AttachBrakeCalipers(motor);
+                motor.ConfigureMeshLod(player);
+            }
             FreshVehicleBuilds++;
             BindVehicle(record, motor, source, wheelSource, bounds);
             return true;
@@ -2859,14 +3001,23 @@ namespace Aaris.MapReview
             if (reverseLampMaterial != null) Destroy(reverseLampMaterial);
             if (lampBezelMaterial != null) Destroy(lampBezelMaterial);
             if (sharedLampLensMesh != null) Destroy(sharedLampLensMesh);
+            if (sharedBrakeCaliperMesh != null) Destroy(sharedBrakeCaliperMesh);
+            if (sharedBrakeCaliperMaterial != null) Destroy(sharedBrakeCaliperMaterial);
             if (skidMarkMaterial != null) Destroy(skidMarkMaterial);
             if (exhaustMaterial != null) Destroy(exhaustMaterial);
             // These runtime URP conversions are shared among streamed car
             // instances, not imported asset materials. Release exactly the
             // converted copies on scene teardown to avoid native GPU leaks.
+            var releasedMaterials = new HashSet<Material>();
             foreach (Material converted in authoredMaterialCache.Values)
+            {
+                if (!releasedMaterials.Add(converted)) continue;
                 if (converted != null) Destroy(converted);
+            }
             authoredMaterialCache.Clear();
+            sharedWheelSources.Clear();
+            sharedWheelMaterials.Clear();
+            sharedWheelKinds.Clear();
             if (glazingMaterial != null) Destroy(glazingMaterial);
             if (cabinMaterial != null) Destroy(cabinMaterial);
             foreach (Mesh cabin in cabinMeshes)

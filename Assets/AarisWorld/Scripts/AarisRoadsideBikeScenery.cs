@@ -15,6 +15,7 @@ namespace Aaris.MapReview
     {
         private const string ModelResource = "AarisVehicles/Authored/AarisRoadBike";
         private const string FarModelResource = "AarisVehicles/Authored/AarisRoadBike_LOD1";
+        private const string TyreNormalResource = "AarisVehicles/Authored/AarisRoadBikeTyreNormal";
         private const int MaximumVisibleBikes = 3;
         private const float LoadRadius = 45f;
         // Start the same authored model import before it becomes visible.
@@ -47,6 +48,9 @@ namespace Aaris.MapReview
         private GameObject bikeFarSource;
         private ResourceRequest bikeFarPrewarm;
         private bool bikeFarResolved;
+        private Texture2D tyreNormal;
+        private ResourceRequest tyreNormalRequest;
+        private bool tyreNormalResolved;
         // A material-integration slice may span several frames on budget GPUs.
         // Never render a bike with a partially initialized material palette.
         private bool bikeMaterialsReady;
@@ -161,6 +165,33 @@ namespace Aaris.MapReview
 
         private System.Collections.IEnumerator BuildMaterialsAcrossFrames(bool stagger)
         {
+            // One imported 64x256 normal tile is shared by every bike and both
+            // mesh LODs. It is never generated or loaded per visible instance.
+            if (!tyreNormalResolved)
+            {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                if (stagger)
+                {
+                    while (isActiveAndEnabled && tyreNormalRequest == null)
+                    {
+                        tyreNormalRequest = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<Texture2D>(TyreNormalResource);
+                        if (tyreNormalRequest == null) yield return null;
+                    }
+                    if (!isActiveAndEnabled) yield break;
+                    while (!tyreNormalRequest.isDone) yield return null;
+                    if (!isActiveAndEnabled) yield break;
+                    tyreNormal = tyreNormalRequest.asset as Texture2D;
+                    tyreNormalRequest = null;
+                }
+                else
+                {
+                    tyreNormal = Resources.Load<Texture2D>(TyreNormalResource);
+                }
+#else
+                tyreNormal = Resources.Load<Texture2D>(TyreNormalResource);
+#endif
+                tyreNormalResolved = true;
+            }
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (stagger)
             {
@@ -206,6 +237,12 @@ namespace Aaris.MapReview
                     enableInstancing = true
                 };
                 surfaces[i].SetColor("_BaseColor", tones[i]);
+                if (i == 1 && tyreNormal != null && surfaces[i].HasProperty("_BumpMap"))
+                {
+                    surfaces[i].SetTexture("_BumpMap", tyreNormal);
+                    surfaces[i].SetFloat("_BumpScale", .85f);
+                    surfaces[i].EnableKeyword("_NORMALMAP");
+                }
                 // Keep rubber, satin engine, machined alloy and recessed lens
                 // contrast in the same eight immutable shared surface slots.
                 surfaces[i].SetFloat("_Metallic",
@@ -908,7 +945,7 @@ namespace Aaris.MapReview
                 renderers = renderers, meshRoot = imported.transform, paintLayouts = layouts
             });
             AarisSubjectContacts.Register(root.transform,
-                new Vector2(1.10f, 2.35f), .24f, 26f);
+                new Vector2(1.10f, 2.35f), .24f, 26f, visual: imported.transform, bikeAxleHalfSpan: .735f);
             return root;
         }
 

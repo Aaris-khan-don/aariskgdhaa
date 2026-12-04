@@ -126,7 +126,11 @@ class BikeVisuals(unittest.TestCase):
         for line in (ASSET / "AarisRoadBike.obj").read_text().splitlines():
             if line.startswith("v "): vertices.append(tuple(map(float, line.split()[1:])))
             elif line.startswith("vn "): normals.append(tuple(map(float, line.split()[1:])))
-            elif line.startswith("f "): triangles.append([tuple(map(int, word.split("//"))) for word in line.split()[1:]])
+            elif line.startswith("f "):
+                # Tyre corners now have independent UV indices; retain the
+                # same actual position/normal validation for every surface.
+                triangles.append([(int(word.split("/")[0]),int(word.split("/")[-1]))
+                                  for word in line.split()[1:]])
         self.assertTrue(normals, "Explicit imported normals are required for controlled highlights")
         self.assertTrue(all(isfinite(x) for v in vertices + normals for x in v))
         for n in normals: self.assertAlmostEqual(sqrt(sum(x*x for x in n)), 1., places=4)

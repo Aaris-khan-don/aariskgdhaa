@@ -44,7 +44,9 @@ class PremiumWheelCentreAlignment(unittest.TestCase):
         values = {}
         for wheel in WHEEL_NAMES:
             count, centre, size = wheel_bounds(wheel)
-            self.assertGreater(count, 4900)
+            # The welded model still needs a full rim, rotor and tyre.
+            self.assertGreaterEqual(count, 1300)
+            self.assertLess(count, 1700)
             self.assertGreater(size[1], .60)
             self.assertGreater(size[2], .60)
             self.assertAlmostEqual(size[1], size[2], delta=.006)

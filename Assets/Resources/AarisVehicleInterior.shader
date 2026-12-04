@@ -11,6 +11,7 @@ Shader "Aaris/Mobile Vehicle Interior"
 
         HLSLINCLUDE
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _CabinTint;
@@ -53,7 +54,14 @@ Shader "Aaris/Mobile Vehicle Interior"
                 // Soft occluded skylight inside the roof, baked per upholstery/trim vertex.
                 half fill = 0.42h + 0.38h * saturate(normal.y * 0.5h + 0.5h)
                     + 0.14h * abs(normal.z);
-                output.colorFog = half4(input.bakedTint.rgb * fill * _CabinTint.rgb, ComputeFogFactor(output.positionCS.z));
+                // CabinMesh stores display-space Color32 upholstery swatches.
+                // Vertex attributes are not sRGB textures: decode them once here
+                // before linear lighting, while keeping gamma projects unchanged.
+                half3 upholstery = input.bakedTint.rgb;
+#if !defined(UNITY_COLORSPACE_GAMMA)
+                upholstery = SRGBToLinear(upholstery);
+#endif
+                output.colorFog = half4(upholstery * fill * _CabinTint.rgb, ComputeFogFactor(output.positionCS.z));
                 return output;
             }
 
