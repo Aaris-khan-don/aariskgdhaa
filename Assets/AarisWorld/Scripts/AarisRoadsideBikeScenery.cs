@@ -184,8 +184,12 @@ namespace Aaris.MapReview
                     tyreNormalRequest = null;
                 }
                 else
-#endif
+                {
                     tyreNormal = Resources.Load<Texture2D>(TyreNormalResource);
+                }
+#else
+                tyreNormal = Resources.Load<Texture2D>(TyreNormalResource);
+#endif
                 tyreNormalResolved = true;
             }
 #if UNITY_ANDROID && !UNITY_EDITOR

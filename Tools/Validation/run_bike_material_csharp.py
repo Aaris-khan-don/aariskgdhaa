@@ -64,6 +64,26 @@ namespace Aaris.MapReview
         { return new Color(c.r * scale, c.g * scale, c.b * scale); }
     }
 
+    internal sealed class Texture2D { }
+
+    internal sealed class ResourceRequest
+    {
+        public object asset;
+        public bool isDone { get; set; }
+    }
+
+    internal static class Resources
+    {
+        internal static int syncLoads;
+        public static T Load<T>(string path) where T : new()
+        {
+            if (path != "AarisVehicles/Authored/AarisRoadBikeTyreNormal")
+                throw new Exception("Unexpected synchronous Resources path");
+            syncLoads++;
+            return new T();
+        }
+    }
+
     internal sealed class Material
     {
         internal static int created;
@@ -72,6 +92,8 @@ namespace Aaris.MapReview
         public Shader shader;
         internal readonly Dictionary<string,Color> colors = new Dictionary<string,Color>();
         internal readonly HashSet<string> keywords = new HashSet<string>();
+        internal readonly Dictionary<string, Texture2D> textures = new Dictionary<string, Texture2D>();
+        public void SetTexture(string key, Texture2D value) { textures[key] = value; }
         public Material(Shader shader) { this.shader = shader; created++; }
         public Material(Material original)
         {
@@ -90,6 +112,17 @@ namespace Aaris.MapReview
     internal static class AarisMobileStreamingFrameGate
     {
         internal static int claims;
+        internal static int loadAttempts;
+        internal static ResourceRequest pending;
+        public static ResourceRequest TryStartOptionalLoadAsync<T>(string path) where T : new()
+        {
+            if (path != "AarisVehicles/Authored/AarisRoadBikeTyreNormal")
+                throw new Exception("Unexpected asynchronous Resources path");
+            if (loadAttempts++ == 0) return null;
+            pending = new ResourceRequest { asset = new T() };
+            return pending;
+        }
+
         public static bool TryClaimOptionalModelBuild()
         { claims++; return true; }
     }
@@ -101,6 +134,12 @@ namespace Aaris.MapReview
         private readonly Material[] surfaces = new Material[8];
         private readonly Material[] paintVariants = new Material[4];
         private bool bikeMaterialsReady;
+        private const string TyreNormalResource = "AarisVehicles/Authored/AarisRoadBikeTyreNormal";
+        private Texture2D tyreNormal;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private ResourceRequest tyreNormalRequest;
+#endif
+        private bool tyreNormalResolved;
 
         __WRAPPER__
 
@@ -113,6 +152,13 @@ namespace Aaris.MapReview
             var bike = new BikeBuildFixture();
 #if UNITY_ANDROID && !UNITY_EDITOR
             var work = bike.BuildMaterialsAcrossFrames(true);
+            if (!work.MoveNext() || AarisMobileStreamingFrameGate.pending != null ||
+                Resources.syncLoads != 0 || Material.created != 0)
+                throw new Exception("Deferred tyre texture spent the material frame");
+            if (!work.MoveNext() || AarisMobileStreamingFrameGate.pending == null ||
+                bike.bikeMaterialsReady || Material.created != 0)
+                throw new Exception("Texture was used before the async load completed");
+            AarisMobileStreamingFrameGate.pending.isDone = true;
             // Native materials begin after the initial gate yield.
             int[] expected = { 0, 2, 4, 6, 8, 11 };
             for (int i = 0; i < expected.Length; i++)
@@ -126,8 +172,11 @@ namespace Aaris.MapReview
                 if (bike.bikeMaterialsReady != (i == 5))
                     throw new Exception("Half-built palette became visible");
             }
-            if (AarisMobileStreamingFrameGate.claims != 5)
-                throw new Exception("Shared gate must admit the first and four later slices");
+            if (AarisMobileStreamingFrameGate.claims != 5 ||
+                AarisMobileStreamingFrameGate.loadAttempts != 2 ||
+                Resources.syncLoads != 0 ||
+                bike.tyreNormal != AarisMobileStreamingFrameGate.pending.asset)
+                throw new Exception("Android texture import or material scheduling changed");
 
             // Other Android GPUs must keep exact original one-shot behavior.
             var fast = new BikeBuildFixture();
@@ -135,12 +184,12 @@ namespace Aaris.MapReview
             AarisMobileStreamingFrameGate.claims = 0;
             fast.SetupMaterials();
             if (!fast.bikeMaterialsReady || Material.created != 11 ||
-                AarisMobileStreamingFrameGate.claims != 0)
+                AarisMobileStreamingFrameGate.claims != 0 || Resources.syncLoads != 1)
                 throw new Exception("Fast Android setup was altered");
 #else
             bike.SetupMaterials();
             if (!bike.bikeMaterialsReady || Material.created != 11 ||
-                AarisMobileStreamingFrameGate.claims != 0)
+                AarisMobileStreamingFrameGate.claims != 0 || Resources.syncLoads != 1)
                 throw new Exception("Editor/desktop original setup was altered");
 #endif
             if (bike.paintVariants[0] != bike.surfaces[0])
@@ -153,6 +202,11 @@ namespace Aaris.MapReview
                     throw new Exception("Incorrect subject finish for slot " + i);
                 if (bike.surfaces[i].keywords.Contains("_AARIS_AUTOMOTIVE_FINISH") != (i == 0))
                     throw new Exception("Automotive finish leaked to a non-paint surface");
+                if (bike.surfaces[i].keywords.Contains("_NORMALMAP") != (i == 1) ||
+                    bike.surfaces[i].textures.ContainsKey("_BumpMap") != (i == 1))
+                    throw new Exception("Tyre normal map leaked to another material");
+                if (i == 1 && bike.surfaces[i].textures["_BumpMap"] != bike.tyreNormal)
+                    throw new Exception("The tyre slot did not reuse the loaded texture");
                 if (bike.surfaces[i].keywords.Contains("_EMISSION") != (i == 6))
                     throw new Exception("Parked emission must be limited to the rear lens");
                 if (bike.surfaces[i].keywords.Contains("_CLEARCOAT"))

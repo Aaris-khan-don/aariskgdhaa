@@ -18,6 +18,9 @@ namespace UnityEngine
         public float x, y, z;
         public Vector3(float x,float y,float z){this.x=x;this.y=y;this.z=z;}
         public float sqrMagnitude => x*x+y*y+z*z;
+        public static Vector3 up => new Vector3(0f,1f,0f);
+        public static Vector3 operator *(Vector3 value,float scale) =>
+            new Vector3(value.x*scale,value.y*scale,value.z*scale);
         public static Vector3 operator +(Vector3 a,Vector3 b) =>
             new Vector3(a.x+b.x,a.y+b.y,a.z+b.z);
         public static Vector3 operator -(Vector3 a,Vector3 b) =>
@@ -73,9 +76,11 @@ namespace UnityEngine
             else throw new Exception("Unexpected query type");
         }
     }
+    public struct JointSpring { public float targetPosition; }
     public sealed class WheelCollider
     {
-        public float radius;
+        public float radius, suspensionDistance;
+        public JointSpring suspensionSpring;
         public readonly Transform transform=new Transform();
         public int resetCount;
         public void ResetSprungMasses(){resetCount++;}
@@ -165,6 +170,11 @@ internal static class EmbeddedWheelProductionTests
         foreach(var part in root.children)
             if(part.name.IndexOf("wheel_",StringComparison.OrdinalIgnoreCase)>=0)
                 original.Add(part);
+        for (int i=0;i<4;i++)
+        {
+            motor.Wheels[i].suspensionDistance = .18f + .01f * i;
+            motor.Wheels[i].suspensionSpring.targetPosition = .25f + .10f * i;
+        }
         Check(motor.AttachEmbeddedWheelModels(root),"valid authored chassis rejected");
         Check(motor.SyncCalls==1 && motor.SteeringReset,"wheel pose not refreshed");
         Check(motor.CurrentTransformCount==0 && motor.CurrentColliderCount==0 &&
@@ -179,6 +189,13 @@ internal static class EmbeddedWheelProductionTests
                   "authored wheel not attached to chassis exactly once");
             Check(Math.Abs(motor.Wheels[i].radius-.37f)<.00001,
                   "authored diameter changed");
+            var mount=motor.Wheels[i].transform.localPosition;
+            var authored=original[i].bounds.center;
+            float rest=.18f+.01f*i;
+            float extension=rest*(.75f-.10f*i);
+            Check(Math.Abs(mount.y-(authored.y+extension))<.00001f &&
+                  mount.x==authored.x && mount.z==authored.z,
+                  "physical mount did not target the authored wheel at suspension rest");
             foreach(var c in motor.Attached[i].colliders)
                 Check(!c.enabled,"visual-only wheel collider remains enabled");
         }
