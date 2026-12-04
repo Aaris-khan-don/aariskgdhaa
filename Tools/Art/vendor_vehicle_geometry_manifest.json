@@ -5,16 +5,16 @@
   "original_revision": "827109764cd2eeb79b82b83cf052a1b0c7bc98cc",
   "generator": {
     "path": "Tools/Art/refine_vendor_vehicle_geometry.py",
-    "sha256": "245b07c5625f05e5c3dd89da29c405bb7e027e92ccea99dacba040e89e9f7e46"
+    "sha256": "c4534465c8a8c5a4ea28db814d6b44177bfa90b8960da07d0e92731098addde2"
   },
   "numeric_quantization": 1e-08,
   "vehicles": {
     "1990s-hatchback": {
       "source_sha256": "9266b0ac0bbccee09cb03a3ade7a17483d641fbe8d4baffbf6fd6bcb0271c932",
-      "asset_sha256": "9d2a5edd27298d41c042cc918688bb9a15d26035a5737a4d4a1f7bb75fb721dc",
-      "asset_bytes": 2107134,
+      "asset_sha256": "0484ead2ef61c4a84812477b10416dc842d831f799eff75301c37754d1f4f474",
+      "asset_bytes": 2112233,
       "source_triangles": 18484,
-      "asset_triangles": 15684,
+      "asset_triangles": 15726,
       "source_metadata_sha256": "0046b8be3a0bd9e82620f005366f1886d74c7e76e1b8b7580d7d6f4f03b90e80",
       "geometry": {
         "1990s-hatchback_body": {
@@ -57,7 +57,7 @@
             "max_normal_length_error": 1.5870146796714835e-07
           },
           "asset": {
-            "triangles": 11364,
+            "triangles": 11406,
             "bounds": [
               [
                 -0.9279516935348511,
@@ -70,15 +70,15 @@
                 1.555
               ]
             ],
-            "normal_vectors": 9328,
+            "normal_vectors": 9364,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "377c247075dfe1b663dc12e4430791a814f2d690ee4cad03d7916ce58f8c3cf5",
-          "nonshading_geometry_sha256": "972e433f6bad960e0785860de7acbeae715af9a5ee2a26973dc6d32a5ddd179a",
+          "numeric_sha256_1e8": "27c162bac8e870f9ae4033d19f095b8de63ade8bf258959788f967930241a2f4",
+          "nonshading_geometry_sha256": "0af3335a758c352c8e07090393a5fee430afd3b18cf27809a26c0e4a6d6f2c20",
           "smooth_hull_normal_audit": {
-            "source_smooth_corners_compared": 9378,
+            "source_smooth_corners_compared": 9398,
             "source_hard_or_invalid_corners_excluded": 0,
             "candidate_dihedral_limit_degrees": 20.0,
             "source_normal_tolerance_degrees": 0.5,
@@ -501,8 +501,8 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "f99cdf931cbff45b34489f53948622fa9e7f312a8a240805dd8dd63cf623ccfd",
-          "nonshading_geometry_sha256": "32d094847f8120e467a3f8265d9fa244a6c34014ba2c4a22de17d9fc71bbcfa9",
+          "numeric_sha256_1e8": "d29e4214c9f04d300fa450678a91a0ed07101ff0e3f89f5fc9b888ca6dd1e150",
+          "nonshading_geometry_sha256": "8d043cec7fc7983b997993890251c4a8f8cab32aa321bbb849c0d4ca0453af57",
           "authored_glazing": {
             "reconstruction": "thin frame with actual unobstructed glazing apertures",
             "panes": 8,
@@ -523,7 +523,7 @@
               0.05
             ],
             "roof_outer_edge_z_metres": 1.525,
-            "minimum_outward_glazing_alignment": 0.680543658,
+            "minimum_outward_glazing_alignment": 0.650105521,
             "maximum_outer_body_obstruction_metres": 0.0,
             "all_pane_perimeters_simple_closed_loops": true
           }
@@ -532,10 +532,10 @@
     },
     "1990s-suv": {
       "source_sha256": "64069497f9c436ef8c2d8b197c51e8abf8c9f9656bedfe6834f04c9996673f1b",
-      "asset_sha256": "48f187761d1cb98873ecd7600fc2fd1b43feb8252daa799a1b97bf06aa91d64b",
-      "asset_bytes": 2551464,
+      "asset_sha256": "fdddc462ed8732615eed1e76cee8ac4ffd21344ca6c2fa85391e6f784eab0e76",
+      "asset_bytes": 2558688,
       "source_triangles": 19885,
-      "asset_triangles": 17176,
+      "asset_triangles": 17220,
       "source_metadata_sha256": "0132c669b0e29466dc85a07065e3e22e75cd9dc71b4d62a1c6f9585039109bea",
       "geometry": {
         "1990s-suv_body": {
@@ -578,7 +578,7 @@
             "max_normal_length_error": 1.7007234576205121e-07
           },
           "asset": {
-            "triangles": 11984,
+            "triangles": 12028,
             "bounds": [
               [
                 -0.9732704758644104,
@@ -591,15 +591,15 @@
                 1.8650750049352647
               ]
             ],
-            "normal_vectors": 10284,
+            "normal_vectors": 10324,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "db680b73036eef9f15f75047c500e012f49c3792bef0d655c724d5a1b802e83e",
-          "nonshading_geometry_sha256": "5e38e9a5d49694e5c3f024238510b41a20559dc3b8f636377e46029c849d7c93",
+          "numeric_sha256_1e8": "e4fb2b4c39eeb18912d81f9855906af791cb10e244647dd9e2d091f135a9aea7",
+          "nonshading_geometry_sha256": "03b6f3bd3b8ded069d34850e29db339a572d4769ef7ac63f3ae2cd8570c7c8f3",
           "smooth_hull_normal_audit": {
-            "source_smooth_corners_compared": 9128,
+            "source_smooth_corners_compared": 9136,
             "source_hard_or_invalid_corners_excluded": 0,
             "candidate_dihedral_limit_degrees": 20.0,
             "source_normal_tolerance_degrees": 0.5,
@@ -1079,7 +1079,7 @@
               ],
               [
                 0.7886000000000001,
-                1.9240484225451966,
+                1.9308012288786478,
                 1.74
               ]
             ],
@@ -1088,8 +1088,8 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "df0af8c707f5b1f1b6758aaa0619c8a4dbf701a3a8f93fd57488460b7ac32259",
-          "nonshading_geometry_sha256": "e7dfc917e1c906fa244886743a2b9ecf7a6e86da868a164b450b25a16e537582",
+          "numeric_sha256_1e8": "a0bb19a59e9aea447d3f5b772495e2ab144f96696075647d01deea02756356ea",
+          "nonshading_geometry_sha256": "9b85968cd33aa7c9a1e1f085b114f7c6b716bed4b6a178b03e8f104bde1fbdc1",
           "authored_glazing": {
             "reconstruction": "thin frame with actual unobstructed glazing apertures",
             "panes": 8,
@@ -1110,7 +1110,7 @@
               0.05
             ],
             "roof_outer_edge_z_metres": 1.79,
-            "minimum_outward_glazing_alignment": 0.748766451,
+            "minimum_outward_glazing_alignment": 0.720395985,
             "maximum_outer_body_obstruction_metres": 0.0,
             "all_pane_perimeters_simple_closed_loops": true
           }
@@ -1119,10 +1119,10 @@
     },
     "1990s-pickup-truck": {
       "source_sha256": "a561a47fe2b92404a7a35d32be209d4d618a6b5e9475e70cfa4dc1394fc6ab5d",
-      "asset_sha256": "56a478cb5bfb5a71494ec4c7403b06a30725fcf98e9a6de67cf6b4ae0a7002f1",
-      "asset_bytes": 2445135,
+      "asset_sha256": "fa2339cbc1d1775a5176318b354ea130cb6d9b38d1905ba0199ed6192aab5a5a",
+      "asset_bytes": 2445887,
       "source_triangles": 18384,
-      "asset_triangles": 16210,
+      "asset_triangles": 16202,
       "source_metadata_sha256": "1cb4209650f16baec03983a258715aed9e72ed73705d90b25239db027103b940",
       "geometry": {
         "1990s-pickup-truck_body": {
@@ -1165,7 +1165,7 @@
             "max_normal_length_error": 0.9999520341562739
           },
           "asset": {
-            "triangles": 11746,
+            "triangles": 11738,
             "bounds": [
               [
                 -1.0132704973220825,
@@ -1178,15 +1178,15 @@
                 1.905
               ]
             ],
-            "normal_vectors": 10129,
+            "normal_vectors": 10125,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "ddc2bc4b3134a7888c97caf565140a0de73717c75b9a84a35372d17077deb8e9",
-          "nonshading_geometry_sha256": "96bc2e051b995e8ac240fe2236d6250a05066e8f91fc367f88c705e4804eb6fd",
+          "numeric_sha256_1e8": "8a33c8453830dcf19d2addf4b1f8e18d6dd2e13905faac5f7548ccff2ef11171",
+          "nonshading_geometry_sha256": "34f02b2ed55cd47855ef01d551ad6b7bc199c4b7aedeeb33945e6f435e9b70dd",
           "smooth_hull_normal_audit": {
-            "source_smooth_corners_compared": 9098,
+            "source_smooth_corners_compared": 9128,
             "source_hard_or_invalid_corners_excluded": 226,
             "candidate_dihedral_limit_degrees": 20.0,
             "source_normal_tolerance_degrees": 0.5,
@@ -1612,7 +1612,7 @@
               ],
               [
                 0.8286,
-                0.5284151460942159,
+                0.5377001788908766,
                 1.825
               ]
             ],
@@ -1621,8 +1621,8 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "0231d1314013ce1a40711eaf2e23091d7ad07a08f25115478530da8802f7ec7b",
-          "nonshading_geometry_sha256": "e7d6497c0733ea30f4983b17fe437e46e7322487e5149ae0970a79419ea0e9c3",
+          "numeric_sha256_1e8": "1ccdcfda3704113e88d3025c6fb191c4cc800b9717b9d19d205445580abc9287",
+          "nonshading_geometry_sha256": "8e517d6e2d7fb22da516350b7e1045a8eefe7974712d8c93624de0adb9783e0a",
           "authored_glazing": {
             "reconstruction": "thin frame with actual unobstructed glazing apertures",
             "panes": 6,
@@ -1641,7 +1641,7 @@
               0.05
             ],
             "roof_outer_edge_z_metres": 1.875,
-            "minimum_outward_glazing_alignment": 0.754871177,
+            "minimum_outward_glazing_alignment": 0.728264863,
             "maximum_outer_body_obstruction_metres": 0.0,
             "all_pane_perimeters_simple_closed_loops": true
           }

@@ -317,6 +317,27 @@ def body_sculpt(g,kind):
             lateral=smooth((half_width-a-.015)/.18)
             longitudinal=smooth((oy-hull["lo"][1]-.08)/.20)*(1-smooth((oy-hood_end+.08)/.10))
             z+=.035*math.tanh((crown-z)/.035)*.84*upper*lateral*longitudinal
+            # The original longitudinal vertex rails can carry a model-specific
+            # pressing without extra faces. Roll it out before the lamp and
+            # cowl, leaving the wheel openings and body envelope intact.
+            height, ridge = {"hatchback":(.025,.40), "suv":(.043,.30),
+                             "pickup":(.053,.32)}[kind]
+            across = a / half_width
+            inner = min(1., across / ridge)
+            outer = clamp((.89 - across) / (.89 - ridge))
+            hood_t = clamp((oy-begin)/(hood_end-begin))
+            fade = 16. * (hood_t * (1. - hood_t))**2
+            z += height * inner * outer * upper * fade
+
+        # Shallow negative door surfacing between the axle centres catches
+        # reflected ground below the shoulder. Stop above the sill moulding.
+        door_half_length = {"hatchback":.83,"suv":1.01,"pickup":.84}[kind]
+        door_center = -.31 if kind=="pickup" else .04
+        door_t = (y - door_center) / door_half_length
+        door_fade = smooth((1. - abs(door_t)) / .36)
+        shoulder = hull["hi"][2] - .095 + .022 * door_t
+        scallop = clamp(1. - abs((z - shoulder + .12) / .14))
+        x -= math.copysign(.026 * side * door_fade * scallop, x)
         if kind=="pickup" and .56<y<.72:
             x-=math.copysign(.010*math.sin(math.pi*(y-.56)/.16)**2,x)
         v[i]=(x,y,z)
@@ -1025,8 +1046,20 @@ def triangulate_glass(mesh,polygon,map_point,outward,depth=.0014):
     # One interior ring gives the original transparent material a smooth,
     # explicit convex surface without opaque covers or extra draw calls.
     inner=[add(mul(p,.55),mul(center,.45)) for p in points]
-    center=add(center,mul(outward,.002))
-    inner=[add(p,mul(outward,.0015)) for p in inner]
+    # Keep the perimeter and its bonded seal fixed. The larger front and
+    # rear panes bow most at mid-height, where the sightline moves through
+    # the horizon reflection. The parked blades sit on the lower margin.
+    if outward[1]:
+        low,high=bounds(points)
+        def bow(p):
+            u=(p[0]-center[0])/max(.01,(high[0]-low[0])*.5)
+            v=(p[2]-center[2])/max(.01,(high[2]-low[2])*.5)
+            return .023*clamp(1.-u*u)*clamp(1.-v*v)
+        inner=[add(p,mul(outward,bow(p))) for p in inner]
+        center=add(center,mul(outward,bow(center)))
+    else:
+        center=add(center,mul(outward,.004))
+        inner=[add(p,mul(outward,.003)) for p in inner]
     ids=[mesh.point(p) for p in points];ii=[mesh.point(p) for p in inner];ci=mesh.point(center)
     axis=max(range(3),key=lambda k:abs(outward[k]));coords=[k for k in range(3) if k!=axis]
     low,high=bounds(points);all_ids=ids+ii+[ci]

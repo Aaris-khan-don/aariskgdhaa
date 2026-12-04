@@ -25,6 +25,15 @@ class MechanicalGeometry(unittest.TestCase):
     def setUp(self):
         reset()
 
+    def test_airbox_covers_face_outward_on_both_sides(self):
+        BIKE.side_covers()
+        for side in (-1, 1):
+            triangles = [tri for tri in BIKE.faces["Paint"]
+                         if all(side * BIKE.verts[i-1][0] > 0 for i in tri)]
+            self.assertEqual(len(triangles), 6)
+            for tri in triangles:
+                self.assertTrue(all(side * BIKE.normals[i-1][0] > 0 for i in tri))
+
     def test_cast_spokes_are_closed_outward_solids_with_real_dish(self):
         for side in (-1, 1):
             reset()

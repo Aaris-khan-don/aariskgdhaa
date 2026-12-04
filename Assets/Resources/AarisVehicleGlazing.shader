@@ -79,6 +79,17 @@ Shader "Aaris/Mobile Vehicle Glazing"
                 half sky = smoothstep(-0.12h, 0.18h, horizonY);
                 half3 daylight = lerp(half3(0.45h, 0.53h, 0.59h),
                     half3(0.13h, 0.25h, 0.39h), saturate(reflection.y));
+                // Windscreens typically reflect overhead sky while side panes
+                // pick up the horizon. An elongated patch of bright sky gives
+                // curved overhead-facing glass a directional reflection too.
+                // Squared chord distance stays continuous across azimuth zero.
+                half2 skyDelta = reflection.xz - half2(-0.24h, 0.37h);
+                half across = skyDelta.x + 0.45h * skyDelta.y;
+                half along = skyDelta.y - 0.45h * skyDelta.x;
+                half brightSky = saturate(1.0h - 4.2h * across * across
+                    - 0.72h * along * along);
+                daylight += half3(1.02h, 1.09h, 1.16h)
+                    * (brightSky * brightSky * saturate(reflection.y));
                 half3 reflected = lerp(half3(0.012h, 0.016h, 0.021h), daylight, sky);
                 reflected += half3(0.60h, 0.68h, 0.75h) * (horizon * horizon);
 

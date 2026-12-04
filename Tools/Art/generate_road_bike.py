@@ -371,6 +371,20 @@ def mirror(side, distant=False):
     add("Engine" if distant else "Rim",points[-count:],face,False)
 
 
+def side_covers():
+    # The rear subframe carries a pair of stamped airbox covers. Their
+    # upper lips meet the saddle, with clearance around the rear shock.
+    outline = [(-.568,.793),(-.462,.813),(-.210,.792),(-.148,.742),
+               (-.259,.635),(-.365,.627)]
+    for sign in (-1,1):
+        rim = [(sign*.113,y,z) for z,y in outline]
+        ridge = [(sign*.143,.746,-.383)]
+        corners = [(i,(i+1)%len(rim),len(rim)) for i in range(len(rim))]
+        if sign < 0:
+            corners = [(b,a,c) for a,b,c in corners]
+        add("Paint",rim+ridge,corners,False)
+
+
 def build():
     # 1.47 m wheelbase, 0.86 m saddle, 2.13 m overall length: one coherent
     # compact roadster. All components remain inside the existing parking bay.
@@ -441,8 +455,7 @@ def build():
                   (-.66,.808,.151,.046),(-.43,.793,.115,.041)),16)
     # The side cover meets the airbox and saddle instead of leaving a
     # straight gap through the rear of the frame triangle.
-    loft("Engine",((-.56,.777,.107,.036),(-.305,.768,.148,.078),
-                   (-.124,.774,.117,.054)),12)
+    side_covers()
     # Flush filler cap adds a restrained specular landmark to the tank crown.
     tube("Engine",(0,1.055,.055),(0,1.060,.055),.036,12)
     tube("Rim",(0,1.061,.055),(0,1.063,.055),.028,12)
@@ -489,6 +502,7 @@ def build_far():
         tube("Engine",(x,1.04,.45),(side*.43,1.08,.32),.011,6)
         tube("Engine",(side*.305,1.083,.356),(side*.336,1.206,.298),.007,5)
         mirror(side, distant=True)
+    side_covers()
     tube("Engine",(-.16,.470,-.060),(.16,.470,-.060),.134,10)
     for x in (-.073,.073):
         tube("Engine",(x,.540,-.015),(x,.736,.056),.075,8)

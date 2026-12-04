@@ -171,7 +171,13 @@ def crisp_component(points,material,part):
             w=smooth(.84,1.04,z)*(1-smooth(2.17,2.27,z))
             w*=1-smooth(.500,.520,abs(x))
             w*=smooth(.405,.495,y)
-            q[1]=y+clamp(target-y,-.065,.065)*w*.91
+            # The inboard wing of each fender falls into a shallow channel
+            # on the bonnet. Taper both ends into the existing panel and
+            # carry the paint and its fitted black perimeter through one map.
+            rail=.430+.035*(1.-clamp((z-.84)/1.43))
+            channel=clamp(1.-abs(abs(x)-rail)/.10)
+            channel*=smooth(.92,1.19,z)*(1.-smooth(1.95,2.19,z))
+            q[1]=y+(clamp(target-y,-.065,.065)*.91-.016*channel)*w
         if material=="AarisPaint_RoadGT" and part==15:
             x,y,z=p
             # Tighten the tail-deck return into two shallow sheet-metal slopes;
