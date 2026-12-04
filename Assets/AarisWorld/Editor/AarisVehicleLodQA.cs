@@ -451,9 +451,9 @@ namespace Aaris.MapReview.Editor
             {
                 camera.targetTexture = target;
                 foreach (Renderer renderer in baseline.renderers) renderer.forceRenderingOff = true;
-                camera.Render(); RenderTexture.active = target; texture.ReadPixels(new Rect(0, 0, Width, Height), 0, 0); texture.Apply(); Color32[] background = texture.GetPixels32();
+                FixtureCall("RenderStudio", target); RenderTexture.active = target; texture.ReadPixels(new Rect(0, 0, Width, Height), 0, 0); texture.Apply(); Color32[] background = texture.GetPixels32();
                 for (int i = 0; i < forced.Length; i++) baseline.renderers[i].forceRenderingOff = forced[i];
-                camera.Render(); camera.Render(); RenderTexture.active = target;
+                FixtureCall("RenderStudio", target); FixtureCall("RenderStudio", target); RenderTexture.active = target;
                 texture.ReadPixels(new Rect(0, 0, Width, Height), 0, 0); texture.Apply(); Color32[] pixels = texture.GetPixels32();
                 for (int i = 0; i < pixels.Length; i++)
                 {

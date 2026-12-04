@@ -152,14 +152,96 @@ class AutomotiveRefinement(unittest.TestCase):
         self.assertNotIn("new Material(", body)
         self.assertNotIn("renderer.material", body)
 
+    def test_ruby_lens_classifies_original_atlas_only_inside_mode2_optics(self):
+        helper = AUTOMOTIVE_INPUT.split('half3 AarisAutomotiveRubyLens(', 1)[1].split(
+            'inline void InitializeAarisAutomotiveSurfaceData(', 1)[0]
+        mode2 = AUTOMOTIVE_INPUT.split(
+            'if (_AarisPaintMaskMode >= 1.5h && _AarisPaintMaskMode < 2.5h)', 1)[1]
+        for required in ('max(authoredColor.r, 0.01h)',
+                         'authoredColor.r - max(authoredColor.g, authoredColor.b)',
+                         'max(authoredColor.g - authoredColor.b, 0.0h)',
+                         '* saturate(lensMask)',
+                         'return lerp(lensBase, ruby, rubyCoverage);'):
+            self.assertIn(required, helper)
+        self.assertIn('lensMask = saturate(specGloss.b) * (1.0h - paintMask);', mode2)
+        self.assertIn('AarisAutomotiveRubyLens(outSurfaceData.albedo, albedoAlpha.rgb, lensMask)', mode2)
+        self.assertEqual(AUTOMOTIVE_INPUT.count('AarisAutomotiveRubyLens('), 2)
+        self.assertNotIn('SAMPLE_TEXTURE', helper)
+        self.assertNotIn('_AarisPaintColor', helper)
+
+    def test_ruby_lens_numeric_atlas_probes_preserve_amber_clear_and_paint(self):
+        # Read the response constants from the production helper, then exercise
+        # independently selected native atlas colors in shader-linear space.
+        # These are color-selection checks, not compiled GPU or photo evidence.
+        helper = AUTOMOTIVE_INPUT.split('half3 AarisAutomotiveRubyLens(', 1)[1].split(
+            'inline void InitializeAarisAutomotiveSurfaceData(', 1)[0]
+        limits = {key: (float(a), float(b)) for a, b, key in re.findall(
+            r'smoothstep\(([.0-9]+)h, ([.0-9]+)h, (redDominance|amberSeparation)\)', helper)}
+        tint = tuple(map(float, re.search(
+            r'half3 ruby = lensBase.r \* half3\(([.0-9]+)h, ([.0-9]+)h, ([.0-9]+)h\)', helper).groups()))
+        self.assertEqual(set(limits), {'redDominance', 'amberSeparation'})
+
+        def linear(rgb):
+            return tuple(x / 255 / 12.92 if x / 255 <= .04045 else
+                         ((x / 255 + .055) / 1.055) ** 2.4 for x in rgb)
+
+        def smooth(bounds, value):
+            a, b = bounds
+            x = min(1, max(0, (value - a) / (b - a)))
+            return x * x * (3 - 2 * x)
+
+        def response(authored, coverage=1, base=None):
+            base = authored if base is None else base
+            r, g, b = authored
+            denom = max(r, .01)
+            weight = smooth(limits['redDominance'], (r - max(g, b)) / denom)
+            weight *= 1 - smooth(limits['amberSeparation'], max(g - b, 0) / denom)
+            weight *= min(1, max(0, coverage))
+            return tuple(a * (1 - weight) + base[0] * t * weight for a, t in zip(base, tint))
+
+        # Exact selected tail pixels: Hatch (1790,570), SUV (939,64), Pickup
+        # (57,856); original broader SUV coral is also covered deliberately.
+        for rgb in ((230,118,104), (239,123,108), (214,128,105)):
+            before = linear(rgb); after = response(before)
+            self.assertGreater(after[0], before[0] * .85)
+            self.assertLess(after[0], before[0])
+            self.assertLess(after[1], after[0] * .04)
+            self.assertLess(after[2], after[0] * .05)
+            self.assertTrue(all(math.isfinite(x) and 0 <= x <= 1 for x in after))
+            self.assertEqual(response(before, 0), before)  # no lamp / full paint
+            half = response(before, .5)
+            self.assertTrue(all(min(a,b) <= h <= max(a,b) for a,b,h in zip(before,after,half)))
+
+        # Actual selected amber and clear pixels from all three original atlases,
+        # plus blue optics and neutral/black edges. Preserve them under any paint
+        # tint because classification uses the authored atlas, not painted RGB.
+        for rgb in ((246,180,146), (240,186,142), (247,184,140),
+                    (217,238,241), (220,240,241), (80,140,220),
+                    (0,0,0), (128,128,128)):
+            authored = linear(rgb)
+            self.assertEqual(response(authored), authored)
+            altered = (.25, .015, .02)
+            self.assertEqual(response(authored, .9, altered), altered)
+
     def test_factory_profiles_keep_a_rough_base_beneath_the_clearcoat(self):
         for profile in (
-            'case "Hatchback": metallic = .19f; smoothness = .40f; coat = .48f;',
-            'case "SUV": metallic = .23f; smoothness = .46f; coat = .46f;',
-            'case "GT": metallic = .27f; smoothness = .53f; coat = .60f;',
-            'case "Utility": metallic = .16f; smoothness = .42f; coat = .38f;',
+            'case "Hatchback": metallic = .19f; smoothness = .62f; coat = .48f;',
+            'case "SUV": metallic = .23f; smoothness = .60f; coat = .46f;',
+            'case "GT": metallic = .27f; smoothness = .64f; coat = .60f;',
+            'case "Utility": metallic = .16f; smoothness = .56f; coat = .38f;',
         ):
             self.assertIn(profile, WORLD)
+        profiles = WORLD.split("private static void PaintVerifiedBodySlots(", 1)[1].split(
+            "var renderers =", 1)[0]
+        values = re.findall(r'case "(Hatchback|SUV|GT|Utility)": metallic = ([.0-9]+)f; smoothness = ([.0-9]+)f; coat = ([.0-9]+)f;', profiles)
+        self.assertEqual(len(values), 4)
+        for name, metallic, smoothness, coat in values:
+            self.assertTrue(all(math.isfinite(float(x)) for x in (metallic, smoothness, coat)))
+            self.assertTrue(.10 <= float(metallic) <= .35, name)
+            self.assertTrue(.50 <= float(smoothness) <= .75, name)
+            # The metallic base remains broader than the unchanged neutral coat.
+            self.assertLess(float(smoothness), .84, name)
+        self.assertIn('material.SetFloat("_ClearCoatSmoothness", .84f);', WORLD)
 
     def test_analytic_coat_flop_and_cavity_reuse_existing_surface_data(self):
         lighting = AUTOMOTIVE_LIGHTING

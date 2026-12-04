@@ -2,19 +2,30 @@ Shader "Aaris/Mobile Vehicle Glazing"
 {
     Properties
     {
-        _TransmissionTint("Transmission tint", Vector) = (0.009,0.014,0.017,1)
+        _TransmissionTint("Opaque smoke tint", Vector) = (0.009,0.014,0.017,1)
     }
 
     SubShader
     {
-        Tags { "RenderPipeline" = "UniversalPipeline" "Queue" = "Transparent-20" "RenderType" = "Transparent" }
+        Tags { "RenderPipeline" = "UniversalPipeline" "Queue" = "Geometry" "RenderType" = "Opaque" }
+
+        HLSLINCLUDE
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+        // Retain the existing material property name and one identical layout
+        // in the colour and depth passes. Exterior glass is deliberately opaque.
+        CBUFFER_START(UnityPerMaterial)
+            half4 _TransmissionTint;
+        CBUFFER_END
+        ENDHLSL
+
         Pass
         {
             Name "Glazing"
             Tags { "LightMode" = "UniversalForwardOnly" }
-            Blend One OneMinusSrcAlpha
+            Blend Off
             Cull Back
-            ZWrite Off
+            ZWrite On
 
             HLSLPROGRAM
             #pragma target 3.0
@@ -22,11 +33,6 @@ Shader "Aaris/Mobile Vehicle Glazing"
             #pragma fragment Frag
             #pragma multi_compile_fog
             #pragma multi_compile_instancing
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-
-            CBUFFER_START(UnityPerMaterial)
-                half4 _TransmissionTint;
-            CBUFFER_END
 
             struct Attributes
             {
@@ -74,26 +80,100 @@ Shader "Aaris/Mobile Vehicle Glazing"
                 half gradient = min(0.16h, 0.75h * fwidth(horizonY));
                 half width = 0.025h + gradient;
                 half horizon = saturate(1.0h - abs(horizonY) / width);
-                // A bright horizon grades into blue overhead. Near-normal views
-                // still transmit the cabin through the existing Fresnel term.
+                // Raked windscreens reflect high sky, well above the road
+                // horizon. A single oblique cloud edge supplies controlled
+                // contrast there without raising Fresnel or tinting the cabin.
+                // Both transitions are derivative-filtered in reflection space.
                 half sky = smoothstep(-0.12h, 0.18h, horizonY);
-                half3 daylight = lerp(half3(0.45h, 0.53h, 0.59h),
-                    half3(0.13h, 0.25h, 0.39h), saturate(reflection.y));
+                half upperSky = reflection.x + 0.15h * reflection.y;
+                half skyEdgeCenter = 0.66h;
+                half skyEdgeWidth = 0.060h + min(0.16h, 0.75h * fwidth(upperSky));
+                half skyEdge = smoothstep(skyEdgeCenter - skyEdgeWidth,
+                    skyEdgeCenter + skyEdgeWidth, upperSky);
+                half3 daylight = lerp(half3(0.58h, 0.66h, 0.72h),
+                    half3(0.075h, 0.13h, 0.20h), skyEdge);
                 half3 reflected = lerp(half3(0.012h, 0.016h, 0.021h), daylight, sky);
                 reflected += half3(0.60h, 0.68h, 0.75h) * (horizon * horizon);
 
-                // Single back-face-culled pane over the depth-tested cabin.
-                // A dark smoked tint leaves the geometry visible head-on.
-                float distanceSquared = dot(input.positionWS - _WorldSpaceCameraPos,
-                    input.positionWS - _WorldSpaceCameraPos);
-                half distanceTint = smoothstep(18.0 * 18.0, 35.0 * 35.0, distanceSquared);
-                half tint = lerp(0.62h + 0.08h * edge2, 0.92h, distanceTint);
-                half alpha = fresnel + (1.0h - fresnel) * tint;
-                half3 premultiplied = fresnel * reflected
-                    + (alpha - fresnel) * (_TransmissionTint.rgb * 0.45h);
-                // All terms above are premultiplied, including the fog contribution.
-                return half4(MixFog(premultiplied / max(alpha, 0.01h), input.normalFog.w) * alpha, alpha);
+                // One depth-writing exterior pane. No scene-colour sample, second
+                // pane, distance-dependent transparency or bright cabin bleed.
+                // Back-face culling leaves the existing interior camera view open.
+                half3 smoked = max(_TransmissionTint.rgb, 0.0h) * 0.45h;
+                half3 glazed = lerp(smoked, reflected, fresnel);
+                return half4(MixFog(glazed, input.normalFog.w), 1.0h);
             }
+            ENDHLSL
+        }
+
+        // URP selects these only when its camera needs a depth or normal prepass.
+        // They are not additional colour/glass layers and add no shadow pass.
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode" = "DepthOnly" }
+            Blend Off
+            ZWrite On
+            ZTest LEqual
+            ColorMask R
+            Cull Back
+
+            HLSLPROGRAM
+            #pragma target 2.0
+            #pragma vertex DepthVertex
+            #pragma fragment DepthFragment
+            #pragma multi_compile_instancing
+
+            struct DepthAttributes
+            {
+                float4 positionOS : POSITION;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct DepthVaryings
+            {
+                float4 positionCS : SV_POSITION;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+
+            DepthVaryings DepthVertex(DepthAttributes input)
+            {
+                DepthVaryings output = (DepthVaryings)0;
+                UNITY_SETUP_INSTANCE_ID(input);
+                UNITY_TRANSFER_INSTANCE_ID(input, output);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
+                output.positionCS = GetVertexPositionInputs(input.positionOS.xyz).positionCS;
+                return output;
+            }
+
+            half DepthFragment(DepthVaryings input) : SV_Target
+            {
+                UNITY_SETUP_INSTANCE_ID(input);
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+                return input.positionCS.z;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode" = "DepthNormalsOnly" }
+            Blend Off
+            ZWrite On
+            ZTest LEqual
+            Cull Back
+
+            HLSLPROGRAM
+            #pragma target 2.0
+            #pragma vertex DepthNormalsVertex
+            #pragma fragment DepthNormalsFragment
+            #pragma multi_compile_instancing
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
+            // URP owns world-normal normalization and optional octahedral packing.
+            // No alpha clip, normal-map sample or separate glazing plane is used.
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthNormalsPass.hlsl"
             ENDHLSL
         }
     }

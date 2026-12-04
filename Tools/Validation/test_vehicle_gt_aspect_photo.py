@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Guard four-style GT geometry and canonical production-capture wiring.
 
-These source contracts do not substitute for the native five-subject capture.
+These source contracts do not substitute for a native capture of the selected scope.
 """
 import json
 import re
@@ -22,10 +22,18 @@ class BalancedGtAndFleet(unittest.TestCase):
         names = {item["id"] for item in CATALOG["vehicles"]}
         self.assertEqual(len(CATALOG["vehicles"]), 4)
         self.assertEqual(names, {"Hatchback", "SUV", "GT", "Utility"})
+        # Wide SUV/pickup envelopes use the existing production cap. Keep the
+        # road budget tied to the actual 7/8 m layout and size-aware parking
+        # probe, rather than retaining the former catalogue-only 2.10 m limit.
+        self.assertIn("Mathf.Clamp(widthMetres, 1.65f, 2.15f)", WORLD)
+        narrowest_road = min(road["width"] for road in LAYOUT["roads"])
         for item in CATALOG["vehicles"]:
             self.assertGreater(item["referenceWidthMetres"], 1.65)
-            self.assertLessEqual(item["referenceWidthMetres"], 2.10)
+            self.assertLessEqual(item["referenceWidthMetres"], 2.15)
             self.assertLess(item["referenceLengthMetres"], 5.50)
+            clearance_width = 2 * max(1.14, item["referenceWidthMetres"] * .55)
+            self.assertLess(2 * clearance_width, narrowest_road,
+                            "Two conservative vehicle envelopes must fit the narrowest authored road")
 
     def test_gt_corrects_short_roof_without_elliptic_tyre_roll_plane(self):
         build = WORLD.split("private bool Build(", 1)[1].split("private void Update()", 1)[0]
@@ -49,7 +57,7 @@ class BalancedGtAndFleet(unittest.TestCase):
         self.assertGreater(source_y * rolling, 1.10)
         self.assertLess(source_y * min(lateral,rolling), 1.05)
 
-    def test_photo_entry_uses_one_canonical_five_subject_capture(self):
+    def test_photo_entry_keeps_one_canonical_default_five_subject_capture(self):
         self.assertIn("AarisVehicleFleetVisualQA.Capture();", PHOTO)
         self.assertNotIn("AssetDatabase.LoadAssetAtPath", PHOTO)
         self.assertNotIn("WritePng(", PHOTO)
@@ -59,6 +67,33 @@ class BalancedGtAndFleet(unittest.TestCase):
         ids = re.findall(r'"([^"\n]+)"', subjects.group(1))
         self.assertEqual(len(ids), len(CATALOG["vehicles"]) + 1)
         self.assertEqual(set(ids), {item["id"] for item in CATALOG["vehicles"]} | {"Bike"})
+        self.assertEqual(ids[-1], "Bike")
+        self.assertEqual(set(ids[:-1]), {item["id"] for item in CATALOG["vehicles"]})
+
+    def test_optional_car_scope_drives_capture_evidence_and_completion(self):
+        # A car-only run must be complete for the selected scope while retaining
+        # the canonical five-subject default and every native image check.
+        for required in (
+                'Environment.GetEnvironmentVariable("AARIS_FLEET_QA_CARS_ONLY") == "1"',
+                'static int ExpectedSubjects => carsOnly ? SubjectIds.Length - 1 : SubjectIds.Length;',
+                'if (subjectIndex == ExpectedSubjects) { Finish(); return; }',
+                'evidence.carsOnly = carsOnly;',
+                'evidence.expectedSubjects = ExpectedSubjects; evidence.expectedImages = ExpectedImages;',
+                'evidence.completedSubjects != ExpectedSubjects',
+                'evidence.subjects.Count != ExpectedSubjects',
+                'evidence.completedImages != ExpectedImages',
+                '"AARIS_FLEET_NATIVE_QA_PASS subjects=" + ExpectedSubjects',
+                '" Cars-only capture: Hatchback, SUV, GT and Utility; Bike is excluded."',
+                '" Default fleet capture includes Hatchback, SUV, GT, Utility and Bike."',
+                'Need(shot.foregroundPixels > pixels.Length / 400,',
+                'Need(shot.magentaPixels < 20,'):
+            self.assertIn(required, FLEET)
+        image_count = FLEET.split('static int ExpectedImages', 1)[1].split('static int ViewCount(', 1)[0]
+        self.assertIn('i < ExpectedSubjects', image_count)
+        self.assertIn('images += ViewCount(SubjectIds[i])', image_count)
+        self.assertIn('static int ViewCount(Subject s) => ViewCount(s.id);', FLEET)
+        self.assertNotIn('evidence.completedSubjects != 5', FLEET)
+        self.assertNotIn('evidence.subjects.Count != 5', FLEET)
 
     def test_body_and_wheel_review_uses_complete_production_factories(self):
         # Check the factory boundary, not a second copy of body-scale/wheel-fit maths.

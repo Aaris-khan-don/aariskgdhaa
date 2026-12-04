@@ -1,20 +1,114 @@
 {
   "schema_version": 1,
-  "geometry_revision": 6,
+  "geometry_revision": 7,
   "shading_revision": 1,
   "original_revision": "827109764cd2eeb79b82b83cf052a1b0c7bc98cc",
   "generator": {
     "path": "Tools/Art/refine_vendor_vehicle_geometry.py",
-    "sha256": "245b07c5625f05e5c3dd89da29c405bb7e027e92ccea99dacba040e89e9f7e46"
+    "sha256": "6002e83c930a8640b0beb10afde459b988a352fd93695f294d7fd0bb0b642d97"
   },
   "numeric_quantization": 1e-08,
   "vehicles": {
     "1990s-hatchback": {
       "source_sha256": "9266b0ac0bbccee09cb03a3ade7a17483d641fbe8d4baffbf6fd6bcb0271c932",
-      "asset_sha256": "9d2a5edd27298d41c042cc918688bb9a15d26035a5737a4d4a1f7bb75fb721dc",
-      "asset_bytes": 2107134,
+      "asset_sha256": "4f35f6ab32f654d1d73481642dc06e6e55e6545721c1b5a929ccfed40fc4ad32",
+      "asset_bytes": 2091478,
       "source_triangles": 18484,
-      "asset_triangles": 15684,
+      "asset_triangles": 14920,
+      "current_shipped_triangle_ceiling": 15684,
+      "physical_dimensions": {
+        "scope": "actual FBX vertices and original translations before Unity runtime fitting",
+        "axes": "X width, Y longitudinal, Z up; metres",
+        "bounds_metres": [
+          [
+            -0.957951694,
+            -2.03226646,
+            0.0
+          ],
+          [
+            0.957951813,
+            2.018733501,
+            1.4
+          ]
+        ],
+        "dimensions_metres": {
+          "width": 1.915903506,
+          "length": 4.050999962,
+          "height": 1.4
+        },
+        "wheel_centers_and_tyres": {
+          "wheel_fl": {
+            "center_metres": [
+              0.751999909,
+              -1.211266518,
+              0.310000002
+            ],
+            "tyre_width_metres": 0.222471862,
+            "rolling_radius_metres": 0.310000009
+          },
+          "wheel_fr": {
+            "center_metres": [
+              -0.752000148,
+              -1.211266518,
+              0.310000002
+            ],
+            "tyre_width_metres": 0.222471878,
+            "rolling_radius_metres": 0.310000009
+          },
+          "wheel_rl": {
+            "center_metres": [
+              0.752000029,
+              1.208733559,
+              0.310000002
+            ],
+            "tyre_width_metres": 0.222471862,
+            "rolling_radius_metres": 0.310000009
+          },
+          "wheel_rr": {
+            "center_metres": [
+              -0.752000029,
+              1.208733559,
+              0.310000002
+            ],
+            "tyre_width_metres": 0.222471878,
+            "rolling_radius_metres": 0.310000009
+          }
+        },
+        "track_width_metres": {
+          "front": 1.504000057,
+          "rear": 1.504000057
+        },
+        "wheelbase_metres": {
+          "left": 2.420000076,
+          "right": 2.420000076
+        },
+        "reviewed_ranges_metres": {
+          "width": [
+            1.9,
+            1.94
+          ],
+          "length": [
+            4.0,
+            4.1
+          ],
+          "height": [
+            1.39,
+            1.41
+          ],
+          "tyre_width": [
+            0.22,
+            0.225
+          ],
+          "track": [
+            1.5,
+            1.51
+          ],
+          "wheelbase": [
+            2.418,
+            2.422
+          ]
+        }
+      },
       "source_metadata_sha256": "0046b8be3a0bd9e82620f005366f1886d74c7e76e1b8b7580d7d6f4f03b90e80",
       "geometry": {
         "1990s-hatchback_body": {
@@ -57,28 +151,28 @@
             "max_normal_length_error": 1.5870146796714835e-07
           },
           "asset": {
-            "triangles": 11364,
+            "triangles": 10600,
             "bounds": [
               [
-                -0.9279516935348511,
-                -2.0405807495117188,
+                -0.9579516935348511,
+                -2.04099997138977,
                 0.20000000298023224
               ],
               [
-                0.9279518127441406,
-                2.02311372756958,
-                1.555
+                0.9579518127441407,
+                2.009999990463257,
+                1.4
               ]
             ],
-            "normal_vectors": 9328,
+            "normal_vectors": 8958,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "377c247075dfe1b663dc12e4430791a814f2d690ee4cad03d7916ce58f8c3cf5",
-          "nonshading_geometry_sha256": "972e433f6bad960e0785860de7acbeae715af9a5ee2a26973dc6d32a5ddd179a",
+          "numeric_sha256_1e8": "2b63591f374b7a2d331199d42e8202180c27fb80c42108f77364893b81a3df52",
+          "nonshading_geometry_sha256": "1dcaa70f1cd2299bbe2450a7cb76ffc191402c4c9f7d3ac1b916dd4254a2312b",
           "smooth_hull_normal_audit": {
-            "source_smooth_corners_compared": 9378,
+            "source_smooth_corners_compared": 9508,
             "source_hard_or_invalid_corners_excluded": 0,
             "candidate_dihedral_limit_degrees": 20.0,
             "source_normal_tolerance_degrees": 0.5,
@@ -86,7 +180,7 @@
             "maximum_candidate_normal_difference_degrees": 0.0
           },
           "orientation_audit": {
-            "common_unique_uv_faces_compared": 7558,
+            "common_unique_uv_faces_compared": 6228,
             "significant_reversals": 0,
             "microscopic_reversals_below_1e_minus7_square_metres": 0
           }
@@ -137,12 +231,12 @@
             "triangles": 1032,
             "bounds": [
               [
-                -0.10493955761194229,
+                -0.07923593106865884,
                 -0.3100000023841858,
                 -0.3100000023841858
               ],
               [
-                0.10493955761194229,
+                0.14323593106865884,
                 0.3100000023841858,
                 0.3100000023841858
               ]
@@ -150,10 +244,10 @@
             "normal_vectors": 1043,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
-            "max_normal_length_error": 3.3306690738754696e-16
+            "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "ac27e44d33e6db471bc5fc51d7ea292f24e9a253b36c4df17a20c5ab9651a503",
-          "nonshading_geometry_sha256": "ec55d5cfca0c6b48aabe86864b5e820eb9924bc1a70d419f594b55a6a377145d",
+          "numeric_sha256_1e8": "8c9fd58d26ce2fb7827e23bb82e078c8c942b06c9750d7260a097cff191c88e9",
+          "nonshading_geometry_sha256": "71c4113fe708d0899655356edb199aebc841a03b7e7fb252f5a9a5d448caf5ba",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -172,6 +266,34 @@
             "ordered_uv_sha256": "d0451cf44aec89dca7330194170fa553038d8a985b6a6b262d3a62fb9d139d47",
             "outer_tread_profile_sha256": "817971fb181629cf47ab754edff6c72f1d18258221f6d305418cd5b1918746e9",
             "outer_tread_profile_points": 120
+          },
+          "reviewed_rubber": {
+            "triangles": 528,
+            "bounds": [
+              [
+                -0.07923593106865884,
+                -0.3100000023841858,
+                -0.3100000023841858
+              ],
+              [
+                0.14323593106865884,
+                0.3100000023841858,
+                0.3100000023841858
+              ]
+            ],
+            "outer_radius": 0.3100000091745303,
+            "ordered_uv_sha256": "d0451cf44aec89dca7330194170fa553038d8a985b6a6b262d3a62fb9d139d47",
+            "outer_tread_profile_sha256": "3fca5270bad6cdeeb85a27e16230e6af548cea9ff9baf972ef57a3d3f8943695",
+            "outer_tread_profile_points": 120
+          },
+          "rubber_lateral_transform": {
+            "width_scale": 1.06,
+            "outward_offset_metres": 0.032,
+            "outward_sign": 1,
+            "maximum_outer_tread_transform_error_metres": 0.0,
+            "tolerance_metres": 1e-08,
+            "original_outer_tread_yz_sha256": "31efa395dd8acd3f82eb6bb4dc6bae51abaf92bd48b2e35f75b2023343709795",
+            "expected_outer_tread_xyz_sha256_1e8": "0be1aa474d683173c789b373470d82e852a21ece9e0593e3608c7eab383d0d78"
           },
           "orientation_audit": {
             "common_unique_uv_faces_compared": 528,
@@ -225,12 +347,12 @@
             "triangles": 1032,
             "bounds": [
               [
-                -0.10493956506252289,
+                -0.14323593896627426,
                 -0.3100000023841858,
                 -0.3100000023841858
               ],
               [
-                0.10493956506252289,
+                0.07923593896627426,
                 0.3100000023841858,
                 0.3100000023841858
               ]
@@ -238,10 +360,10 @@
             "normal_vectors": 1043,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
-            "max_normal_length_error": 3.3306690738754696e-16
+            "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "95cfa8e0ff2c087a0b08c1421b5eb711b58b91d219bc022ca6f1d5e8e0793774",
-          "nonshading_geometry_sha256": "51ad437c49f26b3d66d1b789c3e16d2d54955a0b6027f58fdd2f09b82619ec1e",
+          "numeric_sha256_1e8": "11c8c58252c937d01969e735c586ff22d0e5c4e665ae86001363bf15ca922942",
+          "nonshading_geometry_sha256": "c1435d4c2b2571f37e7bd0513a6c99442d7654e559195d44eab68b37b6715110",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -260,6 +382,34 @@
             "ordered_uv_sha256": "d0451cf44aec89dca7330194170fa553038d8a985b6a6b262d3a62fb9d139d47",
             "outer_tread_profile_sha256": "88b4a4c594bf3ea7f22eda017dec3add7bc969a6fe91c23085ba4b69db9dce3f",
             "outer_tread_profile_points": 120
+          },
+          "reviewed_rubber": {
+            "triangles": 528,
+            "bounds": [
+              [
+                -0.14323593896627426,
+                -0.3100000023841858,
+                -0.3100000023841858
+              ],
+              [
+                0.07923593896627426,
+                0.3100000023841858,
+                0.3100000023841858
+              ]
+            ],
+            "outer_radius": 0.3100000091745303,
+            "ordered_uv_sha256": "d0451cf44aec89dca7330194170fa553038d8a985b6a6b262d3a62fb9d139d47",
+            "outer_tread_profile_sha256": "d8117acfbe4646aa4ce8d4431b449155c470fd49998b52f3bb1e0e3aee90108c",
+            "outer_tread_profile_points": 120
+          },
+          "rubber_lateral_transform": {
+            "width_scale": 1.06,
+            "outward_offset_metres": 0.032,
+            "outward_sign": -1,
+            "maximum_outer_tread_transform_error_metres": 0.0,
+            "tolerance_metres": 1e-08,
+            "original_outer_tread_yz_sha256": "878677423f25327124217f3df974b61886cfc6ed068de2a6bf01b0dcf997218c",
+            "expected_outer_tread_xyz_sha256_1e8": "f66886a36a2abe0493077b82599571540978b33ea48ab1632703d785208cba21"
           },
           "orientation_audit": {
             "common_unique_uv_faces_compared": 528,
@@ -313,12 +463,12 @@
             "triangles": 1032,
             "bounds": [
               [
-                -0.10493955761194229,
+                -0.07923593106865884,
                 -0.3100000023841858,
                 -0.3100000023841858
               ],
               [
-                0.10493955761194229,
+                0.14323593106865884,
                 0.3100000023841858,
                 0.3100000023841858
               ]
@@ -326,10 +476,10 @@
             "normal_vectors": 1043,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
-            "max_normal_length_error": 3.3306690738754696e-16
+            "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "ac27e44d33e6db471bc5fc51d7ea292f24e9a253b36c4df17a20c5ab9651a503",
-          "nonshading_geometry_sha256": "ec55d5cfca0c6b48aabe86864b5e820eb9924bc1a70d419f594b55a6a377145d",
+          "numeric_sha256_1e8": "8c9fd58d26ce2fb7827e23bb82e078c8c942b06c9750d7260a097cff191c88e9",
+          "nonshading_geometry_sha256": "71c4113fe708d0899655356edb199aebc841a03b7e7fb252f5a9a5d448caf5ba",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -348,6 +498,34 @@
             "ordered_uv_sha256": "d0451cf44aec89dca7330194170fa553038d8a985b6a6b262d3a62fb9d139d47",
             "outer_tread_profile_sha256": "817971fb181629cf47ab754edff6c72f1d18258221f6d305418cd5b1918746e9",
             "outer_tread_profile_points": 120
+          },
+          "reviewed_rubber": {
+            "triangles": 528,
+            "bounds": [
+              [
+                -0.07923593106865884,
+                -0.3100000023841858,
+                -0.3100000023841858
+              ],
+              [
+                0.14323593106865884,
+                0.3100000023841858,
+                0.3100000023841858
+              ]
+            ],
+            "outer_radius": 0.3100000091745303,
+            "ordered_uv_sha256": "d0451cf44aec89dca7330194170fa553038d8a985b6a6b262d3a62fb9d139d47",
+            "outer_tread_profile_sha256": "3fca5270bad6cdeeb85a27e16230e6af548cea9ff9baf972ef57a3d3f8943695",
+            "outer_tread_profile_points": 120
+          },
+          "rubber_lateral_transform": {
+            "width_scale": 1.06,
+            "outward_offset_metres": 0.032,
+            "outward_sign": 1,
+            "maximum_outer_tread_transform_error_metres": 0.0,
+            "tolerance_metres": 1e-08,
+            "original_outer_tread_yz_sha256": "31efa395dd8acd3f82eb6bb4dc6bae51abaf92bd48b2e35f75b2023343709795",
+            "expected_outer_tread_xyz_sha256_1e8": "0be1aa474d683173c789b373470d82e852a21ece9e0593e3608c7eab383d0d78"
           },
           "orientation_audit": {
             "common_unique_uv_faces_compared": 528,
@@ -401,12 +579,12 @@
             "triangles": 1032,
             "bounds": [
               [
-                -0.10493956506252289,
+                -0.14323593896627426,
                 -0.3100000023841858,
                 -0.3100000023841858
               ],
               [
-                0.10493956506252289,
+                0.07923593896627426,
                 0.3100000023841858,
                 0.3100000023841858
               ]
@@ -414,10 +592,10 @@
             "normal_vectors": 1043,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
-            "max_normal_length_error": 3.3306690738754696e-16
+            "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "95cfa8e0ff2c087a0b08c1421b5eb711b58b91d219bc022ca6f1d5e8e0793774",
-          "nonshading_geometry_sha256": "51ad437c49f26b3d66d1b789c3e16d2d54955a0b6027f58fdd2f09b82619ec1e",
+          "numeric_sha256_1e8": "11c8c58252c937d01969e735c586ff22d0e5c4e665ae86001363bf15ca922942",
+          "nonshading_geometry_sha256": "c1435d4c2b2571f37e7bd0513a6c99442d7654e559195d44eab68b37b6715110",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -436,6 +614,34 @@
             "ordered_uv_sha256": "d0451cf44aec89dca7330194170fa553038d8a985b6a6b262d3a62fb9d139d47",
             "outer_tread_profile_sha256": "88b4a4c594bf3ea7f22eda017dec3add7bc969a6fe91c23085ba4b69db9dce3f",
             "outer_tread_profile_points": 120
+          },
+          "reviewed_rubber": {
+            "triangles": 528,
+            "bounds": [
+              [
+                -0.14323593896627426,
+                -0.3100000023841858,
+                -0.3100000023841858
+              ],
+              [
+                0.07923593896627426,
+                0.3100000023841858,
+                0.3100000023841858
+              ]
+            ],
+            "outer_radius": 0.3100000091745303,
+            "ordered_uv_sha256": "d0451cf44aec89dca7330194170fa553038d8a985b6a6b262d3a62fb9d139d47",
+            "outer_tread_profile_sha256": "d8117acfbe4646aa4ce8d4431b449155c470fd49998b52f3bb1e0e3aee90108c",
+            "outer_tread_profile_points": 120
+          },
+          "rubber_lateral_transform": {
+            "width_scale": 1.06,
+            "outward_offset_metres": 0.032,
+            "outward_sign": -1,
+            "maximum_outer_tread_transform_error_metres": 0.0,
+            "tolerance_metres": 1e-08,
+            "original_outer_tread_yz_sha256": "878677423f25327124217f3df974b61886cfc6ed068de2a6bf01b0dcf997218c",
+            "expected_outer_tread_xyz_sha256_1e8": "f66886a36a2abe0493077b82599571540978b33ea48ab1632703d785208cba21"
           },
           "orientation_audit": {
             "common_unique_uv_faces_compared": 528,
@@ -486,14 +692,14 @@
             "triangles": 192,
             "bounds": [
               [
-                -0.7386,
+                -0.7686000000000001,
                 -0.6849829787234043,
                 0.955
               ],
               [
-                0.7386,
+                0.7686000000000001,
                 1.6797702127659575,
-                1.475
+                1.3417543859649124
               ]
             ],
             "normal_vectors": 136,
@@ -501,29 +707,29 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "f99cdf931cbff45b34489f53948622fa9e7f312a8a240805dd8dd63cf623ccfd",
-          "nonshading_geometry_sha256": "32d094847f8120e467a3f8265d9fa244a6c34014ba2c4a22de17d9fc71bbcfa9",
+          "numeric_sha256_1e8": "ab792f98ac739a0fdadb3a60a59adb99078c0390db23f36244f97f4beeba410d",
+          "nonshading_geometry_sha256": "871a45d6fba8eb4db9bec0059901a6b259a5ef12e35733d39021a90c1fa7a938",
           "authored_glazing": {
             "reconstruction": "thin frame with actual unobstructed glazing apertures",
             "panes": 8,
             "a_pillar_opening_separation_metres": [
-              0.105346522,
-              0.105346522
+              0.093122751,
+              0.093122751
             ],
             "rear_pillar_opening_separation_metres": [
-              0.113418358,
-              0.113418358
+              0.106077214,
+              0.106077214
             ],
             "roof_edge_to_side_glass_metres": [
-              0.05,
-              0.05,
-              0.05,
-              0.05,
-              0.05,
-              0.05
+              0.036403509,
+              0.036403509,
+              0.036403509,
+              0.036403509,
+              0.036403509,
+              0.036403509
             ],
-            "roof_outer_edge_z_metres": 1.525,
-            "minimum_outward_glazing_alignment": 0.680543658,
+            "roof_outer_edge_z_metres": 1.378157895,
+            "minimum_outward_glazing_alignment": 0.560176297,
             "maximum_outer_body_obstruction_metres": 0.0,
             "all_pane_perimeters_simple_closed_loops": true
           }
@@ -532,10 +738,104 @@
     },
     "1990s-suv": {
       "source_sha256": "64069497f9c436ef8c2d8b197c51e8abf8c9f9656bedfe6834f04c9996673f1b",
-      "asset_sha256": "48f187761d1cb98873ecd7600fc2fd1b43feb8252daa799a1b97bf06aa91d64b",
-      "asset_bytes": 2551464,
+      "asset_sha256": "4205c0457ed383872945aca98168036e97544398bc9432881ad088fb18b07ab5",
+      "asset_bytes": 2538880,
       "source_triangles": 19885,
-      "asset_triangles": 17176,
+      "asset_triangles": 16472,
+      "current_shipped_triangle_ceiling": 17176,
+      "physical_dimensions": {
+        "scope": "actual FBX vertices and original translations before Unity runtime fitting",
+        "axes": "X width, Y longitudinal, Z up; metres",
+        "bounds_metres": [
+          [
+            -1.038270476,
+            -2.345782839,
+            0.0
+          ],
+          [
+            1.038270595,
+            2.345217228,
+            1.865075005
+          ]
+        ],
+        "dimensions_metres": {
+          "width": 2.076541071,
+          "length": 4.691000067,
+          "height": 1.865075005
+        },
+        "wheel_centers_and_tyres": {
+          "wheel_fl": {
+            "center_metres": [
+              0.809999862,
+              -1.414782763,
+              0.370000005
+            ],
+            "tyre_width_metres": 0.269844571,
+            "rolling_radius_metres": 0.370000011
+          },
+          "wheel_fr": {
+            "center_metres": [
+              -0.8100001,
+              -1.414782763,
+              0.370000005
+            ],
+            "tyre_width_metres": 0.269844587,
+            "rolling_radius_metres": 0.370000011
+          },
+          "wheel_rl": {
+            "center_metres": [
+              0.809999981,
+              1.185217142,
+              0.370000005
+            ],
+            "tyre_width_metres": 0.269844571,
+            "rolling_radius_metres": 0.370000011
+          },
+          "wheel_rr": {
+            "center_metres": [
+              -0.809999981,
+              1.185217142,
+              0.370000005
+            ],
+            "tyre_width_metres": 0.269844587,
+            "rolling_radius_metres": 0.370000011
+          }
+        },
+        "track_width_metres": {
+          "front": 1.619999962,
+          "rear": 1.619999962
+        },
+        "wheelbase_metres": {
+          "left": 2.599999905,
+          "right": 2.599999905
+        },
+        "reviewed_ranges_metres": {
+          "width": [
+            2.06,
+            2.09
+          ],
+          "length": [
+            4.68,
+            4.71
+          ],
+          "height": [
+            1.85,
+            1.88
+          ],
+          "tyre_width": [
+            0.268,
+            0.272
+          ],
+          "track": [
+            1.61,
+            1.63
+          ],
+          "wheelbase": [
+            2.598,
+            2.602
+          ]
+        }
+      },
       "source_metadata_sha256": "0132c669b0e29466dc85a07065e3e22e75cd9dc71b4d62a1c6f9585039109bea",
       "geometry": {
         "1990s-suv_body": {
@@ -578,28 +878,28 @@
             "max_normal_length_error": 1.7007234576205121e-07
           },
           "asset": {
-            "triangles": 11984,
+            "triangles": 11280,
             "bounds": [
               [
-                -0.9732704758644104,
-                -2.2304344177246094,
+                -1.0382704758644103,
+                -2.231000028610229,
                 0.29585222813622075
               ],
               [
-                0.9732705950737,
-                2.2104618549346924,
+                1.0382705950737,
+                2.2110000476837155,
                 1.8650750049352647
               ]
             ],
-            "normal_vectors": 10284,
+            "normal_vectors": 9995,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "db680b73036eef9f15f75047c500e012f49c3792bef0d655c724d5a1b802e83e",
-          "nonshading_geometry_sha256": "5e38e9a5d49694e5c3f024238510b41a20559dc3b8f636377e46029c849d7c93",
+          "numeric_sha256_1e8": "68085a6a6ec58c71e51199607a855cbb934b7478fb537a990a1e68b7756ff9b1",
+          "nonshading_geometry_sha256": "b615ed3f454f426fa873ac4ce31fc93bb92912cb7bff5dd1dad915da6faaf824",
           "smooth_hull_normal_audit": {
-            "source_smooth_corners_compared": 9128,
+            "source_smooth_corners_compared": 9164,
             "source_hard_or_invalid_corners_excluded": 0,
             "candidate_dihedral_limit_degrees": 20.0,
             "source_normal_tolerance_degrees": 0.5,
@@ -607,7 +907,7 @@
             "maximum_candidate_normal_difference_degrees": 0.0
           },
           "orientation_audit": {
-            "common_unique_uv_faces_compared": 8036,
+            "common_unique_uv_faces_compared": 6750,
             "significant_reversals": 0,
             "microscopic_reversals_below_1e_minus7_square_metres": 0
           }
@@ -724,12 +1024,12 @@
             "triangles": 944,
             "bounds": [
               [
-                -0.12492804229259491,
+                -0.0949222856760025,
                 -0.3700000047683716,
                 -0.3700000047683716
               ],
               [
-                0.12492804229259491,
+                0.17492228567600251,
                 0.3700000047683716,
                 0.3700000047683716
               ]
@@ -739,8 +1039,8 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "347986edbec759af96b321ef944a6962e1c629ff700001771f4e3f0537bb5be3",
-          "nonshading_geometry_sha256": "2ecf6444540c3f6f2405f9dd05747835144964e18d50857aa57d8a65bca43dc7",
+          "numeric_sha256_1e8": "c61d7849b273ed9fe696fcfb0a42657ea38009fa1cfc4931e0392290e4172719",
+          "nonshading_geometry_sha256": "3e6e621a61260f2886fa943688e8501620bb07a23edca9910435f5e33762f661",
           "original_rubber": {
             "triangles": 440,
             "bounds": [
@@ -759,6 +1059,34 @@
             "ordered_uv_sha256": "2164e5a9513658317c420712bd7a0398e239dbf5f8e60d3438f9c47bd1e823a1",
             "outer_tread_profile_sha256": "659f65da43422d79cc6d71eb1b42d409e09d3d000e88e3c151193b54d61b0606",
             "outer_tread_profile_points": 100
+          },
+          "reviewed_rubber": {
+            "triangles": 440,
+            "bounds": [
+              [
+                -0.0949222856760025,
+                -0.3700000047683716,
+                -0.3700000047683716
+              ],
+              [
+                0.17492228567600251,
+                0.3700000047683716,
+                0.3700000047683716
+              ]
+            ],
+            "outer_radius": 0.3700000105244464,
+            "ordered_uv_sha256": "2164e5a9513658317c420712bd7a0398e239dbf5f8e60d3438f9c47bd1e823a1",
+            "outer_tread_profile_sha256": "f6ba05edfbc22fa6aa5a952788fcac01b6233f78f95d024a84f257d0f4c06432",
+            "outer_tread_profile_points": 100
+          },
+          "rubber_lateral_transform": {
+            "width_scale": 1.08,
+            "outward_offset_metres": 0.04,
+            "outward_sign": 1,
+            "maximum_outer_tread_transform_error_metres": 0.0,
+            "tolerance_metres": 1e-08,
+            "original_outer_tread_yz_sha256": "d5e6411cb3c3df11eaed4f1d8ee7d97c06d3e22afadb9219812cb1e1697c743d",
+            "expected_outer_tread_xyz_sha256_1e8": "802224d95a7cf189d60974e1688c9c8a626d88cb56fe9182055318057f0583d1"
           },
           "orientation_audit": {
             "common_unique_uv_faces_compared": 440,
@@ -812,12 +1140,12 @@
             "triangles": 944,
             "bounds": [
               [
-                -0.1249280497431755,
+                -0.17492229372262957,
                 -0.3700000047683716,
                 -0.3700000047683716
               ],
               [
-                0.1249280497431755,
+                0.09492229372262956,
                 0.3700000047683716,
                 0.3700000047683716
               ]
@@ -825,10 +1153,10 @@
             "normal_vectors": 977,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
-            "max_normal_length_error": 2.220446049250313e-16
+            "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "253760b487efd67559a4fce204823fdbd26eed116e2e2721119c50f7cafe8349",
-          "nonshading_geometry_sha256": "3b9e724891da066932bdf1965cad5f81653bd2a6882c479c8d920d83b53505ae",
+          "numeric_sha256_1e8": "fb582ea1fa7009ebae44e4e2856903c95cc9960c01c4200b3baf4a3026ae5653",
+          "nonshading_geometry_sha256": "d37960211e9abe6463241d2073d9506acd966ddbca53940a0811c4b1615be570",
           "original_rubber": {
             "triangles": 440,
             "bounds": [
@@ -847,6 +1175,34 @@
             "ordered_uv_sha256": "2164e5a9513658317c420712bd7a0398e239dbf5f8e60d3438f9c47bd1e823a1",
             "outer_tread_profile_sha256": "ab4fec211b287547f3adc4abbe826dc10d615beeb5f4294f59744002e1b2bf41",
             "outer_tread_profile_points": 100
+          },
+          "reviewed_rubber": {
+            "triangles": 440,
+            "bounds": [
+              [
+                -0.17492229372262957,
+                -0.3700000047683716,
+                -0.3700000047683716
+              ],
+              [
+                0.09492229372262956,
+                0.3700000047683716,
+                0.3700000047683716
+              ]
+            ],
+            "outer_radius": 0.3700000105244464,
+            "ordered_uv_sha256": "2164e5a9513658317c420712bd7a0398e239dbf5f8e60d3438f9c47bd1e823a1",
+            "outer_tread_profile_sha256": "d8f85b394cea444ea20c917c4e1045a38374e75d5609c66b7eafda8e4e708bba",
+            "outer_tread_profile_points": 100
+          },
+          "rubber_lateral_transform": {
+            "width_scale": 1.08,
+            "outward_offset_metres": 0.04,
+            "outward_sign": -1,
+            "maximum_outer_tread_transform_error_metres": 0.0,
+            "tolerance_metres": 1e-08,
+            "original_outer_tread_yz_sha256": "4c03b6a82f3b12568bcaaf45dbd46d3212dbf2d7a3ad5752b1c4bf47651d0be8",
+            "expected_outer_tread_xyz_sha256_1e8": "c25ea32cfa1163042a0f9aa776ef653ef51928a9c960f0d4657cb0df8a945682"
           },
           "orientation_audit": {
             "common_unique_uv_faces_compared": 440,
@@ -900,12 +1256,12 @@
             "triangles": 944,
             "bounds": [
               [
-                -0.12492804229259491,
+                -0.0949222856760025,
                 -0.3700000047683716,
                 -0.3700000047683716
               ],
               [
-                0.12492804229259491,
+                0.17492228567600251,
                 0.3700000047683716,
                 0.3700000047683716
               ]
@@ -915,8 +1271,8 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "347986edbec759af96b321ef944a6962e1c629ff700001771f4e3f0537bb5be3",
-          "nonshading_geometry_sha256": "2ecf6444540c3f6f2405f9dd05747835144964e18d50857aa57d8a65bca43dc7",
+          "numeric_sha256_1e8": "c61d7849b273ed9fe696fcfb0a42657ea38009fa1cfc4931e0392290e4172719",
+          "nonshading_geometry_sha256": "3e6e621a61260f2886fa943688e8501620bb07a23edca9910435f5e33762f661",
           "original_rubber": {
             "triangles": 440,
             "bounds": [
@@ -935,6 +1291,34 @@
             "ordered_uv_sha256": "2164e5a9513658317c420712bd7a0398e239dbf5f8e60d3438f9c47bd1e823a1",
             "outer_tread_profile_sha256": "659f65da43422d79cc6d71eb1b42d409e09d3d000e88e3c151193b54d61b0606",
             "outer_tread_profile_points": 100
+          },
+          "reviewed_rubber": {
+            "triangles": 440,
+            "bounds": [
+              [
+                -0.0949222856760025,
+                -0.3700000047683716,
+                -0.3700000047683716
+              ],
+              [
+                0.17492228567600251,
+                0.3700000047683716,
+                0.3700000047683716
+              ]
+            ],
+            "outer_radius": 0.3700000105244464,
+            "ordered_uv_sha256": "2164e5a9513658317c420712bd7a0398e239dbf5f8e60d3438f9c47bd1e823a1",
+            "outer_tread_profile_sha256": "f6ba05edfbc22fa6aa5a952788fcac01b6233f78f95d024a84f257d0f4c06432",
+            "outer_tread_profile_points": 100
+          },
+          "rubber_lateral_transform": {
+            "width_scale": 1.08,
+            "outward_offset_metres": 0.04,
+            "outward_sign": 1,
+            "maximum_outer_tread_transform_error_metres": 0.0,
+            "tolerance_metres": 1e-08,
+            "original_outer_tread_yz_sha256": "d5e6411cb3c3df11eaed4f1d8ee7d97c06d3e22afadb9219812cb1e1697c743d",
+            "expected_outer_tread_xyz_sha256_1e8": "802224d95a7cf189d60974e1688c9c8a626d88cb56fe9182055318057f0583d1"
           },
           "orientation_audit": {
             "common_unique_uv_faces_compared": 440,
@@ -988,12 +1372,12 @@
             "triangles": 944,
             "bounds": [
               [
-                -0.1249280497431755,
+                -0.17492229372262957,
                 -0.3700000047683716,
                 -0.3700000047683716
               ],
               [
-                0.1249280497431755,
+                0.09492229372262956,
                 0.3700000047683716,
                 0.3700000047683716
               ]
@@ -1001,10 +1385,10 @@
             "normal_vectors": 977,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
-            "max_normal_length_error": 2.220446049250313e-16
+            "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "253760b487efd67559a4fce204823fdbd26eed116e2e2721119c50f7cafe8349",
-          "nonshading_geometry_sha256": "3b9e724891da066932bdf1965cad5f81653bd2a6882c479c8d920d83b53505ae",
+          "numeric_sha256_1e8": "fb582ea1fa7009ebae44e4e2856903c95cc9960c01c4200b3baf4a3026ae5653",
+          "nonshading_geometry_sha256": "d37960211e9abe6463241d2073d9506acd966ddbca53940a0811c4b1615be570",
           "original_rubber": {
             "triangles": 440,
             "bounds": [
@@ -1023,6 +1407,34 @@
             "ordered_uv_sha256": "2164e5a9513658317c420712bd7a0398e239dbf5f8e60d3438f9c47bd1e823a1",
             "outer_tread_profile_sha256": "ab4fec211b287547f3adc4abbe826dc10d615beeb5f4294f59744002e1b2bf41",
             "outer_tread_profile_points": 100
+          },
+          "reviewed_rubber": {
+            "triangles": 440,
+            "bounds": [
+              [
+                -0.17492229372262957,
+                -0.3700000047683716,
+                -0.3700000047683716
+              ],
+              [
+                0.09492229372262956,
+                0.3700000047683716,
+                0.3700000047683716
+              ]
+            ],
+            "outer_radius": 0.3700000105244464,
+            "ordered_uv_sha256": "2164e5a9513658317c420712bd7a0398e239dbf5f8e60d3438f9c47bd1e823a1",
+            "outer_tread_profile_sha256": "d8f85b394cea444ea20c917c4e1045a38374e75d5609c66b7eafda8e4e708bba",
+            "outer_tread_profile_points": 100
+          },
+          "rubber_lateral_transform": {
+            "width_scale": 1.08,
+            "outward_offset_metres": 0.04,
+            "outward_sign": -1,
+            "maximum_outer_tread_transform_error_metres": 0.0,
+            "tolerance_metres": 1e-08,
+            "original_outer_tread_yz_sha256": "4c03b6a82f3b12568bcaaf45dbd46d3212dbf2d7a3ad5752b1c4bf47651d0be8",
+            "expected_outer_tread_xyz_sha256_1e8": "c25ea32cfa1163042a0f9aa776ef653ef51928a9c960f0d4657cb0df8a945682"
           },
           "orientation_audit": {
             "common_unique_uv_faces_compared": 440,
@@ -1073,12 +1485,12 @@
             "triangles": 192,
             "bounds": [
               [
-                -0.7886000000000001,
-                -0.8200722911497106,
+                -0.8536000000000001,
+                -0.8800557485525228,
                 1.125
               ],
               [
-                0.7886000000000001,
+                0.8536000000000001,
                 1.9240484225451966,
                 1.74
               ]
@@ -1088,14 +1500,14 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "df0af8c707f5b1f1b6758aaa0619c8a4dbf701a3a8f93fd57488460b7ac32259",
-          "nonshading_geometry_sha256": "e7dfc917e1c906fa244886743a2b9ecf7a6e86da868a164b450b25a16e537582",
+          "numeric_sha256_1e8": "f1c2cbdf9b029dfe64195cbe508d7629e789a9671a1b5d474b328ee7615e94da",
+          "nonshading_geometry_sha256": "a9a76cd02cc2d813dbb69b6d2232bf675095fa75040bc121ca69317e0f897430",
           "authored_glazing": {
             "reconstruction": "thin frame with actual unobstructed glazing apertures",
             "panes": 8,
             "a_pillar_opening_separation_metres": [
-              0.105838743,
-              0.105838743
+              0.119273995,
+              0.119273995
             ],
             "rear_pillar_opening_separation_metres": [
               0.107805595,
@@ -1110,7 +1522,7 @@
               0.05
             ],
             "roof_outer_edge_z_metres": 1.79,
-            "minimum_outward_glazing_alignment": 0.748766451,
+            "minimum_outward_glazing_alignment": 0.874592435,
             "maximum_outer_body_obstruction_metres": 0.0,
             "all_pane_perimeters_simple_closed_loops": true
           }
@@ -1119,10 +1531,104 @@
     },
     "1990s-pickup-truck": {
       "source_sha256": "a561a47fe2b92404a7a35d32be209d4d618a6b5e9475e70cfa4dc1394fc6ab5d",
-      "asset_sha256": "56a478cb5bfb5a71494ec4c7403b06a30725fcf98e9a6de67cf6b4ae0a7002f1",
-      "asset_bytes": 2445135,
+      "asset_sha256": "59610931fcdf3ea13ac193b58820b68469fb76354e81307e689c7a3d64994789",
+      "asset_bytes": 2465812,
       "source_triangles": 18384,
-      "asset_triangles": 16210,
+      "asset_triangles": 15974,
+      "current_shipped_triangle_ceiling": 16210,
+      "physical_dimensions": {
+        "scope": "actual FBX vertices and original translations before Unity runtime fitting",
+        "axes": "X width, Y longitudinal, Z up; metres",
+        "bounds_metres": [
+          [
+            -1.078270497,
+            -2.66077479,
+            0.0
+          ],
+          [
+            1.078270736,
+            2.66059239,
+            1.905
+          ]
+        ],
+        "dimensions_metres": {
+          "width": 2.156541233,
+          "length": 5.32136718,
+          "height": 1.905
+        },
+        "wheel_centers_and_tyres": {
+          "wheel_fl": {
+            "center_metres": [
+              0.844999824,
+              -1.659774661,
+              0.370000005
+            ],
+            "tyre_width_metres": 0.279838815,
+            "rolling_radius_metres": 0.370000018
+          },
+          "wheel_fr": {
+            "center_metres": [
+              -0.845000181,
+              -1.659774661,
+              0.370000005
+            ],
+            "tyre_width_metres": 0.279838831,
+            "rolling_radius_metres": 0.370000018
+          },
+          "wheel_rl": {
+            "center_metres": [
+              0.844999943,
+              1.580225348,
+              0.370000005
+            ],
+            "tyre_width_metres": 0.279838815,
+            "rolling_radius_metres": 0.370000018
+          },
+          "wheel_rr": {
+            "center_metres": [
+              -0.845000062,
+              1.580225348,
+              0.370000005
+            ],
+            "tyre_width_metres": 0.279838831,
+            "rolling_radius_metres": 0.370000018
+          }
+        },
+        "track_width_metres": {
+          "front": 1.690000005,
+          "rear": 1.690000005
+        },
+        "wheelbase_metres": {
+          "left": 3.24000001,
+          "right": 3.24000001
+        },
+        "reviewed_ranges_metres": {
+          "width": [
+            2.14,
+            2.18
+          ],
+          "length": [
+            5.3,
+            5.34
+          ],
+          "height": [
+            1.89,
+            1.92
+          ],
+          "tyre_width": [
+            0.278,
+            0.282
+          ],
+          "track": [
+            1.68,
+            1.7
+          ],
+          "wheelbase": [
+            3.238,
+            3.242
+          ]
+        }
+      },
       "source_metadata_sha256": "1cb4209650f16baec03983a258715aed9e72ed73705d90b25239db027103b940",
       "geometry": {
         "1990s-pickup-truck_body": {
@@ -1165,36 +1671,36 @@
             "max_normal_length_error": 0.9999520341562739
           },
           "asset": {
-            "triangles": 11746,
+            "triangles": 11510,
             "bounds": [
               [
-                -1.0132704973220825,
-                -2.620450496673584,
+                -1.0782704973220825,
+                -2.621000133514404,
                 0.29585222813622075
               ],
               [
-                1.0132707357406616,
-                2.6995670467402064,
+                1.0782707357406616,
+                2.7003670467402063,
                 1.905
               ]
             ],
-            "normal_vectors": 10129,
+            "normal_vectors": 10359,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "ddc2bc4b3134a7888c97caf565140a0de73717c75b9a84a35372d17077deb8e9",
-          "nonshading_geometry_sha256": "96bc2e051b995e8ac240fe2236d6250a05066e8f91fc367f88c705e4804eb6fd",
+          "numeric_sha256_1e8": "53fe6db66f5491ddeef227aeb6e0a1e8612361c67e370caddf7b00726461ed74",
+          "nonshading_geometry_sha256": "b6f7d390ed034ffd15d25be07584e08f0f4f4964d6f4044c68522bb3d982c45b",
           "smooth_hull_normal_audit": {
-            "source_smooth_corners_compared": 9098,
-            "source_hard_or_invalid_corners_excluded": 226,
+            "source_smooth_corners_compared": 9010,
+            "source_hard_or_invalid_corners_excluded": 230,
             "candidate_dihedral_limit_degrees": 20.0,
             "source_normal_tolerance_degrees": 0.5,
             "new_breaks_over_one_degree": 0,
             "maximum_candidate_normal_difference_degrees": 0.0
           },
           "orientation_audit": {
-            "common_unique_uv_faces_compared": 7820,
+            "common_unique_uv_faces_compared": 6531,
             "significant_reversals": 0,
             "microscopic_reversals_below_1e_minus7_square_metres": 0
           },
@@ -1257,12 +1763,12 @@
             "triangles": 1080,
             "bounds": [
               [
-                -0.12492804229259491,
+                -0.1049194073677063,
                 -0.3700000047683716,
                 -0.3700000047683716
               ],
               [
-                0.12492804229259491,
+                0.1749194073677063,
                 0.3700000047683716,
                 0.3700000047683716
               ]
@@ -1272,8 +1778,8 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "762484e4bb40c279eac993e4bea5329656ac77b1050a2a66f6703285a2341952",
-          "nonshading_geometry_sha256": "b0cfc5d87e8582937941adccbc286816c6bcdd4fa86615682cda07915ad0f3de",
+          "numeric_sha256_1e8": "b38cb84bdc4eb7e6079e0697758b892e4c22343979bcf19006afb32ad4ee762b",
+          "nonshading_geometry_sha256": "001856d4b93d35d37930221eec75163766e538bb862a15ff4af82055f63b2d45",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -1292,6 +1798,34 @@
             "ordered_uv_sha256": "567ac12eef9a922937b740790bbb10a52dbb3b28c4563eed6cefe3bc76330b42",
             "outer_tread_profile_sha256": "6193ff456639b1e307323243e924ac1ad26584f2267536e6c7e6894515c73957",
             "outer_tread_profile_points": 120
+          },
+          "reviewed_rubber": {
+            "triangles": 528,
+            "bounds": [
+              [
+                -0.1049194073677063,
+                -0.3700000047683716,
+                -0.3700000047683716
+              ],
+              [
+                0.1749194073677063,
+                0.3700000047683716,
+                0.3700000047683716
+              ]
+            ],
+            "outer_radius": 0.37000001811289185,
+            "ordered_uv_sha256": "567ac12eef9a922937b740790bbb10a52dbb3b28c4563eed6cefe3bc76330b42",
+            "outer_tread_profile_sha256": "32060be0f82d17b6e25b9403ad734623e23cd7cd705b6f3b6590c7ceedc1e031",
+            "outer_tread_profile_points": 120
+          },
+          "rubber_lateral_transform": {
+            "width_scale": 1.12,
+            "outward_offset_metres": 0.035,
+            "outward_sign": 1,
+            "maximum_outer_tread_transform_error_metres": 0.0,
+            "tolerance_metres": 1e-08,
+            "original_outer_tread_yz_sha256": "d9eaa250cd8aa5f32f7a9b9873dc48eff3c98824c46598c4f40e6384a5ffb111",
+            "expected_outer_tread_xyz_sha256_1e8": "573acb70ab9a98f910f09d25f678face11381a847dffb6f2fa315a616168a27c"
           },
           "orientation_audit": {
             "common_unique_uv_faces_compared": 528,
@@ -1345,12 +1879,12 @@
             "triangles": 1080,
             "bounds": [
               [
-                -0.1249280497431755,
+                -0.17491941571235659,
                 -0.3700000047683716,
                 -0.3700000047683716
               ],
               [
-                0.1249280497431755,
+                0.10491941571235658,
                 0.3700000047683716,
                 0.3700000047683716
               ]
@@ -1358,10 +1892,10 @@
             "normal_vectors": 1119,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
-            "max_normal_length_error": 3.3306690738754696e-16
+            "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "dea3ccebd8e45c42f8c79d63c690e1b1fe26fa49a52f55829a5d8e310b01883c",
-          "nonshading_geometry_sha256": "3a3dd2818a896eb8919991a613d416c9685f5ac2856b2f3c98853e3e31865fe6",
+          "numeric_sha256_1e8": "2894c98d92428ddc70501d3d3178bea6b1e3ea4effa854718dd4d8007ebba78b",
+          "nonshading_geometry_sha256": "b206b0e32ea8173f055e3135eebcb42c5f1ecee5ec098b80cdd30e4174029db6",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -1380,6 +1914,34 @@
             "ordered_uv_sha256": "567ac12eef9a922937b740790bbb10a52dbb3b28c4563eed6cefe3bc76330b42",
             "outer_tread_profile_sha256": "a648ce2742c45c17040ffe1a6fde1ae8567a2e1086b52de97d36c7a513306a95",
             "outer_tread_profile_points": 120
+          },
+          "reviewed_rubber": {
+            "triangles": 528,
+            "bounds": [
+              [
+                -0.17491941571235659,
+                -0.3700000047683716,
+                -0.3700000047683716
+              ],
+              [
+                0.10491941571235658,
+                0.3700000047683716,
+                0.3700000047683716
+              ]
+            ],
+            "outer_radius": 0.37000001811289185,
+            "ordered_uv_sha256": "567ac12eef9a922937b740790bbb10a52dbb3b28c4563eed6cefe3bc76330b42",
+            "outer_tread_profile_sha256": "597dbe3a9f2c95955fb1bb85f332686bf5578b2a3b93fca7c8b86563e13a0cf6",
+            "outer_tread_profile_points": 120
+          },
+          "rubber_lateral_transform": {
+            "width_scale": 1.12,
+            "outward_offset_metres": 0.035,
+            "outward_sign": -1,
+            "maximum_outer_tread_transform_error_metres": 0.0,
+            "tolerance_metres": 1e-08,
+            "original_outer_tread_yz_sha256": "652b97a48591852dc24a353e5cacdd9ed951d9097871e1376134495ef00cef01",
+            "expected_outer_tread_xyz_sha256_1e8": "c32bbfe94a7cac688ed662f851f91f044bc80e9d189fd376eb05d260d5d084dd"
           },
           "orientation_audit": {
             "common_unique_uv_faces_compared": 528,
@@ -1433,12 +1995,12 @@
             "triangles": 1080,
             "bounds": [
               [
-                -0.12492804229259491,
+                -0.1049194073677063,
                 -0.3700000047683716,
                 -0.3700000047683716
               ],
               [
-                0.12492804229259491,
+                0.1749194073677063,
                 0.3700000047683716,
                 0.3700000047683716
               ]
@@ -1448,8 +2010,8 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "762484e4bb40c279eac993e4bea5329656ac77b1050a2a66f6703285a2341952",
-          "nonshading_geometry_sha256": "b0cfc5d87e8582937941adccbc286816c6bcdd4fa86615682cda07915ad0f3de",
+          "numeric_sha256_1e8": "b38cb84bdc4eb7e6079e0697758b892e4c22343979bcf19006afb32ad4ee762b",
+          "nonshading_geometry_sha256": "001856d4b93d35d37930221eec75163766e538bb862a15ff4af82055f63b2d45",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -1468,6 +2030,34 @@
             "ordered_uv_sha256": "567ac12eef9a922937b740790bbb10a52dbb3b28c4563eed6cefe3bc76330b42",
             "outer_tread_profile_sha256": "6193ff456639b1e307323243e924ac1ad26584f2267536e6c7e6894515c73957",
             "outer_tread_profile_points": 120
+          },
+          "reviewed_rubber": {
+            "triangles": 528,
+            "bounds": [
+              [
+                -0.1049194073677063,
+                -0.3700000047683716,
+                -0.3700000047683716
+              ],
+              [
+                0.1749194073677063,
+                0.3700000047683716,
+                0.3700000047683716
+              ]
+            ],
+            "outer_radius": 0.37000001811289185,
+            "ordered_uv_sha256": "567ac12eef9a922937b740790bbb10a52dbb3b28c4563eed6cefe3bc76330b42",
+            "outer_tread_profile_sha256": "32060be0f82d17b6e25b9403ad734623e23cd7cd705b6f3b6590c7ceedc1e031",
+            "outer_tread_profile_points": 120
+          },
+          "rubber_lateral_transform": {
+            "width_scale": 1.12,
+            "outward_offset_metres": 0.035,
+            "outward_sign": 1,
+            "maximum_outer_tread_transform_error_metres": 0.0,
+            "tolerance_metres": 1e-08,
+            "original_outer_tread_yz_sha256": "d9eaa250cd8aa5f32f7a9b9873dc48eff3c98824c46598c4f40e6384a5ffb111",
+            "expected_outer_tread_xyz_sha256_1e8": "573acb70ab9a98f910f09d25f678face11381a847dffb6f2fa315a616168a27c"
           },
           "orientation_audit": {
             "common_unique_uv_faces_compared": 528,
@@ -1521,12 +2111,12 @@
             "triangles": 1080,
             "bounds": [
               [
-                -0.1249280497431755,
+                -0.17491941571235659,
                 -0.3700000047683716,
                 -0.3700000047683716
               ],
               [
-                0.1249280497431755,
+                0.10491941571235658,
                 0.3700000047683716,
                 0.3700000047683716
               ]
@@ -1534,10 +2124,10 @@
             "normal_vectors": 1119,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
-            "max_normal_length_error": 3.3306690738754696e-16
+            "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "dea3ccebd8e45c42f8c79d63c690e1b1fe26fa49a52f55829a5d8e310b01883c",
-          "nonshading_geometry_sha256": "3a3dd2818a896eb8919991a613d416c9685f5ac2856b2f3c98853e3e31865fe6",
+          "numeric_sha256_1e8": "2894c98d92428ddc70501d3d3178bea6b1e3ea4effa854718dd4d8007ebba78b",
+          "nonshading_geometry_sha256": "b206b0e32ea8173f055e3135eebcb42c5f1ecee5ec098b80cdd30e4174029db6",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -1556,6 +2146,34 @@
             "ordered_uv_sha256": "567ac12eef9a922937b740790bbb10a52dbb3b28c4563eed6cefe3bc76330b42",
             "outer_tread_profile_sha256": "a648ce2742c45c17040ffe1a6fde1ae8567a2e1086b52de97d36c7a513306a95",
             "outer_tread_profile_points": 120
+          },
+          "reviewed_rubber": {
+            "triangles": 528,
+            "bounds": [
+              [
+                -0.17491941571235659,
+                -0.3700000047683716,
+                -0.3700000047683716
+              ],
+              [
+                0.10491941571235658,
+                0.3700000047683716,
+                0.3700000047683716
+              ]
+            ],
+            "outer_radius": 0.37000001811289185,
+            "ordered_uv_sha256": "567ac12eef9a922937b740790bbb10a52dbb3b28c4563eed6cefe3bc76330b42",
+            "outer_tread_profile_sha256": "597dbe3a9f2c95955fb1bb85f332686bf5578b2a3b93fca7c8b86563e13a0cf6",
+            "outer_tread_profile_points": 120
+          },
+          "rubber_lateral_transform": {
+            "width_scale": 1.12,
+            "outward_offset_metres": 0.035,
+            "outward_sign": -1,
+            "maximum_outer_tread_transform_error_metres": 0.0,
+            "tolerance_metres": 1e-08,
+            "original_outer_tread_yz_sha256": "652b97a48591852dc24a353e5cacdd9ed951d9097871e1376134495ef00cef01",
+            "expected_outer_tread_xyz_sha256_1e8": "c32bbfe94a7cac688ed662f851f91f044bc80e9d189fd376eb05d260d5d084dd"
           },
           "orientation_audit": {
             "common_unique_uv_faces_compared": 528,
@@ -1606,12 +2224,12 @@
             "triangles": 144,
             "bounds": [
               [
-                -0.8286,
-                -0.983966726296959,
+                -0.8936,
+                -1.025362075134168,
                 1.17
               ],
               [
-                0.8286,
+                0.8936,
                 0.5284151460942159,
                 1.825
               ]
@@ -1621,14 +2239,14 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "0231d1314013ce1a40711eaf2e23091d7ad07a08f25115478530da8802f7ec7b",
-          "nonshading_geometry_sha256": "e7d6497c0733ea30f4983b17fe437e46e7322487e5149ae0970a79419ea0e9c3",
+          "numeric_sha256_1e8": "3d8f720350e16694bbaf1e484f1ffed08ef108431d2578ab2ee9b448cf1fc8ab",
+          "nonshading_geometry_sha256": "2fa93add496caa326c04a6f9fe0f10614b6f6a2a208516b9a2002004fb7679c6",
           "authored_glazing": {
             "reconstruction": "thin frame with actual unobstructed glazing apertures",
             "panes": 6,
             "a_pillar_opening_separation_metres": [
-              0.106038909,
-              0.106038909
+              0.118761376,
+              0.118761376
             ],
             "rear_pillar_opening_separation_metres": [
               0.095125394,
@@ -1641,7 +2259,7 @@
               0.05
             ],
             "roof_outer_edge_z_metres": 1.875,
-            "minimum_outward_glazing_alignment": 0.754871177,
+            "minimum_outward_glazing_alignment": 0.872960851,
             "maximum_outer_body_obstruction_metres": 0.0,
             "all_pane_perimeters_simple_closed_loops": true
           }

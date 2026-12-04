@@ -2,12 +2,13 @@
 """Hash-pinned offline automotive geometry authoring; no Unity/runtime hooks.
 
 The three reviewed vendor FBXs retain mesh IDs, hierarchy, material slots,
-transforms, tyre profiles and tyre UVs. Their inflated cabin frames and glass
+transforms, rolling radii and tyre UVs. Their inflated cabin frames and glass
 are explicitly rebuilt with real apertures, thin sheet returns and a broad
 roof crown. The original hull receives bounded shoulder/bonnet shaping;
 Pickup gains a genuine cab/bed air gap with dark mechanical return faces.
 Existing atlas swatches supply paint, trim and optical details without new
-materials. Concave alloy geometry stays within each original wheel envelope.
+materials. Type-specific tyre width and track are revised after the concave alloy bake;
+rolling diameters remain unchanged and final mesh bounds drive collider fitting.
 Output is separate and requires native camera review before source replacement.
 """
 import argparse
@@ -308,7 +309,14 @@ def body_sculpt(g,kind):
         x,y,z=original[i];a=abs(x)
         side=smooth((a-(half_width-.22))/.18)
         x+=math.copysign(.026*(1-math.exp(-max(0.,half_width-a)/.045))*side,x)
-        y=sharpen_edge(y,hull["lo"][1],hull["hi"][1],.19,.64)
+        # Narrow the broad moulded edge rolls into a controlled sheet-metal return.
+        # This monotone map preserves the original wheel-opening topology.
+        planar_input=abs(x)
+        if planar_input>half_width-.18:
+            q=clamp((planar_input-(half_width-.18))/.18)
+            planar=half_width-.18*(1-q)**2.1
+            x=math.copysign(planar_input+(planar-planar_input)*.76,x)
+        y=sharpen_edge(y,hull["lo"][1],hull["hi"][1],.28,.94)
         oy=original[i][1]
         if oy<hood_end:
             crown=intercept+slope*oy-.008*(a/(half_width*.86))**2
@@ -316,7 +324,7 @@ def body_sculpt(g,kind):
             upper=smooth((.15-depth)/.09)
             lateral=smooth((half_width-a-.015)/.18)
             longitudinal=smooth((oy-hull["lo"][1]-.08)/.20)*(1-smooth((oy-hood_end+.08)/.10))
-            z+=.035*math.tanh((crown-z)/.035)*.84*upper*lateral*longitudinal
+            z+=.065*math.tanh((crown-z)/.065)*.94*upper*lateral*longitudinal
         if kind=="pickup" and .56<y<.72:
             x-=math.copysign(.010*math.sin(math.pi*(y-.56)/.16)**2,x)
         v[i]=(x,y,z)
@@ -702,50 +710,6 @@ def lamp_rectangle(lo,hi,y,inset=0.,corner=.007):
 def projector_ring(cx,cz,y,r,n=12):
     return [(cx+math.cos(2*math.pi*j/n)*r,y,cz+math.sin(2*math.pi*j/n)*r) for j in range(n)]
 
-def bake_headlamp(mesh,cover,related,hull):
-    lo,hi=cover["lo"],cover["hi"];width=hi[0]-lo[0];height=hi[2]-lo[2]
-    front=min(c["lo"][1] for c in [cover]+related)-.001
-    back=hull["lo"][1]-.0025
-    if back-front<.009:raise ValueError("Insufficient free lamp depth")
-    outer=lamp_rectangle(lo,hi,front);inner=lamp_rectangle(lo,hi,front+.0015,.005)
-    rear=lamp_rectangle(lo,hi,back,.006)
-    for j in range(8):
-        k=(j+1)%8
-        mesh.quad(outer[j],outer[k],inner[k],inner[j],"dark",(0,-1,0))
-        mid=mul(add(inner[j],inner[k]),.5);center=((lo[0]+hi[0])*.5,front,(lo[2]+hi[2])*.5)
-        normal=sub(center,mid)
-        mesh.quad(inner[j],inner[k],rear[k],rear[j],"dark",normal)
-    mesh.polygon(rear,"dark",(0,-1,0))
-    # Two actual conical reflector bowls; the old opaque full cover is removed.
-    radius=min(height*.285,width*.122)
-    for fraction in (.30,.65):
-        cx=lo[0]+width*fraction;cz=lo[2]+height*.49
-        lip=projector_ring(cx,cz,front+.003,radius)
-        edge=projector_ring(cx,cz,front+.003,radius*.88)
-        bowl=projector_ring(cx,cz,back-.001,radius*.52)
-        lensrim=projector_ring(cx,cz,back-.002,radius*.50)
-        lensmid=projector_ring(cx,cz,front+.005,radius*.32)
-        apex=(cx,front+.003,cz)
-        for j in range(12):
-            k=(j+1)%12
-            mesh.quad(lip[j],lip[k],edge[k],edge[j],"metal",(0,-1,0))
-            mesh.quad(edge[j],edge[k],bowl[k],bowl[j],"metal",(0,-1,0))
-            mesh.quad(lensrim[j],lensrim[k],lensmid[k],lensmid[j],"lens",(0,-1,0))
-            mesh.polygon((lensmid[j],lensmid[k],apex),"lens",(0,-1,0))
-    # A thin non-bloom-dependent clear DRL lightguide, not a painted patch.
-    z=hi[2]-.015;x0=lo[0]+.014;x1=hi[0]-.014;h=.0055
-    drl=[(x0,front-.0005,z-h*.5),(x1,front-.0005,z-h*.5),
-         (x1,front-.0005,z+h*.5),(x0,front-.0005,z+h*.5)]
-    mesh.polygon(drl,"lens",(0,-1,0))
-    # Outer amber marker stays inside the same optical housing.
-    center_x=(lo[0]+hi[0])*.5
-    x=hi[0]-.017 if center_x>0 else lo[0]+.017
-    z0,z1=lo[2]+height*.23,lo[2]+height*.68;w=.008
-    mesh.polygon(((x-w*.5,front+.0008,z0),(x+w*.5,front+.0008,z0),
-                  (x+w*.5,front+.0008,z1),(x-w*.5,front+.0008,z1)),"amber",(0,-1,0))
-    return {"housing_depth_metres":back-front,"projectors":2,"projector_outer_radius":radius,
-            "minimum_hull_clearance_metres":.0025,"drl_height_metres":h}
-
 def glass_gaskets(mesh,window,kind):
     original,faces,uv,uvi,mat=geometry(window);v=original
     total=0
@@ -771,49 +735,6 @@ def glass_gaskets(mesh,window,kind):
     return {"windows":len(components(v,faces)),"edge_segments":total,"triangles":total*2,
             "outer_rubber_width_metres":.0035,"inner_frit_width_metres":.0065}
 
-def grille_cassette(mesh, islands, hull, kind):
-    # Replace the solid oval and its chrome strips with a stamped grille frame.
-    # Its back panel clears the painted nose. The tilted blades expose that
-    # dark panel between their leading edges when viewed from above.
-    counts = {"hatchback": (160, 0), "suv": (170, 2), "pickup": (200, 3)}
-    shell_count, blade_count = counts[kind]
-    shell, = [c for c in islands if len(c["faces"]) == shell_count
-              and c["hi"][1] < -1.8 and c["lo"][0] < -.2 < .2 < c["hi"][0]]
-    lo, hi = shell["lo"], shell["hi"]
-    strips = [c for c in islands if len(c["faces"]) == 110
-              and lo[2] < c["lo"][2] < hi[2] and c["hi"][1] < -1.8
-              and c["lo"][0] < -.2 < .2 < c["hi"][0]]
-    if len(strips) != blade_count:
-        raise ValueError("Unexpected original grille assembly")
-    rear = min(hull["lo"][1] - .002, lo[1] + .015)
-    front = rear - .035
-    half = (hi[0] - lo[0]) * .51
-    mid = (lo[2] + hi[2]) * .5
-    height = max((hi[2] - lo[2]) * .5, .051)
-    def outline(y, inset):
-        w, h = half - inset, height - inset
-        return [(x, y, mid+z) for x,z in
-                ((-w+.018,-h),(w-.018,-h),(w,-h+.014),(w,h-.010),
-                 (w-.012,h),(-w+.012,h),(-w,h-.010),(-w,-h+.014))]
-    outer, lip, back = outline(front, 0), outline(front,.006), outline(rear,.012)
-    for i, p in enumerate(outer):
-        j = (i+1) % len(outer)
-        mesh.quad(p,outer[j],lip[j],lip[i],"dark",(0,-1,0))
-        inward = (-lip[i][0]-lip[j][0],0,2*mid-lip[i][2]-lip[j][2])
-        mesh.quad(lip[i],lip[j],back[j],back[i],"dark",inward)
-    mesh.polygon(back,"dark",(0,-1,0))
-    blades = {"hatchback":2,"suv":3,"pickup":4}[kind]
-    for i in range(blades):
-        z = mid-height+.010+(i+1)*(2*height-.020)/(blades+1)
-        w = half-.010
-        # 3 mm bright leading edge, broad graphite upper return.
-        a,b = (-w,front+.004,z),(w,front+.004,z)
-        c,d = (w,front+.004,z+.003),(-w,front+.004,z+.003)
-        mesh.quad(a,b,c,d,"metal",(0,-1,0))
-        mesh.quad(d,c,(w,rear-.004,z+.009),(-w,rear-.004,z+.009),"dark",(0,0,1))
-    return {face for part in [shell]+strips for face in part["faces"]}
-
-
 def wheelhouse_liners(detail, kind):
     # Continuous, inward-facing wheel tubs sit inside the painted arch lip.
     # A solid inboard wall closes the view through to the opposite fender.
@@ -825,7 +746,9 @@ def wheelhouse_liners(detail, kind):
     radius = arch_radius-.012
     for axle in (front,rear):
         for sign in (-1,1):
-            inside, lip = sign*(inner_x-.18), sign*(inner_x+.19)
+            # Keep the rear liner inside the new cargo housing, with its
+            # existing radial clearance and outer fender lip unchanged.
+            inside, lip = sign*(.530 if kind=="pickup" and axle>0 else inner_x-.18), sign*(inner_x+.19)
             center = (inside,axle,hub_z)
             for i in range(14):
                 a,b=[math.radians(-100+200*k/14) for k in (i,i+1)]
@@ -854,12 +777,262 @@ def parked_wipers(mesh, kind):
         strip((pivot-.37,sill+.064),(pivot+.13,sill+.035),.013,.013)
 
 
+
+def wrap_front_bumper(detail, first_face, kind, face_y, mid, half_height):
+    """Sweep the bumper wings into the lower nose, preserving a closed skin.
+
+    Split at each plan-profile crease before deformation.  This makes the
+    broad center and tapered return panels genuinely planar; it also gives
+    every shared edge the same split points, without a floating outer shell.
+    """
+    half, straight, shoulder, shoulder_sweep, end_sweep, end_depth = {
+        'hatchback':(.765,.605,.700,.030,.150,.85),
+        'suv':(.822,.680,.780,.035,.150,.60),
+        'pickup':(.858,.700,.820,.035,.168,.65),
+    }[kind]
+    source_faces=list(detail.f[first_face:])
+    source_uv=list(detail.uvi[first_face*3:])
+    del detail.f[first_face:]
+    del detail.uvi[first_face*3:]
+    detail.face_keys={tuple(sorted(tri)) for tri in detail.f}
+    by_uv={tuple(ids):name for name,ids in detail.swatches.items()}
+    def section(a):
+        if a<=straight:return 0.,0.
+        q=min(1.,(a-straight)/(half-straight))
+        if a<=shoulder:
+            sweep=shoulder_sweep*(a-straight)/(shoulder-straight)
+        else:
+            sweep=shoulder_sweep+(end_sweep-shoulder_sweep)*(a-shoulder)/(half-shoulder)
+        return sweep,q
+    def position(p):
+        x,y,z=p;sweep,q=section(abs(x))
+        return (x,face_y+sweep+(y-face_y)*(1.-q*(1.-end_depth)),
+                mid+(z-mid)*(1.-.20*q))
+    def clip(poly,plane):
+        left=[];right=[]
+        for a,b in zip(poly,poly[1:]+poly[:1]):
+            da,db=a[0]-plane,b[0]-plane
+            if da<=1e-12:left.append(a)
+            if da>=-1e-12:right.append(a)
+            if (da<-1e-12 and db>1e-12) or (da>1e-12 and db<-1e-12):
+                t=da/(da-db);point=add(a,mul(sub(b,a),t))
+                left.append(point);right.append(point)
+        return left,right
+    shell_triangles=0
+    for no,tri in enumerate(source_faces):
+        first_emitted=len(detail.f)
+        polys=[[detail.v[i] for i in tri]]
+        for plane in (-shoulder,-straight,straight,shoulder):
+            next_polys=[]
+            for poly in polys:
+                if min(p[0] for p in poly)<plane-1e-12 and max(p[0] for p in poly)>plane+1e-12:
+                    next_polys.extend(p for p in clip(poly,plane) if len(p)>=3)
+                else:next_polys.append(poly)
+            polys=next_polys
+        swatch=by_uv[tuple(source_uv[3*no:3*no+3])]
+        for poly in polys:
+            points=[position(p) for p in poly]
+            normal=cross(sub(points[1],points[0]),sub(points[2],points[0]))
+            if length(normal)<1e-12:continue
+            detail.polygon(points,swatch,normal)
+        if no<len(source_faces)-2:shell_triangles+=len(detail.f)-first_emitted
+    return {'front_width_before_final_proportions':half*2,
+            'outer_wing_sweep_metres':end_sweep,
+            'end_height_scale':.80,'end_depth_scale':end_depth,
+            'plan_profile_breaks':[-shoulder,-straight,straight,shoulder],
+            'triangles_before_wrap':len(source_faces),
+            'triangles_after_wrap':len(detail.f)-first_face,
+            'closed_shell_triangles':shell_triangles,
+            'center_intake_and_plate_position_preserved':True}
+
+
+def wrap_hatch_rear_bumper(detail,first_face,face_y,mid,low):
+    """Slim painted rear fascia with swept ends and a graphite lower apron."""
+    half,straight,sweep=.805,.660,.065
+    cut_z=low+.055
+    source_faces=list(detail.f[first_face:]);source_uv=list(detail.uvi[first_face*3:])
+    del detail.f[first_face:];del detail.uvi[first_face*3:]
+    detail.face_keys={tuple(sorted(tri)) for tri in detail.f}
+    by_uv={tuple(ids):name for name,ids in detail.swatches.items()}
+    def clip(poly,axis,plane):
+        left=[];right=[]
+        for a,b in zip(poly,poly[1:]+poly[:1]):
+            da,db=a[axis]-plane,b[axis]-plane
+            if da<=1e-12:left.append(a)
+            if da>=-1e-12:right.append(a)
+            if (da<-1e-12 and db>1e-12) or (da>1e-12 and db<-1e-12):
+                point=add(a,mul(sub(b,a),da/(da-db)));left.append(point);right.append(point)
+        return left,right
+    def position(p):
+        x,y,z=p;q=clamp((abs(x)-straight)/(half-straight))
+        return (x,face_y-sweep*q+(y-face_y)*(1.-.15*q),mid+(z-mid)*(1.-.20*q))
+    for no,tri in enumerate(source_faces):
+        polys=[[detail.v[i] for i in tri]]
+        for axis,plane in ((0,-straight),(0,straight),(2,cut_z)):
+            pieces=[]
+            for poly in polys:
+                if min(p[axis] for p in poly)<plane-1e-12 and max(p[axis] for p in poly)>plane+1e-12:
+                    pieces.extend(p for p in clip(poly,axis,plane) if len(p)>=3)
+                else:pieces.append(poly)
+            polys=pieces
+        original_swatch=by_uv[tuple(source_uv[3*no:3*no+3])]
+        for poly in polys:
+            swatch='dark' if sum(p[2] for p in poly)/len(poly)<cut_z-1e-12 else original_swatch
+            points=[position(p) for p in poly]
+            normal=cross(sub(points[1],points[0]),sub(points[2],points[0]))
+            if length(normal)<1e-12:continue
+            detail.polygon(points,swatch,normal)
+    return {'applied':True,'rear_width_before_final_proportions':2*half,
+            'outer_wing_sweep_metres':sweep,'end_height_scale':.8,
+            'graphite_lower_apron_height_metres':.055,
+            'closed_shell_triangles':len(detail.f)-first_face,
+            'center_position_preserved':True,
+            'redundant_lip_projection_removed_metres':.0008}
+
+
+def pressed_bumpers(mesh,vertices,islands,kind):
+    """Replace spherical bumper and chrome-strip islands, using the body atlas.
+
+    Closed volumes have a flat intake center, swept tapered wings and 12 mm edge chamfers.
+    Existing plates remain. No additional mesh node, material or overlay shell.
+    """
+    bumpers=[c for c in islands if len(c['faces'])==280 and
+             c['hi'][0]-c['lo'][0]>1.4 and c['hi'][2]<.70]
+    if len(bumpers)!=2:raise ValueError('Expected two reviewed bumper volumes')
+    removed=set();report=[]
+    for part in bumpers:
+        lo,hi=part['lo'],part['hi'];front=(lo[1]+hi[1])<0;sign=-1 if front else 1
+        removed.update(part['faces'])
+        half={'hatchback':.765,'suv':.822,'pickup':.858}[kind] if front else (hi[0]-lo[0])*.5+.018
+        if kind=='hatchback' and not front:half=.805
+        first_bumper_face=len(mesh.f)
+        low,high=lo[2],hi[2]
+        if kind=='hatchback' and not front:high=low+.170
+        if kind=='pickup' and front:high-=.045
+        if kind=='pickup' and not front:low-=.010
+        face_y=lo[1] if front else hi[1]
+        back_y=face_y-sign*.13
+        mid=(low+high)*.5;h=(high-low)*.5;bevel=min(.012,h*.18)
+        corner=.024
+        def outline(w,h,c):
+            return [(-w+c,-h),(w-c,-h),(w,-h+c),(w,h-c),
+                    (w-c,h),(-w+c,h),(-w,h-c),(-w,-h+c)]
+        shape=outline(half,h,corner)
+        # Offset the eight edges by the bevel width. The diagonal inset is
+        # sqrt(2)*bevel; this retains parallel, uniform chamfer surfaces.
+        inner_corner=corner-(2-math.sqrt(2))*bevel
+        front_shape=outline(half-bevel,h-bevel,inner_corner)
+        front_ring=[(x,face_y,mid+z) for x,z in front_shape]
+        outer=[(x,face_y-sign*bevel,mid+z) for x,z in shape]
+        back=[(x,back_y,mid+z) for x,z in shape]
+        face='paint' if kind=='hatchback' else 'dark'
+        if front:
+            # Real lower-air opening, with sealed graphite cavity, replaces
+            # the flat bright central rectangle and frees the bumper face.
+            bottom_width,top_width={'hatchback':(.535,.595),'suv':(.530,.590),'pickup':(.550,.620)}[kind]
+            z0,z1=low+.034,high-.030;corner=.012
+            hole=[(-bottom_width+corner,z0),(bottom_width-corner,z0),
+                  (bottom_width,z0+corner),(top_width,z1-corner),
+                  (top_width-corner,z1),(-top_width+corner,z1),
+                  (-top_width,z1-corner),(-bottom_width,z0+corner)]
+            mouth=[(x,face_y,z) for x,z in hole]
+            cavity=[(x,face_y-sign*.028,z) for x,z in hole]
+            for i in range(8):
+                j=(i+1)%8
+                mesh.quad(front_ring[i],front_ring[j],mouth[j],mouth[i],face,(0,sign,0))
+                midhole=((mouth[i][0]+mouth[j][0])*.5,face_y,(mouth[i][2]+mouth[j][2])*.5)
+                mesh.quad(mouth[i],mouth[j],cavity[j],cavity[i],'dark',(-midhole[0],0,mid-midhole[2]))
+            mesh.polygon(cavity,'dark',(0,sign,0))
+        else:mesh.polygon(front_ring,face,(0,sign,0))
+        mesh.polygon(back,'dark',(0,-sign,0))
+        for i in range(8):
+            j=(i+1)%8
+            mesh.quad(front_ring[i],front_ring[j],outer[j],outer[i],
+                      'dark' if i in (0,1,7) else face,
+                      (outer[i][0]+outer[j][0],sign,outer[i][2]+outer[j][2]-2*mid))
+            mesh.quad(outer[i],outer[j],back[j],back[i],
+                      'dark' if i in (0,1,7) else face,
+                      (outer[i][0]+outer[j][0],0,outer[i][2]+outer[j][2]-2*mid))
+        # Bright central skid boards were rejected in round1 native photos.
+        # A flat graphite lower lip establishes a sharp grounded silhouette.
+        lip_half=half-corner-.002;lip_low=low+bevel+.001
+        if front or kind!='hatchback':
+            mesh.quad((-lip_half,face_y+sign*.0008,lip_low),(lip_half,face_y+sign*.0008,lip_low),
+                      (lip_half,face_y+sign*.0008,lip_low+.020),(-lip_half,face_y+sign*.0008,lip_low+.020),
+                      'dark',(0,sign,0))
+        wrap_report=wrap_front_bumper(mesh,first_bumper_face,kind,face_y,mid,h) if front else (wrap_hatch_rear_bumper(mesh,first_bumper_face,face_y,mid,low) if kind=='hatchback' else {'applied':False})
+        plates=[]
+        for c in islands:
+            a,b=c['lo'],c['hi']
+            if len(c['faces'])!=100 or not a[0]<-.20<.20<b[0]:continue
+            if (a[1]+b[1])*sign<=0 or abs((a[1]+b[1])*.5-face_y)>.08:continue
+            if b[2]<=low or a[2]>=high:continue
+            # Original curved plate volumes were fitted to the discarded
+            # spherical bumper. Keep UVs/topology and use a 6 mm mounting
+            # depth, entirely 3 mm in front of the new center insert.
+            distances=[sign*vertices[i][1] for i in c['vertices']]
+            near,far=min(distances),max(distances)
+            if far-near<1e-6:raise ValueError('Degenerate original plate depth')
+            insert_out=sign*face_y+.002
+            back_out=insert_out+.003;thickness=.006
+            for i in c['vertices']:
+                x,y,z=vertices[i]
+                t=(sign*y-near)/(far-near)
+                vertices[i]=(x,sign*(back_out+t*thickness),z)
+            plates.append({'triangles':len(c['faces']),'thickness_metres':thickness,
+                           'insert_clearance_metres':.003,'back_y':sign*back_out,
+                           'front_y':sign*(back_out+thickness),'uvs_preserved':True})
+        for c in islands:
+            n=len(c['faces']);a,b=c['lo'],c['hi']
+            if n not in (100,110,200):continue
+            if b[0]-a[0]<.30 or (a[0]<-.20 and b[0]>.20 and n==100):continue
+            if a[2]>=lo[2]-.01 and b[2]<=hi[2]+.01 and abs((a[1]+b[1])*.5-face_y)<.065:
+                removed.update(c['faces'])
+        report.append({'front':front,'face_y':face_y,'width':2*half,'height':high-low,
+                       'perimeter_bevel_depth_metres':bevel,'perimeter_bevel_width_metres':bevel,
+                       'closed_shell_triangles':wrap_report.get('closed_shell_triangles',44),'fitted_plates':plates,'integrated_wings':wrap_report})
+    return removed,report
+
+
+PROPORTION_REVISION=7
+BODY_WIDTH_GAIN={'hatchback':.030,'suv':.065,'pickup':.065}
+WHEEL_WIDTH_SCALE={'hatchback':1.06,'suv':1.08,'pickup':1.12}
+WHEEL_TRACK_OFFSET={'hatchback':.032,'suv':.040,'pickup':.035}
+
+def proportion_point(p,kind):
+    x,y,z=p
+    # Broaden the sheet-metal stance while retaining a smooth central bonnet.
+    x+=math.copysign(BODY_WIDTH_GAIN[kind]*smooth(abs(x)/.55),x)
+    if kind=='hatchback' and z>.985:
+        # Correct the over-tall hot-hatch greenhouse, including its attached
+        # glass, trim and original interior, as one continuous monotone map.
+        z=.985+(z-.985)*(.415/.570)
+    return (x,y,z)
+
+def final_proportions(g,kind):
+    label=g.props[1].value.split('\0',1)[0]
+    v,f,uv,uvi,materials=geometry(g)
+    if '_wheel_' in label:
+        outward=1 if label.endswith(('_fl','_rl')) else -1
+        new=[(p[0]*WHEEL_WIDTH_SCALE[kind]+outward*WHEEL_TRACK_OFFSET[kind],p[1],p[2]) for p in v]
+    elif label.endswith(('_body','_windows')):
+        new=[proportion_point(p,kind) for p in v]
+    else:return {'applied':False}
+    set_geometry(g,new,f,uv,uvi,materials,v,crease=math.radians(42),preserve_uv=True)
+    return {'applied':True,'revision':PROPORTION_REVISION,'triangles_unchanged':len(f),
+            'maximum_displacement':max(length(sub(a,b)) for a,b in zip(v,new)),
+            'width_scale':WHEEL_WIDTH_SCALE[kind] if '_wheel_' in label else None,
+            'track_offset':WHEEL_TRACK_OFFSET[kind] if '_wheel_' in label else None,
+            'rolling_radius_and_uvs_preserved':True if '_wheel_' in label else None}
+
 def finish_body_detail(g,window,kind,cabin):
     vertices,faces,uv,uvi,materials=geometry(g);islands=components(vertices,faces)
     detail=BodyDetailMesh(kind);surface=BodySurface(vertices,faces,[islands[0]])
     covers=[c for c in islands if len(c["faces"]) in (182,189) and c["hi"][1]<-1.8 and c["lo"][2]>.50]
     if len(covers)!=2:raise ValueError("Expected two original opaque lamp covers")
-    remove=grille_cassette(detail,islands,islands[0],kind);lamps=[]
+    remove=grille_cassette(detail,islands,islands[0],kind,surface);lamps=[]
+    bumper_remove,bumper_report=pressed_bumpers(detail,vertices,islands,kind)
+    remove.update(bumper_remove)
     parked_wipers(detail,kind)
     for cover in covers:
         lo,hi=cover["lo"],cover["hi"]
@@ -868,8 +1041,10 @@ def finish_body_detail(g,window,kind,cabin):
                  and c["lo"][2]>=lo[2]-.001 and c["hi"][2]<=hi[2]+.001]
         if sorted(len(c["faces"]) for c in related)!=[60,130,130]:raise ValueError("Unexpected source lamp internals")
         for c in [cover]+related:remove.update(c["faces"])
-        lamps.append(bake_headlamp(detail,cover,related,islands[0]))
+        lamps.append(bake_headlamp(detail,cover,related,islands[0],surface,kind))
     gaskets=glass_gaskets(detail,window,kind)
+    rear_remove,rear_report=rear_optics(detail,surface,islands,kind)
+    remove.update(rear_remove)
     panel_reports={}
     hood={"hatchback":(.615,-1.81,-.79),"suv":(.655,-1.97,-.92),"pickup":(.70,-2.29,-1.08)}[kind]
     hw,hf,hr=hood
@@ -913,14 +1088,31 @@ def finish_body_detail(g,window,kind,cabin):
         if all(abs(p[0])>.55 and low-.025<=p[1]<=high+.025 and sill<=p[2]<=top for p in pts):
             recolor[fi]="dark";pillar_faces+=1
     old_normals=tuples(g.one("LayerElementNormal").one("Normals").value(),3)
-    old_indices=list(g.one("LayerElementNormal").one("NormalsIndex").value());zero=len(old_normals)
+    old_indices=list(g.one("LayerElementNormal").one("NormalsIndex").value())
+    layout=fascia_layout(kind)
+    apertures=[inset_outline(layout['grille'],.007)]+[inset_outline(mirror_outline(layout['lamp'],s),.005) for s in (-1,1)]
+    pieces,aperture_report=carve_front_apertures(vertices,faces,uv,uvi,materials,old_normals,old_indices,
+        set(islands[0]['faces']),apertures,islands[0]['lo'][1]+.72)
+    zero=len(old_normals)
     old_normals.append((0.,0.,0.));new_faces=[];new_uvi=[];new_m=[];new_ni=[]
     new_uv=list(uv)+detail.uv;uv_offset=len(uv)
-    for fi,face in enumerate(faces):
+    new_v=list(vertices)
+    for fi,poly in pieces:
         if fi in remove:continue
-        new_faces.append(face);new_m.append(materials[fi]);new_ni.extend(old_indices[fi*3:fi*3+3])
-        new_uvi.extend([uv_offset+k for k in detail.swatches[recolor[fi]]] if fi in recolor else uvi[fi*3:fi*3+3])
-    base=len(vertices);new_v=list(vertices)+detail.v
+        if poly is None:
+            new_faces.append(faces[fi]);new_m.append(materials[fi]);new_ni.extend(old_indices[fi*3:fi*3+3])
+            new_uvi.extend([uv_offset+k for k in detail.swatches[recolor[fi]]] if fi in recolor else uvi[fi*3:fi*3+3])
+            continue
+        for k in range(1,len(poly)-1):
+            tri=(poly[0],poly[k],poly[k+1])
+            if length(cross(sub(tri[1][0],tri[0][0]),sub(tri[2][0],tri[0][0])))<1e-12:continue
+            ids=[]
+            for position,coord,normal in tri:
+                ids.append(len(new_v));new_v.append(position)
+                new_uvi.append(len(new_uv));new_uv.append(coord)
+                new_ni.append(len(old_normals));old_normals.append(unit(normal))
+            new_faces.append(tuple(ids));new_m.append(materials[fi])
+    base=len(new_v);new_v.extend(detail.v)
     new_faces.extend(tuple(i+base for i in f) for f in detail.f)
     new_m.extend([0]*len(detail.f));new_uvi.extend(i+uv_offset for i in detail.uvi);new_ni.extend([zero]*(3*len(detail.f)))
     # Remove now-unused old lamp points while keeping all other positions exact.
@@ -930,11 +1122,287 @@ def finish_body_detail(g,window,kind,cabin):
     g.one("LayerElementNormal").one("NormalsIndex").set(new_ni)
     set_geometry(g,new_v,new_faces,new_uv,new_uvi,new_m,new_v,crease=math.radians(42))
     return {"replaced_grille_and_lamp_triangles":len(remove),"added_detail_triangles":len(detail.f),
-            "body_triangles_after_details":len(new_faces),"lamps":lamps,"window_gaskets":gaskets,
+            "body_triangles_after_details":len(new_faces),"pressed_bumpers":bumper_report,"lamps":lamps,"window_gaskets":gaskets,
+            "front_apertures":aperture_report,"rear_optics":rear_report,
             "panel_cutlines":panel_reports,"mirror_trim_triangles":mirror_faces,
             "black_b_pillar_triangles":pillar_faces,"new_material_slots":0,
             "unmodified_exterior_uv_corners_preserved":True,
-            "intentional_uv_retargets":["original_seats_and_hub","mirror_lower_case_and_lens","b_pillar_trim","replacement_optical_housings"]}
+            "intentional_uv_retargets":["original_seats_and_hub","mirror_lower_case_and_lens","b_pillar_trim","replacement_optical_housings","recessed_front_fascia","rear_ruby_optics"]}
+
+# Model-specific optics and recessed body openings, authored offline only.
+RUBY_SWATCHES={
+ 'hatchback':(.874267578125,.721435546875),
+ 'suv':(.458740234375,.968505859375),
+ 'pickup':(.028076171875,.581787109375),
+}
+for _kind,_uv in RUBY_SWATCHES.items():DETAIL_SWATCHES[_kind]['ruby']=_uv
+
+# White daytime guides are diffuse optical elements, separate from the
+# transparent-projector response selected by the atlas blue lamp mask.
+# These exact existing atlas islands have R <= 3 and G/B == 0 at the sample,
+# flat normals, and a 10-pixel or wider semantic guard in the 2048px source.
+DRL_SWATCHES={
+    'hatchback':(.939208984375,.301025390625),
+    'suv':(.194580078125,.985595703125),
+    'pickup':(.218994140625,.343017578125),
+}
+for _kind,_uv in DRL_SWATCHES.items():DETAIL_SWATCHES[_kind]['drl']=_uv
+
+
+def inset_outline(poly,amount):
+    poly=list(poly)
+    area=ordered_sum(poly[i][0]*poly[(i+1)%len(poly)][1]-poly[(i+1)%len(poly)][0]*poly[i][1] for i in range(len(poly)))
+    if area<0:poly.reverse()
+    result=[]
+    for i,p in enumerate(poly):
+        a=poly[i-1];b=poly[(i+1)%len(poly)]
+        u=unit2(sub(p,a));w=unit2(sub(b,p))
+        aa=add(p,mul((-u[1],u[0]),amount));bb=add(p,mul((-w[1],w[0]),amount))
+        det=u[0]*w[1]-u[1]*w[0]
+        if abs(det)<1e-10:result.append(aa);continue
+        d=sub(bb,aa);t=(d[0]*w[1]-d[1]*w[0])/det
+        result.append(add(aa,mul(u,t)))
+    return result
+
+def unit2(p):
+    n=math.hypot(*p)
+    if n<1e-12:raise ValueError('Zero outline edge')
+    return (p[0]/n,p[1]/n)
+
+def raise_muscular_nose(g,kind):
+    if kind=='hatchback':return {'applied':False}
+    old,faces,uv,uvi,materials=geometry(g)
+    start,end,low,high,lift={'suv':(-2.01,-.94,.60,.83,.105),
+                             'pickup':(-2.32,-1.08,.65,.89,.090)}[kind]
+    new=[]
+    for x,y,z in old:
+        forward=1-smooth((y-start)/(end-start))
+        upper=smooth((z-low)/(high-low))
+        new.append((x,y,z+lift*forward*upper))
+    set_geometry(g,new,faces,uv,uvi,materials,old,crease=math.radians(42),preserve_uv=True)
+    return {'applied':True,'maximum_raise_metres':lift,'cab_join_y':end,
+            'actual_maximum_displacement':max(length(sub(a,b)) for a,b in zip(old,new))}
+
+def fascia_layout(kind):
+    # Coordinates are on the original, shaped hull before final width scaling.
+    if kind=='hatchback':
+        lamp=[(.318,.535),(.594,.535),(.677,.602),(.656,.652),(.373,.645),(.318,.610)]
+        grille=[(-.294,.536),(.294,.536),(.294,.610),(.274,.632),(-.274,.632),(-.294,.610)]
+        projector=(.419,.587,.030)
+        drl=[(.343,.624),(.638,.632),(.656,.602),(.598,.552)]
+    elif kind=='suv':
+        lamp=[(.466,.706),(.725,.706),(.748,.734),(.725,.934),(.489,.946),(.466,.919)]
+        grille=[(-.438,.661),(.438,.661),(.438,.926),(.414,.982),(-.414,.982),(-.438,.926)]
+        projector=(.584,.830,.047)
+        drl=[(.492,.918),(.700,.910),(.716,.742),(.492,.732)]
+    else:
+        lamp=[(.516,.724),(.791,.724),(.818,.756),(.794,1.016),(.545,1.029),(.516,.998)]
+        grille=[(-.484,.660),(.484,.660),(.484,.995),(.453,1.034),(-.453,1.034),(-.484,.995)]
+        projector=(.643,.878,.045)
+        drl=[(.548,1.002),(.772,.991),(.791,.764),(.550,.751)]
+    return {'lamp':lamp,'grille':grille,'projector':projector,'drl':drl}
+
+def mirror_outline(poly,side):
+    result=[(side*x,z) for x,z in poly]
+    if side<0:result.reverse()
+    return result
+
+def on_body(surface,p,side,lift=0.):
+    point=surface.point(1,p[0],p[1],side,offset=lift)
+    if point is None:raise ValueError('Optical outline leaves hull: '+repr((p,side)))
+    return point
+
+def projected_fill(mesh,surface,poly,side,lift,swatch,tolerance=.002):
+    center=tuple(ordered_sum(p[k] for p in poly)/len(poly) for k in range(2))
+    made=0
+    def triangle(points,depth=0):
+        nonlocal made
+        positions=[on_body(surface,p,side,lift) for p in points]
+        middles=[mul(add(points[i],points[(i+1)%3]),.5) for i in range(3)]
+        true=[on_body(surface,p,side,lift) for p in middles]
+        err=max(abs(true[i][1]-(positions[i][1]+positions[(i+1)%3][1])*.5) for i in range(3))
+        if err>tolerance and depth<5:
+            a,b,c=points;ab,bc,ca=middles
+            for tri in ((a,ab,ca),(ab,b,bc),(ca,bc,c),(ab,bc,ca)):triangle(tri,depth+1)
+        else:
+            mesh.polygon(positions,swatch,(0,side,0));made+=1
+    for a,b in zip(poly,poly[1:]+poly[:1]):triangle((center,a,b))
+    return made
+
+def surface_recess(mesh,surface,outline,side=-1,depth=.026,border=.005,cut=True):
+    """A fitted opening lip, joined returns and one planar internal backing.
+
+    Independent adaptive triangle splits previously left millimetre gaps in
+    the curved internal fan. The backing now shares every perimeter sample
+    with its returns and stays behind the whole aperture, with no front cover.
+    """
+    inner=inset_outline(outline,border)
+    top=.0018
+    contour=[]
+    for i,a in enumerate(outline):
+        j=(i+1)%len(outline);b=outline[j];aa,bb=inner[i],inner[j]
+        steps=max(1,math.ceil(max(length(sub(a,b)),length(sub(aa,bb)))/.075))
+        for k in range(steps):
+            t0,t1=k/steps,(k+1)/steps
+            p,q=add(a,mul(sub(b,a),t0)),add(a,mul(sub(b,a),t1))
+            r,s=add(aa,mul(sub(bb,aa),t0)),add(aa,mul(sub(bb,aa),t1))
+            contour.append((p,q,r,s))
+    center=tuple(ordered_sum(p[k] for p in inner)/len(inner) for k in range(2))
+    sample=[on_body(surface,p,side,0) for p in inner+[center]]
+    sample.extend(on_body(surface,r,side,0) for _,_,r,_ in contour)
+    back_y=side*(min(side*p[1] for p in sample)-depth)
+    back_center=(center[0],back_y,center[1])
+    for p,q,r,s in contour:
+        fp,fq,fr,fs=[on_body(surface,p,side,top) for p in (p,q,r,s)]
+        br,bs=(r[0],back_y,r[1]),(s[0],back_y,s[1])
+        mesh.quad(fp,fq,fs,fr,'dark',(0,side,0))
+        edge_center=mul(add(fr,fs),.5)
+        mesh.quad(fr,fs,bs,br,'dark',sub(back_center,edge_center))
+        mesh.polygon((back_center,br,bs),'dark',(0,side,0))
+    return inner
+
+def surface_strip(mesh,surface,path,side,width,swatch,lift=.004):
+    for a,b in zip(path,path[1:]):
+        d=sub(b,a);span=length(d);n=(-d[1]/span*width*.5,d[0]/span*width*.5)
+        count=max(1,math.ceil(span/.070))
+        for i in range(count):
+            p=add(a,mul(d,i/count));q=add(a,mul(d,(i+1)/count))
+            points=[on_body(surface,r,side,lift) for r in (add(p,n),add(q,n),sub(q,n),sub(p,n))]
+            mesh.polygon(points,swatch,(0,side,0))
+
+def single_projector(mesh,surface,cx,cz,radius):
+    h=.003;left=on_body(surface,(cx-h,cz),-1);right=on_body(surface,(cx+h,cz),-1)
+    low=on_body(surface,(cx,cz-h),-1);high=on_body(surface,(cx,cz+h),-1)
+    normal=unit(((right[1]-left[1])/(2*h),-1.,(high[1]-low[1])/(2*h)))
+    u=unit((1.,(right[1]-left[1])/(2*h),0.));w=unit(cross(normal,u))
+    center=on_body(surface,(cx,cz),-1,.002)
+    def ring(r,depth):return [add(add(center,mul(normal,depth)),add(mul(u,r*math.cos(2*math.pi*i/12)),mul(w,r*math.sin(2*math.pi*i/12)))) for i in range(12)]
+    outer=ring(radius,0.);bezel=ring(radius*.86,-.001);bowl=ring(radius*.59,-.012);lens=ring(radius*.58,-.001)
+    apex=add(center,mul(normal,.004))
+    for i in range(12):
+        j=(i+1)%12
+        mesh.quad(outer[i],outer[j],bezel[j],bezel[i],'dark',normal)
+        mesh.quad(bezel[i],bezel[j],bowl[j],bowl[i],'metal',normal)
+        mesh.polygon((lens[i],lens[j],apex),'lens',normal)
+
+def bake_headlamp(mesh,cover,related,hull,surface,kind):
+    side=1 if cover['lo'][0]>0 else -1;d=fascia_layout(kind)
+    outline=mirror_outline(d['lamp'],side);inner=surface_recess(mesh,surface,outline)
+    cx,cz,r=d['projector'];single_projector(mesh,surface,side*cx,cz,r)
+    surface_strip(mesh,surface,[(side*x,z) for x,z in d['drl']],-1,.012,'drl',.005)
+    # A tiny separate amber marker remains amber under the packed lamp mask.
+    x=side*(d['projector'][0]+r+.034)
+    surface_strip(mesh,surface,[(x,cz-.027),(x,cz+.027)],-1,.005,'amber',.003)
+    return {'projectors':1,'drl_width_metres':.012,'drl_diffuse_uv':DRL_SWATCHES[kind],'projector_lens_uv_preserved':True,'housing_depth_metres':.026,
+            'model_specific_outline':outline,'aperture':inner,'surface_fitted':True}
+
+def grille_cassette(mesh,islands,hull,kind,surface):
+    counts={'hatchback':(160,0),'suv':(170,2),'pickup':(200,3)}
+    shell_count,blade_count=counts[kind]
+    shell,=[c for c in islands if len(c['faces'])==shell_count and c['hi'][1]<-1.8 and c['lo'][0]<-.2<.2<c['hi'][0]]
+    lo,hi=shell['lo'],shell['hi']
+    strips=[c for c in islands if len(c['faces'])==110 and lo[2]<c['lo'][2]<hi[2] and c['hi'][1]<-1.8 and c['lo'][0]<-.2<.2<c['hi'][0]]
+    if len(strips)!=blade_count:raise ValueError('Unexpected original grille assembly')
+    outline=fascia_layout(kind)['grille'];surface_recess(mesh,surface,outline,depth=.032,border=.007)
+    x0,x1=min(x for x,z in outline)+.020,max(x for x,z in outline)-.020
+    z0,z1=min(z for x,z in outline)+.020,max(z for x,z in outline)-.020
+    if kind=='suv':
+        # Five upright graphite channels distinguish the upright SUV face.
+        for k in range(5):
+            x=x0+(x1-x0)*(k+1)/6
+            surface_strip(mesh,surface,[(x,z0),(x,z1)],-1,.022,'dark',-.012)
+            surface_strip(mesh,surface,[(x-.008,z0),(x-.008,z1)],-1,.003,'metal',-.010)
+    else:
+        count=1 if kind=='hatchback' else 2
+        for k in range(count):
+            z=z0+(z1-z0)*(k+1)/(count+1)
+            surface_strip(mesh,surface,[(x0,z),(x1,z)],-1,.014 if kind=='hatchback' else .027,'dark',-.011)
+            surface_strip(mesh,surface,[(x0,z+.006),(x1,z+.006)],-1,.0025,'metal',-.009)
+    return {f for c in [shell]+strips for f in c['faces']}
+
+def rear_optics(mesh,surface,islands,kind):
+    if kind=='hatchback':
+        targets=[c for c in islands if len(c['faces'])==300 and c['lo'][1]>1.8 and c['lo'][0]<-.5<.5<c['hi'][0] and .65<c['lo'][2]<.75]
+        if len(targets)!=1:raise ValueError('Hatch rear lamp selector changed')
+        half=[(.285,.694),(.600,.694),(.663,.728),(.653,.796),(.336,.788),(.285,.765)]
+        outlines=[mirror_outline(half,s) for s in (-1,1)]
+    else:
+        count=100 if kind=='suv' else 130
+        targets=[c for c in islands if len(c['faces'])==count and c['lo'][1]>1.8 and abs((c['lo'][0]+c['hi'][0])*.5)>.55 and .64<c['lo'][2]<.75 and c['hi'][2]>.90]
+        if len(targets)!=2:raise ValueError('Rear lamp selector changed')
+        outlines=[]
+        for c in targets:
+            a,b=c['lo'],c['hi'];x0,x1=a[0],b[0];z0,z1=a[2],b[2];cut=.012
+            outlines.append([(x0+cut,z0),(x1-cut,z0),(x1,z0+cut),(x1,z1-cut),(x1-cut,z1),(x0+cut,z1),(x0,z1-cut),(x0,z0+cut)])
+    report=[]
+    for outline in outlines:
+        inside=inset_outline(outline,.0045)
+        # Rear optical parts fit directly over their existing mechanical skin.
+        for i,a in enumerate(outline):
+            j=(i+1)%len(outline)
+            outer=[on_body(surface,p,1,.003) for p in (a,outline[j])]
+            inner=[on_body(surface,p,1,.010) for p in (inside[i],inside[j])]
+            mesh.quad(outer[0],outer[1],inner[1],inner[0],'dark',(0,1,0))
+        projected_fill(mesh,surface,inside,1,.010,'ruby',.003)
+        x0,x1=min(x for x,z in inside),max(x for x,z in inside);z0,z1=min(z for x,z in inside),max(z for x,z in inside)
+        if kind=='hatchback':
+            z=z0+(z1-z0)*.43;inboard=x0+.012 if x0>0 else x1-.012
+            outboard=inboard+(.065 if x0>0 else -.065)
+            surface_strip(mesh,surface,[(inboard,z),(outboard,z)],1,.012,'lens',.0118)
+        else:
+            z=z0+(z1-z0)*.34
+            surface_strip(mesh,surface,[(x0+.012,z),(x1-.012,z)],1,.018,'lens',.0118)
+            # Fine internal relief catches light without another lens material.
+            for t in (.57,.78):
+                z=z0+(z1-z0)*t
+                surface_strip(mesh,surface,[(x0+.009,z),(x1-.009,z)],1,.003,'ruby',.013)
+        report.append({'outline':outline,'lens_lift_metres':.010,'border_metres':.0045,'ruby_uv':RUBY_SWATCHES[kind]})
+    return {f for c in targets for f in c['faces']},report
+
+def carve_front_apertures(vertices,faces,uv,uvi,materials,normals,normal_indices,hull_faces,apertures,front_limit):
+    # Convex projected subtraction; every retained cut vertex receives the
+    # original triangle's interpolated UV and normal. Source IDs stay external.
+    output=[];cut=0;removed=0
+    def mix(a,b,t):return tuple(add(mul(x,1-t),mul(y,t)) for x,y in zip(a,b))
+    def split(poly,a,b):
+        def dist(v):
+            x,z=v[0][0],v[0][2]
+            return (b[0]-a[0])*(z-a[1])-(b[1]-a[1])*(x-a[0])
+        inside=[];outside=[]
+        for p,q in zip(poly,poly[1:]+poly[:1]):
+            dp,dq=dist(p),dist(q)
+            (inside if dp>=-1e-12 else outside).append(p)
+            if (dp<0)!=(dq<0):
+                hit=mix(p,q,dp/(dp-dq));inside.append(hit);outside.append(hit)
+        return inside,outside
+    for fi,face in enumerate(faces):
+        points=[vertices[i] for i in face]
+        normal=unit(cross(sub(points[1],points[0]),sub(points[2],points[0])))
+        if fi not in hull_faces or max(p[1] for p in points)>front_limit or normal[1]>-.08:
+            output.append((fi,None));continue
+        original=[(vertices[i],uv[uvi[3*fi+j]],normals[normal_indices[3*fi+j]]) for j,i in enumerate(face)]
+        pieces=[original];changed=False
+        for aperture in apertures:
+            xmin,xmax=min(p[0] for p in aperture),max(p[0] for p in aperture);zmin,zmax=min(p[1] for p in aperture),max(p[1] for p in aperture)
+            next_pieces=[]
+            for poly in pieces:
+                if max(p[0][0] for p in poly)<xmin or min(p[0][0] for p in poly)>xmax or max(p[0][2] for p in poly)<zmin or min(p[0][2] for p in poly)>zmax:
+                    next_pieces.append(poly);continue
+                remaining=poly;outside_parts=[]
+                for a,b in zip(aperture,aperture[1:]+aperture[:1]):
+                    if len(remaining)<3:break
+                    remaining,outside=split(remaining,a,b)
+                    if len(outside)>=3:outside_parts.append(outside)
+                if len(remaining)>=3:
+                    changed=True;next_pieces.extend(outside_parts)
+                else:next_pieces.append(poly)
+            pieces=next_pieces
+        if not changed:output.append((fi,None));continue
+        cut+=1
+        if not pieces:removed+=1
+        for poly in pieces:output.append((fi,poly))
+    return output,{'source_hull_faces_cut':cut,'source_hull_faces_removed':removed,'apertures':apertures}
+
 
 # V6: explicit thin sheet-metal frames in the original body/glazing nodes.
 PAINT_SWATCHES={
@@ -948,11 +1416,11 @@ CABIN_DESIGNS={
   a_offset=.135,rear_offset=.120,front_glass_bottom=.955,rear_glass_bottom=1.005,
   front_margin=.045,rear_margin=.045,posts=((.300,.060),(1.120,.055))),
  'suv':dict(base_z=.9437,belt_z=1.165,belt_half=.79,roof_half=.72,roof_edge=1.79,roof_top=1.83,
-  front_base=-.98,front_roof=-.24,rear_base=1.94,rear_roof=1.89,side_top=1.74,
+  front_base=-.98,front_roof=-.52,rear_base=1.94,rear_roof=1.89,side_top=1.74,
   a_offset=.125,rear_offset=.100,front_glass_bottom=1.125,rear_glass_bottom=1.190,
   front_margin=.045,rear_margin=.045,posts=((.220,.065),(1.160,.060))),
  'pickup':dict(base_z=1.0365,belt_z=1.205,belt_half=.83,roof_half=.765,roof_edge=1.875,roof_top=1.905,
-  front_base=-1.10,front_roof=-.38,rear_base=.54,rear_roof=.50,side_top=1.825,
+  front_base=-1.10,front_roof=-.64,rear_base=.54,rear_roof=.50,side_top=1.825,
   a_offset=.125,rear_offset=.080,front_glass_bottom=1.170,rear_glass_bottom=1.250,
   front_margin=.045,rear_margin=.055,posts=((.180,.050),)),
 }
@@ -1185,6 +1653,148 @@ def split_pickup_cab_bed(g,kind):
             'triangles_before':len(f),'triangles_after':len(newf),'no_exterior_triangle_bridges_air_gap':True}
 
 
+def triangulate_concave_2d(poly):
+    """Deterministic ear clipping for the wheel-clearance end profile."""
+    order=list(range(len(poly)))
+    area=ordered_sum(poly[i][0]*poly[(i+1)%len(poly)][1]-poly[(i+1)%len(poly)][0]*poly[i][1] for i in order)
+    if area<0:order.reverse()
+    def orient(a,b,c):return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
+    result=[]
+    while len(order)>3:
+        for j,b in enumerate(order):
+            a,c=order[j-1],order[(j+1)%len(order)]
+            if orient(poly[a],poly[b],poly[c])<=1e-12:continue
+            if any(k not in (a,b,c) and min(orient(poly[a],poly[b],poly[k]),orient(poly[b],poly[c],poly[k]),orient(poly[c],poly[a],poly[k]))>=-1e-12 for k in order):continue
+            result.append((a,b,c));del order[j];break
+        else:raise ValueError('Wheel housing end profile could not be triangulated')
+    result.append(tuple(order));return result
+
+def cargo_wheel_housing(mesh,side):
+    """A closed stamped cover with a real open-bottom/outboard wheel cavity.
+
+    The cargo-facing end is sealed. A radial cavity starts 12 mm behind it,
+    leaving the approved tyre envelope clear instead of placing a solid box
+    or bottom plate through the upper tyre.
+    """
+    x0,x1,wall=.500,.880,.012
+    cy,hub,radius=1.620,.370,.455
+    low,high,half,bevel=.700,.940,.500,.045
+    theta=math.acos((low-hub)/radius)
+    arc=[(cy+radius*math.sin(-theta+2*theta*i/12),hub+radius*math.cos(-theta+2*theta*i/12)) for i in range(13)]
+    arc[0]=(arc[0][0],low);arc[-1]=(arc[-1][0],low)
+    ya,yb=arc[0][0],arc[-1][0]
+    outer=[(cy-half,low),(cy+half,low),(cy+half,high-bevel),
+           (cy+half-bevel,high),(cy-half+bevel,high),(cy-half,high-bevel)]
+    cap=[outer[0],(ya,low),(yb,low)]+outer[1:]
+    notch=[outer[0]]+arc+outer[1:]
+    def p(x,yz):return (side*x,yz[0],yz[1])
+    first=len(mesh.f)
+    center=(cy,(low+high)*.5)
+    for a,b in zip(cap,cap[1:]+cap[:1]):mesh.polygon((p(x0,center),p(x0,a),p(x0,b)),'dark',(-side,0,0))
+    for tri in triangulate_concave_2d(notch):mesh.polygon([p(x1,notch[i]) for i in tri],'dark',(side,0,0))
+    # Split the external walls at the cavity's closed inner end, so all
+    # bottom and wall edges share their exact vertices.
+    for a,b in zip(outer[1:],outer[2:]+outer[:1]):
+        normal=(0,b[1]-a[1],a[0]-b[0])
+        for left,right in ((x0,x0+wall),(x0+wall,x1)):
+            mesh.quad(p(left,a),p(right,a),p(right,b),p(left,b),'dark',normal)
+    for a,b in ((cy-half,ya),(ya,yb),(yb,cy+half)):
+        mesh.quad(p(x0,(a,low)),p(x0+wall,(a,low)),p(x0+wall,(b,low)),p(x0,(b,low)),'dark',(0,0,-1))
+    for a,b in ((cy-half,ya),(yb,cy+half)):
+        mesh.quad(p(x0+wall,(a,low)),p(x1,(a,low)),p(x1,(b,low)),p(x0+wall,(b,low)),'dark',(0,0,-1))
+    mesh.polygon([p(x0+wall,a) for a in arc],'dark',(side,0,0))
+    for a,b in zip(arc,arc[1:]):
+        normal=(0,cy-(a[0]+b[0])*.5,hub-(a[1]+b[1])*.5)
+        mesh.quad(p(x0+wall,a),p(x0+wall,b),p(x1,b),p(x1,a),'dark',normal)
+    return {'triangles':len(mesh.f)-first,'cargo_floor_z':low,'housing_top_z':high,
+            'cavity_radius_metres':radius,'cavity_inner_wall_metres':wall,
+            'inboard_x':side*x0,'outboard_x':side*x1,'axle_y':cy,'axle_z':hub,
+            'bottom_opening_y':[ya,yb],'cargo_end_sealed':True}
+
+def deepen_pickup_bed(g,kind):
+    if kind!='pickup':return {'applied':False}
+    old,faces,uv,uvi,materials=geometry(g);islands=components(old,faces);hull=islands[0]
+    key=lambda p:tuple(round(c,5) for c in p)
+    edges=collections.defaultdict(list);allowed=set();floor=set()
+    for fi in hull['faces']:
+        pts=[old[j] for j in faces[fi]];keys=[key(p) for p in pts]
+        for a,b in zip(keys,keys[1:]+keys[:1]):edges[tuple(sorted((a,b)))].append(fi)
+        if all(.86999<=p[2]<=.92001 and .58<p[1]<2.5 for p in pts):allowed.add(fi)
+        if all(abs(p[2]-.87)<1e-6 and p[1]>.58 for p in pts):floor.add(fi)
+    if len(floor)!=34:raise ValueError('Original pickup load floor changed')
+    selected=set(floor);stack=list(floor)
+    while stack:
+        fi=stack.pop();keys=[key(old[j]) for j in faces[fi]]
+        for a,b in zip(keys,keys[1:]+keys[:1]):
+            for other in edges[tuple(sorted((a,b)))]:
+                if other in allowed and other not in selected:selected.add(other);stack.append(other)
+    lowered_keys={key(old[j]) for fi in selected for j in faces[fi]}
+    if len(selected)!=178 or len(lowered_keys)!=108:raise ValueError('Pickup inner basin selector changed')
+    vertices=[(p[0],p[1],1.10-(1.10-p[2])*(.40/.23)) if key(p) in lowered_keys else p for p in old]
+    # This original opaque half-barrel spans the entire axle and would block
+    # a deeper cargo floor. The existing exterior arches and all four wheel
+    # nodes remain; the two local housings replace only this internal roof.
+    barrels=[c for c in islands if len(c['faces'])==96 and 1.17<c['lo'][1]<1.19 and 2.05<c['hi'][1]<2.07 and abs(c['lo'][0]+.64)<1e-5 and abs(c['hi'][0]-.64)<1e-5]
+    if len(barrels)!=1:raise ValueError('Original rear cross-axle inner liner changed')
+    remove=set(barrels[0]['faces'])
+    normals=tuples(g.one('LayerElementNormal').one('Normals').value(),3)
+    indices=list(g.one('LayerElementNormal').one('NormalsIndex').value())
+    new_v=list(vertices);new_uv=list(uv);new_f=[];new_uvi=[];new_m=[];new_ni=[]
+    # Clear both the flat floor and its lowered edge bevel under the housings.
+    # The original upper wall remains above the tyre crown; the housing roof
+    # overlaps it at x=.880 so the cargo liner has no exposed outer slit.
+    holes=[[(s*.50,1.12),(s*.90,1.12),(s*.90,2.12),(s*.50,2.12)] for s in (-1,1)]
+    holes[0].reverse()
+    def mix(a,b,t):return tuple(add(mul(x,1-t),mul(y,t)) for x,y in zip(a,b))
+    def split(poly,a,b):
+        def dist(v):return (b[0]-a[0])*(v[0][1]-a[1])-(b[1]-a[1])*(v[0][0]-a[0])
+        inside=[];outside=[]
+        for p,q in zip(poly,poly[1:]+poly[:1]):
+            dp,dq=dist(p),dist(q)
+            (inside if dp>=-1e-12 else outside).append(p)
+            if (dp<0)!=(dq<0):
+                hit=mix(p,q,dp/(dp-dq));inside.append(hit);outside.append(hit)
+        return inside,outside
+    cut_floor=0
+    for fi,tri in enumerate(faces):
+        if fi in remove:continue
+        if fi not in selected:
+            new_f.append(tri);new_uvi.extend(uvi[fi*3:fi*3+3]);new_m.append(materials[fi]);new_ni.extend(indices[fi*3:fi*3+3]);continue
+        polys=[[(vertices[i],uv[uvi[fi*3+j]],normals[indices[fi*3+j]]) for j,i in enumerate(tri)]]
+        for hole in holes:
+            next_polys=[]
+            for poly in polys:
+                remaining=poly;outside_parts=[]
+                for a,b in zip(hole,hole[1:]+hole[:1]):
+                    if len(remaining)<3:break
+                    remaining,outside=split(remaining,a,b)
+                    if len(outside)>=3:outside_parts.append(outside)
+                next_polys.extend(outside_parts if len(remaining)>=3 else [poly])
+            polys=next_polys
+        for poly in polys:
+            for j in range(1,len(poly)-1):
+                pts=(poly[0],poly[j],poly[j+1])
+                if length(cross(sub(pts[1][0],pts[0][0]),sub(pts[2][0],pts[0][0])))<1e-12:continue
+                ids=[]
+                for pos,coord,n in pts:
+                    ids.append(len(new_v));new_v.append(pos);new_uvi.append(len(new_uv));new_uv.append(coord);new_ni.append(len(normals));normals.append(unit(n))
+                new_f.append(tuple(ids));new_m.append(materials[fi]);cut_floor+=1
+    detail=BodyDetailMesh(kind);housings=[cargo_wheel_housing(detail,s) for s in (-1,1)]
+    offset=len(new_v);uv_offset=len(new_uv);zero=len(normals);normals.append((0.,0.,0.))
+    new_v.extend(detail.v);new_uv.extend(detail.uv);new_f.extend(tuple(i+offset for i in tri) for tri in detail.f)
+    new_uvi.extend(i+uv_offset for i in detail.uvi);new_m.extend([0]*len(detail.f));new_ni.extend([zero]*(3*len(detail.f)))
+    used=sorted({i for tri in new_f for i in tri});mapping={i:j for j,i in enumerate(used)}
+    new_v=[new_v[i] for i in used];new_f=[tuple(mapping[i] for i in tri) for tri in new_f]
+    g.one('LayerElementNormal').one('Normals').set([c for n in normals for c in n]);g.one('LayerElementNormal').one('NormalsIndex').set(new_ni)
+    set_geometry(g,new_v,new_f,new_uv,new_uvi,new_m,new_v,crease=math.radians(42))
+    return {'applied':True,'original_floor_z':.870,'floor_z':.700,'lowering_metres':.170,
+            'original_inner_basin_faces':len(selected),'lowered_source_position_keys':len(lowered_keys),
+            'original_floor_triangles':len(floor),'basin_triangles_with_actual_housing_openings':cut_floor,
+            'replaced_cross_axle_inner_liner_triangles':len(remove),'wheel_housings':housings,
+            'rear_liner_inboard_x_metres':.530,
+            'existing_exterior_arches_and_wheel_nodes_preserved':True,'triangles_before':len(faces),'triangles_after':len(new_f)}
+
+
 def refine(source,destination,kind):
     data=source.read_bytes();expected=SOURCES[source.name][0]
     if digest(data)!=expected:raise ValueError("Source changed; expected exact reviewed original: "+source.name)
@@ -1199,6 +1809,8 @@ def refine(source,destination,kind):
         n=len(geometry(g)[1]);before+=n
         if label.endswith("_body"):
             report=body_sculpt(g,kind)
+            report["raised_front"]=raise_muscular_nose(g,kind)
+            report["cargo_bed"]=deepen_pickup_bed(g,kind)
             report["cabin_rebuild"]=cabin.apply_body(g)
             report["details"]=finish_body_detail(g,window_original,kind,cabin)
             report["cab_bed_gap"]=split_pickup_cab_bed(g,kind)
@@ -1207,10 +1819,12 @@ def refine(source,destination,kind):
             report=cabin.apply_window(g);report["triangles_before"]=n
         elif "_wheel_" in label:report=wheel_sculpt(g,kind)
         else:report={"triangles_before":n,"triangles_after":n,"preserved":True}
+        report['proportions']=final_proportions(g,kind)
         after+=report["triangles_after"];report["geometry"]=label;reports.append(report)
     out=fbx.encoded();check=Fbx(out)
     if check.encoded()!=out:raise ValueError("Candidate roundtrip failed")
-    if after>before:raise ValueError("Vehicle geometry budget increased")
+    current_budgets={'hatchback':15684,'suv':17176,'pickup':16210}
+    if after>current_budgets[kind]:raise ValueError("Current shipped vehicle geometry budget increased")
     # IDs, hierarchy, transforms, imported material/texture definitions survive.
     old=Fbx(data)
     for name in ("Connections","Definitions","GlobalSettings","Documents","References"):
@@ -1226,7 +1840,7 @@ def refine(source,destination,kind):
     return {"source":source.name,"source_sha256":digest(data),"candidate_sha256":digest(out),
             "source_bytes":len(data),"candidate_bytes":len(out),"triangles_before":before,
             "triangles_after":after,"source_binary_roundtrip":True,"preserved_hierarchy_materials_transforms":True,
-            "original_hull_and_other_exterior_surfaces_preserved":True,"rounded_cabin_replaced_with_thin_frames":True,"body_detail_atlas_only":True,
+            "untouched_exterior_uvs_preserved":True,"front_skin_apertures_rebuilt":True,"rounded_cabin_replaced_with_thin_frames":True,"body_detail_atlas_only":True,
             "original_vendor_seat_uv_retargeted":True,"geometry":reports}
 
 def main():
