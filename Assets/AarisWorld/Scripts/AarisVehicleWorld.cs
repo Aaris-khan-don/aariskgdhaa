@@ -265,6 +265,7 @@ namespace Aaris.MapReview
         private GameObject preparedBodyClone, preparedBodySource;
         private GameObject preparedBodyStagingRoot;
         private float preparedBodyExpiresAt;
+        private float preparedBodyStartedAt;
         private float previousAsyncInstantiateIntegrationMs;
         private bool asyncInstantiateBudgetOverridden;
         internal int AsyncPreparedBodyStarts { get; private set; }
@@ -1653,6 +1654,34 @@ namespace Aaris.MapReview
             item.preserveAuthoredUrpMaterials = false;
         }
 
+        // Convert the immutable prefab's shared paint before the first roadside build.
+        // Each admission handles at most one previously unseen material.
+        private IEnumerator PrewarmBodyMaterials(int typeIndex, GameObject source)
+        {
+            yield return null;
+            while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+            if (source == null || prefabs[typeIndex] != source ||
+                Time.unscaledTime < parkedCacheAllowedAt) yield break;
+            var renderers = source.GetComponentsInChildren<Renderer>(true);
+            var slots = new List<Material>(8);
+            var seen = new HashSet<Material>();
+            foreach (Renderer renderer in renderers)
+            {
+                if (renderer == null) continue;
+                renderer.GetSharedMaterials(slots);
+                foreach (Material material in slots)
+                {
+                    if (material == null || !seen.Add(material) ||
+                        authoredMaterialCache.ContainsKey(material)) continue;
+                    yield return null;
+                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+                    if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt)
+                        yield break;
+                    AuthoredUrpMaterial(material);
+                }
+            }
+        }
+
         private void PumpAuthoredBodyLoads()
         {
             if (authoredBodyRequests == null) return;
@@ -1710,6 +1739,9 @@ namespace Aaris.MapReview
                     authoredBodyRequests[i] = null;
                     CommitAuthoredBody(i, body);
                     authoredBodyResolved[i] = true;
+                    if (Application.isPlaying && prefabs[i] == body &&
+                        (vehicleTypes[i].useEmbeddedAuthoredWheels || vehicleTypes[i].convertAuthoredBodyMaterials))
+                        StartCoroutine(PrewarmBodyMaterials(i, body));
                     continue;
                 }
                 var item = vehicleTypes[i];
@@ -2208,6 +2240,7 @@ namespace Aaris.MapReview
                 preparedBodyOperation.priority = -1;
                 preparedBodyOperation.allowSceneActivation = false;
                 preparedBodySource = source;
+                preparedBodyStartedAt = now;
                 preparedBodyExpiresAt = now + PreparedBodyLifetimeSeconds;
                 AsyncPreparedBodyStarts++;
                 return true;
@@ -2893,6 +2926,7 @@ namespace Aaris.MapReview
                     break;
 #endif
                 AarisVehicleRecord record = null;
+                int selectedType = -1;
                 float nearestDistanceSq = LoadRadius * LoadRadius;
                 foreach (var pending in plans)
                 {
@@ -2904,6 +2938,7 @@ namespace Aaris.MapReview
                     if (pendingType >= 0 && !authoredBodyResolved[pendingType]) continue;
                     nearestDistanceSq = distanceSq;
                     record = pending;
+                    selectedType = pendingType;
                 }
                 if (record == null) break;
 
@@ -2917,6 +2952,14 @@ namespace Aaris.MapReview
                     // no farther candidate can win one in this poll either.
                     if (parkedVictim == null) break;
                 }
+
+                // If this exact body is being cloned, give the result one poll to arrive
+                // before paying for a second synchronous clone of the same asset.
+                if (preparedBodyOperation != null && now - preparedBodyStartedAt < .45f &&
+                    selectedType >= 0 && preparedBodySource == prefabs[selectedType] &&
+                    !HasReusableParkedVehicle(record.type, preparedBodySource,
+                        wheelPrefabs[selectedType], now))
+                    break;
 
                 spawnProbes++;
                 if (!TryResolvePlanned(record, out Vector3 pos))

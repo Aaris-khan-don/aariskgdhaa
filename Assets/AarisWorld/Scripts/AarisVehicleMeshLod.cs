@@ -28,6 +28,7 @@ namespace Aaris.MapReview
         readonly AarisVehicleLodLibrary.Entry[] entries;
         readonly TypeState state;
         readonly GameObject brakeCalipers;
+        readonly int constructionFrame;
         bool bound;
         int targetLevel;
 
@@ -105,13 +106,14 @@ namespace Aaris.MapReview
                 originals[i] = filters[i].sharedMesh;
                 renderers[i] = filters[i].GetComponent<MeshRenderer>();
             }
-            // This object is created only for a real factory spawn, never catalogue Setup.
-            Preload(state);
+            // The body, wheels and contacts still need the asset manager on this frame.
+            // Start optional LOD IO on a subsequent distance sample.
+            constructionFrame = Application.isPlaying ? Time.frameCount : -1;
         }
 
         void Bind()
         {
-            if (bound || state == null) return;
+            if (bound || state == null || (!state.resolved && Time.frameCount == constructionFrame)) return;
             Resolve(state);
             if (!state.resolved) return;
             bound = true;
