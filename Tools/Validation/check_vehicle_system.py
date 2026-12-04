@@ -375,9 +375,14 @@ def test():
     build = world.split("private bool Build(AarisVehicleRecord", 1)[1].split(
         "private void Update()", 1)[0]
     assert "TryGetVisualBoundsLocal(root.transform, out Bounds bounds)" in build
-    # After real-wheel positioning, remeasure again in chassis coordinates.
-    # Extra source-axis correction must remeasure visible bounds before fit.
-    assert build.count("TryGetVisualBoundsLocal(root.transform, out bounds)") == 4
+    # Reproject a rotated model and its fitted scale. Road alignment only
+    # translates the direct child, so translate the measured centre with it.
+    assert "rotated && !TryGetVisualBoundsLocal(root.transform, out bounds)" in build
+    assert build.count("TryGetVisualBoundsLocal(root.transform, out bounds)") == 3
+    position = build.index("Vector3 measuredPosition = mesh.transform.localPosition;")
+    aligned = build.index("!AlignEmbeddedTyresToRoad(")
+    translated = build.index("bounds.center += mesh.transform.localPosition - measuredPosition;")
+    assert position < aligned < translated < build.index("motor.FitShellAndWheelbase(bounds)")
     assert "Quaternion.Euler(-90f, 0f, 0f)" in build
     assert "renderer.bounds" not in build
     assert "mesh.transform.localPosition += new Vector3(0f, .48f, 0f) - bounds.center;" in build
@@ -495,7 +500,9 @@ def test():
     conversion = world.split("private void ApplyAuthoredMaterials(", 1)[1].split(
         "private static bool HasCompatibleUrpMaterials(", 1)[0]
     read_slots = conversion.index("renderer.GetSharedMaterials(buildMaterialSlots);")
-    convert_slot = conversion.index("buildMaterialSlots[i] = AuthoredUrpMaterial(buildMaterialSlots[i]);")
+    convert_slot = conversion.index("Material converted = AuthoredUrpMaterial(original);")
+    assert "if (converted == original) continue;" in conversion
+    assert "if (changed) renderer.SetSharedMaterials(buildMaterialSlots);" in conversion
     assign_slots = conversion.index("renderer.SetSharedMaterials(buildMaterialSlots);")
     assert read_slots < convert_slot < assign_slots
     assert "new Material[" not in conversion

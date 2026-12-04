@@ -29,6 +29,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
         private static ResourceRequest pending;
         private static TextAsset cached;
+        private static AarisVehiclePointsFile parsedPoints;
 
         internal static TextAsset AndroidCached => cached;
 
@@ -37,6 +38,7 @@ namespace Aaris.MapReview
         {
             pending = null;
             cached = null;
+            parsedPoints = null;
         }
 
         internal static IEnumerator LoadAndroidAsync()
@@ -54,6 +56,16 @@ namespace Aaris.MapReview
             if (cached == null) cached = pending.asset as TextAsset;
         }
 #endif
+
+        internal static AarisVehiclePointsFile ReadPoints(TextAsset asset)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Only cache the immutable manifest shared by the two Android loaders.
+            if (cached != null && asset == cached)
+                return parsedPoints ??= JsonUtility.FromJson<AarisVehiclePointsFile>(asset.text);
+#endif
+            return JsonUtility.FromJson<AarisVehiclePointsFile>(asset.text);
+        }
     }
 
     [Serializable]
@@ -602,7 +614,7 @@ namespace Aaris.MapReview
             AarisVehicleTypesFile definitions;
             try
             {
-                file = JsonUtility.FromJson<AarisVehiclePointsFile>(points.text);
+                file = AarisVehiclePointManifest.ReadPoints(points);
                 definitions = JsonUtility.FromJson<AarisVehicleTypesFile>(catalog.text);
             }
             catch (Exception e)
@@ -1557,10 +1569,16 @@ namespace Aaris.MapReview
                 Renderer renderer = renderers[r];
                 if (renderer == null) continue;
                 renderer.GetSharedMaterials(buildMaterialSlots);
-                if (buildMaterialSlots.Count == 0) continue;
+                bool changed = false;
                 for (int i = 0; i < buildMaterialSlots.Count; i++)
-                    buildMaterialSlots[i] = AuthoredUrpMaterial(buildMaterialSlots[i]);
-                renderer.SetSharedMaterials(buildMaterialSlots);
+                {
+                    Material original = buildMaterialSlots[i];
+                    Material converted = AuthoredUrpMaterial(original);
+                    if (converted == original) continue;
+                    buildMaterialSlots[i] = converted;
+                    changed = true;
+                }
+                if (changed) renderer.SetSharedMaterials(buildMaterialSlots);
             }
         }
 
@@ -1668,9 +1686,22 @@ namespace Aaris.MapReview
             var renderers = source.GetComponentsInChildren<Renderer>(true);
             var slots = new List<Material>(8);
             var seen = new HashSet<Material>();
+            const int MaxSlotReadsPerSlice = 4;
+            int remainingSlotReads = MaxSlotReadsPerSlice;
             foreach (Renderer renderer in renderers)
             {
                 if (renderer == null) continue;
+                // Reading the slots can integrate imported textures even when all
+                // materials are already cached. Bound those reads independently.
+                if (remainingSlotReads == 0)
+                {
+                    yield return null;
+                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+                    if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt)
+                        yield break;
+                    remainingSlotReads = MaxSlotReadsPerSlice;
+                }
+                remainingSlotReads--;
                 renderer.GetSharedMaterials(slots);
                 foreach (Material material in slots)
                 {
@@ -1681,6 +1712,7 @@ namespace Aaris.MapReview
                     if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt)
                         yield break;
                     AuthoredUrpMaterial(material);
+                    remainingSlotReads = 0; // start the next renderer on another frame
                 }
             }
         }
@@ -2483,12 +2515,14 @@ namespace Aaris.MapReview
                     return false;
                 }
             }
+            Quaternion measuredRotation = mesh.transform.localRotation;
             if (bounds.size.x > bounds.size.z * 1.1f)
                 mesh.transform.localRotation =
                     Quaternion.Euler(0f, 90f, 0f) * mesh.transform.localRotation;
             if (record.type.useEmbeddedAuthoredWheels)
                 FaceEmbeddedVehicleForward(root.transform, mesh.transform);
-            if (!TryGetVisualBoundsLocal(root.transform, out bounds) ||
+            bool rotated = !mesh.transform.localRotation.Equals(measuredRotation);
+            if ((rotated && !TryGetVisualBoundsLocal(root.transform, out bounds)) ||
                 bounds.size.z < .1f || bounds.size.x < .1f)
             {
                 FallBackToVerifiedModel(typeIndex, "model orientation");
@@ -2545,6 +2579,7 @@ namespace Aaris.MapReview
             // Keep the body centered in chassis X/Z without dropping the
             // tyres to an arbitrary pivot height. Actual authored wheel
             // bottoms subsequently anchor the entire body to the road plane.
+            Vector3 measuredPosition = mesh.transform.localPosition;
             mesh.transform.localPosition += new Vector3(0f, .48f, 0f) - bounds.center;
             // A misimported or tilted axle set must NOT silently continue.
             // Without this guard an unsuccessful tyre-ground fit leaves a
@@ -2558,12 +2593,9 @@ namespace Aaris.MapReview
                 Destroy(root);
                 return false;
             }
-            if (!TryGetVisualBoundsLocal(root.transform, out bounds))
-            {
-                FallBackToVerifiedModel(typeIndex, "aligned model bounds");
-                Destroy(root);
-                return false;
-            }
+            // All visible geometry still belongs to this one child of the chassis.
+            // Both alignment steps translate it in chassis space, leaving its extents intact.
+            bounds.center += mesh.transform.localPosition - measuredPosition;
             // A non-empty renderer is not enough: a broken importer can
             // silently create a 30-cm-tall car or an oversized bus while all
             // earlier wheel material/bounds checks return success. Use the

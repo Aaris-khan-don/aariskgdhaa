@@ -37,6 +37,9 @@ class AndroidVehicleManifestCoalescing(unittest.TestCase):
         self.assertIn("private static TextAsset cached;", loader)
         self.assertIn("internal static TextAsset AndroidCached => cached;", loader)
         self.assertIn("RuntimeInitializeLoadType.SubsystemRegistration", loader)
+        self.assertIn("parsedPoints = null;", loader)
+        self.assertIn("cached != null && asset == cached", loader)
+        self.assertIn("return parsedPoints ??= JsonUtility.FromJson<AarisVehiclePointsFile>(asset.text);", loader)
         self.assertIn("pending = null;", loader)
         self.assertIn("cached = null;", loader)
         self.assertIn("if (cached != null) yield break;", loader)
@@ -67,7 +70,7 @@ class AndroidVehicleManifestCoalescing(unittest.TestCase):
         self.assertIn('Resources.Load<TextAsset>("AarisVehicles/vehicle_catalog")', editor)
         setup = CARS.split("private bool Setup(TextAsset points, TextAsset catalog)", 1)[1]
         self.assertIn("if (points == null || catalog == null)", setup)
-        self.assertIn("JsonUtility.FromJson<AarisVehiclePointsFile>(points.text)", setup)
+        self.assertIn("AarisVehiclePointManifest.ReadPoints(points)", setup)
         self.assertIn("JsonUtility.FromJson<AarisVehicleTypesFile>(catalog.text)", setup)
         self.assertIn("file.hubCount != 45", setup)
         self.assertIn("file.candidates.Length < 70", setup)
@@ -84,6 +87,7 @@ class AndroidVehicleManifestCoalescing(unittest.TestCase):
         self.assertIn('#else\n            LoadRoadPlans(Resources.Load<TextAsset>("AarisVehicles/vehicle_candidates"));', start)
         self.assertLess(start.index("yield return null; // native request completion"),
                         start.index("LoadRoadPlans(AarisVehiclePointManifest.AndroidCached);"))
+        self.assertIn("AarisVehiclePointManifest.ReadPoints(data)", start)
         self.assertIn("file.schema != 1 || file.sizeMetres != 2000", start)
         self.assertIn('point.kind != "roadside"', start)
         self.assertIn("index++ % 2 == 0", start)

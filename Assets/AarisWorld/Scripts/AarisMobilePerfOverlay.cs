@@ -38,6 +38,7 @@ namespace Aaris.MapReview
         private string csvPath, display = "";
         private GUIStyle overlayStyle;
         private ProfilerRecorder mainThreadRecorder, gcAllocRecorder, drawsRecorder, batchesRecorder, setPassRecorder;
+        private ProfilerRecorder renderThreadRecorder, gpuRecorder;
         private readonly HitchSample[] hitches = new HitchSample[HitchCapacity];
         private struct HitchSample
         {
@@ -160,7 +161,7 @@ namespace Aaris.MapReview
             float sum = 0f;
             for (int i = 0; i < frameCount; i++) sum += recentFramesMs[i];
             float fps = sum > 0f ? 1000f * frameCount / sum : 0f;
-            double cpuMs = mainThreadRecorder.Valid ? mainThreadRecorder.LastValue / 1000000.0 : -1.0;
+            double cpuMs = ReadTimingMs(mainThreadRecorder);
             long gcBytes = ReadGcAllocatedBytes(gcAllocRecorder);
             double monoMiB = Profiler.GetMonoUsedSizeLong() / BytesPerMiB;
             double unityReservedMiB = Profiler.GetTotalReservedMemoryLong() / BytesPerMiB;
@@ -300,14 +301,32 @@ namespace Aaris.MapReview
 
         private void SampleCaptureTimings()
         {
-            if (!FrameTimingManager.IsFeatureEnabled()) return;
-            if (frameTiming == null) frameTiming = new FrameTiming[1];
-            FrameTimingManager.CaptureFrameTimings();
-            if (FrameTimingManager.GetLatestTimings(1u, frameTiming) == 0u) return;
-            FrameTiming timing = frameTiming[0];
-            AccumulateTiming(timing.cpuMainThreadFrameTime, ref captureCpuSum, ref captureCpuCount);
-            AccumulateTiming(timing.cpuRenderThreadFrameTime, ref captureRenderSum, ref captureRenderCount);
-            AccumulateTiming(timing.gpuFrameTime, ref captureGpuSum, ref captureGpuCount);
+            double cpu = ReadTimingMs(mainThreadRecorder);
+            double render = ReadTimingMs(renderThreadRecorder);
+            double gpu = ReadTimingMs(gpuRecorder);
+            if ((cpu < 0d || render < 0d || gpu < 0d) && FrameTimingManager.IsFeatureEnabled())
+            {
+                if (frameTiming == null) frameTiming = new FrameTiming[1];
+                FrameTimingManager.CaptureFrameTimings();
+                if (FrameTimingManager.GetLatestTimings(1u, frameTiming) > 0u)
+                {
+                    FrameTiming timing = frameTiming[0];
+                    if (cpu < 0d) cpu = timing.cpuMainThreadFrameTime;
+                    if (render < 0d) render = timing.cpuRenderThreadFrameTime;
+                    if (gpu < 0d) gpu = timing.gpuFrameTime;
+                }
+            }
+            AccumulateTiming(cpu, ref captureCpuSum, ref captureCpuCount);
+            AccumulateTiming(render, ref captureRenderSum, ref captureRenderCount);
+            AccumulateTiming(gpu, ref captureGpuSum, ref captureGpuCount);
+        }
+
+        private static double ReadTimingMs(ProfilerRecorder recorder)
+        {
+            if (!recorder.Valid || recorder.Count == 0 ||
+                recorder.UnitType != ProfilerMarkerDataUnit.TimeNanoseconds) return -1d;
+            long ns = recorder.LastValue;
+            return ns > 0 ? ns / 1000000d : -1d;
         }
 
         private static void AccumulateTiming(double ms, ref double sum, ref int count)
@@ -449,10 +468,7 @@ namespace Aaris.MapReview
         {
             bool needed = overlayVisible || recording || capturing;
             if (needed && !mainThreadRecorder.Valid)
-            {
-                try { mainThreadRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "CPU Main Thread Frame Time"); }
-                catch (Exception) { /* Counter may be unsupported on this device. */ }
-            }
+                mainThreadRecorder = TryStartCounter(ProfilerCategory.Render, "CPU Main Thread Frame Time");
             if (needed && !gcAllocRecorder.Valid)
             {
                 // GC.Alloc is an allocation marker, not the whole-frame byte
@@ -462,6 +478,10 @@ namespace Aaris.MapReview
             }
             if (capturing)
             {
+                if (!renderThreadRecorder.Valid)
+                    renderThreadRecorder = TryStartCounter(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+                if (!gpuRecorder.Valid)
+                    gpuRecorder = TryStartCounter(ProfilerCategory.Render, "GPU Frame Time");
                 if (!drawsRecorder.Valid)
                     drawsRecorder = TryStartCounter(ProfilerCategory.Render, "Draw Calls Count");
                 if (!batchesRecorder.Valid)
@@ -474,6 +494,8 @@ namespace Aaris.MapReview
                 if (drawsRecorder.Valid) drawsRecorder.Dispose();
                 if (batchesRecorder.Valid) batchesRecorder.Dispose();
                 if (setPassRecorder.Valid) setPassRecorder.Dispose();
+                if (renderThreadRecorder.Valid) renderThreadRecorder.Dispose();
+                if (gpuRecorder.Valid) gpuRecorder.Dispose();
             }
             if (!needed)
             {
@@ -563,6 +585,8 @@ namespace Aaris.MapReview
             if (drawsRecorder.Valid) drawsRecorder.Dispose();
             if (batchesRecorder.Valid) batchesRecorder.Dispose();
             if (setPassRecorder.Valid) setPassRecorder.Dispose();
+            if (renderThreadRecorder.Valid) renderThreadRecorder.Dispose();
+            if (gpuRecorder.Valid) gpuRecorder.Dispose();
             TryFlushCsv();
         }
     }
