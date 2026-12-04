@@ -574,17 +574,30 @@ def build_wheel(rear=False,right=False):
     xo,xi=xmin+.010,xmax-.024
     out.append(lathe("Alloy rim barrel",(0,-.001,0),(side,0,0),
         ((xo,.239),(xo,.254),(xo+.012,.258),(xi-.012,.258),(xi,.254),(xi,.239)),
-        "AarisRoadGT_Chrome",40))
+        "AarisRoadGT_Chrome",32))
     for i in range(10):
         out.append(cast_wheel_spoke("Concave forged spoke",2*pi*i/10,xo,side))
-    out.append(cylinder("Recessed hub",(side*.048,-.001,0),(side*.069,-.001,0),.056,"AarisRoadGT_Chrome",16))
+    out.append(cylinder("Recessed hub",(side*.048,-.001,0),(side*.069,-.001,0),.056,"AarisRoadGT_Chrome",14))
     out.append(cylinder("Center cap",(side*.043,-.001,0),(side*.048,-.001,0),.031,"AarisRoadGT_Chrome",12))
     for i in range(5):
         a=2*pi*i/5
         y,z=-.001+.043*cos(a),.043*sin(a)
         out.append(cylinder("Lug nut",(side*.043,y,z),(side*.049,y,z),.008,"AarisRoadGT_Chrome",6))
-    out.append(lathe("Recessed brake rotor",(0,-.001,0),(side,0,0),
-        ((.077,.055),(.077,.205),(.083,.205),(.083,.055)),"AarisRoadGT_Chrome",32))
+    # Separate the iron friction track from the carrier. Six cast webs span
+    # the open crescent vents, leaving daylight behind the dished spokes.
+    axis=(side,0,0)
+    center=(0,-.001,0)
+    out.append(lathe("Machined rotor track",center,axis,
+        ((.077,.138),(.077,.201),(.085,.201),(.085,.138)),
+        "AarisRoadGT_Chrome",24))
+    out.append(lathe("Raised rotor hat",center,axis,
+        ((.071,.050),(.071,.078),(.085,.086),(.085,.050)),
+        "AarisRoadGT_Chrome",12))
+    for i in range(6):
+        angle=2*pi*i/6
+        outline=[(side*.081,-.001+r*cos(angle+t),r*sin(angle+t))
+                 for r,t in ((.080,-.17),(.140,-.05),(.140,.09),(.080,.20))]
+        out.append(prism("Rotor carrier web",outline,(side*.004,0,0),"AarisRoadGT_Chrome"))
     return out
 
 

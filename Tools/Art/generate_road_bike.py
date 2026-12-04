@@ -348,6 +348,29 @@ def brake(z, front):
     box("Rim",(x-.050,.386,z-outer+.020),(.009,.048,.027))
 
 
+def mirror(side, distant=False):
+    # Convex glass faces the rider. The pod sweeps outboard from the stalk
+    # with a cast return on its leading face and a narrow black surround.
+    contour = ((-.059,-.014),(-.041,-.033),(.040,-.031),(.068,-.014),
+               (.064,.015),(.043,.033),(-.038,.026),(-.059,.008))
+    points = []
+    for scale, depth in ((.74,.017),(1,0),(.88,-.004)):
+        for x,y in contour:
+            points.append((side*(.353+x*scale),1.218+y*scale+.16*x,
+                           .287+depth+.25*x))
+    count = len(contour)
+    shell = [(0,i,i+1) for i in range(1,count-1)]
+    for row in range(2):
+        for i in range(count):
+            a,b=row*count+i,row*count+(i+1)%count
+            shell.extend(((a,a+count,b),(b,a+count,b+count)))
+    if side < 0:
+        shell = [(a,c,b) for a,b,c in shell]
+    add("Engine",points,shell,False)
+    face = [(0,i+1,i) if side>0 else (0,i,i+1) for i in range(1,count-1)]
+    add("Engine" if distant else "Rim",points[-count:],face,False)
+
+
 def build():
     # 1.47 m wheelbase, 0.86 m saddle, 2.13 m overall length: one coherent
     # compact roadster. All components remain inside the existing parking bay.
@@ -388,10 +411,9 @@ def build():
         tube("Engine",(sign*.30,1.08,.36),(sign*.33,1.08,.35),.020,8)
         curved_pipe("Rim",((sign*.30,1.068,.386),(sign*.335,1.062,.395),
             (sign*.388,1.060,.393),(sign*.422,1.061,.378)),.004,6)
-        tube("Engine",(sign*.32,1.085,.35),(sign*.38,1.265,.29),.007,6,capped=False)
-        # Compact mirrors: shallow black shell with a separate machined face.
-        tube("Engine",(sign*.39,1.275,.285),(sign*.39,1.275,.267),.053,12)
-        tube("Rim",(sign*.39,1.275,.266),(sign*.39,1.275,.263),.044,10)
+        curved_pipe("Engine",((sign*.305,1.083,.356),(sign*.312,1.136,.340),
+            (sign*.336,1.206,.298)),.006,6)
+        mirror(sign)
         tube("Rim",(sign*.15,.40,-.15),(sign*.28,.40,-.15),.012,8)
         tube("Seat",(sign*.25,.40,-.15),(sign*.31,.40,-.15),.019,8)
     tube("Engine",(-.15,1.02,.435),(.15,1.02,.435),.026,10)
@@ -465,8 +487,8 @@ def build_far():
         tube("Engine",(x,.62,-.12),(x,.86,.29),.026,6)
         side = -1 if x < 0 else 1
         tube("Engine",(x,1.04,.45),(side*.43,1.08,.32),.011,6)
-        tube("Engine",(side*.32,1.08,.35),(side*.38,1.275,.29),.009,5)
-        tube("Engine",(side*.39,1.275,.285),(side*.39,1.275,.266),.05,8)
+        tube("Engine",(side*.305,1.083,.356),(side*.336,1.206,.298),.007,5)
+        mirror(side, distant=True)
     tube("Engine",(-.16,.470,-.060),(.16,.470,-.060),.134,10)
     for x in (-.073,.073):
         tube("Engine",(x,.540,-.015),(x,.736,.056),.075,8)
