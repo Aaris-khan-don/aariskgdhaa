@@ -152,15 +152,29 @@ class AutomotiveRefinement(unittest.TestCase):
         self.assertNotIn("new Material(", body)
         self.assertNotIn("renderer.material", body)
 
+    def test_factory_profiles_keep_a_rough_base_beneath_the_clearcoat(self):
+        for profile in (
+            'case "Hatchback": metallic = .19f; smoothness = .40f; coat = .48f;',
+            'case "SUV": metallic = .23f; smoothness = .46f; coat = .46f;',
+            'case "GT": metallic = .27f; smoothness = .53f; coat = .60f;',
+            'case "Utility": metallic = .16f; smoothness = .42f; coat = .38f;',
+        ):
+            self.assertIn(profile, WORLD)
+
     def test_analytic_coat_flop_and_cavity_reuse_existing_surface_data(self):
         lighting = AUTOMOTIVE_LIGHTING
         self.assertIn("AarisAutomotiveHorizon", lighting)
         self.assertIn("_AarisPaintMetallic * paintMask", lighting)
         self.assertIn("(1.0h - surfaceData.occlusion) * 1.5h", lighting)
         self.assertIn("varianceRoughness", lighting)
+        self.assertIn("half3 reflected = reflect(", lighting)
+        self.assertIn("0.045h + 0.065h * reflected.x", lighting)
+        self.assertIn("half3 horizonTint = lerp(", lighting)
+        self.assertIn("broadHorizon * horizonTint", lighting)
         self.assertIn("peak - 0.90h", lighting)
         self.assertNotIn("SAMPLE_TEXTURE2D", lighting)
         self.assertNotIn("_CameraDepthTexture", lighting)
+        self.assertNotIn("abs(reflectedY - 0.065h)", lighting)
 
     def test_body_wear_retains_spawn_paint_and_indexed_property_overrides(self):
         wear = MOTOR.split("public void ConfigureBodyWear(", 1)[1].split(

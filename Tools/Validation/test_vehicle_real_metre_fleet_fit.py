@@ -137,7 +137,7 @@ class RealMetreVehicleFit(unittest.TestCase):
             "private void FallBackToVerifiedModel(", 1)[0]
         gt_paint = tint.split('case "GT":', 1)[1].split("break;", 1)[0]
         gt_coat = float(re.search(r"coat = ([0-9.]+)f;", gt_paint)[1])
-        self.assertAlmostEqual(gt_coat, .52, places=5)
+        self.assertAlmostEqual(gt_coat, .60, places=5)
         self.assertIn("if (!automotive && (!separatePaint || bodyAtlas || civilianPaint)) continue;", tint)
         self.assertIn('block.SetColor(automotive ? "_AarisPaintColor" : "_BaseColor",', tint)
         self.assertIn("renderer.SetPropertyBlock(block, slot)", tint)
@@ -147,7 +147,7 @@ class RealMetreVehicleFit(unittest.TestCase):
         self.assertIn('ConfigureOpaqueVehicleGlass(polished)', material)
         glass = WORLD.split("private static void ConfigureOpaqueVehicleGlass(",1)[1].split(
             "private Material AuthoredUrpMaterial(",1)[0]
-        for setting in ('material.SetFloat("_Smoothness", .78f)',
+        for setting in ('material.SetFloat("_Smoothness", .82f)',
                         'material.SetFloat("_Surface", 0f)',
                         'material.SetFloat("_ZWrite", 1f)',
                         'material.SetOverrideTag("RenderType", "Opaque")',

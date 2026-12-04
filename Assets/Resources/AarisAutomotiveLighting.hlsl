@@ -51,26 +51,32 @@ half4 AarisAutomotivePBR(InputData inputData, SurfaceData surfaceData, half pain
     half fresnel5 = grazing2 * grazing2 * grazing;
     half coatFresnel = (0.04h + 0.96h * fresnel5)
         * saturate(_ClearCoatMask) * paintMask;
-    // reflect(-V,N).y expanded to avoid constructing a full reflected vector.
-    half reflectedY = 2.0h * noV * inputData.normalWS.y
-        - inputData.viewDirectionWS.y;
-    half sky = smoothstep(-0.25h, 0.34h, reflectedY);
-    half3 environment = lerp(half3(0.024h, 0.027h, 0.030h),
-        half3(0.22h, 0.28h, 0.36h), sky);
-    half horizonDistance = abs(reflectedY - 0.065h);
+    // A fixed world-space studio gradient is cheaper than a probe and keeps the
+    // reflection stable as the car moves. A slight lateral slope prevents the
+    // horizon from closing into a circular white contour across broad bonnets.
+    half3 reflected = reflect(-inputData.viewDirectionWS, inputData.normalWS);
+    half sky = smoothstep(-0.25h, 0.36h, reflected.y);
+    half sideSweep = smoothstep(-0.72h, 0.62h, reflected.x);
+    half3 environment = lerp(half3(0.026h, 0.024h, 0.022h),
+        half3(0.19h, 0.26h, 0.35h), sky);
+    environment *= lerp(0.88h, 1.06h, sideSweep);
+    half horizonHeight = 0.045h + 0.065h * reflected.x;
+    half horizonDistance = abs(reflected.y - horizonHeight);
     half coatRoughness = max(1.0h - _ClearCoatSmoothness,
         max(0.14h, varianceRoughness));
     half broadHorizon = AarisAutomotiveHorizon(horizonDistance, baseRoughness);
     half clearHorizon = AarisAutomotiveHorizon(horizonDistance, coatRoughness);
+    half3 horizonTint = lerp(half3(0.34h, 0.38h, 0.43h),
+        half3(0.46h, 0.52h, 0.58h), sideSweep);
     half strength = max(_AarisReflectionStrength, 0.0h) * surfaceData.occlusion;
     half3 baseF0 = lerp(0.04h.xxx, surfaceData.albedo, surfaceData.metallic);
     half gloss = surfaceData.smoothness * surfaceData.smoothness;
     half3 underCoat = result.rgb
-        + (environment + 0.30h * broadHorizon) * baseF0
-        * (0.30h * gloss * strength * paintMask);
+        + (environment + broadHorizon * horizonTint) * baseF0
+        * (0.23h * gloss * strength * paintMask);
     result.rgb = underCoat * (1.0h - coatFresnel)
-        + (environment + 0.56h * clearHorizon)
-        * (strength * coatFresnel);
+        + (environment + clearHorizon * horizonTint)
+        * (0.82h * strength * coatFresnel);
 
     // A gentle RGB-preserving soft knee prevents blown white bands while
     // retaining the sharp highlight that makes the clear coat read as glass.

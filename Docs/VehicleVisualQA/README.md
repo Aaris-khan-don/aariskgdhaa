@@ -2,7 +2,9 @@
 
 The current visual-review roster is **Hatchback, SUV, GT, Utility, and Bike**. Use Unity **6000.3.26f1** with the project's **URP 17.3.0** package and the production-factory fixture in [AarisVehicleFleetVisualQA.cs](../../Assets/AarisWorld/Editor/AarisVehicleFleetVisualQA.cs).
 
-**Final candidate:** `final-premium-warm` passed the native 45-image parked-state capture and the Android shader compilation gate. Final manual inspection accepted the four-car paint, glass, wheel and lamp presentation. The models retain their existing stylized geometry and atlas detail; this is not a photorealism certification or a handset frame-rate result.
+**Final candidate:** `continuation-final-v5` passed the native 45-image parked-state capture and the Android shader compilation gate. Final manual inspection accepted the four-car paint, glass, wheel and lamp presentation. The models retain their existing stylized geometry and atlas detail; this is not a photorealism certification or a handset frame-rate result.
+
+This continuation replaces the symmetric white hood contour with a sloped, world-space tinted analytic horizon; separates a slightly rougher pigment base from the sharper clear coat; strengthens the one-pass opaque glass response; and finishes Hatchback in a warm ceramic pearl. These refinements add no texture fetch, render pass, probe, depth-texture dependency or bloom requirement.
 
 Bike remains **parked, non-rideable scenery**: 17 configured placements, at most three visible bikes, and four cached paint variants. The four cars retain their existing vehicle controls and physics.
 
@@ -23,13 +25,13 @@ Bike remains **parked, non-rideable scenery**: 17 configured placements, at most
 
 Current-machine output locations:
 
-- Capture: `/tmp/aaris-vehicle-final-20261204/capture-warm/`, containing `evidence.json`, `result.json`, `progress.json`, `unity.log` and the 45 final PNGs.
-- Android gate: `/tmp/aaris-vehicle-final-20261204/android/`, containing `android-shader-evidence.json`, `unity.log` and the compiled payload files.
-- Final contact sheets: `/tmp/aaris-vehicle-final-20261204/aaris-cars-final-overview.jpg` and `/tmp/aaris-vehicle-final-20261204/aaris-cars-final-materials.jpg`.
+- Capture: `/tmp/aaris-vehicle-continuation-20261204/final-v5/`, containing `evidence.json`, `progress.json`, `unity.log` and the 45 final PNGs.
+- Android gate: `/tmp/aaris-vehicle-continuation-20261204/android-final-v5/`, containing `android-shader-evidence.json`, `unity.log` and the compiled payload files.
+- Final contact sheets: `/tmp/aaris-vehicle-continuation-20261204/final-v5/cars-final-overview.jpg`, `/tmp/aaris-vehicle-continuation-20261204/final-v5/cars-final-materials.jpg`, plus one four-view sheet per car.
 
 Manual review covered all five subjects' standard front, rear, side, low, paint, glass, wheel, headlamp and taillamp views. The four cars were factory-built with no fallbacks and four grounded wheel contacts each. Unrelated pre-existing workspace edits were preserved and excluded from this candidate; scoped diff validation covers only the candidate files.
 
-The earlier `iteration-premium1` and `iteration-premium2` runs preceded the final paint, analytic coat and crystal-lamp refinements. The table above is the authoritative result for `final-premium-warm`.
+The earlier `final-premium-warm` run and continuation iterations 1–4 preceded the final directional coat, glass and ceramic-pearl refinements. The table above is the authoritative result for `continuation-final-v5`.
 
 ### Native SRP layout evidence
 

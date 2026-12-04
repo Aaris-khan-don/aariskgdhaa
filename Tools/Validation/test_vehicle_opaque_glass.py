@@ -19,12 +19,31 @@ class LegacyAutomotiveGlass(unittest.TestCase):
                          '"_ZWrite", 1f',
                          'result.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");',
                          'UnityEngine.Rendering.RenderQueue.Geometry',
-                         'result.SetFloat("_Smoothness", .81f)'):
+                         'result.SetFloat("_Smoothness", .84f)'):
             self.assertIn(expected, snippet)
         for forbidden in ('"RenderType", "Transparent"',
                           'result.EnableKeyword("_SURFACE_TYPE_TRANSPARENT")',
                           'RenderQueue.Transparent', 'new Material(', 'renderer.material'):
             self.assertNotIn(forbidden, snippet)
+
+    def test_all_vehicle_glass_uses_bounded_analytic_coat(self):
+        dedicated = WORLD.split(
+            'private static void ConfigureOpaqueVehicleGlass(Material material)', 1
+        )[1].split('private Material AuthoredUrpMaterial(', 1)[0]
+        legacy = WORLD.split('            if (glass)\n', 1)[1].split(
+            '            else if (headlight || taillight)', 1)[0]
+        for section, prefix in ((dedicated, 'material'), (legacy, 'result')):
+            self.assertIn('UseSubjectReflections(' + prefix + ');', section)
+            self.assertIn(
+                prefix + '.SetFloat("_ClearCoatMask", .72f);', section)
+            self.assertIn(
+                prefix + '.SetFloat("_ClearCoatSmoothness", .94f);', section)
+            self.assertIn(
+                prefix + '.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");', section)
+            self.assertNotIn('RenderQueue.Transparent', section)
+            self.assertNotIn('renderer.material', section)
+        self.assertIn('material.DisableKeyword("_CLEARCOAT");', dedicated)
+        self.assertIn('material.DisableKeyword("_CLEARCOATMAP");', dedicated)
 
     def test_native_urp_imports_still_keep_source_surface(self):
         section = WORLD.split('private Material AuthoredUrpMaterial(', 1)[1].split(

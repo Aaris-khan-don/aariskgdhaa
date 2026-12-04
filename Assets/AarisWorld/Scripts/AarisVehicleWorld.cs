@@ -1117,9 +1117,15 @@ namespace Aaris.MapReview
         private static void ConfigureOpaqueVehicleGlass(Material material)
         {
             UseSubjectReflections(material);
-            material.SetColor("_BaseColor", new Color(.035f, .055f, .072f, 1f));
+            material.SetColor("_BaseColor", new Color(.026f, .060f, .085f, 1f));
             material.SetFloat("_Metallic", .02f);
-            material.SetFloat("_Smoothness", .78f);
+            material.SetFloat("_Smoothness", .82f);
+            // The Subject Lit shader reads these scalars for its bounded
+            // analytic top layer even though the heavyweight URP clear-coat
+            // variant remains disabled. This gives opaque glass a cool sky,
+            // pale horizon and dark cabin separation in the same pass.
+            material.SetFloat("_ClearCoatMask", .72f);
+            material.SetFloat("_ClearCoatSmoothness", .94f);
             material.SetFloat("_Surface", 0f);
             material.SetFloat("_Blend", 0f);
             material.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
@@ -1245,6 +1251,7 @@ namespace Aaris.MapReview
                 label.Contains("tail_light");
             if (glass)
             {
+                UseSubjectReflections(result);
                 // Legacy imported OBJ glass lacks a modelled cabin. Drawing
                 // its panes semi-transparent adds sorting/overdraw on 2GB
                 // phones and makes the unbuilt interior look like a hole.
@@ -1256,7 +1263,11 @@ namespace Aaris.MapReview
                 if (result.HasProperty("_BaseColor"))
                     result.SetColor("_BaseColor", smoked);
                 if (result.HasProperty("_Metallic")) result.SetFloat("_Metallic", .05f);
-                if (result.HasProperty("_Smoothness")) result.SetFloat("_Smoothness", .81f);
+                if (result.HasProperty("_Smoothness")) result.SetFloat("_Smoothness", .84f);
+                if (result.HasProperty("_ClearCoatMask"))
+                    result.SetFloat("_ClearCoatMask", .72f);
+                if (result.HasProperty("_ClearCoatSmoothness"))
+                    result.SetFloat("_ClearCoatSmoothness", .94f);
                 result.SetOverrideTag("RenderType", "Opaque");
                 if (result.HasProperty("_Surface")) result.SetFloat("_Surface", 0f);
                 if (result.HasProperty("_SrcBlend"))
@@ -1782,7 +1793,7 @@ namespace Aaris.MapReview
         // rather than collapsing into four nearly identical grey-blue cars.
         private static readonly Color[] BodyPaintColours =
         {
-            new Color(.86f, .85f, .82f, 1f), // ceramic pearl
+            new Color(.86f, .83f, .79f, 1f), // warm ceramic pearl
             new Color(.66f, .70f, .74f, 1f), // satin titanium
             new Color(.31f, .36f, .42f, 1f), // graphite blue steel
             new Color(.55f, .14f, .17f, 1f), // deep burgundy
@@ -1833,10 +1844,10 @@ namespace Aaris.MapReview
             float metallic = .26f, smoothness = .65f, coat = .42f;
             switch (record.type.id)
             {
-                case "Hatchback": metallic = .19f; smoothness = .56f; coat = .36f; break;
-                case "SUV": metallic = .23f; smoothness = .57f; coat = .38f; break;
-                case "GT": metallic = .27f; smoothness = .63f; coat = .52f; break;
-                case "Utility": metallic = .16f; smoothness = .51f; coat = .28f; break;
+                case "Hatchback": metallic = .19f; smoothness = .40f; coat = .48f; break;
+                case "SUV": metallic = .23f; smoothness = .46f; coat = .46f; break;
+                case "GT": metallic = .27f; smoothness = .53f; coat = .60f; break;
+                case "Utility": metallic = .16f; smoothness = .42f; coat = .38f; break;
             }
             var block = new MaterialPropertyBlock();
             foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
