@@ -491,7 +491,13 @@ def test():
     assert "motor.AttachEmbeddedWheelModels(mesh.transform)" in build
     assert "authoredMaterialCache" in world and "AuthoredUrpMaterial(" in world
     assert 'label.Contains("glass") || label.Contains("window")' in world
-    assert "renderer.sharedMaterials = converted;" in world
+    conversion = world.split("private void ApplyAuthoredMaterials(", 1)[1].split(
+        "private static bool HasCompatibleUrpMaterials(", 1)[0]
+    read_slots = conversion.index("renderer.GetSharedMaterials(buildMaterialSlots);")
+    convert_slot = conversion.index("buildMaterialSlots[i] = AuthoredUrpMaterial(buildMaterialSlots[i]);")
+    assign_slots = conversion.index("renderer.SetSharedMaterials(buildMaterialSlots);")
+    assert read_slots < convert_slot < assign_slots
+    assert "new Material[" not in conversion
     # Palette replacement must never deserialize imported source materials just
     # to count slots; a corrupt/stale material reference can native-crash Unity.
     assert "internal static int VisualSubmeshCount(Renderer renderer)" in world
