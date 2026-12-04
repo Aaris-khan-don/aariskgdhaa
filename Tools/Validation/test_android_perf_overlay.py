@@ -34,6 +34,15 @@ class MobilePerfOverlayContract(unittest.TestCase):
             "private void OnDisable()", 1)[0])
         self.assertIn("if (ActiveWorld == this) ActiveWorld = null;", VEHICLES)
 
+    def test_release_capture_reads_each_supported_render_counter_independently(self):
+        for name in ("CPU Main Thread Frame Time", "CPU Render Thread Frame Time", "GPU Frame Time"):
+            self.assertIn(f'TryStartCounter(ProfilerCategory.Render, "{name}")', SOURCE)
+        self.assertIn("recorder.UnitType != ProfilerMarkerDataUnit.TimeNanoseconds", SOURCE)
+        capture = SOURCE.split("private void SampleCaptureTimings()", 1)[1].split("private static double", 1)[0]
+        self.assertLess(capture.index("ReadTimingMs(gpuRecorder)"), capture.index("FrameTimingManager.IsFeatureEnabled()"))
+        for recorder in ("gpuRecorder", "renderThreadRecorder"):
+            self.assertEqual(SOURCE.count(f"if ({recorder}.Valid) {recorder}.Dispose();"), 2)
+
     def test_async_bounded_csv_and_honest_counter_fallbacks(self):
         self.assertIn("Task.Run(() =>", SOURCE)
         self.assertIn("MaxPendingCsvChars = 65536", SOURCE)
