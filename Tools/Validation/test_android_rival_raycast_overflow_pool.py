@@ -25,7 +25,8 @@ class RivalNonAllocOverflow(unittest.TestCase):
         self.assertIn("count = Physics.OverlapCapsuleNonAlloc(low, high, 0.34f,\n                    crowdedSpawnHits,", routine)
         self.assertIn("if (count >= crowdedSpawnHits.Length)", routine)
         self.assertIn("hits = Physics.OverlapCapsule(low, high, 0.34f,", routine)
-        self.assertIn("if (hits[i] != null && !(hits[i] is TerrainCollider)) return false;", routine)
+        self.assertEqual(routine.count("if (AarisPhysicsHitBuffer.ContainsNonTerrain(hits, count)) return false;"), 2)
+        self.assertIn("return !AarisPhysicsHitBuffer.ContainsNonTerrain(hits, count);", routine)
         self.assertLess(routine.index("hits = crowdedSpawnHits;"),
                         routine.index("hits = Physics.OverlapCapsule("))
 

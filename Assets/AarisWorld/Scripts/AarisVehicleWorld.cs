@@ -266,6 +266,9 @@ namespace Aaris.MapReview
         private GameObject preparedBodyStagingRoot;
         private float preparedBodyExpiresAt;
         private float preparedBodyStartedAt;
+        private bool preparedNearObserver;
+        private Vector3 lastPreparationPosition;
+        private const float PreparationRearmDistance = 8f;
         private float previousAsyncInstantiateIntegrationMs;
         private bool asyncInstantiateBudgetOverridden;
         internal int AsyncPreparedBodyStarts { get; private set; }
@@ -1975,25 +1978,13 @@ namespace Aaris.MapReview
             int count = Physics.OverlapBoxNonAlloc(center, halfExtents,
                 collisionHits, angle, Physics.DefaultRaycastLayers,
                 QueryTriggerInteraction.Ignore);
-            Collider[] obstacles = collisionHits;
+            if (AarisPhysicsHitBuffer.ContainsNonTerrain(collisionHits, count)) return false;
             if (count >= collisionHits.Length)
             {
-                // Only on saturation: inspect the FULL collider set.
-                // Ignoring any unseen wall here would place a car inside
-                // a house; automatically failing also rejects safe lots
-                // surrounded by harmless ground/terrain colliders.
-                obstacles = Physics.OverlapBox(center, halfExtents, angle,
+                // Only a saturated terrain-only sample leaves occupancy undecided.
+                Collider[] obstacles = Physics.OverlapBox(center, halfExtents, angle,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                count = obstacles.Length;
-            }
-            for (int i = 0; i < count; i++)
-            {
-                var obstacle = obstacles[i];
-                if (obstacle == null || obstacle is TerrainCollider) continue;
-                if (player != null && obstacle.transform.IsChildOf(player)) return false;
-                // Roads can be a valid floor, but anything occupying the
-                // full chassis volume is an unsafe parking location.
-                return false;
+                if (AarisPhysicsHitBuffer.ContainsNonTerrain(obstacles, obstacles.Length)) return false;
             }
             spot = new Vector3(x, y + .71f, z);
             return true;
@@ -2344,6 +2335,7 @@ namespace Aaris.MapReview
             // Reparent(false) keeps the same local transform contract as the
             // synchronous Instantiate(source, root.transform, false) fallback.
             clone.transform.SetParent(parent, false);
+            preparedNearObserver = false;
             AsyncPreparedBodyConsumes++;
             return true;
         }
@@ -2895,10 +2887,23 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (AarisMobileStreamingFrameGate.IsConstrainedDevice())
             {
-                int preparedType = FindPreparedBodyType(
-                    playerPosition, predictedPrewarmPosition, now);
-                if (preparedType >= 0)
-                    StartPreparedBodyClone(preparedType, now);
+                // A stationary observer can remain between the 105 m spawn and 150 m
+                // prewarm radii indefinitely. Expiry frees the clone, but cannot
+                // justify starting the same native work again on the next poll.
+                if ((playerPosition - lastPreparationPosition).sqrMagnitude >=
+                    PreparationRearmDistance * PreparationRearmDistance)
+                    preparedNearObserver = false;
+                if (!preparedNearObserver && now >= parkedCacheAllowedAt &&
+                    !AarisAndroidThermalGovernor.SuspendSpeculativePrefetch)
+                {
+                    int preparedType = FindPreparedBodyType(
+                        playerPosition, predictedPrewarmPosition, now);
+                    if (preparedType >= 0 && StartPreparedBodyClone(preparedType, now))
+                    {
+                        lastPreparationPosition = playerPosition;
+                        preparedNearObserver = true;
+                    }
+                }
             }
 #endif
 

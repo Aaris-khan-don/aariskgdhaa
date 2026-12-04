@@ -50,6 +50,21 @@ class AndroidVehicleAsyncBodyPrepareTests(unittest.TestCase):
         self.assertIn("if (now < parkedCacheAllowedAt ||", starter)
         self.assertIn("AarisAndroidThermalGovernor.SuspendSpeculativePrefetch", starter)
 
+    def test_clone_expiry_cannot_rearm_a_stationary_observer(self):
+        poll = SOURCE.split("// A stationary observer", 1)[1].split("#endif", 1)[0]
+        self.assertLess(poll.index("PreparationRearmDistance * PreparationRearmDistance"),
+                        poll.index("preparedNearObserver = false;"))
+        self.assertLess(poll.index("if (!preparedNearObserver"), poll.index("FindPreparedBodyType("))
+        self.assertLess(poll.index("preparedType >= 0 && StartPreparedBodyClone("),
+                        poll.index("preparedNearObserver = true;"))
+        self.assertIn("lastPreparationPosition = playerPosition;", poll)
+        release = SOURCE.split("private void ReleasePreparedBodyPreparation", 1)[1].split(
+            "private bool TryConsumePreparedBody", 1)[0]
+        consume = SOURCE.split("private bool TryConsumePreparedBody", 1)[1].split(
+            "private int FindPreparedBodyType", 1)[0]
+        self.assertNotIn("preparedNearObserver = false;", release)
+        self.assertIn("preparedNearObserver = false;", consume)
+
     def test_visual_and_gameplay_streaming_contracts_are_unchanged(self):
         self.assertIn("private const float LoadRadius = 105f;", SOURCE)
         self.assertIn("private const float AuthoredPrewarmRadius = 150f;", SOURCE)

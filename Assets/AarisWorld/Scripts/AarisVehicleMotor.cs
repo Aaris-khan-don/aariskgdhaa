@@ -60,6 +60,7 @@ namespace Aaris.MapReview
         private readonly List<BodyPaintSlot> bodyPaintSlots =
             new List<BodyPaintSlot>(6);
         private MaterialPropertyBlock bodyPaintBlock;
+        private readonly List<Material> bodyMaterialScratch = new List<Material>(8);
         private float lastBodyWear = -1f;
         // Two bounded, world-space skid traces are created ONLY when a player
         // first drives this car. Parked streamed vehicles allocate zero trails.
@@ -1270,35 +1271,43 @@ namespace Aaris.MapReview
         {
             if (bodyModel == null) return;
             bodyPaintSlots.Clear();
-            foreach (var renderer in
-                bodyModel.GetComponentsInChildren<Renderer>(true))
+            try
             {
-                if (renderer == null) continue;
-                var materials = renderer.sharedMaterials;
-                for (int slot = 0; slot < materials.Length; slot++)
+                bodyModel.GetComponentsInChildren<Renderer>(true, wheelPrefabRenderers);
+                foreach (var renderer in wheelPrefabRenderers)
                 {
-                    Material material = materials[slot];
-                    if (material == null ||
-                        !material.HasProperty("_BaseColor")) continue;
-                    string label = material.name;
-                    bool separate = label.IndexOf("AarisPaint",
-                        StringComparison.OrdinalIgnoreCase) >= 0;
-                    bool atlas = label.IndexOf("body_pbr",
-                        StringComparison.OrdinalIgnoreCase) >= 0;
-                    bool sedan = label.IndexOf("AarisCivilianSurface",
-                        StringComparison.OrdinalIgnoreCase) >= 0;
-                    bool automotive = AarisVehicleWorld.UsesAutomotivePaint(material);
-                    if (!automotive && (!separate || atlas || sedan)) continue;
-                    // Restore damage from the exact same premium swatch.
-                    // A driven GT must not snap back to imported dark red.
-                    Color fresh = AarisVehicleWorld.SelectPaintTint(
-                        material, carPaint, atlas, sedan);
-                    bodyPaintSlots.Add(new BodyPaintSlot
+                    if (renderer == null) continue;
+                    renderer.GetSharedMaterials(bodyMaterialScratch);
+                    for (int slot = 0; slot < bodyMaterialScratch.Count; slot++)
                     {
-                        renderer = renderer, material = material, index = slot,
-                        fresh = fresh, atlas = atlas, civilian = sedan, automotive = automotive
-                    });
+                        Material material = bodyMaterialScratch[slot];
+                        if (material == null ||
+                            !material.HasProperty("_BaseColor")) continue;
+                        string label = material.name;
+                        bool separate = label.IndexOf("AarisPaint",
+                            StringComparison.OrdinalIgnoreCase) >= 0;
+                        bool atlas = label.IndexOf("body_pbr",
+                            StringComparison.OrdinalIgnoreCase) >= 0;
+                        bool sedan = label.IndexOf("AarisCivilianSurface",
+                            StringComparison.OrdinalIgnoreCase) >= 0;
+                        bool automotive = AarisVehicleWorld.UsesAutomotivePaint(material);
+                        if (!automotive && (!separate || atlas || sedan)) continue;
+                        // Restore damage from the exact same premium swatch.
+                        // A driven GT must not snap back to imported dark red.
+                        Color fresh = AarisVehicleWorld.SelectPaintTint(
+                            material, carPaint, atlas, sedan);
+                        bodyPaintSlots.Add(new BodyPaintSlot
+                        {
+                            renderer = renderer, material = material, index = slot,
+                            fresh = fresh, atlas = atlas, civilian = sedan, automotive = automotive
+                        });
+                    }
                 }
+            }
+            finally
+            {
+                wheelPrefabRenderers.Clear();
+                bodyMaterialScratch.Clear();
             }
             if (bodyPaintSlots.Count == 0) return;
             if (bodyPaintBlock == null)

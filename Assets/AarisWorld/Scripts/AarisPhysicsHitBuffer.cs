@@ -7,6 +7,15 @@ namespace Aaris.MapReview
     // Exactly-full NonAlloc results are incomplete, even after promotion.
     internal static class AarisPhysicsHitBuffer
     {
+        // Occupancy is decided as soon as any returned shape blocks placement,
+        // even when the unordered NonAlloc result filled the caller's buffer.
+        internal static bool ContainsNonTerrain(Collider[] hits, int count)
+        {
+            for (int i = 0; i < count; i++)
+                if (hits[i] != null && !(hits[i] is TerrainCollider)) return true;
+            return false;
+        }
+
         internal static int Raycast(Ray ray, float distance, int mask,
             ref RaycastHit[] retained, int retainedLimit, out RaycastHit[] hits)
         {
