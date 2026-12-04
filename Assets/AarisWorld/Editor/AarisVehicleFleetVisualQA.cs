@@ -28,6 +28,8 @@ namespace Aaris.MapReview.Editor
         static string directory;
         static Camera camera;
         static GameObject floor;
+        static AarisCharacterVisual scalePlayer;
+        static Vector3 scalePlayerAnchor;
         static Material floorMaterial;
         static UniversalRenderer studioRenderer;
         static DepthPrimingMode previousDepthPriming;
@@ -37,9 +39,24 @@ namespace Aaris.MapReview.Editor
         static readonly string[] ViewNames = { "front", "rear", "side", "low", "paint", "glass", "wheel", "headlight", "taillight" };
         static readonly string[] ActiveViewNames = { "active-front", "active-brake", "active-reverse" };
         static bool activeLampLayout;
+        static bool scaleViews;
         static string diagnosticMaterial, diagnosticSurface;
-        static int ExpectedImages => activeLampLayout ? 57 : 45;
-        static int ViewCount(Subject s) => ViewNames.Length + (activeLampLayout && s.id != "Bike" ? ActiveViewNames.Length : 0);
+        static int ExpectedImages => (activeLampLayout ? 57 : 45) + (scaleViews ? 6 : 0);
+        static int ViewCount(Subject s) => ViewNames.Length +
+            (scaleViews ? (s.id == "Bike" ? 2 : 1) : 0) +
+            (activeLampLayout && s.id != "Bike" ? ActiveViewNames.Length : 0);
+        static string ViewName(Subject s, int index)
+        {
+            if (index < ViewNames.Length) return ViewNames[index];
+            index -= ViewNames.Length;
+            if (scaleViews)
+            {
+                if (index == 0) return "player-scale";
+                if (s.id == "Bike") return "engine";
+                index--;
+            }
+            return ActiveViewNames[index];
+        }
         enum Phase { Build, Inspect, Shot, Cleanup }
         static Phase phase;
         static int subjectIndex, viewIndex;
@@ -84,6 +101,7 @@ namespace Aaris.MapReview.Editor
             public int qualityAntiAliasingBefore, qualityAntiAliasingInitialized, qualityAntiAliasingRestored;
             public bool qualityLODCrossFadeBefore, qualityLODCrossFadeInitialized, qualityLODCrossFadeRestored;
             public bool settingsRestored;
+            public float playerHeightMetres, playerReferenceSourceHeightMetres;
             public string scope = "Native Editor factory studio; full production bodies, paint, wheels and parked lamp state. Play-only contact registration is skipped. Renderer slots are not measured GPU draw calls.";
             public List<Subject> subjects = new List<Subject>();
             public List<string> errors = new List<string>();
@@ -96,6 +114,8 @@ namespace Aaris.MapReview.Editor
             public int paintVariant, renderers, materialSlots, uniqueMaterials, uniqueTextures;
             public int propertyBlockRenderers, wheelColliders, groundedWheels;
             public long triangles, vertices, textureResidentBytes;
+            public long bikeCloseTriangles, bikeDistantTriangles;
+            public int bikeCloseMaterialSlots, bikeDistantMaterialSlots;
             public Vector3 boundsCenter, boundsSize, bodyCenter, bodySize, frontLampCenter, rearLampCenter;
             public List<Shot> shots = new List<Shot>();
             public List<string> materialNames = new List<string>();
@@ -184,7 +204,38 @@ namespace Aaris.MapReview.Editor
             }
             s.uniqueMaterials = materials.Count; s.uniqueTextures = textures.Count;
             foreach (Texture t in textures) s.textureResidentBytes += UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(t);
-            if (s.id == "Bike") InspectBikeTyreGround(root, s);
+            if (s.id == "Bike")
+            {
+                var levels = root.GetComponent<LODGroup>().GetLODs();
+                Need(levels.Length == 2, "Both motorcycle detail levels must be registered");
+                (s.bikeCloseTriangles, s.bikeCloseMaterialSlots) = MeshCost(levels[0].renderers);
+                (s.bikeDistantTriangles, s.bikeDistantMaterialSlots) = MeshCost(levels[1].renderers);
+                Need(s.bikeDistantTriangles < 2400 && s.bikeDistantMaterialSlots <= 4,
+                    "Motorcycle LOD cost exceeded");
+                InspectBikeTyreGround(root, s);
+                return;
+            }
+            Need(s.materialNames.Exists(name => name.EndsWith(" | Aaris/Mobile Vehicle Glazing")),
+                "Production glass was not selected: " + s.id);
+            if (s.id != "GT")
+                Need(s.materialNames.Exists(name => name.EndsWith(" | Aaris/Mobile Vehicle Interior")),
+                    "Production cabin was not selected: " + s.id);
+        }
+
+        static (long triangles, int slots) MeshCost(Renderer[] renderers)
+        {
+            long triangles = 0;
+            int slots = 0;
+            foreach (Renderer renderer in renderers)
+            {
+                slots += renderer.sharedMaterials.Length;
+                Mesh mesh = renderer.GetComponent<MeshFilter>()?.sharedMesh;
+                if (mesh == null) continue;
+                for (int sub = 0; sub < mesh.subMeshCount; sub++)
+                    if (mesh.GetTopology(sub) == MeshTopology.Triangles)
+                        triangles += mesh.GetIndexCount(sub) / 3;
+            }
+            return (triangles, slots);
         }
         static void InspectBikeTyreGround(GameObject root, Subject s)
         {
@@ -322,6 +373,7 @@ namespace Aaris.MapReview.Editor
             s.requestedResource = "AarisVehicles/Authored/AarisRoadBike";
             GameObject source = Resources.Load<GameObject>(s.requestedResource); Need(source != null, "Bike source missing");
             s.actualBodyAsset = AssetDatabase.GetAssetPath(source); Set(factory, "bikeSource", source);
+            Set(factory, "bikeFarSource", Resources.Load<GameObject>("AarisVehicles/Authored/AarisRoadBike_LOD1"));
             Call(factory, "SetupMaterials"); var root = (GameObject)Call(factory, "CreateBike", NewPoint(s.pointId), Vector3.zero);
             s.factoryBuilt = root != null; Need(s.factoryBuilt, "Production CreateBike failed");
             Physics.SyncTransforms(); return root;
@@ -335,8 +387,20 @@ namespace Aaris.MapReview.Editor
         }
         static void WriteView(GameObject root, Subject s, int view)
         {
-            if (view >= ViewNames.Length) { WriteActiveLamps(root, s, view - ViewNames.Length); return; }
             Bounds b = BoundsOf(root); float size = Mathf.Max(b.size.x, b.size.z);
+            if (view >= ViewNames.Length)
+            {
+                string name = ViewName(s, view);
+                if (name == "player-scale") { WritePlayerScale(root, s, b); return; }
+                if (name == "engine")
+                {
+                    WriteShot(root, s, name, new Vector3(0f, .59f, -.15f),
+                        new Vector3(-1f, .13f, .20f), 1.55f);
+                    return;
+                }
+                WriteActiveLamps(root, s, Array.IndexOf(ActiveViewNames, name));
+                return;
+            }
             switch (view)
             {
                 case 0: WriteShot(root, s, "front", b.center, new Vector3(-1, .56f, 1.55f), size * 1.5f); return;
@@ -354,6 +418,79 @@ namespace Aaris.MapReview.Editor
             if (view == 7) { WriteShot(root, s, "headlight", LampTarget(root, "frontLamps", b, true), new Vector3(-.4f, .12f, 1), s.id == "Bike" ? 1.1f : 1.5f); return; }
             Need(view == 8, "Invalid view index");
             WriteShot(root, s, "taillight", LampTarget(root, "rearLamps", b, false), new Vector3(-.4f, .12f, -1), s.id == "Bike" ? 1.1f : 1.5f);
+        }
+        static void BuildPlayerScaleReference()
+        {
+            scalePlayer = new GameObject("Aaris player size reference").AddComponent<AarisCharacterVisual>();
+            const string primary = "AarisCharacters/Primary/TacticalSoldier/TacticalSoldier";
+            var source = Resources.Load<GameObject>(primary);
+            Need(source != null, "Production reference player source is unavailable");
+            var rig = Object.Instantiate(source, scalePlayer.transform, false);
+            var animator = rig.GetComponentInChildren<Animator>(true);
+            Need(animator != null, "Production player animator is unavailable");
+            animator.avatar = Resources.Load<Avatar>("AarisCharacters/Primary/TacticalSoldier/AarisHeroAvatar");
+            Set(scalePlayer, "visual", rig);
+            Set(scalePlayer, "animator", animator);
+            Call(scalePlayer, "DisablePrimaryImportHelpers", primary);
+            Need((bool)Call(scalePlayer, "FitVisualToController", primary)
+                && (bool)Call(scalePlayer, "ConfigureDrawableSkin", primary),
+                "Production player visual fit is unavailable");
+            var posed = new Mesh();
+            try
+            {
+                var bounds = new Bounds();
+                bool found = false;
+                foreach (var skin in rig.GetComponentsInChildren<SkinnedMeshRenderer>())
+                {
+                    if (!Visible(skin) || skin.sharedMesh == null) continue;
+                    skin.BakeMesh(posed);
+                    foreach (Vector3 p in posed.vertices)
+                    {
+                        Vector3 world = skin.transform.TransformPoint(p);
+                        if (!found) { bounds = new Bounds(world, Vector3.zero); found = true; }
+                        else bounds.Encapsulate(world);
+                    }
+                }
+                Need(found && bounds.size.y > .75f && bounds.size.y < 2.4f,
+                    "Authored standing player mesh height outside metric range: " + bounds.size.y);
+                evidence.playerReferenceSourceHeightMetres = bounds.size.y;
+                // Keep the real production mesh and use its configured standing
+                // height as the comparison reference independently of animation.
+                float height = (float)typeof(AarisCharacterVisual)
+                    .GetField("TargetHeightMetres", All).GetRawConstantValue();
+                float factor = height / bounds.size.y;
+                scalePlayer.transform.localScale = Vector3.one * factor;
+                evidence.playerHeightMetres = bounds.size.y * factor;
+                scalePlayerAnchor = -new Vector3(bounds.center.x, bounds.min.y, bounds.center.z) * factor;
+            }
+            finally { Object.DestroyImmediate(posed); }
+            scalePlayer.gameObject.SetActive(false);
+        }
+        static void WritePlayerScale(GameObject root, Subject s, Bounds b)
+        {
+            float playerZ = b.max.z + .63f;
+            scalePlayer.transform.position = scalePlayerAnchor + new Vector3(b.center.x, 0f, playerZ);
+            scalePlayer.gameObject.SetActive(true);
+            float height = Mathf.Max(evidence.playerHeightMetres, b.max.y);
+            var aim = new Vector3(b.center.x, height * .50f, (b.min.z + playerZ + .39f) * .50f);
+            camera.orthographic = true;
+            camera.orthographicSize = Mathf.Max(height * .58f, (playerZ + .39f - b.min.z) * .58f / camera.aspect);
+            try { WriteShot(root, s, "player-scale", aim, new Vector3(-1f, .14f, 0f), 9f); }
+            finally { camera.orthographic = false; scalePlayer.gameObject.SetActive(false); }
+        }
+        static void DestroyPlayerScaleReference()
+        {
+            if (scalePlayer == null) return;
+            foreach (string field in new[] { "upperBodyMask", "runtimeSkin" })
+            {
+                if (Get(scalePlayer, field) is Object owned && owned != null)
+                { Set(scalePlayer, field, null); Object.DestroyImmediate(owned); }
+            }
+            var materials = (IDictionary)Get(scalePlayer, "realisticSkinMaterials");
+            foreach (Object material in materials.Values) if (material != null) Object.DestroyImmediate(material);
+            materials.Clear();
+            Object.DestroyImmediate(scalePlayer.gameObject);
+            scalePlayer = null;
         }
         static void WriteActiveLamps(GameObject root, Subject s, int view)
         {
@@ -530,6 +667,7 @@ namespace Aaris.MapReview.Editor
                 if ((value is Material || value is Mesh) && value is Object obj && !EditorUtility.IsPersistent(obj))
                 { owned.Add(obj); field.SetValue(factory, null); }
                 else if (value is Material[] array) { foreach (var item in array) if (item != null && !EditorUtility.IsPersistent(item)) owned.Add(item); Array.Clear(array, 0, array.Length); }
+                else if (value is Mesh[] meshes) { foreach (var item in meshes) if (item != null && !EditorUtility.IsPersistent(item)) owned.Add(item); Array.Clear(meshes, 0, meshes.Length); }
                 else if (field.Name == "authoredMaterialCache" && value is IDictionary cache)
                 { foreach (object item in cache.Values) if (item is Object obj2 && !EditorUtility.IsPersistent(obj2)) owned.Add(obj2); cache.Clear(); }
             }
@@ -540,7 +678,7 @@ namespace Aaris.MapReview.Editor
         {
             progress.phase = step; progress.subject = currentSubject?.id ?? "";
             progress.view = currentSubject != null && viewIndex < ViewCount(currentSubject) ?
-                (viewIndex < ViewNames.Length ? ViewNames[viewIndex] : ActiveViewNames[viewIndex - ViewNames.Length]) : "";
+                ViewName(currentSubject, viewIndex) : "";
             progress.utc = DateTime.UtcNow.ToString("O");
             progress.elapsed = EditorApplication.timeSinceStartup - progress.started;
             progress.completedImages = evidence.completedImages;
@@ -632,6 +770,7 @@ namespace Aaris.MapReview.Editor
             Attempt(() => { if (studioRenderer != null) studioRenderer.depthPrimingMode = previousDepthPriming; }, "Depth priming restore");
             Attempt(() => DisposeFactory(bike), "Bike factory cleanup");
             Attempt(() => DisposeFactory(world), "Car factory cleanup");
+            Attempt(DestroyPlayerScaleReference, "Production player reference cleanup");
             Attempt(() => { if (camera != null) Object.DestroyImmediate(camera.gameObject); }, "Camera cleanup");
             Attempt(() => { if (floor != null) Object.DestroyImmediate(floor); }, "Floor cleanup");
             Attempt(() => { if (floorMaterial != null) Object.DestroyImmediate(floorMaterial); }, "Floor material cleanup");
@@ -697,7 +836,9 @@ namespace Aaris.MapReview.Editor
             Directory.CreateDirectory(directory); evidence = new Evidence { stage = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_LABEL") ?? "unspecified", unity = Application.unityVersion, graphicsApi = SystemInfo.graphicsDeviceType.ToString(), graphicsDevice = SystemInfo.graphicsDeviceName, result = "RUNNING" };
             saved = new SavedSettings(); progress = new Progress { started = EditorApplication.timeSinceStartup };
             activeLampLayout = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_ACTIVE_LAMPS") == "1";
+            scaleViews = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_SCALE") == "1";
             evidence.forcedActiveLampLayout = activeLampLayout;
+            if (scaleViews) evidence.scope += " Scale views use the production player model in its authored pose at the game's configured standing height.";
             if (activeLampLayout) evidence.scope += " Extra car views show forced active lens layout, not driving physics: production headlampOn/brakeLamp materials and reverse-lens renderer, restored after each view.";
             evidence.qualityAntiAliasingBefore = saved.antiAliasing; evidence.qualityLODCrossFadeBefore = saved.lodCrossFade;
             subjectIndex = 0; viewIndex = 0; phase = Phase.Build; running = true;
@@ -706,6 +847,7 @@ namespace Aaris.MapReview.Editor
             {
                 ReportProgress("studio-setup", true); Save();
                 ShaderUtil.allowAsyncCompilation = false; Physics.simulationMode = SimulationMode.Script; SetupStudio();
+                if (scaleViews) BuildPlayerScaleReference();
                 evidence.qualityAntiAliasingInitialized = QualitySettings.antiAliasing;
                 evidence.qualityLODCrossFadeInitialized = QualitySettings.enableLODCrossFade;
                 world = new GameObject("Fleet QA actual production car factory").AddComponent<AarisVehicleWorld>(); world.enabled = false;

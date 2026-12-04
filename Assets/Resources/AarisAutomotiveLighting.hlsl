@@ -15,7 +15,7 @@ half AarisAutomotiveHorizon(half distanceToHorizon, half roughness)
     return band * band;
 }
 
-half4 AarisAutomotivePBR(InputData inputData, SurfaceData surfaceData, half paintMask)
+half4 AarisAutomotivePBR(InputData inputData, SurfaceData surfaceData, half paintMask, half lensMask)
 {
 #if defined(_AARIS_AUTOMOTIVE_FINISH) && !defined(DEBUG_DISPLAY)
     // A single normal-variance floor calms both metallic and coat lobes as
@@ -28,7 +28,7 @@ half4 AarisAutomotivePBR(InputData inputData, SurfaceData surfaceData, half pain
     half baseRoughness = max(1.0h - surfaceData.smoothness,
         max(0.18h, varianceRoughness));
     surfaceData.smoothness = lerp(surfaceData.smoothness,
-        1.0h - baseRoughness, paintMask);
+        1.0h - baseRoughness, saturate(paintMask + lensMask));
 
     half noV = saturate(dot(inputData.normalWS, inputData.viewDirectionWS));
     half grazing = 1.0h - noV;
@@ -50,7 +50,7 @@ half4 AarisAutomotivePBR(InputData inputData, SurfaceData surfaceData, half pain
 #if defined(_AARIS_AUTOMOTIVE_FINISH) && !defined(DEBUG_DISPLAY) && !defined(_SPECULARHIGHLIGHTS_OFF) && !defined(_ENVIRONMENTREFLECTIONS_OFF)
     half fresnel5 = grazing2 * grazing2 * grazing;
     half coatFresnel = (0.04h + 0.96h * fresnel5)
-        * saturate(_ClearCoatMask) * paintMask;
+        * saturate(_ClearCoatMask * paintMask + 0.48h * lensMask);
     // A fixed world-space studio gradient is cheaper than a probe and keeps the
     // reflection stable as the car moves. A slight lateral slope prevents the
     // horizon from closing into a circular white contour across broad bonnets.
