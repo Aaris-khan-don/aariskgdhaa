@@ -73,10 +73,9 @@ namespace Aaris.MapReview
         private Mesh poolMesh;
         private Material material;
         private Shader treeShader;
-        private readonly MeshRenderer[] cards = new MeshRenderer[Capacity];
-        private readonly Transform[] cardTransforms = new Transform[Capacity];
-        private readonly Vector3[] renderedCenters = new Vector3[Capacity];
-        private readonly bool[] rendered = new bool[Capacity];
+        private readonly Matrix4x4[] drawMatrices = new Matrix4x4[Capacity];
+        private readonly float[] drawSlots = new float[Capacity];
+        private MaterialPropertyBlock drawProperties;
         private Camera view;
         private Coroutine loading;
         private int firstFlightSlot, cameraSearchFrame = -1;
@@ -235,26 +234,7 @@ namespace Aaris.MapReview
             poolMesh.bounds = new Bounds(Vector3.zero, Vector3.one * 0.7f);
             poolMesh.UploadMeshData(true);
             material = new Material(template) { name = "Aaris Falling Leaves Runtime" };
-            var properties = new MaterialPropertyBlock();
-            for (int i = 0; i < Capacity; i++)
-            {
-                var card = new GameObject("Aaris Leaf Card " + i) { layer = gameObject.layer };
-                Transform cardTransform = card.transform;
-                cardTransform.SetParent(transform, false);
-                card.AddComponent<MeshFilter>().sharedMesh = poolMesh;
-                MeshRenderer renderer = card.AddComponent<MeshRenderer>();
-                renderer.sharedMaterial = material;
-                properties.SetFloat(LeafSlotId, i);
-                renderer.SetPropertyBlock(properties);
-                renderer.shadowCastingMode = ShadowCastingMode.Off;
-                renderer.receiveShadows = true;
-                renderer.lightProbeUsage = LightProbeUsage.Off;
-                renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
-                renderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
-                renderer.enabled = false;
-                cards[i] = renderer;
-                cardTransforms[i] = cardTransform;
-            }
+            drawProperties = new MaterialPropertyBlock();
             gpu.Upload(material);
         }
 
@@ -363,19 +343,30 @@ namespace Aaris.MapReview
         private void DrawLeaves()
         {
             gpu.Upload(material);
-            bool hasView = view != null && view.isActiveAndEnabled;
-            for (int i = 0; i < Capacity; i++)
+            if (view == null || !view.isActiveAndEnabled) return;
+            int count = 0;
+            for (int slot = 0; slot < Capacity; slot++)
             {
-                bool visible = hasView && slots[i].state >= State.Airborne;
-                if (visible && (!rendered[i] || !renderedCenters[i].Equals(slots[i].position)))
-                {
-                    renderedCenters[i] = slots[i].position;
-                    cardTransforms[i].position = slots[i].position;
-                }
-                if (rendered[i] == visible) continue;
-                rendered[i] = visible;
-                cards[i].enabled = visible;
+                if (slots[slot].state < State.Airborne) continue;
+                drawMatrices[count] = Matrix4x4.Translate(slots[slot].position);
+                drawSlots[count++] = slot;
             }
+            if (count == 0) return;
+
+            // Compact draws can contain gaps in the simulation pool. Both shader
+            // passes use the original slot for the atlas, flight and contact data.
+            drawProperties.SetFloatArray(LeafSlotId, drawSlots);
+            var render = new RenderParams(material)
+            {
+                layer = gameObject.layer,
+                matProps = drawProperties,
+                shadowCastingMode = ShadowCastingMode.Off,
+                receiveShadows = true,
+                lightProbeUsage = LightProbeUsage.Off,
+                reflectionProbeUsage = ReflectionProbeUsage.Off,
+                motionVectorMode = MotionVectorGenerationMode.ForceNoMotion
+            };
+            Graphics.RenderMeshInstanced(render, poolMesh, 0, drawMatrices, count);
         }
 
         private void ScheduleWeather(double now)

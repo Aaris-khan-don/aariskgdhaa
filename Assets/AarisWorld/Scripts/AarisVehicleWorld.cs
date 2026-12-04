@@ -234,6 +234,8 @@ namespace Aaris.MapReview
         // per-car material duplication on low-memory Android devices.
         private readonly Dictionary<Material, Material> authoredMaterialCache =
             new Dictionary<Material, Material>();
+        // Imported materials that require no conversion are borrowed, never destroyed.
+        private readonly HashSet<Material> unchangedBodyMaterials = new HashSet<Material>();
         // The vendor FBXs repeat identical wheel materials under .001/.002
         // names. Share only fully equivalent sources of the same surface kind;
         // source names, renderer property blocks and mesh slots stay independent.
@@ -1279,15 +1281,19 @@ namespace Aaris.MapReview
         private Material AuthoredUrpMaterial(Material source)
         {
             if (source == null) return paletteMaterial;
-            if (source.shader != null && source.shader.name == "Aaris/Mobile Automotive Lit") return source;
             if (authoredMaterialCache.TryGetValue(source, out Material cached) &&
                 cached != null) return cached;
+            if (unchangedBodyMaterials.Contains(source)) return source;
+            if (source.shader != null && source.shader.name == "Aaris/Mobile Automotive Lit")
+            {
+                unchangedBodyMaterials.Add(source);
+                return source;
+            }
             // Most vendor FBXs already import valid URP Lit PBR textures.
             // Their separate paint/glazing material slots can be polished,
             // but never change an asset or clear-coat a mixed tyre/paint
             // atlas. One source material gets at most one scene-owned copy.
-            if (source.shader != null &&
-                source.shader.name == "Universal Render Pipeline/Lit")
+            if (source.shader != null && source.shader.name == "Universal Render Pipeline/Lit")
             {
                 string sourceLabel = source.name.ToLowerInvariant();
                 bool paint = TryGetAuthoredPaintMask(source, out float maskMode, out float referenceLuma);
@@ -1300,7 +1306,11 @@ namespace Aaris.MapReview
                     sourceLabel.Contains("aarismetal") || sourceLabel.Contains("alloy") || sourceLabel.Contains("chrome");
                 bool trim = sourceLabel.Contains("_trim_charcoal_x") || sourceLabel.Contains("_rubber_trim_x") ||
                     sourceLabel.Contains("aarisdark");
-                if (!paint && !separateGlass && !tyre && !rim && !trim) return source;
+                if (!paint && !separateGlass && !tyre && !rim && !trim)
+                {
+                    unchangedBodyMaterials.Add(source);
+                    return source;
+                }
                 bool vendorWheel = sourceLabel.Contains("_tire_x") || sourceLabel.Contains("_tyre_x") ||
                     sourceLabel.Contains("_rim_x") || sourceLabel.Contains("_hubcap_x") ||
                     sourceLabel.Contains("_trim_charcoal_x");
@@ -1688,25 +1698,28 @@ namespace Aaris.MapReview
             var seen = new HashSet<Material>();
             const int MaxSlotReadsPerSlice = 4;
             int remainingSlotReads = MaxSlotReadsPerSlice;
+            long sliceStart = AarisMobileStreamingFrameGate.Timestamp();
             foreach (Renderer renderer in renderers)
             {
                 if (renderer == null) continue;
                 // Reading the slots can integrate imported textures even when all
                 // materials are already cached. Bound those reads independently.
-                if (remainingSlotReads == 0)
+                if (remainingSlotReads == 0 ||
+                    AarisMobileStreamingFrameGate.ElapsedMs(sliceStart) >= 1f)
                 {
                     yield return null;
                     while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
                     if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt)
                         yield break;
                     remainingSlotReads = MaxSlotReadsPerSlice;
+                    sliceStart = AarisMobileStreamingFrameGate.Timestamp();
                 }
                 remainingSlotReads--;
                 renderer.GetSharedMaterials(slots);
                 foreach (Material material in slots)
                 {
                     if (material == null || !seen.Add(material) ||
-                        authoredMaterialCache.ContainsKey(material)) continue;
+                        authoredMaterialCache.ContainsKey(material) || unchangedBodyMaterials.Contains(material)) continue;
                     yield return null;
                     while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
                     if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt)
@@ -2564,17 +2577,21 @@ namespace Aaris.MapReview
                     .01f, 50f);
                 mesh.transform.localScale = Vector3.Scale(
                     mesh.transform.localScale, new Vector3(lateral, rolling, rolling));
+                if (!TryGetVisualBoundsLocal(root.transform, out bounds))
+                {
+                    FallBackToVerifiedModel(typeIndex, "model scale");
+                    Destroy(root);
+                    return false;
+                }
             }
             else
             {
                 // All other cars preserve original uniform isotropic fit.
-                mesh.transform.localScale *= Mathf.Clamp(scale, .01f, 50f);
-            }
-            if (!TryGetVisualBoundsLocal(root.transform, out bounds))
-            {
-                FallBackToVerifiedModel(typeIndex, "model scale");
-                Destroy(root);
-                return false;
+                float uniformScale = Mathf.Clamp(scale, .01f, 50f);
+                Vector3 pivot = mesh.transform.localPosition;
+                mesh.transform.localScale *= uniformScale;
+                bounds.center = pivot + (bounds.center - pivot) * uniformScale;
+                bounds.size *= uniformScale;
             }
             // Keep the body centered in chassis X/Z without dropping the
             // tyres to an arbitrary pivot height. Actual authored wheel
@@ -3110,6 +3127,7 @@ namespace Aaris.MapReview
                 if (converted != null) Destroy(converted);
             }
             authoredMaterialCache.Clear();
+            unchangedBodyMaterials.Clear();
             sharedWheelSources.Clear();
             sharedWheelMaterials.Clear();
             sharedWheelKinds.Clear();

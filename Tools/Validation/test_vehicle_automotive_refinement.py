@@ -90,7 +90,7 @@ class AutomotiveRefinement(unittest.TestCase):
         self.assertIn("ConfigureAutomotivePaint(polished, maskMode, referenceLuma)", method)
         self.assertIn("ConfigureOpaqueVehicleGlass(polished)", method)
         self.assertIn('sourceLabel.Contains("glass") || sourceLabel.Contains("window")', method)
-        self.assertIn('if (!paint && !separateGlass && !tyre && !rim && !trim) return source;', method)
+        self.assertRegex(method, r"if \(!paint && !separateGlass && !tyre && !rim && !trim\)\s*\{\s*unchangedBodyMaterials.Add\(source\);\s*return source;")
         self.assertEqual(set(re.findall(r'Contains\("([^"\n]+_body_pbr)"\)', masks)),
             {'1990s-hatchback_body_pbr','1990s-suv_body_pbr','1990s-pickup-truck_body_pbr'})
         self.assertIn('if (label.Contains("aarispaint")) return true;', masks)

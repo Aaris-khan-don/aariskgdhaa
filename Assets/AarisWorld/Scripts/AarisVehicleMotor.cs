@@ -75,6 +75,10 @@ namespace Aaris.MapReview
         // Every car shares the World-owned URP materials.
         private Renderer frontLamps, rearLamps, reversingLamps;
         private bool authoredLampGeometry;
+        private Bounds pendingLampBounds;
+        private Mesh pendingLensMesh;
+        private Material pendingReverseWhite, pendingDarkBezel;
+        private int lampSetupFrame;
         // One cached layout for the exact GT ClearLens slot; no per-state arrays.
         private Renderer authoredHeadlampRenderer;
         private Material[] authoredHeadlampMaterials;
@@ -892,6 +896,32 @@ namespace Aaris.MapReview
             brakeLamp = backBrake;
             authoredLampGeometry = hasAuthoredLenses;
 
+            // The parked authored shell already contains every visible lens. Keep
+            // the driving overlays out of the frame that creates the car and physics.
+            lampDetailViewer = viewer;
+            if (hasAuthoredLenses && viewer != null)
+            {
+                pendingLampBounds = fittedBounds;
+                pendingLensMesh = sharedLensMesh;
+                pendingReverseWhite = reverseWhite;
+                pendingDarkBezel = darkBezel;
+                lampSetupFrame = Time.frameCount;
+                return;
+            }
+            BuildExteriorLights(fittedBounds, reverseWhite, sharedLensMesh, darkBezel);
+        }
+
+        private void PrepareDrivingLamps()
+        {
+            if (pendingLensMesh == null) return;
+            BuildExteriorLights(pendingLampBounds, pendingReverseWhite, pendingLensMesh, pendingDarkBezel);
+            pendingLensMesh = null;
+            pendingReverseWhite = pendingDarkBezel = null;
+        }
+
+        private void BuildExteriorLights(Bounds fittedBounds, Material reverseWhite,
+            Mesh sharedLensMesh, Material darkBezel)
+        {
             // fittedBounds is CHASSIS-local. Absolute positive-Y clamps add
             // the suspension/root height again and leave lenses above the bonnet.
             float width = fittedBounds.size.x;
@@ -959,7 +989,6 @@ namespace Aaris.MapReview
             Transform lampChassis =
                 visualBodyPivot != null ? visualBodyPivot : transform;
             // A single parent controls distance culling and owns the same groups.
-            lampDetailViewer = viewer;
             lampDetailRoot = new GameObject("Mobile Vehicle Lamp Detail");
             lampDetailRoot.transform.SetParent(lampChassis, false);
             var owner = lampDetailRoot.AddComponent<AarisOwnedMeshCleanup>();
@@ -1081,6 +1110,10 @@ namespace Aaris.MapReview
             nextLampDetailSampleAt = Time.unscaledTime + .4f;
             float distanceSq = (transform.position -
                 lampDetailViewer.position).sqrMagnitude;
+            // Allow a later, admitted frame to prepare the overlays before boarding.
+            if (pendingLensMesh != null && distanceSq <= 15f * 15f &&
+                Time.frameCount != lampSetupFrame && AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                PrepareDrivingLamps();
             // Reuse this existing 0.4 s sample; mesh LOD never changes physics.
             vehicleMeshLod?.Sample(distanceSq, driver != null);
             if (lampDetailRoot == null) return;
@@ -1645,7 +1678,13 @@ namespace Aaris.MapReview
             if (session == null || !session.isActiveAndEnabled ||
                 !isActiveAndEnabled || IsOccupied || body == null ||
                 !IsSafeToExit) return false;
+            PrepareDrivingLamps();
             driver = session;
+            if (lampDetailHidden && lampDetailRoot != null)
+            {
+                lampDetailHidden = false;
+                lampDetailRoot.SetActive(true);
+            }
             vehicleMeshLod?.Sample(0f, true);
             wheelShadowSampleTime = float.NegativeInfinity;
             // A streamed parked car may have been asleep for minutes.
