@@ -117,8 +117,16 @@ namespace Aaris.MapReview
             bound = true;
             if (state.lookup == null) return;
             for (int i = 0; i < originals.Length; i++)
-                if (originals[i] != null && state.lookup.TryGetValue(originals[i], out var entry))
-                { entries[i] = entry; BoundMeshCount++; }
+            {
+                if (originals[i] == null || !state.lookup.TryGetValue(originals[i], out var entry))
+                    continue;
+                // Compact in place. Unmapped wheels, cabin trim and glass never swap meshes.
+                int slot = BoundMeshCount++;
+                filters[slot] = filters[i];
+                renderers[slot] = renderers[i];
+                originals[slot] = originals[i];
+                entries[slot] = entry;
+            }
         }
 
         public void Sample(float distanceSquared, bool forceClose)
@@ -141,7 +149,7 @@ namespace Aaris.MapReview
             if (brakeCalipers != null && brakeCalipers.activeSelf != close)
                 brakeCalipers.SetActive(close);
             if (!bound || state.lookup == null) return;
-            for (int i = 0; i < filters.Length; i++)
+            for (int i = 0; i < BoundMeshCount; i++)
             {
                 MeshFilter filter = filters[i]; var entry = entries[i]; Renderer renderer = renderers[i];
                 if (filter == null || entry == null || renderer == null) continue;

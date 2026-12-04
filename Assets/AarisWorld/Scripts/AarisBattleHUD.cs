@@ -89,7 +89,14 @@ namespace Aaris.MapReview
             Add(Action.Crouch, new Vector2(1f, 0.17f), new Vector2(-78f, 0f), 86f);
             Add(Action.Prone, new Vector2(1f, 0.15f), new Vector2(-193f, 0f), 84f);
 
-            moveRing = AddStickGraphic("Move Stick", AarisHudGlyphs.Ring, safeRoot);
+            // Stick movement should rebuild only its two graphics.
+            var stickLayer = new GameObject("Joystick Canvas", typeof(RectTransform), typeof(Canvas));
+            var stickArea = (RectTransform)stickLayer.transform;
+            stickArea.SetParent(safeRoot, false);
+            stickArea.anchorMin = Vector2.zero;
+            stickArea.anchorMax = Vector2.one;
+            stickArea.offsetMin = stickArea.offsetMax = Vector2.zero;
+            moveRing = AddStickGraphic("Move Stick", AarisHudGlyphs.Ring, stickArea);
             moveKnob = AddStickGraphic("Move Knob", AarisHudGlyphs.Knob, moveRing);
             AarisHudGlyphs.ApplyCanvasShader(canvasObj.transform);
             UpdateSafeArea(true);

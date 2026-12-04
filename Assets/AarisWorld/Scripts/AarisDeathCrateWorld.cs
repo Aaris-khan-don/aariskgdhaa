@@ -341,6 +341,7 @@ namespace Aaris.MapReview
             Vector3 here = player.position;
             // At most two formerly-distant floor probes per 250ms scan.
             int groundSnapBudget = 2;
+            bool contentWithinReach = false;
             int bestIndex = -1;
             float bestDistance = VisualRadius * VisualRadius;
             float furthestVisualDistance = -1f;
@@ -368,6 +369,8 @@ namespace Aaris.MapReview
                 // Until floor admission finishes, never draw or let the
                 // player take a crate at stale vertical coordinates.
                 if (drop.pendingGroundSnap) continue;
+                if (drop.HasContent && distance < PickupRadius * PickupRadius)
+                    contentWithinReach = true;
                 if (drop.visual != null)
                 {
                     // Subtle loot-beam breath at the existing 4 Hz world poll.
@@ -398,7 +401,10 @@ namespace Aaris.MapReview
                 }
             }
             // PICK cache must observe newly snapped floors on the same poll.
-            cachedPickupNear = Nearest(here, PickupRadius, true, 0, true) != null;
+            if (contentWithinReach)
+                cachedPickupNear = Nearest(here, PickupRadius, true, 0, true) != null;
+            else
+                cachedPickupNear = false;
             if (bestIndex < 0) return;
             // When all 16 visuals are in use, recycle the farthest one for
             // a nearer unseen crate. A single swap per 0.25s poll keeps the
