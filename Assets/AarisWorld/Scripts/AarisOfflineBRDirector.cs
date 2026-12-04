@@ -1005,17 +1005,24 @@ namespace Aaris.MapReview
                 // NonAlloc returns an unordered, potentially incomplete set
                 // at capacity. A larger reusable query avoids allocating in
                 // ordinary crowded settlements but never ignores blockers.
+                if (!ContainsOnlySpawnTerrain(hits, count)) return false;
                 hits = crowdedSpawnHits;
                 count = Physics.OverlapCapsuleNonAlloc(low, high, 0.34f,
                     crowdedSpawnHits, Physics.DefaultRaycastLayers,
                     QueryTriggerInteraction.Ignore);
                 if (count >= crowdedSpawnHits.Length)
                 {
+                    if (!ContainsOnlySpawnTerrain(hits, count)) return false;
                     hits = Physics.OverlapCapsule(low, high, 0.34f,
                         Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
                     count = hits.Length;
                 }
             }
+            return ContainsOnlySpawnTerrain(hits, count);
+        }
+
+        private static bool ContainsOnlySpawnTerrain(Collider[] hits, int count)
+        {
             for (int i = 0; i < count; i++)
                 if (hits[i] != null && !(hits[i] is TerrainCollider)) return false;
             return true;

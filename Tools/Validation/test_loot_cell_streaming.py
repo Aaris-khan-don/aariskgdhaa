@@ -112,7 +112,7 @@ class LootGridRegression(unittest.TestCase):
         self.assertNotIn("data.treeInstances;", section)
         self.assertIn("while (accepted < 48 && attempts++ < 240)", section)
         self.assertIn("result.Add(new AarisLootCandidate", section)
-        self.assertIn("treePoints.Add(new Vector2(x, z));", section)
+        self.assertIn("treePoints.Add(x, z);", section)
         self.assertLess(section.index("int treeCount = data.treeInstanceCount;"),
                         section.index("data.GetTreeInstance(idx)"))
         # Equivalent index selection and zero-tree guard for map tiles
@@ -124,8 +124,8 @@ class LootGridRegression(unittest.TestCase):
                 self.assertTrue(all(0 <= index < count for index in indices))
 
     def test_tree_spacing_subsets_keep_the_same_acceptance_order(self):
-        self.assertIn("foreach (var point in treePoints)", SOURCE)
-        self.assertIn("treePoints.Add(new Vector2(x, z));", SOURCE)
+        self.assertIn("if (treePoints.HasNeighbour(x, z)) continue;", SOURCE)
+        self.assertIn("treePoints.Add(x, z);", SOURCE)
         rng = random.Random(0xAA15)
         starts = [(rng.uniform(-200, 200), rng.uniform(-200, 200), i % 29 == 0)
                   for i in range(1500)]
@@ -141,7 +141,26 @@ class LootGridRegression(unittest.TestCase):
                 accepted_points.append((x, z))
             return accepted_points
 
-        self.assertEqual(accepted(False), accepted(True))
+        expected = accepted(False)
+        self.assertEqual(expected, accepted(True))
+        def bin_at(v):
+            return max(0, min(31, math.floor(v / CELL_METRES) + 16))
+        cells = {}
+        def insert(x, z):
+            cells.setdefault((bin_at(x), bin_at(z)), []).append((x, z))
+        for x, z, tree in starts:
+            if tree:
+                insert(x, z)
+        observed = []
+        for x, z in samples:
+            if any((px - x) ** 2 + (pz - z) ** 2 < 32 ** 2
+                   for cx in range(bin_at(x - 32), bin_at(x + 32) + 1)
+                   for cz in range(bin_at(z - 32), bin_at(z + 32) + 1)
+                   for px, pz in cells.get((cx, cz), ())):
+                continue
+            insert(x, z)
+            observed.append((x, z))
+        self.assertEqual(observed, expected)
 
     def test_immutable_cell_index_cache_rebuilds_only_at_bounds_change(self):
         # Cache never touches final 50m distance filtering, priority order,

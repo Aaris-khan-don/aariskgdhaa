@@ -607,15 +607,55 @@ namespace Aaris.MapReview
             while (iterator.MoveNext()) { }
         }
 
+        // The 2 km loot plan uses 64 m cells. Keep one flat head table and one
+        // growable point buffer during setup, with no per-cell lists to collect.
+        private sealed class TreeLootSpacing
+        {
+            private const int Side = 32;
+            private const float Radius = 32f;
+            private readonly int[] heads = new int[Side * Side];
+            private readonly List<(Vector2 point, int next)> entries =
+                new List<(Vector2, int)>(192);
+
+            private static int Bin(float value) =>
+                Mathf.Clamp(CandidateCell(value) + Side / 2, 0, Side - 1);
+
+            internal void Add(float x, float z)
+            {
+                int bin = Bin(z) * Side + Bin(x);
+                entries.Add((new Vector2(x, z), heads[bin]));
+                heads[bin] = entries.Count;
+            }
+
+            internal bool HasNeighbour(float x, float z)
+            {
+                int minX = Bin(x - Radius), maxX = Bin(x + Radius);
+                int minZ = Bin(z - Radius), maxZ = Bin(z + Radius);
+                for (int row = minZ; row <= maxZ; row++)
+                    for (int col = minX; col <= maxX; col++)
+                    {
+                        int link = heads[row * Side + col];
+                        while (link != 0)
+                        {
+                            var entry = entries[link - 1];
+                            float dx = entry.point.x - x, dz = entry.point.y - z;
+                            if (dx * dx + dz * dz < Radius * Radius) return true;
+                            link = entry.next;
+                        }
+                    }
+                return false;
+            }
+        }
+
         private IEnumerator AppendNativeTreeCoverBatched(
             List<AarisLootCandidate> result, bool timeSlice)
         {
             // Only tree slots participate in the spacing rule. Keep the same
             // sampled order and RNG; only scheduling changes on Android.
-            var treePoints = new List<Vector2>(192);
+            var treePoints = new TreeLootSpacing();
             foreach (var candidate in result)
                 if (candidate != null && candidate.kind == "tree")
-                    treePoints.Add(new Vector2(candidate.x, candidate.z));
+                    treePoints.Add(candidate.x, candidate.z);
 
             foreach (var terrain in Terrain.activeTerrains)
             {
@@ -650,23 +690,13 @@ namespace Aaris.MapReview
                     float x = tree.x + Mathf.Cos(angle) * distance;
                     float z = tree.z + Mathf.Sin(angle) * distance;
                     if (x < -955f || x > 955f || z < -955f || z > 955f) continue;
-                    bool nearExistingTreeCandidate = false;
-                    foreach (var point in treePoints)
-                    {
-                        float dx = point.x - x, dz = point.y - z;
-                        if (dx * dx + dz * dz < 32f * 32f)
-                        {
-                            nearExistingTreeCandidate = true;
-                            break;
-                        }
-                    }
-                    if (nearExistingTreeCandidate) continue;
+                    if (treePoints.HasNeighbour(x, z)) continue;
                     result.Add(new AarisLootCandidate
                     {
                         kind = "tree", x = x, y = 0f, z = z,
                         origin = "native Terrain tree", slot = idx
                     });
-                    treePoints.Add(new Vector2(x, z));
+                    treePoints.Add(x, z);
                     accepted++;
                 }
                 // Even an unusually sparse tile with few/no accepted trees
