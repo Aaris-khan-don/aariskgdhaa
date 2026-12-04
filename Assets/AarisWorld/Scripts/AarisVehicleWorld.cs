@@ -790,6 +790,11 @@ namespace Aaris.MapReview
         private static Material CreateLampMaterial(Shader shader, string label,
             Color baseColour, Color emission)
         {
+            // Reuse the bounded analytic sky/horizon response for crystal
+            // lenses instead of a flat Lit sticker. This remains one opaque
+            // pass and adds no texture fetch, probe or transparent overdraw.
+            Shader lensShader = AarisShaderCache.Find("Aaris/Mobile Subject Lit");
+            if (lensShader != null && lensShader.isSupported) shader = lensShader;
             var lamp = new Material(shader)
             {
                 name = "Aaris Vehicle " + label,
@@ -798,6 +803,11 @@ namespace Aaris.MapReview
             lamp.SetColor("_BaseColor", baseColour);
             lamp.SetFloat("_Metallic", .05f);
             lamp.SetFloat("_Smoothness", .86f);
+            if (lamp.HasProperty("_ClearCoatMask"))
+            {
+                lamp.SetFloat("_ClearCoatMask", .22f);
+                lamp.SetFloat("_ClearCoatSmoothness", .88f);
+            }
             lamp.SetColor("_EmissionColor", emission);
             lamp.EnableKeyword("_EMISSION");
             return lamp;
@@ -1772,12 +1782,12 @@ namespace Aaris.MapReview
         // rather than collapsing into four nearly identical grey-blue cars.
         private static readonly Color[] BodyPaintColours =
         {
-            new Color(.88f, .87f, .83f, 1f), // ceramic pearl
+            new Color(.86f, .85f, .82f, 1f), // ceramic pearl
             new Color(.66f, .70f, .74f, 1f), // satin titanium
             new Color(.31f, .36f, .42f, 1f), // graphite blue steel
             new Color(.55f, .14f, .17f, 1f), // deep burgundy
             new Color(.12f, .20f, .47f, 1f), // navy sapphire (midnight finish)
-            new Color(.49f, .48f, .25f, 1f), // muted olive (bronze finish)
+            new Color(.45f, .46f, .24f, 1f), // muted olive (bronze finish)
             new Color(.72f, .63f, .48f, 1f), // antique champagne
             new Color(.11f, .48f, .53f, 1f)  // dark petrol teal (deep marine finish)
         };
@@ -1823,10 +1833,10 @@ namespace Aaris.MapReview
             float metallic = .26f, smoothness = .65f, coat = .42f;
             switch (record.type.id)
             {
-                case "Hatchback": metallic = .20f; smoothness = .64f; coat = .36f; break;
-                case "SUV": metallic = .24f; smoothness = .64f; coat = .38f; break;
-                case "GT": metallic = .28f; smoothness = .72f; coat = .52f; break;
-                case "Utility": metallic = .18f; smoothness = .60f; coat = .28f; break;
+                case "Hatchback": metallic = .19f; smoothness = .56f; coat = .36f; break;
+                case "SUV": metallic = .23f; smoothness = .57f; coat = .38f; break;
+                case "GT": metallic = .27f; smoothness = .63f; coat = .52f; break;
+                case "Utility": metallic = .16f; smoothness = .51f; coat = .28f; break;
             }
             var block = new MaterialPropertyBlock();
             foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))

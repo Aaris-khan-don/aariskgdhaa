@@ -2,7 +2,7 @@
 
 The current visual-review roster is **Hatchback, SUV, GT, Utility, and Bike**. Use Unity **6000.3.26f1** with the project's **URP 17.3.0** package and the production-factory fixture in [AarisVehicleFleetVisualQA.cs](../../Assets/AarisWorld/Editor/AarisVehicleFleetVisualQA.cs).
 
-**Final candidate:** `iteration-premium2` passed the native 57-image capture and the Android shader compilation gate. Manual comparison accepted the relative improvement in materials and lamp presentation. The models retain their existing stylized geometry and atlas detail; this is not a photorealism certification or a handset frame-rate result.
+**Final candidate:** `final-premium-warm` passed the native 45-image parked-state capture and the Android shader compilation gate. Final manual inspection accepted the four-car paint, glass, wheel and lamp presentation. The models retain their existing stylized geometry and atlas detail; this is not a photorealism certification or a handset frame-rate result.
 
 Bike remains **parked, non-rideable scenery**: 17 configured placements, at most three visible bikes, and four cached paint variants. The four cars retain their existing vehicle controls and physics.
 
@@ -10,26 +10,26 @@ Bike remains **parked, non-rideable scenery**: 17 configured placements, at most
 
 | Evidence | Final recorded result |
 |---|---|
-| Native capture | **PASS**, exit 0; **57 PNGs**, all five subjects completed |
+| Native capture | **PASS**, exit 0; **45 PNGs**, all five subjects completed |
 | Production factories | All five factory-built; no fallback models |
 | Car wheel contacts | Four contacts each for Hatchback, SUV, GT and Utility |
 | Capture errors | Zero native errors, exceptions and asserts; empty error list |
 | Settings restoration | `settingsRestored=true`; antialiasing 0 → 4 during initialization → 0 restored |
 | Native graphics | OpenGLCore, software llvmpipe with LLVM 15 |
-| Android compiler gate | **PASS**, exit 0; **34/34** successful combined programs for GLES3x/Vulkan |
+| Android compiler gate | **PASS**, exit 0; **38/38** successful combined programs for GLES3x/Vulkan |
 | Compiler messages | Zero warnings, errors and native errors |
 | Android capabilities | Both native compilers available; configured Android graphics API remained OpenGLES3 |
-| Existing regression suite | **68/68 scripts passed**; production bike-material C# checks passed in desktop and Android configurations |
+| Focused source regression suite | **11/11 scripts passed**, including automotive finish, opaque glass, paint separation, exterior lamps and all four-car fleet checks |
 
 Current-machine output locations:
 
-- Capture: `/tmp/aaris-vehicle-visual-20261204/iteration-premium2/`, containing `evidence.json`, `result.json`, `progress.json`, `Editor.log`, `source_hashes.json` and `source_status.txt`.
-- Android gate: `/tmp/aaris-vehicle-visual-20261204/iteration-premium2/android/`, containing `android-shader-evidence.json`, `result.json`, `unity.log` and the compiled payload files.
-- Source/C# regression run: `/tmp/aaris-vehicle-regression-premium2-20261204/`.
+- Capture: `/tmp/aaris-vehicle-final-20261204/capture-warm/`, containing `evidence.json`, `result.json`, `progress.json`, `unity.log` and the 45 final PNGs.
+- Android gate: `/tmp/aaris-vehicle-final-20261204/android/`, containing `android-shader-evidence.json`, `unity.log` and the compiled payload files.
+- Final contact sheets: `/tmp/aaris-vehicle-final-20261204/aaris-cars-final-overview.jpg` and `/tmp/aaris-vehicle-final-20261204/aaris-cars-final-materials.jpg`.
 
-Manual review covered all five subjects' standard views, the GT active headlamp, SUV/Utility reversing lenses and bike headlamp. GT active-front used the authored `default` renderer's ClearLens slot 10; the capture verified that the other material slots and indexed paint-colour overrides remained unchanged. Editor-generated serialization drift in seven files, including both project settings files, was restored after the runs; `git diff --check` succeeded.
+Manual review covered all five subjects' standard front, rear, side, low, paint, glass, wheel, headlamp and taillamp views. The four cars were factory-built with no fallbacks and four grounded wheel contacts each. Unrelated pre-existing workspace edits were preserved and excluded from this candidate; scoped diff validation covers only the candidate files.
 
-Earlier candidate evidence is retained separately: `iteration-premium1` completed PASS, exit 0, with 57 PNGs, `runtimeErrorCount=0`, and `settingsRestored=true`. Its evidence is `/tmp/aaris-vehicle-visual-20261204/iteration-premium1/evidence.json`, with `result.json` and `source_hashes.json` beside it. The first Android gate completed PASS with 34 combined programs, zero compiler warnings/messages/errors and zero native errors, with GLES3x and Vulkan compiler availability confirmed. Its evidence is `/tmp/aaris-android-support-6bc5fm6e/gate/android-shader-evidence.json`; the install/gate wrapper result is `/tmp/aaris-android-support-6bc5fm6e/result.json`. Those runs preceded the final material/lamp refinements; the table above records the completed premium2 rerun.
+The earlier `iteration-premium1` and `iteration-premium2` runs preceded the final paint, analytic coat and crystal-lamp refinements. The table above is the authoritative result for `final-premium-warm`.
 
 ### Native SRP layout evidence
 
