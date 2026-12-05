@@ -290,7 +290,7 @@ car strikes a real gravity-moved controller through the car's native
 witnesses verify the callback, pre-impact closing speed, solver-stopped chassis
 and one health event.
 
-Normal and approaching impacts each caused one 116 HP damage event. Stationary
+Normal and approaching impacts each caused one 84 HP damage event, leaving 116 HP from 200. Stationary
 and grazing contacts caused none, and the approaching-car case recorded no proxy
 contacts. Immediate post-move rays identified the registered receiver while its
 publication left source position, velocity, collision flags and grounded state

@@ -197,9 +197,10 @@ namespace Aaris.MapReview
                 GameObject node = QueryCollider.gameObject;
 #if UNITY_EDITOR
                 if (!Application.isPlaying) DestroyImmediate(node);
-                else
+                else Destroy(node);
+#else
+                Destroy(node);
 #endif
-                    Destroy(node);
             }
             QueryCollider = null;
             queryBody = null;
