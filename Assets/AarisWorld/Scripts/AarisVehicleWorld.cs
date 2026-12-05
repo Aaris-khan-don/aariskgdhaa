@@ -2100,10 +2100,10 @@ namespace Aaris.MapReview
             float metallic = .26f, smoothness = .65f, coat = .42f;
             switch (record.type.id)
             {
-                case "Hatchback": metallic = .19f; smoothness = .62f; coat = .48f; break;
-                case "SUV": metallic = .23f; smoothness = .60f; coat = .46f; break;
-                case "GT": metallic = .27f; smoothness = .64f; coat = .60f; break;
-                case "Utility": metallic = .16f; smoothness = .56f; coat = .38f; break;
+                case "Hatchback": metallic = .22f; smoothness = .59f; coat = .44f; break;
+                case "SUV": metallic = .25f; smoothness = .61f; coat = .49f; break;
+                case "GT": metallic = .31f; smoothness = .59f; coat = .51f; break;
+                case "Utility": metallic = .17f; smoothness = .58f; coat = .42f; break;
             }
             var renderers = validationRenderers ?? (validationRenderers = new List<Renderer>(48));
             var materials = validationMaterials ?? (validationMaterials = new List<Material>(8));

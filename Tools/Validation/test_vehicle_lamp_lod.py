@@ -24,7 +24,7 @@ class VehicleLampLod(unittest.TestCase):
         self.assertIn("lampDetailRoot.AddComponent<AarisOwnedMeshCleanup>();", method)
         for group, length in (("bezel", 4), ("front", 2), ("reverse", 2)):
             self.assertIn(f"var {group} = new CombineInstance[{length}];", method)
-        self.assertIn("var rear = new CombineInstance[singleRearBar ? 1 : 2];", method)
+        self.assertIn("var rear = new CombineInstance[2];", method)
         self.assertIn("if (!authoredLampGeometry)", method)
         refresh = MOTOR.split("private void RefreshExteriorLights()", 1)[1]
         self.assertIn("SetHeadlampSurface(driving);", refresh)
@@ -32,7 +32,8 @@ class VehicleLampLod(unittest.TestCase):
             "private static CombineInstance LampPart(", 1)[0]
         self.assertIn("frontLamps.enabled = !authoredLampGeometry || active;", surface)
         self.assertIn("frontLamps.enabled = false;", surface)
-        self.assertIn("rearLamps.enabled = !authoredLampGeometry || braking;", refresh)
+        self.assertIn("SetBrakeLampSurface(braking);", refresh)
+        self.assertIn("rearLamps.enabled = !authoredLampGeometry || active;", surface)
         self.assertIn("lastLampState = -1;", method)
         refresh = MOTOR.split("private void RefreshExteriorLights()", 1)[1]
         self.assertIn("reversingLamps.enabled = reversing;", refresh)

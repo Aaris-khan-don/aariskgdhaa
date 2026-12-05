@@ -271,12 +271,12 @@ def rebuild_paint_normals(mapped,source_normals,faces):
 class DetailWriter:
     def __init__(self,positions,normals,faces):
         self.positions=positions;self.normals=normals;self.faces=faces
-    def polygon(self,points,material,outward):
+    def polygon(self,points,material,outward,shading_normal=None):
         points=list(points)
         if dot(cross(sub(points[1],points[0]),sub(points[2],points[0])),outward)<0:points.reverse()
         first=len(self.positions);self.positions.extend(points)
         normal=unit(cross(sub(points[1],points[0]),sub(points[2],points[0])))
-        ni=len(self.normals);self.normals.append(normal)
+        ni=len(self.normals);self.normals.append(normal if shading_normal is None else shading_normal)
         for i in range(1,len(points)-1):
             ids=(first,first+i,first+i+1)
             if length(cross(sub(self.positions[ids[1]],self.positions[ids[0]]),sub(self.positions[ids[2]],self.positions[ids[0]])))<1e-12:continue
@@ -403,6 +403,56 @@ class FittedHousing:
             writer.quad(p,q,self.floor_vertices[b],self.floor_vertices[a],'AarisRoadGT_Black',inward)
 
 
+def longitudinal_section(positions, faces, region, z):
+    section = []
+    for index in region:
+        points = [positions[vertex] for vertex, _ in faces[index][1]]
+        for a, b in zip(points, points[1:] + points[:1]):
+            if min(a[2], b[2]) <= z <= max(a[2], b[2]) and abs(a[2]-b[2]) > 1e-9:
+                section.append(add(a, mul(sub(b, a), (z-a[2])/(b[2]-a[2]))))
+    return section
+
+
+def seat_side_window_seals(writer, faces, parts):
+    # The original side panes stop above the door and expose the painted
+    # shelf under them. Seat a solid exterior belt seal between the two
+    # actual source surfaces, without moving either pane or opening.
+    stations = (-.398, -.31, -.19, -.065, .060, .20, .34, .49, .62, .738)
+    for sign, pane_index, door_index in ((-1, 0, 22), (1, 1, 23)):
+        pane = parts["AarisRoadGT_Glass"][pane_index]
+        door = parts["AarisPaint_RoadGT"][door_index]
+        glazing_normal = unit((sign*.83,.55,0))
+        if len(pane) != 188 or len(door) != 259:
+            raise ValueError("Unexpected GT side-window or door topology")
+        edges = []
+        for z in stations:
+            glass = longitudinal_section(writer.positions, faces, pane, z)
+            cap = longitudinal_section(writer.positions, faces, door, z)
+            if not glass or not cap:
+                raise ValueError("GT belt seal has no door/glass intersection")
+            base = min(glass, key=lambda p: (p[1], -sign*p[0]))
+            door_y = max(p[1] for p in cap)
+            shoulder = max((p for p in cap if p[1] >= door_y-.044), key=lambda p: sign*p[0])
+            upper = (base[0]+sign*.003, base[1]+.004, z)
+            lower = (shoulder[0]+sign*.004, shoulder[1]-.004, z)
+            seal = add(lower, mul(sub(upper, lower), .08))
+            edges.append((upper, seal, lower))
+        side = (sign,0,0)
+        for (top_a, seal_a, base_a), (top_b, seal_b, base_b) in zip(edges, edges[1:]):
+            writer.polygon((top_a, seal_a, seal_b), "AarisRoadGT_Glass", side, glazing_normal)
+            writer.polygon((top_a, seal_b, top_b), "AarisRoadGT_Glass", side, glazing_normal)
+            writer.polygon((seal_a, base_a, base_b), "AarisRoadGT_Black", side)
+            writer.polygon((seal_a, base_b, seal_b), "AarisRoadGT_Black", side)
+
+
+def trim_diffuser_fins(positions, faces, fins):
+    ids = {vertex for fin in fins for index in fin for vertex, _ in faces[index][1]}
+    for index in ids:
+        x, y, z = positions[index]
+        if z < -2.18:
+            positions[index] = (x, y, -2.18 + (z+2.18)*.60)
+
+
 def new_lights_and_intakes(mapped,normals,faces,parts):
     housings={sign:FittedHousing(mapped,faces,sign) for sign in (-1,1)}
     remove=set()
@@ -415,6 +465,7 @@ def new_lights_and_intakes(mapped,normals,faces,parts):
     black_louvres=set(fi for index in range(2,12) for fi in parts['AarisPaint_RoadGT'][index])
     kept=[('AarisRoadGT_Black' if i in black_louvres else mat,corners) for i,(mat,corners) in enumerate(faces) if i not in remove]
     writer=DetailWriter(mapped,normals,kept)
+    seat_side_window_seals(writer, faces, parts)
     for housing in housings.values():housing.append_geometry(writer)
     contour=[(-.475,1.024),(.475,1.024),(.495,1.044),(.495,2.146),
              (.475,2.174),(-.475,2.174),(-.495,2.146),(-.495,1.044)]
@@ -431,11 +482,11 @@ def new_lights_and_intakes(mapped,normals,faces,parts):
     rear_band=[(x,y,-2.308) for x,y in ((-.73,.805),(.73,.805),(.70,.592),
                (.52,.568),(-.52,.568),(-.70,.592))]
     writer.prism(rear_band,(0,0,.014),'AarisRoadGT_Black',(0,0,-1))
-    # Retain the existing steel material for actual plate fasteners, without
-    # adding a renderer or a material slot just for cosmetic rear detail.
+    # Finish the two plate fasteners in the shared bright metal slot.
+    # The rear no longer submits a separate material for only these faces.
     for sign in (-1,1):
         bolt=[(sign*.184+.0048*math.cos(i*math.pi/4),.705+.0048*math.sin(i*math.pi/4),-2.315) for i in range(8)]
-        writer.polygon(bolt,'AarisRoadGT_Steel',(0,0,-1))
+        writer.polygon(bolt,'AarisRoadGT_Chrome',(0,0,-1))
     for sign in (-1,1):
         # The fitted deep floor and returned walls form the dark housing.
         # Main projector: a compact ring and genuinely convex crystal.
@@ -504,6 +555,10 @@ def main():
     before_arch=list(mapped)
     mapped=[arch_warp(p) if vi in arch_eligible else p for vi,p in enumerate(mapped)]
     finish_hood(mapped,faces,parts)
+    fins = parts["AarisRoadGT_Black"][38:42]
+    if len(fins) != 4 or any(len(fin) != 12 for fin in fins):
+        raise ValueError("Unexpected GT lower diffuser fins")
+    trim_diffuser_fins(mapped, faces, fins)
     weights=rebuild_paint_normals(mapped,normals,faces)
     transformed=[];look={};newfaces=[]
     for material,corners in faces:
@@ -546,6 +601,10 @@ def main():
     lines+=['vn %.9f %.9f %.9f'%transformed[ni] for ni in used_n]
     for mat in order:
         group=[corners for material,corners in newfaces if material==mat]
+        if mat == 'AarisRoadGT_Steel':
+            if group:
+                raise ValueError('Separate plate fastener material survived')
+            continue
         if not group:raise ValueError('Lost material slot '+mat)
         lines.append('usemtl '+mat)
         lines+=['f '+' '.join('%d//%d'%(ids[vi],nids[ni]) for vi,ni in corners) for corners in group]

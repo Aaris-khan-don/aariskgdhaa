@@ -75,7 +75,7 @@ python3 Tools/Validation/test_vehicle_gt_mesh_geometry.py
 ```
 
 The manifest is `Tools/Art/vendor_vehicle_geometry_manifest.json`, currently
-schema 1, geometry revision **7**, shading revision 1. Generation performs the
+schema 1, geometry revision **9**, shading revision 1. Generation performs the
 original-source comparison; checking verifies the generator hash, exact asset
 bytes and decoded geometry. Keep the independently defined metadata, normals,
 winding, glazing, dimensions, rubber UV and wheel-profile checks intact.
@@ -91,7 +91,7 @@ radial profiles, wheel Model transforms and UV contracts remain guarded.
 | SUV | 1.08 | 0.040 | 17,176 |
 | Utility pickup | 1.12 | 0.035 | 16,210 |
 
-The GT generator changes only the body OBJ, preserves its eleven material slots,
+The GT generator changes only the body OBJ, uses ten active material slots by sharing the bright metal for plate fasteners,
 and enforces the original 15,327 body-triangle ceiling. The separate GT validator
 also reads the exact wheel meshes, prefab pivots and production body-fit code;
 its arch-clearance, optical opening, normal, winding and whole-vehicle gates must

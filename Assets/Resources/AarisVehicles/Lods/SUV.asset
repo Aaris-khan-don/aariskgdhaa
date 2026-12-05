@@ -1,6 +1,6 @@
 %YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
---- !u!43 &-7822200804067717986
+--- !u!43 &-7269094698392616115
 Mesh:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -268,25 +268,25 @@ MonoBehaviour:
   version: 2
   vehicleTypeId: SUV
   sourceVehicleAssetPath: Assets/Resources/AarisVehicles/Authored/1990s-suv.fbx
-  sourceVehicleDependencyHash: 3732cc20c6b6adcd1ffd9a531047d187
+  sourceVehicleDependencyHash: f769171649b1c40eff2469928ba48f44
   entries:
   - sourceMesh: {fileID: 2624441836802804277, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     lod1: {fileID: 2624441836802804277, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     lod2: {fileID: 2624441836802804277, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     sourceAssetPath: Assets/Resources/AarisVehicles/Authored/1990s-suv.fbx
-    sourceDependencyHash: 3732cc20c6b6adcd1ffd9a531047d187
-    sourceTriangles: 11280
-    lod1Triangles: 11280
-    lod2Triangles: 11280
+    sourceDependencyHash: f769171649b1c40eff2469928ba48f44
+    sourceTriangles: 11316
+    lod1Triangles: 11316
+    lod2Triangles: 11316
     lod1Decision: 'Source retained: no accepted component-wise QEM reduction; components
-      eligible=5 reduced=2 retained=801; exact inherited degenerate triangles retained=0;
+      eligible=5 reduced=2 retained=806; exact inherited degenerate triangles retained=0;
       rejected 2x Sampled vertex surface deviation exceeded limit'
     lod2Decision: 'LOD1 retained: no additional valid reduction'
   - sourceMesh: {fileID: 3217158557076461843, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     lod1: {fileID: 3217158557076461843, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
-    lod2: {fileID: -7822200804067717986}
+    lod2: {fileID: -7269094698392616115}
     sourceAssetPath: Assets/Resources/AarisVehicles/Authored/1990s-suv.fbx
-    sourceDependencyHash: 3732cc20c6b6adcd1ffd9a531047d187
+    sourceDependencyHash: f769171649b1c40eff2469928ba48f44
     sourceTriangles: 1224
     lod1Triangles: 1224
     lod2Triangles: 1076
@@ -304,55 +304,55 @@ MonoBehaviour:
     lod1: {fileID: 8144540216341909351, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     lod2: {fileID: 8144540216341909351, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     sourceAssetPath: Assets/Resources/AarisVehicles/Authored/1990s-suv.fbx
-    sourceDependencyHash: 3732cc20c6b6adcd1ffd9a531047d187
-    sourceTriangles: 944
-    lod1Triangles: 944
-    lod2Triangles: 944
+    sourceDependencyHash: f769171649b1c40eff2469928ba48f44
+    sourceTriangles: 884
+    lod1Triangles: 884
+    lod2Triangles: 884
     lod1Decision: 'Source retained: no accepted component-wise QEM reduction; components
-      eligible=1 reduced=0 retained=124; exact inherited degenerate triangles retained=0;
+      eligible=1 reduced=0 retained=84; exact inherited degenerate triangles retained=0;
       rejected 2x Sampled vertex surface deviation exceeded limit'
     lod2Decision: 'LOD1 retained: no additional valid reduction'
   - sourceMesh: {fileID: -9171484943152084205, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     lod1: {fileID: -9171484943152084205, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     lod2: {fileID: -9171484943152084205, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     sourceAssetPath: Assets/Resources/AarisVehicles/Authored/1990s-suv.fbx
-    sourceDependencyHash: 3732cc20c6b6adcd1ffd9a531047d187
-    sourceTriangles: 944
-    lod1Triangles: 944
-    lod2Triangles: 944
+    sourceDependencyHash: f769171649b1c40eff2469928ba48f44
+    sourceTriangles: 884
+    lod1Triangles: 884
+    lod2Triangles: 884
     lod1Decision: 'Source retained: no accepted component-wise QEM reduction; components
-      eligible=1 reduced=0 retained=124; exact inherited degenerate triangles retained=0;
+      eligible=1 reduced=0 retained=84; exact inherited degenerate triangles retained=0;
       rejected 2x Sampled vertex surface deviation exceeded limit'
     lod2Decision: 'LOD1 retained: no additional valid reduction'
   - sourceMesh: {fileID: -3679291503915669359, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     lod1: {fileID: -3679291503915669359, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     lod2: {fileID: -3679291503915669359, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     sourceAssetPath: Assets/Resources/AarisVehicles/Authored/1990s-suv.fbx
-    sourceDependencyHash: 3732cc20c6b6adcd1ffd9a531047d187
-    sourceTriangles: 944
-    lod1Triangles: 944
-    lod2Triangles: 944
+    sourceDependencyHash: f769171649b1c40eff2469928ba48f44
+    sourceTriangles: 884
+    lod1Triangles: 884
+    lod2Triangles: 884
     lod1Decision: 'Source retained: no accepted component-wise QEM reduction; components
-      eligible=1 reduced=0 retained=124; exact inherited degenerate triangles retained=0;
+      eligible=1 reduced=0 retained=84; exact inherited degenerate triangles retained=0;
       rejected 2x Sampled vertex surface deviation exceeded limit'
     lod2Decision: 'LOD1 retained: no additional valid reduction'
   - sourceMesh: {fileID: -41278124700649646, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     lod1: {fileID: -41278124700649646, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     lod2: {fileID: -41278124700649646, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     sourceAssetPath: Assets/Resources/AarisVehicles/Authored/1990s-suv.fbx
-    sourceDependencyHash: 3732cc20c6b6adcd1ffd9a531047d187
-    sourceTriangles: 944
-    lod1Triangles: 944
-    lod2Triangles: 944
+    sourceDependencyHash: f769171649b1c40eff2469928ba48f44
+    sourceTriangles: 884
+    lod1Triangles: 884
+    lod2Triangles: 884
     lod1Decision: 'Source retained: no accepted component-wise QEM reduction; components
-      eligible=1 reduced=0 retained=124; exact inherited degenerate triangles retained=0;
+      eligible=1 reduced=0 retained=84; exact inherited degenerate triangles retained=0;
       rejected 2x Sampled vertex surface deviation exceeded limit'
     lod2Decision: 'LOD1 retained: no additional valid reduction'
   - sourceMesh: {fileID: -5550936848316386265, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     lod1: {fileID: -5550936848316386265, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     lod2: {fileID: -5550936848316386265, guid: bd9c6502bd5543389ca4b73567112f32, type: 3}
     sourceAssetPath: Assets/Resources/AarisVehicles/Authored/1990s-suv.fbx
-    sourceDependencyHash: 3732cc20c6b6adcd1ffd9a531047d187
+    sourceDependencyHash: f769171649b1c40eff2469928ba48f44
     sourceTriangles: 192
     lod1Triangles: 192
     lod2Triangles: 192

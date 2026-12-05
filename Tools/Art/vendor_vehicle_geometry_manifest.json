@@ -1,20 +1,20 @@
 {
   "schema_version": 1,
-  "geometry_revision": 7,
+  "geometry_revision": 9,
   "shading_revision": 1,
   "original_revision": "827109764cd2eeb79b82b83cf052a1b0c7bc98cc",
   "generator": {
     "path": "Tools/Art/refine_vendor_vehicle_geometry.py",
-    "sha256": "6002e83c930a8640b0beb10afde459b988a352fd93695f294d7fd0bb0b642d97"
+    "sha256": "d0002111598a0bc44ea51cb5cbbbf2e6bd080396c65c911814547272a475cbd4"
   },
   "numeric_quantization": 1e-08,
   "vehicles": {
     "1990s-hatchback": {
       "source_sha256": "9266b0ac0bbccee09cb03a3ade7a17483d641fbe8d4baffbf6fd6bcb0271c932",
-      "asset_sha256": "4f35f6ab32f654d1d73481642dc06e6e55e6545721c1b5a929ccfed40fc4ad32",
-      "asset_bytes": 2091478,
+      "asset_sha256": "a4dfc9bb1d04bfee0d3ebdedc8ee4ff2e1f3f41f2cd5d9b5a8a70161b27c4630",
+      "asset_bytes": 2075011,
       "source_triangles": 18484,
-      "asset_triangles": 14920,
+      "asset_triangles": 14672,
       "current_shipped_triangle_ceiling": 15684,
       "physical_dimensions": {
         "scope": "actual FBX vertices and original translations before Unity runtime fitting",
@@ -151,7 +151,7 @@
             "max_normal_length_error": 1.5870146796714835e-07
           },
           "asset": {
-            "triangles": 10600,
+            "triangles": 10352,
             "bounds": [
               [
                 -0.9579516935348511,
@@ -164,13 +164,13 @@
                 1.4
               ]
             ],
-            "normal_vectors": 8958,
+            "normal_vectors": 8773,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "2b63591f374b7a2d331199d42e8202180c27fb80c42108f77364893b81a3df52",
-          "nonshading_geometry_sha256": "1dcaa70f1cd2299bbe2450a7cb76ffc191402c4c9f7d3ac1b916dd4254a2312b",
+          "numeric_sha256_1e8": "eb51fa15e3866321ca90dedc49e60c4751a4b1a3aa31e1644293e3af0c051b8c",
+          "nonshading_geometry_sha256": "e8ce732ef8239ce6479c84c99381420230fdf5ad51f92ea82f7380b648d77a10",
           "smooth_hull_normal_audit": {
             "source_smooth_corners_compared": 9508,
             "source_hard_or_invalid_corners_excluded": 0,
@@ -180,7 +180,7 @@
             "maximum_candidate_normal_difference_degrees": 0.0
           },
           "orientation_audit": {
-            "common_unique_uv_faces_compared": 6228,
+            "common_unique_uv_faces_compared": 5948,
             "significant_reversals": 0,
             "microscopic_reversals_below_1e_minus7_square_metres": 0
           }
@@ -246,8 +246,8 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "8c9fd58d26ce2fb7827e23bb82e078c8c942b06c9750d7260a097cff191c88e9",
-          "nonshading_geometry_sha256": "71c4113fe708d0899655356edb199aebc841a03b7e7fb252f5a9a5d448caf5ba",
+          "numeric_sha256_1e8": "65517fa5d8a24dc4638b5b895d5c3690a939357abc3284efd854f0b8b3d0e4c7",
+          "nonshading_geometry_sha256": "00b3669593942d7e48be8ee17f0833dc2d12dfe63d3cd62b01ccc9a460874ad3",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -362,8 +362,8 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "11c8c58252c937d01969e735c586ff22d0e5c4e665ae86001363bf15ca922942",
-          "nonshading_geometry_sha256": "c1435d4c2b2571f37e7bd0513a6c99442d7654e559195d44eab68b37b6715110",
+          "numeric_sha256_1e8": "116ba25e9f4b958d373b57464a8b8ea8b02923d672b3c74743bba4c3e160388a",
+          "nonshading_geometry_sha256": "be8ac3f4f39bdf42b25031783b4a586e2f222d49f2b68dced95c90c2eeeca35b",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -478,8 +478,8 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "8c9fd58d26ce2fb7827e23bb82e078c8c942b06c9750d7260a097cff191c88e9",
-          "nonshading_geometry_sha256": "71c4113fe708d0899655356edb199aebc841a03b7e7fb252f5a9a5d448caf5ba",
+          "numeric_sha256_1e8": "65517fa5d8a24dc4638b5b895d5c3690a939357abc3284efd854f0b8b3d0e4c7",
+          "nonshading_geometry_sha256": "00b3669593942d7e48be8ee17f0833dc2d12dfe63d3cd62b01ccc9a460874ad3",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -594,8 +594,8 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "11c8c58252c937d01969e735c586ff22d0e5c4e665ae86001363bf15ca922942",
-          "nonshading_geometry_sha256": "c1435d4c2b2571f37e7bd0513a6c99442d7654e559195d44eab68b37b6715110",
+          "numeric_sha256_1e8": "116ba25e9f4b958d373b57464a8b8ea8b02923d672b3c74743bba4c3e160388a",
+          "nonshading_geometry_sha256": "be8ac3f4f39bdf42b25031783b4a586e2f222d49f2b68dced95c90c2eeeca35b",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -693,7 +693,7 @@
             "bounds": [
               [
                 -0.7686000000000001,
-                -0.6849829787234043,
+                -0.6632010638297873,
                 0.955
               ],
               [
@@ -707,14 +707,14 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "ab792f98ac739a0fdadb3a60a59adb99078c0390db23f36244f97f4beeba410d",
-          "nonshading_geometry_sha256": "871a45d6fba8eb4db9bec0059901a6b259a5ef12e35733d39021a90c1fa7a938",
+          "numeric_sha256_1e8": "5c3a687bed4dbcd52bcf8a8ca345f1a7ec03014b7e40892c85585c72469e508b",
+          "nonshading_geometry_sha256": "0a41def5efceb9c6049aab4ee03375ea9235e6dbaa6657530fc85fdde9027eb9",
           "authored_glazing": {
             "reconstruction": "thin frame with actual unobstructed glazing apertures",
             "panes": 8,
             "a_pillar_opening_separation_metres": [
-              0.093122751,
-              0.093122751
+              0.088498026,
+              0.088498026
             ],
             "rear_pillar_opening_separation_metres": [
               0.106077214,
@@ -729,7 +729,7 @@
               0.036403509
             ],
             "roof_outer_edge_z_metres": 1.378157895,
-            "minimum_outward_glazing_alignment": 0.560176297,
+            "minimum_outward_glazing_alignment": 0.519878487,
             "maximum_outer_body_obstruction_metres": 0.0,
             "all_pane_perimeters_simple_closed_loops": true
           }
@@ -738,10 +738,10 @@
     },
     "1990s-suv": {
       "source_sha256": "64069497f9c436ef8c2d8b197c51e8abf8c9f9656bedfe6834f04c9996673f1b",
-      "asset_sha256": "4205c0457ed383872945aca98168036e97544398bc9432881ad088fb18b07ab5",
-      "asset_bytes": 2538880,
+      "asset_sha256": "b783f44627103aa98ecdb76a8e90267c325b97334542556f7f84859bc019309c",
+      "asset_bytes": 2534396,
       "source_triangles": 19885,
-      "asset_triangles": 16472,
+      "asset_triangles": 16268,
       "current_shipped_triangle_ceiling": 17176,
       "physical_dimensions": {
         "scope": "actual FBX vertices and original translations before Unity runtime fitting",
@@ -878,7 +878,7 @@
             "max_normal_length_error": 1.7007234576205121e-07
           },
           "asset": {
-            "triangles": 11280,
+            "triangles": 11316,
             "bounds": [
               [
                 -1.0382704758644103,
@@ -887,17 +887,17 @@
               ],
               [
                 1.0382705950737,
-                2.2110000476837155,
+                2.2008000476837157,
                 1.8650750049352647
               ]
             ],
-            "normal_vectors": 9995,
+            "normal_vectors": 10034,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "68085a6a6ec58c71e51199607a855cbb934b7478fb537a990a1e68b7756ff9b1",
-          "nonshading_geometry_sha256": "b615ed3f454f426fa873ac4ce31fc93bb92912cb7bff5dd1dad915da6faaf824",
+          "numeric_sha256_1e8": "78f712481ff1050580862cf2b7eec8d46a7cceb7c207cc8924b1ab43c0e26ed9",
+          "nonshading_geometry_sha256": "31823ed6237e742dbe06b422d25528c7ec9fff32a7d6443b810ada20bca18471",
           "smooth_hull_normal_audit": {
             "source_smooth_corners_compared": 9164,
             "source_hard_or_invalid_corners_excluded": 0,
@@ -907,7 +907,7 @@
             "maximum_candidate_normal_difference_degrees": 0.0
           },
           "orientation_audit": {
-            "common_unique_uv_faces_compared": 6750,
+            "common_unique_uv_faces_compared": 6586,
             "significant_reversals": 0,
             "microscopic_reversals_below_1e_minus7_square_metres": 0
           }
@@ -1021,7 +1021,7 @@
             "max_normal_length_error": 1.7880928870894763e-07
           },
           "asset": {
-            "triangles": 944,
+            "triangles": 884,
             "bounds": [
               [
                 -0.0949222856760025,
@@ -1034,13 +1034,13 @@
                 0.3700000047683716
               ]
             ],
-            "normal_vectors": 977,
+            "normal_vectors": 917,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "c61d7849b273ed9fe696fcfb0a42657ea38009fa1cfc4931e0392290e4172719",
-          "nonshading_geometry_sha256": "3e6e621a61260f2886fa943688e8501620bb07a23edca9910435f5e33762f661",
+          "numeric_sha256_1e8": "cf3dff1fcec7673764da706203c7b2d8c715b696b0876c72ba5f64ad6d75018c",
+          "nonshading_geometry_sha256": "592f11eb4d36f0105f7b22a18ab1e51f9ec944dea0fb8357d5ff7ac63d197a2f",
           "original_rubber": {
             "triangles": 440,
             "bounds": [
@@ -1137,7 +1137,7 @@
             "max_normal_length_error": 1.7880942870807104e-07
           },
           "asset": {
-            "triangles": 944,
+            "triangles": 884,
             "bounds": [
               [
                 -0.17492229372262957,
@@ -1150,13 +1150,13 @@
                 0.3700000047683716
               ]
             ],
-            "normal_vectors": 977,
+            "normal_vectors": 917,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "fb582ea1fa7009ebae44e4e2856903c95cc9960c01c4200b3baf4a3026ae5653",
-          "nonshading_geometry_sha256": "d37960211e9abe6463241d2073d9506acd966ddbca53940a0811c4b1615be570",
+          "numeric_sha256_1e8": "1fad6afeeb564690e939f912d2dca0df766da5c653c22c52dcdb77fac0c4fdbe",
+          "nonshading_geometry_sha256": "5e6c8d318af399bdd1c269cddd0acd053516c871a144c5b7c84612e5dd40b0a3",
           "original_rubber": {
             "triangles": 440,
             "bounds": [
@@ -1253,7 +1253,7 @@
             "max_normal_length_error": 1.7880928870894763e-07
           },
           "asset": {
-            "triangles": 944,
+            "triangles": 884,
             "bounds": [
               [
                 -0.0949222856760025,
@@ -1266,13 +1266,13 @@
                 0.3700000047683716
               ]
             ],
-            "normal_vectors": 977,
+            "normal_vectors": 917,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "c61d7849b273ed9fe696fcfb0a42657ea38009fa1cfc4931e0392290e4172719",
-          "nonshading_geometry_sha256": "3e6e621a61260f2886fa943688e8501620bb07a23edca9910435f5e33762f661",
+          "numeric_sha256_1e8": "cf3dff1fcec7673764da706203c7b2d8c715b696b0876c72ba5f64ad6d75018c",
+          "nonshading_geometry_sha256": "592f11eb4d36f0105f7b22a18ab1e51f9ec944dea0fb8357d5ff7ac63d197a2f",
           "original_rubber": {
             "triangles": 440,
             "bounds": [
@@ -1369,7 +1369,7 @@
             "max_normal_length_error": 1.7880942870807104e-07
           },
           "asset": {
-            "triangles": 944,
+            "triangles": 884,
             "bounds": [
               [
                 -0.17492229372262957,
@@ -1382,13 +1382,13 @@
                 0.3700000047683716
               ]
             ],
-            "normal_vectors": 977,
+            "normal_vectors": 917,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "fb582ea1fa7009ebae44e4e2856903c95cc9960c01c4200b3baf4a3026ae5653",
-          "nonshading_geometry_sha256": "d37960211e9abe6463241d2073d9506acd966ddbca53940a0811c4b1615be570",
+          "numeric_sha256_1e8": "1fad6afeeb564690e939f912d2dca0df766da5c653c22c52dcdb77fac0c4fdbe",
+          "nonshading_geometry_sha256": "5e6c8d318af399bdd1c269cddd0acd053516c871a144c5b7c84612e5dd40b0a3",
           "original_rubber": {
             "triangles": 440,
             "bounds": [
@@ -1531,10 +1531,10 @@
     },
     "1990s-pickup-truck": {
       "source_sha256": "a561a47fe2b92404a7a35d32be209d4d618a6b5e9475e70cfa4dc1394fc6ab5d",
-      "asset_sha256": "59610931fcdf3ea13ac193b58820b68469fb76354e81307e689c7a3d64994789",
-      "asset_bytes": 2465812,
+      "asset_sha256": "1f3631430a91422a93c04c2a6890b70a39544c40d4eb902404370de6420ef308",
+      "asset_bytes": 2462570,
       "source_triangles": 18384,
-      "asset_triangles": 15974,
+      "asset_triangles": 15760,
       "current_shipped_triangle_ceiling": 16210,
       "physical_dimensions": {
         "scope": "actual FBX vertices and original translations before Unity runtime fitting",
@@ -1671,7 +1671,7 @@
             "max_normal_length_error": 0.9999520341562739
           },
           "asset": {
-            "triangles": 11510,
+            "triangles": 11584,
             "bounds": [
               [
                 -1.0782704973220825,
@@ -1684,13 +1684,13 @@
                 1.905
               ]
             ],
-            "normal_vectors": 10359,
+            "normal_vectors": 10437,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "53fe6db66f5491ddeef227aeb6e0a1e8612361c67e370caddf7b00726461ed74",
-          "nonshading_geometry_sha256": "b6f7d390ed034ffd15d25be07584e08f0f4f4964d6f4044c68522bb3d982c45b",
+          "numeric_sha256_1e8": "d362433f065ba2cb807df45806af16cb7ae41f056b0ca165502681e6355fca8d",
+          "nonshading_geometry_sha256": "681820c525e0815450d038fe42478743573044daa733165f261d4119f4f505f2",
           "smooth_hull_normal_audit": {
             "source_smooth_corners_compared": 9010,
             "source_hard_or_invalid_corners_excluded": 230,
@@ -1700,7 +1700,7 @@
             "maximum_candidate_normal_difference_degrees": 0.0
           },
           "orientation_audit": {
-            "common_unique_uv_faces_compared": 6531,
+            "common_unique_uv_faces_compared": 6363,
             "significant_reversals": 0,
             "microscopic_reversals_below_1e_minus7_square_metres": 0
           },
@@ -1760,7 +1760,7 @@
             "max_normal_length_error": 1.445330675142742e-07
           },
           "asset": {
-            "triangles": 1080,
+            "triangles": 1008,
             "bounds": [
               [
                 -0.1049194073677063,
@@ -1773,13 +1773,13 @@
                 0.3700000047683716
               ]
             ],
-            "normal_vectors": 1119,
+            "normal_vectors": 1047,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "b38cb84bdc4eb7e6079e0697758b892e4c22343979bcf19006afb32ad4ee762b",
-          "nonshading_geometry_sha256": "001856d4b93d35d37930221eec75163766e538bb862a15ff4af82055f63b2d45",
+          "numeric_sha256_1e8": "6668854694aa277c931499fb02425fffbba3da89e38b0858caf2219704f84903",
+          "nonshading_geometry_sha256": "ca3ddd35bfe3565a3749f1c6870b2751257981f0316dec14f860596fd8c9b996",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -1876,7 +1876,7 @@
             "max_normal_length_error": 1.2803249838100328e-07
           },
           "asset": {
-            "triangles": 1080,
+            "triangles": 1008,
             "bounds": [
               [
                 -0.17491941571235659,
@@ -1889,13 +1889,13 @@
                 0.3700000047683716
               ]
             ],
-            "normal_vectors": 1119,
+            "normal_vectors": 1047,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "2894c98d92428ddc70501d3d3178bea6b1e3ea4effa854718dd4d8007ebba78b",
-          "nonshading_geometry_sha256": "b206b0e32ea8173f055e3135eebcb42c5f1ecee5ec098b80cdd30e4174029db6",
+          "numeric_sha256_1e8": "6361a8555ba9e0f94df326595e843ade5a02cbc922d6d0591d527f6d36699adf",
+          "nonshading_geometry_sha256": "92978ecb218da9d7aa46497344bd3ae62d8111382e26428d78687cab6b503b63",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -1992,7 +1992,7 @@
             "max_normal_length_error": 1.445330675142742e-07
           },
           "asset": {
-            "triangles": 1080,
+            "triangles": 1008,
             "bounds": [
               [
                 -0.1049194073677063,
@@ -2005,13 +2005,13 @@
                 0.3700000047683716
               ]
             ],
-            "normal_vectors": 1119,
+            "normal_vectors": 1047,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "b38cb84bdc4eb7e6079e0697758b892e4c22343979bcf19006afb32ad4ee762b",
-          "nonshading_geometry_sha256": "001856d4b93d35d37930221eec75163766e538bb862a15ff4af82055f63b2d45",
+          "numeric_sha256_1e8": "6668854694aa277c931499fb02425fffbba3da89e38b0858caf2219704f84903",
+          "nonshading_geometry_sha256": "ca3ddd35bfe3565a3749f1c6870b2751257981f0316dec14f860596fd8c9b996",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -2108,7 +2108,7 @@
             "max_normal_length_error": 1.2803249838100328e-07
           },
           "asset": {
-            "triangles": 1080,
+            "triangles": 1008,
             "bounds": [
               [
                 -0.17491941571235659,
@@ -2121,13 +2121,13 @@
                 0.3700000047683716
               ]
             ],
-            "normal_vectors": 1119,
+            "normal_vectors": 1047,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "2894c98d92428ddc70501d3d3178bea6b1e3ea4effa854718dd4d8007ebba78b",
-          "nonshading_geometry_sha256": "b206b0e32ea8173f055e3135eebcb42c5f1ecee5ec098b80cdd30e4174029db6",
+          "numeric_sha256_1e8": "6361a8555ba9e0f94df326595e843ade5a02cbc922d6d0591d527f6d36699adf",
+          "nonshading_geometry_sha256": "92978ecb218da9d7aa46497344bd3ae62d8111382e26428d78687cab6b503b63",
           "original_rubber": {
             "triangles": 528,
             "bounds": [
@@ -2225,7 +2225,7 @@
             "bounds": [
               [
                 -0.8936,
-                -1.025362075134168,
+                -1.011032915921288,
                 1.17
               ],
               [
@@ -2239,14 +2239,14 @@
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "3d8f720350e16694bbaf1e484f1ffed08ef108431d2578ab2ee9b448cf1fc8ab",
-          "nonshading_geometry_sha256": "2fa93add496caa326c04a6f9fe0f10614b6f6a2a208516b9a2002004fb7679c6",
+          "numeric_sha256_1e8": "e67172e9ba61feb256597f2a93680fb9fbe3ff528f74abfb9620fe68f7d1280d",
+          "nonshading_geometry_sha256": "af0c2581f1a44bbc834388ea161bb5ea04be69e5882280d4be905cd39b754c7e",
           "authored_glazing": {
             "reconstruction": "thin frame with actual unobstructed glazing apertures",
             "panes": 6,
             "a_pillar_opening_separation_metres": [
-              0.118761376,
-              0.118761376
+              0.114400192,
+              0.114400192
             ],
             "rear_pillar_opening_separation_metres": [
               0.095125394,
@@ -2259,7 +2259,7 @@
               0.05
             ],
             "roof_outer_edge_z_metres": 1.875,
-            "minimum_outward_glazing_alignment": 0.872960851,
+            "minimum_outward_glazing_alignment": 0.832263549,
             "maximum_outer_body_obstruction_metres": 0.0,
             "all_pane_perimeters_simple_closed_loops": true
           }

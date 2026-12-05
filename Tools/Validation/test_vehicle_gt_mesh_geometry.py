@@ -10,7 +10,7 @@ ASSETS=ROOT/"Assets/Resources/AarisVehicles/PremiumRoadGT"
 WORLD=ROOT/"Assets/AarisWorld/Scripts/AarisVehicleWorld.cs"
 PARTS=("body","wheel_fl","wheel_fr","wheel_rl","wheel_rr")
 BODY_MATERIALS=("AarisRoadGT_Black","AarisPaint_RoadGT","AarisRoadGT_Accent",
-    "AarisRoadGT_Glass","AarisRoadGT_Chrome","AarisRoadGT_Steel","AarisRoadGT_RedLens",
+    "AarisRoadGT_Glass","AarisRoadGT_Chrome","AarisRoadGT_RedLens",
     "AarisRoadGT_Interior","AarisRoadGT_Seat","AarisRoadGT_White","AarisRoadGT_ClearLens")
 
 
@@ -129,6 +129,21 @@ class GTMeshGeometry(unittest.TestCase):
             self.assertTrue(vertices and normals and faces)
             total+=len(faces)
         self.assertLessEqual(total,30000,"The full GT includes its four wheels")
+
+    def test_prefab_uses_mesh_material_order_for_every_renderer(self):
+        # The prefab has explicit material overrides and must follow the
+        # imported OBJ submesh order after the active material set changes.
+        prefab = (ASSETS / "AarisRoadGT.prefab").read_text()
+        blocks = re.findall(r"^  m_Materials:\n((?:  - [^\n]+\n)+)", prefab, re.M)
+        actual = [tuple(re.findall(r"guid: ([0-9a-f]{32})", block)) for block in blocks]
+
+        def guid(name):
+            source = (ASSETS / "PBRMaterials" / (name + ".mat.meta")).read_text()
+            return re.search(r"^guid: ([0-9a-f]{32})$", source, re.M).group(1)
+
+        body = tuple(guid(name) for name in mesh("body")[3])
+        wheel = tuple(guid(name) for name in mesh("wheel_fl")[3])
+        self.assertCountEqual(actual, [body, wheel, wheel, wheel, wheel])
 
     def test_triangles_and_imported_normals_are_valid(self):
         for part in PARTS:

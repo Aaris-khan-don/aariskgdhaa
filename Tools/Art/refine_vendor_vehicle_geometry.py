@@ -357,6 +357,18 @@ def body_sculpt(g,kind):
         elif n in (182,189) and size[0]>.25 and center[1]<-1.8 and .5<lo[2]<.85:
             squash_ellipsoid(v,ids,(.58,.72,.57))
             changed_parts.append("angular_headlamp")
+        elif kind in ("suv","pickup") and n==176 and hi[2]>.87 and size[1]>.95:
+            # Form a raised, flatter shoulder outside the circular tyre opening.
+            # The inner flare ring stays at the original wheel-arch radius.
+            axle=(lo[1]+hi[1])*.5
+            for i in ids:
+                x,y,z=v[i]
+                lateral=smooth((abs(x)-.71)/.14)
+                radius=math.hypot(y-axle,z-.37)
+                outer=smooth((radius-.442)/.065)
+                shoulder=smooth((abs(y-axle)-.13)/.16)*smooth((z-.53)/.17)
+                v[i]=(x+math.copysign(.013*outer*lateral,x),y,z+.042*outer*shoulder*lateral)
+            changed_parts.append("stamped_flare_shoulder")
         elif kind=="pickup" and n==576 and lo[1]>.5 and size[1]>1.8:
             # Slim the bed's soft rolled rail and establish a visible cab gap.
             for i in ids:
@@ -445,14 +457,19 @@ def wheel_sculpt(g,kind):
             midpoint=mul(add(w.v[rings[i][j]],w.v[rings[i+1][k]]),.5)
             expected=(0.,-midpoint[1],-midpoint[2]) if i==0 else (outward,0,0)
             w.face([rings[i][j],rings[i][k],rings[i+1][k],rings[i+1][j]],1,expected)
-    spoke_pairs=5 if kind=="suv" else 6
-    for j in range(spoke_pairs):
-        theta=2*math.pi*j/spoke_pairs
-        for branch in (-1,1):
+    spokes = {
+        "hatchback": (6, (-1,1), .0085, .012, .160),
+        "suv": (5, (0,), .019, .027, .065),
+        "pickup": (6, (0,), .020, .034, -.050),
+    }
+    groups, branches, root_half, tip_half, sweep = spokes[kind]
+    for j in range(groups):
+        theta=2*math.pi*j/groups
+        for branch in branches:
             points=[]
             for depth in (0.,-.014):
-                for r,half,ax,angle in [(.24*rim_radius,.0085,.022,theta),
-                                       (.95*rim_radius,.012,lip-.006,theta+branch*.105)]:
+                for r,half,ax,angle in [(.24*rim_radius,root_half,.022,theta),
+                                       (.95*rim_radius,tip_half,lip-.006,theta+sweep*(branch if branch else 1))]:
                     d=(math.sin(angle),math.cos(angle));t=(d[1],-d[0])
                     for side in (-1,1):
                         points.append(w.point((outward*(ax+depth),d[0]*r+t[0]*half*side,d[1]*r+t[1]*half*side)))
@@ -471,15 +488,22 @@ def wheel_sculpt(g,kind):
         theta=2*math.pi*j/bolts;bolt_r=hub_r*.72
         w.cylinder(outward*.045,outward*.051,.008,1,outward,6,math.sin(theta)*bolt_r,math.cos(theta)*bolt_r)
     center=w.point((-outward*width*.48,0,0));back=w.ring(-outward*width*.48,rim_radius*.91)
-    for j in range(24):w.face([center,back[j],back[(j+1)%24]],3,(-outward,0,0))
+    # Use one guarded dark swatch of the existing tyre map for the hidden
+    # barrel cap. This combines the two matte surfaces in one submission.
+    def backing_uv(index):
+        _, y, z = w.v[index]
+        return (.3828125 + .0015*y/rim_radius, .904296875 + .0015*z/rim_radius)
+    for j in range(24):
+        triangle = [center, back[j], back[(j+1)%24]]
+        w.face(triangle, 0, (-outward,0,0), [backing_uv(index) for index in triangle])
     if len(w.f)>len(faces):raise ValueError("Wheel triangle budget increased")
     if bounds(w.v)!=bounds(old):
         lo,hi=bounds(w.v);ol,oh=bounds(old)
         if max(abs(a-b) for a,b in zip(lo+hi,ol+oh))>1e-5:raise ValueError("Wheel envelope changed")
     set_geometry(g,w.v,w.f,w.uv,w.uvi,w.mat,None,crease=math.radians(44))
     return {"triangles_before":len(faces),"triangles_after":len(w.f),"rim_radius":rim_radius,
-            "dish_depth":lip-.022,"paired_spokes":spoke_pairs*2,"rubber_uv_sha256":digest(repr(rubber_uv).encode()),
-            "rubber_faces":ordered_sum(m==0 for m in materials),"material_slots":4,"caliper_baked_into_spinning_wheel":False}
+            "dish_depth":lip-.022,"spokes":groups*len(branches),"rubber_uv_sha256":digest(repr(rubber_uv).encode()),
+            "rubber_faces":ordered_sum(m==0 for m in materials),"material_slots":3,"caliper_baked_into_spinning_wheel":False}
 
 def set_geometry(g,v,f,uv,uvi,materials,old_v=None,crease=math.radians(45),preserve_uv=False):
     if not all(math.isfinite(x) for p in v for x in p):raise ValueError("Non-finite vertex")
@@ -943,6 +967,27 @@ def pressed_bumpers(mesh,vertices,islands,kind):
                 midhole=((mouth[i][0]+mouth[j][0])*.5,face_y,(mouth[i][2]+mouth[j][2])*.5)
                 mesh.quad(mouth[i],mouth[j],cavity[j],cavity[i],'dark',(-midhole[0],0,mid-midhole[2]))
             mesh.polygon(cavity,'dark',(0,sign,0))
+        elif kind in ("suv","pickup"):
+            # Recess the center between the step shoulders. The pickup plate
+            # remains on the tailgate. The SUV plate mounts in the recess.
+            width=.290 if kind=="suv" else .335
+            lower,upper=low+.042,high-.014
+            inset=outline(width,(upper-lower)*.5,.016)
+            mouth=[(x,face_y,(upper+lower)*.5+z) for x,z in inset]
+            floor=[(x,face_y-.061,z) for x,_,z in mouth]
+            for i in range(8):
+                j=(i+1)%8
+                mesh.quad(front_ring[i],front_ring[j],mouth[j],mouth[i],face,(0,1,0))
+                x=(mouth[i][0]+mouth[j][0])*.5
+                z=(mouth[i][2]+mouth[j][2])*.5
+                mesh.quad(mouth[i],mouth[j],floor[j],floor[i],"dark",(-x,0,mid-z))
+            mesh.polygon(floor,"dark",(0,1,0))
+            for side in (-1,1):
+                # The bevel and shadow at each tread break up the full-width slab.
+                x0,x1=sorted((side*(width+.038),side*(half-.067)))
+                mesh.polygon([(x0,face_y-.045,high+.003),(x1,face_y-.050,high+.003),
+                              (x1-.012,face_y-.099,high+.003),(x0+.012,face_y-.103,high+.003)],
+                             "dark",(0,0,1))
         else:mesh.polygon(front_ring,face,(0,sign,0))
         mesh.polygon(back,'dark',(0,-sign,0))
         for i in range(8):
@@ -973,7 +1018,7 @@ def pressed_bumpers(mesh,vertices,islands,kind):
             distances=[sign*vertices[i][1] for i in c['vertices']]
             near,far=min(distances),max(distances)
             if far-near<1e-6:raise ValueError('Degenerate original plate depth')
-            insert_out=sign*face_y+.002
+            insert_out=sign*face_y+(-.059 if kind=='suv' and not front else .002)
             back_out=insert_out+.003;thickness=.006
             for i in c['vertices']:
                 x,y,z=vertices[i]
@@ -994,7 +1039,7 @@ def pressed_bumpers(mesh,vertices,islands,kind):
     return removed,report
 
 
-PROPORTION_REVISION=7
+PROPORTION_REVISION=9
 BODY_WIDTH_GAIN={'hatchback':.030,'suv':.065,'pickup':.065}
 WHEEL_WIDTH_SCALE={'hatchback':1.06,'suv':1.08,'pickup':1.12}
 WHEEL_TRACK_OFFSET={'hatchback':.032,'suv':.040,'pickup':.035}
@@ -1071,6 +1116,26 @@ def finish_body_detail(g,window,kind,cabin):
     if any(p["missing_surface_segments"] for p in panel_reports.values()):
         raise ValueError("Panel seam crosses a source opening")
 
+    if kind=="hatchback":
+        mouldings=[part for part in islands if len(part["faces"])==140
+                   and part["hi"][1]-part["lo"][1]>1.45 and .49<part["lo"][2]<.53
+                   and part["hi"][2]<.59]
+        if len(mouldings)!=2:
+            raise ValueError("Expected the two original door mouldings")
+        for part in mouldings:
+            remove.update(part["faces"])
+        for side in (-1,1):
+            panel_reports["rocker_reveal_%s" % side]=panel_ribbon(
+                detail,surface,0,[(-.67,.451),(.41,.451),(.80,.468)],side,width=.010,step=.20)
+
+    if kind=="pickup":
+        # Each dark reveal stops against its own side of the real 28 mm gap.
+        for side in (-1,1):
+            for edge in (.545,.585):
+                panel_reports["cab_bed_trim_%s_%s" % (side,edge)]=panel_ribbon(
+                    detail,surface,0,[(edge,.472),(edge,.755),(edge,1.035)],
+                    side,width=.010,step=.14)
+
     # Mirror lower cases and narrow B-pillars are mechanical dark trim. Their
     # existing positions and exterior top-cap paint UVs remain untouched.
     recolor={};mirror_faces=0;pillar_faces=0
@@ -1082,6 +1147,17 @@ def finish_body_detail(g,window,kind,cabin):
                 a,b,d=[vertices[i] for i in faces[fi]];normal=unit(cross(sub(b,a),sub(d,a)))
                 if normal[1]>.5 and normal[2]<.5:recolor[fi]="lens";mirror_faces+=1
                 elif normal[2]<.15:recolor[fi]="dark";mirror_faces+=1
+    if kind in ("suv","pickup"):
+        min_outer_x = .75 if kind=="suv" else .79
+        for island in islands:
+            lo,hi=island["lo"],island["hi"]
+            if len(island["faces"])!=176 or hi[2]<.87 or hi[1]-lo[1]<.95:
+                continue
+            axle=(lo[1]+hi[1])*.5
+            for fi in island["faces"]:
+                pts=[vertices[index] for index in faces[fi]]
+                if all(abs(x)>min_outer_x and math.hypot(y-axle,z-.37)<.48 for x,y,z in pts):
+                    recolor[fi]="dark"
     low,high,sill,top={"hatchback":(.27,.33,1.00,1.46),"suv":(.185,.255,1.20,1.72),"pickup":(.155,.205,1.18,1.56)}[kind]
     for fi in range(len(faces)):
         pts=[vertices[i] for i in faces[fi]]
@@ -1412,7 +1488,7 @@ PAINT_SWATCHES={
 }
 CABIN_DESIGNS={
  'hatchback':dict(base_z=.773,belt_z=.985,belt_half=.74,roof_half=.67,roof_edge=1.525,roof_top=1.555,
-  front_base=-.88,front_roof=-.08,rear_base=1.82,rear_roof=1.37,side_top=1.475,
+  front_base=-.88,front_roof=.010,rear_base=1.82,rear_roof=1.37,side_top=1.475,
   a_offset=.135,rear_offset=.120,front_glass_bottom=.955,rear_glass_bottom=1.005,
   front_margin=.045,rear_margin=.045,posts=((.300,.060),(1.120,.055))),
  'suv':dict(base_z=.9437,belt_z=1.165,belt_half=.79,roof_half=.72,roof_edge=1.79,roof_top=1.83,
@@ -1420,7 +1496,7 @@ CABIN_DESIGNS={
   a_offset=.125,rear_offset=.100,front_glass_bottom=1.125,rear_glass_bottom=1.190,
   front_margin=.045,rear_margin=.045,posts=((.220,.065),(1.160,.060))),
  'pickup':dict(base_z=1.0365,belt_z=1.205,belt_half=.83,roof_half=.765,roof_edge=1.875,roof_top=1.905,
-  front_base=-1.10,front_roof=-.64,rear_base=.54,rear_roof=.50,side_top=1.825,
+  front_base=-1.10,front_roof=-.550,rear_base=.54,rear_roof=.50,side_top=1.825,
   a_offset=.125,rear_offset=.080,front_glass_bottom=1.170,rear_glass_bottom=1.250,
   front_margin=.045,rear_margin=.055,posts=((.180,.050),)),
 }
@@ -1560,6 +1636,20 @@ class CabinRebuild:
         roof_center=(0.,(d['front_roof']+d['rear_roof'])*.5,top-.01)
         for a,b in zip(boundary,boundary[1:]+boundary[:1]):
             self.body.quad(a,b,sub(b,(0.,0.,.020)),sub(a,(0.,0.,.020)),'paint',sub(mul(add(a,b),.5),roof_center))
+        if kind=="hatchback":
+            # A shallow trailing spoiler with a small chamfer on the tips.
+            # It uses the same body atlas and sits above the hatch glass.
+            z=top-.013
+            leading=rear(z)-.028
+            outline=[(-.610,leading,z),(.610,leading,z),(.625,leading+.080,z+.005),
+                     (.587,leading+.125,z+.005),(-.587,leading+.125,z+.005),(-.625,leading+.080,z+.005)]
+            bottom=[sub(point,(0,0,.021)) for point in outline]
+            self.body.polygon(outline,"dark",(0,0,1))
+            self.body.polygon(bottom,"dark",(0,0,-1))
+            for i,a in enumerate(outline):
+                j=(i+1)%len(outline)
+                b=outline[j]
+                self.body.quad(a,b,bottom[j],bottom[i],"dark",(b[1]-a[1],a[0]-b[0],0))
         self.report={'method':'explicit thin frame and glazing reconstruction in existing mesh nodes',
           'roof_outer_height_metres':top,'roof_edge_height_metres':edge,'roof_half_width_metres':d['roof_half'],
           'side_head_rail_height_metres':edge-upper,'sheet_return_depth_metres':.018,

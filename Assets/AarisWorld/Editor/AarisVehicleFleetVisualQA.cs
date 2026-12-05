@@ -746,8 +746,8 @@ namespace Aaris.MapReview.Editor
             Material material = view == 0 ? Get(motor, "headlampOn") as Material :
                 view == 1 ? Get(motor, "brakeLamp") as Material : renderer.sharedMaterial;
             Need(material != null && material.shader != null && material.shader.isSupported, "Unsupported active lamp material: " + field);
-            if (view == 0 && s.id == "GT")
-            { WriteAuthoredHeadlamps(root, s, motor, renderer, material, b, size); return; }
+            if (view < 2 && s.id == "GT")
+            { WriteAuthoredHeadlamps(root, s, motor, renderer, material, b, size, view); return; }
             Material[] originalMaterials = renderer.sharedMaterials;
             bool originalEnabled = renderer.enabled, originalForcedOff = renderer.forceRenderingOff;
             string previousDiagnostic = diagnosticMaterial;
@@ -782,15 +782,17 @@ namespace Aaris.MapReview.Editor
             }
         }
         static void WriteAuthoredHeadlamps(GameObject root, Subject s, AarisVehicleMotor motor,
-            Renderer generic, Material active, Bounds bounds, float size)
+            Renderer generic, Material active, Bounds bounds, float size, int view)
         {
+            bool braking = view == 1;
             var authored = Get(motor, "authoredHeadlampRenderer") as Renderer;
             var cached = Get(motor, "authoredHeadlampMaterials") as Material[];
-            var originalLens = Get(motor, "authoredHeadlampOriginal") as Material;
-            int slot = (int)Get(motor, "authoredHeadlampSlot");
+            var originalLens = Get(motor, braking ? "authoredBrakeLampOriginal" : "authoredHeadlampOriginal") as Material;
+            int slot = (int)Get(motor, braking ? "authoredBrakeLampSlot" : "authoredHeadlampSlot");
+            string expectedLens = braking ? "AarisRoadGT_RedLens" : "AarisRoadGT_ClearLens";
             Need(Visible(authored) && authored != generic && originalLens != null &&
-                originalLens.name == "AarisRoadGT_ClearLens" && cached != null &&
-                slot >= 0 && slot < cached.Length, "GT active-front requires its verified authored ClearLens binding");
+                originalLens.name == expectedLens && cached != null &&
+                slot >= 0 && slot < cached.Length, "GT active optics require the verified authored lens binding");
             Material[] originalCached = (Material[])cached.Clone(), originalActual = authored.sharedMaterials;
             Material[] originalGeneric = generic.sharedMaterials;
             Need(originalActual.Length == cached.Length, "GT authored headlamp slot layout mismatch");
@@ -810,17 +812,34 @@ namespace Aaris.MapReview.Editor
             {
                 // Exercise the actual production slot swap, retaining the original
                 // curved mesh. This is forced cosmetic layout, not driving state.
-                Call(motor, "SetHeadlampSurface", true);
+                if (braking) Call(motor, "SetBrakeLampSurface", true);
+                else Call(motor, "SetHeadlampSurface", true);
                 Material[] actual = authored.sharedMaterials;
                 Need(actual.Length == originalActual.Length && actual[slot] == active &&
-                    cached[slot] == active && !generic.enabled, "GT active-front did not select the authored lens surface");
+                    cached[slot] == active && !generic.enabled, "GT active light did not select the authored lens surface");
                 for (int i = 0; i < actual.Length; i++)
                     if (i != slot) Need(actual[i] == originalActual[i], "GT headlamp swap changed another material slot");
                 CheckPaintOverrides(authored, originalActual, paintColors, paintEmpty);
                 diagnosticMaterial = active.name + " | " + active.shader.name;
                 diagnosticSurface = "Authored renderer " + authored.name + ", slot " + slot +
-                    ", source AarisRoadGT_ClearLens; indexed paint overrides preserved";
-                WriteShot(root, s, ActiveViewNames[0], bounds.center, new Vector3(0f, .12f, 1f), size * 1.25f);
+                    ", source " + expectedLens + "; indexed paint overrides preserved";
+                WriteShot(root, s, ActiveViewNames[view], bounds.center, new Vector3(0f, .12f, braking ? -1f : 1f), size * 1.25f);
+                if (braking)
+                {
+                    int frontSlot = (int)Get(motor, "authoredHeadlampSlot");
+                    Material activeFront = Get(motor, "headlampOn") as Material;
+                    Call(motor, "SetHeadlampSurface", true);
+                    Material[] both = authored.sharedMaterials;
+                    Need(both[slot] == active && both[frontSlot] == activeFront,
+                        "GT front and brake lenses must remain active together");
+                    Call(motor, "SetHeadlampSurface", false);
+                    Need(authored.sharedMaterials[slot] == active &&
+                        authored.sharedMaterials[frontSlot] == originalActual[frontSlot],
+                        "GT headlamp restoration changed the active brake lens");
+                    Call(motor, "SetBrakeLampSurface", false);
+                    Need(authored.sharedMaterials[slot] == originalLens,
+                        "GT brake restoration failed to select the parked lens");
+                }
             }
             finally
             {

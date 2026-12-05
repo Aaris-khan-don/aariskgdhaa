@@ -158,7 +158,7 @@ class RealMetreVehicleFit(unittest.TestCase):
             "private void FallBackToVerifiedModel(", 1)[0]
         gt_paint = tint.split('case "GT":', 1)[1].split("break;", 1)[0]
         gt_coat = float(re.search(r"coat = ([0-9.]+)f;", gt_paint)[1])
-        self.assertAlmostEqual(gt_coat, .60, places=5)
+        self.assertAlmostEqual(gt_coat, .51, places=5)
         self.assertIn("if (!automotive && (!separatePaint || bodyAtlas || civilianPaint)) continue;", tint)
         self.assertIn('block.SetColor(automotive ? "_AarisPaintColor" : "_BaseColor",', tint)
         self.assertIn("renderer.SetPropertyBlock(block, slot)", tint)
