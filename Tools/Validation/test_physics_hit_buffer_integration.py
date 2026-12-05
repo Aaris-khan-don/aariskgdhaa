@@ -28,13 +28,20 @@ class PhysicsScratchIntegration(unittest.TestCase):
         self.assertIn('Mathf.Max(0f, hit.distance - 0.2f)', drop)
 
     def test_small_scenes_keep_original_initial_sizes(self):
-        expected = {'AarisEquippedGun.cs': [('rayHits', 48)],
-                    'AarisCharacterVisual.cs': [('ankleSupportHits', 12)],
+        expected = {'AarisCharacterVisual.cs': [('ankleSupportHits', 12)],
                     'AarisOfflineDrop.cs': [('groundHits', 72), ('cameraHits', 64)]}
         for name, buffers in expected.items():
             code = (SCRIPTS / name).read_text()
             for field, size in buffers:
                 self.assertIn(f'private RaycastHit[] {field} = new RaycastHit[{size}];', code)
+
+    def test_combat_queries_prewarm_full_retained_capacity(self):
+        # Shot and first casing-contact queries must not grow scratch storage
+        # during combat; unrelated consumers retain their smaller initial sizes.
+        gun = (SCRIPTS / 'AarisEquippedGun.cs').read_text()
+        self.assertIn('private RaycastHit[] rayHits = new RaycastHit[256];', gun)
+        self.assertIn('private static RaycastHit[] casingGroundHits = new RaycastHit[256];', gun)
+        self.assertIn('Physics.DefaultRaycastLayers, ref casingGroundHits, 256,', gun)
 
     def test_no_global_pool_gameplay_shortcut_or_forced_collection(self):
         helper = (SCRIPTS / 'AarisPhysicsHitBuffer.cs').read_text()

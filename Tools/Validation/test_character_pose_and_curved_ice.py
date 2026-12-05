@@ -705,7 +705,19 @@ print('PASS: grounded prone, jump impact, dynamic balance, jog-footfall sync, ba
 # Camera eye transition must use the same bounded elapsed time as the
 # sole movement motor. The former 50 ms cap made 10/20 FPS crouch and prone
 # camera changes lag substantially behind their collision capsule and pose.
-assert 'Mathf.Infinity, Mathf.Clamp(Time.deltaTime, 0f, 0.15f));' in motor
+# The shared local delta also prevents a paused/zero-delta SmoothDamp from
+# poisoning its spring velocity; explicit instant handoffs may still snap.
+place_camera = motor.split('private void PlaceCamera(bool instant)', 1)[1].split(
+    'private void LateUpdate()', 1)[0]
+camera_delta = 'float recoilDt = Mathf.Clamp(Time.deltaTime, 0f, 0.15f);'
+camera_pause_guard = 'if (!instant && (Time.timeScale <= 0f || recoilDt <= 0f)) return;'
+assert camera_delta in place_camera
+assert camera_pause_guard in place_camera
+eye_blend_start = place_camera.index('smoothedEyeHeight = Mathf.SmoothDamp(')
+assert place_camera.index(camera_delta) < place_camera.index(camera_pause_guard) < eye_blend_start
+assert 'Mathf.Infinity, recoilDt);' in place_camera[
+    eye_blend_start:place_camera.index('Vector3 pivot =')]
+assert '0.07f, Mathf.Infinity, recoilDt);' in place_camera
 assert 'Mathf.Infinity, Mathf.Min(Time.deltaTime, 0.05f));' not in motor
 for fps in (10, 20, 30, 60, 120):
     frames = round(0.3 * fps)
