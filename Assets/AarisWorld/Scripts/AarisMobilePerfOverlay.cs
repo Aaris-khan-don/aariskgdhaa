@@ -43,7 +43,7 @@ namespace Aaris.MapReview
         private struct HitchSample
         {
             internal int sample, activity, streamingWork;
-            internal long gcBytes;
+            internal long gcBytes, draws, setPasses;
             internal float durationMs;
         }
         private int hitchCount;
@@ -254,9 +254,9 @@ namespace Aaris.MapReview
             if (ms > 1000f / 30f) captureStalls++;
             if (ms >= 100f) captureLongStalls++;
 
-            ObserveCount(drawsRecorder, ref drawTotal, ref drawCount);
+            long draws = ObserveCount(drawsRecorder, ref drawTotal, ref drawCount);
             ObserveCount(batchesRecorder, ref batchTotal, ref batchCount);
-            ObserveCount(setPassRecorder, ref setPassTotal, ref setPassCount);
+            long setPasses = ObserveCount(setPassRecorder, ref setPassTotal, ref setPassCount);
             long gcBytes = ReadGcAllocatedBytes(gcAllocRecorder);
             if (gcBytes >= 0)
             {
@@ -271,19 +271,22 @@ namespace Aaris.MapReview
                     sample = captureFrames,
                     durationMs = ms,
                     gcBytes = gcBytes,
+                    draws = draws,
+                    setPasses = setPasses,
                     activity = (int)AarisMobileStreamingFrameGate.PreviousFrameActivity,
                     streamingWork = AarisMobileStreamingFrameGate.PreviousFrameWorkMask
                 };
             }
         }
 
-        private static void ObserveCount(ProfilerRecorder recorder, ref double total, ref int count)
+        private static long ObserveCount(ProfilerRecorder recorder, ref double total, ref int count)
         {
-            if (!recorder.Valid || recorder.Count == 0) return;
+            if (!recorder.Valid || recorder.Count == 0) return -1;
             long value = recorder.LastValue;
-            if (value < 0) return;
+            if (value < 0) return -1;
             total += value;
             count++;
+            return value;
         }
 
         private string CapturePercentile(double fraction)
@@ -380,10 +383,12 @@ namespace Aaris.MapReview
             {
                 HitchSample hitch = hitches[i % HitchCapacity];
                 report.AppendFormat(CultureInfo.InvariantCulture,
-                    "\nFrame {0}, {1:F2} ms, GC {2} B, signals {3}, streaming mask {4:X}",
+                    "\nFrame {0}, {1:F2} ms, GC {2} B, signals {3}, streaming mask {4:X}, draws {5}, SetPass {6}",
                     hitch.sample, hitch.durationMs,
                     hitch.gcBytes >= 0 ? hitch.gcBytes.ToString(CultureInfo.InvariantCulture) : "n/a",
-                    (AarisMobileStreamingFrameGate.FrameActivity)hitch.activity, hitch.streamingWork);
+                    (AarisMobileStreamingFrameGate.FrameActivity)hitch.activity, hitch.streamingWork,
+                    hitch.draws >= 0 ? hitch.draws.ToString(CultureInfo.InvariantCulture) : "n/a",
+                    hitch.setPasses >= 0 ? hitch.setPasses.ToString(CultureInfo.InvariantCulture) : "n/a");
             }
             captureReport = report.ToString();
         }

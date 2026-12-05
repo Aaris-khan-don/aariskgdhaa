@@ -84,7 +84,11 @@ namespace Aaris.MapReview
             {
                 var sourcePositions = originalFace.vertices;
                 var sourceUV = originalFace.uv;
-                if (!CaptureSkinPose(skin, originalFace, sourcePositions,
+                var sourceNormals = originalFace.normals;
+                var weights = originalFace.boneWeights;
+                var binds = originalFace.bindposes;
+                var bones = skin.bones;
+                if (!CaptureSkinPose(skin, sourcePositions, sourceNormals, weights, binds, bones,
                     out Vector3[] posed, out Vector3[] posedNormals, out string poseError))
                 {
 #if UNITY_EDITOR
@@ -116,7 +120,7 @@ namespace Aaris.MapReview
 
                 // Correct only the known head, preserving the authored original
                 // asset and its animation bind poses. All work happens once.
-                tailoredFace = BuildFace(frame);
+                tailoredFace = BuildFace(frame, sourcePositions, sourceNormals, weights, binds, bones);
                 if (tailoredFace == null)
                 {
 #if UNITY_EDITOR
@@ -154,14 +158,11 @@ namespace Aaris.MapReview
             }
         }
 
-        static bool CaptureSkinPose(SkinnedMeshRenderer skin, Mesh mesh, Vector3[] source,
+        static bool CaptureSkinPose(SkinnedMeshRenderer skin, Vector3[] source,
+            Vector3[] sourceNormals, BoneWeight[] weights, Matrix4x4[] binds, Transform[] bones,
             out Vector3[] positions, out Vector3[] normals, out string reason)
         {
             positions = null; normals = null; reason = null;
-            var sourceNormals = mesh.normals;
-            var weights = mesh.boneWeights;
-            var binds = mesh.bindposes;
-            var bones = skin.bones;
             if (weights.Length != source.Length || sourceNormals.Length != source.Length ||
                 binds.Length != bones.Length || bones.Length == 0)
             { reason = "skin snapshot attribute or bind-pose lengths disagree"; return false; }
@@ -314,7 +315,7 @@ namespace Aaris.MapReview
                 if (weld.TryGetValue(key, out int other)) Union(parent, i, other);
                 else weld.Add(key, i);
             }
-            int[] triangles = f.Skin.sharedMesh.triangles;
+            int[] triangles = f.SourceTriangles;
             for (int i = 0; i < triangles.Length; i += 3)
             {
                 int a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
@@ -350,19 +351,18 @@ namespace Aaris.MapReview
             public float Angle;
         }
 
-        Mesh BuildFace(FaceFrame frame)
+        Mesh BuildFace(FaceFrame frame, Vector3[] sourceVertices, Vector3[] sourceNormals,
+            BoneWeight[] sourceWeights, Matrix4x4[] binds, Transform[] bones)
         {
             var original = frame.Skin.sharedMesh;
-            var bones = frame.Skin.bones;
             int headIndex = Array.IndexOf(bones, head);
-            if (headIndex < 0 || original.bindposes.Length != bones.Length) return null;
-            var headBind = bones[headIndex].localToWorldMatrix * original.bindposes[headIndex];
+            if (headIndex < 0 || binds.Length != bones.Length) return null;
+            var headBind = bones[headIndex].localToWorldMatrix * binds[headIndex];
             var inverseHeadBind = headBind.inverse;
-            var sourceVertices = original.vertices;
             var vertices = new List<Vector3>(sourceVertices);
-            var normals = new List<Vector3>(original.normals);
-            var uv = new List<Vector2>(original.uv);
-            var weights = new List<BoneWeight>(original.boneWeights);
+            var normals = new List<Vector3>(sourceNormals);
+            var uv = new List<Vector2>(frame.UV);
+            var weights = new List<BoneWeight>(sourceWeights);
             var all = new List<int>[original.subMeshCount];
             var weld = new Dictionary<Vector3Int, int>();
             var welded = new int[sourceVertices.Length];
@@ -373,7 +373,7 @@ namespace Aaris.MapReview
                 if (!weld.TryGetValue(key, out int representative)) { representative = i; weld.Add(key, i); }
                 welded[i] = representative;
             }
-            var edges = new Dictionary<ulong, Edge>();
+            var edges = new Dictionary<Vector2Int, Edge>();
             int eyeSubmesh = 0, removed = 0;
             for (int s = 0; s < all.Length; s++)
             {
@@ -414,24 +414,26 @@ namespace Aaris.MapReview
             return mesh;
         }
 
-        static void AddEdge(Dictionary<ulong, Edge> edges, int a, int b)
+        static void AddEdge(Dictionary<Vector2Int, Edge> edges, int a, int b)
         {
             if (a == b) return;
             if (a > b) { int t = a; a = b; b = t; }
-            ulong key = ((ulong)(uint)a << 32) | (uint)b;
+            // Nearby vertex indices frequently collide under the XOR hash of packed UInt64s.
+            var key = new Vector2Int(a, b);
             if (edges.TryGetValue(key, out Edge edge)) { edge.Count++; edges[key] = edge; }
             else edges.Add(key, new Edge(a, b));
         }
 
-        static List<RimVertex> FindEyeRim(FaceFrame f, Dictionary<ulong, Edge> edges, Vector3 eye)
+        static List<RimVertex> FindEyeRim(FaceFrame f, Dictionary<Vector2Int, Edge> edges, Vector3 eye)
         {
             var ids = new HashSet<int>();
             foreach (var pair in edges)
             {
                 Edge e = pair.Value;
                 if (e.Count != 1) continue;
-                foreach (int index in new[] { e.A, e.B })
+                for (int endpoint = 0; endpoint < 2; endpoint++)
                 {
+                    int index = endpoint == 0 ? e.A : e.B;
                     Vector3 p = f.Metric[index] - eye;
                     if (f.Surface[index] && Mathf.Abs(p.x) < .030f && Mathf.Abs(p.y) < .023f &&
                         p.z > -.019f && p.z < .070f) ids.Add(index);
@@ -676,42 +678,43 @@ namespace Aaris.MapReview
             { indices.Add(a); indices.Add(b); indices.Add(c); return; }
             // The audited scalp is rigidly bound to Head. An unfamiliar mesh
             // must keep its original skin rather than alter mixed neck weights.
-            foreach (int index in new[] { a, b, c })
-                if (weights[index].boneIndex0 != headIndex || weights[index].weight0 < .9999f)
-                { indices.Add(a); indices.Add(b); indices.Add(c); return; }
+            bool HeadBound(BoneWeight weight) => weight.boneIndex0 == headIndex && weight.weight0 >= .9999f;
+            if (!HeadBound(weights[a]) || !HeadBound(weights[b]) || !HeadBound(weights[c]))
+            { indices.Add(a); indices.Add(b); indices.Add(c); return; }
             if (da > 0f && db > 0f && dc > 0f) return;
-            var polygon = new PreservedSkinVertex[] {
+            Span<PreservedSkinVertex> polygon = stackalloc PreservedSkinVertex[3] {
                 new PreservedSkinVertex { Index = a, P = vertices[a], N = normals[a], UV = uv[a] },
                 new PreservedSkinVertex { Index = b, P = vertices[b], N = normals[b], UV = uv[b] },
                 new PreservedSkinVertex { Index = c, P = vertices[c], N = normals[c], UV = uv[c] }
             };
-            var clipped = new List<PreservedSkinVertex>(4);
+            Span<PreservedSkinVertex> clipped = stackalloc PreservedSkinVertex[4];
+            int clippedCount = 0;
             for (int i = 0; i < 3; i++)
             {
                 PreservedSkinVertex p = polygon[i], q = polygon[(i + 1) % 3];
                 float dp = p.UV.y - ScalpHairline(p.UV) - underlapUV;
                 float dq = q.UV.y - ScalpHairline(q.UV) - underlapUV;
                 bool insideP = dp <= 0f, insideQ = dq <= 0f;
-                if (insideP) clipped.Add(p);
+                if (insideP) clipped[clippedCount++] = p;
                 if (insideP != insideQ)
                 {
                     float t = dp / (dp - dq);
-                    clipped.Add(new PreservedSkinVertex { Index = -1,
+                    clipped[clippedCount++] = new PreservedSkinVertex { Index = -1,
                         P = Vector3.Lerp(p.P, q.P, t), N = Vector3.Lerp(p.N, q.N, t).normalized,
-                        UV = Vector2.Lerp(p.UV, q.UV, t) });
+                        UV = Vector2.Lerp(p.UV, q.UV, t) };
                 }
             }
-            if (clipped.Count < 3) return;
-            var polygonIndices = new int[clipped.Count];
+            if (clippedCount < 3) return;
+            Span<int> polygonIndices = stackalloc int[4];
             BoneWeight headWeight = new BoneWeight { boneIndex0 = headIndex, weight0 = 1f };
-            for (int i = 0; i < clipped.Count; i++)
+            for (int i = 0; i < clippedCount; i++)
             {
                 PreservedSkinVertex vertex = clipped[i];
                 if (vertex.Index >= 0) { polygonIndices[i] = vertex.Index; continue; }
                 polygonIndices[i] = vertices.Count;
                 vertices.Add(vertex.P); normals.Add(vertex.N); uv.Add(vertex.UV); weights.Add(headWeight);
             }
-            for (int i = 1; i < polygonIndices.Length - 1; i++)
+            for (int i = 1; i < clippedCount - 1; i++)
             { indices.Add(polygonIndices[0]); indices.Add(polygonIndices[i]); indices.Add(polygonIndices[i + 1]); }
         }
 
@@ -721,15 +724,9 @@ namespace Aaris.MapReview
             // Copy the actual scalp surface, clipped along its photographed
             // hairline. The opaque shell covers the old painted striped scalp
             // without placing a generic sphere above the existing skull.
-            for (int sub = 0; sub < originalFace.subMeshCount; sub++)
-            {
-                int[] triangles = originalFace.GetTriangles(sub);
-                for (int i = 0; i < triangles.Length; i += 3)
-                {
-                    int a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
-                    hair.ScalpTriangle(a, b, c);
-                }
-            }
+            int[] triangles = f.SourceTriangles;
+            for (int i = 0; i < triangles.Length; i += 3)
+                hair.ScalpTriangle(triangles[i], triangles[i + 1], triangles[i + 2]);
             // Every narrow clump follows the same projected comb field.
             // There is no second, opposing family of broad forelock straps.
             float[] levels = { .10f, .48f, 1.10f, 2.50f };
@@ -766,7 +763,17 @@ namespace Aaris.MapReview
             // divide directions into 48 sectors. A triangle belongs to every
             // sector whose three bounding half-spaces it may intersect.
             const int SectorCount = 48;
-            readonly List<Vector3Int>[] scalpSectors = new List<Vector3Int>[SectorCount];
+            readonly List<int>[] scalpSectors = new List<int>[SectorCount];
+            readonly List<ScalpRayTriangle> scalpTriangles = new List<ScalpRayTriangle>();
+
+            // All clump rays start at skullCentre. Compute the direction-independent
+            // parts of the ray/triangle test once for each source triangle.
+            struct ScalpRayTriangle
+            {
+                internal Vector3Int indices;
+                internal Vector3 edge1, edge2, fromVertex, cross;
+                internal float distanceNumerator;
+            }
             readonly List<ScalpVertex> clipInput = new List<ScalpVertex>(3);
             readonly List<ScalpVertex> clipOutput = new List<ScalpVertex>(4);
             readonly List<Vector3> points = new List<Vector3>(9);
@@ -794,6 +801,14 @@ namespace Aaris.MapReview
             {
                 Vector3 pa = f.Metric[a] - skullCentre, pb = f.Metric[b] - skullCentre,
                     pc = f.Metric[c] - skullCentre;
+                Vector3 edge1 = f.Metric[b] - f.Metric[a], edge2 = f.Metric[c] - f.Metric[a];
+                Vector3 fromVertex = skullCentre - f.Metric[a];
+                Vector3 cross = Vector3.Cross(fromVertex, edge1);
+                int triangleIndex = scalpTriangles.Count;
+                scalpTriangles.Add(new ScalpRayTriangle {
+                    indices = new Vector3Int(a, b, c), edge1 = edge1, edge2 = edge2,
+                    fromVertex = fromVertex, cross = cross, distanceNumerator = Vector3.Dot(edge2, cross)
+                });
                 for (int signs = 0; signs < 8; signs++)
                 {
                     var sign = new Vector3((signs & 1) == 0 ? 1f : -1f,
@@ -809,8 +824,8 @@ namespace Aaris.MapReview
                         if (OutsidePlane(p[first] - p[second], q[first] - q[second], r[first] - r[second]) ||
                             OutsidePlane(p[second] - p[third], q[second] - q[third], r[second] - r[third])) continue;
                         int sector = signs * 6 + order;
-                        if (scalpSectors[sector] == null) scalpSectors[sector] = new List<Vector3Int>();
-                        scalpSectors[sector].Add(new Vector3Int(a, b, c));
+                        if (scalpSectors[sector] == null) scalpSectors[sector] = new List<int>();
+                        scalpSectors[sector].Add(triangleIndex);
                     }
                 }
             }
@@ -925,21 +940,19 @@ namespace Aaris.MapReview
                 int count = candidates == null ? 0 : candidates.Count;
                 for (int i = 0; i < count; i++)
                 {
-                    Vector3Int triangle = candidates[i];
-                    Vector3 a = f.Metric[triangle.x], b = f.Metric[triangle.y], c = f.Metric[triangle.z];
-                    Vector3 e1 = b - a, e2 = c - a, h = Vector3.Cross(direction, e2);
-                    float det = Vector3.Dot(e1, h);
+                    ScalpRayTriangle fit = scalpTriangles[candidates[i]];
+                    Vector3 h = Vector3.Cross(direction, fit.edge2);
+                    float det = Vector3.Dot(fit.edge1, h);
                     if (Mathf.Abs(det) < 1e-8f) continue;
                     float inverse = 1f / det;
-                    Vector3 s = skullCentre - a;
-                    float u = inverse * Vector3.Dot(s, h);
+                    float u = inverse * Vector3.Dot(fit.fromVertex, h);
                     if (u < 0 || u > 1) continue;
-                    Vector3 q = Vector3.Cross(s, e1);
-                    float v = inverse * Vector3.Dot(direction, q);
+                    float v = inverse * Vector3.Dot(direction, fit.cross);
                     if (v < 0 || u + v > 1) continue;
-                    float t = inverse * Vector3.Dot(e2, q);
+                    float t = inverse * fit.distanceNumerator;
                     if (t < .002f || t >= best) continue;
                     best = t; answer = skullCentre + direction * t;
+                    Vector3Int triangle = fit.indices;
                     foundUV = f.UV[triangle.x] * (1f - u - v) + f.UV[triangle.y] * u + f.UV[triangle.z] * v;
                     foundNormal = (scalpNormals[triangle.x] * (1f - u - v) + scalpNormals[triangle.y] * u +
                         scalpNormals[triangle.z] * v).normalized;

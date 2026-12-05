@@ -34,6 +34,7 @@ namespace Aaris.MapReview
         // either timer independently, particularly after pause or a backend reset.
         private const int TimingLifetimeFrames = 45;
         private static int lastCpuTimingFrame, lastGpuTimingFrame;
+        private static ulong lastFrameStartTimestamp;
         private static readonly float[] initialCostMs =
             { 1.0f, 1.35f, 1.35f, 0.55f, 0.50f, 1.20f, 1.8f, 0.55f, 0.65f, 0.50f };
         private static readonly float[] typicalCostMs = new float[(int)Work.Count];
@@ -87,8 +88,12 @@ namespace Aaris.MapReview
             }
         }
 
-        internal static void ObserveFrameTiming(double cpuMs, double gpuMs)
+        internal static bool ObserveFrameTiming(double cpuMs, double gpuMs, ulong frameStartTimestamp = 0)
         {
+            // GetLatestTimings may still point at the last completed capture.
+            // An unavailable timestamp cannot identify a duplicate.
+            if (frameStartTimestamp != 0 && frameStartTimestamp == lastFrameStartTimestamp) return false;
+            lastFrameStartTimestamp = frameStartTimestamp;
             if (cpuMs > 0d && cpuMs < 180d)
             {
                 recentCpuMs = SmoothTiming(recentCpuMs, (float)cpuMs);
@@ -99,6 +104,7 @@ namespace Aaris.MapReview
                 recentGpuMs = SmoothTiming(recentGpuMs, (float)gpuMs);
                 lastGpuTimingFrame = Time.frameCount;
             }
+            return true;
         }
 
         private static float SmoothTiming(float previous, float observed)
@@ -608,6 +614,7 @@ namespace Aaris.MapReview
             currentWorkMask = priorWorkMask = 0;
             recentCpuMs = recentGpuMs = 0f;
             lastCpuTimingFrame = lastGpuTimingFrame = 0;
+            lastFrameStartTimestamp = 0;
             System.Array.Clear(typicalCostMs, 0, typicalCostMs.Length);
             System.Array.Clear(tailCostMs, 0, tailCostMs.Length);
             lastThermalModelAdmissionFrame = -1;

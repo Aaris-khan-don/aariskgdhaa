@@ -790,6 +790,18 @@ internal static class AdditiveChunkStreamingTests
             supplies.CandidateAt(0) == 2,
             "teleport discards the previous supply candidate set");
 
+        var dense = new AarisChunkSpatialIndex(64, 64d);
+        for (int i = 63; i >= 0; i--)
+            dense.Add(i, i % 2 == 0 ? 0f : 256f, 0f, 4f, 4f);
+        for (int side = 0; side < 2; side++)
+        {
+            int hits = dense.Query(side * 256f, 0f, 16f, preserveSourceOrder: true);
+            Check(hits == 32, "Dense ordered query must deduplicate multi-bucket records");
+            for (int i = 0; i < hits; i++)
+                Check(dense.CandidateAt(i) == i * 2 + side,
+                    "Dense ordered query must discard old tags and retain source order");
+        }
+
         // A 512-cell empty world used to scan every state on every poll.
         // Residency reconciliation must be independent of unloaded cell count.
         ResetScene();

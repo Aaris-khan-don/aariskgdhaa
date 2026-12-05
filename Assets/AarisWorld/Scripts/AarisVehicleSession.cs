@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -30,8 +31,8 @@ namespace Aaris.MapReview
         private AarisVehicleMotor car;
         private Camera followCamera;
         private Transform originalParent;
-        private Renderer[] playerRenderers;
-        private bool[] wasRendererEnabled;
+        private readonly List<Renderer> playerRenderers = new List<Renderer>();
+        private readonly List<bool> wasRendererEnabled = new List<bool>();
         private Canvas[] footCanvases;
         private GraphicRaycaster[] footRaycasters;
         private bool[] previousFootCanvasEnabled;
@@ -247,11 +248,13 @@ namespace Aaris.MapReview
             capsule.enabled = false;
             if (characterVisual == null) characterVisual = GetComponent<AarisCharacterVisual>();
             if (characterVisual != null) characterVisual.SetPresentationPaused(true);
-            playerRenderers = GetComponentsInChildren<Renderer>(true);
-            wasRendererEnabled = new bool[playerRenderers.Length];
-            for (int i = 0; i < playerRenderers.Length; i++)
+            GetComponentsInChildren(true, playerRenderers);
+            wasRendererEnabled.Clear();
+            if (wasRendererEnabled.Capacity < playerRenderers.Count)
+                wasRendererEnabled.Capacity = playerRenderers.Count;
+            for (int i = 0; i < playerRenderers.Count; i++)
             {
-                wasRendererEnabled[i] = playerRenderers[i].enabled;
+                wasRendererEnabled.Add(playerRenderers[i].enabled);
                 playerRenderers[i].enabled = false;
             }
             transform.SetParent(car.transform, false);
@@ -494,12 +497,12 @@ namespace Aaris.MapReview
             transform.SetParent(originalParent, true);
             transform.SetPositionAndRotation(safeExit,
                 Quaternion.Euler(0f, previous.transform.eulerAngles.y, 0f));
-            if (playerRenderers != null)
-                for (int i = 0; i < playerRenderers.Length; i++)
-                    if (playerRenderers[i] != null)
-                        playerRenderers[i].enabled = wasRendererEnabled[i];
-            var nearby = FindFirstObjectByType<AarisNearbyColliders>();
-            if (nearby != null) nearby.RefreshNow();
+            for (int i = 0; i < playerRenderers.Count; i++)
+                if (playerRenderers[i] != null)
+                    playerRenderers[i].enabled = wasRendererEnabled[i];
+            playerRenderers.Clear();
+            wasRendererEnabled.Clear();
+            if (nearbyColliders != null) nearbyColliders.RefreshNow();
             capsule.enabled = true;
             footMotor.enabled = true;
             if (actions != null) actions.enabled = previousBattleActive;
