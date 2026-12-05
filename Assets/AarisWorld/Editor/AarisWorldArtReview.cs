@@ -153,6 +153,7 @@ namespace Aaris.MapReview.Editor
         static int cursor;
         static double nextPoll, began;
         static bool busy, ownsReloadLock;
+        static bool finiteCaptureRunning;
         static readonly HashSet<object> compilationContexts = new HashSet<object>();
         static Scene previousActive;
         static readonly List<Scene> addedScenes = new List<Scene>();
@@ -178,6 +179,92 @@ namespace Aaris.MapReview.Editor
 
         [MenuItem("Aaris/World Art/Cancel current native review")]
         public static void Cancel() { if (busy) Finish("failed", "OPERATOR_CANCELLED_CAPTURE"); }
+
+        // Explicit finite batch request. This path is separate from the watched
+        // request file, so Editor.update cannot claim it before -executeMethod.
+        public static void PrepareSavedMainAndCaptureFinite()
+        {
+            Require(Application.isBatchMode && Environment.GetCommandLineArgs().Count(a => a == "-quit") == 1,
+                "FINITE_CAPTURE_REQUIRES_BATCHMODE_AND_QUIT");
+            Require(!finiteCaptureRunning && !busy && !ownsReloadLock && !EditorApplication.isCompiling &&
+                !EditorApplication.isUpdating && !EditorApplication.isPlayingOrWillChangePlaymode,
+                "FINITE_CAPTURE_REQUIRES_IDLE_EDITOR");
+            PrepareSavedMainForReview();
+            CaptureFinite();
+        }
+
+        public static void CaptureFinite()
+        {
+            Require(!finiteCaptureRunning && !busy && !ownsReloadLock && !EditorApplication.isCompiling &&
+                !EditorApplication.isUpdating && !EditorApplication.isPlayingOrWillChangePlaymode,
+                "FINITE_CAPTURE_REQUIRES_IDLE_EDITOR");
+            Require(!File.Exists(RequestFile), "WATCHED_CAPTURE_REQUEST_PRESERVED");
+            string[] args = Environment.GetCommandLineArgs();
+            const string argument = "-aarisWorldReviewRequest";
+            Require(args.Count(a => a == argument) == 1, "ONE_FINITE_REQUEST_ARGUMENT_REQUIRED");
+            int index = Array.IndexOf(args, argument);
+            Require(index + 1 < args.Length, "FINITE_REQUEST_PATH_REQUIRED");
+            string requestPath = Path.GetFullPath(args[index + 1]);
+            Require(requestPath.StartsWith("/tmp/", StringComparison.Ordinal) && File.Exists(requestPath), "FINITE_REQUEST_MUST_BE_EXISTING_TMP_FILE");
+            Request incoming = JsonUtility.FromJson<Request>(File.ReadAllText(requestPath));
+            Require(incoming != null && new[] { "repeat", "house", "selection" }.Contains(incoming.operation), "FINITE_PHOTO_OPERATION_REQUIRED");
+            Report previousReport = report;
+            finiteCaptureRunning = true;
+            try
+            {
+                Start(incoming);
+                Require(busy && !ReferenceEquals(report, previousReport) && plan != null && plan.shots != null && plan.shots.Length > 0,
+                    "FINITE_CAPTURE_DID_NOT_OWN_PLAN");
+                Report ownedReport = report;
+                while (cursor < plan.shots.Length)
+                {
+                    Require(busy && ReferenceEquals(report, ownedReport) && ownsReloadLock && compilationContexts.Count == 0 &&
+                        !EditorApplication.isUpdating && !EditorApplication.isPlayingOrWillChangePlaymode,
+                        "FINITE_CAPTURE_STATE_INTERRUPTED");
+                    Require(EditorApplication.timeSinceStartup - began < 1800, "CAPTURE_DEADLINE_REACHED");
+                    Shot shot = plan.shots[cursor];
+                    report.activeShot = shot.id; WriteStatus();
+                    Frame frame = Capture(shot, report.outputDirectory);
+                    frames.Add(frame);
+                    if (frame.validation != "valid") report.invalidFrames++;
+                    if (!frame.settingsStableDuringCapture || !SameSettings(report.settingsAtStart, frame.settingsBefore))
+                        report.captureSettingsVaried = true;
+                    report.completedFrames = ++cursor; WriteStatus();
+                }
+                Require(busy && ReferenceEquals(report, ownedReport) && ownsReloadLock && compilationContexts.Count == 0 &&
+                    !EditorApplication.isUpdating && !EditorApplication.isPlayingOrWillChangePlaymode,
+                    "FINITE_CAPTURE_STATE_INTERRUPTED");
+                Require(EditorApplication.timeSinceStartup - began < 1800, "CAPTURE_DEADLINE_REACHED");
+                string status = report.invalidFrames > 0 ? "captured_with_invalid_frames" :
+                    report.observedErrors > 0 ? "captured_with_errors" : "captured";
+                Finish(status, status == "captured" ? "REAL_NATIVE_CAMERA_IMAGES_READY_FOR_VISUAL_REVIEW" : "FINITE_CAPTURE_DIAGNOSTICS_REQUIRE_REVIEW");
+            }
+            catch (Exception error)
+            {
+                if (!ReferenceEquals(report, previousReport) && busy)
+                {
+                    RecordPrivateException(error);
+                    Finish("failed", SafeFailure(error));
+                }
+                throw;
+            }
+            finally
+            {
+                try
+                {
+                    if (!ReferenceEquals(report, previousReport) && busy)
+                        Finish("failed", "FINITE_CAPTURE_DID_NOT_REACH_TERMINAL_STATUS");
+                }
+                finally { finiteCaptureRunning = false; }
+            }
+            Require(!ReferenceEquals(report, previousReport) && report != null && report.status == "captured" &&
+                report.plannedFrames > 0 && report.completedFrames == report.plannedFrames &&
+                report.frames != null && report.frames.Length == report.plannedFrames && report.frames.All(f => f.validation == "valid" && f.settingsStableDuringCapture) &&
+                report.invalidFrames == 0 && report.observedErrors == 0 && report.observedShaderErrors == 0 && report.observedCSharpErrors == 0 &&
+                report.sourceSceneBytesUnchanged && report.sceneStateRestored && !report.captureSettingsVaried && !ownsReloadLock,
+                "FINITE_CAPTURE_FAILED_NATIVE_EVIDENCE_GATES");
+        }
+
 
         // Finite cold-start entry point for this project's private native review.
         // A software SceneView can hold Editor.update inside a very expensive draw
@@ -228,6 +315,8 @@ namespace Aaris.MapReview.Editor
 
         static void Tick()
         {
+            // A synchronous typed capture owns the same state until its finally cleanup.
+            if (finiteCaptureRunning) return;
             // Check the finite deadline even while another change is compiling
             // or importing. Deferred assembly reload must never outlive this task.
             if (busy && EditorApplication.timeSinceStartup - began >= 1800)

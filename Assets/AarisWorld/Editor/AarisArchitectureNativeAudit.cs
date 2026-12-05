@@ -119,7 +119,7 @@ namespace Aaris.MapReview.Editor
             internal string[] keywords;
             internal ShaderCompilerPlatform platform;
         }
-        static bool busy;
+        static bool busy, finiteRunning;
         static Receipt receipt;
         static readonly List<string> failures = new List<string>();
         static readonly List<string> observed = new List<string>();
@@ -185,6 +185,72 @@ namespace Aaris.MapReview.Editor
                 failures.Add(error.GetType().Name + ": " + error.Message);
                 Finish();
             }
+        }
+
+        // Finite -executeMethod adapter for a batch Editor with -quit. Reuses the same
+        // asset inspection, native job plan and receipt; no Editor-update wait is needed.
+        public static void RunFinite()
+        {
+            Check(Application.isBatchMode, "FINITE_ARCHITECTURE_AUDIT_REQUIRES_BATCHMODE");
+            Check(Environment.GetCommandLineArgs().Count(a => a == "-quit") == 1,
+                "FINITE_ARCHITECTURE_AUDIT_REQUIRES_EXPLICIT_QUIT");
+            Check(!busy && !finiteRunning, "ARCHITECTURE_AUDIT_ALREADY_RUNNING");
+            Check(!EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isCompiling &&
+                !EditorApplication.isUpdating, "EDITOR_BUSY");
+            Receipt previousReceipt = receipt;
+            finiteRunning = true;
+            try
+            {
+                Run();
+                Check(receipt != null && !ReferenceEquals(receipt, previousReceipt), "FINITE_AUDIT_REQUIRES_FRESH_RECEIPT");
+                // Run records inspection failures and may already have called Finish.
+                // Preserve that failure receipt; only an active owned run has jobs to drain.
+                if (busy)
+                {
+                    Check(receipt.assetGatePassed && PlannedPrograms == 340 && jobs.Count == 340 &&
+                        receipt.plannedVariants == 340 && cursor == 0 && variants.Count == 0,
+                        "FINITE_AUDIT_NATIVE_PLAN_MISMATCH");
+                    while (cursor < jobs.Count)
+                    {
+                        Check(busy && !EditorApplication.isPlayingOrWillChangePlaymode &&
+                            !EditorApplication.isCompiling && !EditorApplication.isUpdating,
+                            "EDITOR_STATE_INTERRUPTED_FINITE_AUDIT");
+                        Compile(jobs[cursor++]);
+                        receipt.completedVariants = cursor;
+                        if (cursor % 16 == 0) Write();
+                    }
+                    Check(busy && !EditorApplication.isPlayingOrWillChangePlaymode &&
+                        !EditorApplication.isCompiling && !EditorApplication.isUpdating,
+                        "EDITOR_STATE_INTERRUPTED_FINITE_AUDIT");
+                }
+            }
+            catch (Exception error)
+            {
+                if (busy && receipt != null && !ReferenceEquals(receipt, previousReceipt))
+                    failures.Add("FINITE_AUDIT: " + error.GetType().Name + ": " + error.Message);
+                throw;
+            }
+            finally
+            {
+                try
+                {
+                    if (busy && receipt != null && !ReferenceEquals(receipt, previousReceipt))
+                    {
+                        receipt.completedVariants = cursor;
+                        Finish();
+                    }
+                }
+                finally { finiteRunning = false; }
+            }
+            // Native compile failures are rows, and Run/Finish can report failure without
+            // throwing. A batch process must not return successfully in either case.
+            Check(receipt != null && !ReferenceEquals(receipt, previousReceipt) && !busy &&
+                receipt.status == "passed" && receipt.assetGatePassed && receipt.shaderGatePassed &&
+                receipt.sourceFilesUnchanged && receipt.plannedVariants == 340 && receipt.completedVariants == 340 &&
+                receipt.failedVariants == 0 && receipt.unavailableVariants == 0 && receipt.shaderWarnings == 0 &&
+                receipt.observedUnityErrorCount == 0 && receipt.failures != null && receipt.failures.Length == 0 &&
+                receipt.variants != null && receipt.variants.Length == 340 && receipt.variants.All(v => v.success),
+                "FINITE_ARCHITECTURE_AUDIT_FAILED:" + (receipt != null ? receipt.reportPath : "NO_FRESH_RECEIPT"));
         }
 
         static HashSet<Material> InspectMaterials(Shader shader)
@@ -509,7 +575,7 @@ namespace Aaris.MapReview.Editor
         }
         static void Tick()
         {
-            if (!busy || EditorApplication.timeSinceStartup < nextTick) return;
+            if (finiteRunning || !busy || EditorApplication.timeSinceStartup < nextTick) return;
             nextTick = EditorApplication.timeSinceStartup + .1;
             if (EditorApplication.isCompiling || EditorApplication.isPlayingOrWillChangePlaymode)
             { failures.Add("EDITOR_STATE_INTERRUPTED_AUDIT"); Finish(); return; }

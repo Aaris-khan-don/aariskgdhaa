@@ -28,7 +28,7 @@ namespace Aaris.MapReview.Editor
                 ConfigureTexture(surface + "_diff_1k.jpg", false);
                 ConfigureTexture(surface + "_nor_gl_1k.png", true);
             }
-            CreateMaterial("Wall", "plastered_wall", shader, Color.white, .74f, .08f, .014f, .5f, .32f);
+            CreateMaterial("Wall", "plastered_wall", shader, Color.white, .86f, .08f, .014f, .5f, .52f);
             CreateMaterial("Roof", "roof_tiles", shader, new Color(.90f,.90f,.90f), .90f, .12f, .024f, .5f, .35f);
             CreateMaterial("Trim", "plastered_wall", shader, new Color(.80f,.82f,.81f), .48f, .08f, .020f, .5f, .25f);
             CreateMaterial("Timber", "weathered_planks", shader, new Color(1.30f,1.27f,1.19f), .75f, .12f, .032f, .5f);
@@ -96,6 +96,12 @@ namespace Aaris.MapReview.Editor
             material.SetFloat("_SpecularStrength", specular);
             material.SetFloat("_AmbientFloor", .09f);
             material.SetFloat("_AlbedoSaturation", saturation);
+            // New materials stay disabled until the native UV/HLOD census passes.
+            // Preserve the explicit audited opt-in on subsequent material preparation.
+            float weathering = name == "Wall" && !created ? material.GetFloat("_BaseWeathering") : 0f;
+            if (weathering != 0f && weathering != .18f)
+                throw new InvalidOperationException("Unreviewed architecture base weathering strength: " + weathering);
+            material.SetFloat("_BaseWeathering", weathering);
             material.enableInstancing = true;
             material.doubleSidedGI = false;
             if (created) AssetDatabase.CreateAsset(material, path);

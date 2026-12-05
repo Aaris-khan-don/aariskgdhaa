@@ -673,7 +673,11 @@ half3 AarisLeafSun(half3 normalWS, half3 viewDirectionWS, Light light, half occl
         UNITY_BRANCH if (_WindQuality >= 1.5h)
         {
             half viewBack = saturate(-dot(viewDirectionWS, light.direction));
-            half viewLobe = 0.78h + 0.22h * viewBack * viewBack;
+            // Concentrate transmission around the actual sun direction.
+            // The former 78% view-independent floor lit thick, front-viewed
+            // cards almost as strongly as backlit leaves and flattened crowns.
+            // Retain a small broad lobe, with the same peak and no new sample.
+            half viewLobe = 0.50h + 0.50h * viewBack * viewBack * viewBack;
             half viewRim = 1.0h - saturate(abs(dot(normalWS, viewDirectionWS)));
             // Surviving antialiased texels already carry coverage. Bias the
             // thin edge without expanding the cutout or resampling the atlas.
@@ -685,7 +689,10 @@ half3 AarisLeafSun(half3 normalWS, half3 viewDirectionWS, Light light, half occl
     #endif
     half visibility = saturate(light.distanceAttenuation) * light.shadowAttenuation;
     half3 warmSunTint = half3(1.045h, 1.0h, 0.84h);
-    return light.color * warmSunTint * ((transmit + sunEdge) * visibility * (0.6h + 0.4h * occlusion));
+    // Reuse authored canopy AO as thickness: dark inner clusters transmit
+    // less than exposed tips. Keep the same exposed-leaf peak and a bounded
+    // floor so coarse LODs cannot collapse to black silhouettes.
+    return light.color * warmSunTint * ((transmit + sunEdge) * visibility * (0.38h + 0.62h * occlusion));
 }
 
 half3 AarisLeafTransmissionColor(half3 albedo)

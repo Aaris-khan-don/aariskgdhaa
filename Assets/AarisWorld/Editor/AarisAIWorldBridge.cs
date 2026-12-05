@@ -284,7 +284,9 @@ namespace Aaris.MapReview.Editor
                         throw new ArgumentException("Resulting tree scale outside limits");
                 }
                 all[r.index] = tree;
-                data.SetTreeInstances(all, true);
+                // tree_move already snaps its one edited target above; keep every other authored Y.
+                // A moved or scaled target can be checked again with the tree-grounding preview.
+                data.SetTreeInstances(all, false);
                 EditorUtility.SetDirty(data);
                 AssetDatabase.SaveAssets();
             }

@@ -10,6 +10,7 @@ Shader "Aaris/Mobile Weathered Architecture"
         _SpecularStrength("Highlight strength", Range(0,0.15)) = 0.025
         _AmbientFloor("Minimum diffuse fill", Range(0,0.3)) = 0.09
         _AlbedoSaturation("Scanned pigment saturation", Range(0,1)) = 1
+        _BaseWeathering("Audited wall base weathering", Range(0,.3)) = 0
     }
     SubShader
     {
@@ -27,6 +28,7 @@ Shader "Aaris/Mobile Weathered Architecture"
             half _SpecularStrength;
             half _AmbientFloor;
             half _AlbedoSaturation;
+            half _BaseWeathering;
         CBUFFER_END
         TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
         TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
@@ -121,6 +123,20 @@ Shader "Aaris/Mobile Weathered Architecture"
                 // determines the facade colour. No extra texture lookup.
                 half luminance = dot(surface, half3(0.2126h, 0.7152h, 0.0722h));
                 half3 albedo = lerp(luminance.xxx, surface, _AlbedoSaturation) * _BaseColor.rgb * input.color.rgb;
+                // Only the audited shared Wall material opts in. Its raw UV0.y
+                // is physical height above the authored house floor, including
+                // in HLOD copies. Never infer this height from a combined mesh pivot.
+                UNITY_BRANCH if (_BaseWeathering > 0.0h)
+                {
+                    float floorHeight = (input.uv.y - _BaseMap_ST.w) / max(_BaseMap_ST.y, 0.0001);
+                    half verticalWall = saturate(1.0h - 4.0h * abs(input.normalWS.y));
+                    half irregularHeight = (half)floorHeight + 0.18h * (luminance - 0.5h);
+                    half dampBand = 1.0h - smoothstep(0.12h, 0.72h, irregularHeight);
+                    // Existing visibility only attenuates sheltered wall pigment;
+                    // it remains unchanged and is not an exterior/interior label.
+                    half weather = _BaseWeathering * verticalWall * dampBand * input.color.a;
+                    albedo *= 1.0h - weather * half3(0.72h, 0.87h, 1.0h);
+                }
                 Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS), input.positionWS, half4(1,1,1,1));
                 half direct = saturate(dot(n, sun.direction)) * sun.distanceAttenuation *
                     sun.shadowAttenuation * input.color.a;
