@@ -33,7 +33,7 @@ class VehicleExteriorLighting(unittest.TestCase):
         self.assertIn("float height = fittedBounds.size.y;", lights)
         self.assertIn("fittedBounds.max.z - length * frontInset + .005f", lights)
         self.assertIn("fittedBounds.min.z + length * rearInset - rearFaceClearance", lights)
-        self.assertIn("float rearFaceClearance = measuredAtlas && !singleRearBar ? .002f : .005f;", lights)
+        self.assertIn("float rearFaceClearance = measuredAtlas && !hatchAtlas ? .002f : .005f;", lights)
         self.assertIn("new Vector3(x, frontY, frontZ)", lights)
         self.assertIn("new Vector3(rearX, backY, backZ)", lights)
         self.assertIn("lampWidth * 1.10f", lights)
@@ -158,7 +158,12 @@ class VehicleExteriorLighting(unittest.TestCase):
         self.assertIn("SpeedMetresPerSecond < .55f", lights)
         self.assertIn("forward < -.08f", lights)
         self.assertIn("reversingLamps.enabled = reversing;", lights)
-        self.assertIn("rearLamps.sharedMaterial =", lights)
+        self.assertIn("SetBrakeLampSurface(braking);", lights)
+        brake_surface = MOTOR.split("private void SetBrakeLampSurface(bool active)", 1)[1].split(
+            "private static CombineInstance LampPart(", 1)[0]
+        self.assertIn("rearLamps.sharedMaterial = active ? brakeLamp : taillampGlass;", brake_surface)
+        self.assertIn("authoredHeadlampMaterials[authoredBrakeLampSlot] = target;", brake_surface)
+        self.assertIn("rearLamps.enabled = false;", brake_surface)
         self.assertIn("SetHeadlampSurface(driving);", lights)
         taking = MOTOR.split("public bool TryTakeDriver(", 1)[1].split(
             "public void SetInput(", 1)[0]

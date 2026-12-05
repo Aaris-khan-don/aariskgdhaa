@@ -27,7 +27,7 @@ ORIGINALS = {
     "1990s-pickup-truck": ("a561a47fe2b92404a7a35d32be209d4d618a6b5e9475e70cfa4dc1394fc6ab5d", 18384),
 }
 AXLES = ("wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr")
-GEOMETRY_REVISION = 7
+GEOMETRY_REVISION = 9
 KINDS = {"1990s-hatchback": "hatchback", "1990s-suv": "suv", "1990s-pickup-truck": "pickup"}
 # These reviewed limits are deliberately independent of the generator. A new
 # manifest cannot silently approve either a larger mesh or an arbitrary stance.
@@ -180,9 +180,16 @@ def quality(g, refiner, enforce_unit=True):
             "opposed_geometric_normals": opposed, "max_normal_length_error": maximum_normal_error}
 
 
+def rolling_faces(vertices, faces, materials):
+    # A cap can share the tyre atlas, but its triangles meet the axle
+    # and do not belong to the original annular rubber/UV audit.
+    return [i for i, material in enumerate(materials) if material == 0
+            and all(math.hypot(vertices[j][1], vertices[j][2]) > 1e-5 for j in faces[i])]
+
+
 def rubber_record(g, refiner):
     vertices, faces, uv, uvi, materials = refiner.geometry(g)
-    selected = [i for i, material in enumerate(materials) if material == 0]
+    selected = rolling_faces(vertices, faces, materials)
     points = sorted({vertices[i] for no in selected for i in faces[no]})
     radius = max(math.hypot(p[1], p[2]) for p in points)
     outside = sorted(p for p in points if math.hypot(p[1], p[2]) >= .92*radius)
@@ -195,7 +202,7 @@ def rubber_record(g, refiner):
 
 def outer_tread_points(g, refiner):
     vertices, faces, _, _, materials = refiner.geometry(g)
-    points = sorted({vertices[i] for no, material in enumerate(materials) if material == 0 for i in faces[no]})
+    points = sorted({vertices[i] for no in rolling_faces(vertices, faces, materials) for i in faces[no]})
     radius = max(math.hypot(p[1], p[2]) for p in points)
     return sorted(p for p in points if math.hypot(p[1], p[2]) >= .92*radius)
 
@@ -251,6 +258,13 @@ def verify_reviewed_rubber(g, contract, kind, label, refiner):
             0 <= recorded["maximum_outer_tread_transform_error_metres"] < LATERAL_TRANSFORM_TOLERANCE,
             "Reviewed source-to-tyre transform audit failed")
     measured = rubber_record(g, refiner)
+    vertices, faces, _, _, materials = refiner.geometry(g)
+    cap = set(i for i, material in enumerate(materials) if material == 0) - set(rolling_faces(vertices, faces, materials))
+    require(set(materials) == {0, 1, 2} and len(cap) == 24, "Wheel backing must share the existing tyre submission")
+    cap_points = {vertices[index] for i in cap for index in faces[i]}
+    require(len({p[0] for p in cap_points}) == 1 and
+            max(math.hypot(p[1], p[2]) for p in cap_points) < .70 * measured["outer_radius"],
+            "Shared backing must stay on the inner barrel plane")
     require(measured == contract["reviewed_rubber"], "Reviewed tyre geometry/UV data changed")
     validate_rubber_envelope(contract["original_rubber"], measured, spec)
     points = outer_tread_points(g, refiner)

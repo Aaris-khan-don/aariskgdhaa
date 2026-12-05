@@ -225,10 +225,10 @@ class AutomotiveRefinement(unittest.TestCase):
 
     def test_factory_profiles_keep_a_rough_base_beneath_the_clearcoat(self):
         for profile in (
-            'case "Hatchback": metallic = .19f; smoothness = .62f; coat = .48f;',
-            'case "SUV": metallic = .23f; smoothness = .60f; coat = .46f;',
-            'case "GT": metallic = .27f; smoothness = .64f; coat = .60f;',
-            'case "Utility": metallic = .16f; smoothness = .56f; coat = .38f;',
+            'case "Hatchback": metallic = .22f; smoothness = .59f; coat = .44f;',
+            'case "SUV": metallic = .25f; smoothness = .61f; coat = .49f;',
+            'case "GT": metallic = .31f; smoothness = .59f; coat = .51f;',
+            'case "Utility": metallic = .17f; smoothness = .58f; coat = .42f;',
         ):
             self.assertIn(profile, WORLD)
         profiles = WORLD.split("private static void PaintVerifiedBodySlots(", 1)[1].split(

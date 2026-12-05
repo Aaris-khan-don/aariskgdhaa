@@ -92,11 +92,11 @@ class VehicleVisualFidelity(unittest.TestCase):
                       "fittedBounds.min.y + height * rearFraction",
                       "fittedBounds.max.z - length * frontInset + .005f",
                       "fittedBounds.min.z + length * rearInset - rearFaceClearance",
-                      "float rearFaceClearance = measuredAtlas && !singleRearBar ? .002f : .005f;",
-                      "var rear = new CombineInstance[singleRearBar ? 1 : 2];",
-                      "new Vector3(centreX, backY, backZ), rearSize, backward",
-                      "reverseY = backY - rearSize.y * .28f;",
-                      "reverseZ = backZ - .002f;",
+                      "float rearFaceClearance = measuredAtlas && !hatchAtlas ? .002f : .005f;",
+                      "var rear = new CombineInstance[2];",
+                      "new Vector3(rearX, backY, backZ), rearSize, backward",
+                      "reverseY = fittedBounds.min.y + height * (suv ? .321609f : .303452f);",
+                      "reverseZ = fittedBounds.min.z - .003f;",
                       "Headlight and Taillight Bezels", "Beveled Headlamp",
                       "Beveled Brake Lamp", "Recessed Reverse Lamp"):
             self.assertIn(piece, cfg)
