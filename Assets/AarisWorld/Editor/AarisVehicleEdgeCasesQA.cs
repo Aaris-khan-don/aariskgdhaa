@@ -1,0 +1,502 @@
+#if UNITY_EDITOR
+using System;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+
+namespace Aaris.MapReview.Editor
+{
+    /// <summary>Native exit geometry and damage-authority regression fixture; no asset saves.</summary>
+    [InitializeOnLoad]
+    public static class AarisVehicleEdgeCasesQA
+    {
+        private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+        private const string PlayKey = "AarisVehicleEdgeCasesQA.Play";
+        private static readonly string PlayFolder = Path.Combine(Path.GetTempPath(), "aaris-vehicle-edge-play");
+
+        static AarisVehicleEdgeCasesQA()
+        {
+            EditorApplication.update += TickPlay;
+            Application.logMessageReceived += OnPlayLog;
+        }
+
+        // Omit -quit: completion leaves Play Mode, writes the report and exits.
+        public static void RunPlay()
+        {
+            Require(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode &&
+                !EditorApplication.isCompiling, "BATCH_IDLE_EDITOR_REQUIRED");
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+                Require(!SceneManager.GetSceneAt(i).isDirty, "UNSAVED_SCENE");
+            Directory.CreateDirectory(PlayFolder);
+            File.WriteAllText(Path.Combine(PlayFolder, "report.txt"),
+                "UNITY=" + Application.unityVersion + "\nMODE=PLAY_NATIVE_CONTACTS\n");
+            SessionState.SetInt(PlayKey + ".errors", 0);
+            SessionState.SetInt(PlayKey + ".failures", 0);
+            SessionState.SetFloat(PlayKey + ".capture", Time.captureDeltaTime);
+            SessionState.SetFloat(PlayKey + ".deadline", (float)EditorApplication.timeSinceStartup + 180f);
+            SessionState.SetString(PlayKey, "starting");
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            EditorApplication.EnterPlaymode();
+        }
+
+        private static void PlayNote(string line) =>
+            File.AppendAllText(Path.Combine(PlayFolder, "report.txt"), line + "\n");
+
+        private static void OnPlayLog(string condition, string trace, LogType type)
+        {
+            if (string.IsNullOrEmpty(SessionState.GetString(PlayKey, "")) ||
+                type != LogType.Error && type != LogType.Exception && type != LogType.Assert) return;
+            SessionState.SetInt(PlayKey + ".errors", SessionState.GetInt(PlayKey + ".errors", 0) + 1);
+            PlayNote("RUNTIME_ERROR " + type + " " + condition.Split('\n')[0]);
+        }
+
+        private static void TickPlay()
+        {
+            string state = SessionState.GetString(PlayKey, "");
+            if (string.IsNullOrEmpty(state)) return;
+            try
+            {
+                if (state == "stopping")
+                {
+                    if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    int errors = SessionState.GetInt(PlayKey + ".errors", 0);
+                    int failures = SessionState.GetInt(PlayKey + ".failures", 0);
+                    Time.captureDeltaTime = SessionState.GetFloat(PlayKey + ".capture", 0f);
+                    SessionState.SetString(PlayKey, "");
+                    PlayNote("ERRORS=" + errors + " FAILURES=" + failures);
+                    PlayNote("RESULT=" + (errors + failures == 0 ? "PASS" : "FAIL"));
+                    EditorApplication.Exit(errors + failures == 0 ? 0 : 1);
+                    return;
+                }
+                if (EditorApplication.timeSinceStartup > SessionState.GetFloat(PlayKey + ".deadline", 0f))
+                    throw new InvalidOperationException("PLAY_TIMEOUT");
+                if (!EditorApplication.isPlaying) return;
+                if (state == "starting")
+                {
+                    // Stable movement delta for controller velocity sampling;
+                    // actual contact generation still uses native PhysX below.
+                    Time.captureDeltaTime = .02f;
+                    SessionState.SetInt(PlayKey + ".startFrame", Time.frameCount);
+                    SessionState.SetString(PlayKey, "running");
+                    return;
+                }
+                if (Time.frameCount - SessionState.GetInt(PlayKey + ".startFrame", 0) < 3) return;
+                PlayNote("PLAY_FRAMES=" + Time.frameCount);
+                string[] cases = { "controller-contact", "controller-stationary", "controller-grazing",
+                    "controller-approaching", "rigidbody-contact", "exit-standing", "exit-offset-centre",
+                    "exit-slope-35", "exit-slope-45", "route-low-wall", "route-beam",
+                    "receiver-controller-contact", "receiver-controller-stationary",
+                    "receiver-controller-grazing", "receiver-controller-approaching",
+                    "receiver-controller-restored" };
+                int failed = 0;
+                foreach (string kind in cases)
+                {
+                    try
+                    {
+                        if (kind.StartsWith("controller-", StringComparison.Ordinal) ||
+                            kind.StartsWith("receiver-", StringComparison.Ordinal) || kind == "rigidbody-contact")
+                            CheckPlayContact(kind);
+                        else Check(kind);
+                        PlayNote("PASS " + kind);
+                    }
+                    catch (Exception error)
+                    {
+                        failed++;
+                        Exception cause = error is TargetInvocationException && error.InnerException != null
+                            ? error.InnerException : error;
+                        PlayNote("FAIL " + kind + " " + cause.GetType().Name + " " + cause.Message);
+                    }
+                }
+                SessionState.SetInt(PlayKey + ".failures", failed);
+                SessionState.SetString(PlayKey, "stopping");
+                EditorApplication.ExitPlaymode();
+            }
+            catch (Exception error)
+            {
+                PlayNote("FAIL PLAY_SETUP " + error.GetType().Name + " " + error.Message);
+                SessionState.SetInt(PlayKey + ".failures", SessionState.GetInt(PlayKey + ".failures", 0) + 1);
+                SessionState.SetString(PlayKey, "stopping");
+                if (EditorApplication.isPlayingOrWillChangePlaymode) EditorApplication.ExitPlaymode();
+            }
+        }
+
+        private static void CheckPlayContact(string kind)
+        {
+            string label = kind;
+            bool receiverCase = kind.StartsWith("receiver-", StringComparison.Ordinal);
+            bool restoredReceiver = kind == "receiver-controller-restored";
+            if (receiverCase) kind = restoredReceiver ? "controller-contact" : kind.Substring(9);
+            var root = new GameObject("Temporary native contact QA");
+            SimulationMode simulation = Physics.simulationMode;
+            try
+            {
+                Physics.simulationMode = SimulationMode.Script;
+                var carObject = new GameObject("Moving car"); carObject.transform.SetParent(root.transform);
+                carObject.transform.position = Origin + Vector3.up * .71f;
+                var car = carObject.AddComponent<AarisVehicleMotor>();
+                car.Configure("QA", 20f, 1250f);
+                var body = carObject.GetComponent<Rigidbody>();
+                body.useGravity = false; body.linearDamping = 0f;
+                body.constraints = RigidbodyConstraints.FreezeRotation | RigidbodyConstraints.FreezePositionY;
+                var carWitness = carObject.AddComponent<AarisVehicleContactProbe>();
+                var victim = Victim(root.transform, "Contact victim");
+                victim.transform.position = Origin + new Vector3(0f, .08f, 3.2f);
+                var witness = victim.gameObject.AddComponent<AarisVehicleContactProbe>();
+                int damageEvents = 0;
+                victim.Damaged += (_, __, ___) => damageEvents++;
+                bool dynamicApproach = kind == "controller-approaching" || kind == "rigidbody-contact";
+                CharacterController controller = null;
+                AarisRivalHitReceiver receiver = null;
+                CapsuleCollider query = null;
+                int authoredLayer = victim.gameObject.layer;
+                if (kind == "rigidbody-contact")
+                {
+                    var target = victim.gameObject.AddComponent<CapsuleCollider>();
+                    target.height = 1.8f; target.center = Vector3.up * .9f; target.radius = .32f;
+                }
+                else
+                {
+                    controller = victim.gameObject.AddComponent<CharacterController>();
+                    // Configure the first native admission once while disabled;
+                    // never reinsert the controller in a movement sample.
+                    if (receiverCase) controller.enabled = false;
+                    controller.height = 1.8f; controller.center = Vector3.up * .9f;
+                    controller.radius = .32f; controller.skinWidth = .02f; controller.minMoveDistance = 0f;
+                    if (!dynamicApproach)
+                    {
+                        // Actual Move crosses the front panel by millimetres;
+                        // low actor speed cannot masquerade as car impact.
+                        victim.transform.position = Origin + new Vector3(0f, .08f, 2.248f);
+                    }
+                    if (receiverCase)
+                    {
+                        controller.enabled = true;
+                        receiver = (AarisRivalHitReceiver)typeof(AarisRivalHitReceiver)
+                            .GetMethod("Create", BindingFlags.Static | BindingFlags.NonPublic)
+                            .Invoke(null, new object[] { controller });
+                        Require(receiver != null, "RECEIVER_ADMISSION_FAILED");
+                        Require((bool)Call(receiver, "SetActive", true), "RECEIVER_NOT_ACTIVE");
+                        query = (CapsuleCollider)typeof(AarisRivalHitReceiver)
+                            .GetProperty("QueryCollider", Private).GetValue(receiver);
+                        Require(!Physics.GetIgnoreLayerCollision(2, carObject.layer), "RECEIVER_LAYER_BLOCKS_CAR");
+                        CheckPublishedQuery(receiver, controller, query);
+                        if (restoredReceiver)
+                        {
+                            Call(receiver, "SetActive", false);
+                            Require(victim.gameObject.layer == authoredLayer && !query.enabled,
+                                "RECEIVER_LAYER_OR_QUERY_NOT_RESTORED");
+                        }
+                    }
+                }
+                Physics.SyncTransforms();
+                body.linearVelocity = kind == "controller-stationary" ? Vector3.zero :
+                    kind == "controller-grazing" ? Vector3.right * 10f : Vector3.forward * 10f;
+                if (dynamicApproach)
+                {
+                    // Physics.Simulate dispatches real contact callbacks; it
+                    // does not call FixedUpdate, so invoke that real motor step
+                    // explicitly before every fixed 10 ms native simulation.
+                    for (int i = 0; i < 35; i++)
+                    {
+                        Call(car, "FixedUpdate");
+                        Physics.Simulate(.01f);
+                        if (controller != null)
+                        {
+                            controller.Move(Vector3.down * .002f);
+                            if (receiverCase && !restoredReceiver)
+                                CheckPublishedQuery(receiver, controller, query);
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < 20; i++)
+                    {
+                        controller.Move(Vector3.back * .002f);
+                        if (receiverCase && !restoredReceiver)
+                            CheckPublishedQuery(receiver, controller, query);
+                    }
+                }
+                bool harmless = kind == "controller-stationary" || kind == "controller-grazing";
+                // Log before assertions so a missing callback exposes actual
+                // native travel, overlap/skin gap and damage, not just its name.
+                PlayNote("CONTACT " + label + " controller=" + witness.ControllerContacts +
+                    " rigidbody=" + carWitness.VehicleCollisions + " damage_events=" + damageEvents +
+                    " controller_body=" + carWitness.ControllerBodyCollisions + " other_body=" + carWitness.OtherBodyCollisions +
+                    " hp=" + victim.CurrentHealth.ToString("F3") + " remaining_speed=" + body.linearVelocity.magnitude.ToString("F3") +
+                    " body=" + body.position.ToString("F3") + " transform=" + carObject.transform.position.ToString("F3") +
+                    " victim=" + victim.transform.position.ToString("F3") +
+                    " shellMaxZ=" + carObject.GetComponent<BoxCollider>().bounds.max.z.ToString("F3") +
+                    " targetMinZ=" + (controller != null ? controller.bounds.min.z : victim.GetComponent<CapsuleCollider>().bounds.min.z).ToString("F3"));
+                // A Rigidbody approaching a controller is resolved by native
+                // physics and reports OnCollisionEnter on the car. A purely
+                // downward controller Move need not also report a side hit.
+                // The direct controller cases above separately require real
+                // OnControllerColliderHit; both routes share victim cooldown.
+                if (kind == "rigidbody-contact" || kind == "controller-approaching")
+                {
+                    Require(carWitness.VehicleCollisions > 0, "NO_RIGIDBODY_CALLBACK");
+                    Require(carWitness.LargestCollisionSpeed > 3f, "NO_APPROACH_SPEED_AT_CONTACT");
+                    Require(body.linearVelocity.magnitude < 3f, "VEHICLE_NOT_STOPPED_BY_TARGET");
+                }
+                else
+                    Require(witness.ControllerContacts > 0, "NO_CONTROLLER_CALLBACK");
+                Require(damageEvents == (harmless ? 0 : 1), "CONTACT_DAMAGE_EVENT_COUNT=" + damageEvents);
+                Require(harmless ? Mathf.Approximately(victim.CurrentHealth, victim.MaximumHealth) :
+                    victim.CurrentHealth < victim.MaximumHealth, "CONTACT_HEALTH_RESULT");
+                if (receiverCase)
+                {
+                    Require(Mathf.Abs(victim.CurrentHealth - (harmless ? 200f : 116f)) < .05f,
+                        "RECEIVER_CHANGED_CONTACT_DAMAGE=" + victim.CurrentHealth);
+                    Require(carWitness.OtherBodyCollisions == 0, "QUERY_PROXY_CREATED_VEHICLE_CONTACT");
+                    if (dynamicApproach)
+                        Require(carWitness.ControllerBodyCollisions > 0, "NO_ORIGINAL_CONTROLLER_BODY_CONTACT");
+                    Call(receiver, "SetActive", false);
+                    Require(victim.gameObject.layer == authoredLayer && !query.enabled,
+                        "RECEIVER_RESTORE_AFTER_CONTACT_FAILED");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Physics.simulationMode = simulation;
+            }
+        }
+
+        private static void CheckPublishedQuery(AarisRivalHitReceiver receiver,
+            CharacterController source, CapsuleCollider query)
+        {
+            Vector3 before = source.transform.position, velocity = source.velocity;
+            CollisionFlags flags = source.collisionFlags;
+            bool grounded = source.isGrounded;
+            Call(receiver, "Publish");
+            Require((source.transform.position - before).sqrMagnitude < .00000001f &&
+                (source.velocity - velocity).sqrMagnitude < .00000001f &&
+                source.collisionFlags == flags && source.isGrounded == grounded,
+                "QUERY_PUBLICATION_CHANGED_MOVEMENT_AUTHORITY");
+            Require(source.enabled && source.gameObject.layer == 2 && query != null &&
+                query.enabled && !query.isTrigger && query.excludeLayers.value == -1 &&
+                query.attachedRigidbody != null && query.attachedRigidbody.isKinematic,
+                "QUERY_OR_CONTACT_AUTHORITY_CONFIGURATION");
+            Vector3 center = source.transform.TransformPoint(source.center);
+            Ray ray = new Ray(center + Vector3.right * 1.2f, Vector3.left);
+            // All native queries occur immediately after Move/publication,
+            // before any manual synchronization or another physics step.
+            RaycastHit[] hits = Physics.RaycastAll(ray, 2.4f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            Require(hits.Length == 1 && hits[0].collider == query,
+                "RECEIVER_DUPLICATE_OR_MISSING_NATIVE_QUERY");
+            float radius = query.radius * Mathf.Max(Mathf.Abs(query.transform.lossyScale.x),
+                Mathf.Abs(query.transform.lossyScale.z));
+            Require(Mathf.Abs(hits[0].distance - (1.2f - radius)) < .006f,
+                "RECEIVER_QUERY_LAGGED_ACTUAL_POSE");
+        }
+
+        private static readonly Vector3 Origin = new Vector3(0f, 1000f, 0f);
+        private static void Set(object obj, string name, object value) =>
+            obj.GetType().GetField(name, Private).SetValue(obj, value);
+        private static object Call(object obj, string name, params object[] args) =>
+            obj.GetType().GetMethod(name, Private).Invoke(obj, args);
+        private static void Require(bool condition, string detail)
+        {
+            if (!condition) throw new InvalidOperationException(detail);
+        }
+
+        [MenuItem("Aaris/CI/Verify full-body vehicle exits and impact damage")]
+        public static void Run()
+        {
+            string[] cases = { "route-clear", "route-low-wall", "route-beam", "route-jamb",
+                "route-saturated", "exit-standing", "exit-offset-centre", "exit-scaled",
+                "exit-slope-35", "exit-slope-45", "impact-stationary", "impact-slow",
+                "impact-relative", "impact-grazing", "impact-away", "impact-speed-scale",
+                "impact-deduplicated", "impact-self", "impact-stopped-by-contact",
+                "impact-stale-velocity", "impact-paused", "impact-disabled" };
+            Scene original = SceneManager.GetActiveScene(), temporary = default;
+            float scale = Time.timeScale;
+            int failures = 0;
+            var report = new StringBuilder("UNITY=" + Application.unityVersion + "\n");
+            try
+            {
+                if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling)
+                    throw new InvalidOperationException("EDITOR_BUSY");
+                if (!(Application.isBatchMode && string.IsNullOrEmpty(original.path) && original.rootCount == 0))
+                {
+                    temporary = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                    SceneManager.SetActiveScene(temporary);
+                }
+                foreach (string kind in cases)
+                {
+                    try { Check(kind); report.AppendLine("PASS " + kind); }
+                    catch (Exception error)
+                    {
+                        failures++;
+                        Exception cause = error is TargetInvocationException && error.InnerException != null
+                            ? error.InnerException : error;
+                        report.AppendLine("FAIL " + kind + " " + cause.GetType().Name + " " + cause.Message);
+                    }
+                }
+            }
+            catch (Exception error) { failures++; report.AppendLine("FAIL " + error.GetType().Name); }
+            finally
+            {
+                Time.timeScale = scale;
+                if (original.IsValid() && original.isLoaded) SceneManager.SetActiveScene(original);
+                if (temporary.IsValid() && temporary.isLoaded) EditorSceneManager.CloseScene(temporary, true);
+            }
+            report.AppendLine("RESULT=" + (failures == 0 ? "PASS" : "FAIL"));
+            string folder = Path.Combine(Path.GetTempPath(), "aaris-vehicle-edge-cases-qa");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "report.txt"), report.ToString());
+            Debug.Log(report.ToString());
+            if (Application.isBatchMode) EditorApplication.Exit(failures == 0 ? 0 : 1);
+        }
+
+        private static BoxCollider Box(Transform parent, string name, Vector3 position, Vector3 size)
+        {
+            var obj = new GameObject(name); obj.transform.SetParent(parent, false);
+            obj.transform.position = position;
+            var box = obj.AddComponent<BoxCollider>(); box.size = size;
+            return box;
+        }
+
+        private static AarisOfflineHealth Victim(Transform parent, string name)
+        {
+            var obj = new GameObject(name); obj.transform.SetParent(parent, false);
+            var health = obj.AddComponent<AarisOfflineHealth>();
+            Call(health, "Awake");
+            return health;
+        }
+
+        private static void Check(string kind)
+        {
+            Time.timeScale = 1f;
+            var root = new GameObject("Temporary vehicle edge-case QA");
+            try
+            {
+                var carObject = new GameObject("Car"); carObject.transform.SetParent(root.transform);
+                carObject.transform.position = Origin + Vector3.up * .71f;
+                var car = carObject.AddComponent<AarisVehicleMotor>();
+                var body = carObject.GetComponent<Rigidbody>(); body.useGravity = false;
+                Set(car, "body", body);
+                if (kind.StartsWith("impact-", StringComparison.Ordinal))
+                {
+                    CheckImpact(kind, root.transform, car, body);
+                    return;
+                }
+                Box(carObject.transform, "Owned chassis", Origin + Vector3.up * .9f,
+                    new Vector3(1.9f, 1.1f, 3.8f));
+                var actor = new GameObject("Driver"); actor.transform.SetParent(root.transform);
+                actor.transform.position = carObject.transform.position;
+                var capsule = actor.AddComponent<CharacterController>();
+                capsule.height = 1.8f; capsule.center = Vector3.up * .9f;
+                capsule.radius = .32f; capsule.skinWidth = .08f; capsule.enabled = false;
+                var session = actor.AddComponent<AarisVehicleSession>();
+                Set(session, "capsule", capsule); Set(session, "car", car);
+                Box(root.transform, "Ground", Origin + Vector3.down * .25f, new Vector3(30f, .5f, 30f));
+                if (kind.StartsWith("route-", StringComparison.Ordinal))
+                {
+                    if (kind == "route-low-wall")
+                        Box(root.transform, "Low wall", Origin + new Vector3(1.6f, .25f, 0f), new Vector3(.12f, .5f, 2f));
+                    if (kind == "route-beam")
+                        Box(root.transform, "Head beam", Origin + new Vector3(1.6f, 1.7f, 0f), new Vector3(.12f, .25f, 2f));
+                    if (kind == "route-jamb")
+                        Box(root.transform, "Door jamb", Origin + new Vector3(1.6f, 1f, .29f), new Vector3(.12f, 2f, .12f));
+                    if (kind == "route-saturated")
+                    {
+                        for (int i = 0; i < 40; i++)
+                            Box(carObject.transform, "Owned compound shape", Origin + new Vector3(.5f + i * .05f, 1f, 0f),
+                                new Vector3(.03f, 1f, .2f));
+                        Box(root.transform, "Actual wall", Origin + new Vector3(2.7f, 1f, 0f), new Vector3(.12f, 2f, 2f));
+                    }
+                    Physics.SyncTransforms();
+                    bool clear = (bool)Call(session, "HasClearVehicleExit", Origin + Vector3.up,
+                        Origin + new Vector3(3.2f, 1f, 0f), 1.8f, .24f, carObject.transform);
+                    Require(clear == (kind == "route-clear"), "FULL_BODY_ROUTE");
+                    return;
+                }
+                if (kind == "exit-offset-centre")
+                {
+                    capsule.center = new Vector3(.07f, .4f, -.04f);
+                    carObject.transform.position = Origin + Vector3.up * .35f;
+                }
+                if (kind == "exit-scaled") actor.transform.localScale = Vector3.one * 1.2f;
+                if (kind.StartsWith("exit-slope-", StringComparison.Ordinal))
+                {
+                    Object.DestroyImmediate(root.transform.Find("Ground").gameObject);
+                    float angle = kind == "exit-slope-35" ? 35f : 45f;
+                    Box(root.transform, "Sloping ground", Origin, new Vector3(30f, .5f, 30f))
+                        .transform.rotation = Quaternion.Euler(0f, 0f, angle);
+                }
+                Physics.SyncTransforms();
+                object[] output = { Vector3.zero };
+                Require((bool)Call(session, "TryFindExit", output), "NO_SAFE_EXIT");
+                Vector3 exit = (Vector3)output[0];
+                Quaternion yaw = Quaternion.Euler(0f, carObject.transform.eulerAngles.y, 0f);
+                Vector3 worldCenter = exit + yaw * Vector3.Scale(capsule.center, actor.transform.lossyScale);
+                float h = capsule.height * actor.transform.lossyScale.y;
+                if (!kind.StartsWith("exit-slope-", StringComparison.Ordinal))
+                    Require(Mathf.Abs(worldCenter.y - h * .5f - Origin.y - .08f * actor.transform.lossyScale.y) < .015f,
+                        "EXIT_GEOMETRY_MISMATCH");
+                Require(Vector3.Distance(new Vector3(exit.x, Origin.y, exit.z), Origin) < 4.1f,
+                    "EXIT_TELEPORT_RANGE");
+            }
+            finally { Object.DestroyImmediate(root); Time.timeScale = 1f; }
+        }
+
+        private static void CheckImpact(string kind, Transform root, AarisVehicleMotor car, Rigidbody body)
+        {
+            var victim = Victim(root, "Victim");
+            body.linearVelocity = Vector3.forward * 10f;
+            Vector3 targetVelocity = Vector3.zero, normal = Vector3.forward;
+            switch (kind)
+            {
+                case "impact-stationary": body.linearVelocity = Vector3.zero; targetVelocity = Vector3.back * 12f; break;
+                case "impact-slow": body.linearVelocity = Vector3.forward * 3f; break;
+                case "impact-relative": targetVelocity = Vector3.forward * 8f; break;
+                case "impact-grazing": normal = Vector3.right; break;
+                case "impact-away": body.linearVelocity = Vector3.back * 10f; break;
+                case "impact-self": victim.transform.SetParent(car.transform); break;
+                case "impact-stopped-by-contact":
+                    Set(car, "impactApproachVelocity", body.linearVelocity);
+                    Set(car, "impactApproachTime", Time.fixedTime);
+                    body.linearVelocity = Vector3.zero; break;
+                case "impact-stale-velocity":
+                    Set(car, "impactApproachVelocity", body.linearVelocity);
+                    Set(car, "impactApproachTime", Time.fixedTime - 1f);
+                    body.linearVelocity = Vector3.zero; break;
+                case "impact-paused": Time.timeScale = 0f; break;
+                case "impact-disabled": car.enabled = false; break;
+            }
+            if (kind == "impact-speed-scale")
+            {
+                float[] speeds = { 6f, 10f, 18f, 28f };
+                float[] losses = { 36f, 84f, 180f, 200f };
+                for (int i = 0; i < speeds.Length; i++)
+                {
+                    var next = Victim(root, "Speed victim " + i);
+                    body.linearVelocity = Vector3.forward * speeds[i];
+                    Call(car, "ApplyControllerImpact", next, Vector3.zero, normal, body.worldCenterOfMass);
+                    Require(Mathf.Abs(next.MaximumHealth - next.CurrentHealth - losses[i]) < .01f, "SPEED_DAMAGE");
+                }
+                return;
+            }
+            Call(car, "ApplyControllerImpact", victim, targetVelocity, normal, body.worldCenterOfMass);
+            if (kind == "impact-deduplicated")
+            {
+                Call(car, "ApplyControllerImpact", victim, targetVelocity, normal, body.worldCenterOfMass);
+                Call(car, "TryApplyCharacterImpact", victim, 10f);
+                var second = Victim(root, "Second victim");
+                Call(car, "ApplyControllerImpact", second, targetVelocity, normal, body.worldCenterOfMass);
+                Require(Mathf.Abs(second.CurrentHealth - 116f) < .01f, "SECOND_TARGET_IGNORED");
+            }
+            float expected = kind == "impact-deduplicated" || kind == "impact-stopped-by-contact" ? 116f : 200f;
+            Require(Mathf.Abs(victim.CurrentHealth - expected) < .01f, "IMPACT_GUARD_OR_COOLDOWN");
+        }
+    }
+}
+#endif

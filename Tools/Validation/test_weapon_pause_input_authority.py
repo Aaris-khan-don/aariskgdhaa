@@ -63,7 +63,17 @@ class OfflineWeaponPauseAndLandingAuthority(unittest.TestCase):
                            "private static void SetHierarchyLayer(")
         self.assertIn("if (AcceptsPlayerWeaponInput && lootWorld != null)", wrappers)
         self.assertIn("DropCurrent() => AcceptsPlayerWeaponInput &&", wrappers)
-        self.assertIn("Reload() => AcceptsPlayerWeaponInput &&", INVENTORY)
+        reload = section(INVENTORY, "public bool Reload()", "public bool ToggleFists()")
+        # Reload now also cancels a medkit after acceptance. Preserve the
+        # short-circuit authority and weapon guards before touching the gun,
+        # and return before cancelling a channel for any rejected request.
+        self.assertRegex(reload,
+                         r"if\s*\(\s*!AcceptsPlayerWeaponInput\s*\|\|\s*!HasGun\s*\|\|"
+                         r"\s*!equipped\.BeginReload\(\)\s*\)\s*return false;")
+        self.assertLess(reload.index("return false;"),
+                        reload.index("CancelHealingForAction()"))
+        self.assertLess(reload.index("CancelHealingForAction()"),
+                        reload.index("return true;"))
         for signature, stop in (
             ("public bool ToggleFists()", "public bool SwapWeapons()"),
             ("public bool SwapWeapons()", "public void ToggleAim()"),

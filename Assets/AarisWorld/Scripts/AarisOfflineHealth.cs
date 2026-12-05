@@ -54,6 +54,17 @@ namespace Aaris.MapReview
 
         private void Awake() => current = maximumHealth;
 
+        private void OnControllerColliderHit(ControllerColliderHit hit)
+        {
+            if (dead || hit == null || hit.rigidbody == null || hit.controller == null) return;
+            // CharacterController.Move reports contacts here rather than
+            // relying on a Rigidbody collision callback on the character.
+            // Both contact paths share the vehicle's per-combatant cooldown.
+            var vehicle = hit.rigidbody.GetComponent<AarisVehicleMotor>();
+            if (vehicle != null)
+                vehicle.ApplyControllerImpact(this, hit.controller.velocity, hit.normal, hit.point);
+        }
+
         // Generic explosions, zone damage and body hits do not consume helmets.
         public void ApplyDamage(float amount, GameObject attacker)
         {

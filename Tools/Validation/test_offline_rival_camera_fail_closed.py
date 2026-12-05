@@ -8,6 +8,8 @@ import unittest
 
 SOURCE = (Path(__file__).resolve().parents[2] /
           "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text("utf-8")
+HIT_RECEIVER = (Path(__file__).resolve().parents[2] /
+                "Assets/AarisWorld/Scripts/AarisRivalHitReceiver.cs").read_text("utf-8")
 DIRECTOR, RIVAL = SOURCE.split("internal sealed class AarisOfflineRival", 1)
 
 
@@ -68,7 +70,12 @@ class RemoteCameraFailClosed(unittest.TestCase):
         self.assertIn("if (spawnDistanceSqr >= DetailedDistance * DetailedDistance ||", init)
         self.assertIn("!spawnCameraRelevant))", init)
         self.assertIn("virtualBody = true;", init)
-        self.assertIn("if (capsule != null) capsule.enabled = false;", init)
+        remote_start = init.split("if (spawnDistanceSqr >= DetailedDistance * DetailedDistance ||", 1)[1].split(
+            "else", 1)[0]
+        self.assertIn("SetNativeReceiverEnabled(false);", remote_start)
+        self.assertLess(remote_start.index("virtualBody = true;"),
+                        remote_start.index("SetNativeReceiverEnabled(false);"))
+        self.assertNotIn("EnsurePhysicalReceiver();", remote_start)
         self.assertIn("owner.IsDistantRivalOnScreen(transform.position)", init)
         self.assertIn("if (playerDistanceSqr < 55f * 55f || cameraRelevant)", update)
         self.assertIn("bool farBand = cameraRelevant &&", update)
@@ -82,6 +89,33 @@ class RemoteCameraFailClosed(unittest.TestCase):
         remote_receivers = sum(not virtual_physics(d, False, False)
                                for d in distances if d >= 155)
         self.assertEqual((full_rigs, distant_meshes, remote_receivers), (2, 0, 0))
+
+    def test_receiver_shutdown_removes_query_before_native_body(self):
+        # The camera gate now owns two native shapes. A disabled CCT alone
+        # must not leave its separate combat query receiver visible to shots.
+        toggle = RIVAL.split("private void SetNativeReceiverEnabled(bool value)", 1)[1].split(
+            "private void RetireUnusedPhysicalReceiver(", 1)[0]
+        shutdown = toggle.split("if (!value)", 1)[1].split("if (capsule == null) return;", 1)[0]
+        query_off = "if (hitReceiver != null) hitReceiver.SetActive(false);"
+        body_off = "if (capsule != null && capsule.enabled) capsule.enabled = false;"
+        self.assertIn(query_off, shutdown)
+        self.assertIn(body_off, shutdown)
+        self.assertLess(shutdown.index(query_off), shutdown.index(body_off))
+        self.assertLess(shutdown.index(body_off), shutdown.index("return;"))
+        self.assertNotIn("AarisRivalHitReceiver.Create(", shutdown)
+
+        setter = HIT_RECEIVER.split("internal bool SetActive(bool value)", 1)[1].split(
+            "internal void Publish()", 1)[0]
+        inactive = setter.split("if (!value ||", 1)[1].split("if (!active)", 1)[0]
+        shape_off = "if (QueryCollider != null) QueryCollider.enabled = false;"
+        restore = "SourceRoot.gameObject.layer = authoredLayer;"
+        self.assertIn(shape_off, inactive)
+        self.assertIn("if (active && SourceRoot != null && SourceRoot.gameObject.layer == 2)", inactive)
+        self.assertIn(restore, inactive)
+        self.assertLess(inactive.index(shape_off), inactive.index(restore))
+        self.assertLess(inactive.index(restore), inactive.index("active = false;"))
+        self.assertLess(inactive.index("active = false;"), inactive.index("return false;"))
+        self.assertIn("private void OnDisable() => SetActive(false);", HIT_RECEIVER)
 
     def test_camera_recovers_remote_rendering_without_combat_restart(self):
         for distance in (90, 155, 300, 480):

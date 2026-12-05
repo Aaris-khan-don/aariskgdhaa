@@ -1297,12 +1297,22 @@ namespace Aaris.MapReview
                         if (hitPosition.HasValue)
                         {
                             Bounds bounds = collider.bounds;
+                            bool bodyReceiver = collider.transform == node;
+                            // The registered query capsule represents this exact
+                            // controller. Keep its authored full-body head region;
+                            // a smaller native query silhouette must not lower it.
+                            if (!bodyReceiver && AarisRivalHitReceiver.TryGetCanonicalSource(
+                                collider, out CharacterController source) && source.transform == node)
+                            {
+                                bodyReceiver = true;
+                                bounds = source.bounds;
+                            }
                             // Head threshold uses the current standing,
                             // crouched or prone capsule, not a fixed height.
                             // An arm/shoulder child cannot become a headshot.
                             // Authored HeadCollider/Head bones still qualify.
                             headshot = IsAuthoredHeadHit(collider, node) ||
-                                (collider.transform == node &&
+                                (bodyReceiver &&
                                  bounds.size.y > .28f && hitPosition.Value.y >=
                                     bounds.min.y + bounds.size.y * .79f);
                         }

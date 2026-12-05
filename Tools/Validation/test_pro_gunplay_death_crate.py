@@ -285,11 +285,28 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
     def test_bot_death_spawns_crate_before_destruction(self):
         death=RIVAL.split("private void OnDied(AarisOfflineHealth defeated)",1)[1].split(
             "private void OnDestroy()",1)[0]
-        for item in ("if (capsule != null) capsule.enabled = false;",
+        for item in ("SetNativeReceiverEnabled(false);",
                      "owner.DropRivalLoot(transform.position, carriedGun,",
                      "carriedMagazine, carriedReserve, medkits, remoteLootSeed);",
                      "owner.RemoveRival(this);","Destroy(gameObject, 1.2f);"):
             self.assertIn(item,death)
+        # Retire both contact/query receivers before observer-visible roster,
+        # elimination or loot work; the delayed corpse lifetime is unchanged.
+        for observer in ("owner.RemoveRival(this);",
+                         "owner.ReportRivalElimination(attacker, gameObject);",
+                         "owner.DropRivalLoot("):
+            self.assertLess(death.index("SetNativeReceiverEnabled(false);"), death.index(observer))
+        toggle = RIVAL.split("private void SetNativeReceiverEnabled(bool value)", 1)[1].split(
+            "private void RetireUnusedPhysicalReceiver(", 1)[0]
+        shutdown = toggle.split("if (!value)", 1)[1].split("if (capsule == null) return;", 1)[0]
+        self.assertIn("if (hitReceiver != null) hitReceiver.SetActive(false);", shutdown)
+        self.assertIn("if (capsule != null && capsule.enabled) capsule.enabled = false;", shutdown)
+        self.assertLess(shutdown.index("hitReceiver.SetActive(false);"),
+                        shutdown.index("capsule.enabled = false;"))
+        receiver = read("AarisRivalHitReceiver.cs")
+        self.assertIn("private void OnSourceDied(AarisOfflineHealth _) => SetActive(false);", receiver)
+        self.assertIn("health.Died += receiver.OnSourceDied;", receiver)
+        self.assertIn("SourceHealth.Died -= OnSourceDied;", receiver)
         self.assertLess(death.index("owner.DropRivalLoot("),
                         death.index("Destroy(gameObject, 1.2f);"))
         self.assertIn("private const int MaxVisuals = 16;",CRATE)

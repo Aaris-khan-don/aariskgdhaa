@@ -126,9 +126,39 @@ class CombatEndToEndContract(unittest.TestCase):
         self.assertLess(0.20, 0.28)
 
     def test_child_limbs_never_inherit_full_body_headshot_height(self):
-        self.assertIn("headshot = IsAuthoredHeadHit(collider, node) ||", GUN)
-        self.assertIn("collider.transform == node &&", GUN)
-        self.assertIn("bounds.size.y > .28f && hitPosition.Value.y >=", GUN)
+        # These are source contracts, not a substitute for the native body,
+        # head and ordinary-child damage cases. Scope them to the authority
+        # methods: matching tokens in an unrelated helper must not pass.
+        def method_body(source, signature):
+            start = source.index("{", source.index(signature))
+            depth = 1
+            for end in range(start + 1, len(source)):
+                depth += (source[end] == "{") - (source[end] == "}")
+                if depth == 0:
+                    return " ".join(source[start + 1:end].split())
+            self.fail("Unclosed method: " + signature)
+
+        damage = method_body(GUN, "Vector3? hitPosition, float headshotMultiplier = 1.75f)")
+        self.assertIn("bool bodyReceiver = collider.transform == node;", damage)
+        promotion = (
+            "if (!bodyReceiver && AarisRivalHitReceiver.TryGetCanonicalSource( "
+            "collider, out CharacterController source) && source.transform == node) { "
+            "bodyReceiver = true; bounds = source.bounds; }")
+        self.assertIn(promotion, damage)
+        self.assertEqual(damage.count("bodyReceiver = true;"), 1)
+        self.assertIn(
+            "headshot = IsAuthoredHeadHit(collider, node) || (bodyReceiver && "
+            "bounds.size.y > .28f && hitPosition.Value.y >= "
+            "bounds.min.y + bounds.size.y * .79f);", damage)
+        helper = (ROOT / "Assets/AarisWorld/Scripts/AarisRivalHitReceiver.cs").read_text()
+        canonical = method_body(helper, "internal static bool TryGetCanonicalSource(")
+        self.assertIn("if (candidate == null || candidate is CharacterController) return false;", canonical)
+        rejection = (
+            "if (receiver == null || !receiver.IsActive || "
+            "receiver.QueryCollider != candidate) return false;")
+        self.assertIn(rejection, canonical)
+        self.assertIn("source = receiver.SourceCapsule; return source != null;", canonical)
+        self.assertLess(canonical.index(rejection), canonical.index("source = receiver.SourceCapsule;"))
         # An authored HeadCollider is a positive head hit regardless of size.
         # A child forearm's upper rim is not a head, even at 90% of its bounds.
         def is_head(authored_head, is_receiver_root, height_fraction):
@@ -330,7 +360,7 @@ class CombatEndToEndContract(unittest.TestCase):
         self.assertNotIn("rejectedFirst", redlock)
 
     def test_unarmed_bots_use_contact_melee_without_phantom_gunfire(self):
-        attack = BOTS.split("if (hasTarget && canSee &&", 1)[1].split(
+        attack = BOTS.split("if (simulationDue && !healing && hasTarget && canSee &&", 1)[1].split(
             "private void UpdateAnimationBlend", 1)[0]
         self.assertIn("IsPostMoveShotInRangeAndFacing(afterMove, transform.forward,", attack)
         self.assertIn("AarisAudioDirector.Punch(transform.position + Vector3.up)", attack)

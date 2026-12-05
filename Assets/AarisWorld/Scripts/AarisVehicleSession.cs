@@ -17,6 +17,7 @@ namespace Aaris.MapReview
         private readonly Collider[] exitOverlap = new Collider[32];
         private readonly RaycastHit[] exitGround = new RaycastHit[32];
         private readonly RaycastHit[] vehicleAccessHits = new RaycastHit[24];
+        private readonly RaycastHit[] vehicleExitHits = new RaycastHit[32];
         private readonly RaycastHit[] cameraObstacles = new RaycastHit[32];
         // Avoid allocating a full hit array every frame in crowded forests.
         private readonly RaycastHit[] crowdedCameraObstacles = new RaycastHit[128];
@@ -324,6 +325,41 @@ namespace Aaris.MapReview
             return true;
         }
 
+        private bool HasClearVehicleExit(Vector3 startCenter, Vector3 endCenter,
+            float height, float radius, Transform vehicle)
+        {
+            // Sweep from the already verified free destination back to the
+            // seat. A waist ray alone misses low walls, door jambs and beams.
+            // Ignore only our own player/car shapes, never a world obstacle.
+            Vector3 delta = startCenter - endCenter;
+            float distance = delta.magnitude;
+            if (distance <= .001f) return true;
+            float halfSegment = Mathf.Max(0f, height * .5f - radius);
+            Vector3 bottom = endCenter - Vector3.up * halfSegment;
+            Vector3 top = endCenter + Vector3.up * halfSegment;
+            Vector3 direction = delta / distance;
+            int count = Physics.CapsuleCastNonAlloc(bottom, top, radius,
+                direction, vehicleExitHits, distance, Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore);
+            RaycastHit[] hits = vehicleExitHits;
+            if (count >= vehicleExitHits.Length)
+            {
+                // Only an explicit EXIT tap can reach this crowded fallback.
+                // Never accept a truncated, unordered obstacle result as clear.
+                hits = Physics.CapsuleCastAll(bottom, top, radius, direction,
+                    distance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                count = hits.Length;
+            }
+            for (int i = 0; i < count; i++)
+            {
+                Collider obstacle = hits[i].collider;
+                if (obstacle == null || obstacle.transform.IsChildOf(transform) ||
+                    obstacle.transform.IsChildOf(vehicle)) continue;
+                return false;
+            }
+            return true;
+        }
+
         private void SetFootHudVisible(bool show)
         {
             // A second hide must not overwrite the saved authored state.
@@ -369,10 +405,37 @@ namespace Aaris.MapReview
             footHudHidden = !show;
         }
 
+        private bool TryVehicleFloor(Transform vehicle, out float floorY, out float normalY)
+        {
+            floorY = normalY = 0f;
+            Ray ray = new Ray(vehicle.position + Vector3.up * .35f, Vector3.down);
+            int count = Physics.RaycastNonAlloc(ray, exitGround, 4f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            RaycastHit[] hits = exitGround;
+            if (count >= exitGround.Length)
+            {
+                hits = Physics.RaycastAll(ray, 4f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                count = hits.Length;
+            }
+            float nearest = float.PositiveInfinity;
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = hits[i];
+                if (hit.collider == null || hit.collider.transform.IsChildOf(vehicle) ||
+                    hit.collider.transform.IsChildOf(transform) || hit.normal.y < .707f ||
+                    hit.distance >= nearest) continue;
+                nearest = hit.distance;
+                floorY = hit.point.y;
+                normalY = hit.normal.y;
+            }
+            return nearest < float.PositiveInfinity;
+        }
+
         private bool TryFindExit(out Vector3 position)
         {
             position = default(Vector3);
-            if (car == null) return false;
+            if (car == null || capsule == null) return false;
             // A late-created collider streamer may not exist at Configure.
             // Resolve only on an explicit exit request, never each frame.
             if (nearbyColliders == null)
@@ -381,6 +444,11 @@ namespace Aaris.MapReview
             // house wall is available to both the route and landing checks.
             if (nearbyColliders != null) nearbyColliders.RefreshNow();
             var t = car.transform;
+            // Car body roots/suspension/rollover heights differ. Start the
+            // escape capsule above real support, never a fixed root offset
+            // that can place the entire sweep under an otherwise flat road.
+            bool hasVehicleFloor = TryVehicleFloor(t, out float vehicleFloorY,
+                out float vehicleFloorNormalY);
             float seaLevel = -38.07552f;
             // Exit candidates are computed on demand, without allocating
             // a new array or touching any driving/render quality settings.
@@ -419,6 +487,7 @@ namespace Aaris.MapReview
                 }
                 float best = float.PositiveInfinity;
                 Vector3 support = Vector3.zero;
+                float supportNormalY = 1f;
                 Collider floor = null;
                 for (int i = 0; i < hits; i++)
                 {
@@ -432,12 +501,21 @@ namespace Aaris.MapReview
                         hit.distance >= best) continue;
                     best = hit.distance;
                     support = hit.point;
+                    supportNormalY = hit.normal.y;
                     floor = hit.collider;
                 }
                 if (floor == null) continue;
-                float r = Mathf.Max(.12f, capsule.radius - capsule.skinWidth);
-                Vector3 bottom = support + Vector3.up * (r + .1f);
-                Vector3 top = support + Vector3.up * (capsule.height - r + .1f);
+                Vector3 scale = transform.lossyScale;
+                scale = new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
+                float r = Mathf.Max(.12f, capsule.radius - capsule.skinWidth) *
+                    Mathf.Max(scale.x, scale.z);
+                float height = Mathf.Max(r * 2f, capsule.height * scale.y);
+                float minimumNormalY = hasVehicleFloor
+                    ? Mathf.Min(supportNormalY, vehicleFloorNormalY) : supportNormalY;
+                float clearance = Mathf.Max(.08f, capsule.skinWidth * scale.y) +
+                    r * (1f / Mathf.Max(.707f, minimumNormalY) - 1f);
+                Vector3 bottom = support + Vector3.up * (r + clearance);
+                Vector3 top = support + Vector3.up * (height - r + clearance);
                 // Physics overlap cannot detect disabled streamed house walls.
                 // Before an immediate exit after a fast drive or teleport,
                 // conservatively check the capsule's full bounding box in the
@@ -471,12 +549,16 @@ namespace Aaris.MapReview
                     break;
                 }
                 if (!safe) continue;
-                // A clear landing spot can still be on the far side of a
-                // wall. Check the waist-height route out of the car, then
-                // try the remaining sides if this path is blocked.
-                if (!HasClearVehicleAccess(t.position + Vector3.up * .35f,
-                        support + Vector3.up * .85f, t)) continue;
-                position = support + Vector3.up * .08f;
+                Vector3 routeStart = t.position;
+                routeStart.y = (hasVehicleFloor ? vehicleFloorY : support.y) +
+                    height * .5f + clearance;
+                if (!HasClearVehicleExit(routeStart, capsuleCenter, height, r, t)) continue;
+                // Capsule centre is authored relative to its root and may be
+                // different after crouching/prone. Place the exact shape we
+                // just validated, in the upright yaw restored by TryExit.
+                Quaternion exitRotation = Quaternion.Euler(0f, t.eulerAngles.y, 0f);
+                Vector3 centerOffset = exitRotation * Vector3.Scale(capsule.center, scale);
+                position = capsuleCenter - centerOffset;
                 return true;
             }
             return false;

@@ -47,7 +47,7 @@ namespace Aaris.MapReview.Editor
         private static AarisOfflineBRDirector director;
         private static int phase, lastFrame = -1, warmCount, firstFrame;
         private static int baselineWarmCount;
-        private static float loadedGameStart;
+        private static float loadedGameStart, visibleWarmupStarted;
         private static bool failed;
         static AarisBotFrameBenchmark()
         {
@@ -55,7 +55,12 @@ namespace Aaris.MapReview.Editor
         }
 
         [MenuItem("Aaris/CI/Profile 100-bot scheduler (Editor CPU)")]
-        public static void Run()
+        public static void Run() => RunConfiguration(false);
+
+        [MenuItem("Aaris/CI/Profile 100 visible far bot movements (Editor CPU)")]
+        public static void RunVisibleFar() => RunConfiguration(true);
+
+        private static void RunConfiguration(bool visibleFar)
         {
             // A single-scene benchmark discards the currently open Editor scene.
             // Only allow dedicated CI sessions; protect interactive user work.
@@ -68,6 +73,7 @@ namespace Aaris.MapReview.Editor
             File.WriteAllText(Path.Combine(Folder, "result.txt"),
                 "Unity " + Application.unityVersion +
                 "; Editor CPU logical-actor benchmark, NOT Android FPS\n");
+            SessionState.SetBool(Session + "VisibleFar", visibleFar);
             SessionState.SetBool(Session, true);
             SessionState.SetBool(Session + "Finish", false);
             SessionState.SetInt(Session + "ExitCode", 0);
@@ -125,9 +131,15 @@ namespace Aaris.MapReview.Editor
                 }
                 else if (phase == 2)
                 {
-                    if (++warmCount >= WarmupFrames)
+                    warmCount++;
+                    bool warmTimeReady = !SessionState.GetBool(Session + "VisibleFar", false) ||
+                        Time.time - visibleWarmupStarted >= .8f;
+                    if (warmCount >= WarmupFrames && warmTimeReady)
                     {
                         loadedGameStart = Time.time;
+                        File.AppendAllText(Path.Combine(Folder, "result.txt"),
+                            "WARMUP_FRAMES=" + warmCount + " WARMUP_GAME_SECONDS=" +
+                            (Time.time - visibleWarmupStarted).ToString("F3") + "\n");
                         phase = 3;
                     }
                 }
@@ -221,6 +233,7 @@ namespace Aaris.MapReview.Editor
             if (botsField == null) throw new InvalidOperationException("No 100 bot roster");
             var roster = (Array)botsField.GetValue(director);
             if (roster.Length != 100) throw new InvalidOperationException("Roster size != 100");
+            bool visibleFar = SessionState.GetBool(Session + "VisibleFar", false);
             var player = temporaryRoot.transform.Find("QA player");
             var hp = player.GetComponent<AarisOfflineHealth>();
             var body = player.GetComponent<CharacterController>();
@@ -229,7 +242,8 @@ namespace Aaris.MapReview.Editor
                 var go = new GameObject("QA logical rival " + i);
                 go.transform.SetParent(temporaryRoot.transform, false);
                 Vector3 position;
-                if (i == 0) position = new Vector3(6f, 0f, 0f);
+                if (visibleFar) position = new Vector3((i % 10 - 4.5f) * 16f, .08f, 240f + (i / 10) * 12f);
+                else if (i == 0) position = new Vector3(6f, 0f, 0f);
                 else if (i == 1) position = new Vector3(0f, 0f, 7f);
                 else if (i == 2) position = new Vector3(-8f, 0f, 0f);
                 else
@@ -255,11 +269,27 @@ namespace Aaris.MapReview.Editor
                 Set(brain, "playerTargetHealth", hp);
                 Set(brain, "playerTargetCapsule", body);
                 Set(brain, "lastSimulationTime", Time.time);
+                Set(brain, "lastMovementTime", Time.time);
                 Set(brain, "nextFarSimulation", Time.time + i * .0035f);
                 Set(brain, "nextVisualCheck", float.MaxValue);
                 Set(brain, "staggeredVisualDelay", float.MaxValue);
                 Set(brain, "nextLootAt", float.MaxValue);
-                if (i < 3)
+                if (visibleFar)
+                {
+                    // No mesh/GPU is charged to this isolated CPU comparison;
+                    // active marker admits the production visible-root path.
+                    var marker = new GameObject("QA visible far signal");
+                    marker.transform.SetParent(go.transform, false);
+                    Set(brain, "farVisualRoot", marker);
+                    Set(brain, "virtualBody", true);
+                    Set(brain, "lastCameraRelevant", true);
+                    Set(brain, "nextCameraProbe", float.MaxValue);
+                    Set(brain, "nextThink", float.MaxValue);
+                    Set(brain, "roamPoint", position + Vector3.forward * 100f);
+                    Set(brain, "roamUntil", float.MaxValue);
+                    Set(brain, "roamPace", 4.2f);
+                }
+                else if (i < 3)
                 {
                     var marker = new GameObject("QA near-visible signal");
                     marker.transform.SetParent(go.transform, false);
@@ -270,8 +300,10 @@ namespace Aaris.MapReview.Editor
                 roster.SetValue(brain, i);
             }
             Physics.SyncTransforms();
+            visibleWarmupStarted = Time.time;
             File.AppendAllText(Path.Combine(Folder, "result.txt"),
-                "100 lightweight rivals spawned, 3 in local engagement range\n");
+                visibleFar ? "100 visible virtual rivals with native receivers spawned\n" :
+                    "100 lightweight rivals spawned, 3 in local engagement range\n");
         }
 
         private static void Capture(List<float> frameValues, List<float> cpuValues,
@@ -338,6 +370,7 @@ namespace Aaris.MapReview.Editor
                 return;
             }
             string report = "RESULT=PASS\n" +
+                "CONFIG=" + (SessionState.GetBool(Session + "VisibleFar", false) ? "100_VISIBLE_FAR" : "MIXED_DISTANCE") + "\n" +
                 "ENV=Unity Editor Linux Xvfb, 4 logical CPUs; NOT on-device\n" +
                 "BASELINE_FRAME=" + Distribution(baseline) + "\n" +
                 "100_BOT_FRAME=" + Distribution(loaded) + "\n" +

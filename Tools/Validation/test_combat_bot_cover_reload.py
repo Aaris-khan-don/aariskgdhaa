@@ -21,11 +21,15 @@ PHYSICAL_UPDATE, VIRTUAL_UPDATE = RIVAL_UPDATE.split(
 
 class BotCoverReloadTests(unittest.TestCase):
     def test_reload_is_not_inside_visible_target_attack_gate(self):
-        reload_gate = ("if (carriedGun != null && carriedMagazine == 0 "
+        reload_gate = ("if (!healing && carriedGun != null && carriedMagazine == 0 "
                        "&& now >= nextAttack)")
-        combat_gate = "if (hasTarget && canSee &&"
+        combat_gate = "if (simulationDue && !healing && hasTarget && canSee &&"
         self.assertEqual(PHYSICAL_UPDATE.count(reload_gate), 1)
         self.assertEqual(VIRTUAL_UPDATE.count(reload_gate), 1)
+        # A medkit owns the survival channel; neither reload path may start
+        # concurrently, while both remain outside line-of-sight shot gates.
+        self.assertIn("reloadUntil = nextAttack;", PHYSICAL_UPDATE)
+        self.assertIn("reloadUntil = nextAttack;", VIRTUAL_UPDATE)
         self.assertLess(PHYSICAL_UPDATE.index(reload_gate),
                         PHYSICAL_UPDATE.index(combat_gate))
         self.assertNotIn("if (carriedGun != null && carriedMagazine == 0)",

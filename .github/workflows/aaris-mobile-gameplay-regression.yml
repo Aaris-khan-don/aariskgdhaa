@@ -29,6 +29,7 @@ on:
       - 'Tools/Validation/test_android_shared_streaming_frame_gate.py'
       - 'Tools/Validation/test_offline_rival_distance_budget.py'
       - 'Tools/Validation/test_rival_post_move_combat_range.py'
+      - 'Tools/Validation/test_rival_current_pose_receiver.py'
       - 'Tools/Validation/test_android_rival_rig_pool.py'
       - 'Tools/Validation/test_offline_rival_camera_fail_closed.py'
       - 'Tools/Validation/test_android_runtime_diagnostics_analysis.py'
@@ -92,6 +93,7 @@ on:
       - 'Tools/Validation/test_android_shared_streaming_frame_gate.py'
       - 'Tools/Validation/test_offline_rival_distance_budget.py'
       - 'Tools/Validation/test_rival_post_move_combat_range.py'
+      - 'Tools/Validation/test_rival_current_pose_receiver.py'
       - 'Tools/Validation/test_android_rival_rig_pool.py'
       - 'Tools/Validation/test_offline_rival_camera_fail_closed.py'
       - 'Tools/Validation/test_android_runtime_diagnostics_analysis.py'
@@ -162,6 +164,7 @@ jobs:
           python Tools/Validation/test_android_async_upload_governor.py
           python Tools/Validation/test_offline_rival_distance_budget.py
           python Tools/Validation/test_rival_post_move_combat_range.py
+          python Tools/Validation/test_rival_current_pose_receiver.py
           python Tools/Validation/test_android_rival_rig_pool.py
           python Tools/Validation/test_offline_rival_central_scheduler.py
           python Tools/Validation/test_offline_rival_visible_far_sleep.py

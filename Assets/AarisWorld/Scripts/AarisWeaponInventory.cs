@@ -677,8 +677,12 @@ namespace Aaris.MapReview
             return true;
         }
 
-        public bool Reload() => AcceptsPlayerWeaponInput &&
-            HasGun && equipped.BeginReload();
+        public bool Reload()
+        {
+            if (!AcceptsPlayerWeaponInput || !HasGun || !equipped.BeginReload()) return false;
+            if (tacticalHud != null) tacticalHud.CancelHealingForAction();
+            return true;
+        }
 
         /// <summary>Unarmed punching without deleting either carried FBX.</summary>
         public bool ToggleFists()
@@ -716,7 +720,10 @@ namespace Aaris.MapReview
         public void ToggleAim()
         {
             if (!AcceptsPlayerWeaponInput) return;
-            aiming = !aiming && HasGun;
+            bool nextAim = !aiming && HasGun;
+            if (nextAim == aiming) return;
+            aiming = nextAim;
+            if (tacticalHud != null) tacticalHud.CancelHealingForAction();
             if (aiming && motor != null) motor.CancelAutoSprint();
             if (motor != null)
                 motor.SetWeaponAimFov(aiming ? equipped.ScopeFov : -1f);
@@ -724,6 +731,7 @@ namespace Aaris.MapReview
 
         private void ResetCombatTransition()
         {
+            if (tacticalHud != null) tacticalHud.CancelHealingForAction();
             SetSupplySling(null);
             if (combat != null) combat.SetFireHeld(false);
             CancelAim();

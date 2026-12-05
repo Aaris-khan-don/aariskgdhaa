@@ -165,6 +165,7 @@ namespace Aaris.MapReview
             if (c is MeshCollider mc && mc.sharedMesh != null)
             {
                 local = mc.sharedMesh.bounds;
+                IndexRivalPier(i, mc);
                 if (architecturalCover != null) architecturalCover[i] = null;
                 // Only authored static house metadata opts into precise distant
                 // aperture tests. Cache the component and all inverse transforms

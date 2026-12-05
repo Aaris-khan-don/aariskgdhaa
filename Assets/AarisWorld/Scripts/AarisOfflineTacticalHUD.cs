@@ -81,6 +81,7 @@ namespace Aaris.MapReview
         private AarisWeaponInventory inventory;
         private float healEnd, healthAtHealStart, nextMedicalScan;
         private uint damageRevisionAtHealStart;
+        private int attackSequenceAtHealStart;
         private AarisThirdPersonPlayer motor;
         private AarisOfflineGlooWall gloo;
         private AarisGlooTouchButton wallTouch;
@@ -164,6 +165,7 @@ namespace Aaris.MapReview
         {
             motor = GetComponent<AarisThirdPersonPlayer>();
             gloo = GetComponent<AarisOfflineGlooWall>();
+            if (gloo != null) gloo.BindTacticalHud(this);
             inventory = GetComponent<AarisWeaponInventory>();
             if (inventory != null) inventory.BindTacticalHud(this);
             drop = GetComponent<AarisOfflineDrop>();
@@ -261,7 +263,9 @@ namespace Aaris.MapReview
             }
             if (Input.GetKeyDown(KeyCode.Q)) ThrowFrag();
             if (Input.GetKeyDown(KeyCode.M)) StartHealing();
-            UpdateHealing();
+            // Weapon keyboard actions execute at order 310, after this HUD.
+            // Resolve the channel in LateUpdate so the expiry frame observes
+            // every Update input, including a same-frame weapon switch.
             StreamMedicalSites();
             if (healing)
             {
@@ -354,21 +358,28 @@ namespace Aaris.MapReview
             // Keep all three exact clearance checks. A full NonAlloc buffer is
             // unordered/incomplete, so the shared helper promotes or falls back
             // to exhaustive queries before deciding whether a throw is safe.
+            // An active rival companion supplies its current obstacle pose;
+            // the old controller query shape must not block a vacated space.
             int count = AarisPhysicsHitBuffer.OverlapSphere(hand, radius, ~0,
                 ref grenadeOverlapHits, 128, out Collider[] overlaps);
             for (int i = 0; i < count; i++)
-                if (overlaps[i] != null && !overlaps[i].transform.IsChildOf(transform))
+                if (overlaps[i] != null &&
+                    !AarisRivalHitReceiver.IsActiveSourceCollider(overlaps[i]) &&
+                    !overlaps[i].transform.IsChildOf(transform))
                     return false;
             count = AarisPhysicsHitBuffer.SphereCast(new Ray(hand, flat), radius,
                 0.85f, ~0, ref grenadeSweepHits, 128, out RaycastHit[] sweep);
             for (int i = 0; i < count; i++)
                 if (sweep[i].collider != null &&
+                    !AarisRivalHitReceiver.IsActiveSourceCollider(sweep[i].collider) &&
                     !sweep[i].collider.transform.IsChildOf(transform))
                     return false;
             count = AarisPhysicsHitBuffer.OverlapSphere(origin, radius, ~0,
                 ref grenadeOverlapHits, 128, out overlaps);
             for (int i = 0; i < count; i++)
-                if (overlaps[i] != null && !overlaps[i].transform.IsChildOf(transform))
+                if (overlaps[i] != null &&
+                    !AarisRivalHitReceiver.IsActiveSourceCollider(overlaps[i]) &&
+                    !overlaps[i].transform.IsChildOf(transform))
                     return false;
             return true;
         }
@@ -618,12 +629,30 @@ namespace Aaris.MapReview
                 medicalHealth.IsDead || medicalHealth.CurrentHealth >=
                 medicalHealth.MaximumHealth - 0.5f ||
                 (drop != null && !drop.HasLanded) ||
-                (vehicle != null && vehicle.IsDriving)) return;
+                (vehicle != null && vehicle.IsDriving) || HasHealingConflict()) return;
             healing = true;
             healEnd = Time.time + 3f;
             healthAtHealStart = medicalHealth.CurrentHealth;
             damageRevisionAtHealStart = medicalHealth.DamageRevision;
+            attackSequenceAtHealStart = medicalBattle != null ? medicalBattle.AttackSequence : 0;
             shownSeconds = -1;
+        }
+
+        // Existing inventory and Gloo input owners call this only after an
+        // accepted action. Failed swaps/reloads do not consume or interrupt a kit.
+        internal void CancelHealingForAction() => StopHealing();
+
+        private bool HasHealingConflict()
+        {
+            Vector3 velocity = medicalController != null
+                ? medicalController.velocity : Vector3.zero;
+            return velocity.x * velocity.x + velocity.z * velocity.z > 0.04f ||
+                (motor != null && (motor.HasLocomotionIntent || motor.IsInAir)) ||
+                (medicalBattle != null && (medicalBattle.FireHeld ||
+                    Time.time < medicalBattle.LastPunchTime + AarisBattleActions.PunchVisualDuration)) ||
+                (gloo != null && gloo.Aiming) ||
+                (inventory != null && (inventory.Aiming ||
+                    (inventory.HasGun && inventory.Current.Reloading)));
         }
 
         private void StopHealing()
@@ -641,25 +670,24 @@ namespace Aaris.MapReview
                 StopHealing();
                 return;
             }
-            Vector3 velocity = medicalController != null
-                ? medicalController.velocity : Vector3.zero;
             if (medicalHealth == null || medicalHealth.IsDead ||
                 medicalHealth.DamageRevision != damageRevisionAtHealStart ||
                 medicalHealth.CurrentHealth + 0.001f < healthAtHealStart ||
-                new Vector2(velocity.x, velocity.z).sqrMagnitude > 0.04f ||
-                (medicalBattle != null && medicalBattle.FireHeld) ||
-                (motor != null && motor.IsInAir))
+                (medicalBattle != null && medicalBattle.AttackSequence != attackSequenceAtHealStart) ||
+                HasHealingConflict())
             {
                 StopHealing();
                 return;
             }
             if (Time.time < healEnd) return;
+            // Clear the completed channel before notifying health observers.
+            // A synchronous observer cannot re-enter and consume a second kit.
+            StopHealing();
             if (medkits > 0 && medicalHealth.CurrentHealth < medicalHealth.MaximumHealth)
             {
                 medkits--;
                 medicalHealth.RestoreHealth(medicalHealing);
             }
-            StopHealing();
         }
 
         private void RefreshSupplyCue(Vector3 playerPosition)
@@ -1060,7 +1088,11 @@ namespace Aaris.MapReview
         private static GameObject CreateMedicalVisual(bool helmet) =>
             AarisSupplyGeometry.Create(helmet ? AarisSupplyKind.Helmet : AarisSupplyKind.Medkit);
 
-        private void LateUpdate() => RefreshSafeArea();
+        private void LateUpdate()
+        {
+            UpdateHealing();
+            RefreshSafeArea();
+        }
 
         private void CancelTacticalInput()
         {

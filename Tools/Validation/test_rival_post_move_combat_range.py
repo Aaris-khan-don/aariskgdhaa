@@ -95,7 +95,8 @@ class PostMovementBotShot(unittest.TestCase):
         self.assertIn("Mathf.Sqrt(shotDistanceSqr) / Mathf.Max(1f, shotReach)", VIRTUAL)
         post_move_shot = VIRTUAL.split("float shotDistanceSqr =", 1)[1]
         self.assertNotRegex(post_move_shot, r"\bdistance(?:Sqr)?\s*(?:<=|>=|<|>)")
-        self.assertIn("!hasTarget || now < nextAttack || (carriedGun != null && !settledForShot)", VIRTUAL)
+        self.assertRegex(VIRTUAL, r"healing \|\| retreat \|\| !hasTarget \|\| now < nextAttack \|\|\s*"
+                         r"\(carriedGun != null && !settledForShot\)")
         for unchanged in ("targetHealth.ApplyDamage(damage, gameObject);",
                           "if (!cachedVirtualDamageRival.virtualBody)",
                           "(targetPosition - playerPosition).sqrMagnitude",

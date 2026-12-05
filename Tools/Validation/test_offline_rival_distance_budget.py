@@ -76,11 +76,15 @@ class FarRivalBudget(unittest.TestCase):
         update = bot.split("private void Update()", 1)[1].split("private bool HasSight()", 1)[0]
         self.assertIn("private const float FarSimulationDistance = 90f;", bot)
         self.assertIn("private const float FarSimulationInterval = 0.35f;", bot)
-        guard = update.index("if (farSimulation && now < nextFarSimulation && !justEnteredCamera &&")
+        guard = update.index("if (farSimulation && !frameMotion && now < nextFarSimulation && !justEnteredCamera &&")
         self.assertLess(guard, update.index("owner.TryZoneRetreatDirection"))
         self.assertLess(guard, update.index("capsule.Move("))
-        self.assertIn("now - lastSimulationTime", update)
-        self.assertIn("Mathf.Min(Time.deltaTime, 0.12f)", update)
+        self.assertIn("float dt = ConsumeMovementDelta(now);", update)
+        self.assertIn("now - previous", bot)
+        self.assertIn("lastMovementTime = now;", bot)
+        self.assertIn("Mathf.Clamp(frameDelta, 0f, 0.12f)", bot)
+        self.assertIn("if (simulationDue && now >= nextThink)", update)
+        self.assertIn("if (simulationDue && !healing && hasTarget && canSee &&", update)
         self.assertIn("(target.position - transform.position).sqrMagnitude < SightRange * SightRange && HasSight()", update)
         self.assertIn("IsPostMoveShotInRangeAndFacing(afterMove, transform.forward,", update)
         self.assertIn("owner.WouldCrossInactiveCover", update)
@@ -94,8 +98,8 @@ class FarRivalBudget(unittest.TestCase):
         self.assertIn("playerDistanceSqr < 55f * 55f || cameraRelevant", update)
         self.assertIn("if (visible) SetDetailedRenderVisibility(cameraRelevant);", update)
         self.assertIn("if (!visible && hasAnimations && graph.IsValid()) graph.Stop();", update)
-        # A 4x-visible, 300m bot needs a stationary physical hit receiver,
-        # but MUST remain a math-only combat agent (no capsule.Move).
+        # A 4x-visible, 300m bot retains its query receiver and scheduled
+        # math combat. Frame motion is separate from physical combat ticks.
         self.assertIn("bool shouldVirtualize = playerDistanceSqr >= DetailedDistance * DetailedDistance ||", update)
         self.assertNotIn(
             "playerDistanceSqr >= DetailedDistance * DetailedDistance && !cameraRelevant", update)
@@ -104,7 +108,7 @@ class FarRivalBudget(unittest.TestCase):
         self.assertIn("else if (virtualBody && shouldRestorePhysics)", update)
         self.assertIn("bool needsPhysicalReceiver = !virtualBody ||", update)
         self.assertIn("cameraRelevant && HasVisibleBody &&", update)
-        self.assertIn("capsule.enabled = needsPhysicalReceiver;", update)
+        self.assertIn("SetNativeReceiverEnabled(needsPhysicalReceiver);", update)
         self.assertLess(update.index("TickVirtualCombat(now, dt, playerPosition);"),
                         update.index("capsule.Move("))
         self.assertIn("hasAnimations && visualRoot != null && visualRoot.activeSelf", update)
@@ -165,11 +169,24 @@ class FarRivalBudget(unittest.TestCase):
         update = bot.split("private void Update()", 1)[1].split(
             "private void TickVirtualCombat(", 1)[0]
         due = update.index("bool simulationDue = !farSimulation || now >= nextFarSimulation;")
-        self.assertLess(due, update.index("if (farSimulation && now < nextFarSimulation && !justEnteredCamera &&"))
+        self.assertLess(due, update.index("if (farSimulation && !frameMotion && now < nextFarSimulation && !justEnteredCamera &&"))
         self.assertIn("if (simulationDue)\n            {", update)
-        self.assertIn("if (!simulationDue) return;", update)
-        self.assertLess(update.index("if (!simulationDue) return;"),
+        self.assertIn("if (!simulationDue && virtualBody &&\n                !(groundWindowVaultActive && cameraRelevant && HasVisibleBody)) return;", update)
+        self.assertLess(update.index("if (!simulationDue && virtualBody &&\n                !(groundWindowVaultActive && cameraRelevant && HasVisibleBody)) return;"),
                         update.index("TickVirtualCombat(now, dt, playerPosition);"))
+
+        # A visible vault's frame integration exits before virtual combat;
+        # its presentation-only exception cannot execute a second brain turn.
+        self.assertLess(update.index("if (AdvanceGroundWindowVault(now, dt, playerDistanceSqr)) return;"),
+                        update.index("TickVirtualCombat(now, dt, playerPosition);"))
+        carry = bot.split("private void CarryVisibleVirtualMotion(float now)", 1)[1].split(
+            "private void AdvanceVisibleVirtualMotion", 1)[0]
+        self.assertIn("nextFarSimulation - now", carry)
+        self.assertIn("owner.TryVirtualMotionPath", carry)
+        self.assertIn("lastMovementTime = now;", carry)
+        for forbidden in ("nextFarSimulation =", "lastSimulationTime =", "nextAttack =", "nextThink =",
+                          "TickVirtualCombat", "ApplyDamage", "TryLoot"):
+            self.assertNotIn(forbidden, carry)
 
         # A 100-rival phone-camera sweep may wake representation immediately,
         # but it must not increase movement, damage or the 350ms AI tick count.
@@ -209,11 +226,14 @@ class FarRivalBudget(unittest.TestCase):
         self.assertIn("visualRoot.SetActive(false);", exit_block)
         self.assertIn("if (hasAnimations && graph.IsValid()) graph.Stop();", exit_block)
         self.assertIn("farVisualRoot.SetActive(false);", exit_block)
-        self.assertIn("if (virtualBody && capsule != null && capsule.enabled)", exit_block)
-        self.assertIn("capsule.enabled = false;", exit_block)
+        self.assertIn("if (virtualBody) SetNativeReceiverEnabled(false);", exit_block)
+        native = bot.split("private void SetNativeReceiverEnabled(bool value)", 1)[1].split(
+            "private void RetireUnusedPhysicalReceiver(", 1)[0]
+        self.assertLess(native.index("hitReceiver.SetActive(false)"),
+                        native.index("capsule.enabled = false"))
         self.assertNotIn("new ", exit_block)
         self.assertLess(update.index("if (!cameraRelevant && playerDistanceSqr >= 55f * 55f)"),
-                        update.index("if (farSimulation && now < nextFarSimulation && !justEnteredCamera &&"))
+                        update.index("if (farSimulation && !frameMotion && now < nextFarSimulation && !justEnteredCamera &&"))
         self.assertIn("nextCameraProbe = now + 0.12f;", update)
         self.assertIn("SetSimulationBody(true);", exit_block)
         self.assertRegex(mask_comments_and_strings(exit_block),
@@ -235,16 +255,16 @@ class FarRivalBudget(unittest.TestCase):
             "graph.Stop();",
             "farVisualRoot.SetActive(false);",
             "SetSimulationBody(true);",
-            "capsule.enabled = false;",
+                         "SetNativeReceiverEnabled(false);",
             "lastCameraRelevant = false;",
         ):
             self.assertIn(required, outside)
         self.assertLess(
             update.index("// Exiting the 485m representation band"),
-            update.index("if (farSimulation && now < nextFarSimulation && !justEnteredCamera &&"))
+            update.index("if (farSimulation && !frameMotion && now < nextFarSimulation && !justEnteredCamera &&"))
         # Only renderer/collider admission is changed. The far simulation
         # scheduler and remote HP/damage path still use their original tick.
-        self.assertIn("if (!simulationDue) return;", update)
+        self.assertIn("if (!simulationDue && virtualBody &&\n                !(groundWindowVaultActive && cameraRelevant && HasVisibleBody)) return;", update)
         self.assertIn("TickVirtualCombat(now, dt, playerPosition);", update)
 
     def test_body_transition_keeps_active_vault_state(self):
@@ -255,7 +275,7 @@ class FarRivalBudget(unittest.TestCase):
         self.assertIn("virtualBody = virtualized;", body)
         self.assertLess(body.index("if (virtualBody == virtualized) return;"),
                         body.index("virtualBody = virtualized;"))
-        self.assertIn("capsule.enabled = !virtualized;", receiver)
+        self.assertIn("SetNativeReceiverEnabled(!virtualized);", receiver)
         self.assertRegex(mask_comments_and_strings(body),
                          r"if\s*\(!virtualized && !groundWindowVaultActive\)\s*"
                          r"verticalSpeed = -1\.5f;")
@@ -299,7 +319,8 @@ class FarRivalBudget(unittest.TestCase):
         self.assertIn("renderer.forceRenderingOff = suppress ||", cache)
         self.assertIn("authoredRendererForcedOff[i]", cache)
         self.assertIn("if (suppress) graph.Stop();", cache)
-        self.assertIn("else graph.Play();", cache)
+        self.assertIn("SynchronizeAnimationPose();", cache)
+        self.assertIn("graph.Play();", cache)
         self.assertNotIn("capsule.enabled = false", cache)
         self.assertNotIn("visualRoot.SetActive(false)", cache)
         self.assertIn("if (playerDistanceSqr < 55f * 55f)", update)
@@ -324,7 +345,7 @@ class FarRivalBudget(unittest.TestCase):
         self.assertIn("nextVisualCheck = now + 0.12f;", update)
         self.assertIn("nextVisualCheck = Mathf.Min(nextVisualCheck, now + 0.12f);", update)
         self.assertLess(retry, update.index("if (simulationDue)"))
-        self.assertLess(update.index("if (!simulationDue) return;"),
+        self.assertLess(update.index("if (!simulationDue && virtualBody &&\n                !(groundWindowVaultActive && cameraRelevant && HasVisibleBody)) return;"),
                         update.index("TickVirtualCombat(now, dt, playerPosition);"))
         # Model the first camera admission denied by the native budget,
         # followed by a successful retry at the next 120ms probe.

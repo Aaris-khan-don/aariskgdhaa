@@ -50,10 +50,10 @@ class DormantPoseBudget(unittest.TestCase):
                   "Vector3 targetPosition = hasTarget ? target.position : Vector3.zero;",
                   "targetPosition - selfPosition : selfForward * 18f",
                   "owner.TryZoneRetreatDirection(selfPosition,",
-                  "owner.TryVirtualSupportedMove(selfPosition, step, out Vector3 next)",
+                  "owner.TryVirtualSupportedMove(selfPosition, step, out next)",
                   "owner.TrackRivalPosition(spatialSlot, this, next);",
                   "selfPosition = next;",
-                  "UpdateFireSettling(now, selfPosition - beforeVirtualMove, dt,",
+                  "smoothVirtualMotion ? measuredTravel : selfPosition - beforeVirtualMove, dt,",
                   "HorizontalShotDistanceSquared(selfPosition, targetPosition)",
                   "owner.IsVirtualShotBlocked(selfPosition, targetPosition)",
                   "(targetPosition - playerPosition).sqrMagnitude",
@@ -67,7 +67,7 @@ class DormantPoseBudget(unittest.TestCase):
                   "nearbyColliders.TryResolveArchitecturalStep(current, desired, ground, out current)"):
             self.assertIn(s, SUPPORT)
         order = (
-            "owner.TryVirtualSupportedMove(selfPosition, step, out Vector3 next)",
+            "owner.TryVirtualSupportedMove(selfPosition, step, out next)",
             "transform.position = next;",
             "owner.TrackRivalPosition(spatialSlot, this, next);",
             "selfPosition = next;",
