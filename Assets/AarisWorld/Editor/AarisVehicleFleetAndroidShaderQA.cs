@@ -27,6 +27,7 @@ namespace Aaris.MapReview.Editor
         static readonly ShaderCompilerPlatform[] Platforms = { ShaderCompilerPlatform.GLES3x, ShaderCompilerPlatform.Vulkan };
         static readonly Dictionary<Shader, Forward> forwards = new Dictionary<Shader, Forward>();
         static readonly Dictionary<Shader, List<Forward>> glazingDepths = new Dictionary<Shader, List<Forward>>();
+        static readonly Dictionary<Shader, List<Forward>> automotiveCompanions = new Dictionary<Shader, List<Forward>>();
         static readonly Dictionary<string, Request> requests = new Dictionary<string, Request>(StringComparer.Ordinal);
         static readonly HashSet<string> automotiveSubjects = new HashSet<string>(StringComparer.Ordinal);
         static readonly HashSet<string> glazingSubjects = new HashSet<string>(StringComparer.Ordinal);
@@ -39,12 +40,23 @@ namespace Aaris.MapReview.Editor
             public string target = "Android";
             public string editorGraphicsAPI;
             public string srpBatcherScope = "Native current-Editor shader/subshader layout compatibility using Unity Shader Inspector semantics. This is not Android driver, renderer/property-block batching, draw-count, or performance evidence.";
-            public string scope = "Native shader-only cross-compilation of production fleet forward-pass material variants, including cached car lamp on/off materials and declared instancing/linear-fog exercises, plus the opaque car glazing DepthOnly and DepthNormalsOnly programs. No Android player build, stripping verification, device rendering, or performance measurement.";
-            public string opticalCoverageScope = "Real enabled/active car renderer bindings must include glazing. Every automotive paint binding must have finite positive effective normal-variance AA. Per-platform counts identify successful combined forward programs for the named glazing derivative path and automotive/lens keyword branches; they are compilation evidence, not Android pixel execution, derivative-quality measurements, or disassembly. Vendor lens mode2 is a runtime uniform/texture branch within the automotive+metallic-map program. Stock URP GT clear lenses are compiled as collected materials but do not acquire the custom automotive AA. Global lighting/shadow/Forward+ combinations, non-forward passes other than the named car glazing depth passes, player stripping and device drivers are outside this fixture.";
+            public string scope = "Native shader-only cross-compilation of production fleet forward-pass material variants, including cached car lamp on/off materials and declared instancing/linear-fog exercises, plus automotive ShadowCaster/DepthOnly/DepthNormals and opaque car glazing DepthOnly/DepthNormalsOnly programs. No Android player build, stripping verification, device rendering, or performance measurement.";
+            public string opticalCoverageScope = "Real enabled/active car renderer bindings must include glazing. Every automotive paint binding must have finite positive effective normal-variance AA. Per-platform counts identify successful combined forward programs for the named glazing derivative path and automotive/lens keyword branches; they are compilation evidence, not Android pixel execution, derivative-quality measurements, or disassembly. Vendor lens mode2 is a runtime uniform/texture branch within the automotive+metallic-map program. Stock URP GT clear lenses are compiled as collected materials but do not acquire the custom automotive AA. Global lighting/shadow/Forward+ combinations, non-forward passes other than the named automotive companion and car glazing depth passes, player stripping and device drivers are outside this fixture.";
             public bool androidBuildSupport, requireAutomotive, androidShaderCompilationMeasured;
             public string[] configuredAndroidGraphicsAPIs;
-            public int nativeErrorCount;
+            public int nativeErrorCount, nativeWarningCount, compilerWarningCount, importWarningCount;
+            public int qualityAntiAliasingBefore, qualityAntiAliasingAfterProbe, qualityAntiAliasingRestored;
+            public bool qualityLODCrossFadeBefore, qualityLODCrossFadeAfterProbe, qualityLODCrossFadeRestored;
+            public bool runtimeGraphicsSettingsRestored;
+            public string settingsPreservationScope = "Restores the in-memory graphics values observed at executeMethod entry. Unity import/exit serialization is outside this check; the external runner must preserve exact prelaunch ProjectSettings bytes after Editor exit.";
             public List<string> errors = new List<string>(), nativeErrors = new List<string>();
+            public List<string> nativeWarnings = new List<string>(), importWarnings = new List<string>();
+            public string automotiveInstancingScope = "Per-platform plain and classic INSTANCING_ON automotive programs and automotive-off controls for every collected production paint subject. Compilation does not establish indexed property-block instance values, automatic draw grouping, Android driver execution or frame time.";
+            public List<AutomotiveInstancingCoverage> automotiveInstancingCoverage = new List<AutomotiveInstancingCoverage>();
+            public string automotiveCompanionScope = "Automotive ShadowCaster, DepthOnly and DepthNormals programs retain each production material's valid pass keyword subset and recorded enabled state; plain and classic INSTANCING_ON variants are required for every collected automotive subject on both Android compiler platforms. Compiling a disabled material pass does not enable it. Additional global shadow/LOD/render-layer combinations, Meta lightmapping and actual draw grouping are outside this fixture.";
+            public List<Declaration> automotiveCompanionDeclarations = new List<Declaration>();
+            public List<AutomotiveCompanionBinding> automotiveCompanionBindings = new List<AutomotiveCompanionBinding>();
+            public List<AutomotiveCompanionCoverage> automotiveCompanionCoverage = new List<AutomotiveCompanionCoverage>();
             public List<Capability> capabilities = new List<Capability>();
             public List<Subject> subjects = new List<Subject>();
             public List<Declaration> shaders = new List<Declaration>();
@@ -61,7 +73,7 @@ namespace Aaris.MapReview.Editor
         [Serializable] sealed class Subject { public string id, actualBodyAsset, actualWheelAsset; public bool factoryBuilt, usedFallback; }
         [Serializable] sealed class Declaration
         {
-            public string shader, assetPath, dependencyHash, pass, lightMode;
+            public string shader, assetPath, dependencyHash, pass, lightMode, nativeLightMode;
             public int subshader, passIndex;
             public bool vertexStage, fragmentStage;
             public string[] declaredKeywords, forwardKeywords;
@@ -83,7 +95,7 @@ namespace Aaris.MapReview.Editor
         {
             public string subject, renderer, material, shader, metallicMap;
             public int slot;
-            public bool indexedPaintOverride;
+            public bool indexedPaintOverride, indexedFinishOverrides, classicInstancingConfigured;
             public bool indexedSpecularAAOverride, rendererSpecularAAOverride;
             public float maskMode, referenceLuma, effectiveSpecularAA;
             public Color paint;
@@ -104,6 +116,23 @@ namespace Aaris.MapReview.Editor
             public int glazingCombinedPrograms, automotiveCombinedPrograms, vendorAtlasLensCombinedPrograms;
             public bool glazingDerivativeBranchCompiled, automotiveDerivativeBranchCompiled, vendorLensBranchCompiled;
         }
+        [Serializable] sealed class AutomotiveInstancingCoverage
+        {
+            public string platform;
+            public string[] expectedSubjects, plainSubjects, instancedSubjects, plainControlSubjects, instancedControlSubjects;
+        }
+        [Serializable] sealed class AutomotiveCompanionBinding
+        {
+            public string subject, material, origin, pass, lightMode;
+            public bool passEnabled, instancingConfigured;
+            public string[] enabledKeywords, passKeywords, keywordsOutsidePass;
+        }
+        [Serializable] sealed class AutomotiveCompanionCoverage
+        {
+            public string platform, pass, lightMode;
+            public int passIndex;
+            public string[] expectedSubjects, plainSubjects, instancedSubjects;
+        }
         [Serializable] sealed class GlazingDepthCoverage
         {
             public string platform;
@@ -112,10 +141,10 @@ namespace Aaris.MapReview.Editor
         }
         [Serializable] sealed class ProgramResult
         {
-            public string shader, pass, lightMode, platform, stage = "Vertex (combined vertex and fragment)", payload, sha256;
+            public string shader, pass, lightMode, nativeLightMode, platform, stage = "Vertex (combined vertex and fragment)", payload, sha256;
             public string[] keywords, origins;
             public bool nativeSuccess, passed;
-            public int payloadBytes;
+            public int payloadBytes, subshader, passIndex;
             public List<string> warnings = new List<string>(), errors = new List<string>(), messages = new List<string>();
         }
         sealed class Forward { public Shader shader; public ShaderData.Pass pass; public Declaration declaration; public HashSet<string> keywords; }
@@ -132,6 +161,12 @@ namespace Aaris.MapReview.Editor
         static void Save() => File.WriteAllText(Path.Combine(directory, "android-shader-evidence.json"), JsonUtility.ToJson(evidence, true));
         static void Log(string message, string trace, LogType type)
         {
+            if (type == LogType.Warning)
+            {
+                evidence.nativeWarningCount++;
+                if (evidence.nativeWarnings.Count < 32) evidence.nativeWarnings.Add(message + "\n" + trace);
+                return;
+            }
             if (type != LogType.Error && type != LogType.Exception && type != LogType.Assert) return;
             evidence.nativeErrorCount++;
             if (evidence.nativeErrors.Count < 32) evidence.nativeErrors.Add(type + ": " + message + "\n" + trace);
@@ -173,7 +208,7 @@ namespace Aaris.MapReview.Editor
                 Need(found == null, "Ambiguous forward passes; review shader explicitly: " + shader.name);
                 var id = new PassIdentifier(0, (uint)i);
                 var declaration = new Declaration { shader = shader.name, assetPath = AssetDatabase.GetAssetPath(shader),
-                    subshader = 0, passIndex = i, pass = pass.Name, lightMode = mode,
+                    subshader = 0, passIndex = i, pass = pass.Name, lightMode = mode, nativeLightMode = mode,
                     vertexStage = pass.HasShaderStage(ShaderType.Vertex), fragmentStage = pass.HasShaderStage(ShaderType.Fragment),
                     declaredKeywords = Ordered(shader.keywordSpace.keywordNames),
                     forwardKeywords = Ordered(ShaderUtil.GetPassKeywords(shader, id).Select(x => x.name)) };
@@ -204,7 +239,7 @@ namespace Aaris.MapReview.Editor
                     Need(selected == null, "Ambiguous glazing depth pass: " + mode);
                     var id = new PassIdentifier(0, (uint)i);
                     var declaration = new Declaration { shader = shader.name, assetPath = AssetDatabase.GetAssetPath(shader),
-                        subshader = 0, passIndex = i, pass = pass.Name, lightMode = mode,
+                        subshader = 0, passIndex = i, pass = pass.Name, lightMode = mode, nativeLightMode = mode,
                         vertexStage = pass.HasShaderStage(ShaderType.Vertex), fragmentStage = pass.HasShaderStage(ShaderType.Fragment),
                         declaredKeywords = Ordered(shader.keywordSpace.keywordNames),
                         forwardKeywords = Ordered(ShaderUtil.GetPassKeywords(shader, id).Select(x => x.name)) };
@@ -218,6 +253,86 @@ namespace Aaris.MapReview.Editor
             }
             glazingDepths.Add(shader, found);
             return found;
+        }
+
+        static string NativePassInventory(Shader shader, ShaderData.Subshader subshader)
+        {
+            var observed = new List<string>();
+            int runtimeCount = shader.subshaderCount > 0 ? shader.GetPassCountInSubshader(0) : 0;
+            var tag = new ShaderTagId("LightMode");
+            for (int i = 0; i < subshader.PassCount; i++)
+            {
+                var pass = subshader.GetPass(i);
+                string runtimeTag = i < runtimeCount ? shader.FindPassTagValue(0, i, tag).name : "<no runtime pass>";
+                observed.Add(i + ": name='" + pass.Name + "' editorTag='" + pass.FindTagValue(tag).name +
+                    "' runtimeTag='" + runtimeTag + "' vertex=" + pass.HasShaderStage(ShaderType.Vertex) +
+                    " fragment=" + pass.HasShaderStage(ShaderType.Fragment));
+            }
+            return " asset=" + AssetDatabase.GetAssetPath(shader) + " activeSubshader=" +
+                ShaderUtil.GetShaderData(shader).ActiveSubshaderIndex + " editorPassCount=" + subshader.PassCount +
+                " runtimePassCount=" + runtimeCount + " observed=[" + string.Join("; ", observed) + "]";
+        }
+
+        static List<Forward> AutomotiveCompanionsFor(Shader shader)
+        {
+            if (automotiveCompanions.TryGetValue(shader, out var existing)) return existing;
+            Need(shader.name == AutomotiveShader, "Automotive companion lookup received another shader.");
+            var data = ShaderUtil.GetShaderData(shader);
+            Need(data.SubshaderCount > 0, "Automotive shader has no subshader.");
+            var subshader = data.GetSubshader(0);
+            var found = new List<Forward>();
+            foreach (string mode in new[] { "ShadowCaster", "DepthOnly", "DepthNormals" })
+            {
+                Forward selected = null;
+                for (int i = 0; i < subshader.PassCount; i++)
+                {
+                    var pass = subshader.GetPass(i);
+                    string nativeMode = pass.FindTagValue(new ShaderTagId("LightMode")).name;
+                    // Unity6000.3 canonicalizes its built-in ShadowCaster tag to
+                    // SHADOWCASTER; retain the actual native value in the receipt.
+                    // Other companion tags and every pass Name still match exactly.
+                    if (nativeMode != mode && !(mode == "ShadowCaster" && nativeMode == "SHADOWCASTER")) continue;
+                    Need(selected == null, "Ambiguous automotive companion pass: " + mode);
+                    Need(pass.Name == mode, "Unexpected automotive companion pass name: " + pass.Name);
+                    var id = new PassIdentifier(0, (uint)i);
+                    var declaration = new Declaration { shader = shader.name, assetPath = AssetDatabase.GetAssetPath(shader),
+                        subshader = 0, passIndex = i, pass = pass.Name, lightMode = mode, nativeLightMode = nativeMode,
+                        vertexStage = pass.HasShaderStage(ShaderType.Vertex), fragmentStage = pass.HasShaderStage(ShaderType.Fragment),
+                        declaredKeywords = Ordered(shader.keywordSpace.keywordNames),
+                        forwardKeywords = Ordered(ShaderUtil.GetPassKeywords(shader, id).Select(x => x.name)) };
+                    declaration.dependencyHash = AssetDatabase.GetAssetDependencyHash(declaration.assetPath).ToString();
+                    Need(declaration.vertexStage && declaration.fragmentStage, "Automotive companion pass lacks vertex/fragment stages: " + mode);
+                    selected = new Forward { shader = shader, pass = pass, declaration = declaration,
+                        keywords = new HashSet<string>(declaration.forwardKeywords, StringComparer.Ordinal) };
+                }
+                Need(selected != null, "Required automotive companion pass is missing: " + mode + NativePassInventory(shader, subshader));
+                Need(selected.keywords.Contains("INSTANCING_ON"), "Automotive companion pass lacks classic instancing: " + mode);
+                found.Add(selected); evidence.automotiveCompanionDeclarations.Add(selected.declaration);
+            }
+            automotiveCompanions.Add(shader, found);
+            return found;
+        }
+
+        static void CollectAutomotiveCompanionRequests(Material material, string subject, string[] enabled, string origin)
+        {
+            Need(material.enableInstancing, "Production automotive companion material disables instancing: " + origin);
+            Need(!enabled.Contains("DOTS_INSTANCING_ON"), "Production automotive companion selected DOTS: " + origin);
+            foreach (var companion in AutomotiveCompanionsFor(material.shader))
+            {
+                var actual = enabled.Where(companion.keywords.Contains).ToArray();
+                evidence.automotiveCompanionBindings.Add(new AutomotiveCompanionBinding {
+                    subject = subject, material = material.name, origin = origin, pass = companion.pass.Name,
+                    lightMode = companion.declaration.lightMode,
+                    passEnabled = material.GetShaderPassEnabled(companion.declaration.lightMode),
+                    instancingConfigured = material.enableInstancing, enabledKeywords = enabled, passKeywords = actual,
+                    keywordsOutsidePass = enabled.Where(x => !companion.keywords.Contains(x)).ToArray() });
+                // Keep the production pass keyword subset, including normal-map
+                // and alpha-clip state. Only instance selection differs in the pair.
+                AddRequest(companion, actual, origin + ": automotive companion material");
+                var plain = actual.Where(x => x != "INSTANCING_ON").ToArray();
+                AddRequest(companion, plain, origin + ": plain automotive companion");
+                AddRequest(companion, plain.Concat(new[] { "INSTANCING_ON" }), origin + ": classic instanced automotive companion");
+            }
         }
 
         static void CollectGlazingDepthRequests(Material material, string origin)
@@ -283,10 +398,16 @@ namespace Aaris.MapReview.Editor
             if (!dedicated) Need(metallicMap != null && material.IsKeywordEnabled("_METALLICSPECGLOSSMAP"),
                 "Mixed atlas paint requires its existing metallic-map G mask: " + subject);
             bool indexed = indexedBlock && block.HasColor("_AarisPaintColor");
-            if (subject != "Bike") Need(indexed, "Car paint must be bound through its actual indexed property block: " + subject);
+            bool indexedFinish = indexedBlock && block.HasProperty("_AarisPaintMetallic") &&
+                block.HasProperty("_AarisPaintSmoothness") && block.HasProperty("_ClearCoatMask");
+            bool classicInstancing = material.enableInstancing && ForwardFor(material.shader).keywords.Contains("INSTANCING_ON");
+            Need(classicInstancing, "Production automotive material must declare and enable classic GPU instancing: " + subject);
+            if (subject != "Bike") Need(indexed && indexedFinish,
+                "Car paint must preserve all four indexed per-instance finish overrides: " + subject);
             evidence.paintBindings.Add(new PaintBinding { subject = subject, renderer = renderer.name,
                 material = material.name, shader = material.shader.name, slot = slot, maskMode = mode,
-                referenceLuma = reference, indexedPaintOverride = indexed, indexedSpecularAAOverride = indexedBlock && overrideAA,
+                referenceLuma = reference, indexedPaintOverride = indexed, indexedFinishOverrides = indexedFinish,
+                classicInstancingConfigured = classicInstancing, indexedSpecularAAOverride = indexedBlock && overrideAA,
                 rendererSpecularAAOverride = !indexedBlock && overrideAA, effectiveSpecularAA = aa,
                 paint = block.HasColor("_AarisPaintColor") ? block.GetColor("_AarisPaintColor") : material.GetColor("_AarisPaintColor"),
                 metallicMap = metallicMap == null ? null : AssetDatabase.GetAssetPath(metallicMap) });
@@ -340,7 +461,18 @@ namespace Aaris.MapReview.Editor
             AddRequest(forward, exercised, origin + ": declared instancing/linear-fog exercise");
             if (actual.Contains(Automotive))
             {
-                AddRequest(forward, actual.Where(x => x != Automotive), origin + ": automotive-off control");
+                Need(material.enableInstancing && forward.keywords.Contains("INSTANCING_ON"),
+                    "Automotive material lacks enabled classic instancing: " + origin);
+                Need(!actual.Contains("DOTS_INSTANCING_ON"), "Production MeshRenderer paint unexpectedly selected DOTS: " + origin);
+                CollectAutomotiveCompanionRequests(material, subject, enabled, origin);
+                // Compile the unmodified lighting/fog state with and without
+                // classic per-instance values, as well as the existing fog exercise.
+                var plain = actual.Where(x => x != "INSTANCING_ON").ToArray();
+                AddRequest(forward, plain, origin + ": plain automotive paint");
+                AddRequest(forward, plain.Concat(new[] { "INSTANCING_ON" }), origin + ": classic instanced automotive paint");
+                var control = plain.Where(x => x != Automotive).ToArray();
+                AddRequest(forward, control, origin + ": automotive-off control");
+                AddRequest(forward, control.Concat(new[] { "INSTANCING_ON" }), origin + ": automotive-off classic instancing control");
                 exercised.Remove(Automotive);
                 AddRequest(forward, exercised, origin + ": automotive-off instancing/fog control");
             }
@@ -530,11 +662,15 @@ namespace Aaris.MapReview.Editor
         static void CompilePrograms()
         {
             Need(requests.Count > 0, "No material variants collected.");
+            Need(automotiveSubjects.Count == 0 || evidence.automotiveCompanionDeclarations.Count == 3,
+                "Expected exactly three automotive companion pass declarations.");
             foreach (var request in requests.Values.OrderBy(x => x.forward.shader.name, StringComparer.Ordinal).ThenBy(x => x.forward.declaration.passIndex).ThenBy(x => string.Join(" ", x.keywords), StringComparer.Ordinal))
             foreach (var platform in Platforms)
             {
                 var result = new ProgramResult { shader = request.forward.shader.name, pass = request.forward.pass.Name,
-                    lightMode = request.forward.declaration.lightMode,
+                    lightMode = request.forward.declaration.lightMode, nativeLightMode = request.forward.declaration.nativeLightMode,
+                    subshader = request.forward.declaration.subshader,
+                    passIndex = request.forward.declaration.passIndex,
                     platform = platform.ToString(), keywords = request.keywords, origins = request.origins.ToArray() };
                 evidence.programs.Add(result);
                 try
@@ -546,7 +682,8 @@ namespace Aaris.MapReview.Editor
                     {
                         string text = message.severity + ": " + message.message; result.messages.Add(text);
                         if (message.severity == ShaderCompilerMessageSeverity.Error) result.errors.Add(text);
-                        else if (message.severity == ShaderCompilerMessageSeverity.Warning) result.warnings.Add(text);
+                        else if (message.severity == ShaderCompilerMessageSeverity.Warning)
+                        { result.warnings.Add(text); evidence.compilerWarningCount++; }
                     }
                     if (result.payloadBytes > 0)
                     {
@@ -554,24 +691,70 @@ namespace Aaris.MapReview.Editor
                         File.WriteAllBytes(Path.Combine(directory, result.payload), compiled.ShaderData);
                         using (var hash = SHA256.Create()) result.sha256 = BitConverter.ToString(hash.ComputeHash(compiled.ShaderData)).Replace("-", "").ToLowerInvariant();
                     }
-                    result.passed = compiled.Success && result.payloadBytes > 0 && result.errors.Count == 0;
-                    if (!result.passed) evidence.errors.Add("Compile failed/empty: " + result.shader + "/" + result.platform + " [" + string.Join(" ", result.keywords) + "]");
+                    result.passed = compiled.Success && result.payloadBytes > 0 && result.errors.Count == 0 && result.warnings.Count == 0;
+                    if (!result.passed) evidence.errors.Add("Compile failed, empty, or warned: " + result.shader + "/" + result.platform + " [" + string.Join(" ", result.keywords) + "]");
                 }
                 catch (Exception e) { result.errors.Add(e.GetBaseException().ToString()); evidence.errors.Add("Compile exception: " + result.shader + "/" + result.platform); }
                 Save();
             }
             foreach (var shader in forwards.Keys) foreach (var message in ShaderUtil.GetShaderMessages(shader))
+            {
                 if (message.severity == ShaderCompilerMessageSeverity.Error) evidence.errors.Add("Shader import/compiler error: " + shader.name + ": " + message.message);
-            Need(evidence.programs.Count == requests.Count * Platforms.Length && evidence.programs.All(x => x.passed), "One or more required combined programs failed.");
+                else if (message.severity == ShaderCompilerMessageSeverity.Warning)
+                {
+                    evidence.importWarningCount++;
+                    evidence.importWarnings.Add(shader.name + ": " + message.message);
+                }
+            }
+            Need(evidence.programs.Count == requests.Count * Platforms.Length && evidence.programs.All(x => x.passed), "One or more required combined programs failed or warned.");
+            Need(evidence.importWarningCount == 0, "Shader import/compiler warnings were reported.");
             foreach (ShaderCompilerPlatform platform in Platforms)
             {
                 string name = platform.ToString();
+                var instancing = new AutomotiveInstancingCoverage { platform = name, expectedSubjects = Ordered(automotiveSubjects) };
+                var plainSubjects = new HashSet<string>(StringComparer.Ordinal);
+                var instancedSubjects = new HashSet<string>(StringComparer.Ordinal);
+                var plainControls = new HashSet<string>(StringComparer.Ordinal);
+                var instancedControls = new HashSet<string>(StringComparer.Ordinal);
+                foreach (ProgramResult program in evidence.programs.Where(x => x.passed && x.platform == name &&
+                    x.shader == AutomotiveShader && x.lightMode == "UniversalForwardOnly" && !x.keywords.Contains("DOTS_INSTANCING_ON")))
+                {
+                    bool enabled = program.keywords.Contains(Automotive), instanced = program.keywords.Contains("INSTANCING_ON");
+                    var seen = enabled ? (instanced ? instancedSubjects : plainSubjects) : (instanced ? instancedControls : plainControls);
+                    foreach (string subject in automotiveSubjects)
+                        if (program.origins.Any(x => x.StartsWith(subject + "/", StringComparison.Ordinal))) seen.Add(subject);
+                }
+                instancing.plainSubjects = Ordered(plainSubjects); instancing.instancedSubjects = Ordered(instancedSubjects);
+                instancing.plainControlSubjects = Ordered(plainControls); instancing.instancedControlSubjects = Ordered(instancedControls);
+                evidence.automotiveInstancingCoverage.Add(instancing);
+                Need(automotiveSubjects.All(x => plainSubjects.Contains(x) && instancedSubjects.Contains(x) &&
+                    plainControls.Contains(x) && instancedControls.Contains(x)),
+                    "Plain/instanced automotive paint and control coverage is incomplete for " + name);
+                foreach (var companion in automotiveCompanions.Values.SelectMany(x => x).OrderBy(x => x.declaration.passIndex))
+                {
+                    var plainCompanion = new HashSet<string>(StringComparer.Ordinal);
+                    var instancedCompanion = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (ProgramResult program in evidence.programs.Where(x => x.passed && x.platform == name &&
+                        x.shader == AutomotiveShader && x.pass == companion.pass.Name &&
+                        x.lightMode == companion.declaration.lightMode && !x.keywords.Contains("DOTS_INSTANCING_ON")))
+                    {
+                        var seen = program.keywords.Contains("INSTANCING_ON") ? instancedCompanion : plainCompanion;
+                        foreach (string subject in automotiveSubjects)
+                            if (program.origins.Any(x => x.StartsWith(subject + "/", StringComparison.Ordinal))) seen.Add(subject);
+                    }
+                    evidence.automotiveCompanionCoverage.Add(new AutomotiveCompanionCoverage { platform = name,
+                        pass = companion.pass.Name, lightMode = companion.declaration.lightMode, passIndex = companion.declaration.passIndex,
+                        expectedSubjects = Ordered(automotiveSubjects), plainSubjects = Ordered(plainCompanion),
+                        instancedSubjects = Ordered(instancedCompanion) });
+                    Need(automotiveSubjects.All(x => plainCompanion.Contains(x) && instancedCompanion.Contains(x)),
+                        "Plain/instanced automotive companion coverage is incomplete: " + name + "/" + companion.pass.Name);
+                }
                 var coverage = new OpticalCoverage { platform = name };
                 foreach (ProgramResult program in evidence.programs.Where(x => x.passed && x.platform == name))
                 {
                     if (program.shader == GlazingShader && program.lightMode == "UniversalForwardOnly")
                         coverage.glazingCombinedPrograms++;
-                    if (program.shader != AutomotiveShader || !program.keywords.Contains(Automotive) || program.keywords.Contains("DEBUG_DISPLAY")) continue;
+                    if (program.shader != AutomotiveShader || program.lightMode != "UniversalForwardOnly" || !program.keywords.Contains(Automotive) || program.keywords.Contains("DEBUG_DISPLAY")) continue;
                     coverage.automotiveCombinedPrograms++;
                     if (program.keywords.Contains("_METALLICSPECGLOSSMAP") && !program.keywords.Contains("_SPECULAR_SETUP"))
                         coverage.vendorAtlasLensCombinedPrograms++;
@@ -615,16 +798,24 @@ namespace Aaris.MapReview.Editor
             directory = Path.GetFullPath(requested); Need(directory.StartsWith("/tmp/", StringComparison.Ordinal), "Output must stay under /tmp.");
             Need(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode &&
                 SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null, "Batch Editor with native graphics required for production material selection.");
-            Directory.CreateDirectory(directory); forwards.Clear(); glazingDepths.Clear(); requests.Clear(); automotiveSubjects.Clear(); glazingSubjects.Clear();
+            Directory.CreateDirectory(directory); forwards.Clear(); glazingDepths.Clear(); automotiveCompanions.Clear(); requests.Clear(); automotiveSubjects.Clear(); glazingSubjects.Clear();
             evidence = new Evidence { unity = Application.unityVersion, activeBuildTarget = EditorUserBuildSettings.activeBuildTarget.ToString(),
                 editorGraphicsAPI = SystemInfo.graphicsDeviceType.ToString(),
                 requireAutomotive = Environment.GetEnvironmentVariable("AARIS_FLEET_REQUIRE_AUTOMOTIVE") == "1" };
             bool oldAsync = ShaderUtil.allowAsyncCompilation; int exit = 1;
+            int oldAntiAliasing = QualitySettings.antiAliasing;
+            bool oldCrossFade = QualitySettings.enableLODCrossFade;
+            bool oldBatcher = GraphicsSettings.useScriptableRenderPipelineBatching;
+            bool oldLinearLights = GraphicsSettings.lightsUseLinearIntensity;
+            bool oldColorTemperature = GraphicsSettings.lightsUseColorTemperature;
+            evidence.qualityAntiAliasingBefore = oldAntiAliasing;
+            evidence.qualityLODCrossFadeBefore = oldCrossFade;
             Application.logMessageReceived += Log;
             try
             {
                 CheckCapabilities(); ShaderUtil.allowAsyncCompilation = false; CollectProductionFleet(); CollectSrpBatcherCompatibility(); CompilePrograms();
-                Need(evidence.errors.Count == 0 && evidence.nativeErrorCount == 0, "Native compiler/factory errors were logged.");
+                Need(evidence.errors.Count == 0 && evidence.nativeErrorCount == 0 && evidence.nativeWarningCount == 0,
+                    "Native compiler/factory errors or warnings were logged.");
                 evidence.androidShaderCompilationMeasured = true; evidence.result = "PASS"; exit = 0;
             }
             catch (Blocked e) { evidence.result = "BLOCKED"; evidence.errors.Add(e.Message); exit = 2; }
@@ -633,13 +824,42 @@ namespace Aaris.MapReview.Editor
             {
                 try
                 {
+                    try
+                    {
+                        // Camera.Render can construct URP, whose constructor
+                        // synchronizes QualitySettings with the selected asset.
+                        // Restore runtime state only: saving here would persist
+                        // Unity's schema migration and cannot preserve file bytes.
+                        evidence.qualityAntiAliasingAfterProbe = QualitySettings.antiAliasing;
+                        evidence.qualityLODCrossFadeAfterProbe = QualitySettings.enableLODCrossFade;
+                        QualitySettings.antiAliasing = oldAntiAliasing;
+                        QualitySettings.enableLODCrossFade = oldCrossFade;
+                        GraphicsSettings.useScriptableRenderPipelineBatching = oldBatcher;
+                        GraphicsSettings.lightsUseLinearIntensity = oldLinearLights;
+                        GraphicsSettings.lightsUseColorTemperature = oldColorTemperature;
+                        evidence.qualityAntiAliasingRestored = QualitySettings.antiAliasing;
+                        evidence.qualityLODCrossFadeRestored = QualitySettings.enableLODCrossFade;
+                        evidence.runtimeGraphicsSettingsRestored = QualitySettings.antiAliasing == oldAntiAliasing &&
+                            QualitySettings.enableLODCrossFade == oldCrossFade &&
+                            GraphicsSettings.useScriptableRenderPipelineBatching == oldBatcher &&
+                            GraphicsSettings.lightsUseLinearIntensity == oldLinearLights &&
+                            GraphicsSettings.lightsUseColorTemperature == oldColorTemperature;
+                        Need(evidence.runtimeGraphicsSettingsRestored, "Android shader QA runtime graphics settings were not restored.");
+                    }
+                    catch (Exception restoreError)
+                    {
+                        evidence.result = "FAIL"; evidence.androidShaderCompilationMeasured = false; exit = 1;
+                        evidence.errors.Add("Runtime graphics restoration: " + restoreError.GetBaseException());
+                    }
                     ShaderUtil.allowAsyncCompilation = oldAsync;
-                    if (evidence.nativeErrorCount > 0) { evidence.result = "FAIL"; evidence.androidShaderCompilationMeasured = false; exit = 1; }
+                    if (evidence.nativeErrorCount > 0 || evidence.nativeWarningCount > 0) { evidence.result = "FAIL"; evidence.androidShaderCompilationMeasured = false; exit = 1; }
                     Save();
                 }
                 finally { Application.logMessageReceived -= Log; }
             }
-            Debug.Log("AARIS_FLEET_ANDROID_SHADER_QA_" + evidence.result + " programs=" + evidence.programs.Count + " nativeErrors=" + evidence.nativeErrorCount);
+            Debug.Log("AARIS_FLEET_ANDROID_SHADER_QA_" + evidence.result + " programs=" + evidence.programs.Count +
+                " nativeErrors=" + evidence.nativeErrorCount + " nativeWarnings=" + evidence.nativeWarningCount +
+                " compilerWarnings=" + evidence.compilerWarningCount + " importWarnings=" + evidence.importWarningCount);
             EditorApplication.Exit(exit);
         }
     }

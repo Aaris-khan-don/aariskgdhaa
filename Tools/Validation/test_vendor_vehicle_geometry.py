@@ -27,7 +27,7 @@ ORIGINALS = {
     "1990s-pickup-truck": ("a561a47fe2b92404a7a35d32be209d4d618a6b5e9475e70cfa4dc1394fc6ab5d", 18384),
 }
 AXLES = ("wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr")
-GEOMETRY_REVISION = 9
+GEOMETRY_REVISION = 10
 KINDS = {"1990s-hatchback": "hatchback", "1990s-suv": "suv", "1990s-pickup-truck": "pickup"}
 # These reviewed limits are deliberately independent of the generator. A new
 # manifest cannot silently approve either a larger mesh or an arbitrary stance.
@@ -403,7 +403,8 @@ def authored_glazing_record(body,window,kind,refiner):
         role='side' if side else 'front' if hi[1]<0 else 'rear';axis=0 if side else 1;sign=side if side else -1 if role=='front' else 1
         edges=Counter(tuple(sorted((faces[i][j],faces[i][(j+1)%3]))) for i in pane['faces'] for j in range(3))
         boundary=[edge for edge,count in edges.items() if count==1];degree=Counter(x for edge in boundary for x in edge)
-        require(len(boundary)==8 and set(degree.values())=={2},'Glazing perimeter is not a single chamfered loop')
+        expected_boundary=10 if role=='front' else 8
+        require(len(boundary)==expected_boundary and set(degree.values())=={2},'Glazing perimeter is not its single authored chamfered loop')
         require(all(count in (1,2) for count in edges.values()),'Nonmanifold glazing topology')
         center=tuple(sum(vertices[i][k] for i in degree)/len(degree) for k in range(3))
         samples=[center]+[tuple(.55*center[k]+.45*vertices[i][k] for k in range(3)) for i in degree]
@@ -449,9 +450,14 @@ def authored_glazing_record(body,window,kind,refiner):
     require(all(.070<x<.130 for x in a_gaps),'A-pillar actual opening separation outside authored range')
     require(all(.070<x<.145 for x in rear_gaps),'Rear pillar actual opening separation outside authored range')
     require(all(.035<x<.060 for x in head_rails),'Roof-edge actual metal band outside 35–60 mm range')
+    roof_center_z=max(p[2] for p in body_v if abs(p[0])<.025)
+    front_header=roof_center_z-front['bounds'][1][2]
+    header_low,header_high=(.027,.038) if kind=='hatchback' else (.040,.060)
+    require(header_low<front_header<header_high,'Front windshield header is not the reviewed thin crowned band')
     return stable_measurement({'reconstruction':'thin frame with actual unobstructed glazing apertures','panes':len(values),
             'a_pillar_opening_separation_metres':a_gaps,'rear_pillar_opening_separation_metres':rear_gaps,
             'roof_edge_to_side_glass_metres':head_rails,'roof_outer_edge_z_metres':roof_z,
+            'roof_center_to_front_glass_metres':front_header,'front_perimeter_edges':10,
             'minimum_outward_glazing_alignment':min(p['minimum_outward_alignment'] for p in values),
             'maximum_outer_body_obstruction_metres':max(p['maximum_outer_body_obstruction_metres'] for p in values),
             'all_pane_perimeters_simple_closed_loops':True})
@@ -507,6 +513,111 @@ def authored_hull_normal_audit(source,current,refiner,enforce=True):
       'new_breaks_over_one_degree':broken,'maximum_candidate_normal_difference_degrees':maximum})
 
 
+
+def craftsmanship_record(body,kind,refiner):
+    """Measure the decoded pocket air gaps and rear shell, without generator reports.
+
+    The fixed source-space probes are inside each production door handle. A
+    solid capsule or uncut body skin fails the third-ray-layer test even when
+    a newly generated manifest has otherwise accepted its hashes.
+    """
+    from collections import Counter
+    vertices,faces,_,_,_=refiner.geometry(body)
+    centres={
+        'hatchback':((-.2350281,.8202403),(.5650014,.8203539)),
+        'suv':((-.41502465,.99034807),(.52499999,.99038577)),
+        'pickup':((-.0149967,1.00049007),),
+    }[kind]
+    clearance_probe=.019 if kind=='pickup' else .017
+    def layers(y,z,side):
+        hits=[]
+        for triangle in faces:
+            a,b,c=[vertices[i] for i in triangle]
+            denominator=(b[2]-c[2])*(a[1]-c[1])+(c[1]-b[1])*(a[2]-c[2])
+            if abs(denominator)<1e-14:continue
+            u=((b[2]-c[2])*(y-c[1])+(c[1]-b[1])*(z-c[2]))/denominator
+            v=((c[2]-a[2])*(y-c[1])+(a[1]-c[1])*(z-c[2]))/denominator
+            w=1-u-v
+            if min(u,v,w)<-1e-8:continue
+            x=side*(u*a[0]+v*b[0]+w*c[0])
+            if x>.55:hits.append(round(x,7))
+        result=[]
+        for value in sorted(hits,reverse=True):
+            if not result or result[-1]-value>2e-6:result.append(value)
+        return result
+    handles=[]
+    for side in (-1,1):
+        for y,z in centres:
+            centre=layers(y,z,side)
+            require(len(centre)>=3,'Grip front/back and actual pocket floor are missing')
+            thickness=centre[0]-centre[1]
+            require(.0095<thickness<.0105,'Pull bar must remain a slim 10 mm closed section')
+            floors=[]
+            for dy in (-.020,0.,.020):
+                below=layers(y+dy,z-clearance_probe,side)
+                above=layers(y+dy,z+clearance_probe,side)
+                require(below and above,'Open handle pocket has no dark backing surface')
+                floors.append((below[0]+above[0])*.5)
+            floor=floors[1]
+            require(abs(centre[2]-floor)<.00015,'Body skin still closes the finger pocket')
+            require(abs(floor-(floors[0]+floors[2])*.5)<.00015,'Pocket floor is not a fitted plane')
+            gap=centre[1]-floor
+            require(.014<gap<.024,'Handle must have 14–24 mm of clear space behind the grip')
+            rim=None
+            if kind=='hatchback' and y<0:
+                # The source shoulder bends across these narrow painted
+                # lips. Probe inside the entire strip, not just its corners:
+                # the retained door skin is the next ray layer underneath.
+                y0,y1=y-.078,y+.078;z0,z1=z-.023,z+.023;c=.008
+                outer=[(y0+c,z0),(y1-c,z0),(y1,z0+c),(y1,z1-c),
+                       (y1-c,z1),(y0+c,z1),(y0,z1-c),(y0,z0+c)]
+                inner=refiner.inset_outline(outer,.003);offsets=[]
+                for i in range(8):
+                    j=(i+1)%8
+                    for along in (.25,.5,.75):
+                        a=tuple(outer[i][k]+along*(outer[j][k]-outer[i][k]) for k in (0,1))
+                        b=tuple(inner[i][k]+along*(inner[j][k]-inner[i][k]) for k in (0,1))
+                        for across in (.25,.5,.75):
+                            probe=tuple(a[k]+across*(b[k]-a[k]) for k in (0,1))
+                            hits=layers(*probe,side)
+                            require(len(hits)>=2,'Painted handle rim or retained supporting door skin is missing')
+                            offset=hits[0]-hits[1]
+                            require(abs(offset-.0006)<.00003,'Handle rim chord sinks into or floats above the source shoulder')
+                            offsets.append(offset)
+                rim={'interior_probes':len(offsets),'minimum_surface_offset':min(offsets),
+                     'maximum_surface_offset':max(offsets)}
+            handles.append({'side':side,'center_yz':[y,z],'bar_front':centre[0],
+                'bar_back':centre[1],'floor':floor,'grip_depth':thickness,'finger_clearance':gap,
+                'fitted_rim':rim})
+    rear=None
+    if kind in ('suv','pickup'):
+        rear_y,half,sweep_min={'suv':(2.200000048,.933000024,.115),
+                              'pickup':(2.699567047,.972999986,.130)}[kind]
+        candidates=[]
+        for part in refiner.components(vertices,faces):
+            lo,hi=part['lo'],part['hi']
+            if (len(part['faces'])>150 and hi[1]>rear_y-.002 and
+                hi[2]<.70 and hi[0]-lo[0]>1.50):candidates.append(part)
+        require(len(candidates)==1,'Expected one connected rear pressed bumper shell')
+        shell=candidates[0];lo,hi=shell['lo'],shell['hi']
+        edges=Counter(tuple(sorted((faces[fi][j],faces[fi][(j+1)%3])))
+                      for fi in shell['faces'] for j in range(3))
+        require(edges and all(n==2 for n in edges.values()),'Rear bumper shell has a boundary or nonmanifold edge')
+        require(abs(hi[1]-rear_y)<1e-5,'Rear centre step/plate mounting depth changed')
+        require(abs(hi[0]-half)<1e-5 and abs(lo[0]+half)<1e-5,'Rear bumper parking width changed')
+        ends=[]
+        for side in (-1,1):
+            points=[vertices[i] for i in shell['vertices'] if vertices[i][0]*side>half-1e-5]
+            require(points,'Rear tapered end cap missing')
+            sweep=rear_y-max(p[1] for p in points)
+            height=max(p[2] for p in points)-min(p[2] for p in points)
+            require(sweep_min<sweep<.165,'Rear corner must turn into the quarter panel')
+            require(height<(hi[2]-lo[2])*.91,'Rear end cap is still a full-height slab')
+            ends.append({'side':side,'inward_sweep':sweep,'height':height})
+        rear={'closed_shell_triangles':len(shell['faces']),'edge_incidence':2,
+              'bounds':[lo,hi],'end_caps':ends,'centre_step_retained':True}
+    return stable_measurement({'handles':handles,'actual_open_pockets':len(handles),'rear_bumper':rear})
+
 def nonshading_geometry_digest(g,refiner):
     # Normals/tangent frames are intentionally excluded. Every coordinate,
     # triangle, UV corner and material assignment remains part of this hash.
@@ -548,6 +659,7 @@ def record_vehicle(name, original, candidate, refiner):
         elif label.endswith("_body"):
             entry["smooth_hull_normal_audit"]=authored_hull_normal_audit(source,asset,refiner)
             entry["orientation_audit"] = source_orientation_audit(source, asset, refiner)
+            entry["craftsmanship"] = craftsmanship_record(asset,kind,refiner)
             if name=="1990s-pickup-truck":entry["actual_cab_bed_gap"]=actual_pickup_gap_record(asset,refiner)
         else:
             require(old._encode(source, 0) == current._encode(asset, 0), "Unrelated mesh changed")
@@ -620,6 +732,8 @@ def verify_manifest(manifest, asset_dir, generator_path):
             if "authored_glazing" in contract:
                 body=next(node for key,node in actual.items() if key.endswith("_body"))
                 require(authored_glazing_record(body,g,kind,refiner)==contract["authored_glazing"],"Actual aperture/pillar geometry changed")
+            if "craftsmanship" in contract:
+                require(craftsmanship_record(g,kind,refiner)==contract["craftsmanship"],"Door pockets or rear bumper craftsmanship changed")
             if "actual_cab_bed_gap" in contract:
                 require(actual_pickup_gap_record(g,refiner)==contract["actual_cab_bed_gap"],"Actual cab/bed air gap changed")
             if "_wheel_" in label:

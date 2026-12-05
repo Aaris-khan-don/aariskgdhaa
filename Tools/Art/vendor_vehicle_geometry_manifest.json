@@ -1,20 +1,20 @@
 {
   "schema_version": 1,
-  "geometry_revision": 9,
+  "geometry_revision": 10,
   "shading_revision": 1,
   "original_revision": "827109764cd2eeb79b82b83cf052a1b0c7bc98cc",
   "generator": {
     "path": "Tools/Art/refine_vendor_vehicle_geometry.py",
-    "sha256": "d0002111598a0bc44ea51cb5cbbbf2e6bd080396c65c911814547272a475cbd4"
+    "sha256": "c8c0f43c8a61d11a214500162671f394dfca0093418802fd7ef4e9bd8cded552"
   },
   "numeric_quantization": 1e-08,
   "vehicles": {
     "1990s-hatchback": {
       "source_sha256": "9266b0ac0bbccee09cb03a3ade7a17483d641fbe8d4baffbf6fd6bcb0271c932",
-      "asset_sha256": "a4dfc9bb1d04bfee0d3ebdedc8ee4ff2e1f3f41f2cd5d9b5a8a70161b27c4630",
-      "asset_bytes": 2075011,
+      "asset_sha256": "9d4c3064d7372bd29c0eb0593e1a722857521e64151220b2ebc404973ae7024c",
+      "asset_bytes": 2141321,
       "source_triangles": 18484,
-      "asset_triangles": 14672,
+      "asset_triangles": 15436,
       "current_shipped_triangle_ceiling": 15684,
       "physical_dimensions": {
         "scope": "actual FBX vertices and original translations before Unity runtime fitting",
@@ -151,7 +151,7 @@
             "max_normal_length_error": 1.5870146796714835e-07
           },
           "asset": {
-            "triangles": 10352,
+            "triangles": 11110,
             "bounds": [
               [
                 -0.9579516935348511,
@@ -164,15 +164,15 @@
                 1.4
               ]
             ],
-            "normal_vectors": 8773,
+            "normal_vectors": 10455,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "eb51fa15e3866321ca90dedc49e60c4751a4b1a3aa31e1644293e3af0c051b8c",
-          "nonshading_geometry_sha256": "e8ce732ef8239ce6479c84c99381420230fdf5ad51f92ea82f7380b648d77a10",
+          "numeric_sha256_1e8": "5e26ddcb3eb41848c8b02f7ef388eee89edf2830ee6f946c8f4c2764d1ba30de",
+          "nonshading_geometry_sha256": "c26dea9ce5a4672332b9a7b046281966f003942b91afa63a2293db753f281585",
           "smooth_hull_normal_audit": {
-            "source_smooth_corners_compared": 9508,
+            "source_smooth_corners_compared": 8148,
             "source_hard_or_invalid_corners_excluded": 0,
             "candidate_dihedral_limit_degrees": 20.0,
             "source_normal_tolerance_degrees": 0.5,
@@ -180,9 +180,75 @@
             "maximum_candidate_normal_difference_degrees": 0.0
           },
           "orientation_audit": {
-            "common_unique_uv_faces_compared": 5948,
+            "common_unique_uv_faces_compared": 5007,
             "significant_reversals": 0,
             "microscopic_reversals_below_1e_minus7_square_metres": 0
+          },
+          "craftsmanship": {
+            "handles": [
+              {
+                "side": -1,
+                "center_yz": [
+                  -0.2350281,
+                  0.8202403
+                ],
+                "bar_front": 0.8635981,
+                "bar_back": 0.8535981,
+                "floor": 0.82989855,
+                "grip_depth": 0.01,
+                "finger_clearance": 0.02369955,
+                "fitted_rim": {
+                  "interior_probes": 72,
+                  "minimum_surface_offset": 0.0006,
+                  "maximum_surface_offset": 0.0006
+                }
+              },
+              {
+                "side": -1,
+                "center_yz": [
+                  0.5650014,
+                  0.8203539
+                ],
+                "bar_front": 0.8669592,
+                "bar_back": 0.8569592,
+                "floor": 0.8409592,
+                "grip_depth": 0.01,
+                "finger_clearance": 0.016,
+                "fitted_rim": null
+              },
+              {
+                "side": 1,
+                "center_yz": [
+                  -0.2350281,
+                  0.8202403
+                ],
+                "bar_front": 0.8635981,
+                "bar_back": 0.8535981,
+                "floor": 0.82989855,
+                "grip_depth": 0.01,
+                "finger_clearance": 0.02369955,
+                "fitted_rim": {
+                  "interior_probes": 72,
+                  "minimum_surface_offset": 0.0006,
+                  "maximum_surface_offset": 0.0006
+                }
+              },
+              {
+                "side": 1,
+                "center_yz": [
+                  0.5650014,
+                  0.8203539
+                ],
+                "bar_front": 0.8669592,
+                "bar_back": 0.8569592,
+                "floor": 0.8409592,
+                "grip_depth": 0.01,
+                "finger_clearance": 0.016,
+                "fitted_rim": null
+              }
+            ],
+            "actual_open_pockets": 4,
+            "rear_bumper": null
           }
         },
         "1990s-hatchback_wheel_fl": {
@@ -689,7 +755,7 @@
             "max_normal_length_error": 1.6475331021670314e-07
           },
           "asset": {
-            "triangles": 192,
+            "triangles": 198,
             "bounds": [
               [
                 -0.7686000000000001,
@@ -699,22 +765,22 @@
               [
                 0.7686000000000001,
                 1.6797702127659575,
-                1.3417543859649124
+                1.3703290642742283
               ]
             ],
-            "normal_vectors": 136,
+            "normal_vectors": 140,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "5c3a687bed4dbcd52bcf8a8ca345f1a7ec03014b7e40892c85585c72469e508b",
-          "nonshading_geometry_sha256": "0a41def5efceb9c6049aab4ee03375ea9235e6dbaa6657530fc85fdde9027eb9",
+          "numeric_sha256_1e8": "478dac8a202669478e324f66e65147a4f2bf62d58bab049152d6ef0e6f91e2ce",
+          "nonshading_geometry_sha256": "e5ecfbb0e27f916f158f3db8904e40386aac3b60f59b6bd0bd2895dccb165500",
           "authored_glazing": {
             "reconstruction": "thin frame with actual unobstructed glazing apertures",
             "panes": 8,
             "a_pillar_opening_separation_metres": [
-              0.088498026,
-              0.088498026
+              0.072899985,
+              0.072899985
             ],
             "rear_pillar_opening_separation_metres": [
               0.106077214,
@@ -729,7 +795,9 @@
               0.036403509
             ],
             "roof_outer_edge_z_metres": 1.378157895,
-            "minimum_outward_glazing_alignment": 0.519878487,
+            "roof_center_to_front_glass_metres": 0.029670936,
+            "front_perimeter_edges": 10,
+            "minimum_outward_glazing_alignment": 0.519387105,
             "maximum_outer_body_obstruction_metres": 0.0,
             "all_pane_perimeters_simple_closed_loops": true
           }
@@ -738,10 +806,10 @@
     },
     "1990s-suv": {
       "source_sha256": "64069497f9c436ef8c2d8b197c51e8abf8c9f9656bedfe6834f04c9996673f1b",
-      "asset_sha256": "b783f44627103aa98ecdb76a8e90267c325b97334542556f7f84859bc019309c",
-      "asset_bytes": 2534396,
+      "asset_sha256": "806161db217948e1f8c7e84339fbe4256b43397ebdbf97cbc39741850c4db805",
+      "asset_bytes": 2522131,
       "source_triangles": 19885,
-      "asset_triangles": 16268,
+      "asset_triangles": 16370,
       "current_shipped_triangle_ceiling": 17176,
       "physical_dimensions": {
         "scope": "actual FBX vertices and original translations before Unity runtime fitting",
@@ -878,12 +946,12 @@
             "max_normal_length_error": 1.7007234576205121e-07
           },
           "asset": {
-            "triangles": 11316,
+            "triangles": 11412,
             "bounds": [
               [
                 -1.0382704758644103,
                 -2.231000028610229,
-                0.29585222813622075
+                0.30000001192092896
               ],
               [
                 1.0382705950737,
@@ -891,15 +959,15 @@
                 1.8650750049352647
               ]
             ],
-            "normal_vectors": 10034,
+            "normal_vectors": 10697,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "78f712481ff1050580862cf2b7eec8d46a7cceb7c207cc8924b1ab43c0e26ed9",
-          "nonshading_geometry_sha256": "31823ed6237e742dbe06b422d25528c7ec9fff32a7d6443b810ada20bca18471",
+          "numeric_sha256_1e8": "01ff94cdb4abd69644b6aee10bd5752354dcbd80390698137dc4697641f5e234",
+          "nonshading_geometry_sha256": "28a30cb25a2efce89f60546ace81065416aa401ca680f71754f0c0909df3e50b",
           "smooth_hull_normal_audit": {
-            "source_smooth_corners_compared": 9164,
+            "source_smooth_corners_compared": 7878,
             "source_hard_or_invalid_corners_excluded": 0,
             "candidate_dihedral_limit_degrees": 20.0,
             "source_normal_tolerance_degrees": 0.5,
@@ -907,9 +975,95 @@
             "maximum_candidate_normal_difference_degrees": 0.0
           },
           "orientation_audit": {
-            "common_unique_uv_faces_compared": 6586,
+            "common_unique_uv_faces_compared": 5049,
             "significant_reversals": 0,
             "microscopic_reversals_below_1e_minus7_square_metres": 0
+          },
+          "craftsmanship": {
+            "handles": [
+              {
+                "side": -1,
+                "center_yz": [
+                  -0.41502465,
+                  0.99034807
+                ],
+                "bar_front": 0.9421516,
+                "bar_back": 0.9321516,
+                "floor": 0.9161516,
+                "grip_depth": 0.01,
+                "finger_clearance": 0.016,
+                "fitted_rim": null
+              },
+              {
+                "side": -1,
+                "center_yz": [
+                  0.52499999,
+                  0.99038577
+                ],
+                "bar_front": 0.9429599,
+                "bar_back": 0.9329599,
+                "floor": 0.9169599,
+                "grip_depth": 0.01,
+                "finger_clearance": 0.016,
+                "fitted_rim": null
+              },
+              {
+                "side": 1,
+                "center_yz": [
+                  -0.41502465,
+                  0.99034807
+                ],
+                "bar_front": 0.9421516,
+                "bar_back": 0.9321516,
+                "floor": 0.9161516,
+                "grip_depth": 0.01,
+                "finger_clearance": 0.016,
+                "fitted_rim": null
+              },
+              {
+                "side": 1,
+                "center_yz": [
+                  0.52499999,
+                  0.99038577
+                ],
+                "bar_front": 0.9429599,
+                "bar_back": 0.9329599,
+                "floor": 0.9169599,
+                "grip_depth": 0.01,
+                "finger_clearance": 0.016,
+                "fitted_rim": null
+              }
+            ],
+            "actual_open_pockets": 4,
+            "rear_bumper": {
+              "closed_shell_triangles": 244,
+              "edge_incidence": 2,
+              "bounds": [
+                [
+                  -0.933000024,
+                  1.989000048,
+                  0.399999976
+                ],
+                [
+                  0.933000024,
+                  2.200000048,
+                  0.639999986
+                ]
+              ],
+              "end_caps": [
+                {
+                  "side": -1,
+                  "inward_sweep": 0.1284,
+                  "height": 0.165120008
+                },
+                {
+                  "side": 1,
+                  "inward_sweep": 0.1284,
+                  "height": 0.165120008
+                }
+              ],
+              "centre_step_retained": true
+            }
           }
         },
         "1990s-suv_spare_tyre": {
@@ -1482,7 +1636,7 @@
             "max_normal_length_error": 1.3605981230568887e-07
           },
           "asset": {
-            "triangles": 192,
+            "triangles": 198,
             "bounds": [
               [
                 -0.8536000000000001,
@@ -1492,22 +1646,22 @@
               [
                 0.8536000000000001,
                 1.9240484225451966,
-                1.74
+                1.7840482261926451
               ]
             ],
-            "normal_vectors": 136,
+            "normal_vectors": 140,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "f1c2cbdf9b029dfe64195cbe508d7629e789a9671a1b5d474b328ee7615e94da",
-          "nonshading_geometry_sha256": "a9a76cd02cc2d813dbb69b6d2232bf675095fa75040bc121ca69317e0f897430",
+          "numeric_sha256_1e8": "8b0d5f9f889dcda9fbd1ad5271dfac7a089ffd4f8a08edbf59f2c2932facb95c",
+          "nonshading_geometry_sha256": "9349db8c7018dd12b37fe9b70618f0d80ccab358ff7cbd380ab06ccfb4d2595b",
           "authored_glazing": {
             "reconstruction": "thin frame with actual unobstructed glazing apertures",
             "panes": 8,
             "a_pillar_opening_separation_metres": [
-              0.119273995,
-              0.119273995
+              0.096245617,
+              0.096245617
             ],
             "rear_pillar_opening_separation_metres": [
               0.107805595,
@@ -1522,7 +1676,9 @@
               0.05
             ],
             "roof_outer_edge_z_metres": 1.79,
-            "minimum_outward_glazing_alignment": 0.874592435,
+            "roof_center_to_front_glass_metres": 0.045951774,
+            "front_perimeter_edges": 10,
+            "minimum_outward_glazing_alignment": 0.874098945,
             "maximum_outer_body_obstruction_metres": 0.0,
             "all_pane_perimeters_simple_closed_loops": true
           }
@@ -1531,10 +1687,10 @@
     },
     "1990s-pickup-truck": {
       "source_sha256": "a561a47fe2b92404a7a35d32be209d4d618a6b5e9475e70cfa4dc1394fc6ab5d",
-      "asset_sha256": "1f3631430a91422a93c04c2a6890b70a39544c40d4eb902404370de6420ef308",
-      "asset_bytes": 2462570,
+      "asset_sha256": "6e9c572c2ca3876d06156873d13d9668806a5a7c799b285613ee4c210b180913",
+      "asset_bytes": 2456560,
       "source_triangles": 18384,
-      "asset_triangles": 15760,
+      "asset_triangles": 15940,
       "current_shipped_triangle_ceiling": 16210,
       "physical_dimensions": {
         "scope": "actual FBX vertices and original translations before Unity runtime fitting",
@@ -1671,12 +1827,12 @@
             "max_normal_length_error": 0.9999520341562739
           },
           "asset": {
-            "triangles": 11584,
+            "triangles": 11758,
             "bounds": [
               [
                 -1.0782704973220825,
                 -2.621000133514404,
-                0.29585222813622075
+                0.30000001192092896
               ],
               [
                 1.0782707357406616,
@@ -1684,15 +1840,15 @@
                 1.905
               ]
             ],
-            "normal_vectors": 10437,
-            "microscopic_faces": 0,
+            "normal_vectors": 11124,
+            "microscopic_faces": 2,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 3.3306690738754696e-16
           },
-          "numeric_sha256_1e8": "d362433f065ba2cb807df45806af16cb7ae41f056b0ca165502681e6355fca8d",
-          "nonshading_geometry_sha256": "681820c525e0815450d038fe42478743573044daa733165f261d4119f4f505f2",
+          "numeric_sha256_1e8": "d60379a69765bec482f7ce0f8058ef51e9b94a0e27dc9a871734b185da3f1fd6",
+          "nonshading_geometry_sha256": "195f4566ccc2282047cfd6c1e0706c6ef090959ccba34ab75a92aec3c521583e",
           "smooth_hull_normal_audit": {
-            "source_smooth_corners_compared": 9010,
+            "source_smooth_corners_compared": 7754,
             "source_hard_or_invalid_corners_excluded": 230,
             "candidate_dihedral_limit_degrees": 20.0,
             "source_normal_tolerance_degrees": 0.5,
@@ -1700,9 +1856,69 @@
             "maximum_candidate_normal_difference_degrees": 0.0
           },
           "orientation_audit": {
-            "common_unique_uv_faces_compared": 6363,
+            "common_unique_uv_faces_compared": 5084,
             "significant_reversals": 0,
             "microscopic_reversals_below_1e_minus7_square_metres": 0
+          },
+          "craftsmanship": {
+            "handles": [
+              {
+                "side": -1,
+                "center_yz": [
+                  -0.0149967,
+                  1.00049007
+                ],
+                "bar_front": 0.9953425,
+                "bar_back": 0.9853425,
+                "floor": 0.9690754,
+                "grip_depth": 0.01,
+                "finger_clearance": 0.0162671,
+                "fitted_rim": null
+              },
+              {
+                "side": 1,
+                "center_yz": [
+                  -0.0149967,
+                  1.00049007
+                ],
+                "bar_front": 0.9953424,
+                "bar_back": 0.9853424,
+                "floor": 0.96907485,
+                "grip_depth": 0.01,
+                "finger_clearance": 0.01626755,
+                "fitted_rim": null
+              }
+            ],
+            "actual_open_pockets": 2,
+            "rear_bumper": {
+              "closed_shell_triangles": 244,
+              "edge_incidence": 2,
+              "bounds": [
+                [
+                  -0.972999986,
+                  2.467967047,
+                  0.431999972
+                ],
+                [
+                  0.972999986,
+                  2.699567047,
+                  0.59799999
+                ]
+              ],
+              "end_caps": [
+                {
+                  "side": -1,
+                  "inward_sweep": 0.14664,
+                  "height": 0.103840016
+                },
+                {
+                  "side": 1,
+                  "inward_sweep": 0.14664,
+                  "height": 0.103840016
+                }
+              ],
+              "centre_step_retained": true
+            }
           },
           "actual_cab_bed_gap": {
             "planes_y_metres": [
@@ -2221,7 +2437,7 @@
             "max_normal_length_error": 1.5433226263628086e-07
           },
           "asset": {
-            "triangles": 144,
+            "triangles": 150,
             "bounds": [
               [
                 -0.8936,
@@ -2231,22 +2447,22 @@
               [
                 0.8936,
                 0.5284151460942159,
-                1.825
+                1.8593176916950214
               ]
             ],
-            "normal_vectors": 102,
+            "normal_vectors": 106,
             "microscopic_faces": 0,
             "opposed_geometric_normals": 0,
             "max_normal_length_error": 2.220446049250313e-16
           },
-          "numeric_sha256_1e8": "e67172e9ba61feb256597f2a93680fb9fbe3ff528f74abfb9620fe68f7d1280d",
-          "nonshading_geometry_sha256": "af0c2581f1a44bbc834388ea161bb5ea04be69e5882280d4be905cd39b754c7e",
+          "numeric_sha256_1e8": "5e1031f5e4dde5a00908692196821169fcbdd0d4fdee597efd98d6ec76fc1e94",
+          "nonshading_geometry_sha256": "b02f164d47e669618c5f378bd0efc8efe17ce9e21013fca75ee02e69ae054927",
           "authored_glazing": {
             "reconstruction": "thin frame with actual unobstructed glazing apertures",
             "panes": 6,
             "a_pillar_opening_separation_metres": [
-              0.114400192,
-              0.114400192
+              0.096056952,
+              0.096056952
             ],
             "rear_pillar_opening_separation_metres": [
               0.095125394,
@@ -2259,7 +2475,9 @@
               0.05
             ],
             "roof_outer_edge_z_metres": 1.875,
-            "minimum_outward_glazing_alignment": 0.832263549,
+            "roof_center_to_front_glass_metres": 0.045682308,
+            "front_perimeter_edges": 10,
+            "minimum_outward_glazing_alignment": 0.831652623,
             "maximum_outer_body_obstruction_metres": 0.0,
             "all_pane_perimeters_simple_closed_loops": true
           }

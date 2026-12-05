@@ -6,6 +6,8 @@ transforms, rolling radii and tyre UVs. Their inflated cabin frames and glass
 are explicitly rebuilt with real apertures, thin sheet returns and a broad
 roof crown. The original hull receives bounded shoulder/bonnet shaping;
 Pickup gains a genuine cab/bed air gap with dark mechanical return faces.
+Existing capsule handles become tangent-fitted pull bars above real pockets,
+and the utility rear bumpers turn into the quarter panels with closed ends.
 Existing atlas swatches supply paint, trim and optical details without new
 materials. Type-specific tyre width and track are revised after the concave alloy bake;
 rolling diameters remain unchanged and final mesh bounds drive collider fitting.
@@ -211,6 +213,29 @@ def squash_ellipsoid(vertices,indices,exponent,scale=(1.,1.,1.)):
             out.append(center[k]+math.copysign(abs(t)**e,t)*half[k]*scale[k])
         vertices[i]=tuple(out)
 
+def taper_mirror_cap(vertices,indices):
+    """Use the original cap rings for a shallow bevel and an outboard taper."""
+    lo,hi=bounds([vertices[i] for i in indices])
+    center=mul(add(lo,hi),.5);half=mul(sub(hi,lo),.5)
+    side=1 if center[0]>0 else -1
+    # Retain the exact lateral reach and attachment centre. Existing source
+    # rings form a restrained crown bevel rather than a block cap.
+    squash_ellipsoid(vertices,indices,(.62,.68,.70),(1.,.84,.74))
+    for i in indices:
+        x,y,z=vertices[i]
+        outboard=smooth((side*(x-center[0])/half[0]+.20)/1.20)
+        vertices[i]=(x,center[1]+(y-center[1])*(.94-.14*outboard),
+                     center[2]+(z-center[2])*(.82-.12*outboard))
+
+def taper_mirror_stalk(vertices,indices):
+    """Slim the upper stalk while retaining the original lower body seat."""
+    lo,hi=bounds([vertices[i] for i in indices]);center=mul(add(lo,hi),.5)
+    for i in indices:
+        x,y,z=vertices[i];height=(z-lo[2])/(hi[2]-lo[2])
+        taper=smooth((height-.10)/.30)
+        vertices[i]=(center[0]+(x-center[0])*(1-.38*taper),
+                     center[1]+(y-center[1])*(1-.40*taper),z)
+
 def sharpen_edge(t,lo,hi,band,amount):
     if t<lo+band:
         q=clamp((t-lo)/band)
@@ -352,8 +377,11 @@ def body_sculpt(g,kind):
             for i in ids:v[i]=(v[i][0],v[i][1],v[i][2]-.021)
             changed_parts.append("slim_roof_rail")
         elif n==140 and size[0]<.22 and size[1]<.16 and size[2]<.18 and abs(center[0])>.8:
-            squash_ellipsoid(v,ids,(.45,.50,.44),(1.,.84,.74))
-            changed_parts.append("crisp_mirror")
+            taper_mirror_cap(v,ids)
+            changed_parts.append("tapered_mirror_cap")
+        elif n==48 and .09<size[0]<.11 and .06<size[1]<.08 and .12<size[2]<.20 and abs(center[0])>.70:
+            taper_mirror_stalk(v,ids)
+            changed_parts.append("slim_mirror_stalk")
         elif n in (182,189) and size[0]>.25 and center[1]<-1.8 and .5<lo[2]<.85:
             squash_ellipsoid(v,ids,(.58,.72,.57))
             changed_parts.append("angular_headlamp")
@@ -505,7 +533,7 @@ def wheel_sculpt(g,kind):
             "dish_depth":lip-.022,"spokes":groups*len(branches),"rubber_uv_sha256":digest(repr(rubber_uv).encode()),
             "rubber_faces":ordered_sum(m==0 for m in materials),"material_slots":3,"caliper_baked_into_spinning_wheel":False}
 
-def set_geometry(g,v,f,uv,uvi,materials,old_v=None,crease=math.radians(45),preserve_uv=False):
+def set_geometry(g,v,f,uv,uvi,materials,old_v=None,crease=math.radians(45),preserve_uv=False,frames=None):
     if not all(math.isfinite(x) for p in v for x in p):raise ValueError("Non-finite vertex")
     original_indices=g.one("PolygonVertexIndex").props[0].raw
     original_uvs=(g.one("LayerElementUV").one("UV").props[0].raw,g.one("LayerElementUV").one("UVIndex").props[0].raw)
@@ -527,7 +555,20 @@ def set_geometry(g,v,f,uv,uvi,materials,old_v=None,crease=math.radians(45),prese
                 smoothing.one("Smoothing").set([1]*len(f))
     elif original_indices!=g.one("PolygonVertexIndex").props[0].raw or original_uvs!=(g.one("LayerElementUV").one("UV").props[0].raw,g.one("LayerElementUV").one("UVIndex").props[0].raw):
         raise ValueError("Body UV/topology modified")
-    rebuild_frames(g,v,f,uv,uvi,materials,old_v,crease)
+    if frames is None:rebuild_frames(g,v,f,uv,uvi,materials,old_v,crease)
+    else:
+        normals,indices,tangents,binormals=frames
+        if len(indices)!=3*len(f) or len(tangents)!=len(indices) or len(binormals)!=len(indices):
+            raise ValueError('Retained corner-frame count mismatch')
+        if any(i<0 or i>=len(normals) for i in indices):raise ValueError('Invalid retained normal index')
+        if any(not math.isfinite(c) for values in (normals,tangents,binormals) for p in values for c in p):
+            raise ValueError('Non-finite retained corner frame')
+        if any(abs(length(p)-1)>1e-5 for values in (normals,tangents,binormals) for p in values):
+            raise ValueError('Non-unit retained corner frame')
+        g.one('LayerElementNormal').one('Normals').set([c for p in normals for c in p])
+        g.one('LayerElementNormal').one('NormalsIndex').set(indices)
+        g.one('LayerElementTangent').one('Tangents').set([c for p in tangents for c in p])
+        g.one('LayerElementBinormal').one('Binormals').set([c for p in binormals for c in p])
 
 def rebuild_frames(g,v,faces,uv,uvi,materials,old_v,crease):
     normal_node=g.one("LayerElementNormal")
@@ -621,6 +662,7 @@ DETAIL_SWATCHES={
 class BodyDetailMesh:
     def __init__(self,kind):
         self.v=[];self.f=[];self.uvi=[];self.uv=[];self.point_ids={};self.swatches={};self.face_keys=set()
+        self.planar_faces=set()
         for name,(u,v) in DETAIL_SWATCHES[kind].items():
             start=len(self.uv);d=1/8192
             self.uv.extend(((u-d,v-d),(u+d,v-d),(u,v+d)))
@@ -759,7 +801,187 @@ def glass_gaskets(mesh,window,kind):
     return {"windows":len(components(v,faces)),"edge_segments":total,"triangles":total*2,
             "outer_rubber_width_metres":.0035,"inner_frit_width_metres":.0065}
 
-def wheelhouse_liners(detail, kind):
+def retained_skin_wheelhouses(detail,vertices,faces,islands,kind):
+    """Remove intersecting flare shells; put the dark tub behind the real skin.
+
+    The original exterior and its pressed return remain the only outer lip.
+    Their narrow trim region is recolored after the final normal-field build.
+    The independent tub is inset, so it cannot form a second floating edge.
+    """
+    flares=[c for c in islands if len(c['faces'])==176 and c['hi'][2]>.87
+            and c['hi'][1]-c['lo'][1]>.95]
+    barrels=[c for c in islands if len(c['faces'])==96 and c['hi'][0]-c['lo'][0]>1.1
+             and c['hi'][2]<.90 and c['lo'][2]>.29 and c['hi'][1]-c['lo'][1]>.80]
+    if len(flares)!=4 or len(barrels)!=(2 if kind=='suv' else 1):
+        raise ValueError('Original overlapping wheelhouse selector changed')
+    removed={fi for c in flares+barrels for fi in c['faces']}
+    hull=islands[0];surface=BodySurface(vertices,faces,[hull]);report=[]
+    front,rear,hub_z,radius,inner_x={
+        'suv':(-1.30,1.30,.37,.439,.620),
+        'pickup':(-1.62,1.62,.37,.439,.640),
+    }[kind]
+    end_angle=math.acos((hull['lo'][2]+.006-hub_z)/radius)
+    angles=[-end_angle+2*end_angle*k/24 for k in range(25)]
+    liner_angles=[-end_angle+2*end_angle*k/20 for k in range(21)]
+    for axle in (front,rear):
+        for sign in (-1,1):
+            first=len(detail.f);sections=[]
+            def hit(rad,angle):
+                p=surface.point(0,axle+rad*math.sin(angle),hub_z+rad*math.cos(angle),sign,offset=0.)
+                return p if p is not None and sign*p[0]>.70 else None
+            for angle in angles:
+                low=.37;high=None
+                for k in range(1,65):
+                    candidate=.37+k*.005
+                    if hit(candidate,angle) is not None:high=candidate;break
+                    low=candidate
+                if high is None:raise ValueError('Missing actual wheel-opening boundary')
+                for _ in range(28):
+                    middle=(low+high)*.5
+                    if hit(middle,angle) is not None:high=middle
+                    else:low=middle
+                sections.append((angle,high))
+            # The front/SUV tubs sit radially behind the return. Pickup's
+            # rear tub keeps its existing 427 mm radius inside the 455 mm
+            # cargo cavity; its outer mouth remains deeply inset instead.
+            cargo=kind=='pickup' and axle>0
+            tub_radius=.427 if cargo else max(r for a,r in sections)+.012
+            mouth_support=[]
+            for i in range(20):
+                for t in (0.,.25,.5,.75,1.):
+                    # Measure the actual chord, not just the circular points.
+                    if cargo:continue
+                    a=(axle+tub_radius*math.sin(liner_angles[i]),hub_z+tub_radius*math.cos(liner_angles[i]))
+                    b=(axle+tub_radius*math.sin(liner_angles[i+1]),hub_z+tub_radius*math.cos(liner_angles[i+1]))
+                    yz=add(a,mul(sub(b,a),t))
+                    p=surface.point(0,*yz,sign,offset=0.)
+                    if p is None or sign*p[0]<=.70:raise ValueError('Inset liner chord leaves retained wheel return')
+                    mouth_support.append(sign*p[0])
+            if cargo:
+                for angle,r in sections:
+                    p=hit(r+.002,angle)
+                    if p is None:raise ValueError('Missing pickup rear opening edge')
+                    mouth_support.append(sign*p[0])
+            lip=min(mouth_support)-.006
+            inside=.530 if kind=='pickup' and axle>0 else inner_x-.18
+            if kind=='pickup' and axle>0:lip=min(lip,.830)
+            if lip-inside<.16:raise ValueError('Inset wheel liner has insufficient barrel depth')
+            centre=(sign*inside,axle,hub_z)
+            arc=[(sign*lip,axle+tub_radius*math.sin(a),hub_z+tub_radius*math.cos(a)) for a in liner_angles]
+            for a,b in zip(arc,arc[1:]):
+                near,far=(sign*inside,a[1],a[2]),(sign*inside,b[1],b[2])
+                inward=(0,2*axle-a[1]-b[1],2*hub_z-a[2]-b[2])
+                detail.quad(a,b,far,near,'dark',inward)
+                detail.polygon((centre,near,far),'dark',(sign,0,0))
+            report.append({'axle_y':axle,'side':sign,'triangles':len(detail.f)-first,
+                           'segments':20,'opening_radius_range':[min(r for a,r in sections),max(r for a,r in sections)],
+                           'tub_radius_metres':tub_radius,'minimum_sampled_inset_metres':min(mouth_support)-lip,
+                           'inset_reference':'visible opening edge' if cargo else 'retained skin at mouth chord',
+                           'cargo_cavity_radius_metres':.455 if cargo else None,
+                           'minimum_chord_radius_metres':tub_radius*math.cos(end_angle/20),
+                           'lowest_liner_z':min(p[2] for p in arc),'body_floor_z':hull['lo'][2],
+                           'inboard_x':sign*inside,'mouth_x':sign*lip,
+                           'outer_overlay_triangles':0})
+    return removed,{'applied':True,'method':'existing hull trim with recessed independent liners',
+                    'removed_overlapping_flare_triangles':sum(len(c['faces']) for c in flares),
+                    'removed_redundant_barrel_triangles':sum(len(c['faces']) for c in barrels),
+                    'retained_original_hull_and_wheel_geometry':True,'wheelhouses':report}
+
+
+def recolor_retained_arch_skin(g,kind,wheelhouses):
+    """Color the actual inward-facing return; never overlay the outer skin.
+
+    One normal-field contour separates paint from the existing dark atlas
+    swatch. Clipping occurs after the final normal build, within each original
+    triangle, so all positions and interpolated corner frames remain intact.
+    """
+    hatch=kind=='hatchback'
+    if not wheelhouses['applied'] and not hatch:return {'applied':False}
+    vertices,faces,uv,uvi,materials=geometry(g)
+    hulls=[c for c in components(vertices,faces) if len(c['faces'])>1800
+           and c['lo'][2]<.40 and c['hi'][2]<1.2]
+    if len(hulls)!=(2 if kind=='pickup' else 1):raise ValueError('Retained arch hull selector changed')
+    if hatch:
+        # The hatch keeps its existing wheel tubs. Only its original skin's
+        # inward return needs the same final UV contour, around its smaller
+        # wheels and lower hubs; no flare shell or liner geometry is removed.
+        hub_z=.31;inner_limit=.64+BODY_WIDTH_GAIN[kind];radial_min=.32;radial_max=.50
+        wheelhouse_parts=[{'axle_y':axle,'side':side,'body_floor_z':hulls[0]['lo'][2]}
+                          for axle in (-1.22,1.20) for side in (-1,1)]
+    else:
+        hub_z=.37;inner_limit=.68+BODY_WIDTH_GAIN[kind];radial_min=.39;radial_max=.57
+        wheelhouse_parts=wheelhouses['wheelhouses']
+    selected={fi for c in hulls for fi in c['faces']}
+    nn=g.one('LayerElementNormal');normals=tuples(nn.one('Normals').value(),3);ni=list(nn.one('NormalsIndex').value())
+    tangents=tuples(g.one('LayerElementTangent').one('Tangents').value(),3)
+    binormals=tuples(g.one('LayerElementBinormal').one('Binormals').value(),3)
+    new_v=list(vertices);new_uv=list(uv);new_n=list(normals);new_f=[];new_uvi=[];new_m=[];new_ni=[];new_t=[];new_b=[]
+    dark=len(new_uv);u,v=DETAIL_SWATCHES[kind]['dark'];d=1/8192
+    new_uv.extend(((u-d,v-d),(u+d,v-d),(u,v+d)))
+    points={};split_count=0;dark_faces=0;unchanged=0;original_area=0.;final_area=0.;threshold=.35
+    unit_weights=((1.,0.,0.),(0.,1.,0.),(0.,0.,1.))
+    for fi,face in enumerate(faces):
+        source=[vertices[i] for i in face];values=None
+        if fi in selected:
+            for part in wheelhouse_parts:
+                axle,side=part['axle_y'],part['side']
+                radial=[math.hypot(p[1]-axle,p[2]-hub_z) for p in source]
+                if min(side*p[0] for p in source)<inner_limit or min(radial)<radial_min or max(radial)>radial_max or min(p[2] for p in source)<part['body_floor_z']-1e-6:continue
+                values=[dot(normals[ni[3*fi+k]],(0.,(axle-p[1])/radius,(hub_z-p[2])/radius))-threshold
+                        for k,(p,radius) in enumerate(zip(source,radial))]
+                break
+        if values is None or max(values)<=1e-12 or min(values)>=-1e-12:
+            colored=values is not None and min(values)>=-1e-12
+            new_f.append(face);new_m.append(materials[fi]);new_ni.extend(ni[3*fi:3*fi+3])
+            new_uvi.extend((dark,dark+1,dark+2) if colored else uvi[3*fi:3*fi+3])
+            new_t.extend(tangents[3*fi:3*fi+3]);new_b.extend(binormals[3*fi:3*fi+3])
+            dark_faces+=int(colored);unchanged+=int(not colored);continue
+        split_count+=1;inside=[];outside=[]
+        for k,p in enumerate(unit_weights):
+            q=unit_weights[(k+1)%3];dp,dq=values[k],values[(k+1)%3]
+            if abs(dp)<1e-12:dp=0.
+            if abs(dq)<1e-12:dq=0.
+            (inside if dp>=0 else outside).append(p)
+            if (dp<0 and dq>0) or (dp>0 and dq<0):
+                t=dp/(dp-dq);hit=tuple(x+(y-x)*t for x,y in zip(p,q));inside.append(hit);outside.append(hit)
+            elif dp==0:outside.append(p)
+        original_area+=length(cross(sub(source[1],source[0]),sub(source[2],source[0])))*.5
+        for poly,colored in ((outside,False),(inside,True)):
+            for j in range(1,len(poly)-1):
+                triangle=(poly[0],poly[j],poly[j+1])
+                positions=[tuple(ordered_sum(w[k]*source[k][a] for k in range(3)) for a in range(3)) for w in triangle]
+                ar=length(cross(sub(positions[1],positions[0]),sub(positions[2],positions[0])))*.5
+                if ar<1e-14:continue
+                final_area+=ar;ids=[]
+                for corner,w in enumerate(triangle):
+                    original=next((k for k in range(3) if abs(w[k]-1.)<1e-12 and max(abs(w[l]) for l in range(3) if l!=k)<1e-12),None)
+                    if original is not None:
+                        ids.append(face[original]);normal_index=ni[3*fi+original]
+                        coord_index=uvi[3*fi+original];t=tangents[3*fi+original];b=binormals[3*fi+original]
+                    else:
+                        p=positions[corner];key=tuple(round(c,12) for c in p)
+                        if key not in points:points[key]=len(new_v);new_v.append(p)
+                        ids.append(points[key])
+                        def blend(vals):return tuple(ordered_sum(w[k]*vals[k][a] for k in range(3)) for a in range(len(vals[0])))
+                        n=unit(blend([normals[ni[3*fi+k]] for k in range(3)]))
+                        old_t=blend(tangents[3*fi:3*fi+3]);old_b=blend(binormals[3*fi:3*fi+3])
+                        t=unit(sub(old_t,mul(n,dot(old_t,n))));b=mul(unit(cross(n,t)),-1 if dot(cross(n,t),old_b)<0 else 1)
+                        normal_index=len(new_n);new_n.append(n);coord_index=len(new_uv);new_uv.append(blend([uv[uvi[3*fi+k]] for k in range(3)]))
+                    new_ni.append(normal_index);new_uvi.append(dark+corner if colored else coord_index);new_t.append(t);new_b.append(b)
+                new_f.append(tuple(ids));new_m.append(materials[fi]);dark_faces+=int(colored)
+    if abs(original_area-final_area)>1e-9:raise ValueError('Arch return partition changed retained surface area')
+    set_geometry(g,new_v,new_f,new_uv,new_uvi,new_m,frames=(new_n,new_ni,new_t,new_b))
+    return {'applied':True,'method':'UV-only inward return contour after final corner-frame build',
+            'inward_normal_threshold':threshold,'retained_hulls':len(hulls),
+            'source_triangles_split':split_count,'dark_triangles':dark_faces,
+            'untouched_triangles_with_exact_frames':unchanged,'triangles_added':len(new_f)-len(faces),
+            'surface_area_error':abs(original_area-final_area),'duplicate_exterior_faces_added':0,
+            'original_vertices_moved':0,'normal_field_rebuilt':False}
+
+
+def wheelhouse_liners(detail, kind, vertices=None, faces=None, islands=None):
+    if kind in ('suv','pickup'):
+        return retained_skin_wheelhouses(detail,vertices,faces,islands,kind)
     # Continuous, inward-facing wheel tubs sit inside the painted arch lip.
     # A solid inboard wall closes the view through to the opposite fender.
     front, rear, hub_z, arch_radius, inner_x = {
@@ -782,6 +1004,7 @@ def wheelhouse_liners(detail, kind):
                 detail.polygon((center,near,far),"dark",(sign,0,0))
                 inward=(0,2*axle-y0-y1,2*hub_z-z0-z1)
                 detail.quad(near,far,(lip,y1,z1),(lip,y0,z0),"dark",inward)
+    return set(),{'applied':False,'existing_hatch_liners_preserved':True}
 
 
 def parked_wipers(mesh, kind):
@@ -810,7 +1033,7 @@ def wrap_front_bumper(detail, first_face, kind, face_y, mid, half_height):
     every shared edge the same split points, without a floating outer shell.
     """
     half, straight, shoulder, shoulder_sweep, end_sweep, end_depth = {
-        'hatchback':(.765,.605,.700,.030,.150,.85),
+        'hatchback':(.795,.605,.715,.060,.310,.85),
         'suv':(.822,.680,.780,.035,.150,.60),
         'pickup':(.858,.700,.820,.035,.168,.65),
     }[kind]
@@ -860,6 +1083,11 @@ def wrap_front_bumper(detail, first_face, kind, face_y, mid, half_height):
             if length(normal)<1e-12:continue
             detail.polygon(points,swatch,normal)
         if no<len(source_faces)-2:shell_triangles+=len(detail.f)-first_emitted
+    if kind=='hatchback':
+        # A narrow bevel must not join the broad pressed faces into one
+        # transitive smooth fan around a cap. Give each actual plane its
+        # own normal island; coplanar triangles still share their normals.
+        detail.planar_faces.update(range(first_face,len(detail.f)))
     return {'front_width_before_final_proportions':half*2,
             'outer_wing_sweep_metres':end_sweep,
             'end_height_scale':.80,'end_depth_scale':end_depth,
@@ -867,6 +1095,7 @@ def wrap_front_bumper(detail, first_face, kind, face_y, mid, half_height):
             'triangles_before_wrap':len(source_faces),
             'triangles_after_wrap':len(detail.f)-first_face,
             'closed_shell_triangles':shell_triangles,
+            'explicit_planar_normal_islands':kind=='hatchback',
             'center_intake_and_plate_position_preserved':True}
 
 
@@ -914,6 +1143,307 @@ def wrap_hatch_rear_bumper(detail,first_face,face_y,mid,low):
             'redundant_lip_projection_removed_metres':.0008}
 
 
+
+def wrap_rear_utility_bumper(detail,first_face,kind,face_y,mid,half):
+    """Taper each rear end into the quarter panel without extending its envelope.
+
+    The centre step/plate stays fixed. Every skin and tread triangle is split
+    at the same two plan creases before the continuous inward sweep; the end
+    stays a closed pressed return instead of a full-width rounded crossbar.
+    """
+    straight,shoulder,shoulder_sweep,end_sweep,end_depth,end_height={
+        'suv':(.660,.800,.032,.120,.70,.86),
+        'pickup':(.705,.845,.036,.138,.72,.88),
+    }[kind]
+    if not straight<shoulder<half:raise ValueError('Invalid rear bumper crease layout')
+    source_faces=list(detail.f[first_face:]);source_uv=list(detail.uvi[first_face*3:])
+    del detail.f[first_face:];del detail.uvi[first_face*3:]
+    detail.face_keys={tuple(sorted(tri)) for tri in detail.f}
+    by_uv={tuple(ids):name for name,ids in detail.swatches.items()}
+    def position(p):
+        x,y,z=p;a=abs(x)
+        q=clamp((a-straight)/(half-straight))
+        sweep=0. if a<=straight else (shoulder_sweep*(a-straight)/(shoulder-straight)
+            if a<=shoulder else shoulder_sweep+(end_sweep-shoulder_sweep)*(a-shoulder)/(half-shoulder))
+        return (x,face_y-sweep+(y-face_y)*(1.-q*(1.-end_depth)),
+                mid+(z-mid)*(1.-q*(1.-end_height)))
+    def clip(poly,plane):
+        left=[];right=[]
+        for a,b in zip(poly,poly[1:]+poly[:1]):
+            da,db=a[0]-plane,b[0]-plane
+            if da<=1e-12:left.append(a)
+            if da>=-1e-12:right.append(a)
+            if (da<-1e-12 and db>1e-12) or (da>1e-12 and db<-1e-12):
+                hit=add(a,mul(sub(b,a),da/(da-db)));left.append(hit);right.append(hit)
+        return left,right
+    for no,tri in enumerate(source_faces):
+        polys=[[detail.v[i] for i in tri]]
+        for plane in (-shoulder,-straight,straight,shoulder):
+            pieces=[]
+            for poly in polys:
+                if min(p[0] for p in poly)<plane-1e-12 and max(p[0] for p in poly)>plane+1e-12:
+                    pieces.extend(p for p in clip(poly,plane) if len(p)>=3)
+                else:pieces.append(poly)
+            polys=pieces
+        swatch=by_uv[tuple(source_uv[3*no:3*no+3])]
+        for poly in polys:
+            points=[position(p) for p in poly]
+            normal=cross(sub(points[1],points[0]),sub(points[2],points[0]))
+            if length(normal)<1e-12:continue
+            detail.polygon(points,swatch,normal)
+    formed=detail.f[first_face:];closed=[]
+    for component in components(detail.v,formed):
+        edges=collections.Counter(tuple(sorted((formed[fi][i],formed[fi][(i+1)%3])))
+            for fi in component['faces'] for i in range(3))
+        if edges and all(count==2 for count in edges.values()):closed.append(component)
+    if len(closed)!=1:raise ValueError('Rear bumper lost its closed pressed shell')
+    return {'applied':True,'rear_width_before_final_proportions':2*half,
+            'outer_wing_sweep_metres':end_sweep,'end_height_scale':end_height,
+            'end_depth_scale':end_depth,'plan_profile_breaks':[-shoulder,-straight,straight,shoulder],
+            'triangles_before_wrap':len(source_faces),'triangles_after_wrap':len(detail.f)-first_face,
+            'closed_shell_triangles':len(closed[0]['faces']),'closed_shell_edge_incidence':2,
+            'center_step_and_plate_position_preserved':True,'parking_envelope_not_extended':True}
+
+
+def fitted_surface_band(mesh,surface,outer,inner,sign,axis=0,swatch='paint',offset=.0006,closed=True):
+    """Clip a narrow fitted band to the actual frontmost body triangles.
+
+    Straight corner chords can sink into a convex shoulder. Each band patch
+    stays on one original sheet-metal plane, and its inner return receives
+    the same breakpoints where that plane changes.
+    """
+    out=[0.,0.,0.];out[axis]=sign
+    first=len(mesh.f);mouth=[];source_planes=0
+    projections=surface.projections[(axis,sign)];u_axis,v_axis=[k for k in range(3) if k!=axis]
+    def cross2(a,b):return a[0]*b[1]-a[1]*b[0]
+    def clip(poly,a,b):
+        direction=sub(b,a);result=[]
+        for p,q in zip(poly,poly[1:]+poly[:1]):
+            dp,dq=cross2(direction,sub(p,a)),cross2(direction,sub(q,a))
+            if dp>=-1e-12:result.append(p)
+            if (dp<0)!=(dq<0):result.append(add(p,mul(sub(q,p),dp/(dp-dq))))
+        clean=[]
+        for p in result:
+            if not clean or length(sub(p,clean[-1]))>1e-9:clean.append(p)
+        if len(clean)>1 and length(sub(clean[0],clean[-1]))<1e-9:clean.pop()
+        return clean
+    for i in range(len(outer) if closed else len(outer)-1):
+        j=(i+1)%len(outer)
+        patch=[outer[i],outer[j],inner[j],inner[i]]
+        ymin,ymax=min(p[0] for p in patch),max(p[0] for p in patch)
+        zmin,zmax=min(p[1] for p in patch),max(p[1] for p in patch)
+        inner_edge=sub(inner[j],inner[i]);breaks={0.,1.}
+        for box,p,u,v,det in projections:
+            if box[1]<ymin-1e-9 or box[0]>ymax+1e-9 or box[3]<zmin-1e-9 or box[2]>zmax+1e-9:continue
+            tri=[(q[u_axis],q[v_axis]) for q in (p,add(p,u),add(p,v))]
+            if cross2(sub(tri[1],tri[0]),sub(tri[2],tri[0]))<0:tri.reverse()
+            poly=list(patch)
+            for a,b in zip(tri,tri[1:]+tri[:1]):
+                if len(poly)<3:break
+                poly=clip(poly,a,b)
+            if len(poly)<3:continue
+            area=abs(ordered_sum(cross2(a,b) for a,b in zip(poly,poly[1:]+poly[:1])))*.5
+            if area<1e-13:continue
+            def project(yz):
+                dy,dz=yz[0]-p[u_axis],yz[1]-p[v_axis]
+                f=(dy*v[v_axis]-v[u_axis]*dz)/det;g=(u[u_axis]*dz-dy*u[v_axis])/det
+                point=[0.,0.,0.];point[axis]=p[axis]+f*u[axis]+g*v[axis]+sign*offset
+                point[u_axis],point[v_axis]=yz
+                return tuple(point)
+            centre=tuple(ordered_sum(q[k] for q in poly)/len(poly) for k in (0,1))
+            actual=surface.point(axis,*centre,sign,offset=offset)
+            if actual is None or abs(project(centre)[axis]-actual[axis])>1e-7:continue
+            source_planes+=1
+            if axis==1:
+                # An ear triangulation retains every boundary breakpoint
+                # with n-2 faces on these planar optical rim patches.
+                for indices in triangulate_concave_2d(poly):
+                    mesh.polygon([project(poly[k]) for k in indices],swatch,out)
+            else:
+                # Preserve the reviewed handle rim's exact emission order.
+                middle=project(centre)
+                for a,b in zip(poly,poly[1:]+poly[:1]):
+                    aa,bb=project(a),project(b)
+                    if length(cross(sub(aa,middle),sub(bb,middle)))>1e-12:
+                        mesh.polygon((middle,aa,bb),swatch,out)
+            for a,b in zip(tri,tri[1:]+tri[:1]):
+                edge=sub(b,a);denominator=cross2(inner_edge,edge)
+                if abs(denominator)<1e-14:continue
+                delta=sub(a,inner[i]);t=cross2(delta,edge)/denominator
+                s=cross2(delta,inner_edge)/denominator
+                if 1e-8<t<1.-1e-8 and -1e-8<=s<=1.+1e-8:breaks.add(round(t,12))
+        for t in sorted(breaks)[:-1]:
+            yz=add(inner[i],mul(inner_edge,t));point=surface.point(axis,*yz,sign,offset=offset)
+            if point is None:raise ValueError('Fitted band return leaves actual hull')
+            if not mouth or length(sub(point,mouth[-1]))>1e-8:mouth.append(point)
+    if not closed:
+        point=surface.point(axis,*inner[-1],sign,offset=offset)
+        if point is None:raise ValueError('Open fitted band endpoint leaves actual hull')
+        mouth.append(point)
+    if not source_planes or len(mouth)<len(inner):raise ValueError('Fitted band did not cover its opening')
+    return mouth,{'source_plane_patches':source_planes,'rim_triangles':len(mesh.f)-first,
+                  'wall_segments':len(mouth) if closed else len(mouth)-1,'surface_offset_metres':offset}
+
+
+def fitted_handle_rim(mesh,surface,outer,inner,sign):
+    return fitted_surface_band(mesh,surface,outer,inner,sign)
+
+
+def pressed_door_handles(mesh,vertices,islands,kind,surface):
+    """Replace the original capsule grips with a real inset pocket and pull bar.
+
+    All parts use guarded swatches of the existing body atlas. The pocket
+    opening is subtracted from the actual hull later; its floor lies 10 mm
+    below that surface. A narrow chamfered grip and two closed mounting feet
+    bridge it with positive finger clearance, without a floating painted cap.
+    """
+    expected=2 if kind=='pickup' else 4
+    handles=[]
+    for part in islands:
+        lo,hi=part['lo'],part['hi'];size=sub(hi,lo);center=mul(add(lo,hi),.5)
+        if (len(part['faces'])==80 and abs(center[0])>.65 and -.9<center[1]<1.
+            and .72<center[2]<1.10 and .10<size[1]<.17 and .020<size[0]<.050
+            and .025<size[2]<.065):handles.append(part)
+    if len(handles)!=expected:raise ValueError('Original door handle selection changed')
+    handles.sort(key=lambda c:((c['lo'][0]+c['hi'][0])>0,c['lo'][1]))
+    pocket_length,pocket_height,bar_length,bar_height={
+        'hatchback':(.156,.046,.128,.014),
+        'suv':(.160,.049,.132,.015),
+        'pickup':(.170,.052,.142,.017),
+    }[kind]
+    depth=.010;protrusion=.016;bar_depth=.010;bevel=.0015
+    reports=[]
+    def outline(cy,cz,length,height,corner):
+        y0,y1=cy-length*.5,cy+length*.5;z0,z1=cz-height*.5,cz+height*.5
+        return [(y0+corner,z0),(y1-corner,z0),(y1,z0+corner),(y1,z1-corner),
+                (y1-corner,z1),(y0+corner,z1),(y0,z1-corner),(y0,z0+corner)]
+    for part in handles:
+        first=len(mesh.f);center=mul(add(part['lo'],part['hi']),.5);sign=1 if center[0]>0 else -1
+        cy,cz=center[1],center[2];out=(sign,0,0)
+        outer=outline(cy,cz,pocket_length,pocket_height,.008)
+        inner=inset_outline(outer,.003)
+        sample=[surface.point(0,y,z,sign,offset=0.) for y,z in outer+inner]
+        if any(p is None for p in sample):raise ValueError('Door pocket leaves actual hull')
+        # Align each rigid pull bar and pocket floor with the local door
+        # sheet. A world-X plane would stick out by 40 mm on a sloped beltline.
+        # Fit the complete mounting footprint rather than one triangle's
+        # derivative. The hatch front door crosses a shallow authored crease;
+        # a single-triangle tangent otherwise makes an unnecessarily deep well.
+        centroid=tuple(ordered_sum(p[k] for p in sample)/len(sample) for k in range(3))
+        rows=[sub(p,centroid) for p in sample]
+        yy=ordered_sum(p[1]*p[1] for p in rows);zz=ordered_sum(p[2]*p[2] for p in rows)
+        yz=ordered_sum(p[1]*p[2] for p in rows);xy=ordered_sum(p[0]*p[1] for p in rows)
+        xz=ordered_sum(p[0]*p[2] for p in rows);det=yy*zz-yz*yz
+        if det<1e-14:raise ValueError('Degenerate door handle footprint')
+        sy=(xy*zz-xz*yz)/det;sz=(xz*yy-xy*yz)/det
+        if not all(math.isfinite(k) and abs(k)<2.4 for k in (sy,sz)):raise ValueError('Invalid door handle tangent')
+        def plane(y,z):return centroid[0]+sy*(y-centroid[1])+sz*(z-centroid[2])
+        residual=[sign*(p[0]-plane(p[1],p[2])) for p in sample]
+        # The hatch front grip sits 2 mm closer to its rising shoulder.
+        stand_off=.014 if kind=='hatchback' and cy<0 else protrusion
+        floor_offset=min(residual)-depth;front_offset=max(residual)+stand_off
+        back_offset=front_offset-bar_depth
+        def fitted(poly,offset):return [(plane(y,z)+sign*offset,y,z) for y,z in poly]
+        floor_x=plane(cy,cz)+sign*floor_offset
+        front_x=plane(cy,cz)+sign*front_offset;back_x=plane(cy,cz)+sign*back_offset
+        rim_fit=None
+        if kind=='hatchback' and cy<0:
+            mouth,rim_fit=fitted_handle_rim(mesh,surface,outer,inner,sign)
+            floor=fitted([(p[1],p[2]) for p in mouth],floor_offset)
+            for i in range(len(mouth)):
+                j=(i+1)%len(mouth)
+                edge=mul(add(mouth[i],mouth[j]),.5)
+                mesh.quad(mouth[i],mouth[j],floor[j],floor[i],'dark',(0,cy-edge[1],cz-edge[2]))
+            floor_center=fitted([(cy,cz)],floor_offset)[0]
+            for a,b in zip(floor,floor[1:]+floor[:1]):mesh.polygon((floor_center,a,b),'dark',out)
+        else:
+            lip=[surface.point(0,y,z,sign,offset=.0006) for y,z in outer]
+            mouth=[surface.point(0,y,z,sign,offset=.0006) for y,z in inner]
+            floor=fitted(inner,floor_offset)
+            # Preserve the exact face order of handles outside this correction.
+            for i in range(8):
+                j=(i+1)%8
+                mesh.quad(lip[i],lip[j],mouth[j],mouth[i],'paint',out)
+                edge=mul(add(mouth[i],mouth[j]),.5)
+                mesh.quad(mouth[i],mouth[j],floor[j],floor[i],'dark',(0,cy-edge[1],cz-edge[2]))
+            mesh.polygon(floor,'dark',out)
+        shape=outline(cy,cz,bar_length,bar_height,.003)
+        inset=inset_outline(shape,bevel)
+        front=fitted(inset,front_offset)
+        shoulder=fitted(shape,front_offset-bevel)
+        rear=fitted(shape,back_offset)
+        mesh.polygon(front,'paint',out);mesh.polygon(rear,'dark',mul(out,-1))
+        for i in range(8):
+            j=(i+1)%8
+            radial=(0,(shoulder[i][1]+shoulder[j][1])*.5-cy,(shoulder[i][2]+shoulder[j][2])*.5-cz)
+            mesh.quad(front[i],front[j],shoulder[j],shoulder[i],'paint',add(radial,out))
+            mesh.quad(shoulder[i],shoulder[j],rear[j],rear[i],'paint' if i in (3,4,5) else 'dark',radial)
+        # Closed feet transfer the grip visually into the pocket floor. Their
+        # hidden end caps cost only four triangles, keeping one watertight part.
+        for end in (-1,1):
+            y=cy+end*(bar_length*.5-.012);w=.009;h=.008
+            foot=[(y-w*.5,cz-h*.5),(y+w*.5,cz-h*.5),(y+w*.5,cz+h*.5),(y-w*.5,cz+h*.5)]
+            a=fitted(foot,floor_offset);b=fitted(foot,back_offset)
+            mesh.polygon(a,'dark',mul(out,-1));mesh.polygon(b,'dark',out)
+            for i in range(4):
+                j=(i+1)%4;radial=(0,(a[i][1]+a[j][1])*.5-y,(a[i][2]+a[j][2])*.5-cz)
+                mesh.quad(a[i],a[j],b[j],b[i],'dark',radial)
+        reports.append({'side':sign,'center_yz':[cy,cz],'aperture':inner,
+            'original_handle_triangles':len(part['faces']),'replacement_triangles':len(mesh.f)-first,
+            'pocket_depth_metres':depth,'bar_length_metres':bar_length,'bar_height_metres':bar_height,
+            'bar_depth_metres':bar_depth,'edge_bevel_metres':bevel,
+            'maximum_protrusion_metres':front_offset,'finger_clearance_metres':back_offset-floor_offset,
+            'local_door_tangent_slopes':[sy,sz],
+            'floor_x':floor_x,'bar_front_x':front_x,'bar_back_x':back_x,
+            'surface_fitted_rim':rim_fit,'new_material_slots':0})
+    return {f for part in handles for f in part['faces']},reports
+
+
+def carve_handle_apertures(vertices,faces,uv,uvi,materials,normals,normal_indices,pieces,hull_faces,handles):
+    """Subtract small convex YZ openings without changing unrelated hull UVs."""
+    output=[];cut=0;removed=0
+    def mix(a,b,t):return tuple(add(mul(x,1-t),mul(y,t)) for x,y in zip(a,b))
+    def split(poly,a,b):
+        def distance(p):
+            y,z=p[0][1],p[0][2]
+            return (b[0]-a[0])*(z-a[1])-(b[1]-a[1])*(y-a[0])
+        inside=[];outside=[]
+        for p,q in zip(poly,poly[1:]+poly[:1]):
+            dp,dq=distance(p),distance(q)
+            (inside if dp>=-1e-12 else outside).append(p)
+            if (dp<0)!=(dq<0):
+                hit=mix(p,q,dp/(dp-dq));inside.append(hit);outside.append(hit)
+        return inside,outside
+    for fi,existing in pieces:
+        points=[vertices[i] for i in faces[fi]]
+        normal=unit(cross(sub(points[1],points[0]),sub(points[2],points[0])))
+        if fi not in hull_faces or abs(normal[0])<.35:
+            output.append((fi,existing));continue
+        selected=[h for h in handles if normal[0]*h['side']>.35 and all(p[0]*h['side']>.55 for p in points)]
+        original=existing if existing is not None else [(vertices[i],uv[uvi[3*fi+j]],normals[normal_indices[3*fi+j]]) for j,i in enumerate(faces[fi])]
+        fragments=[original];changed=False
+        for handle in selected:
+            aperture=handle['aperture'];ymin,ymax=min(p[0] for p in aperture),max(p[0] for p in aperture)
+            zmin,zmax=min(p[1] for p in aperture),max(p[1] for p in aperture);next_fragments=[]
+            for poly in fragments:
+                if max(p[0][1] for p in poly)<ymin or min(p[0][1] for p in poly)>ymax or max(p[0][2] for p in poly)<zmin or min(p[0][2] for p in poly)>zmax:
+                    next_fragments.append(poly);continue
+                remaining=poly;outside_parts=[]
+                for a,b in zip(aperture,aperture[1:]+aperture[:1]):
+                    if len(remaining)<3:break
+                    remaining,outside=split(remaining,a,b)
+                    if len(outside)>=3:outside_parts.append(outside)
+                if len(remaining)>=3:changed=True;next_fragments.extend(outside_parts)
+                else:next_fragments.append(poly)
+            fragments=next_fragments
+        if not changed:output.append((fi,existing));continue
+        cut+=1
+        if not fragments:removed+=1
+        output.extend((fi,poly) for poly in fragments)
+    if cut<len(handles):raise ValueError('A door handle pocket did not cut the actual body shell')
+    return output,{'hull_faces_cut':cut,'hull_faces_removed':removed,'actual_pocket_count':len(handles),
+                   'untouched_uvs_preserved':True,'cut_uvs_interpolated':True}
+
 def pressed_bumpers(mesh,vertices,islands,kind):
     """Replace spherical bumper and chrome-strip islands, using the body atlas.
 
@@ -927,7 +1457,7 @@ def pressed_bumpers(mesh,vertices,islands,kind):
     for part in bumpers:
         lo,hi=part['lo'],part['hi'];front=(lo[1]+hi[1])<0;sign=-1 if front else 1
         removed.update(part['faces'])
-        half={'hatchback':.765,'suv':.822,'pickup':.858}[kind] if front else (hi[0]-lo[0])*.5+.018
+        half={'hatchback':.795,'suv':.822,'pickup':.858}[kind] if front else (hi[0]-lo[0])*.5+.018
         if kind=='hatchback' and not front:half=.805
         first_bumper_face=len(mesh.f)
         low,high=lo[2],hi[2]
@@ -1005,7 +1535,7 @@ def pressed_bumpers(mesh,vertices,islands,kind):
             mesh.quad((-lip_half,face_y+sign*.0008,lip_low),(lip_half,face_y+sign*.0008,lip_low),
                       (lip_half,face_y+sign*.0008,lip_low+.020),(-lip_half,face_y+sign*.0008,lip_low+.020),
                       'dark',(0,sign,0))
-        wrap_report=wrap_front_bumper(mesh,first_bumper_face,kind,face_y,mid,h) if front else (wrap_hatch_rear_bumper(mesh,first_bumper_face,face_y,mid,low) if kind=='hatchback' else {'applied':False})
+        wrap_report=wrap_front_bumper(mesh,first_bumper_face,kind,face_y,mid,h) if front else (wrap_hatch_rear_bumper(mesh,first_bumper_face,face_y,mid,low) if kind=='hatchback' else wrap_rear_utility_bumper(mesh,first_bumper_face,kind,face_y,mid,half))
         plates=[]
         for c in islands:
             a,b=c['lo'],c['hi']
@@ -1039,7 +1569,7 @@ def pressed_bumpers(mesh,vertices,islands,kind):
     return removed,report
 
 
-PROPORTION_REVISION=9
+PROPORTION_REVISION=10
 BODY_WIDTH_GAIN={'hatchback':.030,'suv':.065,'pickup':.065}
 WHEEL_WIDTH_SCALE={'hatchback':1.06,'suv':1.08,'pickup':1.12}
 WHEEL_TRACK_OFFSET={'hatchback':.032,'suv':.040,'pickup':.035}
@@ -1078,6 +1608,8 @@ def finish_body_detail(g,window,kind,cabin):
     remove=grille_cassette(detail,islands,islands[0],kind,surface);lamps=[]
     bumper_remove,bumper_report=pressed_bumpers(detail,vertices,islands,kind)
     remove.update(bumper_remove)
+    handle_remove,handle_report=pressed_door_handles(detail,vertices,islands,kind,surface)
+    remove.update(handle_remove)
     parked_wipers(detail,kind)
     for cover in covers:
         lo,hi=cover["lo"],cover["hi"]
@@ -1126,7 +1658,7 @@ def finish_body_detail(g,window,kind,cabin):
             remove.update(part["faces"])
         for side in (-1,1):
             panel_reports["rocker_reveal_%s" % side]=panel_ribbon(
-                detail,surface,0,[(-.67,.451),(.41,.451),(.80,.468)],side,width=.010,step=.20)
+                detail,surface,0,[(-.67,.295),(.41,.295),(.80,.305)],side,width=.0032,step=.20)
 
     if kind=="pickup":
         # Each dark reveal stops against its own side of the real 28 mm gap.
@@ -1139,7 +1671,8 @@ def finish_body_detail(g,window,kind,cabin):
     # Mirror lower cases and narrow B-pillars are mechanical dark trim. Their
     # existing positions and exterior top-cap paint UVs remain untouched.
     recolor={};mirror_faces=0;pillar_faces=0
-    wheelhouse_liners(detail,kind)
+    wheelhouse_remove,wheelhouse_report=wheelhouse_liners(detail,kind,vertices,faces,islands)
+    remove.update(wheelhouse_remove)
     for c in islands:
         n=len(c["faces"]);lo,hi=c["lo"],c["hi"];size=sub(hi,lo);center=mul(add(lo,hi),.5)
         if n==140 and size[0]<.22 and size[1]<.16 and size[2]<.18 and abs(center[0])>.8:
@@ -1147,17 +1680,6 @@ def finish_body_detail(g,window,kind,cabin):
                 a,b,d=[vertices[i] for i in faces[fi]];normal=unit(cross(sub(b,a),sub(d,a)))
                 if normal[1]>.5 and normal[2]<.5:recolor[fi]="lens";mirror_faces+=1
                 elif normal[2]<.15:recolor[fi]="dark";mirror_faces+=1
-    if kind in ("suv","pickup"):
-        min_outer_x = .75 if kind=="suv" else .79
-        for island in islands:
-            lo,hi=island["lo"],island["hi"]
-            if len(island["faces"])!=176 or hi[2]<.87 or hi[1]-lo[1]<.95:
-                continue
-            axle=(lo[1]+hi[1])*.5
-            for fi in island["faces"]:
-                pts=[vertices[index] for index in faces[fi]]
-                if all(abs(x)>min_outer_x and math.hypot(y-axle,z-.37)<.48 for x,y,z in pts):
-                    recolor[fi]="dark"
     low,high,sill,top={"hatchback":(.27,.33,1.00,1.46),"suv":(.185,.255,1.20,1.72),"pickup":(.155,.205,1.18,1.56)}[kind]
     for fi in range(len(faces)):
         pts=[vertices[i] for i in faces[fi]]
@@ -1169,6 +1691,8 @@ def finish_body_detail(g,window,kind,cabin):
     apertures=[inset_outline(layout['grille'],.007)]+[inset_outline(mirror_outline(layout['lamp'],s),.005) for s in (-1,1)]
     pieces,aperture_report=carve_front_apertures(vertices,faces,uv,uvi,materials,old_normals,old_indices,
         set(islands[0]['faces']),apertures,islands[0]['lo'][1]+.72)
+    pieces,handle_aperture_report=carve_handle_apertures(vertices,faces,uv,uvi,materials,old_normals,old_indices,
+        pieces,set(islands[0]['faces']),handle_report)
     zero=len(old_normals)
     old_normals.append((0.,0.,0.));new_faces=[];new_uvi=[];new_m=[];new_ni=[]
     new_uv=list(uv)+detail.uv;uv_offset=len(uv)
@@ -1190,7 +1714,13 @@ def finish_body_detail(g,window,kind,cabin):
             new_faces.append(tuple(ids));new_m.append(materials[fi])
     base=len(new_v);new_v.extend(detail.v)
     new_faces.extend(tuple(i+base for i in f) for f in detail.f)
-    new_m.extend([0]*len(detail.f));new_uvi.extend(i+uv_offset for i in detail.uvi);new_ni.extend([zero]*(3*len(detail.f)))
+    new_m.extend([0]*len(detail.f));new_uvi.extend(i+uv_offset for i in detail.uvi)
+    for fi,tri in enumerate(detail.f):
+        if fi in detail.planar_faces:
+            a,b,c=[detail.v[i] for i in tri]
+            index=len(old_normals);old_normals.append(unit(cross(sub(b,a),sub(c,a))))
+            new_ni.extend([index]*3)
+        else:new_ni.extend([zero]*3)
     # Remove now-unused old lamp points while keeping all other positions exact.
     used=sorted({i for f in new_faces for i in f});mapping={i:j for j,i in enumerate(used)}
     new_v=[new_v[i] for i in used];new_faces=[tuple(mapping[i] for i in f) for f in new_faces]
@@ -1200,6 +1730,8 @@ def finish_body_detail(g,window,kind,cabin):
     return {"replaced_grille_and_lamp_triangles":len(remove),"added_detail_triangles":len(detail.f),
             "body_triangles_after_details":len(new_faces),"pressed_bumpers":bumper_report,"lamps":lamps,"window_gaskets":gaskets,
             "front_apertures":aperture_report,"rear_optics":rear_report,
+            "retained_skin_wheelhouses":wheelhouse_report,
+            "door_handles":handle_report,"door_handle_apertures":handle_aperture_report,
             "panel_cutlines":panel_reports,"mirror_trim_triangles":mirror_faces,
             "black_b_pillar_triangles":pillar_faces,"new_material_slots":0,
             "unmodified_exterior_uv_corners_preserved":True,
@@ -1259,6 +1791,83 @@ def raise_muscular_nose(g,kind):
     return {'applied':True,'maximum_raise_metres':lift,'cab_join_y':end,
             'actual_maximum_displacement':max(length(sub(a,b)) for a,b in zip(old,new))}
 
+def press_bonnet_shoulders(g,kind):
+    """Tighten the photographed broad bonnet roll into a stamped shoulder.
+
+    The existing centre profile supplies the datum. A monotone depth map
+    compresses only the upper 240 mm of the outer nose, retaining a positive
+    derivative instead of collapsing vertices onto a plane. The wheel opening
+    and its first 20 mm of return remain fixed; separate flare islands follow
+    the same map so their outer attachment cannot pull away from the hull.
+    """
+    old,faces,uv,uvi,materials=geometry(g);islands=components(old,faces)
+    surface=BodySurface(old,faces,[islands[0]])
+    end,axle,hub_z,radius={'hatchback':(-.78,-1.22,.31,.369),
+                         'suv':(-.94,-1.30,.37,.439),
+                         'pickup':(-1.08,-1.62,.37,.439)}[kind]
+    front=islands[0]['lo'][1];begin=front+.16
+    samples=[]
+    for i in range(17):
+        y=begin+(end-begin)*i/16;hit=surface.point(2,0.,y,1,offset=0.)
+        if hit is not None:samples.append((y,hit[2]))
+    if len(samples)<14:raise ValueError('Missing bonnet shoulder datum')
+    half=max(abs(islands[0]['lo'][0]),abs(islands[0]['hi'][0]))
+    new=[];changed=0;locked=0;band=.240;strength=.94;power=2.4
+    for x,y,z in old:
+        if y>=end or z<hub_z+.12:new.append((x,y,z));continue
+        centre=surface.point(2,0.,y,1,offset=0.)
+        if centre is None:new.append((x,y,z));continue
+        crown=centre[2]-.008*(abs(x)/(half*.90))**2
+        depth=crown-z
+        if not 0.<depth<band:new.append((x,y,z));continue
+        lateral=smooth((abs(x)-.34)/.25)
+        longitudinal=1.-smooth((y-(end-.20))/.20)
+        arch_distance=math.hypot(y-axle,z-hub_z)
+        arch=smooth((arch_distance-(radius+.020))/.045)
+        if arch==0.:locked+=1
+        t=depth/band
+        lift=strength*band*(t-t**power)*lateral*longitudinal*arch
+        new.append((x,y,z+lift));changed+=lift>1e-8
+    set_geometry(g,new,faces,uv,uvi,materials,old,crease=math.radians(42),preserve_uv=True)
+    return {'applied':True,'method':'monotone upper-depth compression of actual bonnet datum',
+            'changed_vertices':changed,'maximum_raise_metres':max(b[2]-a[2] for a,b in zip(old,new)),
+            'depth_band_metres':band,'depth_power':power,'strength':strength,
+            'datum':'actual centre sheet at the same longitudinal coordinate',
+            'centre_profile_sample_height_range':[min(p[1] for p in samples),max(p[1] for p in samples)],
+            'wheel_opening_locked_radius_metres':radius+.020,'locked_vertices':locked,
+            'source_topology_uvs_and_lateral_positions_preserved':True}
+
+def seat_dashboard_behind_glass(g,kind):
+    """Seat the original hatch dashboard inside its actual windshield plane.
+
+    The enlarged opening exposed a pre-existing upper dashboard corner that
+    passed through the glass. Keep the vendor part intact and move it rigidly
+    inward with 30 mm of clearance, using the existing charcoal interior swatch.
+    """
+    if kind!='hatchback':return {'applied':False}
+    old,faces,uv,uvi,materials=geometry(g)
+    selected=[p for p in components(old,faces) if len(p['faces'])==112
+              and p['lo'][0]<-.55 and p['hi'][0]>.55
+              and -.55<p['lo'][1]<-.30 and -.25<p['hi'][1]<0.
+              and .85<p['lo'][2]<1.05 and 1.05<p['hi'][2]<1.25]
+    if len(selected)!=1:raise ValueError('Original hatch dashboard selector changed')
+    part=selected[0];d=CABIN_DESIGNS[kind]
+    slope=(d['front_roof']-d['front_base'])/(d['roof_edge']-d['base_z'])
+    front=lambda z:d['front_base']+(z-d['base_z'])*slope
+    shift=max(0.,max(front(old[i][2])+.030-old[i][1] for i in part['vertices']))
+    if not .015<shift<.080:raise ValueError('Unexpected dashboard seating correction')
+    new=list(old)
+    for i in part['vertices']:
+        x,y,z=old[i];new[i]=(x,y+shift,z)
+    u,v=DETAIL_SWATCHES[kind]['dark'];delta=1/4096
+    new_uv=list(uv)+[(u-delta,v-delta),(u+delta,v-delta),(u,v+delta)]
+    new_uvi=list(uvi)
+    for fi in part['faces']:new_uvi[3*fi:3*fi+3]=[len(uv),len(uv)+1,len(uv)+2]
+    set_geometry(g,new,faces,new_uv,new_uvi,materials,old,crease=math.radians(42))
+    return {'applied':True,'original_triangles':len(part['faces']),
+            'rigid_inward_shift_metres':shift,'minimum_windshield_plane_clearance_metres':.030,
+            'existing_charcoal_atlas_uv':[u,v],'new_material_slots':0}
+
 def fascia_layout(kind):
     # Coordinates are on the original, shaped hull before final width scaling.
     if kind=='hatchback':
@@ -1314,24 +1923,17 @@ def surface_recess(mesh,surface,outline,side=-1,depth=.026,border=.005,cut=True)
     """
     inner=inset_outline(outline,border)
     top=.0018
-    contour=[]
-    for i,a in enumerate(outline):
-        j=(i+1)%len(outline);b=outline[j];aa,bb=inner[i],inner[j]
-        steps=max(1,math.ceil(max(length(sub(a,b)),length(sub(aa,bb)))/.075))
-        for k in range(steps):
-            t0,t1=k/steps,(k+1)/steps
-            p,q=add(a,mul(sub(b,a),t0)),add(a,mul(sub(b,a),t1))
-            r,s=add(aa,mul(sub(bb,aa),t0)),add(aa,mul(sub(bb,aa),t1))
-            contour.append((p,q,r,s))
+    # The old 75 mm corner chords crossed the shaped fascia and left
+    # ragged headlamp edges. The lip now follows each actual source plane;
+    # returns and backing share its exact inner edge breakpoints.
+    mouth,_=fitted_surface_band(mesh,surface,outline,inner,side,axis=1,swatch='dark',offset=top)
     center=tuple(ordered_sum(p[k] for p in inner)/len(inner) for k in range(2))
     sample=[on_body(surface,p,side,0) for p in inner+[center]]
-    sample.extend(on_body(surface,r,side,0) for _,_,r,_ in contour)
+    sample.extend((p[0],p[1]-side*top,p[2]) for p in mouth)
     back_y=side*(min(side*p[1] for p in sample)-depth)
     back_center=(center[0],back_y,center[1])
-    for p,q,r,s in contour:
-        fp,fq,fr,fs=[on_body(surface,p,side,top) for p in (p,q,r,s)]
-        br,bs=(r[0],back_y,r[1]),(s[0],back_y,s[1])
-        mesh.quad(fp,fq,fs,fr,'dark',(0,side,0))
+    for fr,fs in zip(mouth,mouth[1:]+mouth[:1]):
+        br,bs=(fr[0],back_y,fr[2]),(fs[0],back_y,fs[2])
         edge_center=mul(add(fr,fs),.5)
         mesh.quad(fr,fs,bs,br,'dark',sub(back_center,edge_center))
         mesh.polygon((back_center,br,bs),'dark',(0,side,0))
@@ -1489,16 +2091,16 @@ PAINT_SWATCHES={
 CABIN_DESIGNS={
  'hatchback':dict(base_z=.773,belt_z=.985,belt_half=.74,roof_half=.67,roof_edge=1.525,roof_top=1.555,
   front_base=-.88,front_roof=.010,rear_base=1.82,rear_roof=1.37,side_top=1.475,
-  a_offset=.135,rear_offset=.120,front_glass_bottom=.955,rear_glass_bottom=1.005,
-  front_margin=.045,rear_margin=.045,posts=((.300,.060),(1.120,.055))),
+  a_offset=.112,rear_offset=.120,front_glass_bottom=.955,rear_glass_bottom=1.005,
+  front_margin=.035,front_header=.040,rear_margin=.045,posts=((.300,.060),(1.120,.055))),
  'suv':dict(base_z=.9437,belt_z=1.165,belt_half=.79,roof_half=.72,roof_edge=1.79,roof_top=1.83,
   front_base=-.98,front_roof=-.52,rear_base=1.94,rear_roof=1.89,side_top=1.74,
-  a_offset=.125,rear_offset=.100,front_glass_bottom=1.125,rear_glass_bottom=1.190,
-  front_margin=.045,rear_margin=.045,posts=((.220,.065),(1.160,.060))),
+  a_offset=.100,rear_offset=.100,front_glass_bottom=1.125,rear_glass_bottom=1.190,
+  front_margin=.035,front_header=.045,rear_margin=.045,posts=((.220,.065),(1.160,.060))),
  'pickup':dict(base_z=1.0365,belt_z=1.205,belt_half=.83,roof_half=.765,roof_edge=1.875,roof_top=1.905,
   front_base=-1.10,front_roof=-.550,rear_base=.54,rear_roof=.50,side_top=1.825,
-  a_offset=.125,rear_offset=.080,front_glass_bottom=1.170,rear_glass_bottom=1.250,
-  front_margin=.045,rear_margin=.055,posts=((.180,.050),)),
+  a_offset=.105,rear_offset=.080,front_glass_bottom=1.170,rear_glass_bottom=1.250,
+  front_margin=.035,front_header=.045,rear_margin=.055,posts=((.180,.050),)),
 }
 
 def chamfer_polygon(points,radius=.018):
@@ -1548,20 +2150,51 @@ def panel_cells(outer,holes):
             start=top
     return result
 
-def make_sheet_panel(mesh,outer,holes,map_point,outward,thickness=.018):
+def split_panel_heights(polygon,heights):
+    """Keep a piecewise-linear sheet mapping's height breaks in its mesh."""
+    pieces=[polygon]
+    for height in heights:
+        next_pieces=[]
+        for poly in pieces:
+            low,high=min(p[1] for p in poly),max(p[1] for p in poly)
+            if height<=low+1e-9 or height>=high-1e-9:
+                next_pieces.append(poly);continue
+            for sign in (-1,1):
+                clipped=[]
+                for a,b in zip(poly,poly[1:]+poly[:1]):
+                    da,db=sign*(a[1]-height),sign*(b[1]-height)
+                    if abs(da)<1e-10:da=0.
+                    if abs(db)<1e-10:db=0.
+                    if da>=0:clipped.append(a)
+                    if da*db<0:
+                        t=(height-a[1])/(b[1]-a[1])
+                        clipped.append((a[0]+t*(b[0]-a[0]),height))
+                if len(clipped)>=3:next_pieces.append(clipped)
+        pieces=next_pieces
+    return pieces
+
+def make_sheet_panel(mesh,outer,holes,map_point,outward,thickness=.018,height_breaks=()):
     inward=mul(outward,-thickness)
-    for points in panel_cells(outer,holes):
-        face=[map_point(*p) for p in points]
-        mesh.polygon(face,'paint',outward)
-        mesh.polygon([add(p,inward) for p in face],'dark',mul(outward,-1))
+    for cell in panel_cells(outer,holes):
+        for points in split_panel_heights(cell,height_breaks):
+            face=[map_point(*p) for p in points]
+            mesh.polygon(face,'paint',outward)
+            mesh.polygon([add(p,inward) for p in face],'dark',mul(outward,-1))
     for poly in [outer]+holes:
         # Closing all outer and aperture edges makes an actual sheet frame.
         center=tuple(ordered_sum(p[k] for p in poly)/len(poly) for k in range(2))
         hole=poly is not outer
         for a,b in zip(poly,poly[1:]+poly[:1]):
-            pa,pb=map_point(*a),map_point(*b);mid=mul(add(pa,pb),.5)
-            radial=sub(mid,map_point(*center));normal=mul(radial,-1 if hole else 1)
-            mesh.quad(pa,pb,add(pb,inward),add(pa,inward),'dark' if hole else 'paint',normal)
+            cuts=[0.,1.]
+            for height in height_breaks:
+                if min(a[1],b[1])+1e-9<height<max(a[1],b[1])-1e-9:
+                    cuts.append((height-a[1])/(b[1]-a[1]))
+            cuts.sort()
+            for lo,hi in zip(cuts,cuts[1:]):
+                aa=add(a,mul(sub(b,a),lo));bb=add(a,mul(sub(b,a),hi))
+                pa,pb=map_point(*aa),map_point(*bb);mid=mul(add(pa,pb),.5)
+                radial=sub(mid,map_point(*center));normal=mul(radial,-1 if hole else 1)
+                mesh.quad(pa,pb,add(pb,inward),add(pa,inward),'dark' if hole else 'paint',normal)
 
 def triangulate_glass(mesh,polygon,map_point,outward,depth=.0014):
     points=[sub(map_point(*p),mul(outward,depth)) for p in polygon]
@@ -1603,7 +2236,9 @@ class CabinRebuild:
                                         (rear(upper)-d['rear_offset'],upper),(left_top,upper)]))
         for side in (-1,1):
             mapping=lambda y,z,side=side:(side*half(z),y,z)
-            make_sheet_panel(self.body,outer,windows,mapping,(side,0.,0.))
+            # The clamped half-width bends at the belt. Split both skin and
+            # returns there so their A/C edges meet the front/rear panels.
+            make_sheet_panel(self.body,outer,windows,mapping,(side,0.,0.),height_breaks=(d['belt_z'],))
             for index,poly in enumerate(windows):
                 start=len(self.glass.f);points=triangulate_glass(self.glass,poly,mapping,(side,0.,0.))
                 self.panes.append(dict(role='side',side=side,index=index,first_face=start,face_count=len(self.glass.f)-start,
@@ -1614,8 +2249,18 @@ class CabinRebuild:
             xs=[-1.,-.96,-.80,-.55,0.,.55,.80,.96,1.]
             roof_edge_points=[(u*d['roof_half'],top-(top-edge)*abs(u)**6) for u in xs]
             outer_front=[(-d['belt_half'],base),(d['belt_half'],base),(d['belt_half'],d['belt_z'])]+list(reversed(roof_edge_points))+[(-d['belt_half'],d['belt_z'])]
-            poly=chamfer_polygon([(-half(glass_bottom)+margin,glass_bottom),(half(glass_bottom)-margin,glass_bottom),
-                                  (half(upper)-margin,upper),(-half(upper)+margin,upper)],.022)
+            if role=='front':
+                # Follow the roof crown with a shallow three-point glass top.
+                # A flat top at side-window height left a 58–90 mm painted
+                # forehead in the native photos despite otherwise thin posts.
+                top_x=d['roof_half']-margin;header=d['front_header']
+                top_corner=top-(top-edge)*(top_x/d['roof_half'])**6-header
+                poly=chamfer_polygon([(-half(glass_bottom)+margin,glass_bottom),
+                                      (half(glass_bottom)-margin,glass_bottom),
+                                      (top_x,top_corner),(0.,top-header),(-top_x,top_corner)],.022)
+            else:
+                poly=chamfer_polygon([(-half(glass_bottom)+margin,glass_bottom),(half(glass_bottom)-margin,glass_bottom),
+                                      (half(upper)-margin,upper),(-half(upper)+margin,upper)],.022)
             mapping=lambda x,z,line=line:(x,line(z),z)
             make_sheet_panel(self.body,outer_front,[poly],mapping,(0.,sign,0.))
             start=len(self.glass.f);points=triangulate_glass(self.glass,poly,mapping,(0.,sign,0.))
@@ -1900,6 +2545,8 @@ def refine(source,destination,kind):
         if label.endswith("_body"):
             report=body_sculpt(g,kind)
             report["raised_front"]=raise_muscular_nose(g,kind)
+            report["pressed_bonnet_shoulders"]=press_bonnet_shoulders(g,kind)
+            report["seated_dashboard"]=seat_dashboard_behind_glass(g,kind)
             report["cargo_bed"]=deepen_pickup_bed(g,kind)
             report["cabin_rebuild"]=cabin.apply_body(g)
             report["details"]=finish_body_detail(g,window_original,kind,cabin)
@@ -1910,11 +2557,14 @@ def refine(source,destination,kind):
         elif "_wheel_" in label:report=wheel_sculpt(g,kind)
         else:report={"triangles_before":n,"triangles_after":n,"preserved":True}
         report['proportions']=final_proportions(g,kind)
+        if label.endswith('_body'):
+            report['details']['arch_skin_trim']=recolor_retained_arch_skin(g,kind,report['details']['retained_skin_wheelhouses'])
+            report['triangles_after']=len(geometry(g)[1])
         after+=report["triangles_after"];report["geometry"]=label;reports.append(report)
     out=fbx.encoded();check=Fbx(out)
     if check.encoded()!=out:raise ValueError("Candidate roundtrip failed")
     current_budgets={'hatchback':15684,'suv':17176,'pickup':16210}
-    if after>current_budgets[kind]:raise ValueError("Current shipped vehicle geometry budget increased")
+    if after>current_budgets[kind]:raise ValueError("Current shipped vehicle geometry budget increased: %s %s > %s" % (kind,after,current_budgets[kind]))
     # IDs, hierarchy, transforms, imported material/texture definitions survive.
     old=Fbx(data)
     for name in ("Connections","Definitions","GlobalSettings","Documents","References"):
