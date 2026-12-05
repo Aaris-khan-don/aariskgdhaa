@@ -6,13 +6,13 @@ namespace Aaris.MapReview
     /// <summary>
     /// Shared bot gunfire presentation. Only true physically simulated
     /// near-range gunshots emit; virtual offscreen combat stays math-only.
-    /// Six short-lived muzzle/tracer slots and twelve independent ballistic
-    /// casing slots; no per-bot renderer or Update.
+    /// Thirty-two prewarmed muzzle/tracer slots and twelve independent ballistic
+    /// casing slots shared by the match; no per-bot renderer or Update.
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class AarisRivalGunfireVfx : MonoBehaviour
     {
-        private const int MaximumSlots = 6;
+        private const int MaximumSlots = 32;
         private const int MaximumCasingSlots = 12;
         private sealed class Slot
         {
@@ -41,10 +41,11 @@ namespace Aaris.MapReview
 
         private readonly Slot[] slots = new Slot[MaximumSlots];
         private readonly CasingSlot[] casings = new CasingSlot[MaximumCasingSlots];
-        private static Material brassMaterial, shotgunMaterial;
+        private Material glowMaterial, brassMaterial, shotgunMaterial;
         private Transform observer;
         private AarisThirdPersonPlayer observerMotor;
         private int nextSlot, nextCasingSlot;
+        private bool prewarmed;
         // Physical bot gunfire is rare: no empty pooled-VFX Update or native
         // component dispatch is needed between nearby encounters.
         private void Awake() { enabled = false; }
@@ -96,6 +97,17 @@ namespace Aaris.MapReview
             // Cache once; never search for the player component while firing.
             observerMotor = player != null
                 ? player.GetComponent<AarisThirdPersonPlayer>() : null;
+            if (prewarmed || player == null) return;
+            // Every object/material is ready before the director starts combat.
+            // Both shell categories must be resident even when the first real
+            // encounter uses a shotgun. No lazy creation remains in Emit.
+            glowMaterial = AarisEquippedGun.SharedGunfireGlowMaterial();
+            brassMaterial = AarisEquippedGun.SharedCasingWarmupMaterial(false);
+            shotgunMaterial = AarisEquippedGun.SharedCasingWarmupMaterial(true);
+            if (glowMaterial == null || brassMaterial == null || shotgunMaterial == null) return;
+            for (int i = 0; i < slots.Length; i++) slots[i] = CreateSlot();
+            for (int i = 0; i < casings.Length; i++) casings[i] = CreateCasingSlot();
+            prewarmed = true;
         }
 
         // Damage and ammo are resolved by the director. Cull only optional
@@ -116,35 +128,22 @@ namespace Aaris.MapReview
                    (a.y > 1f + pad && b.y > 1f + pad);
         }
 
-        private static Material MaterialFor(bool brass, bool shotgun = false)
+        private static bool PathNearObserver(Vector3 from, Vector3 to, Vector3 observerPoint)
         {
-            if (!brass) return AarisEquippedGun.SharedGunfireGlowMaterial();
-            Material cached = shotgun ? shotgunMaterial : brassMaterial;
-            if (cached != null) return cached;
-            Shader shader = AarisShaderCache.Find("Universal Render Pipeline/Lit");
-            if (shader == null) shader = AarisShaderCache.Find("Universal Render Pipeline/Unlit");
-            if (shader == null) shader = AarisShaderCache.Find("Unlit/Color");
-            if (shader == null) return null;
-            Color color = shotgun
-                ? new Color(.55f, .11f, .07f) : new Color(.85f, .63f, .24f);
-            cached = new Material(shader)
-            {
-                name = "Aaris Bot Casing Metal",
-                enableInstancing = true
-            };
-            if (cached.HasProperty("_BaseColor")) cached.SetColor("_BaseColor", color);
-            if (cached.HasProperty("_Color")) cached.SetColor("_Color", color);
-            if (cached.HasProperty("_EmissionColor"))
-            {
-                cached.EnableKeyword("_EMISSION");
-                cached.SetColor("_EmissionColor", color);
-            }
-            if (cached.HasProperty("_Metallic")) cached.SetFloat("_Metallic", .72f);
-            if (cached.HasProperty("_Smoothness")) cached.SetFloat("_Smoothness", .38f);
-            if (shotgun) shotgunMaterial = cached;
-            else brassMaterial = cached;
-            return cached;
+            // Shots up to 120m retain readable direction. A genuine incoming
+            // segment crossing within 35m is also admitted even when its
+            // shooter is outside that radius; never extend a stopped bullet.
+            if ((from - observerPoint).sqrMagnitude <= 120f * 120f) return true;
+            Vector3 path = to - from;
+            float lengthSquared = path.sqrMagnitude;
+            if (lengthSquared < .0001f) return false;
+            float t = Mathf.Clamp01(Vector3.Dot(observerPoint - from, path) / lengthSquared);
+            return (from + path * t - observerPoint).sqrMagnitude <= 35f * 35f;
         }
+
+        private static bool Finite(Vector3 point) =>
+            !float.IsNaN(point.x) && !float.IsNaN(point.y) && !float.IsNaN(point.z) &&
+            !float.IsInfinity(point.x) && !float.IsInfinity(point.y) && !float.IsInfinity(point.z);
 
         private Slot CreateSlot()
         {
@@ -158,7 +157,7 @@ namespace Aaris.MapReview
             slot.tracer.alignment = LineAlignment.View;
             slot.tracer.startColor = new Color(1f, .93f, .63f, .84f);
             slot.tracer.endColor = new Color(1f, .58f, .16f, .12f);
-            slot.tracer.sharedMaterial = MaterialFor(false);
+            slot.tracer.sharedMaterial = glowMaterial;
             slot.tracer.shadowCastingMode = ShadowCastingMode.Off;
             slot.tracer.receiveShadows = false;
             slot.tracer.enabled = false;
@@ -170,7 +169,7 @@ namespace Aaris.MapReview
                 AarisEquippedGun.SharedMuzzleFlameMesh();
             slot.flashPose = flash.transform;
             slot.flash = flash.GetComponent<MeshRenderer>();
-            slot.flash.sharedMaterial = MaterialFor(false);
+            slot.flash.sharedMaterial = glowMaterial;
             slot.flash.shadowCastingMode = ShadowCastingMode.Off;
             slot.flash.receiveShadows = false;
             slot.flash.enabled = false;
@@ -194,7 +193,7 @@ namespace Aaris.MapReview
 
         private CasingSlot CreateCasingSlot()
         {
-            // Construct only on a real nearby shot, never for all 100 bots.
+            // Construct once during Bind, never on an actual nearby shot.
             // A casing carries no Rigidbody, collider or separate Update.
             var casing = new GameObject("Aaris Bot Reused Independent Ejected Casing",
                 typeof(MeshFilter), typeof(MeshRenderer));
@@ -206,7 +205,7 @@ namespace Aaris.MapReview
                 pose = casing.transform,
                 renderer = casing.GetComponent<MeshRenderer>()
             };
-            slot.renderer.sharedMaterial = MaterialFor(true);
+            slot.renderer.sharedMaterial = brassMaterial;
             slot.renderer.shadowCastingMode = ShadowCastingMode.Off;
             slot.renderer.receiveShadows = false;
             slot.renderer.enabled = false;
@@ -223,16 +222,18 @@ namespace Aaris.MapReview
             bool shotgun, float barrelReach, float portReach,
             bool delayedCasing = false)
         {
-            if (observer == null || shooter == null || Time.timeScale <= 0f ||
-                (shooter.position - observer.position).sqrMagnitude > 70f * 70f)
+            if (!prewarmed || observer == null || shooter == null || Time.timeScale <= 0f)
                 return;
             Vector3 from = shooter.position + Vector3.up * 1.29f +
                 shooter.forward * barrelReach;
+            if (!Finite(from) || !Finite(target)) return;
             float length = (target - from).magnitude;
-            if (length < .18f || ShotCompletelyOffscreen(from, target)) return;
+            if (length < .18f || !PathNearObserver(from, target, observer.position) ||
+                ShotCompletelyOffscreen(from, target)) return;
             int index = nextSlot++ % MaximumSlots;
             Slot slot = slots[index];
-            if (slot == null) slots[index] = slot = CreateSlot();
+            // Saturation reuses the oldest ring slot. Rendering never waits,
+            // expands the pool, or changes the authoritative hit/damage.
             float now = Time.time;
             slot.origin = from;
             // Complete the streak at the intended hit, not a 50m cutoff.
@@ -270,9 +271,7 @@ namespace Aaris.MapReview
             // falling shell. Casings own a separately bounded ring pool.
             int casingIndex = nextCasingSlot++ % MaximumCasingSlots;
             CasingSlot casing = casings[casingIndex];
-            if (casing == null)
-                casings[casingIndex] = casing = CreateCasingSlot();
-            casing.renderer.sharedMaterial = MaterialFor(true, shotgun);
+            casing.renderer.sharedMaterial = shotgun ? shotgunMaterial : brassMaterial;
             casing.shooter = shooter;
             casing.portReach = portReach;
             casing.pose.position = EjectionPort(shooter, portReach);
@@ -303,7 +302,7 @@ namespace Aaris.MapReview
 
         // Weapon-specific bot presentation, while retaining the legacy Emit
         // entry point used by existing PlayMode fixtures. All six combat
-        // classes share the same six tracer and twelve casing slots; the
+        // classes share the same 32 tracer and twelve casing slots; the
         // source of damage still remains the director's authoritative ray.
         internal void EmitForGun(Transform shooter, Vector3 target,
             AarisWeaponSpec gun)
@@ -433,6 +432,26 @@ namespace Aaris.MapReview
             // Zero bot presentation work between firefights. The next Emit
             // reenables this component without recreating the pooled renderers.
             if (!anyLiveEffect) enabled = false;
+        }
+
+        private void OnDisable()
+        {
+            for (int i = 0; i < slots.Length; i++)
+            {
+                Slot slot = slots[i];
+                if (slot == null) continue;
+                slot.tracer.enabled = false;
+                slot.flash.enabled = false;
+                if (slot.burst != null) slot.burst.enabled = false;
+            }
+            for (int i = 0; i < casings.Length; i++)
+            {
+                CasingSlot slot = casings[i];
+                if (slot == null) continue;
+                slot.renderer.enabled = false;
+                slot.queued = false;
+                slot.shooter = null;
+            }
         }
     }
 }

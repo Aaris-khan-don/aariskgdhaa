@@ -64,7 +64,7 @@ namespace Aaris.MapReview
         private bool fingerRigResolved;
         private CharacterController capsule;
         private float nextRigSearch;
-        private bool aiming, fistMode;
+        private bool aiming, fistMode, weaponInputSuspended;
         private GameObject medkitModel, fragModel, glooCanisterModel, heldSupplyModel;
         private Transform supplySlingRoot;
         private float sprintReadyBlend;
@@ -75,7 +75,7 @@ namespace Aaris.MapReview
         private bool weaponMotionReady;
         private Vector3 smoothedWeaponSway;
         private float visualRecoilDegrees;
-        private float lastVisualShotTime = -10f;
+        private float visualRecoilVelocity, visualKickback, visualKickbackVelocity;
         private static Material smgFinish, assaultFinish, battleFinish,
             sniperFinish, shotgunFinish;
         // One shared URP PBR material per locally vendored textured firearm.
@@ -726,7 +726,7 @@ namespace Aaris.MapReview
             if (tacticalHud != null) tacticalHud.CancelHealingForAction();
             if (aiming && motor != null) motor.CancelAutoSprint();
             if (motor != null)
-                motor.SetWeaponAimFov(aiming ? equipped.ScopeFov : -1f);
+                motor.SetWeaponAimFov(aiming ? motor.WeaponAimFov(equipped.Spec) : -1f);
         }
 
         private void ResetCombatTransition()
@@ -735,12 +735,36 @@ namespace Aaris.MapReview
             SetSupplySling(null);
             if (combat != null) combat.SetFireHeld(false);
             CancelAim();
+            ResetWeaponPresentation();
         }
 
         internal void CancelAim()
         {
             aiming = false;
             if (motor != null) motor.SetWeaponAimFov(-1f);
+        }
+
+        private void ResetWeaponPresentation()
+        {
+            weaponMotionReady = false;
+            smoothedWeaponSway = Vector3.zero;
+            visualRecoilDegrees = visualRecoilVelocity = 0f;
+            visualKickback = visualKickbackVelocity = 0f;
+            if (motor != null) motor.ResetWeaponPresentation();
+            AarisCombatFeedbackHUD.ResetWeaponPresentation(gameObject);
+        }
+
+        internal void NotifyAcceptedShot(AarisEquippedGun gun, float stanceMultiplier)
+        {
+            if (!AcceptsPlayerWeaponInput || !HasGun || gun != equipped) return;
+            AarisCombatFeel.Profile feel = gun.CombatFeel;
+            float stability = Mathf.Clamp(stanceMultiplier, .4f, 1f);
+            visualRecoilDegrees = Mathf.Min(6f,
+                visualRecoilDegrees + feel.viewKickDegrees * stability);
+            visualKickback = Mathf.Min(.075f,
+                visualKickback + feel.viewKickMetres * stability);
+            visualRecoilVelocity = Mathf.Max(0f, visualRecoilVelocity);
+            visualKickbackVelocity = Mathf.Max(0f, visualKickbackVelocity);
         }
 
         private void FindHumanoidSockets()
@@ -1308,15 +1332,17 @@ namespace Aaris.MapReview
 
         private void ApplyProceduralWeaponMotion()
         {
-            if (!HasGun || IsSprintHolstered || weaponRoot == null)
+            if (!AcceptsPlayerWeaponInput || !HasGun || IsSprintHolstered || weaponRoot == null)
             {
                 weaponMotionReady = false;
                 smoothedWeaponSway = Vector3.zero;
-                visualRecoilDegrees = 0f;
+                visualRecoilDegrees = visualRecoilVelocity = 0f;
+                visualKickback = visualKickbackVelocity = 0f;
                 return;
             }
 
-            float dt = Mathf.Clamp(Time.deltaTime, 0.001f, 0.10f);
+            float dt = Mathf.Clamp(Time.deltaTime, 0f, 0.15f);
+            if (dt <= 0f) return;
             Camera view = motor != null ? motor.AimCamera : null;
             Quaternion currentAim = view != null
                 ? view.transform.rotation : transform.rotation;
@@ -1369,27 +1395,19 @@ namespace Aaris.MapReview
             smoothedWeaponSway = Vector3.Lerp(
                 smoothedWeaponSway, targetSway, swayAlpha);
 
-            // Couple a small receiver kick to the real accepted shot time.
-            // Damage/aim remain untouched; this only prevents a visually
-            // weightless gun from staying perfectly rigid while firing.
-            if (combat != null && equipped != null && equipped.Spec != null &&
-                combat.LastShootTime > lastVisualShotTime &&
-                combat.LastShootTime > 0f &&
-                Time.time - combat.LastShootTime < 0.12f)
-            {
-                float kick = Mathf.Clamp(
-                    equipped.Spec.recoilPitchDegrees * 0.18f, 0.65f, 2.8f);
-                visualRecoilDegrees = Mathf.Max(visualRecoilDegrees, kick);
-                lastVisualShotTime = combat.LastShootTime;
-            }
-            visualRecoilDegrees = Mathf.MoveTowards(
-                visualRecoilDegrees, 0f, 24f * dt);
+            // Each accepted shot already supplied its impulse, including both
+            // bounded catch-up rounds at low FPS. Category-specific springs
+            // return the receiver without allocating or changing hitscan aim.
+            float recovery = equipped.CombatFeel.viewRecovery;
+            AarisCombatFeel.StepSpring(ref visualRecoilDegrees,
+                ref visualRecoilVelocity, recovery, dt);
+            AarisCombatFeel.StepSpring(ref visualKickback,
+                ref visualKickbackVelocity, recovery, dt);
 
             weaponRoot.rotation *= Quaternion.Euler(
                 smoothedWeaponSway.x - visualRecoilDegrees,
                 smoothedWeaponSway.y, smoothedWeaponSway.z);
-            weaponRoot.position -= weaponRoot.forward *
-                (visualRecoilDegrees * 0.008f);
+            weaponRoot.position -= weaponRoot.forward * visualKickback;
         }
 
         // Preserve the reviewed 30 FPS grip response in wall-clock time.
@@ -1734,7 +1752,17 @@ namespace Aaris.MapReview
 
         private void Update()
         {
-            if (!AcceptsPlayerWeaponInput) return;
+            if (!AcceptsPlayerWeaponInput)
+            {
+                if (!weaponInputSuspended)
+                {
+                    CancelAim();
+                    ResetWeaponPresentation();
+                }
+                weaponInputSuspended = true;
+                return;
+            }
+            weaponInputSuspended = false;
             if (Input.GetKeyDown(KeyCode.E)) RequestPickup();
             if (Input.GetKeyDown(KeyCode.G)) DropCurrent();
             if (Input.GetKeyDown(KeyCode.R)) Reload();
@@ -1753,11 +1781,23 @@ namespace Aaris.MapReview
             IsSprintLowReady = false;
             IsSprintHolstered = false;
             sprintReadyBlend = 0f;
-            weaponMotionReady = false;
-            smoothedWeaponSway = Vector3.zero;
-            visualRecoilDegrees = 0f;
+            ResetWeaponPresentation();
             if (motor != null) motor.SetWeaponAimFov(-1f);
             if (combat != null) combat.SetFireHeld(false);
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            if (!paused) return;
+            CancelAim();
+            ResetWeaponPresentation();
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused) return;
+            CancelAim();
+            ResetWeaponPresentation();
         }
     }
 }

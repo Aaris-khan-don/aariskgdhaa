@@ -452,16 +452,36 @@ def run():
     assert "GetComponent<Rigidbody>" not in gun_cs
     assert "new Rigidbody" not in gun_cs
     assert "private void HideCasing()" in gun_cs
-    # Bullet impacts use one pre-created world-space emitter. The firing
-    # loop may call Emit(), but must never construct ParticleSystems/objects.
-    assert "private ParticleSystem impactParticles;" in gun_cs
-    assert "private void EnsureImpactParticles()" in gun_cs
-    assert "main.simulationSpace = ParticleSystemSimulationSpace.World;" in gun_cs
-    assert "main.maxParticles = 12;" in gun_cs
-    assert "int count = spec != null && spec.pellets > 1 ? 5 : 3;" in gun_cs
-    assert "impactParticles.Emit(count);" in gun_cs
-    assert "impactParticles.Emit(new ParticleSystem.EmitParams" in gun_cs
-    assert "TriggerImpactParticles(impactPoint, impactNormal, fleshImpact);" in fire_block
+    # Every gun shares one prewarmed, world-space surface impact budget.
+    # Keep physical-hit authority and reject a return to first-shot creation.
+    impact_cs = (SCRIPTS / "AarisCombatImpactPool.cs").read_text()
+    impact_init = impact_cs.split("private void Awake()", 1)[1].split(
+        "private Texture2D CreateSoftParticle()", 1)[0]
+    impact_emit = impact_cs.split("private void EmitBounded(", 1)[1].split(
+        "private static Color32 Tint(", 1)[0]
+    fire_compact = "".join(fire_block.split())
+    assert "private ParticleSystem impactParticles;" not in gun_cs
+    assert "EnsureImpactParticles();" not in gun_cs
+    assert "AarisCombatImpactPool.Prewarm(" in gun_cs
+    assert "AarisCombatImpactPool.Prewarm(" not in fire_block
+    assert "main.simulationSpace = ParticleSystemSimulationSpace.World;" in impact_init
+    assert "private const int LocalSlots = 4;" in impact_cs
+    assert "private const int WorldSlots = 8;" in impact_cs
+    assert "private const int ParticlesPerSlot = 5;" in impact_cs
+    assert "main.maxParticles = ParticlesPerSlot;" in impact_init
+    assert "particles.Emit(ParticlesPerSlot);" in impact_init
+    assert "particles.Simulate(" in impact_init
+    assert "StopEmittingAndClear" in impact_init
+    assert "DroppedWorldImpacts++" in impact_emit
+    assert "ReusedLocalImpacts++" in impact_emit
+    assert "slot.particles.Emit(particle, 1);" in impact_emit
+    assert "new GameObject" not in impact_emit
+    assert "AddComponent<ParticleSystem>" not in impact_emit
+    assert "new Material" not in impact_emit
+    assert "(targetFound||hitStreamedCover)&&!impactSoundEmitted" in fire_compact
+    assert "AarisCombatSurfaceResolver.Resolve(" in fire_block
+    assert "AarisCombatImpactPool.Emit(impactPoint,impactNormal," in fire_compact
+    assert "playerShot:true" in fire_compact
     assert "AddComponent<ParticleSystem>" not in fire_block
     assert "new GameObject" not in fire_block
     assert "BeginReload()" in gun_cs and "reloading" in gun_cs
@@ -882,8 +902,8 @@ def run():
     assert "Vector3 impactNormal = targetFound ? target.normal : -look;" in gun_cs
     assert "impactPoint = muzzleHit.point;" in gun_cs
     assert "impactNormal = muzzleHit.normal;" in gun_cs
-    assert "AarisAudioDirector.BulletImpact(impactPoint);" in gun_cs
-    assert "TriggerImpactParticles(impactPoint, impactNormal, fleshImpact);" in gun_cs
+    assert "AarisAudioDirector.BulletImpact(impactPoint," in fire_compact
+    assert "AarisCombatImpactPool.Emit(impactPoint,impactNormal," in fire_compact
 
     # The normal landing pickup remains physical; only after failed
     # floor/visibility checks may the existing inventory grant one starter.

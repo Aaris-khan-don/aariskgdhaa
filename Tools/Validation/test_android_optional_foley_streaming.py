@@ -110,11 +110,27 @@ class AndroidAudioBootTest(unittest.TestCase):
         self.assertIn("if (selected != null) return selected;", get_clip)
         self.assertIn("return clips.TryGetValue(name, out AudioClip value) ? value : null;", get_clip)
 
-    def test_no_changes_to_native_voice_pool_or_source_sound_catalog(self):
-        self.assertIn("private const int VoiceCount = 12;", SOURCE)
-        self.assertIn("private const int LocalVoiceCount = 4;", SOURCE)
+    def test_bounded_prewarmed_voice_pool_preserves_resident_source_catalog(self):
+        self.assertIn("private const int VoiceCount = 16;", SOURCE)
+        self.assertIn("private const int LocalVoiceCount = 6;", SOURCE)
+        self.assertIn("private const int WorldStepVoiceStart = 14;", SOURCE)
+        self.assertIn("private const int WorldStepVoiceCount = 2;", SOURCE)
         self.assertIn("public static IReadOnlyList<string> RequiredCueKeys => Keys;", SOURCE)
         self.assertIn("source.playOnAwake = false;", SOURCE)
+        awake = SOURCE.split("private void Awake()", 1)[1].split(
+            "private void LoadOptionalFoleySynchronously()", 1)[0]
+        self.assertIn("for (int i = 0; i < voices.Length; i++)", awake)
+        self.assertIn("voices[i] = MakeSource(audioRoot.transform,", awake)
+        self.assertIn("voiceFilters[i] = voices[i].gameObject.AddComponent<AudioLowPassFilter>();", awake)
+        one_shot = SOURCE.split("private void OneShot(", 1)[1].split(
+            "private void UpdateLocalHeadroom(", 1)[0]
+        # Keep nearby footsteps out of the shared gun/explosion channels;
+        # neither pool expansion nor clip loads belong to accepted dispatch.
+        self.assertIn("start = footstep ? WorldStepVoiceStart : LocalVoiceCount;", one_shot)
+        self.assertIn("count = footstep ? WorldStepVoiceCount : WorldStepVoiceStart - LocalVoiceCount;", one_shot)
+        self.assertIn("AudioClip clip = GetClip(name);", one_shot)
+        for allocation in ("MakeSource(", "AddComponent<", "Resources.Load", "new GameObject("):
+            self.assertNotIn(allocation, one_shot)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,93 @@
+using UnityEngine;
+
+namespace Aaris.MapReview
+{
+    /// <summary>
+    /// Allocation-free presentation math. Gameplay damage, spread, ammo and
+    /// cadence remain in the weapon; these profiles only shape its feedback.
+    /// </summary>
+    internal static class AarisCombatFeel
+    {
+        internal readonly struct Profile
+        {
+            internal readonly float cameraRecovery, pitchRise, yawScale;
+            internal readonly float viewKickDegrees, viewKickMetres, viewRecovery, crosshairKick;
+            internal readonly int patternOffset;
+
+            internal Profile(float recovery, float rise, float yaw, int phase,
+                float angle, float distance, float viewRate, float bloom)
+            {
+                cameraRecovery = recovery;
+                pitchRise = rise;
+                yawScale = yaw;
+                patternOffset = phase;
+                viewKickDegrees = angle;
+                viewKickMetres = distance;
+                viewRecovery = viewRate;
+                crosshairKick = bloom;
+            }
+        }
+
+        // Initialized once while weapons are configured, never during a burst.
+        private static readonly float[] YawPattern =
+            { .35f, .70f, .28f, -.25f, -.65f, -.32f, .18f, -.18f };
+
+        internal static Profile Resolve(AarisWeaponSpec spec)
+        {
+            // The authored battle rifle shares category AR for existing audio
+            // and inventory behavior. Its ID gives it a distinct feedback feel.
+            if (spec != null && spec.id == "BattleRifle")
+                return new Profile(17.5f, .20f, .30f, 2, 1.65f, .023f, 23f, 4.5f);
+            switch (spec != null ? spec.category : "")
+            {
+                case "SMG": return new Profile(24f, .10f, .22f, 0, .72f, .009f, 36f, 2.3f);
+                case "Sniper": return new Profile(13f, .06f, .12f, 4, 2.8f, .038f, 18f, 7f);
+                case "DMR": return new Profile(17f, .12f, .18f, 6, 1.55f, .023f, 25f, 4f);
+                case "Shotgun": return new Profile(14.5f, .05f, .16f, 3, 2.5f, .036f, 20f, 8f);
+                case "Pistol": return new Profile(22f, .10f, .20f, 1, 1.15f, .014f, 31f, 3.1f);
+                default: return new Profile(20f, .16f, .25f, 0, 1.15f, .016f, 29f, 3.2f);
+            }
+        }
+
+        internal static Vector2 RecoilKick(Profile profile, float pitch, int shotIndex)
+        {
+            int index = Mathf.Max(0, shotIndex);
+            float climb = 1f + profile.pitchRise * Mathf.Min(index, 5) / 5f;
+            return new Vector2(pitch * climb,
+                pitch * profile.yawScale * YawPattern[(index + profile.patternOffset) & 7]);
+        }
+
+        // Exact critically damped solution toward zero. Unlike explicit Euler,
+        // it remains stable at low FPS; a paused update leaves both values intact.
+        internal static void StepSpring(ref float value, ref float velocity,
+            float recovery, float deltaTime)
+        {
+            if (deltaTime <= 0f) return;
+            float omega = Mathf.Max(.01f, recovery);
+            float decay = Mathf.Exp(-omega * deltaTime);
+            float tangent = velocity + omega * value;
+            value = (value + tangent * deltaTime) * decay;
+            velocity = (velocity - omega * tangent * deltaTime) * decay;
+            if (Mathf.Abs(value) < .00001f && Mathf.Abs(velocity) < .0001f)
+                value = velocity = 0f;
+        }
+
+        internal static float AimFov(float baseFov, AarisWeaponSpec spec)
+        {
+            float baseline = Mathf.Clamp(baseFov, 10f, 120f);
+            if (spec == null) return baseline;
+            if (spec.scopePower < 2)
+                return Mathf.Clamp(spec.adsFov, 8f, baseline);
+            return 2f * Mathf.Atan(Mathf.Tan(baseline * .5f * Mathf.Deg2Rad) /
+                spec.scopePower) * Mathf.Rad2Deg;
+        }
+
+        internal static float HipGap(float baseGap, float stanceScale,
+            float planarSpeed, float movingSpeed, bool airborne, float bloom)
+        {
+            float motion = Mathf.Clamp01(planarSpeed / Mathf.Max(.1f, movingSpeed));
+            return baseGap * Mathf.Clamp(stanceScale, .4f, 1f) + motion * 10f +
+                (airborne ? 9f : 0f) + Mathf.Clamp(bloom, 0f, 20f);
+        }
+    }
+}

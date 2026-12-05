@@ -89,24 +89,38 @@ namespace Aaris.MapReview
         // mutation of the player's base aim. Automatic fire can accumulate
         // climb while the same spring settles smoothly between bursts.
         private float recoilPitchOffset, recoilYawOffset;
-        private const float RecoilRecoveryPerSecond = 9.5f;
+        private float recoilPitchVelocity, recoilYawVelocity;
+        private float recoilRecovery = 20f;
+        private float sniperBreathPhase, sniperBreathBlend;
         private const float MaxRecoilPitchOffset = 10f;
         private const float MaxRecoilYawOffset = 4f;
+        internal float PlanarSpeed => travelSpeed;
+        internal float WeaponAimFov(AarisWeaponSpec weapon) =>
+            AarisCombatFeel.AimFov(normalCameraFov, weapon);
 
         /// <summary>Single camera authority: scopes cannot fight sprint FOV.</summary>
         public void SetWeaponAimFov(float fov)
         {
-            float nextFov = fov > 0f ? Mathf.Clamp(fov, 8f, normalCameraFov) : -1f;
+            float nextFov = fov > 0f ? Mathf.Clamp(fov, 1f, normalCameraFov) : -1f;
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (!Mathf.Approximately(weaponAimFov, nextFov))
                 AarisMobileStreamingFrameGate.ProtectInteraction(
                     AarisMobileStreamingFrameGate.FrameActivity.Scope, 2);
 #endif
             weaponAimFov = nextFov;
+            if (nextFov <= 0f)
+            {
+                ResetScopeBreath();
+                RestorePlayerCameraVisibility();
+            }
         }
 
-        public void ApplyWeaponRecoil(float pitchKick, float yawKick)
+        public void ApplyWeaponRecoil(float pitchKick, float yawKick) =>
+            ApplyWeaponRecoil(pitchKick, yawKick, 20f);
+
+        internal void ApplyWeaponRecoil(float pitchKick, float yawKick, float recovery)
         {
+            if (!isActiveAndEnabled || Time.timeScale <= 0f) return;
             // Kick is applied after the current shot trace, so the first
             // bullet follows the sight while subsequent automatic shots climb.
             // The player can still counter-steer because base pitch/yaw remain
@@ -116,6 +130,24 @@ namespace Aaris.MapReview
             recoilYawOffset = Mathf.Clamp(recoilYawOffset +
                 Mathf.Clamp(yawKick, -5f, 5f),
                 -MaxRecoilYawOffset, MaxRecoilYawOffset);
+            recoilRecovery = Mathf.Clamp(recovery, 8f, 40f);
+            // A fresh shot interrupts the return stroke without touching
+            // player-controlled base pitch/yaw.
+            recoilPitchVelocity = Mathf.Max(0f, recoilPitchVelocity);
+            recoilYawVelocity = 0f;
+        }
+
+        private void ResetScopeBreath()
+        {
+            sniperBreathPhase = sniperBreathBlend = 0f;
+        }
+
+        internal void ResetWeaponPresentation()
+        {
+            recoilPitchOffset = recoilYawOffset = 0f;
+            recoilPitchVelocity = recoilYawVelocity = 0f;
+            recoilRecovery = 20f;
+            ResetScopeBreath();
         }
         // Skip repeated native limb Transform writes once the legacy fallback
         // has reached a grounded idle pose; motion and punch edges re-arm it.
@@ -328,7 +360,7 @@ namespace Aaris.MapReview
             jumpButtonHeld = false;
             running = false;
             horizontalVelocity = Vector3.zero;
-            recoilPitchOffset = recoilYawOffset = 0f;
+            ResetWeaponPresentation();
             if (battle != null) battle.SetFireHeld(false);
         }
 
@@ -776,7 +808,8 @@ namespace Aaris.MapReview
                 if (Mathf.Abs(fovError) > 0.001f)
                     followCamera.fieldOfView = Mathf.Abs(fovError) <= 0.1f
                         ? targetFov
-                        : Mathf.Lerp(currentFov, targetFov, 1f - Mathf.Exp(-5f * dt));
+                        : Mathf.Lerp(currentFov, targetFov,
+                            1f - Mathf.Exp(-(weaponAimFov > 0f ? 14f : 10f) * dt));
             }
         }
 
@@ -907,13 +940,16 @@ namespace Aaris.MapReview
         private void UpdatePlayerNearClipVisibility(Vector3 pivot, Vector3 cameraPosition)
         {
             if (followCamera == null || originalPlayerVisualMask == 0) return;
-            // A magnified shoulder view sees the coat sooner than the wide
-            // view. Keep the optical opening clear when cover compresses it.
-            bool magnifiedAds = weaponAimFov > 0f && weaponAimFov <= 35f;
+            // Magnified ADS uses this camera's world image and a thin UI rim.
+            // Hide the local gun/body layer so it cannot obscure that opening;
+            // restore only its saved bit, preserving other camera-layer owners.
+            bool magnifiedAds = weaponInventory != null &&
+                weaponInventory.Aiming && weaponInventory.ActiveScopePower >= 2;
             float hideDistance = magnifiedAds ? 1.15f : 0.85f;
             float restoreDistance = magnifiedAds ? 1.35f : 1.25f;
             float boundary = playerVisualsHiddenForCamera ? restoreDistance : hideDistance;
-            bool hide = (cameraPosition - pivot).sqrMagnitude < boundary * boundary;
+            bool hide = magnifiedAds ||
+                (cameraPosition - pivot).sqrMagnitude < boundary * boundary;
             if (hide == playerVisualsHiddenForCamera) return;
             int mask = followCamera.cullingMask;
             followCamera.cullingMask = hide
@@ -946,6 +982,10 @@ namespace Aaris.MapReview
         private void PlaceCamera(bool instant)
         {
             if (followCamera == null) return;
+            float recoilDt = Mathf.Clamp(Time.deltaTime, 0f, 0.15f);
+            // SmoothDamp with zero delta can poison its velocity with NaN.
+            // Pause freezes the rendered pose; explicit handoffs can still snap.
+            if (!instant && (Time.timeScale <= 0f || recoilDt <= 0f)) return;
             float targetEyeHeight = battle != null ? battle.CameraEyeHeight : pivotHeight;
             if (instant)
             {
@@ -959,7 +999,7 @@ namespace Aaris.MapReview
                     // Match the motor's bounded real frame time. Capping at 50 ms
                     // made stance camera transitions take twice as long at 10 FPS,
                     // leaving the view above the crouched/prone player's head.
-                    Mathf.Infinity, Mathf.Clamp(Time.deltaTime, 0f, 0.15f));
+                    Mathf.Infinity, recoilDt);
             }
             // A downward camera spring must not leave its pivot above the
             // real shrinking capsule while the player enters low cover.
@@ -989,21 +1029,37 @@ namespace Aaris.MapReview
                     }
                 }
             }
-            // Frame-rate-independent recoil recovery. 9.5 / second gives a
-            // quick SMG/AR settle while a sniper kick remains visibly heavy.
-            float recoilDt = Mathf.Clamp(Time.deltaTime, 0f, 0.15f);
-            float recoilAlpha = 1f - Mathf.Exp(-RecoilRecoveryPerSecond * recoilDt);
-            recoilPitchOffset = Mathf.Lerp(recoilPitchOffset, 0f, recoilAlpha);
-            recoilYawOffset = Mathf.Lerp(recoilYawOffset, 0f, recoilAlpha);
-            if (Mathf.Abs(recoilPitchOffset) < 0.0005f) recoilPitchOffset = 0f;
-            if (Mathf.Abs(recoilYawOffset) < 0.0005f) recoilYawOffset = 0f;
-            float cameraPitch = Mathf.Clamp(pitch - recoilPitchOffset,
+            // Exact damped springs retain category-specific settling without
+            // frame-dependent Euler steps or an extra camera/update component.
+            if (!instant)
+            {
+                AarisCombatFeel.StepSpring(ref recoilPitchOffset,
+                    ref recoilPitchVelocity, recoilRecovery, recoilDt);
+                AarisCombatFeel.StepSpring(ref recoilYawOffset,
+                    ref recoilYawVelocity, recoilRecovery, recoilDt);
+            }
+            bool sniperAim = weaponInventory != null &&
+                weaponInventory.CanShowCombatReticle && weaponInventory.Aiming &&
+                weaponInventory.Current.Spec.category == "Sniper";
+            float breathPitch = 0f, breathYaw = 0f;
+            if (sniperAim && !instant)
+            {
+                sniperBreathBlend = Mathf.Lerp(sniperBreathBlend,
+                    1f, 1f - Mathf.Exp(-8f * recoilDt));
+                sniperBreathPhase = (sniperBreathPhase + recoilDt * 2.2f) % (Mathf.PI * 2f);
+                float stability = battle != null ? battle.WeaponRecoilMultiplier : 1f;
+                float breath = .045f * stability * sniperBreathBlend;
+                breathPitch = Mathf.Sin(sniperBreathPhase) * breath;
+                breathYaw = Mathf.Sin(sniperBreathPhase + .7f) * breath * .65f;
+            }
+            else ResetScopeBreath();
+            float cameraPitch = Mathf.Clamp(pitch - recoilPitchOffset + breathPitch,
                 minLookPitch, maxLookPitch);
-            float cameraYaw = yaw + recoilYawOffset;
+            float cameraYaw = yaw + recoilYawOffset + breathYaw;
             Quaternion orbit = Quaternion.Euler(cameraPitch, cameraYaw, 0f);
             // ADS changes the shoulder framing as well as its existing FOV.
-            // Use the explicit aim state: the shotgun's no-scope ADS keeps
-            // the normal FOV, but still needs a clear view beside the body.
+            // Use the explicit aim state: iron sights also need a clear
+            // shoulder view even though they do not show an optical ring.
             float targetCameraBlend = weaponAimFov > 0f ? 1f : 0f;
             weaponCameraBlend = instant ? targetCameraBlend : Mathf.Lerp(
                 weaponCameraBlend, targetCameraBlend, 1f - Mathf.Exp(-12f * recoilDt));
@@ -1028,7 +1084,7 @@ namespace Aaris.MapReview
             // bypass smoothing and snap to their verified location.
             Vector3 next = instant ? wanted : Vector3.SmoothDamp(
                 followCamera.transform.position, wanted, ref cameraVelocity,
-                0.07f, Mathf.Infinity, Mathf.Clamp(Time.deltaTime, 0f, 0.15f));
+                0.07f, Mathf.Infinity, recoilDt);
             // Sweep the position this frame will actually render. A clear
             // orbit target can still leave the smoothed camera behind a wall
             // during a turn. A collision also stops the spring pushing into it.
@@ -1089,7 +1145,7 @@ namespace Aaris.MapReview
             if (followCamera != null) followCamera.fieldOfView = normalCameraFov;
             weaponAimFov = -1f;
             weaponCameraBlend = 0f;
-            recoilPitchOffset = recoilYawOffset = 0f;
+            ResetWeaponPresentation();
             lastMouse = Input.mousePosition;
             PlaceCamera(true);
         }
@@ -1101,6 +1157,7 @@ namespace Aaris.MapReview
         /// </summary>
         public void PrepareVehicleCameraHandoff()
         {
+            ResetWeaponPresentation();
             weaponAimFov = -1f;
             weaponCameraBlend = 0f;
             if (followCamera != null &&

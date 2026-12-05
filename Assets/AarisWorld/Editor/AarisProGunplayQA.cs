@@ -351,6 +351,13 @@ namespace Aaris.MapReview.Editor
                 botEffects.transform.SetParent(root.transform, false);
                 var bots = botEffects.AddComponent<AarisRivalGunfireVfx>();
                 Call(bots, "Bind", actor.transform);
+                int prewarmedBotObjects = bots.GetComponentsInChildren<Transform>(true).Length;
+                var prewarmedBotSlots = (Array)Read(bots, "slots");
+                var prewarmedBotCasings = (Array)Read(bots, "casings");
+                bool allPrewarmed = prewarmedBotSlots.Length == 32 && prewarmedBotCasings.Length == 12;
+                for (int i = 0; i < prewarmedBotSlots.Length; i++) allPrewarmed &= prewarmedBotSlots.GetValue(i) != null;
+                for (int i = 0; i < prewarmedBotCasings.Length; i++) allPrewarmed &= prewarmedBotCasings.GetValue(i) != null;
+                Check(allPrewarmed, "Full shared bot pool exists before the first physical shot");
                 for (int i = 0; i < 6; i++) Call(bots, "Emit", actor.transform, new Vector3(0f, 1.2f, 4f), false);
                 int activeLights = 0;
                 foreach (Light burst in bots.GetComponentsInChildren<Light>())
@@ -358,6 +365,7 @@ namespace Aaris.MapReview.Editor
                 Check(activeLights == 2, "Six bot shots keep at most two active barrel lights");
                 var botShellRenderers = bots.GetComponentsInChildren<MeshFilter>(true);
                 int matchedBotCasings = 0;
+                int activeBotCasings = 0;
                 int botEffectColliders = 0;
                 foreach (MeshFilter filter in botShellRenderers)
                     if (filter.gameObject.name ==
@@ -366,10 +374,12 @@ namespace Aaris.MapReview.Editor
                         Check(filter.sharedMesh == casingMesh,
                             "Nearby bot shell shares the player's capped mesh");
                         matchedBotCasings++;
+                        if (filter.GetComponent<Renderer>().enabled) activeBotCasings++;
                         botEffectColliders += filter.GetComponentsInChildren<Collider>(true).Length;
                     }
-                Check(matchedBotCasings == 6 &&
-                    botEffectColliders == 0,
+                Check(matchedBotCasings == 12 && activeBotCasings == 6 &&
+                    botEffectColliders == 0 &&
+                    bots.GetComponentsInChildren<Transform>(true).Length == prewarmedBotObjects,
                     "Six nearby bot ejections create no transient native Colliders");
                 var earlyCasings = (Array)Read(bots, "casings");
                 Vector3 firstVelocity = (Vector3)Read(earlyCasings.GetValue(0), "velocity");
@@ -401,7 +411,8 @@ namespace Aaris.MapReview.Editor
                     !sniperRenderer.enabled &&
                     (float)Read(delayedSniperShell, "ejectAt") > Time.time,
                     "Sniper muzzle fires before delayed bolt-action shell");
-                var sniperFlash = (Transform)Read(slots.GetValue(0), "flashPose");
+                int sniperSlot = ((int)Read(bots, "nextSlot") - 1) % slots.Length;
+                var sniperFlash = (Transform)Read(slots.GetValue(sniperSlot), "flashPose");
                 Check(sniperFlash.localScale.x > .18f &&
                     sniperRenderer.GetComponentsInChildren<Collider>(true).Length == 0,
                     "Sniper visual differs from AR without a new collider");

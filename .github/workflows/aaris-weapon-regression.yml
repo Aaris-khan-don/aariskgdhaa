@@ -19,6 +19,22 @@ on:
       - 'Assets/AarisWorld/Scripts/AarisBattleActions.cs'
       - 'Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs'
       - 'Assets/AarisWorld/Scripts/AarisCombatFeedbackHUD.cs'
+      - 'Assets/AarisWorld/Scripts/AarisCombatFeel.cs*'
+      - 'Assets/AarisWorld/Scripts/AarisCombatImpactPool.cs*'
+      - 'Assets/AarisWorld/Scripts/AarisCombatSurfaceResolver.cs*'
+      - 'Assets/AarisWorld/Scripts/AarisAudioDirector.cs'
+      - 'Assets/AarisWorld/Scripts/AarisThirdPersonPlayer.cs'
+      - 'Assets/AarisWorld/Scripts/AarisHudGlyphs.cs'
+      - 'Assets/AarisWorld/Editor/AarisCombat*QA.cs*'
+      - 'Assets/AarisWorld/Editor/AarisProGunplayQA.cs'
+      - 'Assets/AarisWorld/Editor/AarisSensoryCombatQA.cs'
+      - 'Assets/Resources/AarisCombatImpactTemplate.mat*'
+      - 'Assets/Resources/AarisOpticRim.png*'
+      - 'Tools/Validation/test_combat_juice_vfx.py'
+      - 'Tools/Validation/check_mobile_hotpaths.py'
+      - 'Tools/Validation/test_android_optional_foley_streaming.py'
+      - 'Tools/Validation/test_android_bot_gunfire_idle_sleep.py'
+      - 'Tools/Validation/test_audio_footstep_gait.py'
       - 'Assets/AarisWorld/Scripts/AarisOfflineHealth.cs'
       - 'Tools/Validation/test_weapon_pause_input_authority.py'
       - 'Tools/Validation/test_combat_redlock_100bots.py'
@@ -51,6 +67,22 @@ on:
       - 'Assets/AarisWorld/Scripts/AarisBattleActions.cs'
       - 'Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs'
       - 'Assets/AarisWorld/Scripts/AarisCombatFeedbackHUD.cs'
+      - 'Assets/AarisWorld/Scripts/AarisCombatFeel.cs*'
+      - 'Assets/AarisWorld/Scripts/AarisCombatImpactPool.cs*'
+      - 'Assets/AarisWorld/Scripts/AarisCombatSurfaceResolver.cs*'
+      - 'Assets/AarisWorld/Scripts/AarisAudioDirector.cs'
+      - 'Assets/AarisWorld/Scripts/AarisThirdPersonPlayer.cs'
+      - 'Assets/AarisWorld/Scripts/AarisHudGlyphs.cs'
+      - 'Assets/AarisWorld/Editor/AarisCombat*QA.cs*'
+      - 'Assets/AarisWorld/Editor/AarisProGunplayQA.cs'
+      - 'Assets/AarisWorld/Editor/AarisSensoryCombatQA.cs'
+      - 'Assets/Resources/AarisCombatImpactTemplate.mat*'
+      - 'Assets/Resources/AarisOpticRim.png*'
+      - 'Tools/Validation/test_combat_juice_vfx.py'
+      - 'Tools/Validation/check_mobile_hotpaths.py'
+      - 'Tools/Validation/test_android_optional_foley_streaming.py'
+      - 'Tools/Validation/test_android_bot_gunfire_idle_sleep.py'
+      - 'Tools/Validation/test_audio_footstep_gait.py'
       - 'Assets/AarisWorld/Scripts/AarisOfflineHealth.cs'
       - 'Tools/Validation/test_weapon_pause_input_authority.py'
       - 'Tools/Validation/test_combat_redlock_100bots.py'
@@ -96,6 +128,14 @@ jobs:
         run: python3 Tools/Validation/test_loot_visibility_pacing.py
       - name: Verify fully off-screen bot shot VFX rejection
         run: python3 Tools/Validation/test_android_bot_gunfire_visibility_budget.py
+      # Native Play Mode and GLES3/Vulkan compilation remain separate Editor evidence.
+      - name: Verify combat pools, audio loading and mobile hot-path budgets
+        run: |
+          python3 Tools/Validation/test_combat_juice_vfx.py
+          python3 Tools/Validation/check_mobile_hotpaths.py
+          python3 Tools/Validation/test_android_optional_foley_streaming.py
+          python3 Tools/Validation/test_android_bot_gunfire_idle_sleep.py
+          python3 Tools/Validation/test_audio_footstep_gait.py
       - name: Verify combat input safety during flight, pause and vehicle handoff
         run: python3 Tools/Validation/test_weapon_pause_input_authority.py
       - name: Verify scopes, physical damage, readable HP and 100-bot attack budget

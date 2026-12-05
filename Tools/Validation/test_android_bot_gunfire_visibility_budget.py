@@ -23,11 +23,17 @@ class OffscreenBotGunfireBudget(unittest.TestCase):
         self.assertLess(emit.index("ShotCompletelyOffscreen(from, target)"),
                         emit.index("nextSlot++ % MaximumSlots"))
         self.assertLess(emit.index("ShotCompletelyOffscreen(from, target)"),
-                        emit.index("CreateCasingSlot()"))
+                        emit.index("nextCasingSlot++ % MaximumCasingSlots"))
+        self.assertNotIn("CreateSlot()", emit)
+        self.assertNotIn("CreateCasingSlot()", emit)
+        bind = SRC.split("internal void Bind(", 1)[1].split(
+            "private bool ShotCompletelyOffscreen", 1)[0]
+        self.assertIn("slots[i] = CreateSlot()", bind)
+        self.assertIn("casings[i] = CreateCasingSlot()", bind)
         self.assertIn("enabled = true;", emit)
 
     def test_still_has_shared_pool_and_idle_sleep(self):
-        self.assertIn("private const int MaximumSlots = 6;", SRC)
+        self.assertIn("private const int MaximumSlots = 32;", SRC)
         self.assertIn("private const int MaximumCasingSlots = 12;", SRC)
         self.assertIn("if (!anyLiveEffect) enabled = false;", SRC)
 

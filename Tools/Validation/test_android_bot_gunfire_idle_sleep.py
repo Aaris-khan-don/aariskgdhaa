@@ -15,7 +15,7 @@ class IdleBotGunfireTests(unittest.TestCase):
     def test_idle_component_has_no_update_dispatch_until_real_physical_shot(self):
         self.assertIn("private void Awake() { enabled = false; }", VFX)
         self.assertIn("enabled = true;", EMIT)
-        self.assertLess(EMIT.index("if (observer == null || shooter == null"),
+        self.assertLess(EMIT.index("if (!prewarmed || observer == null || shooter == null || Time.timeScale <= 0f)"),
                         EMIT.index("enabled = true;"))
         self.assertIn("if (!anyLiveEffect) enabled = false;", UPDATE)
 
@@ -31,8 +31,24 @@ class IdleBotGunfireTests(unittest.TestCase):
         self.assertIn("casing.queued = true;", VFX)
 
     def test_never_create_per_bot_renderers_or_simulate_remote_damage(self):
-        self.assertIn("private const int MaximumSlots = 6;", VFX)
+        self.assertIn("private const int MaximumSlots = 32;", VFX)
         self.assertIn("private const int MaximumCasingSlots = 12;", VFX)
+        bind = VFX.split("internal void Bind(Transform player)", 1)[1].split(
+            "private bool ShotCompletelyOffscreen(", 1)[0]
+        self.assertIn("if (prewarmed || player == null) return;", bind)
+        self.assertIn("for (int i = 0; i < slots.Length; i++) slots[i] = CreateSlot();", bind)
+        self.assertIn("for (int i = 0; i < casings.Length; i++) casings[i] = CreateCasingSlot();", bind)
+        self.assertLess(bind.index("casings[i] = CreateCasingSlot();"),
+                        bind.index("prewarmed = true;"))
+        self.assertIn("SharedCasingWarmupMaterial(false)", bind)
+        self.assertIn("SharedCasingWarmupMaterial(true)", bind)
+        # Every tracer/flash and both casing materials already exist before
+        # the first shot. Saturation only wraps bounded shared ring slots.
+        self.assertIn("int index = nextSlot++ % MaximumSlots;", EMIT)
+        self.assertIn("int casingIndex = nextCasingSlot++ % MaximumCasingSlots;", EMIT)
+        for allocation in ("Instantiate(", "new GameObject(", "new Slot(",
+                           "new CasingSlot(", "CreateSlot(", "CreateCasingSlot("):
+            self.assertNotIn(allocation, EMIT)
         self.assertNotIn("Instantiate(", UPDATE)
         self.assertNotIn("new GameObject(", UPDATE)
         self.assertNotIn("new Slot(", UPDATE)
