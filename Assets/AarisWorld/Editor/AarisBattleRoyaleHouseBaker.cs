@@ -583,6 +583,7 @@ namespace Aaris.MapReview.Editor
                 Require(!AssetDatabase.IsValidFolder(geometryFolder),"geometry destination already exists; inspect previous receipt before retrying");
                 EnsureAssetFolder(geometryFolder);
                 var cache = new Dictionary<string,AarisBattleRoyaleHouseGeometry.Result>();
+                bool housesSavedAwaitingHlod = false;
                 try
                 {
                     foreach (Entry entry in context.entries)
@@ -633,13 +634,22 @@ namespace Aaris.MapReview.Editor
                         Scene scene = SceneManager.GetSceneByPath(path);
                         if (scene.IsValid() && scene.isLoaded && scene.isDirty) Require(EditorSceneManager.SaveScene(scene),"scene save failed " + path);
                     }
+                    housesSavedAwaitingHlod = true;
+                    current.status = "houses_saved_pending_hlod_refresh";
+                    WriteAtomic(ReceiptFile,JsonUtility.ToJson(current,true));
+                    // Current individual far meshes must not leave district HLOD shading
+                    // on an older recipe. This bounded refresh rejects geometry/budget
+                    // changes that need their own reviewed HLOD regeneration.
+                    AarisArchitectureHlodRefresh.SynchronizeAfterHouseRefresh();
+                    housesSavedAwaitingHlod = false;
                     current.status = "authored_pending_native_visual_and_traversal_review";
                     WriteSuccessfulReceipt(current);
                     Debug.Log("AARIS_HOUSE_APPLY_SAVED homes=83 single=50 two=33; native visual, traversal and shader review still required");
                 }
                 catch (Exception)
                 {
-                    current.status = "interrupted_inspect_unsaved_scenes_and_private_backup";
+                    current.status = housesSavedAwaitingHlod ? "houses_saved_hlod_refresh_failed_inspect_private_hlod_backups" :
+                        "interrupted_inspect_unsaved_scenes_and_private_backup";
                     WriteAtomic(ReceiptFile,JsonUtility.ToJson(current,true));
                     throw;
                 }

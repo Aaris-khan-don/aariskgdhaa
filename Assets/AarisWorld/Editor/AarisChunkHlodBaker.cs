@@ -18,7 +18,7 @@ namespace Aaris.MapReview.Editor
         private const int GameplayCellMeters = 100;
         private const int MacroRegionMeters = 400;
 
-        private sealed class Source
+        internal sealed class Source
         {
             public AarisChunkFallbackVisibility member;
             public MeshRenderer renderer;
@@ -176,6 +176,16 @@ namespace Aaris.MapReview.Editor
 
                     Mesh updated = Combine(sources, materials, proxy.transform.position);
                     if (updated == null) throw new InvalidOperationException("Rebuild failed for " + group.name);
+                    // A source can carry unused per-submesh vertex padding. Remove only
+                    // unreferenced bytes before the existing strict budget checks; every
+                    // submitted attribute, material slot and triangle remains identical.
+                    if (updated.vertexCount > saved.vertexCount)
+                    {
+                        Mesh compact = null;
+                        try { compact = AarisArchitectureHlodRefresh.CompactUnused(updated); }
+                        finally { UnityEngine.Object.DestroyImmediate(updated); }
+                        updated = compact;
+                    }
                     changes.Add((saved, updated));
                     if (updated.subMeshCount != saved.subMeshCount || updated.vertexCount > saved.vertexCount ||
                         (updated.bounds.center - saved.bounds.center).sqrMagnitude > .0016f ||
@@ -201,7 +211,7 @@ namespace Aaris.MapReview.Editor
             }
         }
 
-        private static bool TryReadSilhouette(AarisChunkFallbackVisibility member, out Source source)
+        internal static bool TryReadSilhouette(AarisChunkFallbackVisibility member, out Source source)
         {
             source = null;
             if (member == null) return false;
@@ -223,7 +233,7 @@ namespace Aaris.MapReview.Editor
             return true;
         }
 
-        private static Mesh Combine(List<Source> sources, Material[] materials, Vector3 origin)
+        internal static Mesh Combine(List<Source> sources, Material[] materials, Vector3 origin)
         {
             var segments = new Mesh[materials.Length];
             Matrix4x4 toLocal = Matrix4x4.Translate(-origin);
