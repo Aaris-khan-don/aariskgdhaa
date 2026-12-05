@@ -349,12 +349,13 @@ The seven receiver/damage cases passed again after the 14 clearance cases, with
 the same recorded damage/distance values. The final native batch exited
 successfully with no reported C# errors or exceptions.
 
-After the final HUD/Gloo integration, Python source validation passed all 79
-files and Android-conditional compilation passed all 81 runtime C# sources
+The final local Python source-validation batch passed all 90 scripts.
+Android-conditional compilation passed all 81 runtime C# sources
 against the installed Unity references. No APK or IL2CPP build was performed.
 
-The existing PR workflows also execute nine Mono-based C# harnesses. See the
-associated PR for their exact run outcomes and CI receipts.
+The existing PR workflows also execute nine Mono-based C# harnesses and six
+map-review validators. See the associated PR for their exact run outcomes and
+CI receipts.
 
 ## Repeating the native checks
 
