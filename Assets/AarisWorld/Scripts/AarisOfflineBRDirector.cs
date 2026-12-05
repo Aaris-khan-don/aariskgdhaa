@@ -413,6 +413,7 @@ namespace Aaris.MapReview
         private TerrainProbeMeta[] terrainProbeMeta;
         private int attemptedSlots, activeRivals, spawnedRivals;
         private float startedAt, nextSpawn, nextZoneTick, nextDamageTick, nextRingDraw;
+        private bool zonePlanReady;
         private float radius;
         private Vector2 center;
         private bool started, spawnComplete;
@@ -918,6 +919,7 @@ namespace Aaris.MapReview
             }
             center = centers[0];
             radius = ZoneRadii[0];
+            zonePlanReady = true;
             CreateStatus();
             CreateBoundary();
             RefreshStatus(0f);
@@ -1162,7 +1164,9 @@ namespace Aaris.MapReview
 
         internal void EnsureRivalArchitecturalSupport(Vector3 feet, Vector3 travel)
         {
-            if (nearbyColliders != null) nearbyColliders.EnsureArchitecturalSupport(feet, travel);
+            if (nearbyColliders == null) return;
+            nearbyColliders.EnsureArchitecturalSupport(feet, travel);
+            nearbyColliders.EnsureRivalPierSupport(feet, travel);
         }
 
         internal bool TryRivalArchitecturalRoute(Vector3 feet, bool preferUpperFloor,
@@ -1290,7 +1294,13 @@ namespace Aaris.MapReview
                 .31f, vaultLandingHits, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             if (count >= vaultLandingHits.Length) return false;
             for (int i = 0; i < count; i++)
-                if (vaultLandingHits[i] != null && vaultLandingHits[i] != receiver) return false;
+            {
+                Collider hit = vaultLandingHits[i];
+                if (hit == null || hit == receiver) continue;
+                if (AarisRivalHitReceiver.TryGetCanonicalSource(hit, out var source) && source == receiver)
+                    continue;
+                return false;
+            }
             return true;
         }
 
@@ -1299,35 +1309,73 @@ namespace Aaris.MapReview
             i == 4 ? Vector3.back * .27f : Vector3.zero;
 
         internal bool TryVirtualSupportedMove(Vector3 from, Vector3 displacement, out Vector3 result)
+            => ResolveVirtualSupportedMove(from, displacement, out result, null, out _);
+
+        internal bool TryVirtualMotionPath(Vector3 from, Vector3 displacement,
+            Vector3[] points, out int pointCount, out Vector3 result)
+            => ResolveVirtualSupportedMove(from, displacement, out result, points, out pointCount);
+
+        private bool ResolveVirtualSupportedMove(Vector3 from, Vector3 displacement,
+            out Vector3 result, Vector3[] points, out int pointCount)
         {
             result = from;
+            pointCount = 0;
             displacement.y = 0f;
             float distance = displacement.magnitude;
-            if (distance > 17f * .36f) return false;
-            if (nearbyColliders == null || !nearbyColliders.HasArchitecturalGeometryAlong(from, displacement))
+            if (distance > 17f * .36f || float.IsNaN(distance)) return false;
+            bool architecture = nearbyColliders != null &&
+                nearbyColliders.HasArchitecturalGeometryAlong(from, displacement);
+            bool pier = nearbyColliders != null && nearbyColliders.HasRivalPierAlong(from, displacement);
+            if (!architecture && !pier && points == null)
             {
-                // Preserve the existing terrain and thin generic wall behavior
-                // everywhere outside the small authored house footprints.
+                // Hidden outdoor actors keep the inexpensive full-segment
+                // cover check. Reject unsupported ledges, including a lost
+                // bridge, rather than snapping their feet down to the terrain.
                 if (WouldCrossInactiveCover(from, displacement, includeActive: true)) return false;
                 Vector3 next = from + displacement;
                 if (!TryVirtualGround(next.x, next.z, out float ground)) return false;
                 next.y = ground + .08f;
+                if (Mathf.Abs(next.y - from.y) > .28f + distance * .90f) return false;
+                if (distance > .72f)
+                {
+                    Vector3 middle = from + displacement * .5f;
+                    if (!TryVirtualGround(middle.x, middle.z, out float middleGround) ||
+                        Mathf.Abs(middleGround + .08f - from.y) > .28f + distance * .45f ||
+                        Mathf.Abs(next.y - middleGround - .08f) > .28f + distance * .45f) return false;
+                }
                 result = next;
                 return true;
             }
             int steps = Mathf.Max(1, Mathf.CeilToInt(distance / .24f));
-            if (steps > 26) return false;
+            if (steps > 26 || points != null && points.Length < steps + 1) return false;
+            if (points != null) points[pointCount++] = from;
             Vector3 step = displacement / steps;
             Vector3 current = from;
             for (int i = 0; i < steps; i++)
             {
                 Vector3 desired = current + step;
-                // A valid floor may stand over terrain too steep for an outdoor
-                // route. Missing terrain is never treated as a floating floor.
                 if (!TryVirtualGround(desired.x, desired.z, out float ground))
                     ground = current.y - 100f;
-                if (!nearbyColliders.TryResolveArchitecturalStep(current, desired, ground, out current))
-                    return false;
+                if (architecture)
+                {
+                    if (!nearbyColliders.TryResolveArchitecturalStep(current, desired, ground, out current))
+                        return false;
+                }
+                else
+                {
+                    bool atPier = pier && nearbyColliders.HasRivalPierAlong(current, step);
+                    if (atPier && nearbyColliders.TryRivalPierHeight(desired, out float deck))
+                        ground = Mathf.Max(ground, deck);
+                    desired.y = ground + .08f;
+                    if (desired.y > current.y + .28f || desired.y < current.y - .42f) return false;
+                    if (atPier)
+                    {
+                        if (!nearbyColliders.IsRivalPierStepClear(current, desired)) return false;
+                    }
+                    else if (WouldCrossInactiveCover(current, desired - current, includeActive: true)) return false;
+                    current = desired;
+                }
+                if (points != null) points[pointCount++] = current;
             }
             result = current;
             return true;
@@ -1486,13 +1534,33 @@ namespace Aaris.MapReview
         {
             Vector2 inward = center - new Vector2(position.x, position.z);
             float safe = Mathf.Max(6f, radius - 12f);
-            if (inward.sqrMagnitude <= safe * safe)
+            if (inward.sqrMagnitude > safe * safe)
             {
-                direction = Vector3.zero;
-                return false;
+                direction = new Vector3(inward.x, 0f, inward.y).normalized;
+                return true;
             }
-            direction = new Vector3(inward.x, 0f, inward.y).normalized;
-            return true;
+            if (started && zonePlanReady)
+            {
+                float elapsed = Mathf.Max(0f, Time.time - startedAt);
+                for (int stage = 0; stage < CloseEnds.Length; stage++)
+                {
+                    if (elapsed >= CloseEnds[stage]) continue;
+                    Vector2 nextInward = centers[stage + 1] - new Vector2(position.x, position.z);
+                    float nextSafe = Mathf.Max(6f, ZoneRadii[stage + 1] - 18f);
+                    float travel = Mathf.Max(0f, nextInward.magnitude - nextSafe);
+                    // Start early enough to traverse at ordinary jogging pace,
+                    // with an explicit margin for a door, slope or cover detour.
+                    float needed = travel / Mathf.Max(1f, RivalJogSpeed) + 12f;
+                    if (travel > .1f && CloseEnds[stage] - elapsed <= needed)
+                    {
+                        direction = new Vector3(nextInward.x, 0f, nextInward.y).normalized;
+                        return true;
+                    }
+                    break;
+                }
+            }
+            direction = Vector3.zero;
+            return false;
         }
 
         private bool Outside(Vector3 position)
@@ -2021,7 +2089,7 @@ namespace Aaris.MapReview
         }
 
         private void AccumulateSpacingCell(int x, int z, int selfSlot, Vector3 origin,
-            ref Vector3 separation, ref int visited)
+            ref Vector3 separation, ref Vector3 contactSeparation, ref int visited)
         {
             long key = RivalCellKey(x, z);
             for (int i = spacingHeads[RivalBucket(x, z)];
@@ -2040,25 +2108,40 @@ namespace Aaris.MapReview
                     CoincidentSeparationDirection(selfSlot, i);
                 float pressure = 1f - distance / RivalSeparationRadius;
                 separation += direction * (pressure * pressure);
+                // A 1.05m personal space leaves clearance around two .31m
+                // capsules without repelling actors across a whole doorway.
+                if (distance < 1.05f)
+                {
+                    float contact = 1f - distance / 1.05f;
+                    contactSeparation += direction * (contact * contact);
+                }
             }
         }
 
         internal Vector3 ComputeRivalSeparation(int selfSlot, Vector3 origin)
         {
+            ComputeRivalSpacing(selfSlot, origin, out Vector3 separation, out _);
+            return separation;
+        }
+
+        internal void ComputeRivalSpacing(int selfSlot, Vector3 origin,
+            out Vector3 separation, out Vector3 contactSeparation)
+        {
             PrepareSpacingBuckets();
             int x = Mathf.FloorToInt(origin.x / RivalSpacingCellSize);
             int z = Mathf.FloorToInt(origin.z / RivalSpacingCellSize);
-            Vector3 separation = Vector3.zero;
+            separation = contactSeparation = Vector3.zero;
             int visited = 0;
             // Own cell first, so a dense unrelated neighbouring bucket cannot
             // exhaust the budget before actual overlapping actors are tested.
-            AccumulateSpacingCell(x, z, selfSlot, origin, ref separation, ref visited);
+            AccumulateSpacingCell(x, z, selfSlot, origin, ref separation, ref contactSeparation, ref visited);
             for (int dx = -1; dx <= 1 && visited < SeparationCandidateBudget; dx++)
                 for (int dz = -1; dz <= 1 && visited < SeparationCandidateBudget; dz++)
                     if (dx != 0 || dz != 0)
                         AccumulateSpacingCell(x + dx, z + dz, selfSlot, origin,
-                            ref separation, ref visited);
-            return Vector3.ClampMagnitude(separation, 1f);
+                            ref separation, ref contactSeparation, ref visited);
+            separation = Vector3.ClampMagnitude(separation, 1f);
+            contactSeparation = Vector3.ClampMagnitude(contactSeparation, 1f);
         }
 
         private const int AlternativeBudget = 6;
@@ -2684,6 +2767,7 @@ namespace Aaris.MapReview
         private bool deathHandled;
         private Transform target;
         private CharacterController capsule;
+        private AarisRivalHitReceiver hitReceiver;
 #if UNITY_ANDROID && !UNITY_EDITOR
         // Avoid bulk native PhysX allocations when the camera turns.
         private static int lastReceiverBuildFrame = -1;
@@ -2699,7 +2783,7 @@ namespace Aaris.MapReview
         // without RaycastAll allocations when >20 cover hits overlap.
         private RaycastHit[] crowdedSightHits;
         private float nextThink, nextAttack, verticalSpeed, turnOffset, visualBlend;
-        private Vector3 horizontalVelocity, separationVelocity;
+        private Vector3 horizontalVelocity, separationVelocity, contactSeparationVelocity;
         private float nextSeparationAt;
         private float nextArchitecturalSupportAt, nextArchitecturalRouteAt, architecturalRouteUntil;
         private AarisArchitecturalTraversal architecturalRoute;
@@ -2752,10 +2836,14 @@ namespace Aaris.MapReview
             if (now >= nextSeparationAt)
             {
                 nextSeparationAt = now + (virtualBody ? 0.35f : 0.18f);
-                separationVelocity = owner.ComputeRivalSeparation(spatialSlot, position) *
-                    owner.RivalJogSpeed;
+                owner.ComputeRivalSpacing(spatialSlot, position,
+                    out separationVelocity, out contactSeparationVelocity);
+                separationVelocity *= owner.RivalJogSpeed;
+                contactSeparationVelocity *= owner.RivalCombatSpeed;
             }
-            desired = Vector3.ClampMagnitude(desired + separationVelocity,
+            Vector3 spacing = desired.sqrMagnitude > .01f
+                ? separationVelocity : contactSeparationVelocity;
+            desired = Vector3.ClampMagnitude(desired + spacing,
                 Mathf.Max(owner.RivalCombatSpeed, maximumSpeed));
             horizontalVelocity = StepLocomotionVelocity(horizontalVelocity, desired,
                 dt, owner.RivalAcceleration, owner.RivalBraking);
@@ -3021,10 +3109,12 @@ namespace Aaris.MapReview
         {
             if (virtualBody == virtualized) return;
             virtualBody = virtualized;
+            virtualMotionActive = smoothVirtualMotion = false;
+            virtualTravelSinceThink = Vector3.zero;
             if (!virtualized && !groundWindowVaultActive) verticalSpeed = -1.5f;
             if (capsule != null)
             {
-                capsule.enabled = !virtualized;
+                SetNativeReceiverEnabled(!virtualized);
                 if (!virtualized && groundWindowVaultActive) UseAirborneStepOffset();
             }
         }
@@ -3057,6 +3147,8 @@ namespace Aaris.MapReview
             activeWindowVault = traversal; activeWindowVaultLink = link;
             groundWindowArc = arc; groundWindowLaunchSupport = launch; groundWindowLandingSupport = landing;
             groundWindowVaultDebt = 0f; groundWindowVaultActive = true;
+            lastVaultMovementTime = now;
+            virtualMotionActive = false;
             groundWindowVaultAborted = groundWindowVaultFalling = false;
             groundWindowRecoveryTarget = end;
             architecturalRoute = null; pendingWindowVault = null;
@@ -3093,14 +3185,27 @@ namespace Aaris.MapReview
         {
             if (!groundWindowVaultActive) return false;
             if (owner == null) return true;
+            bool visibleVirtual = virtualBody && lastCameraRelevant && HasVisibleBody;
+            if (visibleVirtual)
+            {
+                // Admission can occur after the ground path already spent
+                // this frame. Its own timestamp starts at admission, so a
+                // new vault receives zero time rather than a second .35s turn.
+                dt = MovementDelta(now, lastVaultMovementTime, Time.deltaTime, false);
+            }
+            lastVaultMovementTime = now;
+            // Physical/visible integration cannot catch up an invisible
+            // backlog in one frame on a camera/body handoff.
+            if (visibleVirtual || !virtualBody) groundWindowVaultDebt = 0f;
             if (float.IsNaN(dt) || float.IsInfinity(dt) || dt <= 0f) return true;
             groundWindowVaultDebt = Mathf.Min(.75f, groundWindowVaultDebt + Mathf.Min(dt, .46f));
-            if (!virtualBody && (capsule == null || !capsule.enabled)) return true;
-            if (!virtualBody) UseAirborneStepOffset();
+            bool nativeReceiver = !virtualBody || visibleVirtual;
+            if (nativeReceiver && (capsule == null || !capsule.enabled)) return true;
+            if (nativeReceiver) UseAirborneStepOffset();
             if (activeWindowVault == null || !activeWindowVault.isActiveAndEnabled ||
                 !activeWindowVault.TryReserveVault(activeWindowVaultLink, spatialSlot, now, 1.5f)) AbortGroundWindowArc();
             Vector3 before = transform.position;
-            if (!virtualBody) owner.EnsureRivalArchitecturalSupport(before, groundWindowArc.horizontalVelocity);
+            if (nativeReceiver) owner.EnsureRivalArchitecturalSupport(before, groundWindowArc.horizontalVelocity);
             bool grounded = false;
             // At most 64 short segments per scheduled turn. Excess time is
             // retained as debt; it can never become an unchecked long teleport.
@@ -3175,8 +3280,12 @@ namespace Aaris.MapReview
                     travel = proposed - current;
                 }
                 CollisionFlags flags = CollisionFlags.None;
-                if (virtualBody) transform.position = proposed;
-                else flags = capsule.Move(travel);
+                if (!nativeReceiver) transform.position = proposed;
+                else
+                {
+                    flags = capsule.Move(travel);
+                    if (!IsAlive) return true;
+                }
                 Vector3 actual = transform.position;
                 groundWindowVaultDebt -= seconds;
                 if (!groundWindowVaultFalling)
@@ -3217,6 +3326,7 @@ namespace Aaris.MapReview
             UpdateFireSettling(now, actualTravel, dt, false);
             if (actualTravel.sqrMagnitude > .000001f)
                 transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(actualTravel), 1f - Mathf.Exp(-8f * dt));
+            if (hitReceiver != null) hitReceiver.Publish();
             if (hasAnimations && visualRoot != null && visualRoot.activeSelf && !detailedRenderingSuppressed)
                 UpdateAnimationBlend(Mathf.Clamp01(actualTravel.magnitude / Mathf.Max(.001f, dt) / 1.4f), dt);
             return true;
@@ -3312,6 +3422,52 @@ namespace Aaris.MapReview
         private float rigFarSince = -1f;
         private static int lastRigRetireFrame = -1;
         private int medkits = 1;
+        internal const float MedkitUseSeconds = 4f;
+        private const float HealQuietSeconds = 2.5f;
+        private float healingUntil, reloadUntil, lastThreatAt = -1000f;
+        private Vector3 healStartPosition;
+
+        private bool UpdateSurvivalHealing(float now, Vector3 position,
+            bool retreating, bool exposed, bool movingToCover)
+        {
+            if (exposed) lastThreatAt = now;
+            bool unsafeToHeal = health == null || health.IsDead || medkits <= 0 ||
+                retreating || exposed || movingToCover || groundWindowVaultActive || now < reloadUntil ||
+                now - lastThreatAt < HealQuietSeconds ||
+                !virtualBody && (capsule == null || !capsule.isGrounded);
+            if (unsafeToHeal)
+            {
+                healingUntil = 0f;
+                return false;
+            }
+            if (healingUntil > 0f)
+            {
+                // A push, falling support or state transition cannot complete
+                // a medkit begun at another position.
+                if ((position - healStartPosition).sqrMagnitude > .12f * .12f)
+                {
+                    healingUntil = 0f;
+                    return false;
+                }
+                if (now >= healingUntil)
+                {
+                    healingUntil = 0f;
+                    if (health.CurrentHealth < health.MaximumHealth)
+                    {
+                        medkits--;
+                        health.RestoreHealth(45f);
+                    }
+                }
+                return true;
+            }
+            if (health.CurrentHealth >= health.MaximumHealth * .5f) return false;
+            healingUntil = now + MedkitUseSeconds;
+            healStartPosition = position;
+            // Stop the stored movement intent as soon as channeling begins;
+            // no stale sprint or separation impulse moves a healing actor.
+            horizontalVelocity = Vector3.zero;
+            return true;
+        }
         private float nextLootAt;
         private AarisWeaponPickup scavengeTarget;
         private AarisWeaponSpec carriedGun;
@@ -3337,7 +3493,127 @@ namespace Aaris.MapReview
         private const float FarSimulationInterval = 0.35f;
         // Sparse far ticks can span two frames on a 15 FPS phone; do not
         // truncate ordinary 133 ms travel, but cap extreme app-resume hitches.
-        private float nextFarSimulation, lastSimulationTime;
+        private float nextFarSimulation, lastSimulationTime, lastMovementTime, lastVaultMovementTime;
+        // Visible abstract actors follow one already checked ground segment.
+        // Their real root, receiver and aim point stay at the same pose.
+        // The brain chooses new intent; presentation entry may validate the
+        // existing velocity once. The small ordinary frame step has no
+        // perception, terrain/cover ray or allocation.
+        private bool smoothVirtualMotion, virtualMotionActive, virtualMotionUsesTravelFacing;
+        private Vector3 virtualMotionFacing, virtualTravelSinceThink;
+        private float virtualMotionSpeed;
+        private Vector3[] virtualMotionPath;
+        private int virtualMotionPoint, virtualMotionPointCount;
+
+        internal static float MovementDelta(float now, float previous,
+            float frameDelta, bool abstractBody)
+        {
+            float elapsed = Mathf.Max(0f, now - previous);
+            return Mathf.Min(elapsed, abstractBody ? 0.46f :
+                Mathf.Clamp(frameDelta, 0f, 0.12f));
+        }
+
+        private float ConsumeMovementDelta(float now)
+        {
+            float dt = MovementDelta(now, lastMovementTime, Time.deltaTime, virtualBody);
+            lastMovementTime = now;
+            return dt;
+        }
+
+        private void CarryVisibleVirtualMotion(float now)
+        {
+            // Only presentation entry may carry the existing velocity to
+            // the UNCHANGED next brain deadline plus one checked frame. No overdue motion, new
+            // tactical intent, perception, firing or loot is processed here.
+            if (!smoothVirtualMotion || virtualMotionActive || groundWindowVaultActive ||
+                healingUntil > 0f || horizontalVelocity.sqrMagnitude < .0001f) return;
+            float seconds = Mathf.Clamp(nextFarSimulation - now, 0f, FarSimulationInterval);
+            if (seconds <= .00001f) return;
+            // A due turn is serviced on a rendered frame, which can arrive
+            // up to one capped movement frame after its nominal deadline.
+            // Check that small headroom now; never enlarge the actual frame dt.
+            seconds += .12f;
+            Vector3 velocity = Vector3.ClampMagnitude(horizontalVelocity, owner.RivalUnarmedSprintSpeed);
+            if (virtualMotionPath == null) virtualMotionPath = new Vector3[27];
+            if (!owner.TryVirtualMotionPath(transform.position, velocity * seconds,
+                virtualMotionPath, out int count, out _)) return;
+            virtualMotionPoint = 1;
+            virtualMotionPointCount = count;
+            virtualMotionSpeed = velocity.magnitude;
+            virtualMotionFacing = velocity;
+            virtualMotionUsesTravelFacing = true;
+            virtualMotionActive = true;
+            // Discard invisible time before admission. At the next AI tick
+            // simulationDelta changes intent only; it never translates this
+            // carried interval a second time.
+            lastMovementTime = now;
+            SetCentralDormancy(false);
+        }
+
+        private void AdvanceVisibleVirtualMotion(float now)
+        {
+            if (!virtualMotionActive) return;
+            if (!virtualBody || !lastCameraRelevant || groundWindowVaultActive || virtualMotionPath == null)
+            {
+                virtualMotionActive = false;
+                return;
+            }
+            float dt = MovementDelta(now, lastMovementTime, Time.deltaTime, false);
+            lastMovementTime = now;
+            if (dt <= 0f) return;
+            Vector3 before = transform.position, after = before;
+            float remaining = virtualMotionSpeed * dt;
+            // At ordinary capped speed/frame time this crosses at most three
+            // or four .24m samples. Every floor/cover sample was validated on
+            // the brain tick; no ray, allocation or extra AI work occurs here.
+            for (int n = 0; n < 27 && remaining > .00001f &&
+                virtualMotionPoint < virtualMotionPointCount; n++)
+            {
+                Vector3 delta = virtualMotionPath[virtualMotionPoint] - after;
+                float horizontal = Mathf.Sqrt(delta.x * delta.x + delta.z * delta.z);
+                if (horizontal <= .00001f) { virtualMotionPoint++; continue; }
+                float travel = Mathf.Min(horizontal, remaining);
+                after += delta * (travel / horizontal);
+                remaining -= travel;
+                if (travel >= horizontal) virtualMotionPoint++;
+            }
+            // One bounded native Move preserves contact/obstacle authority.
+            // PhysX publishes the CCT's hidden query actor on its fixed clock;
+            // the exact companion query shape is published after the final pose.
+            // Hidden actors retain their scheduled transform-only simulation.
+            if (capsule == null || !capsule.enabled)
+            {
+                virtualMotionActive = false;
+                return;
+            }
+            Vector3 requested = after;
+            capsule.Move(requested - before);
+            // Vehicle contact can kill synchronously inside native Move.
+            // OnDied already removed the roster and disabled the receiver.
+            if (!IsAlive) { virtualMotionActive = false; return; }
+            after = transform.position;
+            owner.TrackRivalPosition(spatialSlot, this, after);
+            Vector3 actual = after - before;
+            virtualTravelSinceThink += actual;
+            Vector3 actualPlanar = actual; actualPlanar.y = 0f;
+            horizontalVelocity = actualPlanar / dt;
+            Vector3 disagreement = after - requested; disagreement.y = 0f;
+            if (disagreement.sqrMagnitude > .025f * .025f || Mathf.Abs(after.y - requested.y) > .16f)
+            {
+                // Never retain support points that native collision stopped
+                // us from reaching. The next ordinary brain turn replans.
+                virtualMotionActive = false;
+                horizontalVelocity = Vector3.zero;
+            }
+            Vector3 facing = virtualMotionUsesTravelFacing && actualPlanar.sqrMagnitude > .000001f
+                ? actualPlanar : virtualMotionFacing;
+            if (facing.sqrMagnitude > .000001f)
+                transform.rotation = Quaternion.Slerp(transform.rotation,
+                    Quaternion.LookRotation(facing), 1f - Mathf.Exp(-5f * dt));
+            if (hitReceiver != null) hitReceiver.Publish();
+            if (virtualMotionPoint >= virtualMotionPointCount) virtualMotionActive = false;
+        }
+
 #if UNITY_ANDROID && !UNITY_EDITOR
         // Six 10Hz phases distribute distant capsules across rendered frames.
         private float farSimulationPhase;
@@ -3393,7 +3669,7 @@ namespace Aaris.MapReview
             health.Damaged += OnDamaged;
             turnOffset = UnityEngine.Random.Range(-12f, 12f);
             avoidanceHandedness = UnityEngine.Random.value < 0.5f ? 1f : -1f;
-            lastSimulationTime = Time.time;
+            lastMovementTime = lastSimulationTime = Time.time;
             nextFarSimulation = Time.time; // First distant update remains immediate.
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Six authored rival slots at distinct phases of the same 100ms cycle.
@@ -3421,7 +3697,7 @@ namespace Aaris.MapReview
                  !spawnCameraRelevant))
             {
                 virtualBody = true;
-                if (capsule != null) capsule.enabled = false;
+                SetNativeReceiverEnabled(false);
             }
             else
             {
@@ -3445,15 +3721,43 @@ namespace Aaris.MapReview
         // nearby or camera-visible within the scoped rifle hit range.
         private CharacterController EnsurePhysicalReceiver()
         {
-            if (capsule != null) return capsule;
-            capsule = gameObject.AddComponent<CharacterController>();
-            capsule.height = 1.8f;
-            capsule.radius = 0.31f;
-            capsule.center = new Vector3(0f, 0.9f, 0f);
-            capsule.stepOffset = 0.28f;
-            capsule.skinWidth = 0.05f;
-            capsule.slopeLimit = 43f;
+            if (capsule == null)
+            {
+                capsule = gameObject.AddComponent<CharacterController>();
+                // Configure before the one native admission. Measuring a
+                // freshly resized, already-enabled CCT sees its old query shape.
+                capsule.enabled = false;
+                capsule.height = 1.8f;
+                capsule.radius = 0.31f;
+                capsule.center = new Vector3(0f, 0.9f, 0f);
+                capsule.stepOffset = 0.28f;
+                capsule.skinWidth = 0.05f;
+                capsule.slopeLimit = 43f;
+            }
+            if (!capsule.enabled) capsule.enabled = true;
+            if (hitReceiver == null)
+                hitReceiver = AarisRivalHitReceiver.Create(capsule);
+            if (hitReceiver != null) hitReceiver.SetActive(true);
             return capsule;
+        }
+
+        private void SetNativeReceiverEnabled(bool value)
+        {
+            if (!value)
+            {
+                // Restore the authored layer before unregistering the CCT.
+                // A sleeping MonoBehaviour alone does not disable a stationary
+                // visible hit receiver; camera/body ownership does.
+                if (hitReceiver != null) hitReceiver.SetActive(false);
+                if (capsule != null && capsule.enabled) capsule.enabled = false;
+                return;
+            }
+            if (capsule == null) return;
+            bool admitted = !capsule.enabled;
+            if (admitted) capsule.enabled = true;
+            if (hitReceiver == null && admitted)
+                hitReceiver = AarisRivalHitReceiver.Create(capsule);
+            if (hitReceiver != null) hitReceiver.SetActive(true);
         }
 
         // Destroy only a disabled, distant, off-camera hit receiver after
@@ -3474,6 +3778,7 @@ namespace Aaris.MapReview
                 lastReceiverRetireFrame == Time.frameCount) return;
             lastReceiverRetireFrame = Time.frameCount;
             CharacterController retired = capsule;
+            if (hitReceiver != null) { hitReceiver.Dispose(); hitReceiver = null; }
             capsule = null;
             receiverUnusedSince = -1f;
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -3527,7 +3832,11 @@ namespace Aaris.MapReview
             if (hasAnimations && graph.IsValid() && graph.IsPlaying() == suppress)
             {
                 if (suppress) graph.Stop();
-                else graph.Play();
+                else
+                {
+                    SynchronizeAnimationPose();
+                    graph.Play();
+                }
             }
         }
 
@@ -3637,6 +3946,26 @@ namespace Aaris.MapReview
             AnimationPlayableOutput.Create(graph, "Local rival animation", animator)
                 .SetSourcePlayable(animations);
             hasAnimations = true;
+            SynchronizeAnimationPose();
+            graph.Play();
+        }
+
+        private void SynchronizeAnimationPose()
+        {
+            if (!hasAnimations || !graph.IsValid() || !animations.IsValid() ||
+                detailedAnimator == null || owner == null) return;
+            float speed = horizontalVelocity.magnitude;
+            visualBlend = Mathf.Clamp01(speed / 1.4f);
+            animations.SetInputWeight(0, 1f - visualBlend);
+            animations.SetInputWeight(1, visualBlend);
+            runPlaybackSpeed = Mathf.Clamp(speed / Mathf.Max(.1f, owner.RivalJogSpeed), .25f, 1.6f);
+            if (runPlayable.IsValid()) runPlayable.SetSpeed(runPlaybackSpeed);
+            // A pooled off-screen rig may still be marked culled. Evaluate
+            // its initial pose once before restoring ordinary native culling.
+            AnimatorCullingMode culling = detailedAnimator.cullingMode;
+            detailedAnimator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            graph.Evaluate(0f);
+            detailedAnimator.cullingMode = culling;
         }
 
         // Called only on the existing 0.55s staggered visual tick.
@@ -3774,7 +4103,11 @@ namespace Aaris.MapReview
             if (material == null) return;
             var distant = new GameObject("Shared distant rival LOD",
                 typeof(MeshFilter), typeof(MeshRenderer));
-            distant.layer = gameObject.layer;
+            // Only the movement controller uses Ignore Raycast while its
+            // current-pose query companion is active. Keep visual admission
+            // on the actor's authored layer across subsequent LOD changes.
+            distant.layer = hitReceiver != null && hitReceiver.IsActive
+                ? hitReceiver.QueryCollider.gameObject.layer : gameObject.layer;
             distant.transform.SetParent(transform, false);
             distant.GetComponent<MeshFilter>().sharedMesh = DistantRivalMesh();
             var renderer = distant.GetComponent<MeshRenderer>();
@@ -3840,6 +4173,10 @@ namespace Aaris.MapReview
 
         private void TickRival(float now, Vector3 playerPosition)
         {
+            bool wasSmoothVirtualMotion = smoothVirtualMotion;
+            bool wasVirtualBody = virtualBody;
+            AdvanceVisibleVirtualMotion(now);
+            if (!IsAlive) return;
             // Avoid 100 square roots each rendered frame on mobile. All
             // thresholds below are distances squared; the 90m policy is unchanged.
             float playerDistanceSqr =
@@ -3889,8 +4226,7 @@ namespace Aaris.MapReview
                         if (playerDistanceSqr >=
                             FarSimulationDistance * FarSimulationDistance)
                             SetSimulationBody(true);
-                        if (virtualBody && capsule != null && capsule.enabled)
-                            capsule.enabled = false;
+                        if (virtualBody) SetNativeReceiverEnabled(false);
                     }
                     lastCameraRelevant = cameraRelevant;
                 }
@@ -3913,8 +4249,7 @@ namespace Aaris.MapReview
                 // Enter abstract-body mode without executing an extra AI or
                 // damage tick, and unregister a stale far bullet receiver.
                 SetSimulationBody(true);
-                if (capsule != null && capsule.enabled)
-                    capsule.enabled = false;
+                SetNativeReceiverEnabled(false);
                 lastCameraRelevant = false;
             }
             // Throttle 90-485m hidden, virtual, receiver-free rivals only.
@@ -3932,7 +4267,7 @@ namespace Aaris.MapReview
             bool dormantVisibleFarVirtual = !dormantOutOfVisualRange &&
                 lastCameraRelevant && virtualBody &&
                 playerDistanceSqr >= DetailedDistance * DetailedDistance &&
-                (visualRoot == null || !visualRoot.activeSelf);
+                (visualRoot == null || !visualRoot.activeSelf) && !virtualMotionActive && !groundWindowVaultActive;
             // One in-range probe checks both distance and camera. Independent
             // repeating clocks previously woke the same body twice in 120ms.
             if (dormantOffscreenVirtual || dormantVisibleFarVirtual)
@@ -3952,13 +4287,22 @@ namespace Aaris.MapReview
             // A camera-entry event may admit a render mesh and hit receiver,
             // but must never advance the independent abstract combat clock.
             bool simulationDue = !farSimulation || now >= nextFarSimulation;
+            float simulationDelta = Mathf.Clamp(now - lastSimulationTime, 0f, .46f);
+            // Physical 90-155m rivals keep the staggered brain/shot clock,
+            // but their real capsule and locomotion advance every frame.
+            // Predict the existing hysteresis transition before the early
+            // presentation return; no remote abstract brain is promoted.
+            bool frameMotion = !farSimulation || cameraRelevant && (virtualBody
+                ? playerDistanceSqr <= PhysicalReturnDistance * PhysicalReturnDistance
+                : playerDistanceSqr < DetailedDistance * DetailedDistance) ||
+                cameraRelevant && virtualBody && groundWindowVaultActive;
             // A denied native model/receiver admission must retry on the
             // presentation clock, not wait for another 350ms combat tick.
             // The independent simulationDue gate below still owns all AI.
             bool presentationRetryDue = cameraRelevant &&
                 now >= nextVisualCheck && now >= staggeredVisualDelay &&
                 (!HasVisibleBody || capsule == null || !capsule.enabled);
-            if (farSimulation && now < nextFarSimulation && !justEnteredCamera &&
+            if (farSimulation && !frameMotion && now < nextFarSimulation && !justEnteredCamera &&
                 !crossedDetailedBand && !presentationRetryDue) return;
             // Near the player use the actual shared floor pickup record.
             // Off-screen guns are not streamed: simulate ONE bounded scavenge
@@ -3999,11 +4343,8 @@ namespace Aaris.MapReview
                     carriedReserve = found.reserveAmmo;
                 }
             }
-            float dt = Mathf.Min(Time.deltaTime, 0.12f);
             if (simulationDue)
             {
-                if (farSimulation)
-                    dt = Mathf.Clamp(now - lastSimulationTime, 0f, 0.46f);
                 lastSimulationTime = now;
                 if (farSimulation)
                 {
@@ -4096,9 +4437,11 @@ namespace Aaris.MapReview
             }
             // Simulation LOD must be independent of camera visibility.
             // Beyond the detailed band, even on-screen 4x targets use abstract movement/combat,
-            // not CharacterController.Move or per-rival physical sight rays.
-            // Retain a stationary capsule ONLY for a camera-visible long-range
-            // physical bullet receiver; outside the view it is unregistered.
+            // without per-rival physical sight rays. A camera-visible moving
+            // proxy keeps native collision with one frame Move; the exact
+            // current-pose query companion is published after movement. The
+            // brain and cover planning keep their independent distant cadence.
+            // Outside the view the native receiver is unregistered.
             // A 10m return margin prevents repeated physics transitions.
             bool shouldVirtualize = playerDistanceSqr >= DetailedDistance * DetailedDistance ||
                 (playerDistanceSqr >= FarSimulationDistance * FarSimulationDistance &&
@@ -4130,17 +4473,28 @@ namespace Aaris.MapReview
                 EnsurePhysicalReceiver();
 #endif
             }
-            if (capsule != null && capsule.enabled != needsPhysicalReceiver)
-                capsule.enabled = needsPhysicalReceiver;
+            if (capsule != null && (capsule.enabled != needsPhysicalReceiver ||
+                hitReceiver != null && hitReceiver.IsActive != needsPhysicalReceiver))
+                SetNativeReceiverEnabled(needsPhysicalReceiver);
             // The one-per-frame native receiver budget may also be denied
             // on camera entry. Do not leave a visible model unhittable
             // until the normal 550ms presentation deadline.
             if (cameraRelevant && needsPhysicalReceiver && capsule == null)
                 nextVisualCheck = Mathf.Min(nextVisualCheck, now + 0.12f);
             RetireUnusedPhysicalReceiver(now, playerDistanceSqr, needsPhysicalReceiver);
-            // Camera-entry presentation cannot spend an extra movement, attack,
-            // loot or virtual-combat tick before its scheduled simulation turn.
-            if (!simulationDue) return;
+            smoothVirtualMotion = virtualBody && cameraRelevant &&
+                farVisualRoot != null && farVisualRoot.activeSelf && !groundWindowVaultActive;
+            if (!smoothVirtualMotion) virtualMotionActive = false;
+            // Camera entry cannot spend an extra abstract-combat turn. An
+            // admitted real capsule consumes only this frame's movement time.
+            if (!simulationDue && smoothVirtualMotion &&
+                (justEnteredCamera || !wasSmoothVirtualMotion || !wasVirtualBody))
+                CarryVisibleVirtualMotion(now);
+            if (!simulationDue && virtualBody &&
+                !(groundWindowVaultActive && cameraRelevant && HasVisibleBody)) return;
+            float dt = ConsumeMovementDelta(now);
+            if (virtualBody && smoothVirtualMotion) dt = simulationDelta;
+            if (dt <= 0f && groundWindowVaultActive) return;
             if (AdvanceGroundWindowVault(now, dt, playerDistanceSqr)) return;
             if (virtualBody)
             {
@@ -4155,7 +4509,7 @@ namespace Aaris.MapReview
             // and post-Move travel remain authoritative native observations.
             Vector3 selfPosition = transform.position;
             Vector3 selfForward = transform.forward;
-            if (now >= nextThink)
+            if (simulationDue && now >= nextThink)
             {
                 nextThink = now + .35f + UnityEngine.Random.Range(0f, .14f);
                 if (owner.MayAttackPlayer(this))
@@ -4220,11 +4574,6 @@ namespace Aaris.MapReview
                     (health.CurrentHealth < 125f || carriedMagazine <= 3) &&
                     owner.TryClaimProactiveCover(now))
                     TrySeekTacticalCover(target.position, now);
-                if (medkits > 0 && !canSee && health.CurrentHealth < 90f)
-                {
-                    medkits--;
-                    health.RestoreHealth(45f);
-                }
             }
             bool hasTarget = target != null && targetHealth != null && !targetHealth.IsDead;
             Vector3 diff = hasTarget ? target.position - selfPosition :
@@ -4234,12 +4583,14 @@ namespace Aaris.MapReview
             Vector3 toward = distance > .01f ? diff / distance : selfForward;
             bool outsideSafeArea = owner.TryZoneRetreatDirection(transform.position,
                 out Vector3 retreatDirection);
-            // Nearby player contact retains combat priority; distant bots
-            // should not ignore a closing circle just to chase the player.
-            bool retreat = outsideSafeArea && (distance > 23f || !canSee);
+            // Survival outranks a visible nearby opponent as soon as the
+            // current boundary or travel-time forecast requires migration.
+            bool retreat = outsideSafeArea;
             bool holdingCover = !retreat && now < coverUntil;
             bool seekingCover = holdingCover &&
                 (coverDestination - selfPosition).sqrMagnitude > 0.36f;
+            bool healing = UpdateSurvivalHealing(now, selfPosition,
+                retreat, hasTarget && canSee, seekingCover);
             Vector3 coverHeading = coverDestination - selfPosition;
             coverHeading.y = 0f;
             Vector3 travelDirection = seekingCover ? coverHeading.normalized :
@@ -4257,16 +4608,17 @@ namespace Aaris.MapReview
             Vector3 desired = steering * moveSpeed;
             if (canSee && !retreat && !seekingCover && carriedGun != null)
                 desired = Vector3.ClampMagnitude(desired, owner.RivalCombatSpeed);
-            if (!retreat && !holdingCover && !canSee &&
+            if (!healing && !retreat && !holdingCover && !canSee &&
                 (target == null || target != recentRivalAttacker || now >= recentRivalAttackerUntil))
                 Patrol(now, selfPosition, ref desired, ref moveSpeed);
             bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
-                retreat || holdingCover || canSee && distance < FireRange * 1.2f,
+                healing || retreat || holdingCover || canSee && distance < FireRange * 1.2f,
                 ref desired, ref moveSpeed, out float routeRemaining);
             if (AdvanceGroundWindowVault(now, dt, playerDistanceSqr)) return;
-            if (!canSee) RecoverBlockedTravel(now, selfPosition, ref desired);
+            if (!healing && (!canSee || retreat || seekingCover))
+                RecoverBlockedTravel(now, selfPosition, ref desired);
             if (now < escapeUntil) followingArchitecture = false;
-            Vector3 displacement = ApplyLocomotion(desired, selfPosition,
+            Vector3 displacement = healing ? Vector3.zero : ApplyLocomotion(desired, selfPosition,
                 Mathf.Abs(moveSpeed), now, dt);
             if (followingArchitecture && desired.sqrMagnitude > .000001f)
                 displacement = desired.normalized * Mathf.Min(displacement.magnitude, routeRemaining);
@@ -4303,11 +4655,17 @@ namespace Aaris.MapReview
             if (facing.sqrMagnitude > .01f)
                 transform.rotation = Quaternion.Slerp(transform.rotation,
                     Quaternion.LookRotation(facing), 1f - Mathf.Exp(-5f * dt));
-            verticalSpeed = capsule.isGrounded ? -1.5f :
+            // Enough downward contact velocity for a normal downhill sprint;
+            // CharacterController resolves the floor, with no Transform snap
+            // or second horizontal displacement on slopes.
+            verticalSpeed = capsule.isGrounded
+                ? -Mathf.Min(7f, 1.5f + horizontalVelocity.magnitude) :
                 Mathf.Max(-24f, verticalSpeed - 19.6f * dt);
             Vector3 beforeMove = transform.position;
             CollisionFlags hit = capsule.Move(displacement +
                 Vector3.up * (verticalSpeed * dt));
+            if (!IsAlive) return;
+            if (hitReceiver != null) hitReceiver.Publish();
             // Snapshot the authoritative post-collision pose ONCE for spatial
             // registration, animation travel and real firing admission.
             Vector3 afterMove = transform.position;
@@ -4351,7 +4709,7 @@ namespace Aaris.MapReview
             // should refill while sheltered, not wait until an opponent steps
             // into a clear firing lane. nextAttack is the existing reload
             // cooldown, so this cannot refill repeatedly on consecutive frames.
-            if (carriedGun != null && carriedMagazine == 0 && now >= nextAttack)
+            if (!healing && carriedGun != null && carriedMagazine == 0 && now >= nextAttack)
             {
                 if (carriedReserve <= 0)
                 {
@@ -4366,6 +4724,7 @@ namespace Aaris.MapReview
                     carriedMagazine = refill;
                     carriedReserve -= refill;
                     nextAttack = now + carriedGun.reloadSeconds;
+                    reloadUntil = nextAttack;
                 }
             }
 
@@ -4375,7 +4734,7 @@ namespace Aaris.MapReview
             // facing for shot admission; the pre-move distance and 'toward'
             // remain appropriate only for steering. Keep the original
             // two-attacker, cooldown, LOS and muzzle obstruction checks.
-            if (hasTarget && canSee &&
+            if (simulationDue && !healing && hasTarget && canSee &&
                 (carriedGun == null || settledForShot) &&
                 IsPostMoveShotInRangeAndFacing(afterMove, transform.forward,
                     target.position, FireRange) &&
@@ -4473,13 +4832,6 @@ namespace Aaris.MapReview
                 }
                 targetCapsule = null;
                 cachedTargetCapsuleOwner = null;
-                // Preserve the existing single-use medkit behavior without
-                // any distant animation, physics query or audio source.
-                if (medkits > 0 && health.CurrentHealth < 90f)
-                {
-                    medkits--;
-                    health.RestoreHealth(45f);
-                }
             }
             bool hasTarget = target != null && targetHealth != null &&
                 !targetHealth.IsDead && target != playerTarget;
@@ -4497,24 +4849,48 @@ namespace Aaris.MapReview
             if (flanking)
                 direction = Quaternion.Euler(0f, avoidanceHandedness * 70f, 0f) * toward;
             bool clearEngagement = hasTarget && !flanking && distance <= SightRange;
+            // The virtual brain uses the same quiet/channel clocks. A nearby
+            // enemy is conservatively unsafe without extra distant PhysX rays.
+            bool healing = UpdateSurvivalHealing(now, selfPosition,
+                retreat, hasTarget && distance <= SightRange, false);
             ObserveOpponent(clearEngagement ? target : null, now);
             bool aimingHold = HoldToAim(now, distance, clearEngagement, retreat, false);
             float speed = aimingHold ? 0f : TacticalAdvanceSpeed(distance, clearEngagement, retreat, false);
             Vector3 beforeVirtualMove = selfPosition;
+            Vector3 measuredTravel = virtualTravelSinceThink;
+            virtualTravelSinceThink = Vector3.zero;
+            virtualMotionActive = false;
             Vector3 desired = direction * speed;
-            if (!clearEngagement && !flanking && !retreat)
+            if (!healing && !clearEngagement && !flanking && !retreat)
                 Patrol(now, selfPosition, ref desired, ref speed);
             bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
-                retreat || clearEngagement && distance < FireRange * 1.2f,
+                healing || retreat || clearEngagement && distance < FireRange * 1.2f,
                 ref desired, ref speed, out float routeRemaining);
             if (AdvanceGroundWindowVault(now, dt, (playerPosition - selfPosition).sqrMagnitude)) return;
-            if (!clearEngagement) RecoverBlockedTravel(now, selfPosition, ref desired);
+            if (!healing && (!clearEngagement || retreat))
+                RecoverBlockedTravel(now, selfPosition, ref desired);
             if (now < escapeUntil) followingArchitecture = false;
-            Vector3 movement = ApplyLocomotion(desired, selfPosition,
-                Mathf.Abs(speed), now, dt);
+            // The visible segment spends FUTURE time at ordinary speed. It
+            // must not spend the previous .35s again after frames already moved.
+            float movementSeconds = smoothVirtualMotion
+                ? Mathf.Clamp(nextFarSimulation - now, .02f, FarSimulationInterval) : dt;
+            Vector3 movement = healing ? Vector3.zero : ApplyLocomotion(desired, selfPosition,
+                Mathf.Abs(speed), now, movementSeconds);
+            if (smoothVirtualMotion)
+            {
+                // At 10/15fps a .35s deadline falls between rendered frames.
+                // Preserve ordinary metres/second on that last partial frame
+                // with one prechecked .12s of lookahead. The brain deadline,
+                // acceleration interval and per-frame time cap are unchanged.
+                float checkedSeconds = movementSeconds + .12f;
+                movement *= checkedSeconds / Mathf.Max(.001f, movementSeconds);
+                movementSeconds = checkedSeconds;
+            }
             if (followingArchitecture && desired.sqrMagnitude > .000001f)
                 movement = desired.normalized * Mathf.Min(movement.magnitude, routeRemaining);
             bool moved = false;
+            if (smoothVirtualMotion && virtualMotionPath == null)
+                virtualMotionPath = new Vector3[27]; // One bounded allocation on first visible motion.
             if (movement.sqrMagnitude > 0.000001f)
             {
                 for (int attempt = 0; attempt < 3; attempt++)
@@ -4528,14 +4904,34 @@ namespace Aaris.MapReview
                     // This actor moves by Transform, not CharacterController.
                     // Live cover must participate too: a large wall may remain
                     // active near the player while this rival is virtual.
-                    if (!owner.TryVirtualSupportedMove(selfPosition, step, out Vector3 next)) continue;
-                    transform.position = next;
-                    owner.TrackRivalPosition(spatialSlot, this, next);
+                    int checkedPoints = 0;
+                    Vector3 next;
+                    bool clearStep = smoothVirtualMotion
+                        ? owner.TryVirtualMotionPath(selfPosition, step, virtualMotionPath, out checkedPoints, out next)
+                        : owner.TryVirtualSupportedMove(selfPosition, step, out next);
+                    if (!clearStep) continue;
                     Vector3 facing = clearEngagement && !retreat ? toward : step;
-                    transform.rotation = Quaternion.Slerp(transform.rotation,
-                        Quaternion.LookRotation(facing), 1f - Mathf.Exp(-5f * dt));
-                    horizontalVelocity = dt > 0f ? step / dt : Vector3.zero;
-                    selfPosition = next;
+                    if (smoothVirtualMotion)
+                    {
+                        virtualMotionPoint = 1;
+                        virtualMotionPointCount = checkedPoints;
+                        virtualMotionFacing = facing;
+                        virtualMotionUsesTravelFacing = !clearEngagement || retreat;
+                        virtualMotionSpeed = step.magnitude / Mathf.Max(.001f, movementSeconds);
+                        virtualMotionActive = true;
+                        // Wake only a camera-visible moving proxy. Standing
+                        // and all hidden virtual actors retain central sleep.
+                        SetCentralDormancy(false);
+                    }
+                    else
+                    {
+                        transform.position = next;
+                        owner.TrackRivalPosition(spatialSlot, this, next);
+                        transform.rotation = Quaternion.Slerp(transform.rotation,
+                            Quaternion.LookRotation(facing), 1f - Mathf.Exp(-5f * dt));
+                        selfPosition = next;
+                    }
+                    horizontalVelocity = movementSeconds > 0f ? step / movementSeconds : Vector3.zero;
                     moved = true;
                     break;
                 }
@@ -4544,10 +4940,12 @@ namespace Aaris.MapReview
             if (!moved && clearEngagement && toward.sqrMagnitude > .001f)
                 transform.rotation = Quaternion.Slerp(transform.rotation,
                     Quaternion.LookRotation(toward), 1f - Mathf.Exp(-5f * dt));
+            if (hitReceiver != null) hitReceiver.Publish();
             owner.ClearRivalContact(spatialSlot);
-            bool settledForShot = UpdateFireSettling(now, selfPosition - beforeVirtualMove, dt,
+            bool settledForShot = UpdateFireSettling(now,
+                smoothVirtualMotion ? measuredTravel : selfPosition - beforeVirtualMove, dt,
                 clearEngagement && !retreat);
-            if (carriedGun != null && carriedMagazine == 0 && now >= nextAttack)
+            if (!healing && carriedGun != null && carriedMagazine == 0 && now >= nextAttack)
             {
                 if (carriedReserve > 0)
                 {
@@ -4555,6 +4953,7 @@ namespace Aaris.MapReview
                     carriedMagazine = refill;
                     carriedReserve -= refill;
                     nextAttack = now + carriedGun.reloadSeconds;
+                    reloadUntil = nextAttack;
                 }
                 else
                 {
@@ -4570,7 +4969,8 @@ namespace Aaris.MapReview
             // AFTER the bot retreated outside gun range (or 2.25m melee reach), or
             // deny one after approaching into range. Recheck against the
             // updated selfPosition without another native Transform read.
-            if (!hasTarget || now < nextAttack || (carriedGun != null && !settledForShot)) return;
+            if (healing || retreat || !hasTarget || now < nextAttack ||
+                (carriedGun != null && !settledForShot)) return;
             float shotDistanceSqr =
                 HorizontalShotDistanceSquared(selfPosition, targetPosition);
             float shotReach = FireRange;
@@ -4824,6 +5224,8 @@ namespace Aaris.MapReview
         private void OnDamaged(AarisOfflineHealth victim, float loss, GameObject attacker)
         {
             if (victim == null || loss <= 0f) return;
+            healingUntil = 0f;
+            lastThreatAt = Time.time;
             if (victim.IsDead || attacker == null || attacker == gameObject) return;
             // Damage callbacks only arrive on real HP loss. Prefer a recent
             // living rival aggressor over a random nearby rival for four seconds.
@@ -4892,7 +5294,7 @@ namespace Aaris.MapReview
             {
                 Collider obstacle = candidates[i];
                 if (obstacle == null || obstacle is TerrainCollider ||
-                    obstacle is CharacterController ||
+                    obstacle is CharacterController || AarisRivalHitReceiver.IsQueryReceiver(obstacle) ||
                     obstacle.transform.IsChildOf(selfTransform)) continue;
                 Bounds bounds = obstacle.bounds;
                 if (bounds.size.y < .9f || bounds.size.y > 18f) continue;
@@ -4918,8 +5320,11 @@ namespace Aaris.MapReview
                 coverDestination = candidate;
             }
             if (best < float.PositiveInfinity)
-                coverUntil = now + Mathf.Max(2f, carriedGun != null &&
-                    carriedMagazine <= 3 ? carriedGun.reloadSeconds + 0.35f : 2f);
+                coverUntil = now + Mathf.Max(
+                    medkits > 0 && health.CurrentHealth < health.MaximumHealth * .5f
+                        ? HealQuietSeconds + MedkitUseSeconds + .75f : 2f,
+                    carriedGun != null && carriedMagazine <= 3
+                        ? carriedGun.reloadSeconds + .35f : 2f);
         }
 
         internal void TakeZoneDamage(float amount)
@@ -4932,7 +5337,7 @@ namespace Aaris.MapReview
             if (deathHandled || defeated == null || !defeated.IsDead) return;
             deathHandled = true;
             if (groundWindowVaultActive) FinishGroundWindowVault(Time.unscaledTime);
-            if (capsule != null) capsule.enabled = false;
+            SetNativeReceiverEnabled(false);
             if (owner != null)
             {
                 owner.RemoveRival(this);
@@ -4954,6 +5359,7 @@ namespace Aaris.MapReview
         private void OnDestroy()
         {
             if (groundWindowVaultActive) FinishGroundWindowVault(Time.unscaledTime);
+            if (hitReceiver != null) { hitReceiver.Dispose(); hitReceiver = null; }
             if (owner != null) owner.RemoveRival(this);
             if (health != null)
             {

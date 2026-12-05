@@ -18,12 +18,14 @@ class GlooPreviewPoseBudget(unittest.TestCase):
             self.assertIn(token, S)
         self.assertLess(body.index("if (previewPoseCached &&"),
                         body.index("CompleteRayHits(cameraPosition,"))
-    def test_existing_original_collision_and_visuals_remain(self):
+    def test_collision_and_visuals_remain_with_full_footprint_support(self):
         body = part("private void UpdatePlacement()", "private float FindOpenDistance(")
         for token in ("FindOpenDistance(player, ahead, desired)",
                       "TryFindSupport(proposedPoint, player.y, out float centerY)",
-                      "TryFindSupport(proposedPoint - edge, player.y, out float leftY)",
-                      "TryFindSupport(proposedPoint + edge, player.y, out float rightY)",
+                      "TryFindFootprintSupport(player.y, centerY, out float bottom, out float top)",
+                      "for (int corner = 0; corner < 4; corner++)",
+                      "center.z + ((corner & 2) == 0 ? -half.z : half.z)",
+                      "if (top - bottom > MaximumSupportStep) return false;",
                       "placementValid = HasCoverClearance(top);",
                       "ghost.transform.SetPositionAndRotation(proposedPoint, proposedRotation);",
                       "ghostTintValid != placementValid", "forwardHits, out cameraHitResults"):

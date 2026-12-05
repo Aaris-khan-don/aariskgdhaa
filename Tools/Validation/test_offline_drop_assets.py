@@ -110,8 +110,27 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("internal bool TryZoneRetreatDirection(", br)
         self.assertIn("float safe = Mathf.Max(6f, radius - 12f);", br)
         self.assertIn("owner.TryZoneRetreatDirection(transform.position,", rival)
-        self.assertIn("bool retreat = outsideSafeArea && (distance > 23f || !canSee);",
-                      rival)
+        # A nearby visible opponent cannot cancel mandatory zone migration.
+        # Cover also yields before the retreat direction reaches locomotion.
+        self.assertIn("bool retreat = outsideSafeArea;", rival)
+        self.assertIn("bool holdingCover = !retreat && now < coverUntil;", rival)
+        zone = br.split("internal bool TryZoneRetreatDirection(", 1)[1].split(
+            "private bool Outside(", 1)[0]
+        current_zone, forecast = zone.split("if (started && zonePlanReady)", 1)
+        self.assertIn("if (inward.sqrMagnitude > safe * safe)", current_zone)
+        self.assertIn("direction = new Vector3(inward.x, 0f, inward.y).normalized;", current_zone)
+        self.assertIn("return true;", current_zone)
+        self.assertIn("zonePlanReady = true;", begin)
+        # Forecast only initialized, uncompleted circles, using ordinary
+        # travel speed with a finite detour margin and a bounded stage loop.
+        self.assertIn("for (int stage = 0; stage < CloseEnds.Length; stage++)", forecast)
+        self.assertIn("if (elapsed >= CloseEnds[stage]) continue;", forecast)
+        self.assertIn("centers[stage + 1]", forecast)
+        self.assertIn("float nextSafe = Mathf.Max(6f, ZoneRadii[stage + 1] - 18f);", forecast)
+        self.assertIn("float travel = Mathf.Max(0f, nextInward.magnitude - nextSafe);", forecast)
+        self.assertIn("float needed = travel / Mathf.Max(1f, RivalJogSpeed) + 12f;", forecast)
+        self.assertIn("if (travel > .1f && CloseEnds[stage] - elapsed <= needed)", forecast)
+        self.assertIn("break;", forecast)
         self.assertIn("Vector3 travelDirection = seekingCover ? coverHeading.normalized :", rival)
         self.assertIn("retreat ? retreatDirection : toward;", rival)
         self.assertIn("if (canSee && !retreat && !seekingCover && carriedGun != null)", rival)
@@ -177,15 +196,49 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("""statusText.Append("RIVALS ").Append(count).Append('/').Append(RivalCount)""", br)
         self.assertLess(br.index("shownStatus.Value.Equals(snapshot)"), br.index("statusText.Clear()"))
 
-        # 10/15/20/30/60/90/120 FPS: a steady 2.85 m/s pursuit no longer
-        # loses half its elapsed time at a 10 Hz phone frame rate.
-        self.assertIn("float dt = Mathf.Min(Time.deltaTime, 0.12f);", br)
+        # Movement consumes its own clock, independently of staggered AI.
+        # A rendered physical step is bounded by fresh frame time even if
+        # the last brain turn was 350ms ago; duplicate timestamps spend zero.
+        clock = br.split("internal static float MovementDelta(", 1)[1].split(
+            "private float ConsumeMovementDelta(", 1)[0]
+        self.assertIn("float elapsed = Mathf.Max(0f, now - previous);", clock)
+        self.assertIn("Mathf.Min(elapsed, abstractBody ? 0.46f :", clock)
+        self.assertIn("Mathf.Clamp(frameDelta, 0f, 0.12f)", clock)
+        consume = br.split("private float ConsumeMovementDelta(", 1)[1].split(
+            "private void CarryVisibleVirtualMotion(", 1)[0]
+        self.assertIn("MovementDelta(now, lastMovementTime, Time.deltaTime, virtualBody)", consume)
+        self.assertLess(consume.index("MovementDelta("), consume.index("lastMovementTime = now;"))
+        self.assertIn("float dt = ConsumeMovementDelta(now);", br)
+        visible = br.split("private void AdvanceVisibleVirtualMotion(", 1)[1].split(
+            "#if UNITY_ANDROID", 1)[0]
+        self.assertIn("MovementDelta(now, lastMovementTime, Time.deltaTime, false)", visible)
+        self.assertIn("lastMovementTime = now;", visible)
         self.assertIn("capsule.Move(displacement +", br)
         self.assertNotIn("float dt = Mathf.Min(Time.deltaTime, 0.05f);", br)
+
+        def movement_delta(now, previous, frame_delta, abstract=False):
+            return min(max(0., now - previous),
+                       .46 if abstract else min(.12, max(0., frame_delta)))
+
+        for now, previous, frame, abstract, expected in (
+            (1., 1., 1. / 60, False, 0.),
+            (1., 2., 1. / 60, False, 0.),
+            (1., .65, 1. / 60, False, 1. / 60),
+            (5., 0., 5., False, .12),
+            (5., 0., 5., True, .46),
+            (1., .65, -.1, False, 0.),
+        ):
+            self.assertAlmostEqual(movement_delta(now, previous, frame, abstract), expected)
+        # Normal 10–120Hz frame motion retains the full authored pace.
         for fps in (10, 15, 20, 30, 60, 90, 120):
             seconds = 5
-            sim_distance = sum(2.85 * min(1.0 / fps, .12)
-                               for _ in range(fps * seconds))
+            sim_distance = 0.
+            previous = 0.
+            for frame in range(1, fps * seconds + 1):
+                now = frame / fps
+                sim_distance += 2.85 * movement_delta(now, previous, 1. / fps)
+                previous = now
+                self.assertEqual(movement_delta(now, previous, 1. / fps), 0.)
             self.assertAlmostEqual(sim_distance, 2.85 * seconds, places=5)
 
     def test_zero_rival_spawn_retry_is_bounded_and_recoverable(self):
@@ -1207,7 +1260,23 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("Physics.RaycastNonAlloc(ray, medicalSightHits", script)
         self.assertIn("healing = true;", script)
         self.assertIn("healEnd = Time.time + 3f;", script)
-        self.assertIn("new Vector2(velocity.x, velocity.z).sqrMagnitude > 0.04f", script)
+        # Preserve the original squared XZ threshold, and cancel a blocked
+        # movement/jump intent even before the capsule has displaced.
+        conflict = script.split("private bool HasHealingConflict()", 1)[1].split(
+            "private void StopHealing()", 1)[0]
+        self.assertIn("velocity.x * velocity.x + velocity.z * velocity.z > 0.04f ||", conflict)
+        self.assertIn("motor.HasLocomotionIntent || motor.IsInAir", conflict)
+        start = script.split("private void StartHealing()", 1)[1].split(
+            "internal void CancelHealingForAction()", 1)[0]
+        update = script.split("private void UpdateHealing()", 1)[1].split(
+            "private void RefreshSupplyCue(", 1)[0]
+        self.assertIn("HasHealingConflict()", start)
+        self.assertIn("HasHealingConflict()", update)
+        self.assertLess(update.index("HasHealingConflict()"), update.index("medicalHealth.RestoreHealth(medicalHealing);"))
+        motor = (SCRIPTS / "AarisThirdPersonPlayer.cs").read_text("utf-8")
+        intent = motor.split("internal bool HasLocomotionIntent =>", 1)[1].split(";", 1)[0]
+        self.assertIn("running || moveInput.sqrMagnitude > 0.04f", intent)
+        self.assertIn("jumpButtonHeld || Time.unscaledTime <= jumpUntil", intent)
         self.assertIn("medicalHealth.RestoreHealth(medicalHealing);", script)
         geometry = (SCRIPTS / "AarisSupplyGeometry.cs").read_text("utf-8")
         self.assertIn("AarisSupplyGeometry.Create(", script)

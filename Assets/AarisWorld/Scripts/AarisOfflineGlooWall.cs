@@ -28,6 +28,7 @@ namespace Aaris.MapReview
         private readonly RaycastHit[] crowdedRayHits = new RaycastHit[128];
         private readonly Collider[] overlaps = new Collider[48];
         private AarisThirdPersonPlayer motor;
+        private AarisOfflineTacticalHUD tacticalHud;
         private CharacterController playerCapsule;
         private AarisOfflineDrop drop;
         private AarisVehicleSession vehicle;
@@ -50,6 +51,8 @@ namespace Aaris.MapReview
         private bool previewPoseCached;
         private float nextPreviewPhysicsRefresh;
         private Vector3 previewPlayerPosition, previewCameraPosition, previewLook;
+
+        internal void BindTacticalHud(AarisOfflineTacticalHUD hud) => tacticalHud = hud;
 
         public int Count => carriedWalls;
         internal bool CanReceiveWall => carriedWalls < MaximumCarriedWalls;
@@ -80,6 +83,7 @@ namespace Aaris.MapReview
         private void Awake()
         {
             motor = GetComponent<AarisThirdPersonPlayer>();
+            tacticalHud = GetComponent<AarisOfflineTacticalHUD>();
             playerCapsule = GetComponent<CharacterController>();
             drop = GetComponent<AarisOfflineDrop>();
             vehicle = GetComponent<AarisVehicleSession>();
@@ -136,6 +140,7 @@ namespace Aaris.MapReview
             // Gameplay controls do not wait for optional async art. Even on
             // the first eligible frame the blue/red hologram remains visible.
             EnsureGhostCreated();
+            if (tacticalHud != null) tacticalHud.CancelHealingForAction();
             aiming = true;
             placementValid = false;
             previewPoseCached = false;
@@ -244,6 +249,7 @@ namespace Aaris.MapReview
                 {
                     RaycastHit hit = cameraHitResults[i];
                     if (hit.collider == null ||
+                        AarisRivalHitReceiver.IsActiveSourceCollider(hit.collider) ||
                         hit.collider.transform.IsChildOf(transform) ||
                         hit.collider.GetComponentInParent<AarisGlooWallHealth>() != null ||
                         hit.normal.y < MinimumSupportNormal) continue;
@@ -272,19 +278,11 @@ namespace Aaris.MapReview
             if (TryFindSupport(proposedPoint, player.y, out float centerY))
             {
                 proposedPoint.y = centerY;
-                Vector3 edge = proposedRotation * Vector3.right *
-                    (AarisGlooWallVisuals.CoverSize.x * 0.45f);
                 if (distance >= minimumDistance &&
-                    TryFindSupport(proposedPoint - edge, player.y, out float leftY) &&
-                    TryFindSupport(proposedPoint + edge, player.y, out float rightY))
+                    TryFindFootprintSupport(player.y, centerY, out float bottom, out float top))
                 {
-                    float bottom = Mathf.Min(centerY, Mathf.Min(leftY, rightY));
-                    float top = Mathf.Max(centerY, Mathf.Max(leftY, rightY));
-                    if (top - bottom <= MaximumSupportStep)
-                    {
-                        proposedPoint.y = bottom;
-                        placementValid = HasCoverClearance(top);
-                    }
+                    proposedPoint.y = bottom;
+                    placementValid = HasCoverClearance(top);
                 }
             }
 
@@ -303,6 +301,28 @@ namespace Aaris.MapReview
             if (!ghost.activeSelf) ghost.SetActive(true);
         }
 
+        private bool TryFindFootprintSupport(float playerY, float centerY,
+            out float bottom, out float top)
+        {
+            bottom = top = centerY;
+            Vector3 half = AarisGlooWallVisuals.CoverSize * 0.5f;
+            Vector3 center = AarisGlooWallVisuals.CoverCenter;
+            // Width-only samples accepted a narrow ledge below the middle of
+            // the wall while its front/back hung in space. Check the actual
+            // collider footprint, reusing the existing buffers and preview cache.
+            for (int corner = 0; corner < 4; corner++)
+            {
+                Vector3 local = new Vector3((corner & 1) == 0 ? -half.x : half.x,
+                    0f, center.z + ((corner & 2) == 0 ? -half.z : half.z));
+                if (!TryFindSupport(proposedPoint + proposedRotation * local, playerY,
+                    out float height)) return false;
+                bottom = Mathf.Min(bottom, height);
+                top = Mathf.Max(top, height);
+                if (top - bottom > MaximumSupportStep) return false;
+            }
+            return true;
+        }
+
         private float FindOpenDistance(Vector3 player, Vector3 ahead, float desired)
         {
             RaycastHit[] blockerHits;
@@ -313,6 +333,7 @@ namespace Aaris.MapReview
             {
                 RaycastHit hit = blockerHits[i];
                 if (hit.collider == null || hit.collider.transform.IsChildOf(transform) ||
+                    AarisRivalHitReceiver.IsActiveSourceCollider(hit.collider) ||
                     hit.collider is TerrainCollider || hit.normal.y >= MinimumSupportNormal) continue;
                 nearest = Mathf.Min(nearest, hit.distance - 0.65f);
             }
@@ -377,6 +398,7 @@ namespace Aaris.MapReview
             {
                 Collider other = nearby[i];
                 if (other != null && !other.transform.IsChildOf(transform) &&
+                    !AarisRivalHitReceiver.IsActiveSourceCollider(other) &&
                     !(other is TerrainCollider)) return false;
             }
             return true;

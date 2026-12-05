@@ -66,11 +66,17 @@ class StoppedRolloverExitTests(unittest.TestCase):
         self.assertIn("Physics.RaycastNonAlloc", EXIT)
         self.assertIn("Physics.OverlapCapsuleNonAlloc", EXIT)
         self.assertIn("HasPotentialInactiveObstacle", EXIT)
-        self.assertIn("HasClearVehicleAccess", EXIT)
+        self.assertIn("HasClearVehicleExit", EXIT)
         self.assertIn("hit.normal.y < .707f", EXIT)
         self.assertIn("Mathf.Abs(hit.point.y - (option.y - .71f)) > 1.5f", EXIT)
         self.assertIn("if (!safe) continue;", EXIT)
-        self.assertIn("position = support + Vector3.up * .08f;", EXIT)
+        self.assertIn("TryVehicleFloor(t, out float vehicleFloorY", EXIT)
+        self.assertIn("Vector3.Scale(capsule.center, scale)", EXIT)
+        self.assertIn("position = capsuleCenter - centerOffset;", EXIT)
+        route = SESSION[SESSION.index("private bool HasClearVehicleExit("):
+                        SESSION.index("private void SetFootHudVisible(")]
+        self.assertIn("Physics.CapsuleCastNonAlloc", route)
+        self.assertIn("Physics.CapsuleCastAll", route)
         # Relaxed exit calculation lives only behind explicit EXIT, not Update/LateUpdate.
         update = SESSION[SESSION.index("private void Update()"):
                          SESSION.index("private bool TryFindExit(")]

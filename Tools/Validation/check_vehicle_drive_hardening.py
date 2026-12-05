@@ -42,11 +42,12 @@ def test():
     assert "if (d >= best || !record.visible.IsSafeToExit) continue;" in nearest
     assert nearest.index("!record.visible.IsSafeToExit") < nearest.index("nearest = record.visible;")
 
-    # Entry and exit share a complete, ownership-filtered obstruction query.
+    # Entry retains its complete, ownership-filtered access ray. Exit uses
+    # the full scaled capsule route checked separately below.
     entry = session.split("private bool TryEnter()", 1)[1].split(
         "private bool HasClearVehicleAccess(", 1)[0]
     access = session.split("private bool HasClearVehicleAccess(", 1)[1].split(
-        "private void SetFootHudVisible(", 1)[0]
+        "private bool HasClearVehicleExit(", 1)[0]
     assert entry.index("HasClearVehicleAccess(eye, target, nearbyCar.transform)") < (
         entry.index("if (!nearbyCar.TryTakeDriver(this))"))
     assert access.index("Physics.RaycastNonAlloc(") < access.index(
@@ -72,13 +73,69 @@ def test():
     assert "occupiedColliders = Physics.OverlapCapsule(bottom, top, r," in exit_path
     assert "overlaps = occupiedColliders.Length;" in exit_path
     assert "var obstacle = occupiedColliders[i];" in exit_path
-    # A wall between the car and a clear landing is still a blocked exit.
-    route = "if (!HasClearVehicleAccess(t.position + Vector3.up * .35f,"
+    # A clear destination is insufficient: sweep its entire verified capsule
+    # back toward the seat, including low walls, beams and door jambs.
+    route = "if (!HasClearVehicleExit(routeStart, capsuleCenter, height, r, t)) continue;"
     assert route in exit_path
-    assert "support + Vector3.up * .85f, t)) continue;" in exit_path
     assert exit_path.index("nearbyColliders.RefreshNow();") < exit_path.index("Physics.RaycastNonAlloc(")
     assert exit_path.index("if (!safe) continue;") < exit_path.index(route) < (
-        exit_path.index("position = support + Vector3.up * .08f;"))
+        exit_path.index("position = capsuleCenter - centerOffset;"))
+    geometry = " ".join(exit_path.split())
+    for token in (
+        "Vector3 scale = transform.lossyScale;",
+        "scale = new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));",
+        "float r = Mathf.Max(.12f, capsule.radius - capsule.skinWidth) * Mathf.Max(scale.x, scale.z);",
+        "float height = Mathf.Max(r * 2f, capsule.height * scale.y);",
+        "Vector3 bottom = support + Vector3.up * (r + clearance);",
+        "Vector3 top = support + Vector3.up * (height - r + clearance);",
+        "Vector3 routeStart = t.position;",
+        "routeStart.y = (hasVehicleFloor ? vehicleFloorY : support.y) + height * .5f + clearance;",
+        "Quaternion exitRotation = Quaternion.Euler(0f, t.eulerAngles.y, 0f);",
+        "Vector3 centerOffset = exitRotation * Vector3.Scale(capsule.center, scale);",
+    ):
+        assert token in geometry, token
+    assert "hasVehicleFloor = TryVehicleFloor(t," in exit_path
+    assert "Mathf.Min(supportNormalY, vehicleFloorNormalY)" in exit_path
+    assert "r * (1f / Mathf.Max(.707f, minimumNormalY) - 1f)" in exit_path
+    assert "hit.normal.y < .707f || hit.point.y < seaLevel + .35f" in exit_path
+    assert "Mathf.Abs(hit.point.y - (option.y - .71f)) > 1.5f" in exit_path
+    assert "if (floor == null) continue;" in exit_path
+    assert exit_path.rstrip().endswith("return false;\n        }")
+    route_query = session.split("private bool HasClearVehicleExit(", 1)[1].split(
+        "private void SetFootHudVisible(", 1)[0]
+    for token in (
+        "Vector3 delta = startCenter - endCenter;",
+        "float halfSegment = Mathf.Max(0f, height * .5f - radius);",
+        "Vector3 bottom = endCenter - Vector3.up * halfSegment;",
+        "Vector3 top = endCenter + Vector3.up * halfSegment;",
+        "Vector3 direction = delta / distance;",
+        "Physics.CapsuleCastNonAlloc(bottom, top, radius,",
+        "RaycastHit[] hits = vehicleExitHits;",
+        "hits = Physics.CapsuleCastAll(bottom, top, radius, direction,",
+        "count = hits.Length;",
+        "obstacle.transform.IsChildOf(transform)",
+        "obstacle.transform.IsChildOf(vehicle)",
+    ):
+        assert token in route_query, token
+    assert route_query.index("Physics.CapsuleCastNonAlloc(") < route_query.index(
+        "if (count >= vehicleExitHits.Length)") < route_query.index("Physics.CapsuleCastAll(")
+    assert route_query.index("count = hits.Length;") < route_query.index("for (int i = 0; i < count; i++)")
+    assert "return false;" in route_query.split("for (int i = 0; i < count; i++)", 1)[1]
+    seat_support = session.split("private bool TryVehicleFloor(", 1)[1].split(
+        "private bool TryFindExit(", 1)[0]
+    assert seat_support.index("Physics.RaycastNonAlloc(") < seat_support.index(
+        "if (count >= exitGround.Length)") < seat_support.index("Physics.RaycastAll(")
+    for token in ("Physics.RaycastNonAlloc(ray, exitGround, 4f,",
+                  "hits = Physics.RaycastAll(ray, 4f,", "count = hits.Length;",
+                  "hit.collider.transform.IsChildOf(vehicle)",
+                  "hit.collider.transform.IsChildOf(transform)", "hit.normal.y < .707f",
+                  "hit.distance >= nearest", "floorY = hit.point.y;",
+                  "return nearest < float.PositiveInfinity;"):
+        assert token in seat_support, token
+    exit_commit = session.split("private bool TryExit()", 1)[1].split(
+        "private void FollowCarCamera()", 1)[0]
+    assert exit_commit.index("!TryFindExit(out Vector3 safeExit)) return false;") < (
+        exit_commit.index("previous.ReleaseDriver(this);"))
     # Authored house collider streaming disables distant walls. A sudden
     # exit before its next refresh must still reject a location inside one.
     # The cached world AABB is conservative until the real collider streams

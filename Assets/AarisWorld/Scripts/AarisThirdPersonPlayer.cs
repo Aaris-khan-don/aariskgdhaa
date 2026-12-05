@@ -189,6 +189,10 @@ namespace Aaris.MapReview
             if (rightLeg != null) rightLeg.localRotation = rightLegRest;
         }
         public bool IsAutoSprinting => running;
+        // Healing must observe the sampled intent even when a wall prevents
+        // displacement, or before the first sprint/jump Move resolves.
+        internal bool HasLocomotionIntent => running || moveInput.sqrMagnitude > 0.04f ||
+            jumpButtonHeld || Time.unscaledTime <= jumpUntil;
 
         public void CancelAutoSprint() => running = false;
 

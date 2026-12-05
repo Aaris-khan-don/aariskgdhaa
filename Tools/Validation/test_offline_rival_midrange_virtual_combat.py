@@ -44,7 +44,11 @@ class MidrangeVirtualCombat(unittest.TestCase):
         self.assertTrue(virtual(300., True))
         self.assertIn("bool shouldVirtualize =", UPDATE)
         self.assertIn("bool shouldRestorePhysics =", UPDATE)
-        self.assertIn("if (!simulationDue) return;", UPDATE)
+        # Only a real admitted capsule gets per-frame movement; abstract
+        # damage/loot still wait for the independent far simulation clock.
+        self.assertIn("if (!simulationDue && virtualBody &&\n                !(groundWindowVaultActive && cameraRelevant && HasVisibleBody)) return;", UPDATE)
+        self.assertIn("float dt = ConsumeMovementDelta(now);", UPDATE)
+        self.assertIn("if (simulationDue && now >= nextThink)", UPDATE)
         self.assertIn("bool needsPhysicalReceiver = !virtualBody ||", UPDATE)
 
     def test_abstract_damage_respects_physical_mode_and_cover_independently_of_camera(self):

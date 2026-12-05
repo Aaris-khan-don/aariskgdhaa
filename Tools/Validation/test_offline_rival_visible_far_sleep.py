@@ -1,4 +1,4 @@
-"""100 visible-far bots: native Update sleeps; rendering, hits and fights remain."""
+"""Stationary/hidden far bots sleep; visible motion preserves the far AI clock."""
 import unittest
 from pathlib import Path
 
@@ -15,17 +15,52 @@ class VisibleFarCentralSleepTests(unittest.TestCase):
         for token in ("!dormantOutOfVisualRange", "lastCameraRelevant",
                       "virtualBody", "playerDistanceSqr >= DetailedDistance * DetailedDistance",
                       "visualRoot == null || !visualRoot.activeSelf",
+                      "!virtualMotionActive",
                       "nextDormantProximityProbe = nextCameraProbe;"):
             self.assertIn(token, eligible)
         self.assertIn("dormantVisibleFarVirtual);", u)
         # Changing the update dispatcher must never remove the stationary
         # player-bullet hit receiver or turn far combat into per-frame physics.
         self.assertIn("cameraRelevant && HasVisibleBody &&", u)
-        self.assertIn("capsule.enabled = needsPhysicalReceiver;", u)
+        self.assertIn("SetNativeReceiverEnabled(needsPhysicalReceiver);", u)
         self.assertIn("TickVirtualCombat(now, dt, playerPosition);", u)
         self.assertIn("bool simulationDue = !farSimulation || now >= nextFarSimulation;", u)
         self.assertLess(u.index("SetCentralDormancy("),
                         u.index("bool simulationDue ="))
+
+    def test_visible_motion_advances_real_receiver_without_extra_ai_or_queries(self):
+        step = bot.split("private void AdvanceVisibleVirtualMotion(float now)", 1)[1].split(
+            "#if UNITY_ANDROID", 1)[0]
+        for token in ("if (!virtualMotionActive) return;", "!lastCameraRelevant",
+                      "MovementDelta(now, lastMovementTime, Time.deltaTime, false)",
+                      "virtualMotionSpeed * dt", "capsule.Move(requested - before);",
+                      "after = transform.position;",
+                      "if (hitReceiver != null) hitReceiver.Publish();",
+                      "owner.TrackRivalPosition(spatialSlot, this, after)",
+                      "Vector3 actual = after - before;", "virtualTravelSinceThink += actual"):
+            self.assertIn(token, step)
+        for forbidden in ("Physics.", "TryVirtualSupportedMove(", "nextAttack =",
+                          "nextThink =", "new GameObject", "Physics.SyncTransforms", "capsule.enabled ="):
+            self.assertNotIn(forbidden, step)
+        self.assertEqual(step.count("capsule.Move("), 1)
+        self.assertIn("if (capsule == null || !capsule.enabled)", step)
+        self.assertIn("if (!IsAlive) { virtualMotionActive = false; return; }", step)
+        self.assertLess(step.index("after = transform.position;"),
+                        step.index("owner.TrackRivalPosition(spatialSlot, this, after)"))
+        self.assertIn("disagreement.sqrMagnitude > .025f * .025f", step)
+        self.assertNotIn("transform.position =", step)
+        self.assertGreater(step.index("hitReceiver.Publish();"),
+                           step.index("Quaternion.LookRotation(facing)"))
+        virtual = bot.split("private void TickVirtualCombat(", 1)[1].split(
+            "private static float HorizontalShotDistanceSquared", 1)[0]
+        self.assertIn("nextFarSimulation - now", virtual)
+        self.assertIn("float checkedSeconds = movementSeconds + .12f;", virtual)
+        self.assertIn("virtualMotionPath = new Vector3[27]", virtual)
+        self.assertIn("owner.TryVirtualSupportedMove(selfPosition, step, out next)", virtual)
+        self.assertLess(virtual.index("owner.TryVirtualMotionPath("),
+                        virtual.index("virtualMotionPointCount = checkedPoints;"))
+        self.assertIn("smoothVirtualMotion ? measuredTravel : selfPosition - beforeVirtualMove", virtual)
+        self.assertIn("SetCentralDormancy(false);", virtual)
 
     def test_100_visible_far_agents_preserve_all_combat_ticks(self):
         for fps in (15, 30, 60, 120):

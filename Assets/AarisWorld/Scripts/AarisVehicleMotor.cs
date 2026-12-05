@@ -222,6 +222,18 @@ namespace Aaris.MapReview
         // creating sparks/particles on phones or changing the drive authority.
         private float impactFlashUntil;
         private float nextDamageAt, damage01, nextExhaustUpdateAt;
+        // Allocate only when this car first hits a combatant. Physical and
+        // CharacterController contacts share one bounded per-target cooldown,
+        // so a body with several colliders cannot take several hits at once.
+        private AarisOfflineHealth[] impactVictims;
+        private float[] impactVictimUntil;
+        private const float MinimumCharacterImpactSpeed = 3f;
+        private const float CharacterImpactCooldown = .65f;
+        private Vector3 impactApproachVelocity;
+        private float impactApproachTime = float.NegativeInfinity;
+        private Vector3 RecentImpactApproachVelocity =>
+            Time.fixedTime - impactApproachTime <= Time.fixedDeltaTime + .001f
+                ? impactApproachVelocity : body.linearVelocity;
         private Material sharedExhaustMaterial;
         private Vector3 exhaustAnchor;
         private ParticleSystem exhaustParticles;
@@ -329,7 +341,8 @@ namespace Aaris.MapReview
 
         private void OnCollisionEnter(Collision collision)
         {
-            if (driver == null || collision == null) return;
+            if (!isActiveAndEnabled || body == null || collision == null ||
+                Time.timeScale <= 0f) return;
             // A fast car sliding parallel to a wall can have large total
             // relative velocity but near-zero velocity INTO that wall.
             // Measure impact along each actual collision-contact normal, not
@@ -343,6 +356,10 @@ namespace Aaris.MapReview
                 float normalSpeed = Mathf.Abs(Vector3.Dot(relativeVelocity, normal));
                 impactSpeed = Mathf.Max(impactSpeed, normalSpeed);
             }
+            Collider other = collision.collider;
+            if (other != null)
+                TryApplyCharacterImpact(other.GetComponentInParent<AarisOfflineHealth>(), impactSpeed);
+            if (driver == null) return;
             if (impactSpeed < 4f) return;
             AarisAudioDirector.VehicleCrash(transform.position, impactSpeed);
             // Contact impulses are not reliable across Rigidbody mass/road
@@ -361,6 +378,66 @@ namespace Aaris.MapReview
                 }
                 RefreshExteriorLights();
             }
+        }
+
+        internal void ApplyControllerImpact(AarisOfflineHealth target,
+            Vector3 targetVelocity, Vector3 normal, Vector3 point)
+        {
+            if (body == null) return;
+            // ControllerColliderHit.normal points from the car toward the
+            // character. Only closing speed into that body causes damage;
+            // grazing a side panel or a car moving away must not count.
+            // PhysX may already have stopped the chassis at this contact.
+            // Retain this physics step's approach speed, not an old frame's
+            // accumulated time or the post-collision zero velocity.
+            Vector3 pointVelocity = body.GetPointVelocity(point) - body.linearVelocity +
+                RecentImpactApproachVelocity;
+            Vector3 relative = pointVelocity - targetVelocity;
+            float closingSpeed = Mathf.Max(0f, Vector3.Dot(relative, normal));
+            TryApplyCharacterImpact(target, closingSpeed);
+        }
+
+        private void TryApplyCharacterImpact(AarisOfflineHealth target, float impactSpeed)
+        {
+            if (!isActiveAndEnabled || body == null || Time.timeScale <= 0f ||
+                target == null || !target.isActiveAndEnabled || target.IsDead ||
+                target.transform.IsChildOf(transform) ||
+                float.IsNaN(impactSpeed) || float.IsInfinity(impactSpeed) ||
+                impactSpeed <= MinimumCharacterImpactSpeed ||
+                // Running into an idle parked car is not a vehicle strike.
+                Mathf.Max(body.linearVelocity.sqrMagnitude,
+                    RecentImpactApproachVelocity.sqrMagnitude) <=
+                    MinimumCharacterImpactSpeed * MinimumCharacterImpactSpeed)
+                return;
+            if (impactVictims == null)
+            {
+                // More slots than the match's 100 combatants; no per-frame
+                // overlap query, damage scan, growing dictionary or garbage.
+                impactVictims = new AarisOfflineHealth[128];
+                impactVictimUntil = new float[128];
+            }
+            float now = Time.time;
+            int available = -1;
+            for (int i = 0; i < impactVictims.Length; i++)
+            {
+                if (impactVictims[i] == target)
+                {
+                    if (now < impactVictimUntil[i]) return;
+                    available = i;
+                    break;
+                }
+                if (available < 0 &&
+                    (impactVictims[i] == null || now >= impactVictimUntil[i]))
+                    available = i;
+            }
+            // A saturated contact cache must never re-hit an earlier victim
+            // just because its cooldown was evicted by another collider.
+            if (available < 0) return;
+            impactVictims[available] = target;
+            impactVictimUntil[available] = now + CharacterImpactCooldown;
+            float damage = Mathf.Clamp(
+                (impactSpeed - MinimumCharacterImpactSpeed) * 12f, 0f, 200f);
+            target.ApplyDamage(damage, driver != null ? driver.gameObject : null);
         }
 
         public void Configure(string id, float maxSpeedMetres, float kilograms)
@@ -1510,6 +1587,11 @@ namespace Aaris.MapReview
             rearContactsGrounded[0] = rearContactsGrounded[1] = false;
             hasPreviousPhysicsVelocity = false;
             nextDamageAt = nextTelemetryAt = nextExhaustUpdateAt = 0f;
+            if (impactVictims != null)
+            {
+                Array.Clear(impactVictims, 0, impactVictims.Length);
+                Array.Clear(impactVictimUntil, 0, impactVictimUntil.Length);
+            }
             gameObject.SetActive(true);
             body.position = position;
             body.rotation = rotation;
@@ -1653,6 +1735,7 @@ namespace Aaris.MapReview
         private void OnEnable()
         {
             wheelShadowSampleTime = float.NegativeInfinity;
+            impactApproachTime = float.NegativeInfinity;
             RegisterPhysicsResident();
             sleepingWheelPoseCurrent = false;
             appliedDriveTorque = appliedBrakeTorque = appliedSteeringAngle = float.NaN;
@@ -1806,6 +1889,8 @@ namespace Aaris.MapReview
             // contact queries, anti-roll forces or diagnostic calculations.
             // On physics wake, processing resumes in the very next step.
             if (driver == null && body.IsSleeping()) return;
+            impactApproachVelocity = body.linearVelocity;
+            impactApproachTime = Time.fixedTime;
             float speed = SpeedMetresPerSecond;
             float speedAbs = Mathf.Abs(speed);
             float throttle = driver != null ? forward : 0f;

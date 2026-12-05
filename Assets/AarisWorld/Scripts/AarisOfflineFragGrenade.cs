@@ -271,11 +271,20 @@ namespace Aaris.MapReview
             {
                 var collider = candidates[i];
                 if (collider == null || collider.transform.IsChildOf(transform)) continue;
+                // The all-layer mask also sees the movement controller. Its
+                // registered query body owns current-pose overlap admission;
+                // the canonical controller still owns damage distance.
+                if (AarisRivalHitReceiver.IsActiveSourceCollider(collider)) continue;
                 IAarisDamageable target = FindDamageable(collider);
                 if (target == null) continue;
                 var targetComponent = target as Component;
                 if (targetComponent == null) continue;
-                Vector3 near = collider.ClosestPoint(blast);
+                Collider exposure = collider;
+                if (AarisRivalHitReceiver.TryGetCanonicalSource(collider, out CharacterController source))
+                    exposure = source;
+                // Unlike the CCT's native query actor, ClosestPoint follows its
+                // current logical pose. Preserve that original damage surface.
+                Vector3 near = exposure.ClosestPoint(blast);
                 Vector3 delta = near - blast;
                 float distance = delta.magnitude;
                 if (distance > blastRadius) continue;
