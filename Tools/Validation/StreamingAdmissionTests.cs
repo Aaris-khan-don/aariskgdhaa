@@ -137,6 +137,24 @@ internal static class StreamingAdmissionTests
         AarisMobileStreamingFrameGate.ObserveFrameTiming(0d, 5d);
         Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(visual, true),
             "A later GPU-only sample must not inherit expired CPU pressure");
+        Frame(160);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(AarisMobileStreamingFrameGate.ObserveFrameTiming(0d, 120d, 123456UL),
+            "First timestamped GPU capture must be accepted");
+        for (int frame = 175; frame <= 220; frame += 15)
+        {
+            Frame(frame);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(!AarisMobileStreamingFrameGate.ObserveFrameTiming(0d, 120d, 123456UL),
+                "Repeated capture must not extend the timing lifetime");
+        }
+        Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(visual, true),
+            "Expired repeated GPU capture still stalled streaming");
+        Check(AarisMobileStreamingFrameGate.ObserveFrameTiming(4d, 4d, 1UL),
+            "A driver timestamp reset must admit a fresh capture");
+        Check(AarisMobileStreamingFrameGate.ObserveFrameTiming(4d, 4d, 0UL) &&
+            AarisMobileStreamingFrameGate.ObserveFrameTiming(4d, 4d, 0UL),
+            "Backends without timestamps still supply useful timing data");
     }
 
     private static void PhysicsCatchupAdmission()

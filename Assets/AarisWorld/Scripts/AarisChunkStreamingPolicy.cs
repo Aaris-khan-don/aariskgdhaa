@@ -278,7 +278,18 @@ namespace Aaris.MapReview
                     Math.Abs((double)z - cell.z) <= (double)radius + cell.halfZ)
                     AddCandidate(cell.index);
             }
-            if (preserveSourceOrder) Array.Sort(candidates, 0, candidateCount);
+            if (preserveSourceOrder && candidateCount > 1)
+            {
+                // Dense queries already tagged a substantial part of the source.
+                // Walking those tags emits the exact ordered subset without sorting.
+                if (candidateCount >= 16 && candidateCount >= visited.Length / 4)
+                {
+                    int write = 0;
+                    for (int i = 0; i < visited.Length; i++)
+                        if (visited[i] == generation) candidates[write++] = i;
+                }
+                else Array.Sort(candidates, 0, candidateCount);
+            }
             return candidateCount;
         }
 

@@ -575,7 +575,8 @@ namespace Aaris.MapReview
             double cpuWork = Math.Max(cpuMain, cpuRender);
             // A single working timer is sufficient to hold optional streaming.
             // Only compare CPU and GPU bottlenecks when both are available.
-            AarisMobileStreamingFrameGate.ObserveFrameTiming(cpuWork, timing.gpuFrameTime);
+            if (!AarisMobileStreamingFrameGate.ObserveFrameTiming(cpuWork, timing.gpuFrameTime,
+                timing.frameStartTimestamp)) return;
             if (timing.gpuFrameTime <= 0d || (cpuMain <= 0d && cpuRender <= 0d))
                 return;
             timingSamples++;
