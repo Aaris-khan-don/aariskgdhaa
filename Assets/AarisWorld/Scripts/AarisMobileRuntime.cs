@@ -572,10 +572,12 @@ namespace Aaris.MapReview
             // governor downscale a CPU-bound scene unnecessarily.
             double cpuMain = Math.Max(0d, timing.cpuMainThreadFrameTime);
             double cpuRender = Math.Max(0d, timing.cpuRenderThreadFrameTime);
+            double cpuWork = Math.Max(cpuMain, cpuRender);
+            // A single working timer is sufficient to hold optional streaming.
+            // Only compare CPU and GPU bottlenecks when both are available.
+            AarisMobileStreamingFrameGate.ObserveFrameTiming(cpuWork, timing.gpuFrameTime);
             if (timing.gpuFrameTime <= 0d || (cpuMain <= 0d && cpuRender <= 0d))
                 return;
-            double cpuWork = Math.Max(cpuMain, cpuRender);
-            AarisMobileStreamingFrameGate.ObserveFrameTiming(cpuWork, timing.gpuFrameTime);
             timingSamples++;
             gpuFrameTimeTotalMs += timing.gpuFrameTime;
             cpuMainTimeTotalMs += cpuMain;

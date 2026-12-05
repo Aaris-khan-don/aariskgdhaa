@@ -119,6 +119,24 @@ internal static class StreamingAdmissionTests
         Check(!AarisMobileStreamingFrameGate.IsInteractionFrame &&
               AarisMobileStreamingFrameGate.RemainingWorkMs(true) == 0f,
             "A GPU already over the paced budget has no optional headroom");
+        for (int frame = 23; frame <= 82; frame++)
+        {
+            Frame(frame);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            if (frame % 15 == 0) AarisMobileStreamingFrameGate.ObserveFrameTiming(5d, 0d);
+        }
+        Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(visual, true),
+            "Fresh CPU-only samples must not keep a stale GPU stall alive");
+        Frame(83);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        AarisMobileStreamingFrameGate.ObserveFrameTiming(150d, 0d);
+        Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(visual, true),
+            "A CPU stall must protect the frame even without a GPU timer");
+        Frame(150);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        AarisMobileStreamingFrameGate.ObserveFrameTiming(0d, 5d);
+        Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(visual, true),
+            "A later GPU-only sample must not inherit expired CPU pressure");
     }
 
     private static void PhysicsCatchupAdmission()

@@ -762,7 +762,58 @@ namespace Aaris.MapReview
             readonly List<Vector2> uv = new List<Vector2>(7500);
             readonly List<Color> colors = new List<Color>(7500);
             readonly List<int> triangles = new List<int>(24000);
-            readonly List<int> scalp = new List<int>();
+            // Rays share one origin. The signs and descending magnitudes of XYZ
+            // divide directions into 48 sectors. A triangle belongs to every
+            // sector whose three bounding half-spaces it may intersect.
+            const int SectorCount = 48;
+            readonly List<Vector3Int>[] scalpSectors = new List<Vector3Int>[SectorCount];
+            readonly List<ScalpVertex> clipInput = new List<ScalpVertex>(3);
+            readonly List<ScalpVertex> clipOutput = new List<ScalpVertex>(4);
+            readonly List<Vector3> points = new List<Vector3>(9);
+            readonly List<Vector3> outwardNormals = new List<Vector3>(9);
+
+            static int RaySector(Vector3 direction)
+            {
+                int signs = (direction.x < 0f ? 1 : 0) | (direction.y < 0f ? 2 : 0) |
+                    (direction.z < 0f ? 4 : 0);
+                Vector3 magnitudes = new Vector3(Mathf.Abs(direction.x), Mathf.Abs(direction.y), Mathf.Abs(direction.z));
+                int first = magnitudes.x >= magnitudes.y ? 0 : 1;
+                if (magnitudes.z > magnitudes[first]) first = 2;
+                int next = (first + 1) % 3, other = (first + 2) % 3;
+                return signs * 6 + first * 2 + (magnitudes[next] >= magnitudes[other] ? 0 : 1);
+            }
+
+            static bool OutsidePlane(float a, float b, float c)
+            {
+                // Include shared boundaries even after position subtraction.
+                const float tolerance = .00001f;
+                return a < -tolerance && b < -tolerance && c < -tolerance;
+            }
+
+            void IndexScalpTriangle(int a, int b, int c)
+            {
+                Vector3 pa = f.Metric[a] - skullCentre, pb = f.Metric[b] - skullCentre,
+                    pc = f.Metric[c] - skullCentre;
+                for (int signs = 0; signs < 8; signs++)
+                {
+                    var sign = new Vector3((signs & 1) == 0 ? 1f : -1f,
+                        (signs & 2) == 0 ? 1f : -1f, (signs & 4) == 0 ? 1f : -1f);
+                    Vector3 p = Vector3.Scale(pa, sign), q = Vector3.Scale(pb, sign), r = Vector3.Scale(pc, sign);
+                    if (OutsidePlane(p.x, q.x, r.x) || OutsidePlane(p.y, q.y, r.y) ||
+                        OutsidePlane(p.z, q.z, r.z)) continue;
+                    for (int order = 0; order < 6; order++)
+                    {
+                        int first = order / 2;
+                        int second = (first + 1 + (order & 1)) % 3;
+                        int third = 3 - first - second;
+                        if (OutsidePlane(p[first] - p[second], q[first] - q[second], r[first] - r[second]) ||
+                            OutsidePlane(p[second] - p[third], q[second] - q[third], r[second] - r[third])) continue;
+                        int sector = signs * 6 + order;
+                        if (scalpSectors[sector] == null) scalpSectors[sector] = new List<Vector3Int>();
+                        scalpSectors[sector].Add(new Vector3Int(a, b, c));
+                    }
+                }
+            }
             readonly Vector3 skullCentre, combDirection;
             readonly Vector3[] scalpNormals;
             // The atlas wraps front at U=.5 and nape at U=0/1. A shaped
@@ -824,15 +875,16 @@ namespace Aaris.MapReview
                 // as visible hair faces. A root below the clipped cap must be
                 // located on the real head, not an ellipsoid fallback.
                 if (f.UV[a].y >= .67f || f.UV[b].y >= .67f || f.UV[c].y >= .67f)
-                { scalp.Add(a); scalp.Add(b); scalp.Add(c); }
+                    IndexScalpTriangle(a, b, c);
                 if (f.UV[a].y < Hairline(f.UV[a]) && f.UV[b].y < Hairline(f.UV[b]) &&
                     f.UV[c].y < Hairline(f.UV[c])) return;
-                var polygon = new List<ScalpVertex>(4) {
-                    new ScalpVertex { P = f.World[a], N = scalpNormals[a], UV = f.UV[a] },
-                    new ScalpVertex { P = f.World[b], N = scalpNormals[b], UV = f.UV[b] },
-                    new ScalpVertex { P = f.World[c], N = scalpNormals[c], UV = f.UV[c] }
-                };
-                var clipped = new List<ScalpVertex>(4);
+                var polygon = clipInput;
+                polygon.Clear();
+                polygon.Add(new ScalpVertex { P = f.World[a], N = scalpNormals[a], UV = f.UV[a] });
+                polygon.Add(new ScalpVertex { P = f.World[b], N = scalpNormals[b], UV = f.UV[b] });
+                polygon.Add(new ScalpVertex { P = f.World[c], N = scalpNormals[c], UV = f.UV[c] });
+                var clipped = clipOutput;
+                clipped.Clear();
                 for (int i = 0; i < polygon.Count; i++)
                 {
                     ScalpVertex p = polygon[i], q = polygon[(i + 1) % polygon.Count];
@@ -869,9 +921,12 @@ namespace Aaris.MapReview
                 float best = float.PositiveInfinity;
                 Vector3 answer = skullCentre, foundNormal = direction;
                 Vector2 foundUV = new Vector2(.5f, 0f);
-                for (int i = 0; i < scalp.Count; i += 3)
+                var candidates = scalpSectors[RaySector(direction)];
+                int count = candidates == null ? 0 : candidates.Count;
+                for (int i = 0; i < count; i++)
                 {
-                    Vector3 a = f.Metric[scalp[i]], b = f.Metric[scalp[i + 1]], c = f.Metric[scalp[i + 2]];
+                    Vector3Int triangle = candidates[i];
+                    Vector3 a = f.Metric[triangle.x], b = f.Metric[triangle.y], c = f.Metric[triangle.z];
                     Vector3 e1 = b - a, e2 = c - a, h = Vector3.Cross(direction, e2);
                     float det = Vector3.Dot(e1, h);
                     if (Mathf.Abs(det) < 1e-8f) continue;
@@ -885,9 +940,9 @@ namespace Aaris.MapReview
                     float t = inverse * Vector3.Dot(e2, q);
                     if (t < .002f || t >= best) continue;
                     best = t; answer = skullCentre + direction * t;
-                    foundUV = f.UV[scalp[i]] * (1f - u - v) + f.UV[scalp[i + 1]] * u + f.UV[scalp[i + 2]] * v;
-                    foundNormal = (scalpNormals[scalp[i]] * (1f - u - v) + scalpNormals[scalp[i + 1]] * u +
-                        scalpNormals[scalp[i + 2]] * v).normalized;
+                    foundUV = f.UV[triangle.x] * (1f - u - v) + f.UV[triangle.y] * u + f.UV[triangle.z] * v;
+                    foundNormal = (scalpNormals[triangle.x] * (1f - u - v) + scalpNormals[triangle.y] * u +
+                        scalpNormals[triangle.z] * v).normalized;
                 }
                 if (float.IsInfinity(best))
                 {
@@ -941,8 +996,8 @@ namespace Aaris.MapReview
             public void FlowClump(Vector3 direction, float length, float width, int steps, int strand)
             {
                 direction = FitRootToCap(direction);
-                var points = new List<Vector3>(steps + 1);
-                var outwardNormals = new List<Vector3>(steps + 1);
+                points.Clear();
+                outwardNormals.Clear();
                 Vector3 surface = Surface(direction, out Vector3 normal, out Vector2 tex);
                 float step = length / steps;
                 for (int i = 0; i <= steps; i++)
@@ -957,6 +1012,7 @@ namespace Aaris.MapReview
                     if (i > 0 && tex.y - Hairline(tex) < minimumCoverage) break;
                     points.Add(surface + normal * (BulkVolume(surface) + .00015f + (strand % 3) * .00004f));
                     outwardNormals.Add(normal);
+                    if (i == steps) break;
                     Vector3 probe = surface + FlowTangent(normal) * step;
                     direction = (f.ToMetric(probe) - skullCentre).normalized;
                     surface = Surface(direction, out normal, out tex);
