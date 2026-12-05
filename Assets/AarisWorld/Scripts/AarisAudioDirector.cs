@@ -14,8 +14,15 @@ namespace Aaris.MapReview
     [DisallowMultipleComponent, DefaultExecutionOrder(900)]
     public sealed class AarisAudioDirector : MonoBehaviour
     {
-        private const int VoiceCount = 12;
-        private const int LocalVoiceCount = 4;
+        // Six local voices: hit confirmation, two weapon tails, three
+        // equipment/movement voices. Ten spatial voices include two reserved
+        // nearby-footstep channels. Every combat source/filter is built in Awake.
+        private const int VoiceCount = 16;
+        private const int LocalVoiceCount = 6;
+        private const int WorldStepVoiceStart = 14;
+        private const int WorldStepVoiceCount = 2;
+        private const float GunshotAudibleDistance = 120f;
+        private const float TacticalAudioDistance = 35f;
         private const float GrenadeAudibleDistance = 76f;
         // Fixed-size timed cue queue: zero allocations when automatic guns fire.
         private struct TimedCue
@@ -48,6 +55,26 @@ namespace Aaris.MapReview
         public static IReadOnlyList<string> RequiredCueKeys => Keys;
         private readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>(32);
         private readonly AudioSource[] voices = new AudioSource[VoiceCount];
+        private readonly AudioLowPassFilter[] voiceFilters = new AudioLowPassFilter[VoiceCount];
+        private readonly int[] voicePriorities = new int[VoiceCount];
+        private readonly double[] voiceStartedAt = new double[VoiceCount];
+        private readonly double[] voiceUntil = new double[VoiceCount];
+        private readonly float[] voiceGains = new float[VoiceCount];
+        private readonly string[] voiceKeys = new string[VoiceCount];
+        private const float LocalMixCeiling = .62f;
+        private float localMixScale = 1f, localMixGain;
+        private double nextLocalMixAt = double.PositiveInfinity;
+        // All original generated cues are created once, never from a shot.
+        private readonly AudioClip[] combatCueClips = new AudioClip[5];
+        private float lastHitCueAt = -10f, lastHeadshotCueAt = -10f;
+        private float lastEmptyCueAt = -10f, lastImpactCueAt = -10f;
+        // Contact samples reuse the director's existing 100 logical slots.
+        // At most two actual ground probes may be accepted per display frame.
+        private readonly Transform[] rivalStepActors = new Transform[100];
+        private readonly Vector3[] rivalStepPositions = new Vector3[100];
+        private readonly float[] rivalStepDistances = new float[100];
+        private readonly float[] rivalStepTimes = new float[100];
+        private int rivalStepFrame = -1, rivalStepAdmissions;
         private readonly AudioClip[] grassFoley = new AudioClip[5];
         private readonly AudioClip[] concreteFoley = new AudioClip[5];
         private readonly AudioClip[] punchFoley = new AudioClip[3];
@@ -84,10 +111,10 @@ namespace Aaris.MapReview
         private Vector3 foliageReleasePosition;
         private float foliageReleaseGain;
         private readonly bool[] explosionVoice = new bool[VoiceCount];
-        private const float WorldMixCeiling = 0.76f;
+        private const float WorldMixCeiling = 0.58f;
         private readonly float[] worldVoiceGains = new float[VoiceCount];
         private readonly double[] worldVoiceUntil = new double[VoiceCount];
-        private float worldMixScale = 1f;
+        private float worldMixScale = 1f, worldStepMixScale = 1f;
         private double nextWorldMixAt = double.PositiveInfinity;
         private AarisOfflineDrop.DropPhase lastDropPhase;
         private bool hasDropPhase, wasDriving;
@@ -96,8 +123,6 @@ namespace Aaris.MapReview
         // Entering flight/driving invalidates the matching settled state.
         private bool dropLoopsSettled = true, engineLoopSettled = true;
         private float previousY, previousJump = -10f, previousLand = -10f;
-        private Collider lastFootstepCollider;
-        private string lastFootstepSurface;
         private float stepDistance, lastSkidAt = -10f, lastCrashAt = -10f;
         private AarisBattleActions.PlayerStance lastFootstepStance = AarisBattleActions.PlayerStance.Standing;
         private int nextLocalVoice, nextWorldVoice = LocalVoiceCount;
@@ -109,8 +134,13 @@ namespace Aaris.MapReview
         {
             gunshotPitchSeed = unchecked(
                 gunshotPitchSeed * 1664525u + 1013904223u);
-            return .97f + (gunshotPitchSeed & 0x00FFFFFFu) *
-                (1f / 16777216f) * .065f;
+            return .96f + (gunshotPitchSeed & 0x00FFFFFFu) *
+                (1f / 16777216f) * .08f;
+        }
+        private int NextFoleyVariant(int count)
+        {
+            gunshotPitchSeed = unchecked(gunshotPitchSeed * 1664525u + 1013904223u);
+            return (int)((gunshotPitchSeed >> 8) % (uint)count);
         }
         private int vehicleGear = 1;
         private Vector3 previousPosition;
@@ -160,13 +190,26 @@ namespace Aaris.MapReview
             // One original, short mono cue is synthesized at startup. No clip,
             // sample array, coroutine or audio source is created by gunfire.
             bulletPassbyClip = CreateBulletPassbyClip();
-            audioRoot = new GameObject("Aaris Audio Voices (12 pooled)");
+            combatCueClips[0] = CreateCombatCue("Aaris Hit Tick", 0, .045f);
+            combatCueClips[1] = CreateCombatCue("Aaris Headshot Crack", 1, .095f);
+            combatCueClips[2] = CreateCombatCue("Aaris Empty Magazine", 2, .055f);
+            combatCueClips[3] = CreateCombatCue("Aaris Magazine Latch", 3, .085f);
+            combatCueClips[4] = CreateCombatCue("Aaris Interior Footfall", 4, .12f);
+            AarisCombatSurfaceResolver.Prewarm();
+            audioRoot = new GameObject("Aaris Audio Voices (16 pooled)");
             for (int i = 0; i < voices.Length; i++)
             {
                 bool local = i < LocalVoiceCount;
                 voices[i] = MakeSource(audioRoot.transform,
                     (local ? "Local SFX Voice " : "World SFX Voice ") + i);
                 voices[i].spatialBlend = local ? 0f : 1f;
+                if (!local)
+                {
+                    voiceFilters[i] = voices[i].gameObject.AddComponent<AudioLowPassFilter>();
+                    voiceFilters[i].lowpassResonanceQ = 1f;
+                    voiceFilters[i].cutoffFrequency = 22000f;
+                    voiceFilters[i].enabled = false;
+                }
             }
             planeLoop = MakeSource(audioRoot.transform, "Plane Engine Loop");
             windLoop = MakeSource(audioRoot.transform, "Drop Wind Loop");
@@ -302,123 +345,227 @@ namespace Aaris.MapReview
         private AudioClip GetClip(string name)
         {
             if (name == "bullet_passby") return bulletPassbyClip;
-            AudioClip[] variants = name == "step_dirt" ? grassFoley :
+            if (name == "hit_tick") return combatCueClips[0];
+            if (name == "headshot_crack") return combatCueClips[1];
+            if (name == "empty_magazine") return combatCueClips[2];
+            if (name == "magazine_latch") return combatCueClips[3];
+            if (name == "step_indoor" || name == "step_wood") return combatCueClips[4];
+            AudioClip[] variants = name == "step_grass" ? grassFoley :
                 name == "step_road" ? concreteFoley :
                 name == "punch_hit" ? punchFoley : null;
             if (variants != null)
             {
-                AudioClip selected = variants[UnityEngine.Random.Range(0, variants.Length)];
+                AudioClip selected = variants[NextFoleyVariant(variants.Length)];
                 if (selected != null) return selected;
             }
             if (name == "land_thud" && softLandingFoley != null)
                 return softLandingFoley;
             if (name == "grenade_bounce" && metalImpactFoley != null)
                 return metalImpactFoley;
+            if (name == "impact_metal")
+            {
+                if (metalImpactFoley != null) return metalImpactFoley;
+                name = "bullet_impact";
+            }
+            if (name == "impact_soil")
+            {
+                if (softLandingFoley != null) return softLandingFoley;
+                name = "bullet_impact";
+            }
+            if (name == "impact_wood") return combatCueClips[4];
+            if (name == "impact_water") name = "step_water";
+            if (name == "step_grass") name = "step_dirt";
             return clips.TryGetValue(name, out AudioClip value) ? value : null;
         }
 
-        // Under dense firefights, incidental footsteps/shells should never
-        // cut an important shot or explosion when all pooled voices are busy.
-        // Exact string keys and a fixed voice pool keep this branch allocation-free.
-        private static bool IsLowPriorityCue(string key) =>
-            key == "shell_drop" || key == "bullet_passby" || key == "step_dirt" ||
-            key == "step_road" || key == "step_water" ||
-            key == "grenade_bounce";
-
-        // Own weapon, movement and equipment feedback should not fade with
-        // the shoulder camera offset. World impacts and explosions stay 3D.
-        private static bool IsLocalCue(string key) =>
+        private static bool IsGunshot(string key) =>
             key == "smg_shot" || key == "ar_shot" || key == "battle_rifle_shot" ||
-            key == "sniper_shot" || key == "shotgun_shot" ||
+            key == "sniper_shot" || key == "shotgun_shot";
+
+        private static bool IsFootstep(string key) =>
+            key == "step_dirt" || key == "step_grass" || key == "step_road" ||
+            key == "step_water" || key == "step_indoor" || key == "step_wood";
+
+        private static bool IsConfirmation(string key) =>
+            key == "hit_tick" || key == "headshot_crack";
+
+        // Incidental effects may fill a free voice, but can never evict a shot,
+        // nearby footfall, hit confirmation or the body of an explosion.
+        private static bool IsLowPriorityCue(string key) =>
+            key == "shell_drop" || key == "bullet_passby" || key == "grenade_bounce";
+
+        private static bool IsLocalCue(string key) =>
+            IsGunshot(key) || IsFootstep(key) || IsConfirmation(key) ||
+            key == "empty_magazine" || key == "magazine_latch" ||
             key == "bolt_reload" || key == "punch_hit" ||
-            key == "step_dirt" || key == "step_road" || key == "step_water" ||
             key == "jump_start" || key == "land_thud" || key == "jump_whoosh" ||
             key == "parachute_open" || key == "parachute_land" ||
             key == "grenade_pin" || key == "grenade_throw" ||
             key == "car_start" || key == "gloo_deploy" ||
             key == "first_kill" || key == "one_more_kill";
 
+        // Lower numbers mean more important, matching AudioSource.priority.
+        // The same policy controls our explicit stealing, so Unity priority
+        // alone cannot let a distant shot cut off a nearby warning.
+        internal static int CombatCuePriority(string key, bool local, float distance)
+        {
+            if (key == "headshot_crack") return 12;
+            if (key == "hit_tick") return 18;
+            if (local && IsGunshot(key)) return 24;
+            if (key == "first_kill" || key == "one_more_kill") return 32;
+            if (key == "empty_magazine") return 40;
+            if (key == "magazine_latch" || key == "bolt_reload") return local ? 44 : 130;
+            if (IsFootstep(key)) return local ? 70 : 54 + (int)Mathf.Clamp(distance, 0f, 35f);
+            if (key == "grenade_boom") return 72;
+            if (IsGunshot(key)) return distance <= TacticalAudioDistance
+                ? 90 + (int)(distance * .5f) : 148 + (int)Mathf.Min(distance * .4f, 48f);
+            if (IsLowPriorityCue(key)) return 225;
+            return local ? 96 : 190;
+        }
+
+        private bool VoiceBusy(int index, double now)
+        {
+            AudioSource voice = voices[index];
+            if (voice == null) return false;
+            // A source may not have reached its first DSP block during a
+            // same-frame 100-bot volley. Reserve its initial attack explicitly.
+            return voice.isPlaying || (voiceKeys[index] != null &&
+                voiceUntil[index] > now && now - voiceStartedAt[index] < .03d);
+        }
+
+        private int SelectVoice(int start, int count, int cursor, int priority,
+            bool incidental, double now)
+        {
+            if (cursor < start || cursor >= start + count) cursor = start;
+            for (int offset = 0; offset < count; offset++)
+            {
+                int candidate = start + (cursor - start + offset) % count;
+                if (voices[candidate] != null && !VoiceBusy(candidate, now)) return candidate;
+            }
+            if (incidental) return -1;
+            int selected = -1, worstPriority = -1;
+            double oldest = double.PositiveInfinity;
+            for (int offset = 0; offset < count; offset++)
+            {
+                int candidate = start + (cursor - start + offset) % count;
+                if (voices[candidate] == null || explosionVoice[candidate]) continue;
+                int incumbent = voicePriorities[candidate];
+                if (priority > incumbent ||
+                    (priority == incumbent && now - voiceStartedAt[candidate] < .03d)) continue;
+                if (incumbent > worstPriority ||
+                    (incumbent == worstPriority && voiceStartedAt[candidate] < oldest))
+                {
+                    selected = candidate;
+                    worstPriority = incumbent;
+                    oldest = voiceStartedAt[candidate];
+                }
+            }
+            return selected;
+        }
+
         private void OneShot(string name, Vector3 point, float volume = 1f,
             float pitch = 1f, bool forceWorld = false)
         {
+            if (!isActiveAndEnabled || Time.timeScale <= 0f ||
+                !AarisLeafMotion.Finite(point)) return;
+            bool local = IsLocalCue(name) && !forceWorld;
+            bool shot = IsGunshot(name), footstep = IsFootstep(name);
+            bool explosion = name == "grenade_boom";
+            float distanceSquared = local ? 0f : (point - transform.position).sqrMagnitude;
+            float range = shot ? GunshotAudibleDistance : footstep ? TacticalAudioDistance :
+                explosion ? GrenadeAudibleDistance : 65f;
+            if (!local && distanceSquared > range * range) return;
             AudioClip clip = GetClip(name);
-            if (!isActiveAndEnabled || clip == null) return;
-            // Reuse an idle pooled voice before cutting off an ongoing sound.
-            // A shotgun/impact cue must not be stolen by round-robin wrapping
-            // while another of the 12 existing channels has already finished.
-            bool local = IsLocalCue(name);
-            // Player shots use the dedicated close-mix; nearby rivals remain
-            // directional 3D voices, even when sharing the exact same clip.
-            if (forceWorld) local = false;
-            int start = local ? 0 : LocalVoiceCount;
-            int count = local ? LocalVoiceCount : VoiceCount - LocalVoiceCount;
-            int cursor = local ? nextLocalVoice : nextWorldVoice;
-            int selected = cursor;
-            // Editor domain reload can transiently clear nonserialized pooled AudioSource references.
-            if (selected < start || selected >= start + count || voices[selected] == null) return;
-            bool idleVoice = !voices[selected].isPlaying;
-            if (!idleVoice)
-            {
-                for (int offset = 1; offset < count; offset++)
-                {
-                    int candidate = start + (cursor - start + offset) % count;
-                    AudioSource candidateVoice = voices[candidate];
-                    if (candidateVoice == null || candidateVoice.isPlaying) continue;
-                    selected = candidate;
-                    idleVoice = true;
-                    break;
-                }
-            }
-            // Preserve the cursor and currently playing channels if a minor
-            // cue cannot find an idle voice. Critical cues retain the original
-            // all-busy round-robin preemption behaviour.
-            if (!idleVoice && IsLowPriorityCue(name)) return;
-            if (!idleVoice && !local)
-            {
-                // Reuse ordinary world voices and preserve audible blasts.
-                selected = -1;
-                for (int offset = 0; offset < count; offset++)
-                {
-                    int candidate = start + (cursor - start + offset) % count;
-                    if (voices[candidate] == null || explosionVoice[candidate]) continue;
-                    selected = candidate;
-                    break;
-                }
-                if (selected < 0) return;
-            }
-            AudioSource voice = voices[selected];
-            if (voice == null) return;
+            if (clip == null) return;
+            float distance = local ? 0f : Mathf.Sqrt(distanceSquared);
+            int start, count;
             if (local)
-                nextLocalVoice = start + (selected - start + 1) % count;
+            {
+                start = IsConfirmation(name) ? 0 : shot ? 1 : 3;
+                count = IsConfirmation(name) ? 1 : shot ? 2 : 3;
+            }
             else
-                nextWorldVoice = start + (selected - start + 1) % count;
-            // When all voices are busy, preserve the old round-robin fallback.
+            {
+                start = footstep ? WorldStepVoiceStart : LocalVoiceCount;
+                count = footstep ? WorldStepVoiceCount : WorldStepVoiceStart - LocalVoiceCount;
+            }
+            double now = AudioSettings.dspTime;
+            int priority = CombatCuePriority(name, local, distance);
+            int selected = SelectVoice(start, count, local ? nextLocalVoice : nextWorldVoice,
+                priority, IsLowPriorityCue(name), now);
+            if (selected < 0) return;
+            AudioSource voice = voices[selected];
+            if (local) nextLocalVoice = start + (selected - start + 1) % count;
+            else nextWorldVoice = start + (selected - start + 1) % count;
             if (voice.isPlaying) voice.Stop();
             voice.transform.position = point;
-            voice.pitch = Mathf.Clamp(pitch, 0.75f, 1.3f);
+            voice.pitch = Mathf.Clamp(pitch, .75f, 1.3f);
             voice.clip = clip;
-            bool explosion = name == "grenade_boom";
-            explosionVoice[selected] = explosion;
-            voice.priority = explosion ? 72 : local ? 80 : IsLowPriorityCue(name) ? 205 : 180;
+            voice.priority = priority;
             voice.rolloffMode = explosion ? AudioRolloffMode.Linear : AudioRolloffMode.Logarithmic;
-            voice.minDistance = explosion ? 4f : 3f;
-            voice.maxDistance = explosion ? GrenadeAudibleDistance : 65f;
-            float gain = Mathf.Clamp01(volume);
-            if (local) voice.volume = gain;
+            voice.minDistance = explosion ? 4f : footstep ? 2f : 3f;
+            voice.maxDistance = range;
+            float distanceBlend = shot && !local
+                ? Mathf.InverseLerp(TacticalAudioDistance, GunshotAudibleDistance, distance) : 0f;
+            AudioLowPassFilter filter = voiceFilters[selected];
+            if (filter != null)
+            {
+                bool filtered = distanceBlend > 0f;
+                filter.cutoffFrequency = filtered ? Mathf.Lerp(9000f, 1600f, distanceBlend) : 22000f;
+                filter.enabled = filtered;
+            }
+            float gain = Mathf.Clamp01(volume) * Mathf.Lerp(1f, .52f, distanceBlend);
+            voiceKeys[selected] = name;
+            voicePriorities[selected] = priority;
+            voiceStartedAt[selected] = now;
+            voiceUntil[selected] = now + (double)clip.samples / (clip.frequency * voice.pitch);
+            voiceGains[selected] = gain;
+            explosionVoice[selected] = explosion;
+            if (local)
+            {
+                UpdateLocalHeadroom(now, 0f);
+                voice.volume = gain * localMixScale;
+            }
             else
             {
-                double now = AudioSettings.dspTime;
-                float duration = (float)clip.samples / (clip.frequency * voice.pitch);
                 worldVoiceGains[selected] = gain;
-                worldVoiceUntil[selected] = now + duration;
-
-                // An entire bot volley can start in one frame. Reserve
-                // headroom before playing the next cue, then recover the
-                // gain gradually as voices end. Priority stays independent.
-                UpdateWorldHeadroom(now, 0f);
-                voice.volume = gain * worldMixScale;
+                worldVoiceUntil[selected] = voiceUntil[selected];
             }
+            // Reserve gain before starting this cue, including an entire volley
+            // in one frame. This bounds the combat bus, not an unmeasured
+            // hardware output limiter or a promise about every source in scene.
+            UpdateWorldHeadroom(now, 0f);
+            if (!local) voice.volume = gain * (selected >= WorldStepVoiceStart ? worldStepMixScale : worldMixScale);
             voice.Play();
+        }
+
+        private void UpdateLocalHeadroom(double now, float recovery)
+        {
+            float total = 0f;
+            double deadline = double.PositiveInfinity;
+            for (int i = 0; i < LocalVoiceCount; i++)
+            {
+                if (voiceUntil[i] <= now)
+                {
+                    if (voices[i] == null || !voices[i].isPlaying)
+                    { voiceUntil[i] = 0d; continue; }
+                    voiceUntil[i] = now + .022d;
+                }
+                total += voiceGains[i];
+                deadline = Math.Min(deadline, voiceUntil[i]);
+            }
+            float target = LocalMixCeiling / Mathf.Max(LocalMixCeiling, total);
+            float next = target < localMixScale ? target : Mathf.MoveTowards(localMixScale, target, recovery);
+            nextLocalMixAt = next < target ? now : deadline;
+            localMixGain = total * next;
+            if (next != localMixScale)
+            {
+                localMixScale = next;
+                for (int i = 0; i < LocalVoiceCount; i++)
+                    if (voiceUntil[i] > now && voices[i] != null)
+                        voices[i].volume = voiceGains[i] * localMixScale;
+            }
+            nextWorldMixAt = now;
         }
 
         internal static void FoliageRelease(Vector3 position, float intensity)
@@ -441,7 +588,7 @@ namespace Aaris.MapReview
 
         private void UpdateWorldHeadroom(double now, float recovery)
         {
-            float total = 0f;
+            float total = 0f, footstepTotal = 0f;
             double deadline = double.PositiveInfinity;
             for (int i = LocalVoiceCount; i < VoiceCount; i++)
             {
@@ -457,17 +604,30 @@ namespace Aaris.MapReview
                     // DSP block scheduling may finish after the clip's nominal duration.
                     worldVoiceUntil[i] = end = now + 0.022d;
                 }
-                total += worldVoiceGains[i];
+                if (i >= WorldStepVoiceStart) footstepTotal += worldVoiceGains[i];
+                else total += worldVoiceGains[i];
                 deadline = Math.Min(deadline, end);
             }
-            float target = WorldMixCeiling / Mathf.Max(WorldMixCeiling, total);
+            // Reserve actual gain as well as voices for nearby footsteps.
+            // Eight distant shots must not normalize these warnings down by
+            // the sum of their unattenuated source gains.
+            float budget = Mathf.Max(.12f, .88f - localMixGain);
+            float stepCeiling = Mathf.Min(.22f, budget * .5f);
+            float stepTarget = stepCeiling / Mathf.Max(stepCeiling, footstepTotal);
+            float nextStep = stepTarget < worldStepMixScale ? stepTarget :
+                Mathf.MoveTowards(worldStepMixScale, stepTarget, recovery);
+            float ceiling = Mathf.Min(WorldMixCeiling,
+                Mathf.Max(.08f, budget - footstepTotal * nextStep));
+            float target = ceiling / Mathf.Max(ceiling, total);
             float next = target < worldMixScale ? target : Mathf.MoveTowards(worldMixScale, target, recovery);
-            nextWorldMixAt = next < target ? now : deadline;
-            if (next == worldMixScale) return;
+            nextWorldMixAt = next < target || nextStep < stepTarget ? now : deadline;
+            if (next == worldMixScale && nextStep == worldStepMixScale) return;
             worldMixScale = next;
+            worldStepMixScale = nextStep;
             for (int i = LocalVoiceCount; i < VoiceCount; i++)
                 if (worldVoiceUntil[i] > now && voices[i] != null)
-                    voices[i].volume = worldVoiceGains[i] * worldMixScale;
+                    voices[i].volume = worldVoiceGains[i] *
+                        (i >= WorldStepVoiceStart ? worldStepMixScale : worldMixScale);
         }
 
         // Reserve a saturated cue queue for mechanically meaningful sounds:
@@ -553,12 +713,14 @@ namespace Aaris.MapReview
         public static void GunShot(string category, string id, Vector3 position,
             bool isPlayerShot = true)
         {
-            if (instance == null || !instance.isActiveAndEnabled) return;
-            // Real bot shots farther than the spatial voice range cannot be
-            // heard. Do not spend an 8-channel world voice, pitch RNG or a
-            // timed-cue slot on inaudible combat across the 2km map.
+            if (instance == null || !instance.isActiveAndEnabled || Time.timeScale <= 0f ||
+                !AarisLeafMotion.Finite(position)) return;
+            // Reject before clip selection, pitch RNG or the delayed action
+            // queue. The remaining 35-120m shots share one filtered 3D voice;
+            // no second echo source or per-shot filter is instantiated.
             if (!isPlayerShot &&
-                (position - instance.transform.position).sqrMagnitude > 70f * 70f)
+                (position - instance.transform.position).sqrMagnitude >
+                    GunshotAudibleDistance * GunshotAudibleDistance)
                 return;
             string sound = category == "SMG" ? "smg_shot" :
                 category == "Sniper" ? "sniper_shot" :
@@ -569,14 +731,106 @@ namespace Aaris.MapReview
                 pitch * instance.NextGunshotPitch(), forceWorld: !isPlayerShot);
             // Casing audio now belongs to its first simulated contact with a
             // probed floor, not an unrelated timer from the muzzle position.
-            if (category == "Sniper" || category == "Shotgun")
+            if ((category == "Sniper" || category == "Shotgun") &&
+                (isPlayerShot || (position - instance.transform.position).sqrMagnitude <=
+                    TacticalAudioDistance * TacticalAudioDistance))
                 instance.Schedule("bolt_reload", position, 0.36f, 0.44f,
                     local: isPlayerShot);
         }
 
-        public static void BulletImpact(Vector3 position)
+        public static void BulletImpact(Vector3 position) =>
+            BulletImpact(position, AarisCombatSurface.Concrete);
+
+        public static void BulletImpact(Vector3 position, AarisCombatSurface surface)
         {
-            if (instance != null) instance.OneShot("bullet_impact", position, 0.36f);
+            if (instance == null || !instance.isActiveAndEnabled || Time.timeScale <= 0f ||
+                !AarisLeafMotion.Finite(position) || Time.time - instance.lastImpactCueAt < .025f ||
+                (position - instance.transform.position).sqrMagnitude > 65f * 65f) return;
+            instance.lastImpactCueAt = Time.time;
+            string cue = surface == AarisCombatSurface.Metal ? "impact_metal" :
+                surface == AarisCombatSurface.Dirt || surface == AarisCombatSurface.Grass ? "impact_soil" :
+                surface == AarisCombatSurface.Wood ? "impact_wood" :
+                surface == AarisCombatSurface.Water ? "impact_water" :
+                surface == AarisCombatSurface.Flesh ? "punch_hit" : "bullet_impact";
+            float gain = surface == AarisCombatSurface.Metal ? .32f :
+                surface == AarisCombatSurface.Concrete ? .27f : .18f;
+            instance.OneShot(cue, position, gain, instance.NextGunshotPitch(), forceWorld: true);
+        }
+
+        // Called only by an accepted-HP-loss event. The attacker identity is
+        // compared with the existing local director, never found per pellet.
+        public static void HitConfirmed(GameObject attacker, bool headshot)
+        {
+            AarisAudioDirector director = instance;
+            if (director == null || !director.isActiveAndEnabled || attacker == null ||
+                attacker != director.gameObject || Time.timeScale <= 0f) return;
+            float now = Time.time;
+            if (headshot)
+            {
+                if (now - director.lastHeadshotCueAt < .075f) return;
+                director.lastHeadshotCueAt = now;
+            }
+            else if (now - director.lastHitCueAt < .055f) return;
+            director.lastHitCueAt = now;
+            director.OneShot(headshot ? "headshot_crack" : "hit_tick",
+                director.transform.position, headshot ? .50f : .34f);
+        }
+
+        public static void EmptyMagazine(Vector3 position)
+        {
+            AarisAudioDirector director = instance;
+            if (director == null || !director.isActiveAndEnabled || Time.timeScale <= 0f ||
+                !AarisLeafMotion.Finite(position) || Time.time - director.lastEmptyCueAt < .18f) return;
+            director.lastEmptyCueAt = Time.time;
+            director.OneShot("empty_magazine", position, .44f, director.NextGunshotPitch());
+        }
+
+        // Reuse the director's existing post-movement contact notification.
+        // Invisible nearby enemies remain audible; distant virtual bodies do
+        // no audio probing and stationary contacts never manufacture a step.
+        internal static void RivalFootstep(int slot, Transform actor, Vector3 position,
+            bool grounded, float playerDistanceSquared, float now)
+        {
+            AarisAudioDirector director = instance;
+            if (director == null || !director.isActiveAndEnabled || Time.timeScale <= 0f ||
+                (uint)slot >= 100u || actor == null) return;
+            if (!grounded || !(playerDistanceSquared >= 0f &&
+                playerDistanceSquared <= TacticalAudioDistance * TacticalAudioDistance) ||
+                !AarisLeafMotion.Finite(position))
+            {
+                director.rivalStepActors[slot] = null;
+                director.rivalStepDistances[slot] = 0f;
+                return;
+            }
+            if (director.rivalStepActors[slot] != actor)
+            {
+                director.rivalStepActors[slot] = actor;
+                director.rivalStepPositions[slot] = position;
+                director.rivalStepDistances[slot] = 0f;
+                director.rivalStepTimes[slot] = now;
+                return;
+            }
+            Vector3 delta = position - director.rivalStepPositions[slot];
+            director.rivalStepPositions[slot] = position;
+            delta.y = 0f;
+            float metres = delta.magnitude;
+            if (metres > 2f || now < director.rivalStepTimes[slot])
+            { director.rivalStepDistances[slot] = 0f; director.rivalStepTimes[slot] = now; return; }
+            if (metres < .002f) return;
+            float travelled = director.rivalStepDistances[slot] + metres;
+            director.rivalStepDistances[slot] = Mathf.Min(travelled, 1.5f);
+            if (travelled < .75f || now - director.rivalStepTimes[slot] < .18f) return;
+            if (director.rivalStepFrame != Time.frameCount)
+            { director.rivalStepFrame = Time.frameCount; director.rivalStepAdmissions = 0; }
+            if (director.rivalStepAdmissions >= 2) return;
+            director.rivalStepAdmissions++;
+            director.rivalStepTimes[slot] = now;
+            director.rivalStepDistances[slot] %= .75f;
+            if (!Physics.Raycast(position + Vector3.up * .4f, Vector3.down,
+                out RaycastHit floor, 1.6f, Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore) || floor.collider.transform.IsChildOf(actor)) return;
+            string cue = FootstepSurfaceAt(floor.collider, floor.point);
+            director.OneShot(cue, floor.point, .54f, director.NextGunshotPitch(), forceWorld: true);
         }
 
         /// <summary>First contact only; callers deduplicate their pooled shell.</summary>
@@ -667,6 +921,48 @@ namespace Aaris.MapReview
             return clip;
         }
 
+        // Original synthesized mono accents: short bounded buffers prepared
+        // at loading time. No downloaded assets or changed sound licenses.
+        private static AudioClip CreateCombatCue(string label, int kind, float duration)
+        {
+            const int rate = 22050;
+            int count = Mathf.CeilToInt(duration * rate);
+            var data = new float[count];
+            uint noise = 0xA61C39D5u + (uint)kind * 193u;
+            float lowNoise = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                float t = i / (float)rate;
+                noise = unchecked(noise * 1664525u + 1013904223u);
+                float white = (noise & 0x00FFFFFFu) / 8388608f - 1f;
+                lowNoise += (white - lowNoise) * .18f;
+                float sample;
+                if (kind == 0)
+                    sample = (Mathf.Sin(t * 2f * Mathf.PI * 2600f) * .44f +
+                        Mathf.Sin(t * 2f * Mathf.PI * 4300f) * .17f + white * .10f) * Mathf.Exp(-t * 105f);
+                else if (kind == 1)
+                    sample = (white - lowNoise) * .46f * Mathf.Exp(-t * 52f) +
+                        Mathf.Sin(t * 2f * Mathf.PI * 165f) * .31f * Mathf.Exp(-t * 40f);
+                else if (kind == 2)
+                    sample = (white * .33f + Mathf.Sin(t * 2f * Mathf.PI * 1350f) * .29f) * Mathf.Exp(-t * 110f);
+                else if (kind == 3)
+                {
+                    float second = Mathf.Max(0f, t - .038f);
+                    sample = (white * .34f + Mathf.Sin(t * 2f * Mathf.PI * 780f) * .20f) *
+                        (Mathf.Exp(-t * 120f) + (t >= .038f ? .65f * Mathf.Exp(-second * 145f) : 0f));
+                }
+                else
+                    sample = (lowNoise * .9f + Mathf.Sin(t * 2f * Mathf.PI * 145f) * .30f +
+                        Mathf.Sin(t * 2f * Mathf.PI * 470f) * .08f) * Mathf.Exp(-t * 33f);
+                float fade = Mathf.Clamp01(t / .0015f) * Mathf.Clamp01((duration - t) / .004f);
+                data[i] = Mathf.Clamp(sample * fade, -.72f, .72f);
+            }
+            data[0] = data[count - 1] = 0f;
+            AudioClip clip = AudioClip.Create(label, count, 1, rate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+
         /// <summary>
         /// Local-only confirmation for an authoritative player elimination.
         /// Bot-vs-bot and zone deaths never call this path.
@@ -681,8 +977,9 @@ namespace Aaris.MapReview
         /// <summary>Called only after the actual weapon accepts a reload.</summary>
         public static void ReloadStarted(Vector3 position)
         {
-            if (instance != null)
-                instance.OneShot("bolt_reload", position, 0.46f);
+            if (instance == null || !instance.isActiveAndEnabled || Time.timeScale <= 0f) return;
+            instance.OneShot("magazine_latch", position, .38f);
+            instance.Schedule("bolt_reload", position, .14f, .40f);
         }
 
         public static void Punch(Vector3 position)
@@ -960,6 +1257,7 @@ namespace Aaris.MapReview
                 ? Mathf.Clamp((previousY - pos.y) / motionDt, 0f, 65f) : 0f;
             previousY = pos.y;
             double dspNow = AudioSettings.dspTime;
+            if (dspNow >= nextLocalMixAt) UpdateLocalHeadroom(dspNow, dt * 2.2f);
             if (dspNow >= nextWorldMixAt) UpdateWorldHeadroom(dspNow, dt * 1.7f);
             PlayScheduled();
             // Optional gameplay components can be attached after Awake.
@@ -1190,34 +1488,71 @@ namespace Aaris.MapReview
                     out RaycastHit hit, 2.0f, Physics.DefaultRaycastLayers,
                     QueryTriggerInteraction.Ignore))
             {
-                Collider ground = hit.collider;
-                if (ground != lastFootstepCollider)
-                {
-                    lastFootstepCollider = ground;
-                    lastFootstepSurface = FootstepSurface(ground.name);
-                }
-                surface = lastFootstepSurface;
+                surface = FootstepSurfaceAt(hit.collider, hit.point);
             }
-            else lastFootstepCollider = null;
             float volume = stance == AarisBattleActions.PlayerStance.Prone
                 ? 0.30f : speed >= 4.0f ? 0.61f : 0.48f;
-            OneShot(surface, pos, volume,
-                UnityEngine.Random.Range(0.92f, 1.08f));
+            OneShot(surface, pos, volume, NextGunshotPitch());
         }
 
-        private static string FootstepSurface(string label)
+        private static string FootstepSurfaceAt(Collider ground, Vector3 contact)
         {
-            if (label.IndexOf("water", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                label.IndexOf("river", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                label.IndexOf("stream", StringComparison.OrdinalIgnoreCase) >= 0)
-                return "step_water";
-            if (label.IndexOf("road", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                label.IndexOf("asphalt", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                label.IndexOf("concrete", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                label.IndexOf("floor", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                label.IndexOf("bridge", StringComparison.OrdinalIgnoreCase) >= 0)
-                return "step_road";
-            return "step_dirt";
+            AarisCombatSurface material = AarisCombatSurfaceResolver.Resolve(ground);
+            // One authored house MeshCollider contains its outdoor entry ramp,
+            // rooms, stairs and roof. Collider identity alone cannot cache an
+            // indoor cue: reassess this actual footfall's position for both
+            // player and the two admitted rival footsteps. VFX keeps Concrete.
+            return material == AarisCombatSurface.Concrete &&
+                IsCoveredHouseFloor(ground, contact) ? "step_indoor" : FootstepSurface(material);
+        }
+
+        private static bool IsCoveredHouseFloor(Collider ground, Vector3 contact)
+        {
+            if (ground == null) return false;
+            const float maximumCeilingDistance = 12f;
+            var upward = new Ray(contact + Vector3.up * .35f, Vector3.up);
+            if (ground.TryGetComponent<AarisArchitecturalCover>(out var house))
+            {
+                // The existing static/streaming index prepares these bounded
+                // shapes during loading. Never prepare or allocate on a step.
+                // Testing this same house also excludes unrelated foliage and
+                // distinguishes its open roof/entry apron from covered rooms.
+                return house.HasPreparedShapes &&
+                    house.RaycastPrepared(upward, maximumCeilingDistance, out _);
+            }
+            // The legacy procedural fallback has separate floor/roof boxes
+            // under its existing owned-mesh component. Do not classify every
+            // road beneath a tree, bridge or another actor as a house interior.
+            // Its tallest authored plan is 10.244 m; the fixed 12 m query covers
+            // that ceiling and occurs only on an actual accepted footfall.
+            var floor = ground as BoxCollider;
+            Transform owner = ground.transform.parent;
+            if (floor == null || owner == null ||
+                !owner.TryGetComponent<AarisOwnedMeshCleanup>(out _)) return false;
+            // AarisModularHouse sizes unit primitive colliders through their
+            // Transform scale, so Collider.size alone is always (1,1,1).
+            Vector3 scale = ground.transform.lossyScale;
+            Vector3 size = Vector3.Scale(floor.size,
+                new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+            if (size.x < 2f || size.z < 2f || size.y > .6f ||
+                Vector3.Dot(ground.transform.up, Vector3.up) < .9f) return false;
+            return Physics.Raycast(upward, out RaycastHit ceiling, maximumCeilingDistance,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                ceiling.collider != ground && ceiling.collider is BoxCollider &&
+                ceiling.collider.transform.parent == owner && ceiling.normal.y < -.7f;
+        }
+
+        private static string FootstepSurface(AarisCombatSurface surface)
+        {
+            switch (surface)
+            {
+                case AarisCombatSurface.Water: return "step_water";
+                case AarisCombatSurface.Wood: return "step_wood";
+                case AarisCombatSurface.Concrete:
+                case AarisCombatSurface.Metal: return "step_road";
+                case AarisCombatSurface.Grass: return "step_grass";
+                default: return "step_dirt";
+            }
         }
 
         private void OnDisable()
@@ -1232,7 +1567,15 @@ namespace Aaris.MapReview
             nextForestListenerSearch = 0f;
             Array.Clear(explosionVoice, 0, explosionVoice.Length);
             Array.Clear(worldVoiceUntil, 0, worldVoiceUntil.Length);
-            worldMixScale = 1f;
+            Array.Clear(voiceUntil, 0, voiceUntil.Length);
+            Array.Clear(voiceKeys, 0, voiceKeys.Length);
+            Array.Clear(rivalStepActors, 0, rivalStepActors.Length);
+            Array.Clear(rivalStepDistances, 0, rivalStepDistances.Length);
+            localMixScale = 1f;
+            localMixGain = 0f;
+            nextLocalMixAt = double.PositiveInfinity;
+            lastHitCueAt = lastHeadshotCueAt = lastEmptyCueAt = lastImpactCueAt = -10f;
+            worldMixScale = worldStepMixScale = 1f;
             nextWorldMixAt = double.PositiveInfinity;
             foreach (var voice in voices)
                 if (voice != null) voice.Stop();
@@ -1246,7 +1589,6 @@ namespace Aaris.MapReview
             hasDropPhase = wasDriving = false;
             vehicleGear = 1;
             stepDistance = 0f;
-            lastFootstepCollider = null;
             lastBulletPassbyAt = -10f;
         }
 
@@ -1255,6 +1597,8 @@ namespace Aaris.MapReview
             if (instance == this) instance = null;
             if (audioRoot != null) Destroy(audioRoot);
             if (bulletPassbyClip != null) Destroy(bulletPassbyClip);
+            for (int i = 0; i < combatCueClips.Length; i++)
+                if (combatCueClips[i] != null) Destroy(combatCueClips[i]);
         }
     }
 }

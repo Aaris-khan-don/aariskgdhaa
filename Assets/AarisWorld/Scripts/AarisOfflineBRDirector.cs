@@ -78,6 +78,7 @@ namespace Aaris.MapReview
         internal void UpdateRivalContact(int slot, Transform actor, Vector3 position,
             bool grounded, bool visible, float playerDistanceSqr, float now)
         {
+            AarisAudioDirector.RivalFootstep(slot, actor, position, grounded, playerDistanceSqr, now);
             if (rivalPresentation == null)
             {
                 if (!visible || !grounded || playerDistanceSqr >= 65f * 65f) return;
@@ -769,6 +770,8 @@ namespace Aaris.MapReview
             rivalGunfire = GetComponent<AarisRivalGunfireVfx>();
             if (rivalGunfire == null) rivalGunfire = gameObject.AddComponent<AarisRivalGunfireVfx>();
             rivalGunfire.Bind(player);
+            AarisCombatSurfaceResolver.Prewarm(refresh: true);
+            AarisCombatImpactPool.Prewarm(player);
             StartCoroutine(PrewarmRivalVisuals());
         }
 
@@ -1703,6 +1706,13 @@ namespace Aaris.MapReview
         {
             if (rivalGunfire != null && gun != null)
                 rivalGunfire.EmitForGun(shooter, impact, gun);
+        }
+
+        internal void ShowRivalImpact(Collider collider, Vector3 point, Vector3 normal)
+        {
+            AarisCombatSurface surface = AarisCombatSurfaceResolver.Resolve(collider);
+            AarisCombatImpactPool.Emit(point, normal, surface, playerShot: false);
+            AarisAudioDirector.BulletImpact(point, surface);
         }
 
         internal void DropRivalLoot(Vector3 position, AarisWeaponSpec gun,
@@ -4765,9 +4775,11 @@ namespace Aaris.MapReview
                 float damage = carriedGun != null ? carriedGun.damage : 6f;
                 Vector3 aim = (shotHit.point - shotOrigin).normalized;
                 int pellets = carriedGun != null ? carriedGun.pellets : 1;
+                bool roundImpactShown = false;
                 for (int pellet = 0; pellet < pellets; pellet++)
                 {
-                    if (carriedGun != null && !ResolveRivalPellet(shotOrigin, aim, pellet == 0, out shotHit))
+                    if (carriedGun != null && !ResolveRivalPellet(shotOrigin, aim, pellet == 0,
+                        out shotHit, ref roundImpactShown))
                         continue;
                     if (carriedGun != null)
                         AarisEquippedGun.ApplyDamage(shotHit.collider, damage,
@@ -4779,7 +4791,8 @@ namespace Aaris.MapReview
             }
         }
 
-        private bool ResolveRivalPellet(Vector3 shotOrigin, Vector3 aim, bool showPath, out RaycastHit shotHit)
+        private bool ResolveRivalPellet(Vector3 shotOrigin, Vector3 aim, bool showPath,
+            out RaycastHit shotHit, ref bool roundImpactShown)
         {
             float spread = Mathf.Clamp(carriedGun.spreadDegrees + .45f, .8f, 8f);
             Vector3 direction = Quaternion.AngleAxis((NextVirtualRandom() * 2f - 1f) * spread, Vector3.up) *
@@ -4789,16 +4802,27 @@ namespace Aaris.MapReview
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             float length = hitSurface ? shotHit.distance : FireRange;
             Vector3 end = firedRay.GetPoint(length);
+            bool hitStreamedCover = false;
             if (owner.TryRivalCoverDistance(firedRay, length, out float blockedAt))
             {
                 end = firedRay.GetPoint(blockedAt);
                 hitSurface = false;
+                hitStreamedCover = true;
             }
             if (showPath)
             {
                 AarisAudioDirector.BulletPassby(shotOrigin, end, transform);
                 AarisFallingLeaves.RivalBulletPath(shotOrigin, end);
                 owner.ShowRivalGunfire(transform, end, carriedGun);
+            }
+            if (!roundImpactShown && (hitSurface || hitStreamedCover))
+            {
+                // One real impact per cartridge, including a later shotgun
+                // pellet after the first missed. A hidden streamed blocker
+                // emits concrete feedback at its true endpoint; never damage.
+                owner.ShowRivalImpact(hitSurface ? shotHit.collider : null, end,
+                    hitSurface ? shotHit.normal : -direction);
+                roundImpactShown = true;
             }
             return hitSurface && target != null && shotHit.collider.transform.IsChildOf(target);
         }

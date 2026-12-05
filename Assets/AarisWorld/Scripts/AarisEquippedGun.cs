@@ -41,11 +41,13 @@ namespace Aaris.MapReview
     [DisallowMultipleComponent]
     public sealed class AarisEquippedGun : MonoBehaviour
     {
-        private RaycastHit[] rayHits = new RaycastHit[48];
+        // Reserve the shared query helper's normal maximum at configuration,
+        // avoiding its 48 -> 256 promotion during a crowded firefight.
+        private RaycastHit[] rayHits = new RaycastHit[256];
         // Reuse one scratch list during repeated shotgun damage traces.
         // Unity gameplay/Physics events are dispatched on the main thread.
         private static readonly List<MonoBehaviour> damageScratch =
-            new List<MonoBehaviour>(8);
+            new List<MonoBehaviour>(64);
         private AarisWeaponSpec spec;
         // The weapon can be exchanged or dropped. Cache native component
         // lookups by owning GameObject, never by gun or a stale static player.
@@ -57,6 +59,10 @@ namespace Aaris.MapReview
         private float reloadUntil, nextFire;
         private uint spreadSeed;
         private bool reloading, automaticCadence;
+        private AarisCombatFeel.Profile combatFeel;
+        private int recoilShotIndex;
+        private float previousRecoilShotAt = -10f;
+        internal AarisCombatFeel.Profile CombatFeel => combatFeel;
         // One tiny shared-material quad per equipped weapon. It is created
         // at equip/configuration time and only toggled on accepted shots;
         // automatic fire never allocates particles, lights or GameObjects.
@@ -67,7 +73,9 @@ namespace Aaris.MapReview
         private float muzzleFlashUntil;
         private static Material sharedMuzzleFlashMaterial;
         private static Mesh sharedMuzzleFlameMesh;
-        private static RaycastHit[] casingGroundHits = new RaycastHit[16];
+        // Share the normal query maximum from startup: the first ejection in
+        // crowded cover must not promote a smaller buffer while firing.
+        private static RaycastHit[] casingGroundHits = new RaycastHit[256];
         // Ten renderer-only shell slots survive automatic fire long enough
         // to hit the ground. No Rigidbody or Collider instances are simulated.
         // The original primary slot is retained for save/test compatibility.
@@ -119,11 +127,6 @@ namespace Aaris.MapReview
         private bool casingRested, casingGroundContactPlayed, casingHasGround;
         private static Material sharedBrassMaterial, sharedShotgunShellMaterial;
         private static Mesh sharedCasingMesh;
-        // One pre-created impact emitter per equipped gun. Emit() reuses the
-        // native particle buffer; automatic fire never creates impact objects.
-        private ParticleSystem impactParticles;
-        private Transform impactTransform;
-        private static Material sharedImpactParticleMaterial;
         // Three tiny view-aligned tracer slots retain every accepted automatic
         // shot long enough to travel, even at 780 RPM. Slots are built on equip;
         // no projectile or LineRenderer allocation occurs in the fire loop.
@@ -144,14 +147,19 @@ namespace Aaris.MapReview
         public bool Automatic => spec != null && spec.automatic;
         public float SecondsBetweenShots => spec != null ? spec.ShotInterval : 1f;
         internal float NextFireTime => nextFire;
-        internal void BreakAutomaticCadence() => automaticCadence = false;
+        internal void BreakAutomaticCadence()
+        {
+            automaticCadence = false;
+            recoilShotIndex = 0;
+            previousRecoilShotAt = -10f;
+        }
         internal static float AimAssistCone(int activeScope) =>
-            activeScope == 4 ? 1.4f : activeScope == 2 ? 2.3f : 3.7f;
+            activeScope >= 4 ? 1.4f : activeScope == 2 ? 2.3f : 3.7f;
         public int Magazine { get { RefreshReload(); return magazine; } }
         public int Reserve { get { RefreshReload(); return reserve; } }
         public bool Reloading { get { RefreshReload(); return reloading; } }
         public string DisplayName => spec != null ? spec.displayName : "Unarmed";
-        public float ScopeFov => spec != null && spec.scopePower > 0 ? spec.adsFov : 60f;
+        public float ScopeFov => AarisCombatFeel.AimFov(60f, spec);
         public string ModelResource => spec != null ? spec.modelResource : null;
         public AarisWeaponSpec Spec => spec;
 
@@ -167,6 +175,7 @@ namespace Aaris.MapReview
                 return;
             }
             spec = state.Spec;
+            combatFeel = AarisCombatFeel.Resolve(spec);
             magazine = Mathf.Clamp(state.Magazine, 0, spec.magazineSize);
             reserve = Mathf.Max(0, state.Reserve);
             spreadSeed = state.SpreadSeed;
@@ -178,7 +187,10 @@ namespace Aaris.MapReview
             reloading = state.Reloading;
             EnsureMuzzleFlash();
             EnsureCasingVisual();
-            EnsureImpactParticles();
+            // Equip is outside the fire loop. Bind the shared prewarmed pool
+            // to the player authority rather than the moving weapon socket.
+            var impactOwner = GetComponentInParent<AarisThirdPersonPlayer>();
+            if (impactOwner != null) AarisCombatImpactPool.Prewarm(impactOwner.transform);
             EnsureTracer();
             ApplyTracerWeaponProfile();
             RefreshReload();
@@ -671,96 +683,6 @@ namespace Aaris.MapReview
             }
         }
 
-        private static Material ImpactParticleMaterial()
-        {
-            if (sharedImpactParticleMaterial != null)
-                return sharedImpactParticleMaterial;
-            Shader shader = AarisShaderCache.Find("Universal Render Pipeline/Particles/Unlit");
-            if (shader == null) shader = AarisShaderCache.Find("Universal Render Pipeline/Unlit");
-            if (shader == null) shader = AarisShaderCache.Find("Unlit/Color");
-            if (shader == null) return null;
-            var material = new Material(shader)
-            {
-                name = "Aaris Shared Bullet Impact Spark",
-                enableInstancing = true
-            };
-            Color spark = new Color(1f, 0.72f, 0.34f, 0.78f);
-            if (material.HasProperty("_BaseColor"))
-                material.SetColor("_BaseColor", spark);
-            if (material.HasProperty("_Color"))
-                material.SetColor("_Color", spark);
-            material.SetOverrideTag("RenderType", "Transparent");
-            if (material.HasProperty("_Surface")) material.SetFloat("_Surface", 1f);
-            if (material.HasProperty("_SrcBlend"))
-                material.SetFloat("_SrcBlend",
-                    (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            if (material.HasProperty("_DstBlend"))
-                material.SetFloat("_DstBlend",
-                    (float)UnityEngine.Rendering.BlendMode.One);
-            if (material.HasProperty("_ZWrite")) material.SetFloat("_ZWrite", 0f);
-            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
-            sharedImpactParticleMaterial = material;
-            return material;
-        }
-
-        private void EnsureImpactParticles()
-        {
-            if (impactParticles != null) return;
-            Material material = ImpactParticleMaterial();
-            if (material == null) return;
-            GameObject fx = new GameObject("Aaris Pooled Bullet Impact");
-            fx.transform.SetParent(transform, false);
-            impactTransform = fx.transform;
-            impactParticles = fx.AddComponent<ParticleSystem>();
-            var main = impactParticles.main;
-            main.loop = false;
-            main.playOnAwake = false;
-            main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.maxParticles = 12;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.055f, 0.12f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(1.3f, 2.6f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.012f, 0.028f);
-            main.startColor = new ParticleSystem.MinMaxGradient(
-                new Color(1f, .82f, .45f, .88f),
-                new Color(.62f, .58f, .50f, .22f));
-            main.gravityModifier = 0.35f;
-            var emission = impactParticles.emission;
-            emission.enabled = false;
-            var shape = impactParticles.shape;
-            shape.enabled = true;
-            shape.shapeType = ParticleSystemShapeType.Cone;
-            shape.angle = 34f;
-            shape.radius = 0.008f;
-            var renderer = fx.GetComponent<ParticleSystemRenderer>();
-            renderer.renderMode = ParticleSystemRenderMode.Stretch;
-            renderer.velocityScale = 0.08f;
-            renderer.lengthScale = 0.22f;
-            renderer.shadowCastingMode =
-                UnityEngine.Rendering.ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
-            renderer.sharedMaterial = material;
-            impactParticles.Play(false);
-        }
-
-        private void TriggerImpactParticles(Vector3 point, Vector3 normal, bool fleshImpact)
-        {
-            if (impactParticles == null || impactTransform == null) return;
-            if (normal.sqrMagnitude < 0.5f) normal = Vector3.up;
-            normal.Normalize();
-            Vector3 referenceUp = Mathf.Abs(Vector3.Dot(normal, Vector3.up)) > 0.92f
-                ? Vector3.forward : Vector3.up;
-            impactTransform.SetPositionAndRotation(point + normal * 0.012f,
-                Quaternion.LookRotation(normal, referenceUp));
-            if (!impactParticles.isPlaying) impactParticles.Play(false);
-            int count = spec != null && spec.pellets > 1 ? 5 : 3;
-            if (fleshImpact)
-                impactParticles.Emit(new ParticleSystem.EmitParams {
-                    startColor = new Color32(154, 19, 17, 225), applyShapeToPosition = true
-                }, count);
-            else impactParticles.Emit(count);
-        }
-
         // One shared material and three prebuilt LineRenderers. The primary
         // renderer is retained for existing scene/tool introspection.
         private void EnsureTracer()
@@ -1087,6 +1009,7 @@ namespace Aaris.MapReview
                 Time.time < nextFire) return false;
             if (magazine <= 0)
             {
+                AarisAudioDirector.EmptyMagazine(owner.transform.position);
                 BeginReload();
                 return false;
             }
@@ -1217,9 +1140,10 @@ namespace Aaris.MapReview
                     // A shotgun's first pellet can miss while a later one
                     // hits. Emit one impact cue for the first genuine hit,
                     // not only if pellet zero happens to connect.
-                    AarisAudioDirector.BulletImpact(impactPoint);
-                    bool fleshImpact = targetFound && target.collider.GetComponentInParent<AarisOfflineHealth>() != null;
-                    TriggerImpactParticles(impactPoint, impactNormal, fleshImpact);
+                    AarisCombatSurface surface = AarisCombatSurfaceResolver.Resolve(
+                        targetFound ? target.collider : null);
+                    AarisAudioDirector.BulletImpact(impactPoint, surface);
+                    AarisCombatImpactPool.Emit(impactPoint, impactNormal, surface, playerShot: true);
                     impactSoundEmitted = true;
                 }
                 // Round-level cosmetics use only the path before the first
@@ -1236,9 +1160,24 @@ namespace Aaris.MapReview
             }
             float recoilMultiplier = cachedActions != null
                 ? cachedActions.WeaponRecoilMultiplier : 1f;
-            if (cachedMotor != null) cachedMotor.ApplyWeaponRecoil(spec.recoilPitchDegrees * recoilMultiplier,
-                (AarisWeaponRandom.Next01(ref spreadSeed) - 0.5f) *
-                spec.recoilPitchDegrees * 0.4f * recoilMultiplier);
+            if (Time.time - previousRecoilShotAt > Mathf.Max(.3f, spec.ShotInterval * 2.5f))
+                recoilShotIndex = 0;
+            Vector2 kick = AarisCombatFeel.RecoilKick(combatFeel,
+                spec.recoilPitchDegrees * recoilMultiplier, recoilShotIndex);
+            previousRecoilShotAt = Time.time;
+            recoilShotIndex = (recoilShotIndex + 1) & 31;
+            if (cachedMotor != null)
+            {
+                // Preserve the previous ballistic RNG progression exactly.
+                // The controlled recoil pattern never reads or changes it.
+                AarisWeaponRandom.Next01(ref spreadSeed);
+                cachedMotor.ApplyWeaponRecoil(kick.x, kick.y, combatFeel.cameraRecovery);
+            }
+            // Accepted-shot events count both bounded catch-up shots in a
+            // slow frame; timestamps alone collapsed those into one impulse.
+            if (cachedInventory != null)
+                cachedInventory.NotifyAcceptedShot(this, recoilMultiplier);
+            AarisCombatFeedbackHUD.NotifyAcceptedShot(owner, this);
             if (magazine == 0) BeginReload();
             return true;
         }
@@ -1311,10 +1250,10 @@ namespace Aaris.MapReview
                             // crouched or prone capsule, not a fixed height.
                             // An arm/shoulder child cannot become a headshot.
                             // Authored HeadCollider/Head bones still qualify.
-                            headshot = IsAuthoredHeadHit(collider, node) ||
-                                (bodyReceiver &&
-                                 bounds.size.y > .28f && hitPosition.Value.y >=
-                                    bounds.min.y + bounds.size.y * .79f);
+                            headshot = bodyReceiver
+                                ? bounds.size.y > .28f && hitPosition.Value.y >=
+                                    bounds.min.y + bounds.size.y * .79f
+                                : IsAuthoredHeadHit(collider, node);
                         }
                         if (headshot) damage *= Mathf.Clamp(headshotMultiplier, 1f, 4f);
                         // Subscribers may heal or apply another hit while the

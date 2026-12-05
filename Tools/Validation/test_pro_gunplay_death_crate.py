@@ -220,10 +220,14 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
             ROOT / "Assets/AarisWorld/Editor/AarisProGunplayQA.cs").read_text())
 
     def test_nearby_rival_only_pooled_visuals(self):
-        self.assertIn("private const int MaximumSlots = 6;",FX)
-        self.assertIn("if (observer == null || shooter == null || Time.timeScale <= 0f ||",FX)
-        self.assertIn("70f * 70f",FX)
-        self.assertIn("slots[index] = slot = CreateSlot();",FX)
+        self.assertIn("private const int MaximumSlots = 32;",FX)
+        self.assertIn("if (!prewarmed || observer == null || shooter == null || Time.timeScale <= 0f)",FX)
+        self.assertIn("120f * 120f",FX)
+        self.assertIn("PathNearObserver(from, target, observer.position)", FX)
+        bind = FX.split("internal void Bind(", 1)[1].split("private bool ShotCompletelyOffscreen", 1)[0]
+        self.assertIn("slots[i] = CreateSlot()", bind)
+        emit = FX.split("private void EmitWithBarrel(", 1)[1].split("internal void EmitForGun", 1)[0]
+        self.assertNotIn("CreateSlot()", emit)
         self.assertIn("slot.tracer.widthMultiplier = .008f;",FX)
         self.assertIn("casing.pose.Rotate(casing.spin * dt, Space.World);",FX)
         self.assertIn("owner.ShowRivalGunfire(transform, end, carriedGun);",RIVAL)
@@ -232,14 +236,16 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertNotIn("ShowRivalGunfire",RIVAL.split("private void TickVirtualCombat",1)[1])
 
     def test_rival_casing_survives_tracer_slot_reuse(self):
-        self.assertIn("private const int MaximumSlots = 6;", FX)
+        self.assertIn("private const int MaximumSlots = 32;", FX)
         self.assertIn("private const int MaximumCasingSlots = 12;", FX)
         self.assertIn("new CasingSlot[MaximumCasingSlots]", FX)
         emit = FX.split("internal void Emit(Transform shooter", 1)[1].split(
             "private void Update()", 1)[0]
         self.assertIn("nextSlot++ % MaximumSlots", emit)
         self.assertIn("nextCasingSlot++ % MaximumCasingSlots", emit)
-        self.assertIn("casings[casingIndex] = casing = CreateCasingSlot();", emit)
+        self.assertNotIn("CreateCasingSlot()", emit)
+        bind = FX.split("internal void Bind(", 1)[1].split("private bool ShotCompletelyOffscreen", 1)[0]
+        self.assertIn("casings[i] = CreateCasingSlot()", bind)
         self.assertIn("casing.renderer.enabled = true;", emit)
         self.assertIn("casing.until = now + .85f;", emit)
         self.assertNotIn("slot.casing", emit)
@@ -540,8 +546,8 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertLess(muzzle["SMG"], muzzle["AssaultRifle"])
         self.assertLess(muzzle["AssaultRifle"], muzzle["Sniper"])
         self.assertLess(port["Pistol"], port["Sniper"])
-        # Same six pooled bot flashes/twelve shells; no new per-shot objects.
-        self.assertIn("private const int MaximumSlots = 6;", FX)
+        # Same 32 pooled bot flashes/twelve shells; no new per-shot objects.
+        self.assertIn("private const int MaximumSlots = 32;", FX)
         self.assertIn("private const int MaximumCasingSlots = 12;", FX)
         shot = FX.split("private void EmitWithBarrel(", 1)[1].split(
             "private void Update()", 1)[0]
@@ -675,14 +681,14 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
             "private float NextVirtualRandom()", 1)[0]
         self.assertIn("isPlayerShot: false", bot_fire)
         self.assertIn("bool isPlayerShot = true", AUDIO)
-        self.assertIn("if (forceWorld) local = false;", AUDIO)
-        self.assertIn("bool local = IsLocalCue(name);", AUDIO)
+        self.assertIn("bool local = IsLocalCue(name) && !forceWorld;", AUDIO)
         self.assertIn("bool forceWorld = false", AUDIO)
         self.assertIn("forceWorld: !isPlayerShot", AUDIO)
         gunshot = AUDIO.split("public static void GunShot(", 1)[1].split(
             "public static void BulletImpact(", 1)[0]
         self.assertIn("if (!isPlayerShot &&", gunshot)
-        self.assertIn("(position - instance.transform.position).sqrMagnitude > 70f * 70f", gunshot)
+        self.assertIn("GunshotAudibleDistance * GunshotAudibleDistance", gunshot)
+        self.assertIn("private const float GunshotAudibleDistance = 120f;", AUDIO)
         self.assertLess(gunshot.index("if (!isPlayerShot &&"),
                         gunshot.index("instance.OneShot(sound, position"))
         self.assertIn("public bool Local;", AUDIO)
@@ -691,8 +697,8 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         gunshot = AUDIO.split("public static void GunShot(", 1)[1].split(
             "public static void BulletImpact(", 1)[0]
         self.assertIn("local: isPlayerShot", gunshot)
-        self.assertIn("private const int LocalVoiceCount = 4;", AUDIO)
-        self.assertIn("private const int VoiceCount = 12;", AUDIO)
+        self.assertIn("private const int LocalVoiceCount = 6;", AUDIO)
+        self.assertIn("private const int VoiceCount = 16;", AUDIO)
         # No per-bot sound source or duplicate global voice manager.
         self.assertNotIn("new AudioSource", gunshot)
         self.assertNotIn("AddComponent<AudioSource>", gunshot)
@@ -719,9 +725,41 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
             "private void TickCasingEjections()", 1)[0]
         for category in ("Shotgun", "Sniper"):
             self.assertIn(f'spec.category == "{category}"', player_ejection)
-        # Fixed-size queue and pooled voices are unchanged.
+        # Delayed queue stays fixed; expanded voice banks are still prewarmed.
         self.assertIn("private readonly TimedCue[] scheduled = new TimedCue[16];", AUDIO)
-        self.assertIn("private const int VoiceCount = 12;", AUDIO)
+        self.assertIn("private const int VoiceCount = 16;", AUDIO)
+
+    def test_combat_audio_protects_nearby_footsteps_hits_and_player_gun(self):
+        dispatch = AUDIO.split("private void OneShot(", 1)[1].split("private void UpdateLocalHeadroom(", 1)[0]
+        selection = AUDIO.split("private int SelectVoice(", 1)[1].split("private void OneShot(", 1)[0]
+        self.assertIn("WorldStepVoiceStart = 14", AUDIO)
+        self.assertIn("WorldStepVoiceCount = 2", AUDIO)
+        self.assertIn("start = IsConfirmation(name) ? 0 : shot ? 1 : 3;", dispatch)
+        self.assertIn("start = footstep ? WorldStepVoiceStart : LocalVoiceCount;", dispatch)
+        self.assertIn("priority > incumbent", selection)
+        self.assertIn("explosionVoice[candidate]", selection)
+        self.assertIn("if (incidental) return -1;", selection)
+        self.assertNotIn("PlayOneShot", dispatch)
+        self.assertNotIn("AddComponent<", dispatch)
+        self.assertNotIn("new GameObject", dispatch)
+        self.assertIn("footstepTotal * nextStep", AUDIO)
+        self.assertIn("AarisAudioDirector.RivalFootstep(slot, actor, position, grounded, playerDistanceSqr, now);", RIVAL)
+        native = (ROOT / "Assets/AarisWorld/Editor/AarisCombatAudioQA.cs").read_text()
+        self.assertIn("accepted == 256 && bytes == 0", native)
+        self.assertIn("DEVICE_AUDIO_CLIPPING_LATENCY=not_measured", native)
+
+    def test_hit_and_empty_magazine_use_prepared_cues_and_cached_ammo_labels(self):
+        self.assertIn("AarisAudioDirector.HitConfirmed(attacker, headshot);", HUD)
+        self.assertIn("AarisAudioDirector.EmptyMagazine(", GUN)
+        self.assertIn("now - director.lastHitCueAt < .055f", AUDIO)
+        self.assertIn("now - director.lastHeadshotCueAt < .075f", AUDIO)
+        self.assertIn("Time.time - director.lastEmptyCueAt < .18f", AUDIO)
+        self.assertIn("private readonly AudioClip[] combatCueClips = new AudioClip[5];", AUDIO)
+        self.assertNotIn('shownMagazine + "/" + shownReserve', HUD)
+        self.assertIn("CreateAmmoCounter();", HUD)
+        self.assertIn("reserveCaption.text = AmmoNumber(shownReserve);", HUD)
+        self.assertIn("new string[1000]", HUD)
+        self.assertNotIn("UnityEngine.Random.Range(", AUDIO)
 
 if __name__ == "__main__":
     unittest.main()

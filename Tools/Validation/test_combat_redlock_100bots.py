@@ -33,10 +33,10 @@ class CombatEndToEndContract(unittest.TestCase):
     def test_optic_tiers_and_camera_fov(self):
         by_id = {x["id"]: x for x in CAT["weapons"]}
         for weapon in CAT["weapons"]:
-            self.assertIn(weapon["scopePower"], (0, 1, 2, 4))
+            self.assertIn(weapon["scopePower"], (0, 1, 2, 4, 6))
         self.assertEqual(by_id["SMG"]["scopePower"], 1)
         self.assertEqual(by_id["AssaultRifle"]["scopePower"], 2)
-        self.assertEqual(by_id["Sniper"]["scopePower"], 4)
+        self.assertEqual(by_id["Sniper"]["scopePower"], 6)
         self.assertEqual(by_id["DMR"]["scopePower"], 4)
         self.assertEqual(by_id["Shotgun"]["scopePower"], 0)
         self.assertIn("AarisOfflineBRDirector.TryAcquireAimTarget", GUN)
@@ -88,7 +88,8 @@ class CombatEndToEndContract(unittest.TestCase):
                         muzzle.index("targetFound = true;"))
         self.assertIn("ApplyDamage(target.collider, spec.damage, owner, target.point,", firing)
         self.assertIn("spec.headshotMultiplier);", firing)
-        self.assertIn("headshot = IsAuthoredHeadHit(collider, node) ||", GUN)
+        self.assertIn("headshot = bodyReceiver", GUN)
+        self.assertIn(": IsAuthoredHeadHit(collider, node);", GUN)
         self.assertIn("bounds.size.y > .28f && hitPosition.Value.y >=", GUN)
         threshold = 1.8 * .79
         self.assertGreater(1.55, threshold)
@@ -120,7 +121,8 @@ class CombatEndToEndContract(unittest.TestCase):
         self.assertIn("part != null && part != receiver; part = part.parent", GUN)
         for bone in ('"Head"', '"HeadHitbox"', '"HeadCollider"', '":Head"'):
             self.assertIn(bone, GUN)
-        self.assertIn("headshot = IsAuthoredHeadHit(collider, node) ||", GUN)
+        self.assertIn("headshot = bodyReceiver", GUN)
+        self.assertIn(": IsAuthoredHeadHit(collider, node);", GUN)
         self.assertIn("bounds.size.y > .28f && hitPosition.Value.y >=", GUN)
         # The old 28cm minimum rejected a genuine 20cm HeadCollider.
         self.assertLess(0.20, 0.28)
@@ -146,10 +148,15 @@ class CombatEndToEndContract(unittest.TestCase):
             "bodyReceiver = true; bounds = source.bounds; }")
         self.assertIn(promotion, damage)
         self.assertEqual(damage.count("bodyReceiver = true;"), 1)
+        # A canonical full-body receiver takes only its physical height
+        # branch. Authored child hitboxes retain their explicit-name branch;
+        # an ordinary child limb cannot inherit the receiver's head region.
+        # This also keeps Object.name marshalling off normal body hits.
         self.assertIn(
-            "headshot = IsAuthoredHeadHit(collider, node) || (bodyReceiver && "
-            "bounds.size.y > .28f && hitPosition.Value.y >= "
-            "bounds.min.y + bounds.size.y * .79f);", damage)
+            "headshot = bodyReceiver ? bounds.size.y > .28f && hitPosition.Value.y >= "
+            "bounds.min.y + bounds.size.y * .79f : IsAuthoredHeadHit(collider, node);", damage)
+        self.assertEqual(damage.count("IsAuthoredHeadHit(collider, node)"), 1)
+        self.assertNotIn("headshot = IsAuthoredHeadHit", damage)
         helper = (ROOT / "Assets/AarisWorld/Scripts/AarisRivalHitReceiver.cs").read_text()
         canonical = method_body(helper, "internal static bool TryGetCanonicalSource(")
         self.assertIn("if (candidate == null || candidate is CharacterController) return false;", canonical)
@@ -162,7 +169,7 @@ class CombatEndToEndContract(unittest.TestCase):
         # An authored HeadCollider is a positive head hit regardless of size.
         # A child forearm's upper rim is not a head, even at 90% of its bounds.
         def is_head(authored_head, is_receiver_root, height_fraction):
-            return authored_head or (is_receiver_root and height_fraction >= .79)
+            return height_fraction >= .79 if is_receiver_root else authored_head
         self.assertTrue(is_head(True, False, .5))
         self.assertFalse(is_head(False, False, .95))
         self.assertTrue(is_head(False, True, .90))

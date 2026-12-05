@@ -84,6 +84,11 @@ namespace Aaris.MapReview.Editor
         private static void StopVoices(AarisAudioDirector audio)
         {
             foreach (AudioSource source in (AudioSource[])Read(audio, "voices")) source.Stop();
+            // Explicit fixture reset also releases the new first-DSP-block
+            // reservations; production callbacks never bypass their holds.
+            Array.Clear((string[])Read(audio, "voiceKeys"), 0, ((AudioSource[])Read(audio, "voices")).Length);
+            Array.Clear((double[])Read(audio, "voiceUntil"), 0, ((AudioSource[])Read(audio, "voices")).Length);
+            Array.Clear((double[])Read(audio, "worldVoiceUntil"), 0, ((AudioSource[])Read(audio, "voices")).Length);
         }
         private static void Log(string text, string stack, LogType type)
         {
@@ -174,8 +179,10 @@ namespace Aaris.MapReview.Editor
                 object[] shot = { ears + Vector3.left * 10f, ears + Vector3.right * 10f, shooter.transform };
                 passby.Invoke(null, shot);
                 var voices = (AudioSource[])Read(audio, "voices");
-                Check(voices[4].clip == clip && voices[4].spatialBlend == 1f &&
-                    voices[4].transform.position == ears && (int)Read(audio, "nextLocalVoice") == 0,
+                int worldFirst = (int)typeof(AarisAudioDirector).GetField("LocalVoiceCount", Static).GetRawConstantValue();
+                int worldEnd = (int)typeof(AarisAudioDirector).GetField("WorldStepVoiceStart", Static).GetRawConstantValue();
+                Check(voices[worldFirst].clip == clip && voices[worldFirst].spatialBlend == 1f &&
+                    voices[worldFirst].transform.position == ears && (int)Read(audio, "nextLocalVoice") == 0,
                     "Near miss uses the true closest point and existing 3D world pool");
                 int cursor = (int)Read(audio, "nextWorldVoice");
                 for (int i = 0; i < 100; i++) passby.Invoke(null, shot);
@@ -195,25 +202,25 @@ namespace Aaris.MapReview.Editor
                 passby.Invoke(null, shot);
                 Call(botEffects, "Emit", shooter.transform, (Vector3)shot[1], false);
                 Check((float)Read(audio, "lastBulletPassbyAt") == Time.time &&
-                    (int)Read(botEffects, "nextSlot") == 0,
-                    "Physical passby feedback survives distant visual pool culling");
+                    (int)Read(botEffects, "nextSlot") == 1,
+                    "Incoming physical tracer remains admitted inside 120m");
 
                 // All native sources deliberately busy: incidental feedback
                 // must preserve every important world voice and its cursor.
                 StopVoices(audio);
                 testClink = AudioClip.Create("QA contact cue", 2205, 1, 22050, false);
                 ((Dictionary<string, AudioClip>)Read(audio, "clips"))["shell_drop"] = testClink;
-                for (int i = 4; i < voices.Length; i++)
+                for (int i = worldFirst; i < worldEnd; i++)
                 { voices[i].clip = testClink; voices[i].loop = true; voices[i].Play(); }
                 bool worldPlaying = true;
-                for (int i = 4; i < voices.Length; i++) worldPlaying &= voices[i].isPlaying;
+                for (int i = worldFirst; i < worldEnd; i++) worldPlaying &= voices[i].isPlaying;
                 if (worldPlaying)
                 {
                     Set(audio, "lastBulletPassbyAt", -10f);
                     cursor = (int)Read(audio, "nextWorldVoice");
                     passby.Invoke(null, shot);
                     bool preserved = (int)Read(audio, "nextWorldVoice") == cursor;
-                    for (int i = 4; i < voices.Length; i++) preserved &= voices[i].clip == testClink;
+                    for (int i = worldFirst; i < worldEnd; i++) preserved &= voices[i].clip == testClink;
                     Check(preserved, "Saturated world pool keeps important ongoing voices intact");
                 }
                 else report.AppendLine("NOT_MEASURED native audio playback unavailable; saturation audition not claimed");
@@ -266,7 +273,9 @@ namespace Aaris.MapReview.Editor
 
                 shooter.transform.position = Vector3.right * 5f;
                 Call(botEffects, "Emit", shooter.transform, ears, false);
-                object botCasing = ((Array)Read(botEffects, "casings")).GetValue(0);
+                var botCasingSlots = (Array)Read(botEffects, "casings");
+                int recentCasingSlot = ((int)Read(botEffects, "nextCasingSlot") - 1) % botCasingSlots.Length;
+                object botCasing = botCasingSlots.GetValue(recentCasingSlot);
                 pose = (Transform)Read(botCasing, "pose");
                 ground = (float)Read(botCasing, "groundY");
                 Check((bool)Read(botCasing, "hasGround"), "Rival shell retains its real floor proof");

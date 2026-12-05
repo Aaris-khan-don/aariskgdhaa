@@ -19,8 +19,10 @@ namespace Aaris.MapReview
         private readonly float[] numberUntil = new float[10];
         private readonly Vector2[] numberOrigin = new Vector2[10];
         private readonly Image[] crosshair = new Image[4];
+        private readonly RectTransform[] crosshairRects = new RectTransform[4];
         private AarisOfflineHealth health;
         private AarisThirdPersonPlayer motor;
+        private AarisBattleActions actions;
         private AarisWeaponInventory inventory;
         private AarisOfflineDrop drop;
         private Camera aimCamera;
@@ -55,6 +57,9 @@ namespace Aaris.MapReview
         private int lastReticleTier = -1;
         private string lastScope;
         private bool lastLock;
+        private AarisEquippedGun bloomGun;
+        private float shotBloom, baseReticleGap = 21f, reticleGap = 21f;
+        private float displayedReticleGap = -1f;
 
         private static string[] CreateDamageLabels()
         {
@@ -75,6 +80,7 @@ namespace Aaris.MapReview
         {
             switch (power)
             {
+                case 6: return aiming ? "6X ADS" : "6X";
                 case 4: return aiming ? "4X ADS" : "4X";
                 case 2: return aiming ? "2X ADS" : "2X";
                 case 1: return aiming ? "NORMAL ADS" : "NORMAL";
@@ -87,17 +93,70 @@ namespace Aaris.MapReview
         {
             if (lastReticleTier == tier) return;
             lastReticleTier = tier;
-            float gap = tier == 0 ? 21f : tier == 1 ? 16f : tier == 2 ? 13f : 10f;
-            float stroke = tier == 0 ? 12f : tier == 1 ? 9f : tier == 2 ? 7f : 6f;
+            float gap = tier == 0 ? 21f : tier == 1 ? 14f : tier == 2 ? 7f : tier == 4 ? 5f : 4f;
+            float stroke = tier == 0 ? 12f : tier == 1 ? 8f : tier == 2 ? 6f : 5f;
+            float thickness = tier >= 2 ? 1.25f : 2f;
+            baseReticleGap = reticleGap = gap;
+            displayedReticleGap = -1f;
             for (int i = 0; i < crosshair.Length; i++)
             {
-                RectTransform segment = crosshair[i].rectTransform;
-                segment.anchoredPosition = i == 0 ? new Vector2(-gap, 0f) :
+                RectTransform segment = crosshairRects[i];
+                segment.sizeDelta = i < 2 ? new Vector2(stroke, thickness) :
+                    new Vector2(thickness, stroke);
+            }
+        }
+
+        internal static void NotifyAcceptedShot(GameObject owner, AarisEquippedGun gun)
+        {
+            if (instance == null || owner == null || instance.gameObject != owner ||
+                !instance.isActiveAndEnabled || gun == null || instance.inventory == null ||
+                instance.inventory.Current != gun) return;
+            if (instance.bloomGun != gun)
+            {
+                instance.bloomGun = gun;
+                instance.shotBloom = 0f;
+            }
+            instance.shotBloom = Mathf.Min(20f, instance.shotBloom + gun.CombatFeel.crosshairKick);
+        }
+
+        internal static void ResetWeaponPresentation(GameObject owner)
+        {
+            if (instance == null || owner == null || instance.gameObject != owner) return;
+            instance.shotBloom = 0f;
+            instance.bloomGun = null;
+        }
+
+        private void UpdateReticleSpread(AarisEquippedGun gun, int tier, bool armed)
+        {
+            if (bloomGun != gun || !armed)
+            {
+                shotBloom = 0f;
+                bloomGun = gun;
+            }
+            float dt = Mathf.Clamp(Time.deltaTime, 0f, .15f);
+            if (dt > 0f)
+            {
+                shotBloom *= Mathf.Exp(-14f * dt);
+                if (shotBloom < .01f) shotBloom = 0f;
+            }
+            // Precision optics retain a thin fixed center. Hip/iron strokes
+            // read actual motion and the existing stance stability authority.
+            float target = tier >= 2 || !armed ? baseReticleGap : AarisCombatFeel.HipGap(
+                baseReticleGap, actions != null ? actions.WeaponSpreadMultiplier : 1f,
+                motor != null ? motor.PlanarSpeed : 0f,
+                motor != null ? motor.JogSpeedMetresPerSecond : 4.2f,
+                motor != null && motor.IsInAir, shotBloom);
+            reticleGap = Mathf.Abs(reticleGap - target) < .03f ? target :
+                Mathf.Lerp(reticleGap, target, 1f - Mathf.Exp(-24f * dt));
+            // Quarter-pixel changes avoid rebuilding the canvas forever after
+            // the visual settles. No arrays, new UI objects or per-frame text.
+            float gap = Mathf.Round(reticleGap * 4f) * .25f;
+            if (gap == displayedReticleGap) return;
+            displayedReticleGap = gap;
+            for (int i = 0; i < crosshairRects.Length; i++)
+                crosshairRects[i].anchoredPosition = i == 0 ? new Vector2(-gap, 0f) :
                     i == 1 ? new Vector2(gap, 0f) :
                     i == 2 ? new Vector2(0f, -gap) : new Vector2(0f, gap);
-                segment.sizeDelta = i < 2 ? new Vector2(stroke, 3f) :
-                    new Vector2(3f, stroke);
-            }
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -119,6 +178,7 @@ namespace Aaris.MapReview
             if (instance != null && instance != this) { enabled = false; return; }
             instance = this;
             motor = GetComponent<AarisThirdPersonPlayer>();
+            actions = GetComponent<AarisBattleActions>();
             health = GetComponent<AarisOfflineHealth>();
             inventory = GetComponent<AarisWeaponInventory>();
             drop = GetComponent<AarisOfflineDrop>();
@@ -227,9 +287,12 @@ namespace Aaris.MapReview
                 new Vector2(0f, -16f), new Vector2(0f, 16f)
             };
             for (int i = 0; i < crosshair.Length; i++)
+            {
                 crosshair[i] = Block(reticleRoot, "Reticle segment", new Vector2(.5f, .5f),
                     i < 2 ? new Vector2(10f, 3f) : new Vector2(3f, 10f),
                     positions[i], Color.white);
+                crosshairRects[i] = crosshair[i].rectTransform;
+            }
             scopeText = Label(root.transform, "Scope tier", new Vector2(.5f, .5f),
                 new Vector2(156f, 26f), new Vector2(0f, -48f),
                 15, TextAnchor.MiddleCenter);
@@ -434,6 +497,7 @@ namespace Aaris.MapReview
             int scope = armed ? gun.Spec.scopePower : 0;
             int activeScope = armed ? inventory.ActiveScopePower : 0;
             RefreshReticleGeometry(activeScope);
+            UpdateReticleSpread(gun, activeScope, armed);
             if (gun != lastAimGun || aimCamera != lastAimCamera || activeScope != lastAimScope)
             {
                 nextAimCheck = now;
@@ -473,7 +537,7 @@ namespace Aaris.MapReview
                     opticalRing.gameObject.SetActive(showOptic);
                 if (showOptic)
                 {
-                    float size = scope == 4 ? 226f : 174f;
+                    float size = scope >= 6 ? 256f : scope == 4 ? 226f : 174f;
                     if (opticalRing.rectTransform.sizeDelta.x != size)
                         opticalRing.rectTransform.sizeDelta = new Vector2(size, size);
                 }
@@ -482,7 +546,7 @@ namespace Aaris.MapReview
             {
                 if (lastScope != labelText)
                 {
-                    float labelY = showOptic ? (scope == 4 ? -127f : -101f) : -48f;
+                    float labelY = showOptic ? (scope >= 6 ? -143f : scope == 4 ? -127f : -101f) : -48f;
                     scopeText.rectTransform.anchoredPosition = new Vector2(0f, labelY);
                 }
                 lastLock = lockOn; lastScope = labelText;
@@ -502,6 +566,8 @@ namespace Aaris.MapReview
 
         private void OnDisable()
         {
+            shotBloom = 0f;
+            bloomGun = null;
             if (canvas != null) canvas.enabled = false;
         }
 

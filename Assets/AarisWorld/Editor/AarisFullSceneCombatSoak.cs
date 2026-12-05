@@ -619,14 +619,14 @@ namespace Aaris.MapReview.Editor
             Note("PASS native player HP 200 text and full-width bar");
 
             // Includes every authored optical category: no scope, normal,
-            // 2x and 4x. Real gun model must equip, actual reticle turn red,
+            // 2x, 4x and 6x. Real gun model must equip, actual reticle turn red,
             // ammo decrease, and enemy HP decrease via a physical bullet.
             string[] guns = {
                 "Shotgun", "SMG", "AssaultRifle", "BattleRifle", "Sniper", "DMR", "Pistol"
             };
-            int[] powers = { 0, 1, 2, 2, 4, 4, 1 };
+            int[] powers = { 0, 1, 2, 2, 6, 4, 1 };
             string[] expected = {
-                "NO SCOPE ADS", "NORMAL ADS", "2X ADS", "2X ADS", "4X ADS",
+                "NO SCOPE ADS", "NORMAL ADS", "2X ADS", "2X ADS", "6X ADS",
                 "4X ADS", "NORMAL ADS"
             };
             float hipFov = (float)Read(player, "normalCameraFov");
@@ -822,7 +822,7 @@ namespace Aaris.MapReview.Editor
                 throw new InvalidOperationException("HEALED_HP_BAR_NOT_FULL");
             Note("PASS authoritative HP text and smooth damage/heal fill");
             VerifyClusteredSupplies(inventory);
-            Note("SCOPE_TIERS_VERIFIED=4/4");
+            Note("SCOPE_TIERS_VERIFIED=5/5");
             Note("WEAPON_SCOPE_SHOTS_VERIFIED=" + verified + "/" + guns.Length);
         }
 

@@ -91,7 +91,7 @@ run_checked terrain env AARIS_FULLSCENE_SOAK_SECONDS=15 \
 [[ -f "$TERRAIN_REPORT" ]] && [[ "$(stat -c %Y "$TERRAIN_REPORT")" -ge "$terrain_started" ]]
 grep -qx 'RESULT=PASS' "$TERRAIN_REPORT"
 grep -q '^SPAWNED_REAL_SCENE=100/100 ' "$TERRAIN_REPORT"
-grep -qx 'SCOPE_TIERS_VERIFIED=4/4' "$TERRAIN_REPORT"
+grep -qx 'SCOPE_TIERS_VERIFIED=5/5' "$TERRAIN_REPORT"
 grep -Fqx 'PASS native player HP 200 text and full-width bar' "$TERRAIN_REPORT"
 grep -Fqx 'PASS real AssaultRifle no red-lock and no HP damage through wall' "$TERRAIN_REPORT"
 grep -Fqx 'PASS native HP 175 / 200, 87.5% bar, hit flash and HIT FRONT' "$TERRAIN_REPORT"
@@ -113,6 +113,6 @@ grep -q '^PASS distant rig and PlayableGraph retired:' "$TERRAIN_REPORT"
 grep -Eq '^PASS original humanoid rig restored with [1-9][0-9]* renderers$' "$TERRAIN_REPORT"
 echo COMBAT_GATE_RIG_REBUILD=PASS
 echo COMBAT_GATE_SCENE_BOTS=100/100
-echo COMBAT_GATE_SCOPES=0,1,2,4
+echo COMBAT_GATE_SCOPES=0,1,2,4,6
 echo COMBAT_GATE_NATIVE_DAMAGE=bidirectional
 echo COMBAT_GATE_ANDROID_FPS=not_measured

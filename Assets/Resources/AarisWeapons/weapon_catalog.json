@@ -118,7 +118,7 @@
       "spreadDegrees": 0.1,
       "recoilPitchDegrees": 4.5,
       "reloadSeconds": 3.1,
-      "adsFov": 15,
+      "adsFov": 10.993,
       "weight": 8,
       "handOffset": {
         "x": 0,
@@ -133,7 +133,7 @@
       "handScale": 1,
       "presentationLengthMetres": 1.23,
       "handlingMassKg": 5.1,
-      "scopePower": 4,
+      "scopePower": 6,
       "presentationResource": "AarisWeapons/Presentation/Sniper"
     },
     {

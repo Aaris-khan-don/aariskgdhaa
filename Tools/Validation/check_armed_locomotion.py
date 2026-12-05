@@ -7,6 +7,7 @@ a Unity Editor compilation and actual animation/hand screenshots are separate.
 from pathlib import Path
 import math
 import json
+import re
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "Assets/AarisWorld/Scripts"
@@ -193,22 +194,55 @@ def audit():
     assert "bool IsArmed" in actions
     assert "ApplyWeaponRecoil" in gun
     # Gun recoil is transient camera presentation, not a permanent rewrite
-    # of the player's base look angles. Continuous fire may accumulate kick;
-    # exponential recovery remains nearly frame-rate independent.
-    assert "private const float RecoilRecoveryPerSecond = 9.5f;" in motor
+    # of the player's base look angles. Both offset and return velocity use
+    # the category's critically damped spring; sniper breath remains additive.
+    feel = file("AarisCombatFeel.cs")
+    spring = feel[feel.index("internal static void StepSpring("):
+                  feel.index("internal static float AimFov(")]
+    assert "if (deltaTime <= 0f) return;" in spring
+    assert spring.index("if (deltaTime <= 0f) return;") < spring.index("float decay =")
+    assert "float decay = Mathf.Exp(-omega * deltaTime);" in spring
+    assert "float tangent = velocity + omega * value;" in spring
+    assert "value = (value + tangent * deltaTime) * decay;" in spring
+    assert "velocity = (velocity - omega * tangent * deltaTime) * decay;" in spring
+    motor_contract = " ".join(motor.split())
+    assert ("AarisCombatFeel.StepSpring(ref recoilPitchOffset, ref recoilPitchVelocity, "
+            "recoilRecovery, recoilDt);") in motor_contract
+    assert ("AarisCombatFeel.StepSpring(ref recoilYawOffset, ref recoilYawVelocity, "
+            "recoilRecovery, recoilDt);") in motor_contract
+    assert "combatFeel.cameraRecovery);" in gun
     assert "recoilPitchOffset = Mathf.Clamp(recoilPitchOffset +" in motor
-    assert "float cameraPitch = Mathf.Clamp(pitch - recoilPitchOffset," in motor
-    assert "float cameraYaw = yaw + recoilYawOffset;" in motor
+    assert "float cameraPitch = Mathf.Clamp(pitch - recoilPitchOffset + breathPitch," in motor
+    assert "float cameraYaw = yaw + recoilYawOffset + breathYaw;" in motor
     assert "pitch = Mathf.Clamp(pitch - Mathf.Clamp(pitchKick" not in motor
-    recovery_samples = []
-    for fps in (10, 20, 30, 60, 120):
-        value = 4.5
-        dt = 1.0 / fps
-        for _ in range(round(.5 * fps)):
-            alpha = 1.0 - math.exp(-9.5 * dt)
-            value += (0.0 - value) * alpha
-        recovery_samples.append(value)
-    assert max(recovery_samples) - min(recovery_samples) < 1e-5, recovery_samples
+    rates = [float(rate) for rate in re.findall(r"new Profile\(([0-9.]+)f,", feel)]
+    assert len(rates) == len(set(rates)) == 7, rates
+    assert all(8.0 <= rate <= 40.0 for rate in rates), rates
+
+    # Independent numerical oracle for the closed-form critically damped
+    # response. Native AarisCombatFeelQA separately invokes the actual C#
+    # helper through cached delegates; these maths alone do not certify it.
+    def damped_response(value, velocity, rate, dt):
+        if dt <= 0.0:
+            return value, velocity
+        a, b = value, velocity + rate * value
+        decay = math.exp(-rate * dt)
+        return (a + b * dt) * decay, (b - rate * (a + b * dt)) * decay
+
+    for rate in rates:
+        recovery_samples = []
+        for fps in (10, 20, 30, 60, 120):
+            value, velocity = 4.5, 0.0
+            for _ in range(round(.5 * fps)):
+                value, velocity = damped_response(value, velocity, rate, 1.0 / fps)
+            recovery_samples.append(value)
+            expected = 4.5 * (1.0 + rate * .5) * math.exp(-rate * .5)
+            assert math.isclose(value, expected, abs_tol=1e-5), (rate, fps, value)
+            assert 0.0 < value < 4.5 and math.isfinite(velocity) and velocity < 0.0
+        assert max(recovery_samples) - min(recovery_samples) < 1e-5, (rate, recovery_samples)
+        assert damped_response(4.5, -.7, rate, 0.0) == (4.5, -.7)
+        hitch_value, hitch_velocity = damped_response(4.5, 0.0, rate, .35)
+        assert 0.0 < hitch_value < 4.5 and math.isfinite(hitch_velocity) and hitch_velocity < 0.0
     assert "AarisWeaponState" in gun  # one carried gun, preserved drop state
 
     # Test camera-facing turn response over 10-120 FPS including discrete

@@ -115,11 +115,27 @@ def audit():
     assert audio.count("GetComponent<AarisVehicleSession>()") == 2
     assert audio.count("GetComponent<AarisBattleActions>()") == 2
 
-    # Keep water, road and concrete footsteps without a temporary lowercase
-    # string allocation per footstep.
+    # Resolve semantic surfaces from the loading-time cache. Footstep callbacks
+    # must not construct native Object.name strings or lowercase copies.
+    footsteps = audio[audio.index("private void TickFootsteps("):
+                      audio.index("private void OnDisable()")]
     assert "hit.collider.name.ToLowerInvariant()" not in audio
-    for surface in ("water", "river", "stream", "road", "asphalt", "concrete", "floor", "bridge"):
-        assert 'label.IndexOf("' + surface + '", StringComparison.OrdinalIgnoreCase)' in audio
+    assert "ground.name" not in footsteps
+    assert "AarisCombatSurfaceResolver.Resolve(ground)" in footsteps
+    for surface in ("Water", "Wood", "Concrete", "Metal", "Grass"):
+        assert f"AarisCombatSurface.{surface}" in footsteps
+    assert "surface = FootstepSurfaceAt(hit.collider, hit.point);" in footsteps
+    assert "string cue = FootstepSurfaceAt(floor.collider, floor.point);" in audio
+    assert 'IsCoveredHouseFloor(ground, contact) ? "step_indoor"' in footsteps
+    assert "ground.TryGetComponent<AarisArchitecturalCover>" in footsteps
+    assert "house.HasPreparedShapes" in footsteps and "house.RaycastPrepared(" in footsteps
+    assert "PrepareCachedGeometry(" not in footsteps
+    assert "lastFootstepCollider" not in footsteps  # one house collider includes outside ramps and rooms
+    assert "const float maximumCeilingDistance = 12f;" in footsteps
+    assert "owner.TryGetComponent<AarisOwnedMeshCleanup>" in footsteps
+    assert "Vector3.Scale(floor.size," in footsteps and "ground.transform.lossyScale" in footsteps
+    assert "ceiling.collider.transform.parent == owner" in footsteps
+    assert "if (director.rivalStepAdmissions >= 2) return;" in audio
 
     # Sweep the actual interpolated position once. A clear desired orbit
     # target alone cannot establish clearance through a sharp turn.
@@ -130,8 +146,15 @@ def audit():
     assert camera.count("ObstructionSafe(") == 1
     # A suspended Android game can return with a multi-second frame hitch.
     # Bound camera spring integration while keeping explicit instant resets.
-    assert ("0.07f, Mathf.Infinity, Mathf.Clamp(Time.deltaTime, 0f, 0.15f));"
-            in camera)
+    assert "float recoilDt = Mathf.Clamp(Time.deltaTime, 0f, 0.15f);" in camera
+    pause_guard = "if (!instant && (Time.timeScale <= 0f || recoilDt <= 0f)) return;"
+    assert pause_guard in camera
+    # Both stateful SmoothDamp calls must be bypassed on paused/zero-dt
+    # frames. The explicit instant branch still permits camera handoffs.
+    assert camera.index(pause_guard) < camera.index("Mathf.SmoothDamp(")
+    assert camera.index(pause_guard) < camera.index("Vector3.SmoothDamp(")
+    assert "Mathf.Infinity, recoilDt);" in camera
+    assert "0.07f, Mathf.Infinity, recoilDt);" in camera
     assert "Vector3 next = instant ? wanted" in camera
     for delta in (0.0, 1 / 120, 1 / 60, 1 / 30, 0.1, 0.5, 3.0):
         assert 0.0 <= min(max(delta, 0.0), 0.15) <= 0.15
@@ -892,44 +915,52 @@ def audit():
     assert "Mathf.Lerp(2.55f, 3.65f, sprintBlend)" in footfall
     assert "armed ? 4.4f : 4.8f" not in footfall
 
-    # Four listener-relative voices and eight spatial voices share the
-    # ORIGINAL total of 12. A world impact must not evict local automatic
-    # gunfire, nor should a local footstep cut a world explosion.
+    # Sixteen prewarmed voices retain disjoint protected banks: confirmation,
+    # own-gun tails, equipment, ordinary world effects and nearby enemy steps.
+    # Priority decides explicit stealing, not just Unity's eventual virtualization.
     one_shot = audio[audio.index("private void OneShot("):
-                     audio.index("private void Schedule(")]
+                     audio.index("private void UpdateLocalHeadroom(")]
+    selection = audio[audio.index("private int SelectVoice("):
+                      audio.index("private void OneShot(")]
     low_policy = audio[audio.index("private static bool IsLowPriorityCue("):
                        audio.index("private static bool IsLocalCue(")]
     local_policy = audio[audio.index("private static bool IsLocalCue("):
-                         audio.index("private void OneShot(")]
-    assert "private const int VoiceCount = 12;" in audio
-    assert "private const int LocalVoiceCount = 4;" in audio
+                         audio.index("// Lower numbers mean more important")]
+    route_helpers = audio[audio.index("private static bool IsGunshot("):
+                          audio.index("private static bool IsLowPriorityCue(")]
+    assert "private const int VoiceCount = 16;" in audio
+    assert "private const int LocalVoiceCount = 6;" in audio
+    assert "private const int WorldStepVoiceStart = 14;" in audio
+    assert "private const int WorldStepVoiceCount = 2;" in audio
     assert "voices[i].spatialBlend = local ? 0f : 1f;" in audio
-    assert "bool local = IsLocalCue(name);" in one_shot
-    assert "int start = local ? 0 : LocalVoiceCount;" in one_shot
-    assert "int count = local ? LocalVoiceCount : VoiceCount - LocalVoiceCount;" in one_shot
-    assert "int cursor = local ? nextLocalVoice : nextWorldVoice;" in one_shot
-    assert "int selected = cursor;" in one_shot
-    assert "bool idleVoice = !voices[selected].isPlaying;" in one_shot
-    assert "for (int offset = 1; offset < count; offset++)" in one_shot
-    assert "int candidate = start + (cursor - start + offset) % count;" in one_shot
-    assert "AudioSource candidateVoice = voices[candidate];" in one_shot
-    assert "if (candidateVoice == null || candidateVoice.isPlaying) continue;" in one_shot
-    assert "selected = candidate;" in one_shot
-    assert "idleVoice = true;" in one_shot
-    assert "if (!idleVoice && IsLowPriorityCue(name)) return;" in one_shot
-    assert "nextLocalVoice = start + (selected - start + 1) % count;" in one_shot
-    assert "nextWorldVoice = start + (selected - start + 1) % count;" in one_shot
+    assert "bool local = IsLocalCue(name) && !forceWorld;" in one_shot
+    assert "start = IsConfirmation(name) ? 0 : shot ? 1 : 3;" in one_shot
+    assert "count = IsConfirmation(name) ? 1 : shot ? 2 : 3;" in one_shot
+    assert "start = footstep ? WorldStepVoiceStart : LocalVoiceCount;" in one_shot
+    assert "int selected = SelectVoice(" in one_shot
+    assert "if (selected < 0) return;" in one_shot
+    assert "!VoiceBusy(candidate, now)" in selection
+    assert "if (incidental) return -1;" in selection
+    assert "priority > incumbent" in selection
+    assert "explosionVoice[candidate]" in selection
+    assert "voiceStartedAt[candidate] < oldest" in selection
     assert "if (voice.isPlaying) voice.Stop();" in one_shot
     assert "new AudioSource" not in one_shot and "new GameObject" not in one_shot
-    for key in ("smg_shot", "ar_shot", "battle_rifle_shot",
-                "sniper_shot", "shotgun_shot", "bolt_reload",
-                "step_dirt", "step_road", "step_water", "jump_start",
+    assert "AddComponent<" not in one_shot and "PlayOneShot" not in one_shot
+    for key in ("smg_shot", "ar_shot", "battle_rifle_shot", "sniper_shot", "shotgun_shot",
+                "step_dirt", "step_road", "step_water", "step_grass", "step_indoor",
+                "hit_tick", "headshot_crack"):
+        assert f'key == "{key}"' in route_helpers
+    for key in ("bolt_reload", "empty_magazine", "magazine_latch", "jump_start",
                 "land_thud", "parachute_open", "grenade_pin", "grenade_throw"):
         assert f'key == "{key}"' in local_policy
     for key in ("bullet_impact", "grenade_boom", "grenade_bounce", "car_crash",
                 "shell_drop", "bullet_passby"):
         assert f'key == "{key}"' not in local_policy
     assert "new " not in local_policy
+    assert "voiceFilters[i] = voices[i].gameObject.AddComponent<AudioLowPassFilter>();" in audio
+    assert "worldStepMixScale" in audio and "footstepTotal * nextStep" in audio
+    assert "UpdateLocalHeadroom(now, 0f);" in one_shot
 
     # Brass now sounds at its first supported contact, not a guessed timer
     # from the player's muzzle. Both contact and finite-path passby feedback
@@ -955,49 +986,47 @@ def audit():
     assert rivals.count("AarisAudioDirector.ShellGroundContact(") == 1
 
     def select_idle_voice(busy, cursor, start, count):
-        selected = cursor
-        if busy[selected]:
-            for offset in range(1, count):
-                candidate = start + (cursor - start + offset) % count
-                if not busy[candidate]:
-                    selected = candidate
-                    break
-        return selected, start + (selected - start + 1) % count
+        for offset in range(count):
+            candidate = start + (cursor - start + offset) % count
+            if not busy[candidate]:
+                return candidate
+        return None
 
-    # All 4096 activity masks: idle-first behavior within each disjoint
-    # bank, correct wrap, full-pool preemption only for important cues.
-    low_priority = ("shell_drop", "bullet_passby", "step_dirt", "step_road",
-                    "step_water", "grenade_bounce")
-    assert one_shot.index("if (!idleVoice && IsLowPriorityCue(name)) return;") < (
-        one_shot.index("if (local)\n                nextLocalVoice")
-    )
-    for key in low_priority:
-        assert f'key == "{key}"' in low_policy
-    for mask in range(1 << 12):
-        busy = [(mask & (1 << i)) != 0 for i in range(12)]
-        for start, count in ((0, 4), (4, 8)):
-            pool_busy = all(busy[start:start+count])
+    # Exhaust each independent bank's occupancy without multiplying unrelated
+    # banks into a large state space. An idle voice always wins within its own
+    # bank, and minor effects drop when that bank is full.
+    banks = ((0, 1), (1, 2), (3, 3), (6, 8), (14, 2))
+    assert sorted(i for start, count in banks for i in range(start, start + count)) == list(range(16))
+    for start, count in banks:
+        for mask in range(1 << count):
+            busy = [False] * 16
+            for offset in range(count):
+                busy[start + offset] = bool(mask & (1 << offset))
+            full = all(busy[start:start + count])
             for cursor in range(start, start + count):
-                selected, next_cursor = select_idle_voice(busy, cursor, start, count)
-                assert start <= selected < start + count
-                assert start <= next_cursor < start + count
-                assert next_cursor == start + (selected - start + 1) % count
-                if not pool_busy:
-                    assert not busy[selected], (mask, start, cursor, selected)
-                else:
-                    assert selected == cursor
-            for sound in ("shell_drop", "bullet_passby", "grenade_bounce",
-                          "smg_shot", "grenade_boom"):
-                is_local = sound == "smg_shot"
-                if is_local != (start == 0):
-                    continue
-                accepted = not (pool_busy and sound in low_priority)
-                selected, after = select_idle_voice(busy, start, start, count)
-                if accepted:
-                    assert after == start + (selected - start + 1) % count
-                else:
-                    assert pool_busy and selected == start
-    # Source and routing test, not a Unity AudioListener playback test.
+                selected = select_idle_voice(busy, cursor, start, count)
+                assert (selected is None) == full
+                if selected is not None:
+                    assert start <= selected < start + count and not busy[selected]
+                    next_cursor = start + (selected - start + 1) % count
+                    assert start <= next_cursor < start + count
+    for key in ("shell_drop", "bullet_passby", "grenade_bounce"):
+        assert f'key == "{key}"' in low_policy
+    for key in ("step_dirt", "step_road", "step_water", "step_grass"):
+        assert f'key == "{key}"' not in low_policy
+    native_audio_qa = (SRC.parent / "Editor/AarisCombatAudioQA.cs").read_text(encoding="utf-8")
+    for required in ("Nearby threat can replace the oldest distant shot deterministically",
+                     "Distant volley cannot steal nearby gun voices",
+                     "Busy explosion bodies remain protected",
+                     "Actual outside ramp and inside floor contact the same native house MeshCollider",
+                     "Shared support switches outside/inside/outside audio by position while impact VFX stays Concrete",
+                     "POINT_AWARE_FOOTSTEP_MANAGED_BYTES=",
+                     "indoor == 256 && outdoor == 128 && bytes == 0",
+                     "accepted == 256 && bytes == 0",
+                     "DEVICE_AUDIO_CLIPPING_LATENCY=not_measured"):
+        assert required in native_audio_qa
+    # Source policy and native-fixture binding; execution evidence remains a
+    # separate Unity result, not this Python model's green status.
 
     # Delayed SFX should do zero slot scans until the earliest cue is due.
     # Overwriting a saturated queue must also discard the old deadline.

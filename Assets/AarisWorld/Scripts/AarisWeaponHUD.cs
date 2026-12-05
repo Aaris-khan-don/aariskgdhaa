@@ -36,6 +36,22 @@ namespace Aaris.MapReview
         private float nextSafeAreaPollAt;
         private int shownMagazine = -1, shownReserve = -1;
         private bool shownReloading;
+        // Separate prebuilt labels avoid an allocated "magazine/reserve"
+        // string for every round. One numeric cache serves every weapon;
+        // it does not create a magazine-by-reserve matrix.
+        private static readonly string[] AmmoNumbers = CreateAmmoNumbers();
+        private Text reserveCaption, ammoSeparator;
+        private bool ammoCounterVisible;
+
+        private static string[] CreateAmmoNumbers()
+        {
+            var labels = new string[1000];
+            for (int i = 0; i < labels.Length; i++) labels[i] = i.ToString();
+            return labels;
+        }
+
+        internal static string AmmoNumber(int count) =>
+            count >= AmmoNumbers.Length ? "999+" : AmmoNumbers[Mathf.Max(0, count)];
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Boot()
@@ -85,6 +101,7 @@ namespace Aaris.MapReview
             Add("RELOAD", new Vector2(-57f, -57f), () => inventory.Reload());
             Add("SWAP", new Vector2(-141f, -137f), () => inventory.SwapWeapons());
             Add("FIST", new Vector2(-57f, -137f), () => inventory.ToggleFists());
+            CreateAmmoCounter();
             AddNearbyGunHint();
             CreateHitMarker(go.transform);
             AarisHudGlyphs.ApplyCanvasShader(go.transform);
@@ -124,6 +141,49 @@ namespace Aaris.MapReview
             captions.Add(text);
         }
 
+        private void CreateAmmoCounter()
+        {
+            // Force numeric/font initialization during HUD creation, before
+            // the first accepted shot can update any text geometry.
+            Text magazine = captions[3];
+            string zero = AmmoNumber(0);
+            if (magazine.font != null)
+                magazine.font.RequestCharactersInTexture("0123456789/+LOADING", 13, FontStyle.Normal);
+            reserveCaption = CreateAmmoPart(magazine, "Reserve", .56f, 1f, zero);
+            ammoSeparator = CreateAmmoPart(magazine, "Slash", .44f, .56f, "/");
+            reserveCaption.gameObject.SetActive(false);
+            ammoSeparator.gameObject.SetActive(false);
+        }
+
+        private static Text CreateAmmoPart(Text template, string name,
+            float left, float right, string initial)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Text));
+            go.transform.SetParent(template.transform.parent, false);
+            Text label = go.GetComponent<Text>();
+            label.font = template.font;
+            label.fontSize = template.fontSize;
+            label.color = template.color;
+            label.alignment = TextAnchor.MiddleCenter;
+            label.raycastTarget = false;
+            label.text = initial;
+            RectTransform rect = label.rectTransform;
+            rect.anchorMin = new Vector2(left, 0f);
+            rect.anchorMax = new Vector2(right, 1f);
+            rect.offsetMin = rect.offsetMax = Vector2.zero;
+            return label;
+        }
+
+        private void ShowAmmoCounter(bool visible)
+        {
+            if (ammoCounterVisible == visible || reserveCaption == null || ammoSeparator == null) return;
+            ammoCounterVisible = visible;
+            RectTransform magazine = captions[3].rectTransform;
+            magazine.anchorMax = visible ? new Vector2(.44f, 1f) : Vector2.one;
+            reserveCaption.gameObject.SetActive(visible);
+            ammoSeparator.gameObject.SetActive(visible);
+        }
+
         // Prebuilt overlay: no object creation, raycast or GC during firing.
         private void CreateHitMarker(Transform parent)
         {
@@ -153,6 +213,7 @@ namespace Aaris.MapReview
 
         public static void NotifyHit(GameObject attacker, bool headshot = false)
         {
+            AarisAudioDirector.HitConfirmed(attacker, headshot);
             if (instance == null || attacker == null ||
                 instance.inventory == null ||
                 attacker != instance.inventory.gameObject ||
@@ -324,6 +385,7 @@ namespace Aaris.MapReview
                 if (captions.Count > 0 && captions[0] != null && captions[0].text != "ADS") captions[0].text = "ADS";
                 shownMagazine = shownReserve = -1;
                 shownReloading = false;
+                ShowAmmoCounter(false);
                 return;
             }
             string aimCaption = inventory.Aiming ? "ADS ON" : "ADS";
@@ -335,7 +397,10 @@ namespace Aaris.MapReview
                 shownMagazine = gun.Magazine;
                 shownReserve = gun.Reserve;
                 shownReloading = gun.Reloading;
-                captions[3].text = shownReloading ? "LOADING" : shownMagazine + "/" + shownReserve;
+                ShowAmmoCounter(!shownReloading);
+                captions[3].text = shownReloading ? "LOADING" : AmmoNumber(shownMagazine);
+                if (!shownReloading && reserveCaption != null)
+                    reserveCaption.text = AmmoNumber(shownReserve);
             }
         }
 
