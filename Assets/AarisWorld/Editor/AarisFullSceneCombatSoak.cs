@@ -59,6 +59,7 @@ namespace Aaris.MapReview.Editor
         private static float sampleStarted, previousTimeScale, previousFixedDelta;
         private static bool hadRuntimeError;
         private static int peakSpawned, peakActive;
+        private static Vector3[] movementOrigins;
         private static int peakCloseRigs, peakVisibleBodies, peakNearbyAlive, visualSampleFrames;
         private static Component rigRebuildTarget;
         private static int rigsBeforeTravel, originalRigRenderers;
@@ -300,6 +301,10 @@ namespace Aaris.MapReview.Editor
             }
             Physics.SyncTransforms();
             Note("NEARBY_ACTUAL_RIVALS=" + near);
+            movementOrigins = new Vector3[rivals.Length];
+            for (int i = 0; i < rivals.Length; i++)
+                if (rivals.GetValue(i) is Component moving && moving != null)
+                    movementOrigins[i] = moving.transform.position;
             sampleStarted = Time.time;
             warmup = 0;
             stage = 3;
@@ -350,6 +355,21 @@ namespace Aaris.MapReview.Editor
             // overlay test below adds its own synthetic 25-HP demonstration.
             int realEncounterDamageEvents = damageEvents;
             Note("LIVE_ENCOUNTER_PLAYER_DAMAGE_EVENTS=" + realEncounterDamageEvents);
+            int movers = 0;
+            float fastest = 0f;
+            for (int i = 0; i < rivals.Length; i++)
+            {
+                var bot = rivals.GetValue(i) as Component;
+                if (bot == null || !IsAlive(bot)) continue;
+                Vector3 travel = bot.transform.position - movementOrigins[i];
+                travel.y = 0f;
+                if (travel.sqrMagnitude > 1f) movers++;
+                fastest = Mathf.Max(fastest, travel.magnitude / (Time.time - sampleStarted));
+            }
+            Note($"RIVAL_TRAVEL_OVER_1M={movers} MAX_NET_METRES_PER_SECOND={fastest:F2}");
+            if (movers == 0 || fastest > 6.2f)
+                throw new InvalidOperationException("RIVAL_TRAVEL_OUT_OF_BOUNDS");
+            VerifyPatrolRecovery();
             VerifyScopedCombatHudOnRealActors();
             // A high-quality actor that is visible but never fights is not
             // an end-to-end combat smoke pass. At least one genuine player
@@ -659,6 +679,17 @@ namespace Aaris.MapReview.Editor
                         " hp=" + victimHp.CurrentHealth);
                 Note("PASS " + guns[i] + " scope=" + spec.scopePower +
                     " Red-Lock, " + expected[i] + ", physical bullet, HUD damage popup");
+                if (inventory.Current.TryFire(camera, player.gameObject) || !inventory.Reload() ||
+                    inventory.Current.TryFire(camera, player.gameObject))
+                    throw new InvalidOperationException("COOLDOWN_OR_RELOAD_GATE_" + guns[i]);
+                int reserve = inventory.Current.Reserve;
+                // Advance the weapon deadline without advancing other actors in this fixture.
+                inventory.Current.GetType().GetField("reloadUntil", Private).SetValue(inventory.Current, Time.time);
+                inventory.Current.RefreshReload();
+                if (inventory.Current.Magazine != ammo || inventory.Current.Reserve != reserve - 1 ||
+                    inventory.Current.Reloading)
+                    throw new InvalidOperationException("RELOAD_TRANSFER_" + guns[i]);
+                Note($"SHOT_HP_LOSS {guns[i]}={before - victimHp.CurrentHealth:F1} RELOAD=PASS");
                 verified++;
             }
             camera.fieldOfView = hipFov;
@@ -790,8 +821,103 @@ namespace Aaris.MapReview.Editor
             if (Mathf.Abs(fill.rectTransform.sizeDelta.x - 220f) > .1f)
                 throw new InvalidOperationException("HEALED_HP_BAR_NOT_FULL");
             Note("PASS authoritative HP text and smooth damage/heal fill");
+            VerifyClusteredSupplies(inventory);
             Note("SCOPE_TIERS_VERIFIED=4/4");
             Note("WEAPON_SCOPE_SHOTS_VERIFIED=" + verified + "/" + guns.Length);
+        }
+
+        private static void VerifyPatrolRecovery()
+        {
+            var fixture = new GameObject("Temporary blocked rival");
+            fixture.SetActive(false);
+            try
+            {
+                var type = typeof(AarisOfflineBRDirector).Assembly.GetType("Aaris.MapReview.AarisOfflineRival", true);
+                Component bot = fixture.AddComponent(type);
+                type.GetField("owner", Private).SetValue(bot, director);
+                type.GetField("avoidanceHandedness", Private).SetValue(bot, 1f);
+                // Place the fixture inside the current circle, then hold its feet still
+                // across a complete progress window as a solid obstacle would.
+                Vector2 center = (Vector2)Read(director, "center");
+                Vector3 feet = new Vector3(center.x, 0f, center.y);
+                object[] patrol = { 10f, feet, Vector3.zero, 0f };
+                var choose = type.GetMethod("Patrol", Private);
+                choose.Invoke(bot, patrol);
+                if ((float)patrol[3] != 0f) throw new InvalidOperationException("PATROL_PAUSE_MISSING");
+                Vector3 first = (Vector3)Read(bot, "roamPoint");
+                patrol[0] = 12f;
+                choose.Invoke(bot, patrol);
+                if (first != (Vector3)Read(bot, "roamPoint") || (float)patrol[3] <= 0f ||
+                    (float)patrol[3] > player.JogSpeedMetresPerSecond)
+                    throw new InvalidOperationException("PATROL_DESTINATION_OR_PACE");
+                Vector3 ahead = (Vector3)patrol[2];
+                object[] blocked = { 12f, feet, ahead };
+                var recover = type.GetMethod("RecoverBlockedTravel", Private);
+                recover.Invoke(bot, blocked);
+                blocked[0] = 13.8f;
+                recover.Invoke(bot, blocked);
+                if (Vector3.Dot(((Vector3)blocked[2]).normalized, ahead.normalized) > .1f ||
+                    Mathf.Abs(((Vector3)blocked[2]).magnitude - ahead.magnitude) > .01f)
+                    throw new InvalidOperationException("BLOCKED_RIVAL_NO_SIDESTEP");
+                Note("PASS rival holds a world-space patrol goal and sidesteps when blocked for 1.8s");
+            }
+            finally { Object.Destroy(fixture); }
+        }
+
+        private static void VerifyClusteredSupplies(AarisWeaponInventory inventory)
+        {
+            var tactical = player.GetComponent<AarisOfflineTacticalHUD>();
+            var type = tactical.GetType();
+            var sites = (System.Collections.IList)Read(tactical, "activeMedicalSites");
+            Type siteType = type.GetNestedType("MedicalSite", BindingFlags.NonPublic);
+            var kind = siteType.GetField("kind");
+            object Ground(string name, float distance)
+            {
+                object site = Activator.CreateInstance(siteType, true);
+                var visual = new GameObject("Temporary " + name);
+                visual.transform.position = player.transform.position + Vector3.right * distance;
+                siteType.GetField("visual").SetValue(site, visual);
+                siteType.GetField("position").SetValue(site, visual.transform.position);
+                kind.SetValue(site, Enum.Parse(kind.FieldType, name));
+                sites.Add(site);
+                return site;
+            }
+            bool Taken(object site) => (bool)siteType.GetField("taken").GetValue(site);
+
+            int capacity = (int)Read(tactical, "maxMedkits");
+            type.GetField("medkits", Private).SetValue(tactical, capacity);
+            object medkit = Ground("Medkit", .5f);
+            object backpack = Ground("Backpack", .7f);
+            object vest = Ground("VestKit", .9f);
+            object helmet = Ground("Helmet", 1.1f);
+            object ammo = Ground("Ammo", 1.3f);
+            object wall = Ground("GlooCanister", 1.5f);
+            var gloo = player.GetComponent<AarisOfflineGlooWall>();
+            int wallsBefore = gloo.Count;
+            int reserve = inventory.Current.Reserve;
+            inventory.RequestPickup();
+            if (!Taken(backpack) || Taken(medkit) || (int)Read(tactical, "medkits") != capacity)
+                throw new InvalidOperationException("MANUAL_PICK_BLOCKED_BY_FULL_MEDKITS");
+            type.GetField("nextMedicalPickup", Private).SetValue(tactical, 0f);
+            type.GetMethod("StreamMedicalSites", Private).Invoke(tactical, null);
+            if (!Taken(medkit) || !Taken(vest) || !Taken(helmet) || !Taken(ammo) ||
+                !Taken(wall) || gloo.Count != wallsBefore + 1 ||
+                (int)Read(tactical, "medkits") != capacity + 1 ||
+                inventory.Current.Reserve <= reserve)
+                throw new InvalidOperationException("AUTO_PICK_CLUSTER_TRANSFER");
+            float hp = health.CurrentHealth;
+            float helmetBefore = health.HelmetDurability, vestBefore = health.VestDurability;
+            health.ApplyHitDamage(20f, null, false);
+            if (Mathf.Abs(health.CurrentHealth - (hp - 14f)) > .001f ||
+                health.HelmetDurability != helmetBefore || health.VestDurability != vestBefore - 6f)
+                throw new InvalidOperationException("VEST_BODY_ABSORPTION");
+            hp = health.CurrentHealth;
+            health.ApplyHitDamage(20f, null, true);
+            if (Mathf.Abs(health.CurrentHealth - (hp - 13f)) > .001f ||
+                health.HelmetDurability != helmetBefore - 7f || health.VestDurability != vestBefore - 6f)
+                throw new InvalidOperationException("HELMET_HEAD_ABSORPTION");
+            health.RestoreHealth(200f);
+            Note("PASS clustered manual backpack and automatic medkit, vest, helmet, ammo and gloo; independent armor durability");
         }
 
         private static void VerifyStreamedScopeCover(AarisCombatFeedbackHUD hud,

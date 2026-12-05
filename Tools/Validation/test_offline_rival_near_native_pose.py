@@ -49,7 +49,9 @@ class NativeNearPose(unittest.TestCase):
                         NEAR.index("Vector3 realTravel = afterMove - beforeMove;"))
 
     def test_passby_reuses_actual_admitted_segment(self):
-        self.assertIn("AarisAudioDirector.BulletPassby(shotOrigin, shotHit.point, transform)", NEAR)
+        self.assertIn("AarisAudioDirector.BulletPassby(shotOrigin, end, transform)", NEAR)
+        self.assertIn("end = firedRay.GetPoint(blockedAt);", NEAR)
+        self.assertIn("hitSurface ? shotHit.distance : FireRange", NEAR)
         wrapper = SRC.split("private bool TryGetSightHit(", 1)[1].split(
             "private bool TryGetSightHitAndOrigin(", 1)[0]
         self.assertIn("return TryGetSightHitAndOrigin(victim, out shotHit, out _);", wrapper)

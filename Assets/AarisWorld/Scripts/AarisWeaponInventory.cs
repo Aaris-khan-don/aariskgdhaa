@@ -106,7 +106,8 @@ namespace Aaris.MapReview
         // Do not leave a seemingly live PICK while the input owner is paused.
         public bool PickupAvailable => AcceptsPlayerWeaponInput &&
             ((lootWorld != null && lootWorld.HasPickupInRange) ||
-             AarisDeathCrateWorld.HasPickupNear(transform));
+             AarisDeathCrateWorld.HasPickupNear(transform) ||
+             (tacticalHud != null && tacticalHud.HasManualSupply));
 
         private static bool HasAuthoredTexture(Material material)
         {
@@ -472,6 +473,7 @@ namespace Aaris.MapReview
             // One PICK button for an actual nearby bot death crate or floor gun.
             // Never consume both in the same tap.
             if (AarisDeathCrateWorld.TryLootNearest(transform, this)) return;
+            if (tacticalHud != null && tacticalHud.TryPickNearbySupply()) return;
             // Keep the same exact on-foot authority on the existing floor path.
             if (AcceptsPlayerWeaponInput && lootWorld != null)
                 lootWorld.RequestPickup();
@@ -484,6 +486,17 @@ namespace Aaris.MapReview
             AcceptsPlayerWeaponInput &&
             (!RequiresExchangeDrop ||
              (lootWorld != null && lootWorld.isActiveAndEnabled));
+
+        internal bool HasFieldAmmoSpace => AcceptsPlayerWeaponInput &&
+            ((equipped != null && equipped.HasReserveSpace) || (stowed != null && stowed.HasReserveSpace));
+
+        internal int AddFieldAmmo(int rounds)
+        {
+            if (!HasFieldAmmoSpace || rounds <= 0) return 0;
+            int added = equipped != null ? equipped.AddReserve(rounds) : 0;
+            if (added < rounds && stowed != null) added += stowed.AddReserve(rounds - added);
+            return added;
+        }
 
         internal bool CanReceiveDeathCrateAmmo(AarisWeaponSpec spec)
         {

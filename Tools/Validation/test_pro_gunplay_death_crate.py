@@ -27,7 +27,10 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertEqual(len(set(x["damage"] for x in guns.values())), 7)
         self.assertEqual(len(set(x["rpm"] for x in guns.values())), 7)
         self.assertIn("headshotMultiplier >= 1f && headshotMultiplier <= 4f", SPEC)
-        self.assertEqual(guns["Sniper"]["headshotMultiplier"], 2.25)
+        self.assertEqual(guns["Sniper"]["headshotMultiplier"], 2.0)
+        for gun in guns.values():
+            self.assertLess(gun["damage"] * gun["headshotMultiplier"] * gun["pellets"], 200)
+        self.assertEqual(guns["Sniper"]["damage"], 95)
         self.assertLess(guns["SMG"]["headshotMultiplier"],
                         guns["DMR"]["headshotMultiplier"])
         self.assertIn("ApplyDamage(target.collider, spec.damage, owner, target.point,", GUN)
@@ -223,7 +226,7 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("slots[index] = slot = CreateSlot();",FX)
         self.assertIn("slot.tracer.widthMultiplier = .008f;",FX)
         self.assertIn("casing.pose.Rotate(casing.spin * dt, Space.World);",FX)
-        self.assertIn("owner.ShowRivalGunfire(transform, shotHit.point, carriedGun);",RIVAL)
+        self.assertIn("owner.ShowRivalGunfire(transform, end, carriedGun);",RIVAL)
         self.assertIn("shotHit.point, carriedGun.headshotMultiplier);",RIVAL)
         self.assertIn("AarisEquippedGun.SharedMuzzleFlameMesh()",FX)
         self.assertNotIn("ShowRivalGunfire",RIVAL.split("private void TickVirtualCombat",1)[1])
@@ -365,7 +368,7 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
     def test_full_or_absent_medical_inventory_cannot_claim_pickable_crate(self):
         medical = read("AarisOfflineTacticalHUD.cs")
         self.assertIn("internal bool CanReceiveDeathCrateMedkits =>", medical)
-        self.assertIn("AcceptsTacticalInput && medkits < maxMedkits", medical)
+        self.assertIn("AcceptsTacticalInput && medkits < MedkitCapacity", medical)
         self.assertIn("int excludeProbe = 0, bool actionableOnly = false", CRATE)
         self.assertIn("medical.CanReceiveDeathCrateMedkits", CRATE)
         self.assertIn("bool takeMedkits = drop.medkits > 0 && canTakeMedkits;", CRATE)
@@ -495,7 +498,7 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("if (AarisDeathCrateWorld.TryLootNearest(transform, this)) return;",INVENTORY)
         self.assertIn("if (AcceptsPlayerWeaponInput && lootWorld != null)",INVENTORY)
         self.assertIn("internal int AddDeathCrateMedkits(int amount)",MEDICAL)
-        self.assertIn("maxMedkits - medkits",MEDICAL)
+        self.assertIn("MedkitCapacity - medkits",MEDICAL)
         self.assertIn("AarisDeathCrateWorld.HasPickupNear(transform)",INVENTORY)
         self.assertIn("AarisDeathCrateWorld.TryGetNearbyHint",HUD)
 

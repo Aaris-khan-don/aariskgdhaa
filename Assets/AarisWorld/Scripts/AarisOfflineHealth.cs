@@ -14,7 +14,19 @@ namespace Aaris.MapReview
         [SerializeField, Min(1f)] private float maximumHealth = 200f;
         [SerializeField, Min(1f)] private float maximumHelmetDurability = 75f;
         [SerializeField, Range(0f, 1f)] private float helmetProtection = 0.35f;
-        private float current, helmetDurability;
+        private const float MaximumVestDurability = 90f;
+        private float current, helmetDurability, vestDurability;
+        public float VestDurability => vestDurability;
+        internal bool CanEquipHelmet => !dead && helmetDurability < maximumHelmetDurability - .01f;
+        internal bool CanEquipVest => !dead && vestDurability < MaximumVestDurability - .01f;
+
+        public bool TryEquipVest()
+        {
+            if (!CanEquipVest) return false;
+            vestDurability = MaximumVestDurability;
+            HealthChanged?.Invoke(this);
+            return true;
+        }
         private bool dead;
         private uint damageRevision;
 
@@ -28,11 +40,9 @@ namespace Aaris.MapReview
         // Death is terminal for this component. Record its cause before any
         // callback can apply a nested hit or mutate an observer's state.
         public GameObject KillingAttacker { get; private set; }
-        // IAarisDamageable has no hit-bone data; armor currently absorbs
-        // capped generic damage until headshot-specific hits are available.
         public bool TryEquipHelmet()
         {
-            if (dead || helmetDurability >= maximumHelmetDurability - 0.01f) return false;
+            if (!CanEquipHelmet) return false;
             helmetDurability = maximumHelmetDurability;
             HealthChanged?.Invoke(this);
             return true;
@@ -47,7 +57,7 @@ namespace Aaris.MapReview
         // Generic explosions, zone damage and body hits do not consume helmets.
         public void ApplyDamage(float amount, GameObject attacker)
         {
-            ApplyHitDamage(amount, attacker, false);
+            ResolveDamage(amount, attacker, false, false);
         }
 
         public void ApplyHitDamage(float amount, GameObject attacker, bool headshot)
@@ -59,12 +69,17 @@ namespace Aaris.MapReview
         // Reading CurrentHealth after callbacks can include a nested hit or
         // healing from another listener and misattribute outgoing damage.
         internal float ApplyHitDamageAndGetLoss(float amount, GameObject attacker, bool headshot)
+            => ResolveDamage(amount, attacker, headshot, true);
+
+        private float ResolveDamage(float amount, GameObject attacker, bool headshot, bool directHit)
         {
             if (dead || float.IsNaN(amount) || float.IsInfinity(amount) || amount <= 0f) return 0f;
             float previous = current;
             float absorbed = headshot
-                ? Mathf.Min(helmetDurability, amount * helmetProtection) : 0f;
-            helmetDurability = Mathf.Max(0f, helmetDurability - absorbed);
+                ? Mathf.Min(helmetDurability, amount * helmetProtection)
+                : directHit ? Mathf.Min(vestDurability, amount * .30f) : 0f;
+            if (headshot) helmetDurability -= absorbed;
+            else vestDurability -= absorbed;
             current = Mathf.Max(0f, current - (amount - absorbed));
             float appliedLoss = previous - current;
             bool becameDead = current <= 0f;
