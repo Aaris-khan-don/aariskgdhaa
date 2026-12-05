@@ -11,16 +11,20 @@ internal static class AarisLiveHousePlaySession20261112
     const string Request = "/tmp/aaris-house-live-play.request";
     const string Status = "/tmp/aaris-house-live-play.status";
     const string Key = "aaris.livehouse20261112.state";
-    static double deadline;
+    static double deadline, nextRequestPoll;
     static AarisLiveHousePlaySession20261112() { EditorApplication.update += Tick; }
     static void Report(string s) { File.WriteAllText(Status,s+"\n"); Debug.Log("AARIS_LIVE_HOUSE "+s); }
     static void Tick()
     {
         try
         {
-            if (File.Exists(Request) && SessionState.GetString(Key,"")=="")
+            string state = SessionState.GetString(Key,"");
+            if (state == "")
             {
-                if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
+                double now = EditorApplication.timeSinceStartup;
+                if (now < nextRequestPoll) return;
+                nextRequestPoll = now + .5;
+                if (EditorApplication.isCompiling || EditorApplication.isUpdating || !File.Exists(Request)) return;
                 File.Delete(Request);
                 SessionState.SetString(Key,"waiting");
                 deadline = EditorApplication.timeSinceStartup + 180;
@@ -28,7 +32,7 @@ internal static class AarisLiveHousePlaySession20261112
                 if (!EditorApplication.isPlayingOrWillChangePlaymode) EditorApplication.isPlaying = true;
                 return;
             }
-            if (SessionState.GetString(Key,"")!="waiting") return;
+            if (state != "waiting") return;
             if (!EditorApplication.isPlaying) return;
             if (Time.frameCount < 15) return;
             var player = UnityEngine.Object.FindFirstObjectByType<AarisThirdPersonPlayer>();

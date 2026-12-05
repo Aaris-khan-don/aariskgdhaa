@@ -11,6 +11,7 @@ const string Req=Dir+"/capture.request";
 static readonly string[] Names={"01_Standing","02_Crouch","03_Prone","04_Walk","05_Sprint","06_Jump"};
 static readonly string[] MotionNames={"01_Standing","02_Walking","03_Running","04_Sprinting","05_Crouching","06_CrouchWalking","07_Prone","08_Crawling","09_GettingUp","10_Jumping"};
 static AarisPoseFrames(){EditorApplication.update+=Tick;}
+static double nextRequestPoll;
 static double Now=>EditorApplication.timeSinceStartup;
 // Editor callbacks can tick more than once during one Play Mode game frame.
 // Each locomotion matrix sample must observe a distinct evaluated game frame.
@@ -760,9 +761,13 @@ EditorApplication.delayCall+=()=>EditorApplication.Exit(code);
 }
 }
 static void Tick(){
-if(File.Exists(Req)&&!EditorApplication.isPlayingOrWillChangePlaymode&&
-SessionState.GetString("pose.state","")==""){File.Delete(Req);Start();return;}
 string status=SessionState.GetString("pose.state","");
+if(status==""){
+    if(EditorApplication.isPlayingOrWillChangePlaymode || Now < nextRequestPoll) return;
+    nextRequestPoll = Now + .5;
+    if(File.Exists(Req)){File.Delete(Req);Start();}
+    return;
+}
 if(status!="start"&&status!="run"||!EditorApplication.isPlaying)return;
 if(status=="start"){
 SessionState.SetString("pose.state","run");SessionState.SetFloat("pose.time",(float)Now);

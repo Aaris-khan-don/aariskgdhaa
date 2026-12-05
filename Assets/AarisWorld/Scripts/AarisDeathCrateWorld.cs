@@ -416,6 +416,7 @@ namespace Aaris.MapReview
                 Release(furthestVisible);
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
+            if (unusedVisuals.Count == 0 && !AarisSupplyGeometry.PrepareCrate()) return;
             if (unusedVisuals.Count == 0 &&
                 !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;
 #endif

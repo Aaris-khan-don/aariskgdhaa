@@ -801,6 +801,11 @@ namespace Aaris.MapReview
                 float dz = site.position.z - playerPosition.z;
                 if (dx * dx + dz * dz > MedicalActivationMetres * MedicalActivationMetres)
                     continue;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                // Request cold art before terrain and overlap probes. Other ready
+                // kinds remain eligible and this site returns on the next scan.
+                if (!AarisSupplyGeometry.Prepare(site.kind)) continue;
+#endif
                 if (TrySpawnMedicalCase(site, out bool deferredByBudget))
                     activeMedicalSites.Add(site);
                 else if (deferredByBudget)
