@@ -458,8 +458,10 @@ def run():
     assert "private void EnsureImpactParticles()" in gun_cs
     assert "main.simulationSpace = ParticleSystemSimulationSpace.World;" in gun_cs
     assert "main.maxParticles = 12;" in gun_cs
-    assert "impactParticles.Emit(spec != null && spec.pellets > 1 ? 5 : 3);" in gun_cs
-    assert "TriggerImpactParticles(impactPoint, impactNormal);" in fire_block
+    assert "int count = spec != null && spec.pellets > 1 ? 5 : 3;" in gun_cs
+    assert "impactParticles.Emit(count);" in gun_cs
+    assert "impactParticles.Emit(new ParticleSystem.EmitParams" in gun_cs
+    assert "TriggerImpactParticles(impactPoint, impactNormal, fleshImpact);" in fire_block
     assert "AddComponent<ParticleSystem>" not in fire_block
     assert "new GameObject" not in fire_block
     assert "BeginReload()" in gun_cs and "reloading" in gun_cs
@@ -881,7 +883,7 @@ def run():
     assert "impactPoint = muzzleHit.point;" in gun_cs
     assert "impactNormal = muzzleHit.normal;" in gun_cs
     assert "AarisAudioDirector.BulletImpact(impactPoint);" in gun_cs
-    assert "TriggerImpactParticles(impactPoint, impactNormal);" in gun_cs
+    assert "TriggerImpactParticles(impactPoint, impactNormal, fleshImpact);" in gun_cs
 
     # The normal landing pickup remains physical; only after failed
     # floor/visibility checks may the existing inventory grant one starter.

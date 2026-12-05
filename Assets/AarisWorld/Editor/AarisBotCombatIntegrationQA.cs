@@ -232,6 +232,20 @@ namespace Aaris.MapReview.Editor
                 Set(cover, "indexReady", true);
                 Set(director, "nearbyColliders", cover);
                 Vector3 start = Origin + Vector3.up * .08f;
+                // Exercise a walking patrol leg directly toward the wall at this
+                // out-of-map fixture, after its normal waypoint pause has ended.
+                Set(bot, "roamPoint", start + Vector3.forward * 20f);
+                Set(bot, "roamUntil", 100f);
+                Set(bot, "roamPace", 4.2f);
+                void ResetApproach()
+                {
+                    actor.transform.SetPositionAndRotation(start, Quaternion.identity);
+                    // Each wall configuration starts a fresh approach. Teleporting
+                    // to the same origin must not accumulate simulated stuck time.
+                    Set(bot, "measureProgressAt", 0f);
+                    Set(bot, "escapeUntil", 0f);
+                    Set(bot, "horizontalVelocity", Vector3.zero);
+                }
                 Vector3 step = Vector3.forward * 4f;
                 Vector3 half = new Vector3(.36f, .90f, .36f);
 
@@ -241,7 +255,7 @@ namespace Aaris.MapReview.Editor
                 {
                     box.enabled = mode == 0;
                     ((bool[])Get(cover, "disabledByStreaming"))[0] = mode == 1;
-                    actor.transform.SetPositionAndRotation(start, Quaternion.identity);
+                    ResetApproach();
                     Check((bool)Call(director, "WouldCrossInactiveCover", start, step, true),
                         "Four-metre virtual sweep cannot tunnel through " +
                         (mode == 0 ? "active" : "streamed-out") + " thin cover", report);
@@ -270,7 +284,7 @@ namespace Aaris.MapReview.Editor
                         Vector3.forward * travelLength, true),
                         "Continuous virtual sweep catches near-start thin wall at step " +
                         travelLength, report);
-                    actor.transform.SetPositionAndRotation(start, Quaternion.identity);
+                    ResetApproach();
                     Call(bot, "TickVirtualCombat", 22f, travelLength / 2.85f,
                         Origin + Vector3.right * 1000f);
                     Vector3 travel = actor.transform.position - start;
@@ -301,7 +315,7 @@ namespace Aaris.MapReview.Editor
                     "Trigger volumes do not trap virtual fighters", report);
                 box.isTrigger = false;
                 wall.SetActive(false);
-                actor.transform.SetPositionAndRotation(start, Quaternion.identity);
+                ResetApproach();
                 Call(bot, "TickVirtualCombat", 23f, .35f, Origin + Vector3.right * 1000f);
                 Check(actor.transform.position.z > Origin.z + .90f,
                     "Removed cover restores forward movement instead of freezing the bot", report);

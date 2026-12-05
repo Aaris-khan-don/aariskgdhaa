@@ -14,7 +14,7 @@ required=(
     "if (carriedReserve <= 0)",
     "int refill = Mathf.Min(carriedGun.magazineSize, carriedReserve);",
     "carriedReserve -= refill;",
-    "AarisFallingLeaves.RivalBulletPath(shotOrigin, shotHit.point);",
+    "AarisFallingLeaves.RivalBulletPath(shotOrigin, end);",
     "AarisEquippedGun.ApplyDamage(shotHit.collider, damage,",
     "TryGetSightHitAndOrigin(target, out RaycastHit shotHit, out Vector3 shotOrigin)",
 )

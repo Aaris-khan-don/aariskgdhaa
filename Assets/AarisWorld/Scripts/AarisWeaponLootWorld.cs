@@ -574,6 +574,33 @@ namespace Aaris.MapReview
             }
         }
 
+        // Sample the existing loot grid around the destination without touching
+        // the player's cached streaming cursor or waking a distant pickup.
+        internal bool TryRoamLandmark(Vector3 proposed, out Vector3 point)
+        {
+            point = proposed;
+            float best = 48f * 48f;
+            bool found = false;
+            for (int x = CandidateCell(proposed.x - 48f); x <= CandidateCell(proposed.x + 48f); x++)
+                for (int z = CandidateCell(proposed.z - 48f); z <= CandidateCell(proposed.z + 48f); z++)
+                {
+                    if (!candidateCells.TryGetValue(CandidateCellKey(x, z), out var cell)) continue;
+                    for (int j = 0; j < cell.Count; j++)
+                    {
+                        int i = cell[j];
+                        if (consumed[i]) continue;
+                        var c = candidates[i];
+                        float dx = c.x - proposed.x, dz = c.z - proposed.z;
+                        float square = dx * dx + dz * dz;
+                        if (square >= best) continue;
+                        best = square;
+                        point = new Vector3(c.x, proposed.y, c.z);
+                        found = true;
+                    }
+                }
+            return found;
+        }
+
         private void CollectNearbyCandidateIndices(Vector3 center)
         {
             // Expanded cell range includes points in all adjacent cells near
@@ -1252,6 +1279,24 @@ namespace Aaris.MapReview
                 Debug.Log("AARIS_LOOT_COLLECTED " + inventory.Current.DisplayName +
                     " from=" + id + " saved_old=" + (exchanged != null));
             return true;
+        }
+
+        internal AarisWeaponPickup FindScavengeTarget(Transform rival)
+        {
+            Vector3 feet = rival.position;
+            float best = 25f * 25f;
+            AarisWeaponPickup nearest = null;
+            foreach (var pickup in active)
+            {
+                if (pickup == null || pickup.IsConsumed || pickup.State == null ||
+                    !pickup.gameObject.activeInHierarchy || IsBlockedDrop(pickup)) continue;
+                Vector3 delta = pickup.transform.position - feet;
+                float square = delta.sqrMagnitude;
+                if (square >= best || Mathf.Abs(delta.y) > 2.5f) continue;
+                best = square;
+                nearest = pickup;
+            }
+            return nearest != null && HasClearPickupPath(rival, nearest.transform.position) ? nearest : null;
         }
 
         // Bot pickup uses the exact same floor weapon record as player pickup.

@@ -36,6 +36,7 @@ namespace Aaris.MapReview
             public Vector3 position;
             public GameObject visual;
             public bool taken;
+            public int rounds = 24;
             public AarisSupplyKind kind;
             public float retry;
         }
@@ -74,7 +75,10 @@ namespace Aaris.MapReview
         private Text medicalText, helmetText;
         private int medkits, shownMedkits = -1, shownSeconds = -1;
         private int shownHelmetDurability = -1;
-        private bool healing;
+        private bool healing, hasBackpack;
+        private int MedkitCapacity => maxMedkits + (hasBackpack ? 3 : 0);
+        private int shownVestDurability = -1;
+        private AarisWeaponInventory inventory;
         private float healEnd, healthAtHealStart, nextMedicalScan;
         private uint damageRevisionAtHealStart;
         private AarisThirdPersonPlayer motor;
@@ -122,13 +126,13 @@ namespace Aaris.MapReview
         // Crate hints must not offer PICK when medkit storage is full,
         // disabled, or input authority is suspended.
         internal bool CanReceiveDeathCrateMedkits =>
-            AcceptsTacticalInput && medkits < maxMedkits;
+            AcceptsTacticalInput && medkits < MedkitCapacity;
 
         // Atomic transfer from a bot crate, capped by the player's authored kit capacity.
         internal int AddDeathCrateMedkits(int amount)
         {
             if (!AcceptsTacticalInput || amount <= 0) return 0;
-            int received = Mathf.Min(amount, Mathf.Max(0, maxMedkits - medkits));
+            int received = Mathf.Min(amount, Mathf.Max(0, MedkitCapacity - medkits));
             medkits += received;
             if (received > 0) shownMedkits = -1;
             return received;
@@ -160,7 +164,7 @@ namespace Aaris.MapReview
         {
             motor = GetComponent<AarisThirdPersonPlayer>();
             gloo = GetComponent<AarisOfflineGlooWall>();
-            var inventory = GetComponent<AarisWeaponInventory>();
+            inventory = GetComponent<AarisWeaponInventory>();
             if (inventory != null) inventory.BindTacticalHud(this);
             drop = GetComponent<AarisOfflineDrop>();
             vehicle = GetComponent<AarisVehicleSession>();
@@ -225,6 +229,7 @@ namespace Aaris.MapReview
             nextOptionalComponentRefresh = Time.unscaledTime + 1f;
             if (drop == null) drop = GetComponent<AarisOfflineDrop>();
             if (vehicle == null) vehicle = GetComponent<AarisVehicleSession>();
+            if (inventory == null) inventory = GetComponent<AarisWeaponInventory>();
         }
 
         private void Update()
@@ -271,16 +276,18 @@ namespace Aaris.MapReview
             {
                 shownMedkits = medkits;
                 shownSeconds = -1;
-                medicalText.text = "MED\n×" + medkits;
+                medicalText.text = "MED\n" + medkits + "/" + MedkitCapacity;
             }
             if (helmetText != null)
             {
                 int durability = medicalHealth != null
                     ? Mathf.CeilToInt(medicalHealth.HelmetDurability) : 0;
-                if (durability != shownHelmetDurability)
+                int vest = medicalHealth != null ? Mathf.CeilToInt(medicalHealth.VestDurability) : 0;
+                if (durability != shownHelmetDurability || vest != shownVestDurability)
                 {
                     shownHelmetDurability = durability;
-                    helmetText.text = "HELM\n" + durability;
+                    shownVestDurability = vest;
+                    helmetText.text = "HELM " + durability + "\nVEST " + vest;
                 }
             }
             if (shownWalls != gloo.Count)
@@ -513,6 +520,7 @@ namespace Aaris.MapReview
 
             switch (index % 20)
             {
+                case 11: kind = AarisSupplyKind.Ammo; return true;
                 case 7: kind = AarisSupplyKind.GlooCanister; return true;
                 case 17: kind = AarisSupplyKind.FragPickup; return true;
                 default: kind = default; return false;
@@ -523,10 +531,11 @@ namespace Aaris.MapReview
         {
             switch (kind)
             {
-                case AarisSupplyKind.Medkit:
-                case AarisSupplyKind.Backpack: return medkits < maxMedkits;
-                case AarisSupplyKind.Helmet:
-                case AarisSupplyKind.VestKit: return medicalHealth != null;
+                case AarisSupplyKind.Medkit: return medkits < MedkitCapacity;
+                case AarisSupplyKind.Backpack: return !hasBackpack;
+                case AarisSupplyKind.Ammo: return inventory != null && inventory.HasFieldAmmoSpace;
+                case AarisSupplyKind.Helmet: return medicalHealth != null && medicalHealth.CanEquipHelmet;
+                case AarisSupplyKind.VestKit: return medicalHealth != null && medicalHealth.CanEquipVest;
                 case AarisSupplyKind.GlooCanister: return gloo.CanReceiveWall;
                 case AarisSupplyKind.FragPickup: return fragGrenades < 10;
                 default: return false;
@@ -537,13 +546,16 @@ namespace Aaris.MapReview
         {
             switch (kind)
             {
-                case AarisSupplyKind.Medkit:
                 case AarisSupplyKind.Backpack:
+                    hasBackpack = true;
+                    shownMedkits = -1;
+                    return true;
+                case AarisSupplyKind.Medkit:
                     medkits++;
                     return true;
-                case AarisSupplyKind.Helmet:
                 case AarisSupplyKind.VestKit:
-                    // The carrier kit includes a helmet and grants its existing protection.
+                    return medicalHealth.TryEquipVest();
+                case AarisSupplyKind.Helmet:
                     return medicalHealth.TryEquipHelmet();
                 case AarisSupplyKind.GlooCanister:
                     gloo.AddWalls(1);
@@ -552,6 +564,50 @@ namespace Aaris.MapReview
                     return TryGiveGrenades(1);
                 default: return false;
             }
+        }
+
+        private bool HasSupplyAuthority => AcceptsTacticalInput && (drop == null || drop.HasLanded) &&
+            (vehicle == null || !vehicle.IsDriving);
+
+        // The last short-range cue is a cheap hint. Revalidate reach and cover on tap.
+        internal bool HasManualSupply => HasSupplyAuthority && supplyCueTarget != null &&
+            (supplyCueTarget.position - transform.position).sqrMagnitude <= 2.15f * 2.15f;
+
+        internal bool TryPickNearbySupply()
+        {
+            if (!HasSupplyAuthority) return false;
+            Vector3 feet = transform.position;
+            int best = -1;
+            float closest = float.PositiveInfinity;
+            for (int i = 0; i < activeMedicalSites.Count; i++)
+            {
+                MedicalSite site = activeMedicalSites[i];
+                if (site.visual == null || !CanReceiveSupply(site.kind)) continue;
+                Vector3 delta = site.visual.transform.position - feet;
+                float planar = delta.x * delta.x + delta.z * delta.z;
+                if (planar > 2.15f * 2.15f || Mathf.Abs(delta.y) >= 1.25f ||
+                    planar >= closest || !CanCollectMedical(site)) continue;
+                best = i;
+                closest = planar;
+            }
+            return best >= 0 && TransferSupply(best);
+        }
+
+        private bool TransferSupply(int index)
+        {
+            MedicalSite site = activeMedicalSites[index];
+            if (site.kind == AarisSupplyKind.Ammo)
+            {
+                int added = inventory.AddFieldAmmo(site.rounds);
+                if (added == 0) return false;
+                site.rounds -= added;
+                if (site.rounds > 0) return true;
+            }
+            else if (!CollectSupply(site.kind)) return false;
+            site.taken = true;
+            RecycleMedicalCase(site);
+            activeMedicalSites.RemoveAt(index);
+            return true;
         }
 
         private void StartHealing()
@@ -754,12 +810,9 @@ namespace Aaris.MapReview
                     float distanceSq = dx * dx + dz * dz;
                     if (checkPickup && distanceSq <= 2.15f * 2.15f &&
                         Mathf.Abs(site.visual.transform.position.y - playerPosition.y) < 1.25f &&
-                        CanReceiveSupply(site.kind) && CanCollectMedical(site) &&
-                        CollectSupply(site.kind))
+                        CanReceiveSupply(site.kind) && CanCollectMedical(site) && TransferSupply(i))
                     {
-                        site.taken = true;
-                        RecycleMedicalCase(site);
-                        activeMedicalSites.RemoveAt(i);
+                        if (!site.taken) i++;
                         continue;
                     }
                     if (refresh && distanceSq > 56f * 56f)

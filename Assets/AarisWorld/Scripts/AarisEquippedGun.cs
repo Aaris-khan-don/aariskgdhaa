@@ -743,7 +743,7 @@ namespace Aaris.MapReview
             impactParticles.Play(false);
         }
 
-        private void TriggerImpactParticles(Vector3 point, Vector3 normal)
+        private void TriggerImpactParticles(Vector3 point, Vector3 normal, bool fleshImpact)
         {
             if (impactParticles == null || impactTransform == null) return;
             if (normal.sqrMagnitude < 0.5f) normal = Vector3.up;
@@ -753,7 +753,12 @@ namespace Aaris.MapReview
             impactTransform.SetPositionAndRotation(point + normal * 0.012f,
                 Quaternion.LookRotation(normal, referenceUp));
             if (!impactParticles.isPlaying) impactParticles.Play(false);
-            impactParticles.Emit(spec != null && spec.pellets > 1 ? 5 : 3);
+            int count = spec != null && spec.pellets > 1 ? 5 : 3;
+            if (fleshImpact)
+                impactParticles.Emit(new ParticleSystem.EmitParams {
+                    startColor = new Color32(154, 19, 17, 225), applyShapeToPosition = true
+                }, count);
+            else impactParticles.Emit(count);
         }
 
         // One shared material and three prebuilt LineRenderers. The primary
@@ -1213,7 +1218,8 @@ namespace Aaris.MapReview
                     // hits. Emit one impact cue for the first genuine hit,
                     // not only if pellet zero happens to connect.
                     AarisAudioDirector.BulletImpact(impactPoint);
-                    TriggerImpactParticles(impactPoint, impactNormal);
+                    bool fleshImpact = targetFound && target.collider.GetComponentInParent<AarisOfflineHealth>() != null;
+                    TriggerImpactParticles(impactPoint, impactNormal, fleshImpact);
                     impactSoundEmitted = true;
                 }
                 // Round-level cosmetics use only the path before the first

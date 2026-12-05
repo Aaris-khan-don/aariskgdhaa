@@ -6,7 +6,7 @@ namespace Aaris.MapReview
 {
     internal enum AarisSupplyKind
     {
-        Medkit, Helmet, Backpack, VestKit, GlooCanister, FragPickup
+        Medkit, Helmet, Backpack, VestKit, GlooCanister, FragPickup, Ammo
     }
 
     internal static class AarisSupplyGeometry
@@ -80,6 +80,7 @@ namespace Aaris.MapReview
         {
             switch (kind)
             {
+                case AarisSupplyKind.Ammo: return Shared(ref crate, "AarisLootAmmoCrate", streaming);
                 case AarisSupplyKind.Medkit: return Shared(ref medical, "AarisLootMedical", streaming);
                 case AarisSupplyKind.Helmet: return Shared(ref helmet, "AarisLootHelmet", streaming);
                 case AarisSupplyKind.Backpack: return Shared(ref backpack, "AarisLootBackpack", streaming);

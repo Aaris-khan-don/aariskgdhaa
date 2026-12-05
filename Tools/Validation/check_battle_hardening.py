@@ -68,8 +68,8 @@ def audit() -> None:
     ) < damage.index("Died?.Invoke(this);")
     assert "Mathf.Min(helmetDurability, amount * helmetProtection)" in health
     collect = tactical.split("private bool CollectSupply(", 1)[1].split("private void StartHealing", 1)[0]
-    assert "case AarisSupplyKind.Backpack:" in collect and "medkits++;" in collect
-    assert "case AarisSupplyKind.VestKit:" in collect and "return medicalHealth.TryEquipHelmet();" in collect
+    assert "case AarisSupplyKind.Backpack:" in collect and "hasBackpack = true;" in collect and "medkits++;" in collect
+    assert "case AarisSupplyKind.VestKit:" in collect and "return medicalHealth.TryEquipVest();" in collect and "return medicalHealth.TryEquipHelmet();" in collect
     assert "case AarisSupplyKind.GlooCanister:" in collect and "gloo.AddWalls(1);" in collect
     assert "case AarisSupplyKind.FragPickup:" in collect and "return TryGiveGrenades(1);" in collect
     supplies = source("AarisSupplyGeometry.cs")
@@ -84,7 +84,10 @@ def audit() -> None:
     medical_stream = tactical.split("private void StreamMedicalSites()", 1)[1].split(
         "private bool CanCollectMedical(", 1
     )[0]
-    assert medical_stream.count("RecycleMedicalCase(site);") == 2
+    transfer = tactical.split("private bool TransferSupply(", 1)[1].split("private void StartHealing", 1)[0]
+    assert "TransferSupply(i)" in medical_stream and "RecycleMedicalCase(site);" in transfer
+    assert "site.taken = true;" in transfer and "activeMedicalSites.RemoveAt(index);" in transfer
+    assert medical_stream.count("RecycleMedicalCase(site);") == 1
     assert "MaxMedicalSpawnProbesPerFrame = 2" in tactical
     assert "nextMedicalPickup = now + 0.08f;" in medical_stream
     assert "medicalSpawnCursor++" in medical_stream

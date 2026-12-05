@@ -46,9 +46,9 @@ namespace Aaris.MapReview
         private AarisRivalGunfireVfx rivalGunfire;
         private AarisRivalPresentation rivalPresentation;
         // Read the same enforced profile as the real player once on binding.
-        // Headless QA without a player motor retains its identical defaults.
+        // Headless QA uses the same capped defaults.
         internal float RivalJogSpeed { get; private set; } = 4.2f;
-        internal float RivalUnarmedSprintSpeed { get; private set; } = 6.5f;
+        internal float RivalUnarmedSprintSpeed { get; private set; } = 5.8f;
         internal float RivalArmedSprintSpeed { get; private set; } = 5.7f;
         internal float RivalCombatSpeed { get; private set; } = 2f;
         internal float RivalAcceleration { get; private set; } = 13f;
@@ -61,8 +61,8 @@ namespace Aaris.MapReview
         {
             if (playerMotor == null) return;
             RivalJogSpeed = playerMotor.JogSpeedMetresPerSecond;
-            RivalUnarmedSprintSpeed = playerMotor.UnarmedSprintSpeedMetresPerSecond;
-            RivalArmedSprintSpeed = playerMotor.ArmedSprintSpeedMetresPerSecond;
+            RivalUnarmedSprintSpeed = Mathf.Min(5.8f, playerMotor.UnarmedSprintSpeedMetresPerSecond);
+            RivalArmedSprintSpeed = Mathf.Min(5.8f, playerMotor.ArmedSprintSpeedMetresPerSecond);
             RivalCombatSpeed = playerMotor.CombatMoveSpeedMetresPerSecond;
             RivalAcceleration = playerMotor.HorizontalAccelerationMetresPerSecondSquared;
             RivalBraking = playerMotor.HorizontalBrakingMetresPerSecondSquared;
@@ -1368,6 +1368,10 @@ namespace Aaris.MapReview
             }
             if (nearbyColliders.HasPotentialInactiveObstacle(from + lookAhead + chest,
                 half, Quaternion.identity, includeActive)) return true;
+            // Virtual movement already checked the entire swept .31m footprint
+            // above and the padded endpoint. An extra .36m intermediate probe
+            // rejects a valid tangent when a bot starts beside a thin wall.
+            if (includeActive) return false;
             // Long time-sliced steps must not tunnel through disabled thin cover.
             // Probe the indexed obstacle grid, never allocate or wake PhysX.
             if (distance <= 0.72f) return false;
@@ -1384,6 +1388,13 @@ namespace Aaris.MapReview
         // Real PhysX rays cannot see static cover disabled by the Android
         // collider streamer. Query the existing indexed geometry only when
         // a physical target is otherwise clear; no extra Raycast or allocation.
+        internal bool TryRivalCoverDistance(Ray ray, float distance, out float hitDistance)
+        {
+            hitDistance = 0f;
+            return nearbyColliders != null && nearbyColliders.TryGetInactiveCoverHit(ray, distance,
+                checkPendingActivation: true, out hitDistance);
+        }
+
         internal bool HasInactiveRivalShotCover(Ray ray, float distance)
         {
             return nearbyColliders != null && distance > 0f &&
@@ -1765,6 +1776,21 @@ namespace Aaris.MapReview
             RefreshPlayerAttackers();
             return bot == attackerOne || bot == attackerTwo;
         }
+
+        internal Vector3 SelectRoamPoint(Vector3 feet, float angle, float length)
+        {
+            Vector3 point = feet + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * length;
+            if (rivalLootWorld != null && rivalLootWorld.TryRoamLandmark(point, out Vector3 landmark))
+                point = landmark;
+            Vector2 offset = new Vector2(point.x - center.x, point.z - center.y);
+            offset = Vector2.ClampMagnitude(offset, Mathf.Max(4f, radius - 8f));
+            point.x = Mathf.Clamp(center.x + offset.x, -955f, 955f);
+            point.z = Mathf.Clamp(center.y + offset.y, -955f, 955f);
+            return point;
+        }
+
+        internal AarisWeaponPickup FindScavengeTarget(Transform rival) =>
+            rivalLootWorld != null ? rivalLootWorld.FindScavengeTarget(rival) : null;
 
         internal bool TryLootForRival(Transform rival, out AarisWeaponState weapon)
         {
@@ -2736,6 +2762,88 @@ namespace Aaris.MapReview
             return horizontalVelocity * dt;
         }
 
+        private Vector3 roamPoint, progressOrigin, escapeDirection;
+        private float roamUntil, roamPauseUntil, roamPace, measureProgressAt, escapeUntil;
+        private int burstRemaining;
+        private Transform engagedOpponent;
+
+        private void Patrol(float now, Vector3 feet, ref Vector3 desired, ref float speed)
+        {
+            if (carriedGun == null && scavengeTarget != null && !scavengeTarget.IsConsumed &&
+                scavengeTarget.gameObject.activeInHierarchy)
+            {
+                Vector3 approach = scavengeTarget.transform.position - feet;
+                approach.y = 0f;
+                speed = approach.sqrMagnitude > 1f ? owner.RivalJogSpeed : 0f;
+                desired = approach.normalized * speed;
+                return;
+            }
+            Vector3 offset = roamPoint - feet;
+            offset.y = 0f;
+            if (now >= roamUntil || (now >= roamPauseUntil && offset.sqrMagnitude < 2.25f))
+            {
+                roamPoint = owner.SelectRoamPoint(feet, NextVirtualRandom() * Mathf.PI * 2f,
+                    Mathf.Lerp(25f, 100f, NextVirtualRandom()));
+                roamUntil = now + 35f;
+                roamPauseUntil = now + .35f + NextVirtualRandom() * 1.1f;
+                roamPace = NextVirtualRandom() < .35f ? owner.RivalCombatSpeed : owner.RivalJogSpeed;
+                offset = roamPoint - feet;
+                offset.y = 0f;
+            }
+            speed = now < roamPauseUntil ? 0f : roamPace;
+            desired = offset.normalized * speed;
+        }
+
+        private void RecoverBlockedTravel(float now, Vector3 feet, ref Vector3 desired)
+        {
+            if (desired.sqrMagnitude < .25f)
+            {
+                measureProgressAt = escapeUntil = 0f;
+                return;
+            }
+            if (now < escapeUntil)
+            {
+                desired = escapeDirection * desired.magnitude;
+                return;
+            }
+            if (measureProgressAt > now) return;
+            Vector3 progress = feet - progressOrigin;
+            progress.y = 0f;
+            if (measureProgressAt > 0f && progress.sqrMagnitude < .45f * .45f)
+            {
+                escapeDirection = Quaternion.Euler(0f, avoidanceHandedness * 105f, 0f) * desired.normalized;
+                avoidanceHandedness = -avoidanceHandedness;
+                desired = escapeDirection * desired.magnitude;
+                escapeUntil = now + 1.1f;
+                roamUntil = escapeUntil;
+                architecturalRoute = null;
+                pendingWindowVault = null;
+                nextArchitecturalRouteAt = now + 3f;
+            }
+            progressOrigin = feet;
+            measureProgressAt = now + 1.7f;
+        }
+
+        private void ObserveOpponent(Transform visibleOpponent, float now)
+        {
+            if (engagedOpponent == visibleOpponent) return;
+            engagedOpponent = visibleOpponent;
+            aimSettledSince = -1f;
+            burstRemaining = 0;
+            if (visibleOpponent != null && carriedGun != null)
+                nextAttack = Mathf.Max(nextAttack, now + .25f + NextVirtualRandom() * .3f);
+        }
+
+        private float NextRangedInterval()
+        {
+            if (burstRemaining == 0)
+                burstRemaining = carriedGun.automatic ? 2 + (NextVirtualRandom() < .5f ? 1 : 0) : 1;
+            burstRemaining--;
+            float interval = carriedGun.ShotInterval;
+            return burstRemaining > 0 ? Mathf.Max(.13f, interval) :
+                Mathf.Max(interval, .55f + NextVirtualRandom() * .5f);
+        }
+
         private bool HoldToAim(float now, float distance, bool sight,
             bool retreat, bool seekingCover)
         {
@@ -3205,6 +3313,7 @@ namespace Aaris.MapReview
         private static int lastRigRetireFrame = -1;
         private int medkits = 1;
         private float nextLootAt;
+        private AarisWeaponPickup scavengeTarget;
         private AarisWeaponSpec carriedGun;
         private int carriedMagazine, carriedReserve;
         private uint remoteLootSeed;
@@ -3861,7 +3970,10 @@ namespace Aaris.MapReview
                 AarisWeaponSpec found = null;
                 AarisWeaponState scavenged = null;
                 if (playerDistanceSqr < 76f * 76f)
+                {
                     owner.TryLootForRival(transform, out scavenged);
+                    scavengeTarget = scavenged == null ? owner.FindScavengeTarget(transform) : null;
+                }
                 else if (!remoteLoadoutGiven && AarisWeaponCatalog.Ready)
                 {
                     remoteLoadoutGiven = true;
@@ -4133,6 +4245,7 @@ namespace Aaris.MapReview
             Vector3 travelDirection = seekingCover ? coverHeading.normalized :
                 retreat ? retreatDirection : toward;
             // Unarmed rivals close to contact range; no imaginary SMG shots.
+            ObserveOpponent(hasTarget && canSee ? target : null, now);
             bool aimingHold = HoldToAim(now, distance, canSee, retreat, seekingCover);
             float moveSpeed = (holdingCover && !seekingCover) || aimingHold ? 0f :
                 TacticalAdvanceSpeed(distance, canSee, retreat, seekingCover);
@@ -4144,10 +4257,15 @@ namespace Aaris.MapReview
             Vector3 desired = steering * moveSpeed;
             if (canSee && !retreat && !seekingCover && carriedGun != null)
                 desired = Vector3.ClampMagnitude(desired, owner.RivalCombatSpeed);
+            if (!retreat && !holdingCover && !canSee &&
+                (target == null || target != recentRivalAttacker || now >= recentRivalAttackerUntil))
+                Patrol(now, selfPosition, ref desired, ref moveSpeed);
             bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
                 retreat || holdingCover || canSee && distance < FireRange * 1.2f,
                 ref desired, ref moveSpeed, out float routeRemaining);
             if (AdvanceGroundWindowVault(now, dt, playerDistanceSqr)) return;
+            if (!canSee) RecoverBlockedTravel(now, selfPosition, ref desired);
+            if (now < escapeUntil) followingArchitecture = false;
             Vector3 displacement = ApplyLocomotion(desired, selfPosition,
                 Mathf.Abs(moveSpeed), now, dt);
             if (followingArchitecture && desired.sqrMagnitude > .000001f)
@@ -4269,10 +4387,9 @@ namespace Aaris.MapReview
                 // Physical loot changes the bot's magazine, fire interval,
                 // damage and gunshot sound; no runtime gun model clone required.
                 float fireInterval = carriedGun != null
-                    ? Mathf.Clamp(carriedGun.ShotInterval * 3f, .35f, 2.4f)
+                    ? NextRangedInterval()
                     : 1.15f;
-                nextAttack = Time.time + fireInterval +
-                    UnityEngine.Random.Range(.1f, .35f);
+                nextAttack = Time.time + fireInterval;
                 if (carriedGun != null)
                 {
                     carriedMagazine--;
@@ -4280,33 +4397,51 @@ namespace Aaris.MapReview
                     // unattenuated local player gunshot in the 4-voice mix.
                     AarisAudioDirector.GunShot(carriedGun.category, carriedGun.id,
                         transform.position + Vector3.up, isPlayerShot: false);
-                    // Audible pass-by follows the admitted physical shot,
-                    // independently of the optional VFX visibility budget.
-                    // Stop at the actual first hit; never extend through cover.
-                    AarisAudioDirector.BulletPassby(shotOrigin, shotHit.point, transform);
-                    AarisFallingLeaves.RivalBulletPath(shotOrigin, shotHit.point);
-                    // Visual-only. The existing physical shotHit decides damage.
-                    if (owner != null)
-                        owner.ShowRivalGunfire(transform, shotHit.point, carriedGun);
                 }
                 else
-                {
                     AarisAudioDirector.Punch(transform.position + Vector3.up);
+
+                // Keep the same physical LOS for guns and punches. Melee has no
+                // hit coordinate. Every gun uses its own damage and pellet count.
+                float damage = carriedGun != null ? carriedGun.damage : 6f;
+                Vector3 aim = (shotHit.point - shotOrigin).normalized;
+                int pellets = carriedGun != null ? carriedGun.pellets : 1;
+                for (int pellet = 0; pellet < pellets; pellet++)
+                {
+                    if (carriedGun != null && !ResolveRivalPellet(shotOrigin, aim, pellet == 0, out shotHit))
+                        continue;
+                    if (carriedGun != null)
+                        AarisEquippedGun.ApplyDamage(shotHit.collider, damage,
+                            gameObject, shotHit.point, carriedGun.headshotMultiplier);
+                    else
+                        AarisEquippedGun.ApplyDamage(shotHit.collider, damage,
+                            gameObject);
                 }
-                float damage = carriedGun != null
-                    ? Mathf.Clamp(carriedGun.damage * .23f, 4f, 26f) : 6f;
-                // Keep the same physical LOS for guns and punches. A punch
-                // has no bullet hit coordinate and must never receive the
-                // headshot multiplier reserved for physical gun impacts.
-                // The unpositioned receiver still reports real body HP loss
-                // and its pooled damage number at the victim bounds center.
-                if (carriedGun != null)
-                    AarisEquippedGun.ApplyDamage(shotHit.collider, damage,
-                        gameObject, shotHit.point, carriedGun.headshotMultiplier);
-                else
-                    AarisEquippedGun.ApplyDamage(shotHit.collider, damage,
-                        gameObject);
             }
+        }
+
+        private bool ResolveRivalPellet(Vector3 shotOrigin, Vector3 aim, bool showPath, out RaycastHit shotHit)
+        {
+            float spread = Mathf.Clamp(carriedGun.spreadDegrees + .45f, .8f, 8f);
+            Vector3 direction = Quaternion.AngleAxis((NextVirtualRandom() * 2f - 1f) * spread, Vector3.up) *
+                Quaternion.AngleAxis((NextVirtualRandom() * 2f - 1f) * spread, transform.right) * aim;
+            Ray firedRay = new Ray(shotOrigin, direction);
+            bool hitSurface = Physics.Raycast(firedRay, out shotHit, FireRange,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            float length = hitSurface ? shotHit.distance : FireRange;
+            Vector3 end = firedRay.GetPoint(length);
+            if (owner.TryRivalCoverDistance(firedRay, length, out float blockedAt))
+            {
+                end = firedRay.GetPoint(blockedAt);
+                hitSurface = false;
+            }
+            if (showPath)
+            {
+                AarisAudioDirector.BulletPassby(shotOrigin, end, transform);
+                AarisFallingLeaves.RivalBulletPath(shotOrigin, end);
+                owner.ShowRivalGunfire(transform, end, carriedGun);
+            }
+            return hitSurface && target != null && shotHit.collider.transform.IsChildOf(target);
         }
 
         // Distant bots stay fully alive as logical actors without per-bot
@@ -4361,15 +4496,20 @@ namespace Aaris.MapReview
                 now < virtualCoverUntil;
             if (flanking)
                 direction = Quaternion.Euler(0f, avoidanceHandedness * 70f, 0f) * toward;
-            bool clearEngagement = hasTarget && !flanking;
+            bool clearEngagement = hasTarget && !flanking && distance <= SightRange;
+            ObserveOpponent(clearEngagement ? target : null, now);
             bool aimingHold = HoldToAim(now, distance, clearEngagement, retreat, false);
             float speed = aimingHold ? 0f : TacticalAdvanceSpeed(distance, clearEngagement, retreat, false);
             Vector3 beforeVirtualMove = selfPosition;
             Vector3 desired = direction * speed;
+            if (!clearEngagement && !flanking && !retreat)
+                Patrol(now, selfPosition, ref desired, ref speed);
             bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
                 retreat || clearEngagement && distance < FireRange * 1.2f,
                 ref desired, ref speed, out float routeRemaining);
             if (AdvanceGroundWindowVault(now, dt, (playerPosition - selfPosition).sqrMagnitude)) return;
+            if (!clearEngagement) RecoverBlockedTravel(now, selfPosition, ref desired);
+            if (now < escapeUntil) followingArchitecture = false;
             Vector3 movement = ApplyLocomotion(desired, selfPosition,
                 Mathf.Abs(speed), now, dt);
             if (followingArchitecture && desired.sqrMagnitude > .000001f)
@@ -4464,16 +4604,19 @@ namespace Aaris.MapReview
             }
             virtualCoverTarget = null;
             float interval = carriedGun != null
-                ? Mathf.Clamp(carriedGun.ShotInterval * 3f, 0.35f, 2.4f)
+                ? NextRangedInterval()
                 : 1.15f;
-            nextAttack = now + interval + NextVirtualRandom() * 0.25f;
+            nextAttack = now + interval;
             if (carriedGun != null) carriedMagazine--;
             float hitChance = carriedGun != null
                 ? Mathf.Lerp(0.72f, 0.30f,
                     Mathf.Sqrt(shotDistanceSqr) / Mathf.Max(1f, shotReach)) : 0.58f;
-            if (NextVirtualRandom() >= hitChance) return;
-            float damage = carriedGun != null
-                ? Mathf.Clamp(carriedGun.damage * 0.23f, 4f, 26f) : 6f;
+            int hits = 0;
+            int pellets = carriedGun != null ? carriedGun.pellets : 1;
+            for (int i = 0; i < pellets; i++)
+                if (NextVirtualRandom() < hitChance) hits++;
+            if (hits == 0) return;
+            float damage = carriedGun != null ? carriedGun.damage * hits : 6f;
             targetHealth.ApplyDamage(damage, gameObject);
         }
 
