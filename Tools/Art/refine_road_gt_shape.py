@@ -5,9 +5,10 @@ Run: python Tools/Art/refine_road_gt_shape.py ORIGINAL.obj --output /tmp/GT.obj
 The output must be a new file; this tool never overwrites its source or assets.
 
 The geometry revision fits the actual painted arches to the unchanged wheels,
-flattens the central bonnet, rebuilds paint normals with area/corner weighting,
-and replaces exposed lamp bowls and grille bars with integrated optical details.
-The eleven existing material slots remain in the same order, and the body stays
+forms taut bonnet/fender sheets and a chamfered rear deck, and rebuilds paint
+normals with area/corner weighting plus splits at real sheet creases. Exposed
+lamp bowls and grille bars are replaced with integrated optical details.
+The ten active material slots remain in the same order, and the body stays
 below the original 15,327-triangle budget. Cabin, roof, wheel meshes, axle
 positions, and physics are not redesigned by this generator. Winding, area and
 exported-normal checks run before the output is accepted. These geometric
@@ -241,7 +242,9 @@ def hood_weight(p):
     return smooth(.84,1.02,z)*(1-smooth(2.18,2.255,z))*(1-smooth(.50,.54,abs(x)))*smooth(.42,.51,y)
 
 def hood_height(x,z):
-    return .742-.180*(z-1.)+.005*(x/.50)**2
+    # A restrained 3 mm crown sheds the old concave bowl highlight while
+    # retaining the same taut longitudinal wedge and optical cutout margins.
+    return .742-.180*(z-1.)-.003*(x/.50)**2
 
 def finish_hood(mapped,faces,parts):
     before=list(mapped)
@@ -251,6 +254,205 @@ def finish_hood(mapped,faces,parts):
         if w:mapped[vi]=(x,y+(hood_height(x,z)-y)*w,z)
     # The old long, thin reveal triangles fold when this sheet is flattened.
     # Replace that complete component with a narrow surface-fitted ribbon below.
+
+
+def tauten_primary_shell(mapped, faces, parts):
+    """Flatten the broad fender/deck sheets, retaining every authored opening.
+
+    Native Unity photographs show the remaining inflated highlights outside
+    the already planar central bonnet. Compress that inner fender sheet toward
+    the bonnet wedge, then release the correction across a broad shoulder.
+    A narrow 40 mm release cut diagonally across the original longitudinal
+    triangles and created 42--74 degree folds. The 380 mm smooth release keeps
+    their gradients continuous and never raises the front sheet into a bulge.
+    At the rear, the deck is a broad plane with a short outboard chamfer rather
+    than a continuously rolled cap. The actual separate wheel-arch returns,
+    cabin, mirrors, lamps, splitter and diffuser are not moved by this pass.
+
+    A positive vertical scale about the lower sheet preserves layered skin
+    rather than snapping all vertices with the same X/Z onto one ceiling.
+    """
+    primary = parts['AarisPaint_RoadGT'][15]
+    if len(primary) != 5584:
+        raise ValueError('Unexpected GT primary shell topology')
+    ids = {vi for fi in primary for vi, _ in faces[fi][1]}
+    before = list(mapped)
+    skin = [faces[fi] for fi in primary]
+    cache = {}
+
+    def top(x, z):
+        key = (x, z)
+        if key not in cache:
+            cache[key] = upper_skin_height(before, skin, x, z)
+        return cache[key]
+
+    changes = []
+    for vi in sorted(ids):
+        x, y, z = before[vi]
+        ax = abs(x)
+        lateral = smooth(.49, .505, ax) * (1 - smooth(.60, .98, ax))
+        front = band(.90, 1.02, 2.22, 2.26, z) * lateral
+        rear = smooth(1.08, 1.25, -z)
+        rear *= max(smooth(.43, .52, ax), smooth(1.89, 1.96, -z))
+        if not front and not rear:
+            continue
+        ceiling = top(x, z)
+        if ceiling is None:
+            continue
+        delta = 0.
+        anchor = .40
+        if front and ceiling > anchor + .05 and y > anchor:
+            delta = clamp(hood_height(x, z) - ceiling, -.09, 0.) * front
+        elif rear and ceiling > .82 and y > .805:
+            anchor = .805
+            deck = .958 - .015 * max(0., -z - 1.40)
+            target = deck - 1.10 * max(0., ax - .88)
+            delta = clamp(target - ceiling, -.035, .060) * rear
+            delta *= smooth(.82, .91, ceiling)
+        if not delta:
+            continue
+        scale = (ceiling + delta - anchor) / (ceiling - anchor)
+        if not .65 < scale < 1.8:
+            raise ValueError(('GT sheet scale is not safely positive', vi, scale))
+        mapped[vi] = (x, anchor + (y-anchor)*scale, z)
+        changes.append((vi, mapped[vi][1]-y))
+    if not changes:
+        raise ValueError('GT taut-sheet pass did not change any source vertices')
+    return {'vertices': len(changes),
+            'minimum_vertical_change': min(d for _, d in changes),
+            'maximum_vertical_change': max(d for _, d in changes)}
+
+
+def finish_cowl_fan(mapped, source, faces, parts):
+    """Fair four interior cowl points while holding the actual window border.
+
+    The arch-width remap bends a coarse original fan at the A-pillar foot.
+    Solve its four interior heights from the fixed surrounding sheet using
+    the triangle cotangent weights in X/Z. This linear-precise interpolation
+    removes the pinched fold without moving an opening, outer return or cabin
+    edge. Only Y changes; source indices and all original feature islands stay.
+    """
+    primary = parts['AarisPaint_RoadGT'][15]
+    selected = sorted({vi for fi in primary for vi, _ in faces[fi][1]
+                       if .72 < abs(source[vi][0]) < .80 and
+                       .89 < source[vi][2] < .93 and .69 < source[vi][1] < .75})
+    if len(selected) != 4:
+        raise ValueError('Unexpected GT interior cowl fan topology')
+    lookup = {vi: row for row, vi in enumerate(selected)}
+    weights = {vi: {} for vi in selected}
+    for fi in primary:
+        ids = [vi for vi, _ in faces[fi][1]]
+        if not any(vi in lookup for vi in ids):
+            continue
+        points = [(mapped[vi][0], mapped[vi][2]) for vi in ids]
+        for k in range(3):
+            a, b = ids[(k+1) % 3], ids[(k+2) % 3]
+            u = tuple(points[(k+1) % 3][j]-points[k][j] for j in range(2))
+            v = tuple(points[(k+2) % 3][j]-points[k][j] for j in range(2))
+            area = abs(u[0]*v[1]-u[1]*v[0])
+            if area <= 1e-12:
+                raise ValueError('Collapsed GT cowl parameter triangle')
+            cotangent = (u[0]*v[0]+u[1]*v[1])/area
+            for left, right in ((a, b), (b, a)):
+                if left in weights:
+                    weights[left][right] = weights[left].get(right, 0.) + cotangent
+    matrix = [[0.] * 5 for _ in selected]
+    for row, vi in enumerate(selected):
+        for neighbour, weight in weights[vi].items():
+            matrix[row][row] += weight
+            if neighbour in lookup:
+                matrix[row][lookup[neighbour]] -= weight
+            else:
+                matrix[row][4] += weight * mapped[neighbour][1]
+    # Four deterministic rows; no numerical package or changed runtime input.
+    for column in range(4):
+        pivot = max(range(column, 4), key=lambda row: abs(matrix[row][column]))
+        matrix[column], matrix[pivot] = matrix[pivot], matrix[column]
+        divisor = matrix[column][column]
+        if abs(divisor) < 1e-12:
+            raise ValueError('Singular GT cowl interpolation')
+        matrix[column] = [value/divisor for value in matrix[column]]
+        for row in range(4):
+            if row == column:
+                continue
+            factor = matrix[row][column]
+            matrix[row] = [a-factor*b for a, b in zip(matrix[row], matrix[column])]
+    changes = []
+    for row, vi in enumerate(selected):
+        x, y, z = mapped[vi]
+        delta = matrix[row][4]-y
+        if not math.isfinite(delta) or abs(delta) > .015:
+            raise ValueError(('GT cowl adjustment exceeded 15 mm', vi, delta))
+        mapped[vi] = (x, matrix[row][4], z)
+        changes.append(delta)
+    return {'vertices': len(selected), 'minimum_vertical_change': min(changes),
+            'maximum_vertical_change': max(changes)}
+
+def seat_cowl_leading_return(mapped, faces, parts):
+    """Seat the existing scuttle bridge on the actual adjoining body sheet.
+
+    The original separate bridge overlaps the outer bonnet by 8--13 mm and
+    reads as a raised flap below the A-pillar. Lower its forward overlap only;
+    the windshield border, pillar and portion spanning the real opening stay.
+    Applying one displacement to every layer at the same X/Z preserves the
+    bridge's existing sheet thickness instead of flattening it into the hull.
+    """
+    primary=[faces[fi] for fi in parts['AarisPaint_RoadGT'][15]]
+    bridge=parts['AarisPaint_RoadGT'][24]
+    if len(bridge)!=212:raise ValueError('Unexpected GT scuttle bridge topology')
+    skin=[faces[fi] for fi in bridge];before=list(mapped);changes=[]
+    for vi in sorted({vi for fi in bridge for vi,ni in faces[fi][1]}):
+        x,y,z=before[vi]
+        weight=smooth(.66,.70,abs(x))*smooth(.835,.858,z)
+        if not weight:continue
+        body=upper_skin_height(before,primary,x,z)
+        ceiling=upper_skin_height(before,skin,x,z)
+        if body is None or ceiling is None:continue
+        delta=min(0.,body+.0006-ceiling)*weight
+        if delta<-.016:raise ValueError(('Scuttle seating exceeds 16 mm',vi,delta))
+        if delta>=-1e-10:continue
+        mapped[vi]=(x,y+delta,z);changes.append(delta)
+    if not changes:raise ValueError('Scuttle overlap correction found no vertices')
+    return {'vertices':len(changes),'maximum_lowering_metres':-min(changes),
+            'windshield_and_pillar_vertices_preserved':True,
+            'target_overlap_clearance_metres':.0006}
+
+
+def seat_hidden_front_liners(mapped, faces, parts):
+    """Keep the inboard wheel-house return underneath the refined paint.
+
+    Three inner top points of the old liner protrude through the lowered
+    fender by up to 14 mm. The visible outer ring and wheel aperture remain
+    fixed. Lower only intruding inner points, then rebuild the affected trim
+    normals from the actual faces. The tyre crown retains positive clearance.
+    """
+    primary=[faces[fi] for fi in parts['AarisPaint_RoadGT'][15]]
+    selected=[]
+    for index in (13,14):
+        component=parts['AarisRoadGT_Black'][index]
+        if len(component)!=60:raise ValueError('Unexpected GT front liner topology')
+        selected.extend(component)
+    changes=[]
+    for vi in sorted({vi for fi in selected for vi,ni in faces[fi][1]}):
+        x,y,z=mapped[vi]
+        if abs(x)>=.88 or y<.60:continue
+        ceiling=upper_skin_height(mapped,primary,x,z)
+        if ceiling is None or y<ceiling-.003:continue
+        target=ceiling-.003
+        if y-target>.020 or target<.699:
+            raise ValueError(('Liner seating violates hidden crown clearance',vi,y,target))
+        mapped[vi]=(x,target,z);changes.append((vi,y-target))
+    if len(changes)!=3:raise ValueError(('Unexpected front liner intrusion count',len(changes)))
+    sums={}
+    for fi in selected:
+        corners=faces[fi][1];a,b,c=[mapped[vi] for vi,ni in corners]
+        vector=cross(sub(b,a),sub(c,a))
+        for key in corners:sums[key]=add(sums.get(key,(0.,0.,0.)),vector)
+    return {key:unit(value) for key,value in sums.items()}, {
+        'vertices':len(changes),'maximum_lowering_metres':max(d for _,d in changes),
+        'paint_clearance_metres':.003,'outer_wheel_aperture_preserved':True,
+        'minimum_modified_height_metres':min(mapped[vi][1] for vi,_ in changes)}
+
 
 def rebuild_paint_normals(mapped,source_normals,faces):
     # Original normal indices keep authored hard boundaries. Weight actual
@@ -267,6 +469,86 @@ def rebuild_paint_normals(mapped,source_normals,faces):
             angle=math.acos(clamp(dot(e1,e2),-1.,1.))
             sums[key]=add(sums.get(key,(0.,0.,0.)),mul(fv,angle))
     return {key:unit(value) for key,value in sums.items()}
+
+
+def split_sheet_crease_normals(mapped, before, faces, primary):
+    """Split only newly formed, real >=35-degree creases in the main sheet.
+
+    Keep each original normal island. Within one island, join triangle fans
+    across unchanged edges; stop at an edge that was previously smooth
+    (<25 degrees) and now forms a deliberate sheet/return break. The split
+    changes shading vertices only, with no extra triangles or material slots.
+    """
+    primary = set(primary)
+    vectors, old_vectors, corner_weights, edges, keys = {}, {}, {}, {}, {}
+    parent = {}
+
+    def root(key):
+        while parent[key] != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    for fi, (material, corners) in enumerate(faces):
+        if material != 'AarisPaint_RoadGT':
+            continue
+        points = [mapped[vi] for vi, _ in corners]
+        old = [before[vi] for vi, _ in corners]
+        vector = cross(sub(points[1], points[0]), sub(points[2], points[0]))
+        vectors[fi] = unit(vector)
+        old_vectors[fi] = unit(cross(sub(old[1], old[0]), sub(old[2], old[0])))
+        for ci, key in enumerate(corners):
+            token = (fi, ci)
+            parent[token] = token
+            keys.setdefault(key, []).append(token)
+            a = unit(sub(points[(ci+1)%3], points[ci]))
+            b = unit(sub(points[(ci+2)%3], points[ci]))
+            corner_weights[token] = mul(vector, math.acos(clamp(dot(a, b), -1., 1.)))
+            edges.setdefault(tuple(sorted((key[0], corners[(ci+1)%3][0]))), []).append(fi)
+
+    blocked, sharp_edges = set(), 0
+    new_limit, old_limit = math.cos(math.radians(35)), math.cos(math.radians(25))
+    for edge, adjacent in edges.items():
+        if len(adjacent) != 2:
+            continue
+        a, b = adjacent
+        point = mul(add(mapped[edge[0]], mapped[edge[1]]), .5)
+        x, y, z = point
+        relevant = (a in primary and b in primary and
+                    ((.98 < z < 2.22 and .50 < abs(x) < .92 and y > .48) or
+                     (z < -1.25 and y > .85)))
+        sharp = (relevant and dot(vectors[a], vectors[b]) < new_limit and
+                 dot(old_vectors[a], old_vectors[b]) > old_limit)
+        if sharp:
+            sharp_edges += 1
+        for vi in edge:
+            ca = next(i for i, (v, _) in enumerate(faces[a][1]) if v == vi)
+            cb = next(i for i, (v, _) in enumerate(faces[b][1]) if v == vi)
+            key = faces[a][1][ca]
+            if key != faces[b][1][cb]:
+                continue
+            if sharp:
+                blocked.add(key)
+            else:
+                parent[root((b, cb))] = root((a, ca))
+
+    result, split_keys = {}, 0
+    for key in sorted(blocked):
+        groups = {}
+        for token in keys[key]:
+            groups.setdefault(root(token), []).append(token)
+        if len(groups) < 2:
+            continue
+        split_keys += 1
+        for group, tokens in groups.items():
+            total = (0., 0., 0.)
+            for token in tokens:
+                total = add(total, corner_weights[token])
+            normal = unit(total)
+            for fi, ci in tokens:
+                result[(fi, *key)] = (group, normal)
+    return result, {'new_crease_edges': sharp_edges, 'split_source_normal_keys': split_keys,
+                    'split_face_corners': len(result)}
 
 class DetailWriter:
     def __init__(self,positions,normals,faces):
@@ -292,7 +574,10 @@ class DetailWriter:
 
 Z_KNOTS=(2.025,2.044,2.060,2.085,2.105,2.125,2.145,2.165,2.185,2.205)
 U_KNOTS=(0.,.25,.5,.75,1.)
-DEPTH=.040
+# The taut shoulder increases the angle across the original lamp aperture.
+# Four extra millimetres of real cavity depth retain the existing projector's
+# full four-millimetre clearance from both the fitted skin and inner floor.
+DEPTH=.044
 PROBE=.00015
 
 
@@ -446,11 +731,100 @@ def seat_side_window_seals(writer, faces, parts):
 
 
 def trim_diffuser_fins(positions, faces, fins):
-    ids = {vertex for fin in fins for index in fin for vertex, _ in faces[index][1]}
-    for index in ids:
-        x, y, z = positions[index]
-        if z < -2.18:
-            positions[index] = (x, y, -2.18 + (z+2.18)*.60)
+    # The four original box strakes keep their 12 triangles and attachment
+    # plane. Taper their leading edges into the undertray, then expand to a
+    # thin rear blade: a pressed diffuser rather than hanging rectangular tabs.
+    for fin in fins:
+        ids = {vertex for index in fin for vertex, _ in faces[index][1]}
+        center = sum(positions[index][0] for index in ids) / len(ids)
+        for index in ids:
+            x, y, z = positions[index]
+            rear = clamp((-z-1.87)/.405)
+            width = .42 + .38*rear
+            lower = .249 - .068*rear
+            height = clamp((y-.181)/.109)
+            positions[index] = (center+(x-center)*width,
+                                lower+(.290-lower)*height,
+                                -2.18+(z+2.18)*.60 if z < -2.18 else z)
+    # Recompute split face normals after the actual taper. Source hard-edge
+    # normal indices remain separate; a reused box normal would light the
+    # sloped lower return incorrectly even when triangle winding is valid.
+    sums = {}
+    for fin in fins:
+        for index in fin:
+            corners = faces[index][1]
+            a, b, c = [positions[vertex] for vertex, _ in corners]
+            vector = cross(sub(b,a),sub(c,a))
+            for key in corners:
+                sums[key] = add(sums.get(key,(0.,0.,0.)),vector)
+    return {key:unit(value) for key,value in sums.items()}
+
+
+def fitted_bonnet_reveal(writer, positions, faces, contour):
+    """Keep the narrow reveal on the real bonnet, including its sheet breaks.
+
+    A metre-long endpoint chord can disappear below the bonnet. Clip each
+    strip to the existing upper paint triangles instead; the generated points
+    then follow exactly one plane and sit 0.7 mm above it. No new material or
+    per-frame geometry is required.
+    """
+    def cross2(a,b):return a[0]*b[1]-a[1]*b[0]
+    def clip(poly,a,b):
+        direction=sub(b,a);result=[]
+        for p,q in zip(poly,poly[1:]+poly[:1]):
+            dp=cross2(direction,sub(p,a));dq=cross2(direction,sub(q,a))
+            if dp>=-1e-12:result.append(p)
+            if (dp<0)!=(dq<0):result.append(add(p,mul(sub(q,p),dp/(dp-dq))))
+        clean=[]
+        for p in result:
+            if not clean or length(sub(p,clean[-1]))>1e-9:clean.append(p)
+        if len(clean)>1 and length(sub(clean[0],clean[-1]))<1e-9:clean.pop()
+        return clean
+    triangles=[]
+    for material,corners in list(faces):
+        if material!='AarisPaint_RoadGT':continue
+        points=[positions[vi] for vi,ni in corners]
+        a,b,c=points;u,v=sub(b,a),sub(c,a)
+        det=u[0]*v[2]-u[2]*v[0]
+        if abs(det)<1e-12:continue
+        projection=[(p[0],p[2]) for p in points]
+        if cross2(sub(projection[1],projection[0]),sub(projection[2],projection[0]))<0:projection.reverse()
+        box=(min(p[0] for p in projection),max(p[0] for p in projection),
+             min(p[1] for p in projection),max(p[1] for p in projection))
+        triangles.append((box,a,u,v,det,projection))
+    first=len(writer.faces)
+    for i,(x0,z0) in enumerate(contour):
+        x1,z1=contour[(i+1)%len(contour)];dx,dz=x1-x0,z1-z0;size=math.hypot(dx,dz)
+        ox,oz=-dz/size*.0012,dx/size*.0012
+        strip=[(x0+ox,z0+oz),(x1+ox,z1+oz),(x1-ox,z1-oz),(x0-ox,z0-oz)]
+        xlo,xhi=min(p[0] for p in strip),max(p[0] for p in strip)
+        zlo,zhi=min(p[1] for p in strip),max(p[1] for p in strip)
+        covered=0
+        for box,a,u,v,det,projection in triangles:
+            if box[1]<xlo or box[0]>xhi or box[3]<zlo or box[2]>zhi:continue
+            poly=list(strip)
+            for p,q in zip(projection,projection[1:]+projection[:1]):
+                if len(poly)<3:break
+                poly=clip(poly,p,q)
+            if len(poly)<3:continue
+            if abs(sum(cross2(p,q) for p,q in zip(poly,poly[1:]+poly[:1])))<2e-12:continue
+            def project(xz):
+                dx,dz=xz[0]-a[0],xz[1]-a[2]
+                f=(dx*v[2]-v[0]*dz)/det;g=(u[0]*dz-dx*u[2])/det
+                return (xz[0],a[1]+f*u[1]+g*v[1]+.0007,xz[1])
+            center=tuple(sum(p[k] for p in poly)/len(poly) for k in (0,1))
+            actual=upper_skin_height(positions,faces,*center)
+            if actual is None or abs(project(center)[1]-.0007-actual)>1e-7:continue
+            world=[project(p) for p in poly]
+            # A centre fan retains all clipped boundary points while avoiding
+            # a fan anchored on a collinear original triangle edge.
+            middle=project(center)
+            for p,q in zip(world,world[1:]+world[:1]):
+                if length(cross(sub(p,middle),sub(q,middle)))>1e-11:
+                    writer.polygon((middle,p,q),'AarisRoadGT_Black',(0,1,0))
+            covered+=1
+        if not covered:raise ValueError(('Bonnet reveal segment misses upper sheet',i))
+    return len(writer.faces)-first
 
 
 def new_lights_and_intakes(mapped,normals,faces,parts):
@@ -463,20 +837,27 @@ def new_lights_and_intakes(mapped,normals,faces,parts):
     for part in parts['AarisRoadGT_RedLens']:remove.update(part)
     # Engine-deck ventilation uses the existing black material, no new slot.
     black_louvres=set(fi for index in range(2,12) for fi in parts['AarisPaint_RoadGT'][index])
-    kept=[('AarisRoadGT_Black' if i in black_louvres else mat,corners) for i,(mat,corners) in enumerate(faces) if i not in remove]
+    # Reuse the existing matte charcoal slot for the actual wheel-house
+    # returns. Their former moderately metallic black slot reads as a wide
+    # grey trim ring in direct daylight. Every unrelated black part stays.
+    liner_faces=set()
+    for index,count,front in ((13,60,True),(14,60,True),(15,56,False),(16,56,False)):
+        component=parts['AarisRoadGT_Black'][index]
+        if len(component)!=count:raise ValueError('Unexpected GT wheel-house return selector')
+        points=[mapped[vi] for fi in component for vi,ni in faces[fi][1]]
+        if not all(.60<abs(x)<1.15 and .10<y<.79 and
+                   (.87<z<1.69 if front else -1.88<z<-1.01) for x,y,z in points):
+            raise ValueError('GT wheel-house return left reviewed bounds')
+        liner_faces.update(component)
+    if len(liner_faces)!=232:raise ValueError('GT wheel-house return count changed')
+    kept=[('AarisRoadGT_Interior' if i in liner_faces else 'AarisRoadGT_Black' if i in black_louvres else mat,corners)
+          for i,(mat,corners) in enumerate(faces) if i not in remove]
     writer=DetailWriter(mapped,normals,kept)
     seat_side_window_seals(writer, faces, parts)
     for housing in housings.values():housing.append_geometry(writer)
     contour=[(-.475,1.024),(.475,1.024),(.495,1.044),(.495,2.146),
              (.475,2.174),(-.475,2.174),(-.495,2.146),(-.495,1.044)]
-    for i,(x0,z0) in enumerate(contour):
-        x1,z1=contour[(i+1)%len(contour)];dx,dz=x1-x0,z1-z0;size=math.hypot(dx,dz)
-        ox,oz=-dz/size*.0012,dx/size*.0012;points=[]
-        for x,z in ((x0+ox,z0+oz),(x1+ox,z1+oz),(x1-ox,z1-oz),(x0-ox,z0-oz)):
-            y=upper_skin_height(mapped,kept,x,z)
-            if y is None:raise ValueError('Bonnet reveal not on actual sheet')
-            points.append((x,y+.0007,z))
-        writer.polygon(points,'AarisRoadGT_Black',(0,1,0))
+    fitted_bonnet_reveal(writer,mapped,kept,contour)
     # A compact upper rear vent band leaves a painted lower fascia instead
     # of the old full-height black board and its uneven silver decoration.
     rear_band=[(x,y,-2.308) for x,y in ((-.73,.805),(.73,.805),(.70,.592),
@@ -555,21 +936,42 @@ def main():
     before_arch=list(mapped)
     mapped=[arch_warp(p) if vi in arch_eligible else p for vi,p in enumerate(mapped)]
     finish_hood(mapped,faces,parts)
+    before_taut = list(mapped)
+    surfacing = tauten_primary_shell(mapped, faces, parts)
+    cowl = finish_cowl_fan(mapped, positions, faces, parts)
+    scuttle = seat_cowl_leading_return(mapped, faces, parts)
+    liner_normals, liner_seating = seat_hidden_front_liners(mapped, faces, parts)
     fins = parts["AarisRoadGT_Black"][38:42]
     if len(fins) != 4 or any(len(fin) != 12 for fin in fins):
         raise ValueError("Unexpected GT lower diffuser fins")
-    trim_diffuser_fins(mapped, faces, fins)
+    fin_normals = trim_diffuser_fins(mapped, faces, fins)
+    fin_normals.update(liner_normals)
     weights=rebuild_paint_normals(mapped,normals,faces)
-    transformed=[];look={};newfaces=[]
-    for material,corners in faces:
+    crease_normals, crease_report = split_sheet_crease_normals(
+        mapped, before_taut, faces, parts['AarisPaint_RoadGT'][15])
+    transformed=[];look={};newfaces=[];hemisphere_splits=0
+    for fi, (material,corners) in enumerate(faces):
         cc=[]
+        points = [mapped[vi] for vi, _ in corners]
+        geometric = unit(cross(sub(points[1], points[0]), sub(points[2], points[0])))
         for vi,ni in corners:
-            key=(vi,ni,material=='AarisPaint_RoadGT')
-            if key not in look:
-                value=weights.get((vi,ni)) if material=='AarisPaint_RoadGT' else None
+            crease = crease_normals.get((fi, vi, ni))
+            key=(vi,ni,material=='AarisPaint_RoadGT', None if crease is None else crease[0])
+            if key in look:
+                value = transformed[look[key]]
+            else:
+                value = crease[1] if crease is not None else (weights.get((vi,ni)) if material=='AarisPaint_RoadGT' else fin_normals.get((vi,ni)))
                 if value is None:
                     value=transform_normal(normals[ni],jacobian(positions[vi]))
                     if vi in arch_eligible:value=transform_normal(value,arch_jacobian(before_arch[vi]))
+            if material == 'AarisPaint_RoadGT' and dot(value, geometric) <= 0:
+                # A very thin original buttress triangle has a weighted corner
+                # outside its own hemisphere. Give that corner a true split;
+                # a positive three-corner average alone hid the defect.
+                key = (*key, fi)
+                value = geometric
+                hemisphere_splits += 1
+            if key not in look:
                 look[key]=len(transformed);transformed.append(value)
             cc.append((vi,look[key]))
         newfaces.append((material,cc))
@@ -591,6 +993,8 @@ def main():
                 minimum=min(minimum,length(vector)/length(old_vector))
         score=dot(vector,add(add(transformed[corners[0][1]],transformed[corners[1][1]]),transformed[corners[2][1]]))
         if score<=0:bad_normals.append((i,material,score))
+        if any(dot(vector, transformed[ni]) <= 0 for _, ni in corners):
+            raise ValueError(('Opposed individual corner normal', i, material))
     if bad_normals:raise ValueError(('Opposed corner normals',bad_normals[:20],len(bad_normals)))
     if reversals:raise ValueError(('Retained triangle orientation reversed',reversals))
     if len(newfaces)>15327:raise ValueError('GT body triangle budget increased')
@@ -609,6 +1013,6 @@ def main():
         lines.append('usemtl '+mat)
         lines+=['f '+' '.join('%d//%d'%(ids[vi],nids[ni]) for vi,ni in corners) for corners in group]
     args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_text('\n'.join(lines)+'\n')
-    print(json.dumps({'body_triangles_before':len(faces),'body_triangles_after':len(newfaces),'old_optical_triangles_removed':removed,'vertices':len(used),'normals':len(used_n),'bounds':bounds([mapped[vi] for vi in used]),'candidate_sha256':hashlib.sha256(args.output.read_bytes()).hexdigest(),'opposed_normals':len(bad_normals),'retained_triangle_reversals':reversals,'minimum_triangle_area_ratio':minimum},indent=2))
+    print(json.dumps({'body_triangles_before':len(faces),'body_triangles_after':len(newfaces),'old_optical_triangles_removed':removed,'vertices':len(used),'normals':len(used_n),'bounds':bounds([mapped[vi] for vi in used]),'candidate_sha256':hashlib.sha256(args.output.read_bytes()).hexdigest(),'opposed_normals':len(bad_normals),'retained_triangle_reversals':reversals,'minimum_triangle_area_ratio':minimum,'taut_sheet_surfacing':surfacing,'cowl_fan':cowl,'scuttle_seating':scuttle,'front_liner_seating':liner_seating,'wheelhouse_material_faces':232,'taut_sheet_normals':crease_report,'individual_hemisphere_splits':hemisphere_splits},indent=2))
 
 if __name__=='__main__':main()

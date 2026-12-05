@@ -130,6 +130,24 @@ void SetupDOTSLitMaterialPropertyCaches()
 
 #endif
 
+// The production car factory and body-wear code override these four values
+// through indexed MaterialPropertyBlocks. Give classic GPU instances their
+// own values without changing the shared material layout or paint response.
+// Ordinary draws retain UnityPerMaterial defaults; DOTS retains its cache above.
+#if defined(UNITY_INSTANCING_ENABLED) && !defined(UNITY_DOTS_INSTANCING_ENABLED)
+UNITY_INSTANCING_BUFFER_START(AarisAutomotivePerInstance)
+    UNITY_DEFINE_INSTANCED_PROP(float4, _AarisPaintColor)
+    UNITY_DEFINE_INSTANCED_PROP(float, _AarisPaintMetallic)
+    UNITY_DEFINE_INSTANCED_PROP(float, _AarisPaintSmoothness)
+    UNITY_DEFINE_INSTANCED_PROP(float, _ClearCoatMask)
+UNITY_INSTANCING_BUFFER_END(AarisAutomotivePerInstance)
+
+#define _AarisPaintColor ((half4)UNITY_ACCESS_INSTANCED_PROP(AarisAutomotivePerInstance, _AarisPaintColor))
+#define _AarisPaintMetallic ((half)UNITY_ACCESS_INSTANCED_PROP(AarisAutomotivePerInstance, _AarisPaintMetallic))
+#define _AarisPaintSmoothness ((half)UNITY_ACCESS_INSTANCED_PROP(AarisAutomotivePerInstance, _AarisPaintSmoothness))
+#define _ClearCoatMask ((half)UNITY_ACCESS_INSTANCED_PROP(AarisAutomotivePerInstance, _ClearCoatMask))
+#endif
+
 TEXTURE2D(_ParallaxMap);        SAMPLER(sampler_ParallaxMap);
 TEXTURE2D(_OcclusionMap);       SAMPLER(sampler_OcclusionMap);
 TEXTURE2D(_DetailMask);         SAMPLER(sampler_DetailMask);

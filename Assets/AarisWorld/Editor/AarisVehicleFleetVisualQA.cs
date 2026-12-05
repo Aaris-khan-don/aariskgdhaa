@@ -20,7 +20,8 @@ namespace Aaris.MapReview.Editor
     {
         const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic |
             BindingFlags.Instance | BindingFlags.Static;
-        const int Width = 1280, Height = 720;
+        const int BaseWidth = 1280, BaseHeight = 720;
+        static int Width = BaseWidth, Height = BaseHeight;
         static readonly Type World = typeof(AarisVehicleWorld), Bike = typeof(AarisRoadsideBikeScenery);
         static readonly Assembly Game = World.Assembly;
         static readonly Type Record = Game.GetType("Aaris.MapReview.AarisVehicleRecord", true);
@@ -42,6 +43,8 @@ namespace Aaris.MapReview.Editor
         static bool scaleViews;
         static bool carsOnly;
         static bool heroViews;
+        static bool manualContacts;
+        static EditorContactPreview stagedContacts;
         static string diagnosticMaterial, diagnosticSurface;
         // The optional car scope omits the final Bike entry; the default fleet is unchanged.
         static int ExpectedSubjects => carsOnly ? SubjectIds.Length - 1 : SubjectIds.Length;
@@ -113,10 +116,14 @@ namespace Aaris.MapReview.Editor
             public string stage, unity, graphicsApi, graphicsDevice, result;
             public bool hardwarePerformanceMeasured, androidShaderCompilationMeasured;
             public bool productionContactBatchCaptured;
+            public bool manualEditorContactStaging, productionContactRegistrationCaptured;
+            public int manualContactSubjectsVerified, manualContactRenderersCreated, manualContactRenderersDisposed;
             public int runtimeErrorCount, runtimeExceptionCount, runtimeAssertCount;
             public bool stagedEditorCapture = true;
             public bool forcedActiveLampLayout, carsOnly, heroViews;
             public int expectedSubjects, expectedImages;
+            public int captureWidth, captureHeight;
+            public bool highResolution;
             public int completedImages, completedSubjects, editorUpdates;
             public int qualityAntiAliasingBefore, qualityAntiAliasingInitialized, qualityAntiAliasingRestored;
             public bool qualityLODCrossFadeBefore, qualityLODCrossFadeInitialized, qualityLODCrossFadeRestored;
@@ -141,6 +148,23 @@ namespace Aaris.MapReview.Editor
             public List<string> materialNames = new List<string>();
             public List<BikeTyreGround> bikeTyreGround = new List<BikeTyreGround>();
             public List<CarWheelFit> carWheelFit = new List<CarWheelFit>();
+            public ContactEvidence contact;
+        }
+        [Serializable] sealed class ContactEvidence
+        {
+            public string scope = "Manual Editor staging of the existing production contact renderer; Play registration and runtime frame scheduling are not measured.";
+            public string parameterSource = "AarisVehicleWorld.BindVehicle", materialAsset, shader;
+            public Vector2 footprint;
+            public float clearance, range, anchorOffset, opacity, receiverDepthBias;
+            public bool wheelPhotoVerified, disposed;
+        }
+        [Serializable] sealed class ContactShot
+        {
+            public string scope = "One invocation of production DrawContacts for this Editor update; counts are submitted instances, not measured GPU draw calls.";
+            public int submittedInstances, probes, productionInvocations, changedPixels, darkenedPixels, brightenedPixels;
+            public bool validReceiver, occupiedWheelPlane, pixelVerified;
+            public Vector3 receiverPoint, receiverNormal;
+            public string controlFile;
         }
         [Serializable] sealed class CarWheelFit
         {
@@ -185,9 +209,11 @@ namespace Aaris.MapReview.Editor
             public bool forcedActiveLensLayout;
             public string forcedLampMaterial, forcedLampSurface;
             public int foregroundPixels, magentaPixels;
+            public int width, height, renderTargetSamples;
             public float fieldOfView;
             public Vector3 eye, target;
             public CaptureState capture;
+            public ContactShot contact;
         }
         [Serializable] sealed class CaptureState
         {
@@ -203,6 +229,112 @@ namespace Aaris.MapReview.Editor
         static void Set(object target, string name, object value) => target.GetType().GetField(name, All).SetValue(target, value);
         static object Call(object target, string name, params object[] args) => target.GetType().GetMethod(name, All).Invoke(target, args);
         static void Need(bool value, string message) { if (!value) throw new InvalidOperationException(message); }
+        // Same bounded Editor staging technique as AarisMobileSubjectVisualQA.Contacts.
+        // The inactive host never updates itself or enters the runtime singleton.
+        // Its existing production DrawContacts performs the actual probing,
+        // tyre placement, material setup and instanced submission unchanged.
+        sealed class EditorContactPreview : IDisposable
+        {
+            internal const int Layer = 1; // Existing contact review uses TransparentFX.
+            readonly Type type = Game.GetType("Aaris.MapReview.AarisSubjectContacts", true);
+            readonly FieldInfo singleton;
+            readonly object originalSingleton;
+            readonly ContactEvidence detail;
+            GameObject host;
+            Component renderer;
+            Array entries;
+            Action<Camera> draw;
+            bool counted;
+
+            internal EditorContactPreview(AarisVehicleMotor motor, Bounds builtBounds, Subject s)
+            {
+                Need(!Application.isPlaying && SystemInfo.supportsInstancing, "Manual contact staging needs Edit mode and native instancing");
+                singleton = type.GetField("instance", All);
+                Need(singleton != null, "Production contact singleton contract missing");
+                originalSingleton = singleton.GetValue(null);
+                foreach (Renderer existing in Resources.FindObjectsOfTypeAll<Renderer>())
+                    Need(!existing.gameObject.scene.IsValid() || existing.gameObject.scene != camera.gameObject.scene ||
+                        existing.gameObject.layer != Layer, "Contact control layer contains another scene renderer");
+                detail = new ContactEvidence {
+                    // Exact values from the production BindVehicle call; use its
+                    // actual builtBounds, not a photo's changing renderer bounds.
+                    footprint = new Vector2(builtBounds.size.x * .95f, builtBounds.size.z * .92f),
+                    clearance = .42f, range = 36f, anchorOffset = -.61f
+                };
+                Need(detail.footprint.x > 0f && detail.footprint.y > 0f, "Invalid production contact footprint");
+                try
+                {
+                    host = new GameObject("Fleet QA manually staged production contacts");
+                    host.SetActive(false); host.layer = Layer;
+                    renderer = host.AddComponent(type);
+                    if (Get(renderer, "paint") == null) Call(renderer, "Awake");
+                    var paint = Get(renderer, "paint") as Material;
+                    var mesh = Get(renderer, "quad") as Mesh;
+                    var template = Resources.Load<Material>("AarisRivalContactMaterial");
+                    Need(template != null && paint != null && mesh != null && paint.shader == template.shader &&
+                        paint.shader.isSupported && paint.enableInstancing, "Production contact material/mesh initialization failed");
+                    Need(paint.shader.name == "Aaris/Rival Soft Contact" && mesh.vertexCount == 8 && mesh.GetIndexCount(0) == 18,
+                        "Unexpected production contact shader/mesh contract");
+                    detail.materialAsset = AssetDatabase.GetAssetPath(template); detail.shader = paint.shader.name;
+                    detail.opacity = paint.GetFloat("_Opacity"); detail.receiverDepthBias = paint.GetFloat("_ReceiverDepthBias");
+                    Need(Mathf.Approximately(detail.opacity, .28f) && Mathf.Approximately(detail.receiverDepthBias, .13f),
+                        "Production contact settings drifted; review before capturing");
+                    entries = (Array)Get(renderer, "entries");
+                    Need(entries != null && entries.Length > 0, "Production contact entry storage missing");
+                    object entry = entries.GetValue(0);
+                    Set(entry, "root", motor.transform); Set(entry, "vehicle", motor);
+                    Set(entry, "size", detail.footprint); Set(entry, "clearance", detail.clearance);
+                    Set(entry, "range", detail.range); Set(entry, "anchorOffset", detail.anchorOffset);
+                    entries.SetValue(entry, 0);
+                    MethodInfo method = type.GetMethod("DrawContacts", All, null, new[] { typeof(Camera) }, null);
+                    Need(method != null, "Production contact drawing entrypoint missing");
+                    draw = (Action<Camera>)Delegate.CreateDelegate(typeof(Action<Camera>), renderer, method);
+                    Need(ReferenceEquals(singleton.GetValue(null), originalSingleton), "Manual staging changed production registration");
+                    s.contact = detail; evidence.manualContactRenderersCreated++; counted = true;
+                }
+                catch { Dispose(); throw; }
+            }
+
+            internal ContactShot Submit(Camera observer)
+            {
+                Need(!Application.isPlaying && host != null && !host.activeInHierarchy && draw != null,
+                    "Manual contact renderer state is invalid");
+                object entry = entries.GetValue(0);
+                Set(entry, "nextProbe", 0f); Set(entry, "valid", false); entries.SetValue(entry, 0);
+                Physics.SyncTransforms();
+                draw(observer); // Once only: all offscreen requests in this update share this submission.
+                entry = entries.GetValue(0);
+                var result = new ContactShot {
+                    productionInvocations = 1,
+                    submittedInstances = (int)type.GetProperty("LastDrawCount", All).GetValue(renderer),
+                    probes = (int)type.GetProperty("LastProbeCount", All).GetValue(renderer),
+                    validReceiver = (bool)Get(entry, "valid"), occupiedWheelPlane = (bool)Get(entry, "wheelPlane"),
+                    receiverPoint = (Vector3)Get(entry, "sample"), receiverNormal = (Vector3)Get(entry, "normal")
+                };
+                Need(result.submittedInstances <= 5 && result.probes <= 1 && !result.occupiedWheelPlane,
+                    "Manual parked contact staging changed production counts or entered an occupied-wheel path");
+                return result;
+            }
+
+            public void Dispose()
+            {
+                if (host == null) return;
+                var paint = renderer == null ? null : Get(renderer, "paint") as Material;
+                var mesh = renderer == null ? null : Get(renderer, "quad") as Mesh;
+                // Inactive Edit hosts may not receive OnDestroy. Clear the
+                // production references before explicitly releasing owned data.
+                if (renderer != null) { Set(renderer, "paint", null); Set(renderer, "quad", null); }
+                if (entries != null) Array.Clear(entries, 0, entries.Length);
+                bool persistent = (paint != null && EditorUtility.IsPersistent(paint)) ||
+                    (mesh != null && EditorUtility.IsPersistent(mesh));
+                Object.DestroyImmediate(host); host = null; renderer = null; draw = null;
+                if (mesh != null && !EditorUtility.IsPersistent(mesh)) Object.DestroyImmediate(mesh);
+                if (paint != null && !EditorUtility.IsPersistent(paint)) Object.DestroyImmediate(paint);
+                Need(!persistent && ReferenceEquals(singleton.GetValue(null), originalSingleton),
+                    "Contact cleanup ownership or production registration changed");
+                if (counted) { detail.disposed = true; evidence.manualContactRenderersDisposed++; counted = false; }
+            }
+        }
         static void CaptureLog(string message, string trace, LogType type)
         {
             if (type != LogType.Error && type != LogType.Exception && type != LogType.Assert) return;
@@ -571,6 +703,11 @@ namespace Aaris.MapReview.Editor
             foreach (var wheel in wheels) if (wheel.GetGroundHit(out WheelHit hit)) s.groundedWheels++;
             s.groundedFourWheels = s.groundedWheels == 4;
             if (!s.groundedFourWheels) evidence.errors.Add(s.id + " settled wheel contacts=" + s.groundedWheels + "/4");
+            if (manualContacts)
+            {
+                Need(stagedContacts == null, "Previous manual contact renderer was not disposed");
+                stagedContacts = new EditorContactPreview(motor, (Bounds)Get(record, "builtBounds"), s);
+            }
             return motor.gameObject;
         }
         static GameObject BuildBike(AarisRoadsideBikeScenery factory, Subject s)
@@ -917,15 +1054,26 @@ namespace Aaris.MapReview.Editor
                 fieldOfView = camera.fieldOfView,
                 forcedActiveLensLayout = diagnosticMaterial != null, forcedLampMaterial = diagnosticMaterial, forcedLampSurface = diagnosticSurface };
             var rt = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32);
+            shot.width = rt.width; shot.height = rt.height; shot.renderTargetSamples = rt.antiAliasing;
             RenderTexture old = RenderTexture.active; var output = new Texture2D(Width, Height, TextureFormat.RGB24, false);
+            RenderTexture previousTarget = camera.targetTexture;
+            int previousCullingMask = camera.cullingMask; bool previousEnabled = camera.enabled;
+            bool contactProof = stagedContacts != null && view == "wheel";
+            Color32[] contactControl = null;
             Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
             var wasForcedOff = new bool[renderers.Length];
             for (int i = 0; i < renderers.Length; i++) wasForcedOff[i] = renderers[i].forceRenderingOff;
             try
             {
                 camera.targetTexture = rt;
+                if (stagedContacts != null) camera.cullingMask = previousCullingMask | (1 << EditorContactPreview.Layer);
                 shot.capture = InspectCaptureState(root);
                 Debug.Log("AARIS_FLEET_CAPTURE_STATE " + s.id + "/" + view + " " + JsonUtility.ToJson(shot.capture));
+                if (stagedContacts != null)
+                {
+                    shot.contact = stagedContacts.Submit(camera);
+                    camera.cullingMask = previousCullingMask & ~(1 << EditorContactPreview.Layer);
+                }
                 for (int i = 0; i < renderers.Length; i++) renderers[i].forceRenderingOff = true;
                 ReportProgress("render-background");
                 RenderStudio(rt); RenderTexture.active = rt;
@@ -933,6 +1081,18 @@ namespace Aaris.MapReview.Editor
                 output.ReadPixels(new Rect(0, 0, Width, Height), 0, 0); output.Apply(); Color32[] background = output.GetPixels32();
                 for (int i = 0; i < renderers.Length; i++) renderers[i].forceRenderingOff = wasForcedOff[i];
                 ReportProgress("render-subject-warmup"); RenderStudio(rt);
+                if (contactProof)
+                {
+                    Need(shot.contact.submittedInstances == 5 && shot.contact.probes == 1 && shot.contact.validReceiver &&
+                        !shot.contact.occupiedWheelPlane && shot.contact.receiverNormal.y > .99f &&
+                        Mathf.Abs(shot.contact.receiverPoint.y - floor.transform.position.y) < .002f,
+                        "Wheel photo requires one real floor probe and all five production body/tyre contact instances");
+                    ReportProgress("render-contact-control"); RenderStudio(rt); RenderTexture.active = rt;
+                    output.ReadPixels(new Rect(0, 0, Width, Height), 0, 0); output.Apply(); contactControl = output.GetPixels32();
+                    shot.contact.controlFile = s.id.ToLowerInvariant() + "_wheel_without-contact.png";
+                    File.WriteAllBytes(Path.Combine(directory, shot.contact.controlFile), output.EncodeToPNG());
+                }
+                if (stagedContacts != null) camera.cullingMask = previousCullingMask | (1 << EditorContactPreview.Layer);
                 ReportProgress("render-subject-final"); RenderStudio(rt); RenderTexture.active = rt;
                 ReportProgress("readback-subject");
                 output.ReadPixels(new Rect(0, 0, Width, Height), 0, 0); output.Apply(); Color32[] pixels = output.GetPixels32();
@@ -942,6 +1102,24 @@ namespace Aaris.MapReview.Editor
                     if (c.r > 220 && c.b > 220 && c.g < 50) shot.magentaPixels++;
                     if (Math.Abs(c.r - p.r) + Math.Abs(c.g - p.g) + Math.Abs(c.b - p.b) > 24) shot.foregroundPixels++;
                 }
+                if (contactProof)
+                {
+                    Need(contactControl != null && contactControl.Length == pixels.Length, "Contact pixel control missing");
+                    for (int i = 0; i < pixels.Length; i++)
+                    {
+                        Color32 included = pixels[i], excluded = contactControl[i];
+                        int change = (excluded.r + excluded.g + excluded.b) - (included.r + included.g + included.b);
+                        if (Math.Abs(excluded.r - included.r) + Math.Abs(excluded.g - included.g) + Math.Abs(excluded.b - included.b) >= 4)
+                            shot.contact.changedPixels++;
+                        if (change >= 4) shot.contact.darkenedPixels++;
+                        if (change <= -4) shot.contact.brightenedPixels++;
+                    }
+                    Need(shot.contact.darkenedPixels >= Math.Max(12, pixels.Length / 200000) &&
+                        shot.contact.brightenedPixels <= Math.Max(4, shot.contact.changedPixels / 20),
+                        "Production contact submission produced no valid native darkening in the wheel photo");
+                    Need(s.contact != null && !s.contact.wheelPhotoVerified, "Duplicate or missing manual contact subject evidence");
+                    shot.contact.pixelVerified = true; s.contact.wheelPhotoVerified = true; evidence.manualContactSubjectsVerified++;
+                }
                 ReportProgress("encode-png");
                 File.WriteAllBytes(Path.Combine(directory, shot.file), output.EncodeToPNG()); s.shots.Add(shot);
                 Need(shot.foregroundPixels > pixels.Length / 400, "No visible native subject: " + shot.file);
@@ -950,7 +1128,8 @@ namespace Aaris.MapReview.Editor
             finally
             {
                 for (int i = 0; i < renderers.Length; i++) if (renderers[i] != null) renderers[i].forceRenderingOff = wasForcedOff[i];
-                camera.targetTexture = null; RenderTexture.active = old; Object.DestroyImmediate(output); RenderTexture.ReleaseTemporary(rt);
+                camera.cullingMask = previousCullingMask; camera.enabled = previousEnabled;
+                camera.targetTexture = previousTarget; RenderTexture.active = old; Object.DestroyImmediate(output); RenderTexture.ReleaseTemporary(rt);
             }
         }
         // Production teardown uses Destroy (Play Mode). Release only owned transient data first,
@@ -1003,6 +1182,8 @@ namespace Aaris.MapReview.Editor
         }
         static void CleanupCurrent()
         {
+            var contacts = stagedContacts; stagedContacts = null;
+            if (contacts != null) Attempt(contacts.Dispose, "Manual production contact renderer cleanup");
             DestroySubject(subject); subject = null;
             if (world != null) while (world.transform.childCount > 0) DestroySubject(world.transform.GetChild(0).gameObject);
             if (bike != null) while (bike.transform.childCount > 0) DestroySubject(bike.transform.GetChild(0).gameObject);
@@ -1041,7 +1222,7 @@ namespace Aaris.MapReview.Editor
                     evidence.completedImages++; ReportProgress("shot-complete", true); Save();
                     viewIndex++;
                     if (viewIndex == ViewCount(currentSubject)) phase = Phase.Cleanup;
-                    return; // Exactly one view (the same three camera draws) per Editor update.
+                    return; // One view per Editor update; optional wheel contact proof adds one control draw.
                 }
                 ReportProgress("cleanup-subject", true); CleanupCurrent();
                 if (currentSubject.error == null && currentSubject.shots.Count == ViewCount(currentSubject))
@@ -1111,6 +1292,13 @@ namespace Aaris.MapReview.Editor
                     RenderSettings.skybox == saved.skybox && RenderSettings.sun == (saved.sun != null ? saved.sun : null);
             }, "Global settings restore");
             if (!evidence.settingsRestored) evidence.errors.Add("Studio global settings were not restored");
+            if (manualContacts)
+            {
+                evidence.productionContactBatchCaptured = evidence.manualContactSubjectsVerified == ExpectedSubjects;
+                if (!evidence.productionContactBatchCaptured || evidence.manualContactRenderersCreated != ExpectedSubjects ||
+                    evidence.manualContactRenderersDisposed != ExpectedSubjects)
+                    evidence.errors.Add("Incomplete manual production contact pixels or renderer cleanup");
+            }
             if (evidence.completedImages != ExpectedImages || evidence.completedSubjects != ExpectedSubjects || evidence.subjects.Count != ExpectedSubjects)
                 evidence.errors.Add("Incomplete fleet: subjects=" + evidence.completedSubjects + " images=" + evidence.completedImages);
             if (evidence.runtimeErrorCount > 0) evidence.errors.Add("Native Unity Error/Exception/Assert logs=" + evidence.runtimeErrorCount);
@@ -1143,11 +1331,21 @@ namespace Aaris.MapReview.Editor
                 "Do not pass -quit: staged capture exits after its final Editor update");
             Need(!running && !finishing, "A fleet capture is already active in this Editor");
             Directory.CreateDirectory(directory); evidence = new Evidence { stage = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_LABEL") ?? "unspecified", unity = Application.unityVersion, graphicsApi = SystemInfo.graphicsDeviceType.ToString(), graphicsDevice = SystemInfo.graphicsDeviceName, result = "RUNNING" };
+            evidence.highResolution = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_HIGH_RES") == "1";
+            Width = BaseWidth * (evidence.highResolution ? 2 : 1);
+            Height = BaseHeight * (evidence.highResolution ? 2 : 1);
+            evidence.captureWidth = Width; evidence.captureHeight = Height;
+            if (evidence.highResolution) evidence.scope += " Native Editor capture raster is doubled for detail review; production rendering resolution is unchanged.";
             saved = new SavedSettings(); progress = new Progress { started = EditorApplication.timeSinceStartup };
             activeLampLayout = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_ACTIVE_LAMPS") == "1";
             scaleViews = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_SCALE") == "1";
             carsOnly = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_CARS_ONLY") == "1";
             heroViews = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_HERO") == "1";
+            manualContacts = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_MANUAL_CONTACTS") == "1";
+            Need(!manualContacts || carsOnly, "Manual production contact staging is explicitly cars-only");
+            evidence.manualEditorContactStaging = manualContacts;
+            evidence.productionContactRegistrationCaptured = false;
+            if (manualContacts) evidence.scope += " Existing production contact renderer/material/BindVehicle footprint manually staged in Editor; Play registration and runtime frame scheduling are not measured. Wheel views include a layer-isolated native pixel control.";
             Need(SubjectIds[SubjectIds.Length - 1] == "Bike", "The optional car scope requires Bike to be the final fleet entry");
             evidence.forcedActiveLampLayout = activeLampLayout;
             evidence.carsOnly = carsOnly;
