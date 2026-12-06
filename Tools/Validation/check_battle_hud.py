@@ -517,7 +517,8 @@ def check() -> None:
     assert "public void ForwardLookDelta(Vector2 pixels)" in motor
     forwarded = motor.split("public void ForwardLookDelta(Vector2 pixels)", 1)[1]
     forwarded = forwarded.split("private void ReadInput()", 1)[0]
-    assert "if (!isActiveAndEnabled" in forwarded
+    assert "private bool AcceptsMovementInput => isActiveAndEnabled && Time.timeScale > 0f;" in motor
+    assert "if (!AcceptsMovementInput || pixels.sqrMagnitude < 0.0001f) return;" in forwarded
     assert "if (lookFinger >= 0) return;" in forwarded
     assert forwarded.index("if (lookFinger >= 0) return;") < forwarded.index("Look(pixels);")
     assert "Look(pixels);" in forwarded
