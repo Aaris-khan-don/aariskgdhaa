@@ -39,6 +39,10 @@ namespace Aaris.MapReview.Editor
                 "failed-reload-keeps-heal", "quick-fire-tap-cancels", "blocked-move-intent-cancels",
                 "auto-sprint-intent-cancels", "damage-restored-same-frame-cancels",
                 "gloo-aim-cancels", "moving-start-rejected", "reload-start-rejected",
+                "stance-paused-rejected", "stance-disabled-motor-rejected",
+                "movement-paused-jump", "movement-disabled-jump",
+                "movement-paused-sprint", "movement-disabled-sprint",
+                "movement-paused-look", "movement-disabled-look",
                 "footprint-flat", "footprint-ledge", "footprint-gentle-slope", "footprint-steep-step"
             };
             var report = new StringBuilder("UNITY=" + Application.unityVersion + "\nMODE=EDITOR_NATIVE_PHYSICS\n");
@@ -151,6 +155,82 @@ namespace Aaris.MapReview.Editor
                     bool supported = (bool)Call(gloo, "TryFindFootprintSupport", corners);
                     Require(supported == (name == "footprint-flat" || name == "footprint-gentle-slope"),
                         "FOOTPRINT_ACCEPTANCE_WRONG");
+                    return;
+                }
+
+                if (name.StartsWith("movement-", StringComparison.Ordinal))
+                {
+                    bool paused = name.StartsWith("movement-paused-", StringComparison.Ordinal);
+                    if (paused) Time.timeScale = 0f;
+                    else motor.enabled = false;
+                    float bufferedUntil = Get<float>(motor, "jumpUntil");
+                    float yawBefore = Get<float>(motor, "yaw"), pitchBefore = Get<float>(motor, "pitch");
+                    if (name.EndsWith("-jump", StringComparison.Ordinal))
+                    {
+                        motor.SetJumpHeld(true);
+                        motor.RequestJump();
+                        Require(!Get<bool>(motor, "jumpButtonHeld") &&
+                            Get<float>(motor, "jumpUntil") == bufferedUntil,
+                            "JUMP_QUEUED_WITHOUT_MOVEMENT_AUTHORITY");
+                        // A pending release must still clear state during handoff.
+                        Set(motor, "jumpButtonHeld", true);
+                        motor.SetJumpHeld(false);
+                        Require(!Get<bool>(motor, "jumpButtonHeld"), "BLOCKED_JUMP_RELEASE_IGNORED");
+                    }
+                    else if (name.EndsWith("-sprint", StringComparison.Ordinal))
+                    {
+                        motor.ToggleAutoSprint();
+                        Require(!motor.IsAutoSprinting, "SPRINT_QUEUED_WITHOUT_MOVEMENT_AUTHORITY");
+                    }
+                    else
+                    {
+                        motor.ForwardLookDelta(new Vector2(35f, 15f));
+                        Require(Get<float>(motor, "yaw") == yawBefore &&
+                            Get<float>(motor, "pitch") == pitchBefore,
+                            "LOOK_CHANGED_WITHOUT_MOVEMENT_AUTHORITY");
+                    }
+                    Time.timeScale = 1f;
+                    motor.enabled = true;
+                    if (name.EndsWith("-jump", StringComparison.Ordinal))
+                    {
+                        motor.SetJumpHeld(true);
+                        Require(Get<bool>(motor, "jumpButtonHeld") &&
+                            Get<float>(motor, "jumpUntil") > bufferedUntil,
+                            "JUMP_DID_NOT_RECOVER_AFTER_HANDOFF");
+                        motor.SetJumpHeld(false);
+                    }
+                    else if (name.EndsWith("-sprint", StringComparison.Ordinal))
+                    {
+                        motor.ToggleAutoSprint();
+                        Require(motor.IsAutoSprinting, "SPRINT_DID_NOT_RECOVER_AFTER_HANDOFF");
+                        motor.CancelAutoSprint();
+                    }
+                    else
+                    {
+                        motor.ForwardLookDelta(new Vector2(35f, 15f));
+                        Require(Get<float>(motor, "yaw") != yawBefore,
+                            "LOOK_DID_NOT_RECOVER_AFTER_HANDOFF");
+                    }
+                    return;
+                }
+
+                if (name.StartsWith("stance-", StringComparison.Ordinal))
+                {
+                    float height = capsule.height, step = capsule.stepOffset;
+                    Vector3 center = capsule.center;
+                    if (name == "stance-paused-rejected") Time.timeScale = 0f;
+                    else motor.enabled = false;
+                    Require(!battle.ToggleCrouch(), "STANCE_ACCEPTED_WITHOUT_INPUT_AUTHORITY");
+                    Require(battle.Stance == AarisBattleActions.PlayerStance.Standing &&
+                        battle.MovementStance == AarisBattleActions.PlayerStance.Standing &&
+                        !battle.IsStanceTransitioning && capsule.height == height &&
+                        capsule.center == center && capsule.stepOffset == step,
+                        "REJECTED_STANCE_MUTATED_PLAYER");
+                    Time.timeScale = 1f;
+                    motor.enabled = true;
+                    Require(battle.ToggleCrouch() &&
+                        battle.Stance == AarisBattleActions.PlayerStance.Crouching,
+                        "STANCE_DID_NOT_RECOVER_WHEN_AUTHORITY_RETURNED");
                     return;
                 }
 

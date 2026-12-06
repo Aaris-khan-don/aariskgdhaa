@@ -44,7 +44,7 @@ internal sealed class AudioFixture
 {
     internal AudioSource planeLoop=new AudioSource(), windLoop=new AudioSource(), engineLoop=new AudioSource();
     internal bool dropLoopsSettled=true, engineLoopSettled=true;
-    internal bool hasDropPhase, wasDriving;
+    internal bool hasDropPhase, wasDriving, engineLoopAwaitingClip;
     internal int vehicleGear=1, landingCues;
     internal float previousLand;
     internal Drop drop=new Drop();

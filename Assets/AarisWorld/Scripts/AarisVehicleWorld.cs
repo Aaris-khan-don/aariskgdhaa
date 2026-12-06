@@ -138,6 +138,10 @@ namespace Aaris.MapReview
             new ProfilerMarker("Aaris.Streaming.VehicleBuild");
         private static readonly ProfilerMarker k_VehicleReuse =
             new ProfilerMarker("Aaris.Streaming.VehicleReuse");
+        private static readonly ProfilerMarker k_VehicleMaterialPrepare =
+            new ProfilerMarker("Aaris.Streaming.VehicleMaterialPrepare");
+        internal readonly double[] LastBuildStageMilliseconds = new double[8];
+        private long buildStageStarted;
 #endif
         // Long enough to reveal parked cars before the player reaches them;
         // the 10-car active cap and 2GB Android spawn budget stay unchanged.
@@ -208,6 +212,16 @@ namespace Aaris.MapReview
 #endif
         private bool[] authoredBodyLoadingFallback;
         private bool[] authoredBodyResolved;
+        // Import completion and spawn readiness are different milestones. A
+        // completed prefab request must not let Build synchronously finish all
+        // of a still-yielding material prewarm on the next vehicle poll.
+        private Coroutine[] materialPrewarmRoutines;
+        private GameObject[] materialReadyBodies, materialReadyWheels;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        // Reuse the existing actual-position poll. A predicted-only prefetch
+        // never grants its model/material preparation required admission.
+        private bool[] requiredNearbyTypes;
+#endif
         private int validModels;
         private Material paletteMaterial;
         private Material wheelPaletteMaterial;
@@ -234,6 +248,10 @@ namespace Aaris.MapReview
         // per-car material duplication on low-memory Android devices.
         private readonly Dictionary<Material, Material> authoredMaterialCache =
             new Dictionary<Material, Material>();
+        // Pass-through assets are never owned or destroyed by this world.
+        // Cache their classification separately from runtime material copies.
+        private readonly HashSet<Material> authoredPassthroughMaterials =
+            new HashSet<Material>();
         // The vendor FBXs repeat identical wheel materials under .001/.002
         // names. Share only fully equivalent sources of the same surface kind;
         // source names, renderer property blocks and mesh slots stay independent.
@@ -479,6 +497,17 @@ namespace Aaris.MapReview
         {
             if (ActiveWorld == this) ActiveWorld = null;
             Application.lowMemory -= OnLowMemory;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (requiredNearbyTypes != null)
+                Array.Clear(requiredNearbyTypes, 0, requiredNearbyTypes.Length);
+#endif
+            if (materialPrewarmRoutines != null)
+                for (int i = 0; i < materialPrewarmRoutines.Length; i++)
+                {
+                    if (materialPrewarmRoutines[i] != null)
+                        StopCoroutine(materialPrewarmRoutines[i]);
+                    materialPrewarmRoutines[i] = null;
+                }
             // A disabled world cannot pump an operation deliberately waiting
             // for main-thread integration. Cancel it rather than retaining
             // hidden native work or a global integration-budget override.
@@ -568,7 +597,7 @@ namespace Aaris.MapReview
                             if (string.IsNullOrEmpty(path) || !visited.Add(path))
                                 continue;
                             ResourceRequest request;
-                            while ((request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path)) == null)
+                            while ((request = AarisMobileStreamingFrameGate.TryStartRequiredVehicleLoadAsync<GameObject>(path)) == null)
                                 yield return null;
                             yield return request;
                             // Space out Unity main-thread integration and URP
@@ -581,9 +610,9 @@ namespace Aaris.MapReview
 
             if (motor == null || player == null) { Destroy(gameObject); yield break; }
             // Setup() performs synchronous reference/material validation even
-            // after async prewarm. Reserve a separate optional integration
+            // after async prewarm. Reserve a separate required integration
             // frame so it cannot overlap house and pickup construction.
-            while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+            while (!AarisMobileStreamingFrameGate.TryClaimRequiredVehicleWork())
                 yield return null;
             // All original validation, authored-asset fallback, car placement,
             // material quality and gameplay rules are still performed here.
@@ -642,6 +671,12 @@ namespace Aaris.MapReview
 #endif
             authoredBodyLoadingFallback = new bool[vehicleTypes.Length];
             authoredBodyResolved = new bool[vehicleTypes.Length];
+            materialPrewarmRoutines = new Coroutine[vehicleTypes.Length];
+            materialReadyBodies = new GameObject[vehicleTypes.Length];
+            materialReadyWheels = new GameObject[vehicleTypes.Length];
+#if UNITY_ANDROID && !UNITY_EDITOR
+            requiredNearbyTypes = new bool[vehicleTypes.Length];
+#endif
             int availableWeight = 0;
             for (int i = 0; i < vehicleTypes.Length; i++)
             {
@@ -1279,7 +1314,12 @@ namespace Aaris.MapReview
         private Material AuthoredUrpMaterial(Material source)
         {
             if (source == null) return paletteMaterial;
-            if (source.shader != null && source.shader.name == "Aaris/Mobile Automotive Lit") return source;
+            if (authoredPassthroughMaterials.Contains(source)) return source;
+            if (source.shader != null && source.shader.name == "Aaris/Mobile Automotive Lit")
+            {
+                authoredPassthroughMaterials.Add(source);
+                return source;
+            }
             if (authoredMaterialCache.TryGetValue(source, out Material cached) &&
                 cached != null) return cached;
             // Most vendor FBXs already import valid URP Lit PBR textures.
@@ -1300,7 +1340,11 @@ namespace Aaris.MapReview
                     sourceLabel.Contains("aarismetal") || sourceLabel.Contains("alloy") || sourceLabel.Contains("chrome");
                 bool trim = sourceLabel.Contains("_trim_charcoal_x") || sourceLabel.Contains("_rubber_trim_x") ||
                     sourceLabel.Contains("aarisdark");
-                if (!paint && !separateGlass && !tyre && !rim && !trim) return source;
+                if (!paint && !separateGlass && !tyre && !rim && !trim)
+                {
+                    authoredPassthroughMaterials.Add(source);
+                    return source;
+                }
                 bool vendorWheel = sourceLabel.Contains("_tire_x") || sourceLabel.Contains("_tyre_x") ||
                     sourceLabel.Contains("_rim_x") || sourceLabel.Contains("_hubcap_x") ||
                     sourceLabel.Contains("_trim_charcoal_x");
@@ -1675,46 +1719,131 @@ namespace Aaris.MapReview
             item.preserveAuthoredUrpMaterials = false;
         }
 
-        // Convert the immutable prefab's shared paint before the first roadside build.
-        // Each admission handles at most one previously unseen material.
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private void RefreshRequiredVehicleTypes(Vector3 playerPosition)
+        {
+            if (requiredNearbyTypes == null) return;
+            Array.Clear(requiredNearbyTypes, 0, requiredNearbyTypes.Length);
+            foreach (AarisVehicleRecord record in plans)
+            {
+                if (record.visible != null ||
+                    (record.position - playerPosition).sqrMagnitude > LoadRadius * LoadRadius) continue;
+                int index = TypeIndex(record.type);
+                if (index >= 0) requiredNearbyTypes[index] = true;
+            }
+        }
+#endif
+
+        private bool IsVehicleTypeRequired(int typeIndex)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            return requiredNearbyTypes != null && typeIndex >= 0 &&
+                typeIndex < requiredNearbyTypes.Length && requiredNearbyTypes[typeIndex];
+#else
+            return false;
+#endif
+        }
+
+        private bool TryClaimVehicleTypeWork(int typeIndex)
+        {
+            return IsVehicleTypeRequired(typeIndex)
+                ? AarisMobileStreamingFrameGate.TryClaimRequiredVehicleWork()
+                : AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild();
+        }
+
+        private ResourceRequest TryStartVehicleTypeLoad(int typeIndex, string path)
+        {
+            return IsVehicleTypeRequired(typeIndex)
+                ? AarisMobileStreamingFrameGate.TryStartRequiredVehicleLoadAsync<GameObject>(path)
+                : AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path);
+        }
+
+        private bool EnsureAuthoredMaterialsReady(int typeIndex)
+        {
+            if (!Application.isPlaying) return true; // Explicit Editor authoring is synchronous.
+            if (typeIndex < 0 || vehicleTypes == null || typeIndex >= vehicleTypes.Length)
+                return false;
+            AarisVehicleType type = vehicleTypes[typeIndex];
+            if (!type.useEmbeddedAuthoredWheels && !type.convertAuthoredBodyMaterials &&
+                !type.preserveAuthoredUrpMaterials) return true;
+            GameObject body = prefabs[typeIndex], wheels = wheelPrefabs[typeIndex];
+            if (body == null || wheels == null) return false;
+            if (materialReadyBodies[typeIndex] == body && materialReadyWheels[typeIndex] == wheels)
+                return true;
+            // OnDisable cancels the runner without declaring an incomplete
+            // source ready. The next enabled poll resumes from the shared cache.
+            if (isActiveAndEnabled && materialPrewarmRoutines[typeIndex] == null)
+                materialPrewarmRoutines[typeIndex] =
+                    StartCoroutine(PrewarmBodyMaterials(typeIndex, body));
+            return false;
+        }
+
+        // Prepare both the immutable body and any separate authored wheel.
+        // Each admission converts at most one unseen material; slot reads also
+        // have a wall-clock slice. No imported source material is mutated.
         private IEnumerator PrewarmBodyMaterials(int typeIndex, GameObject source)
         {
-            yield return null;
-            while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
-            if (source == null || prefabs[typeIndex] != source ||
-                Time.unscaledTime < parkedCacheAllowedAt) yield break;
-            var renderers = source.GetComponentsInChildren<Renderer>(true);
-            var slots = new List<Material>(8);
-            var seen = new HashSet<Material>();
-            const int MaxSlotReadsPerSlice = 4;
-            int remainingSlotReads = MaxSlotReadsPerSlice;
-            foreach (Renderer renderer in renderers)
+            GameObject wheels = wheelPrefabs[typeIndex];
+            try
             {
-                if (renderer == null) continue;
-                // Reading the slots can integrate imported textures even when all
-                // materials are already cached. Bound those reads independently.
-                if (remainingSlotReads == 0)
+                var slots = new List<Material>(8);
+                var seen = new HashSet<Material>();
+                const int MaxSlotReadsPerSlice = 4;
+                const float SlotSliceMs = .8f;
+                for (int part = 0; part < 2; part++)
                 {
+                    GameObject current = part == 0 ? source : wheels;
+                    if (part == 1 && wheels == source) continue;
                     yield return null;
-                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
-                    if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt)
+                    while (!TryClaimVehicleTypeWork(typeIndex)) yield return null;
+                    if (source == null || current == null || prefabs[typeIndex] != source ||
+                        wheelPrefabs[typeIndex] != wheels)
                         yield break;
-                    remainingSlotReads = MaxSlotReadsPerSlice;
+                    var renderers = current.GetComponentsInChildren<Renderer>(true);
+                    int remainingSlotReads = MaxSlotReadsPerSlice;
+                    long sliceStarted = AarisMobileStreamingFrameGate.Timestamp();
+                    foreach (Renderer renderer in renderers)
+                    {
+                        if (renderer == null) continue;
+                        if (remainingSlotReads == 0 ||
+                            AarisMobileStreamingFrameGate.ElapsedMs(sliceStarted) >= SlotSliceMs)
+                        {
+                            yield return null;
+                            while (!TryClaimVehicleTypeWork(typeIndex)) yield return null;
+                            if (prefabs[typeIndex] != source || wheelPrefabs[typeIndex] != wheels)
+                                yield break;
+                            remainingSlotReads = MaxSlotReadsPerSlice;
+                            sliceStarted = AarisMobileStreamingFrameGate.Timestamp();
+                        }
+                        remainingSlotReads--;
+                        renderer.GetSharedMaterials(slots);
+                        foreach (Material material in slots)
+                        {
+                            if (material == null || !seen.Add(material) ||
+                                authoredMaterialCache.ContainsKey(material) ||
+                                authoredPassthroughMaterials.Contains(material)) continue;
+                            yield return null;
+                            while (!TryClaimVehicleTypeWork(typeIndex)) yield return null;
+                            if (prefabs[typeIndex] != source || wheelPrefabs[typeIndex] != wheels)
+                                yield break;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                            using (k_VehicleMaterialPrepare.Auto())
+#endif
+                            { AuthoredUrpMaterial(material); }
+                            remainingSlotReads = 0;
+                        }
+                    }
                 }
-                remainingSlotReads--;
-                renderer.GetSharedMaterials(slots);
-                foreach (Material material in slots)
+                // Low-memory cooldown stops speculative clones/caches; required
+                // shared material prep still uses the normal admission fences.
+                // Aborting it for sixty seconds would make nearby cars vanish.
+                if (prefabs[typeIndex] == source && wheelPrefabs[typeIndex] == wheels)
                 {
-                    if (material == null || !seen.Add(material) ||
-                        authoredMaterialCache.ContainsKey(material)) continue;
-                    yield return null;
-                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
-                    if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt)
-                        yield break;
-                    AuthoredUrpMaterial(material);
-                    remainingSlotReads = 0; // start the next renderer on another frame
+                    materialReadyBodies[typeIndex] = source;
+                    materialReadyWheels[typeIndex] = wheels;
                 }
             }
+            finally { materialPrewarmRoutines[typeIndex] = null; }
         }
 
         private void PumpAuthoredBodyLoads()
@@ -1732,12 +1861,12 @@ namespace Aaris.MapReview
                     if (wheelRequest == null)
                     {
                         authoredWheelRequests[i] =
-                            AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(
+                            TryStartVehicleTypeLoad(i,
                                 vehicleTypes[i].authoredWheelResource);
                         continue; // admission rejected or async load just began
                     }
                     if (!wheelRequest.isDone ||
-                        !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                        !TryClaimVehicleTypeWork(i))
                         continue;
                     CommitAuthoredBody(i, authoredBodiesAwaitingWheels[i],
                         wheelRequest.asset as GameObject);
@@ -1745,6 +1874,7 @@ namespace Aaris.MapReview
                     authoredBodiesAwaitingWheels[i] = null;
                     authoredBodyRequests[i] = null;
                     authoredBodyResolved[i] = true;
+                    EnsureAuthoredMaterialsReady(i);
                     continue;
                 }
 #endif
@@ -1756,8 +1886,8 @@ namespace Aaris.MapReview
                 {
 #if UNITY_ANDROID && !UNITY_EDITOR
                     // A finished async import can still spike renderer/material
-                    // binding. Defer its optional native integration to a free frame.
-                    if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                    // binding. Defer native integration to a free shared frame.
+                    if (!TryClaimVehicleTypeWork(i))
                         continue;
 #endif
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -1774,9 +1904,7 @@ namespace Aaris.MapReview
                     authoredBodyRequests[i] = null;
                     CommitAuthoredBody(i, body);
                     authoredBodyResolved[i] = true;
-                    if (Application.isPlaying && prefabs[i] == body &&
-                        (vehicleTypes[i].useEmbeddedAuthoredWheels || vehicleTypes[i].convertAuthoredBodyMaterials))
-                        StartCoroutine(PrewarmBodyMaterials(i, body));
+                    EnsureAuthoredMaterialsReady(i);
                     continue;
                 }
                 var item = vehicleTypes[i];
@@ -1785,7 +1913,7 @@ namespace Aaris.MapReview
                 {
                     // Keep the first request until the fallback is admitted.
                     // Otherwise a busy frame would silently lose this vehicle.
-                    var fallback = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(
+                    var fallback = TryStartVehicleTypeLoad(i,
                         item.fallbackAuthoredModelResource);
                     if (fallback == null) continue;
                     authoredBodyLoadingFallback[i] = true;
@@ -1828,7 +1956,7 @@ namespace Aaris.MapReview
                 authoredBodyResolved[i] = true;
                 return false;
             }
-            var request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(
+            var request = TryStartVehicleTypeLoad(i,
                 item.authoredModelResource);
             if (request == null) return false;
             authoredBodyRequests[i] = request;
@@ -2218,6 +2346,7 @@ namespace Aaris.MapReview
 
         private bool StartPreparedBodyClone(int typeIndex, float now)
         {
+            if (!EnsureAuthoredMaterialsReady(typeIndex)) return false;
             // Reuse the existing low-memory cooldown: after Android reports
             // pressure, do not recreate hidden speculative geometry for 60 s.
             // Visible/required vehicles still use the ordinary spawn path.
@@ -2427,6 +2556,19 @@ namespace Aaris.MapReview
             return bestType;
         }
 
+        [System.Diagnostics.Conditional("UNITY_EDITOR")]
+        [System.Diagnostics.Conditional("DEVELOPMENT_BUILD")]
+        private void MarkVehicleBuildStage(int completedStage)
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            long now = AarisMobileStreamingFrameGate.Timestamp();
+            if (completedStage >= 0)
+                LastBuildStageMilliseconds[completedStage] =
+                    (now - buildStageStarted) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            buildStageStarted = now;
+#endif
+        }
+
         private bool Build(AarisVehicleRecord record, Vector3 pos)
         {
             int typeIndex = TypeIndex(record.type);
@@ -2435,9 +2577,11 @@ namespace Aaris.MapReview
             GameObject wheelSource = wheelPrefabs[typeIndex];
             if (source == null || wheelSource == null) return false;
             if (TryReuseParkedVehicle(record, pos, source, wheelSource)) return true;
+            if (!EnsureAuthoredMaterialsReady(typeIndex)) return false;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             using var profilerScope = k_VehicleBuild.Auto();
 #endif
+            MarkVehicleBuildStage(-1);
             var root = new GameObject("Aaris Vehicle " + record.type.id + " " + record.point.id);
             root.transform.SetParent(transform, false);
             root.transform.SetPositionAndRotation(pos, record.rotation);
@@ -2452,6 +2596,7 @@ namespace Aaris.MapReview
             for (int i = 0; i < buildColliders.Count; i++)
                 if (buildColliders[i] != null) buildColliders[i].enabled = false;
             mesh.GetComponentsInChildren<Renderer>(true, buildRenderers);
+            MarkVehicleBuildStage(0); // Native clone and initial component collection.
             var renderers = buildRenderers;
             if (!HasRenderableVehicleBody(renderers))
             {
@@ -2489,6 +2634,7 @@ namespace Aaris.MapReview
             buildColliders.Clear();
             buildRenderers.Clear();
             PaintVerifiedBodySlots(mesh, record);
+            MarkVehicleBuildStage(1); // Shared material binding and body paint.
             // Inspect the model in chassis space; world-space AABBs change
             // when the authored road marker is rotated 45/90/135 degrees.
             if (!TryGetVisualBoundsLocal(root.transform, out Bounds bounds))
@@ -2612,6 +2758,7 @@ namespace Aaris.MapReview
                 Destroy(root);
                 return false;
             }
+            MarkVehicleBuildStage(2); // Visible bounds, axis, silhouette and tyre fit.
             var motor = root.AddComponent<AarisVehicleMotor>();
             motor.Configure(record.type.id, record.type.maxSpeedMetres, record.type.massKg);
             motor.ConfigureHandling(record.type.drivetrain,
@@ -2648,8 +2795,10 @@ namespace Aaris.MapReview
                 mesh.transform.localScale = new Vector3(gtBodyScale.x * fit, gtBodyScale.y, gtBodyScale.z);
             }
             motor.ConfigureBodyDynamics(mesh.transform);
+            MarkVehicleBuildStage(3); // Native Rigidbody, WheelColliders and cosmetic axle binding.
             if (importedCar)
                 FitAuthoredGlazing(mesh, root.transform, source, record.type.id);
+            MarkVehicleBuildStage(4); // Shared glazing and cabin preparation.
             // Do this only after the body was reoriented, scaled, and the
             // authored wheel set passed inspection. Lamp placement is in the
             // same fitted local chassis space as the physical wheelbase.
@@ -2671,6 +2820,7 @@ namespace Aaris.MapReview
             motor.RestoreStreamedDamage(record.damage01);
             motor.ConfigureBodyWear(mesh.transform, BodyPaintColours[
                 StablePaintVariant(record.point.id, record.type.id)]);
+            MarkVehicleBuildStage(5); // Lights, tyre traces, exhaust and wear.
             // Request only this car type's optional mesh library, after its
             // final imported body, wheels, glass and cabin have been attached.
             if (importedCar && record.type.useEmbeddedAuthoredWheels)
@@ -2678,8 +2828,10 @@ namespace Aaris.MapReview
                 AttachBrakeCalipers(motor);
                 motor.ConfigureMeshLod(player);
             }
+            MarkVehicleBuildStage(6); // Calipers and optional LOD request.
             FreshVehicleBuilds++;
             BindVehicle(record, motor, source, wheelSource, bounds);
+            MarkVehicleBuildStage(7); // Contact receiver and record ownership.
             return true;
         }
 
@@ -2805,6 +2957,7 @@ namespace Aaris.MapReview
             // One native Transform read per poll, not one per vehicle record.
             Vector3 playerPosition = player.position;
 #if UNITY_ANDROID && !UNITY_EDITOR
+            RefreshRequiredVehicleTypes(playerPosition);
             // Sample once per existing 300 ms poll; never add Update-time
             // physics, visibility queries, allocations or predictive spawns.
             Vector3 predictedPrewarmPosition = playerPosition;
@@ -2972,7 +3125,8 @@ namespace Aaris.MapReview
                     if (distanceSq > nearestDistanceSq ||
                         (distanceSq == nearestDistanceSq && record != null)) continue;
                     int pendingType = TypeIndex(pending.type);
-                    if (pendingType >= 0 && !authoredBodyResolved[pendingType]) continue;
+                    if (pendingType >= 0 && (!authoredBodyResolved[pendingType] ||
+                        !EnsureAuthoredMaterialsReady(pendingType))) continue;
                     nearestDistanceSq = distanceSq;
                     record = pending;
                     selectedType = pendingType;
@@ -3020,8 +3174,10 @@ namespace Aaris.MapReview
                 // Evicting the old car first would leave the player with
                 // zero visible vehicles in a formerly full 10-car stream.
 #if UNITY_ANDROID && !UNITY_EDITOR
-                // Avoid overlapping heavy builds across independent streamers.
-                if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                // This validated candidate is inside the actual load radius.
+                // Retain the shared slot and all native fences, with bounded
+                // progress when old GPU timings leave no optional headroom.
+                if (!AarisMobileStreamingFrameGate.TryClaimRequiredVehicleWork())
                 {
                     record.nextProbe = now + .15f;
                     break;
@@ -3110,6 +3266,7 @@ namespace Aaris.MapReview
                 if (converted != null) Destroy(converted);
             }
             authoredMaterialCache.Clear();
+            authoredPassthroughMaterials.Clear();
             sharedWheelSources.Clear();
             sharedWheelMaterials.Clear();
             sharedWheelKinds.Clear();

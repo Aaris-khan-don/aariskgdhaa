@@ -531,6 +531,37 @@ namespace Aaris.MapReview
         // ResolveRivalAssets retains the exact original fallback behavior.
         private AnimationClip prewarmedRivalIdle, prewarmedRivalRun;
 
+        private bool IsRivalBootstrapRequired()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Loading before landing is still speculative. Once normal play
+            // needs this prerequisite, the match clock must not wait forever
+            // for optional GPU headroom. Match/health/pause rules are unchanged.
+            return isActiveAndEnabled && Time.timeScale > 0f &&
+                !rivalVisualPrewarmComplete && player != null &&
+                playerHealth != null && !playerHealth.IsDead &&
+                matchEnd != null && !matchEnd.IsFinished &&
+                (drop == null || drop.HasLanded);
+#else
+            return false;
+#endif
+        }
+
+        private bool TryClaimRivalBootstrapWork()
+        {
+            return IsRivalBootstrapRequired()
+                ? AarisMobileStreamingFrameGate.TryClaimRequiredRivalWork()
+                : AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild();
+        }
+
+        private ResourceRequest TryStartRivalBootstrapLoadAsync<T>(string path)
+            where T : UnityEngine.Object
+        {
+            return IsRivalBootstrapRequired()
+                ? AarisMobileStreamingFrameGate.TryStartRequiredRivalLoadAsync<T>(path)
+                : AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<T>(path);
+        }
+
         private IEnumerator PrewarmRivalVisuals()
         {
             // Defer CPU/asset integration until the initial map is visible.
@@ -538,7 +569,7 @@ namespace Aaris.MapReview
             for (int i = 0; i < RivalVisualResourcePaths.Length; i++)
             {
                 ResourceRequest request;
-                while ((request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(
+                while ((request = TryStartRivalBootstrapLoadAsync<GameObject>(
                            RivalVisualResourcePaths[i])) == null)
                     yield return null;
                 yield return request;
@@ -549,7 +580,7 @@ namespace Aaris.MapReview
                 // car, settlement or pickup build. Do not throw away a
                 // successfully loaded rival while that slot is occupied.
                 if (candidate != null)
-                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                    while (!TryClaimRivalBootstrapWork())
                         yield return null;
 #endif
                 if (HasRenderableRivalPrefab(candidate))
@@ -568,14 +599,14 @@ namespace Aaris.MapReview
             const string idlePath = "AarisCharacters/Primary/Animations/idle";
             const string runPath = "AarisCharacters/Primary/Animations/run";
             ResourceRequest idleRequest;
-            while ((idleRequest = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<AnimationClip>(idlePath)) == null)
+            while ((idleRequest = TryStartRivalBootstrapLoadAsync<AnimationClip>(idlePath)) == null)
                 yield return null;
             yield return idleRequest;
             var idle = idleRequest.asset as AnimationClip;
             if (IsUsableRivalClip(idle)) prewarmedRivalIdle = idle;
             yield return null;
             ResourceRequest runRequest;
-            while ((runRequest = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<AnimationClip>(runPath)) == null)
+            while ((runRequest = TryStartRivalBootstrapLoadAsync<AnimationClip>(runPath)) == null)
                 yield return null;
             yield return runRequest;
             var run = runRequest.asset as AnimationClip;
@@ -591,7 +622,7 @@ namespace Aaris.MapReview
                 rivalPrefab = prewarmedRivalPrefab;
                 if (rivalPrefab != null)
                 {
-                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                    while (!TryClaimRivalBootstrapWork())
                         yield return null;
                     ResolveRivalAvatar(prewarmedRivalPath);
                     yield return null;
@@ -599,14 +630,14 @@ namespace Aaris.MapReview
                 else WarnMissingRivalPrefab();
 
                 if (prewarmedRivalIdle == null)
-                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                    while (!TryClaimRivalBootstrapWork())
                         yield return null;
                 rivalIdle = ResolveRivalClip(prewarmedRivalIdle, idlePath,
                     "AarisCharacters/Kenney/idle");
                 yield return null;
 
                 if (prewarmedRivalRun == null)
-                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                    while (!TryClaimRivalBootstrapWork())
                         yield return null;
                 rivalRun = ResolveRivalClip(prewarmedRivalRun, runPath,
                     "AarisCharacters/Kenney/run");
@@ -874,9 +905,9 @@ namespace Aaris.MapReview
             }
         }
 
-        // A rival's first Humanoid Instantiate, collider and PlayableGraph
-        // setup are optional work after the player has landed. Do not start
-        // them in the same frame as vehicle/loot/settlement native integration.
+        // Due logical opponents are required match population. Keep their
+        // native setup separate from vehicle/loot/settlement integration while
+        // allowing bounded progress through sustained measured GPU pressure.
         // Budget rejection must NOT consume a spawn slot or retry pass: all
         // original rivals and their authored spawn checks remain eligible.
         private bool CanAttemptRivalSpawn()
@@ -885,7 +916,7 @@ namespace Aaris.MapReview
             // Retry-only waves also visit already-populated slots. Those
             // require no native build and must not monopolize the shared gate.
             if (attemptedSlots < RivalCount && !populatedSlots[attemptedSlots] &&
-                !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                !AarisMobileStreamingFrameGate.TryClaimRequiredRivalWork())
             {
                 nextSpawn = Time.time + 0.12f;
                 return false;
@@ -2793,7 +2824,13 @@ namespace Aaris.MapReview
             ResetTacticalForNewMatch();
             Application.lowMemory -= ClearRetiredRivalRigPool;
             ClearRetiredRivalRigPool();
-            if (activeDirector == this) activeDirector = null;
+            if (activeDirector == this)
+            {
+                activeDirector = null;
+                // The static aim scratch must not retain destroyed rivals and
+                // their managed owner graph after this match is unloaded.
+                Array.Clear(aimBots, 0, aimBots.Length);
+            }
             foreach (Material converted in rivalMaterialCache.Values)
                 if (converted != null) Destroy(converted);
             rivalMaterialCache.Clear();

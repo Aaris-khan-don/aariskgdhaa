@@ -35,13 +35,25 @@ class OptionalAssetAdmission(unittest.TestCase):
 
     def test_vehicle_startup_and_proximity_imports_share_admission(self):
         self.assertIn(
-            "while ((request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path)) == null)",
+            "while ((request = AarisMobileStreamingFrameGate.TryStartRequiredVehicleLoadAsync<GameObject>(path)) == null)",
             CARS)
-        self.assertIn("TryStartOptionalLoadAsync<GameObject>(\n                item.authoredModelResource)", CARS)
+        self.assertIn("TryStartVehicleTypeLoad(i,\n                item.authoredModelResource)", CARS)
         self.assertIn("if (request == null) return false;", CARS)
-        self.assertIn("TryStartOptionalLoadAsync<GameObject>(\n                        item.fallbackAuthoredModelResource)", CARS)
+        self.assertIn("TryStartVehicleTypeLoad(i,\n                        item.fallbackAuthoredModelResource)", CARS)
         self.assertIn("if (fallback == null) continue;", CARS)
         self.assertIn("authoredBodyRequests[i] = fallback;", CARS)
+
+    def test_type_routing_retains_optional_prefetch_and_shared_import_fence(self):
+        load = CARS.split("private ResourceRequest TryStartVehicleTypeLoad(", 1)[1].split(
+            "private bool EnsureAuthoredMaterialsReady(", 1)[0]
+        self.assertIn("return IsVehicleTypeRequired(typeIndex)", load)
+        self.assertIn("? AarisMobileStreamingFrameGate.TryStartRequiredVehicleLoadAsync<GameObject>(path)", load)
+        self.assertIn(": AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path)", load)
+        required = GATE.split("internal static ResourceRequest TryStartRequiredVehicleLoadAsync<T>(", 1)[1].split(
+            "internal static bool TryClaimUrgentSceneLoad()", 1)[0]
+        self.assertIn("!TryClaimRequiredVehicleWork()", required)
+        self.assertIn("request.priority = -1;", required)
+        self.assertIn("if (IsConstrainedDevice()) optionalLoadInFlight = request;", required)
 
     def test_completed_vehicle_request_is_not_lost_on_busy_frame(self):
         chunk = CARS.split("private void PumpAuthoredBodyLoads()", 1)[1].split(
@@ -50,13 +62,13 @@ class OptionalAssetAdmission(unittest.TestCase):
         # branch, not the pending body-import branch. Scope them separately.
         wheel = chunk.split("if (authoredBodiesAwaitingWheels[i] != null)", 1)[1].split(
             "#endif", 1)[0]
-        self.assertLess(wheel.index("!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()"),
+        self.assertLess(wheel.index("!TryClaimVehicleTypeWork(i)"),
                         wheel.index("CommitAuthoredBody(i, authoredBodiesAwaitingWheels[i],"))
         self.assertLess(wheel.index("CommitAuthoredBody(i, authoredBodiesAwaitingWheels[i],"),
                         wheel.index("authoredBodyRequests[i] = null;"))
         body = chunk.split("var request = authoredBodyRequests[i];", 1)[1].split(
             "var item = vehicleTypes[i];", 1)[0]
-        self.assertLess(body.index("if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())"),
+        self.assertLess(body.index("if (!TryClaimVehicleTypeWork(i))"),
                         body.index("authoredBodyRequests[i] = null;"))
         self.assertLess(chunk.index("if (fallback == null) continue;"),
                         chunk.index("authoredBodyRequests[i] = fallback;"))
@@ -68,15 +80,15 @@ class OptionalAssetAdmission(unittest.TestCase):
             BIKES)
         self.assertIn("if (bikePrewarm == null) return;", BIKES)
         self.assertIn("RivalVisualResourcePaths[i])) == null)", RIVALS)
-        self.assertIn("TryStartOptionalLoadAsync<AnimationClip>(idlePath)", RIVALS)
-        self.assertIn("TryStartOptionalLoadAsync<AnimationClip>(runPath)", RIVALS)
+        self.assertIn("TryStartRivalBootstrapLoadAsync<AnimationClip>(idlePath)", RIVALS)
+        self.assertIn("TryStartRivalBootstrapLoadAsync<AnimationClip>(runPath)", RIVALS)
         self.assertIn("yield return request;", RIVALS)
 
     def test_vehicle_setup_is_budgeted_after_fallback_prewarm(self):
         boot = CARS.split("private IEnumerator SetupAfterBudgetAndroidPrewarm(", 1)[1].split(
             "private bool Setup()", 1)[0]
         self.assertLess(
-            boot.index("while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())"),
+            boot.index("while (!AarisMobileStreamingFrameGate.TryClaimRequiredVehicleWork())"),
             boot.index("if (!Setup(preloadedPoints, text))"))
         self.assertIn("yield return null;", boot)
         self.assertIn("AttachSessionAndHud(motor, this);", boot)
@@ -85,8 +97,8 @@ class OptionalAssetAdmission(unittest.TestCase):
         prewarm = RIVALS.split("private IEnumerator PrewarmRivalVisuals()", 1)[1].split(
             "private static bool IsUsableRivalClip(", 1)[0]
         self.assertLess(prewarm.index("GameObject candidate = request.asset as GameObject;"),
-                        prewarm.index("while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())"))
-        self.assertLess(prewarm.index("while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())"),
+                        prewarm.index("while (!TryClaimRivalBootstrapWork())"))
+        self.assertLess(prewarm.index("while (!TryClaimRivalBootstrapWork())"),
                         prewarm.index("if (HasRenderableRivalPrefab(candidate))"))
         self.assertIn("if (candidate != null)", prewarm)
 

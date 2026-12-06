@@ -234,7 +234,7 @@ namespace Aaris.MapReview
         public bool TrySetStance(PlayerStance target)
         {
             if ((int)target < (int)PlayerStance.Standing || (int)target > (int)PlayerStance.Prone ||
-                capsule == null || !capsule.enabled || !isActiveAndEnabled) return false;
+                capsule == null || !capsule.enabled || !AcceptsCombatInput) return false;
             if (target == stance) return true;
             // Going fully prone during a jump/fall instantaneously shrinks the
             // capsule and lets the visual head/feet pass through geometry.

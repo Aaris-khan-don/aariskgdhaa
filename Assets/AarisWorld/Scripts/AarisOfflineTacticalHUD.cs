@@ -1492,6 +1492,16 @@ namespace Aaris.MapReview
         public void OnPointerUp(PointerEventData data)
         {
             if (data == null || pointer != data.pointerId) return;
+            // Classic uGUI sends PointerUp for TouchPhase.Canceled before
+            // PointerExit. The last touch position can still be inside FRAG;
+            // cancellation must revoke the release before it spends a grenade.
+            for (int i = 0; i < Input.touchCount; i++)
+            {
+                Touch touch = Input.GetTouch(i);
+                if (touch.fingerId != data.pointerId || touch.phase != TouchPhase.Canceled) continue;
+                Clear();
+                return;
+            }
             bool commit = Held && owner != null && owner.GrenadeAiming &&
                 RectTransformUtility.RectangleContainsScreenPoint(
                     (RectTransform)transform, data.position, data.pressEventCamera);

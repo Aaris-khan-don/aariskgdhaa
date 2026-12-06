@@ -1,11 +1,19 @@
 // Controlled API fixtures around the ENTIRE production gate, not a policy mirror.
 using System;
 using System.Reflection;
+using System.Collections.Generic;
 using UnityEngine;
 using Aaris.MapReview;
 
 namespace UnityEngine
 {
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x=x; this.y=y; this.z=z; }
+        public float sqrMagnitude => x*x+y*y+z*z;
+        public static Vector3 operator -(Vector3 a, Vector3 b) => new Vector3(a.x-b.x,a.y-b.y,a.z-b.z);
+    }
     public class Object { }
     public class GameObject : Object { }
     public class AudioClip : Object { }
@@ -60,6 +68,65 @@ namespace Aaris.MapReview
     public static class AarisMobileRuntime
     {
         /* GPU_POLICY */
+    }
+
+    internal sealed class AarisVehicleType { }
+    internal sealed class AarisVehicleRecord
+    {
+        internal object visible;
+        internal Vector3 position;
+        internal AarisVehicleType type;
+    }
+    internal sealed class AarisVehicleWorld
+    {
+        /* VEHICLE_LOAD_RADIUS */
+        private AarisVehicleType[] vehicleTypes;
+        private bool[] requiredNearbyTypes;
+        private readonly List<AarisVehicleRecord> plans = new List<AarisVehicleRecord>();
+        /* VEHICLE_REQUIRED_POLICY */
+
+        internal static AarisVehicleWorld CreateFixture()
+        {
+            var world = new AarisVehicleWorld();
+            var near = new AarisVehicleType();
+            var prefetch = new AarisVehicleType();
+            var visible = new AarisVehicleType();
+            world.vehicleTypes = new[] { near, prefetch, visible };
+            world.requiredNearbyTypes = new bool[3];
+            world.plans.Add(new AarisVehicleRecord { type=near, position=new Vector3(105f,0f,0f) });
+            world.plans.Add(new AarisVehicleRecord { type=prefetch, position=new Vector3(140f,0f,0f) });
+            world.plans.Add(new AarisVehicleRecord { type=visible, position=new Vector3(1f,0f,0f), visible=new object() });
+#if UNITY_ANDROID && !UNITY_EDITOR
+            world.RefreshRequiredVehicleTypes(new Vector3(0f,0f,0f));
+#endif
+            return world;
+        }
+
+        internal bool ClaimTypeForTest(int index) => TryClaimVehicleTypeWork(index);
+        internal ResourceRequest LoadTypeForTest(int index, string path) => TryStartVehicleTypeLoad(index, path);
+
+        internal static void VerifyRequiredClassification(Action<bool, string> check)
+        {
+            var world = CreateFixture();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            check(world.IsVehicleTypeRequired(0) && !world.IsVehicleTypeRequired(1) && !world.IsVehicleTypeRequired(2),
+                "Required vehicle classification crossed authored spawn/prefetch/visible boundaries");
+            check(!world.IsVehicleTypeRequired(-1) && !world.IsVehicleTypeRequired(3),
+                "Invalid vehicle type became required");
+            world.RefreshRequiredVehicleTypes(new Vector3(1000f,0f,0f));
+            for (int i=0;i<3;i++) check(!world.IsVehicleTypeRequired(i),
+                "Previous position left stale required vehicle demand");
+            world.RefreshRequiredVehicleTypes(new Vector3(1f,0f,0f));
+            check(world.IsVehicleTypeRequired(0) && !world.IsVehicleTypeRequired(1),
+                "Returning actual-position demand did not refresh");
+            world.plans[0].visible=new object();
+            world.RefreshRequiredVehicleTypes(new Vector3(1f,0f,0f));
+            check(!world.IsVehicleTypeRequired(0), "Already spawned vehicle retained mandatory prewarm");
+#else
+            check(!world.IsVehicleTypeRequired(0) && !world.IsVehicleTypeRequired(1) && !world.IsVehicleTypeRequired(2),
+                "Editor/desktop acquired Android-only required vehicle policy");
+#endif
+        }
     }
 }
 
@@ -155,6 +222,123 @@ internal static class StreamingAdmissionTests
         Check(AarisMobileStreamingFrameGate.ObserveFrameTiming(4d, 4d, 0UL) &&
             AarisMobileStreamingFrameGate.ObserveFrameTiming(4d, 4d, 0UL),
             "Backends without timestamps still supply useful timing data");
+    }
+
+    private static void RequiredStreamingProgressUnderSustainedTiming()
+    {
+        for (int kind = 0; kind < 5; kind++)
+        {
+            Configure(4096, "Adreno (TM) 610", 30, 60d);
+            int admitted = 0, firstAdmission = 0, lastAdmission = 0, longestGap = 0;
+            for (int frame = 1; frame <= 240; frame++)
+            {
+                Frame(frame, 0.040f);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                if (frame == 1 || frame % 15 == 0)
+                    AarisMobileStreamingFrameGate.ObserveFrameTiming(12d, 40d, (ulong)frame);
+                bool accepted = kind == 0 ? AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad() :
+                    kind == 1 ? AarisMobileStreamingFrameGate.TryClaimSceneRetirement() :
+                    kind == 4 ? AarisMobileStreamingFrameGate.TryClaimRequiredVehicleWork() :
+                    AarisMobileStreamingFrameGate.TryClaimMeasuredWork(kind == 2 ?
+                        AarisMobileStreamingFrameGate.Work.VisualIn : AarisMobileStreamingFrameGate.Work.VisualOut, true);
+                if (accepted)
+                {
+                    if (firstAdmission == 0) firstAdmission = frame;
+                    longestGap = Math.Max(longestGap, frame - lastAdmission);
+                    lastAdmission = frame;
+                    admitted++;
+                    Check(!AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad() &&
+                        !AarisMobileStreamingFrameGate.TryClaimSceneRetirement(),
+                        "Required budget retry reused a native work frame");
+                }
+                Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() &&
+                    !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.ShaderDraw, true) &&
+                    !AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame(),
+                    "Required progress exemption leaked into optional work");
+            }
+            Check(admitted >= 10 && firstAdmission <= 20 && longestGap <= 20 &&
+                240 - lastAdmission <= 20,
+                "Fresh overloaded GPU timings permanently starved required streaming kind=" + kind);
+        }
+
+        Configure();
+        Frame(2);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        AarisMobileStreamingFrameGate.ObserveFrameTiming(12d, 40d);
+        Check(!AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(),
+            "Required budget retry did not retain its initial delay");
+        Frame(40);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        AarisMobileStreamingFrameGate.ObserveFrameTiming(12d, 40d);
+        AarisMobileStreamingFrameGate.ProtectInteraction(AarisMobileStreamingFrameGate.FrameActivity.Shot, 1);
+        Check(!AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(),
+            "Expired required retry bypassed a shot frame");
+        Frame(41);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(!AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(),
+            "Expired required retry bypassed the interaction tail");
+        Frame(42);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        typeof(AarisMobileStreamingFrameGate).GetField("frameStartTicks", BindingFlags.NonPublic | BindingFlags.Static)
+            .SetValue(null, AarisMobileStreamingFrameGate.Timestamp() - System.Diagnostics.Stopwatch.Frequency / 25);
+        Check(!AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(),
+            "Expired required retry spent time in an already busy CPU frame");
+        Frame(43);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        var loading = new ResourceRequest();
+        AarisMobileStreamingFrameGate.TrackEssentialWeaponLoad(loading);
+        Check(!AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(),
+            "Expired required retry bypassed an essential import");
+        Frame(44);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        loading.isDone = true;
+        Check(!AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(),
+            "Expired required retry overlapped native import completion");
+        Frame(45);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(),
+            "Required retry did not resume after all physical and interaction fences cleared");
+    }
+
+    private static void RequiredVehicleImportFence()
+    {
+        Configure();
+        AarisVehicleWorld world = AarisVehicleWorld.CreateFixture();
+        Frame(2);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        AarisMobileStreamingFrameGate.ObserveFrameTiming(12d,40d);
+        Check(world.LoadTypeForTest(0, "nearby-body") == null,
+            "Required vehicle import skipped initial pressure delay");
+        Check(Resources.requests == 0 && world.LoadTypeForTest(1, "prefetch-body") == null &&
+            !world.ClaimTypeForTest(1),
+            "Speculative vehicle model bypassed GPU pressure");
+        Frame(40);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        AarisMobileStreamingFrameGate.ObserveFrameTiming(12d,40d);
+        ResourceRequest request = world.LoadTypeForTest(0, "nearby-body");
+        Check(request != null && request.priority == -1 && Resources.requests == 1,
+            "Actual-position vehicle import could not make bounded progress");
+        Check(!world.ClaimTypeForTest(0),
+            "Required import and hierarchy overlapped the same native slot");
+        Frame(41);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(!world.ClaimTypeForTest(0),
+            "Required hierarchy bypassed its active import");
+        Frame(42);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        request.isDone = true;
+        Check(!world.ClaimTypeForTest(0),
+            "Required hierarchy overlapped native import completion");
+        Frame(43);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        AarisMobileStreamingFrameGate.ObserveFrameTiming(12d,40d);
+        Check(!world.ClaimTypeForTest(0),
+            "Required vehicle fallback lost its per-admission pacing");
+        Frame(80);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        AarisMobileStreamingFrameGate.ObserveFrameTiming(12d,40d);
+        Check(world.ClaimTypeForTest(0),
+            "Required vehicle hierarchy stayed starved after import completion");
     }
 
     private static void PhysicsCatchupAdmission()
@@ -941,8 +1125,9 @@ internal static class StreamingAdmissionTests
 
     public static void Main()
     {
+        AarisVehicleWorld.VerifyRequiredClassification(Check);
 #if UNITY_ANDROID && !UNITY_EDITOR
-        Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing();
+        Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); RequiredStreamingProgressUnderSustainedTiming(); RequiredVehicleImportFence(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
 #else
         Configure();

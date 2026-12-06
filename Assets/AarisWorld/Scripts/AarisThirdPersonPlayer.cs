@@ -223,6 +223,7 @@ namespace Aaris.MapReview
             if (rightLeg != null) rightLeg.localRotation = rightLegRest;
         }
         public bool IsAutoSprinting => running;
+        private bool AcceptsMovementInput => isActiveAndEnabled && Time.timeScale > 0f;
         // Healing must observe the sampled intent even when a wall prevents
         // displacement, or before the first sprint/jump Move resolves.
         internal bool HasLocomotionIntent => running || moveInput.sqrMagnitude > 0.04f ||
@@ -232,6 +233,7 @@ namespace Aaris.MapReview
 
         public void ToggleAutoSprint()
         {
+            if (!AcceptsMovementInput) return;
             if (battle == null) battle = GetComponent<AarisBattleActions>();
             if (weaponInventory == null) weaponInventory = GetComponent<AarisWeaponInventory>();
             if (!running && weaponInventory != null && weaponInventory.Aiming) return;
@@ -241,6 +243,7 @@ namespace Aaris.MapReview
 
         public void RequestJump()
         {
+            if (!AcceptsMovementInput) return;
             if (battle == null) battle = GetComponent<AarisBattleActions>();
             // A crouched jump is one action, not two taps. Retain a valid
             // grounded timestamp across the CharacterController resize,
@@ -257,6 +260,8 @@ namespace Aaris.MapReview
 
         public void SetJumpHeld(bool held)
         {
+            // Releases still clear a held button during pause or handoff.
+            if (held && !AcceptsMovementInput) return;
             jumpButtonHeld = held;
             if (held) RequestJump();
         }
@@ -431,7 +436,7 @@ namespace Aaris.MapReview
         // Ignore drags while another system owns the camera (flight/vehicle).
         public void ForwardLookDelta(Vector2 pixels)
         {
-            if (!isActiveAndEnabled || pixels.sqrMagnitude < 0.0001f) return;
+            if (!AcceptsMovementInput || pixels.sqrMagnitude < 0.0001f) return;
             // One camera owner at a time: with an independent right-thumb
             // look active, Fire/Jump hold drags must not ALSO rotate the
             // camera and double the swipe response in multi-touch play.
@@ -526,6 +531,14 @@ namespace Aaris.MapReview
 
         private void Update()
         {
+            // Input and UI callbacks still run while simulation is paused.
+            // Resume with fresh authority, without a buffered jump or look.
+            if (Time.timeScale <= 0f)
+            {
+                ClearInput();
+                lastMouse = Input.mousePosition;
+                return;
+            }
             // Avoid native component searches on every Android frame when
             // optional battle/weapon scripts are absent in a map-only scene.
             // Late-added components still become available within one second.

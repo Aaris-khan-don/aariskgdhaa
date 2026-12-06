@@ -56,7 +56,7 @@ namespace Aaris.MapReview.Editor
         private static readonly string[] PhaseNames = { "world_boot", "freefall", "canopy", "native_touchdown",
             "sound_damage", "sound_expiry", "100_rival_population", "profile_warmup", "measured_profile",
             "supply_flight", "supply_pickup", "native_movement", "grenade_gloo", "result_screen", "scene_reload", "rival_supply_arrival",
-            "sound_producers", "compound_pickup_samples", "buffered_action_cancellation", "stance_weapon_transitions", "presentation_supply", "medical_pool_admission" };
+            "sound_producers", "compound_pickup_samples", "buffered_action_cancellation", "stance_weapon_transitions", "presentation_supply", "medical_pool_admission", "final_zone_chaos" };
         private static float phaseStarted, sampleStarted, nextSound, sampleSeconds;
         private static float priorTimeScale, priorFixedDelta, previousDropHeight, descentTravel;
         private static int descentFrames, worldLoads, launchLoads, worldUnloads;
@@ -184,6 +184,7 @@ namespace Aaris.MapReview.Editor
             Require(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode &&
                 !EditorApplication.isCompiling, "DEDICATED_IDLE_BATCH_EDITOR_REQUIRED");
             Require(Application.unityVersion == "6000.3.26f1", "EXACT_UNITY_VERSION_REQUIRED");
+            ResetFinalZoneObservation();
             Require(editorSearchStartupDisabled, "DEDICATED_QA_EDITOR_ENVIRONMENT_NOT_CONFIGURED");
             string requested = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_DIR");
             folder = Path.GetFullPath(string.IsNullOrWhiteSpace(requested) ? "/tmp/aaris-tactical-systems-qa" : requested);
@@ -305,6 +306,7 @@ namespace Aaris.MapReview.Editor
 
         private static void Log(string message, string stack, LogType kind)
         {
+            ObserveFinalZoneError(message, stack, kind);
             if (finishing || (!active && !SessionState.GetBool(Key + ".running", false)) ||
                 (kind != LogType.Error && kind != LogType.Exception && kind != LogType.Assert)) return;
             runtimeError = true;
@@ -340,6 +342,7 @@ namespace Aaris.MapReview.Editor
                 SessionState.SetBool(Key + ".running", false);
                 if (PresentationOnly && !AarisNativePresentationIsolation.FinalizeAfterPlayMode())
                     SessionState.SetInt(Key + ".exit", 1);
+                ApplyFinalZoneExitErrors();
                 EditorApplication.Exit(SessionState.GetInt(Key + ".exit", 1));
                 return;
             }
@@ -364,7 +367,8 @@ namespace Aaris.MapReview.Editor
                 // forever with a frozen frame counter or an absent camera.
                 Require(EditorApplication.timeSinceStartup <= SessionState.GetFloat(Key + ".deadline", 0f), "ACCEPTANCE_DEADLINE");
                 Require(!runtimeError, report.failure ?? "RUNTIME_ERROR");
-                if (phase != 7 && phase != 8 && EditorApplication.timeSinceStartup >= nextReadinessHeartbeat)
+                if (phase == 22) Require(EditorApplication.timeSinceStartup < finalDeadline, "FINAL_ZONE_WALL_CLOCK_TIMEOUT");
+                if (phase != 7 && phase != 8 && phase != 22 && EditorApplication.timeSinceStartup >= nextReadinessHeartbeat)
                     WriteReadinessHeartbeat();
                 Require(!EditorApplication.isPaused, "NATIVE_EDITOR_UNEXPECTEDLY_PAUSED");
                 if (phase == 0 && EditorApplication.timeSinceStartup - bootWallStarted >= 100d)
@@ -425,6 +429,7 @@ namespace Aaris.MapReview.Editor
                     case 19: StanceWeaponTransitions(); break;
                     case 20: PresentationSupply(); break;
                     case 21: MedicalPoolAdmission(); break;
+                    case 22: TickFinalZoneChaos(); break;
                     default: throw new InvalidOperationException("UNKNOWN_TEST_PHASE");
                 }
             }
@@ -844,6 +849,12 @@ namespace Aaris.MapReview.Editor
         {
             if (finishing) return;
             finishing = true;
+            try { CleanupFinalZoneChaos(success, failure); }
+            catch (Exception error)
+            {
+                success = false;
+                failure = (failure ?? "") + "\nFinal-zone fixture cleanup: " + error;
+            }
             try { CleanupSoundProducerIntegration(); }
             catch (Exception error)
             {
@@ -887,6 +898,7 @@ namespace Aaris.MapReview.Editor
             Application.runInBackground = previousRunInBackground;
             report.queuedNativeFrameRequests = queuedNativeFrameRequests;
             report.result = success ? "PASS" : "FAIL";
+            UpdateFinalZoneOutcome(success, failure);
             report.failure = failure;
             report.utcFinished = DateTime.UtcNow.ToString("O");
             report.worldLoads = worldLoads; report.launchLoads = launchLoads; report.worldUnloads = worldUnloads;

@@ -219,6 +219,7 @@ namespace Aaris.MapReview.Editor
 
         private static void Warmup()
         {
+            if (FinalZoneOnly) { BeginFinalZoneChaos(); return; }
             if (Time.time - phaseStarted < 3f) return;
             ResetMarkerObservations();
             BeginMeasuredMatchContext();

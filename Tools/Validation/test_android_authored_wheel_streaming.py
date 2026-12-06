@@ -40,10 +40,10 @@ class AuthoredWheelAsyncRegression(unittest.TestCase):
 
     def test_body_and_wheel_have_separate_admitted_frames(self):
         self.assertIn("authoredBodiesAwaitingWheels[i] = body;", self.pump)
-        self.assertIn("AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(",
+        self.assertIn("TryStartVehicleTypeLoad(i,",
                       self.pump)
         self.assertIn("vehicleTypes[i].authoredWheelResource);", self.pump)
-        self.assertIn("!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()", self.pump)
+        self.assertIn("!TryClaimVehicleTypeWork(i)", self.pump)
         self.assertIn("!HasEmbeddedWheelSet(body)", self.pump)
         self.assertLess(self.pump.index("authoredBodiesAwaitingWheels[i] != null"),
                         self.pump.index("var request = authoredBodyRequests[i];"))

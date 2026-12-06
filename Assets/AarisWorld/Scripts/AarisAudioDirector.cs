@@ -119,6 +119,7 @@ namespace Aaris.MapReview
         private double nextWorldMixAt = double.PositiveInfinity;
         private AarisOfflineDrop.DropPhase lastDropPhase;
         private bool hasDropPhase, wasDriving;
+        private bool engineLoopAwaitingClip;
         // These three loop sources are owned only by this director. Once
         // a silent fade has fully settled, avoid native getters every frame.
         // Entering flight/driving invalidates the matching settled state.
@@ -883,7 +884,11 @@ namespace Aaris.MapReview
             int slot = director.flyoverVoiceSlot; director.flyoverVoiceSlot = -1;
             if (slot < LocalVoiceCount || slot >= WorldStepVoiceStart ||
                 director.voiceKeys[slot] != "plane_engine_loop") return;
-            director.voices[slot].Stop(); director.voiceKeys[slot] = null;
+            // Scene teardown can retire the pooled native source before the
+            // tactical owner resets. Release our metadata even in that order.
+            AudioSource voice = director.voices[slot];
+            if (voice != null) voice.Stop();
+            director.voiceKeys[slot] = null;
             director.voiceUntil[slot] = director.worldVoiceUntil[slot] = 0d;
             director.voiceGains[slot] = director.worldVoiceGains[slot] = 0f;
         }
@@ -1407,6 +1412,7 @@ namespace Aaris.MapReview
             if (car == null)
             {
                 if (wasDriving) wasDriving = false;
+                engineLoopAwaitingClip = false;
                 vehicleGear = 1;
                 if (!engineLoopSettled)
                     engineLoopSettled = AdjustLoop(engineLoop, 0f, 0.85f, dt);
@@ -1416,9 +1422,21 @@ namespace Aaris.MapReview
             if (!wasDriving)
             {
                 OneShot("car_start", car.transform.position, 0.8f);
-                BeginLoop(engineLoop, GetClip("car_engine_loop"));
+                engineLoopAwaitingClip = true;
                 vehicleGear = 1;
                 wasDriving = true;
+            }
+            // Android can finish the engine clip's deferred import after DRIVE.
+            // Retry only the missing binding, without replaying the start cue
+            // or restarting an already bound loop on every driving frame.
+            if (engineLoopAwaitingClip)
+            {
+                AudioClip clip = GetClip("car_engine_loop");
+                if (clip != null)
+                {
+                    BeginLoop(engineLoop, clip);
+                    engineLoopAwaitingClip = false;
+                }
             }
             float speed = Mathf.Abs(car.SpeedMetresPerSecond);
             float normalized = Mathf.Clamp01(speed /
@@ -1643,6 +1661,7 @@ namespace Aaris.MapReview
             nextScheduledAt = float.PositiveInfinity;
             foliageReleaseGain = 0f;
             hasDropPhase = wasDriving = false;
+            engineLoopAwaitingClip = false;
             vehicleGear = 1;
             stepDistance = 0f;
             lastBulletPassbyAt = -10f;

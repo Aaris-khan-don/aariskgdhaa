@@ -32,10 +32,10 @@ class BudgetAndroidVehicleWarmup(unittest.TestCase):
             "private IEnumerator SetupAfterBudgetAndroidPrewarm(", 1
         )[1]
         self.assertIn('Resources.LoadAsync<TextAsset>("AarisVehicles/vehicle_catalog")', warmup)
-        # Optional vehicle models now share the one low-RAM prewarm
-        # admission. The gate owns LoadAsync and low-priority scheduling.
+        # Bootstrap is a prerequisite for session/HUD attachment. It uses
+        # required progress through the same native load slot and priority.
         self.assertIn(
-            "AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path)",
+            "AarisMobileStreamingFrameGate.TryStartRequiredVehicleLoadAsync<GameObject>(path)",
             warmup)
         self.assertIn("while ((request =", warmup)
         gate = (ROOT / "Assets/AarisWorld/Scripts/AarisMobileStreamingFrameGate.cs").read_text()

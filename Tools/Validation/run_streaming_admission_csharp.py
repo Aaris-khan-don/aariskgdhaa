@@ -6,6 +6,7 @@ native import timing, asset rendering or physical phone FPS is certified.
 """
 import argparse
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -30,7 +31,21 @@ def fixture_source():
     production = '\n'.join(signature + ' {' + braced(runtime, signature) + '}'
                            for signature in methods)
     assert fixture.count('/* GPU_POLICY */') == 1
-    return fixture.replace('/* GPU_POLICY */', production)
+    fixture = fixture.replace('/* GPU_POLICY */', production)
+    vehicle = (SRC / 'AarisVehicleWorld.cs').read_text()
+    signatures = (
+        'private int TypeIndex(AarisVehicleType type)',
+        'private void RefreshRequiredVehicleTypes(Vector3 playerPosition)',
+        'private bool IsVehicleTypeRequired(int typeIndex)',
+        'private bool TryClaimVehicleTypeWork(int typeIndex)',
+        'private ResourceRequest TryStartVehicleTypeLoad(int typeIndex, string path)',
+    )
+    production = '\n'.join(signature + ' {' + braced(vehicle, signature) + '}'
+                           for signature in signatures)
+    radius = re.search(r'private const float LoadRadius = [^;]+;', vehicle)
+    assert radius and fixture.count('/* VEHICLE_REQUIRED_POLICY */') == 1
+    return fixture.replace('/* VEHICLE_REQUIRED_POLICY */', production).replace(
+        '/* VEHICLE_LOAD_RADIUS */', radius.group(0))
 
 
 def main():

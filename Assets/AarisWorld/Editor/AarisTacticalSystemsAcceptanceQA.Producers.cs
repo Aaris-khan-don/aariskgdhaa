@@ -281,10 +281,65 @@ namespace Aaris.MapReview.Editor
             }
         }
 
+        private static bool ProducerRivalEligible(Component candidate, int slot,
+            Array registeredRivals, bool[] populated, out string observation)
+        {
+            bool present = candidate != null;
+            bool registered = present && slot >= 0 && slot < registeredRivals.Length &&
+                slot < populated.Length && populated[slot] &&
+                ReferenceEquals(registeredRivals.GetValue(slot), candidate) &&
+                ReferenceEquals(Read(candidate, "owner"), director) &&
+                (int)Read(candidate, "spatialSlot") == slot;
+            var receiver = present ? candidate.GetComponent<AarisOfflineHealth>() : null;
+            bool alive = receiver != null && !receiver.IsDead && receiver.CurrentHealth > 0f &&
+                (bool)Read(candidate, "IsAlive");
+            bool vaulting = present && (bool)Read(candidate, "groundWindowVaultActive");
+            bool dormant = present && (bool)Read(candidate, "centrallyDormant");
+            var behaviour = candidate as Behaviour;
+            bool available = present && candidate.gameObject.activeInHierarchy &&
+                behaviour != null && (behaviour.enabled || dormant);
+            observation = "slot=" + slot + " actor=" + (present ? candidate.GetInstanceID() : 0) +
+                " registered=" + registered + " health=" + (receiver != null) +
+                " hp=" + (receiver != null ? receiver.CurrentHealth.ToString("R") : "unavailable") +
+                " alive=" + alive + " vaulting=" + vaulting + " available=" + available +
+                " dormant=" + dormant;
+            return registered && alive && !vaulting && available;
+        }
+
+        private static void SelectProducerRivalAtPointOfUse()
+        {
+            // The cargo actor has continued ordinary combat since arrival. Do
+            // not resurrect it or cancel a real vault to satisfy this later,
+            // independent contact fixture. Revalidate current registration and
+            // health, retaining that actor when it is still eligible.
+            var registeredRivals = (Array)Read(director, "rivals");
+            var populated = (bool[])Read(director, "populatedSlots");
+            bool retained = ProducerRivalEligible(supplyRival, supplyRivalSlot,
+                registeredRivals, populated, out string previous);
+            string selected = previous;
+            if (!retained)
+            {
+                supplyRival = null;
+                supplyRivalSlot = -1;
+                for (int slot = 0; slot < registeredRivals.Length; slot++)
+                {
+                    var candidate = registeredRivals.GetValue(slot) as Component;
+                    if (!ProducerRivalEligible(candidate, slot, registeredRivals, populated, out string current)) continue;
+                    supplyRival = candidate;
+                    supplyRivalSlot = slot;
+                    selected = current;
+                    break;
+                }
+            }
+            Check(supplyRival != null,
+                "Sound producer uses a currently living nonvaulting registered rival",
+                "previous: " + previous + "; retained=" + retained + "; selected: " +
+                (supplyRival != null ? selected : "none among " + registeredRivals.Length + " registered slots"));
+        }
+
         private static void BeginProducerRivalWalk()
         {
-            Require(supplyRival != null && !supplyRival.GetComponent<AarisOfflineHealth>().IsDead &&
-                !(bool)Read(supplyRival, "groundWindowVaultActive"), "SOUND_PRODUCER_RIVAL_NOT_IDLE_AND_ALIVE");
+            SelectProducerRivalAtPointOfUse();
             producerRivalSavedPosition = supplyRival.transform.position;
             producerRivalSavedRotation = supplyRival.transform.rotation;
             producerSavedVirtual = (bool)Read(supplyRival, "virtualBody");

@@ -13,7 +13,7 @@ namespace Aaris.MapReview
         internal enum Work
         {
             General, SceneLoad, SceneUnload, VisualIn, VisualOut,
-            ShaderDraw, RivalRig, RivalProxy, RivalReceiver, Index, Count
+            ShaderDraw, RivalRig, RivalProxy, RivalReceiver, Index, Vehicle, RivalSpawn, Count
         }
 
         [System.Flags]
@@ -36,7 +36,7 @@ namespace Aaris.MapReview
         private static int lastCpuTimingFrame, lastGpuTimingFrame;
         private static ulong lastFrameStartTimestamp;
         private static readonly float[] initialCostMs =
-            { 1.0f, 1.35f, 1.35f, 0.55f, 0.50f, 1.20f, 1.8f, 0.55f, 0.65f, 0.50f };
+            { 1.0f, 1.35f, 1.35f, 0.55f, 0.50f, 1.20f, 1.8f, 0.55f, 0.65f, 0.50f, 1.0f, 1.0f };
         private static readonly float[] typicalCostMs = new float[(int)Work.Count];
         private static readonly float[] tailCostMs = new float[(int)Work.Count];
 
@@ -178,6 +178,12 @@ namespace Aaris.MapReview
         private static int importIntegrationFrame = -1;
         private static int pressureDecisionFrame = -1, consecutivePressureDeferrals;
         private static bool pressureBlockedThisFrame;
+        // Required detail and distance-based retirement must eventually make
+        // progress even when fresh GPU timings remain over the paced budget.
+        // Optional prefetch, shader warmup and diagnostics still need measured
+        // headroom. Retry only one bounded required item after a quiet wait.
+        private const float RequiredStreamingBudgetRetrySeconds = 0.5f;
+        private static readonly float[] requiredBudgetRetryAt = new float[(int)Work.Count];
         // 3+ FixedUpdate ticks before one render indicate a physics catch-up
         // burst. Reserve optional work for at most two such frames in a row
         // so persistent slow physics never starves nearby authored assets.
@@ -624,6 +630,7 @@ namespace Aaris.MapReview
             importIntegrationFrame = pressureDecisionFrame = -1;
             consecutivePressureDeferrals = 0;
             pressureBlockedThisFrame = false;
+            System.Array.Clear(requiredBudgetRetryAt, 0, requiredBudgetRetryAt.Length);
             lastPhysicsCatchupFrame = -1;
             consecutivePhysicsCatchupDeferrals = 0;
             PhysicsCatchupDeferredFrames = 0;
@@ -904,6 +911,45 @@ namespace Aaris.MapReview
             return TryClaimOptionalModelBuild(false);
         }
 
+        // Vehicle bootstrap and actual-position spawn prerequisites are
+        // gameplay demand. Predicted imports and hidden clones stay optional.
+        // Required vehicle work retains thermal spacing and all native fences.
+        internal static bool TryClaimRequiredVehicleWork()
+        {
+            return TryClaimOptionalModelBuild(false, Work.Vehicle, true);
+        }
+
+        internal static ResourceRequest TryStartRequiredVehicleLoadAsync<T>(string path)
+            where T : UnityEngine.Object
+        {
+            if (string.IsNullOrEmpty(path) || !TryClaimRequiredVehicleWork()) return null;
+            ResourceRequest request = Resources.LoadAsync<T>(path);
+            request.priority = -1;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (IsConstrainedDevice()) optionalLoadInFlight = request;
+#endif
+            return request;
+        }
+
+        // Logical opponents and landed-match asset prerequisites must make
+        // progress. This does not promote optional character/cache prewarming.
+        internal static bool TryClaimRequiredRivalWork()
+        {
+            return TryClaimOptionalModelBuild(false, Work.RivalSpawn, true);
+        }
+
+        internal static ResourceRequest TryStartRequiredRivalLoadAsync<T>(string path)
+            where T : UnityEngine.Object
+        {
+            if (string.IsNullOrEmpty(path) || !TryClaimRequiredRivalWork()) return null;
+            ResourceRequest request = Resources.LoadAsync<T>(path);
+            request.priority = -1;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (IsConstrainedDevice()) optionalLoadInFlight = request;
+#endif
+            return request;
+        }
+
         // Only an independently authored scene whose original position is
         // inside the player's actual load margin may bypass thermal *spacing*.
         // Essential import fences and the one-native-work-per-frame gate
@@ -919,6 +965,30 @@ namespace Aaris.MapReview
         {
             return TryClaimOptionalModelBuild(true, Work.SceneUnload);
         }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private static bool CanRetryRequiredStreamingBudget(Work work, bool urgentScene, bool due)
+        {
+            bool required = urgentScene || due &&
+                (work == Work.VisualIn || work == Work.VisualOut || work == Work.Vehicle ||
+                 work == Work.RivalSpawn || work == Work.RivalRig || work == Work.RivalProxy);
+            if (!required || IsInteractionFrame) return false;
+            int index = (int)work;
+            float now = Time.unscaledTime;
+            if (requiredBudgetRetryAt[index] <= 0f)
+            {
+                requiredBudgetRetryAt[index] = now + RequiredStreamingBudgetRetrySeconds;
+                return false;
+            }
+            if (now < requiredBudgetRetryAt[index]) return false;
+            // Recent CPU/GPU samples predict pressure, but cannot veto required
+            // world residency forever. The current frame must still have real
+            // CPU time left, with the same reserve and due-item size bound.
+            float targetMs = CurrentPacedFrameBudgetSeconds() * 1000f;
+            float remaining = targetMs - ElapsedMs(frameStartTicks) - targetMs * 0.24f - 2f;
+            return remaining >= System.Math.Min(6f, EstimateMs(work));
+        }
+#endif
 
         private static bool TryClaimOptionalModelBuild(bool urgentScene, Work work = Work.General,
             bool due = false)
@@ -963,8 +1033,18 @@ namespace Aaris.MapReview
                     SameFrameDeferredAttempts++;
                     return false;
                 }
-                if (ShouldDeferForFramePressure(frame) ||
-                    !FitsMeasuredBudget(work, urgentScene || due)) return false;
+                bool pressureDeferred = ShouldDeferForFramePressure(frame);
+                if (pressureDeferred || !FitsMeasuredBudget(work, urgentScene || due))
+                {
+                    // A fixed poll cadence can repeatedly hit the denied phase
+                    // of the shared prior-frame pressure heuristic. Arm required
+                    // deadlines on those attempts too; after the bounded wait,
+                    // real current-frame CPU headroom can break that phase lock.
+                    // Preserve the separate multi-frame long-hitch recovery.
+                    if (!CanRetryRequiredStreamingBudget(work, urgentScene, due) ||
+                        pressureDeferred && frame <= longHitchRecoveryThroughFrame)
+                        return false;
+                }
                 // Android's thermal signal is cached by a separate 5-second
                 // sampler: zero JNI, reflection, allocations or OS reads here.
                 // A 2/4-frame minimum interval amortizes optional native
@@ -980,6 +1060,7 @@ namespace Aaris.MapReview
                     return false;
                 }
                 claimedFrame = frame;
+                requiredBudgetRetryAt[(int)work] = 0f;
                 currentWorkMask |= 1 << (int)work;
                 lastThermalModelAdmissionFrame = frame;
             }

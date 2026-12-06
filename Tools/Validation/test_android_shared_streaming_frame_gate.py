@@ -55,10 +55,17 @@ class SharedStreamingAdmission(unittest.TestCase):
     def test_vehicle_slot_is_claimed_before_build_and_before_eviction(self):
         body = CARS.split("private void Update()", 1)[1].split(
             "private AarisVehicleRecord FarthestReplaceableParkedCar(", 1)[0]
-        self.assertIn("if (!" + CLAIM + ")", body)
+        required = "AarisMobileStreamingFrameGate.TryClaimRequiredVehicleWork()"
+        self.assertIn("if (!" + required + ")", body)
         self.assertIn("record.nextProbe = now + .15f;", body)
-        self.assertLess(body.index(CLAIM), body.index("if (!Build(record, pos))"))
-        self.assertLess(body.index(CLAIM), body.index("RetireVehicle(parkedVictim, now);"))
+        self.assertLess(body.index(required), body.index("if (!Build(record, pos))"))
+        self.assertLess(body.index(required), body.index("RetireVehicle(parkedVictim, now);"))
+        # Actual-position vehicles use bounded progress through the SAME slot,
+        # native fences and thermal spacing; they cannot become an urgent-scene
+        # thermal exemption or a separate bypass around shared admission.
+        wrapper = GATE.split("internal static bool TryClaimRequiredVehicleWork()", 1)[1].split(
+            "internal static ResourceRequest TryStartRequiredVehicleLoadAsync<T>", 1)[0]
+        self.assertIn("return TryClaimOptionalModelBuild(false, Work.Vehicle, true);", wrapper)
         self.assertIn("(parkedVictim.visible == null || !parkedVictim.visible.CanPark)", body)
         self.assertIn("if (parkedVictim != null)", body)
 
@@ -169,8 +176,8 @@ class SharedStreamingAdmission(unittest.TestCase):
         self.assertIn("attemptedSlots < RivalCount", policy)
         self.assertIn("!populatedSlots[attemptedSlots] &&", policy)
         self.assertIn(
-            "!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()", policy)
-        self.assertLess(policy.index("TryClaimOptionalModelBuild()"),
+            "!AarisMobileStreamingFrameGate.TryClaimRequiredRivalWork()", policy)
+        self.assertLess(policy.index("TryClaimRequiredRivalWork()"),
                         policy.index("nextSpawn = Time.time + 0.12f;"))
         self.assertIn("return false;", policy)
         self.assertIn("return true;", policy)

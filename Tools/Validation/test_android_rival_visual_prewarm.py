@@ -17,7 +17,7 @@ class RivalVisualPrewarm(unittest.TestCase):
         )[0]
         self.assertIn("new WaitForSecondsRealtime(2f)", body)
         self.assertIn(
-            "AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(",
+            "TryStartRivalBootstrapLoadAsync<GameObject>(",
             body)
         self.assertIn("RivalVisualResourcePaths[i])) == null)", body)
         gate = (ROOT / "Assets/AarisWorld/Scripts/AarisMobileStreamingFrameGate.cs").read_text()

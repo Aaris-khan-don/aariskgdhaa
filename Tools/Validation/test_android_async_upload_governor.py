@@ -44,10 +44,23 @@ class TestAndroidAsyncUploadGovernor(unittest.TestCase):
         self.assertFalse(pressured(45, 1000.0 / 45.0 * 1.2,
                                   1000.0 / 45.0 * 1.4, 0, True))
 
-    def test_only_tuned_on_periodic_sample_not_update(self):
-        self.assertEqual(SOURCE.count("TuneAndroidUploadBudget(s);"), 1)
-        self.assertIn('if (reason == "sample")', SOURCE)
+    def test_tuned_on_independent_numeric_window_without_profiler_report(self):
+        self.assertEqual(SOURCE.count("TuneAndroidUploadBudget(governorSample);"), 1)
+        numeric = SOURCE.split("private void SampleAndroidGovernors()", 1)[1].split(
+            "private static bool IsBudgetAndroidGpu()", 1)[0]
+        self.assertIn("if (Time.unscaledTime < governorSampleAt) return;", numeric)
+        self.assertIn("governorSampleAt = Time.unscaledTime + ReportInterval;", numeric)
+        self.assertIn("PopulateFrameSummary(governorSample);", numeric)
+        self.assertIn("private readonly Sample governorSample = new Sample();", SOURCE)
+        for forbidden in ("new Sample", "Profiler.", "JsonUtility.", "Record(", "Task."):
+            self.assertNotIn(forbidden, numeric)
+        record = SOURCE.split("private void Record(string reason)", 1)[1]
+        self.assertNotIn("TuneAndroidUploadBudget(", record)
+        self.assertNotIn("TuneAndroidResolution(", record)
+        self.assertIn("s.asyncUploadTimeSliceMs = QualitySettings.asyncUploadTimeSlice;", record)
         update = SOURCE.split("private void Update()", 1)[1].split("private bool CanRecordPeriodicDiagnostics()", 1)[0]
+        self.assertIn('if (Time.unscaledTime >= sampleAt && CanRecordPeriodicDiagnostics())', update)
+        self.assertLess(update.index('Record("sample");'), update.index("SampleAndroidGovernors();"))
         self.assertNotIn("TuneAndroidUploadBudget(", update)
 
     def test_native_budget_observable_in_diagnostics(self):

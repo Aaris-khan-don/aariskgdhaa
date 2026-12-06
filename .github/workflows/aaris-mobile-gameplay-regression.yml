@@ -22,6 +22,15 @@ on:
       - 'Tools/Validation/RuntimeNativeWorkTests.cs'
       - 'Tools/Validation/*streaming_admission*'
       - 'Tools/Validation/StreamingAdmissionTests.cs'
+      - 'Tools/Validation/*rival_admission*'
+      - 'Tools/Validation/RivalAdmissionTests.cs'
+      - 'Tools/Validation/*rival_bootstrap*'
+      - 'Tools/Validation/RivalBootstrapTests.cs'
+      - 'Tools/Validation/*frag_touch_cancel*'
+      - 'Tools/Validation/*diagnostics_restart_queue*'
+      - 'Tools/Validation/DiagnosticsRestartQueueTests.cs'
+      - 'Tools/Validation/*governor_sampling*'
+      - 'Tools/Validation/GovernorSamplingTests.cs'
       - 'Tools/Validation/*idle_audio_animation*'
       - 'Tools/Validation/IdleAudioAnimationTests.cs'
       - 'Tools/Validation/check_android_hotloop_blocking_calls.py'
@@ -33,6 +42,8 @@ on:
       - 'Tools/Validation/test_android_rival_rig_pool.py'
       - 'Tools/Validation/test_offline_rival_camera_fail_closed.py'
       - 'Tools/Validation/test_android_runtime_diagnostics_analysis.py'
+      - 'Tools/Validation/test_android_startup_async_io.py'
+      - 'Tools/Validation/check_android_pss_sampling.py'
       - 'Tools/Validation/test_android_plane_async_boot.py'
       - 'Tools/Validation/test_android_collider_release_burst.py'
       - 'Tools/Validation/test_android_predictive_vehicle_prewarm.py'
@@ -86,6 +97,15 @@ on:
       - 'Tools/Validation/RuntimeNativeWorkTests.cs'
       - 'Tools/Validation/*streaming_admission*'
       - 'Tools/Validation/StreamingAdmissionTests.cs'
+      - 'Tools/Validation/*rival_admission*'
+      - 'Tools/Validation/RivalAdmissionTests.cs'
+      - 'Tools/Validation/*rival_bootstrap*'
+      - 'Tools/Validation/RivalBootstrapTests.cs'
+      - 'Tools/Validation/*frag_touch_cancel*'
+      - 'Tools/Validation/*diagnostics_restart_queue*'
+      - 'Tools/Validation/DiagnosticsRestartQueueTests.cs'
+      - 'Tools/Validation/*governor_sampling*'
+      - 'Tools/Validation/GovernorSamplingTests.cs'
       - 'Tools/Validation/*idle_audio_animation*'
       - 'Tools/Validation/IdleAudioAnimationTests.cs'
       - 'Tools/Validation/check_android_hotloop_blocking_calls.py'
@@ -97,6 +117,8 @@ on:
       - 'Tools/Validation/test_android_rival_rig_pool.py'
       - 'Tools/Validation/test_offline_rival_camera_fail_closed.py'
       - 'Tools/Validation/test_android_runtime_diagnostics_analysis.py'
+      - 'Tools/Validation/test_android_startup_async_io.py'
+      - 'Tools/Validation/check_android_pss_sampling.py'
       - 'Tools/Validation/test_android_plane_async_boot.py'
       - 'Tools/Validation/test_android_collider_release_burst.py'
       - 'Tools/Validation/test_android_predictive_vehicle_prewarm.py'
@@ -222,6 +244,13 @@ jobs:
           python Tools/Validation/run_runtime_native_work_csharp.py
           python Tools/Validation/run_idle_audio_animation_csharp.py
           python Tools/Validation/run_streaming_admission_csharp.py
+          python Tools/Validation/run_rival_admission_csharp.py
+          python Tools/Validation/run_rival_bootstrap_csharp.py
+          python Tools/Validation/run_frag_touch_cancel_csharp.py --source Assets/AarisWorld/Scripts/AarisOfflineTacticalHUD.cs
+          python Tools/Validation/run_diagnostics_restart_queue_csharp.py
+          python Tools/Validation/run_governor_sampling_csharp.py
+          python Tools/Validation/test_android_startup_async_io.py
+          python Tools/Validation/check_android_pss_sampling.py
           python Tools/Validation/test_android_loot_visual_rebind_csharp.py
           python Tools/Validation/test_mobile_asset_lifecycle_budget.py
       - name: Parse every saved AarisWorld C# gameplay script

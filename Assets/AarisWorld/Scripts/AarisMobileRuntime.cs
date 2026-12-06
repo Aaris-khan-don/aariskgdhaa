@@ -102,6 +102,11 @@ namespace Aaris.MapReview
         private bool frameStallReportPending;
         private int frameStallObservedFrame = -1;
         private Task<string> pendingLogWrite;
+        // Every scene writes the same two files. Keep rotation and appends
+        // ordered even when a destroyed scene still has storage work pending.
+        // This lock protects scheduling only; all file I/O stays on workers.
+        private static readonly object logWriteQueueLock = new object();
+        private static Task logWriteQueueTail;
         // One prior-process OS report only, never queried during a hot frame.
         private AarisAndroidExitHistory.Snapshot previousExitSnapshot;
         private bool previousExitReady;
@@ -164,6 +169,12 @@ namespace Aaris.MapReview
         private readonly FrameTiming[] mobileFrameTimings = new FrameTiming[1];
         private int timingFrameCounter, timingSamples, gpuLimitedSamples, cpuLimitedSamples;
         private double gpuFrameTimeTotalMs, cpuMainTimeTotalMs, cpuRenderTimeTotalMs;
+        // Governor decisions must keep their 15-second numeric cadence even
+        // while profiler/JSON/file diagnostics wait for optional frame budget.
+        // This reused window is independent of the deferred report's counters.
+        private readonly Sample governorSample = new Sample();
+        private float governorSampleAt;
+        private double governorGpuTimeTotalMs;
 #endif
         public static string LatestReport { get; private set; } = "Starting map...";
 
@@ -213,6 +224,9 @@ namespace Aaris.MapReview
             }
 #endif
             sampleAt = Time.unscaledTime + ReportInterval;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            governorSampleAt = sampleAt;
+#endif
             Application.lowMemory += OnLowMemory;
             Application.logMessageReceived += OnLog;
             try
@@ -223,7 +237,7 @@ namespace Aaris.MapReview
                 // Avoid synchronous flash I/O before the first rendered frame.
                 // The initial report queues behind file rotation.
                 string initialPath = logPath;
-                pendingLogWrite = Task.Run(() => InitializeLogFile(initialPath));
+                pendingLogWrite = QueueLogWrite(() => InitializeLogFile(initialPath));
 #else
                 string startupError = InitializeLogFile(logPath);
                 if (startupError != null) StopLogging(startupError);
@@ -580,13 +594,39 @@ namespace Aaris.MapReview
             if (timing.gpuFrameTime <= 0d || (cpuMain <= 0d && cpuRender <= 0d))
                 return;
             timingSamples++;
+            governorSample.gpuTimingSamples++;
+            governorGpuTimeTotalMs += timing.gpuFrameTime;
             gpuFrameTimeTotalMs += timing.gpuFrameTime;
             cpuMainTimeTotalMs += cpuMain;
             cpuRenderTimeTotalMs += cpuRender;
             if (timing.gpuFrameTime >= cpuWork * 1.1d)
+            {
                 gpuLimitedSamples++;
+                governorSample.gpuLimitedSamples++;
+            }
             else if (cpuWork >= timing.gpuFrameTime * 1.2d)
+            {
                 cpuLimitedSamples++;
+                governorSample.cpuLimitedSamples++;
+            }
+        }
+
+        private void SampleAndroidGovernors()
+        {
+            if (Time.unscaledTime < governorSampleAt) return;
+            governorSampleAt = Time.unscaledTime + ReportInterval;
+            // Only the preallocated frame ring and cached timing counters are
+            // sampled here. Native profiler reads, JSON and disk IO stay gated.
+            PopulateFrameSummary(governorSample);
+            governorSample.effectiveTargetFps =
+                EffectiveAndroidTargetFps(Application.targetFrameRate);
+            governorSample.meanGpuFrameMs = governorSample.gpuTimingSamples > 0
+                ? (float)(governorGpuTimeTotalMs / governorSample.gpuTimingSamples) : 0f;
+            if (frameCount >= 30) TuneAndroidResolution(governorSample);
+            TuneAndroidUploadBudget(governorSample);
+            governorSample.gpuTimingSamples = governorSample.gpuLimitedSamples =
+                governorSample.cpuLimitedSamples = 0;
+            governorGpuTimeTotalMs = 0d;
         }
 
         private static bool IsBudgetAndroidGpu()
@@ -1174,6 +1214,11 @@ namespace Aaris.MapReview
                 Record("sample");
                 sampleAt = Time.unscaledTime + ReportInterval;
             }
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Keep an admitted report's frame summary intact if a display
+            // change makes the governor clear its pacing history this frame.
+            SampleAndroidGovernors();
+#endif
         }
 
         private bool CanRecordPeriodicDiagnostics()
@@ -1227,6 +1272,10 @@ namespace Aaris.MapReview
                 // even though only the resumed frame was slow.
                 timingFrameCounter = timingSamples = gpuLimitedSamples = cpuLimitedSamples = 0;
                 gpuFrameTimeTotalMs = cpuMainTimeTotalMs = cpuRenderTimeTotalMs = 0d;
+                governorSampleAt = sampleAt;
+                governorSample.gpuTimingSamples = governorSample.gpuLimitedSamples =
+                    governorSample.cpuLimitedSamples = 0;
+                governorGpuTimeTotalMs = 0d;
 #endif
             }
         }
@@ -1406,6 +1455,27 @@ namespace Aaris.MapReview
             public long previousExitPssKB = -1, previousExitRssKB = -1;
         }
         private int warningCount;
+        private void PopulateFrameSummary(Sample sample)
+        {
+            float total = 0;
+            int framesOver50Ms = 0;
+            for (int i = 0; i < frameCount; i++)
+            {
+                float frameTime = frameTimes[i];
+                total += frameTime;
+                sortedTimes[i] = frameTime;
+                if (frameTime > .05f) framesOver50Ms++;
+            }
+            Array.Sort(sortedTimes, 0, frameCount);
+            sample.averageFps = total > 0 ? frameCount / total : 0;
+            sample.p75FrameMs = frameCount > 0 ? sortedTimes[Mathf.CeilToInt(frameCount * .75f) - 1] * 1000 : 0;
+            sample.p95FrameMs = frameCount > 0 ? sortedTimes[Mathf.Clamp(Mathf.CeilToInt(frameCount * .95f) - 1, 0, frameCount - 1)] * 1000 : 0;
+            sample.p99FrameMs = frameCount > 0 ? sortedTimes[Mathf.CeilToInt(frameCount * .99f) - 1] * 1000 : 0;
+            sample.framesOver50Ms = framesOver50Ms;
+            sample.frameSamples = frameCount;
+            sample.maxFrameMs = frameCount > 0 ? sortedTimes[frameCount - 1] * 1000 : 0;
+        }
+
         private void Record(string reason)
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -1417,27 +1487,12 @@ namespace Aaris.MapReview
             lastDiagnosticFrame = Time.frameCount;
 #endif
             if (reason == "low-memory") warningCount++;
-            float total = 0;
-            int framesOver50Ms = 0;
-            for (int i = 0; i < frameCount; i++)
-            {
-                float frameTime = frameTimes[i];
-                total += frameTime;
-                sortedTimes[i] = frameTime;
-                if (frameTime > .05f) framesOver50Ms++;
-            }
-            Array.Sort(sortedTimes, 0, frameCount);
             var s = new Sample {
                 reason = reason, utc = DateTime.UtcNow.ToString("O"), version = Application.version,
                 device = SystemInfo.deviceModel, gpu = SystemInfo.graphicsDeviceName, api = SystemInfo.graphicsDeviceType.ToString(),
                 systemRamMB = SystemInfo.systemMemorySize, targetFps = Application.targetFrameRate,
-                seconds = Time.unscaledTime, averageFps = total > 0 ? frameCount / total : 0,
-                p75FrameMs = frameCount > 0 ? sortedTimes[Mathf.CeilToInt(frameCount * .75f) - 1] * 1000 : 0,
-                p95FrameMs = frameCount > 0 ? sortedTimes[Mathf.Clamp(Mathf.CeilToInt(frameCount * .95f) - 1, 0, frameCount - 1)] * 1000 : 0,
-                p99FrameMs = frameCount > 0 ? sortedTimes[Mathf.CeilToInt(frameCount * .99f) - 1] * 1000 : 0,
-                framesOver50Ms = framesOver50Ms, frameSamples = frameCount,
+                seconds = Time.unscaledTime,
                 processSeconds = Time.realtimeSinceStartup,
-                maxFrameMs = frameCount > 0 ? sortedTimes[frameCount - 1] * 1000 : 0,
                 fixedPhysicsStepMs = Time.fixedDeltaTime * 1000f,
                 maxPhysicsCatchupMs = Time.maximumDeltaTime * 1000f,
                 estimatedGraphicsDriverBytes = -1L,
@@ -1463,6 +1518,7 @@ namespace Aaris.MapReview
                 lootCandidateParseMs = AarisLootDocument.AndroidParseMs,
                 weaponDefinitionParseMs = AarisWeaponCatalog.AndroidDefinitionParseMs
             };
+            PopulateFrameSummary(s);
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Android Debug.getPss() synchronously walks process memory and
             // can stall the foreground game, especially on low-memory events.
@@ -1503,8 +1559,9 @@ namespace Aaris.MapReview
                 s.estimatedGraphicsDriverBytes =
                     Profiler.GetAllocatedMemoryForGraphicsDriver();
                 peakFixedStepsInWindow = fixedStepsInWindow = 0;
-                if (frameCount >= 30) TuneAndroidResolution(s);
-                TuneAndroidUploadBudget(s);
+                // Decisions use their independent numeric window; reports
+                // observe the applied setting without driving policy cadence.
+                s.asyncUploadTimeSliceMs = QualitySettings.asyncUploadTimeSlice;
                 timingSamples = gpuLimitedSamples = cpuLimitedSamples = 0;
                 gpuFrameTimeTotalMs = cpuMainTimeTotalMs = cpuRenderTimeTotalMs = 0d;
             }
@@ -1578,24 +1635,47 @@ namespace Aaris.MapReview
             // Keep the already-merged #679 urgent-event ordering.
             string path = logPath, report = LatestReport;
             Task<string> previous = pendingLogWrite;
-            pendingLogWrite = previous == null
-                ? Task.Run(() => AppendReport(path, report))
-                : previous.ContinueWith(completed =>
+            pendingLogWrite = QueueLogWrite(() =>
+            {
+                // A previous scene's error does not disable this scene's log.
+                // Propagate failures only through this owner's pending work.
+                if (previous != null)
                 {
-                    if (completed.IsFaulted)
+                    if (previous.IsFaulted)
                         return "Previous diagnostics write failed: " +
-                            completed.Exception.GetBaseException().GetType().Name;
-                    if (completed.IsCanceled)
+                            previous.Exception.GetBaseException().GetType().Name;
+                    if (previous.IsCanceled)
                         return "Previous diagnostics write canceled";
-                    if (completed.Result != null) return completed.Result;
-                    return AppendReport(path, report);
-                }, TaskScheduler.Default);
+                    if (previous.Result != null) return previous.Result;
+                }
+                return AppendReport(path, report);
+            });
             return;
 #else
             string error = AppendReport(logPath, LatestReport);
             if (error != null) StopLogging(error);
 #endif
         }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private static Task<string> QueueLogWrite(Func<string> write)
+        {
+            lock (logWriteQueueLock)
+            {
+                Task<string> queued = logWriteQueueTail == null
+                    ? Task.Run(write)
+                    : logWriteQueueTail.ContinueWith(completed =>
+                    {
+                        // Observe a failed worker without forwarding another
+                        // scene's error. Its owner retains its own result.
+                        if (completed.IsFaulted) _ = completed.Exception;
+                        return write();
+                    }, TaskScheduler.Default);
+                logWriteQueueTail = queued;
+                return queued;
+            }
+        }
+#endif
 
         // Called on a background worker in Android, before any report append.
         // This function must not use UnityEngine APIs.
