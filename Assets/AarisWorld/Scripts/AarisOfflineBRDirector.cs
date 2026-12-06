@@ -419,6 +419,9 @@ namespace Aaris.MapReview
         private Vector2 center;
         private bool started, spawnComplete;
         private Canvas statusCanvas;
+        private RectTransform statusSafeRoot;
+        private Rect statusSafeArea;
+        private Vector2 statusScreenSize;
         private Text status;
         private readonly StringBuilder statusText = new StringBuilder(64);
         private (bool complete, int count, int metres, int seconds, bool outside, bool final)? shownStatus;
@@ -2513,6 +2516,7 @@ namespace Aaris.MapReview
         private void RefreshStatus(float elapsed)
         {
             if (status == null) return;
+            RefreshStatusSafeArea();
             float wait = 0f;
             for (int i = 0; i < CloseStarts.Length; i++)
                 if (elapsed < CloseEnds[i])
@@ -2531,10 +2535,10 @@ namespace Aaris.MapReview
             statusText.Clear();
             if (spawnComplete) statusText.Append("ALIVE ").Append(count);
             else statusText.Append("RIVALS ").Append(count).Append('/').Append(RivalCount);
-            statusText.Append("  ZONE ").Append(metres).Append("m\n");
-            if (outside) statusText.Append("OUTSIDE ZONE");
-            else if (seconds > 0) statusText.Append("CLOSE IN ").Append(seconds).Append('s');
-            else statusText.Append(final ? "FINAL ZONE" : "ZONE MOVING");
+            statusText.Append("  ZONE ").Append(metres).Append("m  ");
+            if (outside) statusText.Append("OUTSIDE");
+            else if (seconds > 0) statusText.Append("CLOSE ").Append(seconds).Append('s');
+            else statusText.Append(final ? "FINAL" : "CLOSING");
             status.text = statusText.ToString();
         }
 
@@ -2614,6 +2618,18 @@ namespace Aaris.MapReview
             return false;
         }
 
+        private void RefreshStatusSafeArea()
+        {
+            if (statusSafeRoot == null || Screen.width <= 0 || Screen.height <= 0) return;
+            Rect safe = Screen.safeArea;
+            Vector2 size = new Vector2(Screen.width, Screen.height);
+            if (safe == statusSafeArea && size == statusScreenSize) return;
+            statusSafeArea = safe; statusScreenSize = size;
+            statusSafeRoot.anchorMin = new Vector2(safe.xMin / size.x, safe.yMin / size.y);
+            statusSafeRoot.anchorMax = new Vector2(safe.xMax / size.x, safe.yMax / size.y);
+            statusSafeRoot.offsetMin = statusSafeRoot.offsetMax = Vector2.zero;
+        }
+
         private void CreateStatus()
         {
             var canvasRoot = new GameObject("Aaris BR Status", typeof(RectTransform),
@@ -2625,17 +2641,25 @@ namespace Aaris.MapReview
             var scaler = canvasRoot.GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(960f, 540f);
+            scaler.matchWidthOrHeight = .5f;
+            var safeAreaRoot = new GameObject("BR status safe area", typeof(RectTransform));
+            safeAreaRoot.transform.SetParent(canvasRoot.transform, false);
+            statusSafeRoot = safeAreaRoot.GetComponent<RectTransform>();
+            RefreshStatusSafeArea();
             var labelRoot = new GameObject("Alive and zone", typeof(RectTransform), typeof(Text));
-            labelRoot.transform.SetParent(canvasRoot.transform, false);
+            labelRoot.transform.SetParent(statusSafeRoot, false);
             var rect = labelRoot.GetComponent<RectTransform>();
             rect.anchorMin = rect.anchorMax = Vector2.one;
-            rect.anchoredPosition = new Vector2(-135f, -32f);
-            rect.sizeDelta = new Vector2(250f, 48f);
+            // One compact line ends above the utility buttons' top edge.
+            rect.anchoredPosition = new Vector2(-135f, -12f);
+            rect.sizeDelta = new Vector2(250f, 20f);
             status = labelRoot.GetComponent<Text>();
             shownStatus = null;
             status.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            status.fontSize = 14;
+            status.fontSize = 12;
             status.alignment = TextAnchor.MiddleRight;
+            status.horizontalOverflow = HorizontalWrapMode.Overflow;
+            status.verticalOverflow = VerticalWrapMode.Truncate;
             status.color = Color.white;
             status.raycastTarget = false;
             // Prebuild feedback before the first elimination, not on its damage frame.

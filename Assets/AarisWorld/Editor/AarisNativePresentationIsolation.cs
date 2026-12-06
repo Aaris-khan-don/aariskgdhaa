@@ -18,7 +18,11 @@ namespace Aaris.MapReview.Editor
     public static class AarisNativePresentationIsolation
     {
         private const string Key = "AarisNativePresentationIsolation";
-        public const int VisualLayer = 29;
+        // URP's production opaque/transparent filters exclude arbitrary high
+        // layers. Borrow the admitted builtin TransparentFX layer only after
+        // proving it has no unrelated scene renderers. Physics layers remain
+        // untouched; IncludeVisualHierarchy refuses active Collider owners.
+        public const int VisualLayer = 1;
         public const int AllowedMask = (1 << 8) | (1 << VisualLayer);
         public static event Action BeforeGameCameraRender;
         public static bool Requested =>
@@ -28,6 +32,7 @@ namespace Aaris.MapReview.Editor
         private static readonly Dictionary<int, CameraState> runtimeCameras = new Dictionary<int, CameraState>();
         private static readonly Dictionary<GameObject, int> layers = new Dictionary<GameObject, int>();
         private static readonly HashSet<int> includedRoots = new HashSet<int>();
+        private static readonly Dictionary<int, int> rendererCheckedCameraPipelines = new Dictionary<int, int>();
 
         [Serializable] private sealed class CameraState
         {
@@ -48,6 +53,8 @@ namespace Aaris.MapReview.Editor
             public int runtimeCamerasObserved, rendererLayerOverrides, rendererLayersRestored, destroyedVisualObjects;
             public int savedSceneCameras, restoredSceneCameras, unloadedOriginalSceneCameras;
             public bool runtimeRestoreCompleted, editRestoreCompleted;
+            public int rendererAdmissionChecks, lastOpaqueMask, lastTransparentMask, lastPrepassMask;
+            public string lastVerifiedRenderer;
         }
 
         static AarisNativePresentationIsolation()
@@ -149,6 +156,8 @@ namespace Aaris.MapReview.Editor
         {
             if (camera == null) return;
             Remember(camera);
+            if (Application.isPlaying && camera.cameraType == CameraType.Game)
+                VerifyRendererAdmission(camera);
             // A photograph can narrow the mask further (e.g. pose layer 8).
             // Never widen that caller's selection during its manual Render.
             camera.cullingMask &= camera.cameraType == CameraType.Game ? AllowedMask : 0;
@@ -163,6 +172,48 @@ namespace Aaris.MapReview.Editor
                 data.requiresColorOption = CameraOverrideOption.Off;
                 data.volumeLayerMask = 0;
             }
+        }
+
+        private static void VerifyRendererAdmission(Camera camera)
+        {
+            var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            if (pipeline == null) throw new InvalidOperationException("QA_PRESENTATION_REQUIRES_ACTIVE_URP");
+            int cameraId = camera.GetInstanceID(), pipelineId = pipeline.GetInstanceID();
+            if (rendererCheckedCameraPipelines.TryGetValue(cameraId, out int checkedPipeline) &&
+                checkedPipeline == pipelineId) return;
+            int selected = -1;
+            var additional = camera.GetComponent<UniversalAdditionalCameraData>();
+            if (additional != null)
+                using (var serializedCamera = new SerializedObject(additional))
+                {
+                    var index = serializedCamera.FindProperty("m_RendererIndex");
+                    if (index == null) throw new InvalidOperationException("QA_CAMERA_RENDERER_INDEX_UNAVAILABLE");
+                    selected = index.intValue;
+                }
+            // Read the exact active camera/default selection. These serialized
+            // properties are never assigned or ApplyModifiedProperties'd.
+            using (var serializedPipeline = new SerializedObject(pipeline))
+            {
+                var defaultIndex = serializedPipeline.FindProperty("m_DefaultRendererIndex");
+                var renderers = serializedPipeline.FindProperty("m_RendererDataList");
+                if (defaultIndex == null || renderers == null || !renderers.isArray)
+                    throw new InvalidOperationException("QA_URP_RENDERER_SELECTION_UNAVAILABLE");
+                if (selected < 0) selected = defaultIndex.intValue;
+                if (selected < 0 || selected >= renderers.arraySize)
+                    throw new InvalidOperationException("QA_URP_RENDERER_INDEX_OUT_OF_RANGE");
+                var data = renderers.GetArrayElementAtIndex(selected).objectReferenceValue as UniversalRendererData;
+                if (data == null) throw new InvalidOperationException("QA_URP_FORWARD_RENDERER_DATA_UNAVAILABLE");
+                int opaque = data.opaqueLayerMask.value, transparent = data.transparentLayerMask.value;
+                if ((opaque & AllowedMask) != AllowedMask || (transparent & AllowedMask) != AllowedMask)
+                    throw new InvalidOperationException("QA_URP_FILTER_EXCLUDES_VISUAL_LAYER camera=" + camera.name +
+                        " renderer=" + data.name + " opaque=" + opaque + " transparent=" + transparent);
+                SessionState.SetInt(Key + ".rendererChecks", SessionState.GetInt(Key + ".rendererChecks", 0) + 1);
+                SessionState.SetInt(Key + ".opaqueMask", opaque);
+                SessionState.SetInt(Key + ".transparentMask", transparent);
+                SessionState.SetInt(Key + ".prepassMask", data.prepassLayerMask.value);
+                SessionState.SetString(Key + ".verifiedRenderer", pipeline.name + "/" + selected + "/" + data.name);
+            }
+            rendererCheckedCameraPipelines[cameraId] = pipelineId;
         }
 
         private static void BeforeCamera(ScriptableRenderContext context, Camera camera)
@@ -184,8 +235,8 @@ namespace Aaris.MapReview.Editor
 
         public static void AssertReservedLayerUnused(Scene scene)
         {
-            if (!string.IsNullOrEmpty(LayerMask.LayerToName(VisualLayer)))
-                throw new InvalidOperationException("QA_VISUAL_LAYER_ALREADY_NAMED");
+            if (LayerMask.LayerToName(VisualLayer) != "TransparentFX")
+                throw new InvalidOperationException("QA_VISUAL_LAYER_NAME_MISMATCH");
             foreach (var root in scene.GetRootGameObjects())
                 foreach (var item in root.GetComponentsInChildren<Renderer>(true))
                     if (item.gameObject.layer == VisualLayer && !layers.ContainsKey(item.gameObject))
@@ -243,7 +294,7 @@ namespace Aaris.MapReview.Editor
                 if (pair.Key == null) { destroyed++; continue; }
                 pair.Key.layer = pair.Value; restored++;
             }
-            layers.Clear(); includedRoots.Clear();
+            layers.Clear(); includedRoots.Clear(); rendererCheckedCameraPipelines.Clear();
             SessionState.SetInt(Key + ".restoredLayers", restored);
             SessionState.SetInt(Key + ".destroyedLayers", destroyed);
             SessionState.SetBool(Key + ".runtimeRestored", true);
@@ -297,6 +348,11 @@ namespace Aaris.MapReview.Editor
                 var evidence = new IsolationEvidence {
                     unity = Application.unityVersion, sourceCommit = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_COMMIT"),
                     graphicsApi = SystemInfo.graphicsDeviceType.ToString(), failure = failure,
+                    rendererAdmissionChecks = SessionState.GetInt(Key + ".rendererChecks", 0),
+                    lastOpaqueMask = SessionState.GetInt(Key + ".opaqueMask", 0),
+                    lastTransparentMask = SessionState.GetInt(Key + ".transparentMask", 0),
+                    lastPrepassMask = SessionState.GetInt(Key + ".prepassMask", 0),
+                    lastVerifiedRenderer = SessionState.GetString(Key + ".verifiedRenderer", ""),
                     closedSceneViews = SessionState.GetInt(Key + ".views", 0),
                     runtimeCamerasObserved = SessionState.GetInt(Key + ".cameraCount", 0),
                     rendererLayerOverrides = SessionState.GetInt(Key + ".layerCount", 0),

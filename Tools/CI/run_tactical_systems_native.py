@@ -8,6 +8,7 @@ Every log, imported Unity cache and evidence file stays under /tmp.
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
 import json
 import math
@@ -26,6 +27,13 @@ GATES = {
     "shader": ("Aaris.MapReview.Editor.AarisTacticalSystemsShaderQA.Run", "shader-evidence.json"),
     "presentation": ("Aaris.MapReview.Editor.AarisTacticalSystemsAcceptanceQA.Run", "acceptance-evidence.json"),
 }
+
+# Reviewed from the first native graphics run of this exact Unity 6.3 project.
+# These full byte hashes permit one candidate-only, post-Editor restoration;
+# they are not a generic exception for changed project settings.
+QUALITY_PATH = "ProjectSettings/QualitySettings.asset"
+QUALITY_PREIMAGE = "69937fea58330802928c9a507b816855058685446078d9cbb12a8f20f00ecdc3"
+QUALITY_NATIVE_POSTIMAGE = "c8b9f0e2a314824cfb1fc5cac0d4e4556f9038d46264878d6d2bc7c94b8efc5b"
 
 
 def under_tmp(value: str) -> Path:
@@ -61,6 +69,61 @@ def refuse_existing_editor() -> None:
 
 def save(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def retain_settings_preimage(project: Path, evidence: Path) -> bytes:
+    original = (project / QUALITY_PATH).read_bytes()
+    folder = evidence / "native-settings-state"
+    folder.mkdir()
+    (folder / "QualitySettings.before.asset").write_bytes(original)
+    return original
+
+
+def restore_reviewed_native_settings(project: Path, evidence: Path, before: dict[str, str],
+                                     raw_after: dict[str, str], original: bytes) -> dict:
+    """Restore only one reviewed native serialization, after every Editor exits.
+
+    The raw changed file and exact diff remain evidence. The summary explicitly
+    says sourceUnchangedBeforeRestoration=false; this cannot convert a failed
+    native gameplay/photo gate into a pass or accept a different source change.
+    """
+    changed = sorted(name for name in set(before) | set(raw_after) if before.get(name) != raw_after.get(name))
+    if changed != [QUALITY_PATH] or before.get(QUALITY_PATH) != QUALITY_PREIMAGE or \
+            raw_after.get(QUALITY_PATH) != QUALITY_NATIVE_POSTIMAGE or \
+            hashlib.sha256(original).hexdigest() != QUALITY_PREIMAGE:
+        raise RuntimeError("Native mutation is outside the reviewed exact QualitySettings serialization pair: " + str(changed))
+    # A concurrent or surviving Editor makes even this disposable-export
+    # restoration unsafe. Do not write while a native session owns the files.
+    refuse_existing_editor()
+    folder = evidence / "native-settings-state"
+    postimage = (project / QUALITY_PATH).read_bytes()
+    if hashlib.sha256(postimage).hexdigest() != QUALITY_NATIVE_POSTIMAGE:
+        raise RuntimeError("Native QualitySettings changed again before guarded restoration")
+    (folder / "QualitySettings.native-after.asset").write_bytes(postimage)
+    difference = "".join(difflib.unified_diff(original.decode().splitlines(True), postimage.decode().splitlines(True),
+                                             fromfile="reviewed-candidate/" + QUALITY_PATH,
+                                             tofile="native-graphics-postimage/" + QUALITY_PATH))
+    (folder / "quality-settings.diff").write_text(difference, encoding="utf-8")
+    proof = {
+        "path": QUALITY_PATH, "beforeSha256": QUALITY_PREIMAGE, "rawAfterSha256": QUALITY_NATIVE_POSTIMAGE,
+        "sourceUnchangedBeforeRestoration": False, "restored": False,
+        "scope": "Disposable /tmp export only, after Unity exited. Exact reviewed Unity6000.3 serialization3-to5, "
+                 "new default fields/platform entry and antiAliasing0-to4 normalization were observed. "
+                 "Raw postimage/diff retained; original committed bytes restore afterward. "
+                 "Live repository settings and production pipeline assets are untouched. "
+                 "Photo targets explicitly use single-sample color rendering; GameView keeps its production pipeline.",
+        "evidenceDirectory": str(folder),
+    }
+    save(folder / "restoration.json", proof)
+    # under_tmp rejects a checkout/live project before the runner reaches here.
+    if not project.resolve().is_relative_to("/tmp") or (project / ".git").exists():
+        raise RuntimeError("Refusing settings restoration outside the disposable /tmp source export")
+    (project / QUALITY_PATH).write_bytes(original)
+    proof["restored"] = hashlib.sha256((project / QUALITY_PATH).read_bytes()).hexdigest() == QUALITY_PREIMAGE
+    save(folder / "restoration.json", proof)
+    if not proof["restored"]:
+        raise RuntimeError("Exact original QualitySettings bytes were not restored")
+    return proof
 
 
 def stop_owned_editor(process: subprocess.Popen) -> None:
@@ -149,6 +212,32 @@ PRESENTATION_PNGS = {
 }
 
 
+def inventory_native_images(folder: Path, revision: str) -> dict:
+    """Retain hashes of actual files even when a later native assertion fails."""
+    entries = []
+    for path in sorted(folder.glob("*.png")):
+        content = path.read_bytes()
+        png = len(content) > 32 and content[:8] == b"\x89PNG\r\n\x1a\n" and content[12:16] == b"IHDR"
+        entries.append({"file": path.name, "bytes": len(content), "sha256": hashlib.sha256(content).hexdigest(),
+                        "width": int.from_bytes(content[16:20], "big") if png else None,
+                        "height": int.from_bytes(content[20:24], "big") if png else None,
+                        "completePng": png and content[-12:] == b"\x00\x00\x00\x00IEND\xaeB`\x82"})
+    report = {"sourceCommit": revision, "scope": "Actual native PNG files retained after the owned Editor exited; an inventory is not a PASS assertion.",
+              "images": entries}
+    save(folder / "native-image-inventory.json", report)
+    return {"path": str(folder / "native-image-inventory.json"), "count": len(entries)}
+
+
+def load_current_auxiliary(folder: Path, name: str, revision: str, started: float) -> dict:
+    path = folder / name
+    if not path.is_file() or path.stat().st_mtime < started - 1:
+        raise RuntimeError("presentation: missing or stale auxiliary native evidence: " + name)
+    value = json.loads(path.read_text())
+    if value.get("sourceCommit") != revision or value.get("unity") != UNITY_VERSION:
+        raise RuntimeError("presentation: mismatched source/Unity in " + name)
+    return value
+
+
 def check_presentation_report(folder: Path, report: dict, revision: str, started: float) -> None:
     if not report.get("presentationOnly") or not report.get("actualPlayMode") or report.get("graphicsAPI") == "Null":
         raise RuntimeError("presentation: actual isolated native graphics were not observed")
@@ -175,6 +264,28 @@ def check_presentation_report(folder: Path, report: dict, revision: str, started
                 tuple(int.from_bytes(content[a:a + 4], "big") for a in (16, 20)) != (1280, 720) or \
                 content[-12:] != b"\x00\x00\x00\x00IEND\xaeB`\x82":
             raise RuntimeError("presentation: invalid or incomplete 1280x720 native PNG: " + name)
+    damage = load_current_auxiliary(folder, "presentation-damage-frame.json", revision, started)
+    if damage.get("result") != "PASS" or not damage.get("realPngReadbackVerified") or \
+            damage.get("centralRedPixels", 0) < 120 or damage.get("activeDirectionalArcs", 0) < 2 or \
+            not damage.get("ringActive") or damage.get("ringAlpha", 0) <= .4 or \
+            damage.get("captureFrame", 0) != damage.get("damageFrame", -1) or \
+            damage.get("realRivalDeaths") != 3 or damage.get("playerEliminationsAfter", 0) != damage.get("playerEliminationsBefore", 0) + 3:
+        raise RuntimeError("presentation: the real damage/kill-feed capture frame was not verified")
+    geometry = load_current_auxiliary(folder, "presentation-hud-rectangles.json", revision, started)
+    if not geometry.get("passed") or geometry.get("failures") or \
+            (geometry.get("visibleFeedRows"), geometry.get("weaponControlCount"), geometry.get("battleControlCount")) != (3, 6, 5):
+        raise RuntimeError("presentation: actual populated native HUD rectangles overlap or are incomplete")
+    character = load_current_auxiliary(folder, "presentation-character-frames.json", revision, started)
+    character_frames = character.get("frames", [])
+    if len(character_frames) != 3 or {item.get("file") for item in character_frames} != {
+            "boarding-aircraft-isolated.png", "freefall-isolated.png", "parachute-isolated.png"}:
+        raise RuntimeError("presentation: actual boarding/freefall/canopy renderer snapshots are missing")
+    for item in character_frames:
+        if item.get("frame", 0) <= 0 or not item.get("playerRenderers") or not item.get("telemetryText") or "--" in item["telemetryText"]:
+            raise RuntimeError("presentation: native character/flight telemetry capture was incomplete")
+        if item.get("file") == "boarding-aircraft-isolated.png" and (item.get("dropPhase") != "InPlane" or
+                item.get("telemetryAltitude", 0) <= 0 or item.get("telemetrySpeedKmh", 0) <= 0):
+            raise RuntimeError("presentation: boarding telemetry was not populated by the actual aircraft Update")
     photo_path = folder / "presentation-photos.json"
     restoration_path = folder / "presentation-isolation.json"
     for evidence in (photo_path, restoration_path):
@@ -190,15 +301,17 @@ def check_presentation_report(folder: Path, report: dict, revision: str, started
         raise RuntimeError("presentation: all four actual supply photographs are required")
     for item in entries:
         distant = item.get("file") == "supply-smoke-400m-isolated.png"
-        if (item.get("width"), item.get("height")) != (1280, 720) or item.get("nativeFrame", 0) <= 0 or \
+        if not item.get("passed") or (item.get("width"), item.get("height")) != (1280, 720) or item.get("nativeFrame", 0) <= 0 or \
                 item.get("foregroundPixels", 0) <= (32 if distant else 100) or item.get("magentaPixels", 1000000) >= 4608 or \
                 distant and abs(item.get("distanceToBoundsCenter", 0) - 400) > .01:
             raise RuntimeError("presentation: camera photograph lacks valid native foreground/distance evidence")
     if restore.get("unity") != UNITY_VERSION or restore.get("sourceCommit") != revision or restore.get("failure") or \
             not restore.get("runtimeRestoreCompleted") or not restore.get("editRestoreCompleted") or \
-            restore.get("allowedMask") != 536871168 or restore.get("qaVisualLayer") != 29 or \
+            restore.get("allowedMask") != 258 or restore.get("qaVisualLayer") != 1 or \
             restore.get("savedSceneCameras") != restore.get("restoredSceneCameras", 0) + restore.get("unloadedOriginalSceneCameras", 0) or \
-            restore.get("rendererLayerOverrides") != restore.get("rendererLayersRestored", 0) + restore.get("destroyedVisualObjects", 0):
+            restore.get("rendererLayerOverrides") != restore.get("rendererLayersRestored", 0) + restore.get("destroyedVisualObjects", 0) or \
+            restore.get("rendererAdmissionChecks", 0) < 1 or \
+            restore.get("lastOpaqueMask", 0) & 258 != 258 or restore.get("lastTransparentMask", 0) & 258 != 258:
         raise RuntimeError("presentation: camera/layer restoration was not fully verified")
 
 
@@ -317,6 +430,7 @@ def main() -> int:
     evidence.mkdir(parents=True, exist_ok=False)
     before = native_sources(project)
     save(evidence / "source-manifest.json", before)
+    original_settings = retain_settings_preimage(project, evidence)
     summary = {"result": "RUNNING", "sourceCommit": args.revision, "unity": UNITY_VERSION,
                "project": str(project), "cpuCount": os.cpu_count(), "gates": [],
                "androidPlayerBuilt": False, "androidDeviceTested": False}
@@ -338,14 +452,29 @@ def main() -> int:
             after = native_sources(project)
             save(evidence / "source-after.json", after)
             summary["candidateSourceUnchanged"] = before == after
+            summary["sourceUnchangedBeforeRestoration"] = before == after
+            summary["knownEditorSettingsRestored"] = False
+            summary["finalSourceMatchesInputAfterRestoration"] = before == after
             if before != after:
                 summary["changedCandidateSources"] = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
-                summary["result"] = "FAIL"
-                summary["error"] = summary.get("error", "") + " Native source/settings/data changed during execution."
-                code = 1
+                summary["settingsNormalization"] = restore_reviewed_native_settings(project, evidence, before, after, original_settings)
+                restored = native_sources(project)
+                save(evidence / "source-after-restoration.json", restored)
+                summary["knownEditorSettingsRestored"] = restored == before
+                summary["finalSourceMatchesInputAfterRestoration"] = restored == before
+                if restored != before:
+                    raise RuntimeError("Native source/settings/data did not return to the exact reviewed preimage")
+                print("AARIS_NATIVE_SETTINGS=reviewed normalization retained and exact source bytes restored", flush=True)
         except Exception as hash_error:
             summary["result"] = "FAIL"
             summary["error"] = summary.get("error", "") + " Candidate hash check failed: " + str(hash_error)
+            code = 1
+        try:
+            summary["nativeImageInventories"] = [inventory_native_images(evidence / gate, args.revision)
+                                                for gate in args.gates if (evidence / gate).is_dir()]
+        except Exception as image_error:
+            summary["result"] = "FAIL"
+            summary["error"] = summary.get("error", "") + " Native image inventory failed: " + str(image_error)
             code = 1
         save(evidence / "summary.json", summary)
     print("AARIS_TACTICAL_NATIVE_RESULT=" + summary["result"], flush=True)

@@ -46,6 +46,7 @@ namespace Aaris.MapReview
         private Rect previousSafeArea;
         private Vector2 previousScreen;
         private float nextHudAt, nextSafeAreaAt, nextComponentRefreshAt;
+        private float feedSafeHeight = -1f;
         private float headshotUntil, eliminationUntil, zoneDamageUntil;
         private int damageCursor, feedCursor, playerEliminations, visibleSoundCount;
 
@@ -233,6 +234,7 @@ namespace Aaris.MapReview
                 if (canvas.enabled != show) canvas.enabled = show;
                 if (!show) return;
                 RefreshSafeArea();
+                RefreshFeedLayout();
                 Camera camera = motor != null ? motor.AimCamera : null;
                 Vector3 forward = camera != null ? camera.transform.forward : transform.forward;
                 forward.y = 0f;
@@ -395,13 +397,28 @@ namespace Aaris.MapReview
             eliminationCount = Label(eliminationBadge, "Elimination count", new Vector2(.5f, .5f), new Vector2(225f, 18f), new Vector2(17f, -13f), 12);
             for (int i = 0; i < feedRows.Length; i++)
             {
-                feedRows[i] = Rect(safeRoot, "Elimination feed row", new Vector2(1f, 1f), new Vector2(210f, 22f), new Vector2(-119f, -79f - i * 23f));
+                // Below health/medical controls, right of the movement thumb,
+                // and left of the reticle/damage ring across landscape ratios.
+                // The upper-right belongs to the existing weapon controls.
+                feedRows[i] = Rect(safeRoot, "Elimination feed row", new Vector2(.5f, 1f), new Vector2(210f, 22f), new Vector2(-221f, -254f - i * 23f));
                 feedKillers[i] = Label(feedRows[i], "Killer", new Vector2(.5f, .5f), new Vector2(85f, 22f), new Vector2(-60f, 0f), 12);
                 feedKinds[i] = Label(feedRows[i], "Confirmed cause", new Vector2(.5f, .5f), new Vector2(26f, 22f), Vector2.zero, 12);
                 feedVictims[i] = Label(feedRows[i], "Victim", new Vector2(.5f, .5f), new Vector2(85f, 22f), new Vector2(60f, 0f), 12);
             }
             AarisHudGlyphs.ApplyCanvasShader(root.transform);
             RefreshSafeArea();
+        }
+
+        private void RefreshFeedLayout()
+        {
+            float height = safeRoot.rect.height;
+            if (height <= 0f || height == feedSafeHeight) return;
+            feedSafeHeight = height;
+            // Sprint is vertically anchored at .66: taller tablet safe areas
+            // need the feed below it as well as below the fixed medkit row.
+            float top = Mathf.Max(254f, height * .34f + 62f);
+            for (int i = 0; i < feedRows.Length; i++)
+                feedRows[i].anchoredPosition = new Vector2(-221f, -top - i * 23f);
         }
 
         private void RefreshSafeArea()

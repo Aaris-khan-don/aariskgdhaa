@@ -11,6 +11,27 @@ namespace Aaris.MapReview.Editor
     // LateUpdate, UpdateRivalContact, RivalFootstep or PublishSound.
     public static partial class AarisTacticalSystemsAcceptanceQA
     {
+        [Serializable]
+        private struct ProducerVehicleSnapshot
+        {
+            public int frame, step, cadenceTurns, driverId, awarenessOwnerId, vehicleId, groundedWheels;
+            public float time, speed, peakSpeed, producerDeadline, movedMetres, listenerMetres, timeScale;
+            public bool deadlineAdvanced, active, kinematic, sleeping, occupied, localDriver, healthDead, finished, canEngage, awarenessVisible;
+            public int liveQueueCount, matchingRawSlots;
+            public float latestRawExpiry;
+            public Vector3 vehiclePosition, listenerPosition, velocity, rawCuePosition;
+        }
+
+        [Serializable]
+        private sealed class ProducerVehicleDiagnostic
+        {
+            public string sourceCommit, unity, scope;
+            public int recordedSnapshots, nextSlot, finalStep;
+            public ProducerVehicleSnapshot[] snapshots;
+        }
+
+        private static ProducerVehicleSnapshot[] producerSnapshots;
+        private static int producerSnapshotCount;
         private static GameObject producerShotActor, producerVehicleObject;
         private static AarisVehicleMotor producerVehicle;
         private static Rigidbody producerBody;
@@ -55,6 +76,11 @@ namespace Aaris.MapReview.Editor
                 "SOUND_PRODUCER_FIXTURE_NOT_READY");
             Require(motor.GetComponent<AarisAudioDirector>() != null &&
                 motor.GetComponent<AarisAudioDirector>().isActiveAndEnabled, "SOUND_PRODUCER_AUDIO_NOT_ACTIVE");
+            // Allocated once in this post-profile fixture. The production
+            // producer, impulse, braking, cadence and acceptance thresholds
+            // remain unchanged; this buffer preserves a failing native trace.
+            producerSnapshots = new ProducerVehicleSnapshot[32];
+            producerSnapshotCount = 0;
             producerEvents = (AarisTacticalSoundEvent[])Read(Read(awareness, "sounds"), "entries");
             producerSession = motor.GetComponent<AarisVehicleSession>();
             Require(producerSession != null && producerSession.isActiveAndEnabled && !producerSession.IsDriving,
@@ -103,6 +129,7 @@ namespace Aaris.MapReview.Editor
             producerFrames = producerCadences = 0;
             producerClock = producerVehicle != null ? (float)Read(producerVehicle, "nextAwarenessSoundAt") : 0f;
             producerPeakSpeed = 0f;
+            CaptureProducerVehicleSnapshot(false);
         }
 
         private static void SoundProducerIntegration()
@@ -112,8 +139,10 @@ namespace Aaris.MapReview.Editor
             if (producerVehicle != null)
             {
                 float clock = (float)Read(producerVehicle, "nextAwarenessSoundAt");
-                if (clock != producerClock) { producerClock = clock; producerCadences++; }
+                bool advanced = clock != producerClock;
+                if (advanced) { producerClock = clock; producerCadences++; }
                 producerPeakSpeed = Mathf.Max(producerPeakSpeed, producerVehicle.TotalSpeedMetresPerSecond);
+                if (advanced) CaptureProducerVehicleSnapshot(true);
             }
             if (producerStep == 0)
             {
@@ -242,8 +271,70 @@ namespace Aaris.MapReview.Editor
             // UpdateRivalContact. No movement/contact producer is called by QA.
         }
 
+        private static void CaptureProducerVehicleSnapshot(bool deadlineAdvanced)
+        {
+            if (producerSnapshots == null || producerVehicle == null || producerBody == null || motor == null) return;
+            var owner = Read(typeof(AarisTacticalAwareness), "instance") as AarisTacticalAwareness;
+            var driver = Read(producerVehicle, "driver") as AarisVehicleSession;
+            var result = motor.GetComponent<AarisOfflineMatchEnd>();
+            var wheels = (WheelCollider[])Read(producerVehicle, "wheels");
+            var snapshot = new ProducerVehicleSnapshot
+            {
+                frame = Time.frameCount, step = producerStep, cadenceTurns = producerCadences,
+                driverId = driver != null ? driver.gameObject.GetInstanceID() : 0,
+                awarenessOwnerId = owner != null ? owner.gameObject.GetInstanceID() : 0,
+                vehicleId = producerVehicleObject.GetInstanceID(), time = Time.time,
+                speed = producerVehicle.TotalSpeedMetresPerSecond, peakSpeed = producerPeakSpeed,
+                producerDeadline = (float)Read(producerVehicle, "nextAwarenessSoundAt"),
+                movedMetres = Vector3.Distance(producerBody.position, producerVehicleStart),
+                listenerMetres = Vector3.Distance(producerBody.position, motor.transform.position),
+                timeScale = Time.timeScale, deadlineAdvanced = deadlineAdvanced,
+                active = producerVehicle.isActiveAndEnabled, kinematic = producerBody.isKinematic,
+                sleeping = producerBody.IsSleeping(), occupied = producerVehicle.IsOccupied,
+                localDriver = driver != null && owner != null && driver.gameObject == owner.gameObject,
+                healthDead = health == null || health.IsDead, finished = result != null && result.IsFinished,
+                canEngage = director != null && (bool)Read(director, "CanEngage"),
+                awarenessVisible = AarisTacticalAwareness.IsVisible,
+                liveQueueCount = AarisTacticalAwareness.LiveSoundCount,
+                vehiclePosition = producerBody.position, listenerPosition = motor.transform.position,
+                velocity = producerBody.linearVelocity
+            };
+            for (int i = 0; i < wheels.Length; i++)
+                if (wheels[i] != null && wheels[i].isGrounded) snapshot.groundedWheels++;
+            if (producerEvents != null)
+                for (int i = 0; i < producerEvents.Length; i++)
+                {
+                    AarisTacticalSoundEvent cue = producerEvents[i];
+                    if (cue.Kind != AarisTacticalSoundKind.Vehicle || cue.SourceId != snapshot.vehicleId) continue;
+                    snapshot.matchingRawSlots++;
+                    if (cue.ExpiresAt <= snapshot.latestRawExpiry) continue;
+                    snapshot.latestRawExpiry = cue.ExpiresAt; snapshot.rawCuePosition = cue.Position;
+                }
+            producerSnapshots[producerSnapshotCount % producerSnapshots.Length] = snapshot;
+            producerSnapshotCount++;
+        }
+
+        private static void RetainProducerVehicleDiagnostics()
+        {
+            if (producerSnapshots == null || producerSnapshotCount == 0) return;
+            CaptureProducerVehicleSnapshot(false);
+            var evidence = new ProducerVehicleDiagnostic
+            {
+                sourceCommit = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_COMMIT") ?? "unrecorded",
+                unity = Application.unityVersion,
+                scope = "Post-profile native fixture only. Fixed32-slot ring observes natural vehicle LateUpdate deadline changes; " +
+                    "the original single10m/s impulse, full production parking brake, thresholds and assertions are unchanged. " +
+                    "The sampled body speed follows the native frame and is not instrumentation inside the production producer.",
+                recordedSnapshots = producerSnapshotCount, nextSlot = producerSnapshotCount % producerSnapshots.Length,
+                finalStep = producerStep, snapshots = producerSnapshots
+            };
+            System.IO.File.WriteAllText(System.IO.Path.Combine(folder, "producer-vehicle-diagnostic.json"),
+                JsonUtility.ToJson(evidence, true));
+        }
+
         private static void DisposeProducerVehicle()
         {
+            RetainProducerVehicleDiagnostics();
             if (producerVehicle != null)
             {
                 producerVehicle.SetInput(0f, 0f);

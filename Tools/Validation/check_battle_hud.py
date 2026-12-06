@@ -39,13 +39,131 @@ def anchored_rect(source: str, prefix: str, sized: bool = False):
 
 
 def bounds(rect, width: float, height: float):
-    anchor, offset, size = rect
+    anchor, offset, size = rect[:3]
+    pivot = rect[3] if len(rect) == 4 else (.5, .5)
     x, y = anchor[0] * width + offset[0], anchor[1] * height + offset[1]
-    return x - size[0] / 2, y - size[1] / 2, x + size[0] / 2, y + size[1] / 2
+    return (x - size[0] * pivot[0], y - size[1] * pivot[1],
+            x + size[0] * (1 - pivot[0]), y + size[1] * (1 - pivot[1]))
 
 
 def overlaps(a, b):
     return max(a[0], b[0]) < min(a[2], b[2]) and max(a[1], b[1]) < min(a[3], b[3])
+
+
+def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud, director, hp_rect, radar_rect):
+    """Check actual authored rects; native font/layout and images are separate gates."""
+    number = r'(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f'
+    pair = r'new Vector2\(' + number + r',\s*' + number + r'\)'
+
+    def assigned(fragment, member, default=None):
+        match = re.search(re.escape(member) + r'\s*=\s*' + pair, fragment)
+        if match:
+            return tuple(map(float, match.groups()))
+        match = re.search(re.escape(member) + r'\s*=\s*Vector2\.(one|zero)', fragment)
+        if match:
+            return (1.0, 1.0) if match.group(1) == 'one' else (0.0, 0.0)
+        assert default is not None, 'Missing authored rectangle field: ' + member
+        return default
+
+    def assigned_rect(fragment):
+        return (assigned(fragment, 'rect.anchorMin = rect.anchorMax'),
+                assigned(fragment, 'rect.anchoredPosition'), assigned(fragment, 'rect.sizeDelta'),
+                assigned(fragment, 'rect.pivot', (.5, .5)))
+
+    nearby_source = weapon_hud.split('private void AddNearbyGunHint()', 1)[1].split(
+        'private void RefreshNearbyGunHint()', 1)[0]
+    hint = assigned_rect(nearby_source)
+    assert 'hint.transform.SetParent(safeRoot, false);' in nearby_source
+    assert 'nearbyGunHint.raycastTarget = false;' in nearby_source
+    status_source = director.split('private void CreateStatus()', 1)[1].split('private void CreateBoundary()', 1)[0]
+    status = assigned_rect(status_source)
+    assert 'labelRoot.transform.SetParent(statusSafeRoot, false);' in status_source
+    assert 'scaler.matchWidthOrHeight = .5f;' in status_source
+    refresh = director.split('private void RefreshStatus(float elapsed)', 1)[1].split('private static bool TryAcquireAimFallback', 1)[0]
+    assert refresh.index('RefreshStatusSafeArea();') < refresh.index('shownStatus.HasValue')
+    assert not re.search(r'Append\("[^"\n]*\\n', refresh), 'Match state must remain one compact row'
+    assert 'Screen.safeArea' in director.split('private void RefreshStatusSafeArea()', 1)[1].split('private void CreateStatus()', 1)[0]
+
+    button_size_source = weapon_hud.split('private void Add(string label,', 1)[1].split('private void CreateAmmoCounter()', 1)[0]
+    weapon_size = assigned(button_size_source, 'rect.sizeDelta')
+    weapons = [(label, ((1.0, 1.0), (float(x), float(y)), weapon_size))
+               for label, x, y in re.findall(r'Add\("(ADS|PICK|DROP|RELOAD|SWAP|FIST)",\s*' + pair, weapon_hud)]
+    assert len(weapons) == 6
+    controls = [(name, anchored_rect(hud, r'Add\(Action\.' + name + ',', sized=True))
+                for name in ('Sprint', 'Fire', 'Jump', 'Crouch', 'Prone')]
+    controls += [(name, anchored_rect(tactical, prefix)) for name, prefix in (
+        ('Medkit', r'medicalText = CreateAction\("Medkit",'),
+        ('Gloo', r'wallLabel = CreateAction\("Gloo Wall",'),
+        ('Frag', r'grenadeLabel = CreateAction\("Frag Grenade",'),
+        ('Helmet', r'helmetText = CreateAction\("Helmet durability",'))]
+    feed = re.search(r'feedRows\[i\] = Rect\(safeRoot, "Elimination feed row",\s*' + pair +
+                     r',\s*' + pair + r',\s*new Vector2\(' + number + r',\s*' + number +
+                     r'\s*-\s*i\s*\*\s*' + number + r'\)\);', awareness)
+    assert feed, 'Missing three-row kill-feed geometry'
+    feed_values = tuple(map(float, feed.groups()))
+    feeds = [(feed_values[:2], (feed_values[4], feed_values[5] - i * feed_values[6]), feed_values[2:4])
+             for i in range(3)]
+    adaptive = None
+    if 'private void RefreshFeedLayout()' in awareness:
+        feed_layout = awareness.split('private void RefreshFeedLayout()', 1)[1].split(
+            'private void RefreshSafeArea()', 1)[0]
+        top = re.search(r'float top = Mathf.Max\(' + number + r', height \* ' + number +
+                        r' \+ ' + number + r'\);', feed_layout)
+        position = re.search(r'feedRows\[i\].anchoredPosition = new Vector2\(' + number +
+                             r', -top - i \* ' + number + r'\);', feed_layout)
+        assert top and position, 'Missing responsive feed geometry'
+        assert 'float height = safeRoot.rect.height;' in feed_layout
+        assert 'if (height <= 0f || height == feedSafeHeight) return;' in feed_layout
+        assert 'feedSafeHeight = height;' in feed_layout
+        late_update = awareness.split('private void LateUpdate()', 1)[1].split(
+            'internal static float RelativeBearing', 1)[0]
+        assert late_update.index('RefreshSafeArea();') < late_update.index('RefreshFeedLayout();')
+        adaptive = tuple(map(float, top.groups() + position.groups()))
+    # Bound the actual children too: a tiny row rect must not conceal an
+    # overflowing killer/victim text from the clearance checks.
+    for member, label in (('feedKillers', 'Killer'), ('feedKinds', 'Confirmed cause'), ('feedVictims', 'Victim')):
+        child = re.search(member + r'\[i\] = Label\(feedRows\[i\], "' + label + r'",\s*' + pair +
+                          r',\s*' + pair + r',\s*(?:' + pair + r'|Vector2.zero)', awareness)
+        assert child, label
+        values = tuple(float(x) if x is not None else 0.0 for x in child.groups())
+        assert abs(values[4]) + values[2] / 2 <= feed_values[2] / 2
+        assert abs(values[5]) + values[3] / 2 <= feed_values[3] / 2
+
+    # The joystick's public HUD rect follows the original motor's IMGUI
+    # screen scale, which differs from the canvas scale on wide phones.
+    assert 'left + 88f, bottom - 90f' in motor and 'Vector2.one * (152f * scale)' in hud
+    for width, height, side_insets, top_insets in (
+        (960, 540, 0, 0), (1280, 960, 0, 0), (1920, 1080, 96, 0),
+        (2400, 1080, 160, 24), (2560, 1440, 80, 32),
+    ):
+        scale = math.sqrt(width / 960.0 * height / 540.0)
+        sw, sh = (width - side_insets) / scale, (height - top_insets) / scale
+        actual_feeds = feeds
+        if adaptive is not None:
+            top = max(adaptive[0], sh * adaptive[1] + adaptive[2])
+            actual_feeds = [(feed_values[:2], (adaptive[3], -top - i * adaptive[4]), feed_values[2:4])
+                            for i in range(3)]
+        stick_scale = max(.5, min(3.0, width / 960.0, height / 540.0)) / scale
+        stick = ((100-76)*stick_scale, (102-76)*stick_scale,
+                 (100+76)*stick_scale, (102+76)*stick_scale)
+        blockers = [(name, bounds(rect, sw, sh)) for name, rect in controls + weapons]
+        blockers += [('HP', bounds(hp_rect, sw, sh)), ('Radar', bounds(radar_rect, sw, sh)),
+                     ('Joystick', stick), ('Aim/damage', (sw*.5-102, sh*.5-102, sw*.5+102, sh*.5+102))]
+        # Check the real compass rows, rather than a single large bounding
+        # box that includes empty top corners beside the central heading.
+        compass = [('Heading', (sw*.5-29, sh-25, sw*.5+29, sh-3)),
+                   ('Bearings', (sw*.5-193, sh-46, sw*.5+193, sh-26)),
+                   ('Zone/drop labels', (sw*.5-193, sh-76.5, sw*.5+193, sh-52))]
+        overlays = [('Nearby loot', bounds(hint, sw, sh)), ('Match state', bounds(status, sw, sh))]
+        overlays += [('Kill feed ' + str(i), bounds(rect, sw, sh)) for i, rect in enumerate(actual_feeds)]
+        for label, area in overlays:
+            assert 0 <= area[0] < area[2] <= sw and 0 <= area[1] < area[3] <= sh, (width, height, label, 'outside safe area')
+            for other, occupied in blockers + compass:
+                assert not overlaps(area, occupied), (width, height, label, other, area, occupied)
+        for i, (label, area) in enumerate(overlays):
+            for other, occupied in overlays[i+1:]:
+                assert not overlaps(area, occupied), (width, height, label, other)
+    print('PASS: actual loot/status/feed geometry clears compass, controls and aim in five safe-area viewports')
 
 
 def check() -> None:
@@ -202,6 +320,8 @@ def check() -> None:
     # singleton. A disable/re-enable cycle must restore it too, otherwise
     # touches on those controls leak into camera movement.
     weapon_hud = text("AarisWeaponHUD.cs")
+    check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud,
+                                     text("AarisOfflineBRDirector.cs"), hp_rect, radar_rect)
     weapon_enable = weapon_hud[weapon_hud.index("private void OnEnable()"):
                                weapon_hud.index("private void OnDisable()")]
     weapon_disable = weapon_hud[weapon_hud.index("private void OnDisable()"):]

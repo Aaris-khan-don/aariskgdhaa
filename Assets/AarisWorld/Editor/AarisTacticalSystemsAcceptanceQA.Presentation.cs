@@ -12,7 +12,9 @@ namespace Aaris.MapReview.Editor
 {
     public static partial class AarisTacticalSystemsAcceptanceQA
     {
-        private static bool PresentationOnly =>
+        // The runner sets this process environment before Editor startup.
+        // Native scene/domain reloads retain that same immutable run mode.
+        private static readonly bool PresentationOnly =
             Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_RENDERING") == "isolated";
         private static bool presentationBoarding, presentationFreefall, presentationCanopy;
         private static int presentationSupplyStage, presentationScheduleAttempts, presentationBlockedStage;
@@ -23,10 +25,22 @@ namespace Aaris.MapReview.Editor
 
         [Serializable] private sealed class PresentationPhoto
         {
-            public string file, sourceObject, sourceObject2, readback = "Actual Unity Camera.Render + ReadPixels";
+            public string file, sourceObject, sourceObject2, readback = "Actual Unity URP SingleCameraRequest + ReadPixels";
             public Vector3 cameraPosition, cameraTarget, sourcePosition;
             public int width = 1280, height = 720, cameraMask, nativeFrame, foregroundPixels, magentaPixels;
             public float distanceToBoundsCenter, unscaledSeconds;
+            public bool passed;
+            public string cameraType, rendererType, targetColorFormat, targetDepthFormat;
+            public int targetMsaaSamples;
+            public PresentationSourceRenderer[] sourceRenderers;
+        }
+        [Serializable] private sealed class PresentationSourceRenderer
+        {
+            public string name;
+            public int layer;
+            public bool enabled, forceRenderingOff;
+            public Vector3 boundsCenter, boundsSize;
+            public string[] materialShaders;
         }
         [Serializable] private sealed class PresentationPhotoReport
         {
@@ -52,13 +66,17 @@ namespace Aaris.MapReview.Editor
                 "ISOLATED_PRESENTATION_REQUIRES_ACTUAL_GRAPHICS");
             report.presentationOnly = true;
             report.renderingScope = "PRESENTATION_ONLY: real native 1280x720 GameView with original overlay HUDs; " +
-                "camera culling restricted to player layer8 and QA-owned tactical visual layer29. " +
+                "camera culling restricted to player layer8 and QA renderer-only visuals on verified unused TransparentFX layer1. " +
                 "World/terrain rasterization, camera shadows and postprocessing excluded. " +
                 "Separate headless evidence owns the 100-rival simulation/CPU measurements.";
             report.scope = "Short actual production scene/physics presentation run. Real plane/freefall/canopy/landing, " +
                 "tactical HUD events, preview geometry, normal scheduled airdrop movement and both production result screens. " +
                 "Fixture gun, native support floor and one blocked-placement collider are explicit QA setup. " +
-                "No source scene, camera asset, material asset, layer table or physics collision matrix is saved.";
+                "No source scene, camera asset, material asset, layer table or physics collision matrix is saved. " +
+                "Supply photo targets use explicit ARGB32 color, single-sample MSAA1 and HDRoff. " +
+                "After Editor exit, the runner separately reports any exact reviewed temporary QualitySettings normalization, " +
+                "retains its raw preimage/postimage/diff, and verifies exact original bytes restored in the disposable export. " +
+                "Raw source/settings immutability is never inferred from that restoration.";
             report.workload = "Presentation only; no profile warmup/sample phases, no frame-time/GC distributions. " +
                 "Runtime Error, Exception and Assert messages remain fatal. " +
                 "One production result-button restart is used to obtain the distinct elimination screen.";
@@ -260,18 +278,26 @@ namespace Aaris.MapReview.Editor
             var photoObject = new GameObject("QA temporary actual-supply photo camera", typeof(Camera), typeof(UniversalAdditionalCameraData));
             var photo = photoObject.GetComponent<Camera>();
             photo.enabled = false;
+            photo.allowHDR = false; photo.allowMSAA = false; photo.allowDynamicResolution = false;
+            photo.depthTextureMode = DepthTextureMode.None;
             photo.cullingMask = 1 << AarisNativePresentationIsolation.VisualLayer;
             photo.clearFlags = CameraClearFlags.SolidColor; photo.backgroundColor = new Color(.11f, .15f, .19f, 1f);
             photo.fieldOfView = 50f; photo.nearClipPlane = .1f; photo.farClipPlane = 2000f;
             float distance = fixedDistance > 0f ? fixedDistance : Mathf.Max(8f, bounds.extents.magnitude / Mathf.Sin(25f * Mathf.Deg2Rad) * 1.15f);
             photo.transform.position = bounds.center + new Vector3(.7f, .25f, -1f).normalized * distance;
             photo.transform.LookAt(bounds.center);
-            var texture = RenderTexture.GetTemporary(1280, 720, 24);
+            // Explicit color/depth target and the documented URP off-loop
+            // request keep this capture independent of GameView MSAA/HDR.
+            var descriptor = new RenderTextureDescriptor(1280, 720, RenderTextureFormat.ARGB32, 24)
+            { msaaSamples = 1, useMipMap = false, autoGenerateMips = false, useDynamicScale = false };
+            var texture = RenderTexture.GetTemporary(descriptor);
             RenderTexture previous = RenderTexture.active;
             var pixels = new Texture2D(1280, 720, TextureFormat.RGB24, false);
             var temporarilyHidden = new List<Renderer>();
             try
             {
+                Require(texture.graphicsFormat != UnityEngine.Experimental.Rendering.GraphicsFormat.None &&
+                    texture.antiAliasing == 1, "NATIVE_PHOTO_REQUIRES_SINGLE_SAMPLE_COLOR_TARGET");
                 // A photo's foreground check must refer to its actual supply
                 // object, not a nearby floor or other already admitted visual.
                 // Render synchronously, then restore all renderer states before
@@ -281,7 +307,10 @@ namespace Aaris.MapReview.Editor
                         !renderer.transform.IsChildOf(source.transform) &&
                         (other == null || !renderer.transform.IsChildOf(other.transform)))
                     { temporarilyHidden.Add(renderer); renderer.enabled = false; }
-                photo.targetTexture = texture; photo.Render(); RenderTexture.active = texture;
+                var request = new UniversalRenderPipeline.SingleCameraRequest { destination = texture };
+                Require(RenderPipeline.SupportsRenderRequest(photo, request), "NATIVE_URP_SINGLE_CAMERA_REQUEST_UNSUPPORTED");
+                RenderPipeline.SubmitRenderRequest(photo, request);
+                RenderTexture.active = texture;
                 pixels.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0, false); pixels.Apply(false);
                 Color32[] data = pixels.GetPixels32(); Color32 background = data[0];
                 int foreground = 0, magenta = 0;
@@ -291,8 +320,9 @@ namespace Aaris.MapReview.Editor
                     if (Mathf.Abs(color.r - background.r) + Mathf.Abs(color.g - background.g) + Mathf.Abs(color.b - background.b) > 24) foreground++;
                     if (color.r > 200 && color.b > 200 && color.g < 80) magenta++;
                 }
-                Require(foreground > (fixedDistance > 0f ? 32 : 100) && magenta < data.Length / 200,
-                    "NATIVE_SUPPLY_PHOTO_BLANK_OR_MAGENTA_" + name);
+                bool visible = foreground > (fixedDistance > 0f ? 32 : 100) && magenta < data.Length / 200;
+                // Preserve the actual pixels and diagnostic metadata before
+                // asserting. A failed native photo stays failed and reviewable.
                 byte[] png = pixels.EncodeToPNG(); Require(png.Length > 1024, "NATIVE_PNG_READBACK_EMPTY");
                 File.WriteAllBytes(path, png);
                 presentationPhotos.Add(new PresentationPhoto {
@@ -300,10 +330,16 @@ namespace Aaris.MapReview.Editor
                     sourcePosition = source.transform.position, cameraPosition = photo.transform.position,
                     cameraTarget = bounds.center, distanceToBoundsCenter = distance,
                     cameraMask = photo.cullingMask, nativeFrame = Time.frameCount,
-                    unscaledSeconds = Time.unscaledTime, foregroundPixels = foreground, magentaPixels = magenta
+                    unscaledSeconds = Time.unscaledTime, foregroundPixels = foreground, magentaPixels = magenta,
+                    passed = visible, cameraType = photo.cameraType.ToString(),
+                    rendererType = photo.GetComponent<UniversalAdditionalCameraData>().scriptableRenderer.GetType().FullName,
+                    targetColorFormat = texture.graphicsFormat.ToString(), targetDepthFormat = texture.depthStencilFormat.ToString(),
+                    targetMsaaSamples = texture.antiAliasing, sourceRenderers = DescribePhotoRenderers(source, other)
                 });
+                WritePresentationPhotos(visible ? "RUNNING" : "FAIL");
+                Require(visible, "NATIVE_SUPPLY_PHOTO_BLANK_OR_MAGENTA_" + name +
+                    " foreground=" + foreground + " magenta=" + magenta + " mask=" + photo.cullingMask);
                 report.screenshots.Add(name + ".png");
-                WritePresentationPhotos("RUNNING");
             }
             finally
             {
@@ -311,6 +347,29 @@ namespace Aaris.MapReview.Editor
                 photo.targetTexture = null; RenderTexture.active = previous;
                 Object.DestroyImmediate(pixels); RenderTexture.ReleaseTemporary(texture); Object.DestroyImmediate(photoObject);
             }
+        }
+
+        private static PresentationSourceRenderer[] DescribePhotoRenderers(GameObject source, GameObject other)
+        {
+            var entries = new List<PresentationSourceRenderer>();
+            foreach (GameObject root in new[] { source, other })
+            {
+                if (root == null) continue;
+                foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+                {
+                    Material[] materials = renderer.sharedMaterials;
+                    var shaders = new string[materials.Length];
+                    for (int i = 0; i < materials.Length; i++)
+                        shaders[i] = materials[i] != null && materials[i].shader != null
+                            ? materials[i].shader.name + " supported=" + materials[i].shader.isSupported : "missing";
+                    entries.Add(new PresentationSourceRenderer {
+                        name = renderer.name, layer = renderer.gameObject.layer, enabled = renderer.enabled,
+                        forceRenderingOff = renderer.forceRenderingOff, boundsCenter = renderer.bounds.center,
+                        boundsSize = renderer.bounds.size, materialShaders = shaders
+                    });
+                }
+            }
+            return entries.ToArray();
         }
 
         private static void WritePresentationPhotos(string result)
@@ -326,6 +385,7 @@ namespace Aaris.MapReview.Editor
         {
             if (!PresentationOnly) return;
             AarisNativePresentationIsolation.BeforeGameCameraRender -= RefreshPresentationVisuals;
+            CleanupPresentationDamageCapture();
             if (presentationBlock != null) { presentationBlock.SetActive(false); Object.Destroy(presentationBlock); presentationBlock = null; }
             if (presentationFloorPaint != null) { Object.Destroy(presentationFloorPaint); presentationFloorPaint = null; }
             WritePresentationPhotos(success ? "PASS" : "FAIL");

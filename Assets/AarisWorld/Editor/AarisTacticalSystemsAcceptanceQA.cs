@@ -693,9 +693,10 @@ namespace Aaris.MapReview.Editor
             Require(phase != 7 && phase != 8 && pendingScreenshot == null, "SCREENSHOT_MUST_REMAIN_OUTSIDE_PROFILE");
             pendingScreenshot = Path.Combine(folder, name + ".png");
             Require(!File.Exists(pendingScreenshot), "SCREENSHOT_OUTPUT_ALREADY_EXISTS");
-            Canvas.ForceUpdateCanvases();
             screenshotRequestedAt = Time.unscaledTime;
             screenshotRequestedFrame = Time.frameCount;
+            if (TrySchedulePresentationFrameCapture(name)) return;
+            Canvas.ForceUpdateCanvases();
             ScreenCapture.CaptureScreenshot(pendingScreenshot);
         }
 
@@ -717,6 +718,7 @@ namespace Aaris.MapReview.Editor
                     input.ReadByte() != 73 || input.ReadByte() != 69 || input.ReadByte() != 78 || input.ReadByte() != 68)
                     return false;
             }
+            VerifyPresentationFrameCapture(pendingScreenshot);
             report.screenshots.Add(Path.GetFileName(pendingScreenshot));
             Check(true, "Rendered UI capture completed outside measured profiling", Path.GetFileName(pendingScreenshot));
             pendingScreenshot = null;

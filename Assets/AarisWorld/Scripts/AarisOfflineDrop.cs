@@ -301,6 +301,16 @@ namespace Aaris.MapReview
                     plane.transform.position = aircraftPosition;
                     ApplyPlaneVisualInertia();
                 }
+                // Boarded telemetry shares the HUD's 0.15s cadence. Sample
+                // the existing support query from the tracked player, then
+                // restore the aircraft's six-metre vertical offset for ALT.
+                if (hud != null && hud.TelemetryDue &&
+                    TryGetDistanceToSupport(out float boardingHeight, 1600f))
+                {
+                    float aircraftHeight = boardingHeight + aircraftPosition.y - transform.position.y;
+                    float routeSpeed = Vector3.Distance(pathStart, pathEnd) / Mathf.Max(.01f, pathDuration);
+                    hud.SetTelemetry(Mathf.Max(0f, aircraftHeight), routeSpeed * 3.6f, phase);
+                }
                 if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.F)) OnAction();
                 if (flightProgress >= 0.95f) Eject();
             }
