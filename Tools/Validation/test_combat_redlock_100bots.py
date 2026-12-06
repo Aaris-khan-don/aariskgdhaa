@@ -294,7 +294,14 @@ class CombatEndToEndContract(unittest.TestCase):
         self.assertIn("attackerScanFrame == Time.frameCount", BOTS)
         self.assertIn("attackerOne = scanAttackerOne != null && scanAttackerOne.IsAlive", BOTS)
         self.assertIn("attackerTwo = scanAttackerTwo != null && scanAttackerTwo.IsAlive", BOTS)
-        self.assertIn("RefreshPlayerAttackers();\n            if (!spawnComplete", BOTS)
+        director_update = BOTS.split("private void Update()", 1)[1].split(
+            "private void Begin()", 1)[0]
+        # Both roster selection and lightweight pacing must run independently
+        # of the spawn-completion branch, in that order on every active frame.
+        self.assertLess(director_update.index("RefreshPlayerAttackers();"),
+                        director_update.index("TickMatchPacing(now);"))
+        self.assertLess(director_update.index("TickMatchPacing(now);"),
+                        director_update.index("if (!spawnComplete"))
         self.assertEqual((100 + 12 - 1) // 12, 9)
         self.assertIn("return bot == attackerOne || bot == attackerTwo;", BOTS)
         self.assertIn("(target != playerTarget || owner.MayAttackPlayer(this))", BOTS)

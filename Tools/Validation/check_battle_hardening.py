@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import random
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,7 +67,20 @@ def audit() -> None:
     assert damage.index("dead = true;") < damage.index(
         "HealthChanged?.Invoke(this);"
     ) < damage.index("Died?.Invoke(this);")
-    assert "Mathf.Min(helmetDurability, amount * helmetProtection)" in health
+    # Basic armor keeps its authored mitigation; supply armor upgrades both
+    # durability and protection. Neither tier may absorb beyond its remaining
+    # durability, and a generic zone/blast hit still bypasses the vest branch.
+    compact_health = re.sub(r"\s+", "", health)
+    assert "Mathf.Min(helmetDurability,amount*(supplyHelmet?Mathf.Max(.50f,helmetProtection):helmetProtection))" in compact_health
+    assert "directHit?Mathf.Min(vestDurability,amount*(supplyVest?.45f:.30f)):0f" in compact_health
+    assert "SupplyHelmetDurability=120f,SupplyVestDurability=150f" in compact_health
+    assert "maximumHelmetDurability=75f" in compact_health and "MaximumVestDurability=90f" in compact_health
+    assert "(!supplyHelmet||helmetDurability<=.01f)" in compact_health
+    assert "(!supplyVest||vestDurability<=.01f)" in compact_health
+    assert "publicboolCanEquipSupplyHelmet=>!dead&&" in compact_health
+    assert "publicboolCanEquipSupplyVest=>!dead&&" in compact_health
+    assert "helmetDurability=Mathf.Max(SupplyHelmetDurability,maximumHelmetDurability);" in compact_health
+    assert "vestDurability=SupplyVestDurability;" in compact_health
     collect = tactical.split("private bool CollectSupply(", 1)[1].split("private void StartHealing", 1)[0]
     assert "case AarisSupplyKind.Backpack:" in collect and "hasBackpack = true;" in collect and "medkits++;" in collect
     assert "case AarisSupplyKind.VestKit:" in collect and "return medicalHealth.TryEquipVest();" in collect and "return medicalHealth.TryEquipHelmet();" in collect

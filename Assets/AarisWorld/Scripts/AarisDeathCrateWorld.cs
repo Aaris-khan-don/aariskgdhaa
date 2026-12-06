@@ -177,7 +177,7 @@ namespace Aaris.MapReview
             Drop supply = FindSupply(id);
             if (supply == null || !supply.HasContent ||
                 (supply.position - rival.position).sqrMagnitude > PickupRadius * PickupRadius ||
-                !Reachable(rival.position, supply.position, rival)) return false;
+                !ReachableForActor(rival.position, supply.position, rival)) return false;
             if (supply.gun != null)
                 gun = new AarisWeaponState(supply.gun.Spec, supply.gun.Magazine,
                     supply.looseAmmo, 0f, 0f, false, supply.gun.SpreadSeed);
@@ -246,10 +246,15 @@ namespace Aaris.MapReview
             if (inReach != null && drop.gun != null &&
                 seeker.TryGetComponent(out AarisWeaponInventory inventory) &&
                 !inventory.CanPickupDeathCrateGun)
+            {
+                bool canReceiveArmor = seeker.TryGetComponent(out AarisOfflineHealth armorHealth) &&
+                    ((drop.supplyHelmet && armorHealth.CanEquipSupplyHelmet) ||
+                     (drop.supplyVest && armorHealth.CanEquipSupplyVest));
                 weapon = drop.looseAmmo > 0 &&
                     inventory.CanReceiveDeathCrateAmmo(drop.gun.Spec)
                     ? drop.gun.Spec.displayName + " AMMO" :
-                    drop.supplyHelmet || drop.supplyVest ? "LEVEL 3 ARMOR" : "MEDKIT";
+                    canReceiveArmor ? "LEVEL 3 ARMOR" : "MEDKIT";
+            }
             distance = Vector3.Distance(seeker.position, drop.position);
             return true;
         }
@@ -336,7 +341,11 @@ namespace Aaris.MapReview
 
         // Check line of sight only for crates within pickup reach. A nearby
         // box across a solid building wall must not be looted through it.
-        private bool Reachable(Vector3 from, Vector3 to, Transform seeker = null)
+        // Preserve the two-argument player contract used by native pickup QA.
+        // A distinct actor helper also avoids ambiguous reflection overloads.
+        private bool Reachable(Vector3 from, Vector3 to) => ReachableForActor(from, to, null);
+
+        private bool ReachableForActor(Vector3 from, Vector3 to, Transform seeker)
         {
             Transform actor = seeker != null ? seeker : player;
             // A standing-height eye ray previously cleared low cover even

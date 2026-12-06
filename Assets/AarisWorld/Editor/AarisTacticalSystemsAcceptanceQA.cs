@@ -38,7 +38,7 @@ namespace Aaris.MapReview.Editor
         private static readonly Object[] retiredObjects = new Object[8];
         private static Evidence report;
         private static string folder;
-        private static bool active, finishing, runtimeError, noticesBound;
+        private static bool active, finishing, runtimeError, noticesBound, editorSearchStartupDisabled;
         private static int phase, lastFrame = -1, initialFrame, frameCount, nativeTicksAtStart;
         private static int progressPhase = -1;
         private static string pendingScreenshot;
@@ -103,7 +103,10 @@ namespace Aaris.MapReview.Editor
                 "one audible synthetic event every 0.2 seconds keeps the pooled tactical HUD working. " +
                 "Active marker invocations are measured separately from their amortized per-frame cost. " +
                 "The automation restores observer health below 70%; fixtureHealthRestores exposes those ordinary API calls.";
-            public bool actualPlayMode, androidDeviceTested, androidPlayerBuilt;
+            public bool actualPlayMode, androidDeviceTested, androidPlayerBuilt, editorSearchStartupDisabled;
+            public string editorEnvironment = "Dedicated batch process only: Editor Search startup indexing disabled in memory; " +
+                "fixed 1280x720 GameView selected in memory. No EditorPrefs or Search/GameView settings are saved. " +
+                "All runtime Error, Exception and Assert messages remain fatal.";
             public int matchesObserved, completedRestarts, worldLoads, launchLoads, worldUnloads;
             public int spawnedRivals, aliveAtSampleStart, aliveAtSampleEnd, strategicOrders, peakPressureReservations;
             public int measuredFrames, actualPacingTicks, actualSoundTicks, supplyDescentFrames, fixtureHealthRestores;
@@ -116,6 +119,14 @@ namespace Aaris.MapReview.Editor
 
         static AarisTacticalSystemsAcceptanceQA()
         {
+            // Unity 6000.3 SearchInit schedules its startup indexer after
+            // InitializeOnLoad classes. Disable that existing Editor option
+            // only inside this explicitly requested native QA process. Its
+            // default-index lookup throws in an exported headless project;
+            // no gameplay exception is filtered or downgraded.
+            if (Application.isBatchMode && !string.IsNullOrEmpty(
+                Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_DIR")))
+                DisableEditorStartupIndexing();
             EditorApplication.update += Tick;
             Application.logMessageReceived += Log;
         }
@@ -125,6 +136,8 @@ namespace Aaris.MapReview.Editor
             Require(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode &&
                 !EditorApplication.isCompiling, "DEDICATED_IDLE_BATCH_EDITOR_REQUIRED");
             Require(Application.unityVersion == "6000.3.26f1", "EXACT_UNITY_VERSION_REQUIRED");
+            Require(editorSearchStartupDisabled, "DEDICATED_QA_EDITOR_ENVIRONMENT_NOT_CONFIGURED");
+            ConfigureLandscapeGameView();
             string requested = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_DIR");
             folder = Path.GetFullPath(string.IsNullOrWhiteSpace(requested) ? "/tmp/aaris-tactical-systems-qa" : requested);
             Require(folder.StartsWith("/tmp/", StringComparison.Ordinal), "OUTPUT_MUST_REMAIN_UNDER_TMP");
@@ -135,6 +148,61 @@ namespace Aaris.MapReview.Editor
             SessionState.SetBool(Key + ".finish", false);
             SessionState.SetInt(Key + ".exit", 1);
             SessionState.SetFloat(Key + ".deadline", (float)EditorApplication.timeSinceStartup + 1000f);
+        }
+
+        private static Type EditorType(string name)
+        {
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type type = assembly.GetType(name, false);
+                if (type != null) return type;
+            }
+            throw new TypeLoadException(name);
+        }
+
+        private static void DisableEditorStartupIndexing()
+        {
+            // API verified against the matching 6000.3 reference source:
+            // https://github.com/Unity-Technologies/UnityCsReference/blob/6000.3/Modules/QuickSearch/Editor/SearchInit.cs
+            // SearchSettings.Save is deliberately never called.
+            var settings = EditorType("UnityEditor.Search.SearchSettings");
+            var setting = settings.GetProperty("indexOnEditorStartup", Members);
+            Require(setting != null && setting.CanWrite, "EDITOR_SEARCH_STARTUP_SETTING_UNAVAILABLE");
+            setting.SetValue(null, false);
+            editorSearchStartupDisabled = !(bool)setting.GetValue(null);
+        }
+
+        private static void ConfigureLandscapeGameView()
+        {
+            // Fixed render resolution is distinct from Xvfb desktop dimensions.
+            // These Editor objects survive the one Play Mode domain reload;
+            // choosing an existing size prevents duplicate temporary entries.
+            Type sizesType = EditorType("UnityEditor.GameViewSizes");
+            var instance = sizesType.BaseType.GetProperty("instance", BindingFlags.Public | BindingFlags.Static);
+            Require(instance != null, "GAMEVIEW_SIZE_SINGLETON_UNAVAILABLE");
+            object sizes = instance.GetValue(null);
+            object group = sizesType.GetProperty("currentGroup", Members).GetValue(sizes);
+            int total = (int)Call(group, "GetTotalCount"), selected = -1;
+            for (int i = 0; i < total; i++)
+            {
+                object size = Call(group, "GetGameViewSize", i);
+                if ((int)Read(size, "width") == 1280 && (int)Read(size, "height") == 720 &&
+                    Read(size, "sizeType").ToString() == "FixedResolution") { selected = i; break; }
+            }
+            if (selected < 0)
+            {
+                Type sizeType = EditorType("UnityEditor.GameViewSize");
+                object kind = Enum.Parse(EditorType("UnityEditor.GameViewSizeType"), "FixedResolution");
+                object fixedSize = Activator.CreateInstance(sizeType, Members, null,
+                    new object[] { kind, 1280, 720, "Aaris native QA landscape" }, CultureInfo.InvariantCulture);
+                Call(group, "AddCustomSize", fixedSize);
+                selected = (int)Call(group, "GetTotalCount") - 1;
+            }
+            Type gameViewType = EditorType("UnityEditor.GameView");
+            EditorWindow view = EditorWindow.GetWindow(gameViewType, false, "Aaris native QA", false);
+            view.position = new Rect(0f, 0f, 1100f, 650f);
+            Call(view, "SizeSelectionCallback", selected, null);
+            view.Focus(); view.Repaint();
         }
 
         private static void Require(bool pass, string reason)
@@ -265,13 +333,14 @@ namespace Aaris.MapReview.Editor
             catch (Exception error)
             {
                 Exception cause = error.GetBaseException();
-                report.failureStack = cause.ToString();
+                if (string.IsNullOrEmpty(report.failureStack)) report.failureStack = cause.ToString();
                 Finish(false, cause.GetType().Name + ": " + cause.Message);
             }
         }
 
         private static void BeginRuntime()
         {
+            ConfigureLandscapeGameView();
             active = true;
             finishing = runtimeError = false;
             folder = SessionState.GetString(Key + ".folder", "");
@@ -280,7 +349,8 @@ namespace Aaris.MapReview.Editor
                 sourceCommit = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_COMMIT") ?? "unrecorded",
                 utcStarted = DateTime.UtcNow.ToString("O"), environment = SystemInfo.operatingSystem,
                 graphicsDevice = SystemInfo.graphicsDeviceName, graphicsAPI = SystemInfo.graphicsDeviceType.ToString(),
-                screenWidth = Screen.width, screenHeight = Screen.height };
+                screenWidth = Screen.width, screenHeight = Screen.height,
+                editorSearchStartupDisabled = editorSearchStartupDisabled };
             float requested;
             sampleSeconds = float.TryParse(Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_SAMPLE_SECONDS"),
                 NumberStyles.Float, CultureInfo.InvariantCulture, out requested) ? Mathf.Clamp(requested, 15f, 120f) : 45f;
@@ -320,6 +390,8 @@ namespace Aaris.MapReview.Editor
                 Require(Time.unscaledTime - phaseStarted < 80f, "WORLD_COMPONENT_BOOT_TIMEOUT");
                 return;
             }
+            Require(Screen.width == 1280 && Screen.height == 720, "NATIVE_GAMEVIEW_NOT_1280_BY_720");
+            report.screenWidth = Screen.width; report.screenHeight = Screen.height;
             report.matchesObserved++;
             Check(Object.FindObjectsByType<AarisOfflineBRDirector>(FindObjectsSortMode.None).Length == 1 &&
                 Object.FindObjectsByType<AarisTacticalAwareness>(FindObjectsSortMode.None).Length == 1 &&

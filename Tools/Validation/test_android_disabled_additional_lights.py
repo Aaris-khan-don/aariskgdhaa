@@ -65,7 +65,18 @@ class AndroidDisabledAdditionalLightsTests(unittest.TestCase):
         self.assertNotIn("Shader.Find(", GUN)
         self.assertNotIn("Shader.Find(", RIVAL)
         self.assertIn("AarisShaderCache.Find(", GUN)
-        self.assertIn("AarisShaderCache.Find(", RIVAL)
+        # The bot pool must reuse the player's cached glow material. Requiring
+        # another lookup here would reject the intended material-sharing path.
+        self.assertIn("glowMaterial = AarisEquippedGun.SharedGunfireGlowMaterial();", RIVAL)
+        self.assertIn("SharedGunfireGlowMaterial() => MuzzleFlashMaterial();", GUN)
+        factory = GUN.split("private static Material MuzzleFlashMaterial()", 1)[1].split(
+            "internal static Mesh SharedMuzzleFlameMesh()", 1)[0]
+        self.assertLess(factory.index("if (sharedMuzzleFlashMaterial != null)"),
+                        factory.index("Shader shader = AarisShaderCache.Find("))
+        self.assertIn("return sharedMuzzleFlashMaterial;", factory)
+        self.assertIn("sharedMuzzleFlashMaterial = material;", factory)
+        for renderer in ("slot.tracer", "slot.flash"):
+            self.assertIn(renderer + ".sharedMaterial = glowMaterial;", RIVAL)
 
 
 if __name__ == "__main__":

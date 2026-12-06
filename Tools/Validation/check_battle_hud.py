@@ -8,6 +8,7 @@ and that all new C# script GUIDs are checked in.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import struct
 import json
@@ -22,6 +23,29 @@ SCRIPTS = ROOT / "Assets/AarisWorld/Scripts"
 
 def text(name: str) -> str:
     return (SCRIPTS / name).read_text(encoding="utf-8")
+
+
+def anchored_rect(source: str, prefix: str, sized: bool = False):
+    """Read authored anchors/offsets; do not assume every control is right-anchored."""
+    number = r"(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f"
+    pair = r"new Vector2\(" + number + r",\s*" + number + r"\)"
+    expression = prefix + r"\s*" + pair + r",\s*" + pair
+    if sized:
+        expression += r",\s*" + number
+    match = re.search(expression, source)
+    assert match, "Missing authored HUD rectangle: " + prefix
+    values = tuple(map(float, match.groups()))
+    return values[:2], values[2:4], (values[4], values[4]) if sized else (78.0, 78.0)
+
+
+def bounds(rect, width: float, height: float):
+    anchor, offset, size = rect
+    x, y = anchor[0] * width + offset[0], anchor[1] * height + offset[1]
+    return x - size[0] / 2, y - size[1] / 2, x + size[0] / 2, y + size[1] / 2
+
+
+def overlaps(a, b):
+    return max(a[0], b[0]) < min(a[2], b[2]) and max(a[1], b[1]) < min(a[3], b[3])
 
 
 def check() -> None:
@@ -127,20 +151,49 @@ def check() -> None:
     # Tactical Canvas sorts above the core Fire Canvas. Its Medkit Image
     # must not raycast across Fire or Gloo, even in compressed aspect ratios.
     tactical = text("AarisOfflineTacticalHUD.cs")
-    fire = re.search(
-        r'Add\(Action\.Fire, new Vector2\(1f, ([0-9.]+)f\), new Vector2\((-?[0-9.]+)f, 0f\), ([0-9.]+)f\)',
-        hud)
-    medkit = re.search(
-        r'medicalText = CreateAction\("Medkit", new Vector2\(1f, ([0-9.]+)f\),\s*new Vector2\((-?[0-9.]+)f, 0f\)',
-        tactical)
-    gloo = re.search(
-        r'wallLabel = CreateAction\("Gloo Wall", new Vector2\(1f, ([0-9.]+)f\),\s*new Vector2\((-?[0-9.]+)f, 0f\)',
-        tactical)
-    assert fire and medkit and gloo
-    assert 0.05 < float(medkit.group(1)) < 0.94
-    assert abs(float(fire.group(2)) - float(medkit.group(2))) >= (
-        float(fire.group(3)) + 78.0) / 2
-    assert abs(float(gloo.group(2)) - float(medkit.group(2))) >= 78.0
+    fire = anchored_rect(hud, r'Add\(Action\.Fire,', sized=True)
+    sprint = anchored_rect(hud, r'Add\(Action\.Sprint,', sized=True)
+    medkit = anchored_rect(tactical, r'medicalText = CreateAction\("Medkit",')
+    gloo = anchored_rect(tactical, r'wallLabel = CreateAction\("Gloo Wall",')
+    helmet = anchored_rect(tactical, r'helmetText = CreateAction\("Helmet durability",')
+    awareness = text("AarisTacticalAwareness.cs")
+    feedback = text("AarisCombatFeedbackHUD.cs")
+    number = r'(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f'
+    pair = r'new Vector2\(' + number + r',\s*' + number + r'\)'
+    hp = re.search(r'"HP background",\s*' + pair + r',\s*' + pair + r',\s*' + pair, feedback)
+    assert hp
+    hp_values = tuple(map(float, hp.groups()))
+    hp_rect = hp_values[:2], hp_values[4:6], hp_values[2:4]
+    radar = re.search(r'radarRoot = Rect\(safeRoot, "Sound radar 120 metres",\s*' + pair +
+                      r',\s*' + pair + r',\s*' + pair, awareness)
+    assert radar
+    radar_values = tuple(map(float, radar.groups()))
+    radar_rect = radar_values[:2], radar_values[4:6], radar_values[2:4]
+    # Compass markers have labels beneath the strip. At any bearing their
+    # occupied envelope is 76.5 units below the safe top, not just the tick row.
+    assert 'new Vector2(0f, -14f)' in awareness
+    assert 'new Vector2(0f, -12f)' in awareness and 'new Vector2(46f, 15f)' in awareness
+    assert 'Mathf.Clamp(bearing, -89f, 89f) * 1.9f, -43f' in awareness
+    assert 'new Vector2(0f, -60f)' in awareness and 'new Vector2(88f, 14f)' in awareness
+    for width, height, side_insets, top_insets in (
+        (960, 540, 0, 0), (1280, 960, 0, 0), (1920, 1080, 96, 0),
+        (2400, 1080, 160, 24), (2560, 1440, 80, 32),
+    ):
+        scale = math.sqrt(width / 960.0 * height / 540.0)
+        safe_width, safe_height = (width - side_insets) / scale, (height - top_insets) / scale
+        touch = bounds(medkit, safe_width, safe_height)
+        for label, rect in (("Fire", fire), ("Gloo", gloo), ("Sprint", sprint), ("Helmet", helmet)):
+            assert not overlaps(touch, bounds(rect, safe_width, safe_height)), (width, height, "Medkit", label)
+        compass = safe_width * .5 - 190, safe_height - 76.5, safe_width * .5 + 190, safe_height - 3
+        radar_bounds = bounds(radar_rect, safe_width, safe_height)
+        radar_with_label = radar_bounds[0], min(radar_bounds[1], safe_height - 140), radar_bounds[2], radar_bounds[3]
+        health_bounds = bounds(hp_rect, safe_width, safe_height)
+        for label, area in (("HP", health_bounds), ("Medkit", touch),
+                            ("Helmet", bounds(helmet, safe_width, safe_height))):
+            assert not overlaps(area, compass), (width, height, label, "Compass")
+            assert not overlaps(area, radar_with_label), (width, height, label, "Sound radar")
+        assert not overlaps(touch, health_bounds), (width, height, "Medkit", "HP")
+        assert 0 <= touch[0] < touch[2] <= safe_width and 0 <= touch[1] < touch[3] <= safe_height
     assert "canvas.sortingOrder = 200;" in tactical
     assert "canvas.sortingOrder = 180;" in hud
 

@@ -316,7 +316,13 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertLess(death.index("owner.DropRivalLoot("),
                         death.index("Destroy(gameObject, 1.2f);"))
         self.assertIn("private const int MaxVisuals = 16;",CRATE)
-        self.assertIn("new List<Drop>(100);",CRATE)
+        # Keep 100 rival death receipts plus exactly two scheduled supplies.
+        # Logical capacity must not expand the existing 16 live crate visuals.
+        self.assertIn("private const int RecordCapacity = 102;", CRATE)
+        self.assertIn("new List<Drop>(RecordCapacity);", CRATE)
+        self.assertIn("new Stack<Drop>(RecordCapacity);", CRATE)
+        self.assertIn("for (int i = 0; i < RecordCapacity; i++) unusedDrops.Push(new Drop());", CRATE)
+        self.assertIn("private const int MaximumDrops = 2;", read("AarisTacticalAirdrop.cs"))
         self.assertIn("Time.time + 0.25f;",CRATE)
         self.assertIn("unusedVisuals.Pop() : CreateVisual();",CRATE)
         self.assertIn("Vertical loot marker",CRATE)
@@ -374,8 +380,12 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("playerCapsule = target != null", CRATE)
         self.assertIn("if (playerCapsule == null && player != null)", CRATE)
         self.assertIn("player.TryGetComponent(out playerCapsule);", CRATE)
-        self.assertIn("playerCapsule.center.y -", CRATE)
-        self.assertIn("playerCapsule.height * .65f", CRATE)
+        self.assertIn("CharacterController actorCapsule = playerCapsule;", CRATE)
+        self.assertIn("if (seeker != null) seeker.TryGetComponent(out actorCapsule);", CRATE)
+        self.assertIn("actorCapsule.center.y - actorCapsule.height * .5f", CRATE)
+        self.assertIn("actorCapsule.height * .65f", CRATE)
+        self.assertIn("Transform actor = seeker != null ? seeker : player;", CRATE)
+        self.assertIn("hit.transform.IsChildOf(actor)", CRATE)
         self.assertIn("Vector3 origin = from + Vector3.up * rayLift;", CRATE)
         # Midpoint of a real 0.58m wall: standing ray clears, while
         # crouch and prone rays hit. A return to standing must clear again.
@@ -411,9 +421,20 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("inventory.CanPickupDeathCrateGun;", CRATE)
         self.assertIn("bool takeGun = drop.gun != null && canTakeGun;", CRATE)
         self.assertIn("bool takeAmmo = drop.gun != null && drop.looseAmmo > 0 &&", CRATE)
-        self.assertIn("if (!takeGun && !takeAmmo && !takeMedkits) continue;", CRATE)
+        # A full gun/medical inventory may still legitimately upgrade armor;
+        # a crate lacking every receivable resource must still decline PICK.
+        self.assertIn("bool takeArmor = armorHealth != null &&", CRATE)
+        self.assertIn("drop.supplyHelmet && armorHealth.CanEquipSupplyHelmet", CRATE)
+        self.assertIn("drop.supplyVest && armorHealth.CanEquipSupplyVest", CRATE)
+        self.assertIn("if (!takeGun && !takeAmmo && !takeMedkits && !takeArmor) continue;", CRATE)
         self.assertIn("drop.gun != null && inventory.CanPickupDeathCrateGun", CRATE)
-        self.assertIn('drop.gun.Spec.displayName + " AMMO" : "MEDKIT"', CRATE)
+        hint = CRATE.split("internal static bool TryGetNearbyHint(", 1)[1].split(
+            "internal static bool TryLootNearest(", 1)[0]
+        self.assertIn('drop.gun.Spec.displayName + " AMMO" :', hint)
+        self.assertIn("bool canReceiveArmor = seeker.TryGetComponent(out AarisOfflineHealth armorHealth)", hint)
+        self.assertIn("drop.supplyHelmet && armorHealth.CanEquipSupplyHelmet", hint)
+        self.assertIn("drop.supplyVest && armorHealth.CanEquipSupplyVest", hint)
+        self.assertIn('canReceiveArmor ? "LEVEL 3 ARMOR" : "MEDKIT";', hint)
         self.assertIn("true, probe, true);", CRATE)
 
     def test_visual_budget_keeps_closest_crates_when_saturated(self):

@@ -39,7 +39,17 @@ class BenchmarkTerrainMetadata(unittest.TestCase):
         self.assertIn("CacheTerrainProbeMetadata();",AI)
         # Architectural support now owns movement. Follow its real call chain
         # to the SAME cached terrain accessor used by the benchmark's director.
-        self.assertIn("owner.TryVirtualSupportedMove(selfPosition, step, out Vector3 next)",REMOTE)
+        self.assertIn("bool clearStep = smoothVirtualMotion",REMOTE)
+        self.assertIn("owner.TryVirtualMotionPath(selfPosition, step, virtualMotionPath, out checkedPoints, out next)",REMOTE)
+        self.assertIn("owner.TryVirtualSupportedMove(selfPosition, step, out next)",REMOTE)
+        self.assertIn("if (!clearStep) continue;",REMOTE)
+        # Visible interpolation and hidden movement share the same support
+        # resolver, including its cached terrain and architectural checks.
+        supported=MOVE.split("internal bool TryVirtualMotionPath(",1)[0]
+        motion=MOVE.split("internal bool TryVirtualMotionPath(",1)[1].split(
+            "private bool ResolveVirtualSupportedMove(",1)[0]
+        self.assertIn("=> ResolveVirtualSupportedMove(from, displacement, out result, null, out _);",supported)
+        self.assertIn("=> ResolveVirtualSupportedMove(from, displacement, out result, points, out pointCount);",motion)
         self.assertIn("if (!TryVirtualGround(next.x, next.z, out float ground)) return false;",MOVE)
         self.assertIn("TryVirtualGround(desired.x, desired.z, out float ground)",MOVE)
         self.assertIn("nearbyColliders.TryResolveArchitecturalStep(current, desired, ground, out current)",MOVE)

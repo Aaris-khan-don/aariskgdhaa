@@ -14,9 +14,16 @@ assert "index >= previous.Length || index >= output.GetInputCount()" in visual
 assert "!layered.IsValid() || layered.GetInputCount() <= 1" in visual
 assert "!playable.IsValid() || clip == null" in visual
 
-assert "voices[selected] == null) return;" in audio
-assert "AudioSource candidateVoice = voices[candidate];" in audio
-assert "candidateVoice == null || candidateVoice.isPlaying" in audio
-assert "if (voice == null) return;" in audio
+# Null admission belongs to the shared selection policy, before either a free
+# slot or a stolen slot can be returned to an audio caller.
+busy = audio.split("private bool VoiceBusy(", 1)[1].split("private int SelectVoice(", 1)[0]
+select = audio.split("private int SelectVoice(", 1)[1].split("private void OneShot(", 1)[0]
+play = audio.split("private void OneShot(", 1)[1].split("private void UpdateLocalHeadroom(", 1)[0]
+assert busy.index("if (voice == null) return false;") < busy.index("voice.isPlaying")
+assert "voices[candidate] != null && !VoiceBusy(candidate, now)" in select
+assert "if (voices[candidate] == null || explosionVoice[candidate]) continue;" in select
+assert select.index("if (voices[candidate] == null") < select.index("selected = candidate;")
+assert play.index("if (selected < 0) return;") < play.index("AudioSource voice = voices[selected];")
+assert play.index("AudioSource voice = voices[selected];") < play.index("voice.isPlaying")
 
 print("runtime reload guard regression checks passed")

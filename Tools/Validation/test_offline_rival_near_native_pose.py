@@ -42,7 +42,7 @@ class NativeNearPose(unittest.TestCase):
             "UpdateAnimationBlend(wanted, dt)"):
             self.assertIn(needle,NEAR)
         self.assertLess(NEAR.index("Vector3 selfPosition = transform.position;"),
-                        NEAR.index("if (now >= nextThink)"))
+                        NEAR.index("if (simulationDue && now >= nextThink)"))
         self.assertLess(NEAR.index("Vector3 beforeMove = transform.position;"),
                         NEAR.index("capsule.Move(displacement +"))
         self.assertLess(NEAR.index("capsule.Move(displacement +"),

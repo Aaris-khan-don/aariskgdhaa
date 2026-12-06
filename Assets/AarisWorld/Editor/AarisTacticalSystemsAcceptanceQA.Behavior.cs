@@ -64,7 +64,10 @@ namespace Aaris.MapReview.Editor
                 AarisTacticalAwareness.ActiveDamageArcs >= 3,
                 "Zone damage uses an environmental ring without a false shooter direction");
             AarisTacticalAwareness.PublishSafeZone(here + Vector3.forward * 300f, 500f);
-            AarisTacticalAwareness.PublishAirdrop(here + Vector3.right * 150f, true);
+            Vector3 headingVector = motor.AimCamera.transform.forward;
+            float markerBearing = Mathf.Atan2(headingVector.x, headingVector.z) - 70f * Mathf.Deg2Rad;
+            AarisTacticalAwareness.PublishAirdrop(here +
+                new Vector3(Mathf.Sin(markerBearing), 0f, Mathf.Cos(markerBearing)) * 150f, true);
             phaseStarted = Time.time;
             initialFrame = Time.frameCount;
             phase = 5;
@@ -605,6 +608,23 @@ namespace Aaris.MapReview.Editor
             Check(!compass.Overlaps(medkit) && !compass.Overlaps(armor),
                 "Rendered compass retains clearance from medkit and armor controls",
                 Screen.width + "x" + Screen.height + "; eight-pixel expanded compass bounds");
+            var feedback = motor.GetComponent<AarisCombatFeedbackHUD>();
+            Require(feedback != null, "NATIVE_HP_HUD_MISSING");
+            Rect hp = default;
+            bool foundHp = false;
+            foreach (var candidate in ((Canvas)Read(feedback, "canvas")).GetComponentsInChildren<RectTransform>(true))
+                if (candidate.name == "HP background") { hp = ScreenBounds(candidate); foundHp = true; break; }
+            Require(foundHp, "NATIVE_HP_BACKGROUND_MISSING");
+            var compassRoot = (RectTransform)Read(awareness, "compassRoot");
+            bool leftMarkerObserved = false;
+            foreach (var label in compassRoot.GetComponentsInChildren<Text>(false))
+            {
+                Rect bounds = ScreenBounds(label.rectTransform);
+                Require(!bounds.Overlaps(hp), "COMPASS_LABEL_OVERLAPS_HP_" + label.name);
+                if (label.name == "DROP" && bounds.center.x < Screen.width * .45f) leftMarkerObserved = true;
+            }
+            Check(leftMarkerObserved, "Left-bearing supply marker label clears the actual HP panel",
+                "All currently visible compass label rectangles tested against native HP bounds");
         }
 
         private static void VerifyCanceledGrenadeReleases()

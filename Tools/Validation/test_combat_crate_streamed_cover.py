@@ -18,10 +18,17 @@ class PickupStreamedCoverContracts(unittest.TestCase):
         self.assertIn("internal AarisNearbyColliders CombatCover => nearbyColliders;", MOTOR)
 
     def test_exact_stance_eye_ray_shared_by_physx_and_disabled_cover(self):
-        reach = CRATE.split("private bool Reachable(Vector3 from, Vector3 to)", 1)[1].split(
+        # Keep the original unique two-argument method for native QA, with
+        # both player and rival collection delegated to the same actual ray.
+        self.assertIn("private bool Reachable(Vector3 from, Vector3 to) => ReachableForActor(from, to, null);", CRATE)
+        self.assertEqual(CRATE.count("private bool Reachable("), 1)
+        self.assertIn("!ReachableForActor(rival.position, supply.position, rival)", CRATE)
+        reach = CRATE.split("private bool ReachableForActor(", 1)[1].split(
             "private Drop Nearest(", 1)[0]
         for required in (
-            "playerCapsule.center.y", "playerCapsule.height * .65f",
+            "CharacterController actorCapsule = playerCapsule;",
+            "if (seeker != null) seeker.TryGetComponent(out actorCapsule);",
+            "actorCapsule.center.y", "actorCapsule.height * .65f",
             "Mathf.Clamp(footOffset +", "Vector3 origin = from + Vector3.up * rayLift",
             "Ray pickupRay = new Ray(origin, delta / distance)",
             "AarisPhysicsHitBuffer.Raycast(pickupRay,", "playerMotor.CombatCover",

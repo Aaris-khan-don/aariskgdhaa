@@ -21,7 +21,10 @@ class DormantFarProximityTests(unittest.TestCase):
     def test_no_nearby_throttle_and_no_ai_tick_suppression(self):
         self.assertIn("playerDistanceSqr >= FarVisualDistance * FarVisualDistance;", UPDATE)
         self.assertIn("nextDormantProximityProbe = nextCameraProbe;", UPDATE)
-        self.assertIn("if (farSimulation && now < nextFarSimulation && !justEnteredCamera &&", UPDATE)
+        self.assertIn("bool simulationDue = !farSimulation || now >= nextFarSimulation;", UPDATE)
+        self.assertIn("bool frameMotion = !farSimulation || cameraRelevant && (virtualBody", UPDATE)
+        self.assertIn("if (farSimulation && !frameMotion && now < nextFarSimulation && !justEnteredCamera &&", UPDATE)
+        self.assertIn("!crossedDetailedBand && !presentationRetryDue) return;", UPDATE)
         self.assertIn("TickVirtualCombat(now, dt, playerPosition);", UPDATE)
         # The throttle cannot return if the next scheduled AI tick is due.
         for due in (0.0, 0.35, 0.7, 1.05):

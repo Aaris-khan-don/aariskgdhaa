@@ -1174,7 +1174,7 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         weapons = (SCRIPTS / "AarisWeaponInventory.cs").read_text("utf-8")
         bindings = {
             "cover": re.search(r"Input\.GetKeyDown\(KeyCode\.(\w+)\)\) BeginAim", wall),
-            "frag": re.search(r"Input\.GetKeyDown\(KeyCode\.(\w+)\)\) ThrowFrag", tactical),
+            "frag": re.search(r"Input\.GetKeyDown\(KeyCode\.(\w+)\)\) SetGrenadeAim\(true\)", tactical),
             "aim": re.search(r"Input\.GetKeyDown\(KeyCode\.(\w+)\)\) ToggleAim", weapons),
             "drop": re.search(r"Input\.GetKeyDown\(KeyCode\.(\w+)\)\) DropCurrent", weapons),
         }
@@ -1184,6 +1184,19 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertEqual(keys, {"cover": "B", "frag": "Q", "aim": "V", "drop": "G"})
         self.assertEqual(len(set(keys.values())), len(keys))
         self.assertIn("Input.GetKeyUp(KeyCode.B)", wall)
+        self.assertIn("Input.GetKeyUp(KeyCode.Q)) CommitGrenadeAim();", tactical)
+        commit = tactical.split("internal void CommitGrenadeAim()", 1)[1].split(
+            "internal bool TryGetGrenadePreview", 1)[0]
+        self.assertLess(commit.index("if (!grenadeAimRequested) return;"), commit.index("ThrowFrag();"))
+        self.assertLess(commit.index("ThrowFrag();"), commit.index("SetGrenadeAim(false);"))
+        self.assertNotIn("onClick.AddListener(ThrowFrag)", tactical)
+        touch = tactical.split("internal sealed class AarisFragTouchPreview", 1)[1]
+        self.assertIn("owner.GrenadeAiming", touch)
+        self.assertIn("if (commit) owner.CommitGrenadeAim();", touch)
+        self.assertIn("RectangleContainsScreenPoint(", touch)
+        clear = touch.split("internal void Clear()", 1)[1].split("private void OnDisable", 1)[0]
+        self.assertIn("pointer = NoPointer;", clear)
+        self.assertIn("owner.SetGrenadeAim(false);", clear)
 
     def test_wall_touch_hold_recovers_after_vehicle_and_focus_change(self):
         tactical = (SCRIPTS / "AarisOfflineTacticalHUD.cs").read_text("utf-8")
