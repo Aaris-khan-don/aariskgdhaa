@@ -9,6 +9,8 @@ on:
       - 'Tools/Validation/test_pose_*.py'
       - 'Tools/Validation/audit_motion_matrix_bones.py'
       - 'Tools/Validation/test_motion_matrix_bone_audit.py'
+      - 'Tools/Validation/check_native_pose_frame_evidence.py'
+      - 'Tools/Validation/test_native_pose_frame_evidence.py'
       - '.github/workflows/aaris-stance-integration-source-qa.yml'
   workflow_dispatch:
 
@@ -28,6 +30,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Install the pinned native-image auditor dependency
+        run: python -m pip install --disable-pip-version-check 'Pillow==12.3.0'
       - name: Validate script source, authored foot contacts, and native QA binding
         run: |
           set -euo pipefail
@@ -38,9 +42,12 @@ jobs:
           python Tools/Validation/test_pose_capture_actor_lookup.py
           python Tools/Validation/test_pose_scene_binding_preflight.py
           python Tools/Validation/test_motion_matrix_bone_audit.py
+      - name: Test decoded-image rejection and acceptance contracts
+        run: python -B Tools/Validation/test_native_pose_frame_evidence.py
       - name: Reject whitespace or patch integration mistakes
         run: |
           git diff --check origin/main...HEAD
       - name: Explain what this check does not prove
         run: |
           echo 'Static source QA only: no Unity Play Mode, screenshots, native animation import, or Android FPS certification.'
+          echo 'Image-auditor unit tests use encoded fixtures; actual native pose images require their separate Unity capture and evidence audit.'

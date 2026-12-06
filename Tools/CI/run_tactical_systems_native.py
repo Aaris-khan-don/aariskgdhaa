@@ -111,7 +111,8 @@ def restore_reviewed_native_settings(project: Path, evidence: Path, before: dict
                  "new default fields/platform entry and antiAliasing0-to4 normalization were observed. "
                  "Raw postimage/diff retained; original committed bytes restore afterward. "
                  "Live repository settings and production pipeline assets are untouched. "
-                 "Photo targets explicitly use single-sample color rendering; GameView keeps its production pipeline.",
+                 "Photo targets match the observed production MSAA count and explicitly resolve into a separate "
+                 "single-sample color readback target; GameView keeps its production pipeline.",
         "evidenceDirectory": str(folder),
     }
     save(folder / "restoration.json", proof)
@@ -361,11 +362,25 @@ def check_presentation_report(folder: Path, report: dict, revision: str, started
             raise RuntimeError("presentation: camera photograph lacks valid native foreground/distance evidence")
         if item.get("cameraMask") != 2 or item.get("cameraType") != "Game" or not item.get("cameraEnabled") or \
                 not item.get("ownsTargetTexture") or item.get("targetColorFormat") != "R8G8B8A8_UNorm" or \
-                item.get("readbackFormat") != "RGBA32" or item.get("targetMsaaSamples") != 1 or \
+                item.get("readbackFormat") != "RGBA32" or item.get("targetMsaaSamples", 0) <= 1 or \
                 not 0 <= item.get("requestedFrame", -1) <= item.get("firstBeginFrame", -2) < item.get("nativeFrame", -3) or \
                 item.get("lastBeginFrame") != item.get("nativeFrame") or item.get("lastEndFrame") != item.get("nativeFrame") or \
                 item.get("completedNativeFrames", 0) < 2 or item.get("nativeFrame", -1) - item.get("readyFromFrame", -1) < 1:
             raise RuntimeError("presentation: photo lacks an owned explicit-color target and distinct ordinary native camera frames")
+        requested = item.get("requestedMsaaSamples", 0)
+        production_samples = item.get("productionCameraTargetMsaaSamples", 0) or item.get("productionPipelineMsaaSamples", 0)
+        if requested <= 1 or requested != production_samples or item.get("supportedMsaaSamples") != requested or \
+                item.get("targetMsaaSamples") != requested or item.get("productionPipelineMsaaSamples", 0) <= 1 or \
+                not item.get("productionCameraAllowsMsaa") or not item.get("productionRendererSupportsMsaa") or \
+                not item.get("photoCameraAllowsMsaa") or not item.get("rendererSupportsMsaa") or \
+                not item.get("productionPipeline") or not item.get("productionRendererType") or not item.get("activeBuildTarget"):
+            raise RuntimeError("presentation: photo MSAA was not observed supported and matched to the actual production camera/pipeline")
+        if not item.get("explicitResolveCompleted") or item.get("resolvedMsaaSamples") != 1 or \
+                item.get("resolvedColorFormat") != item.get("targetColorFormat") or \
+                item.get("targetBindTextureMs") or item.get("resolvedBindTextureMs") or \
+                not item.get("effectiveDepthPrimingObserved") or item.get("effectiveDepthPriming") or \
+                item.get("depthOnlyAttachmentWarnings", -1) != 0 or not item.get("rendererRenderingMode"):
+            raise RuntimeError("presentation: explicit color resolve or native MSAA/depth-attachment path was not verified")
         if item.get("anythingCompiling") or not item.get("allColorPassesCompiled") or item.get("colorPassCount", 0) <= 0 or \
                 item.get("activeSourceRenderers", 0) <= 0 or item.get("sourceRenderersInFrustum", 0) <= 0 or \
                 not item.get("sourceOnlyVisibilityRestored") or not item.get("resourcesDisposed") or item.get("failure") or \

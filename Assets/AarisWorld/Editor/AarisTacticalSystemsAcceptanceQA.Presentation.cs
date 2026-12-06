@@ -26,7 +26,7 @@ namespace Aaris.MapReview.Editor
         [Serializable] private sealed class PresentationPhoto
         {
             public string file, sourceObject, sourceObject2;
-            public string readback = "Enabled native camera, owned color target, ordinary endCameraRendering + ReadPixels";
+            public string readback = "Enabled native camera, production-matched MSAA color target, explicit same-format resolve, ordinary endCameraRendering + ReadPixels";
             public Vector3 cameraPosition, cameraTarget, sourcePosition;
             public int width = 1280, height = 720, cameraMask, nativeFrame, foregroundPixels, magentaPixels;
             public int requestedFrame, firstBeginFrame = -1, lastBeginFrame = -1, lastEndFrame = -1,
@@ -38,7 +38,14 @@ namespace Aaris.MapReview.Editor
                 anythingCompiling, sourceOnlyVisibilityRestored, resourcesDisposed;
             public string cameraType, rendererType, targetColorFormat, targetDepthFormat,
                 readbackFormat, failure, requestedUtc, completedUtc;
-            public int targetMsaaSamples;
+            public int targetMsaaSamples, requestedMsaaSamples, supportedMsaaSamples, productionPipelineMsaaSamples,
+                productionCameraTargetMsaaSamples, qualityAntiAliasing, resolvedMsaaSamples, depthOnlyAttachmentWarnings;
+            public bool productionCameraAllowsMsaa, photoCameraAllowsMsaa, rendererSupportsMsaa,
+                productionRendererSupportsMsaa,
+                targetBindTextureMs, resolvedBindTextureMs, explicitResolveCompleted,
+                effectiveDepthPrimingObserved, effectiveDepthPriming;
+            public string productionPipeline, productionRendererType, activeBuildTarget, resolvedColorFormat, resolvedDepthFormat,
+                rendererRenderingMode, lastDepthOnlyAttachmentWarning;
             public Rect cameraRect, pixelRect;
             public Matrix4x4 worldToCameraMatrix, projectionMatrix;
             public Color32 actualClearPixel;
@@ -57,7 +64,7 @@ namespace Aaris.MapReview.Editor
         {
             public GameObject source, other, cameraObject;
             public Camera camera;
-            public RenderTexture target;
+            public RenderTexture target, resolved;
             public PresentationPhoto evidence;
             public string path;
             public float fixedDistance;
@@ -99,7 +106,10 @@ namespace Aaris.MapReview.Editor
                 "tactical HUD events, preview geometry, normal scheduled airdrop movement and both production result screens. " +
                 "Fixture gun, native support floor and one blocked-placement collider are explicit QA setup. " +
                 "No source scene, camera asset, material asset, layer table or physics collision matrix is saved. " +
-                "Supply photo targets use explicit ARGB32 color, single-sample MSAA1 and HDRoff. " +
+                "Supply photo targets use explicit ARGB32 color, the observed production camera/pipeline MSAA count and HDRoff. " +
+                "A separate same-format single-sample target receives an explicit resolve before RGBA32 readback. " +
+                "Requested, supported and created samples plus the native renderer depth-priming state are recorded; " +
+                "this owned-target diagnostic is not a claim of full GameView or handset equivalence. " +
                 "After Editor exit, the runner separately reports any exact reviewed temporary QualitySettings normalization, " +
                 "retains its raw preimage/postimage/diff, and verifies exact original bytes restored in the disposable export. " +
                 "Raw source/settings immutability is never inferred from that restoration.";
@@ -325,17 +335,54 @@ namespace Aaris.MapReview.Editor
                 pending.cameraObject = new GameObject("QA temporary actual-supply photo camera", typeof(Camera), typeof(UniversalAdditionalCameraData));
                 Camera photo = pending.camera = pending.cameraObject.GetComponent<Camera>();
                 photo.enabled = false;
-                photo.allowHDR = false; photo.allowMSAA = false; photo.allowDynamicResolution = false;
+                photo.allowHDR = false; photo.allowDynamicResolution = false;
                 photo.depthTextureMode = DepthTextureMode.None;
                 photo.cullingMask = 1 << AarisNativePresentationIsolation.VisualLayer;
                 photo.clearFlags = CameraClearFlags.SolidColor; photo.backgroundColor = new Color(.11f, .15f, .19f, 1f);
                 photo.fieldOfView = 50f; photo.nearClipPlane = .1f; photo.farClipPlane = 2000f;
                 photo.aspect = 1280f / 720f; photo.rect = new Rect(0f, 0f, 1f, 1f); photo.depth = 100f;
+                var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+                Require(pipeline != null && motor != null && motor.AimCamera != null,
+                    "PHOTO_MSAA_DIAGNOSTIC_HAS_NO_ACTIVE_PRODUCTION_CAMERA_OR_PIPELINE");
+                var evidence = pending.evidence;
+                evidence.productionPipeline = pipeline.name;
+                evidence.activeBuildTarget = UnityEditor.EditorUserBuildSettings.activeBuildTarget.ToString();
+                evidence.productionPipelineMsaaSamples = pipeline.msaaSampleCount;
+                evidence.productionCameraAllowsMsaa = motor.AimCamera.allowMSAA;
+                evidence.productionCameraTargetMsaaSamples = motor.AimCamera.targetTexture != null
+                    ? motor.AimCamera.targetTexture.antiAliasing : 0;
+                evidence.qualityAntiAliasing = QualitySettings.antiAliasing;
+                var renderer = photo.GetComponent<UniversalAdditionalCameraData>().scriptableRenderer;
+                var productionData = motor.AimCamera.GetComponent<UniversalAdditionalCameraData>();
+                var productionRenderer = productionData != null ? productionData.scriptableRenderer : pipeline.scriptableRenderer;
+                evidence.productionRendererType = productionRenderer.GetType().FullName;
+                evidence.productionRendererSupportsMsaa = productionRenderer.supportedRenderingFeatures.msaa;
+                evidence.rendererSupportsMsaa = renderer.supportedRenderingFeatures.msaa;
+                evidence.requestedMsaaSamples = evidence.productionCameraAllowsMsaa && evidence.productionRendererSupportsMsaa &&
+                    evidence.productionPipelineMsaaSamples > 1 ? (evidence.productionCameraTargetMsaaSamples > 0
+                        ? evidence.productionCameraTargetMsaaSamples : evidence.productionPipelineMsaaSamples) : 1;
+                Require(evidence.requestedMsaaSamples > 1,
+                    "PHOTO_MSAA_DIAGNOSTIC_REQUIRES_OBSERVED_MULTISAMPLED_PRODUCTION_CAMERA");
+                Require(evidence.rendererSupportsMsaa, "PHOTO_RENDERER_DOES_NOT_SUPPORT_THE_PRODUCTION_MSAA_COUNT");
+                photo.allowMSAA = evidence.productionCameraAllowsMsaa;
                 var descriptor = new RenderTextureDescriptor(1280, 720, RenderTextureFormat.ARGB32, 24)
-                { msaaSamples = 1, useMipMap = false, autoGenerateMips = false, useDynamicScale = false };
+                { msaaSamples = evidence.requestedMsaaSamples, bindMS = false,
+                    useMipMap = false, autoGenerateMips = false, useDynamicScale = false };
+                evidence.supportedMsaaSamples = SystemInfo.GetRenderTextureSupportedMSAASampleCount(descriptor);
+                Require(evidence.supportedMsaaSamples == evidence.requestedMsaaSamples,
+                    "PHOTO_MSAA_DIAGNOSTIC_CANNOT_SILENTLY_USE_A_LOWER_SUPPORTED_SAMPLE_COUNT");
                 pending.target = RenderTexture.GetTemporary(descriptor);
+                evidence.targetMsaaSamples = pending.target.antiAliasing;
                 Require(pending.target.graphicsFormat == UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm &&
-                    pending.target.antiAliasing == 1, "NATIVE_PHOTO_REQUIRES_EXPLICIT_RGBA_SINGLE_SAMPLE_TARGET");
+                    pending.target.antiAliasing == evidence.requestedMsaaSamples,
+                    "NATIVE_PHOTO_REQUIRES_EXPLICIT_RGBA_PRODUCTION_MATCHED_MSAA_TARGET");
+                descriptor.msaaSamples = 1; descriptor.depthBufferBits = 0;
+                descriptor.depthStencilFormat = UnityEngine.Experimental.Rendering.GraphicsFormat.None;
+                pending.resolved = RenderTexture.GetTemporary(descriptor);
+                Require(pending.resolved.graphicsFormat == pending.target.graphicsFormat &&
+                    pending.resolved.antiAliasing == 1 && pending.resolved.width == pending.target.width &&
+                    pending.resolved.height == pending.target.height,
+                    "NATIVE_PHOTO_RESOLVE_REQUIRES_SAME_DIMENSIONS_FORMAT_AND_SINGLE_SAMPLE_DESTINATION");
                 photo.targetTexture = pending.target;
                 UpdatePresentationPhotoCamera(pending);
                 // A nonnull targetTexture makes resolveToScreen/rendersOverlayUI
@@ -345,6 +392,7 @@ namespace Aaris.MapReview.Editor
                 RenderPipelineManager.beginCameraRendering += BeginPresentationPhotoCamera;
                 RenderPipelineManager.endCameraRendering += EndPresentationPhotoCamera;
                 RenderPipelineManager.endContextRendering += EndPresentationPhotoContext;
+                Application.logMessageReceived += ObservePresentationPhotoLog;
                 photo.enabled = true;
             }
             catch (Exception error)
@@ -383,11 +431,41 @@ namespace Aaris.MapReview.Editor
             evidence.targetColorFormat = pending.target.graphicsFormat.ToString();
             evidence.targetDepthFormat = pending.target.depthStencilFormat.ToString();
             evidence.targetMsaaSamples = pending.target.antiAliasing;
+            evidence.targetBindTextureMs = pending.target.bindTextureMS;
+            evidence.resolvedColorFormat = pending.resolved.graphicsFormat.ToString();
+            evidence.resolvedDepthFormat = pending.resolved.depthStencilFormat.ToString();
+            evidence.resolvedMsaaSamples = pending.resolved.antiAliasing;
+            evidence.resolvedBindTextureMs = pending.resolved.bindTextureMS;
+            evidence.photoCameraAllowsMsaa = photo.allowMSAA;
             evidence.fieldOfView = photo.fieldOfView; evidence.aspect = photo.aspect;
             evidence.cameraRect = photo.rect; evidence.pixelRect = photo.pixelRect;
             evidence.worldToCameraMatrix = photo.worldToCameraMatrix; evidence.projectionMatrix = photo.projectionMatrix;
             evidence.cameraEnabled = photo.enabled; evidence.ownsTargetTexture = photo.targetTexture == pending.target;
             evidence.elapsedWallSeconds = UnityEditor.EditorApplication.timeSinceStartup - pending.started;
+        }
+
+        private static object ReadPhotoRendererMember(object target, string member)
+        {
+            // Read-only diagnostics for the exact installed URP. Walk declared
+            // members because an internal getter may live on a base class.
+            for (Type type = target.GetType(); type != null; type = type.BaseType)
+            {
+                var field = type.GetField(member, Members | System.Reflection.BindingFlags.DeclaredOnly);
+                if (field != null) return field.GetValue(target);
+                var property = type.GetProperty(member, Members | System.Reflection.BindingFlags.DeclaredOnly);
+                if (property != null) return property.GetValue(target);
+            }
+            throw new MissingMemberException(target.GetType().FullName, member);
+        }
+
+        private static void ObservePresentationPhotoLog(string message, string stack, LogType type)
+        {
+            var pending = pendingPresentationPhoto;
+            if (pending == null || !pending.borrowedVisibility ||
+                message.IndexOf("Attempting to render to a depth only surface with no dummy color attachment",
+                    StringComparison.Ordinal) < 0) return;
+            pending.evidence.depthOnlyAttachmentWarnings++;
+            pending.evidence.lastDepthOnlyAttachmentWarning = message + "\n" + stack;
         }
 
         private static void BeginPresentationPhotoCamera(ScriptableRenderContext context, Camera camera)
@@ -412,6 +490,11 @@ namespace Aaris.MapReview.Editor
             {
                 Require(!pending.borrowedVisibility, "PHOTO_VISIBILITY_WAS_NOT_RESTORED_AFTER_PRIOR_CAMERA");
                 Require(camera.enabled && camera.targetTexture == pending.target, "PHOTO_CAMERA_LOST_ITS_OWNED_TARGET");
+                var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+                Require(camera.allowMSAA && pipeline != null && pipeline.msaaSampleCount > 1 &&
+                    camera.GetComponent<UniversalAdditionalCameraData>().scriptableRenderer.supportedRenderingFeatures.msaa &&
+                    pending.target.antiAliasing == pending.evidence.requestedMsaaSamples,
+                    "PHOTO_NATIVE_MSAA_ELIGIBILITY_CHANGED_BEFORE_RENDER");
                 UpdatePresentationPhotoCamera(pending);
                 ObservePresentationPhotoCamera(pending);
                 var evidence = pending.evidence;
@@ -447,6 +530,10 @@ namespace Aaris.MapReview.Editor
                 Require(pending.borrowedVisibility && evidence.lastBeginFrame == Time.frameCount,
                     "PHOTO_END_HAS_NO_MATCHING_ORDINARY_NATIVE_BEGIN");
                 evidence.lastEndFrame = Time.frameCount;
+                var nativeRenderer = camera.GetComponent<UniversalAdditionalCameraData>().scriptableRenderer;
+                evidence.effectiveDepthPriming = (bool)ReadPhotoRendererMember(nativeRenderer, "useDepthPriming");
+                evidence.effectiveDepthPrimingObserved = true;
+                evidence.rendererRenderingMode = ReadPhotoRendererMember(nativeRenderer, "renderingModeActual").ToString();
                 if (pending.lastCountedEndFrame != Time.frameCount)
                 {
                     pending.lastCountedEndFrame = Time.frameCount;
@@ -519,14 +606,22 @@ namespace Aaris.MapReview.Editor
         private static void ReadPresentationPhotoTarget(PendingPresentationPhoto pending)
         {
             Camera photo = pending.camera;
-            RenderTexture texture = pending.target, previous = RenderTexture.active;
+            RenderTexture texture = pending.target, resolved = pending.resolved, previous = RenderTexture.active;
             var pixels = new Texture2D(1280, 720, TextureFormat.RGBA32, false, true);
             try
             {
                 Require(photo.targetTexture == texture && texture.IsCreated(), "NATIVE_PHOTO_COLOR_TARGET_NOT_CREATED");
-                RenderTexture.active = texture;
+                Require(resolved != null && resolved.IsCreated() && resolved.antiAliasing == 1 &&
+                    resolved.graphicsFormat == texture.graphicsFormat && resolved.width == texture.width &&
+                    resolved.height == texture.height, "NATIVE_PHOTO_RESOLVE_TARGET_NOT_VALID");
+                // The owned camera uses the actual active production sample
+                // count. Resolve only its completed native frame; the readback
+                // target is a distinct same-format, same-size single sample.
+                texture.ResolveAntiAliasedSurface(resolved);
+                pending.evidence.explicitResolveCompleted = true;
+                RenderTexture.active = resolved;
                 // Unity6000.3 documents endCameraRendering for URP ReadPixels.
-                // This target is explicitly owned, RGBA and single-sample;
+                // This resolved target is explicitly owned, RGBA and single-sample;
                 // no GameView/backbuffer or asynchronous screenshot inference.
                 pixels.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0, false); pixels.Apply(false);
                 Color32[] data = pixels.GetPixels32(); Color32 background = data[0];
@@ -545,7 +640,9 @@ namespace Aaris.MapReview.Editor
                 evidence.cameraPosition = photo.transform.position;
                 evidence.cameraMask = photo.cullingMask; evidence.nativeFrame = Time.frameCount;
                 evidence.unscaledSeconds = Time.unscaledTime; evidence.foregroundPixels = foreground; evidence.magentaPixels = magenta;
-                evidence.passed = visible; evidence.cameraType = photo.cameraType.ToString();
+                bool resolvedPathValid = evidence.effectiveDepthPrimingObserved && !evidence.effectiveDepthPriming &&
+                    evidence.depthOnlyAttachmentWarnings == 0 && evidence.explicitResolveCompleted;
+                evidence.passed = visible && resolvedPathValid; evidence.cameraType = photo.cameraType.ToString();
                 evidence.rendererType = photo.GetComponent<UniversalAdditionalCameraData>().scriptableRenderer.GetType().FullName;
                 evidence.targetColorFormat = texture.graphicsFormat.ToString(); evidence.targetDepthFormat = texture.depthStencilFormat.ToString();
                 evidence.targetMsaaSamples = texture.antiAliasing; evidence.actualClearPixel = background;
@@ -557,9 +654,10 @@ namespace Aaris.MapReview.Editor
                 evidence.elapsedWallSeconds = UnityEditor.EditorApplication.timeSinceStartup - pending.started;
                 presentationPhotos.Add(evidence);
                 // Actual pixels/metadata survive a failed foreground assertion.
-                WritePresentationPhotos(visible ? "RUNNING" : "FAIL");
+                WritePresentationPhotos(evidence.passed ? "RUNNING" : "FAIL");
                 Require(visible, "NATIVE_SUPPLY_PHOTO_BLANK_OR_MAGENTA_" + evidence.file +
                     " foreground=" + foreground + " magenta=" + magenta + " mask=" + photo.cullingMask);
+                Require(resolvedPathValid, "NATIVE_SUPPLY_PHOTO_MSAA_PATH_OR_DEPTH_ATTACHMENT_DIAGNOSTIC_FAILED_" + evidence.file);
                 report.screenshots.Add(evidence.file);
             }
             finally
@@ -598,14 +696,17 @@ namespace Aaris.MapReview.Editor
             RenderPipelineManager.beginCameraRendering -= BeginPresentationPhotoCamera;
             RenderPipelineManager.endCameraRendering -= EndPresentationPhotoCamera;
             RenderPipelineManager.endContextRendering -= EndPresentationPhotoContext;
+            Application.logMessageReceived -= ObservePresentationPhotoLog;
             if (pending == null) return;
             try
             {
                 RestorePresentationPhotoVisibility(pending);
                 if (pending.camera != null) { pending.camera.enabled = false; pending.camera.targetTexture = null; }
                 if (pending.target != null) { RenderTexture.ReleaseTemporary(pending.target); pending.target = null; }
+                if (pending.resolved != null) { RenderTexture.ReleaseTemporary(pending.resolved); pending.resolved = null; }
                 if (pending.cameraObject != null) { Object.DestroyImmediate(pending.cameraObject); pending.cameraObject = null; }
-                pending.evidence.resourcesDisposed = pending.target == null && pending.cameraObject == null && !pending.borrowedVisibility;
+                pending.evidence.resourcesDisposed = pending.target == null && pending.resolved == null &&
+                    pending.cameraObject == null && !pending.borrowedVisibility;
             }
             finally { pendingPresentationPhoto = null; }
         }

@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Synthetic fixtures test the auditor; production evidence comes from Unity."""
 import importlib.util
+import io
+import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
+from PIL import Image, ImageDraw
 
 SOURCE = Path(__file__).with_name("check_native_pose_frame_evidence.py")
 spec = importlib.util.spec_from_file_location("native_pose_evidence", SOURCE)
@@ -58,15 +62,37 @@ def report_lines():
     return data
 
 
+
+def encoded_unit_image(index=0, size=(640, 720), clear=False, magenta=False):
+    """Small generated *unit-test fixtures*, never native Unity evidence."""
+    with Image.new("RGB", size, (28, 38, 48)) as image:
+        if not clear:
+            draw = ImageDraw.Draw(image)
+            colors = ((185, 95, 55), (45, 175, 105), (75, 110, 215), (210, 175, 65))
+            color = (255, 0, 255) if magenta else colors[index % 4]
+            draw.rectangle((size[0] // 4, size[1] // 5,
+                            size[0] * 3 // 4, size[1] * 4 // 5), fill=color)
+            draw.rectangle((size[0] // 4 + index % 4 * 35, size[1] // 3,
+                            size[0] // 4 + index % 4 * 35 + 25, size[1] * 3 // 4),
+                           fill=(235, 230, 215))
+        output = io.BytesIO()
+        image.save(output, format="JPEG", quality=82)
+        return output.getvalue()
+
+
 class NativePoseEvidenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.encoded_fixtures = [encoded_unit_image(i) for i in range(4)]
+
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="aaris_native_pose_fixture_")
+        self.temp = tempfile.TemporaryDirectory(prefix="aaris_native_pose_fixture_", dir="/tmp")
         self.directory = Path(self.temp.name)
         self.lines = report_lines()
         for name, count in COUNTS.items():
             for i in range(count):
                 (self.directory / "{}_f{}.jpg".format(name, i)).write_bytes(
-                    b"\xff\xd8\xff" + b"\x01" * 4096 + b"\xff\xd9")
+                    self.encoded_fixtures[i % 4])
         self.write_report()
 
     def tearDown(self):
@@ -89,6 +115,53 @@ class NativePoseEvidenceTests(unittest.TestCase):
         self.assertEqual(len(result["bounds_not_clipping_proof"]), 2)
         self.assertEqual(result["stances"]["Prone"]["feet_clearance_metres"],
                          [0.088, 0.093])
+
+
+    def test_missing_pillow_is_an_actionable_failure(self):
+        with mock.patch.dict(sys.modules, {"PIL": None}):
+            self.check_rejected("Pillow is required to decode native pose evidence")
+
+    def test_decodable_clear_frame_is_rejected(self):
+        (self.directory / "01_Standing_f0.jpg").write_bytes(encoded_unit_image(clear=True))
+        self.check_rejected("no meaningful rendered foreground")
+
+    def test_jpeg_envelope_without_encoded_pixels_is_rejected(self):
+        (self.directory / "01_Standing_f0.jpg").write_bytes(
+            b"\xff\xd8\xff" + b"\x01" * 4096 + b"\xff\xd9")
+        self.check_rejected("cannot be decoded")
+
+    def test_wrong_decoded_dimensions_are_rejected(self):
+        (self.directory / "01_Standing_f0.jpg").write_bytes(encoded_unit_image(size=(720, 640)))
+        self.check_rejected("dimensions must be 640x720")
+
+    def test_shader_error_magenta_is_rejected(self):
+        (self.directory / "01_Standing_f0.jpg").write_bytes(encoded_unit_image(magenta=True))
+        self.check_rejected("shader-error magenta")
+
+    def test_reused_nonblank_orbit_pixels_with_different_metadata_are_rejected(self):
+        payload = self.encoded_fixtures[0]
+        for i in range(4):
+            comment = ("unit-only metadata %d" % i).encode("ascii")
+            encoded = payload[:2] + b"\xff\xfe" + (len(comment) + 2).to_bytes(2, "big") + comment + payload[2:]
+            (self.directory / "01_Standing_f{}.jpg".format(i)).write_bytes(encoded)
+        self.check_rejected("Repeated decoded image")
+
+    def test_small_pixel_stamp_cannot_fake_orbit_diversity(self):
+        with Image.open(io.BytesIO(self.encoded_fixtures[0])) as decoded:
+            image = decoded.convert("RGB")
+        try:
+            ImageDraw.Draw(image).rectangle((8, 8, 31, 31), fill=(225, 220, 210))
+            image.save(self.directory / "01_Standing_f1.jpg", format="JPEG", quality=82)
+        finally:
+            image.close()
+        self.check_rejected("do not meaningfully differ")
+
+    def test_legitimate_cross_stage_standing_duplicate_is_allowed(self):
+        payload = (self.directory / "01_Standing_f0.jpg").read_bytes()
+        (self.directory / "04_Walk_f0.jpg").write_bytes(payload)
+        result = audit_module.audit_capture(self.directory)
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(len(result["image_pixels"]["four_angle_diversity"]), 3)
 
     def test_missing_jpeg_is_rejected(self):
         (self.directory / "03_Prone_f3.jpg").unlink()
