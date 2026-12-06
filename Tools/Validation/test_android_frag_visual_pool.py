@@ -79,7 +79,8 @@ class AndroidFragVisualPool(unittest.TestCase):
     def test_explosion_authority_and_geometry_unchanged(self):
         for clause in (
             "SphereCollider>();",
-            "sphere.radius = 0.13f;",
+            "public const float PhysicalRadius = .13f;",
+            "sphere.radius = PhysicalRadius;",
             "rigidbody.mass = 0.38f;",
             "rigidbody.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;",
             "Physics.OverlapSphereNonAlloc(blast, blastRadius,",
@@ -89,6 +90,11 @@ class AndroidFragVisualPool(unittest.TestCase):
             "AarisFoliageReactions.NotifyExplosion(blast, foliageRadius);",
         ):
             self.assertIn(clause, FRAG)
+        # Physics and the zero-allocation preview share the exact shell size;
+        # the incoming hit cue must retain the explosion origin, not the thrower.
+        preview = (ROOT / "Assets/AarisWorld/Scripts/AarisGrenadeTrajectory.cs").read_text()
+        self.assertIn("AarisOfflineFragGrenade.PhysicalRadius", preview)
+        self.assertIn("ApplyExplosionDamage(entry.Value.amount, owner, blast)", FRAG)
         foliage = ((ROOT / "Assets/AarisWorld/Scripts") / "AarisFoliageReactions.cs").read_text()
         notify = foliage.split("internal static void NotifyExplosion(", 1)[1].split(
             "\n        }", 1)[0]

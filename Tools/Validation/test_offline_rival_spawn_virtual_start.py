@@ -7,14 +7,24 @@ SOURCE=(Path(__file__).resolve().parents[2]/"Assets/AarisWorld/Scripts/AarisOffl
 
 class SpawnVirtualStart(unittest.TestCase):
     def test_first_frame_distant_capsules_are_disabled(self):
-        init=SOURCE.split("internal void Initialize(AarisOfflineBRDirector",1)[1].split("private void BuildVisual()",1)[0]
+        init=SOURCE.split("internal void Initialize(AarisOfflineBRDirector",1)[1].split("private CharacterController EnsurePhysicalReceiver()",1)[0]
         self.assertIn("if (spawnDistanceSqr >= DetailedDistance * DetailedDistance ||",init)
         self.assertIn("!spawnCameraRelevant))",init)
         self.assertIn("virtualBody = true;",init)
-        self.assertIn("capsule.enabled = false;",init)
-        self.assertLess(init.index("capsule.enabled = false;"),init.index("BuildVisual();"))
+        self.assertIn("SetNativeReceiverEnabled(false);",init)
+        self.assertLess(init.index("SetNativeReceiverEnabled(false);"),init.index("BuildVisual();"))
+        self.assertNotIn("AddComponent<CharacterController>()",init)
+        disable=SOURCE.split("private void SetNativeReceiverEnabled(bool value)",1)[1].split(
+            "private void RetireUnusedPhysicalReceiver(",1)[0].split(
+            "if (capsule == null) return;",1)[0]
+        self.assertIn("if (!value)",disable)
+        self.assertIn("if (hitReceiver != null) hitReceiver.SetActive(false);",disable)
+        self.assertIn("if (capsule != null && capsule.enabled) capsule.enabled = false;",disable)
+        self.assertLess(disable.index("hitReceiver.SetActive(false);"),
+                        disable.index("capsule.enabled = false;"))
+        self.assertIn("return;",disable)
     def test_midrange_behind_camera_does_not_import_rig(self):
-        init=SOURCE.split("internal void Initialize(AarisOfflineBRDirector",1)[1].split("private void BuildVisual()",1)[0]
+        init=SOURCE.split("internal void Initialize(AarisOfflineBRDirector",1)[1].split("private CharacterController EnsurePhysicalReceiver()",1)[0]
         self.assertIn("if (spawnDistanceSqr < 55f * 55f ||",init)
         self.assertIn("(spawnDistanceSqr < 100f * 100f &&",init)
         self.assertIn("owner.IsDistantRivalOnScreen(transform.position)",init)

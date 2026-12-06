@@ -174,7 +174,9 @@ namespace Aaris.MapReview.Editor
 
                 detail = "healing=" + Get<bool>(hud, "healing") + " medkits=" + Get<int>(hud, "medkits") +
                     " health=" + health.CurrentHealth + " grenades=" + Get<int>(hud, "fragGrenades") +
-                    " wallAim=" + wall.Aiming;
+                    " wallAim=" + wall.Aiming + " backpack=" + Get<bool>(hud, "hasBackpack") +
+                    " kitCapacity=" + typeof(AarisOfflineTacticalHUD).GetProperty("MedkitCapacity", Private).GetValue(hud) +
+                    " vest=" + health.VestDurability + " helmet=" + health.HelmetDurability;
                 return passed;
             }
             finally
@@ -280,15 +282,29 @@ namespace Aaris.MapReview.Editor
                     item.GetComponent<MeshRenderer>().sharedMaterial == null ||
                     item.GetComponentsInChildren<Collider>().Length > 0)
                     return false;
+                float helmetBefore = health.HelmetDurability, vestBefore = health.VestDurability;
                 if (!(bool)canReceive.Invoke(hud, args) || !(bool)collect.Invoke(hud, args))
                     return false;
                 switch (name)
                 {
                     case "Backpack":
-                        return Get<int>(hud, "medkits") == 5 && !(bool)canReceive.Invoke(hud, args);
+                        // A backpack expands storage; it never creates healing items.
+                        int capacity = (int)type.GetProperty("MedkitCapacity", Private).GetValue(hud);
+                        int authoredCapacity = Get<int>(hud, "maxMedkits");
+                        if (!Get<bool>(hud, "hasBackpack") || capacity != authoredCapacity + 3 ||
+                            Get<int>(hud, "medkits") != 4 || (bool)canReceive.Invoke(hud, args)) return false;
+                        // Use the real capped transfer boundary and retain the exact
+                        // received quantity so a capacity increase cannot hide item minting.
+                        MethodInfo transfer = type.GetMethod("AddDeathCrateMedkits", Private);
+                        int received = (int)transfer.Invoke(hud, new object[] { capacity + 10 });
+                        return received == capacity - 4 && Get<int>(hud, "medkits") == capacity &&
+                            (int)transfer.Invoke(hud, new object[] { 1 }) == 0 &&
+                            (int)transfer.Invoke(hud, new object[] { -1 }) == 0 &&
+                            Get<int>(hud, "medkits") == capacity && !(bool)canReceive.Invoke(hud, args);
                     case "VestKit":
-                        return Get<int>(hud, "medkits") == 1 && health.HelmetDurability > 0f &&
-                            !(bool)collect.Invoke(hud, args);
+                        return Get<int>(hud, "medkits") == 1 && health.VestDurability > vestBefore &&
+                            Mathf.Approximately(health.HelmetDurability, helmetBefore) &&
+                            !(bool)canReceive.Invoke(hud, args) && !(bool)collect.Invoke(hud, args);
                     case "GlooCanister":
                         return wall.Count == 15 && !(bool)canReceive.Invoke(hud, args);
                     default:

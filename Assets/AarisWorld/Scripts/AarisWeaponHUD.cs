@@ -244,10 +244,12 @@ namespace Aaris.MapReview
                 typeof(RectTransform), typeof(Text));
             hint.transform.SetParent(safeRoot, false);
             var rect = hint.GetComponent<RectTransform>();
-            rect.anchorMin = rect.anchorMax = new Vector2(.5f, 1f);
-            rect.pivot = new Vector2(.5f, 1f);
-            rect.anchoredPosition = new Vector2(0f, -18f);
-            rect.sizeDelta = new Vector2(320f, 30f);
+            // The top band belongs to bearings and match state. Keep loot
+            // discovery in the bottom safe-area gap between the two thumbs.
+            rect.anchorMin = rect.anchorMax = new Vector2(.5f, 0f);
+            rect.pivot = new Vector2(.5f, 0f);
+            rect.anchoredPosition = new Vector2(0f, 16f);
+            rect.sizeDelta = new Vector2(420f, 30f);
             nearbyGunHint = hint.GetComponent<Text>();
             nearbyGunHint.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             nearbyGunHint.alignment = TextAnchor.MiddleCenter;

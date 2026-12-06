@@ -331,6 +331,8 @@ def run():
     assert loot["schema"] == 1 and loot["sizeMetres"] == 2000
     source = json.loads((ROOT / "Docs/MAP_LAYOUT.json").read_text())
     origins = {x["name"] for x in source["buildings"]}
+    authored_homes = json.loads((ROOT / "Assets/AarisWorld/Generated/BattleRoyaleHomes/AuthoringManifest.json").read_text())
+    origins.update(home["name"] for home in authored_homes["houses"])
     assert any(x["kind"] == "indoor" for x in loot["candidates"])
     assert any(x["kind"] == "open" for x in loot["candidates"])
     assert all(x["origin"] in origins if x["kind"] == "indoor" else x["origin"] == "grid"

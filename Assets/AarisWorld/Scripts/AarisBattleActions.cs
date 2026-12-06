@@ -173,6 +173,11 @@ namespace Aaris.MapReview
             // Updates on 10-20 FPS phones. Fire immediately on the new press:
             // otherwise a quick tap is discarded before Update can see it.
             bool newPress = held && !fireHeld;
+            if (newPress)
+            {
+                var tactical = GetComponent<AarisOfflineTacticalHUD>();
+                if (tactical != null) tactical.CancelForWeaponAction();
+            }
             fireHeld = held;
             // A released semi-auto press retains its brief buffer until it
             // fires or expires; automatic fire stops immediately on release.
@@ -692,6 +697,11 @@ namespace Aaris.MapReview
             }
             return true;
         }
+
+        // Releasing the trigger retains a short semi-auto tap buffer. A tactical
+        // handoff transfers attack authority and must also cancel that tap and
+        // any pending punch, while preserving attack and weapon cooldowns.
+        public void InterruptForTacticalAction() => CancelPendingCombatInput();
 
         private void CancelPendingCombatInput()
         {

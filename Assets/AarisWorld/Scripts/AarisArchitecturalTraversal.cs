@@ -60,6 +60,37 @@ namespace Aaris.MapReview
         public int VaultLinkCount => vaultLinks != null ? vaultLinks.Length : 0;
         internal bool IsPrepared => worldPoints != null;
 
+        // Read only the existing ground doorway route. This does not prepare,
+        // reserve or change any navigation/interaction route. The caller still
+        // resolves actual nearby floor, ceiling and clearance before spawning loot.
+        public bool TryGetGroundEntryLootPoints(out Vector3 primary, out Vector3 ammo,
+            out Vector3 medical)
+        {
+            primary = ammo = medical = default;
+            if (routes == null || routes.Length > 12) return false;
+            for (int i = 0; i < routes.Length; i++)
+            {
+                Route route = routes[i];
+                if (route.kind != "front_entry" || !ValidRoute(route) ||
+                    route.points.Length < 3 || route.clearWidth < .8f) continue;
+                int last = route.points.Length - 1;
+                Vector3 inside = transform.TransformPoint(route.points[last]);
+                Vector3 previous = transform.TransformPoint(route.points[last - 1]);
+                Vector3 inward = inside - previous;
+                if (!Finite(inside) || !Finite(inward) || Mathf.Abs(inward.y) > .12f) continue;
+                inward.y = 0f;
+                if (inward.sqrMagnitude < .04f) continue;
+                inward.Normalize();
+                Vector3 side = Vector3.Cross(Vector3.up, inward);
+                Vector3 spareAmmo = inside + side * .82f + inward * .25f;
+                Vector3 medkit = inside - side * .82f + inward * .55f;
+                if (!Finite(spareAmmo) || !Finite(medkit)) continue;
+                primary = inside; ammo = spareAmmo; medical = medkit;
+                return true;
+            }
+            return false;
+        }
+
         public void SetRoutes(Route[] authored)
         {
             if (authored == null || authored.Length == 0 || authored.Length > 12)

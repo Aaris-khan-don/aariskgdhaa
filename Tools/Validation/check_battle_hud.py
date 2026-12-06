@@ -8,6 +8,7 @@ and that all new C# script GUIDs are checked in.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import struct
 import json
@@ -22,6 +23,415 @@ SCRIPTS = ROOT / "Assets/AarisWorld/Scripts"
 
 def text(name: str) -> str:
     return (SCRIPTS / name).read_text(encoding="utf-8")
+
+
+def anchored_rect(source: str, prefix: str, sized: bool = False):
+    """Read authored anchors/offsets; do not assume every control is right-anchored."""
+    number = r"(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f"
+    pair = r"new Vector2\(" + number + r",\s*" + number + r"\)"
+    expression = prefix + r"\s*" + pair + r",\s*" + pair
+    if sized:
+        expression += r",\s*" + number
+    match = re.search(expression, source)
+    assert match, "Missing authored HUD rectangle: " + prefix
+    values = tuple(map(float, match.groups()))
+    return values[:2], values[2:4], (values[4], values[4]) if sized else (78.0, 78.0)
+
+
+def bounds(rect, width: float, height: float):
+    anchor, offset, size = rect[:3]
+    pivot = rect[3] if len(rect) == 4 else (.5, .5)
+    x, y = anchor[0] * width + offset[0], anchor[1] * height + offset[1]
+    return (x - size[0] * pivot[0], y - size[1] * pivot[1],
+            x + size[0] * (1 - pivot[0]), y + size[1] * (1 - pivot[1]))
+
+
+def overlaps(a, b):
+    return max(a[0], b[0]) < min(a[2], b[2]) and max(a[1], b[1]) < min(a[3], b[3])
+
+
+def tactical_feedback_geometry(source):
+    """Read full badge/cue bounds, including the rotating arrow and text children."""
+    number = r'(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f'
+    pair = r'new Vector2\(' + number + r',\s*' + number + r'\)'
+
+    def named_rect(prefix):
+        match = re.search(prefix + pair + r',\s*' + pair + r',\s*(?:' + pair + r'|Vector2.zero)', source)
+        assert match, 'Missing feedback geometry: ' + prefix
+        values = tuple(float(v) if v is not None else 0.0 for v in match.groups())
+        return values[:2], values[4:6], values[2:4]
+
+    badge = named_rect(r'eliminationBadge = Rect\(safeRoot, "Elimination badge",\s*')
+    for member in ('eliminationLabel', 'eliminationCount'):
+        child = named_rect(member + r' = Label\(eliminationBadge, "[^"]+",\s*')
+        area = bounds(child, *badge[2])
+        assert 0 <= area[0] < area[2] <= badge[2][0] and 0 <= area[1] < area[3] <= badge[2][1], (
+            'Elimination badge child escapes its reserved rectangle', member, area)
+    kill_size = re.search(r'Image kill = Icon\(eliminationBadge, "Elimination symbol",\s*' + pair, source)
+    kill_offset = re.search(r'kill.rectTransform.anchoredPosition =\s*' + pair, source)
+    assert kill_size and kill_offset
+    size, offset = tuple(map(float, kill_size.groups())), tuple(map(float, kill_offset.groups()))
+    assert abs(offset[0]) + size[0] / 2 <= badge[2][0] / 2
+    assert abs(offset[1]) + size[1] / 2 <= badge[2][1] / 2
+
+    edge_size = re.search(r'edgeSounds\[i\] = Icon\(safeRoot, "Sound edge cue",\s*' + pair, source)
+    assert edge_size
+    width, height = map(float, edge_size.groups())
+    extent = [-width / 2, -height / 2, width / 2, height / 2]
+    label = named_rect(r'edgeLabels\[i\] = Label\(edgeSounds\[i\].transform, "[^"]+",\s*')
+    label_box = bounds(label, width, height)
+    label_box = (label_box[0] - width/2, label_box[1] - height/2,
+                 label_box[2] - width/2, label_box[3] - height/2)
+    extent = [min(extent[0], label_box[0]), min(extent[1], label_box[1]),
+              max(extent[2], label_box[2]), max(extent[3], label_box[3])]
+    arrow_size = re.search(r'edgeDirections\[i\] = Icon\(edgeSounds\[i\].transform, "Sound bearing arrow",\s*' + pair, source)
+    if arrow_size:
+        arrow_offset = re.search(r'edgeDirections\[i\].rectTransform.anchoredPosition =\s*' + pair, source)
+        assert arrow_offset
+        ax, ay = map(float, arrow_offset.groups())
+        aw, ah = map(float, arrow_size.groups())
+        # A rotated RectTransform's maximum extent occurs at an intermediate
+        # angle. Testing the unrotated chevron alone misses that footprint.
+        radius = math.hypot(aw, ah) / 2
+        extent = [min(extent[0], ax-radius), min(extent[1], ay-radius),
+                  max(extent[2], ax+radius), max(extent[3], ay+radius)]
+    strip = re.search(r'new Vector2\(Mathf.Max\(' + number + r', safeSize.x \* ' + number +
+                      r' - ' + number + r'\) \+ i \* ' + number + r', ' + number + r'\)', source)
+    if strip:
+        assert arrow_size, 'A fixed cue slot must retain a real 360-degree bearing arrow'
+        assert 'edgeSounds[i].rectTransform.anchorMin = edgeSounds[i].rectTransform.anchorMax = new Vector2(0f, 1f);' in source
+        assert 'Quaternion.Euler(0f, 0f, -angle * Mathf.Rad2Deg)' in source, 'Sound arrow must preserve camera-relative bearing handedness'
+        assert 'SoundDistanceLabels[(int)sound.Kind * 121 + metres]' in source
+        assert 'Mathf.Clamp(Mathf.RoundToInt(Vector3.Distance(listener, sound.Position)), 0, 120)' in source
+        draw = source.split('private void DrawSounds(', 1)[1].split('private void DrawMarker(', 1)[0]
+        assert 'ToString(' not in draw and 'GetComponents' not in draw and 'FindObject' not in draw
+        assert 'direction * radius' in draw, 'The radar must retain actual sound bearings and distance'
+        return badge, tuple(extent), ('strip', *map(float, strip.groups()))
+    legacy = re.search(r'direction.x \* Mathf.Max\(' + number + r', safeSize.x \* ' + number +
+                       r'\),\s*direction.y \* Mathf.Max\(' + number + r', safeSize.y \* ' + number + r'\)', source)
+    assert legacy, 'Unrecognized sound cue placement; extend geometric coverage explicitly'
+    return badge, tuple(extent), ('radial', *map(float, legacy.groups()))
+
+
+def tactical_sound_cue_bounds(geometry, width, height, slot, bearing=0):
+    _, extent, placement = geometry
+    if placement[0] == 'strip':
+        _, minimum, width_ratio, shift, spacing, top = placement
+        x, y = max(minimum, width * width_ratio - shift) + slot * spacing, height + top
+    else:
+        _, min_x, ratio_x, min_y, ratio_y = placement
+        angle = math.radians(bearing)
+        x = width*.5 + math.sin(angle) * max(min_x, width*ratio_x)
+        y = height*.5 + math.cos(angle) * max(min_y, height*ratio_y)
+    return x+extent[0], y+extent[1], x+extent[2], y+extent[3]
+
+
+def read_compass_geometry(source):
+    """Extract the production compass policy, including complete label bounds."""
+    number = r'(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f'
+    pair = r'new Vector2\(' + number + r',\s*' + number + r'\)'
+
+    def values(pattern, fragment=source):
+        match = re.search(pattern, fragment)
+        assert match, 'Missing compass geometry: ' + pattern
+        return tuple(map(float, match.groups()))
+
+    model = {
+        'heading_size': values(r'headingLabel = Label\(compassRoot, "Heading",\s*' + pair + r',\s*' + pair)[2:4],
+        'tick_size': values(r'Label\(compassRoot, "Compass bearing",\s*' + pair + r',\s*' + pair)[2:4],
+        'icon_size': values(r'Image marker = Icon\(parent, name,\s*' + pair),
+        'label_size': values(r'text = Label\(marker.transform, name,\s*' + pair + r',\s*' + pair)[2:4],
+        'tick_limit': values(r'Mathf.Abs\(offset\) <= ' + number)[0],
+    }
+    draw = source.split('private void DrawCompass(', 1)[1].split('private void DrawSounds(', 1)[0]
+    model['tick_y'] = values(r'new Vector2\(offset \* (?:compassPixelsPerDegree|[0-9.]+f),\s*' + number, draw)[0]
+    root = values(r'compassRoot = Rect\(safeRoot, "Compass",\s*' + pair + r',\s*' + pair + r',\s*' + pair)
+    model['root_y'], model['legacy_root_x'] = root[5], root[4]
+    model['adaptive'] = 'private void RefreshCompassLayout()' in source
+    if not model['adaptive']:
+        model['scale'] = values(r'offset \* ' + number, draw)[0]
+        marker = source.split('private void DrawMarker(', 1)[1]
+        marker = marker.split('private static Sprite SoundSprite', 1)[0].split('private void Build()', 1)[0]
+        clamp = values(r'Mathf.Clamp\(bearing, -' + number + r', ' + number + r'\) \* ' + number + r', ' + number, marker)
+        model.update(clamp=clamp[1], marker_y=clamp[3], label_y=values(r'text = Label\(marker.transform, name,\s*' + pair + r',\s*' + pair + r',\s*' + pair)[5])
+        return model
+    layout = source.split('private void RefreshCompassLayout()', 1)[1].split('private void RefreshSafeArea()', 1)[0]
+    model['left'] = values(r'float left = ' + number, layout)[0]
+    model['minimum_width'], model['right_inset'] = values(r'Mathf.Max\(left \+ ' + number + r', width - ' + number, layout)
+    model['max_half'] = values(r'float halfSpan = Mathf.Min\(' + number, layout)[0]
+    model['label_allowance'], model['scale_denominator'] = values(r'compassPixelsPerDegree = \(halfSpan - ' + number + r'\) / ' + number, layout)
+    model['side_deadband_max'], model['side_deadband_margin'] = values(
+        r'compassLabelSideDeadband = Mathf.Min\(' + number + r', Mathf.Max\(0f, halfSpan - ' + number, layout)
+    assert 'float center = Mathf.Clamp(width * .5f, left + halfSpan, right - halfSpan);' in layout
+    assert 'new Vector2(center - width * .5f, -14f)' in layout
+    assert 'new Vector2(halfSpan * 2f, 60f)' in layout
+    assert 'if (width <= 0f || width == compassSafeWidth) return;' in layout
+    assert 'compassSafeWidth = width;' in layout
+    assert 'GetComponent' not in layout and 'FindObject' not in layout
+    late = source.split('private void LateUpdate()', 1)[1].split('internal static float RelativeBearing', 1)[0]
+    assert late.index('RefreshSafeArea();') < late.index('RefreshCompassLayout();') < late.index('DrawCompass(heading);')
+    assert 'offset * compassPixelsPerDegree' in draw
+    markers = source.split('private void DrawMarkers(float heading)', 1)[1].split('private void Build()', 1)[0]
+    model['exit'], model['enter'] = values(r'compassMarkersSeparated \? ' + number + r' : ' + number, markers)
+    model['lower_y'], model['upper_y'], model['marker_y'] = values(r'lowerLane \? ' + number + r' : ' + number + r'\) : ' + number, markers)
+    model['side_right'], model['side_left'], model['side_y'], _, model['label_y'] = values(
+        r'new Vector2\(labelRight \? ' + number + r' : ' + number + r', ' + number + r'\) : ' + pair, markers)
+    model['clamp'] = values(r'float x = Mathf.Clamp\(bearing, -' + number + r', ' + number + r'\) \* compassPixelsPerDegree', markers)[1]
+    assert 'Mathf.Clamp(zoneBearing, -89f, 89f) -' in markers and 'Mathf.Clamp(dropBearing, -89f, 89f)) * compassPixelsPerDegree' in markers
+    assert re.search(r'compassMarkersSeparated = hasZone && hasAirdrop &&\s*'
+                     r'separation < \(compassMarkersSeparated \? 62f : 54f\);', markers), (
+        'Compass split must use actual visibility and stable displayed-distance thresholds')
+    assert 'new Vector2(x, y)' in markers and 'SetPosition(label.rectTransform' in markers
+    assert 'DrawMarker(zoneMarker, radarZone, zoneMarkerLabel, zonePosition, hasZone, zoneBearing, false, ref zoneLabelRight);' in markers
+    assert 'DrawMarker(airdropMarker, radarAirdrop, airdropMarkerLabel, airdropPosition, hasAirdrop, dropBearing, true, ref airdropLabelRight);' in markers
+    assert 'compassMarkersSeparated = false;' in source.split('private void ClearTransient()', 1)[1].split('private void LateUpdate()', 1)[0]
+    assert 'zoneLabelRight = airdropLabelRight = false;' in source.split('private void ClearTransient()', 1)[1].split('private void LateUpdate()', 1)[0]
+    assert 'bool wasSeparated = compassMarkersSeparated;' in markers
+    assert 'if (!compassMarkersSeparated) zoneLabelRight = airdropLabelRight = false;' in markers
+    assert re.search(r'else if \(!wasSeparated\)\s*\{\s*zoneLabelRight = zoneBearing < 0f;\s*'
+                     r'airdropLabelRight = dropBearing < 0f;', markers)
+    assert 'if (x < -compassLabelSideDeadband) labelRight = true;' in markers
+    assert 'else if (x > compassLabelSideDeadband) labelRight = false;' in markers
+    assert 'out zoneMarkerLabel' in source and 'out airdropMarkerLabel' in source
+    assert 'GetComponent' not in markers and 'ToString(' not in markers and '.text =' not in markers
+    assert model['enter'] >= model['label_size'][0] + 4 and model['exit'] > model['enter']
+    assert model['label_allowance'] >= model['label_size'][0] / 2
+    assert model['side_deadband_margin'] >= max(abs(model['side_left']),abs(model['side_right'])) + model['label_size'][0]/2 + 1
+    assert model['side_deadband_max'] > 0
+    return model
+
+
+def compass_band(model, width):
+    if not model['adaptive']:
+        return width*.5 + model['legacy_root_x'], 190.0, model['scale']
+    right = max(model['left'] + model['minimum_width'], width - model['right_inset'])
+    half = min(model['max_half'], (right-model['left'])*.5)
+    center = max(model['left']+half, min(width*.5, right-half))
+    return center, half, (half-model['label_allowance']) / model['scale_denominator']
+
+
+def compass_split_state(model, separated, distance, zone=True, drop=True):
+    return model['adaptive'] and zone and drop and distance < (model['exit'] if separated else model['enter'])
+
+
+def compass_label_side(model, previously_right, x, half_span):
+    deadband = min(model['side_deadband_max'], max(0, half_span-model['side_deadband_margin']))
+    if x < -deadband: return True
+    if x > deadband: return False
+    return previously_right
+
+
+def check_compass_side_hysteresis(model, half_span):
+    deadband = min(model['side_deadband_max'], max(0, half_span-model['side_deadband_margin']))
+    assert deadband > .01
+    for initial in (False,True):
+        side = initial
+        for x in (-.01,.01,-.01,.01,0,-.01,.01):
+            side = compass_label_side(model,side,x,half_span)
+            assert side == initial, 'Compass label jumps across the heading inside its deadband'
+    sequence = (-deadband-.01,-.01,.01,-.01,deadband,deadband+.01,.01,-.01,-deadband,-deadband-.01)
+    side=False;states=[]
+    for x in sequence:
+        side=compass_label_side(model,side,x,half_span);states.append(side)
+    assert states == [True,True,True,True,True,False,False,False,False,True], ('Label-side hysteresis',states)
+    extreme = (half_span-model['label_allowance'])*model['clamp']/model['scale_denominator']
+    for initial in (False,True):
+        for x in (-extreme,-deadband-.01,-deadband,-.01,0,.01,deadband,deadband+.01,extreme):
+            side=compass_label_side(model,initial,x,half_span)
+            center=x+(model['side_right'] if side else model['side_left'])
+            assert -half_span <= center-model['label_size'][0]/2
+            assert center+model['label_size'][0]/2 <= half_span, 'Retained compass side escapes reserved band'
+    return {'half_span':half_span,'deadband':deadband,'jitter_stable_for_either_side':True,
+            'threshold_positions':list(sequence),'threshold_states':states,'complete_label_bounds_inside_band':True}
+
+
+def compass_graphic_rectangles(model, width, height, heading, zone_bearing, drop_bearing,
+                               zone=True, drop=True, previously_split=False, previous_label_sides=(False,False)):
+    center, half, scale = compass_band(model, width)
+    cy = height + model['root_y']
+    def box(x, y, size):
+        return x-size[0]/2, y-size[1]/2, x+size[0]/2, y+size[1]/2
+    result = [('Compass heading', box(center, cy, model['heading_size']))]
+    middle = round(heading / 30)
+    for i in range(7):
+        bearing = ((middle+i-3) % 12)*30
+        offset = (bearing-heading+180) % 360 - 180
+        if abs(offset) <= model['tick_limit']:
+            result.append(('Compass tick '+str(i), box(center+offset*scale, cy+model['tick_y'], model['tick_size'])))
+    zone_x = max(-model['clamp'], min(model['clamp'], zone_bearing))*scale
+    drop_x = max(-model['clamp'], min(model['clamp'], drop_bearing))*scale
+    split = compass_split_state(model, previously_split, abs(zone_x-drop_x), zone, drop)
+    for index,(name, x, active, lower) in enumerate([('ZONE',zone_x,zone,False),('DROP',drop_x,drop,True)]):
+        if not active:continue
+        y = (model['lower_y'] if lower else model['upper_y']) if split else model['marker_y']
+        side_right = compass_label_side(model, previous_label_sides[index] if previously_split else x < 0, x, half) if split else False
+        label_x = (model['side_right'] if side_right else model['side_left']) if split else 0
+        label_y = model['side_y'] if split else model['label_y']
+        result.append((name+' icon', box(center+x,cy+y,model['icon_size'])))
+        result.append((name+' label', box(center+x+label_x,cy+y+label_y,model['label_size'])))
+    return result, split
+
+
+def compass_graphic_envelope(model, width, height):
+    center, half, _ = compass_band(model, width)
+    marker_bottom = model['marker_y'] + model['label_y'] - model['label_size'][1]/2
+    if model['adaptive']:
+        marker_bottom = min(marker_bottom, model['lower_y'] + model['side_y'] - model['label_size'][1]/2)
+    return (center-half, height+model['root_y']+marker_bottom,
+            center+half, height+model['root_y']+model['heading_size'][1]/2)
+
+
+def check_compass_viewport(model, width, height, blockers):
+    cases = [(bearing,bearing,True,True) for bearing in range(-180,181,30)]
+    cases += [(135,160,True,True),(-135,-160,True,True),(-70,70,True,True),
+              (37,49,True,True),(0,0,True,False),(0,0,False,True)]
+    center, half, _ = compass_band(model, width)
+    for heading in range(0,360,30):
+        for zone, drop, has_zone, has_drop in cases:
+            rectangles, _ = compass_graphic_rectangles(model,width,height,heading,zone,drop,has_zone,has_drop)
+            for i,(name,area) in enumerate(rectangles):
+                assert 0 <= area[0] < area[2] <= width and 0 <= area[1] < area[3] <= height, ('Compass outside safe area',name,area)
+                if model['adaptive']:
+                    assert center-half <= area[0] <= area[2] <= center+half, ('Compass graphic escapes reserved band',name,area)
+                for other,occupied in blockers + rectangles[i+1:]:
+                    assert not overlaps(area,occupied), ('Compass collision',heading,zone,drop,name,other,area,occupied)
+    if model['adaptive']:
+        check_compass_side_hysteresis(model,half)
+        check_compass_side_hysteresis(model,model['minimum_width']*.5)
+        state=False
+        observed=[]
+        for distance in (53,58,62,58,53):
+            state=compass_split_state(model,state,distance);observed.append(state)
+        assert observed==[True,True,False,False,True], ('Compass hysteresis',observed)
+        assert not compass_split_state(model,True,0,False,True)
+        assert not compass_split_state(model,True,0,True,False)
+
+
+def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud, director, hp_rect, radar_rect):
+    """Check actual authored rects; native font/layout and images are separate gates."""
+    number = r'(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f'
+    pair = r'new Vector2\(' + number + r',\s*' + number + r'\)'
+
+    def assigned(fragment, member, default=None):
+        match = re.search(re.escape(member) + r'\s*=\s*' + pair, fragment)
+        if match:
+            return tuple(map(float, match.groups()))
+        match = re.search(re.escape(member) + r'\s*=\s*Vector2\.(one|zero)', fragment)
+        if match:
+            return (1.0, 1.0) if match.group(1) == 'one' else (0.0, 0.0)
+        assert default is not None, 'Missing authored rectangle field: ' + member
+        return default
+
+    def assigned_rect(fragment):
+        return (assigned(fragment, 'rect.anchorMin = rect.anchorMax'),
+                assigned(fragment, 'rect.anchoredPosition'), assigned(fragment, 'rect.sizeDelta'),
+                assigned(fragment, 'rect.pivot', (.5, .5)))
+
+    nearby_source = weapon_hud.split('private void AddNearbyGunHint()', 1)[1].split(
+        'private void RefreshNearbyGunHint()', 1)[0]
+    hint = assigned_rect(nearby_source)
+    assert 'hint.transform.SetParent(safeRoot, false);' in nearby_source
+    assert 'nearbyGunHint.raycastTarget = false;' in nearby_source
+    status_source = director.split('private void CreateStatus()', 1)[1].split('private void CreateBoundary()', 1)[0]
+    status = assigned_rect(status_source)
+    assert 'labelRoot.transform.SetParent(statusSafeRoot, false);' in status_source
+    assert 'scaler.matchWidthOrHeight = .5f;' in status_source
+    refresh = director.split('private void RefreshStatus(float elapsed)', 1)[1].split('private static bool TryAcquireAimFallback', 1)[0]
+    assert refresh.index('RefreshStatusSafeArea();') < refresh.index('shownStatus.HasValue')
+    assert not re.search(r'Append\("[^"\n]*\\n', refresh), 'Match state must remain one compact row'
+    assert 'Screen.safeArea' in director.split('private void RefreshStatusSafeArea()', 1)[1].split('private void CreateStatus()', 1)[0]
+
+    button_size_source = weapon_hud.split('private void Add(string label,', 1)[1].split('private void CreateAmmoCounter()', 1)[0]
+    weapon_size = assigned(button_size_source, 'rect.sizeDelta')
+    weapons = [(label, ((1.0, 1.0), (float(x), float(y)), weapon_size))
+               for label, x, y in re.findall(r'Add\("(ADS|PICK|DROP|RELOAD|SWAP|FIST)",\s*' + pair, weapon_hud)]
+    assert len(weapons) == 6
+    controls = [(name, anchored_rect(hud, r'Add\(Action\.' + name + ',', sized=True))
+                for name in ('Sprint', 'Fire', 'Jump', 'Crouch', 'Prone')]
+    controls += [(name, anchored_rect(tactical, prefix)) for name, prefix in (
+        ('Medkit', r'medicalText = CreateAction\("Medkit",'),
+        ('Gloo', r'wallLabel = CreateAction\("Gloo Wall",'),
+        ('Frag', r'grenadeLabel = CreateAction\("Frag Grenade",'),
+        ('Helmet', r'helmetText = CreateAction\("Helmet durability",'))]
+    feed = re.search(r'feedRows\[i\] = Rect\(safeRoot, "Elimination feed row",\s*' + pair +
+                     r',\s*' + pair + r',\s*new Vector2\(' + number + r',\s*' + number +
+                     r'\s*-\s*i\s*\*\s*' + number + r'\)\);', awareness)
+    assert feed, 'Missing three-row kill-feed geometry'
+    feed_values = tuple(map(float, feed.groups()))
+    feeds = [(feed_values[:2], (feed_values[4], feed_values[5] - i * feed_values[6]), feed_values[2:4])
+             for i in range(3)]
+    adaptive = None
+    if 'private void RefreshFeedLayout()' in awareness:
+        feed_layout = awareness.split('private void RefreshFeedLayout()', 1)[1].split(
+            'private void RefreshSafeArea()', 1)[0]
+        top = re.search(r'float top = Mathf.Max\(' + number + r', height \* ' + number +
+                        r' \+ ' + number + r'\);', feed_layout)
+        position = re.search(r'feedRows\[i\].anchoredPosition = new Vector2\(' + number +
+                             r', -top - i \* ' + number + r'\);', feed_layout)
+        assert top and position, 'Missing responsive feed geometry'
+        assert 'float height = safeRoot.rect.height;' in feed_layout
+        assert 'if (height <= 0f || height == feedSafeHeight) return;' in feed_layout
+        assert 'feedSafeHeight = height;' in feed_layout
+        late_update = awareness.split('private void LateUpdate()', 1)[1].split(
+            'internal static float RelativeBearing', 1)[0]
+        assert late_update.index('RefreshSafeArea();') < late_update.index('RefreshFeedLayout();')
+        adaptive = tuple(map(float, top.groups() + position.groups()))
+    # Bound the actual children too: a tiny row rect must not conceal an
+    # overflowing killer/victim text from the clearance checks.
+    for member, label in (('feedKillers', 'Killer'), ('feedKinds', 'Confirmed cause'), ('feedVictims', 'Victim')):
+        child = re.search(member + r'\[i\] = Label\(feedRows\[i\], "' + label + r'",\s*' + pair +
+                          r',\s*' + pair + r',\s*(?:' + pair + r'|Vector2.zero)', awareness)
+        assert child, label
+        values = tuple(float(x) if x is not None else 0.0 for x in child.groups())
+        assert abs(values[4]) + values[2] / 2 <= feed_values[2] / 2
+        assert abs(values[5]) + values[3] / 2 <= feed_values[3] / 2
+
+    # The joystick's public HUD rect follows the original motor's IMGUI
+    # screen scale, which differs from the canvas scale on wide phones.
+    assert 'left + 88f, bottom - 90f' in motor and 'Vector2.one * (152f * scale)' in hud
+    feedback_geometry = tactical_feedback_geometry(awareness)
+    compass_model = read_compass_geometry(awareness)
+    for width, height, side_insets, top_insets in (
+        (960, 540, 0, 0), (1280, 960, 0, 0), (1920, 1080, 96, 0),
+        (2400, 1080, 160, 24), (2560, 1440, 80, 32),
+    ):
+        scale = math.sqrt(width / 960.0 * height / 540.0)
+        sw, sh = (width - side_insets) / scale, (height - top_insets) / scale
+        actual_feeds = feeds
+        if adaptive is not None:
+            top = max(adaptive[0], sh * adaptive[1] + adaptive[2])
+            actual_feeds = [(feed_values[:2], (adaptive[3], -top - i * adaptive[4]), feed_values[2:4])
+                            for i in range(3)]
+        stick_scale = max(.5, min(3.0, width / 960.0, height / 540.0)) / scale
+        stick = ((100-76)*stick_scale, (102-76)*stick_scale,
+                 (100+76)*stick_scale, (102+76)*stick_scale)
+        blockers = [(name, bounds(rect, sw, sh)) for name, rect in controls + weapons]
+        blockers += [('HP', bounds(hp_rect, sw, sh)), ('Radar', bounds(radar_rect, sw, sh)),
+                     ('Joystick', stick), ('Aim/damage', (sw*.5-102, sh*.5-102, sw*.5+102, sh*.5+102))]
+        compass = [('Compass graphics', compass_graphic_envelope(compass_model,sw,sh))]
+        overlays = [('Nearby loot', bounds(hint, sw, sh)), ('Match state', bounds(status, sw, sh))]
+        overlays += [('Kill feed ' + str(i), bounds(rect, sw, sh)) for i, rect in enumerate(actual_feeds)]
+        overlays += [('Elimination badge', bounds(feedback_geometry[0], sw, sh))]
+        # The complete arrow rotation envelope is tested, not just one
+        # screenshot's bearing. Legacy placement is also interpreted so a
+        # regression fails on its actual collision with touch controls.
+        if feedback_geometry[2][0] == 'strip':
+            overlays += [('Sound cue ' + str(i), tactical_sound_cue_bounds(feedback_geometry, sw, sh, i))
+                         for i in range(3)]
+        else:
+            for bearing in range(360):
+                area = tactical_sound_cue_bounds(feedback_geometry, sw, sh, 0, bearing)
+                for other, occupied in blockers + compass + overlays:
+                    assert not overlaps(area, occupied), (width, height, 'Sound cue', bearing, other, area, occupied)
+        check_compass_viewport(compass_model,sw,sh,blockers+overlays)
+        for label, area in overlays:
+            assert 0 <= area[0] < area[2] <= sw and 0 <= area[1] < area[3] <= sh, (width, height, label, 'outside safe area')
+            for other, occupied in blockers + compass:
+                assert not overlaps(area, occupied), (width, height, label, other, area, occupied)
+        for i, (label, area) in enumerate(overlays):
+            for other, occupied in overlays[i+1:]:
+                assert not overlaps(area, occupied), (width, height, label, other)
+    print('PASS: actual loot/status/feed/badge/sound-cue geometry clears compass, controls and aim in five safe-area viewports')
 
 
 def check() -> None:
@@ -127,20 +537,55 @@ def check() -> None:
     # Tactical Canvas sorts above the core Fire Canvas. Its Medkit Image
     # must not raycast across Fire or Gloo, even in compressed aspect ratios.
     tactical = text("AarisOfflineTacticalHUD.cs")
-    fire = re.search(
-        r'Add\(Action\.Fire, new Vector2\(1f, ([0-9.]+)f\), new Vector2\((-?[0-9.]+)f, 0f\), ([0-9.]+)f\)',
-        hud)
-    medkit = re.search(
-        r'medicalText = CreateAction\("Medkit", new Vector2\(1f, ([0-9.]+)f\),\s*new Vector2\((-?[0-9.]+)f, 0f\)',
-        tactical)
-    gloo = re.search(
-        r'wallLabel = CreateAction\("Gloo Wall", new Vector2\(1f, ([0-9.]+)f\),\s*new Vector2\((-?[0-9.]+)f, 0f\)',
-        tactical)
-    assert fire and medkit and gloo
-    assert 0.05 < float(medkit.group(1)) < 0.94
-    assert abs(float(fire.group(2)) - float(medkit.group(2))) >= (
-        float(fire.group(3)) + 78.0) / 2
-    assert abs(float(gloo.group(2)) - float(medkit.group(2))) >= 78.0
+    fire = anchored_rect(hud, r'Add\(Action\.Fire,', sized=True)
+    sprint = anchored_rect(hud, r'Add\(Action\.Sprint,', sized=True)
+    medkit = anchored_rect(tactical, r'medicalText = CreateAction\("Medkit",')
+    gloo = anchored_rect(tactical, r'wallLabel = CreateAction\("Gloo Wall",')
+    helmet = anchored_rect(tactical, r'helmetText = CreateAction\("Helmet durability",')
+    awareness = text("AarisTacticalAwareness.cs")
+    # A custom Graphic must create its native renderer before OnEnable.
+    # A lazy base-class getter is insufficient: the actual native capture
+    # found all five arc/ring components active but no CanvasRenderer.
+    assert re.search(r'\[RequireComponent\(typeof\(CanvasRenderer\)\)\]\s*'
+                     r'internal sealed class AarisTacticalArcGraphic\s*:\s*MaskableGraphic', awareness), (
+        'Damage arc construction must require its native CanvasRenderer')
+    feedback = text("AarisCombatFeedbackHUD.cs")
+    number = r'(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f'
+    pair = r'new Vector2\(' + number + r',\s*' + number + r'\)'
+    hp = re.search(r'"HP background",\s*' + pair + r',\s*' + pair + r',\s*' + pair, feedback)
+    assert hp
+    hp_values = tuple(map(float, hp.groups()))
+    hp_rect = hp_values[:2], hp_values[4:6], hp_values[2:4]
+    radar = re.search(r'radarRoot = Rect\(safeRoot, "Sound radar 120 metres",\s*' + pair +
+                      r',\s*' + pair + r',\s*' + pair, awareness)
+    assert radar
+    radar_values = tuple(map(float, radar.groups()))
+    radar_rect = radar_values[:2], radar_values[4:6], radar_values[2:4]
+    # Complete tick/marker text bounds use the production reserved compass
+    # band and both marker lanes, including same-edge clamp collisions.
+    assert 'new Vector2(0f, -14f)' in awareness
+    compass_model = read_compass_geometry(awareness)
+    assert compass_model['adaptive'], 'Compass must reserve full icon/text bounds before ADS'
+    assert 'new Vector2(0f, -60f)' in awareness and 'new Vector2(88f, 14f)' in awareness
+    for width, height, side_insets, top_insets in (
+        (960, 540, 0, 0), (1280, 960, 0, 0), (1920, 1080, 96, 0),
+        (2400, 1080, 160, 24), (2560, 1440, 80, 32),
+    ):
+        scale = math.sqrt(width / 960.0 * height / 540.0)
+        safe_width, safe_height = (width - side_insets) / scale, (height - top_insets) / scale
+        touch = bounds(medkit, safe_width, safe_height)
+        for label, rect in (("Fire", fire), ("Gloo", gloo), ("Sprint", sprint), ("Helmet", helmet)):
+            assert not overlaps(touch, bounds(rect, safe_width, safe_height)), (width, height, "Medkit", label)
+        compass = compass_graphic_envelope(compass_model,safe_width,safe_height)
+        radar_bounds = bounds(radar_rect, safe_width, safe_height)
+        radar_with_label = radar_bounds[0], min(radar_bounds[1], safe_height - 140), radar_bounds[2], radar_bounds[3]
+        health_bounds = bounds(hp_rect, safe_width, safe_height)
+        for label, area in (("HP", health_bounds), ("Medkit", touch),
+                            ("Helmet", bounds(helmet, safe_width, safe_height))):
+            assert not overlaps(area, compass), (width, height, label, "Compass")
+            assert not overlaps(area, radar_with_label), (width, height, label, "Sound radar")
+        assert not overlaps(touch, health_bounds), (width, height, "Medkit", "HP")
+        assert 0 <= touch[0] < touch[2] <= safe_width and 0 <= touch[1] < touch[3] <= safe_height
     assert "canvas.sortingOrder = 200;" in tactical
     assert "canvas.sortingOrder = 180;" in hud
 
@@ -149,6 +594,8 @@ def check() -> None:
     # singleton. A disable/re-enable cycle must restore it too, otherwise
     # touches on those controls leak into camera movement.
     weapon_hud = text("AarisWeaponHUD.cs")
+    check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud,
+                                     text("AarisOfflineBRDirector.cs"), hp_rect, radar_rect)
     weapon_enable = weapon_hud[weapon_hud.index("private void OnEnable()"):
                                weapon_hud.index("private void OnDisable()")]
     weapon_disable = weapon_hud[weapon_hud.index("private void OnDisable()"):]

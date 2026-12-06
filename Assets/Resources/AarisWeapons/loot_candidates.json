@@ -317,7 +317,7 @@
     {
       "kind": "indoor",
       "x": 75,
-      "y": 24.955,
+      "y": 25.8551,
       "z": -388,
       "origin": "SouthernAirfield_warehouse_loading_dock_02",
       "slot": 0
@@ -325,7 +325,7 @@
     {
       "kind": "indoor",
       "x": 67.68,
-      "y": 24.955,
+      "y": 25.8551,
       "z": -385.219,
       "origin": "SouthernAirfield_warehouse_loading_dock_02",
       "slot": 1
@@ -333,7 +333,7 @@
     {
       "kind": "indoor",
       "x": 80.338,
-      "y": 24.955,
+      "y": 25.8551,
       "z": -391.115,
       "origin": "SouthernAirfield_warehouse_loading_dock_02",
       "slot": 2
@@ -365,7 +365,7 @@
     {
       "kind": "indoor",
       "x": 497,
-      "y": -1.072,
+      "y": -0.1718,
       "z": -135,
       "origin": "FreightDistrict_warehouse_loading_dock_02",
       "slot": 0
@@ -373,7 +373,7 @@
     {
       "kind": "indoor",
       "x": 489.68,
-      "y": -1.072,
+      "y": -0.1718,
       "z": -132.219,
       "origin": "FreightDistrict_warehouse_loading_dock_02",
       "slot": 1
@@ -381,7 +381,7 @@
     {
       "kind": "indoor",
       "x": 502.337,
-      "y": -1.072,
+      "y": -0.1718,
       "z": -138.115,
       "origin": "FreightDistrict_warehouse_loading_dock_02",
       "slot": 2
@@ -389,7 +389,7 @@
     {
       "kind": "indoor",
       "x": 603,
-      "y": -1.072,
+      "y": -0.1718,
       "z": -135,
       "origin": "FreightDistrict_warehouse_loading_dock_03",
       "slot": 0
@@ -397,7 +397,7 @@
     {
       "kind": "indoor",
       "x": 595.68,
-      "y": -1.072,
+      "y": -0.1718,
       "z": -132.219,
       "origin": "FreightDistrict_warehouse_loading_dock_03",
       "slot": 1
@@ -405,7 +405,7 @@
     {
       "kind": "indoor",
       "x": 608.337,
-      "y": -1.072,
+      "y": -0.1718,
       "z": -138.115,
       "origin": "FreightDistrict_warehouse_loading_dock_03",
       "slot": 2
@@ -12617,6 +12617,870 @@
       "z": 165,
       "origin": "grid",
       "slot": 300002
+    },
+    {
+      "kind": "indoor",
+      "x": -98.6294,
+      "y": -31.0436,
+      "z": 605.21,
+      "origin": "CanalMarket_OpenDetached_Random_01",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": -97.8094,
+      "y": -31.0436,
+      "z": 605.46,
+      "origin": "CanalMarket_OpenDetached_Random_01",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": -99.4494,
+      "y": -31.0436,
+      "z": 605.76,
+      "origin": "CanalMarket_OpenDetached_Random_01",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": -126.3706,
+      "y": -31.0436,
+      "z": 613.79,
+      "origin": "CanalMarket_OpenDetached_Random_02",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": -127.1906,
+      "y": -31.0436,
+      "z": 613.54,
+      "origin": "CanalMarket_OpenDetached_Random_02",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": -125.5506,
+      "y": -31.0436,
+      "z": 613.24,
+      "origin": "CanalMarket_OpenDetached_Random_02",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": -60.8234,
+      "y": -31.0436,
+      "z": 704.79,
+      "origin": "CanalMarket_OpenDetached_Random_03",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": -61.6434,
+      "y": -31.0436,
+      "z": 704.54,
+      "origin": "CanalMarket_OpenDetached_Random_03",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": -60.0034,
+      "y": -31.0436,
+      "z": 704.24,
+      "origin": "CanalMarket_OpenDetached_Random_03",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 309.8234,
+      "y": -11.9018,
+      "z": 212.21,
+      "origin": "ClockTowerTown_OpenDetached_07",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 310.6434,
+      "y": -11.9018,
+      "z": 212.46,
+      "origin": "ClockTowerTown_OpenDetached_07",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 309.0034,
+      "y": -11.9018,
+      "z": 212.76,
+      "origin": "ClockTowerTown_OpenDetached_07",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 350.3706,
+      "y": -11.9018,
+      "z": 276.21,
+      "origin": "ClockTowerTown_OpenDetached_08",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 351.1906,
+      "y": -11.9018,
+      "z": 276.46,
+      "origin": "ClockTowerTown_OpenDetached_08",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 349.5506,
+      "y": -11.9018,
+      "z": 276.76,
+      "origin": "ClockTowerTown_OpenDetached_08",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 278.21,
+      "y": -11.9018,
+      "z": 275.1766,
+      "origin": "ClockTowerTown_OpenDetached_Random_01",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 278.46,
+      "y": -11.9018,
+      "z": 274.3566,
+      "origin": "ClockTowerTown_OpenDetached_Random_01",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 278.76,
+      "y": -11.9018,
+      "z": 275.9966,
+      "origin": "ClockTowerTown_OpenDetached_Random_01",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 381.79,
+      "y": -11.9018,
+      "z": 152.3706,
+      "origin": "ClockTowerTown_OpenDetached_Random_02",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 381.54,
+      "y": -11.9018,
+      "z": 153.1906,
+      "origin": "ClockTowerTown_OpenDetached_Random_02",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 381.24,
+      "y": -11.9018,
+      "z": 151.5506,
+      "origin": "ClockTowerTown_OpenDetached_Random_02",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 415.3706,
+      "y": -11.9018,
+      "z": 270.21,
+      "origin": "ClockTowerTown_OpenDetached_Random_03",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 416.1906,
+      "y": -11.9018,
+      "z": 270.46,
+      "origin": "ClockTowerTown_OpenDetached_Random_03",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 414.5506,
+      "y": -11.9018,
+      "z": 270.76,
+      "origin": "ClockTowerTown_OpenDetached_Random_03",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 347.3706,
+      "y": -11.9018,
+      "z": 238.21,
+      "origin": "ClockTowerTown_TownHall_01",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 348.1906,
+      "y": -11.9018,
+      "z": 238.46,
+      "origin": "ClockTowerTown_TownHall_01",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 346.5506,
+      "y": -11.9018,
+      "z": 238.76,
+      "origin": "ClockTowerTown_TownHall_01",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 664.1766,
+      "y": -18.1766,
+      "z": 607.79,
+      "origin": "CoastalHamlet_OpenDetached_Random_01",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 663.3566,
+      "y": -18.1766,
+      "z": 607.54,
+      "origin": "CoastalHamlet_OpenDetached_Random_01",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 664.9966,
+      "y": -18.1766,
+      "z": 607.24,
+      "origin": "CoastalHamlet_OpenDetached_Random_01",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 652.21,
+      "y": -18.1766,
+      "z": 648.6295,
+      "origin": "CoastalHamlet_OpenDetached_Random_02",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 652.46,
+      "y": -18.1766,
+      "z": 647.8095,
+      "origin": "CoastalHamlet_OpenDetached_Random_02",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 652.76,
+      "y": -18.1766,
+      "z": 649.4495,
+      "origin": "CoastalHamlet_OpenDetached_Random_02",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 682.79,
+      "y": -18.1766,
+      "z": 675.3706,
+      "origin": "CoastalHamlet_OpenDetached_Random_03",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 682.54,
+      "y": -18.1766,
+      "z": 676.1906,
+      "origin": "CoastalHamlet_OpenDetached_Random_03",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 682.24,
+      "y": -18.1766,
+      "z": 674.5506,
+      "origin": "CoastalHamlet_OpenDetached_Random_03",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 806.6294,
+      "y": -31.0436,
+      "z": 404.79,
+      "origin": "EasternPort_OpenDetached_Random_01",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 805.8094,
+      "y": -31.0436,
+      "z": 404.54,
+      "origin": "EasternPort_OpenDetached_Random_01",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 807.4494,
+      "y": -31.0436,
+      "z": 404.24,
+      "origin": "EasternPort_OpenDetached_Random_01",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 833.6294,
+      "y": -31.0436,
+      "z": 302.79,
+      "origin": "EasternPort_OpenDetached_Random_02",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 832.8094,
+      "y": -31.0436,
+      "z": 302.54,
+      "origin": "EasternPort_OpenDetached_Random_02",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 834.4494,
+      "y": -31.0436,
+      "z": 302.24,
+      "origin": "EasternPort_OpenDetached_Random_02",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 869.6294,
+      "y": -31.0436,
+      "z": 412.79,
+      "origin": "EasternPort_OpenDetached_Random_03",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 868.8094,
+      "y": -31.0436,
+      "z": 412.54,
+      "origin": "EasternPort_OpenDetached_Random_03",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 870.4494,
+      "y": -31.0436,
+      "z": 412.24,
+      "origin": "EasternPort_OpenDetached_Random_03",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 547.6294,
+      "y": -1.0368,
+      "z": -197.21,
+      "origin": "FreightDistrict_OpenDetached_Random_01",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 546.8094,
+      "y": -1.0368,
+      "z": -197.46,
+      "origin": "FreightDistrict_OpenDetached_Random_01",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 548.4494,
+      "y": -1.0368,
+      "z": -197.76,
+      "origin": "FreightDistrict_OpenDetached_Random_01",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 572.3706,
+      "y": -1.0368,
+      "z": -208.79,
+      "origin": "FreightDistrict_OpenDetached_Random_02",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 573.1906,
+      "y": -1.0368,
+      "z": -208.54,
+      "origin": "FreightDistrict_OpenDetached_Random_02",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 571.5506,
+      "y": -1.0368,
+      "z": -208.24,
+      "origin": "FreightDistrict_OpenDetached_Random_02",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 534.21,
+      "y": -1.0368,
+      "z": -159.3705,
+      "origin": "FreightDistrict_OpenDetached_Random_03",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 534.46,
+      "y": -1.0368,
+      "z": -160.1905,
+      "origin": "FreightDistrict_OpenDetached_Random_03",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 534.76,
+      "y": -1.0368,
+      "z": -158.5505,
+      "origin": "FreightDistrict_OpenDetached_Random_03",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 566.3706,
+      "y": 23.7938,
+      "z": -638.79,
+      "origin": "HighlandObservatory_OpenDetached_06",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 567.1906,
+      "y": 23.7938,
+      "z": -638.54,
+      "origin": "HighlandObservatory_OpenDetached_06",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 565.5506,
+      "y": 23.7938,
+      "z": -638.24,
+      "origin": "HighlandObservatory_OpenDetached_06",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 595.3706,
+      "y": 23.7938,
+      "z": -588.79,
+      "origin": "HighlandObservatory_OpenDetached_Random_01",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 596.1906,
+      "y": 23.7938,
+      "z": -588.54,
+      "origin": "HighlandObservatory_OpenDetached_Random_01",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 594.5506,
+      "y": 23.7938,
+      "z": -588.24,
+      "origin": "HighlandObservatory_OpenDetached_Random_01",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 571.79,
+      "y": 23.7938,
+      "z": -669.1766,
+      "origin": "HighlandObservatory_OpenDetached_Random_02",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 571.54,
+      "y": 23.7938,
+      "z": -668.3566,
+      "origin": "HighlandObservatory_OpenDetached_Random_02",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 571.24,
+      "y": 23.7938,
+      "z": -669.9966,
+      "origin": "HighlandObservatory_OpenDetached_Random_02",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 547.8234,
+      "y": 23.7938,
+      "z": -592.79,
+      "origin": "HighlandObservatory_OpenDetached_Random_03",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 548.6434,
+      "y": 23.7938,
+      "z": -592.54,
+      "origin": "HighlandObservatory_OpenDetached_Random_03",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 547.0034,
+      "y": 23.7938,
+      "z": -592.24,
+      "origin": "HighlandObservatory_OpenDetached_Random_03",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": -717.1766,
+      "y": -2.6239,
+      "z": 57.21,
+      "origin": "LakesideHamlet_OpenDetached_Random_01",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": -716.3566,
+      "y": -2.6239,
+      "z": 57.46,
+      "origin": "LakesideHamlet_OpenDetached_Random_01",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": -717.9966,
+      "y": -2.6239,
+      "z": 57.76,
+      "origin": "LakesideHamlet_OpenDetached_Random_01",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": -738.3706,
+      "y": -2.6239,
+      "z": 91.79,
+      "origin": "LakesideHamlet_OpenDetached_Random_02",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": -739.1906,
+      "y": -2.6239,
+      "z": 91.54,
+      "origin": "LakesideHamlet_OpenDetached_Random_02",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": -737.5506,
+      "y": -2.6239,
+      "z": 91.24,
+      "origin": "LakesideHamlet_OpenDetached_Random_02",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": -723.79,
+      "y": -2.6239,
+      "z": 31.6295,
+      "origin": "LakesideHamlet_OpenDetached_Random_03",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": -723.54,
+      "y": -2.6239,
+      "z": 30.8095,
+      "origin": "LakesideHamlet_OpenDetached_Random_03",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": -723.24,
+      "y": -2.6239,
+      "z": 32.4495,
+      "origin": "LakesideHamlet_OpenDetached_Random_03",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 273.3706,
+      "y": -30.7994,
+      "z": 644.21,
+      "origin": "NorthernRidgeTown_OpenDetached_07",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 274.1906,
+      "y": -30.7994,
+      "z": 644.46,
+      "origin": "NorthernRidgeTown_OpenDetached_07",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 272.5506,
+      "y": -30.7994,
+      "z": 644.76,
+      "origin": "NorthernRidgeTown_OpenDetached_07",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 353.79,
+      "y": -30.7994,
+      "z": 700.3706,
+      "origin": "NorthernRidgeTown_OpenDetached_Random_01",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 353.54,
+      "y": -30.7994,
+      "z": 701.1906,
+      "origin": "NorthernRidgeTown_OpenDetached_Random_01",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 353.24,
+      "y": -30.7994,
+      "z": 699.5506,
+      "origin": "NorthernRidgeTown_OpenDetached_Random_01",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 270.1766,
+      "y": -30.7994,
+      "z": 688.79,
+      "origin": "NorthernRidgeTown_OpenDetached_Random_02",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 269.3566,
+      "y": -30.7994,
+      "z": 688.54,
+      "origin": "NorthernRidgeTown_OpenDetached_Random_02",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 270.9966,
+      "y": -30.7994,
+      "z": 688.24,
+      "origin": "NorthernRidgeTown_OpenDetached_Random_02",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": 318.21,
+      "y": -30.7994,
+      "z": 597.1766,
+      "origin": "NorthernRidgeTown_OpenDetached_Random_03",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": 318.46,
+      "y": -30.7994,
+      "z": 596.3566,
+      "origin": "NorthernRidgeTown_OpenDetached_Random_03",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": 318.76,
+      "y": -30.7994,
+      "z": 597.9966,
+      "origin": "NorthernRidgeTown_OpenDetached_Random_03",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": -502.1766,
+      "y": 1.7465,
+      "z": -552.79,
+      "origin": "OldVillage_OpenDetached_Random_01",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": -501.3566,
+      "y": 1.7465,
+      "z": -552.54,
+      "origin": "OldVillage_OpenDetached_Random_01",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": -502.9966,
+      "y": 1.7465,
+      "z": -552.24,
+      "origin": "OldVillage_OpenDetached_Random_01",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": -581.79,
+      "y": 1.7465,
+      "z": -537.3705,
+      "origin": "OldVillage_OpenDetached_Random_02",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": -581.54,
+      "y": 1.7465,
+      "z": -538.1905,
+      "origin": "OldVillage_OpenDetached_Random_02",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": -581.24,
+      "y": 1.7465,
+      "z": -536.5505,
+      "origin": "OldVillage_OpenDetached_Random_02",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": -501.6294,
+      "y": 1.7465,
+      "z": -642.79,
+      "origin": "OldVillage_OpenDetached_Random_03",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": -500.8094,
+      "y": 1.7465,
+      "z": -642.54,
+      "origin": "OldVillage_OpenDetached_Random_03",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": -502.4494,
+      "y": 1.7465,
+      "z": -642.24,
+      "origin": "OldVillage_OpenDetached_Random_03",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": -394.1766,
+      "y": 15.4437,
+      "z": -215.79,
+      "origin": "ValleySettlement_OpenDetached_07",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": -393.3566,
+      "y": 15.4437,
+      "z": -215.54,
+      "origin": "ValleySettlement_OpenDetached_07",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": -394.9966,
+      "y": 15.4437,
+      "z": -215.24,
+      "origin": "ValleySettlement_OpenDetached_07",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": -455.79,
+      "y": 15.4437,
+      "z": -203.3705,
+      "origin": "ValleySettlement_OpenDetached_Random_01",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": -455.54,
+      "y": 15.4437,
+      "z": -204.1905,
+      "origin": "ValleySettlement_OpenDetached_Random_01",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": -455.24,
+      "y": 15.4437,
+      "z": -202.5505,
+      "origin": "ValleySettlement_OpenDetached_Random_01",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": -454.79,
+      "y": 15.4437,
+      "z": -155.3705,
+      "origin": "ValleySettlement_OpenDetached_Random_02",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": -454.54,
+      "y": 15.4437,
+      "z": -156.1905,
+      "origin": "ValleySettlement_OpenDetached_Random_02",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": -454.24,
+      "y": 15.4437,
+      "z": -154.5505,
+      "origin": "ValleySettlement_OpenDetached_Random_02",
+      "slot": 2
+    },
+    {
+      "kind": "indoor",
+      "x": -385.3706,
+      "y": 15.4437,
+      "z": -169.21,
+      "origin": "ValleySettlement_OpenDetached_Random_03",
+      "slot": 0
+    },
+    {
+      "kind": "indoor",
+      "x": -386.1906,
+      "y": 15.4437,
+      "z": -169.46,
+      "origin": "ValleySettlement_OpenDetached_Random_03",
+      "slot": 1
+    },
+    {
+      "kind": "indoor",
+      "x": -384.5506,
+      "y": 15.4437,
+      "z": -169.76,
+      "origin": "ValleySettlement_OpenDetached_Random_03",
+      "slot": 2
     }
   ]
 }

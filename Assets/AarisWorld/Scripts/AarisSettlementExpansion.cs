@@ -96,6 +96,8 @@ namespace Aaris.MapReview
         private AarisNearbyColliders nearbyColliderBounds;
         private AarisExpansionCatalog activeCatalog;
         private int skippedTerrain, skippedTrees, skippedObstacle, skippedResources;
+        private AarisCompoundLootReceipts runtimeLootReceipts;
+        private AarisWeaponLootWorld runtimeLootWorld;
 
         public int Placed => placed.Count;
         public int SkippedTerrain => skippedTerrain;
@@ -106,6 +108,56 @@ namespace Aaris.MapReview
         public int ReservedVehicleAprons => reservedVehicleAprons;
         public int ReservedRoadsidePoints => reservedRoadsidePoints;
         public int RejectedReservationCandidates => rejectedReservationCandidates;
+        public int RuntimeLootGeneration => runtimeLootReceipts != null ? runtimeLootReceipts.Generation : 0;
+        public int RuntimeLootReceiptCount => runtimeLootReceipts != null ? runtimeLootReceipts.Count : 0;
+        public int RuntimeLootRegisteredCount => runtimeLootReceipts != null ? runtimeLootReceipts.AppliedCount : 0;
+        public int RuntimeLootPendingCount => runtimeLootReceipts != null ? runtimeLootReceipts.PendingCount : 0;
+
+        private void Awake()
+        {
+            // Scene-owned, fixed storage: a match reload gets a new generation
+            // and cannot reuse a previous match's successful-placement receipts.
+            runtimeLootReceipts = new AarisCompoundLootReceipts(gameObject.scene.handle);
+        }
+
+        private void OnDestroy()
+        {
+            if (runtimeLootReceipts != null) runtimeLootReceipts.Close();
+            runtimeLootWorld = null;
+        }
+
+        public bool TryGetRuntimeLootReceipt(int index, out AarisCompoundLootReceipt receipt)
+        {
+            receipt = default;
+            return runtimeLootReceipts != null && runtimeLootReceipts.TryGet(index, out receipt);
+        }
+
+        public bool RegisterPlacedHomeLoot(GameObject instance)
+        {
+            // Only an already accepted, instantiated settlement can publish.
+            // Planned coordinates and skipped/blocked sites never create loot.
+            if (instance == null || runtimeLootReceipts == null || !placed.Contains(instance) ||
+                instance.scene.handle != gameObject.scene.handle ||
+                !instance.TryGetComponent<AarisArchitecturalTraversal>(out var traversal) ||
+                !traversal.TryGetGroundEntryLootPoints(out Vector3 primary,
+                    out Vector3 ammo, out Vector3 medical)) return false;
+            bool added = runtimeLootReceipts.TryRecord(gameObject.scene.handle, instance.name,
+                primary, ammo, medical, out int receiptIndex);
+            if (receiptIndex < 0) return false;
+            if (runtimeLootWorld == null) runtimeLootWorld = FindFirstObjectByType<AarisWeaponLootWorld>();
+            FlushRuntimeLoot(runtimeLootWorld);
+            return added;
+        }
+
+        internal void FlushRuntimeLoot(AarisWeaponLootWorld world)
+        {
+            if (world == null || runtimeLootReceipts == null ||
+                world.gameObject.scene.handle != gameObject.scene.handle) return;
+            runtimeLootWorld = world;
+            for (int i = 0; i < runtimeLootReceipts.Count; i++)
+                if (!runtimeLootReceipts.IsApplied(i) && world.TryRegisterRuntimeCompound(this, i))
+                    runtimeLootReceipts.Acknowledge(i);
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Boot()
@@ -394,6 +446,7 @@ namespace Aaris.MapReview
                     // Register the complete authored house immediately. A later
                     // optional cosmetic pass must never lose it on cancellation.
                     placed.Add(instance);
+                    RegisterPlacedHomeLoot(instance);
                     // Reuse ONE shared URP Lit material and ONE combined mesh per
                     // house for roof fascia, foundation plinth and corner trim.
                     // No extra colliders, so door and window apertures stay open.

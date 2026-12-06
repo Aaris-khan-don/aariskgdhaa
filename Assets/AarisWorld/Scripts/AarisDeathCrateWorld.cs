@@ -15,11 +15,13 @@ namespace Aaris.MapReview
         private const float PickupRadius = 2.55f;
         private const float VisualRadius = 95f;
         private const int MaxVisuals = 16;
+        private const int RecordCapacity = 102; // 100 rivals plus two scheduled supplies.
         private sealed class Drop
         {
             internal Vector3 position;
             internal AarisWeaponState gun;
-            internal int looseAmmo, medkits;
+            internal int looseAmmo, medkits, supplyId;
+            internal bool supplyHelmet, supplyVest, externalVisual;
             internal GameObject visual;
             internal Transform beamPose;
             internal bool pendingGroundSnap;
@@ -28,16 +30,18 @@ namespace Aaris.MapReview
             // One PICK interaction can bypass an uncollectable closer crate
             // without allocating temporary candidate collections.
             internal int lastPickupProbe;
-            internal bool HasContent => gun != null || medkits > 0;
+            internal bool HasContent => gun != null || medkits > 0 || supplyHelmet || supplyVest;
         }
 
         private static AarisDeathCrateWorld instance;
         private static Material beamMaterial;
         private static Mesh beamMesh;
-        private readonly List<Drop> drops = new List<Drop>(100);
-        private readonly Stack<Drop> unusedDrops = new Stack<Drop>(100);
+        private readonly List<Drop> drops = new List<Drop>(RecordCapacity);
+        private readonly Stack<Drop> unusedDrops = new Stack<Drop>(RecordCapacity);
         private readonly Stack<GameObject> unusedVisuals = new Stack<GameObject>(MaxVisuals);
         private Transform player;
+        private Drop latestSupply;
+        private int nextSupplyId;
         // The authoritative capsule changes height during standing, crouch
         // and prone transitions. Cache the component, not its old height.
         private CharacterController playerCapsule;
@@ -57,18 +61,21 @@ namespace Aaris.MapReview
         {
             instance = this;
             // One logical record per rival; no Drop allocation on normal deaths.
-            for (int i = 0; i < 100; i++) unusedDrops.Push(new Drop());
+            for (int i = 0; i < RecordCapacity; i++) unusedDrops.Push(new Drop());
         }
 
         private void RecycleDrop(Drop drop)
         {
             Release(drop);
+            if (ReferenceEquals(latestSupply, drop)) latestSupply = null;
+            drop.supplyId = 0;
+            drop.supplyHelmet = drop.supplyVest = drop.externalVisual = false;
             drop.gun = null;
             drop.looseAmmo = drop.medkits = drop.lastPickupProbe = 0;
             drop.pendingGroundSnap = false;
             drop.markerUntil = 0f;
             drop.position = Vector3.zero;
-            if (unusedDrops.Count < 100) unusedDrops.Push(drop);
+            if (unusedDrops.Count < RecordCapacity) unusedDrops.Push(drop);
         }
         internal void Bind(Transform target)
         {
@@ -110,6 +117,78 @@ namespace Aaris.MapReview
             drops.Add(record);
             // Do not allocate meshes, lights or native materials on the death hit.
             nextPoll = 0f;
+        }
+
+        // The supply event owns one far-visible crate and smoke renderer. The
+        // same authoritative loot store services PICK and actual rival arrival.
+        internal int SpawnSupply(Vector3 position, AarisWeaponSpec gun, uint seed)
+        {
+            if (gun == null || !gun.Valid) return 0;
+            Spawn(position, gun, gun.magazineSize, Mathf.Max(gun.reserveAmmo,
+                gun.magazineSize * 4), 3, seed);
+            Drop supply = drops[drops.Count - 1];
+            supply.supplyId = ++nextSupplyId;
+            supply.supplyHelmet = supply.supplyVest = true;
+            supply.externalVisual = true;
+            supply.pendingGroundSnap = false; // Event validated native terrain and clearance.
+            latestSupply = supply;
+            return supply.supplyId;
+        }
+
+        private Drop FindSupply(int id)
+        {
+            if (id == 0) return null;
+            if (latestSupply != null && latestSupply.supplyId == id) return latestSupply;
+            for (int i = 0; i < drops.Count; i++)
+                if (drops[i].supplyId == id) return drops[i];
+            return null;
+        }
+
+        internal bool HasSupply(int id)
+        {
+            Drop supply = FindSupply(id);
+            return supply != null && supply.HasContent;
+        }
+
+        internal void ReleaseSupplyVisual(int id)
+        {
+            Drop supply = FindSupply(id);
+            if (supply == null) return;
+            supply.externalVisual = false;
+            nextPoll = 0f;
+        }
+
+        internal void RemoveSupply(int id)
+        {
+            Drop supply = FindSupply(id);
+            if (supply == null) return;
+            drops.Remove(supply);
+            RecycleDrop(supply);
+            cachedPickupNear = false;
+            nextPoll = 0f;
+        }
+
+        internal bool TryTakeSupplyForRival(int id, Transform rival,
+            out AarisWeaponState gun, out int medkits, out bool helmet, out bool vest)
+        {
+            gun = null; medkits = 0; helmet = vest = false;
+            if (rival == null || Time.timeScale <= 0f ||
+                !rival.TryGetComponent(out AarisOfflineHealth health) || health.IsDead) return false;
+            Drop supply = FindSupply(id);
+            if (supply == null || !supply.HasContent ||
+                (supply.position - rival.position).sqrMagnitude > PickupRadius * PickupRadius ||
+                !ReachableForActor(rival.position, supply.position, rival)) return false;
+            if (supply.gun != null)
+                gun = new AarisWeaponState(supply.gun.Spec, supply.gun.Magazine,
+                    supply.looseAmmo, 0f, 0f, false, supply.gun.SpreadSeed);
+            medkits = supply.medkits;
+            helmet = supply.supplyHelmet;
+            vest = supply.supplyVest;
+            drops.Remove(supply);
+            RecycleDrop(supply);
+            cachedPickupNear = false;
+            nextPoll = 0f;
+            return true;
         }
 
         private Vector3 SnapToStationaryGround(Vector3 position)
@@ -159,16 +238,23 @@ namespace Aaris.MapReview
             Drop drop = inReach ?? instance.Nearest(seeker.position, 48f, false);
             if (drop == null) return false;
             canPick = inReach != null;
-            weapon = drop.gun != null ? drop.gun.Spec.displayName : "MEDKIT";
+            weapon = drop.gun != null ? drop.gun.Spec.displayName :
+                drop.supplyHelmet || drop.supplyVest ? "LEVEL 3 ARMOR" : "MEDKIT";
             // Label the resource the button can ACTUALLY receive: a full
             // inventory without a floor-exchange world may take ammo or meds,
             // but cannot swap its gun through the crate.
             if (inReach != null && drop.gun != null &&
                 seeker.TryGetComponent(out AarisWeaponInventory inventory) &&
                 !inventory.CanPickupDeathCrateGun)
+            {
+                bool canReceiveArmor = seeker.TryGetComponent(out AarisOfflineHealth armorHealth) &&
+                    ((drop.supplyHelmet && armorHealth.CanEquipSupplyHelmet) ||
+                     (drop.supplyVest && armorHealth.CanEquipSupplyVest));
                 weapon = drop.looseAmmo > 0 &&
                     inventory.CanReceiveDeathCrateAmmo(drop.gun.Spec)
-                    ? drop.gun.Spec.displayName + " AMMO" : "MEDKIT";
+                    ? drop.gun.Spec.displayName + " AMMO" :
+                    canReceiveArmor ? "LEVEL 3 ARMOR" : "MEDKIT";
+            }
             distance = Vector3.Distance(seeker.position, drop.position);
             return true;
         }
@@ -228,6 +314,14 @@ namespace Aaris.MapReview
                     drop.medkits -= added;
                     taken |= added > 0;
                 }
+                if ((drop.supplyHelmet || drop.supplyVest) &&
+                    seeker.TryGetComponent(out AarisOfflineHealth armorHealth))
+                {
+                    if (drop.supplyHelmet && armorHealth.TryEquipSupplyHelmet())
+                    { drop.supplyHelmet = false; taken = true; }
+                    if (drop.supplyVest && armorHealth.TryEquipSupplyVest())
+                    { drop.supplyVest = false; taken = true; }
+                }
                 if (!drop.HasContent)
                 {
                     instance.drops.Remove(drop);
@@ -247,21 +341,26 @@ namespace Aaris.MapReview
 
         // Check line of sight only for crates within pickup reach. A nearby
         // box across a solid building wall must not be looted through it.
-        private bool Reachable(Vector3 from, Vector3 to)
+        // Preserve the two-argument player contract used by native pickup QA.
+        // A distinct actor helper also avoids ambiguous reflection overloads.
+        private bool Reachable(Vector3 from, Vector3 to) => ReachableForActor(from, to, null);
+
+        private bool ReachableForActor(Vector3 from, Vector3 to, Transform seeker)
         {
+            Transform actor = seeker != null ? seeker : player;
             // A standing-height eye ray previously cleared low cover even
             // while the player was physically prone behind it. Use the LIVE
             // CharacterController dimensions (also during stance transitions).
             // Never cache its height across a crouch/prone resize.
             if (playerCapsule == null && player != null)
                 player.TryGetComponent(out playerCapsule);
+            CharacterController actorCapsule = playerCapsule;
+            if (seeker != null) seeker.TryGetComponent(out actorCapsule);
             float rayLift = 1.02f;
-            if (playerCapsule != null)
+            if (actorCapsule != null)
             {
-                float footOffset = playerCapsule.center.y -
-                    playerCapsule.height * .5f;
-                rayLift = Mathf.Clamp(footOffset +
-                    playerCapsule.height * .65f, .33f, 1.02f);
+                float footOffset = actorCapsule.center.y - actorCapsule.height * .5f;
+                rayLift = Mathf.Clamp(footOffset + actorCapsule.height * .65f, .33f, 1.02f);
             }
             Vector3 origin = from + Vector3.up * rayLift;
             Vector3 delta = to + Vector3.up * .32f - origin;
@@ -277,8 +376,8 @@ namespace Aaris.MapReview
             for (int i = 0; i < count; i++)
             {
                 Collider hit = hits[i].collider;
-                if (hit == null || (player != null &&
-                    hit.transform.IsChildOf(player))) continue;
+                if (hit == null || (actor != null &&
+                    hit.transform.IsChildOf(actor))) continue;
                 return false;
             }
             // A streamed-out wall has no native ray hit. Consult the existing
@@ -305,6 +404,8 @@ namespace Aaris.MapReview
                 player.TryGetComponent(out inventory);
             bool canTakeGun = inventory != null &&
                 inventory.CanPickupDeathCrateGun;
+            AarisOfflineHealth armorHealth = null;
+            if (actionableOnly && player != null) player.TryGetComponent(out armorHealth);
             float best = radius * radius;
             Drop selected = null;
             for (int i = 0; i < drops.Count; i++)
@@ -324,7 +425,10 @@ namespace Aaris.MapReview
                         !takeGun && inventory != null &&
                         inventory.CanReceiveDeathCrateAmmo(drop.gun.Spec);
                     bool takeMedkits = drop.medkits > 0 && canTakeMedkits;
-                    if (!takeGun && !takeAmmo && !takeMedkits) continue;
+                    bool takeArmor = armorHealth != null &&
+                        ((drop.supplyHelmet && armorHealth.CanEquipSupplyHelmet) ||
+                         (drop.supplyVest && armorHealth.CanEquipSupplyVest));
+                    if (!takeGun && !takeAmmo && !takeMedkits && !takeArmor) continue;
                 }
                 if (mustReach && !Reachable(point, drop.position)) continue;
                 best = d2;
@@ -371,6 +475,9 @@ namespace Aaris.MapReview
                 if (drop.pendingGroundSnap) continue;
                 if (drop.HasContent && distance < PickupRadius * PickupRadius)
                     contentWithinReach = true;
+                // The scheduled event already owns this exact physical crate.
+                // Never overlap it with a second pooled death-crate renderer.
+                if (drop.externalVisual) continue;
                 if (drop.visual != null)
                 {
                     // Subtle loot-beam breath at the existing 4 Hz world poll.

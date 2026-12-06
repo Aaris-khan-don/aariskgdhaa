@@ -33,7 +33,13 @@ class CameraCollision(unittest.TestCase):
   self.assertEqual(camera.count("ObstructionSafe("),1)
  def test_magnified_scope_clears_the_near_shoulder_at_one_metre(self):
   culling=SRC.split("private void UpdatePlayerNearClipVisibility(",1)[1].split("private void RestorePlayerCameraVisibility()",1)[0]
-  self.assertIn("weaponAimFov > 0f && weaponAimFov <= 35f",culling)
+  # Lens FOV alone does not identify an optic: camera zoom can be customized.
+  # Magnified ADS is owned by the live inventory and its actual scope tier.
+  predicate=culling.split("bool magnifiedAds =",1)[1].split(";",1)[0]
+  self.assertIn("weaponInventory != null",predicate)
+  self.assertIn("weaponInventory.Aiming",predicate)
+  self.assertIn("weaponInventory.ActiveScopePower >= 2",predicate)
+  self.assertNotIn("weaponAimFov",predicate)
   self.assertIn("magnifiedAds ? 1.15f : 0.85f",culling)
   self.assertIn("magnifiedAds ? 1.35f : 1.25f",culling)
   self.assertIn("playerVisualsHiddenForCamera ? restoreDistance : hideDistance",culling)

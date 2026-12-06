@@ -40,7 +40,11 @@ class CoverNativePose(unittest.TestCase):
                   "!owner.IsRivalCoverAvailable(candidate, spatialSlot, now)) continue;",
                   "obstacle.Raycast(new Ray(coverFrom, coverRay / coverDistance)",
                   "coverDestination = candidate;",
-                  "coverUntil = now + Mathf.Max(2f, carriedGun != null &&",
+                  "coverUntil = now + Mathf.Max(",
+                  "medkits > 0 && health.CurrentHealth < health.MaximumHealth * .5f",
+                  "? HealQuietSeconds + MedkitUseSeconds + .75f : 2f,",
+                  "carriedGun != null && carriedMagazine <= 3",
+                  "? carriedGun.reloadSeconds + .35f : 2f);",
                   "if (away.sqrMagnitude < .01f) return;"):
             self.assertIn(x,C)
 

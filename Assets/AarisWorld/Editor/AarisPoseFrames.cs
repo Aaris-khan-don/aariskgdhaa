@@ -133,6 +133,8 @@ static void VerifyNativeSceneBindings(Scene scene)
 public static void CaptureBatch(){
 if(!Application.isBatchMode)throw new InvalidOperationException("BATCHMODE_REQUIRED");
 try{
+if(AarisNativePresentationIsolation.Requested)
+ AarisNativePresentationIsolation.PrepareBeforeSceneOpen(Dir);
 var scene=EditorSceneManager.OpenScene(AarisExplorerBuild.ScenePath,OpenSceneMode.Single);
 if(!scene.IsValid()||!scene.isLoaded)throw new InvalidOperationException("SCENE_LOAD_FAILED");
 VerifyNativeSceneBindings(scene);
@@ -738,6 +740,8 @@ Log("TRANSITION_LEG_REACH side="+side+
 static void Finish(string reason){
 FinishMotionContactSummary();
 Log(reason);SessionState.SetString("pose.state","");Phase("07_COMPLETE");
+if(AarisNativePresentationIsolation.Requested)
+ AarisNativePresentationIsolation.QuiesceAndRestoreBeforeLeavingPlay();
 if(EditorApplication.isPlaying)EditorApplication.isPlaying=false;
 if(SessionState.GetBool("pose.batch",false)){
 SessionState.EraseBool("pose.batch");
@@ -757,10 +761,22 @@ SessionState.EraseBool("pose.multiangle");
 SessionState.EraseBool("pose.transitions");
 SessionState.EraseBool("pose.motionMatrix");
 SessionState.SetFloat("pose.transitionYawDegrees",90f);
-EditorApplication.delayCall+=()=>EditorApplication.Exit(code);
+if(AarisNativePresentationIsolation.Requested){
+ SessionState.SetInt("pose.isolatedExitCode",code);
+ SessionState.SetBool("pose.isolatedExitPending",true);
+}else EditorApplication.delayCall+=()=>EditorApplication.Exit(code);
 }
 }
 static void Tick(){
+// Dedicated isolated graphics QA waits for actual Play exit and verifies
+// saved-camera restoration before returning the native process exit code.
+if(AarisNativePresentationIsolation.Requested&&SessionState.GetBool("pose.isolatedExitPending",false)){
+ if(EditorApplication.isPlayingOrWillChangePlaymode)return;
+ int exitCode=SessionState.GetInt("pose.isolatedExitCode",2);
+ if(!AarisNativePresentationIsolation.FinalizeAfterPlayMode())exitCode=2;
+ SessionState.EraseBool("pose.isolatedExitPending");
+ EditorApplication.Exit(exitCode);return;
+}
 string status=SessionState.GetString("pose.state","");
 if(status==""){
     if(EditorApplication.isPlayingOrWillChangePlaymode || Now < nextRequestPoll) return;

@@ -12,7 +12,8 @@ class MasterCombatPooling(unittest.TestCase):
         self.assertIn("recentKillFeed.gameObject.SetActive(false);", D)
         self.assertIn("playerKillBanner.SetActive(false);", D)
     def test_logical_crates_preallocated_and_recycled(self):
-        self.assertIn("for (int i = 0; i < 100; i++) unusedDrops.Push(new Drop());", C)
+        self.assertIn("private const int RecordCapacity = 102;", C)
+        self.assertIn("for (int i = 0; i < RecordCapacity; i++) unusedDrops.Push(new Drop());", C)
         self.assertIn("unusedDrops.Count > 0 ? unusedDrops.Pop() : new Drop()", C)
         self.assertIn("instance.drops.Remove(drop);\n                    instance.RecycleDrop(drop);", C)
         self.assertIn("drops.RemoveAt(i--);\n                    RecycleDrop(drop);", C)

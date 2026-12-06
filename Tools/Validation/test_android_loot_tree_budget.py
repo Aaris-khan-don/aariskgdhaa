@@ -39,8 +39,15 @@ class TimeSlicedNativeLoot(unittest.TestCase):
             android.index("yield return AppendNativeTreeCoverBatched(allCandidates, true);"),
             android.index("CompleteInitialization(allCandidates);")
         )
-        self.assertIn("candidates = allCandidates.ToArray();", self.finish)
-        self.assertNotIn("candidates = allCandidates.ToArray();", self.begin)
+        self.assertIn("authoredCandidateCount = allCandidates.Count;", self.finish)
+        self.assertIn("new AarisLootCandidate[authoredCandidateCount +", self.finish)
+        self.assertIn("AarisCompoundLootPlan.MaximumRuntimeHomes * 3]", self.finish)
+        self.assertIn("allCandidates.CopyTo(candidates, 0);", self.finish)
+        self.assertNotIn("allCandidates.CopyTo(candidates, 0);", self.begin)
+        self.assertLess(self.finish.index("allCandidates.CopyTo(candidates, 0);"),
+                        self.finish.index("IndexPlannedCandidates();"))
+        self.assertLess(self.finish.index("IndexPlannedCandidates();"),
+                        self.finish.index("runtimeCompoundSource.FlushRuntimeLoot(this);"))
 
     def test_original_rng_and_tree_distribution_kept(self):
         self.assertIn("AarisWeaponRandom.Next(ref rng)", self.tree)

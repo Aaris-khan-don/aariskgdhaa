@@ -6,6 +6,7 @@ Each authored building's AABB supplies a bounded candidate footprint.
 Unity verifies true reachable floor/roof/clearance at stream time.
 """
 import json
+import importlib.util
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -100,7 +101,22 @@ def build(layout):
                                   "origin":"grid","slot":last_mile_slot})
                 last_mile_slot += 1
                 break
-    return {"schema": 1, "sizeMetres": 2000, "candidates": positions}
+    # Keep existing integer spelling and indices. The only legacy value
+    # exceptions below are nine explicitly reviewed raised-warehouse floor Ys.
+    for position in positions:
+        for axis in ("x", "y", "z"):
+            value = position[axis]
+            if isinstance(value, float) and value.is_integer():
+                position[axis] = int(value)
+    document = {"schema": 1, "sizeMetres": 2000, "candidates": positions}
+    # The historic layout omits later open houses. Read their current persistent
+    # collider identities and entry routes, preserving all earlier slot indices.
+    spec = importlib.util.spec_from_file_location("aaris_authored_home_loot",
+        Path(__file__).with_name("authored_home_loot.py"))
+    homes = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(homes)
+    document = homes.append_missing_homes(ROOT, document)
+    return homes.correct_warehouse_floor_heights(ROOT, document)
 
 if __name__ == "__main__":
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)

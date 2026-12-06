@@ -28,7 +28,11 @@ class LiveGroundLootImport(unittest.TestCase):
         self.assertGreaterEqual(len(models), 6)
         self.assertGreaterEqual(len({model['modelResource'] for model in models}), 5)
         self.assertEqual(len({model['id'] for model in models}), len(models))
-        self.assertEqual({0, 1, 2, 4}, {model['scopePower'] for model in models})
+        # Validate every reviewed optic tier, including the current sniper's
+        # 6x resource. The DMR remains 4x rather than silently inheriting 6x.
+        self.assertEqual([0, 1, 2, 4, 6], sorted({model['scopePower'] for model in models}))
+        scoped = {model['id']: model for model in models}
+        self.assertEqual((4, 6), (scoped['DMR']['scopePower'], scoped['Sniper']['scopePower']))
         self.assertIn('DMR', {model['id'] for model in models})
         for model in models:
             p = ROOT / 'Assets/Resources' / model['modelResource']

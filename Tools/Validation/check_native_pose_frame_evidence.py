@@ -9,9 +9,12 @@ Usage:
     python3 -B Tools/Validation/check_native_pose_frame_evidence.py \
       /tmp/aaris-codespaces/motion-frames
 
+Requires Pillow (CI pins Pillow==12.3.0). Missing decoder support is a failure.
 Only runs on existing native Unity evidence; never generates synthetic images.
 """
 import argparse
+import hashlib
+import io
 import json
 import math
 import re
@@ -86,6 +89,90 @@ def read_bones(lines):
     return poses
 
 
+
+def audit_image_pixels(directory, expected):
+    """Reject cleared/corrupt/reused targets without changing bone thresholds.
+
+    This is an offline evidence check. Pillow is required rather than silently
+    treating JPEG headers or a large encoded file as proof of rendered pixels.
+    """
+    try:
+        from PIL import Image, ImageChops
+    except ImportError as exc:
+        raise PoseEvidenceFailure("Pillow is required to decode native pose evidence") from exc
+
+    images = {}
+    thumbnails = {}
+    try:
+        for name in sorted(expected):
+            payload = (directory / name).read_bytes()
+            try:
+                with Image.open(io.BytesIO(payload)) as decoded:
+                    require(decoded.format == "JPEG", "Native photo is not decoded JPEG: " + name)
+                    require(decoded.size == (640, 720),
+                            "Native portrait dimensions must be 640x720: " + name)
+                    decoded.load()
+                    rgb = decoded.convert("RGB")
+            except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+                raise PoseEvidenceFailure("Native JPEG cannot be decoded: " + name) from exc
+            try:
+                background = rgb.getpixel((0, 0))
+                difference = ImageChops.difference(rgb, Image.new("RGB", rgb.size, background))
+                red, green, blue = difference.split()
+                contrast = ImageChops.lighter(red, ImageChops.lighter(green, blue))
+                # A <=12-channel JPEG/compression fluctuation is not foreground.
+                foreground = sum(contrast.histogram()[13:])
+                total = rgb.width * rgb.height
+                require(foreground >= max(256, total // 1000),
+                        "Native JPEG has no meaningful rendered foreground: " + name)
+                r, g, b = rgb.split()
+                magenta = ImageChops.multiply(
+                    ImageChops.multiply(r.point(lambda v: 255 if v > 200 else 0),
+                                        b.point(lambda v: 255 if v > 200 else 0)),
+                    g.point(lambda v: 255 if v < 80 else 0)).histogram()[255]
+                require(magenta < total / 200,
+                        "Native JPEG contains shader-error magenta: " + name)
+                thumbnails[name] = rgb.resize((80, 90), getattr(Image, "Resampling", Image).BOX)
+                images[name] = {
+                    "width": rgb.width, "height": rgb.height,
+                    "jpeg_sha256": hashlib.sha256(payload).hexdigest(),
+                    "decoded_rgb_sha256": hashlib.sha256(rgb.tobytes()).hexdigest(),
+                    "corner_rgb": list(background), "foreground_pixels": foreground,
+                    "magenta_pixels": magenta,
+                }
+            finally:
+                rgb.close()
+
+        diversity = {}
+        # Cross-stage duplicates are allowed: legacy 04_Walk is a standing
+        # stage. Each actual four-angle core-stance orbit must vary in pixels.
+        for stance in ("01_Standing", "02_Crouch", "03_Prone"):
+            names = ["{}_f{}.jpg".format(stance, i) for i in range(4)]
+            require(len({images[name]["decoded_rgb_sha256"] for name in names}) == 4,
+                    "Repeated decoded image within four-angle orbit: " + stance)
+            pairs = []
+            for i, left in enumerate(names):
+                for right in names[i + 1:]:
+                    difference = ImageChops.difference(thumbnails[left], thumbnails[right])
+                    red, green, blue = difference.split()
+                    contrast = ImageChops.lighter(red, ImageChops.lighter(green, blue))
+                    changed = sum(contrast.histogram()[13:])
+                    require(changed > 16,
+                            "Orbit images do not meaningfully differ: " + left + " / " + right)
+                    pairs.append({"left": left, "right": right,
+                                  "changed_80x90_pixels": changed})
+            diversity[stance] = pairs
+        return {"images": images, "four_angle_diversity": diversity,
+                "policy": {"dimensions": [640, 720], "foreground_channel_delta": 12,
+                           "minimum_foreground_pixels": 460, "maximum_magenta_fraction": 0.005,
+                           "orbit_comparison_size": [80, 90], "minimum_changed_orbit_pixels_exclusive": 16},
+                "scope": "Decoded nonblank/nonmagenta images and distinct core-stance orbits; "
+                         "not an automatic actor-recognition or mesh-contact proof."}
+    finally:
+        for thumbnail in thumbnails.values():
+            thumbnail.close()
+
+
 def audit_capture(directory):
     directory = Path(directory)
     require(directory.is_dir(), "Capture directory missing: " + str(directory))
@@ -112,6 +199,8 @@ def audit_capture(directory):
                 image_bytes.startswith(b"\xff\xd8\xff") and
                 image_bytes.endswith(b"\xff\xd9"),
                 "Native JPEG missing/truncated: " + name)
+
+    image_pixels = audit_image_pixels(directory, expected)
 
     seen = {}
     for line in lines:
@@ -200,10 +289,11 @@ def audit_capture(directory):
     return {
         "status": "PASS",
         "native_frame_count": len(expected),
+        "image_pixels": image_pixels,
         "orbit_angles": [0, 90, 180, 270],
         "stances": stance_report,
         "bounds_not_clipping_proof": warnings,
-        "limitations": "JPEG envelope and bone telemetry only; no vertex-level clipping, grip-contact or Android FPS certification.",
+        "limitations": "Decoded pixel nonblank/diversity and bone telemetry only; no automatic actor recognition, vertex-level clipping, grip-contact or Android FPS certification.",
     }
 
 

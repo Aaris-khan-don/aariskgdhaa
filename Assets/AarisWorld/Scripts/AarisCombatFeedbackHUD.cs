@@ -183,6 +183,7 @@ namespace Aaris.MapReview
             inventory = GetComponent<AarisWeaponInventory>();
             drop = GetComponent<AarisOfflineDrop>();
             Build();
+            AarisTacticalAwareness.EnsureForPlayer(motor);
             if (health != null)
             {
                 health.HealthChanged += HealthChanged;
@@ -259,10 +260,10 @@ namespace Aaris.MapReview
             healthSafeRoot.offsetMin = healthSafeRoot.offsetMax = Vector2.zero;
             RefreshHealthSafeArea(true);
             Block(healthSafeRoot, "HP background", new Vector2(0f, 1f),
-                new Vector2(258f, 51f), new Vector2(160f, -90f),
+                new Vector2(258f, 51f), new Vector2(282f, -115f),
                 new Color(.035f, .05f, .065f, .88f));
             var track = Block(healthSafeRoot, "HP track", new Vector2(0f, 1f),
-                new Vector2(220f, 10f), new Vector2(160f, -110f),
+                new Vector2(220f, 10f), new Vector2(282f, -135f),
                 new Color(.23f, .21f, .22f, .95f));
             healthFill = Block(track.transform, "HP fill", new Vector2(0f, .5f),
                 new Vector2(220f, 10f), Vector2.zero,
@@ -271,7 +272,7 @@ namespace Aaris.MapReview
             // use explicit geometry width so the bar always visually shrinks.
             healthFill.rectTransform.pivot = new Vector2(0f, .5f);
             healthText = Label(healthSafeRoot, "Readable HP 200", new Vector2(0f, 1f),
-                new Vector2(244f, 30f), new Vector2(160f, -83f),
+                new Vector2(244f, 30f), new Vector2(282f, -108f),
                 21, TextAnchor.MiddleCenter);
             healthText.fontStyle = FontStyle.Bold;
 
@@ -384,6 +385,14 @@ namespace Aaris.MapReview
         private void Damaged(AarisOfflineHealth receiver, float amount, GameObject attacker)
         {
             if (receiver != health) return;
+            // The new pooled annular overlay has exact 360-degree bearings
+            // and receives the immutable blast origin from the health event.
+            if (AarisTacticalAwareness.IsVisible)
+            {
+                if (hitDirection != null) hitDirection.gameObject.SetActive(false);
+                if (hitFlash != null) hitFlash.gameObject.SetActive(false);
+                return;
+            }
             hitFadeUntil = Time.unscaledTime + .35f;
             if (hitFlash != null && !hitFlash.gameObject.activeSelf)
                 hitFlash.gameObject.SetActive(true);
@@ -420,6 +429,7 @@ namespace Aaris.MapReview
             if (instance == null || attacker == null || instance.gameObject != attacker ||
                 !instance.isActiveAndEnabled || amount <= 0f) return;
             instance.AddNumber(amount, headshot, worldHitPosition);
+            AarisTacticalAwareness.NotifyHit(attacker, headshot);
         }
 
         private void AddNumber(float amount, bool headshot, Vector3 worldHitPosition)

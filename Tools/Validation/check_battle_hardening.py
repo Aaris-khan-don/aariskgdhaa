@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import random
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,7 +67,20 @@ def audit() -> None:
     assert damage.index("dead = true;") < damage.index(
         "HealthChanged?.Invoke(this);"
     ) < damage.index("Died?.Invoke(this);")
-    assert "Mathf.Min(helmetDurability, amount * helmetProtection)" in health
+    # Basic armor keeps its authored mitigation; supply armor upgrades both
+    # durability and protection. Neither tier may absorb beyond its remaining
+    # durability, and a generic zone/blast hit still bypasses the vest branch.
+    compact_health = re.sub(r"\s+", "", health)
+    assert "Mathf.Min(helmetDurability,amount*(supplyHelmet?Mathf.Max(.50f,helmetProtection):helmetProtection))" in compact_health
+    assert "directHit?Mathf.Min(vestDurability,amount*(supplyVest?.45f:.30f)):0f" in compact_health
+    assert "SupplyHelmetDurability=120f,SupplyVestDurability=150f" in compact_health
+    assert "maximumHelmetDurability=75f" in compact_health and "MaximumVestDurability=90f" in compact_health
+    assert "(!supplyHelmet||helmetDurability<=.01f)" in compact_health
+    assert "(!supplyVest||vestDurability<=.01f)" in compact_health
+    assert "publicboolCanEquipSupplyHelmet=>!dead&&" in compact_health
+    assert "publicboolCanEquipSupplyVest=>!dead&&" in compact_health
+    assert "helmetDurability=Mathf.Max(SupplyHelmetDurability,maximumHelmetDurability);" in compact_health
+    assert "vestDurability=SupplyVestDurability;" in compact_health
     collect = tactical.split("private bool CollectSupply(", 1)[1].split("private void StartHealing", 1)[0]
     assert "case AarisSupplyKind.Backpack:" in collect and "hasBackpack = true;" in collect and "medkits++;" in collect
     assert "case AarisSupplyKind.VestKit:" in collect and "return medicalHealth.TryEquipVest();" in collect and "return medicalHealth.TryEquipHelmet();" in collect
@@ -92,8 +106,44 @@ def audit() -> None:
     assert "nextMedicalPickup = now + 0.08f;" in medical_stream
     assert "medicalSpawnCursor++" in medical_stream
     assert "activeMedicalSites.Add(site);" in medical_stream
-    assert "if (++probes == MaxMedicalSpawnProbesPerFrame &&" in medical_stream
-    assert "activeMedicalSites.Count < MaxMedicalVisuals" in medical_stream
+    assert "MaxMedicalVisuals = 8" in tactical
+    assert "MaxMobileMedicalCandidateChecksPerFrame = 48" in tactical
+    assert "while (medicalSpawnCursor < scanCount)" in medical_stream
+    assert "while (medicalSpawnCursor < scanCount && activeMedicalSites.Count" not in medical_stream
+    assert medical_stream.index("candidateChecks >= MaxMobileMedicalCandidateChecksPerFrame") < medical_stream.index(
+        "int ordinal = medicalSpawnCursor++;"
+    )
+    assert "FindMedicalReplacement(playerPosition, candidateDistanceSquared) < 0" in medical_stream
+    # Full pools still examine nearby candidates. A successful replacement
+    # must not bypass the two-probe yield by refilling the pool to eight.
+    assert re.search(r"if \(\+\+probes == MaxMedicalSpawnProbesPerFrame && medicalSpawnCursor < scanCount\)\s+return;",
+                     medical_stream)
+    assert "medicalSpawnCursor--;" in medical_stream and "else site.retry = now + 5f;" in medical_stream
+
+    # A failed floor/clearance/model request cannot evict an existing pickup.
+    # Suspension happens before activation/Create, so there is no ninth live
+    # visual even transiently; null creation restores exactly the old slot.
+    assert medical_spawn.index("Physics.OverlapBoxNonAlloc(") < medical_spawn.index("int replacementIndex = -1;")
+    assert medical_spawn.index("if (replacementIndex < 0) return false;") < medical_spawn.index("SuspendMedicalReplacement(")
+    pooled = medical_spawn.split("IdleSupply idle =", 1)[1].split("#if UNITY_ANDROID", 1)[0]
+    assert pooled.index("SuspendMedicalReplacement(replacementIndex)") < pooled.index("idle.root.SetActive(true);")
+    assert pooled.index("site.visual = idle.root;") < pooled.index("RecycleMedicalCase(retained);")
+    fresh = medical_spawn.split("if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())", 1)[1]
+    assert fresh.index("deferredByBudget = true;") < fresh.index("SuspendMedicalReplacement(replacementIndex)")
+    assert fresh.index("SuspendMedicalReplacement(replacementIndex)") < fresh.index("AarisSupplyGeometry.Create(site.kind)")
+    assert re.search(r"if \(root == null\)\s*\{\s*RestoreMedicalReplacement\(displaced, replacementIndex\);\s*return false;", fresh)
+    assert fresh.index("site.visual = root;") < fresh.index("RecycleMedicalCase(displaced);")
+    suspend = tactical.split("private MedicalSite SuspendMedicalReplacement(", 1)[1].split(
+        "private void RestoreMedicalReplacement(", 1)[0]
+    restore = tactical.split("private void RestoreMedicalReplacement(", 1)[1].split(
+        "private void RecycleMedicalCase(", 1)[0]
+    recycle = tactical.split("private void RecycleMedicalCase(", 1)[1].split("private void OnLowMemory()", 1)[0]
+    assert suspend.index("retained.visual.SetActive(false);") < suspend.index("activeMedicalSites.RemoveAt(index);")
+    assert "retained.visual.SetActive(true);" in restore and "activeMedicalSites.Insert(index, retained);" in restore
+    assert not re.search(r"\.taken\s*=", suspend + restore + recycle), "Eviction must not consume a logical pickup"
+    admission = source("AarisCompoundLootPlan.cs").split("internal static class AarisMedicalSupplyAdmission", 1)[1]
+    assert "Mathf.Sqrt(candidateDistanceSquared) + 1f" in admission
+    assert "retainedSquared <= furthestSquared" in admission and "replacement = retainedIndex;" in admission
 
     # Confirm the budget includes failed floor probes and never skips an
     # authored slot between frames. Successful cases stay under the live cap.

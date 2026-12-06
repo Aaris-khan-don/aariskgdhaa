@@ -189,6 +189,7 @@ namespace Aaris.MapReview
             return changed;
         }
         private AarisVehicleSession driver;
+        private float nextAwarenessSoundAt;
         private float forward, steering, smoothSteer;
         private float topSpeed, tyreSlip;
         // Derived once from authored mass, never from per-frame model queries.
@@ -437,7 +438,7 @@ namespace Aaris.MapReview
             impactVictimUntil[available] = now + CharacterImpactCooldown;
             float damage = Mathf.Clamp(
                 (impactSpeed - MinimumCharacterImpactSpeed) * 12f, 0f, 200f);
-            target.ApplyDamage(damage, driver != null ? driver.gameObject : null);
+            target.ApplyImpactDamage(damage, driver != null ? driver.gameObject : null, transform.position);
         }
 
         public void Configure(string id, float maxSpeedMetres, float kilograms)
@@ -1700,6 +1701,17 @@ namespace Aaris.MapReview
         private void LateUpdate()
         {
             if (body == null) return;
+            // Use actual moving physics, including an unoccupied rolling car.
+            // The sound queue filters distance; parked cars and our own driven
+            // car never reveal a fictitious approaching vehicle.
+            if (Time.time >= nextAwarenessSoundAt && Time.timeScale > 0f)
+            {
+                nextAwarenessSoundAt = Time.time + .3f;
+                if (body.linearVelocity.sqrMagnitude > 4f)
+                    AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Vehicle,
+                        transform.position, gameObject.GetInstanceID(),
+                        driver != null && AarisTacticalAwareness.IsLocalActor(driver.gameObject));
+            }
             UpdateLampDetailLod();
             // WheelCollider poses are static while an unoccupied Rigidbody sleeps.
             // Continue every-frame synchronization whenever the car is driven,
@@ -1734,6 +1746,7 @@ namespace Aaris.MapReview
 
         private void OnEnable()
         {
+            nextAwarenessSoundAt = 0f;
             wheelShadowSampleTime = float.NegativeInfinity;
             impactApproachTime = float.NegativeInfinity;
             RegisterPhysicsResident();

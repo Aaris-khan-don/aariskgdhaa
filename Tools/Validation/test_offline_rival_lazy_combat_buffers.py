@@ -20,7 +20,8 @@ class DistantCombatMemory(unittest.TestCase):
    self.assertIn(name+' = new '+kind+'['+str(size)+'];',helper)
   update=RIVAL.split('private void Update()',1)[1].split('private void TickVirtualCombat(',1)[0]
   self.assertLess(update.index('TickVirtualCombat(now, dt, playerPosition);'),update.index('EnsurePhysicalCombatBuffers();'))
-  self.assertLess(update.index('EnsurePhysicalCombatBuffers();'),update.index('if (now >= nextThink)'))
+  self.assertLess(update.index('if (capsule == null) return;'),update.index('EnsurePhysicalCombatBuffers();'))
+  self.assertLess(update.index('EnsurePhysicalCombatBuffers();'),update.index('if (simulationDue && now >= nextThink)'))
  def test_los_and_hit_callback_guards(self):
   for signature in ('private bool TryGetSightHitAndOrigin(', 'private bool MuzzlePathClear(', 'private void TrySeekTacticalCover('):
    segment=RIVAL.split(signature,1)[1].split('private ',1)[0]

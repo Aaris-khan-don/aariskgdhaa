@@ -8,7 +8,10 @@ namespace Aaris.MapReview
     [DisallowMultipleComponent]
     public sealed class AarisOfflineFragGrenade : MonoBehaviour
     {
-        [SerializeField, Min(0.1f)] private float fuseSeconds = 3.0f;
+        public const float DefaultFuseSeconds = 3f;
+        public const float LaunchDamping = .1f;
+        public const float PhysicalRadius = .13f;
+        [SerializeField, Min(0.1f)] private float fuseSeconds = DefaultFuseSeconds;
         [SerializeField, Min(0.1f)] private float blastRadius = 5.0f;
         [SerializeField, Min(0f)] private float centerDamage = 135f;
         [SerializeField] private LayerMask damageMask = ~0;
@@ -128,7 +131,7 @@ namespace Aaris.MapReview
             var grenade = new GameObject("Aaris_FragGrenade");
             grenade.transform.position = origin;
             var sphere = grenade.AddComponent<SphereCollider>();
-            sphere.radius = 0.13f;
+            sphere.radius = PhysicalRadius;
             if (bounceMaterial == null)
                 bounceMaterial = new PhysicsMaterial("AarisFrag_Bounce")
                 {
@@ -181,7 +184,7 @@ namespace Aaris.MapReview
             }
             var rigidbody = grenade.AddComponent<Rigidbody>();
             rigidbody.mass = 0.38f;
-            rigidbody.linearDamping = 0.1f;
+            rigidbody.linearDamping = LaunchDamping;
             rigidbody.angularDamping = 0.55f;
             rigidbody.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             rigidbody.interpolation = RigidbodyInterpolation.Interpolate;
@@ -306,7 +309,9 @@ namespace Aaris.MapReview
                 if ((entry.Key as Component) == null) continue;
                 Collider collider = entry.Value.collider;
                 var rb = collider != null ? collider.attachedRigidbody : null;
-                entry.Key.ApplyDamage(entry.Value.amount, owner);
+                if (entry.Key is AarisOfflineHealth playerHealth)
+                    playerHealth.ApplyExplosionDamage(entry.Value.amount, owner, blast);
+                else entry.Key.ApplyDamage(entry.Value.amount, owner);
                 if (rb != null && !rb.isKinematic)
                     rb.AddExplosionForce(340f, blast, blastRadius, 0.25f, ForceMode.Impulse);
             }
