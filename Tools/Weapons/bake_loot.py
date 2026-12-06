@@ -101,7 +101,8 @@ def build(layout):
                                   "origin":"grid","slot":last_mile_slot})
                 last_mile_slot += 1
                 break
-    # Keep the existing JSON's integer spelling as well as its indices/values.
+    # Keep existing integer spelling and indices. The only legacy value
+    # exceptions below are nine explicitly reviewed raised-warehouse floor Ys.
     for position in positions:
         for axis in ("x", "y", "z"):
             value = position[axis]
@@ -114,7 +115,8 @@ def build(layout):
         Path(__file__).with_name("authored_home_loot.py"))
     homes = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(homes)
-    return homes.append_missing_homes(ROOT, document)
+    document = homes.append_missing_homes(ROOT, document)
+    return homes.correct_warehouse_floor_heights(ROOT, document)
 
 if __name__ == "__main__":
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)

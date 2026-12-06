@@ -5,12 +5,14 @@ The independent origin allow-list records the reviewed 2 km map design. Native
 AarisTacticalSystemsAcceptanceQA executes IsPremiumHome itself and its input edge cases.
 """
 from collections import Counter, defaultdict
+import copy
 import hashlib
 import importlib.util
 import json
 import math
 from pathlib import Path
 import re
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -163,10 +165,7 @@ class CompoundLootEconomy(unittest.TestCase):
     def test_new_36_packs_follow_current_transformed_open_entries(self):
         candidates = DOCUMENT["candidates"]
         self.assertEqual(len(candidates), 1685)
-        original = candidates[:1577]
-        self.assertEqual(hashlib.sha256(json.dumps(original, sort_keys=True,
-                         separators=(",", ":")).encode()).hexdigest(),
-                         "9f90a7499c8238b8fe1e6e55cbd99a5baa1e1d6267e5fbcb643ac4e370e387b9")
+        HOME_TOOLS.verify_preserved_legacy_slots(ROOT, candidates)
         added = candidates[1577:]
         self.assertEqual(len({point["origin"] for point in added}), 36)
         for point in added:
@@ -175,6 +174,64 @@ class CompoundLootEconomy(unittest.TestCase):
                 self.assertEqual([point[axis] for axis in ("x", "y", "z")],
                                  [round(value, 4) for value in expected])
                 self.assertNotIn(point["origin"], PREMIUM_ORIGINS)
+
+    def test_warehouse_y_exceptions_match_world_transformed_solid_slab(self):
+        expected = {39: 25.8551, 40: 25.8551, 41: 25.8551,
+                    45: -.1718, 46: -.1718, 47: -.1718,
+                    48: -.1718, 49: -.1718, 50: -.1718}
+        observed = HOME_TOOLS.warehouse_floor_heights(ROOT, DOCUMENT["candidates"])
+        self.assertEqual(observed, expected)
+        self.assertEqual(HOME_TOOLS.verify_preserved_legacy_slots(ROOT, DOCUMENT["candidates"]), expected)
+        for index, height in expected.items():
+            self.assertEqual(DOCUMENT["candidates"][index]["y"], height)
+        world = (SCRIPTS / "AarisWeaponLootWorld.cs").read_text()
+        self.assertIn("float closestHeight = .85f;", world)
+        self.assertIn("if (difference >= closestHeight) continue;", world)
+        triangle = ((1, 3, 1), (1, 3, 5), (5, 3, 1))
+        self.assertEqual(HOME_TOOLS._triangle_floor_y(2, 2, triangle), 3)
+        self.assertEqual(HOME_TOOLS._triangle_floor_y(1, 1, triangle), 3)
+        self.assertIsNone(HOME_TOOLS._triangle_floor_y(5, 5, triangle))
+        for invalid in ((triangle[0], triangle[2], triangle[1]), [(0, 0, 0)] * 3,
+                        [(0, 0, 0), (0, float("nan"), 1), (1, 0, 0)]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                HOME_TOOLS._triangle_floor_y(0, 0, invalid)
+        with tempfile.TemporaryDirectory(prefix="aaris-warehouse-lfs-") as temporary:
+            mesh = Path(temporary) / HOME_TOOLS.WAREHOUSE_MESH
+            mesh.parent.mkdir(parents=True)
+            mesh.write_text("version https://git-lfs.github.com/spec/v1\n" +
+                            "oid sha256:" + "0" * 64 + "\nsize 316426\n")
+            with self.assertRaisesRegex(ValueError, "Git LFS pointer.*git lfs fetch"):
+                HOME_TOOLS._warehouse_slab_triangles(temporary)
+
+    def test_warehouse_exceptions_preserve_every_other_original_value_and_index(self):
+        original = copy.deepcopy(DOCUMENT["candidates"][:1577])
+        for index in (39, 40, 41):
+            original[index]["y"] = 24.955
+        for index in (45, 46, 47, 48, 49, 50):
+            original[index]["y"] = -1.072
+        self.assertEqual(hashlib.sha256(json.dumps(original, sort_keys=True,
+                         separators=(",", ":")).encode()).hexdigest(),
+                         "9f90a7499c8238b8fe1e6e55cbd99a5baa1e1d6267e5fbcb643ac4e370e387b9")
+        corrections = HOME_TOOLS.warehouse_floor_heights(ROOT, DOCUMENT["candidates"])
+        for index, field, value in ((39, "y", 24.955), (45, "y", -.072),
+                                    (39, "x", 76), (0, "y", 123),
+                                    (45, "slot", 2), (999, "z", 123)):
+            changed = copy.deepcopy(DOCUMENT["candidates"])
+            changed[index][field] = value
+            with self.subTest(index=index, field=field), self.assertRaises(ValueError):
+                HOME_TOOLS._check_legacy_prefix(changed, corrections, allow_old=False)
+
+    def test_warehouse_rebake_is_idempotent_and_changes_only_nine_y_values(self):
+        rebuilt = copy.deepcopy(DOCUMENT)
+        for index, (_, _, old_y) in HOME_TOOLS.WAREHOUSE_FLOOR_EXCEPTIONS.items():
+            rebuilt["candidates"][index]["y"] = old_y
+        before = copy.deepcopy(rebuilt["candidates"])
+        HOME_TOOLS.correct_warehouse_floor_heights(ROOT, rebuilt)
+        self.assertEqual(rebuilt, DOCUMENT)
+        differences = {(index, field) for index, (old, new) in
+                       enumerate(zip(before, rebuilt["candidates"])) for field in old if old[field] != new[field]}
+        self.assertEqual(differences, {(index, "y") for index in (39, 40, 41, 45, 46, 47, 48, 49, 50)})
+        self.assertEqual(HOME_TOOLS.correct_warehouse_floor_heights(ROOT, rebuilt), DOCUMENT)
 
     def test_entry_pack_handles_rotation_and_rejects_invalid_routes(self):
         straight = HOME_TOOLS.entry_pack([(0, 0, 0), (0, 0, 1), (0, 0, 2)])

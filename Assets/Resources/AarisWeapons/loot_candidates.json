@@ -317,7 +317,7 @@
     {
       "kind": "indoor",
       "x": 75,
-      "y": 24.955,
+      "y": 25.8551,
       "z": -388,
       "origin": "SouthernAirfield_warehouse_loading_dock_02",
       "slot": 0
@@ -325,7 +325,7 @@
     {
       "kind": "indoor",
       "x": 67.68,
-      "y": 24.955,
+      "y": 25.8551,
       "z": -385.219,
       "origin": "SouthernAirfield_warehouse_loading_dock_02",
       "slot": 1
@@ -333,7 +333,7 @@
     {
       "kind": "indoor",
       "x": 80.338,
-      "y": 24.955,
+      "y": 25.8551,
       "z": -391.115,
       "origin": "SouthernAirfield_warehouse_loading_dock_02",
       "slot": 2
@@ -365,7 +365,7 @@
     {
       "kind": "indoor",
       "x": 497,
-      "y": -1.072,
+      "y": -0.1718,
       "z": -135,
       "origin": "FreightDistrict_warehouse_loading_dock_02",
       "slot": 0
@@ -373,7 +373,7 @@
     {
       "kind": "indoor",
       "x": 489.68,
-      "y": -1.072,
+      "y": -0.1718,
       "z": -132.219,
       "origin": "FreightDistrict_warehouse_loading_dock_02",
       "slot": 1
@@ -381,7 +381,7 @@
     {
       "kind": "indoor",
       "x": 502.337,
-      "y": -1.072,
+      "y": -0.1718,
       "z": -138.115,
       "origin": "FreightDistrict_warehouse_loading_dock_02",
       "slot": 2
@@ -389,7 +389,7 @@
     {
       "kind": "indoor",
       "x": 603,
-      "y": -1.072,
+      "y": -0.1718,
       "z": -135,
       "origin": "FreightDistrict_warehouse_loading_dock_03",
       "slot": 0
@@ -397,7 +397,7 @@
     {
       "kind": "indoor",
       "x": 595.68,
-      "y": -1.072,
+      "y": -0.1718,
       "z": -132.219,
       "origin": "FreightDistrict_warehouse_loading_dock_03",
       "slot": 1
@@ -405,7 +405,7 @@
     {
       "kind": "indoor",
       "x": 608.337,
-      "y": -1.072,
+      "y": -0.1718,
       "z": -138.115,
       "origin": "FreightDistrict_warehouse_loading_dock_03",
       "slot": 2

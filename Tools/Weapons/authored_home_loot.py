@@ -3,15 +3,33 @@
 This is offline authoring data, not a substitute for Unity's nearby floor, roof,
 clearance and pickup-reachability checks. No scenes, colliders or routes are edited.
 """
+import hashlib
 import json
 import math
 from pathlib import Path
 import re
+import struct
 
 MANIFEST = "Assets/AarisWorld/Generated/BattleRoyaleHomes/AuthoringManifest.json"
 MAIN_SCENE = "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity"
 TRAVERSAL_META = "Assets/AarisWorld/Scripts/AarisArchitecturalTraversal.cs.meta"
 STAGE_META = "Assets/AarisWorld/Scripts/AarisChunkVisualStage.cs.meta"
+WAREHOUSE_MESH = "Assets/AarisWorld/Models/warehouse_loading_dock/Geometry.asset"
+LEGACY_PREFIX_SHA256 = "9f90a7499c8238b8fe1e6e55cbd99a5baa1e1d6267e5fbcb643ac4e370e387b9"
+# The legacy layout used each warehouse's ground/root Y, below its raised
+# loading slab. These are the only permitted original-value corrections.
+# Each tuple fixes the existing identity, slot and original Y for its index.
+WAREHOUSE_FLOOR_EXCEPTIONS = {
+    39: ("SouthernAirfield_warehouse_loading_dock_02", 0, 24.955),
+    40: ("SouthernAirfield_warehouse_loading_dock_02", 1, 24.955),
+    41: ("SouthernAirfield_warehouse_loading_dock_02", 2, 24.955),
+    45: ("FreightDistrict_warehouse_loading_dock_02", 0, -1.072),
+    46: ("FreightDistrict_warehouse_loading_dock_02", 1, -1.072),
+    47: ("FreightDistrict_warehouse_loading_dock_02", 2, -1.072),
+    48: ("FreightDistrict_warehouse_loading_dock_03", 0, -1.072),
+    49: ("FreightDistrict_warehouse_loading_dock_03", 1, -1.072),
+    50: ("FreightDistrict_warehouse_loading_dock_03", 2, -1.072),
+}
 
 
 def _blocks(text):
@@ -77,6 +95,136 @@ def _transforms(objects):
 
 def _guid(path):
     return re.search(r"^guid: ([0-9a-f]{32})$", path.read_text(), re.M)[1]
+
+
+def _warehouse_slab_triangles(root):
+    """Decode the actual collision mesh's reviewed first (loading-slab) submesh."""
+    text = (Path(root) / WAREHOUSE_MESH).read_text()
+    if text.startswith("version https://git-lfs.github.com/spec/v1\n"):
+        raise ValueError("Warehouse collision mesh is a Git LFS pointer. Hydrate only " +
+                         WAREHOUSE_MESH + " with git lfs fetch --include='" + WAREHOUSE_MESH +
+                         "' --exclude='' origin HEAD, then git lfs checkout '" + WAREHOUSE_MESH +
+                         "' before validating or rebaking.")
+    first = re.search(r"^  m_SubMeshes:\n  - serializedVersion: \d+\n([\s\S]*?)(?=^  - serializedVersion:|^  m_Shapes:)", text, re.M)
+    if first is None:
+        raise ValueError("Warehouse loading slab submesh is missing")
+    fields = {key: int(value) for key, value in re.findall(r"^    (\w+): (\d+)$", first[1], re.M)}
+    if fields.get("topology") != 0 or fields.get("indexCount") != 36 or fields.get("baseVertex") != 0:
+        raise ValueError("Warehouse loading slab topology changed; review the floor before rebaking")
+    vertex = text.split("  m_VertexData:", 1)[1].split("  m_CompressedMesh:", 1)[0]
+    count = int(re.search(r"m_VertexCount: (\d+)", vertex)[1])
+    channels = [tuple(map(int, values)) for values in re.findall(
+        r"- stream: (\d+)\n\s+offset: (\d+)\n\s+format: (\d+)\n\s+dimension: (\d+)", vertex)]
+    if not channels or channels[0] != (0, 0, 0, 3) or any(stream != 0 for stream, _, _, dim in channels if dim):
+        raise ValueError("Unsupported warehouse position stream")
+    data = bytes.fromhex(re.search(r"_typelessdata: ([0-9a-f]+)", vertex)[1])
+    if count <= 0 or len(data) % count or len(data) // count < 12:
+        raise ValueError("Invalid warehouse vertex data")
+    stride = len(data) // count
+    index_format = int(re.search(r"^  m_IndexFormat: (\d+)$", text, re.M)[1])
+    if index_format not in (0, 1):
+        raise ValueError("Unsupported warehouse index format")
+    index_data = bytes.fromhex(re.search(r"^  m_IndexBuffer: ([0-9a-f]+)$", text, re.M)[1])
+    indices = struct.unpack_from("<36" + ("H" if index_format == 0 else "I"), index_data, fields["firstByte"])
+    triangles = []
+    for offset in range(0, len(indices), 3):
+        if any(index >= count for index in indices[offset:offset + 3]):
+            raise ValueError("Warehouse slab index exceeds vertex stream")
+        points = [struct.unpack_from("<fff", data, index * stride) for index in indices[offset:offset + 3]]
+        a, b, c = points
+        ab, ac = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        normal = (ab[1]*ac[2]-ab[2]*ac[1], ab[2]*ac[0]-ab[0]*ac[2], ab[0]*ac[1]-ab[1]*ac[0])
+        length = math.sqrt(sum(value*value for value in normal))
+        if length > .0001 and normal[1] / length > .999:
+            triangles.append(points)
+    if len(triangles) != 2 or any(abs(point[1] - .9) > .0001 for tri in triangles for point in tri):
+        raise ValueError("Warehouse loading floor changed; an explicit authoring review is required")
+    return triangles
+
+
+def _triangle_floor_y(x, z, triangle):
+    """Intersect world XZ with an upward walkable triangle, without picking a roof."""
+    if not all(math.isfinite(value) for point in triangle for value in point) or not math.isfinite(x + z):
+        raise ValueError("Nonfinite warehouse floor triangle")
+    a, b, c = triangle
+    ab, ac = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+    normal = (ab[1]*ac[2]-ab[2]*ac[1], ab[2]*ac[0]-ab[0]*ac[2], ab[0]*ac[1]-ab[1]*ac[0])
+    length = math.sqrt(sum(value*value for value in normal))
+    if length < .0001 or normal[1] / length < .94:
+        raise ValueError("Warehouse slab is not an upward walkable surface")
+    denominator = (b[2]-c[2])*(a[0]-c[0]) + (c[0]-b[0])*(a[2]-c[2])
+    u = ((b[2]-c[2])*(x-c[0]) + (c[0]-b[0])*(z-c[2])) / denominator
+    v = ((c[2]-a[2])*(x-c[0]) + (a[0]-c[0])*(z-c[2])) / denominator
+    w = 1-u-v
+    return u*a[1]+v*b[1]+w*c[1] if min(u, v, w) >= -.000001 else None
+
+
+def warehouse_floor_heights(root, candidates):
+    """Return only nine reviewed world-space floor heights from current solid colliders."""
+    root = Path(root)
+    objects = _blocks((root / MAIN_SCENE).read_text())
+    transforms = _transforms(objects)
+    mesh_guid = _guid(root / (WAREHOUSE_MESH + ".meta"))
+    local_triangles = _warehouse_slab_triangles(root)
+    result = {}
+    for origin in sorted({value[0] for value in WAREHOUSE_FLOOR_EXCEPTIONS.values()}):
+        matches = [ident for ident, (kind, body) in objects.items() if kind == 1 and
+                   "\n  m_Name: __AarisPersistentCover_" + origin + "\n" in body]
+        if len(matches) != 1:
+            raise ValueError("Missing or duplicate warehouse collider identity: " + origin)
+        object_id = matches[0]
+        colliders = [body for kind, body in objects.values() if kind == 64 and
+                     _file_id(body, "m_GameObject") == object_id]
+        mesh_reference = re.search(r"^  m_Mesh: \{fileID: \d+, guid: ([0-9a-f]+),", colliders[0], re.M) if len(colliders) == 1 else None
+        if mesh_reference is None or mesh_reference[1] != mesh_guid or "  m_Enabled: 1\n" not in colliders[0] or "  m_IsTrigger: 0\n" not in colliders[0]:
+            raise ValueError("Warehouse no longer uses its enabled reviewed solid mesh: " + origin)
+        triangles = [[_world_point(point, transforms[object_id], objects, require_active=True)
+                      for point in triangle] for triangle in local_triangles]
+        for index, (expected_origin, slot, _) in WAREHOUSE_FLOOR_EXCEPTIONS.items():
+            if expected_origin != origin:
+                continue
+            if index >= len(candidates):
+                raise ValueError("Missing legacy warehouse slot")
+            candidate = candidates[index]
+            if candidate["origin"] != origin or candidate["slot"] != slot or candidate["kind"] != "indoor":
+                raise ValueError("Warehouse slot identity/index changed")
+            heights = [_triangle_floor_y(candidate["x"], candidate["z"], triangle) for triangle in triangles]
+            heights = [height for height in heights if height is not None]
+            if not heights or max(heights)-min(heights) > .0001:
+                raise ValueError("Warehouse slot is outside its current unambiguous slab")
+            result[index] = round(heights[0], 4)
+    return result
+
+
+def _check_legacy_prefix(candidates, corrected, allow_old):
+    if len(candidates) < 1577 or set(corrected) != set(WAREHOUSE_FLOOR_EXCEPTIONS):
+        raise ValueError("Incomplete reviewed legacy prefix or warehouse exception set")
+    original = [dict(candidate) for candidate in candidates[:1577]]
+    for index, (origin, slot, old_y) in WAREHOUSE_FLOOR_EXCEPTIONS.items():
+        candidate = original[index]
+        if candidate["origin"] != origin or candidate["slot"] != slot or candidate["kind"] != "indoor":
+            raise ValueError("Warehouse exception identity/index changed")
+        if candidate["y"] != corrected[index] and (not allow_old or candidate["y"] != old_y):
+            raise ValueError("Warehouse height differs from the reviewed original/current solid floor")
+        candidate["y"] = old_y
+    digest = hashlib.sha256(json.dumps(original, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if digest != LEGACY_PREFIX_SHA256:
+        raise ValueError("An original loot index/value changed outside the nine warehouse Y corrections")
+
+
+def verify_preserved_legacy_slots(root, candidates):
+    corrected = warehouse_floor_heights(root, candidates)
+    _check_legacy_prefix(candidates, corrected, allow_old=False)
+    return corrected
+
+
+def correct_warehouse_floor_heights(root, document):
+    candidates = document["candidates"]
+    corrected = warehouse_floor_heights(root, candidates)
+    _check_legacy_prefix(candidates, corrected, allow_old=True)
+    for index, height in corrected.items():
+        candidates[index]["y"] = height
+    return document
 
 
 def entry_pack(points):

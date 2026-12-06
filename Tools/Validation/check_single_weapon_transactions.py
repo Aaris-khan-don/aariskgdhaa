@@ -139,8 +139,9 @@ def audit():
     assert len(ids) == 7 and {"DMR", "Pistol"}.issubset(ids)
     points = json.loads((ROOT / "Assets/Resources/AarisWeapons/loot_candidates.json").read_text())
     c = points["candidates"]
-    # All original outdoor/indoor values and indices remain unchanged. The
-    # new survival packs append only the homes verified in the current scene.
+    # Preserve all original indices/values except the nine enumerated raised-
+    # warehouse floor Ys, which are derived from actual transformed mesh faces.
+    # The new survival packs append only homes verified in the current scene.
     assert (points["schema"], points["sizeMetres"]) == (1, 2000)
     assert len(c) == 1685
     legacy = c[:514]
@@ -148,10 +149,11 @@ def audit():
     open_ground = [x for x in c if x["kind"] == "open"]
     assert len([x for x in legacy if x["kind"] == "indoor"]) == 156
     assert len([x for x in legacy if x["kind"] == "open"]) == 358
-    assert hashlib.sha256(json.dumps(c[:1577], sort_keys=True,
-        separators=(",", ":")).encode()).hexdigest() == (
-        "9f90a7499c8238b8fe1e6e55cbd99a5baa1e1d6267e5fbcb643ac4e370e387b9"
-    ), "An original loot value/index changed"
+    spec = importlib.util.spec_from_file_location("aaris_current_home_transactions",
+        ROOT / "Tools/Weapons/authored_home_loot.py")
+    homes_reader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(homes_reader)
+    homes_reader.verify_preserved_legacy_slots(ROOT, c)
     assert all(x["kind"] == "open" and x["origin"] == "grid" and
                x["slot"] >= 100000 for x in c[514:1577])
     assert len(indoor) == 88 * 3 and len(open_ground) >= 1000
@@ -167,10 +169,6 @@ def audit():
 
     # This reader checks actual enabled persistent colliders, ground-entry
     # routes, transforms and staged visual roots, not just a count in JSON.
-    spec = importlib.util.spec_from_file_location("aaris_current_home_transactions",
-        ROOT / "Tools/Weapons/authored_home_loot.py")
-    homes_reader = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(homes_reader)
     current_homes = homes_reader.current_home_slots(ROOT)
     landmarks = {"FreightDistrict_warehouse_loading_dock_02",
                  "FreightDistrict_warehouse_loading_dock_03", "OldVillage_HanokVillage_01",
@@ -241,7 +239,7 @@ def audit():
         if fist_mode:
             assert carried is not None
     print("PASS: 10,000 randomized two-slot pickup/holster/swap/fist/drop/reload transitions,"
-          " 1577 preserved candidate indices, 88 complete home/landmark packs,"
+          " 1577 preserved indices with nine reviewed warehouse Y corrections, 88 complete home/landmark packs,"
           " wall-safe pickup and ammo conservation")
     print("NOTE: source/model checks are NOT Unity Editor Play Mode or Android FPS proof.")
 

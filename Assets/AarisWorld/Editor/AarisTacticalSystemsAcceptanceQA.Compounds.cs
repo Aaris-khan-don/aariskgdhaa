@@ -1,7 +1,9 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections;
+using System.IO;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
 namespace Aaris.MapReview.Editor
@@ -25,6 +27,191 @@ namespace Aaris.MapReview.Editor
         private static AarisWeaponState compoundGunState;
         private static object compoundAmmo, compoundMedkit;
         private static readonly Collider[] compoundPlacementHits = new Collider[32];
+        private static readonly RaycastHit[] compoundDiagnosticFloorHits = new RaycastHit[128];
+        private static float nextCompoundDiagnosticAt;
+
+        [Serializable] private sealed class CompoundStreamObservation
+        {
+            public string reason, utc, sourceCommit, origin, choice, dropPhase;
+            public string botPickupProvenance = "A consumed slot is not attributed here. " +
+                "Correlate candidate index with existing AARIS_BOT_GROUND_LOOT entries in the retained unity.log.";
+            public int phase, sample, step, nativeFrame, candidateIndex, candidateCount, alternateProbeSweep,
+                activeCount, droppedCount, cachedTerrainCount, nearbyCount, streamFramesRemaining,
+                firstCellX, lastCellX, firstCellZ, lastCellZ;
+            public float elapsedSeconds, unscaledSeconds, timeScale, nextProbeAt, nextRefreshAt,
+                candidatePlanarMetres, candidate3DMetres, playerHealth;
+            public bool consumed, selectedVisual, selectedVisualActive, worldEnabled, worldActive,
+                inventoryEnabled, playerAlive, matchFinished, directorStarted, directorCanEngage,
+                dropDefersLoot, hasLandingAuthority, playerBindingMatches, nearbyCacheValid,
+                selectedIndexInNearby, selectedCellInCachedRectangle;
+            public Vector3 playerPosition, candidatePosition, selectedVisualPosition;
+            public string persistentSupport;
+            public bool persistentSupportEnabled, persistentSupportActive;
+            public Bounds persistentSupportBounds;
+            public CompoundActiveObservation[] active;
+            public CompoundSupportObservation currentHeightSupport, originalWarehouseHeightSupport;
+            public string[] loadedScenes;
+        }
+
+        [Serializable] private sealed class CompoundSupportObservation
+        {
+            public string scope = "Read-only native rays/capsule at the same XZ; nearest upward surface is observational, " +
+                "not a claim that gameplay selected or accepted that support.";
+            public Vector3 candidatePosition, supportPoint;
+            public bool floorHitsSaturated, supportFound, supportWithinAuthoredTolerance, roofFound, capsuleBlocked;
+            public float supportHeightDifference, roofDistance;
+            public string supportCollider, roofCollider;
+            public CompoundFloorObservation[] floorHits;
+        }
+
+        [Serializable] private sealed class CompoundActiveObservation
+        {
+            public int index;
+            public string name, gun;
+            public Vector3 position;
+            public float metres;
+            public bool active, consumed;
+        }
+
+        [Serializable] private sealed class CompoundFloorObservation
+        {
+            public string collider, scene;
+            public Vector3 point, normal;
+            public float authoredHeightDifference;
+            public bool enabled, active;
+        }
+
+        // Phase17 is outside the measured profiling window. These sparse QA
+        // observations allocate/serialize deliberately; they never invoke a
+        // production resolver, change retry cursors, consume loot or restock it.
+        // Native support rays run only at initial approach, first primary visual
+        // readiness and final timeout. Warehouse comparisons never edit a slot.
+        private static void ObserveCompoundStream(AarisCompoundLootPlan.Home home,
+            string reason, bool force = false, bool observePhysics = false)
+        {
+            if (phase != 17 || !force && Time.unscaledTime < nextCompoundDiagnosticAt) return;
+            nextCompoundDiagnosticAt = Time.unscaledTime + 2f;
+            var candidates = (Array)Read(compoundWorld, "candidates");
+            var choices = (AarisWeaponSpec[])Read(compoundWorld, "choices");
+            var consumed = (bool[])Read(compoundWorld, "consumed");
+            var visuals = (AarisWeaponPickup[])Read(compoundWorld, "candidateVisuals");
+            var nearby = (IList)Read(compoundWorld, "nearbyCandidateIndices");
+            var active = (IList)Read(compoundWorld, "active");
+            var terrains = (Terrain[])Read(compoundWorld, "cachedTerrains");
+            int index = home.FirstIndex;
+            object candidate = candidates.GetValue(index);
+            Vector3 point = new Vector3((float)Read(candidate, "x"),
+                (float)Read(candidate, "y"), (float)Read(candidate, "z"));
+            Vector3 playerPosition = motor.transform.position;
+            Vector3 delta = point - playerPosition;
+            var visual = visuals[index];
+            var matchEnd = motor.GetComponent<AarisOfflineMatchEnd>();
+            object worldDrop = Read(compoundWorld, "drop");
+            var item = new CompoundStreamObservation {
+                reason = reason, utc = DateTime.UtcNow.ToString("O"), sourceCommit = report.sourceCommit,
+                phase = phase, sample = compoundSample, step = compoundStep, nativeFrame = Time.frameCount,
+                origin = home.Origin, candidateIndex = index, candidateCount = candidates.Length,
+                elapsedSeconds = Time.time - compoundStarted, unscaledSeconds = Time.unscaledTime,
+                timeScale = Time.timeScale, playerPosition = playerPosition, candidatePosition = point,
+                candidatePlanarMetres = Mathf.Sqrt(delta.x * delta.x + delta.z * delta.z),
+                candidate3DMetres = delta.magnitude, choice = choices[index] != null ? choices[index].id : "",
+                consumed = consumed[index], selectedVisual = visual != null,
+                selectedVisualActive = visual != null && visual.gameObject.activeInHierarchy,
+                selectedVisualPosition = visual != null ? visual.transform.position : Vector3.zero,
+                worldEnabled = compoundWorld.enabled, worldActive = compoundWorld.gameObject.activeInHierarchy,
+                inventoryEnabled = inventory != null && inventory.isActiveAndEnabled,
+                playerAlive = health != null && !health.IsDead,
+                playerHealth = health != null ? health.CurrentHealth : -1f,
+                matchFinished = matchEnd != null && matchEnd.IsFinished,
+                directorStarted = (bool)Read(director, "started"), directorCanEngage = (bool)Read(director, "CanEngage"),
+                dropPhase = worldDrop != null ? Read(worldDrop, "Phase").ToString() : "absent",
+                dropDefersLoot = worldDrop != null && (bool)Read(worldDrop, "ShouldDeferGroundLoot"),
+                hasLandingAuthority = (bool)Read(compoundWorld, "HasLandingAuthority"),
+                playerBindingMatches = (Transform)Read(compoundWorld, "player") == motor.transform,
+                nextProbeAt = ((float[])Read(compoundWorld, "nextCandidateProbeAt"))[index],
+                alternateProbeSweep = ((byte[])Read(compoundWorld, "alternateProbeSweep"))[index],
+                nextRefreshAt = (float)Read(compoundWorld, "nextRefresh"),
+                streamFramesRemaining = (int)Read(compoundWorld, "streamFramesRemaining"),
+                nearbyCacheValid = (bool)Read(compoundWorld, "nearbyCandidateCellsCached"), nearbyCount = nearby.Count,
+                firstCellX = (int)Read(compoundWorld, "cachedFirstCellX"), lastCellX = (int)Read(compoundWorld, "cachedLastCellX"),
+                firstCellZ = (int)Read(compoundWorld, "cachedFirstCellZ"), lastCellZ = (int)Read(compoundWorld, "cachedLastCellZ"),
+                activeCount = active.Count, droppedCount = ((IList)Read(compoundWorld, "dropped")).Count,
+                cachedTerrainCount = terrains != null ? terrains.Length : 0,
+                active = new CompoundActiveObservation[active.Count],
+                loadedScenes = new string[SceneManager.sceneCount]
+            };
+            for (int i = 0; i < nearby.Count; i++) if ((int)nearby[i] == index) item.selectedIndexInNearby = true;
+            int cellX = Mathf.FloorToInt(point.x / 64f), cellZ = Mathf.FloorToInt(point.z / 64f);
+            item.selectedCellInCachedRectangle = cellX >= item.firstCellX && cellX <= item.lastCellX &&
+                cellZ >= item.firstCellZ && cellZ <= item.lastCellZ;
+            for (int i = 0; i < active.Count; i++)
+            {
+                var pickup = (AarisWeaponPickup)active[i];
+                item.active[i] = pickup == null ? new CompoundActiveObservation { name = "destroyed" } :
+                    new CompoundActiveObservation { index = (int)Read(pickup, "CandidateIndex"), name = pickup.name,
+                        gun = pickup.State != null && pickup.State.Spec != null ? pickup.State.Spec.id : "",
+                        position = pickup.transform.position, metres = Vector3.Distance(playerPosition, pickup.transform.position),
+                        active = pickup.gameObject.activeInHierarchy, consumed = (bool)Read(pickup, "IsConsumed") };
+            }
+            for (int i = 0; i < item.loadedScenes.Length; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                item.loadedScenes[i] = scene.path + " loaded=" + scene.isLoaded;
+            }
+            var cover = GameObject.Find("__AarisPersistentCover_" + home.Origin);
+            var collider = cover != null ? cover.GetComponent<Collider>() : null;
+            if (collider != null)
+            {
+                item.persistentSupport = collider.GetType().Name + ":" + collider.name;
+                item.persistentSupportEnabled = collider.enabled; item.persistentSupportActive = collider.gameObject.activeInHierarchy;
+                item.persistentSupportBounds = collider.bounds;
+            }
+            if (observePhysics)
+            {
+                item.currentHeightSupport = ObserveCompoundSupport(point);
+                float originalY = float.NaN;
+                if (index == 39 && home.Origin == "SouthernAirfield_warehouse_loading_dock_02") originalY = 24.955f;
+                else if ((index == 45 && home.Origin == "FreightDistrict_warehouse_loading_dock_02") ||
+                         (index == 48 && home.Origin == "FreightDistrict_warehouse_loading_dock_03")) originalY = -1.072f;
+                if (!float.IsNaN(originalY)) item.originalWarehouseHeightSupport =
+                    ObserveCompoundSupport(new Vector3(point.x, originalY, point.z));
+            }
+            File.AppendAllText(Path.Combine(folder, "compound-stream-observations.jsonl"), JsonUtility.ToJson(item) + "\n");
+        }
+
+        private static CompoundSupportObservation ObserveCompoundSupport(Vector3 candidatePosition)
+        {
+            var item = new CompoundSupportObservation { candidatePosition = candidatePosition };
+            int count = Physics.RaycastNonAlloc(item.candidatePosition + Vector3.up * 1.9f, Vector3.down,
+                compoundDiagnosticFloorHits, 3.3f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            item.floorHitsSaturated = count == compoundDiagnosticFloorHits.Length;
+            item.floorHits = new CompoundFloorObservation[count];
+            float closest = float.PositiveInfinity;
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = compoundDiagnosticFloorHits[i];
+                float difference = Mathf.Abs(hit.point.y - item.candidatePosition.y);
+                item.floorHits[i] = new CompoundFloorObservation { collider = hit.collider.GetType().Name + ":" + hit.collider.name,
+                    scene = hit.collider.gameObject.scene.path, point = hit.point, normal = hit.normal,
+                    authoredHeightDifference = difference, enabled = hit.collider.enabled,
+                    active = hit.collider.gameObject.activeInHierarchy };
+                if (hit.normal.y < .94f || difference >= closest) continue;
+                closest = difference; item.supportFound = true; item.supportPoint = hit.point;
+                item.supportCollider = item.floorHits[i].collider; item.supportHeightDifference = difference;
+            }
+            if (!item.supportFound) return item;
+            // These are observations of the nearest upward surface, including
+            // a surface outside the production .85m authored-height tolerance.
+            // They do not claim that this surface was selected by gameplay.
+            item.supportWithinAuthoredTolerance = item.supportHeightDifference < .85f;
+            item.roofFound = Physics.Raycast(item.supportPoint + Vector3.up * .78f, Vector3.up,
+                out RaycastHit roof, 15f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            if (item.roofFound) { item.roofDistance = roof.distance; item.roofCollider = roof.collider.GetType().Name + ":" + roof.collider.name; }
+            Vector3 center = item.supportPoint + Vector3.up * .43f;
+            item.capsuleBlocked = Physics.CheckCapsule(center + Vector3.down * .05f, center + Vector3.up * .25f,
+                .19f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            return item;
+        }
 
         private static bool Premium(string origin, int neighbors) =>
             (bool)Call(typeof(AarisCompoundLootPlan), "IsPremiumHome", origin, neighbors);
@@ -113,6 +300,7 @@ namespace Aaris.MapReview.Editor
             Set(tactical, "nextMedicalPickup", Time.time + 60f);
             Set(tactical, "medkits", (int)Read(tactical, "MedkitCapacity"));
             Set(tactical, "shownMedkits", -1);
+            ObserveCompoundStream(home, "initial_approach", true, true);
         }
 
         private static int CarriedReserve()
@@ -153,11 +341,13 @@ namespace Aaris.MapReview.Editor
         private static void CompoundPickupSamples()
         {
             var home = compoundHomes[compoundSample];
+            if (Time.time - compoundStarted >= 45f) ObserveCompoundStream(home, "timeout", true, true);
             Require(Time.time - compoundStarted < 45f, "PHYSICAL_COMPOUND_PICKUP_TIMEOUT_" + home.Origin + "_step" + compoundStep);
             if (compoundStep == 0)
             {
                 var pickup = ((AarisWeaponPickup[])Read(compoundWorld, "candidateVisuals"))[home.FirstIndex];
-                if (pickup == null) return;
+                if (pickup == null) { ObserveCompoundStream(home, "awaiting_primary_visual"); return; }
+                ObserveCompoundStream(home, "primary_visual_ready", true, true);
                 compoundGunState = pickup.State;
                 compoundEvidence.gun = compoundGunState.Spec.id;
                 compoundEvidence.gunPosition = pickup.transform.position;

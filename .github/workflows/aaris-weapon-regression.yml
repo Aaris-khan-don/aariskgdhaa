@@ -46,6 +46,9 @@ on:
       - 'Tools/Validation/check_weapon_loot.py'
       - 'Tools/Validation/test_loot_visibility_pacing.py'
       - 'Tools/Validation/check_single_weapon_transactions.py'
+      - 'Tools/Weapons/authored_home_loot.py'
+      - 'Assets/AarisWorld/Models/warehouse_loading_dock/Geometry.asset'
+      - 'Assets/AarisWorld/Models/warehouse_loading_dock/Geometry.asset.meta'
       - 'Tools/Validation/check_armed_locomotion.py'
       - 'Docs/WEAPON_ASSETS_LICENSE_AND_SOURCE.md'
       - 'Docs/WEAPON_PBR_BATTLE_SNIPER_SOURCE.md'
@@ -94,6 +97,9 @@ on:
       - 'Tools/Validation/check_weapon_loot.py'
       - 'Tools/Validation/test_loot_visibility_pacing.py'
       - 'Tools/Validation/check_single_weapon_transactions.py'
+      - 'Tools/Weapons/authored_home_loot.py'
+      - 'Assets/AarisWorld/Models/warehouse_loading_dock/Geometry.asset'
+      - 'Assets/AarisWorld/Models/warehouse_loading_dock/Geometry.asset.meta'
       - 'Tools/Validation/check_armed_locomotion.py'
       - 'Docs/WEAPON_ASSETS_LICENSE_AND_SOURCE.md'
       - 'Docs/WEAPON_PBR_BATTLE_SNIPER_SOURCE.md'
@@ -116,6 +122,28 @@ jobs:
           lfs: false
       - name: Verify vendored PBR weapons, catalog, loot and renderer contracts
         run: python3 Tools/Validation/check_weapon_loot.py
+      - name: Hydrate and verify the single warehouse collision asset
+        run: |
+          set -euo pipefail
+          asset='Assets/AarisWorld/Models/warehouse_loading_dock/Geometry.asset'
+          git lfs fetch --include="$asset" --exclude="" origin HEAD
+          git lfs checkout "$asset"
+          python3 - <<'VERIFY_WAREHOUSE_LFS'
+          from pathlib import Path
+          import hashlib
+          import re
+          import subprocess
+          asset = Path("Assets/AarisWorld/Models/warehouse_loading_dock/Geometry.asset")
+          pointer = subprocess.check_output(["git", "show", "HEAD:" + asset.as_posix()], text=True)
+          oid = re.search(r"(?m)^oid sha256:([0-9a-f]{64})$", pointer)
+          size = re.search(r"(?m)^size (\d+)$", pointer)
+          if not pointer.startswith("version https://git-lfs.github.com/spec/v1\n") or oid is None or size is None:
+              raise SystemExit("Warehouse collision asset no longer has the reviewed Git LFS contract")
+          data = asset.read_bytes()
+          if len(data) != int(size[1]) or hashlib.sha256(data).hexdigest() != oid[1]:
+              raise SystemExit("Warehouse collision asset was not hydrated to the exact checked-out LFS object")
+          print("Verified the single warehouse collision asset:", len(data), "bytes", oid[1])
+          VERIFY_WAREHOUSE_LFS
       - name: Stress one-gun pickup, drop and exchange invariants
         run: python3 Tools/Validation/check_single_weapon_transactions.py
       - name: Verify bot death-crate and gunfire integration
