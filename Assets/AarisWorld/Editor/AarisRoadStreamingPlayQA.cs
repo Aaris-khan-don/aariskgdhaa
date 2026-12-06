@@ -99,6 +99,9 @@ namespace Aaris.MapReview.Editor
             public int frame, phase, residentScenes, residentRoots, activeRoots, activeTerrains, terrainIndex;
             public long mainNs, gcBytes, drawCalls, setPassCalls, activateNs, retireNs, buildNs, reuseNs;
             public float elapsed, deltaMs, x, y, z, speed, distance, progress;
+            public int cornerIndex, cornerMeasured, cornerProgressResets;
+            public float roadDistance, cornerClearance, requestedSteer, frontSteerMean, requestedThrottle, targetX, targetZ;
+            public float signedSpeed, yaw, cornerProgress, cornerBestProgress;
         }
 
         static AarisRoadStreamingPlayQA()
@@ -497,12 +500,15 @@ namespace Aaris.MapReview.Editor
                     Need(drivenShell != null, "DRIVEN_BODY_COLLIDER_MISSING");
                     drivenHalfWidth = drivenShell.size.x * Mathf.Abs(car.transform.lossyScale.x) * .5f;
                     drivenHalfLength = drivenShell.size.z * Mathf.Abs(car.transform.lossyScale.z) * .5f;
-                    if (TryUseAuthoredHubAccessRoute()) return;
-                    int nearest = waypoint; float best = float.MaxValue;
-                    for (int i = Mathf.Max(0, waypoint - 12); i < Mathf.Min(route.Length, waypoint + 30); i++)
-                    { float d = (route[i] - driveOrigin).sqrMagnitude; if (d < best) { best = d; nearest = i; } }
-                    waypoint = Mathf.Min(route.Length - 1, nearest + 1);
-                    bestProgress = routeDistance[Mathf.Max(0, waypoint - 1)];
+                    if (!TryUseAuthoredHubAccessRoute())
+                    {
+                        int nearest = waypoint; float best = float.MaxValue;
+                        for (int i = Mathf.Max(0, waypoint - 12); i < Mathf.Min(route.Length, waypoint + 30); i++)
+                        { float d = (route[i] - driveOrigin).sqrMagnitude; if (d < best) { best = d; nearest = i; } }
+                        waypoint = Mathf.Min(route.Length - 1, nearest + 1);
+                        bestProgress = routeDistance[Mathf.Max(0, waypoint - 1)];
+                    }
+                    CacheCornerGuides();
                     return;
                 }
             }
@@ -773,6 +779,7 @@ namespace Aaris.MapReview.Editor
                     if (ahead >= nearestAhead) continue;
                     nearestAhead = ahead; selected = obstacle;
                 }
+                activeRoadObstacle = selected;
                 if (selected != null)
                 {
                     float availableOffset = minimumRoadHalfWidth - drivenHalfWidth - .75f;
@@ -821,6 +828,19 @@ namespace Aaris.MapReview.Editor
             for (int i = 0; i < wheels.Length; i++)
                 Note("ROAD_DRIVEN_WHEEL index=" + i + " localPosition=" + wheels[i].transform.localPosition.ToString("R") +
                     " radius=" + F(wheels[i].radius) + " suspension=" + F(wheels[i].suspensionDistance));
+            Note("ROAD_DRIVER_CALIBRATION wheelbase=" + F(fittedWheelbase) + " rearAxleLocal=" + rearAxleLocal.ToString("R") +
+                " steeringAuthority=" + F(steeringAuthority) + " cornerSpeed=" + F(CornerSpeed) +
+                " NOTE=setup-only geometric guide; native tyre/terrain response still authoritative");
+            foreach (CornerGuide guide in cornerGuides)
+                Note("ROAD_CORNER corner=" + guide.corner + " plannedRadius=" + F(guide.radius) +
+                    " outsideOffset=" + F(guide.offset) + " plannedBodyClearance=" + F(guide.plannedClearance) +
+                    " started=" + guide.started + " passed=" + guide.passed + " nativeSamples=" + guide.samples +
+                    " minimumNativeBodyClearance=" + (Finite(guide.minimumClearance) ? F(guide.minimumClearance) : "unobserved") +
+                    " maximumRootDistance=" + F(guide.maximumRootDistance) + " maximumApproachSpeed=" + F(guide.maximumSpeed) +
+                    " actualArcProgress=" + (guide.progressObserved ? F(guide.projectedProgress) : "unobserved") +
+                    " maximumArcProgress=" + (guide.progressObserved ? F(guide.maximumProgress) : "unobserved") +
+                    " arcLength=" + F(guide.distances[guide.count - 1]) + " watchdogResets=" + guide.progressResets);
+            WriteRoadNativeEvidence();
             if (roadObstacles == null) return;
             foreach (RoadObstacle obstacle in roadObstacles)
             {
@@ -836,6 +856,274 @@ namespace Aaris.MapReview.Editor
             }
         }
 
+        // QA geometry is cached once after ordinary entry. It changes targets,
+        // never vehicle pose, Rigidbody state, contacts or the authored route.
+        private sealed class CornerGuide
+        {
+            public int corner, count, cursor, samples, progressResets;
+            public Vector3[] points;
+            public float[] distances;
+            public float radius, offset, plannedClearance, minimumClearance = float.PositiveInfinity;
+            public float maximumRootDistance, maximumSpeed;
+            public float projectedProgress, maximumProgress, watchdogProgress, watchdogDistance;
+            public bool started, tracking, passed, progressObserved;
+        }
+        private const float CornerSpeed = 1.5f;
+        private static readonly List<CornerGuide> cornerGuides = new List<CornerGuide>(4);
+        private static CornerGuide currentGuide;
+        private static RoadObstacle activeRoadObstacle;
+        private static int nextGuide;
+        private static Rigidbody drivenBody;
+        private static WheelCollider[] drivenWheels;
+        private static Vector3 rearAxleLocal, lastDriveTarget;
+        private static float fittedWheelbase, steeringAuthority, lastThrottle, lastSteer;
+        private static float currentRootRoadDistance = -1f, currentCornerClearance = -1f;
+        private static bool cornerBodyMeasured;
+        private static readonly bool ContactDiagnostics =
+            Environment.GetEnvironmentVariable("AARIS_ROAD_CONTACT_DIAGNOSTICS") == "1";
+        private static AarisRoadStreamingContactProbe contactProbe;
+
+        private static float CrossXZ(Vector3 a, Vector3 b) => a.x * b.z - a.z * b.x;
+
+        private static float RoadWindowDistance(Vector3 point, int corner)
+        {
+            float distance = float.PositiveInfinity;
+            for (int i = Mathf.Max(0, corner - 7); i < Mathf.Min(route.Length - 1, corner + 7); i++)
+                distance = Mathf.Min(distance, HorizontalDistance(point,
+                    ProjectSegmentXZ(point, route[i], route[i + 1])));
+            return distance;
+        }
+
+        private static float PlannedBodyClearance(Vector3 rear, Vector3 heading, int corner)
+        {
+            Vector3 right = Vector3.Cross(Vector3.up, heading);
+            Vector3 scale = car.transform.lossyScale;
+            float clearance = float.PositiveInfinity;
+            for (int x = -1; x <= 1; x++)
+                for (int z = -1; z <= 1; z++)
+                {
+                    Vector3 local = drivenShell.center + Vector3.Scale(drivenShell.size * .5f,
+                        new Vector3(x, 0f, z)) - rearAxleLocal;
+                    Vector3 point = rear + right * (local.x * scale.x) + heading * (local.z * scale.z);
+                    clearance = Mathf.Min(clearance, minimumRoadHalfWidth - RoadWindowDistance(point, corner));
+                }
+            return clearance;
+        }
+
+        private static void CacheCornerGuides()
+        {
+            drivenBody = car.GetComponent<Rigidbody>();
+            drivenWheels = (WheelCollider[])Read(car, "wheels");
+            Need(drivenBody != null && drivenWheels != null && drivenWheels.Length == 4,
+                "CORNER_NATIVE_RIG_MISSING");
+            Vector3 front = (drivenWheels[0].transform.position + drivenWheels[1].transform.position) * .5f;
+            Vector3 rear = (drivenWheels[2].transform.position + drivenWheels[3].transform.position) * .5f;
+            rearAxleLocal = car.transform.InverseTransformPoint(rear);
+            fittedWheelbase = Mathf.Abs(Vector3.Dot(front - rear, car.transform.forward));
+            steeringAuthority = (float)Read(car, "steeringMassFactor") *
+                (float)Read(car, "steeringResponseMultiplier");
+            Need(Finite(fittedWheelbase) && fittedWheelbase > 1f && fittedWheelbase < 5f &&
+                Finite(steeringAuthority) && steeringAuthority > .1f, "CORNER_RIG_GEOMETRY_INVALID");
+            cornerGuides.Clear(); nextGuide = 0; currentGuide = null; activeRoadObstacle = null;
+            lastThrottle = lastSteer = 0f; lastDriveTarget = car.transform.position;
+            var work = new Vector3[96];
+            float radius = fittedWheelbase / Mathf.Tan(
+                Mathf.Lerp(32f, 10f, CornerSpeed / 24f) * steeringAuthority * Mathf.Deg2Rad);
+            for (int corner = 3; corner < route.Length - 3; corner++)
+            {
+                // A car joining later in the route need not drive backwards
+                // through an earlier corner. Such corners remain untested.
+                if (routeDistance[corner] <= bestProgress) continue;
+                Vector3 incoming = route[corner] - route[corner - 1]; incoming.y = 0f;
+                Vector3 outgoing = route[corner + 1] - route[corner]; outgoing.y = 0f;
+                if (Vector3.Angle(incoming, outgoing) < 70f) continue;
+                var guide = new CornerGuide { corner = corner, points = new Vector3[96], plannedClearance = -1000f };
+                // Bounded setup-only search: nearby authored tangents, two
+                // radii with steering reserve, eleven modest outside offsets.
+                for (int before = 1; before <= 3; before++)
+                    for (int after = 1; after <= 3; after++)
+                        for (int radiusStep = 0; radiusStep < 2; radiusStep++)
+                            for (int lane = 0; lane <= 10; lane++)
+                            {
+                                float candidateRadius = radius * (radiusStep == 0 ? 1.10f : 1.25f);
+                                float offset = lane * .2f;
+                                int points = MakeCornerArc(corner, before, after, candidateRadius, offset,
+                                    work, out float clearance);
+                                if (points == 0 || clearance <= guide.plannedClearance) continue;
+                                guide.count = points; guide.radius = candidateRadius; guide.offset = offset;
+                                guide.plannedClearance = clearance;
+                                Array.Copy(work, guide.points, points);
+                            }
+                Need(guide.count > 0 && guide.plannedClearance >= .20f,
+                    "NO_BODY_CLEAR_CORNER_GUIDE corner=" + corner + " clearance=" + F(guide.plannedClearance));
+                guide.distances = new float[guide.count];
+                for (int i = 1; i < guide.count; i++)
+                    guide.distances[i] = guide.distances[i - 1] + HorizontalDistance(guide.points[i - 1], guide.points[i]);
+                cornerGuides.Add(guide);
+            }
+            if (ContactDiagnostics) contactProbe = car.gameObject.AddComponent<AarisRoadStreamingContactProbe>();
+        }
+
+        private static int MakeCornerArc(int corner, int before, int after, float radius, float offset,
+            Vector3[] points, out float clearance)
+        {
+            clearance = float.PositiveInfinity;
+            Vector3 a = route[corner - before], b = route[corner + after - 1];
+            Vector3 incoming = route[corner - before + 1] - a, outgoing = route[corner + after] - b;
+            incoming.y = outgoing.y = 0f; incoming.Normalize(); outgoing.Normalize();
+            float signedAngle = Vector3.SignedAngle(incoming, outgoing, Vector3.up);
+            float cross = CrossXZ(incoming, outgoing);
+            if (Mathf.Abs(cross) < .1f || Mathf.Abs(signedAngle) > 160f) return 0;
+            float direction = Mathf.Sign(signedAngle);
+            a -= Vector3.Cross(Vector3.up, incoming) * (direction * offset);
+            b -= Vector3.Cross(Vector3.up, outgoing) * (direction * offset);
+            Vector3 vertex = a + incoming * (CrossXZ(b - a, outgoing) / cross);
+            Vector3 start = vertex - incoming * (radius * Mathf.Tan(Mathf.Abs(signedAngle) * .5f * Mathf.Deg2Rad));
+            Vector3 center = start + Vector3.Cross(Vector3.up, incoming) * (direction * radius);
+            int count = 0;
+            // Six metres of straight lead-in/out avoid a discontinuous target
+            // at the arc's tangent. Every sampled body footprint must fit.
+            for (int i = -6; i < 0; i++)
+            {
+                Vector3 point = start + incoming * i;
+                points[count++] = point;
+                clearance = Mathf.Min(clearance, PlannedBodyClearance(point, incoming, corner));
+            }
+            int segments = Mathf.Clamp(Mathf.CeilToInt(radius * Mathf.Abs(signedAngle) * Mathf.Deg2Rad / .5f), 12, 70);
+            for (int i = 0; i <= segments; i++)
+            {
+                Quaternion rotation = Quaternion.Euler(0f, signedAngle * i / segments, 0f);
+                Vector3 point = center + rotation * (start - center), heading = rotation * incoming;
+                points[count++] = point;
+                clearance = Mathf.Min(clearance, PlannedBodyClearance(point, heading, corner));
+            }
+            Vector3 end = points[count - 1];
+            for (int i = 1; i <= 6; i++)
+            {
+                Vector3 point = end + outgoing * i;
+                points[count++] = point;
+                clearance = Mathf.Min(clearance, PlannedBodyClearance(point, outgoing, corner));
+            }
+            return count;
+        }
+
+        private static bool CornerTarget(Vector3 rear, Vector3 heading, float speed,
+            out Vector3 target, out float speedLimit)
+        {
+            target = Vector3.zero; speedLimit = 13f;
+            if (currentGuide == null && nextGuide < cornerGuides.Count)
+            {
+                CornerGuide next = cornerGuides[nextGuide];
+                if (routeDistance[next.corner] - bestProgress < 60f)
+                { currentGuide = next; next.started = true; }
+            }
+            CornerGuide guide = currentGuide;
+            if (guide == null) return false;
+            float approach = Mathf.Max(0f, HorizontalDistance(rear, guide.points[0]) - 2f);
+            speedLimit = guide.cursor > 0 ? CornerSpeed : Mathf.Sqrt(CornerSpeed * CornerSpeed + 3f * approach);
+            // Follow the ordinary authored-road targets while braking on
+            // approach; do not shortcut intervening bends to the guide entry.
+            if (!guide.tracking && HorizontalDistance(rear, guide.points[0]) > 10f) return false;
+            guide.tracking = true;
+            // An obstacle beyond the short guide can wait for its normal lane
+            // change. A real obstacle intersecting this guide must fail closed.
+            if (activeRoadObstacle != null && activeRoadObstacle.shell != null)
+            {
+                Vector3 obstacleCenter = activeRoadObstacle.shell.transform.TransformPoint(activeRoadObstacle.shell.center);
+                float separation = float.PositiveInfinity;
+                for (int i = Mathf.Max(0, guide.cursor - 1); i < guide.count; i++)
+                    separation = Mathf.Min(separation, HorizontalDistance(guide.points[i], obstacleCenter));
+                float obstacleRadius = activeRoadObstacle.shell.bounds.extents.magnitude;
+                float driverRadius = drivenHalfLength + Mathf.Abs(rearAxleLocal.z * car.transform.lossyScale.z) + drivenHalfWidth;
+                Need(separation > obstacleRadius + driverRadius + .55f,
+                    "PARKED_VEHICLE_BLOCKS_BODY_CLEAR_CORNER_GUIDE");
+            }
+            laneOffset = 0f;
+            Vector3 end = guide.points[guide.count - 1];
+            Vector3 exitHeading = end - guide.points[guide.count - 2]; exitHeading.y = 0f;
+            if (HorizontalDistance(rear, end) < 1f && Vector3.Angle(heading, exitHeading) < 15f)
+            {
+                guide.passed = true; currentGuide = null; nextGuide++;
+                // Rejoin using the physical position on the outgoing authored
+                // segment. Do not require revisiting a skipped inner vertex.
+                int nearest = guide.corner; float best = float.PositiveInfinity;
+                for (int i = guide.corner; i < Mathf.Min(route.Length - 1, guide.corner + 7); i++)
+                {
+                    float distance = HorizontalDistance(rear, ProjectSegmentXZ(rear, route[i], route[i + 1]));
+                    if (distance < best) { best = distance; nearest = i; }
+                }
+                Need(best <= minimumRoadHalfWidth, "CORNER_EXIT_NOT_ON_AUTHORED_ROAD");
+                waypoint = Mathf.Max(waypoint, nearest + 1);
+                return false;
+            }
+            int segment = Mathf.Max(0, guide.cursor - 1); float closest = float.PositiveInfinity, fraction = 0f;
+            for (int i = segment; i < Mathf.Min(guide.count - 1, guide.cursor + 10); i++)
+            {
+                Vector3 projection = ProjectSegmentXZ(rear, guide.points[i], guide.points[i + 1]);
+                float distance = HorizontalDistance(rear, projection);
+                if (distance >= closest) continue;
+                closest = distance; segment = i;
+                fraction = HorizontalDistance(guide.points[i], projection) /
+                    Mathf.Max(.001f, HorizontalDistance(guide.points[i], guide.points[i + 1]));
+            }
+            guide.cursor = Mathf.Max(guide.cursor, segment);
+            // This projection comes from the actual rear axle, before adding
+            // the steering lookahead. Only new physical forward progress may
+            // refresh the unchanged stall deadline; jitter/rollback cannot.
+            guide.projectedProgress = Mathf.Lerp(guide.distances[segment], guide.distances[segment + 1], fraction);
+            guide.maximumProgress = Mathf.Max(guide.maximumProgress, guide.projectedProgress);
+            if (!guide.progressObserved)
+            {
+                guide.progressObserved = true;
+                guide.watchdogProgress = guide.projectedProgress;
+                guide.watchdogDistance = driven;
+            }
+            else if (guide.projectedProgress >= guide.watchdogProgress + 3f && driven >= guide.watchdogDistance + 3f)
+            {
+                guide.watchdogProgress = guide.projectedProgress;
+                guide.watchdogDistance = driven;
+                guide.progressResets++;
+                lastProgressAt = Time.unscaledTime;
+            }
+            float remaining = 2f;
+            for (; segment < guide.count - 1; segment++)
+            {
+                float length = HorizontalDistance(guide.points[segment], guide.points[segment + 1]);
+                float available = length * (1f - fraction);
+                if (remaining <= available)
+                { target = Vector3.Lerp(guide.points[segment], guide.points[segment + 1], fraction + remaining / length); break; }
+                remaining -= available; fraction = 0f;
+            }
+            if (segment >= guide.count - 1) target = end;
+            guide.maximumSpeed = Mathf.Max(guide.maximumSpeed, speed);
+            return true;
+        }
+
+        private static void MeasureCornerAdherence()
+        {
+            currentRootRoadDistance = RoadWindowDistance(car.transform.position, waypoint);
+            currentCornerClearance = -1f;
+            cornerBodyMeasured = false;
+            CornerGuide guide = currentGuide;
+            if (guide == null) return;
+            Vector3 rear = car.transform.TransformPoint(rearAxleLocal);
+            if (guide.cursor == 0 && HorizontalDistance(rear, guide.points[0]) > 12f) return;
+            float clearance = float.PositiveInfinity;
+            for (int x = -1; x <= 1; x++)
+                for (int y = -1; y <= 1; y += 2)
+                    for (int z = -1; z <= 1; z++)
+                    {
+                        Vector3 local = drivenShell.center + Vector3.Scale(drivenShell.size * .5f, new Vector3(x, y, z));
+                        clearance = Mathf.Min(clearance, minimumRoadHalfWidth -
+                            RoadWindowDistance(drivenShell.transform.TransformPoint(local), guide.corner));
+                    }
+            currentCornerClearance = clearance;
+            cornerBodyMeasured = true;
+            guide.minimumClearance = Mathf.Min(guide.minimumClearance, clearance);
+            guide.maximumRootDistance = Mathf.Max(guide.maximumRootDistance, currentRootRoadDistance);
+            guide.samples++;
+        }
+
         private static void DriveRoad()
         {
             Need(session.IsDriving && session.DrivenCar == car && car.isActiveAndEnabled, "DRIVING_AUTHORITY_LOST");
@@ -845,14 +1133,38 @@ namespace Aaris.MapReview.Editor
             float lookahead = Mathf.Clamp(5f + speed * .6f, 6f, 14f);
             AdvanceWaypoint(position, lookahead);
             Vector3 target = AvoidParkedVehicles(position, route[waypoint]);
-            Vector3 delta = target - position; delta.y = 0f;
+            Vector3 rear = car.transform.TransformPoint(rearAxleLocal);
             Vector3 heading = car.transform.forward; heading.y = 0f;
+            int previousWaypoint = waypoint;
+            bool guiding = CornerTarget(rear, heading, speed, out Vector3 cornerTarget, out float cornerLimit);
+            if (guiding) target = cornerTarget;
+            else if (waypoint != previousWaypoint) target = route[waypoint];
+            Vector3 delta = target - rear; delta.y = 0f;
             float angle = Vector3.SignedAngle(heading, delta, Vector3.up);
             float targetSpeed = Mathf.Lerp(13f, 4f, Mathf.InverseLerp(8f, 55f, Mathf.Abs(angle)));
             targetSpeed = Mathf.Min(Mathf.Min(targetSpeed, AnticipatedTurnSpeed(position, heading)), obstacleSpeedLimit);
-            float steer = Mathf.Clamp(Mathf.Atan2(2.7f * 2f * Mathf.Sin(angle * Mathf.Deg2Rad), Mathf.Max(3f, delta.magnitude)) * Mathf.Rad2Deg / 28f, -1f, 1f);
-            if (Mathf.Abs(angle) > 110f && speed < 3f) session.SetSteering(-.45f, -Mathf.Sign(angle));
-            else session.SetSteering(speed > targetSpeed + 1.5f ? -.22f : speed < targetSpeed ? .9f : .15f, steer);
+            targetSpeed = Mathf.Min(targetSpeed, cornerLimit);
+            // Convert a physical centre-steer angle into the production input
+            // axis. This reads the fitted rig; it never changes its authority.
+            float planarSpeed = Vector3.ProjectOnPlane(drivenBody.linearVelocity, car.transform.up).magnitude;
+            float availableAngle = Mathf.Lerp(32f, 10f, Mathf.InverseLerp(0f, 24f, planarSpeed)) * steeringAuthority;
+            float slipBlend = Mathf.InverseLerp(.42f, 1.40f, car.TyreSlip) * Mathf.InverseLerp(10f, 25f, planarSpeed);
+            availableAngle *= Mathf.Lerp(1f, .82f, slipBlend);
+            float steer = Mathf.Clamp(Mathf.Atan2(fittedWheelbase * 2f * Mathf.Sin(angle * Mathf.Deg2Rad),
+                Mathf.Max(guiding ? .5f : 3f, delta.magnitude)) * Mathf.Rad2Deg / availableAngle, -1f, 1f);
+            float throttle;
+            if (Mathf.Abs(angle) > 110f && speed < 3f)
+            { throttle = -.45f; steer = -Mathf.Sign(angle); }
+            else if (currentGuide != null)
+            {
+                float signedSpeed = car.SpeedMetresPerSecond;
+                // Retain ordinary driver authority below target. The former
+                // .03 holding input was inside the motor's idle-brake deadzone.
+                throttle = signedSpeed > targetSpeed + .15f ? -.45f : signedSpeed < targetSpeed - .15f ? .9f : .15f;
+            }
+            else throttle = speed > targetSpeed + 1.5f ? -.22f : speed < targetSpeed ? .9f : .15f;
+            lastDriveTarget = target; lastThrottle = throttle; lastSteer = steer;
+            session.SetSteering(throttle, steer);
             float progress = routeDistance[Mathf.Max(0, waypoint - 1)];
             if (progress > bestProgress + 3f) { bestProgress = progress; lastProgressAt = Time.unscaledTime; }
             if (Time.unscaledTime - lastProgressAt > 30f) throw new InvalidOperationException("PHYSICAL_DRIVE_STALLED_NO_ROAD_PROGRESS");
@@ -861,6 +1173,7 @@ namespace Aaris.MapReview.Editor
                 Need(driven >= Mathf.Min(300f, duration * 3f), "INSUFFICIENT_PHYSICAL_DRIVEN_DISTANCE");
                 Need(bestProgress >= 200f, "INSUFFICIENT_AUTHORED_ROAD_PROGRESS");
                 Need(maximumStep < 5f, "DISCONTINUOUS_MOVEMENT_OBSERVED");
+                Need(currentGuide == null, "CAPTURE_ENDED_BEFORE_PHYSICAL_CORNER_COMPLETION");
                 Finish(true, "CONTINUOUS_PRODUCTION_MOTOR_TRACE_COMPLETE");
             }
         }
@@ -870,6 +1183,7 @@ namespace Aaris.MapReview.Editor
         {
             Need(count < samples.Length, "TRACE_BUFFER_FULL");
             Vector3 position = stage == 3 ? car.transform.position : player.transform.position;
+            if (stage == 3) MeasureCornerAdherence();
             Vector3 travel = position - lastPosition; travel.y = 0f;
             float step = travel.magnitude;
             maximumStep = Mathf.Max(maximumStep, step);
@@ -878,7 +1192,19 @@ namespace Aaris.MapReview.Editor
             Sample sample = new Sample { frame = Time.frameCount, phase = stage, elapsed = Time.unscaledTime - startTime,
                 deltaMs = Time.unscaledDeltaTime * 1000f, mainNs = Value(main), gcBytes = Value(gc), drawCalls = Value(draws), setPassCalls = Value(setPass),
                 x = position.x, y = position.y, z = position.z, speed = stage == 3 ? car.TotalSpeedMetresPerSecond : 0f,
-                distance = stage == 3 ? driven : walked, progress = bestProgress, terrainIndex = -1 };
+                distance = stage == 3 ? driven : walked, progress = bestProgress, terrainIndex = -1,
+                cornerIndex = stage == 3 && currentGuide != null ? currentGuide.corner : -1,
+                cornerMeasured = stage == 3 && cornerBodyMeasured ? 1 : 0,
+                roadDistance = stage == 3 ? currentRootRoadDistance : -1f,
+                cornerClearance = stage == 3 && cornerBodyMeasured ? currentCornerClearance : -1f,
+                requestedSteer = lastSteer, requestedThrottle = lastThrottle,
+                frontSteerMean = stage == 3 ? (drivenWheels[0].steerAngle + drivenWheels[1].steerAngle) * .5f : 0f,
+                targetX = lastDriveTarget.x, targetZ = lastDriveTarget.z,
+                signedSpeed = stage == 3 ? car.SpeedMetresPerSecond : 0f,
+                yaw = stage == 3 ? Mathf.Atan2(car.transform.forward.x, car.transform.forward.z) * Mathf.Rad2Deg : 0f,
+                cornerProgress = stage == 3 && currentGuide != null && currentGuide.progressObserved ? currentGuide.projectedProgress : -1f,
+                cornerBestProgress = stage == 3 && currentGuide != null && currentGuide.progressObserved ? currentGuide.maximumProgress : -1f,
+                cornerProgressResets = stage == 3 && currentGuide != null ? currentGuide.progressResets : 0 };
             maxSpeed = Mathf.Max(maxSpeed, sample.speed);
             for (int i = 0; i < groups.Length; i++)
             {
@@ -899,6 +1225,9 @@ namespace Aaris.MapReview.Editor
             // sampler ticks; Main Thread is the last completed Editor frame.
             for (int i = 0; i < markers.Length; i++) if (markers[i].Valid) markers[i].Reset();
             samples[count++] = sample;
+            if (stage == 3 && cornerBodyMeasured && currentCornerClearance < 0f)
+                throw new InvalidOperationException("CORNER_BODY_LEFT_AUTHORED_ROAD corner=" + currentGuide.corner +
+                    " clearance=" + F(currentCornerClearance));
         }
 
         private static void Finish(bool success, string reason)
@@ -930,7 +1259,7 @@ namespace Aaris.MapReview.Editor
                 " MAX_SPEED_MPS=" + maxSpeed.ToString("F3", CultureInfo.InvariantCulture) + " MAX_STEP_M=" + maximumStep.ToString("F3", CultureInfo.InvariantCulture));
             Note("AUTHORED_SCENES=" + authoredScenes + " AUTHORED_ROOTS=" + authoredRoots + " OBSERVED_SCENES=" + observedScenePaths.Count +
                 " OBSERVED_UNIQUE_ROOTS=" + observedRootKeys.Count + " LOAD_EVENTS=" + loadedEvents + " UNLOAD_EVENTS=" + unloadedEvents);
-            Note("LIMIT=Capture uses cached occupancy references and preallocated samples. Scene-load callbacks cache stage roots and record unique names; event bookkeeping is included in observed frame/GC cost. The driver polls cached vehicle records every 0.25 s and performs one collider lookup when a streamed instance changes; that bounded QA overhead is included. Passing targets stay inside the narrowest authored road width. No screenshot, diagnostic string formatting or file IO occurs in ordinary drive frames; vehicle and obstacle evidence is serialized after capture. Marker values are per sampler interval; not additive proof of all main-thread spike causes. Main Thread may include Editor pacing waits. -1 means unavailable.\nGRAPHICS=" + SystemInfo.graphicsDeviceType);
+            Note("LIMIT=Capture uses cached occupancy references and preallocated samples. Scene-load callbacks cache stage roots and record unique names; event bookkeeping is included in observed frame/GC cost. The driver polls cached vehicle records every 0.25 s and performs one collider lookup when a streamed instance changes; that bounded QA overhead is included. Passing targets stay inside the narrowest authored road width. Bounded geometric corner planning runs once on entry; its setup cost can appear in the first driving sample. Cached rear-axle tracking and eighteen transformed body-point probes (corners, edge midpoints and face centres) run during bends and their overhead is included. These samples are not a continuous mesh-containment proof. The same 30-second stall watchdog also accepts at least 3 m of new actual rear-axle projection along a guide with at least 3 m of physical travel; this never increases authored-road progress or completes a corner. Corner arc progress/reset counters and requested inputs describe the prior driver tick because sampling precedes steering; -1 arc progress means unobserved. Signed speed and yaw describe the sampled native pose. corner_body_measured=0 means clearance is unavailable (-1); negative measured clearance fails. Opt-in native contact callbacks add diagnostic overhead. No screenshot, diagnostic string formatting or file IO occurs in ordinary drive frames; vehicle and obstacle evidence is serialized after capture. Marker values are per sampler interval; not additive proof of all main-thread spike causes. Main Thread may include Editor pacing waits. -1 means unavailable.\nGRAPHICS=" + SystemInfo.graphicsDeviceType);
             Note("PLATFORM_LIMIT=UNITY_ANDROID && !UNITY_EDITOR admission branches are not executed by this runner. It observes real Editor hierarchy/material/physics work and production controls, not Android global streaming fence enforcement, GPU fill rate or thermal behavior. PHASE1=foot road; PHASE2=walk to parked vehicle and ordinary enter; PHASE3=continuous production-wheel drive.\n");
             if (FootOnlyCpuTrace)
                 Note("FOOT_CPU_LIMIT=Only PHASE1 ran. Profiler setup/calibration are warmup; CPU parsing and file serialization run after capture stops. CPU trace overhead is present during walking; this is attribution evidence, not an unprofiled before/after performance comparison.");
@@ -941,18 +1270,58 @@ namespace Aaris.MapReview.Editor
             SessionState.SetBool(Session + "Finish", true);
             EditorApplication.isPlaying = false;
         }
+        private static void WriteRoadNativeEvidence()
+        {
+            Vector3 position = car.transform.position;
+            Vector3 target = lastDriveTarget;
+            Vector3 delta = target - position; delta.y = 0f;
+            Vector3 rear = car.transform.TransformPoint(rearAxleLocal);
+            Vector3 rearDelta = target - rear; rearDelta.y = 0f;
+            Vector3 heading = car.transform.forward; heading.y = 0f;
+            Note("ROAD_DRIVE_FINAL_STATE id=" + car.VehicleId + " position=" + position.ToString("R") +
+                " forward=" + car.transform.forward.ToString("R") + " up=" + car.transform.up.ToString("R") +
+                " signedSpeed=" + F(car.SpeedMetresPerSecond) + " totalSpeed=" + F(car.TotalSpeedMetresPerSecond) +
+                " throttle=" + Read(car, "forward") + " steer=" + Read(car, "steering") +
+                " targetIndex=" + waypoint + " target=" + target.ToString("R") +
+                " rootTargetDistance=" + F(delta.magnitude) + " rootHeadingError=" +
+                F(Vector3.SignedAngle(heading, delta, Vector3.up)) +
+                " rearAxle=" + rear.ToString("R") + " rearTargetDistance=" + F(rearDelta.magnitude) +
+                " rearHeadingError=" + F(Vector3.SignedAngle(heading, rearDelta, Vector3.up)) +
+                " centrelineDistance=" + F(DistanceToPolylineXZ(position, route)));
+            if (!ContactDiagnostics) return;
+            if (contactProbe != null) contactProbe.Dump(Note);
+            var wheels = (WheelCollider[])Read(car, "wheels");
+            foreach (var wheel in wheels)
+            {
+                if (wheel == null) continue;
+                bool grounded = wheel.GetGroundHit(out WheelHit hit);
+                Note("ROAD_WHEEL name=" + wheel.name + " grounded=" + grounded +
+                    " steer=" + F(wheel.steerAngle) + " motorTorque=" + F(wheel.motorTorque) +
+                    " brakeTorque=" + F(wheel.brakeTorque) + " rpm=" + F(wheel.rpm) +
+                    (grounded ? " collider=" + AarisRoadStreamingContactProbe.Describe(hit.collider) +
+                    " point=" + hit.point.ToString("R") + " normal=" + hit.normal.ToString("R") +
+                    " force=" + F(hit.force) + " forwardSlip=" + F(hit.forwardSlip) +
+                    " sidewaysSlip=" + F(hit.sidewaysSlip) : ""));
+            }
+            Note("ROAD_DIAGNOSTIC_LIMIT=Contact recorder enabled; fixed-size native contact callback bookkeeping " +
+                "is included in this diagnostic capture. Strings and failure serialization occur after capture stops.");
+        }
+
         private static void WriteSamples()
         {
             if (samples == null) return;
             using (var writer = new StreamWriter(Path.Combine(Output, "frames.csv")))
             {
-                writer.WriteLine("frame,phase,elapsed_s,frame_ms,main_thread_ns,gc_bytes,draw_calls,setpass_calls,x,y,z,speed_mps,physical_distance_m,road_progress_m,resident_scenes,resident_roots,active_roots,active_terrain_tiles,terrain_index,activate_visual_ns,retire_visual_ns,vehicle_build_ns,vehicle_reuse_ns");
+                writer.WriteLine("frame,phase,elapsed_s,frame_ms,main_thread_ns,gc_bytes,draw_calls,setpass_calls,x,y,z,speed_mps,physical_distance_m,road_progress_m,resident_scenes,resident_roots,active_roots,active_terrain_tiles,terrain_index,activate_visual_ns,retire_visual_ns,vehicle_build_ns,vehicle_reuse_ns,corner_index,corner_body_measured,road_centerline_distance_m,corner_body_clearance_m,requested_steer_axis,front_steer_mean_deg,requested_throttle_axis,target_x,target_z,signed_speed_mps,body_yaw_deg,corner_arc_progress_m,corner_best_arc_progress_m,corner_watchdog_resets");
                 for (int i = 0; i < count; i++)
                 {
                     Sample s = samples[i];
                     writer.WriteLine(string.Join(",", s.frame, s.phase, F(s.elapsed), F(s.deltaMs), s.mainNs, s.gcBytes, s.drawCalls, s.setPassCalls,
                         F(s.x), F(s.y), F(s.z), F(s.speed), F(s.distance), F(s.progress), s.residentScenes, s.residentRoots, s.activeRoots,
-                        s.activeTerrains, s.terrainIndex, s.activateNs, s.retireNs, s.buildNs, s.reuseNs));
+                        s.activeTerrains, s.terrainIndex, s.activateNs, s.retireNs, s.buildNs, s.reuseNs,
+                        s.cornerIndex, s.cornerMeasured, F(s.roadDistance), F(s.cornerClearance), F(s.requestedSteer), F(s.frontSteerMean),
+                        F(s.requestedThrottle), F(s.targetX), F(s.targetZ), F(s.signedSpeed), F(s.yaw),
+                        F(s.cornerProgress), F(s.cornerBestProgress), s.cornerProgressResets));
                 }
             }
             foreach (int phase in new[] { 1, 2, 3 })
@@ -977,6 +1346,59 @@ namespace Aaris.MapReview.Editor
             values.Sort(); int n = values.Count;
             return "n=" + n + " p50=" + F(values[Mathf.CeilToInt(n * .5f) - 1]) + " p95=" + F(values[Mathf.CeilToInt(n * .95f) - 1]) +
                 " p99=" + F(values[Mathf.CeilToInt(n * .99f) - 1]) + " max=" + F(values[n - 1]);
+        }
+    }
+
+    // Opt-in native contact evidence for a failed physical route, never an
+    // overlap-query approximation. Recording does not write vehicle state.
+    [AddComponentMenu("")]
+    internal sealed class AarisRoadStreamingContactProbe : MonoBehaviour
+    {
+        private struct Entry
+        {
+            public ContactPoint contact;
+            public Vector3 impulse, relativeVelocity;
+            public int frame;
+            public float fixedTime;
+        }
+        private readonly Entry[] entries = new Entry[64];
+        private int next, retained, callbacks, saturated;
+        private void OnCollisionEnter(Collision collision) { Record(collision); }
+        private void OnCollisionStay(Collision collision) { Record(collision); }
+        private void Record(Collision collision)
+        {
+            callbacks++;
+            if (collision.contactCount > entries.Length) saturated++;
+            int count = Mathf.Min(collision.contactCount, entries.Length);
+            for (int i = 0; i < count; i++)
+            {
+                entries[next] = new Entry { contact = collision.GetContact(i),
+                    impulse = collision.impulse, relativeVelocity = collision.relativeVelocity,
+                    frame = Time.frameCount, fixedTime = Time.fixedTime };
+                next = (next + 1) % entries.Length;
+                retained = Mathf.Min(retained + 1, entries.Length);
+            }
+        }
+        internal static string Describe(Collider collider) => collider == null ? "null" :
+            collider.GetType().Name + "#" + collider.GetInstanceID() + ":" + collider.name +
+            " scene=" + collider.gameObject.scene.path + " enabled=" + collider.enabled +
+            " trigger=" + collider.isTrigger;
+        internal void Dump(Action<string> note)
+        {
+            note("ROAD_NATIVE_CONTACTS callbacks=" + callbacks + " retained=" + retained +
+                " capacity=" + entries.Length + " saturatedCallbacks=" + saturated +
+                " nowFixed=" + Time.fixedTime.ToString("R", CultureInfo.InvariantCulture) +
+                " NOTE=actual native callbacks; pair impulse repeats across contacts and must not be summed");
+            for (int i = 0; i < retained; i++)
+            {
+                Entry e = entries[(next - retained + i + entries.Length) % entries.Length];
+                note("ROAD_NATIVE_CONTACT frame=" + e.frame + " fixedTime=" +
+                    e.fixedTime.ToString("R", CultureInfo.InvariantCulture) + " own=" + Describe(e.contact.thisCollider) +
+                    " other=" + Describe(e.contact.otherCollider) + " point=" + e.contact.point.ToString("R") +
+                    " normal=" + e.contact.normal.ToString("R") + " separation=" +
+                    e.contact.separation.ToString("R", CultureInfo.InvariantCulture) +
+                    " pairImpulse=" + e.impulse.ToString("R") + " relativeVelocity=" + e.relativeVelocity.ToString("R"));
+            }
         }
     }
 }

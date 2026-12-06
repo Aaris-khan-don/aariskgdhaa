@@ -555,6 +555,7 @@ namespace Aaris.MapReview.Editor
                 Require(state.alive == 100, "FINAL_ZONE_WARMUP_LOST_RIVAL");
                 Require(Time.time - finalStepAt < 15f, "FINAL_ZONE_NATIVE_NEARBY_ADMISSION_TIMEOUT");
                 if (Time.time - finalStepAt < 4f || state.inside != 100 || state.capsules < 90 || state.activeBodies == 0) return;
+                SetupFinalVehicleDiagnostic();
                 finalZone.warmupSeconds = Time.time - finalStepAt;
                 finalMain = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread", 4);
                 finalGc = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame", 4);
@@ -726,6 +727,7 @@ namespace Aaris.MapReview.Editor
         {
             if (finalStopped || finalZone == null) return;
             finalCapturing = false; finalStopped = true;
+            ObserveFinalVehicleDiagnosticCoverage(true);
             if (finalMain.Valid) finalMain.Stop(); if (finalGc.Valid) finalGc.Stop();
             finalZone.frames = finalFrameCount; finalZone.measuredSeconds = finalMeasureAt > 0f ? Time.time - finalMeasureAt : 0f;
             Require(AarisCpuFrameTrace.Finish(), "FINAL_ZONE_CPU_TRACE_UNAVAILABLE_OR_RESTORE_FAILED");
