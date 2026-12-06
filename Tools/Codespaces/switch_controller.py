@@ -1567,25 +1567,134 @@ class Controller:
         self.phase("AGENT_PROBE_VERIFIED", "नए connection पर वास्तविक restricted command probe सफल", passed=True)
         return True
 
+    def offline_host_state(self, machine, previous):
+        """Confirm provider state using the predecessor owner's GitHub profile."""
+        owner = previous.get("hosting_user_id")
+        if type(owner) is not int:
+            raise SetupError("PREVIOUS_HOST_OWNER_UNCONFIRMED")
+        recovery_profile = self.base / "operations" / self.op["id"] / "previous-host-gh"
+        profiles = [previous.get("hosting_profile")]
+        if (recovery_profile / "hosts.yml").is_file():
+            profiles.insert(0, recovery_profile)
+        if self.op.get("hosting_user_id") == owner:
+            profiles.insert(0, self.hosting_profile())
+        for profile in dict.fromkeys(p for p in profiles if p):
+            if self.github_user(profile).get("id") == owner:
+                break
+        else:
+            old_profile = previous.get("hosting_profile")
+            login = previous.get("hosting_login", "")
+            if not old_profile or not LOGIN_RE.fullmatch(login):
+                raise SetupError("PREVIOUS_HOST_AUTHORIZATION_REQUIRED")
+            rc, raw = self.gh(["api", "--include", "user"], old_profile, check=False, transport_limit=20)
+            if not rc or not re.match(r"HTTP/\S+ 401\b", raw):
+                raise SetupError("PREVIOUS_HOST_AUTHORIZATION_UNCONFIRMED")
+            self.reporter.note(f"पिछले Codespace की स्थिति जाँचने के लिए GitHub पर {login} से पुष्टि करें।")
+            profile = recovery_profile
+            self.auth(profile, fresh=True, automatic_browser=True)
+            if self.verified_users[str(profile)]["id"] != owner:
+                raise SetupError("PREVIOUS_HOST_OWNER_UNCONFIRMED")
+        rc, raw = self.gh(["api", "--include", "user/codespaces/" + machine], profile,
+                          check=False, transport_limit=30)
+        headers, _, body = raw.replace("\r\n", "\n").partition("\n\n")
+        status = re.match(r"HTTP/\S+ (\d{3})\b", headers)
+        if status and status[1] == "200" and not rc:
+            info = json.loads(body)
+            if info.get("name") == machine and (info.get("owner") or {}).get("id") == owner:
+                if info.get("state") == "Shutdown":
+                    return "Shutdown"
+                raise SetupError("PREVIOUS_HOST_STILL_ACTIVE_OR_TRANSITIONING")
+        # A lone 404 can also mean hidden by permissions. Require the original
+        # repo, full codespace OAuth scope and a complete same-owner inventory.
+        if not rc or not status or status[1] != "404":
+            raise SetupError("PREVIOUS_HOST_STATE_UNCONFIRMED")
+        _, account = self.gh(["api", "--include", "user"], profile, transport_limit=30)
+        account_headers = account.replace("\r\n", "\n").partition("\n\n")[0]
+        scopes = re.search(r"^x-oauth-scopes:[ \t]*(.*)$", account_headers, re.I | re.M)
+        if not scopes or not {"codespace", "repo"}.issubset({v.strip() for v in scopes[1].split(",")}):
+            raise SetupError("PREVIOUS_HOST_SCOPE_UNCONFIRMED")
+        selection_id = previous.get("codespace_selection_id", previous["id"])
+        if not OP_RE.fullmatch(selection_id):
+            raise SetupError("PREVIOUS_HOST_RECEIPT_UNCONFIRMED")
+        selection = read_json(self.selection_path(selection_id))
+        repository = selection.get("machine_repository", "")
+        if (selection.get("machine") != machine or selection.get("hosting_user_id") != owner
+                or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)):
+            raise SetupError("PREVIOUS_HOST_REPOSITORY_UNCONFIRMED")
+        origin = self.gh_json(["api", "repos/" + repository], profile)
+        if origin.get("full_name", "").lower() != repository.lower():
+            raise SetupError("PREVIOUS_HOST_REPOSITORY_UNCONFIRMED")
+        pages = self.gh_json(["api", "--paginate", "--slurp", "user/codespaces?per_page=100"], profile)
+        if not isinstance(pages, list) or not pages:
+            raise SetupError("PREVIOUS_HOST_INVENTORY_UNCONFIRMED")
+        machines = [m for page in pages for m in page["codespaces"]]
+        names = {m["name"] for m in machines if (m.get("owner") or {}).get("id") == owner}
+        if (len(names) != len(machines) or machine in names
+                or any(page.get("total_count") != len(names) for page in pages)):
+            raise SetupError("PREVIOUS_HOST_INVENTORY_UNCONFIRMED")
+        return "Deleted"
+
+    def recover_expired_drain(self):
+        broker = self.op.get("broker_url", "")
+        machine, tx = self.op["machine"], self.op["id"]
+        if not BROKER_RE.fullmatch(broker) or not MACHINE_RE.fullmatch(machine) or not OP_RE.fullmatch(tx):
+            raise SetupError("HANDOVER_IDENTITY_UNCONFIRMED")
+
+        def post(ident, target, route, payload):
+            grant = read_json(self.base / "operations" / ident / "credentials.json").get("agent_token", "")
+            if not re.fullmatch(r"[a-f0-9]{64}", grant):
+                raise SetupError("SAVED_AGENT_CREDENTIAL_MISSING")
+            return self.request_json(f"{broker}/agent/{target}/{route}", bearer=grant,
+                                     data=payload, attempts=1, timeout=20)
+
+        backend = post(tx, machine, "transaction", {"operation": "status", "transaction_id": tx})
+        if (backend.get("transaction_id") != tx or backend.get("machine") != machine
+                or backend.get("state") != "draining" or backend.get("selected") is not False):
+            return None
+        if backend.get("expired_running_jobs"):
+            source = backend.get("drain_source") or {}
+            old_id = source.get("transaction_id", "")
+            old_machine = source.get("machine", "")
+            if (not OP_RE.fullmatch(old_id) or not MACHINE_RE.fullmatch(old_machine)
+                    or old_machine == machine or type(source.get("generation")) is not int):
+                raise SetupError("PREVIOUS_DRAIN_SOURCE_UNCONFIRMED")
+            previous = read_json(self.base / "operations" / old_id / "operation.json")
+            if (previous.get("id") != old_id or previous.get("machine") != old_machine
+                    or previous.get("broker_url") != broker or not previous.get("committed")):
+                raise SetupError("PREVIOUS_HOST_RECEIPT_UNCONFIRMED")
+            fence = {"transaction_id": tx, "generation": source["generation"]}
+            inspection = post(old_id, old_machine, "control", dict(fence, operation="inspect-offline-drain"))
+            if not (inspection.get("ok") is True and inspection.get("transaction_id") == tx
+                    and inspection.get("generation") == source["generation"] and inspection.get("claims")):
+                return None
+            provider = self.offline_host_state(old_machine, previous)
+            post(old_id, old_machine, "control", dict(fence, operation="settle-offline-drain",
+                 claims=inspection["claims"], provider_state=provider))
+        # The exact VM independently verifies the journal, generation, drain
+        # counts and pointer under its install lock before allowing a resume.
+        proof = self.remote_transaction("recheck-drain")
+        if proof.get("state") == "DRAINING" and proof.get("drain_verified") is True:
+            return self.remote_transaction("resume")
+        return None
+
     def remote_transaction(self, action):
-        if action not in ("status", "commit", "abort", "resume", "rollback", "inspect-abort"):
+        if action not in ("status", "commit", "abort", "resume", "rollback", "inspect-abort", "recheck-drain"):
             raise ValueError(action)
         machine = self.op.get("machine", "")
         if not MACHINE_RE.fullmatch(machine):
             raise SetupError("EXACT_MACHINE_REQUIRED")
         arguments = ["--" + action, self.op["id"]]
-        if action not in ("status", "inspect-abort"):
+        if action not in ("status", "inspect-abort", "recheck-drain"):
             arguments += ["--wait", "10" if action == "abort" else "180"]
             # Mutations print safe markers. Only the subsequent authoritative
             # status JSON is a receipt, including after a lost/mixed SSH reply.
         program = ("import os,pathlib,pwd,subprocess,sys\n"
                    "home=pathlib.Path(pwd.getpwuid(os.geteuid()).pw_dir)\n"
                    "script=str(home/'.local/share/aaris-turbo/transaction_install.py')\n")
-        if action == "inspect-abort":
-            # Old installed supervisors intentionally never spawn from a
-            # terminal RECONCILE_REQUIRED receipt. Inspect the exact journal
-            # and authenticated backend under the existing install lock. Do
-            # not change either state, pointers, dispatch flags or credentials.
+        if action in ("inspect-abort", "recheck-drain"):
+            # A legacy supervisor cannot resume a terminal receipt. Reopen only
+            # the original pre-cutover journal after independently confirming
+            # an empty drain. Abort inspection remains read-only.
             program += (
                 "import json,runpy\n"
                 "tx=" + repr(self.op["id"]) + "\n"
@@ -1609,7 +1718,17 @@ class Controller:
                 "        and backend.get('active_generation')==local.get('generation',0)-1\n"
                 "        and backend.get('selected') is False):\n"
                 "     result.update(state='ABORTED',abort_verified=True)\n"
-                "except Exception:\n"
+                + ("    if (local.get('state')=='RECONCILE_REQUIRED' and local.get('error')=='JOB_COMPLETION_UNCONFIRMED'\n"
+                   "        and (directory/'commit.request').exists() and not (directory/'rollback.request').exists()\n"
+                   "        and not (directory/'abort.request').exists() and backend.get('transaction_id')==tx\n"
+                   "        and backend.get('machine')==machine and backend.get('state')=='draining'\n"
+                   "        and backend.get('generation')==local.get('generation') and backend.get('selected') is False\n"
+                   "        and backend.get('active_generation')==local.get('generation',0)-1\n"
+                   "        and backend.get('probe_verified') is True and backend.get('running_jobs')==0\n"
+                   "        and backend.get('expired_running_jobs')==0):\n"
+                   "     m['update'](layout,tx,'DRAINING',error=None,backend_state='draining',running_jobs=0)\n"
+                   "     result.update(state='DRAINING',drain_verified=True)\n" if action=="recheck-drain" else "")
+                + "except Exception:\n"
                 " pass\n"
                 "print(json.dumps(result,sort_keys=True))\n"
             )
@@ -1646,6 +1765,13 @@ class Controller:
             self.op["commit_requested"] = True
             self.save()
             status = self.remote_transaction("commit")
+        if (self.op.get("command") == "codespace" and status.get("state") == "RECONCILE_REQUIRED"
+                and status.get("error") == "JOB_COMPLETION_UNCONFIRMED"):
+            retired = self.remote_transaction("inspect-abort")
+            if retired.get("state") == "ABORTED" and retired.get("abort_verified") is True:
+                status = retired
+            else:
+                status = self.recover_expired_drain() or status
         deadline = time.monotonic() + 180
         while status.get("state", status.get("phase")) in HANDOVER_PENDING:
             if time.monotonic() >= deadline:
