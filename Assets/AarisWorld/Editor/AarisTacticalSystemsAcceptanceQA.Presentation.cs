@@ -152,7 +152,7 @@ namespace Aaris.MapReview.Editor
             RefreshPresentationVisuals();
             if (presentationSupplyStage == 0)
             {
-                if (!supply.Prepared || !director.CanEngage || Time.time < presentationNextSchedule) return;
+                if (!supply.Prepared || !(bool)Read(director, "CanEngage") || Time.time < presentationNextSchedule) return;
                 Require(++presentationScheduleAttempts <= 3, "PRESENTATION_SUPPLY_SITE_NOT_ACCEPTED");
                 presentationNextSchedule = Time.time + 1f;
                 if (!supply.TryScheduleDrop((float)Read(supply, "nextDropElapsed"))) return;

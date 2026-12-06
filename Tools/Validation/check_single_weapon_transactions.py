@@ -5,8 +5,12 @@ Not a real Unity physics test. Proves source invariants and exercises
 10,000 independent inventory transitions against a minimal reference model.
 """
 from dataclasses import dataclass
+from collections import defaultdict
 from pathlib import Path
+import hashlib
+import importlib.util
 import json
+import math
 import random
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -135,17 +139,50 @@ def audit():
     assert len(ids) == 7 and {"DMR", "Pistol"}.issubset(ids)
     points = json.loads((ROOT / "Assets/Resources/AarisWeapons/loot_candidates.json").read_text())
     c = points["candidates"]
-    # The first 514 original candidate indices must never be renumbered.
-    # New outdoor satellites are appended after the legacy source slots.
-    assert len(c) > 514
+    # All original outdoor/indoor values and indices remain unchanged. The
+    # new survival packs append only the homes verified in the current scene.
+    assert (points["schema"], points["sizeMetres"]) == (1, 2000)
+    assert len(c) == 1685
     legacy = c[:514]
     indoor = [x for x in c if x["kind"] == "indoor"]
     open_ground = [x for x in c if x["kind"] == "open"]
     assert len([x for x in legacy if x["kind"] == "indoor"]) == 156
     assert len([x for x in legacy if x["kind"] == "open"]) == 358
-    assert len(indoor) == 156 and len(open_ground) >= 1000
+    assert hashlib.sha256(json.dumps(c[:1577], sort_keys=True,
+        separators=(",", ":")).encode()).hexdigest() == (
+        "9f90a7499c8238b8fe1e6e55cbd99a5baa1e1d6267e5fbcb643ac4e370e387b9"
+    ), "An original loot value/index changed"
     assert all(x["kind"] == "open" and x["origin"] == "grid" and
-               x["slot"] >= 100000 for x in c[514:])
+               x["slot"] >= 100000 for x in c[514:1577])
+    assert len(indoor) == 88 * 3 and len(open_ground) >= 1000
+    by_home = defaultdict(list)
+    for index, point in enumerate(c):
+        if point["kind"] == "indoor":
+            by_home[point["origin"]].append((index, point))
+    assert len(by_home) == 88 and all(by_home), "Missing/duplicate home identity"
+    for origin, slots in by_home.items():
+        assert len(slots) == 3 and {point["slot"] for _, point in slots} == {0, 1, 2}, origin
+        assert len({index for index, _ in slots}) == 3, origin
+        assert len({(point["x"], point["z"]) for _, point in slots}) == 3, origin
+
+    # This reader checks actual enabled persistent colliders, ground-entry
+    # routes, transforms and staged visual roots, not just a count in JSON.
+    spec = importlib.util.spec_from_file_location("aaris_current_home_transactions",
+        ROOT / "Tools/Weapons/authored_home_loot.py")
+    homes_reader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(homes_reader)
+    current_homes = homes_reader.current_home_slots(ROOT)
+    landmarks = {"FreightDistrict_warehouse_loading_dock_02",
+                 "FreightDistrict_warehouse_loading_dock_03", "OldVillage_HanokVillage_01",
+                 "SoutheastLighthouse_lighthouse_01", "SouthernAirfield_warehouse_loading_dock_02"}
+    assert len(current_homes) == 83 and set(by_home) == set(current_homes) | landmarks
+    original_homes = {point["origin"] for point in c[:1577] if point["kind"] == "indoor"}
+    added = c[1577:]
+    assert len(added) == 36 * 3 and {point["origin"] for point in added} == set(current_homes) - original_homes
+    for point in added:
+        expected = current_homes[point["origin"]][point["slot"]]
+        assert point["kind"] == "indoor" and [point[axis] for axis in "xyz"] == [round(value, 4) for value in expected]
+    assert all(math.isfinite(x[axis]) for x in c for axis in "xyz")
     assert all(-1000 < x["x"] < 1000 and -1000 < x["z"] < 1000 for x in c)
 
     # Model two unique carried slots and every physical floor weapon.
@@ -204,7 +241,8 @@ def audit():
         if fist_mode:
             assert carried is not None
     print("PASS: 10,000 randomized two-slot pickup/holster/swap/fist/drop/reload transitions,"
-          " 514 preserved candidate indices, wall-safe pickup and ammo conservation")
+          " 1577 preserved candidate indices, 88 complete home/landmark packs,"
+          " wall-safe pickup and ammo conservation")
     print("NOTE: source/model checks are NOT Unity Editor Play Mode or Android FPS proof.")
 
 
