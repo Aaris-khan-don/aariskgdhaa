@@ -131,12 +131,18 @@ namespace Aaris.MapReview.Editor
         private static void PresentationCaptureUpdate()
         {
             if (presentationFrameApplied || !ReadyForPresentationFrameInput()) return;
-            if (presentationFrameName == "tactical-sound-and-damage-hud") ApplyFreshPresentationDamage();
+            if (presentationFrameName == "tactical-sound-and-damage-hud")
+            {
+                if (!TryPreparePresentationCompassFixture()) return;
+                ApplyFreshPresentationDamage();
+            }
             presentationFrameApplied = true;
         }
 
         private static void PresentationCaptureBeforeRender()
         {
+            if (!presentationFrameApplied && presentationFrameName == "tactical-sound-and-damage-hud")
+                ObservePresentationCompassPreparation();
             // This is the real Game camera callback after all ordinary
             // MonoBehaviour LateUpdate calls, including awareness order950.
             // The existing Editor-only input probe executes at order300.
@@ -545,6 +551,7 @@ namespace Aaris.MapReview.Editor
             public List<HudRectangle> rectangles = new List<HudRectangle>();
             public List<string> failures = new List<string>();
             public List<SoundCueGeometryEvidence> soundCues = new List<SoundCueGeometryEvidence>();
+            public CompassCaptureEvidence compass;
         }
         [Serializable] private sealed class SoundCueGeometryEvidence
         {
@@ -737,9 +744,7 @@ namespace Aaris.MapReview.Editor
             }
             protectedRects.Add(new HudRectangle { name = "nearby discovery hint", pixels = hintRect });
             protectedRects.Add(new HudRectangle { name = "alive/zone status", pixels = statusRect });
-            protectedRects.Add(new HudRectangle { name = "compass", pixels = ScreenBounds(compass) });
-            foreach (var label in compass.GetComponentsInChildren<Text>(false))
-                protectedRects.Add(new HudRectangle { name = "compass label " + label.name, pixels = ScreenBounds(label.rectTransform) });
+            InspectCompassCaptureGeometry(protectedRects);
             InspectBadgeAndSoundCueGeometry(protectedRects);
             if (presentationHudRectangles.weaponControlCount != 6 || presentationHudRectangles.battleControlCount != 5 ||
                 presentationHudRectangles.visibleFeedRows != 3)
@@ -811,6 +816,7 @@ namespace Aaris.MapReview.Editor
 
         private static void CleanupPresentationDamageCapture()
         {
+            RestorePresentationCompassFixture();
             AarisNativePresentationIsolation.BeforeGameCameraRender -= PresentationCaptureBeforeRender;
             if (presentationDamageFrame != null)
             {
@@ -823,6 +829,312 @@ namespace Aaris.MapReview.Editor
             presentationFrameApplied = false;
         }
 
+        [Serializable] private sealed class CompassMarkerGeometryEvidence
+        {
+            public string identity;
+            public Vector3 position;
+            public float cameraRelativeBearing, expectedClampedX, actualClampedX;
+            public bool cachedLabelRight;
+            public Vector2 labelOffset;
+            public Rect icon, label;
+        }
+
+        [Serializable] private sealed class CompassCaptureEvidence
+        {
+            public string scope = "Explicit synthetic UI-marker fixture: natural post-LateUpdate observations first verify " +
+                "stable label sides across heading epsilon and one deadband crossing, then public HUD markers are published " +
+                "at camera-relative +135/+160 degrees for the existing final image. The real safe-zone and airdrop world state, " +
+                "timing, actors and camera are unchanged. Production LateUpdate computes every observed layout.";
+            public int setupFrame, observedFrame, activeTicks;
+            public Vector3 listenerPosition, cameraForward;
+            public float heading, pixelsPerDegree, labelSideDeadband;
+            public bool split, positionsRetained, bearingMappingVerified, allGraphicsSeparated, restored, preparationComplete;
+            public bool savedHasZone, savedHasAirdrop;
+            public Vector3 savedZonePosition, savedAirdropPosition;
+            public Rect reservedBand;
+            public List<CompassMarkerGeometryEvidence> markers = new List<CompassMarkerGeometryEvidence>();
+            public List<CompassPreparationObservation> preparation;
+        }
+
+        [Serializable] private sealed class CompassPreparationObservation
+        {
+            public int phase, publishedFrame, observedFrame;
+            public string stage;
+            public float heading, labelSideDeadband, zoneBearing, dropBearing, zoneX, dropX;
+            public bool split, zoneRight, dropRight;
+            public Vector2 zoneLabelOffset, dropLabelOffset;
+        }
+
+        private static bool presentationCompassFixtureActive, presentationCompassSavedZone, presentationCompassSavedDrop;
+        private static AarisTacticalAwareness presentationCompassOwner;
+        private static Vector3 presentationCompassSavedZonePosition, presentationCompassSavedDropPosition;
+        private static Vector3 presentationCompassZonePosition, presentationCompassDropPosition;
+        private static int presentationCompassSetupFrame;
+        private static int presentationCompassPreparationPhase, presentationCompassPublishedPhase, presentationCompassPublishedFrame;
+        private static float presentationCompassPreparationStarted;
+        private static List<CompassPreparationObservation> presentationCompassPreparation;
+        private static CompassPreparationObservation presentationCompassNegative;
+
+        private static void BeginPresentationCompassFixture()
+        {
+            Require(PresentationOnly && awareness != null && !presentationCompassFixtureActive,
+                "SYNTHETIC_COMPASS_FIXTURE_REQUIRES_ONE_ISOLATED_OWNER");
+            presentationCompassOwner = awareness;
+            presentationCompassSavedZone = (bool)Read(awareness, "hasZone");
+            presentationCompassSavedDrop = (bool)Read(awareness, "hasAirdrop");
+            presentationCompassSavedZonePosition = (Vector3)Read(awareness, "zonePosition");
+            presentationCompassSavedDropPosition = (Vector3)Read(awareness, "airdropPosition");
+            presentationCompassFixtureActive = true;
+            presentationCompassPreparationPhase = 1;
+            presentationCompassPublishedPhase = 0;
+            presentationCompassPreparationStarted = Time.realtimeSinceStartup;
+            presentationCompassPreparation = new List<CompassPreparationObservation>(4);
+            presentationCompassNegative = null;
+        }
+
+        private static void PublishPresentationCompassBearings(float zoneBearing, float dropBearing, bool showDrop)
+        {
+            Camera camera = motor.AimCamera;
+            Vector3 forward = camera != null ? camera.transform.forward : motor.transform.forward;
+            forward.y = 0f;
+            Require(forward.sqrMagnitude > .01f, "SYNTHETIC_COMPASS_CAMERA_HAS_NO_HORIZONTAL_BEARING");
+            forward.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, forward);
+            Vector3 here = motor.transform.position;
+            presentationCompassZonePosition = here + (forward * Mathf.Cos(zoneBearing * Mathf.Deg2Rad) +
+                right * Mathf.Sin(zoneBearing * Mathf.Deg2Rad)) * 90f;
+            presentationCompassDropPosition = here + (forward * Mathf.Cos(dropBearing * Mathf.Deg2Rad) +
+                right * Mathf.Sin(dropBearing * Mathf.Deg2Rad)) * 110f;
+            AarisTacticalAwareness.PublishSafeZone(presentationCompassZonePosition, 1f);
+            AarisTacticalAwareness.PublishAirdrop(presentationCompassDropPosition, showDrop);
+            presentationCompassPublishedPhase = presentationCompassPreparationPhase;
+            presentationCompassPublishedFrame = Time.frameCount;
+        }
+
+        private static bool TryPreparePresentationCompassFixture()
+        {
+            if (!presentationCompassFixtureActive) BeginPresentationCompassFixture();
+            Require(Time.realtimeSinceStartup - presentationCompassPreparationStarted < 15f,
+                "NATIVE_COMPASS_PREPARATION_EXCEEDED_READINESS_BOUND_PHASE_" + presentationCompassPreparationPhase);
+            if (presentationCompassPreparationPhase == 5)
+            {
+                PublishPresentationCompassBearings(135f, 160f, true);
+                presentationCompassSetupFrame = Time.frameCount;
+                return true;
+            }
+            if (presentationCompassPreparationPhase == 4)
+            {
+                float scale = (float)Read(awareness, "compassPixelsPerDegree");
+                float deadband = (float)Read(awareness, "compassLabelSideDeadband");
+                Require(scale > 0f && deadband > 0f, "NATIVE_COMPASS_ADAPTIVE_SCALE_NOT_READY");
+                PublishPresentationCompassBearings((deadband + 2f) / scale, (deadband + 3f) / scale, true);
+            }
+            else
+            {
+                float sign = presentationCompassPreparationPhase == 3 ? 1f : -1f;
+                // Re-publish in ordinary Update while the native12Hz HUD cadence
+                // catches up. The director's world state is never modified.
+                PublishPresentationCompassBearings(sign * .1f, sign * .2f, presentationCompassPreparationPhase != 1);
+            }
+            return false;
+        }
+
+        private static void ObservePresentationCompassPreparation()
+        {
+            // Called by the existing actual Game-camera callback after the real
+            // production LateUpdate. No private HUD method or timer is invoked.
+            if (!presentationCompassFixtureActive || presentationCompassPreparationPhase >= 5 ||
+                presentationCompassPublishedPhase != presentationCompassPreparationPhase) return;
+            var zoneIcon = (Image)Read(awareness, "zoneMarker");
+            var dropIcon = (Image)Read(awareness, "airdropMarker");
+            bool split = (bool)Read(awareness, "compassMarkersSeparated");
+            if (presentationCompassPreparationPhase == 1)
+            {
+                if (split || dropIcon.gameObject.activeInHierarchy || (bool)Read(awareness, "hasAirdrop")) return;
+                presentationCompassPreparation.Add(new CompassPreparationObservation {
+                    phase = 1, stage = "DROP hidden; production split state cleared",
+                    publishedFrame = presentationCompassPublishedFrame, observedFrame = Time.frameCount, split = split
+                });
+                presentationCompassPreparationPhase = 2;
+                return;
+            }
+            if (!zoneIcon.gameObject.activeInHierarchy || !dropIcon.gameObject.activeInHierarchy) return;
+            if (!(bool)Read(awareness, "hasZone") || !(bool)Read(awareness, "hasAirdrop") ||
+                ((Vector3)Read(awareness, "zonePosition") - presentationCompassZonePosition).sqrMagnitude >= .000001f ||
+                ((Vector3)Read(awareness, "airdropPosition") - presentationCompassDropPosition).sqrMagnitude >= .000001f) return;
+            Camera camera = motor.AimCamera;
+            Vector3 forward = camera != null ? camera.transform.forward : motor.transform.forward;
+            float heading = Mathf.Repeat(Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg, 360f);
+            Vector3 zoneDelta = presentationCompassZonePosition - motor.transform.position;
+            Vector3 dropDelta = presentationCompassDropPosition - motor.transform.position;
+            float zoneBearing = Mathf.DeltaAngle(heading, Mathf.Atan2(zoneDelta.x, zoneDelta.z) * Mathf.Rad2Deg);
+            float dropBearing = Mathf.DeltaAngle(heading, Mathf.Atan2(dropDelta.x, dropDelta.z) * Mathf.Rad2Deg);
+            float scale = (float)Read(awareness, "compassPixelsPerDegree");
+            float deadband = (float)Read(awareness, "compassLabelSideDeadband");
+            float zoneX = zoneIcon.rectTransform.anchoredPosition.x;
+            float dropX = dropIcon.rectTransform.anchoredPosition.x;
+            if (Mathf.Abs(zoneX - Mathf.Clamp(zoneBearing, -89f, 89f) * scale) > .025f ||
+                Mathf.Abs(dropX - Mathf.Clamp(dropBearing, -89f, 89f) * scale) > .025f) return;
+            var observation = new CompassPreparationObservation {
+                phase = presentationCompassPreparationPhase, publishedFrame = presentationCompassPublishedFrame,
+                observedFrame = Time.frameCount, heading = heading, labelSideDeadband = deadband,
+                zoneBearing = zoneBearing, dropBearing = dropBearing, zoneX = zoneX, dropX = dropX,
+                split = split, zoneRight = (bool)Read(awareness, "zoneLabelRight"),
+                dropRight = (bool)Read(awareness, "airdropLabelRight"),
+                zoneLabelOffset = ((Text)Read(awareness, "zoneMarkerLabel")).rectTransform.anchoredPosition,
+                dropLabelOffset = ((Text)Read(awareness, "airdropMarkerLabel")).rectTransform.anchoredPosition
+            };
+            Require(split, "NATIVE_NEAR_HEADING_MARKERS_DID_NOT_USE_SEPARATE_ROWS");
+            if (observation.phase == 2)
+            {
+                if (zoneX >= -.025f || dropX >= -.025f || Mathf.Abs(zoneX) >= deadband || Mathf.Abs(dropX) >= deadband) return;
+                Require(observation.zoneRight && observation.dropRight && observation.zoneLabelOffset.x > 0f &&
+                    observation.dropLabelOffset.x > 0f, "NATIVE_SPLIT_ENTRY_DID_NOT_INITIALIZE_INWARD_LABEL_SIDES");
+                observation.stage = "Both markers just left of heading; split-entry side initialized";
+                presentationCompassNegative = observation;
+            }
+            else if (observation.phase == 3)
+            {
+                if (zoneX <= .025f || dropX <= .025f || zoneX >= deadband || dropX >= deadband) return;
+                Require(presentationCompassNegative != null && observation.zoneRight == presentationCompassNegative.zoneRight &&
+                    observation.dropRight == presentationCompassNegative.dropRight &&
+                    (observation.zoneLabelOffset - presentationCompassNegative.zoneLabelOffset).sqrMagnitude < .000001f &&
+                    (observation.dropLabelOffset - presentationCompassNegative.dropLabelOffset).sqrMagnitude < .000001f,
+                    "NATIVE_COMPASS_LABEL_JUMPED_ACROSS_HEADING_INSIDE_DEADBAND");
+                observation.stage = "Both markers just right of heading; cached sides and offsets unchanged";
+            }
+            else
+            {
+                if (zoneX <= deadband || dropX <= deadband) return;
+                Require(!observation.zoneRight && !observation.dropRight && observation.zoneLabelOffset.x < 0f &&
+                    observation.dropLabelOffset.x < 0f, "NATIVE_COMPASS_LABEL_DID_NOT_SWITCH_INWARD_BEYOND_DEADBAND");
+                observation.stage = "Both markers crossed positive deadband; labels switched inward";
+            }
+            presentationCompassPreparation.Add(observation);
+            presentationCompassPreparationPhase++;
+        }
+
+        private static void InspectCompassCaptureGeometry(List<HudRectangle> protectedRects)
+        {
+            Require(presentationCompassFixtureActive && presentationCompassOwner == awareness,
+                "NATIVE_COMPASS_CAPTURE_HAS_NO_SYNTHETIC_MARKER_FIXTURE");
+            int failuresBefore = presentationHudRectangles.failures.Count;
+            var compass = (RectTransform)Read(awareness, "compassRoot");
+            Camera camera = motor.AimCamera;
+            Vector3 forward = camera != null ? camera.transform.forward : motor.transform.forward;
+            float heading = Mathf.Repeat(Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg, 360f);
+            float scale = (float)Read(awareness, "compassPixelsPerDegree");
+            var proof = new CompassCaptureEvidence {
+                setupFrame = presentationCompassSetupFrame, observedFrame = Time.frameCount,
+                listenerPosition = motor.transform.position, cameraForward = forward, heading = heading,
+                pixelsPerDegree = scale, labelSideDeadband = (float)Read(awareness, "compassLabelSideDeadband"),
+                split = (bool)Read(awareness, "compassMarkersSeparated"), reservedBand = ScreenBounds(compass),
+                savedHasZone = presentationCompassSavedZone, savedHasAirdrop = presentationCompassSavedDrop,
+                savedZonePosition = presentationCompassSavedZonePosition, savedAirdropPosition = presentationCompassSavedDropPosition,
+                positionsRetained = (bool)Read(awareness, "hasZone") && (bool)Read(awareness, "hasAirdrop") &&
+                    ((Vector3)Read(awareness, "zonePosition") - presentationCompassZonePosition).sqrMagnitude < .000001f &&
+                    ((Vector3)Read(awareness, "airdropPosition") - presentationCompassDropPosition).sqrMagnitude < .000001f,
+                bearingMappingVerified = scale > 0f && !float.IsNaN(scale) && !float.IsInfinity(scale),
+                preparation = presentationCompassPreparation,
+                preparationComplete = presentationCompassPreparationPhase == 5 && presentationCompassPreparation.Count == 4
+            };
+            presentationHudRectangles.compass = proof;
+            if (!proof.positionsRetained || !proof.split || !proof.preparationComplete || proof.observedFrame != proof.setupFrame)
+                presentationHudRectangles.failures.Add("Both synthetic same-edge markers were not laid out by the real capture-frame LateUpdate");
+
+            var graphics = new List<HudRectangle>();
+            var headingLabel = (Text)Read(awareness, "headingLabel");
+            graphics.Add(new HudRectangle { name = "Compass heading", pixels = RecordHudRect("Compass heading", headingLabel.rectTransform) });
+            foreach (var tick in (Text[])Read(awareness, "compassTicks"))
+            {
+                if (!tick.enabled || !tick.gameObject.activeInHierarchy) continue;
+                proof.activeTicks++;
+                float bearing;
+                if (tick.text == "N") bearing = 0f;
+                else if (tick.text == "E") bearing = 90f;
+                else if (tick.text == "S") bearing = 180f;
+                else if (tick.text == "W") bearing = 270f;
+                else if (!float.TryParse(tick.text, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out bearing))
+                {
+                    proof.bearingMappingVerified = false;
+                    bearing = 0f;
+                }
+                if (Mathf.Abs(tick.rectTransform.anchoredPosition.x - Mathf.DeltaAngle(heading, bearing) * scale) > .05f)
+                    proof.bearingMappingVerified = false;
+                graphics.Add(new HudRectangle { name = "Compass bearing " + tick.text,
+                    pixels = RecordHudRect("Compass bearing " + tick.text, tick.rectTransform) });
+            }
+            for (int i = 0; i < 2; i++)
+            {
+                bool zone = i == 0;
+                string identity = zone ? "ZONE" : "DROP";
+                var icon = (Image)Read(awareness, zone ? "zoneMarker" : "airdropMarker");
+                var label = (Text)Read(awareness, zone ? "zoneMarkerLabel" : "airdropMarkerLabel");
+                Vector3 position = zone ? presentationCompassZonePosition : presentationCompassDropPosition;
+                Vector3 delta = position - motor.transform.position;
+                float bearing = Mathf.DeltaAngle(heading, Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg);
+                float expected = Mathf.Clamp(bearing, -89f, 89f) * scale;
+                float actual = icon.rectTransform.anchoredPosition.x;
+                if (!icon.enabled || !label.enabled || !icon.gameObject.activeInHierarchy ||
+                    !label.gameObject.activeInHierarchy || label.text != identity || bearing <= 89f ||
+                    Mathf.Abs(expected - actual) > .05f)
+                    proof.bearingMappingVerified = false;
+                Rect iconRect = RecordHudRect(identity + " compass icon", icon.rectTransform);
+                Rect labelRect = RecordHudRect(identity + " compass label", label.rectTransform);
+                graphics.Add(new HudRectangle { name = identity + " compass icon", pixels = iconRect });
+                graphics.Add(new HudRectangle { name = identity + " compass label", pixels = labelRect });
+                proof.markers.Add(new CompassMarkerGeometryEvidence {
+                    identity = identity, position = position, cameraRelativeBearing = bearing,
+                    expectedClampedX = expected, actualClampedX = actual,
+                    cachedLabelRight = (bool)Read(awareness, zone ? "zoneLabelRight" : "airdropLabelRight"),
+                    labelOffset = label.rectTransform.anchoredPosition, icon = iconRect, label = labelRect
+                });
+            }
+            if (proof.activeTicks < 6 || proof.activeTicks > 7 || !proof.bearingMappingVerified ||
+                Mathf.Abs(proof.markers[0].actualClampedX - proof.markers[1].actualClampedX) > .05f)
+                presentationHudRectangles.failures.Add("Actual compass tick/marker bearings or explicit ZONE/DROP identity changed");
+            for (int i = 0; i < graphics.Count; i++)
+            {
+                HudRectangle graphic = graphics[i];
+                if (!ContainsScreenRect(Screen.safeArea, graphic.pixels) ||
+                    graphic.pixels.xMin < proof.reservedBand.xMin - .25f || graphic.pixels.xMax > proof.reservedBand.xMax + .25f)
+                    presentationHudRectangles.failures.Add(graphic.name + " exceeds the actual safe/reserved horizontal band");
+                foreach (var obstacle in protectedRects)
+                    VerifySeparated(graphic.name + " overlaps " + obstacle.name, graphic.pixels, obstacle.pixels);
+                for (int j = i + 1; j < graphics.Count; j++)
+                    VerifySeparated(graphic.name + " overlaps " + graphics[j].name, graphic.pixels, graphics[j].pixels);
+            }
+            proof.allGraphicsSeparated = presentationHudRectangles.failures.Count == failuresBefore;
+            protectedRects.AddRange(graphics);
+        }
+
+        private static void RestorePresentationCompassFixture()
+        {
+            if (!presentationCompassFixtureActive) return;
+            Require(presentationCompassOwner != null &&
+                ReferenceEquals(Read(typeof(AarisTacticalAwareness), "instance"), presentationCompassOwner),
+                "SYNTHETIC_COMPASS_OWNER_CHANGED_BEFORE_RESTORE");
+            // Inactive publications preserve the last stored position, so first
+            // restore each saved position, then restore its saved visibility.
+            AarisTacticalAwareness.PublishSafeZone(presentationCompassSavedZonePosition, 1f);
+            AarisTacticalAwareness.PublishSafeZone(presentationCompassSavedZonePosition, presentationCompassSavedZone ? 1f : 0f);
+            AarisTacticalAwareness.PublishAirdrop(presentationCompassSavedDropPosition, true);
+            AarisTacticalAwareness.PublishAirdrop(presentationCompassSavedDropPosition, presentationCompassSavedDrop);
+            bool restored = (bool)Read(presentationCompassOwner, "hasZone") == presentationCompassSavedZone &&
+                (bool)Read(presentationCompassOwner, "hasAirdrop") == presentationCompassSavedDrop &&
+                (Vector3)Read(presentationCompassOwner, "zonePosition") == presentationCompassSavedZonePosition &&
+                (Vector3)Read(presentationCompassOwner, "airdropPosition") == presentationCompassSavedDropPosition;
+            presentationCompassFixtureActive = false;
+            presentationCompassOwner = null;
+            presentationCompassPreparationPhase = presentationCompassPublishedPhase = 0;
+            if (presentationHudRectangles != null && presentationHudRectangles.compass != null)
+            {
+                presentationHudRectangles.compass.restored = restored;
+                File.WriteAllText(Path.Combine(folder, "presentation-hud-rectangles.json"), JsonUtility.ToJson(presentationHudRectangles, true));
+            }
+            Require(restored, "SYNTHETIC_COMPASS_PUBLIC_MARKER_STATE_NOT_RESTORED");
+        }
     }
 }
 #endif

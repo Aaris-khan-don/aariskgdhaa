@@ -25,23 +25,49 @@ namespace Aaris.MapReview.Editor
 
         [Serializable] private sealed class PresentationPhoto
         {
-            public string file, sourceObject, sourceObject2, readback = "Actual Unity URP SingleCameraRequest + ReadPixels";
+            public string file, sourceObject, sourceObject2;
+            public string readback = "Enabled native camera, owned color target, ordinary endCameraRendering + ReadPixels";
             public Vector3 cameraPosition, cameraTarget, sourcePosition;
             public int width = 1280, height = 720, cameraMask, nativeFrame, foregroundPixels, magentaPixels;
-            public float distanceToBoundsCenter, unscaledSeconds;
-            public bool passed;
-            public string cameraType, rendererType, targetColorFormat, targetDepthFormat;
+            public int requestedFrame, firstBeginFrame = -1, lastBeginFrame = -1, lastEndFrame = -1,
+                completedNativeFrames, readyFromFrame = -1, activeSourceRenderers, sourceRenderersInFrustum,
+                colorPassCount, temporarilyHiddenRenderers, restoredRendererCount;
+            public float distanceToBoundsCenter, unscaledSeconds, fieldOfView, aspect;
+            public double elapsedWallSeconds;
+            public bool passed, cameraEnabled, ownsTargetTexture, allColorPassesCompiled,
+                anythingCompiling, sourceOnlyVisibilityRestored, resourcesDisposed;
+            public string cameraType, rendererType, targetColorFormat, targetDepthFormat,
+                readbackFormat, failure, requestedUtc, completedUtc;
             public int targetMsaaSamples;
+            public Rect cameraRect, pixelRect;
+            public Matrix4x4 worldToCameraMatrix, projectionMatrix;
+            public Color32 actualClearPixel;
             public PresentationSourceRenderer[] sourceRenderers;
         }
         [Serializable] private sealed class PresentationSourceRenderer
         {
-            public string name;
+            public string name, hierarchyPath;
             public int layer;
-            public bool enabled, forceRenderingOff;
-            public Vector3 boundsCenter, boundsSize;
+            public bool enabled, forceRenderingOff, activeInHierarchy, isVisible, intersectsPhotoFrustum;
+            public Vector3 boundsCenter, boundsSize, viewportCenter;
             public string[] materialShaders;
+            public ShaderPassObservation[] materialPasses;
         }
+        private sealed class PendingPresentationPhoto
+        {
+            public GameObject source, other, cameraObject;
+            public Camera camera;
+            public RenderTexture target;
+            public PresentationPhoto evidence;
+            public string path;
+            public float fixedDistance;
+            public double started;
+            public int lastCountedEndFrame = -1;
+            public bool borrowedVisibility, completed;
+            public Exception error;
+            public readonly List<Renderer> hidden = new List<Renderer>();
+        }
+        private static PendingPresentationPhoto pendingPresentationPhoto;
         [Serializable] private sealed class PresentationPhotoReport
         {
             public string result, unity, sourceCommit;
@@ -166,6 +192,7 @@ namespace Aaris.MapReview.Editor
 
         private static void PresentationSupply()
         {
+            if (PollPresentationPhoto()) return;
             Require(Time.time - presentationSupplyStarted < 100f, "PRESENTATION_SUPPLY_EVENT_TIMEOUT");
             RefreshPresentationVisuals();
             if (presentationSupplyStage == 0)
@@ -189,7 +216,7 @@ namespace Aaris.MapReview.Editor
                 CapturePresentationPhoto("supply-parachute-isolated", crate, canopy);
                 presentationSupplyStage = 2;
             }
-            else
+            else if (presentationSupplyStage == 2)
             {
                 if (supply.Phase != AarisTacticalAirdrop.AirdropPhase.Landed) return;
                 var smoke = (GameObject)Read(supply, "smoke");
@@ -197,7 +224,18 @@ namespace Aaris.MapReview.Editor
                 Require(supply.HasLoot && smoke.activeInHierarchy && crate.activeInHierarchy,
                     "LANDED_SUPPLY_HAS_NO_LIVE_LOOT_OR_SMOKE");
                 CapturePresentationPhoto("supply-smoke-near-isolated", smoke, crate);
-                CapturePresentationPhoto("supply-smoke-400m-isolated", smoke, null, 400f);
+                presentationSupplyStage = 3;
+            }
+            else if (presentationSupplyStage == 3)
+            {
+                Require(supply.Phase == AarisTacticalAirdrop.AirdropPhase.Landed && supply.HasLoot,
+                    "LANDED_SUPPLY_CHANGED_BEFORE_DISTANT_PHOTO");
+                CapturePresentationPhoto("supply-smoke-400m-isolated", (GameObject)Read(supply, "smoke"), null, 400f);
+                presentationSupplyStage = 4;
+            }
+            else
+            {
+                Require(presentationPhotos.Count == 4, "FOUR_ORDINARY_NATIVE_SUPPLY_PHOTOS_REQUIRED");
                 Check(true, "Native supply shader and cargo screenshots recorded after normal airdrop Update phases",
                     "Four real camera readbacks; 400m view is isolated, not terrain-occlusion/device evidence");
                 phaseStarted = Time.time; tacticalActionStep = 0; phase = 12;
@@ -269,48 +307,227 @@ namespace Aaris.MapReview.Editor
 
         private static void CapturePresentationPhoto(string name, GameObject source, GameObject other = null, float fixedDistance = 0f)
         {
-            Bounds bounds = default; bool found = false;
-            AddPresentationBounds(source, ref bounds, ref found);
-            if (other != null) AddPresentationBounds(other, ref bounds, ref found);
-            Require(found && bounds.size.sqrMagnitude > .1f, "PHOTO_HAS_NO_NATIVE_SOURCE_BOUNDS");
+            Require(pendingPresentationPhoto == null, "ONLY_ONE_NATIVE_SUPPLY_PHOTO_MAY_BE_PENDING");
             string path = Path.Combine(folder, name + ".png");
             Require(!File.Exists(path), "PHOTO_OUTPUT_ALREADY_EXISTS");
-            var photoObject = new GameObject("QA temporary actual-supply photo camera", typeof(Camera), typeof(UniversalAdditionalCameraData));
-            var photo = photoObject.GetComponent<Camera>();
-            photo.enabled = false;
-            photo.allowHDR = false; photo.allowMSAA = false; photo.allowDynamicResolution = false;
-            photo.depthTextureMode = DepthTextureMode.None;
-            photo.cullingMask = 1 << AarisNativePresentationIsolation.VisualLayer;
-            photo.clearFlags = CameraClearFlags.SolidColor; photo.backgroundColor = new Color(.11f, .15f, .19f, 1f);
-            photo.fieldOfView = 50f; photo.nearClipPlane = .1f; photo.farClipPlane = 2000f;
-            float distance = fixedDistance > 0f ? fixedDistance : Mathf.Max(8f, bounds.extents.magnitude / Mathf.Sin(25f * Mathf.Deg2Rad) * 1.15f);
-            photo.transform.position = bounds.center + new Vector3(.7f, .25f, -1f).normalized * distance;
-            photo.transform.LookAt(bounds.center);
-            // Explicit color/depth target and the documented URP off-loop
-            // request keep this capture independent of GameView MSAA/HDR.
-            var descriptor = new RenderTextureDescriptor(1280, 720, RenderTextureFormat.ARGB32, 24)
-            { msaaSamples = 1, useMipMap = false, autoGenerateMips = false, useDynamicScale = false };
-            var texture = RenderTexture.GetTemporary(descriptor);
-            RenderTexture previous = RenderTexture.active;
-            var pixels = new Texture2D(1280, 720, TextureFormat.RGB24, false);
-            var temporarilyHidden = new List<Renderer>();
+            var pending = new PendingPresentationPhoto {
+                source = source, other = other, fixedDistance = fixedDistance, path = path,
+                started = UnityEditor.EditorApplication.timeSinceStartup,
+                evidence = new PresentationPhoto {
+                    file = name + ".png", sourceObject = source != null ? source.name : "missing",
+                    sourceObject2 = other != null ? other.name : "", requestedFrame = Time.frameCount,
+                    requestedUtc = DateTime.UtcNow.ToString("O")
+                }
+            };
+            pendingPresentationPhoto = pending;
             try
             {
-                Require(texture.graphicsFormat != UnityEngine.Experimental.Rendering.GraphicsFormat.None &&
-                    texture.antiAliasing == 1, "NATIVE_PHOTO_REQUIRES_SINGLE_SAMPLE_COLOR_TARGET");
-                // A photo's foreground check must refer to its actual supply
-                // object, not a nearby floor or other already admitted visual.
-                // Render synchronously, then restore all renderer states before
-                // another natural runtime frame can advance.
+                pending.cameraObject = new GameObject("QA temporary actual-supply photo camera", typeof(Camera), typeof(UniversalAdditionalCameraData));
+                Camera photo = pending.camera = pending.cameraObject.GetComponent<Camera>();
+                photo.enabled = false;
+                photo.allowHDR = false; photo.allowMSAA = false; photo.allowDynamicResolution = false;
+                photo.depthTextureMode = DepthTextureMode.None;
+                photo.cullingMask = 1 << AarisNativePresentationIsolation.VisualLayer;
+                photo.clearFlags = CameraClearFlags.SolidColor; photo.backgroundColor = new Color(.11f, .15f, .19f, 1f);
+                photo.fieldOfView = 50f; photo.nearClipPlane = .1f; photo.farClipPlane = 2000f;
+                photo.aspect = 1280f / 720f; photo.rect = new Rect(0f, 0f, 1f, 1f); photo.depth = 100f;
+                var descriptor = new RenderTextureDescriptor(1280, 720, RenderTextureFormat.ARGB32, 24)
+                { msaaSamples = 1, useMipMap = false, autoGenerateMips = false, useDynamicScale = false };
+                pending.target = RenderTexture.GetTemporary(descriptor);
+                Require(pending.target.graphicsFormat == UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm &&
+                    pending.target.antiAliasing == 1, "NATIVE_PHOTO_REQUIRES_EXPLICIT_RGBA_SINGLE_SAMPLE_TARGET");
+                photo.targetTexture = pending.target;
+                UpdatePresentationPhotoCamera(pending);
+                // A nonnull targetTexture makes resolveToScreen/rendersOverlayUI
+                // false in the installed URP17.3 UniversalCameraData. Canvases
+                // remain untouched. Only this owned camera is added to the
+                // ordinary native frame loop; no manual render/request occurs.
+                RenderPipelineManager.beginCameraRendering += BeginPresentationPhotoCamera;
+                RenderPipelineManager.endCameraRendering += EndPresentationPhotoCamera;
+                RenderPipelineManager.endContextRendering += EndPresentationPhotoContext;
+                photo.enabled = true;
+            }
+            catch (Exception error)
+            {
+                pending.evidence.failure = error.ToString();
+                if (!presentationPhotos.Contains(pending.evidence)) presentationPhotos.Add(pending.evidence);
+                DisposePresentationPhoto(); WritePresentationPhotos("FAIL");
+                throw;
+            }
+        }
+
+        private static void UpdatePresentationPhotoCamera(PendingPresentationPhoto pending)
+        {
+            Bounds bounds = default; bool found = false;
+            AddPresentationBounds(pending.source, ref bounds, ref found);
+            if (pending.other != null) AddPresentationBounds(pending.other, ref bounds, ref found);
+            Require(found && bounds.size.sqrMagnitude > .1f, "PHOTO_HAS_NO_NATIVE_SOURCE_BOUNDS");
+            float distance = pending.fixedDistance > 0f ? pending.fixedDistance :
+                Mathf.Max(8f, bounds.extents.magnitude / Mathf.Sin(25f * Mathf.Deg2Rad) * 1.15f);
+            // Follow the actual moving source with the QA camera. The aircraft,
+            // crate, canopy and smoke continue their ordinary production Update.
+            pending.camera.transform.position = bounds.center + new Vector3(.7f, .25f, -1f).normalized * distance;
+            pending.camera.transform.LookAt(bounds.center);
+            pending.evidence.cameraTarget = bounds.center;
+            pending.evidence.distanceToBoundsCenter = distance;
+        }
+
+        private static void ObservePresentationPhotoCamera(PendingPresentationPhoto pending)
+        {
+            Camera photo = pending.camera;
+            var evidence = pending.evidence;
+            evidence.sourcePosition = pending.source != null ? pending.source.transform.position : Vector3.zero;
+            evidence.cameraPosition = photo.transform.position;
+            evidence.cameraMask = photo.cullingMask; evidence.cameraType = photo.cameraType.ToString();
+            evidence.rendererType = photo.GetComponent<UniversalAdditionalCameraData>().scriptableRenderer.GetType().FullName;
+            evidence.targetColorFormat = pending.target.graphicsFormat.ToString();
+            evidence.targetDepthFormat = pending.target.depthStencilFormat.ToString();
+            evidence.targetMsaaSamples = pending.target.antiAliasing;
+            evidence.fieldOfView = photo.fieldOfView; evidence.aspect = photo.aspect;
+            evidence.cameraRect = photo.rect; evidence.pixelRect = photo.pixelRect;
+            evidence.worldToCameraMatrix = photo.worldToCameraMatrix; evidence.projectionMatrix = photo.projectionMatrix;
+            evidence.cameraEnabled = photo.enabled; evidence.ownsTargetTexture = photo.targetTexture == pending.target;
+            evidence.elapsedWallSeconds = UnityEditor.EditorApplication.timeSinceStartup - pending.started;
+        }
+
+        private static void BeginPresentationPhotoCamera(ScriptableRenderContext context, Camera camera)
+        {
+            var pending = pendingPresentationPhoto;
+            if (pending == null) return;
+            if (camera != pending.camera)
+            {
+                // A missing photo end callback must not leak its borrowed
+                // renderer states into the next camera's native culling.
+                if (pending.borrowedVisibility)
+                {
+                    RestorePresentationPhotoVisibility(pending);
+                    if (pending.error == null)
+                        pending.error = new InvalidOperationException("PHOTO_VISIBILITY_SURVIVED_UNTIL_ANOTHER_CAMERA_BEGIN");
+                    if (pending.camera != null) pending.camera.enabled = false;
+                }
+                return;
+            }
+            if (pending.completed || pending.error != null) return;
+            try
+            {
+                Require(!pending.borrowedVisibility, "PHOTO_VISIBILITY_WAS_NOT_RESTORED_AFTER_PRIOR_CAMERA");
+                Require(camera.enabled && camera.targetTexture == pending.target, "PHOTO_CAMERA_LOST_ITS_OWNED_TARGET");
+                UpdatePresentationPhotoCamera(pending);
+                ObservePresentationPhotoCamera(pending);
+                var evidence = pending.evidence;
+                if (evidence.firstBeginFrame < 0) evidence.firstBeginFrame = Time.frameCount;
+                evidence.lastBeginFrame = Time.frameCount;
+                // Borrow unrelated visual visibility only inside this camera's
+                // begin/end pair. Restore before any other camera or ordinary
+                // simulation frame; source renderers/materials are unchanged.
+                pending.hidden.Clear(); pending.borrowedVisibility = true;
                 foreach (var renderer in Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None))
                     if (renderer.enabled && renderer.gameObject.layer == AarisNativePresentationIsolation.VisualLayer &&
-                        !renderer.transform.IsChildOf(source.transform) &&
-                        (other == null || !renderer.transform.IsChildOf(other.transform)))
-                    { temporarilyHidden.Add(renderer); renderer.enabled = false; }
-                var request = new UniversalRenderPipeline.SingleCameraRequest { destination = texture };
-                Require(RenderPipeline.SupportsRenderRequest(photo, request), "NATIVE_URP_SINGLE_CAMERA_REQUEST_UNSUPPORTED");
-                RenderPipeline.SubmitRenderRequest(photo, request);
+                        !renderer.transform.IsChildOf(pending.source.transform) &&
+                        (pending.other == null || !renderer.transform.IsChildOf(pending.other.transform)))
+                    { pending.hidden.Add(renderer); renderer.enabled = false; }
+                evidence.temporarilyHiddenRenderers = pending.hidden.Count;
+                evidence.sourceOnlyVisibilityRestored = false;
+            }
+            catch (Exception error)
+            {
+                pending.error = error;
+                RestorePresentationPhotoVisibility(pending);
+            }
+        }
+
+        private static void EndPresentationPhotoCamera(ScriptableRenderContext context, Camera camera)
+        {
+            var pending = pendingPresentationPhoto;
+            if (pending == null || camera != pending.camera || pending.completed || pending.error != null) return;
+            try
+            {
+                var evidence = pending.evidence;
+                ObservePresentationPhotoCamera(pending);
+                Require(pending.borrowedVisibility && evidence.lastBeginFrame == Time.frameCount,
+                    "PHOTO_END_HAS_NO_MATCHING_ORDINARY_NATIVE_BEGIN");
+                evidence.lastEndFrame = Time.frameCount;
+                if (pending.lastCountedEndFrame != Time.frameCount)
+                {
+                    pending.lastCountedEndFrame = Time.frameCount;
+                    evidence.completedNativeFrames++;
+                }
+                evidence.cameraEnabled = camera.enabled;
+                evidence.ownsTargetTexture = camera.targetTexture == pending.target;
+                evidence.sourceRenderers = DescribePhotoRenderers(pending.source, pending.other, camera);
+                evidence.activeSourceRenderers = evidence.sourceRenderersInFrustum = evidence.colorPassCount = 0;
+                evidence.allColorPassesCompiled = true;
+                foreach (var renderer in evidence.sourceRenderers)
+                {
+                    if (!renderer.enabled || renderer.forceRenderingOff || !renderer.activeInHierarchy) continue;
+                    evidence.activeSourceRenderers++;
+                    if (renderer.intersectsPhotoFrustum) evidence.sourceRenderersInFrustum++;
+                    foreach (var pass in renderer.materialPasses)
+                    {
+                        if (!pass.colorPass) continue;
+                        evidence.colorPassCount++;
+                        evidence.allColorPassesCompiled &= pass.supported && pass.compiled;
+                    }
+                }
+                evidence.anythingCompiling = UnityEditor.ShaderUtil.anythingCompiling;
+                bool ready = !evidence.anythingCompiling && evidence.activeSourceRenderers > 0 &&
+                    evidence.sourceRenderersInFrustum > 0 && evidence.colorPassCount > 0 && evidence.allColorPassesCompiled;
+                if (!ready) evidence.readyFromFrame = -1;
+                else if (evidence.readyFromFrame < 0) evidence.readyFromFrame = Time.frameCount;
+                // Distinct natural frames, including a fully settled color
+                // variant, are observed before the explicit-target readback.
+                if (ready && evidence.completedNativeFrames >= 2 && Time.frameCount - evidence.readyFromFrame >= 1)
+                {
+                    ReadPresentationPhotoTarget(pending);
+                    pending.completed = true;
+                    camera.enabled = false;
+                }
+            }
+            catch (Exception error)
+            {
+                pending.error = error;
+                if (camera != null) camera.enabled = false;
+            }
+            finally { RestorePresentationPhotoVisibility(pending); }
+        }
+
+        private static void EndPresentationPhotoContext(ScriptableRenderContext context, List<Camera> cameras)
+        {
+            var pending = pendingPresentationPhoto;
+            if (pending == null || !pending.borrowedVisibility) return;
+            // This callback is restoration-only. It does not assume ownership
+            // of the implicit GameView framebuffer and never reads its pixels.
+            RestorePresentationPhotoVisibility(pending);
+            if (pending.error == null)
+                pending.error = new InvalidOperationException("PHOTO_CAMERA_CONTEXT_ENDED_WITHOUT_MATCHING_END_CAMERA");
+            if (pending.camera != null) pending.camera.enabled = false;
+        }
+
+        private static void RestorePresentationPhotoVisibility(PendingPresentationPhoto pending)
+        {
+            if (pending == null || !pending.borrowedVisibility) return;
+            int restored = 0;
+            foreach (var renderer in pending.hidden)
+                if (renderer != null) { renderer.enabled = true; if (renderer.enabled) restored++; }
+            pending.evidence.restoredRendererCount = restored;
+            pending.evidence.sourceOnlyVisibilityRestored = restored == pending.hidden.Count;
+            pending.hidden.Clear(); pending.borrowedVisibility = false;
+            if (!pending.evidence.sourceOnlyVisibilityRestored && pending.error == null)
+                pending.error = new InvalidOperationException("PHOTO_BORROWED_RENDERER_VISIBILITY_RESTORATION_FAILED");
+        }
+
+        private static void ReadPresentationPhotoTarget(PendingPresentationPhoto pending)
+        {
+            Camera photo = pending.camera;
+            RenderTexture texture = pending.target, previous = RenderTexture.active;
+            var pixels = new Texture2D(1280, 720, TextureFormat.RGBA32, false, true);
+            try
+            {
+                Require(photo.targetTexture == texture && texture.IsCreated(), "NATIVE_PHOTO_COLOR_TARGET_NOT_CREATED");
                 RenderTexture.active = texture;
+                // Unity6000.3 documents endCameraRendering for URP ReadPixels.
+                // This target is explicitly owned, RGBA and single-sample;
+                // no GameView/backbuffer or asynchronous screenshot inference.
                 pixels.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0, false); pixels.Apply(false);
                 Color32[] data = pixels.GetPixels32(); Color32 background = data[0];
                 int foreground = 0, magenta = 0;
@@ -320,38 +537,83 @@ namespace Aaris.MapReview.Editor
                     if (Mathf.Abs(color.r - background.r) + Mathf.Abs(color.g - background.g) + Mathf.Abs(color.b - background.b) > 24) foreground++;
                     if (color.r > 200 && color.b > 200 && color.g < 80) magenta++;
                 }
-                bool visible = foreground > (fixedDistance > 0f ? 32 : 100) && magenta < data.Length / 200;
-                // Preserve the actual pixels and diagnostic metadata before
-                // asserting. A failed native photo stays failed and reviewable.
+                bool visible = foreground > (pending.fixedDistance > 0f ? 32 : 100) && magenta < data.Length / 200;
                 byte[] png = pixels.EncodeToPNG(); Require(png.Length > 1024, "NATIVE_PNG_READBACK_EMPTY");
-                File.WriteAllBytes(path, png);
-                presentationPhotos.Add(new PresentationPhoto {
-                    file = name + ".png", sourceObject = source.name, sourceObject2 = other != null ? other.name : "",
-                    sourcePosition = source.transform.position, cameraPosition = photo.transform.position,
-                    cameraTarget = bounds.center, distanceToBoundsCenter = distance,
-                    cameraMask = photo.cullingMask, nativeFrame = Time.frameCount,
-                    unscaledSeconds = Time.unscaledTime, foregroundPixels = foreground, magentaPixels = magenta,
-                    passed = visible, cameraType = photo.cameraType.ToString(),
-                    rendererType = photo.GetComponent<UniversalAdditionalCameraData>().scriptableRenderer.GetType().FullName,
-                    targetColorFormat = texture.graphicsFormat.ToString(), targetDepthFormat = texture.depthStencilFormat.ToString(),
-                    targetMsaaSamples = texture.antiAliasing, sourceRenderers = DescribePhotoRenderers(source, other)
-                });
+                File.WriteAllBytes(pending.path, png);
+                var evidence = pending.evidence;
+                evidence.sourcePosition = pending.source.transform.position;
+                evidence.cameraPosition = photo.transform.position;
+                evidence.cameraMask = photo.cullingMask; evidence.nativeFrame = Time.frameCount;
+                evidence.unscaledSeconds = Time.unscaledTime; evidence.foregroundPixels = foreground; evidence.magentaPixels = magenta;
+                evidence.passed = visible; evidence.cameraType = photo.cameraType.ToString();
+                evidence.rendererType = photo.GetComponent<UniversalAdditionalCameraData>().scriptableRenderer.GetType().FullName;
+                evidence.targetColorFormat = texture.graphicsFormat.ToString(); evidence.targetDepthFormat = texture.depthStencilFormat.ToString();
+                evidence.targetMsaaSamples = texture.antiAliasing; evidence.actualClearPixel = background;
+                evidence.readbackFormat = pixels.format.ToString();
+                evidence.fieldOfView = photo.fieldOfView; evidence.aspect = photo.aspect;
+                evidence.cameraRect = photo.rect; evidence.pixelRect = photo.pixelRect;
+                evidence.worldToCameraMatrix = photo.worldToCameraMatrix; evidence.projectionMatrix = photo.projectionMatrix;
+                evidence.completedUtc = DateTime.UtcNow.ToString("O");
+                evidence.elapsedWallSeconds = UnityEditor.EditorApplication.timeSinceStartup - pending.started;
+                presentationPhotos.Add(evidence);
+                // Actual pixels/metadata survive a failed foreground assertion.
                 WritePresentationPhotos(visible ? "RUNNING" : "FAIL");
-                Require(visible, "NATIVE_SUPPLY_PHOTO_BLANK_OR_MAGENTA_" + name +
+                Require(visible, "NATIVE_SUPPLY_PHOTO_BLANK_OR_MAGENTA_" + evidence.file +
                     " foreground=" + foreground + " magenta=" + magenta + " mask=" + photo.cullingMask);
-                report.screenshots.Add(name + ".png");
+                report.screenshots.Add(evidence.file);
             }
             finally
             {
-                foreach (var renderer in temporarilyHidden) if (renderer != null) renderer.enabled = true;
-                photo.targetTexture = null; RenderTexture.active = previous;
-                Object.DestroyImmediate(pixels); RenderTexture.ReleaseTemporary(texture); Object.DestroyImmediate(photoObject);
+                RenderTexture.active = previous;
+                Object.DestroyImmediate(pixels);
             }
         }
 
-        private static PresentationSourceRenderer[] DescribePhotoRenderers(GameObject source, GameObject other)
+        private static bool PollPresentationPhoto()
+        {
+            var pending = pendingPresentationPhoto;
+            if (pending == null) return false;
+            if (pending.error == null && !pending.completed && UnityEditor.EditorApplication.timeSinceStartup - pending.started >= 15d)
+                pending.error = new TimeoutException("ORDINARY_NATIVE_SUPPLY_PHOTO_READINESS_TIMEOUT_" + pending.evidence.file +
+                    " begins=" + pending.evidence.firstBeginFrame + "/" + pending.evidence.lastBeginFrame +
+                    " ends=" + pending.evidence.completedNativeFrames + " compiling=" + pending.evidence.anythingCompiling);
+            if (pending.error != null)
+            {
+                Exception error = pending.error;
+                pending.evidence.failure = error.ToString();
+                pending.evidence.completedUtc = DateTime.UtcNow.ToString("O");
+                pending.evidence.elapsedWallSeconds = UnityEditor.EditorApplication.timeSinceStartup - pending.started;
+                if (!presentationPhotos.Contains(pending.evidence)) presentationPhotos.Add(pending.evidence);
+                DisposePresentationPhoto(); WritePresentationPhotos("FAIL");
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+            }
+            if (!pending.completed) return true;
+            DisposePresentationPhoto(); WritePresentationPhotos("RUNNING");
+            return false;
+        }
+
+        private static void DisposePresentationPhoto()
+        {
+            var pending = pendingPresentationPhoto;
+            RenderPipelineManager.beginCameraRendering -= BeginPresentationPhotoCamera;
+            RenderPipelineManager.endCameraRendering -= EndPresentationPhotoCamera;
+            RenderPipelineManager.endContextRendering -= EndPresentationPhotoContext;
+            if (pending == null) return;
+            try
+            {
+                RestorePresentationPhotoVisibility(pending);
+                if (pending.camera != null) { pending.camera.enabled = false; pending.camera.targetTexture = null; }
+                if (pending.target != null) { RenderTexture.ReleaseTemporary(pending.target); pending.target = null; }
+                if (pending.cameraObject != null) { Object.DestroyImmediate(pending.cameraObject); pending.cameraObject = null; }
+                pending.evidence.resourcesDisposed = pending.target == null && pending.cameraObject == null && !pending.borrowedVisibility;
+            }
+            finally { pendingPresentationPhoto = null; }
+        }
+
+        private static PresentationSourceRenderer[] DescribePhotoRenderers(GameObject source, GameObject other, Camera photo = null)
         {
             var entries = new List<PresentationSourceRenderer>();
+            Plane[] planes = photo != null ? GeometryUtility.CalculateFrustumPlanes(photo) : null;
             foreach (GameObject root in new[] { source, other })
             {
                 if (root == null) continue;
@@ -359,19 +621,26 @@ namespace Aaris.MapReview.Editor
                 {
                     Material[] materials = renderer.sharedMaterials;
                     var shaders = new string[materials.Length];
+                    var passes = new List<ShaderPassObservation>();
                     for (int i = 0; i < materials.Length; i++)
+                    {
                         shaders[i] = materials[i] != null && materials[i].shader != null
                             ? materials[i].shader.name + " supported=" + materials[i].shader.isSupported : "missing";
+                        passes.AddRange(ObserveMaterialPasses(materials[i]));
+                    }
                     entries.Add(new PresentationSourceRenderer {
-                        name = renderer.name, layer = renderer.gameObject.layer, enabled = renderer.enabled,
+                        name = renderer.name, hierarchyPath = HierarchyPath(renderer.transform),
+                        layer = renderer.gameObject.layer, enabled = renderer.enabled,
+                        activeInHierarchy = renderer.gameObject.activeInHierarchy, isVisible = renderer.isVisible,
+                        intersectsPhotoFrustum = planes != null && GeometryUtility.TestPlanesAABB(planes, renderer.bounds),
+                        viewportCenter = photo != null ? photo.WorldToViewportPoint(renderer.bounds.center) : Vector3.zero,
                         forceRenderingOff = renderer.forceRenderingOff, boundsCenter = renderer.bounds.center,
-                        boundsSize = renderer.bounds.size, materialShaders = shaders
+                        boundsSize = renderer.bounds.size, materialShaders = shaders, materialPasses = passes.ToArray()
                     });
                 }
             }
             return entries.ToArray();
         }
-
         private static void WritePresentationPhotos(string result)
         {
             if (!PresentationOnly || string.IsNullOrEmpty(folder)) return;
@@ -385,6 +654,7 @@ namespace Aaris.MapReview.Editor
         {
             if (!PresentationOnly) return;
             AarisNativePresentationIsolation.BeforeGameCameraRender -= RefreshPresentationVisuals;
+            DisposePresentationPhoto();
             CleanupPresentationDamageCapture();
             if (presentationBlock != null) { presentationBlock.SetActive(false); Object.Destroy(presentationBlock); presentationBlock = null; }
             if (presentationFloorPaint != null) { Object.Destroy(presentationFloorPaint); presentationFloorPaint = null; }

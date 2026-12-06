@@ -299,6 +299,29 @@ def check_presentation_report(folder: Path, report: dict, revision: str, started
         if cue.get("bearingDot", -1) < .999 or cue.get("actualLabel") != cue.get("expectedLabel") or \
                 not 0 <= cue.get("expectedDistanceMetres", -1) <= 120:
             raise RuntimeError("presentation: sound cue bearing/distance does not match its actual queued source")
+    compass = geometry.get("compass", {})
+    if not all(compass.get(key) for key in ("split", "positionsRetained", "bearingMappingVerified", "allGraphicsSeparated", "restored", "preparationComplete")) or \
+            compass.get("setupFrame", -1) != compass.get("observedFrame", -2) or compass.get("pixelsPerDegree", 0) <= 0 or \
+            compass.get("labelSideDeadband", 0) <= 0:
+        raise RuntimeError("presentation: native compass geometry, marker identity or public-state restoration is incomplete")
+    markers = compass.get("markers", [])
+    if len(markers) != 2 or {item.get("identity") for item in markers} != {"ZONE", "DROP"}:
+        raise RuntimeError("presentation: both actual same-edge compass marker identities are required")
+    for marker in markers:
+        if marker.get("cameraRelativeBearing", 0) <= 89 or \
+                abs(marker.get("actualClampedX", 0) - marker.get("expectedClampedX", 100000)) > .05:
+            raise RuntimeError("presentation: actual compass icon X no longer preserves its real clamped bearing")
+    preparation = compass.get("preparation", [])
+    if [item.get("phase") for item in preparation] != [1, 2, 3, 4] or \
+            any(not 0 < item.get("publishedFrame", -1) <= item.get("observedFrame", -2) < compass["setupFrame"] for item in preparation) or \
+            any(a["observedFrame"] >= b["observedFrame"] for a, b in zip(preparation, preparation[1:])):
+        raise RuntimeError("presentation: compass hysteresis did not observe the required distinct ordinary native frames")
+    negative, positive, crossing = preparation[1:]
+    if preparation[0].get("split") or not all(item.get("split") for item in (negative, positive, crossing)) or \
+            not negative.get("zoneRight") or not negative.get("dropRight") or \
+            any(negative.get(key) != positive.get(key) for key in ("zoneRight", "dropRight", "zoneLabelOffset", "dropLabelOffset")) or \
+            crossing.get("zoneRight") or crossing.get("dropRight"):
+        raise RuntimeError("presentation: native marker labels jittered inside the deadband or failed the genuine boundary switch")
     character = load_current_auxiliary(folder, "presentation-character-frames.json", revision, started)
     character_frames = character.get("frames", [])
     if len(character_frames) != 3 or {item.get("file") for item in character_frames} != {
@@ -336,6 +359,23 @@ def check_presentation_report(folder: Path, report: dict, revision: str, started
                 item.get("foregroundPixels", 0) <= (32 if distant else 100) or item.get("magentaPixels", 1000000) >= 4608 or \
                 distant and abs(item.get("distanceToBoundsCenter", 0) - 400) > .01:
             raise RuntimeError("presentation: camera photograph lacks valid native foreground/distance evidence")
+        if item.get("cameraMask") != 2 or item.get("cameraType") != "Game" or not item.get("cameraEnabled") or \
+                not item.get("ownsTargetTexture") or item.get("targetColorFormat") != "R8G8B8A8_UNorm" or \
+                item.get("readbackFormat") != "RGBA32" or item.get("targetMsaaSamples") != 1 or \
+                not 0 <= item.get("requestedFrame", -1) <= item.get("firstBeginFrame", -2) < item.get("nativeFrame", -3) or \
+                item.get("lastBeginFrame") != item.get("nativeFrame") or item.get("lastEndFrame") != item.get("nativeFrame") or \
+                item.get("completedNativeFrames", 0) < 2 or item.get("nativeFrame", -1) - item.get("readyFromFrame", -1) < 1:
+            raise RuntimeError("presentation: photo lacks an owned explicit-color target and distinct ordinary native camera frames")
+        if item.get("anythingCompiling") or not item.get("allColorPassesCompiled") or item.get("colorPassCount", 0) <= 0 or \
+                item.get("activeSourceRenderers", 0) <= 0 or item.get("sourceRenderersInFrustum", 0) <= 0 or \
+                not item.get("sourceOnlyVisibilityRestored") or not item.get("resourcesDisposed") or item.get("failure") or \
+                item.get("temporarilyHiddenRenderers", -1) != item.get("restoredRendererCount", -2):
+            raise RuntimeError("presentation: photo shader/culling readiness or temporary resource restoration is incomplete")
+        renderers = item.get("sourceRenderers", [])
+        if not renderers or not any(renderer.get("enabled") and renderer.get("activeInHierarchy") and \
+                not renderer.get("forceRenderingOff") and renderer.get("layer") == 1 and renderer.get("intersectsPhotoFrustum") and \
+                renderer.get("hierarchyPath") and renderer.get("materialPasses") for renderer in renderers):
+            raise RuntimeError("presentation: no actual active supply renderer was admitted by the photo camera frustum")
     if restore.get("unity") != UNITY_VERSION or restore.get("sourceCommit") != revision or restore.get("failure") or \
             not restore.get("runtimeRestoreCompleted") or not restore.get("editRestoreCompleted") or \
             restore.get("allowedMask") != 258 or restore.get("qaVisualLayer") != 1 or \

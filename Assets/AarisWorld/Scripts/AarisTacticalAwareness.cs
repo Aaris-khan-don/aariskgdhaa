@@ -40,15 +40,20 @@ namespace Aaris.MapReview
         private Canvas canvas;
         private RectTransform safeRoot, compassRoot, radarRoot;
         private Image zoneMarker, airdropMarker, radarZone, radarAirdrop;
+        private Text zoneMarkerLabel, airdropMarkerLabel;
         private Text headingLabel, headshotLabel, eliminationLabel, eliminationCount;
         private RectTransform eliminationBadge;
         private AarisTacticalArcGraphic zoneDamage;
         private Vector3 zonePosition, airdropPosition;
         private bool hasZone, hasAirdrop, hasSafeArea;
+        private bool compassMarkersSeparated;
+        private bool zoneLabelRight, airdropLabelRight;
         private Rect previousSafeArea;
         private Vector2 previousScreen;
         private float nextHudAt, nextSafeAreaAt, nextComponentRefreshAt;
         private float feedSafeHeight = -1f;
+        private float compassSafeWidth = -1f, compassPixelsPerDegree = 1.9f;
+        private float compassLabelSideDeadband;
         private float headshotUntil, eliminationUntil, zoneDamageUntil;
         private int damageCursor, feedCursor, playerEliminations, visibleSoundCount;
 
@@ -206,6 +211,8 @@ namespace Aaris.MapReview
             Array.Clear(feedUntil, 0, feedUntil.Length);
             damageCursor = feedCursor = visibleSoundCount = 0;
             headshotUntil = eliminationUntil = zoneDamageUntil = 0f;
+            compassMarkersSeparated = false;
+            zoneLabelRight = airdropLabelRight = false;
             if (canvas == null) return;
             for (int i = 0; i < SoundDisplayCount; i++) SetActive(radarSounds[i].gameObject, false);
             for (int i = 0; i < EdgeDisplayCount; i++) SetActive(edgeSounds[i].gameObject, false);
@@ -236,6 +243,7 @@ namespace Aaris.MapReview
                 if (canvas.enabled != show) canvas.enabled = show;
                 if (!show) return;
                 RefreshSafeArea();
+                RefreshCompassLayout();
                 RefreshFeedLayout();
                 Camera camera = motor != null ? motor.AimCamera : null;
                 Vector3 forward = camera != null ? camera.transform.forward : transform.forward;
@@ -245,8 +253,7 @@ namespace Aaris.MapReview
                 float now = Time.time;
                 DrawCompass(heading);
                 DrawSounds(heading, now);
-                DrawMarker(zoneMarker, radarZone, zonePosition, hasZone, heading);
-                DrawMarker(airdropMarker, radarAirdrop, airdropPosition, hasAirdrop, heading);
+                DrawMarkers(heading);
                 for (int i = 0; i < DamageDisplayCount; i++)
                 {
                     bool visible = damageUntil[i] > now;
@@ -286,7 +293,7 @@ namespace Aaris.MapReview
                 if (label.text != Bearings[bearing]) label.text = Bearings[bearing];
                 float offset = Mathf.DeltaAngle(heading, bearing * 30f);
                 SetActive(label.gameObject, Mathf.Abs(offset) <= 91f);
-                SetPosition(label.rectTransform, new Vector2(offset * 1.9f, -22f));
+                SetPosition(label.rectTransform, new Vector2(offset * compassPixelsPerDegree, -22f));
             }
         }
 
@@ -335,12 +342,44 @@ namespace Aaris.MapReview
             }
         }
 
-        private void DrawMarker(Image compass, Image radar, Vector3 position, bool active, float heading)
+        private void DrawMarkers(float heading)
+        {
+            bool wasSeparated = compassMarkersSeparated;
+            float zoneBearing = hasZone ? RelativeBearing(transform.position, zonePosition, heading) : 0f;
+            float dropBearing = hasAirdrop ? RelativeBearing(transform.position, airdropPosition, heading) : 0f;
+            float separation = Mathf.Abs(Mathf.Clamp(zoneBearing, -89f, 89f) -
+                Mathf.Clamp(dropBearing, -89f, 89f)) * compassPixelsPerDegree;
+            // Compare displayed positions: two different rear bearings may
+            // clamp to the same edge. Hysteresis prevents label-row flicker.
+            compassMarkersSeparated = hasZone && hasAirdrop &&
+                separation < (compassMarkersSeparated ? 62f : 54f);
+            if (!compassMarkersSeparated) zoneLabelRight = airdropLabelRight = false;
+            else if (!wasSeparated)
+            {
+                zoneLabelRight = zoneBearing < 0f;
+                airdropLabelRight = dropBearing < 0f;
+            }
+            DrawMarker(zoneMarker, radarZone, zoneMarkerLabel, zonePosition, hasZone, zoneBearing, false, ref zoneLabelRight);
+            DrawMarker(airdropMarker, radarAirdrop, airdropMarkerLabel, airdropPosition, hasAirdrop, dropBearing, true, ref airdropLabelRight);
+        }
+
+        private void DrawMarker(Image compass, Image radar, Text label, Vector3 position,
+            bool active, float bearing, bool lowerLane, ref bool labelRight)
         {
             SetActive(compass.gameObject, active); SetActive(radar.gameObject, active);
             if (!active) return;
-            float bearing = RelativeBearing(transform.position, position, heading);
-            SetPosition(compass.rectTransform, new Vector2(Mathf.Clamp(bearing, -89f, 89f) * 1.9f, -43f));
+            float x = Mathf.Clamp(bearing, -89f, 89f) * compassPixelsPerDegree;
+            float y = compassMarkersSeparated ? (lowerLane ? -62.5f : -43.5f) : -43f;
+            SetPosition(compass.rectTransform, new Vector2(x, y));
+            // A small centre deadband keeps text stable while the player aims
+            // through a marker. Outside it, labels face inward toward heading.
+            if (compassMarkersSeparated)
+            {
+                if (x < -compassLabelSideDeadband) labelRight = true;
+                else if (x > compassLabelSideDeadband) labelRight = false;
+            }
+            SetPosition(label.rectTransform, compassMarkersSeparated ?
+                new Vector2(labelRight ? 32f : -32f, 0f) : new Vector2(0f, -14f));
             float angle = bearing * Mathf.Deg2Rad;
             Vector3 delta = position - transform.position; delta.y = 0f;
             float radius = Mathf.Clamp01(delta.magnitude / 120f) * RadarRadius;
@@ -371,16 +410,16 @@ namespace Aaris.MapReview
             headingLabel.fontStyle = FontStyle.Bold;
             for (int i = 0; i < compassTicks.Length; i++)
                 compassTicks[i] = Label(compassRoot, "Compass bearing", new Vector2(.5f, .5f), new Vector2(40f, 20f), Vector2.zero, 13);
-            zoneMarker = Marker(compassRoot, "ZONE", new Color(.25f, .88f, 1f), true);
-            airdropMarker = Marker(compassRoot, "DROP", new Color(1f, .77f, .20f), true);
+            zoneMarker = Marker(compassRoot, "ZONE", new Color(.25f, .88f, 1f), true, out zoneMarkerLabel);
+            airdropMarker = Marker(compassRoot, "DROP", new Color(1f, .77f, .20f), true, out airdropMarkerLabel);
 
             radarRoot = Rect(safeRoot, "Sound radar 120 metres", new Vector2(0f, 1f), new Vector2(114f, 114f), new Vector2(75f, -73f));
             Image radarBackground = Icon(radarRoot, "Radar ring", new Vector2(114f, 114f), AarisHudGlyphs.Ring);
             radarBackground.color = new Color(.47f, .61f, .69f, .78f);
             Icon(radarRoot, "You", new Vector2(12f, 12f), AarisHudGlyphs.VehicleChevrons).color = Color.white;
             Label(radarRoot, "Radar range", new Vector2(.5f, .5f), new Vector2(88f, 14f), new Vector2(0f, -60f), 10).text = "SOUND 120m";
-            radarZone = Marker(radarRoot, "Zone point", new Color(.25f, .88f, 1f), false);
-            radarAirdrop = Marker(radarRoot, "Drop point", new Color(1f, .77f, .20f), false);
+            radarZone = Marker(radarRoot, "Zone point", new Color(.25f, .88f, 1f), false, out _);
+            radarAirdrop = Marker(radarRoot, "Drop point", new Color(1f, .77f, .20f), false, out _);
             for (int i = 0; i < SoundDisplayCount; i++) radarSounds[i] = Icon(radarRoot, "Heard sound", new Vector2(16f, 16f), SoundSprite(AarisTacticalSoundKind.Footstep));
             for (int i = 0; i < EdgeDisplayCount; i++)
             {
@@ -428,6 +467,27 @@ namespace Aaris.MapReview
                 feedRows[i].anchoredPosition = new Vector2(-221f, -top - i * 23f);
         }
 
+        private void RefreshCompassLayout()
+        {
+            float width = safeRoot.rect.width;
+            if (width <= 0f || width == compassSafeWidth) return;
+            compassSafeWidth = width;
+            // Reserve the authored radar and ADS touch bounds plus 8 units.
+            // This changes only on a safe-area resize, never scans UI objects.
+            float left = 140f;
+            float right = Mathf.Max(left + 128f, width - 350f);
+            float halfSpan = Mathf.Min(190f, (right - left) * .5f);
+            float center = Mathf.Clamp(width * .5f, left + halfSpan, right - halfSpan);
+            compassRoot.anchoredPosition = new Vector2(center - width * .5f, -14f);
+            compassRoot.sizeDelta = new Vector2(halfSpan * 2f, 60f);
+            // All ticks and markers use the same angular scale. The 46-unit
+            // marker labels, not just icon centres, fit inside the free band.
+            compassPixelsPerDegree = (halfSpan - 23f) / 91f;
+            // A side label extends 55 units from its marker. Even the narrowest
+            // reserved band retains one unit of clearance inside this deadband.
+            compassLabelSideDeadband = Mathf.Min(12f, Mathf.Max(0f, halfSpan - 56f));
+        }
+
         private void RefreshSafeArea()
         {
             if (Screen.width <= 0 || Screen.height <= 0 || Time.unscaledTime < nextSafeAreaAt) return;
@@ -440,11 +500,12 @@ namespace Aaris.MapReview
             safeRoot.offsetMin = safeRoot.offsetMax = Vector2.zero;
         }
 
-        private static Image Marker(Transform parent, string name, Color color, bool label)
+        private static Image Marker(Transform parent, string name, Color color, bool label, out Text text)
         {
             Image marker = Icon(parent, name, new Vector2(10f, 10f), AarisHudGlyphs.Knob);
             marker.color = color;
-            if (label) { Text text = Label(marker.transform, name, new Vector2(.5f, .5f), new Vector2(46f, 15f), new Vector2(0f, -12f), 10); text.text = name; text.color = color; }
+            text = null;
+            if (label) { text = Label(marker.transform, name, new Vector2(.5f, .5f), new Vector2(46f, 15f), new Vector2(0f, -14f), 10); text.text = name; text.color = color; }
             return marker;
         }
 

@@ -126,6 +126,187 @@ def tactical_sound_cue_bounds(geometry, width, height, slot, bearing=0):
     return x+extent[0], y+extent[1], x+extent[2], y+extent[3]
 
 
+def read_compass_geometry(source):
+    """Extract the production compass policy, including complete label bounds."""
+    number = r'(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f'
+    pair = r'new Vector2\(' + number + r',\s*' + number + r'\)'
+
+    def values(pattern, fragment=source):
+        match = re.search(pattern, fragment)
+        assert match, 'Missing compass geometry: ' + pattern
+        return tuple(map(float, match.groups()))
+
+    model = {
+        'heading_size': values(r'headingLabel = Label\(compassRoot, "Heading",\s*' + pair + r',\s*' + pair)[2:4],
+        'tick_size': values(r'Label\(compassRoot, "Compass bearing",\s*' + pair + r',\s*' + pair)[2:4],
+        'icon_size': values(r'Image marker = Icon\(parent, name,\s*' + pair),
+        'label_size': values(r'text = Label\(marker.transform, name,\s*' + pair + r',\s*' + pair)[2:4],
+        'tick_limit': values(r'Mathf.Abs\(offset\) <= ' + number)[0],
+    }
+    draw = source.split('private void DrawCompass(', 1)[1].split('private void DrawSounds(', 1)[0]
+    model['tick_y'] = values(r'new Vector2\(offset \* (?:compassPixelsPerDegree|[0-9.]+f),\s*' + number, draw)[0]
+    root = values(r'compassRoot = Rect\(safeRoot, "Compass",\s*' + pair + r',\s*' + pair + r',\s*' + pair)
+    model['root_y'], model['legacy_root_x'] = root[5], root[4]
+    model['adaptive'] = 'private void RefreshCompassLayout()' in source
+    if not model['adaptive']:
+        model['scale'] = values(r'offset \* ' + number, draw)[0]
+        marker = source.split('private void DrawMarker(', 1)[1]
+        marker = marker.split('private static Sprite SoundSprite', 1)[0].split('private void Build()', 1)[0]
+        clamp = values(r'Mathf.Clamp\(bearing, -' + number + r', ' + number + r'\) \* ' + number + r', ' + number, marker)
+        model.update(clamp=clamp[1], marker_y=clamp[3], label_y=values(r'text = Label\(marker.transform, name,\s*' + pair + r',\s*' + pair + r',\s*' + pair)[5])
+        return model
+    layout = source.split('private void RefreshCompassLayout()', 1)[1].split('private void RefreshSafeArea()', 1)[0]
+    model['left'] = values(r'float left = ' + number, layout)[0]
+    model['minimum_width'], model['right_inset'] = values(r'Mathf.Max\(left \+ ' + number + r', width - ' + number, layout)
+    model['max_half'] = values(r'float halfSpan = Mathf.Min\(' + number, layout)[0]
+    model['label_allowance'], model['scale_denominator'] = values(r'compassPixelsPerDegree = \(halfSpan - ' + number + r'\) / ' + number, layout)
+    model['side_deadband_max'], model['side_deadband_margin'] = values(
+        r'compassLabelSideDeadband = Mathf.Min\(' + number + r', Mathf.Max\(0f, halfSpan - ' + number, layout)
+    assert 'float center = Mathf.Clamp(width * .5f, left + halfSpan, right - halfSpan);' in layout
+    assert 'new Vector2(center - width * .5f, -14f)' in layout
+    assert 'new Vector2(halfSpan * 2f, 60f)' in layout
+    assert 'if (width <= 0f || width == compassSafeWidth) return;' in layout
+    assert 'compassSafeWidth = width;' in layout
+    assert 'GetComponent' not in layout and 'FindObject' not in layout
+    late = source.split('private void LateUpdate()', 1)[1].split('internal static float RelativeBearing', 1)[0]
+    assert late.index('RefreshSafeArea();') < late.index('RefreshCompassLayout();') < late.index('DrawCompass(heading);')
+    assert 'offset * compassPixelsPerDegree' in draw
+    markers = source.split('private void DrawMarkers(float heading)', 1)[1].split('private void Build()', 1)[0]
+    model['exit'], model['enter'] = values(r'compassMarkersSeparated \? ' + number + r' : ' + number, markers)
+    model['lower_y'], model['upper_y'], model['marker_y'] = values(r'lowerLane \? ' + number + r' : ' + number + r'\) : ' + number, markers)
+    model['side_right'], model['side_left'], model['side_y'], _, model['label_y'] = values(
+        r'new Vector2\(labelRight \? ' + number + r' : ' + number + r', ' + number + r'\) : ' + pair, markers)
+    model['clamp'] = values(r'float x = Mathf.Clamp\(bearing, -' + number + r', ' + number + r'\) \* compassPixelsPerDegree', markers)[1]
+    assert 'Mathf.Clamp(zoneBearing, -89f, 89f) -' in markers and 'Mathf.Clamp(dropBearing, -89f, 89f)) * compassPixelsPerDegree' in markers
+    assert re.search(r'compassMarkersSeparated = hasZone && hasAirdrop &&\s*'
+                     r'separation < \(compassMarkersSeparated \? 62f : 54f\);', markers), (
+        'Compass split must use actual visibility and stable displayed-distance thresholds')
+    assert 'new Vector2(x, y)' in markers and 'SetPosition(label.rectTransform' in markers
+    assert 'DrawMarker(zoneMarker, radarZone, zoneMarkerLabel, zonePosition, hasZone, zoneBearing, false, ref zoneLabelRight);' in markers
+    assert 'DrawMarker(airdropMarker, radarAirdrop, airdropMarkerLabel, airdropPosition, hasAirdrop, dropBearing, true, ref airdropLabelRight);' in markers
+    assert 'compassMarkersSeparated = false;' in source.split('private void ClearTransient()', 1)[1].split('private void LateUpdate()', 1)[0]
+    assert 'zoneLabelRight = airdropLabelRight = false;' in source.split('private void ClearTransient()', 1)[1].split('private void LateUpdate()', 1)[0]
+    assert 'bool wasSeparated = compassMarkersSeparated;' in markers
+    assert 'if (!compassMarkersSeparated) zoneLabelRight = airdropLabelRight = false;' in markers
+    assert re.search(r'else if \(!wasSeparated\)\s*\{\s*zoneLabelRight = zoneBearing < 0f;\s*'
+                     r'airdropLabelRight = dropBearing < 0f;', markers)
+    assert 'if (x < -compassLabelSideDeadband) labelRight = true;' in markers
+    assert 'else if (x > compassLabelSideDeadband) labelRight = false;' in markers
+    assert 'out zoneMarkerLabel' in source and 'out airdropMarkerLabel' in source
+    assert 'GetComponent' not in markers and 'ToString(' not in markers and '.text =' not in markers
+    assert model['enter'] >= model['label_size'][0] + 4 and model['exit'] > model['enter']
+    assert model['label_allowance'] >= model['label_size'][0] / 2
+    assert model['side_deadband_margin'] >= max(abs(model['side_left']),abs(model['side_right'])) + model['label_size'][0]/2 + 1
+    assert model['side_deadband_max'] > 0
+    return model
+
+
+def compass_band(model, width):
+    if not model['adaptive']:
+        return width*.5 + model['legacy_root_x'], 190.0, model['scale']
+    right = max(model['left'] + model['minimum_width'], width - model['right_inset'])
+    half = min(model['max_half'], (right-model['left'])*.5)
+    center = max(model['left']+half, min(width*.5, right-half))
+    return center, half, (half-model['label_allowance']) / model['scale_denominator']
+
+
+def compass_split_state(model, separated, distance, zone=True, drop=True):
+    return model['adaptive'] and zone and drop and distance < (model['exit'] if separated else model['enter'])
+
+
+def compass_label_side(model, previously_right, x, half_span):
+    deadband = min(model['side_deadband_max'], max(0, half_span-model['side_deadband_margin']))
+    if x < -deadband: return True
+    if x > deadband: return False
+    return previously_right
+
+
+def check_compass_side_hysteresis(model, half_span):
+    deadband = min(model['side_deadband_max'], max(0, half_span-model['side_deadband_margin']))
+    assert deadband > .01
+    for initial in (False,True):
+        side = initial
+        for x in (-.01,.01,-.01,.01,0,-.01,.01):
+            side = compass_label_side(model,side,x,half_span)
+            assert side == initial, 'Compass label jumps across the heading inside its deadband'
+    sequence = (-deadband-.01,-.01,.01,-.01,deadband,deadband+.01,.01,-.01,-deadband,-deadband-.01)
+    side=False;states=[]
+    for x in sequence:
+        side=compass_label_side(model,side,x,half_span);states.append(side)
+    assert states == [True,True,True,True,True,False,False,False,False,True], ('Label-side hysteresis',states)
+    extreme = (half_span-model['label_allowance'])*model['clamp']/model['scale_denominator']
+    for initial in (False,True):
+        for x in (-extreme,-deadband-.01,-deadband,-.01,0,.01,deadband,deadband+.01,extreme):
+            side=compass_label_side(model,initial,x,half_span)
+            center=x+(model['side_right'] if side else model['side_left'])
+            assert -half_span <= center-model['label_size'][0]/2
+            assert center+model['label_size'][0]/2 <= half_span, 'Retained compass side escapes reserved band'
+    return {'half_span':half_span,'deadband':deadband,'jitter_stable_for_either_side':True,
+            'threshold_positions':list(sequence),'threshold_states':states,'complete_label_bounds_inside_band':True}
+
+
+def compass_graphic_rectangles(model, width, height, heading, zone_bearing, drop_bearing,
+                               zone=True, drop=True, previously_split=False, previous_label_sides=(False,False)):
+    center, half, scale = compass_band(model, width)
+    cy = height + model['root_y']
+    def box(x, y, size):
+        return x-size[0]/2, y-size[1]/2, x+size[0]/2, y+size[1]/2
+    result = [('Compass heading', box(center, cy, model['heading_size']))]
+    middle = round(heading / 30)
+    for i in range(7):
+        bearing = ((middle+i-3) % 12)*30
+        offset = (bearing-heading+180) % 360 - 180
+        if abs(offset) <= model['tick_limit']:
+            result.append(('Compass tick '+str(i), box(center+offset*scale, cy+model['tick_y'], model['tick_size'])))
+    zone_x = max(-model['clamp'], min(model['clamp'], zone_bearing))*scale
+    drop_x = max(-model['clamp'], min(model['clamp'], drop_bearing))*scale
+    split = compass_split_state(model, previously_split, abs(zone_x-drop_x), zone, drop)
+    for index,(name, x, active, lower) in enumerate([('ZONE',zone_x,zone,False),('DROP',drop_x,drop,True)]):
+        if not active:continue
+        y = (model['lower_y'] if lower else model['upper_y']) if split else model['marker_y']
+        side_right = compass_label_side(model, previous_label_sides[index] if previously_split else x < 0, x, half) if split else False
+        label_x = (model['side_right'] if side_right else model['side_left']) if split else 0
+        label_y = model['side_y'] if split else model['label_y']
+        result.append((name+' icon', box(center+x,cy+y,model['icon_size'])))
+        result.append((name+' label', box(center+x+label_x,cy+y+label_y,model['label_size'])))
+    return result, split
+
+
+def compass_graphic_envelope(model, width, height):
+    center, half, _ = compass_band(model, width)
+    marker_bottom = model['marker_y'] + model['label_y'] - model['label_size'][1]/2
+    if model['adaptive']:
+        marker_bottom = min(marker_bottom, model['lower_y'] + model['side_y'] - model['label_size'][1]/2)
+    return (center-half, height+model['root_y']+marker_bottom,
+            center+half, height+model['root_y']+model['heading_size'][1]/2)
+
+
+def check_compass_viewport(model, width, height, blockers):
+    cases = [(bearing,bearing,True,True) for bearing in range(-180,181,30)]
+    cases += [(135,160,True,True),(-135,-160,True,True),(-70,70,True,True),
+              (37,49,True,True),(0,0,True,False),(0,0,False,True)]
+    center, half, _ = compass_band(model, width)
+    for heading in range(0,360,30):
+        for zone, drop, has_zone, has_drop in cases:
+            rectangles, _ = compass_graphic_rectangles(model,width,height,heading,zone,drop,has_zone,has_drop)
+            for i,(name,area) in enumerate(rectangles):
+                assert 0 <= area[0] < area[2] <= width and 0 <= area[1] < area[3] <= height, ('Compass outside safe area',name,area)
+                if model['adaptive']:
+                    assert center-half <= area[0] <= area[2] <= center+half, ('Compass graphic escapes reserved band',name,area)
+                for other,occupied in blockers + rectangles[i+1:]:
+                    assert not overlaps(area,occupied), ('Compass collision',heading,zone,drop,name,other,area,occupied)
+    if model['adaptive']:
+        check_compass_side_hysteresis(model,half)
+        check_compass_side_hysteresis(model,model['minimum_width']*.5)
+        state=False
+        observed=[]
+        for distance in (53,58,62,58,53):
+            state=compass_split_state(model,state,distance);observed.append(state)
+        assert observed==[True,True,False,False,True], ('Compass hysteresis',observed)
+        assert not compass_split_state(model,True,0,False,True)
+        assert not compass_split_state(model,True,0,True,False)
+
+
 def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud, director, hp_rect, radar_rect):
     """Check actual authored rects; native font/layout and images are separate gates."""
     number = r'(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f'
@@ -209,6 +390,7 @@ def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud
     # screen scale, which differs from the canvas scale on wide phones.
     assert 'left + 88f, bottom - 90f' in motor and 'Vector2.one * (152f * scale)' in hud
     feedback_geometry = tactical_feedback_geometry(awareness)
+    compass_model = read_compass_geometry(awareness)
     for width, height, side_insets, top_insets in (
         (960, 540, 0, 0), (1280, 960, 0, 0), (1920, 1080, 96, 0),
         (2400, 1080, 160, 24), (2560, 1440, 80, 32),
@@ -226,11 +408,7 @@ def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud
         blockers = [(name, bounds(rect, sw, sh)) for name, rect in controls + weapons]
         blockers += [('HP', bounds(hp_rect, sw, sh)), ('Radar', bounds(radar_rect, sw, sh)),
                      ('Joystick', stick), ('Aim/damage', (sw*.5-102, sh*.5-102, sw*.5+102, sh*.5+102))]
-        # Check the real compass rows, rather than a single large bounding
-        # box that includes empty top corners beside the central heading.
-        compass = [('Heading', (sw*.5-29, sh-25, sw*.5+29, sh-3)),
-                   ('Bearings', (sw*.5-193, sh-46, sw*.5+193, sh-26)),
-                   ('Zone/drop labels', (sw*.5-193, sh-76.5, sw*.5+193, sh-52))]
+        compass = [('Compass graphics', compass_graphic_envelope(compass_model,sw,sh))]
         overlays = [('Nearby loot', bounds(hint, sw, sh)), ('Match state', bounds(status, sw, sh))]
         overlays += [('Kill feed ' + str(i), bounds(rect, sw, sh)) for i, rect in enumerate(actual_feeds)]
         overlays += [('Elimination badge', bounds(feedback_geometry[0], sw, sh))]
@@ -245,6 +423,7 @@ def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud
                 area = tactical_sound_cue_bounds(feedback_geometry, sw, sh, 0, bearing)
                 for other, occupied in blockers + compass + overlays:
                     assert not overlaps(area, occupied), (width, height, 'Sound cue', bearing, other, area, occupied)
+        check_compass_viewport(compass_model,sw,sh,blockers+overlays)
         for label, area in overlays:
             assert 0 <= area[0] < area[2] <= sw and 0 <= area[1] < area[3] <= sh, (width, height, label, 'outside safe area')
             for other, occupied in blockers + compass:
@@ -382,11 +561,11 @@ def check() -> None:
     assert radar
     radar_values = tuple(map(float, radar.groups()))
     radar_rect = radar_values[:2], radar_values[4:6], radar_values[2:4]
-    # Compass markers have labels beneath the strip. At any bearing their
-    # occupied envelope is 76.5 units below the safe top, not just the tick row.
+    # Complete tick/marker text bounds use the production reserved compass
+    # band and both marker lanes, including same-edge clamp collisions.
     assert 'new Vector2(0f, -14f)' in awareness
-    assert 'new Vector2(0f, -12f)' in awareness and 'new Vector2(46f, 15f)' in awareness
-    assert 'Mathf.Clamp(bearing, -89f, 89f) * 1.9f, -43f' in awareness
+    compass_model = read_compass_geometry(awareness)
+    assert compass_model['adaptive'], 'Compass must reserve full icon/text bounds before ADS'
     assert 'new Vector2(0f, -60f)' in awareness and 'new Vector2(88f, 14f)' in awareness
     for width, height, side_insets, top_insets in (
         (960, 540, 0, 0), (1280, 960, 0, 0), (1920, 1080, 96, 0),
@@ -397,7 +576,7 @@ def check() -> None:
         touch = bounds(medkit, safe_width, safe_height)
         for label, rect in (("Fire", fire), ("Gloo", gloo), ("Sprint", sprint), ("Helmet", helmet)):
             assert not overlaps(touch, bounds(rect, safe_width, safe_height)), (width, height, "Medkit", label)
-        compass = safe_width * .5 - 190, safe_height - 76.5, safe_width * .5 + 190, safe_height - 3
+        compass = compass_graphic_envelope(compass_model,safe_width,safe_height)
         radar_bounds = bounds(radar_rect, safe_width, safe_height)
         radar_with_label = radar_bounds[0], min(radar_bounds[1], safe_height - 140), radar_bounds[2], radar_bounds[3]
         health_bounds = bounds(hp_rect, safe_width, safe_height)
