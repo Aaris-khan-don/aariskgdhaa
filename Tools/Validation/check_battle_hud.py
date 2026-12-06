@@ -50,6 +50,82 @@ def overlaps(a, b):
     return max(a[0], b[0]) < min(a[2], b[2]) and max(a[1], b[1]) < min(a[3], b[3])
 
 
+def tactical_feedback_geometry(source):
+    """Read full badge/cue bounds, including the rotating arrow and text children."""
+    number = r'(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f'
+    pair = r'new Vector2\(' + number + r',\s*' + number + r'\)'
+
+    def named_rect(prefix):
+        match = re.search(prefix + pair + r',\s*' + pair + r',\s*(?:' + pair + r'|Vector2.zero)', source)
+        assert match, 'Missing feedback geometry: ' + prefix
+        values = tuple(float(v) if v is not None else 0.0 for v in match.groups())
+        return values[:2], values[4:6], values[2:4]
+
+    badge = named_rect(r'eliminationBadge = Rect\(safeRoot, "Elimination badge",\s*')
+    for member in ('eliminationLabel', 'eliminationCount'):
+        child = named_rect(member + r' = Label\(eliminationBadge, "[^"]+",\s*')
+        area = bounds(child, *badge[2])
+        assert 0 <= area[0] < area[2] <= badge[2][0] and 0 <= area[1] < area[3] <= badge[2][1], (
+            'Elimination badge child escapes its reserved rectangle', member, area)
+    kill_size = re.search(r'Image kill = Icon\(eliminationBadge, "Elimination symbol",\s*' + pair, source)
+    kill_offset = re.search(r'kill.rectTransform.anchoredPosition =\s*' + pair, source)
+    assert kill_size and kill_offset
+    size, offset = tuple(map(float, kill_size.groups())), tuple(map(float, kill_offset.groups()))
+    assert abs(offset[0]) + size[0] / 2 <= badge[2][0] / 2
+    assert abs(offset[1]) + size[1] / 2 <= badge[2][1] / 2
+
+    edge_size = re.search(r'edgeSounds\[i\] = Icon\(safeRoot, "Sound edge cue",\s*' + pair, source)
+    assert edge_size
+    width, height = map(float, edge_size.groups())
+    extent = [-width / 2, -height / 2, width / 2, height / 2]
+    label = named_rect(r'edgeLabels\[i\] = Label\(edgeSounds\[i\].transform, "[^"]+",\s*')
+    label_box = bounds(label, width, height)
+    label_box = (label_box[0] - width/2, label_box[1] - height/2,
+                 label_box[2] - width/2, label_box[3] - height/2)
+    extent = [min(extent[0], label_box[0]), min(extent[1], label_box[1]),
+              max(extent[2], label_box[2]), max(extent[3], label_box[3])]
+    arrow_size = re.search(r'edgeDirections\[i\] = Icon\(edgeSounds\[i\].transform, "Sound bearing arrow",\s*' + pair, source)
+    if arrow_size:
+        arrow_offset = re.search(r'edgeDirections\[i\].rectTransform.anchoredPosition =\s*' + pair, source)
+        assert arrow_offset
+        ax, ay = map(float, arrow_offset.groups())
+        aw, ah = map(float, arrow_size.groups())
+        # A rotated RectTransform's maximum extent occurs at an intermediate
+        # angle. Testing the unrotated chevron alone misses that footprint.
+        radius = math.hypot(aw, ah) / 2
+        extent = [min(extent[0], ax-radius), min(extent[1], ay-radius),
+                  max(extent[2], ax+radius), max(extent[3], ay+radius)]
+    strip = re.search(r'new Vector2\(Mathf.Max\(' + number + r', safeSize.x \* ' + number +
+                      r' - ' + number + r'\) \+ i \* ' + number + r', ' + number + r'\)', source)
+    if strip:
+        assert arrow_size, 'A fixed cue slot must retain a real 360-degree bearing arrow'
+        assert 'edgeSounds[i].rectTransform.anchorMin = edgeSounds[i].rectTransform.anchorMax = new Vector2(0f, 1f);' in source
+        assert 'Quaternion.Euler(0f, 0f, -angle * Mathf.Rad2Deg)' in source, 'Sound arrow must preserve camera-relative bearing handedness'
+        assert 'SoundDistanceLabels[(int)sound.Kind * 121 + metres]' in source
+        assert 'Mathf.Clamp(Mathf.RoundToInt(Vector3.Distance(listener, sound.Position)), 0, 120)' in source
+        draw = source.split('private void DrawSounds(', 1)[1].split('private void DrawMarker(', 1)[0]
+        assert 'ToString(' not in draw and 'GetComponents' not in draw and 'FindObject' not in draw
+        assert 'direction * radius' in draw, 'The radar must retain actual sound bearings and distance'
+        return badge, tuple(extent), ('strip', *map(float, strip.groups()))
+    legacy = re.search(r'direction.x \* Mathf.Max\(' + number + r', safeSize.x \* ' + number +
+                       r'\),\s*direction.y \* Mathf.Max\(' + number + r', safeSize.y \* ' + number + r'\)', source)
+    assert legacy, 'Unrecognized sound cue placement; extend geometric coverage explicitly'
+    return badge, tuple(extent), ('radial', *map(float, legacy.groups()))
+
+
+def tactical_sound_cue_bounds(geometry, width, height, slot, bearing=0):
+    _, extent, placement = geometry
+    if placement[0] == 'strip':
+        _, minimum, width_ratio, shift, spacing, top = placement
+        x, y = max(minimum, width * width_ratio - shift) + slot * spacing, height + top
+    else:
+        _, min_x, ratio_x, min_y, ratio_y = placement
+        angle = math.radians(bearing)
+        x = width*.5 + math.sin(angle) * max(min_x, width*ratio_x)
+        y = height*.5 + math.cos(angle) * max(min_y, height*ratio_y)
+    return x+extent[0], y+extent[1], x+extent[2], y+extent[3]
+
+
 def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud, director, hp_rect, radar_rect):
     """Check actual authored rects; native font/layout and images are separate gates."""
     number = r'(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f'
@@ -132,6 +208,7 @@ def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud
     # The joystick's public HUD rect follows the original motor's IMGUI
     # screen scale, which differs from the canvas scale on wide phones.
     assert 'left + 88f, bottom - 90f' in motor and 'Vector2.one * (152f * scale)' in hud
+    feedback_geometry = tactical_feedback_geometry(awareness)
     for width, height, side_insets, top_insets in (
         (960, 540, 0, 0), (1280, 960, 0, 0), (1920, 1080, 96, 0),
         (2400, 1080, 160, 24), (2560, 1440, 80, 32),
@@ -156,6 +233,18 @@ def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud
                    ('Zone/drop labels', (sw*.5-193, sh-76.5, sw*.5+193, sh-52))]
         overlays = [('Nearby loot', bounds(hint, sw, sh)), ('Match state', bounds(status, sw, sh))]
         overlays += [('Kill feed ' + str(i), bounds(rect, sw, sh)) for i, rect in enumerate(actual_feeds)]
+        overlays += [('Elimination badge', bounds(feedback_geometry[0], sw, sh))]
+        # The complete arrow rotation envelope is tested, not just one
+        # screenshot's bearing. Legacy placement is also interpreted so a
+        # regression fails on its actual collision with touch controls.
+        if feedback_geometry[2][0] == 'strip':
+            overlays += [('Sound cue ' + str(i), tactical_sound_cue_bounds(feedback_geometry, sw, sh, i))
+                         for i in range(3)]
+        else:
+            for bearing in range(360):
+                area = tactical_sound_cue_bounds(feedback_geometry, sw, sh, 0, bearing)
+                for other, occupied in blockers + compass + overlays:
+                    assert not overlaps(area, occupied), (width, height, 'Sound cue', bearing, other, area, occupied)
         for label, area in overlays:
             assert 0 <= area[0] < area[2] <= sw and 0 <= area[1] < area[3] <= sh, (width, height, label, 'outside safe area')
             for other, occupied in blockers + compass:
@@ -163,7 +252,7 @@ def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud
         for i, (label, area) in enumerate(overlays):
             for other, occupied in overlays[i+1:]:
                 assert not overlaps(area, occupied), (width, height, label, other)
-    print('PASS: actual loot/status/feed geometry clears compass, controls and aim in five safe-area viewports')
+    print('PASS: actual loot/status/feed/badge/sound-cue geometry clears compass, controls and aim in five safe-area viewports')
 
 
 def check() -> None:
@@ -275,6 +364,12 @@ def check() -> None:
     gloo = anchored_rect(tactical, r'wallLabel = CreateAction\("Gloo Wall",')
     helmet = anchored_rect(tactical, r'helmetText = CreateAction\("Helmet durability",')
     awareness = text("AarisTacticalAwareness.cs")
+    # A custom Graphic must create its native renderer before OnEnable.
+    # A lazy base-class getter is insufficient: the actual native capture
+    # found all five arc/ring components active but no CanvasRenderer.
+    assert re.search(r'\[RequireComponent\(typeof\(CanvasRenderer\)\)\]\s*'
+                     r'internal sealed class AarisTacticalArcGraphic\s*:\s*MaskableGraphic', awareness), (
+        'Damage arc construction must require its native CanvasRenderer')
     feedback = text("AarisCombatFeedbackHUD.cs")
     number = r'(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f'
     pair = r'new Vector2\(' + number + r',\s*' + number + r'\)'

@@ -278,6 +278,7 @@ def check_presentation_report(folder: Path, report: dict, revision: str, started
     damage = load_current_auxiliary(folder, "presentation-damage-frame.json", revision, started)
     if damage.get("result") != "PASS" or not damage.get("realPngReadbackVerified") or \
             damage.get("centralRedPixels", 0) < 120 or damage.get("activeDirectionalArcs", 0) < 2 or \
+            not damage.get("nativeRenderersVerified") or damage.get("nativeDirectionalMeshes", 0) < 2 or \
             not damage.get("ringActive") or damage.get("ringAlpha", 0) <= .4 or \
             damage.get("captureFrame", 0) != damage.get("damageFrame", -1) or \
             damage.get("realRivalDeaths") != 3 or damage.get("playerEliminationsAfter", 0) != damage.get("playerEliminationsBefore", 0) + 3:
@@ -289,8 +290,15 @@ def check_presentation_report(folder: Path, report: dict, revision: str, started
             raise RuntimeError("presentation: actual arc/ring renderer observations are incomplete")
     geometry = load_current_auxiliary(folder, "presentation-hud-rectangles.json", revision, started)
     if not geometry.get("passed") or geometry.get("failures") or \
-            (geometry.get("visibleFeedRows"), geometry.get("weaponControlCount"), geometry.get("battleControlCount")) != (3, 6, 5):
+            (geometry.get("visibleFeedRows"), geometry.get("weaponControlCount"), geometry.get("battleControlCount"),
+             geometry.get("visibleEdgeCues")) != (3, 6, 5, 3) or \
+            not geometry.get("badgeVisible") or not geometry.get("badgeChildrenContained") or \
+            not geometry.get("soundBearingsVerified") or len(geometry.get("soundCues", [])) != 3:
         raise RuntimeError("presentation: actual populated native HUD rectangles overlap or are incomplete")
+    for cue in geometry["soundCues"]:
+        if cue.get("bearingDot", -1) < .999 or cue.get("actualLabel") != cue.get("expectedLabel") or \
+                not 0 <= cue.get("expectedDistanceMetres", -1) <= 120:
+            raise RuntimeError("presentation: sound cue bearing/distance does not match its actual queued source")
     character = load_current_auxiliary(folder, "presentation-character-frames.json", revision, started)
     character_frames = character.get("frames", [])
     if len(character_frames) != 3 or {item.get("file") for item in character_frames} != {

@@ -22,6 +22,8 @@ namespace Aaris.MapReview.Editor
             public int damageFrame, captureFrame, inspectedFrame, activeDirectionalArcs, centralRedPixels;
             public float damageTime, captureTime, captureUnscaledTime, healthAfterDamage, ringAlpha;
             public bool ringActive, realPngReadbackVerified;
+            public bool nativeRenderersVerified;
+            public int nativeDirectionalMeshes;
             public bool captureAnythingCompiling, completeObservedAnythingCompiling, editorAsyncShaderCompilation;
             public DamageRendererSnapshot[] captureRenderers, completeObservedRenderers;
             public int realRivalDeaths, playerEliminationsBefore, playerEliminationsAfter;
@@ -309,6 +311,32 @@ namespace Aaris.MapReview.Editor
             return states;
         }
 
+        private static bool FreshDamageMeshesValid()
+        {
+            DamageRendererSnapshot[] states = presentationDamageEvidence.captureRenderers;
+            if (states == null || states.Length != 5) return false;
+            int directional = 0;
+            for (int i = 0; i < states.Length; i++)
+            {
+                DamageRendererSnapshot state = states[i];
+                // Even an inactive pooled graphic must own the required native
+                // renderer from construction, without a QA getter adding it.
+                if (!state.componentPresentBeforeGetter) return false;
+                bool ring = i == states.Length - 1;
+                bool fresh = state.activeInHierarchy && state.graphicColor.a > (ring ? .4f : .6f);
+                if (!fresh) { if (ring) return false; else continue; }
+                if (!state.graphicEnabled || !state.canvasEnabled || state.cull ||
+                    state.rendererAlpha <= .99f || state.inheritedAlpha <= .99f ||
+                    !state.meshPresent || !state.meshReadable || !state.shaderSupported || state.materialCount < 1 ||
+                    state.vertices != (ring ? 130 : 26) || state.indices != (ring ? 384 : 72) ||
+                    state.colorCount != state.vertices || state.minimumVertexAlpha <= (ring ? .4f : .6f) ||
+                    state.minimumVertexColor.r < .95f) return false;
+                if (!ring) directional++;
+            }
+            presentationDamageEvidence.nativeDirectionalMeshes = directional;
+            return directional >= 2;
+        }
+
         private static bool CapturePresentationFrame()
         {
             if (presentationFrameName == "tactical-sound-and-damage-hud")
@@ -473,18 +501,26 @@ namespace Aaris.MapReview.Editor
                     }
                 presentationDamageEvidence.centralRedPixels = red;
                 presentationDamageEvidence.inspectedFrame = Time.frameCount;
-                bool valid = red >= 120 && presentationDamageEvidence.activeDirectionalArcs >= 2 &&
+                presentationDamageEvidence.nativeRenderersVerified = FreshDamageMeshesValid();
+                bool valid = red >= 120 && presentationDamageEvidence.nativeRenderersVerified &&
+                    presentationDamageEvidence.activeDirectionalArcs >= 2 &&
                     presentationDamageEvidence.ringActive && presentationDamageEvidence.ringAlpha > .4f &&
                     presentationDamageEvidence.captureFrame == presentationDamageEvidence.damageFrame;
                 presentationDamageEvidence.realPngReadbackVerified = valid;
                 presentationDamageEvidence.result = valid ? "PASS" : "FAIL";
                 WriteDamageCaptureEvidence();
                 Check(presentationHudRectangles != null && presentationHudRectangles.passed,
-                    "Actual populated HUD rectangles keep discovery, status and all three elimination rows clear of controls",
+                    "Actual populated HUD keeps discovery, status, badge, sound cues and three elimination rows clear of controls",
                     presentationHudRectangles == null ? "missing native geometry" : string.Join("; ", presentationHudRectangles.failures));
+                Check(presentationHudRectangles != null && presentationHudRectangles.soundBearingsVerified &&
+                    presentationHudRectangles.visibleEdgeCues == 3,
+                    "Three actual sound cues retain camera-relative bearings and remembered-source distances");
                 Check(presentationDamageEvidence.realRivalDeaths == 3 && presentationDamageEvidence.playerEliminationsAfter ==
                     presentationDamageEvidence.playerEliminationsBefore + 3,
                     "Native tactical image includes three real authoritative elimination confirmations");
+                Check(presentationDamageEvidence.nativeRenderersVerified,
+                    "Fresh directional arcs and environment ring own real native CanvasRenderer meshes",
+                    "directional=" + presentationDamageEvidence.nativeDirectionalMeshes + "; expected26v/72i and130v/384i");
                 Check(valid, "Native tactical PNG contains fresh real damage state and red pixels in the central annulus",
                     "pixels=" + red + "; damage/capture frame=" + presentationDamageEvidence.captureFrame);
             }
@@ -504,10 +540,20 @@ namespace Aaris.MapReview.Editor
         {
             public string sourceCommit, unity, nearbyHint, status;
             public string scope = "Actual populated native world-corner rectangles at the rendered capture frame; no control is moved or hidden by QA.";
-            public int frame, visibleFeedRows, weaponControlCount, battleControlCount;
-            public bool passed;
+            public int frame, visibleFeedRows, weaponControlCount, battleControlCount, visibleEdgeCues;
+            public bool passed, badgeVisible, badgeChildrenContained, soundBearingsVerified;
             public List<HudRectangle> rectangles = new List<HudRectangle>();
             public List<string> failures = new List<string>();
+            public List<SoundCueGeometryEvidence> soundCues = new List<SoundCueGeometryEvidence>();
+        }
+        [Serializable] private sealed class SoundCueGeometryEvidence
+        {
+            public int slot, sourceId, expectedDistanceMetres;
+            public string kind, actualLabel, expectedLabel;
+            public Vector3 sourcePosition, listenerPosition, cameraForward;
+            public Vector2 expectedDirection, actualArrowDirection;
+            public float bearingDot;
+            public Rect fullEnvelope;
         }
 
         private static Rect RecordHudRect(string name, RectTransform transform)
@@ -520,6 +566,103 @@ namespace Aaris.MapReview.Editor
         private static void VerifySeparated(string name, Rect a, Rect b)
         {
             if (a.Overlaps(b)) presentationHudRectangles.failures.Add(name);
+        }
+
+        private static Rect UnionScreenRects(Rect a, Rect b) => Rect.MinMaxRect(
+            Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin),
+            Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
+
+        private static bool ContainsScreenRect(Rect outer, Rect inner) =>
+            inner.xMin >= outer.xMin - .25f && inner.yMin >= outer.yMin - .25f &&
+            inner.xMax <= outer.xMax + .25f && inner.yMax <= outer.yMax + .25f;
+
+        private static void InspectBadgeAndSoundCueGeometry(List<HudRectangle> protectedRects)
+        {
+            var badge = (RectTransform)Read(awareness, "eliminationBadge");
+            presentationHudRectangles.badgeVisible = badge.gameObject.activeInHierarchy;
+            presentationHudRectangles.badgeChildrenContained = true;
+            Rect badgeRect = RecordHudRect("Actual elimination badge", badge);
+            if (!presentationHudRectangles.badgeVisible)
+                presentationHudRectangles.failures.Add("Authoritative elimination badge was not visible");
+            foreach (var child in badge.GetComponentsInChildren<RectTransform>(false))
+            {
+                if (child == badge) continue;
+                Rect childRect = RecordHudRect("Badge child " + child.name, child);
+                if (!ContainsScreenRect(badgeRect, childRect))
+                {
+                    presentationHudRectangles.badgeChildrenContained = false;
+                    presentationHudRectangles.failures.Add("Badge child exceeds actual badge bounds: " + child.name);
+                }
+            }
+            foreach (var obstacle in protectedRects)
+                VerifySeparated("Elimination badge overlaps " + obstacle.name, badgeRect, obstacle.pixels);
+            if (!ContainsScreenRect(Screen.safeArea, badgeRect))
+                presentationHudRectangles.failures.Add("Elimination badge exceeds actual screen safe area");
+            protectedRects.Add(new HudRectangle { name = "elimination badge", pixels = badgeRect });
+
+            var edges = (Image[])Read(awareness, "edgeSounds");
+            var arrows = (Image[])Read(awareness, "edgeDirections");
+            var labels = (Text[])Read(awareness, "edgeLabels");
+            var sounds = (Array)Read(awareness, "visibleSounds");
+            int soundCount = (int)Read(awareness, "visibleSoundCount");
+            Require(edges.Length == 3 && arrows.Length == 3 && labels.Length == 3,
+                "NATIVE_SOUND_CUE_POOL_CONTRACT_CHANGED");
+            Vector3 listener = motor.transform.position;
+            Vector3 forward = motor.AimCamera != null ? motor.AimCamera.transform.forward : motor.transform.forward;
+            forward.y = 0f;
+            if (forward.sqrMagnitude < .0001f) { forward = motor.transform.forward; forward.y = 0f; }
+            forward.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, forward).normalized;
+            presentationHudRectangles.soundBearingsVerified = true;
+            for (int i = 0; i < edges.Length; i++)
+            {
+                if (!edges[i].gameObject.activeInHierarchy) continue;
+                presentationHudRectangles.visibleEdgeCues++;
+                if (i >= soundCount)
+                {
+                    presentationHudRectangles.soundBearingsVerified = false;
+                    presentationHudRectangles.failures.Add("Visible sound cue has no actual queued source: " + i);
+                    continue;
+                }
+                Rect envelope = UnionScreenRects(RecordHudRect("Sound icon " + i, edges[i].rectTransform),
+                    RecordHudRect("Rotated sound bearing arrow " + i, arrows[i].rectTransform));
+                envelope = UnionScreenRects(envelope, RecordHudRect("Sound kind and distance " + i, labels[i].rectTransform));
+                presentationHudRectangles.rectangles.Add(new HudRectangle { name = "Full sound cue envelope " + i, pixels = envelope });
+                foreach (var obstacle in protectedRects)
+                    VerifySeparated("Full sound cue " + i + " overlaps " + obstacle.name, envelope, obstacle.pixels);
+                if (!ContainsScreenRect(Screen.safeArea, envelope))
+                    presentationHudRectangles.failures.Add("Full sound cue exceeds actual screen safe area: " + i);
+                // Retaining previous cue envelopes also checks every pair of
+                // pooled arrow/icon/label groups, without assuming authored sizes.
+                protectedRects.Add(new HudRectangle { name = "full sound cue " + i, pixels = envelope });
+                object heard = sounds.GetValue(i);
+                Vector3 source = (Vector3)Read(heard, "Position");
+                Vector3 delta = source - listener; delta.y = 0f;
+                Vector3 direction = delta.normalized;
+                Vector2 expected = new Vector2(Vector3.Dot(direction, right), Vector3.Dot(direction, forward));
+                Vector3 actualUp = arrows[i].rectTransform.localRotation * Vector3.up;
+                Vector2 actual = new Vector2(actualUp.x, actualUp.y).normalized;
+                string kind = Read(heard, "Kind").ToString();
+                string word = kind == "Footstep" ? "STEP" : kind == "Gunfire" ? "FIRE" : kind == "Vehicle" ? "CAR" : "UNKNOWN";
+                int metres = Mathf.Clamp(Mathf.RoundToInt(Vector3.Distance(listener, source)), 0, 120);
+                string expectedLabel = word + " " + (metres == 0 ? "<1m" : metres + "m");
+                float dot = Vector2.Dot(expected, actual);
+                presentationHudRectangles.soundCues.Add(new SoundCueGeometryEvidence {
+                    slot = i, sourceId = (int)Read(heard, "SourceId"), expectedDistanceMetres = metres,
+                    kind = kind, actualLabel = labels[i].text, expectedLabel = expectedLabel,
+                    sourcePosition = source, listenerPosition = listener, cameraForward = forward,
+                    expectedDirection = expected, actualArrowDirection = actual, bearingDot = dot, fullEnvelope = envelope
+                });
+                if (!edges[i].enabled || !arrows[i].enabled || !arrows[i].gameObject.activeInHierarchy ||
+                    !labels[i].enabled || !labels[i].gameObject.activeInHierarchy || delta.sqrMagnitude < .0001f ||
+                    dot < .999f || labels[i].text != expectedLabel || word == "UNKNOWN")
+                {
+                    presentationHudRectangles.soundBearingsVerified = false;
+                    presentationHudRectangles.failures.Add("Actual queued sound bearing/distance is incorrect: " + i);
+                }
+            }
+            if (presentationHudRectangles.visibleEdgeCues != 3)
+                presentationHudRectangles.failures.Add("Expected three real visible pooled sound cues at capture");
         }
 
         private static void InspectLiveHudRectangles()
@@ -590,7 +733,14 @@ namespace Aaris.MapReview.Editor
                 Rect row = RecordHudRect("Elimination feed row " + i, rows[i]);
                 foreach (var obstacle in protectedRects)
                     VerifySeparated("Elimination row " + i + " overlaps " + obstacle.name, row, obstacle.pixels);
+                protectedRects.Add(new HudRectangle { name = "elimination feed row " + i, pixels = row });
             }
+            protectedRects.Add(new HudRectangle { name = "nearby discovery hint", pixels = hintRect });
+            protectedRects.Add(new HudRectangle { name = "alive/zone status", pixels = statusRect });
+            protectedRects.Add(new HudRectangle { name = "compass", pixels = ScreenBounds(compass) });
+            foreach (var label in compass.GetComponentsInChildren<Text>(false))
+                protectedRects.Add(new HudRectangle { name = "compass label " + label.name, pixels = ScreenBounds(label.rectTransform) });
+            InspectBadgeAndSoundCueGeometry(protectedRects);
             if (presentationHudRectangles.weaponControlCount != 6 || presentationHudRectangles.battleControlCount != 5 ||
                 presentationHudRectangles.visibleFeedRows != 3)
                 presentationHudRectangles.failures.Add("Expected six weapon controls, five battle controls and three actual visible elimination rows");

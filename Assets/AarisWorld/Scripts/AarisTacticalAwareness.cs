@@ -18,11 +18,13 @@ namespace Aaris.MapReview
         private static readonly string[] Bearings = { "N", "30", "60", "E", "120", "150", "S", "210", "240", "W", "300", "330" };
         private static readonly string[] RivalLabels = BuildRivalLabels();
         private static readonly string[] EliminationCounts = BuildEliminationCounts();
+        private static readonly string[] SoundDistanceLabels = BuildSoundDistanceLabels();
         private static AarisTacticalAwareness instance;
         private readonly AarisTacticalSoundQueue sounds = new AarisTacticalSoundQueue();
         private readonly AarisTacticalSoundEvent[] visibleSounds = new AarisTacticalSoundEvent[SoundDisplayCount];
         private readonly Image[] radarSounds = new Image[SoundDisplayCount];
         private readonly Image[] edgeSounds = new Image[EdgeDisplayCount];
+        private readonly Image[] edgeDirections = new Image[EdgeDisplayCount];
         private readonly Text[] edgeLabels = new Text[EdgeDisplayCount];
         private readonly Text[] compassTicks = new Text[7];
         private readonly AarisTacticalArcGraphic[] damageArcs = new AarisTacticalArcGraphic[DamageDisplayCount];
@@ -154,7 +156,7 @@ namespace Aaris.MapReview
             if (localKill)
             {
                 hud.playerEliminations = Mathf.Min(100, hud.playerEliminations + 1);
-                hud.eliminationLabel.text = headshot ? "HEADSHOT ELIMINATION" : "ELIMINATED";
+                hud.eliminationLabel.text = headshot ? "HEADSHOT" : "ELIMINATED";
                 hud.eliminationCount.text = EliminationCounts[hud.playerEliminations];
                 hud.eliminationUntil = Time.time + 1.65f;
                 AarisAudioDirector.PlayerElimination(hud.playerEliminations == 1, hud.transform.position);
@@ -320,13 +322,15 @@ namespace Aaris.MapReview
                 Image edge = edgeSounds[i];
                 if (edge.sprite != sprite) edge.sprite = sprite;
                 edge.color = color;
-                // Keep warnings inside cutout-safe bounds and above control
-                // clusters. No transparent full-screen raycast surface is added.
-                SetPosition(edge.rectTransform, new Vector2(direction.x * Mathf.Max(100f, safeSize.x * .44f),
-                    direction.y * Mathf.Max(85f, safeSize.y * .32f)));
-                string kind = sound.Kind == AarisTacticalSoundKind.Footstep ? "STEP" :
-                    sound.Kind == AarisTacticalSoundKind.Gunfire ? "FIRE" : "CAR";
-                if (edgeLabels[i].text != kind) edgeLabels[i].text = kind;
+                // The top-edge cue strip stays outside the touch controls.
+                // Its arrow, not its slot, conveys the full camera-relative
+                // bearing; the radar retains exact relative sound positions.
+                SetPosition(edge.rectTransform, new Vector2(Mathf.Max(452f, safeSize.x * .5f - 66f) + i * 66f, -106f));
+                edgeDirections[i].rectTransform.localRotation = Quaternion.Euler(0f, 0f, -angle * Mathf.Rad2Deg);
+                edgeDirections[i].color = color;
+                int metres = Mathf.Clamp(Mathf.RoundToInt(Vector3.Distance(listener, sound.Position)), 0, 120);
+                string description = SoundDistanceLabels[(int)sound.Kind * 121 + metres];
+                if (edgeLabels[i].text != description) edgeLabels[i].text = description;
                 edgeLabels[i].color = color;
             }
         }
@@ -380,21 +384,24 @@ namespace Aaris.MapReview
             for (int i = 0; i < SoundDisplayCount; i++) radarSounds[i] = Icon(radarRoot, "Heard sound", new Vector2(16f, 16f), SoundSprite(AarisTacticalSoundKind.Footstep));
             for (int i = 0; i < EdgeDisplayCount; i++)
             {
-                edgeSounds[i] = Icon(safeRoot, "Sound edge cue", new Vector2(26f, 26f), SoundSprite(AarisTacticalSoundKind.Gunfire));
-                edgeLabels[i] = Label(edgeSounds[i].transform, "Sound kind", new Vector2(.5f, .5f), new Vector2(54f, 18f), new Vector2(0f, -22f), 11);
+                edgeSounds[i] = Icon(safeRoot, "Sound edge cue", new Vector2(20f, 20f), SoundSprite(AarisTacticalSoundKind.Gunfire));
+                edgeSounds[i].rectTransform.anchorMin = edgeSounds[i].rectTransform.anchorMax = new Vector2(0f, 1f);
+                edgeDirections[i] = Icon(edgeSounds[i].transform, "Sound bearing arrow", new Vector2(14f, 14f), AarisHudGlyphs.VehicleChevrons);
+                edgeDirections[i].rectTransform.anchoredPosition = new Vector2(-22f, 0f);
+                edgeLabels[i] = Label(edgeSounds[i].transform, "Sound kind and distance", new Vector2(.5f, .5f), new Vector2(56f, 14f), new Vector2(0f, -18f), 10);
             }
             for (int i = 0; i < DamageDisplayCount; i++) damageArcs[i] = Arc(safeRoot, "Incoming damage arc", 46f, 194f);
             zoneDamage = Arc(safeRoot, "Environmental damage ring", 360f, 202f);
             headshotLabel = Label(safeRoot, "Headshot confirmation", new Vector2(.5f, .5f), new Vector2(180f, 25f), new Vector2(0f, 76f), 16);
             headshotLabel.text = "HEADSHOT"; headshotLabel.color = new Color(1f, .76f, .28f);
-            eliminationBadge = Rect(safeRoot, "Elimination badge", new Vector2(.5f, .73f), new Vector2(280f, 45f), Vector2.zero);
+            eliminationBadge = Rect(safeRoot, "Elimination badge", new Vector2(.5f, 0f), new Vector2(240f, 40f), new Vector2(-16f, 76f));
             Image badge = eliminationBadge.gameObject.AddComponent<Image>(); badge.raycastTarget = false;
             badge.color = new Color(.045f, .065f, .08f, .86f);
-            Image kill = Icon(eliminationBadge, "Elimination symbol", new Vector2(32f, 32f), AarisHudGlyphs.Get(AarisHudGlyphs.Glyph.Kill));
-            kill.rectTransform.anchoredPosition = new Vector2(-115f, 0f); kill.color = new Color(1f, .78f, .26f);
-            eliminationLabel = Label(eliminationBadge, "Confirmed elimination", new Vector2(.5f, .5f), new Vector2(225f, 24f), new Vector2(17f, 8f), 17);
+            Image kill = Icon(eliminationBadge, "Elimination symbol", new Vector2(26f, 26f), AarisHudGlyphs.Get(AarisHudGlyphs.Glyph.Kill));
+            kill.rectTransform.anchoredPosition = new Vector2(-100f, 0f); kill.color = new Color(1f, .78f, .26f);
+            eliminationLabel = Label(eliminationBadge, "Confirmed elimination", new Vector2(.5f, .5f), new Vector2(190f, 20f), new Vector2(13f, 8f), 15);
             eliminationLabel.fontStyle = FontStyle.Bold;
-            eliminationCount = Label(eliminationBadge, "Elimination count", new Vector2(.5f, .5f), new Vector2(225f, 18f), new Vector2(17f, -13f), 12);
+            eliminationCount = Label(eliminationBadge, "Elimination count", new Vector2(.5f, .5f), new Vector2(190f, 16f), new Vector2(13f, -12f), 11);
             for (int i = 0; i < feedRows.Length; i++)
             {
                 // Below health/medical controls, right of the movement thumb,
@@ -472,6 +479,16 @@ namespace Aaris.MapReview
         private static string[] BuildHeadings() { var values = new string[360]; for (int i = 0; i < values.Length; i++) values[i] = i.ToString("000") + "°"; return values; }
         private static string[] BuildRivalLabels() { var values = new string[100]; for (int i = 0; i < values.Length; i++) values[i] = "RIVAL " + (i + 1).ToString("00"); return values; }
         private static string[] BuildEliminationCounts() { var values = new string[101]; for (int i = 0; i < values.Length; i++) values[i] = "ELIMINATIONS  " + i; return values; }
+        private static string[] BuildSoundDistanceLabels()
+        {
+            // One bounded startup cache; cue refreshes never format strings.
+            var values = new string[3 * 121];
+            for (int kind = 0; kind < 3; kind++)
+                for (int metres = 0; metres <= 120; metres++)
+                    values[kind * 121 + metres] = (kind == 0 ? "STEP " : kind == 1 ? "FIRE " : "CAR ") +
+                        (metres == 0 ? "<1m" : metres.ToString() + "m");
+            return values;
+        }
 
         private void OnApplicationPause(bool paused) { if (paused) ClearTransient(); }
         private void OnDisable() { ClearTransient(); if (canvas != null) canvas.enabled = false; }
@@ -486,6 +503,7 @@ namespace Aaris.MapReview
 
     // An annular strip, not a fullscreen transparent quad. Its 24-128 triangles
     // are rebuilt only at the 12 Hz presentation cadence while a hit is live.
+    [RequireComponent(typeof(CanvasRenderer))]
     internal sealed class AarisTacticalArcGraphic : MaskableGraphic
     {
         internal float SweepDegrees = 46f;
