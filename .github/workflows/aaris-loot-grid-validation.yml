@@ -8,6 +8,19 @@ on:
       - 'Assets/Resources/AarisWeapons/loot_candidates.json'
       - 'Assets/Resources/AarisWeapons/weapon_catalog.json'
       - 'Tools/Validation/test_compound_loot_economy.py'
+      - 'Assets/AarisWorld/Scripts/AarisSettlementExpansion.cs'
+      - 'Assets/AarisWorld/Scripts/AarisArchitecturalTraversal.cs'
+      - 'Assets/AarisWorld/Scripts/AarisArchitecturalTraversal.cs.meta'
+      - 'Assets/AarisWorld/Scripts/AarisChunkVisualStage.cs.meta'
+      - 'Assets/AarisWorld/Generated/BattleRoyaleHomes/AuthoringManifest.json'
+      - 'Assets/AarisWorld/Generated/BattleRoyaleHomes/**/*_Collision.asset.meta'
+      - 'Assets/**/*.unity'
+      - 'Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity.meta'
+      - 'ProjectSettings/EditorBuildSettings.asset'
+      - 'Tools/Weapons/authored_home_loot.py'
+      - 'Tools/Weapons/bake_loot.py'
+      - 'Tools/Validation/test_runtime_compound_receipts.py'
+      - 'Tools/Validation/test_medical_pool_admission.py'
       - 'Tools/Validation/test_loot_cell_streaming.py'
       - '.github/workflows/aaris-loot-grid-validation.yml'
   push:
@@ -18,21 +31,40 @@ on:
       - 'Assets/Resources/AarisWeapons/loot_candidates.json'
       - 'Assets/Resources/AarisWeapons/weapon_catalog.json'
       - 'Tools/Validation/test_compound_loot_economy.py'
+      - 'Assets/AarisWorld/Scripts/AarisSettlementExpansion.cs'
+      - 'Assets/AarisWorld/Scripts/AarisArchitecturalTraversal.cs'
+      - 'Assets/AarisWorld/Scripts/AarisArchitecturalTraversal.cs.meta'
+      - 'Assets/AarisWorld/Scripts/AarisChunkVisualStage.cs.meta'
+      - 'Assets/AarisWorld/Generated/BattleRoyaleHomes/AuthoringManifest.json'
+      - 'Assets/AarisWorld/Generated/BattleRoyaleHomes/**/*_Collision.asset.meta'
+      - 'Assets/**/*.unity'
+      - 'Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity.meta'
+      - 'ProjectSettings/EditorBuildSettings.asset'
+      - 'Tools/Weapons/authored_home_loot.py'
+      - 'Tools/Weapons/bake_loot.py'
+      - 'Tools/Validation/test_runtime_compound_receipts.py'
+      - 'Tools/Validation/test_medical_pool_admission.py'
       - 'Tools/Validation/test_loot_cell_streaming.py'
       - '.github/workflows/aaris-loot-grid-validation.yml'
 permissions:
   contents: read
 jobs:
   coverage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: false
           persist-credentials: false
       - name: Prove 42m circle matches original full-index scan
-        run: python3 Tools/Validation/test_loot_cell_streaming.py
+        run: python3 -B Tools/Validation/test_loot_cell_streaming.py
       - name: Verify balanced compound tiers and guaranteed survival slots
-        run: python3 Tools/Validation/test_compound_loot_economy.py
-      - name: Confirm no map data was modified
-        run: echo "Only game loot query logic is under test; no scene, map, terrain, or rendering assets involved."
+        run: python3 -B Tools/Validation/test_compound_loot_economy.py
+      - name: Compile and exercise bounded runtime home receipts
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends mono-mcs
+          python3 -B Tools/Validation/test_runtime_compound_receipts.py
+          python3 -B Tools/Validation/test_medical_pool_admission.py

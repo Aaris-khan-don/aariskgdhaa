@@ -140,7 +140,7 @@ namespace Aaris.MapReview.Editor
                 VerifyAcceptedWeaponActionAuthority();
                 CleanupBufferedActionCancellation();
                 PlacePlayer(movementOrigin + new Vector3(-10f, .08f, 0f));
-                phaseStarted = Time.time; tacticalActionStep = 0; phase = 12;
+                BeginStanceWeaponTransitions();
             }
         }
 

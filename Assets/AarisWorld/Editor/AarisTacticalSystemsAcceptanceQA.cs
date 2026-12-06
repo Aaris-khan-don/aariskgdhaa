@@ -35,7 +35,7 @@ namespace Aaris.MapReview.Editor
         private static byte[] measuredStrategicKinds;
         private static float[] measuredStrategicUntil;
         private static int inspectedPacingTick, peakPressureReservations;
-        private static readonly Object[] retiredObjects = new Object[8];
+        private static readonly Object[] retiredObjects = new Object[10];
         private static Evidence report;
         private static string folder;
         private static string startupFailure, startupFailureStack;
@@ -52,7 +52,7 @@ namespace Aaris.MapReview.Editor
         private static readonly string[] PhaseNames = { "world_boot", "freefall", "canopy", "native_touchdown",
             "sound_damage", "sound_expiry", "100_rival_population", "profile_warmup", "measured_profile",
             "supply_flight", "supply_pickup", "native_movement", "grenade_gloo", "result_screen", "scene_reload", "rival_supply_arrival",
-            "sound_producers", "compound_pickup_samples", "buffered_action_cancellation" };
+            "sound_producers", "compound_pickup_samples", "buffered_action_cancellation", "stance_weapon_transitions", "presentation_supply", "medical_pool_admission" };
         private static float phaseStarted, sampleStarted, nextSound, sampleSeconds;
         private static float priorTimeScale, priorFixedDelta, previousDropHeight, descentTravel;
         private static int descentFrames, worldLoads, launchLoads, worldUnloads;
@@ -105,24 +105,49 @@ namespace Aaris.MapReview.Editor
                 "Movement fixture relocation is test setup, never Match Director behavior. " +
                 "After actual player cargo pickup, a production supply receipt at the same validated landing point tests " +
                 "an assigned rival walking its last six metres with target selection held quiet for the isolated arrival fixture. " +
-                "Frame/GC measurements include Editor and software-renderer overhead. No Android device or player build.";
-            public string workload = "100 authored rival slots, ordinary rival combat and pacing; " +
+                "Frame/GC measurements include Editor overhead; renderingScope states whether rasterization was enabled. No Android device or player build.";
+            public string workload = "Controlled stress window: all 100 genuinely spawned rival slots remain alive at 1,000,000 fixture HP each. " +
+                "One-time health changes are applied as each real actor spawns, outside the sample; original maximum/current values restore afterward. " +
+                "No per-frame rival healing, synthetic actor, suppressed damage, disabled AI, altered LOS/ammo/cadence or modified movement method. " +
+                "Health-dependent survival choices may differ because of the disclosed durability fixture; this is not a natural-match pacing result. " +
+                "Normal distance virtualization is retained, so this is 100 logical rivals, not 100 full PhysX/rendered bodies. " +
                 "one audible synthetic event every 0.2 seconds keeps the pooled tactical HUD working. " +
                 "Active marker invocations are measured separately from their amortized per-frame cost. " +
                 "The automation restores observer health below 70%; fixtureHealthRestores exposes those ordinary API calls.";
-            public bool actualPlayMode, androidDeviceTested, androidPlayerBuilt, editorSearchStartupDisabled;
+            public bool actualPlayMode, androidDeviceTested, androidPlayerBuilt, editorSearchStartupDisabled, presentationOnly;
             public string editorEnvironment = "Dedicated batch process only: Editor Search startup indexing disabled in memory; " +
-                "fixed 1280x720 GameView selected in memory. No EditorPrefs or Search/GameView settings are saved. " +
+                "GameView is configured only for graphics runs. No EditorPrefs or Search/GameView settings are saved. " +
                 "All runtime Error, Exception and Assert messages remain fatal.";
             public int matchesObserved, completedRestarts, worldLoads, launchLoads, worldUnloads;
             public int spawnedRivals, aliveAtSampleStart, aliveAtSampleEnd, strategicOrders, peakPressureReservations;
             public int measuredFrames, actualPacingTicks, actualSoundTicks, supplyDescentFrames, fixtureHealthRestores;
             public int screenWidth, screenHeight;
+            public float matchElapsedAtSampleStart, matchElapsedAtSampleEnd, zoneRadiusAtSampleStart, zoneRadiusAtSampleEnd;
+            public float timeScaleDuringSample;
+            public Vector3 zoneCenterAtSampleStart, zoneCenterAtSampleEnd, observerAtSampleStart, observerAtSampleEnd;
+            public int measuredObserverHealthRestores, measuredDeaths, measuredBulletDeaths, measuredZoneDeaths;
+            public int measuredExplosionDeaths, measuredImpactDeaths, measuredUnclassifiedDeaths, measuredRivalAttributedDeaths;
+            public int supplyAudioDispatches, supplyAudioTrackedPositions, supplyAudioVoiceSlot;
+            public int stressRivalHealthFixtures, stressRivalHealthRestored;
+            public int virtualBodiesAtSampleStart, virtualBodiesAtSampleEnd, dormantAtSampleStart, dormantAtSampleEnd;
+            public int cameraVisibleBodiesAtSampleStart, cameraVisibleBodiesAtSampleEnd, enabledCapsulesAtSampleStart, enabledCapsulesAtSampleEnd;
+            public string measurementSources = "Frame ms: Time.unscaledDeltaTime*1000. Main Thread ms: Unity Internal/Main Thread " +
+                "ProfilerRecorder.LastValue nanoseconds/1e6, includes Editor pacing/waits. GC bytes/frame: Unity Memory/GC Allocated In Frame " +
+                "ProfilerRecorder.LastValue, whole Editor/Unity/world/fixture, not an isolated-system allocation counter. " +
+                "Script markers: current-thread individual invocations, without idle-frame zeros; nanoseconds/1e6. " +
+                "Death classification uses the production immutable DamageReceived.Kind; generic virtual rival hits may be Impact. " +
+                "Measured rival-attributed deaths independently use KillingAttacker identity. " +
+                "Death-observer callbacks and the observer's ordinary healing API are included in whole-scene CPU/GC costs.";
             public int queuedNativeFrameRequests;
             public string lastReadiness;
             public List<string> screenshots = new List<string>();
             public List<string> renderedChecksNotExecuted = new List<string>();
             public List<CompoundEvidence> physicalCompoundSamples = new List<CompoundEvidence>();
+            public List<CompoundGenerationEvidence> compoundGenerations = new List<CompoundGenerationEvidence>();
+            public int authoredResidentialRoots, staticCompoundPacks, runtimeCompoundPacks;
+            public int fullPoolTargetCandidate;
+            public float fullPoolTargetMetres, fullPoolOldFarthestMetres, fullPoolAdmissionSeconds;
+            public Vector3 fullPoolStart, fullPoolApproach;
             public double sampleSeconds, directorCpuMsPerFrame, soundCpuMsPerFrame, soundPublishGcTotalBytes;
             public Distribution frameMs, mainThreadMs, gcBytesPerFrame, directorTickMs, soundTickMs, publishTickMs;
             public List<Case> cases = new List<Case>();
@@ -140,6 +165,7 @@ namespace Aaris.MapReview.Editor
                 DisableEditorStartupIndexing();
             EditorApplication.update += Tick;
             Application.logMessageReceived += Log;
+            InstallPresentationHooks();
         }
 
         public static void Run()
@@ -148,17 +174,31 @@ namespace Aaris.MapReview.Editor
                 !EditorApplication.isCompiling, "DEDICATED_IDLE_BATCH_EDITOR_REQUIRED");
             Require(Application.unityVersion == "6000.3.26f1", "EXACT_UNITY_VERSION_REQUIRED");
             Require(editorSearchStartupDisabled, "DEDICATED_QA_EDITOR_ENVIRONMENT_NOT_CONFIGURED");
-            if (!HeadlessSimulation) ConfigureLandscapeGameView();
             string requested = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_DIR");
             folder = Path.GetFullPath(string.IsNullOrWhiteSpace(requested) ? "/tmp/aaris-tactical-systems-qa" : requested);
             Require(folder.StartsWith("/tmp/", StringComparison.Ordinal), "OUTPUT_MUST_REMAIN_UNDER_TMP");
             Directory.CreateDirectory(folder);
+            WritePrePlayProgress("preplay_setup");
+            if (PresentationOnly) AarisNativePresentationIsolation.PrepareBeforeSceneOpen(folder);
+            if (!HeadlessSimulation) ConfigureLandscapeGameView();
             SessionState.SetString(Key + ".folder", folder);
             SessionState.SetBool(Key + ".start", true);
             SessionState.SetBool(Key + ".running", false);
             SessionState.SetBool(Key + ".finish", false);
             SessionState.SetInt(Key + ".exit", 1);
             SessionState.SetFloat(Key + ".deadline", (float)EditorApplication.timeSinceStartup + 1000f);
+        }
+
+        private static void WritePrePlayProgress(string stage)
+        {
+            // This sentinel exists before any GameView or loaded-scene repaint.
+            // The outer process watchdog can therefore diagnose a native render
+            // fence even when managed EditorApplication.update cannot resume.
+            File.AppendAllText(Path.Combine(folder, "progress.txt"), DateTime.UtcNow.ToString("O") +
+                " phase=" + stage + " match=0 cases=0\n");
+            File.AppendAllText(Path.Combine(folder, "readiness.txt"), DateTime.UtcNow.ToString("O") +
+                " phase=" + stage + " frame=" + Time.frameCount + " playing=" + EditorApplication.isPlaying +
+                " paused=" + EditorApplication.isPaused + " scene=" + SceneManager.GetActiveScene().path + "\n");
         }
 
         private static Type EditorType(string name)
@@ -287,6 +327,8 @@ namespace Aaris.MapReview.Editor
                 if (EditorApplication.isPlayingOrWillChangePlaymode) return;
                 SessionState.SetBool(Key + ".finish", false);
                 SessionState.SetBool(Key + ".running", false);
+                if (PresentationOnly && !AarisNativePresentationIsolation.FinalizeAfterPlayMode())
+                    SessionState.SetInt(Key + ".exit", 1);
                 EditorApplication.Exit(SessionState.GetInt(Key + ".exit", 1));
                 return;
             }
@@ -294,7 +336,10 @@ namespace Aaris.MapReview.Editor
             {
                 if (EditorApplication.isCompiling || EditorApplication.isUpdating || EditorApplication.isPlayingOrWillChangePlaymode) return;
                 SessionState.SetBool(Key + ".start", false);
+                WritePrePlayProgress("preplay_scene");
+                if (PresentationOnly) AarisNativePresentationIsolation.CloseBackgroundViews();
                 EditorSceneManager.OpenScene(AarisMatchLoading.WorldScenePath, OpenSceneMode.Single);
+                WritePrePlayProgress("preplay_enter");
                 SessionState.SetBool(Key + ".running", true);
                 EditorApplication.isPlaying = true;
                 return;
@@ -338,12 +383,13 @@ namespace Aaris.MapReview.Editor
                 // Automated endurance has no human evasion input. Keep its
                 // observer alive through the ordinary healing API and expose
                 // the count; whole-scene timing still includes those callbacks.
-                if ((phase >= 6 && phase <= 12 || phase >= 15 && phase <= 18) && health != null && !health.IsDead &&
+                if ((phase >= 6 && phase <= 12 || phase >= 15 && phase <= 21) && health != null && !health.IsDead &&
                     health.CurrentHealth < health.MaximumHealth * .70f)
                 {
                     health.RestoreHealth(health.MaximumHealth);
                     report.fixtureHealthRestores++;
                 }
+                if (!PresentationOnly) PreserveNativeStressPopulation();
                 switch (phase)
                 {
                     case 0: AwaitWorld(); break;
@@ -365,6 +411,9 @@ namespace Aaris.MapReview.Editor
                     case 16: SoundProducerIntegration(); break;
                     case 17: CompoundPickupSamples(); break;
                     case 18: BufferedActionCancellation(); break;
+                    case 19: StanceWeaponTransitions(); break;
+                    case 20: PresentationSupply(); break;
+                    case 21: MedicalPoolAdmission(); break;
                     default: throw new InvalidOperationException("UNKNOWN_TEST_PHASE");
                 }
             }
@@ -397,6 +446,7 @@ namespace Aaris.MapReview.Editor
                 "Full production scene rendered in an actual 1280x720 Editor GameView on the reported graphics device.";
             Require(HeadlessSimulation == (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null),
                 "REQUESTED_GRAPHICS_SCOPE_DOES_NOT_MATCH_ACTUAL_NATIVE_DEVICE");
+            InitializePresentationReport();
             float requested;
             sampleSeconds = float.TryParse(Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_SAMPLE_SECONDS"),
                 NumberStyles.Float, CultureInfo.InvariantCulture, out requested) ? Mathf.Clamp(requested, 15f, 120f) : 45f;
@@ -473,6 +523,7 @@ namespace Aaris.MapReview.Editor
             }
             Require(HeadlessSimulation || Screen.width == 1280 && Screen.height == 720, "NATIVE_GAMEVIEW_NOT_1280_BY_720");
             report.screenWidth = Screen.width; report.screenHeight = Screen.height;
+            if (PresentationBeforePlaneAction()) return;
             report.matchesObserved++;
             Check(Object.FindObjectsByType<AarisOfflineBRDirector>(FindObjectsSortMode.None).Length == 1 &&
                 Object.FindObjectsByType<AarisTacticalAwareness>(FindObjectsSortMode.None).Length == 1 &&
@@ -491,6 +542,7 @@ namespace Aaris.MapReview.Editor
                 for (int i = 0; i < retiredObjects.Length; i++)
                     Check(retiredObjects[i] == null, "Previous match object released " + i);
             }
+            ObserveFreshCompoundGeneration();
             naturalGroundPosition = (Vector3)Read(drop, "preFlightGroundPosition");
             drop.OnAction();
             Check(drop.IsFreefall, "Real plane action enters freefall " + report.matchesObserved);
@@ -501,6 +553,7 @@ namespace Aaris.MapReview.Editor
 
         private static void Freefall()
         {
+            if (PresentationDuringFreefall()) return;
             if (Time.time - phaseStarted < .55f) return;
             Check(motor.transform.position.y < previousDropHeight - .2f, "Freefall advances through native movement frames");
             drop.OnAction();
@@ -517,6 +570,7 @@ namespace Aaris.MapReview.Editor
                 return;
             }
             Check(drop.IsUnderCanopy && !motor.enabled, "Opening blends into gliding while aerial controller owns movement");
+            if (PresentationBeforeLandingSupport()) return;
             // A temporary native support below the current canopy exercises
             // the real touchdown path quickly; no authored terrain is changed.
             landingSupport = new GameObject("QA temporary canopy touchdown support", typeof(BoxCollider));
@@ -590,6 +644,7 @@ namespace Aaris.MapReview.Editor
                 retiredObjects[0] = motor; retiredObjects[1] = director; retiredObjects[2] = awareness;
                 retiredObjects[3] = trajectory; retiredObjects[4] = supply; retiredObjects[5] = gloo;
                 retiredObjects[6] = tactical; retiredObjects[7] = matchEnd;
+                RetainCompoundGenerationForRestart();
                 playerIdBeforeRestart = motor.gameObject.GetInstanceID();
                 directorIdBeforeRestart = director.GetInstanceID();
                 if (report.matchesObserved == 1) matchEnd.WinMatch();
@@ -606,6 +661,7 @@ namespace Aaris.MapReview.Editor
                 RequestScreenshot(report.matchesObserved == 1 ? "victory-result" : "elimination-result");
                 return;
             }
+            if (PresentationResultComplete()) return;
             var button = (Button)Read(matchEnd, "restartButton");
             Check(button != null && button.gameObject.activeInHierarchy && button.interactable,
                 "Production result exposes an enabled Play Again button");
@@ -742,6 +798,26 @@ namespace Aaris.MapReview.Editor
                 success = false;
                 failure = (failure ?? "") + "\nBuffered action fixture cleanup: " + error;
             }
+            try { CleanupMedicalPoolAdmission(); }
+            catch (Exception error)
+            {
+                success = false;
+                failure = (failure ?? "") + "\nMedical pool fixture cleanup: " + error;
+            }
+            try { CleanupStanceWeaponTransitions(); }
+            catch (Exception error)
+            {
+                success = false;
+                failure = (failure ?? "") + "\nStance weapon fixture cleanup: " + error;
+            }
+            try { CleanupPresentation(success); }
+            catch (Exception error)
+            {
+                success = false;
+                failure = (failure ?? "") + "\nPresentation fixture cleanup: " + error;
+            }
+            UnbindMeasuredRivalDeaths();
+            RestoreNativeStressPopulation();
             DisposeRecorders();
             SceneManager.sceneLoaded -= Loaded;
             SceneManager.sceneUnloaded -= Unloaded;

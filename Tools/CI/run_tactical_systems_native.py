@@ -24,6 +24,7 @@ DEFAULT_EDITOR = Path("/workspaces/Unity-Game-Aris/.git/aaris-runtime/editors") 
 GATES = {
     "tactical": ("Aaris.MapReview.Editor.AarisTacticalSystemsAcceptanceQA.Run", "acceptance-evidence.json"),
     "shader": ("Aaris.MapReview.Editor.AarisTacticalSystemsShaderQA.Run", "shader-evidence.json"),
+    "presentation": ("Aaris.MapReview.Editor.AarisTacticalSystemsAcceptanceQA.Run", "acceptance-evidence.json"),
 }
 
 
@@ -37,7 +38,7 @@ def under_tmp(value: str) -> Path:
 def native_sources(project: Path) -> dict[str, str]:
     selected = []
     for path in (project / "Assets").rglob("*"):
-        if path.is_file() and path.suffix in {".cs", ".shader", ".cginc", ".hlsl", ".asmdef", ".asmref", ".rsp"}:
+        if path.is_file() and path.suffix in {".cs", ".shader", ".cginc", ".hlsl", ".asmdef", ".asmref", ".rsp", ".json", ".unity"}:
             selected.append(path)
     selected.extend(path for path in (project / "ProjectSettings").glob("*") if path.is_file())
     selected.extend(project / "Packages" / name for name in ("manifest.json", "packages-lock.json")
@@ -119,7 +120,11 @@ def check_report(path: Path, gate: str, revision: str, started: float) -> dict:
             raise RuntimeError("shader: failed or empty compiled program")
         if {item.get("platform") for item in programs} != {"GLES3x", "Vulkan"}:
             raise RuntimeError("shader: both required Android compilers were not exercised")
+    elif gate == "presentation":
+        check_presentation_report(path.parent, report, revision, started)
     else:
+        if report.get("presentationOnly"):
+            raise RuntimeError("tactical: a presentation-only report cannot satisfy simulation/performance acceptance")
         if report.get("completedRestarts", 0) < 2 or report.get("matchesObserved", 0) < 3:
             raise RuntimeError("tactical: three actual scene matches were not observed")
         if not report.get("cases") or not all(item.get("passed") for item in report["cases"]):
@@ -135,6 +140,68 @@ def check_report(path: Path, gate: str, revision: str, started: float) -> dict:
     return report
 
 
+PRESENTATION_PNGS = {
+    "boarding-aircraft-isolated.png", "freefall-isolated.png", "parachute-isolated.png",
+    "tactical-sound-and-damage-hud.png", "supply-aircraft-isolated.png", "supply-parachute-isolated.png",
+    "supply-smoke-near-isolated.png", "supply-smoke-400m-isolated.png", "grenade-trajectory-preview.png",
+    "gloo-placement-preview.png", "gloo-blocked-preview-isolated.png", "gloo-deployed-isolated.png",
+    "victory-result.png", "elimination-result.png",
+}
+
+
+def check_presentation_report(folder: Path, report: dict, revision: str, started: float) -> None:
+    if not report.get("presentationOnly") or not report.get("actualPlayMode") or report.get("graphicsAPI") == "Null":
+        raise RuntimeError("presentation: actual isolated native graphics were not observed")
+    if (report.get("screenWidth"), report.get("screenHeight"), report.get("matchesObserved"),
+            report.get("completedRestarts")) != (1280, 720, 2, 1):
+        raise RuntimeError("presentation: required landscape/two-results/real-restart contract missing")
+    if report.get("measuredFrames", 0) != 0 or report.get("stressRivalHealthFixtures", 0) != 0:
+        raise RuntimeError("presentation: visual evidence must not masquerade as a stress/performance sample")
+    for field in ("frameMs", "mainThreadMs", "directorTickMs", "soundTickMs", "gcBytesPerFrame", "publishTickMs"):
+        if (report.get(field) or {}).get("samples", 0) != 0:
+            raise RuntimeError("presentation: unexpected measured performance distribution")
+    if any((folder / name).exists() for name in ("frame-samples.csv", "marker-samples.csv")):
+        raise RuntimeError("presentation: separate graphics run unexpectedly produced timing samples")
+    if not report.get("cases") or not all(item.get("passed") for item in report["cases"]):
+        raise RuntimeError("presentation: missing or failed native behavioral checks")
+    if set(report.get("screenshots", [])) != PRESENTATION_PNGS:
+        raise RuntimeError("presentation: required native photographs/screenshots are incomplete")
+    for name in PRESENTATION_PNGS:
+        image = folder / name
+        if not image.is_file() or image.stat().st_mtime < started - 1:
+            raise RuntimeError("presentation: missing or stale PNG: " + name)
+        content = image.read_bytes()
+        if len(content) <= 1024 or content[:8] != b"\x89PNG\r\n\x1a\n" or content[12:16] != b"IHDR" or \
+                tuple(int.from_bytes(content[a:a + 4], "big") for a in (16, 20)) != (1280, 720) or \
+                content[-12:] != b"\x00\x00\x00\x00IEND\xaeB`\x82":
+            raise RuntimeError("presentation: invalid or incomplete 1280x720 native PNG: " + name)
+    photo_path = folder / "presentation-photos.json"
+    restoration_path = folder / "presentation-isolation.json"
+    for evidence in (photo_path, restoration_path):
+        if not evidence.is_file() or evidence.stat().st_mtime < started - 1:
+            raise RuntimeError("presentation: missing or stale auxiliary native evidence")
+    photos = json.loads(photo_path.read_text())
+    restore = json.loads(restoration_path.read_text())
+    if photos.get("result") != "PASS" or photos.get("unity") != UNITY_VERSION or photos.get("sourceCommit") != revision:
+        raise RuntimeError("presentation: camera readback evidence did not pass on this source")
+    entries = photos.get("photos", [])
+    if len(entries) != 4 or {item.get("file") for item in entries} != {
+            "supply-aircraft-isolated.png", "supply-parachute-isolated.png", "supply-smoke-near-isolated.png", "supply-smoke-400m-isolated.png"}:
+        raise RuntimeError("presentation: all four actual supply photographs are required")
+    for item in entries:
+        distant = item.get("file") == "supply-smoke-400m-isolated.png"
+        if (item.get("width"), item.get("height")) != (1280, 720) or item.get("nativeFrame", 0) <= 0 or \
+                item.get("foregroundPixels", 0) <= (32 if distant else 100) or item.get("magentaPixels", 1000000) >= 4608 or \
+                distant and abs(item.get("distanceToBoundsCenter", 0) - 400) > .01:
+            raise RuntimeError("presentation: camera photograph lacks valid native foreground/distance evidence")
+    if restore.get("unity") != UNITY_VERSION or restore.get("sourceCommit") != revision or restore.get("failure") or \
+            not restore.get("runtimeRestoreCompleted") or not restore.get("editRestoreCompleted") or \
+            restore.get("allowedMask") != 536871168 or restore.get("qaVisualLayer") != 29 or \
+            restore.get("savedSceneCameras") != restore.get("restoredSceneCameras", 0) + restore.get("unloadedOriginalSceneCameras", 0) or \
+            restore.get("rendererLayerOverrides") != restore.get("rendererLayersRestored", 0) + restore.get("destroyedVisualObjects", 0):
+        raise RuntimeError("presentation: camera/layer restoration was not fully verified")
+
+
 def check_native_startup_progress(folder: Path) -> bool:
     """Returns false once simulation leaves boot; never watches profile phases."""
     progress, readiness = folder / "progress.txt", folder / "readiness.txt"
@@ -143,13 +210,13 @@ def check_native_startup_progress(folder: Path) -> bool:
     text = progress.read_text(encoding="utf-8") if progress.exists() else ""
     phases = re.findall(r"phase=([a-z_]+)", text)
     phase = phases[-1] if phases else "world_boot"
-    if phase != "world_boot":
+    if phase not in {"preplay_setup", "preplay_scene", "preplay_enter", "world_boot"}:
         return False
     latest = max(path.stat().st_mtime for path in (progress, readiness) if path.exists())
     quiet = time.time() - latest
     if quiet < 120:
         return True
-    detail = {"result": "FAIL", "reason": "Native world_boot heartbeat did not advance for 120 wall-clock seconds",
+    detail = {"result": "FAIL", "reason": "Native pre-Play/world startup heartbeat did not advance for 120 wall-clock seconds",
               "phase": phase, "secondsWithoutProgress": quiet,
               "lastReadiness": readiness.read_text(encoding="utf-8")[-4000:] if readiness.exists() else "unavailable",
               "progress": text[-4000:]}
@@ -160,7 +227,7 @@ def check_native_startup_progress(folder: Path) -> bool:
     except (OSError, subprocess.TimeoutExpired) as error:
         detail["diagnosticError"] = str(error)
     save(folder / "startup-watchdog.json", detail)
-    raise TimeoutError("tactical: native world_boot stalled for 120 seconds; see startup-watchdog.json")
+    raise TimeoutError("tactical: native pre-Play/world startup stalled for 120 seconds; see startup-watchdog.json")
 
 
 def run_gate(gate: str, args: argparse.Namespace, project: Path, evidence: Path) -> dict:
@@ -168,11 +235,13 @@ def run_gate(gate: str, args: argparse.Namespace, project: Path, evidence: Path)
     folder = evidence / gate
     folder.mkdir()
     env = os.environ.copy()
+    (folder / "tmp").mkdir()
+    env.update(TMPDIR=str(folder / "tmp"), TMP=str(folder / "tmp"), TEMP=str(folder / "tmp"))
     env["AARIS_TACTICAL_QA_COMMIT"] = args.revision
     env["AARIS_TACTICAL_QA_DIR"] = str(folder)
     env["AARIS_TACTICAL_SHADER_QA_DIR"] = str(folder)
     env["AARIS_TACTICAL_QA_SAMPLE_SECONDS"] = str(args.sample_seconds)
-    env["AARIS_TACTICAL_QA_RENDERING"] = args.graphics_mode if gate == "tactical" else "rendered"
+    env["AARIS_TACTICAL_QA_RENDERING"] = "isolated" if gate == "presentation" else args.graphics_mode if gate == "tactical" else "rendered"
     cache = project / "Library" / "AarisNativeHostCache"
     for name in ("mesa-shader-cache", "xdg-cache", "gi-cache"):
         (cache / name).mkdir(parents=True, exist_ok=True)
@@ -191,7 +260,7 @@ def run_gate(gate: str, args: argparse.Namespace, project: Path, evidence: Path)
         process = subprocess.Popen(command, env=env, stdout=output, stderr=subprocess.STDOUT,
                                    start_new_session=True)
         try:
-            watch_startup = gate == "tactical"
+            watch_startup = gate in {"tactical", "presentation"}
             while True:
                 try:
                     code = process.wait(timeout=30)
@@ -223,7 +292,7 @@ def main() -> int:
     parser.add_argument("--editor", type=Path, default=DEFAULT_EDITOR)
     parser.add_argument("--gates", nargs="+", choices=tuple(GATES), default=list(GATES))
     parser.add_argument("--sample-seconds", type=float, default=45.0)
-    parser.add_argument("--graphics-mode", choices=("rendered", "headless"), default="rendered",
+    parser.add_argument("--graphics-mode", choices=("rendered", "headless"), default="headless",
                         help="Headless runs genuine native simulation but explicitly excludes rendered UI/GPU evidence")
     parser.add_argument("--timeout", type=int, default=1200)
     args = parser.parse_args()
@@ -251,16 +320,13 @@ def main() -> int:
     summary = {"result": "RUNNING", "sourceCommit": args.revision, "unity": UNITY_VERSION,
                "project": str(project), "cpuCount": os.cpu_count(), "gates": [],
                "androidPlayerBuilt": False, "androidDeviceTested": False}
-    summary["graphicsMode"] = args.graphics_mode
+    summary["tacticalGraphicsMode"] = args.graphics_mode
+    summary["presentationGraphicsMode"] = "isolated" if "presentation" in args.gates else "not requested"
     summary["temporaryCacheRoot"] = str(project / "Library" / "AarisNativeHostCache")
     code = 1
     try:
         for gate in args.gates:
             summary["gates"].append(run_gate(gate, args, project, evidence))
-        after = native_sources(project)
-        summary["candidateSourceUnchanged"] = before == after
-        if before != after:
-            raise RuntimeError("Native test changed candidate source/settings; evidence cannot certify the supplied revision")
         summary["result"] = "PASS"
         code = 0
     except Exception as error:
@@ -268,6 +334,19 @@ def main() -> int:
         summary["error"] = f"{type(error).__name__}: {error}"
         print(summary["error"], flush=True)
     finally:
+        try:
+            after = native_sources(project)
+            save(evidence / "source-after.json", after)
+            summary["candidateSourceUnchanged"] = before == after
+            if before != after:
+                summary["changedCandidateSources"] = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
+                summary["result"] = "FAIL"
+                summary["error"] = summary.get("error", "") + " Native source/settings/data changed during execution."
+                code = 1
+        except Exception as hash_error:
+            summary["result"] = "FAIL"
+            summary["error"] = summary.get("error", "") + " Candidate hash check failed: " + str(hash_error)
+            code = 1
         save(evidence / "summary.json", summary)
     print("AARIS_TACTICAL_NATIVE_RESULT=" + summary["result"], flush=True)
     return code

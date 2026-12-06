@@ -14,6 +14,7 @@ namespace Aaris.MapReview.Editor
             public Vector3 gunPosition, ammoPosition, medkitPosition;
             public float seconds;
             public int ammunitionReceived, medkitsReceived;
+            public bool actualRuntimeHome;
         }
 
         private static AarisWeaponLootWorld compoundWorld;
@@ -83,7 +84,9 @@ namespace Aaris.MapReview.Editor
             compoundHomes = new[] {
                 SelectCompoundHome("ClockTowerTown_a_frame_cabin_02", "_a_frame_cabin_", false),
                 SelectCompoundHome("ClockTowerTown_detached_two_storey_house_05", "_detached_two_storey_house_", true),
-                SelectCompoundHome("SouthernAirfield_warehouse_loading_dock_02", "_warehouse_loading_dock_", true)
+                SelectCompoundHome("SouthernAirfield_warehouse_loading_dock_02", "_warehouse_loading_dock_", true),
+                SelectCompoundHome("ValleySettlement_OpenDetached_Random_03", "_OpenDetached_Random_", false),
+                SelectActualRuntimeHome()
             };
             compoundSample = 0;
             phase = 17;
@@ -93,7 +96,8 @@ namespace Aaris.MapReview.Editor
         private static void BeginCompoundSample()
         {
             var home = compoundHomes[compoundSample];
-            compoundEvidence = new CompoundEvidence { origin = home.Origin, tier = home.IsPremium ? "premium" : "basic" };
+            compoundEvidence = new CompoundEvidence { origin = home.Origin, tier = home.IsPremium ? "premium" : "basic",
+                actualRuntimeHome = home.IsRuntime };
             compoundAmmo = CompoundSite(home.SecondIndex, "Ammo");
             compoundMedkit = CompoundSite(home.ThirdIndex, "Medkit");
             compoundStarted = compoundStepStarted = Time.time;
@@ -101,7 +105,7 @@ namespace Aaris.MapReview.Editor
             // Relocation is a disclosed QA fixture. Streaming, floor resolution,
             // LOS checks, automatic medical collection and manual gun pickup
             // remain the unchanged production paths.
-            object[] ground = { home.Center.x + 14f, home.Center.z, 0f };
+            object[] ground = { home.Center.x + 14f, home.Center.z, 0f, 2f };
             Require((bool)Call(director, "TryGetGround", ground), "COMPOUND_APPROACH_HAS_NO_TERRAIN_" + home.Origin);
             PlacePlayer(new Vector3(home.Center.x + 14f, (float)ground[2] + .2f, home.Center.z));
             // Delay only automatic medical collection while the gun is tested,
@@ -218,12 +222,13 @@ namespace Aaris.MapReview.Editor
                 compoundEvidence.medkitsReceived = (int)Read(tactical, "medkits") - compoundMedkitsBefore;
                 Check(compoundEvidence.medkitsReceived > 0,
                     "Actual streamed compound medkit transfers through normal automatic collection", home.Origin);
+                VerifyConsumedRuntimeDuplicate(home);
                 compoundEvidence.seconds = Time.time - compoundStarted;
                 report.physicalCompoundSamples.Add(compoundEvidence);
                 if (++compoundSample < compoundHomes.Length) { BeginCompoundSample(); return; }
-                Check(report.physicalCompoundSamples.Count == 3,
-                    "Three representative physical homes completed gun, ammunition and healing pickups",
-                    "basic cabin, premium two-storey anchor, warehouse; not a 52-home physical survey");
+                Check(report.physicalCompoundSamples.Count == 5,
+                    "Five representative physical locations completed gun, ammunition and healing pickups",
+                    "basic cabin, premium anchor, warehouse, newly covered OpenDetached, actual successful expansion; not every home physically surveyed");
                 PlacePlayer(movementOrigin + new Vector3(-10f, .08f, 0f));
                 BeginBufferedActionCancellation();
             }

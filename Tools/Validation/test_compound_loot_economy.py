@@ -5,6 +5,8 @@ The independent origin allow-list records the reviewed 2 km map design. Native
 AarisTacticalSystemsAcceptanceQA executes IsPremiumHome itself and its input edge cases.
 """
 from collections import Counter, defaultdict
+import hashlib
+import importlib.util
 import json
 import math
 from pathlib import Path
@@ -17,6 +19,12 @@ PLAN = (SCRIPTS / "AarisCompoundLootPlan.cs").read_text()
 MEDICAL = (SCRIPTS / "AarisOfflineTacticalHUD.cs").read_text()
 DOCUMENT = json.loads((ROOT / "Assets/Resources/AarisWeapons/loot_candidates.json").read_text())
 CATALOG = json.loads((ROOT / "Assets/Resources/AarisWeapons/weapon_catalog.json").read_text())
+MANIFEST = json.loads((ROOT / "Assets/AarisWorld/Generated/BattleRoyaleHomes/AuthoringManifest.json").read_text())
+EXPANSION = json.loads((ROOT / "Assets/Resources/AarisExpansion/WorldExpansionPlan.json").read_text())
+_SPEC = importlib.util.spec_from_file_location("aaris_home_loot_validation",
+    ROOT / "Tools/Weapons/authored_home_loot.py")
+HOME_TOOLS = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(HOME_TOOLS)
 POLICY = PLAN.split("internal static bool IsPremiumHome(", 1)[1].split(
     "internal void ApplyWeapons(", 1)[0]
 TOKENS = re.findall(r'origin\.IndexOf\("(_[^"\n]+_)"', POLICY)
@@ -50,17 +58,22 @@ def authored_homes():
 
 
 class CompoundLootEconomy(unittest.TestCase):
-    def test_all_52_homes_have_distinct_primary_ammo_medical_slots(self):
+    @classmethod
+    def setUpClass(cls):
+        cls.current_slots = HOME_TOOLS.current_home_slots(ROOT)
+
+    def test_all_88_locations_have_distinct_primary_ammo_medical_slots(self):
         self.assertEqual((DOCUMENT["schema"], DOCUMENT["sizeMetres"]), (1, 2000))
         homes = authored_homes()
-        self.assertEqual(len(homes), 52)
-        self.assertEqual(Counter(len(slots) for slots in homes.values()), {3: 52})
+        self.assertEqual(len(homes), 88)
+        self.assertEqual(Counter(len(slots) for slots in homes.values()), {3: 88})
         all_indices = set()
         for origin, slots in homes.items():
             with self.subTest(origin=origin):
                 self.assertTrue(origin)
                 self.assertEqual(len({index for index, _ in slots}), 3)
                 self.assertEqual(len({(c["x"], c["z"]) for _, c in slots}), 3)
+                self.assertEqual({c["slot"] for _, c in slots}, {0, 1, 2})
                 self.assertFalse(all_indices.intersection(index for index, _ in slots))
                 all_indices.update(index for index, _ in slots)
                 for _, candidate in slots:
@@ -94,7 +107,7 @@ class CompoundLootEconomy(unittest.TestCase):
                     any(token.casefold() in lower for token in TOKENS[1:])):
                 observed.add(origin)
         self.assertEqual(observed, PREMIUM_ORIGINS)
-        self.assertEqual((len(observed), len(homes) - len(observed)), (16, 36))
+        self.assertEqual((len(observed), len(homes) - len(observed)), (16, 72))
 
     def test_every_multi_home_poi_keeps_a_premium_anchor_and_basic_home(self):
         regions = defaultdict(list)
@@ -135,6 +148,60 @@ class CompoundLootEconomy(unittest.TestCase):
                 self.assertGreater(weapon["magazineSize"], 0)
                 self.assertGreater(weapon["reserveAmmo"], 0)
         self.assertNotIn('"Pistol"', selection)
+
+    def test_every_current_residential_collider_has_a_survival_pack(self):
+        # The helper independently checks actual persistent collider identity,
+        # mesh GUID, transform, serialized entry route and staged visual root.
+        declared = {home["name"] for home in MANIFEST["houses"]}
+        self.assertEqual((MANIFEST["residentialRoots"], len(declared)), (83, 83))
+        self.assertEqual(set(self.current_slots), declared)
+        landmarks = {"FreightDistrict_warehouse_loading_dock_02",
+                     "FreightDistrict_warehouse_loading_dock_03", "OldVillage_HanokVillage_01",
+                     "SoutheastLighthouse_lighthouse_01", "SouthernAirfield_warehouse_loading_dock_02"}
+        self.assertEqual(set(authored_homes()), declared | landmarks)
+
+    def test_new_36_packs_follow_current_transformed_open_entries(self):
+        candidates = DOCUMENT["candidates"]
+        self.assertEqual(len(candidates), 1685)
+        original = candidates[:1577]
+        self.assertEqual(hashlib.sha256(json.dumps(original, sort_keys=True,
+                         separators=(",", ":")).encode()).hexdigest(),
+                         "9f90a7499c8238b8fe1e6e55cbd99a5baa1e1d6267e5fbcb643ac4e370e387b9")
+        added = candidates[1577:]
+        self.assertEqual(len({point["origin"] for point in added}), 36)
+        for point in added:
+            expected = self.current_slots[point["origin"]][point["slot"]]
+            with self.subTest(origin=point["origin"], slot=point["slot"]):
+                self.assertEqual([point[axis] for axis in ("x", "y", "z")],
+                                 [round(value, 4) for value in expected])
+                self.assertNotIn(point["origin"], PREMIUM_ORIGINS)
+
+    def test_entry_pack_handles_rotation_and_rejects_invalid_routes(self):
+        straight = HOME_TOOLS.entry_pack([(0, 0, 0), (0, 0, 1), (0, 0, 2)])
+        self.assertEqual(straight, ((0, 0, 2), (.82, 0, 2.25), (-.82, 0, 2.55)))
+        rotated = HOME_TOOLS.entry_pack([(0, 0, 0), (1, 0, 0), (2, 0, 0)])
+        self.assertEqual(rotated, ((2, 0, 0), (2.25, 0, -.82), (2.55, 0, .82)))
+        invalid = [[], [(0, 0, 0)] * 3,
+                   [(0, 0, 0), (0, 0, 1), (0, float("nan"), 2)],
+                   [(0, 0, 0), (0, 0, 1), (0, .2, 2)],
+                   [(956, 0, 0), (956, 0, 1), (956, 0, 2)]]
+        for points in invalid:
+            with self.subTest(points=points), self.assertRaises(ValueError):
+                HOME_TOOLS.entry_pack(points)
+
+    def test_runtime_capacity_matches_separate_actual_residential_plan(self):
+        residential = {site["name"] for site in EXPANSION["sites"]
+                       if site["prefabKey"] in {"cottage", "bungalow", "detached"}}
+        self.assertEqual(len(residential), 18)
+        self.assertFalse(residential.intersection(authored_homes()))
+        self.assertIn("public const int MaximumRuntimeHomes = 18;", PLAN)
+        catalog = (ROOT / "Assets/Resources/AarisExpansion/AarisExpansionCatalog.asset").read_text()
+        self.assertEqual(set(re.findall(r"^  - siteName: (.+)$", catalog, re.M)), residential)
+        source = (SCRIPTS / "AarisSettlementExpansion.cs").read_text()
+        self.assertLess(source.index("placed.Add(instance);"), source.index("RegisterPlacedHomeLoot(instance);"))
+        self.assertIn("!placed.Contains(instance)", source)
+        self.assertIn("runtimeLootReceipts.Close();", source)
+        self.assertNotIn("static AarisCompoundLootReceipts", source)
 
 
 if __name__ == "__main__":

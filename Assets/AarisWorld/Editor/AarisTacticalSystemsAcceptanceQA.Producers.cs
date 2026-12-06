@@ -195,7 +195,7 @@ namespace Aaris.MapReview.Editor
                     "Ordinary rival capsule movement reaches awareness through real grounded contact",
                     "frames=" + producerFrames + " metres=" + Vector3.Distance(supplyRival.transform.position, producerRivalStart));
                 CleanupSoundProducerIntegration();
-                BeginCompoundPickupSamples();
+                BeginMedicalPoolAdmission();
             }
         }
 

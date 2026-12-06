@@ -39,14 +39,17 @@ namespace Aaris.MapReview.Editor
                 Require(AarisTacticalAwareness.PublishSound((AarisTacticalSoundKind)(i % 3),
                     here + new Vector3(i % 7 - 3f, 0f, 8f), SyntheticSoundSource - i), "AUDIBLE_EVENT_REJECTED");
             Check(AarisTacticalAwareness.LiveSoundCount == 24, "Sound ring stays bounded after forty distinct events");
-            for (int i = 0; i < 128; i++)
-                AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire, here + Vector3.forward * 20f, SyntheticSoundSource - 1000 - i);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 10000; i++)
-                AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire, here + Vector3.forward * 20f, SyntheticSoundSource - 2000 - i);
-            report.soundPublishGcTotalBytes = GC.GetAllocatedBytesForCurrentThread() - before;
-            Check(report.soundPublishGcTotalBytes == 0, "Warmed production sound publication allocates zero managed bytes",
-                "10000 calls; caller and report formatting are outside the measured interval");
+            if (!PresentationOnly)
+            {
+                for (int i = 0; i < 128; i++)
+                    AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire, here + Vector3.forward * 20f, SyntheticSoundSource - 1000 - i);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 10000; i++)
+                    AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire, here + Vector3.forward * 20f, SyntheticSoundSource - 2000 - i);
+                report.soundPublishGcTotalBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                Check(report.soundPublishGcTotalBytes == 0, "Warmed production sound publication allocates zero managed bytes",
+                    "10000 calls; caller and report formatting are outside the measured interval");
+            }
             damageActor = new GameObject("QA actual damage attacker");
             damageActor.transform.position = here + Vector3.right * 10f;
             health.DamageReceived += ObserveNotice;
@@ -110,6 +113,7 @@ namespace Aaris.MapReview.Editor
             Check(AarisTacticalAwareness.LiveSoundCount == 0 && AarisTacticalAwareness.ActiveDamageArcs == 0 &&
                 AarisTacticalAwareness.VisibleSoundCount == 0, "Explicit awareness reset clears queue, arcs and pooled glyphs");
             health.RestoreHealth(health.MaximumHealth);
+            if (PresentationOnly) { BeginPresentationSupply(); return; }
             phaseStarted = Time.time;
             phase = 6;
         }
@@ -172,8 +176,11 @@ namespace Aaris.MapReview.Editor
             Require(world != null, "LOOT_WORLD_MISSING");
             AarisCompoundLootPlan plan = world.CompoundPlan;
             Require(plan != null, "COMPOUND_PLAN_MISSING");
-            Check(plan.HomeCount == 52 && plan.PremiumHomeCount == 16,
-                "Actual authored economy has 16 premium anchors and 36 basic survival homes");
+            VerifyEveryAuthoredResidentialHome(plan);
+            VerifyRuntimeCompoundReceipts(world);
+            Check(plan.AuthoredHomeCount == 88 && plan.PremiumHomeCount == 16 &&
+                plan.HomeCount == 88 + world.RuntimeCompoundCount,
+                "Actual authored economy has 16 premium anchors, 72 static basic packs and ready expansion packs");
             VerifyCompoundTierBoundaries();
             var choices = (AarisWeaponSpec[])Read(world, "choices");
             for (int i = 0; i < plan.HomeCount; i++)
@@ -207,12 +214,13 @@ namespace Aaris.MapReview.Editor
                 }
                 Require(ammo && medical && (!home.IsPremium || premiumArmor), "INCOMPLETE_COMPOUND_SURVIVAL_PACK_" + home.Origin);
             }
-            Check(true, "All 52 actual homes contain planned ammunition and healing; premium homes add armor");
+            Check(true, "Every registered static and placed-home pack contains ammunition and healing; premium anchors add armor");
         }
 
         private static void Warmup()
         {
             if (Time.time - phaseStarted < 3f) return;
+            BeginMeasuredMatchContext();
             mainRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread", 4);
             gcRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame", 4);
             // Per-invocation samples avoid smuggling cadence-idle zero frames
@@ -242,13 +250,18 @@ namespace Aaris.MapReview.Editor
             if (director.PacingTickCount != inspectedPacingTick)
             {
                 inspectedPacingTick = director.PacingTickCount;
-                int pressure = 0;
+                int pressure = 0, living = 0;
                 for (int i = 0; i < measuredStrategicKinds.Length; i++)
-                    if (measuredStrategicKinds[i] == 1 && measuredStrategicUntil[i] > Time.time &&
-                        rivalHealth[i] != null && !rivalHealth[i].IsDead) pressure++;
+                {
+                    if (rivalHealth[i] == null || rivalHealth[i].IsDead) continue;
+                    living++;
+                    if (measuredStrategicKinds[i] == 1 && measuredStrategicUntil[i] > Time.time) pressure++;
+                }
+                Require(living == 100, "NATIVE_STRESS_WINDOW_LOST_A_LIVING_RIVAL");
                 peakPressureReservations = Mathf.Max(peakPressureReservations, pressure);
                 Require(pressure <= 3, "SUSTAINED_DIRECTOR_PRESSURE_RESERVATION_CAP_EXCEEDED");
             }
+            Require(report.measuredDeaths == 0, "NATIVE_STRESS_WINDOW_OBSERVED_A_RIVAL_FATALITY");
             if (Time.time >= nextSound)
             {
                 nextSound = Time.time + .2f;
@@ -276,6 +289,9 @@ namespace Aaris.MapReview.Editor
             report.actualPacingTicks = director.PacingTickCount - nativeTicksAtStart;
             report.actualSoundTicks = report.soundTickMs.samples;
             report.aliveAtSampleEnd = (int)Read(director, "activeRivals");
+            EndMeasuredMatchContext();
+            Check(report.measuredDeaths == 0 && report.aliveAtSampleStart == 100 && report.aliveAtSampleEnd == 100,
+                "All 100 genuinely spawned logical rivals remain alive throughout the controlled native stress window");
             report.strategicOrders = director.StrategicOrderCount;
             report.peakPressureReservations = peakPressureReservations;
             Check(peakPressureReservations <= 3, "Live player-pressure reservations stay capped across native pacing turns",
@@ -298,6 +314,9 @@ namespace Aaris.MapReview.Editor
                 "Distant actors actually move while strategic orders are issued", "movingRivals=" + moved);
             WriteSamples();
             DisposeRecorders();
+            RestoreNativeStressPopulation();
+            Check(report.stressRivalHealthRestored == 100,
+                "Original current and maximum health restored on every stress-fixture rival");
             // Start from the same public reset used for a fresh event; a slow
             // test host may legitimately reach the automatic first deadline
             // during profiling. Reset is tested, rather than assuming its clock.
@@ -311,6 +330,7 @@ namespace Aaris.MapReview.Editor
             float dx = landing.x - center.x, dz = landing.z - center.z;
             Check(dx * dx + dz * dz < director.SafeZoneRadius * director.SafeZoneRadius,
                 "Supply landing point lies inside the current safe circle");
+            BeginSupplyAudioObservation();
             phaseStarted = Time.time;
             previousDropHeight = float.PositiveInfinity;
             descentFrames = 0; descentTravel = 0f;
@@ -320,6 +340,7 @@ namespace Aaris.MapReview.Editor
         private static void SupplyFlight()
         {
             Require(Time.time - phaseStarted < 45f, "SUPPLY_DESCENT_TIMEOUT");
+            ObserveSupplyAudio();
             if (supply.Phase == AarisTacticalAirdrop.AirdropPhase.Descending)
             {
                 float y = supply.CratePosition.y;
@@ -337,7 +358,7 @@ namespace Aaris.MapReview.Editor
             Check(descentFrames >= 30 && descentTravel > 100f &&
                 (supply.CratePosition - supply.LandingPosition).sqrMagnitude < .01f && supply.HasLoot,
                 "Supply descends through real frames and lands precisely with loot");
-            Check((bool)Read(supply, "flybySoundPlayed"), "Aircraft flyover sound dispatch occurred during the pass");
+            VerifySupplyAudioObservation();
             GameObject smoke = (GameObject)Read(supply, "smoke");
             Check(smoke.activeInHierarchy && smoke.GetComponentsInChildren<Renderer>().Length == 1 &&
                 supply.GetComponentsInChildren<ParticleSystem>(true).Length == 0 &&
@@ -576,6 +597,7 @@ namespace Aaris.MapReview.Editor
                 tacticalActionStep = 2;
                 return;
             }
+            if (PresentationBeforeGlooRelease()) return;
             gloo.ReleaseAndDeploy();
             Check(!gloo.Aiming && gloo.Count == wallsBeforeDeployment - 1, "Valid release places one wall in the accepting frame");
             motor.ToggleAutoSprint();
@@ -585,6 +607,7 @@ namespace Aaris.MapReview.Editor
             motor.CancelAutoSprint();
             gloo.ResetForNewMatch();
             Check(!gloo.Aiming && !trajectory.Visible, "Tactical preview reset is idempotent");
+            PresentationAfterGlooDeployment();
             phaseStarted = Time.unscaledTime;
             phase = 13;
         }

@@ -165,7 +165,8 @@ namespace Aaris.MapReview
         // The four persistent terrain tiles do not change on ordinary loot polls.
         // Cache the native active-terrain array; refresh if the world was not ready.
         private Terrain[] cachedTerrains;
-        // Match candidates and their grid are immutable after Initialize.
+        // Authored/tree slots are immutable after Initialize. At most eighteen
+        // successful expansion receipts fill their reserved tail exactly once.
         // Do not rebuild/sort this list during every one of the stream frames
         // while the player stays inside the same 64m cell search rectangle.
         private bool nearbyCandidateCellsCached;
@@ -174,6 +175,12 @@ namespace Aaris.MapReview
         private AarisWeaponSpec[] choices;
         public AarisCompoundLootPlan CompoundPlan { get; private set; }
         public bool CompoundPlanUnavailable { get; private set; }
+        private int authoredCandidateCount;
+        private AarisSettlementExpansion runtimeCompoundSource;
+        public int RuntimeCompoundCapacity => AarisCompoundLootPlan.MaximumRuntimeHomes;
+        public int RuntimeCompoundCount => CompoundPlan != null ? CompoundPlan.RuntimeHomeCount : 0;
+        public int RuntimeCompoundPendingCount => runtimeCompoundSource != null ? runtimeCompoundSource.RuntimeLootPendingCount : 0;
+        public int RuntimeCompoundGeneration => gameObject.scene.handle;
         private bool[] consumed;
         // Only nonnegative authored/tree slots own an indexed visual. Player drops
         // keep their separate record and an externally destroyed visual compares null.
@@ -239,6 +246,8 @@ namespace Aaris.MapReview
             var inventory = motor.GetComponent<AarisWeaponInventory>();
             if (inventory == null) inventory = motor.gameObject.AddComponent<AarisWeaponInventory>();
             var root = new GameObject("Aaris Match Weapon Loot (offline, streamed)");
+            if (root.scene != motor.gameObject.scene)
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root, motor.gameObject.scene);
             var world = root.AddComponent<AarisWeaponLootWorld>();
             world.player = motor.transform;
             world.playerMotor = motor;
@@ -487,7 +496,14 @@ namespace Aaris.MapReview
 
         private void CompleteInitialization(List<AarisLootCandidate> allCandidates)
         {
-            candidates = allCandidates.ToArray();
+            authoredCandidateCount = allCandidates.Count;
+            candidates = new AarisLootCandidate[authoredCandidateCount +
+                AarisCompoundLootPlan.MaximumRuntimeHomes * 3];
+            allCandidates.CopyTo(candidates, 0);
+            // Reserve the small mutable tail once. No resize or new candidate
+            // object is needed when a later settlement finishes safe placement.
+            for (int i = authoredCandidateCount; i < candidates.Length; i++)
+                candidates[i] = new AarisLootCandidate();
             consumed = new bool[candidates.Length];
             candidateVisuals = new AarisWeaponPickup[candidates.Length];
             nextCandidateProbeAt = new float[candidates.Length];
@@ -499,7 +515,7 @@ namespace Aaris.MapReview
             var indoorHomesCovered = new HashSet<string>(StringComparer.Ordinal);
             var fallbackSlotByHome = new Dictionary<string, int>(StringComparer.Ordinal);
             int selected = 0;
-            for (int i = 0; i < candidates.Length; i++)
+            for (int i = 0; i < authoredCandidateCount; i++)
             {
                 var c = candidates[i];
                 // Apply the probability to ALL sectors. An early cap on
@@ -552,6 +568,8 @@ namespace Aaris.MapReview
             selected = 0;
             for (int i = 0; i < choices.Length; i++) if (choices[i] != null) selected++;
             IndexPlannedCandidates();
+            runtimeCompoundSource = FindFirstObjectByType<AarisSettlementExpansion>();
+            if (runtimeCompoundSource != null) runtimeCompoundSource.FlushRuntimeLoot(this);
             Debug.Log("Aaris: match seed " + matchSeed + ", planned " + selected +
                 " offline pickups; covered indoor homes " + indoorHomesCovered.Count +
                 "/" + fallbackSlotByHome.Count + " (added " + guaranteedHomes +
@@ -581,6 +599,57 @@ namespace Aaris.MapReview
                 }
                 cell.Add(i);
             }
+        }
+
+        internal bool TryRegisterRuntimeCompound(AarisSettlementExpansion source, int receiptIndex)
+        {
+            if (source == null || source.gameObject.scene.handle != gameObject.scene.handle ||
+                candidates == null || CompoundPlan == null ||
+                !source.TryGetRuntimeLootReceipt(receiptIndex, out AarisCompoundLootReceipt receipt) ||
+                receipt.Generation != gameObject.scene.handle) return false;
+            runtimeCompoundSource = source;
+            if (CompoundPlan.TryFindHome(receipt.Origin, out int existing))
+                return CompoundPlan.GetHome(existing).IsRuntime; // Never restock an accepted/consumed pack.
+            int first = authoredCandidateCount + CompoundPlan.RuntimeHomeCount * 3;
+            if (first < 0 || first + 2 >= candidates.Length) return false;
+            AarisWeaponSpec primary = AarisCompoundLootPlan.SelectPrimary(default, ref rng);
+            if (primary == null || !CompoundPlan.TryAppendRuntimeHome(receipt,
+                first, first + 1, first + 2, out _)) return false;
+            FillRuntimeCandidate(candidates[first], receipt.Origin, 0, receipt.Primary);
+            FillRuntimeCandidate(candidates[first + 1], receipt.Origin, 1, receipt.Ammo);
+            FillRuntimeCandidate(candidates[first + 2], receipt.Origin, 2, receipt.Medical);
+            choices[first] = primary;
+            // Only this newly ready primary enters the weapon grid. Pending,
+            // skipped or rejected house positions were never indexed at all.
+            long key = CandidateCellKey(CandidateCell(receipt.Primary.x), CandidateCell(receipt.Primary.z));
+            if (!candidateCells.TryGetValue(key, out List<int> cell))
+            {
+                cell = new List<int>(8);
+                candidateCells.Add(key, cell);
+            }
+            cell.Add(first);
+            nearbyCandidateCellsCached = false;
+            nextRefresh = 0f;
+            if (player != null && player.TryGetComponent<AarisOfflineTacticalHUD>(out var tactical))
+                tactical.NotifyRuntimeCompoundReady(this);
+            return true;
+        }
+
+        private static void FillRuntimeCandidate(AarisLootCandidate candidate, string origin,
+            int slot, Vector3 point)
+        {
+            candidate.kind = "indoor"; candidate.origin = origin; candidate.slot = slot;
+            candidate.x = point.x; candidate.y = point.y; candidate.z = point.z;
+        }
+
+        internal bool TryGetCompoundCandidatePosition(int index, out Vector3 position)
+        {
+            position = default;
+            if (candidates == null || index < 0 || index >= candidates.Length) return false;
+            AarisLootCandidate candidate = candidates[index];
+            if (candidate == null || candidate.kind != "indoor" || !WithinMap(candidate)) return false;
+            position = new Vector3(candidate.x, candidate.y, candidate.z);
+            return true;
         }
 
         // Sample the existing loot grid around the destination without touching
