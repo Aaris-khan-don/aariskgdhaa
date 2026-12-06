@@ -154,9 +154,29 @@ assert.equal(object("machine:"+machine).instance.setting("dispatch_pause"),"");
 const second="codespace-second",secondToken="4".repeat(64),secondTx="d".repeat(32);
 enqueue(machine,"cross_machine_running");
 assert.equal((await request(machine,newToken,"next")).body.job.id,"cross_machine_running");
+enqueue(machine,"lost_completion");
+assert.equal((await request(machine,newToken,"next")).body.job.id,"lost_completion");
+const oldSql=object("machine:"+machine).context.storage.sql;
+oldSql.exec("UPDATE commands SET started_at=unixepoch()-9000 WHERE id='lost_completion'");
 assert.equal((await prepare(second,secondToken,secondTx)).status,200);
 nonce=await probe(second,secondToken,secondTx);
-assert.equal((await transaction(second,secondToken,secondTx,"begin-cutover")).body.running_jobs,1);
+assert.equal((await transaction(second,secondToken,secondTx,"begin-cutover")).body.running_jobs,2);
+assert.equal((await transaction(second,secondToken,secondTx,"commit")).status,409);
+const drain=(await transaction(second,secondToken,secondTx,"status")).body;
+assert.deepEqual(drain.drain_source,{machine,generation:1,transaction_id:tx});
+const fence={transaction_id:secondTx,generation:1,operation:"inspect-offline-drain"};
+const inspect=(await request(machine,newToken,"control",fence)).body;
+assert.deepEqual(inspect.claims.map(c=>c.id),["lost_completion"]);
+const settle={...fence,operation:"settle-offline-drain",claims:inspect.claims,provider_state:"Shutdown"};
+for (const [token,body,code] of [[secondToken,settle,401],[newToken,{...settle,generation:2},409],
+    [newToken,{...settle,transaction_id:laterTx},409],[newToken,{...settle,claims:[]},409],
+    [newToken,{...settle,provider_state:"Available"},409]]) {
+  assert.equal((await request(machine,token,"control",body)).status,code);
+}
+assert.equal((await request(machine,newToken,"control",settle)).status,200);
+assert.equal((await request(machine,newToken,"control",settle)).status,409);
+const retired=oldSql.exec("SELECT status,exit_code,error FROM commands WHERE id='lost_completion'")[0];
+assert.deepEqual({...retired},{status:"failed",exit_code:null,error:"agent_lease_expired"});
 assert.equal((await transaction(second,secondToken,secondTx,"commit")).status,409);
 object("machine:"+machine).context.storage.sql.exec("UPDATE commands SET started_at=unixepoch()-1000 WHERE id='cross_machine_running'");
 assert.equal((await transaction(second,secondToken,secondTx,"status")).body.expired_running_jobs,1);

@@ -1022,6 +1022,60 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual([x.args[0] for x in self.c.remote_transaction.call_args_list], ["status", "resume"])
         self.assertTrue(self.c.op["agent_ready"])
 
+    def test_cd_recovers_previous_offline_claims_and_commits_same_transaction(self):
+        old_machine, old_id = "old-machine", "d" * 32
+        self.c.op.update(command="codespace", machine="selected-machine", commit_requested=True,
+                         hosting_user_id=7, hosting_profile="candidate-profile", broker_url=NEW)
+        self.c.credentials()
+        folder = control.private_dir(self.c.base / "operations" / old_id)
+        control.atomic_json(folder / "credentials.json", {"agent_token":"1"*64})
+        control.atomic_json(folder / "operation.json", {"machine":old_machine, "id":old_id, "broker_url":NEW,
+                            "committed":True, "hosting_user_id":7, "hosting_profile":"old-profile"})
+        self.c.config["active"] = {"machine":old_machine, "operation":old_id, "broker_url":NEW}
+        self.c.github_user = Mock(return_value={"id":7})
+        self.c.gh = Mock(return_value=(0,'HTTP/2.0 200 OK\n\n{"name":"old-machine","owner":{"id":7},"state":"Shutdown"}'))
+        claims = [{"id":"stale-1","started_at":1},{"id":"stale-2","started_at":2}]
+        self.c.request_json = Mock(side_effect=[
+            {"transaction_id":TXN, "machine":"selected-machine", "state":"draining", "selected":False,
+             "expired_running_jobs":2, "drain_source":{"machine":old_machine,"generation":1,"transaction_id":old_id}},
+            {"ok":True,"transaction_id":TXN,"generation":1,"claims":claims}, {"ok":True}])
+        self.c.remote_transaction = Mock(side_effect=[
+            {"state":"RECONCILE_REQUIRED","error":"JOB_COMPLETION_UNCONFIRMED"},
+            {"state":"RECONCILE_REQUIRED","abort_verified":False},
+            {"state":"DRAINING","drain_verified":True},{"state":"READY"}])
+        self.c.commit_agent()
+        self.assertTrue(self.c.op["agent_ready"])
+        self.assertEqual([x.args[0] for x in self.c.remote_transaction.call_args_list],
+                         ["status","inspect-abort","recheck-drain","resume"])
+        call = self.c.request_json.call_args_list[-1]
+        self.assertEqual(call.args[0], NEW+"/agent/old-machine/control")
+        self.assertEqual(call.kwargs["bearer"], "1"*64)
+        self.assertEqual(call.kwargs["data"], {"operation":"settle-offline-drain","claims":claims,
+                         "provider_state":"Shutdown","transaction_id":TXN,"generation":1})
+
+    def test_old_host_absence_requires_full_owner_inventory_and_original_repo_access(self):
+        self.c.op["hosting_user_id"] = 7
+        self.c.github_user = Mock(return_value={"id":7})
+        previous = {"id":TXN,"hosting_user_id":7,"hosting_profile":"old-profile"}
+        control.atomic_json(self.c.selection_path(TXN),{"machine":"old-machine","hosting_user_id":7,
+                            "machine_repository":control.CANONICAL})
+        for scopes, total, expected in [("repo,codespace",0,"Deleted"),("repo",0,"SCOPE"),
+                                       ("repo,codespace",1,"INVENTORY")]:
+            self.c.gh = Mock(side_effect=[(1,"HTTP/2.0 404 Not Found\n\n{}"),
+                                         (0,"HTTP/2.0 200 OK\nX-OAuth-Scopes: "+scopes+"\n\n{}")])
+            self.c.gh_json = Mock(side_effect=[{"full_name":control.CANONICAL},
+                                  [{"total_count":total,"codespaces":[]}]])
+            if expected=="Deleted":
+                self.assertEqual(self.c.offline_host_state("old-machine",previous),expected)
+            else:
+                with self.assertRaisesRegex(control.SetupError, expected):
+                    self.c.offline_host_state("old-machine",previous)
+        for state in ("Available","ShuttingDown","Unknown"):
+            info={"name":"old-machine","owner":{"id":7},"state":state}
+            self.c.gh=Mock(return_value=(0,"HTTP/2.0 200 OK\n\n"+json.dumps(info)))
+            with self.assertRaisesRegex(control.SetupError,"STILL_ACTIVE_OR_TRANSITIONING"):
+                self.c.offline_host_state("old-machine",previous)
+
     def test_abort_inspection_does_not_send_commit_abort_or_rollback(self):
         self.c.op["machine"] = "exact-machine"
         calls = []

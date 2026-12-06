@@ -444,6 +444,26 @@ export class TurboMachine {
       let data;
       try {data=await boundedJSON(req);} catch (_) {return json({error:"invalid_control"},400);}
       if (!constantTimeEqual(this.setting("token_sha256"),presentedHash)) return json({error:"unauthorized"},401);
+      if (["inspect-offline-drain","settle-offline-drain"].includes(data.operation)) {
+        // Only the previous consumer's own current credential can settle its
+        // claims. The candidate credential cannot acknowledge another machine.
+        const pause=JSON.parse(this.setting("handoff_pause") || "null");
+        const generation=Number(this.setting("agent_generation") || 0);
+        if (!TX_RE.test(data.transaction_id || "") || !pause ||
+            pause.transaction_id!==data.transaction_id || pause.generation!==generation ||
+            data.generation!==generation) return json({error:"drain_fence_changed"},409);
+        const stale="status='running' AND (started_at IS NULL OR started_at+max_seconds+90<unixepoch())";
+        const claims=Array.from(sql.exec("SELECT id,started_at FROM commands WHERE "+stale+" ORDER BY id LIMIT 17"));
+        if (claims.length>16) return json({error:"too_many_claims"},409);
+        if (data.operation==="settle-offline-drain") {
+          if (!["Shutdown","Deleted"].includes(data.provider_state) ||
+              JSON.stringify(claims)!==JSON.stringify(data.claims)) return json({error:"claims_changed"},409);
+          for (const claim of claims) {
+            sql.exec("UPDATE commands SET status='failed',finished_at=unixepoch(),exit_code=NULL,error='agent_lease_expired' WHERE id=? AND "+stale,claim.id);
+          }
+        }
+        return json({ok:true,transaction_id:pause.transaction_id,generation,claims});
+      }
       if (!TX_RE.test(data.transaction_id || "") || !["drain","status","resume"].includes(data.operation))
         return json({error:"invalid_control"},400);
       const owner="external:"+data.transaction_id;
@@ -605,6 +625,11 @@ async function routeAgent(env, machine, operation, payload, credential) {
     const {active}=await state.json();
     result.selected=Boolean(active && active.machine===machine && active.transaction_id===result.transaction_id && active.generation===result.generation);
   }
+  if (operation==="transaction" && result.state==="draining" && result.previous_active &&
+      result.previous_active.machine!==machine) {
+    result.drain_source={machine:result.previous_active.machine,generation:result.previous_active.generation,
+      transaction_id:result.previous_active.transaction_id};
+  }
   delete result.ready_target;
   delete result.rollback_target;
   delete result.previous_active;
@@ -710,7 +735,7 @@ export default {
     }
     if (u.pathname === "/health" && request.method==="GET") {
       const operation = request.headers.get("x-aaris-op");
-      if (!operation) return json({service:"aaris-turbo",version:2,status:"ready",transaction_protocol:TRANSACTION_PROTOCOL,
+      if (!operation) return json({service:"aaris-turbo",version:2,status:"ready",transaction_protocol:TRANSACTION_PROTOCOL,offline_drain_protocol:1,
         deployment_operation:env.AARIS_DEPLOY_OPERATION || null,source_sha:env.AARIS_SOURCE_SHA || null});
       const machine = request.headers.get("x-aaris-machine");
       const credential = request.headers.get("x-aaris-token");
