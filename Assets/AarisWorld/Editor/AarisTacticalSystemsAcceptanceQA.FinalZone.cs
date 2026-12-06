@@ -35,6 +35,15 @@ namespace Aaris.MapReview.Editor
             public Vector3 origin, velocity, targetPositionAtLaunch, actualBlastOrigin;
         }
 
+        [Serializable] private sealed class FinalZoneWallProbe
+        {
+            public int site, pose, frame, inventory;
+            public bool deployment, canUse, aiming, nativeValid, centerSupported, footprintSupported, coverClear, insideCircle;
+            public string outcome;
+            public float yaw, pitch, centerHeight, supportSpread = -1f, openDistance;
+            public Vector3 observer, camera, cameraForward, proposed;
+        }
+
         [Serializable] private sealed class FinalZoneEvidence
         {
             public string result = "RUNNING", failure, sourceCommit, unity, graphicsAPI;
@@ -52,6 +61,11 @@ namespace Aaris.MapReview.Editor
                 "Setup, admission/warmup and measured combat are separate CPU-trace phases. CSV/JSON/profile serialization occurs after capture stops. " +
                 "This is not Android, IL2CPP, Adreno GPU, thermal or Android-only grenade-pool validation.";
             public Vector3 zoneCenter, observerPosition, vehiclePosition;
+            public Vector3 initialObserverPosition, zoneTerrainBoundsMin, zoneTerrainBoundsMax;
+            public float zoneTerrainHeight, zoneTerrainNormalY, oceanBoundsMinY, oceanBoundsMaxY;
+            public bool zoneTerrainObserved, oceanBoundsObserved;
+            public int wallObserverSitesTested;
+            public FinalZoneWallProbe[] wallSetupProbes;
             public Vector3 vehicleAuthoredPosition, vehicleLaneStart, vehicleLaneEnd, vehicleCaptureStart, vehicleCaptureEnd;
             public string vehicleAuthoredPlanId;
             public bool vehicleRequired, vehicleDriverReleased, vehicleBodyRestored, vehicleMotorRestored, vehicleWheelActuatorsRestored;
@@ -113,7 +127,7 @@ namespace Aaris.MapReview.Editor
         private static float[] finalStrategicUntil;
         private static bool[] finalGrenadeTargets;
         private static ProfilerRecorder finalMain, finalGc;
-        private static int finalStep, finalFrameCount, finalWarmupFrame, finalWallAttempt, finalLastLaunchFrame, finalEligibleFrame;
+        private static int finalStep, finalFrameCount, finalWarmupFrame, finalLastLaunchFrame, finalEligibleFrame;
         private static int finalSavedWallCount;
         private static float finalBegan, finalStepAt, finalMeasureAt, finalNextWallAttempt;
         private static float finalSavedClock, finalSavedHealthMaximum, finalSavedHealthCurrent, finalSavedWallDeadline;
@@ -121,6 +135,13 @@ namespace Aaris.MapReview.Editor
         private static Quaternion finalSavedObserverRotation;
         private static bool finalObserverSaved, finalClockSaved, finalSubscriptions, finalCapturing, finalStopped;
         private static double finalDeadline;
+        private const int FinalWallObserverSites = 17, FinalWallPosesPerSite = 48;
+        private static readonly List<FinalZoneWallProbe> finalWallProbes = new List<FinalZoneWallProbe>();
+        private static readonly float[] finalWallPairYaw = new float[2], finalWallPairPitch = new float[2];
+        private static readonly Vector3[] finalWallPairPoints = new Vector3[2];
+        private static int finalWallSite, finalWallPose, finalWallPairCount, finalWallAimFrame;
+        private static bool finalWallSiteReady, finalWallAimPending;
+        private static float finalWallFootprintRadius, finalWallMinimumPairDistance, finalWallAimYaw, finalWallAimPitch;
 
         private static void ResetFinalZoneObservation()
         {
@@ -202,7 +223,20 @@ namespace Aaris.MapReview.Editor
             finalZone.throws = new FinalZoneThrow[FinalZoneGrenadeCount];
             for (int i = 0; i < finalZone.throws.Length; i++) finalZone.throws[i] = new FinalZoneThrow();
             finalZoneActorIds = new HashSet<int>(); finalZoneExistingWalls = new HashSet<int>();
-            finalZoneWalls.Clear();
+            finalZoneWalls.Clear(); finalWallProbes.Clear();
+            finalWallSite = -1; finalWallPose = finalWallPairCount = 0;
+            finalWallSiteReady = finalWallAimPending = false;
+            Type wallVisuals = typeof(AarisOfflineGlooWall).Assembly.GetType("Aaris.MapReview.AarisGlooWallVisuals");
+            Require(wallVisuals != null, "FINAL_ZONE_WALL_FOOTPRINT_API_MISSING");
+            Vector3 wallHalf = (Vector3)Read(wallVisuals, "CoverSize") * .5f;
+            Vector3 wallCenter = (Vector3)Read(wallVisuals, "CoverCenter");
+            finalWallFootprintRadius = new Vector2(Mathf.Abs(wallCenter.x) + wallHalf.x,
+                Mathf.Abs(wallCenter.z) + wallHalf.z).magnitude;
+            finalWallMinimumPairDistance = finalWallFootprintRadius * 2f + .2f;
+            finalZone.scope += " Gloo setup searches at most17 actor-clear observer sites within32m of the actual final center, " +
+                "using at most48 real aim poses per site. Two nonoverlapping, in-circle production-valid previews are required " +
+                "before either wall is created; both public releases revalidate. These bounded observer relocations and read-only " +
+                "support diagnostics occur before capture and do not change the zone, ground, inventory or placement rules.";
             foreach (var wall in Object.FindObjectsByType<AarisGlooWallHealth>(FindObjectsSortMode.None))
                 finalZoneExistingWalls.Add(wall.GetInstanceID());
             Type rivalType = rivals.GetValue(0).GetType();
@@ -266,6 +300,155 @@ namespace Aaris.MapReview.Editor
             return (bool)finalSpawnClear.Invoke(director, new object[] { result });
         }
 
+        private static void ObserveFinalZoneTerrain()
+        {
+            Vector3 center = finalZone.zoneCenter;
+            foreach (Terrain terrain in Terrain.activeTerrains)
+            {
+                if (terrain == null || terrain.terrainData == null) continue;
+                Vector3 origin = terrain.transform.position, size = terrain.terrainData.size;
+                if (center.x < origin.x || center.x > origin.x + size.x ||
+                    center.z < origin.z || center.z > origin.z + size.z) continue;
+                finalZone.zoneTerrainObserved = true;
+                finalZone.zoneTerrainBoundsMin = origin; finalZone.zoneTerrainBoundsMax = origin + size;
+                finalZone.zoneTerrainHeight = origin.y + terrain.SampleHeight(center);
+                finalZone.zoneTerrainNormalY = terrain.terrainData.GetInterpolatedNormal(
+                    (center.x - origin.x) / size.x, (center.z - origin.z) / size.z).y;
+                break;
+            }
+            GameObject ocean = GameObject.Find("Ocean_VisualOnly");
+            Renderer oceanRenderer = ocean != null ? ocean.GetComponent<Renderer>() : null;
+            if (oceanRenderer == null) return;
+            finalZone.oceanBoundsObserved = true;
+            finalZone.oceanBoundsMinY = oceanRenderer.bounds.min.y;
+            finalZone.oceanBoundsMaxY = oceanRenderer.bounds.max.y;
+        }
+
+        private static bool PrepareFinalZoneWalls()
+        {
+            if (Time.time < finalNextWallAttempt) return false;
+            if (!finalWallSiteReady)
+            {
+                Require(++finalWallSite < FinalWallObserverSites, "FINAL_ZONE_TWO_VALID_GLOO_PLACEMENTS_UNAVAILABLE");
+                // A walkable capsule point need not support a3.78m wall on a
+                // slope. Search only this real circle; no zone/terrain override.
+                Vector3 trial = finalZone.initialObserverPosition;
+                if (finalWallSite > 0)
+                {
+                    int index = finalWallSite - 1;
+                    float angle = (index % 8) * Mathf.PI / 4f;
+                    trial = finalZone.zoneCenter + new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle)) *
+                        (index < 8 ? 16f : 32f);
+                }
+                bool enabled = capsule.enabled; Vector3 observer;
+                // Exclude only the observer's own body while checking where it
+                // can stand; restore before any production wall validation.
+                capsule.enabled = false;
+                bool clear;
+                try { clear = FinalClearGround(trial, out observer); }
+                finally { capsule.enabled = enabled; }
+                finalZone.wallObserverSitesTested++;
+                if (!clear)
+                {
+                    finalWallProbes.Add(new FinalZoneWallProbe { site = finalWallSite, pose = -1, frame = Time.frameCount,
+                        inventory = gloo.Count, canUse = gloo.CanUse, observer = trial, outcome = "OBSERVER_STANDING_POINT_REJECTED" });
+                    return false;
+                }
+                PlacePlayer(observer); finalZone.observerPosition = observer;
+                finalWallPose = finalWallPairCount = 0;
+                finalWallSiteReady = true; finalWallAimPending = false;
+                return false;
+            }
+            bool deploying = finalWallPairCount == 2;
+            int slot = finalZoneWalls.Count;
+            Require(slot < 2 && gloo.Count >= 2 - slot, "FINAL_ZONE_TWO_CARRIED_GLOO_WALLS_REQUIRED");
+            if (!deploying && finalWallPose >= FinalWallPosesPerSite)
+            {
+                gloo.CancelAim(); finalWallSiteReady = false; return false;
+            }
+            if (!finalWallAimPending)
+            {
+                finalWallAimYaw = deploying ? finalWallPairYaw[slot] : (finalWallPose % 24) * 15f;
+                finalWallAimPitch = deploying ? finalWallPairPitch[slot] : (finalWallPose < 24 ? 22f : 42f);
+                Set(motor, "yaw", finalWallAimYaw); Set(motor, "pitch", finalWallAimPitch);
+                finalWallAimFrame = Time.frameCount; finalWallAimPending = true;
+                finalNextWallAttempt = Mathf.Max(Time.time + .05f, (float)Read(gloo, "nextDeployment"));
+                return false;
+            }
+            if (Time.frameCount < finalWallAimFrame + 3) return false;
+            // A discrete QA pose must not inherit a different camera spring
+            // history when replayed. Use the same collision-aware production
+            // camera placement, only before setup previews/releases.
+            Call(motor, "PlaceCamera", true);
+            gloo.BeginAim();
+            FinalZoneWallProbe probe = ObserveFinalZoneWallProbe(deploying);
+            finalWallProbes.Add(probe);
+            Require(probe.canUse && probe.aiming, "FINAL_ZONE_GLOO_INPUT_PRECONDITION_REJECTED");
+            if (!deploying)
+            {
+                bool separated = finalWallPairCount == 0 || FlatSquare(probe.proposed - finalWallPairPoints[0]) >=
+                    finalWallMinimumPairDistance * finalWallMinimumPairDistance;
+                if (probe.nativeValid && probe.insideCircle && separated)
+                {
+                    int pick = finalWallPairCount++;
+                    finalWallPairYaw[pick] = finalWallAimYaw; finalWallPairPitch[pick] = finalWallAimPitch;
+                    finalWallPairPoints[pick] = probe.proposed; probe.outcome = "PREFLIGHT_SELECTED";
+                }
+                else if (probe.nativeValid) probe.outcome = !probe.insideCircle ? "OUTSIDE_FINAL_CIRCLE" : "PAIR_FOOTPRINTS_TOO_CLOSE";
+                gloo.CancelAim(); finalWallPose++; finalWallAimPending = false;
+                // Invalid previews have no deployment cooldown. Do not spend
+                //0.65s waiting after every failed terrain/clearance candidate.
+                return false;
+            }
+            Require(probe.nativeValid && probe.insideCircle, "FINAL_ZONE_PREFLIGHT_GLOO_PLACEMENT_CHANGED_BEFORE_RELEASE");
+            int before = gloo.Count; gloo.ReleaseAndDeploy();
+            Require(gloo.Count == before - 1, "FINAL_ZONE_VALID_GLOO_RELEASE_REJECTED");
+            foreach (var wall in Object.FindObjectsByType<AarisGlooWallHealth>(FindObjectsSortMode.None))
+                if (finalZoneExistingWalls.Add(wall.GetInstanceID())) finalZoneWalls.Add(wall);
+            Require(finalZoneWalls.Count == slot + 1, "FINAL_ZONE_NATIVE_GLOO_CREATION_NOT_OBSERVED");
+            finalZone.wallsDeployed++; probe.outcome = "DEPLOYED";
+            finalWallAimPending = false; finalNextWallAttempt = Time.time + .65f;
+            return finalZoneWalls.Count == 2;
+        }
+
+        private static float FlatSquare(Vector3 value) => value.x * value.x + value.z * value.z;
+
+        private static FinalZoneWallProbe ObserveFinalZoneWallProbe(bool deployment)
+        {
+            var probe = new FinalZoneWallProbe { site = finalWallSite, pose = finalWallPose, frame = Time.frameCount,
+                deployment = deployment, inventory = gloo.Count, canUse = gloo.CanUse, aiming = gloo.Aiming,
+                nativeValid = gloo.PlacementValid, yaw = finalWallAimYaw, pitch = finalWallAimPitch,
+                observer = motor.transform.position, camera = motor.AimCamera.transform.position,
+                cameraForward = motor.AimCamera.transform.forward, proposed = gloo.PlacementPoint };
+            float radius = director.SafeZoneRadius - finalWallFootprintRadius;
+            probe.insideCircle = FlatSquare(probe.proposed - director.SafeZoneCenter) <= radius * radius;
+            if (!probe.canUse || !probe.aiming)
+            { probe.outcome = !probe.canUse ? "CAN_USE_REJECTED" : "AIM_NOT_STARTED"; return probe; }
+            // Setup-only read-only calls to the actual predicates identify the
+            // rejected precondition; they never assign placementValid or alter
+            // support limits, inventory, colliders, layer masks or ground.
+            var support = new object[] { probe.proposed, probe.observer.y, 0f };
+            probe.centerSupported = (bool)Call(gloo, "TryFindSupport", support);
+            if (probe.centerSupported)
+            {
+                probe.centerHeight = (float)support[2];
+                var footprint = new object[] { probe.observer.y, probe.centerHeight, 0f, 0f };
+                probe.footprintSupported = (bool)Call(gloo, "TryFindFootprintSupport", footprint);
+                probe.supportSpread = (float)footprint[3] - (float)footprint[2];
+                if (probe.footprintSupported) probe.coverClear = (bool)Call(gloo, "HasCoverClearance", (float)footprint[3]);
+            }
+            Quaternion rotation = (Quaternion)Read(gloo, "proposedRotation");
+            probe.openDistance = (float)Call(gloo, "FindOpenDistance", probe.observer, rotation * Vector3.forward,
+                Mathf.Sqrt(FlatSquare(probe.proposed - probe.observer)));
+            probe.outcome = probe.nativeValid ? "VALID_PREVIEW" :
+                !probe.centerSupported ? "CENTER_SUPPORT_MISSING_OR_STEEP" :
+                probe.openDistance < (float)Read(gloo, "minimumDistance") ? "FORWARD_CLEARANCE_TOO_SHORT" :
+                !probe.footprintSupported ? (probe.supportSpread > (float)Read(gloo, "MaximumSupportStep")
+                    ? "FOOTPRINT_SUPPORT_HEIGHT_SPREAD" : "FOOTPRINT_SUPPORT_MISSING_OR_STEEP") :
+                !probe.coverClear ? "COVER_CLEARANCE_BLOCKED" : "PUBLIC_PREVIEW_REJECTED_OTHER";
+            return probe;
+        }
+
         private static void TickFinalZoneChaos()
         {
             Require(finalZone != null && EditorApplication.timeSinceStartup < finalDeadline, "FINAL_ZONE_WALL_CLOCK_TIMEOUT");
@@ -277,6 +460,7 @@ namespace Aaris.MapReview.Editor
                 { Require(Time.time - finalStepAt < 3f, "FINAL_ZONE_CLOCK_DID_NOT_CLOSE_CIRCLE"); return; }
                 finalZone.zoneCenter = director.SafeZoneCenter; finalZone.zoneRadius = director.SafeZoneRadius;
                 finalZone.matchElapsed = director.MatchElapsed;
+                ObserveFinalZoneTerrain();
                 bool found = false; Vector3 observer = default;
                 for (int ring = 0; ring <= 4 && !found; ring++)
                     for (int ray = 0; ray < (ring == 0 ? 1 : 16); ray++)
@@ -287,7 +471,7 @@ namespace Aaris.MapReview.Editor
                         found = true; break;
                     }
                 Require(found, "FINAL_ZONE_NO_PRODUCTION_VALID_OBSERVER_GROUND");
-                PlacePlayer(observer); finalZone.observerPosition = observer;
+                PlacePlayer(observer); finalZone.observerPosition = finalZone.initialObserverPosition = observer;
                 finalStep = 1; finalStepAt = Time.time; return;
             }
             if (finalStep == 1)
@@ -295,7 +479,7 @@ namespace Aaris.MapReview.Editor
                 if (finalRequireVehicle)
                 {
                     if (!AcquireFinalZoneVehicle()) return;
-                    finalWallAttempt = 0; finalNextWallAttempt = Time.time; finalStep = 2; return;
+                    finalNextWallAttempt = Time.time; finalStep = 2; return;
                 }
                 // Let the real world streamer build an authored parked vehicle
                 // before 100 nearby receivers can obstruct its parking probes.
@@ -310,29 +494,11 @@ namespace Aaris.MapReview.Editor
                     finalZone.vehicleCoverage = "Actual ordinarily streamed nearby world vehicle; parked native object observed, no driving-load claim.";
                 }
                 else finalZone.vehicleCoverage = "COVERAGE GAP: no safe, available actual world vehicle within65m after bounded ordinary streaming; none fabricated.";
-                finalWallAttempt = 0; finalNextWallAttempt = Time.time; finalStep = 2; return;
+                finalNextWallAttempt = Time.time; finalStep = 2; return;
             }
             if (finalStep == 2)
             {
-                if (Time.time < finalNextWallAttempt) return;
-                if ((finalWallAttempt & 1) == 0)
-                {
-                    Require(finalWallAttempt < 48, "FINAL_ZONE_TWO_VALID_GLOO_PLACEMENTS_UNAVAILABLE");
-                    Set(motor, "yaw", finalWallAttempt * 7.5f); Set(motor, "pitch", 22f);
-                    finalWallAttempt++; finalNextWallAttempt = Time.time + .15f; return;
-                }
-                gloo.BeginAim();
-                if (gloo.PlacementValid)
-                {
-                    int before = gloo.Count; gloo.ReleaseAndDeploy();
-                    Require(gloo.Count == before - 1, "FINAL_ZONE_VALID_GLOO_RELEASE_REJECTED");
-                    foreach (var wall in Object.FindObjectsByType<AarisGlooWallHealth>(FindObjectsSortMode.None))
-                        if (finalZoneExistingWalls.Add(wall.GetInstanceID())) finalZoneWalls.Add(wall);
-                    finalZone.wallsDeployed++;
-                }
-                else gloo.CancelAim();
-                finalWallAttempt++; finalNextWallAttempt = Time.time + .65f;
-                if (finalZoneWalls.Count < 2) return;
+                if (!PrepareFinalZoneWalls()) return;
                 finalStep = finalRequireVehicle ? 21 : 3; return;
             }
             if (finalStep == 21)
@@ -655,6 +821,7 @@ namespace Aaris.MapReview.Editor
             finalZone.failure = failure + (cleanupFailure == null ? "" : "\n" + cleanupFailure);
             finalZone.frameMs = FinalZoneStats(row => row.frameMs); finalZone.mainThreadMs = FinalZoneStats(row => row.mainMs);
             finalZone.gcBytesPerFrame = FinalZoneStats(row => row.gcBytes);
+            finalZone.wallSetupProbes = finalWallProbes.ToArray();
             using (var writer = new StreamWriter(Path.Combine(folder, "final-zone-frames.csv")))
             {
                 writer.WriteLine("sample,native_frame,elapsed_s,frame_ms,main_thread_ms,gc_bytes,zone_radius,alive,inside65m,native_capsules,active_bodies,detailed_rigs,detailed_render_eligible,virtual,dormant,pressure_reservations,gloo_walls,live_grenades,detonated,explosion_damage_events,bullet_damage_events,rival_attributed_hits,nearby_vehicle,vehicle_speed_mps,vehicle_moving,vehicle_distance_m,vehicle_x,vehicle_y,vehicle_z,vehicle_throttle");
