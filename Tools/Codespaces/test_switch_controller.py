@@ -1076,6 +1076,53 @@ class ControllerTests(unittest.TestCase):
             with self.assertRaisesRegex(control.SetupError,"STILL_ACTIVE_OR_TRANSITIONING"):
                 self.c.offline_host_state("old-machine",previous)
 
+    def test_previous_host_reauth_isolated_and_only_after_confirmed_401(self):
+        previous={"id":"d"*32,"hosting_user_id":7,"hosting_profile":"old-profile","hosting_login":"old-owner"}
+        self.c.github_user=Mock(return_value={})
+        recovery=self.c.base/"operations"/TXN/"previous-host-gh"
+        self.c.auth=Mock(return_value="old-owner")
+        self.c.verified_users[str(recovery)]={"id":7}
+        self.c.gh=Mock(return_value=(1,"HTTP/2.0 403 Forbidden\n\n{}"))
+        with self.assertRaisesRegex(control.SetupError,"AUTHORIZATION_UNCONFIRMED"):
+            self.c.offline_host_state("old-machine",previous)
+        self.c.auth.assert_not_called()
+        self.c.gh=Mock(side_effect=[(1,"HTTP/2.0 401 Unauthorized\n\n{}"),
+                       (0,'HTTP/2.0 200 OK\n\n{"name":"old-machine","owner":{"id":7},"state":"Shutdown"}')])
+        self.assertEqual(self.c.offline_host_state("old-machine",previous),"Shutdown")
+        self.c.auth.assert_called_once_with(recovery,fresh=True,automatic_browser=True)
+
+    def test_reopen_legacy_journal_requires_unchanged_pointer_and_empty_drain(self):
+        import transaction_install as install
+        import contextlib
+        machine="selected-machine"
+        layout=install.Layout(self.base/"virtual-home")
+        directory=control.private_dir(layout.transaction(TXN))
+        candidate=control.private_dir(layout.generations/TXN)
+        self.c.op["machine"]=machine
+        install.request_action(directory,"commit")
+        local=dict(transaction_id=TXN,machine=machine,state="RECONCILE_REQUIRED",
+                   error="JOB_COMPLETION_UNCONFIRMED",candidate=str(candidate),
+                   previous_fingerprint=layout.fingerprint(),generation=1)
+        backend=dict(transaction_id=TXN,machine=machine,state="draining",selected=False,
+                     generation=1,active_generation=0,probe_verified=True,running_jobs=0,expired_running_jobs=0)
+        bridge=Mock()
+        module=dict(vars(install),Layout=lambda:layout,agent_module=lambda path:None,bridge_for=lambda *args:bridge)
+        def ssh(args,*unused,**kwargs):
+            output=io.StringIO()
+            with patch("runpy.run_path",return_value=module),contextlib.redirect_stdout(output):
+                exec(compile(shlex.split(args[-1])[2],"<remote-recheck>","exec"),{})
+            return 0,output.getvalue()
+        self.c.gh=ssh
+        for changed, reported, expected in [
+                ({"previous_fingerprint":"other"},{},False),({},{"generation":2},False),
+                ({},{"selected":True},False),({},{"running_jobs":1},False),({},{"expired_running_jobs":1},False),
+                ({},{"probe_verified":False},False),({"error":"PROTOCOLCONFLICT"},{},False),({},{},True)]:
+            install.atomic_json(directory/"state.json",dict(local,**changed))
+            bridge.transaction.return_value=dict(backend,**reported)
+            proof=self.c.remote_transaction("recheck-drain")
+            self.assertEqual(proof.get("drain_verified",False),expected)
+            self.assertEqual(install.state(layout,TXN)["state"],"DRAINING" if expected else "RECONCILE_REQUIRED")
+
     def test_abort_inspection_does_not_send_commit_abort_or_rollback(self):
         self.c.op["machine"] = "exact-machine"
         calls = []

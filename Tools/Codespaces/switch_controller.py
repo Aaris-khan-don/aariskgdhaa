@@ -1572,14 +1572,28 @@ class Controller:
         owner = previous.get("hosting_user_id")
         if type(owner) is not int:
             raise SetupError("PREVIOUS_HOST_OWNER_UNCONFIRMED")
+        recovery_profile = self.base / "operations" / self.op["id"] / "previous-host-gh"
         profiles = [previous.get("hosting_profile")]
+        if (recovery_profile / "hosts.yml").is_file():
+            profiles.insert(0, recovery_profile)
         if self.op.get("hosting_user_id") == owner:
             profiles.insert(0, self.hosting_profile())
         for profile in dict.fromkeys(p for p in profiles if p):
             if self.github_user(profile).get("id") == owner:
                 break
         else:
-            raise SetupError("PREVIOUS_HOST_AUTHORIZATION_REQUIRED")
+            old_profile = previous.get("hosting_profile")
+            login = previous.get("hosting_login", "")
+            if not old_profile or not LOGIN_RE.fullmatch(login):
+                raise SetupError("PREVIOUS_HOST_AUTHORIZATION_REQUIRED")
+            rc, raw = self.gh(["api", "--include", "user"], old_profile, check=False, transport_limit=20)
+            if not rc or not re.match(r"HTTP/\S+ 401\b", raw):
+                raise SetupError("PREVIOUS_HOST_AUTHORIZATION_UNCONFIRMED")
+            self.reporter.note(f"पिछले Codespace की स्थिति जाँचने के लिए GitHub पर {login} से पुष्टि करें।")
+            profile = recovery_profile
+            self.auth(profile, fresh=True, automatic_browser=True)
+            if self.verified_users[str(profile)]["id"] != owner:
+                raise SetupError("PREVIOUS_HOST_OWNER_UNCONFIRMED")
         rc, raw = self.gh(["api", "--include", "user/codespaces/" + machine], profile,
                           check=False, transport_limit=30)
         headers, _, body = raw.replace("\r\n", "\n").partition("\n\n")
