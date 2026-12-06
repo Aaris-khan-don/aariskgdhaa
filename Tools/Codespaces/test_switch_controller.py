@@ -1076,20 +1076,56 @@ class ControllerTests(unittest.TestCase):
             with self.assertRaisesRegex(control.SetupError,"STILL_ACTIVE_OR_TRANSITIONING"):
                 self.c.offline_host_state("old-machine",previous)
 
-    def test_previous_host_reauth_isolated_and_only_after_confirmed_401(self):
+    def test_previous_host_reauth_isolated_after_github_rejects_credentials(self):
         previous={"id":"d"*32,"hosting_user_id":7,"hosting_profile":"old-profile","hosting_login":"old-owner"}
         self.c.github_user=Mock(return_value={})
         recovery=self.c.base/"operations"/TXN/"previous-host-gh"
         self.c.auth=Mock(return_value="old-owner")
         self.c.verified_users[str(recovery)]={"id":7}
-        self.c.gh=Mock(return_value=(1,"HTTP/2.0 403 Forbidden\n\n{}"))
-        with self.assertRaisesRegex(control.SetupError,"AUTHORIZATION_UNCONFIRMED"):
+        self.c.gh=Mock(return_value=(1,"HTTP/2.0 503 Unavailable\n\n{}"))
+        with self.assertRaisesRegex(control.SetupError,"PREVIOUS_HOST_GITHUB_READ_UNCONFIRMED"):
             self.c.offline_host_state("old-machine",previous)
         self.c.auth.assert_not_called()
-        self.c.gh=Mock(side_effect=[(1,"HTTP/2.0 401 Unauthorized\n\n{}"),
+        self.c.gh=Mock(side_effect=[(1,"gh: Bad credentials (HTTP 401)"),
                        (0,'HTTP/2.0 200 OK\n\n{"name":"old-machine","owner":{"id":7},"state":"Shutdown"}')])
         self.assertEqual(self.c.offline_host_state("old-machine",previous),"Shutdown")
         self.c.auth.assert_called_once_with(recovery,fresh=True,automatic_browser=True)
+
+    def test_missing_wrong_and_rejected_host_logins_can_be_recovered(self):
+        for rc, raw in [
+                (4, "To get started with GitHub CLI, please run: gh auth login"),
+                (1, "gh: Bad credentials (HTTP 401)"),
+                (1, "gh: Forbidden (HTTP 403)"),
+                (1, "warning from CLI\nHTTP/2.0 401 Unauthorized\n\n{}"),
+                (0, 'HTTP/2.0 200 OK\r\n\r\n{"id":8}')]:
+            with self.subTest(rc=rc, raw=raw):
+                self.c.gh = Mock(return_value=(rc,raw))
+                self.assertTrue(self.c.previous_host_login_needed("profile",7))
+        self.c.gh = Mock(return_value=(0,'notice\nHTTP/2.0 200 OK\r\nFoo: abc\r\n\r\n{"id":7}'))
+        self.assertFalse(self.c.previous_host_login_needed("profile",7))
+
+    def test_previous_host_reports_restrictions_and_keeps_http_status(self):
+        for status, detail, code in [
+                (403,"API rate limit exceeded","RATE_LIMITED"),
+                (403,"Your account was suspended.","ACCOUNT_RESTRICTED"),
+                (429,"","RATE_LIMITED"),(503,"","READ_UNCONFIRMED")]:
+            with self.subTest(status=status, detail=detail):
+                self.c.gh = Mock(return_value=(1,f"gh: {detail} (HTTP {status})"))
+                with self.assertRaisesRegex(control.SetupError, code) as failure:
+                    self.c.previous_host_login_needed("profile",7)
+                self.assertEqual(failure.exception.http,status)
+
+    def test_previous_host_reuses_verified_login_from_an_older_selection(self):
+        ident="c"*32
+        path=self.c.selection_path(ident)
+        profile=path.parent/"github-staging"
+        profile.mkdir(parents=True)
+        (profile/"hosts.yml").touch()
+        control.atomic_json(path,{"id":ident,"canonical":control.CANONICAL,"hosting_user_id":7})
+        self.c.github_user=Mock(side_effect=[{"id":8},{"id":7}])
+        self.c.auth=Mock(side_effect=AssertionError("unexpected device login"))
+        self.assertEqual(self.c.previous_host_profile({"hosting_profile":"expired","hosting_user_id":7}),profile)
+        self.c.auth.assert_not_called()
 
     def test_reopen_legacy_journal_requires_unchanged_pointer_and_empty_drain(self):
         import transaction_install as install

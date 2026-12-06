@@ -1567,8 +1567,37 @@ class Controller:
         self.phase("AGENT_PROBE_VERIFIED", "नए connection पर वास्तविक restricted command probe सफल", passed=True)
         return True
 
-    def offline_host_state(self, machine, previous):
-        """Confirm provider state using the predecessor owner's GitHub profile."""
+    def previous_host_login_needed(self, profile, owner):
+        # gh may emit a CLI diagnostic instead of HTTP headers (no local login),
+        # or write stderr before the status line. Never expose the raw response.
+        rc, raw = self.gh(["api", "--include", "user"], profile, check=False, transport_limit=20)
+        status_line = re.search(r"^HTTP/\S+ (\d{3})\b", raw, re.M)
+        marker = status_line or re.search(r"\(HTTP (\d{3})\)", raw)
+        status = int(marker[1]) if marker else 0
+        if not rc and status == 200 and status_line:
+            _, _, body = raw[status_line.start():].replace("\r\n", "\n").partition("\n\n")
+            try:
+                user = json.loads(body)
+            except ValueError:
+                user = None
+            if not isinstance(user, dict) or type(user.get("id")) is not int:
+                raise SetupError("PREVIOUS_HOST_IDENTITY_UNCONFIRMED", http=status)
+            return user["id"] != owner
+
+        if status == 429 or (status == 403 and re.search(
+                r"rate limit|secondary rate|^retry-after:|^x-ratelimit-remaining:\s*0\s*$", raw, re.I | re.M)):
+            raise SetupError("PREVIOUS_HOST_GITHUB_RATE_LIMITED", http=status)
+        if status == 403 and re.search(r"account (?:has been |is |was )?(?:suspended|blocked|flagged)", raw, re.I):
+            raise SetupError("PREVIOUS_HOST_ACCOUNT_RESTRICTED", http=status)
+        if rc and status in (401, 403):
+            return True
+        if not status and (rc == 4 or re.search(
+                r"gh auth login|not logged in|no (?:authentication )?token (?:found|available)", raw, re.I)):
+            return True
+        raise SetupError("PREVIOUS_HOST_GITHUB_READ_UNCONFIRMED", rc=rc or 1, http=status)
+
+    def previous_host_profile(self, previous):
+        """Find a verified owner login without changing the selected account."""
         owner = previous.get("hosting_user_id")
         if type(owner) is not int:
             raise SetupError("PREVIOUS_HOST_OWNER_UNCONFIRMED")
@@ -1580,20 +1609,35 @@ class Controller:
             profiles.insert(0, self.hosting_profile())
         for profile in dict.fromkeys(p for p in profiles if p):
             if self.github_user(profile).get("id") == owner:
-                break
-        else:
-            old_profile = previous.get("hosting_profile")
-            login = previous.get("hosting_login", "")
-            if not old_profile or not LOGIN_RE.fullmatch(login):
-                raise SetupError("PREVIOUS_HOST_AUTHORIZATION_REQUIRED")
-            rc, raw = self.gh(["api", "--include", "user"], old_profile, check=False, transport_limit=20)
-            if not rc or not re.match(r"HTTP/\S+ 401\b", raw):
-                raise SetupError("PREVIOUS_HOST_AUTHORIZATION_UNCONFIRMED")
-            self.reporter.note(f"पिछले Codespace की स्थिति जाँचने के लिए GitHub पर {login} से पुष्टि करें।")
-            profile = recovery_profile
-            self.auth(profile, fresh=True, automatic_browser=True)
-            if self.verified_users[str(profile)]["id"] != owner:
-                raise SetupError("PREVIOUS_HOST_OWNER_UNCONFIRMED")
+                return profile
+        # An earlier selection for this same GitHub user may still have
+        # a working login. Derive its private profile from the receipt path.
+        seen = {str(p) for p in profiles if p}
+        for receipt in (self.base / "operations").glob("*/codespace_selection.json"):
+            candidate = receipt.parent / "github-staging"
+            if (str(candidate) in seen or not OP_RE.fullmatch(receipt.parent.name)
+                    or not (candidate / "hosts.yml").is_file()):
+                continue
+            saved = read_json(receipt)
+            if (saved.get("id") == receipt.parent.name and saved.get("canonical") == CANONICAL
+                    and saved.get("hosting_user_id") == owner and self.github_user(candidate).get("id") == owner):
+                return candidate
+        old_profile = previous.get("hosting_profile")
+        login = previous.get("hosting_login", "")
+        if not LOGIN_RE.fullmatch(login):
+            raise SetupError("PREVIOUS_HOST_OWNER_UNCONFIRMED")
+        if old_profile and not self.previous_host_login_needed(old_profile, owner):
+            return old_profile
+        self.reporter.note(f"पुराने Codespace की स्थिति जाँचने के लिए GitHub पर {login} से login करें।")
+        profile = recovery_profile
+        self.auth(profile, fresh=True, automatic_browser=True)
+        if self.verified_users[str(profile)]["id"] != owner:
+            raise SetupError("PREVIOUS_HOST_OWNER_UNCONFIRMED")
+        return profile
+
+    def offline_host_state(self, machine, previous):
+        profile = self.previous_host_profile(previous)
+        owner = previous["hosting_user_id"]
         rc, raw = self.gh(["api", "--include", "user/codespaces/" + machine], profile,
                           check=False, transport_limit=30)
         headers, _, body = raw.replace("\r\n", "\n").partition("\n\n")
