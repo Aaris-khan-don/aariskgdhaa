@@ -680,7 +680,7 @@ namespace Aaris.MapReview
         public bool Reload()
         {
             if (!AcceptsPlayerWeaponInput || !HasGun || !equipped.BeginReload()) return false;
-            if (tacticalHud != null) tacticalHud.CancelHealingForAction();
+            if (tacticalHud != null) tacticalHud.CancelForWeaponAction();
             return true;
         }
 
@@ -723,7 +723,7 @@ namespace Aaris.MapReview
             bool nextAim = !aiming && HasGun;
             if (nextAim == aiming) return;
             aiming = nextAim;
-            if (tacticalHud != null) tacticalHud.CancelHealingForAction();
+            if (tacticalHud != null) tacticalHud.CancelForWeaponAction();
             if (aiming && motor != null) motor.CancelAutoSprint();
             if (motor != null)
                 motor.SetWeaponAimFov(aiming ? motor.WeaponAimFov(equipped.Spec) : -1f);
@@ -734,7 +734,7 @@ namespace Aaris.MapReview
             if (!AcceptsPlayerWeaponInput) return;
             if (tacticalHud != null) tacticalHud.CancelHealingForAction();
             SetSupplySling(null);
-            if (combat != null) combat.SetFireHeld(false);
+            if (combat != null) combat.InterruptForTacticalAction();
             CancelAim();
             ResetWeaponPresentation();
             if (equipped != null) equipped.CancelReload();

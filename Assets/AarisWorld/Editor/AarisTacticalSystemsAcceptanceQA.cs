@@ -38,15 +38,21 @@ namespace Aaris.MapReview.Editor
         private static readonly Object[] retiredObjects = new Object[8];
         private static Evidence report;
         private static string folder;
+        private static string startupFailure, startupFailureStack;
         private static bool active, finishing, runtimeError, noticesBound, editorSearchStartupDisabled;
         private static int phase, lastFrame = -1, initialFrame, frameCount, nativeTicksAtStart;
         private static int progressPhase = -1;
+        private static double bootWallStarted, nextReadinessHeartbeat, lastNativeFrameAt;
+        private static int queuedNativeFrameRequests;
+        private static bool previousRunInBackground;
+        private static bool HeadlessSimulation => Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_RENDERING") == "headless";
         private static string pendingScreenshot;
         private static float screenshotRequestedAt;
         private static int screenshotRequestedFrame, resultScreenshotMatch, tacticalActionStep, wallsBeforeDeployment;
         private static readonly string[] PhaseNames = { "world_boot", "freefall", "canopy", "native_touchdown",
             "sound_damage", "sound_expiry", "100_rival_population", "profile_warmup", "measured_profile",
-            "supply_flight", "supply_pickup", "native_movement", "grenade_gloo", "result_screen", "scene_reload", "rival_supply_arrival" };
+            "supply_flight", "supply_pickup", "native_movement", "grenade_gloo", "result_screen", "scene_reload", "rival_supply_arrival",
+            "sound_producers", "compound_pickup_samples", "buffered_action_cancellation" };
         private static float phaseStarted, sampleStarted, nextSound, sampleSeconds;
         private static float priorTimeScale, priorFixedDelta, previousDropHeight, descentTravel;
         private static int descentFrames, worldLoads, launchLoads, worldUnloads;
@@ -92,6 +98,7 @@ namespace Aaris.MapReview.Editor
         {
             public string result = "RUNNING", unity, sourceCommit, utcStarted, utcFinished, failure, failureStack;
             public string environment, graphicsDevice, graphicsAPI;
+            public string renderingScope;
             public string scope = "Actual Unity Linux Editor Play Mode on the saved production world and native PhysX fixtures. " +
                 "A drop deadline is requested through the production scheduler without waiting 105 seconds; " +
                 "aircraft and supply descent then advance through real Update frames. " +
@@ -111,7 +118,11 @@ namespace Aaris.MapReview.Editor
             public int spawnedRivals, aliveAtSampleStart, aliveAtSampleEnd, strategicOrders, peakPressureReservations;
             public int measuredFrames, actualPacingTicks, actualSoundTicks, supplyDescentFrames, fixtureHealthRestores;
             public int screenWidth, screenHeight;
+            public int queuedNativeFrameRequests;
+            public string lastReadiness;
             public List<string> screenshots = new List<string>();
+            public List<string> renderedChecksNotExecuted = new List<string>();
+            public List<CompoundEvidence> physicalCompoundSamples = new List<CompoundEvidence>();
             public double sampleSeconds, directorCpuMsPerFrame, soundCpuMsPerFrame, soundPublishGcTotalBytes;
             public Distribution frameMs, mainThreadMs, gcBytesPerFrame, directorTickMs, soundTickMs, publishTickMs;
             public List<Case> cases = new List<Case>();
@@ -137,7 +148,7 @@ namespace Aaris.MapReview.Editor
                 !EditorApplication.isCompiling, "DEDICATED_IDLE_BATCH_EDITOR_REQUIRED");
             Require(Application.unityVersion == "6000.3.26f1", "EXACT_UNITY_VERSION_REQUIRED");
             Require(editorSearchStartupDisabled, "DEDICATED_QA_EDITOR_ENVIRONMENT_NOT_CONFIGURED");
-            ConfigureLandscapeGameView();
+            if (!HeadlessSimulation) ConfigureLandscapeGameView();
             string requested = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_DIR");
             folder = Path.GetFullPath(string.IsNullOrWhiteSpace(requested) ? "/tmp/aaris-tactical-systems-qa" : requested);
             Require(folder.StartsWith("/tmp/", StringComparison.Ordinal), "OUTPUT_MUST_REMAIN_UNDER_TMP");
@@ -243,8 +254,14 @@ namespace Aaris.MapReview.Editor
 
         private static void Log(string message, string stack, LogType kind)
         {
-            if (!active || finishing || (kind != LogType.Error && kind != LogType.Exception && kind != LogType.Assert)) return;
+            if (finishing || (!active && !SessionState.GetBool(Key + ".running", false)) ||
+                (kind != LogType.Error && kind != LogType.Exception && kind != LogType.Assert)) return;
             runtimeError = true;
+            if (report == null && string.IsNullOrEmpty(startupFailure))
+            {
+                startupFailure = kind + ": " + message;
+                startupFailureStack = stack;
+            }
             if (report != null && string.IsNullOrEmpty(report.failure))
             {
                 report.failure = kind + ": " + message;
@@ -282,17 +299,35 @@ namespace Aaris.MapReview.Editor
                 EditorApplication.isPlaying = true;
                 return;
             }
-            if (!active)
-            {
-                if (!SessionState.GetBool(Key + ".running", false) || !EditorApplication.isPlaying) return;
-                BeginRuntime();
-            }
-            if (finishing || !EditorApplication.isPlaying || lastFrame == Time.frameCount) return;
-            lastFrame = Time.frameCount;
+            if (finishing || !SessionState.GetBool(Key + ".running", false) || !EditorApplication.isPlaying) return;
             try
             {
+                if (!active) BeginRuntime();
+                // Wall-clock liveness checks precede every native-frame and
+                // component early return. A batch Editor cannot silently wait
+                // forever with a frozen frame counter or an absent camera.
                 Require(EditorApplication.timeSinceStartup <= SessionState.GetFloat(Key + ".deadline", 0f), "ACCEPTANCE_DEADLINE");
                 Require(!runtimeError, report.failure ?? "RUNTIME_ERROR");
+                if (phase != 7 && phase != 8 && EditorApplication.timeSinceStartup >= nextReadinessHeartbeat)
+                    WriteReadinessHeartbeat();
+                Require(!EditorApplication.isPaused, "NATIVE_EDITOR_UNEXPECTEDLY_PAUSED");
+                if (phase == 0 && EditorApplication.timeSinceStartup - bootWallStarted >= 100d)
+                    throw new InvalidOperationException("WORLD_COMPONENT_BOOT_WALL_TIMEOUT " + report.lastReadiness);
+                if (lastFrame == Time.frameCount)
+                {
+                    // Request one ordinary player loop only after a real wall
+                    // second without a frame; never manually invoke gameplay.
+                    // Profiling records this environment fact if it is needed.
+                    if (EditorApplication.timeSinceStartup - lastNativeFrameAt >= 1d)
+                    {
+                        EditorApplication.QueuePlayerLoopUpdate();
+                        queuedNativeFrameRequests++;
+                        lastNativeFrameAt = EditorApplication.timeSinceStartup;
+                    }
+                    return;
+                }
+                lastFrame = Time.frameCount;
+                lastNativeFrameAt = EditorApplication.timeSinceStartup;
                 if (!ScreenshotReady()) return;
                 if (phase != progressPhase)
                 {
@@ -303,7 +338,7 @@ namespace Aaris.MapReview.Editor
                 // Automated endurance has no human evasion input. Keep its
                 // observer alive through the ordinary healing API and expose
                 // the count; whole-scene timing still includes those callbacks.
-                if ((phase >= 6 && phase <= 12 || phase == 15) && health != null && !health.IsDead &&
+                if ((phase >= 6 && phase <= 12 || phase >= 15 && phase <= 18) && health != null && !health.IsDead &&
                     health.CurrentHealth < health.MaximumHealth * .70f)
                 {
                     health.RestoreHealth(health.MaximumHealth);
@@ -327,12 +362,17 @@ namespace Aaris.MapReview.Editor
                     case 13: ResultScreen(); break;
                     case 14: AwaitReload(); break;
                     case 15: RivalSupplyArrival(); break;
+                    case 16: SoundProducerIntegration(); break;
+                    case 17: CompoundPickupSamples(); break;
+                    case 18: BufferedActionCancellation(); break;
                     default: throw new InvalidOperationException("UNKNOWN_TEST_PHASE");
                 }
             }
             catch (Exception error)
             {
                 Exception cause = error.GetBaseException();
+                if (report == null) report = new Evidence { unity = Application.unityVersion,
+                    sourceCommit = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_COMMIT") ?? "unrecorded" };
                 if (string.IsNullOrEmpty(report.failureStack)) report.failureStack = cause.ToString();
                 Finish(false, cause.GetType().Name + ": " + cause.Message);
             }
@@ -340,9 +380,8 @@ namespace Aaris.MapReview.Editor
 
         private static void BeginRuntime()
         {
-            ConfigureLandscapeGameView();
             active = true;
-            finishing = runtimeError = false;
+            finishing = false;
             folder = SessionState.GetString(Key + ".folder", "");
             Require(folder.StartsWith("/tmp/", StringComparison.Ordinal), "MISSING_OUTPUT_PATH");
             report = new Evidence { unity = Application.unityVersion, actualPlayMode = Application.isPlaying,
@@ -350,12 +389,21 @@ namespace Aaris.MapReview.Editor
                 utcStarted = DateTime.UtcNow.ToString("O"), environment = SystemInfo.operatingSystem,
                 graphicsDevice = SystemInfo.graphicsDeviceName, graphicsAPI = SystemInfo.graphicsDeviceType.ToString(),
                 screenWidth = Screen.width, screenHeight = Screen.height,
-                editorSearchStartupDisabled = editorSearchStartupDisabled };
+                editorSearchStartupDisabled = editorSearchStartupDisabled,
+                failure = startupFailure, failureStack = startupFailureStack };
+            report.renderingScope = HeadlessSimulation ?
+                "NO GRAPHICS: actual production Play Mode simulation, PhysX, input, AI, loot and lifecycle; " +
+                "frame timings exclude rasterization. Rendered screenshots and landscape clearance require a separate graphics run." :
+                "Full production scene rendered in an actual 1280x720 Editor GameView on the reported graphics device.";
+            Require(HeadlessSimulation == (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null),
+                "REQUESTED_GRAPHICS_SCOPE_DOES_NOT_MATCH_ACTUAL_NATIVE_DEVICE");
             float requested;
             sampleSeconds = float.TryParse(Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_SAMPLE_SECONDS"),
                 NumberStyles.Float, CultureInfo.InvariantCulture, out requested) ? Mathf.Clamp(requested, 15f, 120f) : 45f;
             priorTimeScale = Time.timeScale;
             priorFixedDelta = Time.fixedDeltaTime;
+            previousRunInBackground = Application.runInBackground;
+            Application.runInBackground = true;
             Time.timeScale = 1f;
             worldLoads = 1;
             launchLoads = worldUnloads = 0;
@@ -364,6 +412,39 @@ namespace Aaris.MapReview.Editor
             phase = 0;
             progressPhase = -1;
             phaseStarted = Time.unscaledTime;
+            bootWallStarted = lastNativeFrameAt = EditorApplication.timeSinceStartup;
+            nextReadinessHeartbeat = 0d;
+            WriteReadinessHeartbeat();
+            if (!HeadlessSimulation) ConfigureLandscapeGameView();
+        }
+
+        private static void WriteReadinessHeartbeat()
+        {
+            nextReadinessHeartbeat = EditorApplication.timeSinceStartup + 10d;
+            var observedMotor = Object.FindFirstObjectByType<AarisThirdPersonPlayer>();
+            var observedDirector = Object.FindFirstObjectByType<AarisOfflineBRDirector>();
+            var observedHud = observedMotor != null ? observedMotor.GetComponent<AarisOfflineTacticalHUD>() : null;
+            var observedDrop = observedMotor != null ? observedMotor.GetComponent<AarisOfflineDrop>() : null;
+            string missing = "";
+            if (observedMotor != null)
+            {
+                Type[] expected = { typeof(AarisOfflineHealth), typeof(AarisTacticalAwareness),
+                    typeof(AarisGrenadeTrajectory), typeof(AarisOfflineGlooWall), typeof(AarisWeaponInventory),
+                    typeof(AarisBattleActions), typeof(AarisOfflineMatchEnd), typeof(CharacterController) };
+                for (int i = 0; i < expected.Length; i++)
+                    if (observedMotor.GetComponent(expected[i]) == null) missing += expected[i].Name + ",";
+            }
+            report.lastReadiness = "frame=" + Time.frameCount + " timeScale=" + Time.timeScale.ToString("R", CultureInfo.InvariantCulture) +
+                " paused=" + EditorApplication.isPaused + " scene=" + SceneManager.GetActiveScene().path +
+                " motor=" + (observedMotor != null) + " director=" + (observedDirector != null) +
+                " camera=" + (observedMotor != null && observedMotor.AimCamera != null) +
+                " tactical=" + (observedHud != null) + " initialized=" + (observedHud != null && (bool)Read(observedHud, "initialized")) +
+                " drop=" + (observedDrop != null) + " planeReady=" + (observedDrop != null && (bool)Read(observedDrop, "planeReady")) +
+                " supply=" + (observedDirector != null && observedDirector.SupplyDrop != null) +
+                " background=" + Application.runInBackground + " focused=" + Application.isFocused +
+                " size=" + Screen.width + "x" + Screen.height + " missing=" + missing;
+            File.AppendAllText(Path.Combine(folder, "readiness.txt"), DateTime.UtcNow.ToString("O") +
+                " phase=" + PhaseNames[phase] + " " + report.lastReadiness + "\n");
         }
 
         private static void AwaitWorld()
@@ -390,7 +471,7 @@ namespace Aaris.MapReview.Editor
                 Require(Time.unscaledTime - phaseStarted < 80f, "WORLD_COMPONENT_BOOT_TIMEOUT");
                 return;
             }
-            Require(Screen.width == 1280 && Screen.height == 720, "NATIVE_GAMEVIEW_NOT_1280_BY_720");
+            Require(HeadlessSimulation || Screen.width == 1280 && Screen.height == 720, "NATIVE_GAMEVIEW_NOT_1280_BY_720");
             report.screenWidth = Screen.width; report.screenHeight = Screen.height;
             report.matchesObserved++;
             Check(Object.FindObjectsByType<AarisOfflineBRDirector>(FindObjectsSortMode.None).Length == 1 &&
@@ -541,12 +622,18 @@ namespace Aaris.MapReview.Editor
             if (retiredObjects[0] != null || SceneManager.GetActiveScene().path != AarisMatchLoading.WorldScenePath) return;
             report.completedRestarts++;
             phaseStarted = Time.unscaledTime;
+            bootWallStarted = EditorApplication.timeSinceStartup;
             phase = 0;
         }
 
 
         private static void RequestScreenshot(string name)
         {
+            if (HeadlessSimulation)
+            {
+                report.renderedChecksNotExecuted.Add(name + ": no graphics device in this simulation gate");
+                return;
+            }
             Require(phase != 7 && phase != 8 && pendingScreenshot == null, "SCREENSHOT_MUST_REMAIN_OUTSIDE_PROFILE");
             pendingScreenshot = Path.Combine(folder, name + ".png");
             Require(!File.Exists(pendingScreenshot), "SCREENSHOT_OUTPUT_ALREADY_EXISTS");
@@ -643,6 +730,18 @@ namespace Aaris.MapReview.Editor
         {
             if (finishing) return;
             finishing = true;
+            try { CleanupSoundProducerIntegration(); }
+            catch (Exception error)
+            {
+                success = false;
+                failure = (failure ?? "") + "\nProducer fixture cleanup: " + error;
+            }
+            try { CleanupBufferedActionCancellation(); }
+            catch (Exception error)
+            {
+                success = false;
+                failure = (failure ?? "") + "\nBuffered action fixture cleanup: " + error;
+            }
             DisposeRecorders();
             SceneManager.sceneLoaded -= Loaded;
             SceneManager.sceneUnloaded -= Unloaded;
@@ -651,6 +750,8 @@ namespace Aaris.MapReview.Editor
             if (motor != null) motor.ClearEditorLocomotionQAInput();
             Time.timeScale = priorTimeScale;
             Time.fixedDeltaTime = priorFixedDelta;
+            Application.runInBackground = previousRunInBackground;
+            report.queuedNativeFrameRequests = queuedNativeFrameRequests;
             report.result = success ? "PASS" : "FAIL";
             report.failure = failure;
             report.utcFinished = DateTime.UtcNow.ToString("O");

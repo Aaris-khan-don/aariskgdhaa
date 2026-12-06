@@ -3,11 +3,21 @@ on:
   pull_request:
     paths:
       - 'Assets/AarisWorld/Scripts/AarisWeaponLootWorld.cs'
+      - 'Assets/AarisWorld/Scripts/AarisCompoundLootPlan.cs'
+      - 'Assets/AarisWorld/Scripts/AarisOfflineTacticalHUD.cs'
+      - 'Assets/Resources/AarisWeapons/loot_candidates.json'
+      - 'Assets/Resources/AarisWeapons/weapon_catalog.json'
+      - 'Tools/Validation/test_compound_loot_economy.py'
       - 'Tools/Validation/test_loot_cell_streaming.py'
       - '.github/workflows/aaris-loot-grid-validation.yml'
   push:
     paths:
       - 'Assets/AarisWorld/Scripts/AarisWeaponLootWorld.cs'
+      - 'Assets/AarisWorld/Scripts/AarisCompoundLootPlan.cs'
+      - 'Assets/AarisWorld/Scripts/AarisOfflineTacticalHUD.cs'
+      - 'Assets/Resources/AarisWeapons/loot_candidates.json'
+      - 'Assets/Resources/AarisWeapons/weapon_catalog.json'
+      - 'Tools/Validation/test_compound_loot_economy.py'
       - 'Tools/Validation/test_loot_cell_streaming.py'
       - '.github/workflows/aaris-loot-grid-validation.yml'
 permissions:
@@ -22,5 +32,7 @@ jobs:
           persist-credentials: false
       - name: Prove 42m circle matches original full-index scan
         run: python3 Tools/Validation/test_loot_cell_streaming.py
+      - name: Verify balanced compound tiers and guaranteed survival slots
+        run: python3 Tools/Validation/test_compound_loot_economy.py
       - name: Confirm no map data was modified
         run: echo "Only game loot query logic is under test; no scene, map, terrain, or rendering assets involved."

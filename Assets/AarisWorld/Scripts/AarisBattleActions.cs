@@ -698,6 +698,11 @@ namespace Aaris.MapReview
             return true;
         }
 
+        // Releasing the trigger retains a short semi-auto tap buffer. A tactical
+        // handoff transfers attack authority and must also cancel that tap and
+        // any pending punch, while preserving attack and weapon cooldowns.
+        public void InterruptForTacticalAction() => CancelPendingCombatInput();
+
         private void CancelPendingCombatInput()
         {
             // Android can lose focus through a system overlay/gesture without

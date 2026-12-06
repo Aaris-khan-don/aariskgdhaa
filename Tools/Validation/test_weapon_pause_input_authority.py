@@ -64,16 +64,23 @@ class OfflineWeaponPauseAndLandingAuthority(unittest.TestCase):
         self.assertIn("if (AcceptsPlayerWeaponInput && lootWorld != null)", wrappers)
         self.assertIn("DropCurrent() => AcceptsPlayerWeaponInput &&", wrappers)
         reload = section(INVENTORY, "public bool Reload()", "public bool ToggleFists()")
-        # Reload now also cancels a medkit after acceptance. Preserve the
-        # short-circuit authority and weapon guards before touching the gun,
-        # and return before cancelling a channel for any rejected request.
+        # Accepted reload cancels healing and both tactical previews. Preserve
+        # short-circuit authority and weapon guards before touching the gun;
+        # rejected reload must leave the current channel and preview intact.
         self.assertRegex(reload,
                          r"if\s*\(\s*!AcceptsPlayerWeaponInput\s*\|\|\s*!HasGun\s*\|\|"
                          r"\s*!equipped\.BeginReload\(\)\s*\)\s*return false;")
         self.assertLess(reload.index("return false;"),
-                        reload.index("CancelHealingForAction()"))
-        self.assertLess(reload.index("CancelHealingForAction()"),
+                        reload.index("CancelForWeaponAction()"))
+        self.assertLess(reload.index("CancelForWeaponAction()"),
                         reload.index("return true;"))
+        cancel = section(TACTICAL, "internal void CancelForWeaponAction()",
+                         "internal void PrepareGlooAim()")
+        for token in ("CancelHealingForAction();", "SetGrenadeAim(false);",
+                      "fragTouch.Clear();", "gloo.CancelAim();"):
+            self.assertIn(token, cancel)
+        self.assertIn("internal void CancelHealingForAction() => StopHealing();",
+                      TACTICAL)
         for signature, stop in (
             ("public bool ToggleFists()", "public bool SwapWeapons()"),
             ("public bool SwapWeapons()", "public void ToggleAim()"),

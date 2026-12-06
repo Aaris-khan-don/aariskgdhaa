@@ -62,6 +62,49 @@ def save(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def stop_owned_editor(process: subprocess.Popen) -> None:
+    """Unity can create another process group; retain exact descendants first."""
+    snapshot = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+            snapshot[int(entry.name)] = (int(fields[1]), fields[19])
+        except (FileNotFoundError, PermissionError, ProcessLookupError, ValueError, IndexError):
+            continue
+    owned = {process.pid}
+    while True:
+        children = {pid for pid, (parent, _) in snapshot.items() if parent in owned}
+        if children <= owned:
+            break
+        owned.update(children)
+
+    def still_same(pid: int) -> bool:
+        try:
+            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            return pid in snapshot and fields[19] == snapshot[pid][1]
+        except (FileNotFoundError, PermissionError, ProcessLookupError, IndexError):
+            return False
+
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in sorted(owned, reverse=True):
+            if still_same(pid):
+                try:
+                    os.kill(pid, sig)
+                except ProcessLookupError:
+                    pass
+        try:
+            process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            pass
+        if sig == signal.SIGTERM:
+            # A reaped xvfb wrapper does not prove its Unity child exited.
+            deadline = time.monotonic() + 5
+            while any(still_same(pid) for pid in owned) and time.monotonic() < deadline:
+                time.sleep(.1)
+
+
 def check_report(path: Path, gate: str, revision: str, started: float) -> dict:
     if not path.is_file() or path.stat().st_mtime < started - 1:
         raise RuntimeError(f"{gate}: missing or stale native evidence")
@@ -92,6 +135,34 @@ def check_report(path: Path, gate: str, revision: str, started: float) -> dict:
     return report
 
 
+def check_native_startup_progress(folder: Path) -> bool:
+    """Returns false once simulation leaves boot; never watches profile phases."""
+    progress, readiness = folder / "progress.txt", folder / "readiness.txt"
+    if not progress.exists() and not readiness.exists():
+        return True
+    text = progress.read_text(encoding="utf-8") if progress.exists() else ""
+    phases = re.findall(r"phase=([a-z_]+)", text)
+    phase = phases[-1] if phases else "world_boot"
+    if phase != "world_boot":
+        return False
+    latest = max(path.stat().st_mtime for path in (progress, readiness) if path.exists())
+    quiet = time.time() - latest
+    if quiet < 120:
+        return True
+    detail = {"result": "FAIL", "reason": "Native world_boot heartbeat did not advance for 120 wall-clock seconds",
+              "phase": phase, "secondsWithoutProgress": quiet,
+              "lastReadiness": readiness.read_text(encoding="utf-8")[-4000:] if readiness.exists() else "unavailable",
+              "progress": text[-4000:]}
+    try:
+        detail["nativeThreads"] = subprocess.run(
+            ["ps", "-L", "-C", "Unity", "-o", "pid,tid,stat,pcpu,time,comm,wchan:24"],
+            capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired) as error:
+        detail["diagnosticError"] = str(error)
+    save(folder / "startup-watchdog.json", detail)
+    raise TimeoutError("tactical: native world_boot stalled for 120 seconds; see startup-watchdog.json")
+
+
 def run_gate(gate: str, args: argparse.Namespace, project: Path, evidence: Path) -> dict:
     entry, report_name = GATES[gate]
     folder = evidence / gate
@@ -101,15 +172,26 @@ def run_gate(gate: str, args: argparse.Namespace, project: Path, evidence: Path)
     env["AARIS_TACTICAL_QA_DIR"] = str(folder)
     env["AARIS_TACTICAL_SHADER_QA_DIR"] = str(folder)
     env["AARIS_TACTICAL_QA_SAMPLE_SECONDS"] = str(args.sample_seconds)
+    env["AARIS_TACTICAL_QA_RENDERING"] = args.graphics_mode if gate == "tactical" else "rendered"
+    cache = project / "Library" / "AarisNativeHostCache"
+    for name in ("mesa-shader-cache", "xdg-cache", "gi-cache"):
+        (cache / name).mkdir(parents=True, exist_ok=True)
+    env["MESA_SHADER_CACHE_DIR"] = str(cache / "mesa-shader-cache")
+    env["XDG_CACHE_HOME"] = str(cache / "xdg-cache")
     command = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24", str(args.editor),
-               "-batchmode", "-projectPath", str(project), "-executeMethod", entry,
+               "-batchmode", "-giCustomCacheLocation", str(cache / "gi-cache"),
+               "-upmLogFile", str(folder / "upm.log"),
+               "-projectPath", str(project), "-executeMethod", entry,
                "-logFile", str(folder / "unity.log")]
+    if gate == "tactical" and args.graphics_mode == "headless":
+        command.append("-nographics")
     started = time.time()
     print(f"AARIS_TACTICAL_NATIVE_{gate}=running", flush=True)
     with (folder / "stdout.log").open("w", encoding="utf-8") as output:
         process = subprocess.Popen(command, env=env, stdout=output, stderr=subprocess.STDOUT,
                                    start_new_session=True)
         try:
+            watch_startup = gate == "tactical"
             while True:
                 try:
                     code = process.wait(timeout=30)
@@ -117,16 +199,12 @@ def run_gate(gate: str, args: argparse.Namespace, project: Path, evidence: Path)
                 except subprocess.TimeoutExpired:
                     elapsed = time.time() - started
                     print(f"AARIS_TACTICAL_NATIVE_{gate}_ELAPSED_SECONDS={int(elapsed)}", flush=True)
+                    if watch_startup:
+                        watch_startup = check_native_startup_progress(folder)
                     if elapsed >= args.timeout:
                         raise TimeoutError(f"{gate}: Editor exceeded the bounded deadline")
         except BaseException:
-            # This process group belongs to this exact invocation only.
-            os.killpg(process.pid, signal.SIGTERM)
-            try:
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait(timeout=15)
+            stop_owned_editor(process)
             raise
     if code != 0:
         raise RuntimeError(f"{gate}: Unity exited with {code}; inspect {folder / 'unity.log'}")
@@ -145,6 +223,8 @@ def main() -> int:
     parser.add_argument("--editor", type=Path, default=DEFAULT_EDITOR)
     parser.add_argument("--gates", nargs="+", choices=tuple(GATES), default=list(GATES))
     parser.add_argument("--sample-seconds", type=float, default=45.0)
+    parser.add_argument("--graphics-mode", choices=("rendered", "headless"), default="rendered",
+                        help="Headless runs genuine native simulation but explicitly excludes rendered UI/GPU evidence")
     parser.add_argument("--timeout", type=int, default=1200)
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-f]{40}", args.revision):
@@ -171,6 +251,8 @@ def main() -> int:
     summary = {"result": "RUNNING", "sourceCommit": args.revision, "unity": UNITY_VERSION,
                "project": str(project), "cpuCount": os.cpu_count(), "gates": [],
                "androidPlayerBuilt": False, "androidDeviceTested": False}
+    summary["graphicsMode"] = args.graphics_mode
+    summary["temporaryCacheRoot"] = str(project / "Library" / "AarisNativeHostCache")
     code = 1
     try:
         for gate in args.gates:

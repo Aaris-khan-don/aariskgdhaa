@@ -48,8 +48,9 @@ namespace Aaris.MapReview
             }
             homes = planned.ToArray();
             // This bounded 52-home pass runs once at initialization, never in a loot poll.
-            // Dense compounds and authored warehouses have extra reward; lone cabins
-            // still receive a fighting primary, its normal ammunition and medical care.
+            // A dense neighborhood alone must not make every cabin premium.
+            // Larger compound anchors earn extra reward; all homes retain the
+            // fighting-primary, ammunition and medical guarantees below.
             for (int i = 0; i < homes.Length; i++)
             {
                 int neighbors = 0;
@@ -59,11 +60,23 @@ namespace Aaris.MapReview
                     if (delta.x * delta.x + delta.z * delta.z <= 180f * 180f) neighbors++;
                 }
                 Home home = homes[i];
-                home.IsPremium = neighbors >= 4 ||
-                    home.Origin.IndexOf("warehouse", StringComparison.OrdinalIgnoreCase) >= 0;
+                home.IsPremium = IsPremiumHome(home.Origin, neighbors);
                 homes[i] = home;
                 if (home.IsPremium) PremiumHomeCount++;
             }
+        }
+
+        // Authored origin keys include an exact model token between underscores.
+        // Warehouses remain useful isolated landmarks; large residential anchors
+        // need a compound of four homes (including themselves) within 180 metres.
+        internal static bool IsPremiumHome(string origin, int nearbyHomes)
+        {
+            if (string.IsNullOrEmpty(origin) || nearbyHomes < 1) return false;
+            return origin.IndexOf("_warehouse_loading_dock_", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                (nearbyHomes >= 4 &&
+                 (origin.IndexOf("_detached_two_storey_house_", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                  origin.IndexOf("_row_three_townhouses_", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                  origin.IndexOf("_HanokVillage_", StringComparison.OrdinalIgnoreCase) >= 0));
         }
 
         internal void ApplyWeapons(AarisWeaponSpec[] choices, ref uint seed)

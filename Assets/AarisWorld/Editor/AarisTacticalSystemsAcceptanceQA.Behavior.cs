@@ -172,8 +172,9 @@ namespace Aaris.MapReview.Editor
             Require(world != null, "LOOT_WORLD_MISSING");
             AarisCompoundLootPlan plan = world.CompoundPlan;
             Require(plan != null, "COMPOUND_PLAN_MISSING");
-            Check(plan.HomeCount == 52 && plan.PremiumHomeCount > 0,
-                "Authored homes have survival plans and premium compounds");
+            Check(plan.HomeCount == 52 && plan.PremiumHomeCount == 16,
+                "Actual authored economy has 16 premium anchors and 36 basic survival homes");
+            VerifyCompoundTierBoundaries();
             var choices = (AarisWeaponSpec[])Read(world, "choices");
             for (int i = 0; i < plan.HomeCount; i++)
             {
@@ -185,6 +186,8 @@ namespace Aaris.MapReview.Editor
                     "SURVIVAL_ITEM_SLOTS_OVERLAP_WEAPONS_" + home.Origin);
                 if (home.IsPremium) Require(first.id == "BattleRifle" || first.id == "DMR" || first.id == "Sniper",
                     "PREMIUM_HOME_HAS_NO_PREMIUM_PRIMARY_" + home.Origin);
+                else Require(first.id == "SMG" || first.id == "AssaultRifle" || first.id == "Shotgun",
+                    "BASIC_HOME_HAS_NO_BASIC_PRIMARY_" + home.Origin);
             }
             Check(true, "Every actual home has a primary plus separate medical/ammo slots");
             Check(tactical.GuaranteedCompoundCount == plan.HomeCount,
@@ -514,9 +517,7 @@ namespace Aaris.MapReview.Editor
             motor.SetEditorLocomotionQAInput(Vector2.zero);
             motor.CancelAutoSprint();
             PlacePlayer(movementOrigin + new Vector3(-10f, .08f, 0f));
-            phaseStarted = Time.time;
-            tacticalActionStep = 0;
-            phase = 12;
+            BeginSoundProducerIntegration();
         }
 
         private static void TacticalActions()
@@ -597,6 +598,11 @@ namespace Aaris.MapReview.Editor
 
         private static void VerifyCompassClearance()
         {
+            if (HeadlessSimulation)
+            {
+                report.renderedChecksNotExecuted.Add("Landscape compass/HP/control clearance: requires the rendered UI gate");
+                return;
+            }
             Canvas.ForceUpdateCanvases();
             Rect compass = ScreenBounds((RectTransform)Read(awareness, "compassRoot"));
             Rect medkit = ScreenBounds((RectTransform)((Text)Read(tactical, "medicalText")).transform.parent);
