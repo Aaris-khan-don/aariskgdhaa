@@ -381,6 +381,14 @@ def check_presentation_report(folder: Path, report: dict, revision: str, started
                 not item.get("effectiveDepthPrimingObserved") or item.get("effectiveDepthPriming") or \
                 item.get("depthOnlyAttachmentWarnings", -1) != 0 or not item.get("rendererRenderingMode"):
             raise RuntimeError("presentation: explicit color resolve or native MSAA/depth-attachment path was not verified")
+        if not item.get("resolvedCreatedAfterEnsure") or not item.get("resolvedCreatedBeforeReadback") or \
+                (item.get("resolvedWidth"), item.get("resolvedHeight")) != (1280, 720):
+            raise RuntimeError("presentation: resolve hardware resource was not created with the verified readback dimensions")
+        if item.get("resolvedCreateAttempted"):
+            if item.get("resolvedCreatedBeforeEnsure") or not item.get("resolvedCreateReturned"):
+                raise RuntimeError("presentation: explicit resolve-resource Create evidence is inconsistent or failed")
+        elif not item.get("resolvedCreatedBeforeEnsure") or item.get("resolvedCreateReturned"):
+            raise RuntimeError("presentation: resolve resource was neither already created nor successfully created by this owner")
         if item.get("anythingCompiling") or not item.get("allColorPassesCompiled") or item.get("colorPassCount", 0) <= 0 or \
                 item.get("activeSourceRenderers", 0) <= 0 or item.get("sourceRenderersInFrustum", 0) <= 0 or \
                 not item.get("sourceOnlyVisibilityRestored") or not item.get("resourcesDisposed") or item.get("failure") or \

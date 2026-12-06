@@ -44,6 +44,9 @@ namespace Aaris.MapReview.Editor
                 productionRendererSupportsMsaa,
                 targetBindTextureMs, resolvedBindTextureMs, explicitResolveCompleted,
                 effectiveDepthPrimingObserved, effectiveDepthPriming;
+            public bool resolvedCreatedBeforeEnsure, resolvedCreateAttempted, resolvedCreateReturned,
+                resolvedCreatedAfterEnsure, resolvedCreatedBeforeReadback;
+            public int resolvedWidth, resolvedHeight;
             public string productionPipeline, productionRendererType, activeBuildTarget, resolvedColorFormat, resolvedDepthFormat,
                 rendererRenderingMode, lastDepthOnlyAttachmentWarning;
             public Rect cameraRect, pixelRect;
@@ -383,6 +386,20 @@ namespace Aaris.MapReview.Editor
                     pending.resolved.antiAliasing == 1 && pending.resolved.width == pending.target.width &&
                     pending.resolved.height == pending.target.height,
                     "NATIVE_PHOTO_RESOLVE_REQUIRES_SAME_DIMENSIONS_FORMAT_AND_SINGLE_SAMPLE_DESTINATION");
+                evidence.resolvedWidth = pending.resolved.width; evidence.resolvedHeight = pending.resolved.height;
+                evidence.resolvedCreatedBeforeEnsure = pending.resolved.IsCreated();
+                // The resolve destination has not been camera-bound. Ensure
+                // its hardware resource exists using the supported API; keep
+                // both this postcondition and the later readback guard strict.
+                if (!evidence.resolvedCreatedBeforeEnsure)
+                {
+                    evidence.resolvedCreateAttempted = true;
+                    evidence.resolvedCreateReturned = pending.resolved.Create();
+                }
+                evidence.resolvedCreatedAfterEnsure = pending.resolved.IsCreated();
+                Require(evidence.resolvedCreatedAfterEnsure &&
+                    (!evidence.resolvedCreateAttempted || evidence.resolvedCreateReturned),
+                    "NATIVE_PHOTO_RESOLVE_HARDWARE_RESOURCE_CREATION_FAILED");
                 photo.targetTexture = pending.target;
                 UpdatePresentationPhotoCamera(pending);
                 // A nonnull targetTexture makes resolveToScreen/rendersOverlayUI
@@ -436,6 +453,7 @@ namespace Aaris.MapReview.Editor
             evidence.resolvedDepthFormat = pending.resolved.depthStencilFormat.ToString();
             evidence.resolvedMsaaSamples = pending.resolved.antiAliasing;
             evidence.resolvedBindTextureMs = pending.resolved.bindTextureMS;
+            evidence.resolvedWidth = pending.resolved.width; evidence.resolvedHeight = pending.resolved.height;
             evidence.photoCameraAllowsMsaa = photo.allowMSAA;
             evidence.fieldOfView = photo.fieldOfView; evidence.aspect = photo.aspect;
             evidence.cameraRect = photo.rect; evidence.pixelRect = photo.pixelRect;
@@ -611,9 +629,13 @@ namespace Aaris.MapReview.Editor
             try
             {
                 Require(photo.targetTexture == texture && texture.IsCreated(), "NATIVE_PHOTO_COLOR_TARGET_NOT_CREATED");
-                Require(resolved != null && resolved.IsCreated() && resolved.antiAliasing == 1 &&
+                pending.evidence.resolvedCreatedBeforeReadback = resolved != null && resolved.IsCreated();
+                Require(resolved != null && pending.evidence.resolvedCreatedBeforeReadback && resolved.antiAliasing == 1 &&
                     resolved.graphicsFormat == texture.graphicsFormat && resolved.width == texture.width &&
-                    resolved.height == texture.height, "NATIVE_PHOTO_RESOLVE_TARGET_NOT_VALID");
+                    resolved.height == texture.height, "NATIVE_PHOTO_RESOLVE_TARGET_NOT_VALID created=" +
+                    pending.evidence.resolvedCreatedBeforeReadback + " size=" + pending.evidence.resolvedWidth + "x" +
+                    pending.evidence.resolvedHeight + " format=" + pending.evidence.resolvedColorFormat +
+                    " samples=" + pending.evidence.resolvedMsaaSamples);
                 // The owned camera uses the actual active production sample
                 // count. Resolve only its completed native frame; the readback
                 // target is a distinct same-format, same-size single sample.
