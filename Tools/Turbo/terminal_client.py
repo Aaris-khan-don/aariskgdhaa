@@ -423,7 +423,7 @@ def interpret(job, response, *, kind="status", state=None, cursor=None, limit=4)
     if record:
         if any(record[key] != job[key] for key in JOB_FIELDS):
             raise ClientError("JOB_ID_PAYLOAD_MISMATCH")
-        if record["status"] not in ("queued", "running", "completed", "failed"):
+        if record["status"] not in ("queued", "running", "completed", "failed", "outcome_unknown", "abandoned_queued"):
             raise ClientError("UNKNOWN_JOB_STATUS")
         _integer(record["max_seq"], -1, 2 ** 53 - 1, "RESPONSE_SHAPE_MISMATCH")
         if (record["max_seq"] < current["cursor"] or
@@ -451,6 +451,12 @@ def interpret(job, response, *, kind="status", state=None, cursor=None, limit=4)
     if not record:
         status = "NOT_FOUND_RECONCILE" if kind == "status" else ("QUEUE_EXPIRED" if job["expires_at"] <= ready["now"] else
                  "ENQUEUE_UNCONFIRMED" if ready["reason"] == "READY" else ready["reason"])
+    elif record["status"] == "outcome_unknown":
+        # An explicit cross-host detachment preserves an unknown old outcome.
+        # It is neither successful completion nor permission to replay a job.
+        status = "OUTCOME_UNCONFIRMED"
+    elif record["status"] == "abandoned_queued":
+        status = "ABANDONED_NOT_EXECUTED"
     elif record["error"] == "agent_lease_expired":
         status = "LEASE_EXPIRED_UNCONFIRMED"
     elif record["status"] == "queued":

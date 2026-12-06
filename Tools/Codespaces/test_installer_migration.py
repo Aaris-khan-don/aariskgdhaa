@@ -302,7 +302,7 @@ builtin cd
         self.assertNotIn('"canonical"', result.stdout)
         self.assertEqual(os.readlink(self.runtime / 'current'), prior_current)
 
-    def test_resume_updates_only_reviewed_release_and_uses_new_controller(self):
+    def check_saved_machine_release_update(self, *options):
         self.assertEqual(self.install().returncode, 0)
         release = self.runtime / 'releases' / SHA
         command = release / 'Tools/Codespaces/termux_controller.sh'
@@ -318,20 +318,69 @@ os.execv(sys.executable,[sys.executable,*sys.argv[1:]])
         new_sha='b' * 40
         manifest=json.dumps({'schema':1,'repository_id':1476186335,'owner_id':362433507,
             'source_sha':new_sha,'installer_sha256':hashlib.sha256(INSTALLER.read_bytes()).hexdigest()})
-        result=subprocess.run(['bash',str(command),'codespace','--resume'],
+        result=subprocess.run(['bash',str(command),'codespace',*options],
             env={**self.environment,'TEST_SOURCE_SHA':new_sha,'TEST_RELEASE_MANIFEST':manifest},
             text=True,capture_output=True,timeout=40)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual((self.runtime/'current/SOURCE_SHA').read_text().strip(),new_sha)
         self.assertIn('/releases/'+new_sha+'/',str((self.runtime/'current').resolve())+'/')
-        self.assertIn('CONTROLLER:'+str(self.runtime/'current/Tools/Codespaces/switch_controller.py')+':codespace --resume',result.stdout)
+        self.assertIn('CONTROLLER:'+str(self.runtime/'current/Tools/Codespaces/switch_controller.py')+':codespace '+' '.join(options),result.stdout)
         self.assert_old_state_preserved()
         before=len(self.commands())
-        repeat=subprocess.run(['bash',str(self.runtime/'current/Tools/Codespaces/termux_controller.sh'),'codespace','--resume'],
+        repeat=subprocess.run(['bash',str(self.runtime/'current/Tools/Codespaces/termux_controller.sh'),'codespace',*options],
             env={**self.environment,'TEST_SOURCE_SHA':new_sha,'TEST_RELEASE_MANIFEST':manifest},
             text=True,capture_output=True,timeout=15)
         self.assertEqual(repeat.returncode,0,repeat.stdout+repeat.stderr)
         self.assertEqual(len(self.commands()[before:]),1)
+
+    def test_resume_updates_only_reviewed_release_and_uses_new_controller(self):
+        self.check_saved_machine_release_update('--resume')
+
+    def test_terminal_updates_reviewed_release_without_account_operations(self):
+        self.check_saved_machine_release_update('--terminal')
+
+    def test_explicit_detach_updates_without_dropping_the_opt_in(self):
+        self.check_saved_machine_release_update('--terminal', '--detach-stale')
+
+    def test_unrecognized_detach_combinations_do_not_update_the_release(self):
+        current = self.runtime / 'current'
+        current.mkdir(parents=True)
+        (current / 'SOURCE_SHA').write_text(SHA + '\n')
+        self.write_tool('python3', """
+import os, sys
+if len(sys.argv)>1 and sys.argv[1].endswith('/switch_controller.py'):
+    raise SystemExit(2)
+os.execv(sys.executable,[sys.executable,*sys.argv[1:]])
+""")
+        for arguments in (['codespace', '--resume', '--detach-stale'],
+                          ['codespace', '--terminal', '--detach-stale', 'extra'],
+                          ['codespace', '--detach-stale', '--terminal'],
+                          ['cf', '--terminal', '--detach-stale']):
+            with self.subTest(arguments=arguments):
+                result = subprocess.run(['bash', str(ROOT / 'Tools/Codespaces/termux_controller.sh'),
+                                         *arguments], env=self.environment,
+                                        text=True, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertEqual(self.commands(), [])
+
+    def test_terminal_shortcuts_forward_without_changing_directory_navigation(self):
+        script = '''
+source "$1"
+_aaris_control() { printf 'FORWARDED:%s\\n' "$*"; }
+CD --terminal
+cd --terminal
+CD --terminal --detach-stale
+cd --terminal --detach-stale
+cd "$TMPDIR"
+[[ "$PWD" == "$TMPDIR" ]] || exit 81
+'''
+        result = subprocess.run(['bash', '--noprofile', '--norc', '-ic', script, 'test',
+                                 str(ROOT / 'Tools/Codespaces/termux_functions.sh')],
+                                env=self.environment, text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines().count('FORWARDED:codespace --terminal'), 2)
+        self.assertEqual(result.stdout.splitlines().count('FORWARDED:codespace --terminal --detach-stale'), 2)
+        self.assertEqual(self.commands(), [])
 
     def test_common_switch_lock_blocks_installation_before_downloads(self):
         lock = self.home / '.config/aaris-ai/switch.lock'

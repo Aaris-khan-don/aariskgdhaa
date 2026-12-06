@@ -51,6 +51,7 @@ jobs:
           python3 -m py_compile Tools/Codespaces/recover_verified_tree_lfs.py
           python3 -m py_compile Tools/Codespaces/verify_tree_lfs_remote.py
           python3 Tools/Codespaces/test_protocol.py
+          python3 Tools/Codespaces/test_start_screen.py
           # This historical workflow now runs validation only. New account
           # operations use the owner/ID-bound Turbo transaction workflow.
           python3 - <<'PYCONCURRENCY'

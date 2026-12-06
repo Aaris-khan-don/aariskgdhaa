@@ -714,7 +714,9 @@ class ControllerTests(unittest.TestCase):
         self.c.save()
         self.c.installed_sha = Mock(return_value=SHA)
         self.c.request_json = Mock(return_value={"transaction_protocol": 1})
-        self.c.ensure_master = Mock()
+        self.c.ensure_master = Mock(return_value=True)
+        self.c.ensure_terminal_broker = Mock()
+        self.c.verify_terminal_command = Mock()
         self.c.prepare_agent = Mock()
         self.c.remote_transaction = Mock(return_value={"transaction_id": TXN, "state": "READY"})
         self.c.remember_broker_variables = Mock(side_effect=control.SetupError("CANONICAL_CONFIG_READ_UNCONFIRMED"))
@@ -833,12 +835,15 @@ class ControllerTests(unittest.TestCase):
         self.c.gh = Mock(return_value=(0, json.dumps([self.codespace_fixture()])))
         self.c.execute("codespace")
         self.c.lock.close()
-        self.c.do_codespace = Mock(side_effect=control.SetupError("HANDOVER_UNCERTAIN"))
+        self.c.terminal_transaction = Mock(side_effect=control.SetupError("HANDOVER_UNCERTAIN"))
+        self.c.do_codespace = Mock(side_effect=AssertionError("Uncertain predecessor must block a new host"))
         with self.assertRaisesRegex(control.SetupError, "HANDOVER_UNCERTAIN"):
             self.c.execute("codespace", resume=True)
         self.assertEqual(self.c.op["machine"], "old-machine")
         self.assertTrue(self.c.op["commit_requested"])
         self.assertEqual(self.c.read_codespace_selection("codespace_selected")["machine"], "exact-machine")
+        self.c.terminal_transaction.assert_called_once_with("status")
+        self.c.do_codespace.assert_not_called()
 
     def test_pending_cloudflare_preserves_active_connection_and_host_secret(self):
         self.c.config["active"] = {"broker_url": OLD, "machine": "old-machine"}
@@ -1635,6 +1640,180 @@ class ControllerTests(unittest.TestCase):
         self.assertIn("CONTROL:cf", result.stdout)
         self.assertNotIn("syntax error", result.stderr)
         self.assertIn(str(self.base), result.stdout)
+
+
+class TerminalOnlyTests(unittest.TestCase):
+    """Authorization, interruption and execution evidence for saved terminals."""
+
+    setUp = ControllerTests.setUp
+    tearDown = ControllerTests.tearDown
+
+    def terminal_fixture(self):
+        self.c.terminal_only = True
+        self.c.op.update(command="codespace", machine="selected-machine", broker_url=NEW,
+                         hosting_login="hosting-owner", hosting_profile=str(self.base / "saved-host"))
+        self.c.config["desired_broker"] = {"broker_url": NEW}
+        self.c.credentials()
+        self.c.save()
+
+    def test_terminal_auth_never_starts_device_login(self):
+        self.c.terminal_only = True
+        self.c.github_user = Mock(return_value={})
+        self.c.runner.run = Mock(side_effect=AssertionError("interactive login forbidden"))
+        with self.assertRaisesRegex(control.SetupError, "SAVED_GITHUB_AUTHORIZATION_REQUIRED_NO_LOGIN"):
+            self.c.auth(self.base / "missing-host")
+        self.c.runner.run.assert_not_called()
+
+    def test_terminal_command_stops_before_any_project_or_unity_work(self):
+        self.terminal_fixture()
+        self.c.request_json = Mock(return_value={"transaction_protocol": 1})
+        self.c.ensure_master = Mock(return_value=True)
+        self.c.ensure_terminal_broker = Mock()
+        self.c.prepare_agent = Mock()
+        self.c.commit_agent = Mock(side_effect=lambda: self.c.op.update(agent_ready=True))
+        self.c.remember_broker_variables = Mock()
+        self.c.publish_connection = Mock(side_effect=lambda broker: self.c.op.update(committed=True))
+        self.c.verify_terminal_command = Mock()
+        self.c.discover_project = Mock(side_effect=AssertionError("no project provisioning"))
+        self.c.latest_sha = Mock(side_effect=AssertionError("no project fetch"))
+        self.c.auth = Mock(side_effect=AssertionError("no login"))
+        self.c.do_codespace()
+        self.c.ensure_master.assert_called_once_with(allow_login=False)
+        self.c.verify_terminal_command.assert_called_once_with()
+        self.assertEqual(self.c.op["status"], "TERMINAL_READY")
+        self.assertNotIn("git_bridge_ready", self.c.op)
+        self.c.auth.assert_not_called()
+
+    def test_terminal_requires_saved_selection_without_creating_one(self):
+        self.c.auth = Mock(side_effect=AssertionError("no login"))
+        self.c.do_codespace_selection = Mock(side_effect=AssertionError("no new machine"))
+        with self.assertRaisesRegex(control.SetupError, "SAVED_CODESPACE_SELECTION_REQUIRED_NO_LOGIN"):
+            self.c.execute("codespace", terminal_only=True)
+        self.c.do_codespace_selection.assert_not_called()
+        self.c.auth.assert_not_called()
+
+    def test_superseded_precommit_candidate_needs_no_old_ssh_or_login(self):
+        self.terminal_fixture()
+        before = self.c.secrets_file().read_bytes()
+        identity = {"ok": True, "machine": "selected-machine", "transaction_id": TXN,
+                    "generation": 1, "active_generation": 0, "selected": False}
+        self.c.terminal_transaction = Mock(side_effect=[dict(identity, state="draining"),
+                                                        dict(identity, state="aborted")])
+        self.c.remote_transaction = Mock(side_effect=AssertionError("no old SSH"))
+        self.c.github_user = Mock(side_effect=AssertionError("no old GitHub account"))
+        self.c.retire_superseded_candidate()
+        self.assertEqual(self.c.op["status"], "CANCELLED")
+        self.assertEqual(self.c.op["retirement"], "BROKER_PRECOMMIT_ABORT_VERIFIED")
+        self.assertEqual(before, self.c.secrets_file().read_bytes())
+        self.c.remote_transaction.assert_not_called()
+
+    def test_lost_superseded_abort_is_read_back_and_active_race_stays_blocked(self):
+        self.terminal_fixture()
+        identity = {"ok": True, "machine": "selected-machine", "transaction_id": TXN,
+                    "generation": 1, "active_generation": 0, "selected": False}
+        self.c.terminal_transaction = Mock(side_effect=[dict(identity, state="draining"),
+            control.SetupError("NETWORK_RETRY_REQUIRED"),
+            dict(identity, state="committed", active_generation=1)])
+        with self.assertRaisesRegex(control.SetupError, "PENDING_HANDOVER_ABORT_UNCONFIRMED"):
+            self.c.retire_superseded_candidate()
+        self.assertNotEqual(self.c.op["status"], "CANCELLED")
+        self.assertEqual([call.args[0] for call in self.c.terminal_transaction.call_args_list],
+                         ["status", "abort", "status"])
+
+    def test_terminal_does_not_resume_pending_account_selection(self):
+        self.c.op["status"] = "COMPLETE"
+        self.c.save()
+        self.c.installed_sha = Mock(return_value=SHA)
+        self.c.load_codespace_selection({})
+        self.c.do_codespace_selection = Mock(side_effect=AssertionError("no account selection"))
+        self.c.auth = Mock(side_effect=AssertionError("no login"))
+        with self.assertRaisesRegex(control.SetupError, "CODESPACE_SELECTION_STILL_PENDING_NO_LOGIN"):
+            self.c.execute("codespace", terminal_only=True)
+        self.c.do_codespace_selection.assert_not_called()
+
+    def test_empty_fenced_drain_needs_no_old_receipt_or_host(self):
+        self.terminal_fixture()
+        self.c.remote_transaction = Mock(side_effect=[
+            {"state": "DRAINING", "drain_verified": True}, {"state": "READY"}])
+        self.c.request_json = Mock(side_effect=AssertionError("old receipt is not needed"))
+        self.c.offline_host_state = Mock(side_effect=AssertionError("old account is not needed"))
+        self.assertEqual(self.c.recover_expired_drain(), {"state": "READY"})
+        self.c.offline_host_state.assert_not_called()
+
+    def test_previous_host_missing_auth_refuses_instead_of_opening_login(self):
+        self.terminal_fixture()
+        self.c.github_user = Mock(return_value={})
+        self.c.previous_host_login_needed = Mock(return_value=True)
+        self.c.auth = Mock(side_effect=AssertionError("no login"))
+        with self.assertRaisesRegex(control.SetupError, "PREVIOUS_HOST_AUTHORIZATION_UNAVAILABLE_NO_LOGIN"):
+            self.c.previous_host_profile({"hosting_user_id": 7, "hosting_login": "old-owner",
+                                          "hosting_profile": "old-profile"})
+        self.c.auth.assert_not_called()
+
+    def test_detach_requires_explicit_current_invocation_flag(self):
+        self.terminal_fixture()
+        self.c.terminal_transaction = Mock(side_effect=AssertionError("no silent retirement"))
+        with self.assertRaisesRegex(control.SetupError, "TERMINAL_DETACH_EXPLICIT_OPTION_REQUIRED"):
+            self.c.detach_previous_terminal()
+        self.c.terminal_transaction.assert_not_called()
+
+    def test_detach_lost_response_replays_exact_saved_snapshot_without_old_account(self):
+        self.terminal_fixture()
+        self.c.detach_stale = True
+        snapshot = {"candidate": {"transaction_id": TXN, "machine": "selected-machine", "generation": 1},
+                    "snapshot_sha256": "e" * 64, "claims": [{"id": "expired-job", "started_at": 1}]}
+        inspection = {"detach_protocol": 1, "eligible": True, "generation": 1, "snapshot": snapshot}
+        self.c.terminal_transaction = Mock(side_effect=[inspection, control.SetupError("NETWORK_RETRY_REQUIRED")])
+        self.c.offline_host_state = Mock(side_effect=AssertionError("no old account"))
+        with self.assertRaisesRegex(control.SetupError, "NETWORK_RETRY_REQUIRED"):
+            self.c.detach_previous_terminal()
+        saved = control.read_json(self.c.base / "operations" / TXN / "operation.json")
+        self.assertEqual(saved["terminal_detach_intent"]["snapshot"], snapshot)
+        self.c.op = saved
+        self.c.terminal_transaction = Mock(return_value={"detached": True, "receipt": {"outcome_unknown": 1}})
+        self.c.detach_previous_terminal()
+        self.c.terminal_transaction.assert_called_once_with("detach-stale", confirmation="retain_outcome_unknown", snapshot=snapshot)
+        self.c.offline_host_state.assert_not_called()
+        self.assertNotIn("token", json.dumps(saved["terminal_detach_intent"]))
+
+    def test_empty_drain_after_lost_retirement_finishes_saved_intent_before_resume(self):
+        self.terminal_fixture()
+        self.c.op["terminal_detach_intent"] = {"confirmation": "retain_outcome_unknown", "snapshot": {
+            "candidate": {"transaction_id": TXN, "machine": "selected-machine"}}}
+        order = []
+        self.c.detach_previous_terminal = Mock(side_effect=lambda: order.append("reconcile-original-detach"))
+        def remote(action):
+            order.append(action)
+            return {"state": "DRAINING", "drain_verified": True} if action == "recheck-drain" else {"state": "READY"}
+        self.c.remote_transaction = Mock(side_effect=remote)
+        self.c.request_json = Mock(side_effect=AssertionError("no old host lookup"))
+        self.assertEqual(self.c.recover_expired_drain(), {"state": "READY"})
+        self.assertEqual(order, ["reconcile-original-detach", "recheck-drain", "resume"])
+
+    def test_live_probe_lost_reply_preserves_id_and_requires_actual_exit_and_output(self):
+        self.terminal_fixture()
+        self.c.terminal_transaction = Mock(side_effect=control.SetupError("NETWORK_RETRY_REQUIRED"))
+        with self.assertRaisesRegex(control.SetupError, "NETWORK_RETRY_REQUIRED"):
+            self.c.verify_terminal_command()
+        ident = self.c.op["terminal_probe_pending"]["id"]
+        self.c.terminal_transaction = Mock(side_effect=[
+            {"generation": 1, "probe": {"id": ident, "status": "running"}},
+            {"generation": 1, "probe": {"id": ident, "status": "completed", "exit_code": 0, "output": "/workspaces\n"}}])
+        with patch.object(control.time, "sleep"):
+            self.c.verify_terminal_command()
+        self.assertTrue(all(call.kwargs["probe_id"] == ident for call in self.c.terminal_transaction.call_args_list))
+        self.assertNotIn("terminal_probe_pending", self.c.op)
+        self.assertEqual(self.c.op["terminal_probe_receipt"]["exit_code"], 0)
+
+    def test_historical_ready_or_wrong_probe_output_is_not_live_success(self):
+        self.terminal_fixture()
+        ident = "terminal_probe_" + "d" * 32
+        self.c.op["terminal_probe_pending"] = {"id": ident}
+        self.c.terminal_transaction = Mock(return_value={"generation": 1,
+            "probe": {"id": ident, "status": "completed", "exit_code": 0, "output": "/wrong\n"}})
+        with self.assertRaisesRegex(control.SetupError, "TERMINAL_PROBE_FAILED"):
+            self.c.verify_terminal_command()
+        self.assertNotIn("terminal_verified_at", self.c.op)
 
 
 class ProcessOwnershipTests(unittest.TestCase):

@@ -1,6 +1,7 @@
 import { renderWatchPage } from "./watch_page.mjs";
 // Aaris Turbo Broker. No public command submission endpoint.
-// Only owner-authorized Cloudflare Durable Object SQL API may enqueue commands.
+// Arbitrary commands require the owner-authorized private SQL API. The scoped
+// transaction API additionally offers one fixed `pwd` liveness probe.
 const REPO = "sundamunda299-rok/Unity-Game-Aris";
 const REPO_ID = "1476186335";
 const ACTOR_ID = "362433507";
@@ -9,6 +10,22 @@ const AUDIENCE = "aaris-turbo-bootstrap-v1";
 const TRANSACTION_PROTOCOL = 1;
 const TX_RE = /^[a-f0-9]{32}$/;
 const TOKEN_RE = /^[a-f0-9]{64}$/;
+const DETACH_MAX_RUNNING = 16;
+const DETACH_MAX_QUEUED = 256;
+const stableJSON = value => JSON.stringify(value, function(key, item) {
+  return item && typeof item === "object" && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]])) : item;
+});
+const sameTarget = (a,b) => Boolean(a && b && a.machine===b.machine &&
+  a.transaction_id===b.transaction_id && a.generation===b.generation);
+function validDetachEnvelope(data) {
+  return Boolean(data && validMachine(data.candidate?.machine) && TX_RE.test(data.candidate?.transaction_id || "") &&
+    Number.isSafeInteger(data.candidate?.generation) && data.candidate.generation>=1 &&
+    validMachine(data.previous?.machine) && (TX_RE.test(data.previous?.transaction_id || "") || data.previous?.transaction_id==="legacy") &&
+    Number.isSafeInteger(data.previous?.generation) && data.previous.generation>=0 &&
+    Number.isSafeInteger(data.expected_revision) && data.expected_revision>=0 &&
+    data.previous.revision===data.expected_revision && data.previous.machine!==data.candidate.machine);
+}
 async function boundedJSON(request, maximum = 4096) {
   const reader = request.body?.getReader();
   if (!reader) throw Error("body_required");
@@ -108,6 +125,13 @@ export class TurboMachine {
     sql.exec("CREATE TABLE IF NOT EXISTS machines (name TEXT PRIMARY KEY, last_seen INTEGER NOT NULL, stage TEXT NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS commands (id TEXT PRIMARY KEY, argv_json TEXT NOT NULL, cwd TEXT NOT NULL DEFAULT '/workspaces', max_seconds INTEGER NOT NULL DEFAULT 120, expires_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'queued', created_at INTEGER NOT NULL DEFAULT (unixepoch()), started_at INTEGER, finished_at INTEGER, exit_code INTEGER, error TEXT)");
     sql.exec("CREATE TABLE IF NOT EXISTS chunks (command_id TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL DEFAULT (unixepoch()), PRIMARY KEY (command_id, seq))");
+    // Explicit detached takeovers retain the original rows and credential hash.
+    // These tables are never part of the ordinary 24-hour output cleanup.
+    sql.exec("CREATE TABLE IF NOT EXISTS detach_receipts (transaction_id TEXT PRIMARY KEY, generation INTEGER NOT NULL UNIQUE, snapshot_json TEXT NOT NULL, receipt_json TEXT NOT NULL, token_sha256 TEXT NOT NULL, token_expires INTEGER NOT NULL)");
+    sql.exec("CREATE TABLE IF NOT EXISTS detached_commands (command_id TEXT PRIMARY KEY, transaction_id TEXT NOT NULL, generation INTEGER NOT NULL, original_json TEXT NOT NULL, late_report_json TEXT, late_reported_at INTEGER)");
+    sql.exec("CREATE INDEX IF NOT EXISTS detach_receipts_token ON detach_receipts(token_sha256)");
+    sql.exec("CREATE TABLE IF NOT EXISTS retired_targets (machine TEXT NOT NULL, generation INTEGER NOT NULL, transaction_id TEXT NOT NULL, PRIMARY KEY(machine,generation))");
+    sql.exec("CREATE TABLE IF NOT EXISTS terminal_probe_receipts (id TEXT PRIMARY KEY, transaction_id TEXT NOT NULL, generation INTEGER NOT NULL)");
     sql.exec("CREATE INDEX IF NOT EXISTS chunks_command ON chunks (command_id, seq)");
     sql.exec("CREATE TABLE IF NOT EXISTS viewer_frame (id INTEGER PRIMARY KEY, command_id TEXT NOT NULL, base64 TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, mode TEXT NOT NULL, updated_at INTEGER NOT NULL)");
     // Each polling request must read only a bounded number of indexed command rows.
@@ -128,6 +152,86 @@ export class TurboMachine {
     const raw = this.setting("agent_transaction");
     return raw ? JSON.parse(raw) : null;
   }
+  retiredGeneration(generation=Number(this.setting("agent_generation") || 0)) {
+    const rows=Array.from(this.ctx.storage.sql.exec("SELECT receipt_json FROM detach_receipts WHERE generation=?",generation));
+    return rows.length ? JSON.parse(rows[0].receipt_json) : null;
+  }
+  detachReceipt(transactionId) {
+    const rows=Array.from(this.ctx.storage.sql.exec("SELECT snapshot_json,receipt_json FROM detach_receipts WHERE transaction_id=?",transactionId));
+    return rows.length ? {snapshot:JSON.parse(rows[0].snapshot_json),receipt:JSON.parse(rows[0].receipt_json)} : null;
+  }
+  detachState(data) {
+    const generation=Number(this.setting("agent_generation") || 0);
+    const pause=JSON.parse(this.setting("handoff_pause") || "null");
+    const heartbeat=Number(this.setting("last_seen") || 0);
+    const now=Math.floor(Date.now()/1000);
+    const rows=Array.from(this.ctx.storage.sql.exec("SELECT * FROM commands WHERE status IN ('queued','running') ORDER BY id LIMIT ?",DETACH_MAX_RUNNING+DETACH_MAX_QUEUED+1));
+    const claims=rows.filter(row=>row.status==="running"), queued=rows.filter(row=>row.status==="queued");
+    let reason="ELIGIBLE";
+    if (!sameTarget(data.previous,{...data.previous,generation}) || !pause ||
+        pause.transaction_id!==data.candidate.transaction_id || pause.generation!==generation)
+      reason="DRAIN_FENCE_CHANGED";
+    else if (this.retiredGeneration(generation)) reason="GENERATION_ALREADY_RETIRED";
+    else if (!Number.isSafeInteger(heartbeat) || heartbeat<=0 || now-heartbeat<=90) reason="PREVIOUS_AGENT_NOT_STALE";
+    else if (claims.length>DETACH_MAX_RUNNING || queued.length>DETACH_MAX_QUEUED) reason="DETACH_QUEUE_TOO_LARGE";
+    else if (!claims.length) reason="DRAIN_ALREADY_EMPTY";
+    else if (claims.some(row=>!Number.isSafeInteger(row.started_at) || row.started_at<=0 ||
+        !Number.isSafeInteger(row.max_seconds) || row.max_seconds<1 || row.max_seconds>3600 ||
+        row.started_at+row.max_seconds+90>=now)) reason="RUNNING_JOB_NOT_EXPIRED";
+    const exact={version:1,candidate:data.candidate,previous:data.previous,
+      expected_revision:data.expected_revision,heartbeat_at:heartbeat,rows};
+    return {reason,exact,claims,queued};
+  }
+  async inspectDetach(data) {
+    const saved=this.detachReceipt(data.candidate.transaction_id);
+    if (saved) return {ok:true,eligible:false,reason:"ALREADY_DETACHED",detached:true,replayed:true,...saved};
+    const state=this.detachState(data);
+    const snapshot={version:1,candidate:data.candidate,previous:data.previous,
+      expected_revision:data.expected_revision,heartbeat_at:state.exact.heartbeat_at,
+      claims:state.claims.map(({id,started_at,max_seconds})=>({id,started_at,max_seconds})),
+      queued_count:state.queued.length,snapshot_sha256:await sha256(stableJSON(state.exact))};
+    return {ok:true,eligible:state.reason==="ELIGIBLE",reason:state.reason,snapshot};
+  }
+  async retireDetached(data) {
+    const saved=this.detachReceipt(data.candidate.transaction_id);
+    if (saved) return stableJSON(saved.snapshot)===stableJSON(data.snapshot)
+      ? json({ok:true,detached:true,replayed:true,...saved}) : json({error:"detach_snapshot_changed"},409);
+    const state=this.detachState(data), exact=stableJSON(state.exact);
+    const snapshot={version:1,candidate:data.candidate,previous:data.previous,
+      expected_revision:data.expected_revision,heartbeat_at:state.exact.heartbeat_at,
+      claims:state.claims.map(({id,started_at,max_seconds})=>({id,started_at,max_seconds})),
+      queued_count:state.queued.length,snapshot_sha256:await sha256(exact)};
+    if (state.reason!=="ELIGIBLE") return json({error:state.reason.toLowerCase()},409);
+    if (stableJSON(snapshot)!==stableJSON(data.snapshot)) return json({error:"detach_snapshot_changed"},409);
+    return this.ctx.storage.transactionSync(()=>{
+      const concurrent=this.detachReceipt(data.candidate.transaction_id);
+      if (concurrent) return stableJSON(concurrent.snapshot)===stableJSON(data.snapshot)
+        ? json({ok:true,detached:true,replayed:true,...concurrent}) : json({error:"detach_snapshot_changed"},409);
+      // Hashing yields once. Re-read every original row, heartbeat and fence
+      // while holding this object's transaction before changing any status.
+      const current=this.detachState(data);
+      if (current.reason!=="ELIGIBLE" || stableJSON(current.exact)!==exact)
+        return json({error:"detach_snapshot_changed"},409);
+      const now=Math.floor(Date.now()/1000), sql=this.ctx.storage.sql;
+      const receipt={version:1,transaction_id:data.candidate.transaction_id,candidate:data.candidate,
+        previous:data.previous,expected_revision:data.expected_revision,snapshot_sha256:snapshot.snapshot_sha256,
+        heartbeat_at:snapshot.heartbeat_at,detached_at:now,outcome:"outcome_unknown",
+        unknown_jobs:state.claims.length,abandoned_queued_jobs:state.queued.length};
+      sql.exec("INSERT INTO detach_receipts(transaction_id,generation,snapshot_json,receipt_json,token_sha256,token_expires) VALUES(?,?,?,?,?,?)",
+        data.candidate.transaction_id,data.previous.generation,stableJSON(snapshot),stableJSON(receipt),
+        this.setting("token_sha256") || "",Number(this.setting("token_expires") || 0));
+      for (const row of current.exact.rows) {
+        sql.exec("INSERT INTO detached_commands(command_id,transaction_id,generation,original_json) VALUES(?,?,?,?)",
+          row.id,data.candidate.transaction_id,data.previous.generation,stableJSON(row));
+        sql.exec("UPDATE commands SET status=?,finished_at=NULL,exit_code=NULL,error=? WHERE id=? AND status=?",
+          row.status==="running"?"outcome_unknown":"abandoned_queued",
+          row.status==="running"?"detached_outcome_unknown":"detached_never_dispatched",row.id,row.status);
+      }
+      // This receipt permanently fences this generation even if a later abort,
+      // expiry or rollback clears one of the ordinary temporary pause flags.
+      return json({ok:true,detached:true,replayed:false,snapshot,receipt});
+    });
+  }
   runningCount() {
     return Array.from(this.ctx.storage.sql.exec("SELECT COUNT(*) AS n FROM commands WHERE status='running'"))[0].n;
   }
@@ -141,21 +245,28 @@ export class TurboMachine {
     let probeState=probes.length?probes[0].status:null;
     if (probes.length && ((probeState==="queued" && probes[0].expires_at<=Math.floor(Date.now()/1000)) ||
         (probeState==="running" && probes[0].started_at+probes[0].max_seconds+90<Math.floor(Date.now()/1000)))) probeState="expired";
+    const retired=Boolean(this.retiredGeneration(record.generation));
+    const lastSeen=Number(this.setting("last_seen") || 0);
     return {ok:true, transaction_protocol:TRANSACTION_PROTOCOL,
       transaction_id:record.id, state:record.state, generation:record.generation,
       expires_at:record.expires_at, deadline:record.deadline,
       active_generation:Number(this.setting("agent_generation") || 0),
+      last_seen:Number.isSafeInteger(lastSeen) && lastSeen>=0?lastSeen:0,
+      dispatch_paused:Boolean(this.setting("dispatch_pause")),
       running_jobs:this.runningCount(),expired_running_jobs:this.expiredRunningCount(), probe_verified:Boolean(record.probe_verified),probe_state:probeState,
-      previous_active:record.previous_active,
-      machine:record.machine, ready_target:record.state==="ready"?{
+      previous_active:record.previous_active,expected_active_revision:record.expected_active_revision,
+      detach_pending:Boolean(record.detach_intent && !record.detached_previous),
+      detached_previous:record.detached_previous || null,detach_snapshot:record.detach_intent || null,retired,
+      machine:record.machine, ready_target:record.state==="ready" && !retired?{
         machine:record.machine,transaction_id:record.id,generation:record.generation,
         expected_revision:record.expected_active_revision}:null,
       rollback_target:record.state==="rolled_back"?{transaction_id:record.id,
-        machine:record.machine,generation:record.generation,previous:record.previous_active}:null};
+        machine:record.machine,generation:record.generation,previous:record.detached_previous?null:record.previous_active}:null};
   }
   expirePreparation() {
     const record = this.transactionRecord();
-    if (record && ["prepared", "draining"].includes(record.state) && record.deadline < Math.floor(Date.now()/1000)) {
+    if (record && ["prepared", "draining"].includes(record.state) && record.deadline < Math.floor(Date.now()/1000) &&
+        !(record.detach_intent && !record.detached_previous)) {
       record.state = "aborted";
       record.reason = "preparation_expired";
       this.putSetting("agent_transaction", JSON.stringify(record));
@@ -200,14 +311,16 @@ export class TurboMachine {
     if (!TOKEN_RE.test(token) || !TX_RE.test(data.transaction_id || "")) return json({error:"unauthorized"},401);
     const tokenHash = await sha256(token);
     return this.ctx.storage.transactionSync(() => {
-      const record = this.expirePreparation();
+      const record = data.operation==="inspect-detach" ? this.transactionRecord() : this.expirePreparation();
       if (!record || record.id !== data.transaction_id || !constantTimeEqual(record.token_hash, tokenHash))
         return json({error:"unauthorized"},401);
       const status = () => json(this.transactionStatus(record));
       const save = () => this.putSetting("agent_transaction", JSON.stringify(record));
-      if (data.operation === "status") return status();
+      if (data.operation === "status" || data.operation === "inspect-detach") return status();
+      if (this.retiredGeneration(record.generation)) return json({error:"retired_generation_scope"},409);
       if (record.expires_at<=Math.floor(Date.now()/1000)) return json({error:"transaction_expired"},401);
       if (data.operation === "abort") {
+        if (record.detach_intent && !record.detached_previous) return json({error:"detach_reconciliation_required"},409);
         if (["aborted", "rolled_back"].includes(record.state)) return status();
         if (!["prepared", "draining"].includes(record.state)) return json({error:"already_committed"},409);
         record.state="aborted"; save();
@@ -229,6 +342,7 @@ export class TurboMachine {
         return status();
       }
       if (data.operation === "commit") {
+        if (record.detach_intent && !record.detached_previous) return json({error:"detach_reconciliation_required"},409);
         if (["committed", "ready"].includes(record.state)) return status();
         if (record.state!=="draining" || !record.probe_verified || this.runningCount()!==0)
           return json({error:"drain_required",running_jobs:this.runningCount()},409);
@@ -259,6 +373,41 @@ export class TurboMachine {
           record.probe_job,JSON.stringify(argv),"/workspaces",30,Math.floor(Date.now()/1000)+300);
         save();return status();
       }
+      if (data.operation === "terminal-probe") {
+        if (record.state!=="ready" || this.retiredGeneration(record.generation) ||
+            Number(this.setting("agent_generation") || 0)!==record.generation ||
+            this.setting("token_sha256")!==record.token_hash || this.setting("dispatch_pause") || this.setting("handoff_pause") ||
+            req.headers.get("x-aaris-terminal-selected")!==record.id ||
+            Number(req.headers.get("x-aaris-terminal-generation"))!==record.generation)
+          return json({error:"terminal_not_selected_ready"},409);
+        if (!/^terminal_probe_[a-f0-9]{32}$/.test(data.probe_id || "")) return json({error:"invalid_terminal_probe"},400);
+        const sql=this.ctx.storage.sql, argv=JSON.stringify(["pwd"]);
+        const receipts=Array.from(sql.exec("SELECT transaction_id,generation FROM terminal_probe_receipts WHERE id=?",data.probe_id));
+        if (receipts.length && (receipts[0].transaction_id!==record.id || receipts[0].generation!==record.generation))
+          return json({error:"terminal_probe_id_conflict"},409);
+        let rows=Array.from(sql.exec("SELECT * FROM commands WHERE id=?",data.probe_id));
+        if (!rows.length && receipts.length) return json({ok:true,machine:record.machine,transaction_id:record.id,generation:record.generation,
+          probe:{id:data.probe_id,status:"unavailable",exit_code:null,output:"",stderr:"",error:"terminal_probe_receipt_retained"}});
+        if (rows.length && !receipts.length) return json({error:"terminal_probe_id_conflict"},409);
+        if (!rows.length) {
+          const pending=Array.from(sql.exec("SELECT COUNT(*) AS n FROM commands WHERE status='queued' AND expires_at>unixepoch()"))[0].n;
+          if (pending>=8) return json({error:"terminal_probe_capacity"},409);
+          sql.exec("INSERT INTO commands(id,argv_json,cwd,max_seconds,expires_at,status) VALUES(?,?,?,30,unixepoch()+120,'queued')",
+            data.probe_id,argv,"/workspaces");
+          sql.exec("INSERT INTO terminal_probe_receipts(id,transaction_id,generation) VALUES(?,?,?)",data.probe_id,record.id,record.generation);
+          rows=Array.from(sql.exec("SELECT * FROM commands WHERE id=?",data.probe_id));
+        }
+        const row=rows[0];
+        if (row.argv_json!==argv || row.cwd!=="/workspaces" || row.max_seconds!==30)
+          return json({error:"terminal_probe_id_conflict"},409);
+        const chunks=Array.from(sql.exec("SELECT kind,text FROM chunks WHERE command_id=? ORDER BY seq LIMIT 8",data.probe_id));
+        const output=chunks.filter(r=>r.kind==="stdout").map(r=>r.text).join("").slice(0,1024);
+        const stderr=chunks.filter(r=>r.kind==="stderr").map(r=>r.text).join("").slice(0,1024);
+        return json({ok:true,machine:record.machine,transaction_id:record.id,generation:record.generation,
+          probe:{id:row.id,status:row.status==="queued" && row.expires_at<=Math.floor(Date.now()/1000)?"expired":row.status,
+            exit_code:row.exit_code,output,stderr,error:row.error || "",
+            expires_at:row.expires_at,started_at:row.started_at,finished_at:row.finished_at}});
+      }
       if (data.operation === "rollback-prepare" && ["committed", "ready", "rollback_draining"].includes(record.state)) {
         record.state="rollback_draining"; save(); this.putSetting("dispatch_pause",record.id); return status();
       }
@@ -284,6 +433,79 @@ export class TurboMachine {
   async fetch(req) {
     const path = new URL(req.url).pathname;
     if (path === "/internal/prepare" && req.method === "POST") return this.prepareGrant(await boundedJSON(req));
+    if (path === "/internal/detach-inspect" || path === "/internal/detach-retire") {
+      const data=await boundedJSON(req,16384);
+      if (!validDetachEnvelope(data)) return json({error:"invalid_detach_identity"},400);
+      return path==="/internal/detach-inspect" ? json(await this.inspectDetach(data)) : this.retireDetached(data);
+    }
+    if (path === "/internal/detach-candidate" && req.method === "POST") {
+      const data=await boundedJSON(req,16384);
+      if (!validDetachEnvelope(data) || !TOKEN_RE.test(data.snapshot?.snapshot_sha256 || ""))
+        return json({error:"invalid_detach_identity"},400);
+      return this.ctx.storage.transactionSync(()=>{
+        const record=this.transactionRecord();
+        if (!record || !sameTarget(data.candidate,{machine:record.machine,transaction_id:record.id,generation:record.generation}) ||
+            !sameTarget(data.previous,record.previous_active) || record.expected_active_revision!==data.expected_revision)
+          return json({error:"candidate_changed"},409);
+        if (data.operation==="intent") {
+          if (record.detach_intent) return stableJSON(record.detach_intent)===stableJSON(data.snapshot)
+            ? json({ok:true}) : json({error:"detach_intent_conflict"},409);
+          if (record.state!=="draining" || !record.probe_verified || this.runningCount()!==0 ||
+              record.expires_at<=Math.floor(Date.now()/1000) || record.deadline<=Math.floor(Date.now()/1000))
+            return json({error:"candidate_not_draining"},409);
+          record.detach_intent=data.snapshot;
+        } else if (data.operation==="complete") {
+          if (!record.detach_intent || stableJSON(record.detach_intent)!==stableJSON(data.snapshot) ||
+              data.receipt?.snapshot_sha256!==data.snapshot.snapshot_sha256)
+            return json({error:"detach_intent_changed"},409);
+          record.detached_previous=data.receipt;
+        } else if (data.operation==="cancel") {
+          if (record.detached_previous) return json({error:"detach_already_committed"},409);
+          if (stableJSON(record.detach_intent)!==stableJSON(data.snapshot)) return json({error:"detach_intent_changed"},409);
+          delete record.detach_intent;
+        } else return json({error:"invalid_detach_operation"},400);
+        this.putSetting("agent_transaction",JSON.stringify(record));
+        return json({ok:true});
+      });
+    }
+    if (path === "/internal/detach-registry" && req.method === "POST") {
+      const data=await boundedJSON(req,16384);
+      if (!validDetachEnvelope(data) || !TOKEN_RE.test(data.snapshot?.snapshot_sha256 || ""))
+        return json({error:"invalid_detach_identity"},400);
+      return this.ctx.storage.transactionSync(()=>{
+        const identity={candidate:data.candidate,previous:data.previous,expected_revision:data.expected_revision,
+          snapshot_sha256:data.snapshot.snapshot_sha256};
+        const pending=JSON.parse(this.setting("detach_reservation") || "null");
+        const matches=pending && stableJSON(pending.identity)===stableJSON(identity);
+        if (data.operation==="reserve") {
+          if (pending) return matches ? json({ok:true,phase:pending.phase}) : json({error:"another_detach_reserved"},409);
+          const active=JSON.parse(this.setting("active_target") || "null");
+          const revision=Number(this.setting("active_revision") || active?.revision || 0);
+          if (!sameTarget(active,data.previous) || revision!==data.expected_revision)
+            return json({error:"active_target_changed"},409);
+          this.putSetting("detach_reservation",JSON.stringify({identity,phase:"reserved"}));
+          return json({ok:true,phase:"reserved"});
+        }
+        if (!matches) {
+          const completed=Array.from(this.ctx.storage.sql.exec(
+            "SELECT transaction_id FROM retired_targets WHERE machine=? AND generation=?",data.previous.machine,data.previous.generation));
+          if (data.operation==="complete" && completed[0]?.transaction_id===data.candidate.transaction_id)
+            return json({ok:true,replayed:true});
+          return json({error:"detach_reservation_changed"},409);
+        }
+        if (data.operation==="complete") {
+          this.ctx.storage.sql.exec("INSERT OR IGNORE INTO retired_targets(machine,generation,transaction_id) VALUES(?,?,?)",
+            data.previous.machine,data.previous.generation,data.candidate.transaction_id);
+          this.putSetting("detach_reservation",JSON.stringify({identity,phase:"retired"}));
+          return json({ok:true});
+        }
+        if (data.operation==="release" && (pending.phase==="reserved" || data.terminal===true)) {
+          this.ctx.storage.sql.exec("DELETE FROM config WHERE key='detach_reservation'");
+          return json({ok:true});
+        }
+        return json({error:"detach_reconciliation_required"},409);
+      });
+    }
     if (path === "/internal/consumer-state" && req.method === "GET")
       return json({generation:Number(this.setting("agent_generation") || 0),running_jobs:this.runningCount(),expired_running_jobs:this.expiredRunningCount()});
     if (path === "/internal/consumer-drain" && req.method === "POST") {
@@ -293,6 +515,8 @@ export class TurboMachine {
       const generation=Number(this.setting("agent_generation") || 0);
       if (generation!==data.generation) return json({error:"previous_generation_changed"},409);
       const raw=this.setting("handoff_pause"), pause=raw?JSON.parse(raw):null;
+      const retired=this.retiredGeneration(generation);
+      if (retired) return json({ok:true,generation,running_jobs:this.runningCount(),expired_running_jobs:this.expiredRunningCount(),paused:true,retired:true});
       if (data.operation==="drain") {
         if (pause && pause.generation===generation && pause.transaction_id!==data.transaction_id)
           return json({error:"another_handoff_active"},409);
@@ -323,30 +547,45 @@ export class TurboMachine {
       if (!validMachine(data.machine)||!TX_RE.test(data.transaction_id || "")||!Number.isSafeInteger(data.generation)||!Number.isSafeInteger(data.expected_revision))
         return json({error:"invalid_target"},400);
       const raw=this.setting("active_target"), active=raw?JSON.parse(raw):null;
+      if (Array.from(this.ctx.storage.sql.exec("SELECT 1 FROM retired_targets WHERE machine=? AND generation=?",data.machine,data.generation)).length)
+        return json({error:"target_generation_retired"},409);
+      const detached=JSON.parse(this.setting("detach_reservation") || "null");
+      if (detached && (detached.phase!=="retired" || !sameTarget(detached.identity.candidate,data)))
+        return json({error:"detach_reconciliation_required"},409);
       if (active?.transaction_id===data.transaction_id && active?.machine===data.machine && active?.generation===data.generation)
         return json({ok:true});
       if (Number(this.setting("active_revision") || active?.revision || 0)!==data.expected_revision) return json({error:"active_target_changed"},409);
       this.putSetting("active_target",JSON.stringify({machine:data.machine,generation:data.generation,
         transaction_id:data.transaction_id,revision:data.expected_revision+1}));
       this.putSetting("active_revision",data.expected_revision+1);
+      if (detached) this.ctx.storage.sql.exec("DELETE FROM config WHERE key='detach_reservation'");
       return json({ok:true});
     }
     if (path === "/internal/restore-active" && req.method === "POST") {
       const data=await boundedJSON(req);
       const raw=this.setting("active_target"), active=raw?JSON.parse(raw):null;
+      const detached=JSON.parse(this.setting("detach_reservation") || "null");
+      if (detached && (detached.phase!=="retired" || !sameTarget(detached.identity.candidate,data)))
+        return json({error:"detach_reconciliation_required"},409);
       if (!active || active.transaction_id!==data.transaction_id || active.machine!==data.machine || active.generation!==data.generation)
         return json({ok:true,restored:false});
       const revision=Number(this.setting("active_revision") || active.revision || 0)+1;
-      if (data.previous) this.putSetting("active_target",JSON.stringify({...data.previous,revision}));
+      const previousRetired=data.previous && Array.from(this.ctx.storage.sql.exec(
+        "SELECT 1 FROM retired_targets WHERE machine=? AND generation=?",data.previous.machine,data.previous.generation)).length;
+      if (data.previous && !previousRetired) this.putSetting("active_target",JSON.stringify({...data.previous,revision}));
       else this.ctx.storage.sql.exec("DELETE FROM config WHERE key='active_target'");
       this.putSetting("active_revision",revision);
       return json({ok:true,restored:true});
     }
     if (path === "/agent/transaction" && req.method === "POST") return this.transactionOperation(req);
     if (path === "/internal/grant" && req.method === "POST") {
+      if (this.retiredGeneration()) return json({error:"retired_generation_requires_transaction"},409);
       const data = await req.json();
       if (typeof data.token !== "string" || data.token.length !== 64) return json({error:"token"}, 400);
       const hash=await sha256(data.token);
+      // Body parsing and hashing both yield. A concurrent explicit retirement
+      // must still fence this generation before any legacy credential write.
+      if (this.retiredGeneration()) return json({error:"retired_generation_requires_transaction"},409);
       // Old entrypoints may bootstrap a new/expired machine, but must never revoke
       // a valid working generation. Rotation requires the transactional protocol.
       if (Number(this.setting("token_expires"))>Math.floor(Date.now()/1000))
@@ -437,9 +676,14 @@ export class TurboMachine {
     const presentedHash=await sha256(token);
     const hashes = Array.from(this.ctx.storage.sql.exec("SELECT value FROM config WHERE key='token_sha256'"));
     const expires = Array.from(this.ctx.storage.sql.exec("SELECT value FROM config WHERE key='token_expires'"));
-    if (!hashes.length || !expires.length || Number(expires[0].value) <= Math.floor(Date.now()/1000) ||
-        !constantTimeEqual(presentedHash,hashes[0].value)) return json({error:"unauthorized"},401);
     const sql = this.ctx.storage.sql;
+    const now=Math.floor(Date.now()/1000);
+    const currentCredential=Boolean(hashes.length && expires.length && Number(expires[0].value)>now &&
+      constantTimeEqual(presentedHash,hashes[0].value));
+    const retiredCredential=Array.from(sql.exec("SELECT generation FROM detach_receipts WHERE token_sha256=? AND token_expires>? LIMIT 1",presentedHash,now)).length>0;
+    if (!currentCredential && !retiredCredential) return json({error:"unauthorized"},401);
+    if (retiredCredential && !["/agent/chunk","/agent/done","/agent/ping","/agent/next"].includes(path))
+      return json({error:"retired_credential_scope"},403);
     if (path === "/agent/control") {
       let data;
       try {data=await boundedJSON(req);} catch (_) {return json({error:"invalid_control"},400);}
@@ -477,13 +721,14 @@ export class TurboMachine {
       return json({ok:true,running_jobs:this.runningCount(),expired_running_jobs:this.expiredRunningCount(),paused:Boolean(this.setting("dispatch_pause"))});
     }
     if (path === "/agent/ping") {
+      if (retiredCredential) return json({ok:true,retired:true,ready_target:null});
       const now = Math.floor(Date.now()/1000);
       sql.exec("INSERT INTO config(key,value) VALUES('last_seen',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",String(now));
       // Keep authenticated output privately for one day. Remove old image chunks,
       // completed jobs and expired abandoned queue items; never prune running jobs.
       const last = Array.from(sql.exec("SELECT value FROM config WHERE key='last_cleanup'"));
       if (!last.length || now - Number(last[0].value) >= 3600) {
-        const stale = "(status IN ('completed','failed') AND COALESCE(finished_at,created_at) < unixepoch()-86400) OR (status='queued' AND expires_at < unixepoch()-86400)";
+        const stale = "((status IN ('completed','failed') AND COALESCE(finished_at,created_at) < unixepoch()-86400) OR (status='queued' AND expires_at < unixepoch()-86400)) AND id NOT IN (SELECT command_id FROM detached_commands)";
         sql.exec("DELETE FROM chunks WHERE command_id IN (SELECT id FROM commands WHERE " + stale + ")");
         sql.exec("DELETE FROM commands WHERE " + stale);
         sql.exec("DELETE FROM viewer_frame WHERE updated_at < unixepoch()-86400");
@@ -493,6 +738,7 @@ export class TurboMachine {
       return json({ok:true,ready_target:transaction?.state==="ready"?this.transactionStatus(transaction).ready_target:null});
     }
     if (path === "/agent/next") {
+      if (retiredCredential || this.retiredGeneration()) return json({job:null,retired:true});
       const transaction=this.expirePreparation();
       const rawPause=this.setting("handoff_pause"), handoffPause=rawPause?JSON.parse(rawPause):null;
       if (handoffPause?.generation===Number(this.setting("agent_generation") || 0)) return json({job:null});
@@ -512,9 +758,21 @@ export class TurboMachine {
     }
     if (path === "/agent/chunk") {
       const d=await req.json();
-      if (!constantTimeEqual(this.setting("token_sha256"),presentedHash)) return json({error:"unauthorized"},401);
       if(typeof d.id!=="string"||d.id.length>128||!Number.isSafeInteger(d.seq)||d.seq<0||
           !["stdout","stderr"].includes(d.kind)||typeof d.text!=="string"||d.text.length>8192) return json({error:"chunk"},400);
+      const archived=Array.from(sql.exec("SELECT d.original_json,d.late_report_json,r.token_sha256,r.token_expires FROM detached_commands d JOIN detach_receipts r ON r.transaction_id=d.transaction_id WHERE d.command_id=?",d.id));
+      if (archived.length) {
+        const saved=archived[0], original=JSON.parse(saved.original_json);
+        if (original.status!=="running" || saved.token_expires<=Math.floor(Date.now()/1000) || !constantTimeEqual(saved.token_sha256,presentedHash))
+          return json({error:"detached_result_scope"},403);
+        const prior=Array.from(sql.exec("SELECT kind,text FROM chunks WHERE command_id=? AND seq=?",d.id,d.seq));
+        if (prior.length) return prior[0].kind===d.kind && prior[0].text===d.text ? json({ok:true,replayed:true}) : json({error:"chunk_conflict"},409);
+        if (saved.late_report_json) return json({error:"detached_result_already_final"},409);
+        sql.exec("INSERT INTO chunks(command_id,seq,kind,text) VALUES(?,?,?,?)",d.id,d.seq,d.kind,d.text);
+        return json({ok:true,late_result:true});
+      }
+      if (!currentCredential || retiredCredential || !constantTimeEqual(this.setting("token_sha256"),presentedHash) ||
+          Number(this.setting("token_expires") || 0)<=Math.floor(Date.now()/1000)) return json({error:"detached_result_scope"},403);
       const found=Array.from(sql.exec("SELECT 1 FROM commands WHERE id=? AND status='running'",d.id));
       if(!found.length) return json({error:"not_running"},409);
       sql.exec("INSERT OR IGNORE INTO chunks(command_id,seq,kind,text) VALUES(?,?,?,?)",d.id,d.seq,d.kind,d.text);
@@ -522,8 +780,24 @@ export class TurboMachine {
     }
     if (path === "/agent/done") {
       const d=await req.json();
-      if (!constantTimeEqual(this.setting("token_sha256"),presentedHash)) return json({error:"unauthorized"},401);
       if (typeof d.id !=="string" || d.id.length>128 || !Number.isInteger(d.exit_code) || d.exit_code< -255 || d.exit_code>255) return json({error:"done"},400);
+      const archived=Array.from(sql.exec("SELECT d.original_json,d.late_report_json,r.token_sha256,r.token_expires FROM detached_commands d JOIN detach_receipts r ON r.transaction_id=d.transaction_id WHERE d.command_id=?",d.id));
+      if (archived.length) {
+        const saved=archived[0], original=JSON.parse(saved.original_json);
+        if (original.status!=="running" || saved.token_expires<=Math.floor(Date.now()/1000) || !constantTimeEqual(saved.token_sha256,presentedHash))
+          return json({error:"detached_result_scope"},403);
+        const report=stableJSON({exit_code:d.exit_code,error:typeof d.error==="string"?d.error.slice(0,100):""});
+        if (saved.late_report_json) return saved.late_report_json===report
+          ? json({ok:true,late_result:true,replayed:true}) : json({error:"late_result_conflict"},409);
+        return this.ctx.storage.transactionSync(()=>{
+          sql.exec("UPDATE detached_commands SET late_report_json=?,late_reported_at=unixepoch() WHERE command_id=? AND late_report_json IS NULL",report,d.id);
+          sql.exec("UPDATE commands SET status=?,exit_code=?,finished_at=unixepoch(),error=? WHERE id=? AND status='outcome_unknown'",
+            d.exit_code===0?"completed":"failed",d.exit_code,JSON.parse(report).error,d.id);
+          return json({ok:true,late_result:true});
+        });
+      }
+      if (!currentCredential || retiredCredential || !constantTimeEqual(this.setting("token_sha256"),presentedHash) ||
+          Number(this.setting("token_expires") || 0)<=Math.floor(Date.now()/1000)) return json({error:"detached_result_scope"},403);
       const record=Array.from(sql.exec(
         "SELECT argv_json,status FROM commands WHERE id=?",d.id));
       if(record.length && record[0].status==="running" && d.exit_code===0 &&
@@ -569,10 +843,87 @@ async function previousConsumer(env, machine, transaction, operation) {
   if (!response.ok) return {ok:false,status:response.status};
   return response.json();
 }
+async function detachPrevious(env,machine,payload,headers) {
+  const candidate=env.MACHINES.get(env.MACHINES.idFromName("machine:"+machine));
+  const checked=await candidate.fetch("https://internal/agent/transaction",{method:"POST",headers,
+    body:JSON.stringify({operation:"inspect-detach",transaction_id:payload.transaction_id})});
+  if (!checked.ok) return checked;
+  const state=await checked.json();
+  const identity={candidate:{machine,transaction_id:state.transaction_id,generation:state.generation},
+    previous:state.previous_active,expected_revision:state.expected_active_revision};
+  const summary={ok:true,detach_protocol:1,machine,transaction_id:state.transaction_id,generation:state.generation};
+  if (!validDetachEnvelope(identity)) return json({...summary,eligible:false,reason:"PREVIOUS_TARGET_UNCONFIRMED"},payload.operation==="inspect-detach"?200:409);
+  const registry=env.MACHINES.get(env.MACHINES.idFromName("registry"));
+  const old=env.MACHINES.get(env.MACHINES.idFromName("machine:"+identity.previous.machine));
+  const call=(stub,path,body)=>stub.fetch("https://internal"+path,{method:"POST",body:JSON.stringify(body)});
+  const inspectionResponse=await call(old,"/internal/detach-inspect",identity);
+  if (!inspectionResponse.ok) return inspectionResponse;
+  const inspection=await inspectionResponse.json();
+  const registryResponse=await registry.fetch("https://internal/internal/active");
+  if (!registryResponse.ok) return json({error:"registry_unavailable"},503);
+  const registryState=await registryResponse.json();
+  let reason=inspection.reason;
+  if (!inspection.detached) {
+    if (state.state!=="draining" || !state.probe_verified || state.running_jobs!==0 || state.retired ||
+        state.expires_at<=Math.floor(Date.now()/1000) ||
+        (state.deadline<=Math.floor(Date.now()/1000) && !state.detach_pending)) reason="CANDIDATE_NOT_DRAINING";
+    else if (!sameTarget(registryState.active,identity.previous) || registryState.revision!==identity.expected_revision)
+      reason="ACTIVE_TARGET_CHANGED";
+  }
+  if (payload.operation==="inspect-detach") return json({...summary,...inspection,reason,eligible:reason==="ELIGIBLE"});
+  if (payload.confirmation!=="retain_outcome_unknown" || !payload.snapshot ||
+      stableJSON(payload.snapshot)!==stableJSON(inspection.snapshot))
+    return json({error:"detach_confirmation_or_snapshot_mismatch"},409);
+  if (!inspection.detached && reason!=="ELIGIBLE") return json({error:reason.toLowerCase()},409);
+  const data={...identity,snapshot:payload.snapshot};
+  if (state.detached_previous) {
+    if (state.detached_previous.snapshot_sha256!==payload.snapshot.snapshot_sha256)
+      return json({error:"detach_receipt_conflict"},409);
+    return json({...summary,detached:true,replayed:true,snapshot:inspection.snapshot,receipt:state.detached_previous});
+  }
+  let retired=inspection;
+  if (!inspection.detached) {
+    const intent=await call(candidate,"/internal/detach-candidate",{...data,operation:"intent"});
+    if (!intent.ok) return intent;
+    const reservation=await call(registry,"/internal/detach-registry",{...data,operation:"reserve"});
+    if (!reservation.ok) {
+      // A definite reservation refusal precedes any old-consumer mutation.
+      await call(candidate,"/internal/detach-candidate",{...data,operation:"cancel"});
+      return reservation;
+    }
+    const result=await call(old,"/internal/detach-retire",data);
+    if (!result.ok) {
+      // The old object's guarded write returned a definite refusal. A thrown
+      // transport error instead leaves both durable intents for exact retry.
+      const released=await call(registry,"/internal/detach-registry",{...data,operation:"release"});
+      if (released.ok) await call(candidate,"/internal/detach-candidate",{...data,operation:"cancel"});
+      return result;
+    }
+    retired=await result.json();
+  }
+  // This ordering retains recovery intent across loss of any response. The
+  // registry reservation blocks competing promotions until retirement is saved.
+  const completed=await call(registry,"/internal/detach-registry",{...data,operation:"complete"});
+  if (!completed.ok) return completed;
+  const recorded=await call(candidate,"/internal/detach-candidate",{...data,operation:"complete",receipt:retired.receipt});
+  if (!recorded.ok) return recorded;
+  return json({...summary,detached:true,replayed:Boolean(retired.replayed),snapshot:retired.snapshot,receipt:retired.receipt});
+}
 async function routeAgent(env, machine, operation, payload, credential) {
   const stub=env.MACHINES.get(env.MACHINES.idFromName("machine:"+machine));
   const registry=env.MACHINES.get(env.MACHINES.idFromName("registry"));
   const headers=new Headers({authorization:"Bearer "+credential,"content-type":"application/json"});
+  if (operation==="transaction" && ["inspect-detach","detach-stale"].includes(payload.operation))
+    return detachPrevious(env,machine,payload,headers);
+  if (operation==="transaction" && payload.operation==="terminal-probe") {
+    const response=await registry.fetch("https://internal/internal/active");
+    if (!response.ok) return json({error:"registry_unavailable"},503);
+    const {active}=await response.json();
+    if (!active || active.machine!==machine || active.transaction_id!==payload.transaction_id)
+      return json({error:"terminal_not_selected_ready"},409);
+    headers.set("x-aaris-terminal-selected",active.transaction_id);
+    headers.set("x-aaris-terminal-generation",String(active.generation));
+  }
   if (operation==="transaction" && payload.operation==="commit") {
     const checked=await stub.fetch("https://internal/agent/transaction",{method:"POST",headers,
       body:JSON.stringify({operation:"status",transaction_id:payload.transaction_id})});
@@ -602,7 +953,7 @@ async function routeAgent(env, machine, operation, payload, credential) {
       if (!old.paused) return json({error:"previous_consumer_not_fenced"},409);
       result.running_jobs+=old.running_jobs;
       result.expired_running_jobs+=old.expired_running_jobs || 0;
-    } else if (["aborted","rolled_back"].includes(result.state)) {
+    } else if (["aborted","rolled_back"].includes(result.state) && !result.detached_previous) {
       const old=await previousConsumer(env,machine,result,"resume");
       if (!old.ok) return json({error:"previous_consumer_resume_unconfirmed"},old.status || 503);
     }
@@ -624,6 +975,12 @@ async function routeAgent(env, machine, operation, payload, credential) {
     if (!state.ok) return json({error:"registry_unavailable"},503);
     const {active}=await state.json();
     result.selected=Boolean(active && active.machine===machine && active.transaction_id===result.transaction_id && active.generation===result.generation);
+    if (["aborted","rolled_back"].includes(result.state) && result.detached_previous && result.detach_snapshot) {
+      await registry.fetch("https://internal/internal/detach-registry",{method:"POST",body:JSON.stringify({
+        candidate:{machine,transaction_id:result.transaction_id,generation:result.generation},
+        previous:result.previous_active,expected_revision:result.expected_active_revision,
+        snapshot:result.detach_snapshot,operation:"release",terminal:true})});
+    }
   }
   if (operation==="transaction" && result.state==="draining" && result.previous_active &&
       result.previous_active.machine!==machine) {
@@ -633,7 +990,7 @@ async function routeAgent(env, machine, operation, payload, credential) {
   delete result.ready_target;
   delete result.rollback_target;
   delete result.previous_active;
-  if (operation==="ping") {
+  if (operation==="ping" && !result.retired) {
     await registry.fetch("https://internal/internal/register",{
       method:"POST",body:JSON.stringify({name:machine,stage:"connected"})});
   }
@@ -735,7 +1092,7 @@ export default {
     }
     if (u.pathname === "/health" && request.method==="GET") {
       const operation = request.headers.get("x-aaris-op");
-      if (!operation) return json({service:"aaris-turbo",version:2,status:"ready",transaction_protocol:TRANSACTION_PROTOCOL,offline_drain_protocol:1,
+      if (!operation) return json({service:"aaris-turbo",version:2,status:"ready",transaction_protocol:TRANSACTION_PROTOCOL,offline_drain_protocol:1,detach_protocol:1,terminal_control_protocol:1,
         deployment_operation:env.AARIS_DEPLOY_OPERATION || null,source_sha:env.AARIS_SOURCE_SHA || null});
       const machine = request.headers.get("x-aaris-machine");
       const credential = request.headers.get("x-aaris-token");

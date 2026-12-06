@@ -208,4 +208,227 @@ await request(machine,newToken,"done",{id:"retained_old_queue",exit_code:0});
 assert.equal((await object("machine:"+machine).instance.fetch(new Request("https://internal/internal/grant",{
   method:"POST",body:JSON.stringify({token:laterToken})}))).status,409);
 console.log("AARIS_TRANSACTION_PROTOCOL_PASS: pending isolation, idempotency, drain, nonce queue, abort, restart, target pin, rollback, broker-only proof");
+
+function resetFixtures() {
+  for (const value of objects.values()) value.db.close();
+  objects.clear();
+}
+async function detachFixture() {
+  resetFixtures();
+  const previous="detach-previous",candidate="detach-candidate",previousTx="1".repeat(32),candidateTx="2".repeat(32);
+  await prepare(previous,oldToken,previousTx);
+  const firstNonce=await probe(previous,oldToken,previousTx);
+  await transaction(previous,oldToken,previousTx,"begin-cutover");
+  await transaction(previous,oldToken,previousTx,"commit");
+  await executeReservedProbe(previous,oldToken,previousTx,firstNonce);
+  enqueue(previous,"unconfirmed_job");
+  assert.equal((await request(previous,oldToken,"next")).body.job.id,"unconfirmed_job");
+  enqueue(previous,"never_claimed");
+  const prior=object("machine:"+previous),now=Math.floor(Date.now()/1000);
+  prior.instance.putSetting("last_seen",now-1000);
+  prior.context.storage.sql.exec("UPDATE commands SET started_at=? WHERE id='unconfirmed_job'",now-1000);
+  await prepare(candidate,newToken,candidateTx);
+  const candidateNonce=await probe(candidate,newToken,candidateTx);
+  await transaction(candidate,newToken,candidateTx,"begin-cutover");
+  const inspect=()=>transaction(candidate,newToken,candidateTx,"inspect-detach");
+  const detach=snapshot=>transaction(candidate,newToken,candidateTx,"detach-stale",{confirmation:"retain_outcome_unknown",snapshot});
+  return {previous,candidate,previousTx,candidateTx,candidateNonce,prior,now,inspect,detach};
+}
+let fixture=await detachFixture();
+let inspected=await fixture.inspect();
+assert.equal(inspected.status,200);assert.equal(inspected.body.eligible,true);
+assert.equal(inspected.body.snapshot.claims[0].id,"unconfirmed_job");
+assert.equal(inspected.body.snapshot.queued_count,1);
+assert.equal((await transaction(fixture.candidate,oldToken,fixture.candidateTx,"inspect-detach")).status,401);
+// Inspection does not retire, settle, unpause or publish a target.
+assert.equal(fixture.prior.instance.runningCount(),1);
+assert.equal(fixture.prior.instance.detachReceipt(fixture.candidateTx),null);
+assert.equal(object("registry").instance.setting("detach_reservation"),null);
+assert.equal((await transaction(fixture.candidate,newToken,fixture.candidateTx,"commit")).status,409);
+const candidateBeforeExpiry=object("machine:"+fixture.candidate).instance.transactionRecord();
+object("machine:"+fixture.candidate).instance.putSetting("agent_transaction",JSON.stringify({...candidateBeforeExpiry,deadline:fixture.now-1}));
+assert.equal((await fixture.inspect()).body.reason,"CANDIDATE_NOT_DRAINING");
+assert.equal(object("machine:"+fixture.candidate).instance.transactionRecord().state,"draining");
+object("machine:"+fixture.candidate).instance.putSetting("agent_transaction",JSON.stringify(candidateBeforeExpiry));
+for (const [key,value,reason] of [["last_seen",fixture.now,"PREVIOUS_AGENT_NOT_STALE"],
+    ["agent_generation",2,"DRAIN_FENCE_CHANGED"]]) {
+  const saved=fixture.prior.instance.setting(key);
+  fixture.prior.instance.putSetting(key,value);
+  assert.equal((await fixture.inspect()).body.reason,reason);
+  fixture.prior.instance.putSetting(key,saved);
+}
+for (const start of [fixture.now,null]) {
+  fixture.prior.context.storage.sql.exec("UPDATE commands SET started_at=? WHERE id='unconfirmed_job'",start);
+  assert.equal((await fixture.inspect()).body.reason,"RUNNING_JOB_NOT_EXPIRED");
+}
+fixture.prior.context.storage.sql.exec("UPDATE commands SET started_at=? WHERE id='unconfirmed_job'",fixture.now-1000);
+const priorRevision=object("registry").instance.setting("active_revision");
+object("registry").instance.putSetting("active_revision",Number(priorRevision)+1);
+assert.equal((await fixture.inspect()).body.reason,"ACTIVE_TARGET_CHANGED");
+object("registry").instance.putSetting("active_revision",priorRevision);
+const savedSnapshot=inspected.body.snapshot;
+assert.equal((await fixture.detach({...savedSnapshot,candidate:{...savedSnapshot.candidate,generation:2}})).status,409);
+enqueue(fixture.previous,"queue_changed");
+assert.equal((await fixture.detach(savedSnapshot)).status,409);
+fixture.prior.context.storage.sql.exec("DELETE FROM commands WHERE id='queue_changed'");
+assert.equal((await fixture.detach({...savedSnapshot,snapshot_sha256:"f".repeat(64)})).status,409);
+assert.equal((await transaction(fixture.candidate,newToken,fixture.candidateTx,"detach-stale",{snapshot:savedSnapshot})).status,409);
+assert.equal(fixture.prior.instance.runningCount(),1);
+
+// A new heartbeat arriving after inspection refuses the write and releases
+// only this failed reservation/intent, leaving the old job untouched.
+const getBeforeFreshRace=env.MACHINES.get;
+env.MACHINES.get=name=>{
+  const original=getBeforeFreshRace(name);
+  return {fetch:async(url,init)=>{
+    if (name==="machine:"+fixture.previous && String(url).endsWith("/internal/detach-retire"))
+      fixture.prior.instance.putSetting("last_seen",fixture.now);
+    return original.fetch(url,init);
+  }};
+};
+try {assert.equal((await fixture.detach(savedSnapshot)).status,409);}
+finally {env.MACHINES.get=getBeforeFreshRace;}
+assert.equal(object("registry").instance.setting("detach_reservation"),null);
+assert.equal(object("machine:"+fixture.candidate).instance.transactionRecord().detach_intent,undefined);
+assert.equal(fixture.prior.instance.runningCount(),1);
+fixture.prior.instance.putSetting("last_seen",fixture.now-1000);
+
+// Lose the accepted retirement response. The exact immutable receipt and
+// registry reservation recover without a new job, generation or old credential.
+const realGet=env.MACHINES.get;
+let lostRetirement=false;
+env.MACHINES.get=name=>{
+  const original=realGet(name);
+  return {fetch:async(url,init)=>{
+    const reply=await original.fetch(url,init);
+    if (!lostRetirement && name==="machine:"+fixture.previous && String(url).endsWith("/internal/detach-retire") && reply.ok) {
+      lostRetirement=true;throw Error("simulated_lost_retirement_reply");
+    }
+    return reply;
+  }};
+};
+try {await assert.rejects(fixture.detach(savedSnapshot),/simulated_lost_retirement_reply/);}
+finally {env.MACHINES.get=realGet;}
+assert.equal(fixture.prior.instance.runningCount(),0);
+assert.equal((await transaction(fixture.candidate,newToken,fixture.candidateTx,"abort")).status,409);
+assert.equal((await transaction(fixture.candidate,newToken,fixture.candidateTx,"commit")).status,409);
+const candidateRecord=object("machine:"+fixture.candidate).instance.transactionRecord();
+assert.ok(candidateRecord.detach_intent);
+const rival=await object("registry").instance.fetch(new Request("https://internal/internal/active",{method:"POST",
+  body:JSON.stringify({machine:"rival-machine",transaction_id:"f".repeat(32),generation:1,expected_revision:Number(priorRevision)})}));
+assert.equal(rival.status,409);
+const rollbackRace=await object("registry").instance.fetch(new Request("https://internal/internal/restore-active",{method:"POST",
+  body:JSON.stringify({machine:fixture.previous,transaction_id:fixture.previousTx,generation:1,previous:null})}));
+assert.equal(rollbackRace.status,409);
+let detached=await fixture.detach(savedSnapshot);
+assert.equal(detached.status,200);assert.equal(detached.body.replayed,true);
+assert.equal(detached.body.receipt.outcome,"outcome_unknown");
+assert.equal(detached.body.receipt.unknown_jobs,1);
+assert.equal(detached.body.receipt.abandoned_queued_jobs,1);
+const originalArchive=fixture.prior.context.storage.sql.exec("SELECT original_json FROM detached_commands WHERE command_id='unconfirmed_job'")[0].original_json;
+assert.equal(JSON.parse(originalArchive).status,"running");
+assert.deepEqual({...fixture.prior.context.storage.sql.exec("SELECT status,exit_code,finished_at FROM commands WHERE id='unconfirmed_job'")[0]},
+  {status:"outcome_unknown",exit_code:null,finished_at:null});
+assert.equal(fixture.prior.context.storage.sql.exec("SELECT status FROM commands WHERE id='never_claimed'")[0].status,"abandoned_queued");
+// The permanent fence survives object restart and ordinary temporary-pause loss.
+fixture.prior.context.storage.sql.exec("DELETE FROM config WHERE key IN ('handoff_pause','dispatch_pause')");
+fixture.prior.instance=new TurboMachine(fixture.prior.context,{});
+assert.equal((await request(fixture.previous,oldToken,"next")).body.job,null);
+for (const operation of ["rollback-prepare","rollback","abort","commit"])
+  assert.equal((await transaction(fixture.previous,oldToken,fixture.previousTx,operation)).status,409);
+assert.equal((await request(fixture.previous,oldToken,"ping")).body.retired,true);
+assert.equal(fixture.prior.instance.setting("last_seen"),String(fixture.now-1000));
+assert.equal((await object("machine:"+fixture.previous).instance.fetch(new Request("https://internal/internal/grant",{
+  method:"POST",body:JSON.stringify({token:laterToken})}))).status,409);
+assert.equal((await transaction(fixture.candidate,newToken,fixture.candidateTx,"commit")).status,200);
+await executeReservedProbe(fixture.candidate,newToken,fixture.candidateTx,fixture.candidateNonce);
+assert.equal((await transaction(fixture.candidate,newToken,fixture.candidateTx,"status")).body.selected,true);
+assert.equal((await fixture.detach(savedSnapshot)).body.replayed,true);
+for (const operation of ["rollback-prepare","rollback"])
+  assert.equal((await transaction(fixture.previous,oldToken,fixture.previousTx,operation)).status,409);
+assert.equal(fixture.prior.instance.setting("agent_generation"),"1");
+
+// A scoped, fixed pwd probe proves a fresh child/output/result round trip.
+const terminalId="terminal_probe_"+"a".repeat(32);
+const terminalProbe=id=>transaction(fixture.candidate,newToken,fixture.candidateTx,"terminal-probe",{probe_id:id});
+assert.equal((await terminalProbe(terminalId)).body.probe.status,"queued");
+assert.equal((await terminalProbe(terminalId)).body.probe.status,"queued");
+let probeJob=(await request(fixture.candidate,newToken,"next")).body.job;
+assert.equal(probeJob.id,terminalId);assert.equal(probeJob.argv_json,'["pwd"]');assert.equal(probeJob.cwd,"/workspaces");
+await request(fixture.candidate,newToken,"chunk",{id:terminalId,seq:0,kind:"stdout",text:"/workspaces\n"});
+await request(fixture.candidate,newToken,"done",{id:terminalId,exit_code:0});
+let terminalResult=(await terminalProbe(terminalId)).body.probe;
+assert.equal(terminalResult.status,"completed");assert.equal(terminalResult.exit_code,0);assert.equal(terminalResult.output,"/workspaces\n");
+const candidateSql=object("machine:"+fixture.candidate).context.storage.sql;
+candidateSql.exec("UPDATE terminal_probe_receipts SET generation=2 WHERE id=?",terminalId);
+assert.equal((await terminalProbe(terminalId)).status,409);
+candidateSql.exec("UPDATE terminal_probe_receipts SET generation=1 WHERE id=?",terminalId);
+candidateSql.exec("DELETE FROM commands WHERE id=?",terminalId);
+assert.equal((await terminalProbe(terminalId)).body.probe.status,"unavailable");
+assert.equal(candidateSql.exec("SELECT COUNT(*) AS n FROM commands WHERE id=?",terminalId)[0].n,0);
+const expiredProbe="terminal_probe_"+"b".repeat(32);
+await terminalProbe(expiredProbe);
+object("machine:"+fixture.candidate).context.storage.sql.exec("UPDATE commands SET expires_at=unixepoch()-1 WHERE id=?",expiredProbe);
+assert.equal((await terminalProbe(expiredProbe)).body.probe.status,"expired");
+assert.equal((await request(fixture.candidate,newToken,"next")).body.job,null);
+const overdueProbe="terminal_probe_"+"c".repeat(32);
+await terminalProbe(overdueProbe);
+await request(fixture.candidate,newToken,"next");
+object("machine:"+fixture.candidate).context.storage.sql.exec("UPDATE commands SET started_at=unixepoch()-1000 WHERE id=?",overdueProbe);
+assert.equal((await terminalProbe(overdueProbe)).body.probe.status,"running");
+await request(fixture.candidate,newToken,"done",{id:overdueProbe,exit_code:0});
+
+// Only the original archived generation may report its original running ID.
+assert.equal((await request(fixture.previous,newToken,"done",{id:"unconfirmed_job",exit_code:0})).status,401);
+assert.equal((await request(fixture.previous,oldToken,"done",{id:"never_claimed",exit_code:0})).status,403);
+assert.equal((await request(fixture.previous,oldToken,"done",{id:"invented_job",exit_code:0})).status,403);
+assert.equal((await request(fixture.previous,oldToken,"chunk",{id:"unconfirmed_job",seq:0,kind:"stdout",text:"late output\n"})).status,200);
+// Rebind the old machine to a reviewed new generation: abandoned rows stay
+// abandoned, while the old hash retains only its exact archived report scope.
+const renewedToken="7".repeat(64),renewedTx="e".repeat(32);
+await prepare(fixture.previous,renewedToken,renewedTx);
+const renewedNonce=await probe(fixture.previous,renewedToken,renewedTx);
+await transaction(fixture.previous,renewedToken,renewedTx,"begin-cutover");
+await transaction(fixture.previous,renewedToken,renewedTx,"commit");
+await executeReservedProbe(fixture.previous,renewedToken,renewedTx,renewedNonce);
+assert.equal((await request(fixture.previous,renewedToken,"next")).body.job,null);
+assert.equal((await request(fixture.previous,renewedToken,"done",{id:"unconfirmed_job",exit_code:0})).status,403);
+assert.equal((await request(fixture.previous,oldToken,"done",{id:"unconfirmed_job",exit_code:0,error:""})).status,200);
+assert.equal((await request(fixture.previous,oldToken,"done",{id:"unconfirmed_job",exit_code:0,error:""})).body.replayed,true);
+assert.equal((await request(fixture.previous,oldToken,"done",{id:"unconfirmed_job",exit_code:1,error:""})).status,409);
+assert.equal(fixture.prior.context.storage.sql.exec("SELECT original_json FROM detached_commands WHERE command_id='unconfirmed_job'")[0].original_json,originalArchive);
+fixture.prior.context.storage.sql.exec("UPDATE commands SET finished_at=unixepoch()-90000 WHERE id='unconfirmed_job'");
+fixture.prior.instance.putSetting("last_cleanup",0);
+await request(fixture.previous,renewedToken,"ping");
+assert.equal(fixture.prior.context.storage.sql.exec("SELECT COUNT(*) AS n FROM commands WHERE id='unconfirmed_job'")[0].n,1);
+assert.equal(fixture.prior.context.storage.sql.exec("SELECT COUNT(*) AS n FROM chunks WHERE command_id='unconfirmed_job'")[0].n,1);
+
+// Abort/rollback cannot restore dispatch to an explicitly retired generation.
+fixture=await detachFixture();inspected=await fixture.inspect();
+await fixture.detach(inspected.body.snapshot);
+await transaction(fixture.candidate,newToken,fixture.candidateTx,"abort");
+assert.equal((await request(fixture.previous,oldToken,"next")).body.job,null);
+assert.equal(object("registry").instance.setting("detach_reservation"),null);
+fixture=await detachFixture();inspected=await fixture.inspect();
+await fixture.detach(inspected.body.snapshot);
+await transaction(fixture.candidate,newToken,fixture.candidateTx,"commit");
+await executeReservedProbe(fixture.candidate,newToken,fixture.candidateTx,fixture.candidateNonce);
+await transaction(fixture.candidate,newToken,fixture.candidateTx,"rollback-prepare");
+await transaction(fixture.candidate,newToken,fixture.candidateTx,"rollback");
+assert.equal(JSON.parse(object("registry").instance.setting("active_target") || "null"),null);
+assert.equal((await request(fixture.previous,oldToken,"next")).body.job,null);
+// Legacy grant starts before retirement and resumes after its awaited body.
+// Even an expired prior token must not allow the old generation to revive.
+fixture=await detachFixture();inspected=await fixture.inspect();
+fixture.prior.instance.putSetting("token_expires",fixture.now-1);
+const hashBeforeGrantRace=fixture.prior.instance.setting("token_sha256");
+const grantRaceRequest=new Request("https://internal/internal/grant",{method:"POST",body:JSON.stringify({token:laterToken})});
+grantRaceRequest.json=async()=>{
+  assert.equal((await fixture.detach(inspected.body.snapshot)).status,200);
+  return {token:laterToken};
+};
+assert.equal((await fixture.prior.instance.fetch(grantRaceRequest)).status,409);
+assert.equal(fixture.prior.instance.setting("token_sha256"),hashBeforeGrantRace);
+assert.equal(fixture.prior.instance.setting("agent_generation"),"1");
+console.log("AARIS_DETACH_PROTOCOL_PASS: opt-in, exact snapshots, permanent fence, uncertainty archive, lost-reply recovery, late-result scope, no replay, fixed live probe");
 for (const value of objects.values()) value.db.close();

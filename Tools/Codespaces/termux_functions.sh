@@ -16,8 +16,10 @@ if [[ $- == *i* ]]; then
   cd() {
     if [[ $# -eq 0 ]]; then
       _aaris_control codespace
-    elif [[ $# -eq 1 && ( "$1" == --status || "$1" == --resume ) ]]; then
+    elif [[ $# -eq 1 && ( "$1" == --status || "$1" == --resume || "$1" == --terminal ) ]]; then
       _aaris_control codespace "$1"
+    elif [[ $# -eq 2 && "$1" == --terminal && "$2" == --detach-stale ]]; then
+      _aaris_control codespace "$@"
     else
       builtin cd "$@"
     fi

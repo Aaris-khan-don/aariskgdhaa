@@ -470,6 +470,11 @@ class Controller:
             raise SetupError("CANONICAL_CENTER_MISMATCH")
         self.op = None
         self.container = {}
+        # Saved-host resume and terminal-only control reuse saved authorization;
+        # neither may open a GitHub or Cloudflare account-selection flow.
+        self.terminal_only = False
+        self.saved_handover = False
+        self.detach_stale = False
         self.lock = Lock((self.base if base is not None else private_dir(Path.home() / ".config/aaris-ai")) / "switch.lock")
         self.scratch = Path(tempfile.mkdtemp(prefix="aaris-switch-", dir=os.environ.get("TMPDIR")))
         self.scratch.chmod(0o700)
@@ -534,6 +539,8 @@ class Controller:
         profile = private_dir(profile)
         user = self.github_user(profile) if not fresh else {}
         if not user or (owner and user["login"].lower() != owner.lower()):
+            if self.terminal_only or self.saved_handover:
+                raise SetupError("SAVED_GITHUB_AUTHORIZATION_REQUIRED_NO_LOGIN")
             self.reporter.note("GitHub browser में " + (owner or "चुने हुए Codespace hosting account") + " से login करें।")
             env = self.profile_env(profile)
             env.pop("GH_PROMPT_DISABLED", None)
@@ -842,11 +849,95 @@ class Controller:
                      (op.get("hosting_login") and
                       op["hosting_login"].lower() != selection["hosting_login"].lower())))
 
+    def active_terminal_operation(self, selection):
+        """Read the committed terminal receipt independently of project progress."""
+        active = self.config.get("active") or {}
+        if not active:
+            return {}
+        if not isinstance(active, dict) or not MACHINE_RE.fullmatch(str(active.get("machine", ""))):
+            raise SetupError("ACTIVE_TERMINAL_RECEIPT_INVALID")
+        if self.selected_machine_differs(active, selection):
+            return {}
+        desired = self.config.get("desired_broker") or {}
+        if desired.get("broker_url") and desired["broker_url"] != active.get("broker_url"):
+            return {}  # A separately verified new broker is intentionally pending.
+        ident = active.get("operation", "")
+        if (not OP_RE.fullmatch(str(ident)) or not BROKER_RE.fullmatch(str(active.get("broker_url", "")))
+                or not LOGIN_RE.fullmatch(str(active.get("hosting_login", "")))
+                or not isinstance(active.get("hosting_profile"), str) or not active["hosting_profile"]):
+            raise SetupError("ACTIVE_TERMINAL_RECEIPT_INVALID")
+        receipt = read_json(self.base / "operations" / ident / "operation.json")
+        if (not isinstance(receipt, dict) or receipt.get("id") != ident
+                or receipt.get("command") != "codespace" or receipt.get("committed") is not True
+                or receipt.get("agent_ready") is not True or receipt.get("status") == "CANCELLED"
+                or receipt.get("machine") != active["machine"]
+                or receipt.get("broker_url") != active["broker_url"]
+                or str(receipt.get("hosting_login", "")).lower() != active["hosting_login"].lower()
+                or receipt.get("hosting_profile") != active["hosting_profile"]
+                or (selection and receipt.get("hosting_user_id") is not None
+                    and receipt["hosting_user_id"] != selection.get("hosting_user_id"))):
+            raise SetupError("ACTIVE_TERMINAL_RECEIPT_INVALID")
+        before = self.op
+        try:
+            self.op = receipt
+            self.validate_operation()
+        finally:
+            self.op = before
+        return receipt
+
+    def unfinished_project_operation(self, machine):
+        ident = self.config.get("project_operation", "")
+        if not ident or not MACHINE_RE.fullmatch(str(machine)):
+            return {}
+        if not OP_RE.fullmatch(str(ident)):
+            raise SetupError("PROJECT_SETUP_RECEIPT_INVALID")
+        project = read_json(self.base / "operations" / ident / "operation.json")
+        if not isinstance(project, dict) or not project or project.get("id") != ident:
+            raise SetupError("PROJECT_SETUP_RECEIPT_INVALID")
+        if (project.get("command") != "codespace" or project.get("committed") is not True
+                or project.get("status") in (None, "COMPLETE", "CANCELLED")
+                or project.get("machine") != machine):
+            return {}
+        before = self.op
+        try:
+            self.op = project
+            self.validate_operation()
+        finally:
+            self.op = before
+        return project
+
     def load_operation(self, command, resume=False):
         selection = self.read_codespace_selection("codespace_selected") if resume and command == "codespace" else {}
         pending = self.config.get("operation")
+        old = read_json(self.base / "operations" / pending / "operation.json") if (
+            isinstance(pending, str) and OP_RE.fullmatch(pending)) else {}
+        saved_control = command == "codespace" and resume and (self.saved_handover or self.terminal_only)
+        if saved_control:
+            if pending and (not isinstance(pending, str) or not OP_RE.fullmatch(pending)
+                            or not isinstance(old, dict) or not old):
+                raise SetupError("PENDING_OPERATION_RECEIPT_INVALID")
+            # Never replace an unresolved agent transaction with a historical
+            # active receipt. Rebuild journals likewise retain their normal flow.
+            unresolved = old and old.get("status") not in ("COMPLETE", "CANCELLED") and old.get("committed") is not True
+            if not unresolved and not old.get("container_rebuild"):
+                active_config = self.config.get("active") or {}
+                if not isinstance(active_config, dict):
+                    raise SetupError("ACTIVE_TERMINAL_RECEIPT_INVALID")
+                machine = selection.get("machine") or active_config.get("machine")
+                project = self.unfinished_project_operation(machine)
+                if (project.get("container_rebuild") and active_config.get("operation")
+                        != project["container_rebuild"].get("handover")):
+                    self.op = project
+                    self.config["operation"] = project["id"]
+                    self.save()
+                    return
+                active = self.active_terminal_operation(selection)
+                if active:
+                    self.op = active
+                    self.config["operation"] = active["id"]
+                    self.save()
+                    return
         if pending and OP_RE.fullmatch(pending):
-            old = read_json(self.base / "operations" / pending / "operation.json")
             if old and old.get("status") not in ("COMPLETE", "CANCELLED"):
                 if old.get("command") != command:
                     if old.get("committed") and old.get("command") == "codespace" and command == "cf":
@@ -871,11 +962,24 @@ class Controller:
                         self.op["status"] = "CANCELLED"
                         self.cleanup_secret()
                         self.save()
+                    elif different and (self.terminal_only or self.saved_handover):
+                        # A newly selected host must not require SSH or login
+                        # to an obsolete candidate that never became active.
+                        # Only an authenticated pre-commit broker abort permits
+                        # retirement; an active/unknown candidate still blocks.
+                        self.retire_superseded_candidate()
                     else:
                         self.reporter.note("अधूरा operation resume हो रहा है; नया duplicate switch नहीं बनेगा।")
                         return
+        if saved_control:
+            active = self.active_terminal_operation(selection)
+            if active:
+                self.op = active
+                self.config["operation"] = active["id"]
+                self.save()
+                return
         project_id = self.config.get("project_operation", "")
-        if command == "codespace" and OP_RE.fullmatch(project_id):
+        if command == "codespace" and not saved_control and OP_RE.fullmatch(project_id):
             project = read_json(self.base / "operations" / project_id / "operation.json")
             if (project.get("status") not in (None, "COMPLETE", "CANCELLED") and project.get("committed")
                     and project.get("machine") == (self.config.get("active") or {}).get("machine")
@@ -909,6 +1013,47 @@ class Controller:
         self.config["operation"] = ident
         private_dir(self.base / "operations" / ident)
         self.save()
+
+    def retire_superseded_candidate(self):
+        if not (self.terminal_only or self.saved_handover) or self.op.get("committed") or self.op.get("agent_ready"):
+            raise SetupError("PENDING_HANDOVER_RECONCILIATION_REQUIRED")
+        self.phase("PENDING_HANDOVER_RECONCILE", "नए चुने हुए Codespace से पहले पुराने candidate की सुरक्षित स्थिति जाँची जा रही है")
+        backend = self.terminal_transaction("status")
+        generation = backend["generation"]
+        if (backend.get("detach_pending") is True
+                and backend.get("state") in ("prepared", "draining")
+                and backend.get("selected") is False
+                and backend.get("active_generation") == generation - 1
+                and self.op.get("terminal_detach_intent")):
+            # A retirement may have succeeded before its acknowledgement was
+            # lost. Complete that exact authorized snapshot before an abort;
+            # never discard a pending registry reservation with its journal.
+            self.detach_previous_terminal()
+            backend = self.terminal_transaction("status")
+        def inactive(result):
+            return (result.get("selected") is False
+                    and result.get("generation") == generation
+                    and result.get("active_generation") == generation - 1
+                    and result.get("detach_pending") is not True)
+        if not inactive(backend):
+            raise SetupError("PENDING_HANDOVER_ALREADY_ACTIVE_OR_UNKNOWN")
+        if backend.get("state") in ("prepared", "draining"):
+            self.op["supersede_abort_requested"] = True
+            self.save()
+            try:
+                backend = self.terminal_transaction("abort")
+            except SetupError:
+                # A lost abort reply is reconciled through status, never by
+                # deleting the journal or assuming that the request failed.
+                backend = self.terminal_transaction("status")
+        if backend.get("state") != "aborted" or not inactive(backend):
+            raise SetupError("PENDING_HANDOVER_ABORT_UNCONFIRMED")
+        self.op["status"] = "CANCELLED"
+        self.op["retirement"] = "BROKER_PRECOMMIT_ABORT_VERIFIED"
+        self.op["retired_at"] = int(time.time())
+        self.cleanup_secret()
+        self.save()
+        self.reporter.note("पुराना candidate कभी active नहीं हुआ था; उसका abort सत्यापित है। रिकॉर्ड सुरक्षित रखकर नए चुने हुए host पर जारी है।")
 
     def validate_operation(self):
         if not OP_RE.fullmatch(str(self.op.get("id", ""))) or self.op.get("canonical") != CANONICAL:
@@ -1411,6 +1556,8 @@ class Controller:
     def select_host(self, fresh=True):
         if self.op.get("hosting_profile") and self.op.get("hosting_login"):
             return
+        if self.terminal_only or self.saved_handover:
+            raise SetupError("SAVED_CODESPACE_SELECTION_REQUIRED_NO_LOGIN")
         profile = self.base / "operations" / self.op["id"] / "github-staging"
         # A new operation has an empty profile. If approval finished before
         # interruption or a failed list, reuse that operation's own login.
@@ -1628,6 +1775,8 @@ class Controller:
             raise SetupError("PREVIOUS_HOST_OWNER_UNCONFIRMED")
         if old_profile and not self.previous_host_login_needed(old_profile, owner):
             return old_profile
+        if self.terminal_only or self.saved_handover:
+            raise SetupError("PREVIOUS_HOST_AUTHORIZATION_UNAVAILABLE_NO_LOGIN")
         self.reporter.note(f"पुराने Codespace की स्थिति जाँचने के लिए GitHub पर {login} से login करें।")
         profile = recovery_profile
         self.auth(profile, fresh=True, automatic_browser=True)
@@ -1684,6 +1833,18 @@ class Controller:
         if not BROKER_RE.fullmatch(broker) or not MACHINE_RE.fullmatch(machine) or not OP_RE.fullmatch(tx):
             raise SetupError("HANDOVER_IDENTITY_UNCONFIRMED")
 
+        if self.terminal_only or self.saved_handover:
+            if self.op.get("terminal_detach_intent"):
+                # Retirement can have succeeded before its response or later
+                # registry acknowledgement was lost. Finish the exact saved
+                # intent before interpreting an empty old queue as a drain.
+                self.detach_previous_terminal()
+            # The backend's exact fenced empty-queue proof needs neither a
+            # previous phone receipt nor access to the previous hosting account.
+            proof = self.remote_transaction("recheck-drain")
+            if proof.get("state") == "DRAINING" and proof.get("drain_verified") is True:
+                return self.remote_transaction("resume")
+
         def post(ident, target, route, payload):
             grant = read_json(self.base / "operations" / ident / "credentials.json").get("agent_token", "")
             if not re.fullmatch(r"[a-f0-9]{64}", grant):
@@ -1695,7 +1856,14 @@ class Controller:
         if (backend.get("transaction_id") != tx or backend.get("machine") != machine
                 or backend.get("state") != "draining" or backend.get("selected") is not False):
             return None
-        if backend.get("expired_running_jobs"):
+        if backend.get("expired_running_jobs") or backend.get("detach_pending"):
+            if (self.terminal_only or self.saved_handover) and (
+                    self.detach_stale or self.saved_handover or self.op.get("terminal_detach_intent")):
+                self.detach_previous_terminal()
+                proof = self.remote_transaction("recheck-drain")
+                if proof.get("state") == "DRAINING" and proof.get("drain_verified") is True:
+                    return self.remote_transaction("resume")
+                return None
             source = backend.get("drain_source") or {}
             old_id = source.get("transaction_id", "")
             old_machine = source.get("machine", "")
@@ -1720,6 +1888,124 @@ class Controller:
         if proof.get("state") == "DRAINING" and proof.get("drain_verified") is True:
             return self.remote_transaction("resume")
         return None
+
+    def terminal_transaction(self, operation, **payload):
+        """Use the candidate's existing scoped grant, never mint a replacement."""
+        broker, machine, tx = (self.op.get("broker_url", ""),
+                               self.op.get("machine", ""), self.op.get("id", ""))
+        if not BROKER_RE.fullmatch(broker) or not MACHINE_RE.fullmatch(machine) or not OP_RE.fullmatch(tx):
+            raise SetupError("HANDOVER_IDENTITY_UNCONFIRMED")
+        saved = read_json(self.secrets_file())
+        grant = saved.get("agent_token", "") if isinstance(saved, dict) else ""
+        if not isinstance(grant, str) or not re.fullmatch(r"[a-f0-9]{64}", grant):
+            raise SetupError("SAVED_AGENT_CREDENTIAL_MISSING")
+        result = self.request_json(f"{broker}/agent/{machine}/transaction", bearer=grant,
+                                   data=dict(payload, operation=operation, transaction_id=tx),
+                                   attempts=1, timeout=20)
+        if (not isinstance(result, dict) or result.get("ok") is not True
+                or result.get("transaction_id") != tx or result.get("machine") != machine
+                or type(result.get("generation")) is not int or result["generation"] < 1):
+            raise SetupError("TERMINAL_TRANSACTION_IDENTITY_UNCONFIRMED")
+        return result
+
+    def ensure_terminal_broker(self, broker):
+        health = self.request_json(broker + "/health", attempts=1, timeout=20)
+        if (health.get("terminal_control_protocol") == 1
+                and (not (self.detach_stale or self.saved_handover) or health.get("detach_protocol") == 1)):
+            return
+        # This helper consumes only the already selected Cloudflare profile.
+        # It preserves the live namespace, grants and original probe binding.
+        # CF's account-selection command is intentionally never invoked here.
+        script = ROOT / "terminal_broker_upgrade.py"
+        if not script.is_file():
+            raise SetupError("TERMINAL_BROKER_UPGRADE_HELPER_MISSING")
+        args = [sys.executable, str(script), "--source-sha", self.installed_sha(),
+                "--broker", broker, "--state-dir", str(self.base / "operations" / self.op["id"] / "terminal-broker-upgrade")]
+        desired = self.config.get("desired_broker") or {}
+        if desired.get("broker_url") == broker and desired.get("account_id"):
+            args += ["--account", desired["account_id"]]
+        self.reporter.note("सेव किए हुए Cloudflare connection पर terminal runtime update हो रहा है; नया login नहीं खुलेगा।")
+        rc, output = self.runner.run(args, check=False)
+        if rc:
+            code = re.search(r"^(TERMINAL_BROKER_[A-Z_]{1,100})$", output, re.M)
+            raise SetupError(code[1] if code else "TERMINAL_BROKER_UPGRADE_UNCONFIRMED", rc=rc)
+        health = self.request_json(broker + "/health", attempts=1, timeout=20)
+        if health.get("terminal_control_protocol") != 1 or ((self.detach_stale or self.saved_handover) and health.get("detach_protocol") != 1):
+            raise SetupError("TERMINAL_BROKER_UPGRADE_UNCONFIRMED")
+
+    def detach_previous_terminal(self):
+        """Authorized independent takeover; retain unknown results, never replay."""
+        if not (self.terminal_only or self.saved_handover) or not (
+                self.saved_handover or self.detach_stale or self.op.get("terminal_detach_intent")):
+            raise SetupError("TERMINAL_DETACH_EXPLICIT_OPTION_REQUIRED")
+        intent = self.op.get("terminal_detach_intent")
+        if intent is None:
+            inspection = self.terminal_transaction("inspect-detach")
+            snapshot = inspection.get("snapshot")
+            if inspection.get("detach_protocol") != 1 or not (
+                    inspection.get("eligible") is True or inspection.get("detached") is True):
+                raise SetupError("TERMINAL_DETACH_NOT_ELIGIBLE")
+            candidate = snapshot.get("candidate", {}) if isinstance(snapshot, dict) else {}
+            if (candidate.get("transaction_id") != self.op["id"]
+                    or candidate.get("machine") != self.op["machine"]
+                    or candidate.get("generation") != inspection["generation"]
+                    or not re.fullmatch(r"[a-f0-9]{64}", str(snapshot.get("snapshot_sha256", "")))):
+                raise SetupError("TERMINAL_DETACH_SNAPSHOT_INVALID")
+            intent = {"confirmation": "retain_outcome_unknown", "snapshot": snapshot}
+            self.op["terminal_detach_intent"] = intent
+            self.save()  # A lost response must retry this exact snapshot.
+        if (not isinstance(intent, dict) or intent.get("confirmation") != "retain_outcome_unknown"
+                or not isinstance(intent.get("snapshot"), dict)
+                or intent["snapshot"].get("candidate", {}).get("transaction_id") != self.op["id"]
+                or intent["snapshot"].get("candidate", {}).get("machine") != self.op["machine"]):
+            raise SetupError("TERMINAL_DETACH_SNAPSHOT_INVALID")
+        self.reporter.note("पुराने expired jobs के परिणाम अज्ञात रखे जाएँगे; उनका रिकॉर्ड बचेगा और वे दोबारा नहीं चलेंगे।")
+        result = self.terminal_transaction("detach-stale", **intent)
+        if result.get("detached") is not True or not isinstance(result.get("receipt"), dict):
+            raise SetupError("TERMINAL_DETACH_OUTCOME_UNCONFIRMED")
+        self.op["terminal_detach_receipt"] = result["receipt"]
+        self.save()
+        self.reporter.note("पुराने agent को नए commands मिलना बंद है। पुराने processes का अंतिम परिणाम अभी भी अज्ञात है।")
+
+    def verify_terminal_command(self):
+        """A fixed, authenticated pwd proves execution, not a historical READY."""
+        intent = self.op.get("terminal_probe_pending")
+        if intent is None:
+            intent = {"id": "terminal_probe_" + secrets.token_hex(16), "requested_at": int(time.time())}
+            self.op["terminal_probe_pending"] = intent
+            self.save()
+        if not isinstance(intent, dict) or not re.fullmatch(r"terminal_probe_[a-f0-9]{32}", str(intent.get("id", ""))):
+            raise SetupError("TERMINAL_PROBE_RECEIPT_INVALID")
+        deadline = time.monotonic() + 90
+        self.reporter.note("Cloudflare से वास्तविक pwd command की पुष्टि हो रही है।")
+        while True:
+            result = self.terminal_transaction("terminal-probe", probe_id=intent["id"])
+            probe = result.get("probe") or {}
+            if probe.get("id") != intent["id"]:
+                raise SetupError("TERMINAL_PROBE_IDENTITY_UNCONFIRMED")
+            if probe.get("status") == "completed":
+                if type(probe.get("exit_code")) is not int or probe["exit_code"] != 0 or probe.get("output") != "/workspaces\n":
+                    raise SetupError("TERMINAL_PROBE_FAILED")
+                self.op["terminal_probe_receipt"] = dict(probe, verified_at=int(time.time()),
+                                                        generation=result["generation"])
+                self.op.pop("terminal_probe_pending", None)
+                self.op["terminal_verified_at"] = int(time.time())
+                self.save()
+                self.reporter.event("TERMINAL_COMMAND_VERIFIED", "Cloudflare terminal: pwd पूरा हुआ, exit 0", passed=True)
+                return
+            if (probe.get("status") == "expired" and probe.get("started_at") is None
+                    and type(probe.get("expires_at")) is int and probe["expires_at"] <= time.time()):
+                # Only an unclaimed expired read-only probe may get a new ID on
+                # the next invocation. A running/uncertain command never does.
+                self.op["terminal_probe_receipt"] = dict(probe, generation=result["generation"])
+                self.op.pop("terminal_probe_pending", None)
+                self.save()
+                raise SetupError("TERMINAL_AGENT_OFFLINE_PROBE_NOT_EXECUTED", rc=75)
+            if probe.get("status") not in ("queued", "running"):
+                raise SetupError("TERMINAL_PROBE_OUTCOME_UNCONFIRMED")
+            if time.monotonic() >= deadline:
+                raise SetupError("TERMINAL_PROBE_STILL_PENDING", rc=75)
+            time.sleep(3)
 
     def remote_transaction(self, action):
         if action not in ("status", "commit", "abort", "resume", "rollback", "inspect-abort", "recheck-drain"):
@@ -1769,6 +2055,7 @@ class Controller:
                    "        and backend.get('generation')==local.get('generation') and backend.get('selected') is False\n"
                    "        and backend.get('active_generation')==local.get('generation',0)-1\n"
                    "        and backend.get('probe_verified') is True and backend.get('running_jobs')==0\n"
+                   "        and backend.get('detach_pending') is not True\n"
                    "        and backend.get('expired_running_jobs')==0):\n"
                    "     m['update'](layout,tx,'DRAINING',error=None,backend_state='draining',running_jobs=0)\n"
                    "     result.update(state='DRAINING',drain_verified=True)\n" if action=="recheck-drain" else "")
@@ -1898,6 +2185,12 @@ class Controller:
     def publish_connection(self, broker, pending=False, *, publish_remote=True):
         if self.op.get("committed"):
             return
+        project_id = self.op["id"]
+        if (self.op.get("command") == "codespace" and (self.terminal_only or self.saved_handover)
+                and not self.op.get("recovery_parent")):
+            project = self.unfinished_project_operation(self.op.get("machine"))
+            if project:
+                project_id = project["id"]
         self.phase("SAVE_CONNECTION", "सत्यापित configuration सेव हो रही है")
         # A verified broker with no reachable agent is desired state. Keep the
         # actually active broker untouched, including from other clients.
@@ -1924,7 +2217,7 @@ class Controller:
         self.op["committed"] = True
         self.op["status"] = "COMPLETE" if self.op["command"] == "cf" else "PROVISIONING"
         if self.op["command"] == "codespace":
-            self.config["project_operation"] = self.op["id"]
+            self.config["project_operation"] = project_id
         self.save()  # Actual commit receipt precedes optional cleanup.
         if self.op["command"] == "cf":
             self.config.setdefault("cleanup", []).append({"kind": "cf_receipt", "operation": self.op["id"]})
@@ -2335,6 +2628,121 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
             delay = min(10, delay * 2)
             state = self.provision("status")
 
+    def renew_terminal_if_needed(self):
+        """Prepare one same-host renewal from authenticated stale-session evidence."""
+        if not (self.terminal_only or self.saved_handover) or not self.op.get("committed") or not self.op.get("agent_ready"):
+            # An interrupted renewal stays in its existing uncommitted journal.
+            return False
+        self.validate_operation()
+        previous = self.op
+        selection = self.read_codespace_selection("codespace_selected")
+        if self.selected_machine_differs(previous, selection):
+            raise SetupError("TERMINAL_SAVED_SELECTION_CHANGED")
+        try:
+            status = self.terminal_transaction("status")
+        except SetupError as exc:
+            if exc.http in (401, 403):
+                raise SetupError("TERMINAL_SAVED_GRANT_REVOKED_RECONCILE_REQUIRED", http=exc.http) from None
+            raise
+        generation = status.get("generation")
+        if (status.get("state") != "ready" or status.get("selected") is not True
+                or status.get("retired") is True or status.get("detach_pending") is True
+                or type(generation) is not int or generation < 1
+                or status.get("active_generation") != generation):
+            raise SetupError("TERMINAL_SAVED_GENERATION_RECONCILE_REQUIRED")
+        now = int(time.time())
+        heartbeat, expiry = status.get("last_seen"), status.get("expires_at")
+        if (type(heartbeat) is not int or heartbeat <= 0 or heartbeat > now + 60
+                or type(expiry) is not int or expiry <= 0):
+            raise SetupError("TERMINAL_SESSION_TIMESTAMPS_UNCONFIRMED")
+        if now - heartbeat <= 90 and expiry > now + 60:
+            return False
+
+        # Current selection can provide a newer saved profile for the same
+        # verified account. It never authorizes changing the host or identity.
+        profile = selection.get("hosting_profile") or previous.get("hosting_profile")
+        login = previous.get("hosting_login", "")
+        owner = previous.get("hosting_user_id", selection.get("hosting_user_id"))
+        if (not isinstance(profile, str) or not profile
+                or not LOGIN_RE.fullmatch(login) or type(owner) is not int or owner < 1
+                or (selection and selection.get("hosting_user_id") != owner)):
+            raise SetupError("TERMINAL_SAVED_HOST_IDENTITY_REQUIRED")
+        user = self.github_user(profile)
+        if not user:
+            raise SetupError("SAVED_HOST_AUTHORIZATION_REQUIRED_NO_LOGIN")
+        if user.get("id") != owner or user.get("login", "").lower() != login.lower():
+            raise SetupError("CODESPACE_HOST_ACCOUNT_CHANGED")
+        source = self.installed_sha()
+        if not SHA_RE.fullmatch(str(source)):
+            raise SetupError("IMMUTABLE_RELEASE_RECEIPT_MISSING_RUN_INSTALLER")
+        ident = secrets.token_hex(16)
+        directory = self.base / "operations" / ident
+        if os.path.lexists(directory):
+            raise SetupError("TERMINAL_RENEWAL_ID_CONFLICT")
+        renewed = {
+            "id": ident, "command": "codespace", "canonical": CANONICAL,
+            "created": now, "phase": "START", "status": "RUNNING", "committed": False,
+            "source_sha": source, "cd_runtime_contract": CD_RUNTIME_CONTRACT,
+            "renewal_of": previous["id"], "renewal_generation": generation,
+            "renewal_reason": "SESSION_EXPIRED" if expiry <= now + 60 else "AGENT_STALE",
+            "renewal_observed_at": now, "broker_url": previous["broker_url"],
+            "machine": previous["machine"], "hosting_profile": profile,
+            "hosting_login": login, "hosting_user_id": owner,
+        }
+        selection_id = selection.get("id") or previous.get("codespace_selection_id")
+        if selection_id:
+            renewed["codespace_selection_id"] = selection_id
+        if "project_target" in previous:
+            renewed["project_target"] = dict(previous["project_target"])
+        # Save the new journal before pointing to it. No remote write has been
+        # sent yet; normal bootstrap will retain this ID across all retries.
+        private_dir(directory)
+        atomic_json(directory / "operation.json", renewed)
+        self.op = renewed
+        self.config["operation"] = ident
+        self.save()
+        self.reporter.note("इसी चुने हुए Codespace का agent नए signed bootstrap से फिर जुड़ेगा; पुराना काम और उसके receipts सुरक्षित हैं।")
+        return True
+
+    def restore_project_operation(self):
+        """Resume pinned project work only after probing the current live agent."""
+        if self.terminal_only or not self.saved_handover:
+            return False
+        current = self.op
+        project = self.unfinished_project_operation(current.get("machine"))
+        if not project or project["id"] == current["id"]:
+            return False
+        if current.get("recovery_parent") == project["id"]:
+            # A rebuild child already carries the parent's pinned project, but
+            # needs its own restored Git bridge and remote helper installation.
+            self.config["project_operation"] = current["id"]
+            self.save()
+            return False
+        if (project.get("hosting_login") and current.get("hosting_login")
+                and project["hosting_login"].lower() != current["hosting_login"].lower()):
+            raise SetupError("PROJECT_HOST_IDENTITY_CHANGED")
+        if (project.get("hosting_user_id") is not None and current.get("hosting_user_id") is not None
+                and project["hosting_user_id"] != current["hosting_user_id"]):
+            raise SetupError("PROJECT_HOST_IDENTITY_CHANGED")
+        connection = {key: current[key] for key in (
+            "broker_url", "hosting_profile", "hosting_login", "hosting_user_id") if key in current}
+        if any(project.get(key) != value for key, value in connection.items()):
+            history = project.setdefault("project_connection_history", [])
+            if not isinstance(history, list):
+                raise SetupError("PROJECT_CONNECTION_HISTORY_INVALID")
+            history.append({"verified_terminal_operation": current["id"], "verified_at": int(time.time()),
+                            "previous": {key: project.get(key) for key in connection},
+                            "current": dict(connection)})
+            # Project helpers retain their original operation and pinned source,
+            # while future Git access or rebuild uses the verified current host
+            # authorization and broker. Old credentials/job evidence stay intact.
+            project.update(connection)
+        self.op = project
+        self.config["operation"] = project["id"]
+        self.save()
+        self.reporter.note("वर्तमान Cloudflare terminal सत्यापित है; अब उसी Codespace का सहेजा हुआ project setup जारी है।")
+        return True
+
     def do_codespace(self):
         broker = self.op.get("broker_url") or (self.config.get("desired_broker") or {}).get("broker_url")
         if not broker and self.ensure_master(allow_login=False):
@@ -2357,6 +2765,8 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
         self.op["broker_url"] = broker
         self.save()
         if self.op.get("container_rebuild"):
+            if self.terminal_only:
+                raise SetupError("CODESPACE_REBUILD_PENDING_TERMINAL_UNAVAILABLE")
             selection = self.read_codespace_selection("codespace_selected")
             if self.selected_machine_differs(self.op, selection):
                 return "NEXT_SELECTION"
@@ -2374,7 +2784,13 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
                 if (user.get("id") != self.op["hosting_user_id"]
                         or user.get("login", "").lower() != self.op["hosting_login"].lower()):
                     raise SetupError("CODESPACE_HOST_ACCOUNT_CHANGED")
-        self.ensure_master()
+        if self.terminal_only or self.saved_handover:
+            if not self.ensure_master(allow_login=False):
+                raise SetupError("SAVED_OWNER_AUTHORIZATION_REQUIRED_NO_LOGIN")
+            self.ensure_terminal_broker(broker)
+            self.renew_terminal_if_needed()
+        else:
+            self.ensure_master()
         if not self.op.get("committed"):
             if not self.op.get("agent_ready"):
                 self.prepare_agent(broker)
@@ -2389,6 +2805,15 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
             # machines, but its Unity setup must not block the new selection.
             self.reporter.note("पिछला handover सुरक्षित है; अब चुने हुए Codespace पर जारी रहेगा।")
             return "NEXT_SELECTION"
+        if self.terminal_only or self.saved_handover:
+            self.verify_terminal_command()
+        if self.terminal_only:
+            if not self.op.get("provision_installed"):
+                self.op["status"] = "TERMINAL_READY"
+                self.phase("TERMINAL_READY", "GitHub से agent तैयार है; Cloudflare terminal जुड़ा है", passed=True)
+            self.reporter.note("अगली बार इसी चुने हुए Codespace का terminal जोड़ने के लिए CD --terminal चलाएँ।")
+            return
+        self.restore_project_operation()
         self.phase("PROJECT_SETUP", "Project repository और Git access तैयार हो रहे हैं")
         target = self.project_target()
         if target.repository != CANONICAL:
@@ -2566,7 +2991,13 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
             self.save()
             self.reporter.note("ℹ️ Remote cancellation की पुष्टि बाकी है; सुरक्षित receipt रखी है। वही command दोबारा चलाएँ।")
 
-    def execute(self, command, *, resume=False, repository=None, branch=None):
+    def execute(self, command, *, resume=False, repository=None, branch=None,
+                terminal_only=False, detach_stale=False):
+        if (terminal_only and command != "codespace") or (detach_stale and not terminal_only):
+            raise SetupError("INVALID_TERMINAL_MODE")
+        self.terminal_only, self.detach_stale = terminal_only, detach_stale
+        self.saved_handover = command == "codespace" and resume
+        resume = resume or terminal_only
         if command == "status":
             return self.status()
         if not self.lock.acquire():
@@ -2580,7 +3011,13 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
             pending = latest and (latest.get("status") not in ("COMPLETE", "CANCELLED")
                                   or (latest["status"] == "COMPLETE" and
                                       latest["id"] != self.config.get("codespace_selected")))
-            if not resume or pending:
+            if terminal_only:
+                selected = self.read_codespace_selection("codespace_selected")
+                if pending:
+                    raise SetupError("CODESPACE_SELECTION_STILL_PENDING_NO_LOGIN")
+                if not selected and not (self.config.get("active") or {}).get("machine"):
+                    raise SetupError("SAVED_CODESPACE_SELECTION_REQUIRED_NO_LOGIN")
+            elif not resume or pending:
                 self.load_codespace_selection(latest)
                 self.resume_pinned_runtime("codespace", False)
                 self.do_codespace_selection()
@@ -2670,11 +3107,17 @@ def main(argv=None):
     parser.add_argument("branch", nargs="?")
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--terminal", action="store_true", help="Connect the saved terminal only; never open a login flow")
+    parser.add_argument("--detach-stale", action="store_true", help="Explicitly retain stale predecessor outcomes as unknown and fence its dispatch")
     args = parser.parse_args(argv)
     if args.repository and args.command != "main":
         parser.error("repository and branch are supported only by MAIN")
     if args.command == "main" and args.resume:
         parser.error("MAIN does not use --resume")
+    if args.terminal and (args.command != "codespace" or args.status):
+        parser.error("--terminal is supported only by CD without --status")
+    if args.detach_stale and not args.terminal:
+        parser.error("--detach-stale requires --terminal")
     os.umask(0o077)
     controller = Controller()
     previous = {}
@@ -2687,7 +3130,8 @@ def main(argv=None):
             controller.status(remote=False)
         else:
             controller.execute("status" if args.status else args.command, resume=args.resume,
-                               repository=args.repository, branch=args.branch)
+                               repository=args.repository, branch=args.branch,
+                               terminal_only=args.terminal, detach_stale=args.detach_stale)
         return 0
     except Cancelled as exc:
         for sig in previous:

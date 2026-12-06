@@ -96,6 +96,30 @@ class ClientTests(unittest.TestCase):
         self.assertFalse(second["witnessed_started"])
         self.assertEqual(self.model.db.execute("SELECT COUNT(*) FROM commands").fetchone()[0], 1)
 
+    def test_detached_unknown_outcome_retains_output_and_never_replays(self):
+        self.enqueue()
+        self.model.update(self.job, "outcome_unknown", error="detached_outcome_unknown", age=9000)
+        self.model.chunk(self.job, 0, "prior partial output\n")
+        report = self.status()
+        self.assertEqual(report["status"], "OUTCOME_UNCONFIRMED")
+        self.assertFalse(report["command_succeeded"])
+        self.assertFalse(report["output_complete"])
+        self.assertEqual(report["next_action"], "RECONCILE")
+        retried = self.enqueue()
+        self.assertFalse(retried["inserted"])
+        self.assertEqual(retried["backend_status"], "outcome_unknown")
+        self.assertEqual(self.model.db.execute("SELECT COUNT(*) FROM commands").fetchone()[0], 1)
+
+    def test_detached_unclaimed_queue_is_abandoned_without_execution(self):
+        self.enqueue()
+        self.model.db.execute("UPDATE commands SET status='abandoned_queued',error='detached_never_dispatched' WHERE id=?", (self.job["id"],))
+        report = self.status()
+        self.assertEqual(report["status"], "ABANDONED_NOT_EXECUTED")
+        self.assertEqual(report["next_action"], "RECONCILE")
+        self.assertIsNone(report["exit_code"])
+        self.assertFalse(report["command_succeeded"])
+        self.assertFalse(self.enqueue()["inserted"])
+
     def test_reused_id_with_different_payload_is_refused_without_mutation(self):
         self.enqueue()
         before = self.model.db.execute("SELECT * FROM commands").fetchall()
