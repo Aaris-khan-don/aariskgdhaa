@@ -6,9 +6,50 @@ still require the Unity Editor and an Android profiler.
 """
 from pathlib import Path
 import math
+import re
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "Assets" / "AarisWorld" / "Scripts"
+
+
+def audit_governor_sampling(quality):
+    """Keep numeric policy progress independent of deferred report admission."""
+    assert "private readonly Sample governorSample = new Sample();" in quality
+    sampler = quality.split("private void SampleAndroidGovernors()", 1)[1].split(
+        "private static bool IsBudgetAndroidGpu()", 1)[0]
+    ordered = (
+        "if (Time.unscaledTime < governorSampleAt) return;",
+        "governorSampleAt = Time.unscaledTime + ReportInterval;",
+        "PopulateFrameSummary(governorSample);",
+        "if (frameCount >= 30) TuneAndroidResolution(governorSample);",
+        "TuneAndroidUploadBudget(governorSample);",
+        "governorSample.gpuTimingSamples = governorSample.gpuLimitedSamples =",
+        "governorSample.cpuLimitedSamples = 0;",
+        "governorGpuTimeTotalMs = 0d;",
+    )
+    positions = [sampler.index(item) for item in ordered]
+    assert positions == sorted(positions)
+    assert "EffectiveAndroidTargetFps(Application.targetFrameRate)" in sampler
+    assert "governorGpuTimeTotalMs / governorSample.gpuTimingSamples" in sampler
+    for blocked in ("CanRecordPeriodicDiagnostics", "Profiler.", "JsonUtility.", "File.", "new Sample", "Record("):
+        assert blocked not in sampler
+
+    update = quality.split("private void Update()", 1)[1].split(
+        "private bool CanRecordPeriodicDiagnostics()", 1)[0]
+    tail = update[update.index("if (Time.unscaledTime >= sampleAt && CanRecordPeriodicDiagnostics())"):]
+    tail = re.sub(r"//[^\n]*", "", tail)
+    tail = re.sub(r"\s+", "", tail)
+    # Assert the actual Update call is outside the diagnostic-admission block,
+    # while the report still retains its original frame-budget gate.
+    assert tail == (
+        'if(Time.unscaledTime>=sampleAt&&CanRecordPeriodicDiagnostics())'
+        '{Record("sample");sampleAt=Time.unscaledTime+ReportInterval;}'
+        '#ifUNITY_ANDROID&&!UNITY_EDITORSampleAndroidGovernors();#endif}'
+    )
+    record = quality.split("private void Record(string reason)", 1)[1].split(
+        "private static Task<string> QueueLogWrite(", 1)[0]
+    assert "TuneAndroidResolution(" not in record
+    assert "TuneAndroidUploadBudget(" not in record
 
 
 def audit():
@@ -474,10 +515,10 @@ def audit():
     assert "p75FrameMs = frameCount > 0 ? sortedTimes[Mathf.CeilToInt(frameCount * .75f) - 1]" in quality
     assert "current - 0.05f" in quality and "current + 0.025f" in quality
     assert "Mathf.Clamp(minimumAndroidRenderScale, 0.65f, 1f)" in quality
-    # Every sample resets timing classification, but only a sufficiently full
-    # FPS ring buffer is allowed to adjust the URP scale.
+    # The numeric governor keeps its own cadence even when a diagnostic
+    # report is deferred; its 30-frame threshold and timing reset still apply.
     assert 'if (reason == "sample")' in quality
-    assert 'if (frameCount >= 30) TuneAndroidResolution(s);' in quality
+    audit_governor_sampling(quality)
     # A CPU-limited interval must not downscale the scene merely because
     # total wall-clock frames are late.
     assert 'FrameTimingManager.GetLatestTimings(1u, mobileFrameTimings)' in quality

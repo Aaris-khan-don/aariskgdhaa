@@ -37,6 +37,50 @@ def next_uint(state):
     state ^= (state<<5)&0xffffffff
     return state&0xffffffff
 
+def audit_vehicle_streaming_admission(world, gate):
+    """Guard both demand and speculative imports through the shared frame gate."""
+    required = world.split("private bool IsVehicleTypeRequired(", 1)[1].split(
+        "private bool TryClaimVehicleTypeWork(", 1)[0]
+    assert "requiredNearbyTypes != null && typeIndex >= 0 &&" in required
+    assert "typeIndex < requiredNearbyTypes.Length && requiredNearbyTypes[typeIndex]" in required
+    assert "#else\n            return false;" in required
+    claim = world.split("private bool TryClaimVehicleTypeWork(", 1)[1].split(
+        "private ResourceRequest TryStartVehicleTypeLoad(", 1)[0]
+    assert "return IsVehicleTypeRequired(typeIndex)" in claim
+    assert "? AarisMobileStreamingFrameGate.TryClaimRequiredVehicleWork()" in claim
+    assert ": AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild();" in claim
+    load = world.split("private ResourceRequest TryStartVehicleTypeLoad(", 1)[1].split(
+        "private bool EnsureAuthoredMaterialsReady(", 1)[0]
+    assert "return IsVehicleTypeRequired(typeIndex)" in load
+    assert "? AarisMobileStreamingFrameGate.TryStartRequiredVehicleLoadAsync<GameObject>(path)" in load
+    assert ": AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path);" in load
+    assert "Resources.Load" not in load
+
+    start = world.split("private bool StartAuthoredBodyPrewarm(", 1)[1].split(
+        "private uint Next()", 1)[0]
+    primary = "TryStartVehicleTypeLoad(i,\n                item.authoredModelResource)"
+    assert start.index(primary) < start.index("if (request == null) return false;")
+    assert start.index("if (request == null) return false;") < start.index("authoredBodyRequests[i] = request;")
+    pump = world.split("private void PumpAuthoredBodyLoads()", 1)[1].split(
+        "private bool StartAuthoredBodyPrewarm(", 1)[0]
+    fallback = "TryStartVehicleTypeLoad(i,\n                        item.fallbackAuthoredModelResource)"
+    assert pump.index(fallback) < pump.index("if (fallback == null) continue;")
+    assert pump.index("if (fallback == null) continue;") < pump.index("authoredBodyRequests[i] = fallback;")
+    assert "TryStartVehicleTypeLoad(i,\n                                vehicleTypes[i].authoredWheelResource)" in pump
+    assert "Resources.LoadAsync" not in start + pump
+
+    demand = gate.split("internal static ResourceRequest TryStartRequiredVehicleLoadAsync<T>(", 1)[1].split(
+        "internal static bool TryClaimUrgentSceneLoad()", 1)[0]
+    optional = gate.split("internal static ResourceRequest TryStartOptionalLoadAsync<T>(", 1)[1]
+    assert demand.index("!TryClaimRequiredVehicleWork()") < demand.index("Resources.LoadAsync<T>(path)")
+    assert optional.index("!TryClaimOptionalModelBuild()") < optional.index("Resources.LoadAsync<T>(path)")
+    for body in (demand, optional):
+        assert "request.priority = -1;" in body
+        assert "optionalLoadInFlight = request;" in body
+        assert body.index("Resources.LoadAsync<T>(path)") < body.index("request.priority = -1;")
+        assert body.index("optionalLoadInFlight = request;") < body.index("return request;")
+
+
 def test():
     source=json.loads((ROOT/"Docs/MAP_LAYOUT.json").read_text())
     loc=json.loads((RES/"vehicle_candidates.json").read_text())
@@ -233,8 +277,7 @@ def test():
     # request and its low-priority scheduling. Raw per-car async calls here
     # would bypass the cross-system memory/frame budget.
     gate = script("AarisMobileStreamingFrameGate")
-    assert "AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(\n                item.authoredModelResource)" in world
-    assert "AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(\n                        item.fallbackAuthoredModelResource)" in world
+    audit_vehicle_streaming_admission(world, gate)
     assert "Resources.LoadAsync<T>(path)" in gate
     assert "request.priority = -1;" in gate
     assert "if (request == null) return false;" in world

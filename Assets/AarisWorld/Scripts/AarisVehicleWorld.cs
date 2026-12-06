@@ -1828,8 +1828,12 @@ namespace Aaris.MapReview
                                 yield break;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                             using (k_VehicleMaterialPrepare.Auto())
+                            {
+                                AuthoredUrpMaterial(material);
+                            }
+#else
+                            AuthoredUrpMaterial(material);
 #endif
-                            { AuthoredUrpMaterial(material); }
                             remainingSlotReads = 0;
                         }
                     }
