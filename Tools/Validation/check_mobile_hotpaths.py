@@ -477,7 +477,7 @@ def audit():
     # Every sample resets timing classification, but only a sufficiently full
     # FPS ring buffer is allowed to adjust the URP scale.
     assert 'if (reason == "sample")' in quality
-    assert 'if (frameCount >= 30) TuneAndroidResolution(s);' in quality
+    assert 'if (frameCount >= 30) TuneAndroidResolution(governorSample);' in quality
     # A CPU-limited interval must not downscale the scene merely because
     # total wall-clock frames are late.
     assert 'FrameTimingManager.GetLatestTimings(1u, mobileFrameTimings)' in quality

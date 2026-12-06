@@ -1827,9 +1827,9 @@ namespace Aaris.MapReview
                             if (prefabs[typeIndex] != source || wheelPrefabs[typeIndex] != wheels)
                                 yield break;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                            using (k_VehicleMaterialPrepare.Auto())
+                            using var preparationSample = k_VehicleMaterialPrepare.Auto();
 #endif
-                            { AuthoredUrpMaterial(material); }
+                            AuthoredUrpMaterial(material);
                             remainingSlotReads = 0;
                         }
                     }

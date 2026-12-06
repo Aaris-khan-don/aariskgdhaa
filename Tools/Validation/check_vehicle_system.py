@@ -233,8 +233,12 @@ def test():
     # request and its low-priority scheduling. Raw per-car async calls here
     # would bypass the cross-system memory/frame budget.
     gate = script("AarisMobileStreamingFrameGate")
-    assert "AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(\n                item.authoredModelResource)" in world
-    assert "AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(\n                        item.fallbackAuthoredModelResource)" in world
+    assert "TryStartVehicleTypeLoad(i, item.authoredModelResource)" in " ".join(world.split())
+    assert "TryStartVehicleTypeLoad(i, item.fallbackAuthoredModelResource)" in " ".join(world.split())
+    load_policy = world.split("private ResourceRequest TryStartVehicleTypeLoad", 1)[1].split("private bool", 1)[0]
+    assert "return IsVehicleTypeRequired(typeIndex)" in load_policy
+    assert "? AarisMobileStreamingFrameGate.TryStartRequiredVehicleLoadAsync<GameObject>(path)" in load_policy
+    assert ": AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path)" in load_policy
     assert "Resources.LoadAsync<T>(path)" in gate
     assert "request.priority = -1;" in gate
     assert "if (request == null) return false;" in world
