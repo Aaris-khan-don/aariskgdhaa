@@ -32,6 +32,8 @@ HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 BROKER = re.compile(r"https://aaris-turbo-unity-game-aris\.[a-z0-9-]+\.workers\.dev\Z")
 RUNTIME_BINDING = "AARIS_TERMINAL_RUNTIME_SHA"
 FILES = ("worker.mjs", "watch_page.mjs")
+NAMESPACE_PAGE_SIZE = 1000
+NAMESPACE_MAX_PAGES = 10
 PRESERVED_SETTINGS = frozenset(("compatibility_date", "compatibility_flags", "usage_model",
     "placement", "tags", "tail_consumers", "logpush", "observability", "limits", "cache_options"))
 KNOWN_SETTINGS = PRESERVED_SETTINGS | {"bindings", "annotations", "migration_tag"}
@@ -254,6 +256,43 @@ def review_settings(settings):
     return machine["namespace_id"]
 
 
+def review_namespace_inventory(client, account, namespace):
+    """Prove the complete set of classes owned by this script before export reconciliation."""
+    entries, total = [], None
+    for page in range(1, NAMESPACE_MAX_PAGES + 1):
+        value = client.request("https://api.cloudflare.com/client/v4/accounts/" + account
+            + "/workers/durable_objects/namespaces?page=" + str(page)
+            + "&per_page=" + str(NAMESPACE_PAGE_SIZE))
+        rows, info = value.get("result"), value.get("result_info")
+        if (value.get("success") is not True or not isinstance(rows, list)
+                or not isinstance(info, dict) or info.get("page") != page
+                or info.get("per_page") != NAMESPACE_PAGE_SIZE
+                or type(info.get("count")) is not int or info["count"] != len(rows)
+                or len(rows) > NAMESPACE_PAGE_SIZE or type(info.get("total_count")) is not int
+                or not 0 <= info["total_count"] <= NAMESPACE_PAGE_SIZE * NAMESPACE_MAX_PAGES):
+            raise UpgradeError("TERMINAL_BROKER_NAMESPACE_INVENTORY_UNCONFIRMED")
+        if total is None:
+            total = info["total_count"]
+        if total != info["total_count"]:
+            raise UpgradeError("TERMINAL_BROKER_NAMESPACE_INVENTORY_CHANGED")
+        if any(not isinstance(row, dict) or not HEX32.fullmatch(str(row.get("id", "")))
+                or not isinstance(row.get("script"), str) or not isinstance(row.get("class"), str)
+                or type(row.get("use_sqlite")) is not bool for row in rows):
+            raise UpgradeError("TERMINAL_BROKER_NAMESPACE_INVENTORY_UNCONFIRMED")
+        entries.extend(rows)
+        if len(entries) > total or len({row["id"] for row in entries}) != len(entries):
+            raise UpgradeError("TERMINAL_BROKER_NAMESPACE_INVENTORY_CHANGED")
+        if len(entries) == total:
+            owned = [row for row in entries if row["script"] == WORKER]
+            if (len(owned) != 1 or owned[0]["id"] != namespace or owned[0]["class"] != "TurboMachine"
+                    or owned[0]["use_sqlite"] is not True):
+                raise UpgradeError("TERMINAL_BROKER_NAMESPACE_OR_IDENTITY_MISMATCH")
+            return {key: owned[0][key] for key in ("id", "script", "class", "use_sqlite")}
+        if len(rows) != NAMESPACE_PAGE_SIZE:
+            raise UpgradeError("TERMINAL_BROKER_NAMESPACE_INVENTORY_UNCONFIRMED")
+    raise UpgradeError("TERMINAL_BROKER_NAMESPACE_INVENTORY_UNCONFIRMED")
+
+
 def preservation_view(settings):
     return {**{key: settings[key] for key in PRESERVED_SETTINGS if key in settings},
             "bindings": sorted((b for b in settings["bindings"] if b["name"] != RUNTIME_BINDING), key=lambda b: b["name"]),
@@ -288,13 +327,20 @@ def source_files(client, source):
     return contents
 
 
-def multipart(settings, source, contents):
+def multipart(settings, source, contents, namespace_record):
     # All existing binding types are retained by the provider. No secret values
-    # are read, copied, generated or uploaded. No exports/migrations are sent.
+    # are read, copied, generated or uploaded. The upload API requires the
+    # existing provisioned class in exports even when its binding is retained.
+    # Complete inventory review proves this describes exactly one existing
+    # SQLite class, without adding, renaming or deleting any namespace.
+    if namespace_record != {"id": review_settings(settings), "script": WORKER,
+                            "class": "TurboMachine", "use_sqlite": True}:
+        raise UpgradeError("TERMINAL_BROKER_NAMESPACE_OR_IDENTITY_MISMATCH")
     metadata = {key: settings[key] for key in PRESERVED_SETTINGS if key in settings}
     metadata.update(main_module="worker.mjs", keep_assets=True,
         keep_bindings=sorted({b["type"] for b in settings["bindings"]}),
         bindings=[{"type": "plain_text", "name": RUNTIME_BINDING, "text": source}],
+        exports={"TurboMachine": {"type": "durable-object", "storage": "sqlite"}},
         annotations={"workers/message": "Reviewed terminal controls " + source[:12]})
     boundary = "aaris-terminal-" + secrets.token_hex(16)
     parts = [("metadata", None, "application/json", canonical(metadata).encode())]
@@ -325,8 +371,10 @@ def ensure_upgrade(client, source, broker, account, state_dir):
     path = "/workers/scripts/" + WORKER
     settings = client.api(account, path + "/settings")
     namespace = review_settings(settings)
+    namespace_record = review_namespace_inventory(client, account, namespace)
     preserved = preservation_view(settings)
-    if receipt and (receipt.get("namespace_id") != namespace or receipt.get("settings_sha256") != digest(preserved)):
+    if receipt and (receipt.get("namespace_id") != namespace or receipt.get("settings_sha256") != digest(preserved)
+            or receipt.get("namespace_sha256", digest(namespace_record)) != digest(namespace_record)):
         raise UpgradeError("TERMINAL_BROKER_SETTINGS_CHANGED")
     if not runtime_matches(settings, source):
         # After an uncertain write, only reads reconcile it. A missing marker is
@@ -334,11 +382,14 @@ def ensure_upgrade(client, source, broker, account, state_dir):
         if receipt and receipt.get("state") in ("UPLOAD_REQUESTED", "COMPLETE"):
             raise UpgradeError("TERMINAL_BROKER_UPLOAD_OUTCOME_UNCONFIRMED")
         contents = source_files(client, source)
-        body, content_type = multipart(settings, source, contents)
+        body, content_type = multipart(settings, source, contents, namespace_record)
         latest = client.api(account, path + "/settings")
         if latest != settings:
             raise UpgradeError("TERMINAL_BROKER_SETTINGS_CHANGED")
+        if review_namespace_inventory(client, account, namespace) != namespace_record:
+            raise UpgradeError("TERMINAL_BROKER_NAMESPACE_INVENTORY_CHANGED")
         receipt = {**identity, "namespace_id": namespace, "state": "UPLOAD_REQUESTED",
+                   "namespace_sha256": digest(namespace_record),
                    "settings_sha256": digest(preserved),
                    "files_sha256": {name: hashlib.sha256(value).hexdigest() for name, value in contents.items()},
                    "requested_at": int(time.time())}
@@ -357,6 +408,8 @@ def ensure_upgrade(client, source, broker, account, state_dir):
         settings = client.api(account, path + "/settings")
         if (review_settings(settings) != namespace or preservation_view(settings) != preserved):
             raise UpgradeError("TERMINAL_BROKER_SETTINGS_CHANGED")
+        if review_namespace_inventory(client, account, namespace) != namespace_record:
+            raise UpgradeError("TERMINAL_BROKER_NAMESPACE_INVENTORY_CHANGED")
         if not runtime_matches(settings, source):
             raise UpgradeError("TERMINAL_BROKER_UPLOAD_OUTCOME_UNCONFIRMED")
     health = client.request(broker + "/health")
@@ -368,6 +421,7 @@ def ensure_upgrade(client, source, broker, account, state_dir):
             or health.get("deployment_operation") != bindings["AARIS_DEPLOY_OPERATION"]["text"]):
         raise UpgradeError("TERMINAL_BROKER_EDGE_VERIFICATION_PENDING")
     receipt = {**(receipt or {}), **identity, "namespace_id": namespace,
+               "namespace_sha256": digest(namespace_record),
                "settings_sha256": digest(preservation_view(settings)), "state": "COMPLETE", "verified_at": int(time.time())}
     atomic_json(receipt_path, receipt)
     return receipt

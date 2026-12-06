@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import terminal_broker_upgrade as upgrade
 
@@ -21,6 +22,7 @@ SOURCE = "b" * 40
 OLD_SOURCE = "c" * 40
 OPERATION = "d" * 32
 NAMESPACE = "e" * 32
+NAMESPACE_RECORD = {"id": NAMESPACE, "script": upgrade.WORKER, "class": "TurboMachine", "use_sqlite": True}
 BROKER = "https://aaris-turbo-unity-game-aris.fixture.workers.dev"
 SETTINGS = {"compatibility_date": "2026-11-10", "compatibility_flags": [],
     "placement": {}, "usage_model": "standard", "tags": ["preserve"], "tail_consumers": [],
@@ -43,6 +45,9 @@ class FakeClient:
         self.lost_response = False
         self.reject = 0
         self.before_put = None
+        self.namespaces = [copy.deepcopy(NAMESPACE_RECORD)]
+        self.inventory_calls = 0
+        self.on_inventory = None
         self.health = {"service": "aaris-turbo", "status": "ready", "transaction_protocol": 1,
             "terminal_control_protocol": 1, "detach_protocol": 1,
             "source_sha": OLD_SOURCE, "deployment_operation": OPERATION}
@@ -74,6 +79,16 @@ class FakeClient:
         return {"id": upgrade.WORKER}
 
     def request(self, url, **kwargs):
+        if "/workers/durable_objects/namespaces?" in url:
+            self.inventory_calls += 1
+            if self.on_inventory:
+                self.on_inventory()
+            page = int(parse_qs(urlsplit(url).query)["page"][0])
+            start = (page - 1) * upgrade.NAMESPACE_PAGE_SIZE
+            rows = self.namespaces[start:start + upgrade.NAMESPACE_PAGE_SIZE]
+            return {"success": True, "result": copy.deepcopy(rows),
+                    "result_info": {"page": page, "per_page": upgrade.NAMESPACE_PAGE_SIZE,
+                                    "count": len(rows), "total_count": len(self.namespaces)}}
         if url != BROKER + "/health":
             raise AssertionError(url)
         return self.health
@@ -106,7 +121,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.client.metadata["keep_bindings"], ["durable_object_namespace", "plain_text", "secret_text"])
         self.assertEqual(self.client.metadata["bindings"], [{"type": "plain_text", "name": upgrade.RUNTIME_BINDING, "text": SOURCE}])
         self.assertNotIn("migrations", self.client.metadata)
-        self.assertNotIn("exports", self.client.metadata)
+        self.assertEqual(self.client.metadata["exports"], {"TurboMachine": {"type": "durable-object", "storage": "sqlite"}})
+        self.assertEqual(self.client.inventory_calls, 3)
+        self.assertEqual(result["namespace_sha256"], upgrade.digest(NAMESPACE_RECORD))
         self.assertEqual(set(self.client.uploaded), {"metadata", "worker.mjs", "watch_page.mjs"})
         self.assertEqual((self.state / "receipt.json").stat().st_mode & 0o777, 0o600)
 
@@ -148,7 +165,7 @@ class UpgradeTests(unittest.TestCase):
                         binding["namespace_id"] = "f" * 32
                     if change == "config" and binding["name"] == "CUSTOM_CONFIG":
                         binding["text"] = "changed"
-                with self.assertRaisesRegex(upgrade.UpgradeError, "SETTINGS_CHANGED"):
+                with self.assertRaisesRegex(upgrade.UpgradeError, "SETTINGS_CHANGED|NAMESPACE_OR_IDENTITY_MISMATCH"):
                     self.run_upgrade()
         self.assertEqual(len(self.client.puts), 1)
 
@@ -172,6 +189,75 @@ class UpgradeTests(unittest.TestCase):
                 self.run_upgrade()
             self.client.health[field] = old
         self.assertEqual(len(self.client.puts), 1)
+
+    def test_declarative_export_requires_exact_owned_sqlite_namespace(self):
+        for change in ("missing", "wrong_id", "wrong_script", "wrong_class", "key_value", "extra_owned"):
+            self.client = FakeClient()
+            if change == "missing":
+                self.client.namespaces = []
+            elif change == "extra_owned":
+                self.client.namespaces.append(dict(NAMESPACE_RECORD, id="f" * 32, **{"class": "AdditionalClass"}))
+            else:
+                field, value = {"wrong_id": ("id", "f" * 32), "wrong_script": ("script", "another-worker"),
+                    "wrong_class": ("class", "AnotherClass"), "key_value": ("use_sqlite", False)}[change]
+                self.client.namespaces[0][field] = value
+            with self.subTest(change=change), self.assertRaisesRegex(upgrade.UpgradeError, "NAMESPACE_OR_IDENTITY_MISMATCH"):
+                self.run_upgrade()
+            self.assertFalse(self.client.puts)
+
+    def test_complete_paginated_inventory_allows_other_workers_and_rejects_late_extra_owned_class(self):
+        other = [{"id": f"{n:032x}", "script": "another-worker", "class": "Other", "use_sqlite": False}
+                 for n in range(1, 1001)]
+        self.client.namespaces = other + [copy.deepcopy(NAMESPACE_RECORD)]
+        self.assertEqual(self.run_upgrade()["state"], "COMPLETE")
+        self.assertEqual(self.client.inventory_calls, 6)
+        self.client = FakeClient()
+        self.client.namespaces = other[:999] + [copy.deepcopy(NAMESPACE_RECORD),
+            dict(NAMESPACE_RECORD, id="f" * 32, **{"class": "ExtraOwnedClass"})]
+        with self.assertRaisesRegex(upgrade.UpgradeError, "NAMESPACE_OR_IDENTITY_MISMATCH"):
+            self.run_upgrade()
+        self.assertEqual(self.client.inventory_calls, 2)
+        self.assertFalse(self.client.puts)
+
+    def test_namespace_rechecked_before_and_after_write(self):
+        for stage in (2, 3):
+            self.client = FakeClient()
+            state = self.state / str(stage)
+            def change():
+                if self.client.inventory_calls == stage:
+                    self.client.namespaces[0]["use_sqlite"] = False
+            self.client.on_inventory = change
+            with self.subTest(stage=stage), self.assertRaisesRegex(upgrade.UpgradeError, "NAMESPACE_OR_IDENTITY_MISMATCH"):
+                upgrade.ensure_upgrade(self.client, SOURCE, BROKER, ACCOUNT, state)
+            self.assertEqual(len(self.client.puts), 0 if stage == 2 else 1)
+            if stage == 3:
+                self.assertEqual(upgrade.read_private(state / "receipt.json")["state"], "UPLOAD_REQUESTED")
+
+    def test_incomplete_malformed_duplicate_and_oversized_inventories_refuse_upload(self):
+        for change in ("missing_info", "wrong_page", "wrong_count", "missing_row", "duplicate", "too_large"):
+            self.client = FakeClient()
+            original = self.client.request
+            def broken(url, **kwargs):
+                value = original(url, **kwargs)
+                if "/namespaces?" in url:
+                    if change == "missing_info":
+                        del value["result_info"]
+                    elif change == "wrong_page":
+                        value["result_info"]["page"] = 2
+                    elif change == "wrong_count":
+                        value["result_info"]["count"] = 0
+                    elif change == "missing_row":
+                        value["result_info"]["total_count"] = 2
+                    elif change == "duplicate":
+                        value["result"].append(copy.deepcopy(value["result"][0]))
+                        value["result_info"].update(count=2, total_count=2)
+                    elif change == "too_large":
+                        value["result_info"]["total_count"] = 10001
+                return value
+            self.client.request = broken
+            with self.subTest(change=change), self.assertRaisesRegex(upgrade.UpgradeError, "NAMESPACE_INVENTORY_"):
+                self.run_upgrade()
+            self.assertFalse(self.client.puts)
 
     def test_selected_saved_profile_must_match_broker_account_and_private_auth(self):
         base = upgrade.private_dir(Path(self.tmp.name) / "runner")
