@@ -47,6 +47,10 @@ namespace Aaris.MapReview.Editor
         private static bool previousRunInBackground;
         private static bool HeadlessSimulation => Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_RENDERING") == "headless";
         private static string pendingScreenshot;
+        private static bool screenshotCaptureIssued;
+        private static float screenshotCaptureIssuedAt;
+        private static int screenshotCaptureIssuedFrame;
+        private static string screenshotRequestUtc, screenshotCaptureUtc;
         private static float screenshotRequestedAt;
         private static int screenshotRequestedFrame, resultScreenshotMatch, tacticalActionStep, wallsBeforeDeployment;
         private static readonly string[] PhaseNames = { "world_boot", "freefall", "canopy", "native_touchdown",
@@ -138,6 +142,13 @@ namespace Aaris.MapReview.Editor
                 "Death classification uses the production immutable DamageReceived.Kind; generic virtual rival hits may be Impact. " +
                 "Measured rival-attributed deaths independently use KillingAttacker identity. " +
                 "Death-observer callbacks and the observer's ordinary healing API are included in whole-scene CPU/GC costs.";
+            public string markerObservationSources = "Marker CSV observation columns record the first QA poll at which each " +
+                "sample index was available: Time.frameCount and the associated zero-based frame CSV row. " +
+                "pre_frame uses row -1 before frame recording; sample polls immediately before its row; after_stop marks a final drain " +
+                "and references the last recorded row. These are first-observed frames, not invocation timestamps. " +
+                "ProfilerRecorder flushes and LastValue counters can be delayed; a shared observed row does not prove execution-frame " +
+                "alignment, causation or a GC pause (gc_bytes measures allocated bytes). Values and percentiles retain every sample. " +
+                "Fixed observation arrays are initialized before sampling; polling is included in whole-Editor CPU timings.";
             public int queuedNativeFrameRequests;
             public string lastReadiness;
             public List<string> screenshots = new List<string>();
@@ -695,30 +706,66 @@ namespace Aaris.MapReview.Editor
             Require(!File.Exists(pendingScreenshot), "SCREENSHOT_OUTPUT_ALREADY_EXISTS");
             screenshotRequestedAt = Time.unscaledTime;
             screenshotRequestedFrame = Time.frameCount;
+            screenshotRequestUtc = DateTime.UtcNow.ToString("O");
+            screenshotCaptureIssued = false;
+            screenshotCaptureIssuedFrame = -1;
+            screenshotCaptureIssuedAt = 0f;
+            screenshotCaptureUtc = null;
             if (TrySchedulePresentationFrameCapture(name)) return;
             Canvas.ForceUpdateCanvases();
+            MarkScreenshotCaptureIssued();
             ScreenCapture.CaptureScreenshot(pendingScreenshot);
+        }
+
+        private static void MarkScreenshotCaptureIssued()
+        {
+            Require(pendingScreenshot != null && !screenshotCaptureIssued, "SCREENSHOT_CAPTURE_ISSUED_MORE_THAN_ONCE");
+            screenshotCaptureIssued = true;
+            screenshotCaptureIssuedFrame = Time.frameCount;
+            screenshotCaptureIssuedAt = Time.unscaledTime;
+            screenshotCaptureUtc = DateTime.UtcNow.ToString("O");
+        }
+
+        private static bool WaitForScreenshotFile()
+        {
+            // The scheduled real-frame callback may issue ScreenCapture after
+            // readiness/asset work. Its asynchronous file-write budget begins
+            // at that actual call; pre-capture readiness remains bounded too.
+            float since = screenshotCaptureIssued ? screenshotCaptureIssuedAt : screenshotRequestedAt;
+            Require(Time.unscaledTime - since < 15f, screenshotCaptureIssued ?
+                "RENDERED_SCREENSHOT_FILE_WRITE_TIMEOUT" : "RENDERED_SCREENSHOT_NATIVE_READINESS_TIMEOUT");
+            return false;
         }
 
         private static bool ScreenshotReady()
         {
             if (pendingScreenshot == null) return true;
             Require(phase != 7 && phase != 8, "SCREENSHOT_IO_ENTERED_PROFILE_WINDOW");
-            Require(Time.unscaledTime - screenshotRequestedAt < 15f, "RENDERED_SCREENSHOT_CAPTURE_TIMEOUT");
-            if (Time.frameCount < screenshotRequestedFrame + 3 || !File.Exists(pendingScreenshot) ||
-                new FileInfo(pendingScreenshot).Length < 1024) return false;
+            // Completion wins a polling deadline race. Unique filenames plus
+            // PNG signature/IHDR/IEND prove an actual complete native output;
+            // an arbitrary three-frame delay from the earlier request does not.
+            if (!File.Exists(pendingScreenshot)) return WaitForScreenshotFile();
             using (var input = File.OpenRead(pendingScreenshot))
             {
+                if (input.Length < 8) return WaitForScreenshotFile();
                 Require(input.ReadByte() == 137 && input.ReadByte() == 80 && input.ReadByte() == 78 &&
-                    input.ReadByte() == 71, "SCREENSHOT_IS_NOT_A_RENDERED_PNG");
-                // Capture is asynchronous. Wait for the PNG terminal chunk,
-                // not merely a newly created file with a valid header.
+                    input.ReadByte() == 71 && input.ReadByte() == 13 && input.ReadByte() == 10 &&
+                    input.ReadByte() == 26 && input.ReadByte() == 10, "SCREENSHOT_IS_NOT_A_NATIVE_PNG");
+                if (input.Length < 33) return WaitForScreenshotFile();
+                input.Position = 12;
+                Require(input.ReadByte() == 73 && input.ReadByte() == 72 && input.ReadByte() == 68 &&
+                    input.ReadByte() == 82, "SCREENSHOT_PNG_IHDR_IS_INVALID");
                 input.Seek(-12, SeekOrigin.End);
                 if (input.ReadByte() != 0 || input.ReadByte() != 0 || input.ReadByte() != 0 || input.ReadByte() != 0 ||
-                    input.ReadByte() != 73 || input.ReadByte() != 69 || input.ReadByte() != 78 || input.ReadByte() != 68)
-                    return false;
+                    input.ReadByte() != 73 || input.ReadByte() != 69 || input.ReadByte() != 78 || input.ReadByte() != 68 ||
+                    input.ReadByte() != 174 || input.ReadByte() != 66 || input.ReadByte() != 96 || input.ReadByte() != 130)
+                    return WaitForScreenshotFile();
+                Require(input.Length > 1024 && screenshotCaptureIssued,
+                    "SCREENSHOT_COMPLETE_OUTPUT_MISSING_OWN_NATIVE_CAPTURE_REQUEST");
             }
+            RecordPresentationScreenshotComplete(pendingScreenshot);
             VerifyPresentationFrameCapture(pendingScreenshot);
+            ConfirmPresentationScreenshotVerified();
             report.screenshots.Add(Path.GetFileName(pendingScreenshot));
             Check(true, "Rendered UI capture completed outside measured profiling", Path.GetFileName(pendingScreenshot));
             pendingScreenshot = null;
@@ -761,18 +808,27 @@ namespace Aaris.MapReview.Editor
             }
             using (var writer = new StreamWriter(Path.Combine(folder, "marker-samples.csv")))
             {
-                writer.WriteLine("marker,sample,milliseconds");
-                WriteMarker(writer, "Aaris.MatchDirector.Pacing", directorRecorder);
-                WriteMarker(writer, "Aaris.TacticalHUD.Tick", soundRecorder);
-                WriteMarker(writer, "Aaris.TacticalSound.Publish", publishRecorder);
+                writer.WriteLine("marker,sample,milliseconds,observed_native_frame,observed_frame_sample,observation_pass");
+                WriteMarker(writer, "Aaris.MatchDirector.Pacing", directorRecorder, directorObservations);
+                WriteMarker(writer, "Aaris.TacticalHUD.Tick", soundRecorder, soundObservations);
+                WriteMarker(writer, "Aaris.TacticalSound.Publish", publishRecorder, publishObservations);
             }
         }
 
-        private static void WriteMarker(StreamWriter writer, string name, ProfilerRecorder recorder)
+        private static void WriteMarker(StreamWriter writer, string name, ProfilerRecorder recorder, MarkerObservationBuffer observations)
         {
+            Require(!recorder.WrappedAround && observations.Count == recorder.Count,
+                "MARKER_SAMPLE_OBSERVATIONS_INCOMPLETE_OR_OVERWRITTEN");
             for (int i = 0; i < recorder.Count; i++)
+            {
+                Require(observations.FrameSamples[i] >= -1 && observations.FrameSamples[i] < frameCount,
+                    "MARKER_OBSERVATION_FRAME_ROW_OUT_OF_RANGE");
                 writer.WriteLine(name + "," + i.ToString(CultureInfo.InvariantCulture) + "," +
-                    (recorder.GetSample(i).Value / 1000000d).ToString("R", CultureInfo.InvariantCulture));
+                    (recorder.GetSample(i).Value / 1000000d).ToString("R", CultureInfo.InvariantCulture) + "," +
+                    observations.NativeFrames[i].ToString(CultureInfo.InvariantCulture) + "," +
+                    observations.FrameSamples[i].ToString(CultureInfo.InvariantCulture) + "," +
+                    (observations.Passes[i] == 0 ? "pre_frame" : observations.Passes[i] == 1 ? "sample" : "after_stop"));
+            }
         }
 
         private static void DisposeRecorders()

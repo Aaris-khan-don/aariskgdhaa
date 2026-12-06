@@ -220,6 +220,7 @@ namespace Aaris.MapReview.Editor
         private static void Warmup()
         {
             if (Time.time - phaseStarted < 3f) return;
+            ResetMarkerObservations();
             BeginMeasuredMatchContext();
             mainRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread", 4);
             gcRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame", 4);
@@ -227,9 +228,9 @@ namespace Aaris.MapReview.Editor
             // into the stated <0.2ms director-turn budget.
             const ProfilerRecorderOptions options = ProfilerRecorderOptions.StartImmediately |
                 ProfilerRecorderOptions.CollectOnlyOnCurrentThread | ProfilerRecorderOptions.WrapAroundWhenCapacityReached;
-            directorRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Scripts, "Aaris.MatchDirector.Pacing", 256, options);
-            soundRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Scripts, "Aaris.TacticalHUD.Tick", 4096, options);
-            publishRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Scripts, "Aaris.TacticalSound.Publish", 65536, options);
+            directorRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Scripts, "Aaris.MatchDirector.Pacing", DirectorMarkerCapacity, options);
+            soundRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Scripts, "Aaris.TacticalHUD.Tick", SoundMarkerCapacity, options);
+            publishRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Scripts, "Aaris.TacticalSound.Publish", PublishMarkerCapacity, options);
             Require(mainRecorder.Valid && gcRecorder.Valid && directorRecorder.Valid && soundRecorder.Valid && publishRecorder.Valid,
                 "REQUIRED_PROFILER_MARKER_UNAVAILABLE");
             frameCount = 0;
@@ -268,6 +269,9 @@ namespace Aaris.MapReview.Editor
                 AarisTacticalAwareness.PublishSound((AarisTacticalSoundKind)(Time.frameCount % 3),
                     motor.transform.position + new Vector3(14f, 0f, 16f), -90000 - Time.frameCount % 12);
             }
+            // The row index belongs to this observation pass, not necessarily
+            // the frame in which the marker executed or a counter was flushed.
+            ObserveProfilerMarkers(Time.frameCount, Time.frameCount > initialFrame ? frameCount : -1);
             if (Time.frameCount <= initialFrame) return;
             Require(frameCount < FrameCapacity, "PROFILE_SAMPLE_CAPACITY_EXCEEDED");
             frameSamples[frameCount] = Time.unscaledDeltaTime * 1000d;
@@ -276,6 +280,9 @@ namespace Aaris.MapReview.Editor
             frameCount++;
             if (Time.time - sampleStarted < sampleSeconds || frameCount < 120) return;
             mainRecorder.Stop(); gcRecorder.Stop(); directorRecorder.Stop(); soundRecorder.Stop(); publishRecorder.Stop();
+            // Stop may make a tail sample visible. Preserve its distinct pass
+            // rather than pretending it was available during the last row poll.
+            ObserveProfilerMarkers(Time.frameCount, frameCount - 1, afterStop: true);
             report.measuredFrames = frameCount;
             report.sampleSeconds = Time.time - sampleStarted;
             report.frameMs = Summarize(frameSamples, frameCount);

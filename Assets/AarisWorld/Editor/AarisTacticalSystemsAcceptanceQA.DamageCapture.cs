@@ -2,7 +2,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
@@ -20,10 +22,46 @@ namespace Aaris.MapReview.Editor
             public int damageFrame, captureFrame, inspectedFrame, activeDirectionalArcs, centralRedPixels;
             public float damageTime, captureTime, captureUnscaledTime, healthAfterDamage, ringAlpha;
             public bool ringActive, realPngReadbackVerified;
+            public bool captureAnythingCompiling, completeObservedAnythingCompiling, editorAsyncShaderCompilation;
+            public DamageRendererSnapshot[] captureRenderers, completeObservedRenderers;
             public int realRivalDeaths, playerEliminationsBefore, playerEliminationsAfter;
             public Vector2 centre;
             public float innerPixelRadius, outerPixelRadius;
             public float[] directionalAlpha = new float[4], directionalAngle = new float[4];
+        }
+
+        [Serializable] private sealed class DamageRendererSnapshot
+        {
+            public string name, hierarchyPath, canvasMode, mainTexture, mainTextureType, material, shader;
+            public int nativeFrame, layer, materialCount, absoluteDepth, sortingOrder, textureWidth, textureHeight;
+            public float time, unscaledTime, rendererAlpha, inheritedAlpha, minimumVertexAlpha, maximumVertexAlpha;
+            public bool componentPresentBeforeGetter, activeInHierarchy, graphicEnabled, canvasEnabled, cull,
+                cullTransparentMesh, hasRectClipping, textureIsWhite, shaderSupported, meshPresent, meshReadable;
+            public Color graphicColor, rendererColor, minimumVertexColor, maximumVertexColor;
+            public int vertices, indices, colorCount, uvCount;
+            public Bounds meshBounds;
+            public Rect screenBounds;
+            public Vector2 minimumUv, maximumUv;
+            public ShaderPassObservation[] materialPasses;
+        }
+
+        [Serializable] private sealed class ShaderPassObservation
+        {
+            public string material, shader, passName, lightMode;
+            public int passIndex;
+            public bool supported, compiled, colorPass;
+        }
+        [Serializable] private sealed class BoardingShaderReadiness
+        {
+            public string sourceCommit, unity;
+            public string scope = "Read-only Editor shader observations before the actual boarding ScreenCapture. " +
+                "Two native frames with no asynchronous compilation and all active aircraft URP color passes compiled are required. " +
+                "No pass is force-compiled, material replaced, rendering method invoked, or persistent Editor preference changed.";
+            public int observations, firstObservedFrame, lastObservedFrame, consecutiveReadyFromFrame = -1,
+                acceptedFrame = -1, enabledRendererCount, colorPassCount;
+            public float firstObservedUnscaledTime, lastObservedUnscaledTime;
+            public bool editorAsyncShaderCompilation, anythingCompiling, allColorPassesCompiled, settled;
+            public ShaderPassObservation[] materialPasses;
         }
 
         [Serializable] private sealed class CharacterCaptureFrame
@@ -32,6 +70,7 @@ namespace Aaris.MapReview.Editor
             public int frame, telemetryAltitude, telemetrySpeedKmh;
             public float time, unscaledTime;
             public bool hasWorkingHumanoid, presentationPaused, importedVisualActive;
+            public bool editorAsyncShaderCompilation, anythingCompiling;
             public PresentationSourceRenderer[] playerRenderers;
         }
         [Serializable] private sealed class CharacterCaptureFrames
@@ -46,6 +85,7 @@ namespace Aaris.MapReview.Editor
         private static CharacterCaptureFrames presentationCharacterFrames;
         private static string presentationFrameName;
         private static HudRectangleEvidence presentationHudRectangles;
+        private static BoardingShaderReadiness boardingShaderReadiness;
 
         private static bool TrySchedulePresentationFrameCapture(string name)
         {
@@ -105,6 +145,170 @@ namespace Aaris.MapReview.Editor
             AarisNativePresentationIsolation.BeforeGameCameraRender -= PresentationCaptureBeforeRender;
         }
 
+        private static ShaderPassObservation[] ObserveMaterialPasses(Material material)
+        {
+            if (material == null || material.shader == null) return Array.Empty<ShaderPassObservation>();
+            var result = new ShaderPassObservation[material.passCount];
+            for (int i = 0; i < result.Length; i++)
+            {
+                string lightMode = material.shader.FindPassTagValue(i, new ShaderTagId("LightMode")).name;
+                result[i] = new ShaderPassObservation {
+                    material = material.name, shader = material.shader.name, passIndex = i,
+                    passName = material.GetPassName(i), lightMode = lightMode,
+                    supported = material.shader.isSupported,
+                    compiled = ShaderUtil.IsPassCompiled(material, i),
+                    // These are the actual color tags admitted by URP's forward
+                    // draw. Depth, shadow and unused GBuffer variants are only
+                    // reported; they cannot hold this presentation readiness.
+                    colorPass = string.IsNullOrEmpty(lightMode) || lightMode == "SRPDefaultUnlit" ||
+                        lightMode == "UniversalForward" || lightMode == "UniversalForwardOnly"
+                };
+            }
+            return result;
+        }
+
+        private static bool BoardingShadersReady()
+        {
+            if (boardingShaderReadiness == null)
+                boardingShaderReadiness = new BoardingShaderReadiness {
+                    sourceCommit = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_COMMIT") ?? "unrecorded",
+                    unity = Application.unityVersion, firstObservedFrame = Time.frameCount,
+                    firstObservedUnscaledTime = Time.unscaledTime
+                };
+            var state = boardingShaderReadiness;
+            state.observations++;
+            state.lastObservedFrame = Time.frameCount;
+            state.lastObservedUnscaledTime = Time.unscaledTime;
+            state.editorAsyncShaderCompilation = EditorSettings.asyncShaderCompilation;
+            state.anythingCompiling = ShaderUtil.anythingCompiling;
+            state.enabledRendererCount = state.colorPassCount = 0;
+            state.allColorPassesCompiled = true;
+            var materials = new HashSet<Material>();
+            var passes = new List<ShaderPassObservation>();
+            var plane = Read(drop, "plane") as GameObject;
+            Require(plane != null && plane.activeInHierarchy, "BOARDING_SHADER_OBSERVATION_HAS_NO_REAL_PLANE");
+            foreach (var renderer in plane.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!renderer.enabled || renderer.forceRenderingOff || !renderer.gameObject.activeInHierarchy) continue;
+                state.enabledRendererCount++;
+                foreach (var material in renderer.sharedMaterials)
+                {
+                    if (material == null || !materials.Add(material)) continue;
+                    foreach (var pass in ObserveMaterialPasses(material))
+                    {
+                        passes.Add(pass);
+                        if (!pass.colorPass) continue;
+                        state.colorPassCount++;
+                        state.allColorPassesCompiled &= pass.supported && pass.compiled;
+                    }
+                }
+            }
+            state.materialPasses = passes.ToArray();
+            bool ready = !state.anythingCompiling && state.enabledRendererCount > 0 &&
+                state.colorPassCount > 0 && state.allColorPassesCompiled;
+            if (!ready) state.consecutiveReadyFromFrame = -1;
+            else if (state.consecutiveReadyFromFrame < 0) state.consecutiveReadyFromFrame = Time.frameCount;
+            state.settled = ready && Time.frameCount - state.consecutiveReadyFromFrame >= 2;
+            if (state.settled) state.acceptedFrame = Time.frameCount;
+            File.WriteAllText(Path.Combine(folder, "presentation-boarding-shader-readiness.json"),
+                JsonUtility.ToJson(state, true));
+            return state.settled;
+        }
+
+        private static string HierarchyPath(Transform transform)
+        {
+            string path = transform.name;
+            for (Transform parent = transform.parent; parent != null; parent = parent.parent)
+                path = parent.name + "/" + path;
+            return path;
+        }
+
+        private static DamageRendererSnapshot ObserveDamageRenderer(MaskableGraphic graphic)
+        {
+            // Observe the actual component before any Graphic.canvasRenderer
+            // getter: that getter can add a missing component in uGUI. This
+            // diagnostic must not conceal a missing production renderer.
+            var renderer = graphic.GetComponent<CanvasRenderer>();
+            var canvas = graphic.canvas;
+            var texture = graphic.mainTexture;
+            var state = new DamageRendererSnapshot {
+                name = graphic.name, hierarchyPath = HierarchyPath(graphic.transform),
+                nativeFrame = Time.frameCount, time = Time.time, unscaledTime = Time.unscaledTime,
+                layer = graphic.gameObject.layer, componentPresentBeforeGetter = renderer != null,
+                activeInHierarchy = graphic.gameObject.activeInHierarchy, graphicEnabled = graphic.enabled,
+                graphicColor = graphic.color, screenBounds = ScreenBounds(graphic.rectTransform),
+                canvasEnabled = canvas != null && canvas.enabled,
+                canvasMode = canvas != null ? canvas.renderMode.ToString() : "missing",
+                sortingOrder = canvas != null ? canvas.sortingOrder : -1,
+                mainTexture = texture != null ? texture.name : "missing",
+                mainTextureType = texture != null ? texture.GetType().Name : "missing",
+                textureWidth = texture != null ? texture.width : 0,
+                textureHeight = texture != null ? texture.height : 0,
+                textureIsWhite = texture == Texture2D.whiteTexture
+            };
+            if (renderer == null) return state;
+            state.cull = renderer.cull;
+            state.cullTransparentMesh = renderer.cullTransparentMesh;
+            state.hasRectClipping = renderer.hasRectClipping;
+            state.rendererColor = renderer.GetColor();
+            state.rendererAlpha = renderer.GetAlpha();
+            state.inheritedAlpha = renderer.GetInheritedAlpha();
+            state.absoluteDepth = renderer.absoluteDepth;
+            state.materialCount = renderer.materialCount;
+            var material = renderer.materialCount > 0 ? renderer.GetMaterial(0) : null;
+            state.material = material != null ? material.name : "missing";
+            state.shader = material != null && material.shader != null ? material.shader.name : "missing";
+            state.shaderSupported = material != null && material.shader != null && material.shader.isSupported;
+            state.materialPasses = ObserveMaterialPasses(material);
+            // GetMesh returns the current renderer-owned mesh. Only read it;
+            // never rebuild, replace, clear or destroy that production mesh.
+            Mesh mesh = renderer.GetMesh();
+            state.meshPresent = mesh != null;
+            if (mesh == null) return state;
+            state.meshReadable = mesh.isReadable;
+            state.vertices = mesh.vertexCount;
+            state.meshBounds = mesh.bounds;
+            for (int i = 0; i < mesh.subMeshCount; i++) state.indices += checked((int)mesh.GetIndexCount(i));
+            if (!mesh.isReadable) return state;
+            Color32[] colors = mesh.colors32;
+            state.colorCount = colors.Length;
+            if (colors.Length > 0)
+            {
+                Color minimum = colors[0], maximum = colors[0];
+                foreach (Color32 packed in colors)
+                {
+                    Color color = packed;
+                    minimum = new Color(Mathf.Min(minimum.r, color.r), Mathf.Min(minimum.g, color.g),
+                        Mathf.Min(minimum.b, color.b), Mathf.Min(minimum.a, color.a));
+                    maximum = new Color(Mathf.Max(maximum.r, color.r), Mathf.Max(maximum.g, color.g),
+                        Mathf.Max(maximum.b, color.b), Mathf.Max(maximum.a, color.a));
+                }
+                state.minimumVertexColor = minimum; state.maximumVertexColor = maximum;
+                state.minimumVertexAlpha = minimum.a; state.maximumVertexAlpha = maximum.a;
+            }
+            Vector2[] uv = mesh.uv;
+            state.uvCount = uv.Length;
+            if (uv.Length > 0)
+            {
+                state.minimumUv = state.maximumUv = uv[0];
+                foreach (Vector2 point in uv)
+                {
+                    state.minimumUv = Vector2.Min(state.minimumUv, point);
+                    state.maximumUv = Vector2.Max(state.maximumUv, point);
+                }
+            }
+            return state;
+        }
+
+        private static DamageRendererSnapshot[] ObserveDamageRenderers()
+        {
+            var arcs = (Array)Read(awareness, "damageArcs");
+            var states = new DamageRendererSnapshot[arcs.Length + 1];
+            for (int i = 0; i < arcs.Length; i++) states[i] = ObserveDamageRenderer((MaskableGraphic)arcs.GetValue(i));
+            states[arcs.Length] = ObserveDamageRenderer((MaskableGraphic)Read(awareness, "zoneDamage"));
+            return states;
+        }
+
         private static bool CapturePresentationFrame()
         {
             if (presentationFrameName == "tactical-sound-and-damage-hud")
@@ -121,6 +325,7 @@ namespace Aaris.MapReview.Editor
             int speed = (int)Read(flightHud, "lastSpeedKmh");
             if (presentationFrameName == "boarding-aircraft-isolated")
             {
+                if (!BoardingShadersReady()) return false;
                 int expected = Mathf.RoundToInt(Vector3.Distance((Vector3)Read(drop, "pathStart"), (Vector3)Read(drop, "pathEnd")) /
                     Mathf.Max(.01f, (float)Read(drop, "pathDuration")) * 3.6f);
                 Check(drop.Phase == AarisOfflineDrop.DropPhase.InPlane &&
@@ -142,12 +347,15 @@ namespace Aaris.MapReview.Editor
                 frame = Time.frameCount, time = Time.time, unscaledTime = Time.unscaledTime,
                 telemetryAltitude = altitude, telemetrySpeedKmh = speed,
                 hasWorkingHumanoid = visual.HasWorkingHumanoid,
+                editorAsyncShaderCompilation = EditorSettings.asyncShaderCompilation,
+                anythingCompiling = ShaderUtil.anythingCompiling,
                 presentationPaused = (bool)Read(visual, "presentationPaused"),
                 importedVisualActive = imported != null && imported.activeInHierarchy,
                 playerRenderers = DescribePhotoRenderers(motor.gameObject, null)
             });
             File.WriteAllText(Path.Combine(folder, "presentation-character-frames.json"), JsonUtility.ToJson(presentationCharacterFrames, true));
             Canvas.ForceUpdateCanvases();
+            MarkScreenshotCaptureIssued();
             ScreenCapture.CaptureScreenshot(pendingScreenshot);
             return true;
         }
@@ -221,7 +429,11 @@ namespace Aaris.MapReview.Editor
             presentationDamageEvidence.captureTime = Time.time;
             presentationDamageEvidence.captureUnscaledTime = Time.unscaledTime;
             Canvas.ForceUpdateCanvases();
+            presentationDamageEvidence.editorAsyncShaderCompilation = EditorSettings.asyncShaderCompilation;
+            presentationDamageEvidence.captureAnythingCompiling = ShaderUtil.anythingCompiling;
+            presentationDamageEvidence.captureRenderers = ObserveDamageRenderers();
             WriteDamageCaptureEvidence();
+            MarkScreenshotCaptureIssued();
             ScreenCapture.CaptureScreenshot(pendingScreenshot);
         }
 
@@ -234,6 +446,13 @@ namespace Aaris.MapReview.Editor
                 return;
             }
             Require(presentationDamageEvidence != null, "TACTICAL_SCREENSHOT_HAS_NO_NATIVE_DAMAGE_FRAME_EVIDENCE");
+            // This second immutable observation is deliberately distinct from
+            // the accepted-damage/capture frame. On a slow asynchronous save,
+            // ordinary production TTLs may have expired by completion.
+            Canvas.ForceUpdateCanvases();
+            presentationDamageEvidence.completeObservedAnythingCompiling = ShaderUtil.anythingCompiling;
+            presentationDamageEvidence.completeObservedRenderers = ObserveDamageRenderers();
+            WriteDamageCaptureEvidence();
             var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
             try
             {
@@ -377,6 +596,60 @@ namespace Aaris.MapReview.Editor
                 presentationHudRectangles.failures.Add("Expected six weapon controls, five battle controls and three actual visible elimination rows");
             presentationHudRectangles.passed = presentationHudRectangles.failures.Count == 0;
             File.WriteAllText(Path.Combine(folder, "presentation-hud-rectangles.json"), JsonUtility.ToJson(presentationHudRectangles, true));
+        }
+
+        [Serializable] private sealed class ScreenshotTimingEntry
+        {
+            public string file, requestedUtc, captureIssuedUtc, completeObservedUtc, fileLastWriteUtc;
+            public int requestedFrame, captureIssuedFrame, completeObservedFrame;
+            public float requestedUnscaledTime, captureIssuedUnscaledTime, completeObservedUnscaledTime;
+            public long bytes;
+            public bool completePng, nativeChecksVerified;
+        }
+        [Serializable] private sealed class ScreenshotTimingEvidence
+        {
+            public string sourceCommit, unity;
+            public string scope = "Actual unique-file ScreenCapture request, actual API issuance and completed-file observation. " +
+                "Pre-capture readiness and incomplete writes are separately bounded; a complete PNG is checked before rejecting a polling timeout. " +
+                "The completion observation is not the GPU execution timestamp. Actual damage/pixel/geometry assertions remain unchanged.";
+            public List<ScreenshotTimingEntry> entries = new List<ScreenshotTimingEntry>();
+        }
+        private static ScreenshotTimingEvidence screenshotTimingEvidence;
+
+        private static void RecordPresentationScreenshotComplete(string path)
+        {
+            if (!PresentationOnly) return;
+            if (screenshotTimingEvidence == null)
+                screenshotTimingEvidence = new ScreenshotTimingEvidence {
+                    sourceCommit = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_COMMIT") ?? "unrecorded",
+                    unity = Application.unityVersion
+                };
+            var file = new FileInfo(path);
+            screenshotTimingEvidence.entries.Add(new ScreenshotTimingEntry {
+                file = file.Name, bytes = file.Length, completePng = true,
+                requestedFrame = screenshotRequestedFrame, requestedUnscaledTime = screenshotRequestedAt,
+                requestedUtc = screenshotRequestUtc,
+                captureIssuedFrame = screenshotCaptureIssuedFrame, captureIssuedUnscaledTime = screenshotCaptureIssuedAt,
+                captureIssuedUtc = screenshotCaptureUtc,
+                completeObservedFrame = Time.frameCount, completeObservedUnscaledTime = Time.unscaledTime,
+                completeObservedUtc = DateTime.UtcNow.ToString("O"), fileLastWriteUtc = file.LastWriteTimeUtc.ToString("O")
+            });
+            WritePresentationScreenshotTiming();
+        }
+
+        private static void ConfirmPresentationScreenshotVerified()
+        {
+            if (!PresentationOnly) return;
+            Require(screenshotTimingEvidence != null && screenshotTimingEvidence.entries.Count > 0,
+                "NATIVE_SCREENSHOT_TIMING_ENTRY_MISSING");
+            screenshotTimingEvidence.entries[screenshotTimingEvidence.entries.Count - 1].nativeChecksVerified = true;
+            WritePresentationScreenshotTiming();
+        }
+
+        private static void WritePresentationScreenshotTiming()
+        {
+            File.WriteAllText(Path.Combine(folder, "presentation-screenshot-timing.json"),
+                JsonUtility.ToJson(screenshotTimingEvidence, true));
         }
 
         private static void WriteDamageCaptureEvidence()

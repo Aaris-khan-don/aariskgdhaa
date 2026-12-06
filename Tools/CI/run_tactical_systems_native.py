@@ -264,6 +264,17 @@ def check_presentation_report(folder: Path, report: dict, revision: str, started
                 tuple(int.from_bytes(content[a:a + 4], "big") for a in (16, 20)) != (1280, 720) or \
                 content[-12:] != b"\x00\x00\x00\x00IEND\xaeB`\x82":
             raise RuntimeError("presentation: invalid or incomplete 1280x720 native PNG: " + name)
+    timing = load_current_auxiliary(folder, "presentation-screenshot-timing.json", revision, started)
+    expected_screen_captures = PRESENTATION_PNGS - {
+        "supply-aircraft-isolated.png", "supply-parachute-isolated.png", "supply-smoke-near-isolated.png", "supply-smoke-400m-isolated.png"}
+    timing_entries = timing.get("entries", [])
+    if len(timing_entries) != len(expected_screen_captures) or {item.get("file") for item in timing_entries} != expected_screen_captures:
+        raise RuntimeError("presentation: actual ScreenCapture timing entries are incomplete")
+    for item in timing_entries:
+        if not item.get("completePng") or not item.get("nativeChecksVerified") or item.get("bytes", 0) <= 1024 or \
+                not 0 <= item.get("requestedFrame", -1) <= item.get("captureIssuedFrame", -1) <= item.get("completeObservedFrame", -1) or \
+                not item.get("requestedUtc") or not item.get("captureIssuedUtc") or not item.get("completeObservedUtc"):
+            raise RuntimeError("presentation: incomplete or invalid native screenshot timing/verification evidence")
     damage = load_current_auxiliary(folder, "presentation-damage-frame.json", revision, started)
     if damage.get("result") != "PASS" or not damage.get("realPngReadbackVerified") or \
             damage.get("centralRedPixels", 0) < 120 or damage.get("activeDirectionalArcs", 0) < 2 or \
@@ -271,6 +282,11 @@ def check_presentation_report(folder: Path, report: dict, revision: str, started
             damage.get("captureFrame", 0) != damage.get("damageFrame", -1) or \
             damage.get("realRivalDeaths") != 3 or damage.get("playerEliminationsAfter", 0) != damage.get("playerEliminationsBefore", 0) + 3:
         raise RuntimeError("presentation: the real damage/kill-feed capture frame was not verified")
+    for field in ("captureRenderers", "completeObservedRenderers"):
+        snapshots = damage.get(field, [])
+        if len(snapshots) != 5 or any(item.get("nativeFrame", 0) <= 0 or
+                "componentPresentBeforeGetter" not in item or not item.get("hierarchyPath") for item in snapshots):
+            raise RuntimeError("presentation: actual arc/ring renderer observations are incomplete")
     geometry = load_current_auxiliary(folder, "presentation-hud-rectangles.json", revision, started)
     if not geometry.get("passed") or geometry.get("failures") or \
             (geometry.get("visibleFeedRows"), geometry.get("weaponControlCount"), geometry.get("battleControlCount")) != (3, 6, 5):
@@ -286,6 +302,13 @@ def check_presentation_report(folder: Path, report: dict, revision: str, started
         if item.get("file") == "boarding-aircraft-isolated.png" and (item.get("dropPhase") != "InPlane" or
                 item.get("telemetryAltitude", 0) <= 0 or item.get("telemetrySpeedKmh", 0) <= 0):
             raise RuntimeError("presentation: boarding telemetry was not populated by the actual aircraft Update")
+    shader_state = load_current_auxiliary(folder, "presentation-boarding-shader-readiness.json", revision, started)
+    if not shader_state.get("settled") or shader_state.get("anythingCompiling") or \
+            not shader_state.get("allColorPassesCompiled") or shader_state.get("colorPassCount", 0) <= 0 or \
+            shader_state.get("enabledRendererCount", 0) <= 0 or \
+            shader_state.get("acceptedFrame", -1) - shader_state.get("consecutiveReadyFromFrame", -1) < 2 or \
+            not shader_state.get("materialPasses"):
+        raise RuntimeError("presentation: boarding shader variants were not observed settled before capture")
     photo_path = folder / "presentation-photos.json"
     restoration_path = folder / "presentation-isolation.json"
     for evidence in (photo_path, restoration_path):

@@ -14,9 +14,9 @@ namespace Aaris.MapReview.Editor
         [Serializable]
         private struct ProducerVehicleSnapshot
         {
-            public int frame, step, cadenceTurns, driverId, awarenessOwnerId, vehicleId, groundedWheels;
-            public float time, speed, peakSpeed, producerDeadline, movedMetres, listenerMetres, timeScale;
-            public bool deadlineAdvanced, active, kinematic, sleeping, occupied, localDriver, healthDead, finished, canEngage, awarenessVisible;
+            public int frame, step, cadenceTurns, audibleCadenceTurns, driverId, awarenessOwnerId, vehicleId, groundedWheels;
+            public float time, speed, peakSpeed, throttleInput, producerDeadline, movedMetres, listenerMetres, timeScale;
+            public bool deadlineAdvanced, active, kinematic, sleeping, occupied, localDriver, nonlocalTokenDriver, healthDead, finished, canEngage, awarenessVisible;
             public int liveQueueCount, matchingRawSlots;
             public float latestRawExpiry;
             public Vector3 vehiclePosition, listenerPosition, velocity, rawCuePosition;
@@ -32,18 +32,18 @@ namespace Aaris.MapReview.Editor
 
         private static ProducerVehicleSnapshot[] producerSnapshots;
         private static int producerSnapshotCount;
-        private static GameObject producerShotActor, producerVehicleObject;
+        private static GameObject producerShotActor, producerVehicleObject, producerDriverToken;
         private static AarisVehicleMotor producerVehicle;
         private static Rigidbody producerBody;
-        private static AarisVehicleSession producerSession;
+        private static AarisVehicleSession producerSession, producerNonlocalSession, producerDriverOwner;
         private static AarisTacticalSoundEvent[] producerEvents;
-        private static int producerStep, producerFrames, producerCadences;
+        private static int producerStep, producerFrames, producerCadences, producerAudibleCadences;
         private static float producerStarted, producerStepAt, producerQuietAt;
-        private static float producerClock, producerMovingAt, producerPeakSpeed;
+        private static float producerClock, producerMovingAt, producerPeakSpeed, producerCueExpiry;
         private static Vector3 producerVehicleStart, producerRivalStart;
         private static Vector3 producerRivalSavedPosition;
         private static Quaternion producerRivalSavedRotation;
-        private static bool producerOwnsDriver, producerRivalSaved;
+        private static bool producerRivalSaved;
         private static bool producerSavedVirtual, producerSavedDormant, producerSavedReceiver;
         private static byte producerSavedKind;
         private static float producerSavedUntil;
@@ -76,9 +76,10 @@ namespace Aaris.MapReview.Editor
                 "SOUND_PRODUCER_FIXTURE_NOT_READY");
             Require(motor.GetComponent<AarisAudioDirector>() != null &&
                 motor.GetComponent<AarisAudioDirector>().isActiveAndEnabled, "SOUND_PRODUCER_AUDIO_NOT_ACTIVE");
-            // Allocated once in this post-profile fixture. The production
-            // producer, impulse, braking, cadence and acceptance thresholds
-            // remain unchanged; this buffer preserves a failing native trace.
+            // Allocated once in this post-profile fixture. Real WheelCollider
+            // acceleration uses public motor ownership/input; all production
+            // braking, sound cadence and audibility thresholds stay unchanged.
+            // This buffer also preserves a failing native trace.
             producerSnapshots = new ProducerVehicleSnapshot[32];
             producerSnapshotCount = 0;
             producerEvents = (AarisTacticalSoundEvent[])Read(Read(awareness, "sounds"), "entries");
@@ -112,6 +113,7 @@ namespace Aaris.MapReview.Editor
             producerVehicle = producerVehicleObject.AddComponent<AarisVehicleMotor>();
             producerVehicle.Configure("qa_sound_producer", 20f, 1250f);
             producerBody = producerVehicleObject.GetComponent<Rigidbody>();
+            producerVehicleStart = producerBody.position;
             Check(producerVehicleObject.GetComponentsInChildren<WheelCollider>().Length == 4,
                 "Vehicle sound fixture uses the configured four-wheel native motor");
             Physics.SyncTransforms();
@@ -126,9 +128,10 @@ namespace Aaris.MapReview.Editor
         {
             producerStepAt = Time.time;
             producerQuietAt = producerMovingAt = -1f;
-            producerFrames = producerCadences = 0;
+            producerFrames = producerCadences = producerAudibleCadences = 0;
             producerClock = producerVehicle != null ? (float)Read(producerVehicle, "nextAwarenessSoundAt") : 0f;
             producerPeakSpeed = 0f;
+            producerCueExpiry = 0f;
             CaptureProducerVehicleSnapshot(false);
         }
 
@@ -160,20 +163,35 @@ namespace Aaris.MapReview.Editor
                 if (Time.time - producerQuietAt < 1.25f || producerCadences < 3) return;
                 Check(!ProducerEvent(AarisTacticalSoundKind.Vehicle, producerVehicleObject.GetInstanceID(), out _),
                     producerStep == 1 ? "Settled parked native car produces no vehicle radar cue" :
-                    "Rolling car cue expires after its real parking brake stops it");
+                    "Nonlocal moving car cue expires after public driver release and real parking-brake stop");
                 if (producerStep == 1)
                 {
+                    // This token deliberately has no configured player, world
+                    // or camera. Its Update therefore cannot overwrite the
+                    // public motor input or take ownership of the local player.
+                    // This tests motor ownership and sound, not an NPC driver AI.
+                    producerDriverToken = new GameObject("QA nonlocal motor ownership token");
+                    producerDriverToken.transform.SetParent(fixture.transform, false);
+                    producerNonlocalSession = producerDriverToken.AddComponent<AarisVehicleSession>();
+                    Require(producerNonlocalSession.isActiveAndEnabled &&
+                        producerNonlocalSession.gameObject != motor.gameObject &&
+                        Read(producerNonlocalSession, "world") == null &&
+                        Read(producerNonlocalSession, "footMotor") == null,
+                        "NONLOCAL_MOTOR_TOKEN_MUST_NOT_BIND_PLAYER_OR_WORLD");
+                    bool acceptedDriver = producerVehicle.TryTakeDriver(producerNonlocalSession);
+                    if (acceptedDriver) producerDriverOwner = producerNonlocalSession;
+                    Check(acceptedDriver,
+                        "Native motor accepts a distinct active nonlocal ownership token through its public API");
                     producerVehicleStart = producerBody.position;
-                    // One external collision-like impulse establishes rolling
-                    // physics. Production FixedUpdate remains in charge of braking.
-                    producerBody.AddForce(Vector3.forward * 10f, ForceMode.VelocityChange);
+                    producerVehicle.SetInput(1f, 0f);
                     producerStep = 2; BeginProducerStep();
                 }
                 else
                 {
-                    Check(producerVehicle.TryTakeDriver(producerSession),
+                    bool acceptedDriver = producerVehicle.TryTakeDriver(producerSession);
+                    if (acceptedDriver) producerDriverOwner = producerSession;
+                    Check(acceptedDriver,
                         "Native motor accepts the active local player through its driver ownership API");
-                    producerOwnsDriver = true;
                     producerVehicleStart = producerBody.position;
                     producerVehicle.SetInput(1f, 0f);
                     producerStep = 4; BeginProducerStep();
@@ -181,14 +199,49 @@ namespace Aaris.MapReview.Editor
             }
             else if (producerStep == 2)
             {
-                Require(Time.time - producerStepAt < 4f, "ROLLING_NATIVE_VEHICLE_DID_NOT_EMIT_SOUND");
-                if (!ProducerEvent(AarisTacticalSoundKind.Vehicle, producerVehicleObject.GetInstanceID(), out var cue) ||
-                    producerFrames < 2) return;
-                Check(producerFrames >= 2 && producerCadences > 0 && producerPeakSpeed > 2f &&
-                    (producerBody.position - producerVehicleStart).sqrMagnitude > .04f &&
+                Require(Time.time - producerStepAt < 10f, "NONLOCAL_WHEEL_DRIVEN_VEHICLE_DID_NOT_EMIT_SOUND");
+                Require(producerVehicle.IsOccupied &&
+                    ReferenceEquals(Read(producerVehicle, "driver"), producerNonlocalSession) &&
+                    producerVehicle.ThrottleInput > .9f,
+                    "NONLOCAL_TOKEN_LOST_PUBLIC_MOTOR_OWNERSHIP_OR_THROTTLE");
+                if (producerVehicle.TotalSpeedMetresPerSecond <= 2f)
+                {
+                    producerMovingAt = -1f;
+                    producerCadences = producerAudibleCadences = 0;
+                    producerCueExpiry = 0f;
+                    return;
+                }
+                if (producerMovingAt < 0f)
+                {
+                    producerMovingAt = Time.time;
+                    producerCadences = producerAudibleCadences = 0;
+                    producerCueExpiry = 0f;
+                }
+                bool audible = ProducerEvent(AarisTacticalSoundKind.Vehicle,
+                    producerVehicleObject.GetInstanceID(), out var cue);
+                // Distinct expiry extensions prove actual publication on at
+                // least two natural producer turns, rather than rereading one cue.
+                if (audible && cue.ExpiresAt > producerCueExpiry)
+                {
+                    producerCueExpiry = cue.ExpiresAt;
+                    producerAudibleCadences++;
+                }
+                if (Time.time - producerMovingAt < .70f || producerCadences < 2 ||
+                    producerAudibleCadences < 2 || !audible) return;
+                int groundedWheels = 0;
+                foreach (var wheel in (WheelCollider[])Read(producerVehicle, "wheels"))
+                    if (wheel != null && wheel.isGrounded) groundedWheels++;
+                Check(producerFrames >= 3 && producerPeakSpeed > 2f && groundedWheels >= 2 &&
+                    producerVehicle.SpeedMetresPerSecond > 2f &&
+                    Vector3.ProjectOnPlane(producerBody.position - producerVehicleStart, Vector3.up).magnitude > .75f &&
                     Vector3.Distance(cue.Position, producerBody.position) < 5f,
-                    "Real driverless Rigidbody motion emits Vehicle through natural LateUpdate",
-                    "frames=" + producerFrames + " cadenceTurns=" + producerCadences + " peakMps=" + producerPeakSpeed);
+                    "Real nonlocal-owned WheelCollider acceleration publishes Vehicle on two natural sound cadences",
+                    "audibleSpeedSeconds=" + (Time.time - producerMovingAt) + " cadenceTurns=" + producerCadences +
+                    " cueRefreshes=" + producerAudibleCadences + " peakMps=" + producerPeakSpeed);
+                producerVehicle.ReleaseDriver(producerNonlocalSession);
+                producerDriverOwner = null;
+                Check(!producerVehicle.IsOccupied && producerVehicle.ThrottleInput == 0f,
+                    "Public release removes nonlocal motor ownership and restores production parking brakes");
                 producerStep = 3; BeginProducerStep();
             }
             else if (producerStep == 4)
@@ -281,10 +334,12 @@ namespace Aaris.MapReview.Editor
             var snapshot = new ProducerVehicleSnapshot
             {
                 frame = Time.frameCount, step = producerStep, cadenceTurns = producerCadences,
+                audibleCadenceTurns = producerAudibleCadences,
                 driverId = driver != null ? driver.gameObject.GetInstanceID() : 0,
                 awarenessOwnerId = owner != null ? owner.gameObject.GetInstanceID() : 0,
                 vehicleId = producerVehicleObject.GetInstanceID(), time = Time.time,
                 speed = producerVehicle.TotalSpeedMetresPerSecond, peakSpeed = producerPeakSpeed,
+                throttleInput = producerVehicle.ThrottleInput,
                 producerDeadline = (float)Read(producerVehicle, "nextAwarenessSoundAt"),
                 movedMetres = Vector3.Distance(producerBody.position, producerVehicleStart),
                 listenerMetres = Vector3.Distance(producerBody.position, motor.transform.position),
@@ -292,6 +347,7 @@ namespace Aaris.MapReview.Editor
                 active = producerVehicle.isActiveAndEnabled, kinematic = producerBody.isKinematic,
                 sleeping = producerBody.IsSleeping(), occupied = producerVehicle.IsOccupied,
                 localDriver = driver != null && owner != null && driver.gameObject == owner.gameObject,
+                nonlocalTokenDriver = driver != null && driver == producerNonlocalSession,
                 healthDead = health == null || health.IsDead, finished = result != null && result.IsFinished,
                 canEngage = director != null && (bool)Read(director, "CanEngage"),
                 awarenessVisible = AarisTacticalAwareness.IsVisible,
@@ -322,8 +378,11 @@ namespace Aaris.MapReview.Editor
             {
                 sourceCommit = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_COMMIT") ?? "unrecorded",
                 unity = Application.unityVersion,
-                scope = "Post-profile native fixture only. Fixed32-slot ring observes natural vehicle LateUpdate deadline changes; " +
-                    "the original single10m/s impulse, full production parking brake, thresholds and assertions are unchanged. " +
+                scope = "Post-profile motor-ownership fixture, not NPC driving AI. An active unconfigured nonlocal session token " +
+                    "uses public TryTakeDriver/SetInput/ReleaseDriver; actual four-wheel acceleration must exceed 2m/s across " +
+                    "two natural 0.3s producer cadences with distinct audible cue refreshes. Public release restores the full " +
+                    "production parking brake; its stop and unchanged 0.8s cue TTL precede the real local-owner suppression test. " +
+                    "Fixed 32-slot diagnostics observe natural vehicle LateUpdate deadline changes without changing the producer. " +
                     "The sampled body speed follows the native frame and is not instrumentation inside the production producer.",
                 recordedSnapshots = producerSnapshotCount, nextSlot = producerSnapshotCount % producerSnapshots.Length,
                 finalStep = producerStep, snapshots = producerSnapshots
@@ -334,16 +393,53 @@ namespace Aaris.MapReview.Editor
 
         private static void DisposeProducerVehicle()
         {
-            RetainProducerVehicleDiagnostics();
-            if (producerVehicle != null)
+            try
             {
-                producerVehicle.SetInput(0f, 0f);
-                if (producerOwnsDriver) producerVehicle.ReleaseDriver(producerSession);
+                RetainProducerVehicleDiagnostics();
             }
-            producerOwnsDriver = false;
-            if (producerVehicleObject != null)
-            { producerVehicleObject.SetActive(false); Object.Destroy(producerVehicleObject); }
-            producerVehicleObject = null; producerVehicle = null; producerBody = null;
+            finally
+            {
+                AarisVehicleMotor vehicle = producerVehicle;
+                AarisVehicleSession driverOwner = producerDriverOwner;
+                GameObject vehicleObject = producerVehicleObject;
+                producerVehicleObject = null; producerVehicle = null; producerBody = null;
+                producerDriverOwner = null;
+                try
+                {
+                    if (vehicle != null)
+                    {
+                        vehicle.SetInput(0f, 0f);
+                        if (driverOwner != null) vehicle.ReleaseDriver(driverOwner);
+                    }
+                }
+                finally
+                {
+                    try
+                    {
+                        if (vehicleObject != null)
+                        { vehicleObject.SetActive(false); Object.Destroy(vehicleObject); }
+                    }
+                    finally { DisposeProducerDriverToken(); }
+                }
+            }
+        }
+
+        private static void DisposeProducerDriverToken()
+        {
+            GameObject token = producerDriverToken;
+            producerDriverToken = null; producerNonlocalSession = null;
+            if (token == null) return;
+            // Session.OnDisable clears the shared grass interactor even for
+            // an unconfigured token. Restore the real player's current global
+            // value, without relying on its next movement to invalidate a cache.
+            int grass = Shader.PropertyToID("_AarisGrassInteractor");
+            Vector4 previousGrass = Shader.GetGlobalVector(grass);
+            try
+            {
+                token.SetActive(false);
+                Object.Destroy(token);
+            }
+            finally { Shader.SetGlobalVector(grass, previousGrass); }
         }
 
         private static void CleanupSoundProducerIntegration()

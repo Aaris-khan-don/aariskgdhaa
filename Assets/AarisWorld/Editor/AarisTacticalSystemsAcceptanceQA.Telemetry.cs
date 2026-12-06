@@ -1,11 +1,68 @@
 #if UNITY_EDITOR
 using System;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Aaris.MapReview.Editor
 {
     public static partial class AarisTacticalSystemsAcceptanceQA
     {
+        private const int DirectorMarkerCapacity = 256;
+        private const int SoundMarkerCapacity = 4096;
+        private const int PublishMarkerCapacity = 65536;
+
+        // Editor-only fixed storage is initialized before the measured recorders
+        // start. Stamp when each sample index is FIRST OBSERVED by this poll;
+        // ProfilerRecorder does not supply an invocation frame timestamp here.
+        private sealed class MarkerObservationBuffer
+        {
+            public readonly int[] NativeFrames, FrameSamples;
+            public readonly byte[] Passes;
+            public int Count { get; private set; }
+
+            public MarkerObservationBuffer(int capacity)
+            {
+                NativeFrames = new int[capacity];
+                FrameSamples = new int[capacity];
+                Passes = new byte[capacity];
+            }
+
+            public void Reset() { Count = 0; }
+
+            public void Observe(ProfilerRecorder recorder, int nativeFrame, int frameSample, byte pass)
+            {
+                Require(recorder.Valid && !recorder.WrappedAround,
+                    "MARKER_OBSERVATION_RECORDER_INVALID_OR_WRAPPED");
+                int available = recorder.Count;
+                Require(available >= Count && available <= NativeFrames.Length,
+                    "MARKER_OBSERVATION_CAPACITY_OR_COUNT_CHANGED");
+                for (int i = Count; i < available; i++)
+                {
+                    NativeFrames[i] = nativeFrame;
+                    FrameSamples[i] = frameSample;
+                    Passes[i] = pass;
+                }
+                Count = available;
+            }
+        }
+
+        private static readonly MarkerObservationBuffer directorObservations = new MarkerObservationBuffer(DirectorMarkerCapacity);
+        private static readonly MarkerObservationBuffer soundObservations = new MarkerObservationBuffer(SoundMarkerCapacity);
+        private static readonly MarkerObservationBuffer publishObservations = new MarkerObservationBuffer(PublishMarkerCapacity);
+
+        private static void ResetMarkerObservations()
+        {
+            directorObservations.Reset(); soundObservations.Reset(); publishObservations.Reset();
+        }
+
+        private static void ObserveProfilerMarkers(int nativeFrame, int frameSample, bool afterStop = false)
+        {
+            byte pass = afterStop ? (byte)2 : frameSample < 0 ? (byte)0 : (byte)1;
+            directorObservations.Observe(directorRecorder, nativeFrame, frameSample, pass);
+            soundObservations.Observe(soundRecorder, nativeFrame, frameSample, pass);
+            publishObservations.Observe(publishRecorder, nativeFrame, frameSample, pass);
+        }
+
         private static readonly byte[] measuredFatalKinds = new byte[100];
         private static bool measuredDeathsBound;
         private static int measuredHealsBefore;
