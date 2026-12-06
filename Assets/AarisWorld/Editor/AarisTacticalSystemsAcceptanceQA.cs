@@ -41,6 +41,9 @@ namespace Aaris.MapReview.Editor
         private static bool active, finishing, runtimeError, noticesBound;
         private static int phase, lastFrame = -1, initialFrame, frameCount, nativeTicksAtStart;
         private static int progressPhase = -1;
+        private static string pendingScreenshot;
+        private static float screenshotRequestedAt;
+        private static int screenshotRequestedFrame, resultScreenshotMatch, tacticalActionStep, wallsBeforeDeployment;
         private static readonly string[] PhaseNames = { "world_boot", "freefall", "canopy", "native_touchdown",
             "sound_damage", "sound_expiry", "100_rival_population", "profile_warmup", "measured_profile",
             "supply_flight", "supply_pickup", "native_movement", "grenade_gloo", "result_screen", "scene_reload", "rival_supply_arrival" };
@@ -104,6 +107,8 @@ namespace Aaris.MapReview.Editor
             public int matchesObserved, completedRestarts, worldLoads, launchLoads, worldUnloads;
             public int spawnedRivals, aliveAtSampleStart, aliveAtSampleEnd, strategicOrders, peakPressureReservations;
             public int measuredFrames, actualPacingTicks, actualSoundTicks, supplyDescentFrames, fixtureHealthRestores;
+            public int screenWidth, screenHeight;
+            public List<string> screenshots = new List<string>();
             public double sampleSeconds, directorCpuMsPerFrame, soundCpuMsPerFrame, soundPublishGcTotalBytes;
             public Distribution frameMs, mainThreadMs, gcBytesPerFrame, directorTickMs, soundTickMs, publishTickMs;
             public List<Case> cases = new List<Case>();
@@ -220,6 +225,7 @@ namespace Aaris.MapReview.Editor
             {
                 Require(EditorApplication.timeSinceStartup <= SessionState.GetFloat(Key + ".deadline", 0f), "ACCEPTANCE_DEADLINE");
                 Require(!runtimeError, report.failure ?? "RUNTIME_ERROR");
+                if (!ScreenshotReady()) return;
                 if (phase != progressPhase)
                 {
                     progressPhase = phase;
@@ -273,7 +279,8 @@ namespace Aaris.MapReview.Editor
             report = new Evidence { unity = Application.unityVersion, actualPlayMode = Application.isPlaying,
                 sourceCommit = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_COMMIT") ?? "unrecorded",
                 utcStarted = DateTime.UtcNow.ToString("O"), environment = SystemInfo.operatingSystem,
-                graphicsDevice = SystemInfo.graphicsDeviceName, graphicsAPI = SystemInfo.graphicsDeviceType.ToString() };
+                graphicsDevice = SystemInfo.graphicsDeviceName, graphicsAPI = SystemInfo.graphicsDeviceType.ToString(),
+                screenWidth = Screen.width, screenHeight = Screen.height };
             float requested;
             sampleSeconds = float.TryParse(Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_SAMPLE_SECONDS"),
                 NumberStyles.Float, CultureInfo.InvariantCulture, out requested) ? Mathf.Clamp(requested, 15f, 120f) : 45f;
@@ -439,7 +446,13 @@ namespace Aaris.MapReview.Editor
                 phaseStarted = Time.unscaledTime;
                 return;
             }
-            if (Time.unscaledTime - phaseStarted < .25f) return;
+            if (Time.unscaledTime - phaseStarted < .35f) return;
+            if (resultScreenshotMatch != report.matchesObserved)
+            {
+                resultScreenshotMatch = report.matchesObserved;
+                RequestScreenshot(report.matchesObserved == 1 ? "victory-result" : "elimination-result");
+                return;
+            }
             var button = (Button)Read(matchEnd, "restartButton");
             Check(button != null && button.gameObject.activeInHierarchy && button.interactable,
                 "Production result exposes an enabled Play Again button");
@@ -457,6 +470,42 @@ namespace Aaris.MapReview.Editor
             report.completedRestarts++;
             phaseStarted = Time.unscaledTime;
             phase = 0;
+        }
+
+
+        private static void RequestScreenshot(string name)
+        {
+            Require(phase != 7 && phase != 8 && pendingScreenshot == null, "SCREENSHOT_MUST_REMAIN_OUTSIDE_PROFILE");
+            pendingScreenshot = Path.Combine(folder, name + ".png");
+            Require(!File.Exists(pendingScreenshot), "SCREENSHOT_OUTPUT_ALREADY_EXISTS");
+            Canvas.ForceUpdateCanvases();
+            screenshotRequestedAt = Time.unscaledTime;
+            screenshotRequestedFrame = Time.frameCount;
+            ScreenCapture.CaptureScreenshot(pendingScreenshot);
+        }
+
+        private static bool ScreenshotReady()
+        {
+            if (pendingScreenshot == null) return true;
+            Require(phase != 7 && phase != 8, "SCREENSHOT_IO_ENTERED_PROFILE_WINDOW");
+            Require(Time.unscaledTime - screenshotRequestedAt < 15f, "RENDERED_SCREENSHOT_CAPTURE_TIMEOUT");
+            if (Time.frameCount < screenshotRequestedFrame + 3 || !File.Exists(pendingScreenshot) ||
+                new FileInfo(pendingScreenshot).Length < 1024) return false;
+            using (var input = File.OpenRead(pendingScreenshot))
+            {
+                Require(input.ReadByte() == 137 && input.ReadByte() == 80 && input.ReadByte() == 78 &&
+                    input.ReadByte() == 71, "SCREENSHOT_IS_NOT_A_RENDERED_PNG");
+                // Capture is asynchronous. Wait for the PNG terminal chunk,
+                // not merely a newly created file with a valid header.
+                input.Seek(-12, SeekOrigin.End);
+                if (input.ReadByte() != 0 || input.ReadByte() != 0 || input.ReadByte() != 0 || input.ReadByte() != 0 ||
+                    input.ReadByte() != 73 || input.ReadByte() != 69 || input.ReadByte() != 78 || input.ReadByte() != 68)
+                    return false;
+            }
+            report.screenshots.Add(Path.GetFileName(pendingScreenshot));
+            Check(true, "Rendered UI capture completed outside measured profiling", Path.GetFileName(pendingScreenshot));
+            pendingScreenshot = null;
+            return true;
         }
 
         private static Distribution Summarize(double[] source, int count)

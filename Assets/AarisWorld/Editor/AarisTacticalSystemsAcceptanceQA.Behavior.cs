@@ -91,6 +91,9 @@ namespace Aaris.MapReview.Editor
                     ((Image)Read(awareness, "airdropMarker")).gameObject.activeInHierarchy,
                     "Safe zone and supply markers appear on the compass");
                 initialFrame = -1;
+                VerifyCompassClearance();
+                RequestScreenshot("tactical-sound-and-damage-hud");
+                return;
             }
             if (Time.time - phaseStarted < 1.6f) return;
             var queue = Read(awareness, "sounds");
@@ -509,55 +512,68 @@ namespace Aaris.MapReview.Editor
             motor.CancelAutoSprint();
             PlacePlayer(movementOrigin + new Vector3(-10f, .08f, 0f));
             phaseStarted = Time.time;
+            tacticalActionStep = 0;
             phase = 12;
         }
 
         private static void TacticalActions()
         {
             if (Time.time - phaseStarted < .4f || !capsule.isGrounded) return;
-            VerifyCanceledGrenadeReleases();
-            tactical.SetGrenadeAim(true);
-            trajectory.RefreshPreview();
-            Check(trajectory.Visible && trajectory.HasImpact && Convert.ToInt32(Read(trajectory, "SampleCount")) == 24,
-                "Held grenade aim shows a twenty-four-point collision-aware trajectory");
-            Vector3 clearImpact = trajectory.PredictedImpact;
-            Vector3 forward = motor.AimCamera.transform.forward; forward.y = 0f; forward.Normalize();
-            var blocker = Box("Temporary trajectory obstruction", motor.transform.position + forward * 4f + Vector3.up * 2f,
-                new Vector3(4f, 4f, .3f));
-            Physics.SyncTransforms();
-            trajectory.RefreshPreview();
-            Check(trajectory.HasImpact && Vector3.Distance(motor.transform.position, trajectory.PredictedImpact) + 1f <
-                Vector3.Distance(motor.transform.position, clearImpact), "Trajectory stops at native intervening cover");
-            blocker.gameObject.SetActive(false);
-            Physics.SyncTransforms();
-            trajectory.RefreshPreview();
-            object[] launch = { Vector3.zero, Vector3.zero, Vector3.zero };
-            Check((bool)Call(tactical, "TryGetGrenadePreview", launch), "Preview receives a valid production throw pose");
-            int grenades = (int)Read(tactical, "fragGrenades");
-            Call(tactical, "CommitGrenadeAim");
-            AarisOfflineFragGrenade grenade = null;
-            foreach (var candidate in Object.FindObjectsByType<AarisOfflineFragGrenade>(FindObjectsSortMode.None))
-                if ((GameObject)Read(candidate, "owner") == motor.gameObject) { grenade = candidate; break; }
-            Check(grenade != null && (int)Read(tactical, "fragGrenades") == grenades - 1,
-                "Accepted keyboard-release dispatch spends exactly one grenade and creates the real projectile");
-            var body = grenade.GetComponent<Rigidbody>();
-            Check(body != null && Vector3.Distance(body.position, (Vector3)launch[1]) < .1f &&
-                Vector3.Distance(body.linearVelocity, (Vector3)launch[2]) < .1f,
-                "Actual grenade launch matches preview origin and velocity");
-            tactical.SetGrenadeAim(false);
-            trajectory.ResetForNewMatch();
-            Check(!trajectory.Visible, "Throw/cancel clears trajectory presentation");
-            var gun = inventory.Current;
-            Require(gun != null && gun.Magazine < gun.Spec.magazineSize, "TACTICAL_RELOAD_FIXTURE_HAS_NO_ACCEPTED_SHOT");
-            int magazine = gun.Magazine, reserve = gun.Reserve;
-            Require(inventory.Reload(), "TACTICAL_RELOAD_FIXTURE_RELOAD_FAILED");
-            int walls = gloo.Count;
-            gloo.BeginAim();
-            Check(gloo.Aiming && gloo.PlacementValid && !(bool)Read(gun, "reloading") &&
-                gun.Magazine == magazine && gun.Reserve == reserve,
-                "Gloo aim immediately cancels reload while preserving all ammunition");
+            if (tacticalActionStep == 0)
+            {
+                VerifyCanceledGrenadeReleases();
+                tactical.SetGrenadeAim(true);
+                trajectory.RefreshPreview();
+                Check(trajectory.Visible && trajectory.HasImpact && Convert.ToInt32(Read(trajectory, "SampleCount")) == 24,
+                    "Held grenade aim shows a twenty-four-point collision-aware trajectory");
+                Vector3 clearImpact = trajectory.PredictedImpact;
+                Vector3 forward = motor.AimCamera.transform.forward; forward.y = 0f; forward.Normalize();
+                var blocker = Box("Temporary trajectory obstruction", motor.transform.position + forward * 4f + Vector3.up * 2f,
+                    new Vector3(4f, 4f, .3f));
+                Physics.SyncTransforms();
+                trajectory.RefreshPreview();
+                Check(trajectory.HasImpact && Vector3.Distance(motor.transform.position, trajectory.PredictedImpact) + 1f <
+                    Vector3.Distance(motor.transform.position, clearImpact), "Trajectory stops at native intervening cover");
+                blocker.gameObject.SetActive(false);
+                Physics.SyncTransforms();
+                trajectory.RefreshPreview();
+                RequestScreenshot("grenade-trajectory-preview");
+                tacticalActionStep = 1;
+                return;
+            }
+            if (tacticalActionStep == 1)
+            {
+                object[] launch = { Vector3.zero, Vector3.zero, Vector3.zero };
+                Check((bool)Call(tactical, "TryGetGrenadePreview", launch), "Preview receives a valid production throw pose");
+                int grenades = (int)Read(tactical, "fragGrenades");
+                Call(tactical, "CommitGrenadeAim");
+                AarisOfflineFragGrenade grenade = null;
+                foreach (var candidate in Object.FindObjectsByType<AarisOfflineFragGrenade>(FindObjectsSortMode.None))
+                    if ((GameObject)Read(candidate, "owner") == motor.gameObject) { grenade = candidate; break; }
+                Check(grenade != null && (int)Read(tactical, "fragGrenades") == grenades - 1,
+                    "Accepted keyboard-release dispatch spends exactly one grenade and creates the real projectile");
+                var body = grenade.GetComponent<Rigidbody>();
+                Check(body != null && Vector3.Distance(body.position, (Vector3)launch[1]) < .1f &&
+                    Vector3.Distance(body.linearVelocity, (Vector3)launch[2]) < .1f,
+                    "Actual grenade launch matches preview origin and velocity");
+                tactical.SetGrenadeAim(false);
+                trajectory.ResetForNewMatch();
+                Check(!trajectory.Visible, "Throw/cancel clears trajectory presentation");
+                var gun = inventory.Current;
+                Require(gun != null && gun.Magazine < gun.Spec.magazineSize, "TACTICAL_RELOAD_FIXTURE_HAS_NO_ACCEPTED_SHOT");
+                int magazine = gun.Magazine, reserve = gun.Reserve;
+                Require(inventory.Reload(), "TACTICAL_RELOAD_FIXTURE_RELOAD_FAILED");
+                wallsBeforeDeployment = gloo.Count;
+                gloo.BeginAim();
+                Check(gloo.Aiming && gloo.PlacementValid && !(bool)Read(gun, "reloading") &&
+                    gun.Magazine == magazine && gun.Reserve == reserve,
+                    "Gloo aim immediately cancels reload while preserving all ammunition");
+                RequestScreenshot("gloo-placement-preview");
+                tacticalActionStep = 2;
+                return;
+            }
             gloo.ReleaseAndDeploy();
-            Check(!gloo.Aiming && gloo.Count == walls - 1, "Valid release places one wall in the accepting frame");
+            Check(!gloo.Aiming && gloo.Count == wallsBeforeDeployment - 1, "Valid release places one wall in the accepting frame");
             motor.ToggleAutoSprint();
             motor.SetEditorLocomotionQAInput(Vector2.up);
             Check(motor.IsAutoSprinting, "Sprint can follow tactical deployment immediately");
@@ -567,6 +583,28 @@ namespace Aaris.MapReview.Editor
             Check(!gloo.Aiming && !trajectory.Visible, "Tactical preview reset is idempotent");
             phaseStarted = Time.unscaledTime;
             phase = 13;
+        }
+
+        private static Rect ScreenBounds(RectTransform transform)
+        {
+            var corners = new Vector3[4];
+            transform.GetWorldCorners(corners);
+            return Rect.MinMaxRect(corners[0].x, corners[0].y, corners[2].x, corners[2].y);
+        }
+
+        private static void VerifyCompassClearance()
+        {
+            Canvas.ForceUpdateCanvases();
+            Rect compass = ScreenBounds((RectTransform)Read(awareness, "compassRoot"));
+            Rect medkit = ScreenBounds((RectTransform)((Text)Read(tactical, "medicalText")).transform.parent);
+            Rect armor = ScreenBounds((RectTransform)((Text)Read(tactical, "helmetText")).transform.parent);
+            // Eight actual display pixels of separation at this native
+            // rendered resolution; screenshots also retain the full layout.
+            compass.xMin -= 8f; compass.xMax += 8f;
+            compass.yMin -= 8f; compass.yMax += 8f;
+            Check(!compass.Overlaps(medkit) && !compass.Overlaps(armor),
+                "Rendered compass retains clearance from medkit and armor controls",
+                Screen.width + "x" + Screen.height + "; eight-pixel expanded compass bounds");
         }
 
         private static void VerifyCanceledGrenadeReleases()
