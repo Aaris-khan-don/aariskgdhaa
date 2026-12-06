@@ -120,8 +120,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           lfs: false
-      - name: Verify vendored PBR weapons, catalog, loot and renderer contracts
-        run: python3 Tools/Validation/check_weapon_loot.py
       - name: Hydrate and verify the single warehouse collision asset
         run: |
           set -euo pipefail
@@ -144,6 +142,8 @@ jobs:
               raise SystemExit("Warehouse collision asset was not hydrated to the exact checked-out LFS object")
           print("Verified the single warehouse collision asset:", len(data), "bytes", oid[1])
           VERIFY_WAREHOUSE_LFS
+      - name: Verify vendored PBR weapons, catalog, loot and renderer contracts
+        run: python3 Tools/Validation/check_weapon_loot.py
       - name: Stress one-gun pickup, drop and exchange invariants
         run: python3 Tools/Validation/check_single_weapon_transactions.py
       - name: Verify bot death-crate and gunfire integration

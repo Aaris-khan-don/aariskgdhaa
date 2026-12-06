@@ -73,8 +73,6 @@ jobs:
         run: python Tools/Validation/simulate_battle_feel.py
       - name: Adversarial HUD and animation hardening checks
         run: python Tools/Validation/check_battle_hardening.py
-      - name: Verify five locally vendored weapons, catalog and authored loot coordinates
-        run: python Tools/Validation/check_weapon_loot.py
       - name: Hydrate and verify the single warehouse collision asset
         run: |
           set -euo pipefail
@@ -97,6 +95,8 @@ jobs:
               raise SystemExit("Warehouse collision asset was not hydrated to the exact checked-out LFS object")
           print("Verified the single warehouse collision asset:", len(data), "bytes", oid[1])
           VERIFY_WAREHOUSE_LFS
+      - name: Verify five locally vendored weapons, catalog and authored loot coordinates
+        run: python Tools/Validation/check_weapon_loot.py
       - name: Simulate 10000 one-gun pickup, drop and exchange transactions
         run: python Tools/Validation/check_single_weapon_transactions.py
       - name: Check weapon-ready locomotion and masked upper-body animation
