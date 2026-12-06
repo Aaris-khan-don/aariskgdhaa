@@ -172,6 +172,8 @@ namespace Aaris.MapReview
         private int cachedFirstCellX, cachedLastCellX, cachedFirstCellZ, cachedLastCellZ;
         private AarisLootCandidate[] candidates;
         private AarisWeaponSpec[] choices;
+        public AarisCompoundLootPlan CompoundPlan { get; private set; }
+        public bool CompoundPlanUnavailable { get; private set; }
         private bool[] consumed;
         // Only nonnegative authored/tree slots own an indexed visual. Player drops
         // keep their separate record and an externally destroyed visual compares null.
@@ -416,6 +418,7 @@ namespace Aaris.MapReview
         {
             if (!AarisWeaponCatalog.Ready)
             {
+                CompoundPlanUnavailable = true;
                 enabled = false;
                 return;
             }
@@ -430,6 +433,7 @@ namespace Aaris.MapReview
             catch (Exception e)
             {
                 Debug.LogError("Aaris: invalid loot JSON: " + e.Message);
+                CompoundPlanUnavailable = true;
                 enabled = false;
                 return;
             }
@@ -438,6 +442,7 @@ namespace Aaris.MapReview
                 doc.candidates == null || doc.candidates.Length < 50)
             {
                 Debug.LogError("Aaris: loot candidates do not describe the 2km map.");
+                CompoundPlanUnavailable = true;
                 enabled = false;
                 return;
             }
@@ -542,6 +547,10 @@ namespace Aaris.MapReview
                 selected++;
                 guaranteedHomes++;
             }
+            CompoundPlan = new AarisCompoundLootPlan(candidates);
+            CompoundPlan.ApplyWeapons(choices, ref rng);
+            selected = 0;
+            for (int i = 0; i < choices.Length; i++) if (choices[i] != null) selected++;
             IndexPlannedCandidates();
             Debug.Log("Aaris: match seed " + matchSeed + ", planned " + selected +
                 " offline pickups; covered indoor homes " + indoorHomesCovered.Count +
@@ -906,6 +915,21 @@ namespace Aaris.MapReview
                     return true;
             }
             return false;
+        }
+
+        internal bool TryResolveCompoundSupply(int candidateIndex, Vector2 offset,
+            out Vector3 spot, out Vector3 normal)
+        {
+            spot = Vector3.zero; normal = Vector3.up;
+            if (candidates == null || candidateIndex < 0 || candidateIndex >= candidates.Length)
+                return false;
+            if (cachedTerrains == null || cachedTerrains.Length == 0) cachedTerrains = Terrain.activeTerrains;
+            AarisLootCandidate candidate = candidates[candidateIndex];
+            if (offset.sqrMagnitude > .001f)
+                return TryResolve(candidate, cachedTerrains, out spot, out normal, offset.x, offset.y);
+            int budget = 1;
+            return TryResolveNearCandidate(candidate, candidateIndex, cachedTerrains, ref budget,
+                out spot, out normal);
         }
 
         private bool CanReachPickup(AarisWeaponPickup pickup) => CanReachPoint(pickup.transform.position);

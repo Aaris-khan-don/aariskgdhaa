@@ -74,6 +74,8 @@ namespace Aaris.MapReview
         private AarisCharacterVisual characterVisual;
         private float nextOptionalComponentRefresh;
         private Vector3 horizontalVelocity;
+        private Vector3 recentWallNormal;
+        private float recentWallContactAt = -10f;
         private float normalCameraFov;
         private float normalCameraFovTangent;
         // Cache only the player-visual bit: other camera layers may change during ADS.
@@ -287,6 +289,10 @@ namespace Aaris.MapReview
             useGUILayout = false;
             EnforceNaturalLocomotionPace();
             controller = GetComponent<CharacterController>();
+            controller.minMoveDistance = 0f;
+            controller.enableOverlapRecovery = true;
+            controller.skinWidth = Mathf.Max(controller.skinWidth,
+                Mathf.Clamp(controller.radius * .1f, .03f, .06f));
             // Resolve normal gameplay components once. Optional components added
             // later are still discovered by a bounded retry in Update.
             battle = GetComponent<AarisBattleActions>();
@@ -678,6 +684,13 @@ namespace Aaris.MapReview
             // crouched capsule faster than its authored movement ceiling.
             if (battle != null && battle.MovementStance != AarisBattleActions.PlayerStance.Standing)
                 horizontalVelocity = Vector3.ClampMagnitude(horizontalVelocity, speed);
+            // Reuse an actual native side contact, with no speculative cast or
+            // second Move. Remove only intent into a tall wall; the remaining
+            // tangent keeps open corners responsive. Low stair risers never
+            // enter this path and keep the normal stepOffset behavior.
+            if (wasGrounded && !launchJump && now - recentWallContactAt <= .08f &&
+                Vector3.Dot(horizontalVelocity, recentWallNormal) < -.001f)
+                horizontalVelocity = Vector3.ProjectOnPlane(horizontalVelocity, recentWallNormal);
             Vector3 candidate = transform.position + horizontalVelocity * dt;
             // Original 2km map bounds and shoreline/bridge checks survive.
             // No horizontal displacement: let CharacterController handle vertical
@@ -850,6 +863,18 @@ namespace Aaris.MapReview
             if (leftLeg != null) leftLeg.localRotation = leftLegRest * Quaternion.Euler(angle, 0f, 0f);
             if (rightLeg != null) rightLeg.localRotation = rightLegRest * Quaternion.Euler(-angle, 0f, 0f);
         }
+        private void OnControllerColliderHit(ControllerColliderHit hit)
+        {
+            if (controller == null || hit.normal.y > .20f || hit.normal.y < -.20f) return;
+            float feet = controller.bounds.min.y;
+            float step = battle != null ? battle.GroundStepOffset : savedGroundStepOffset;
+            if (hit.point.y <= feet + step + controller.skinWidth + .02f) return;
+            Vector3 normal = Vector3.ProjectOnPlane(hit.normal, Vector3.up);
+            if (normal.sqrMagnitude < .5f) return;
+            recentWallNormal = normal.normalized;
+            recentWallContactAt = Time.unscaledTime;
+        }
+
         private bool HasWalkableGroundWithinStep()
         {
             if (downhillProbeDistance <= 0f || controller == null) return false;

@@ -1,0 +1,112 @@
+using System;
+using UnityEngine;
+
+namespace Aaris.MapReview
+{
+    public enum AarisTacticalSoundKind : byte { Footstep, Gunfire, Vehicle }
+
+    public struct AarisTacticalSoundEvent
+    {
+        public Vector3 Position;
+        public float ExpiresAt, Range;
+        public int SourceId;
+        public AarisTacticalSoundKind Kind;
+    }
+
+    /// <summary>
+    /// Bounded auditory memory, not enemy tracking. Positions change only when
+    /// a real producer reports another sound; visibility never reveals actors.
+    /// The queue and caller-owned output are allocated once with the match.
+    /// </summary>
+    internal sealed class AarisTacticalSoundQueue
+    {
+        internal const int Capacity = 24;
+        private readonly AarisTacticalSoundEvent[] entries = new AarisTacticalSoundEvent[Capacity];
+        private int cursor, count;
+        internal int Count => count;
+
+        internal static float AudibleRange(AarisTacticalSoundKind kind) =>
+            kind == AarisTacticalSoundKind.Footstep ? 35f :
+            kind == AarisTacticalSoundKind.Gunfire ? 120f : 90f;
+
+        internal static float Lifetime(AarisTacticalSoundKind kind) =>
+            kind == AarisTacticalSoundKind.Footstep ? .85f :
+            kind == AarisTacticalSoundKind.Gunfire ? 1.35f : .8f;
+
+        internal bool TryPush(AarisTacticalSoundKind kind, Vector3 position,
+            Vector3 listener, int sourceId, bool isLocal, float now)
+        {
+            if (isLocal || (uint)kind > (uint)AarisTacticalSoundKind.Vehicle ||
+                !Finite(position) || !Finite(listener) || !Finite(now) || now < 0f) return false;
+            float range = AudibleRange(kind);
+            if ((position - listener).sqrMagnitude > range * range) return false;
+            int free = -1;
+            for (int offset = 0; offset < Capacity; offset++)
+            {
+                int i = (cursor + offset) % Capacity;
+                AarisTacticalSoundEvent item = entries[i];
+                if (item.ExpiresAt <= now)
+                {
+                    if (item.ExpiresAt != 0f) { entries[i] = default; count--; }
+                    if (free < 0) free = i;
+                    continue;
+                }
+                // Repeated shots/steps from one source refresh one glyph.
+                // Legacy callers without identity merge only a tiny local area.
+                bool sameSource = sourceId != 0 ? item.SourceId == sourceId :
+                    item.SourceId == 0 && (item.Position - position).sqrMagnitude <= 9f;
+                if (item.Kind != kind || !sameSource) continue;
+                entries[i] = Make(kind, position, sourceId, now, range);
+                return true;
+            }
+            int slot = free >= 0 ? free : cursor;
+            if (entries[slot].ExpiresAt == 0f) count++;
+            entries[slot] = Make(kind, position, sourceId, now, range);
+            cursor = (slot + 1) % Capacity;
+            return true;
+        }
+
+        private static AarisTacticalSoundEvent Make(AarisTacticalSoundKind kind,
+            Vector3 position, int source, float now, float range) => new AarisTacticalSoundEvent
+        { Kind = kind, Position = position, SourceId = source, Range = range, ExpiresAt = now + Lifetime(kind) };
+
+        // Highest-salience cues win the fixed display budget. No array sort,
+        // comparator delegate, list, LINQ, world search or per-update strings.
+        internal int CopyVisible(Vector3 listener, float now, AarisTacticalSoundEvent[] output)
+        {
+            if (output == null || !Finite(listener) || !Finite(now)) return 0;
+            int used = 0;
+            for (int i = 0; i < Capacity; i++)
+            {
+                AarisTacticalSoundEvent item = entries[i];
+                if (item.ExpiresAt == 0f) continue;
+                if (now >= item.ExpiresAt)
+                { entries[i] = default; count--; continue; }
+                float distanceSquared = (item.Position - listener).sqrMagnitude;
+                if (distanceSquared > item.Range * item.Range) continue;
+                float priority = Score(item, distanceSquared);
+                int insert = used;
+                while (insert > 0 && priority > Score(output[insert - 1],
+                    (output[insert - 1].Position - listener).sqrMagnitude)) insert--;
+                if (insert >= output.Length) continue;
+                int last = Mathf.Min(used, output.Length - 1);
+                for (int move = last; move > insert; move--) output[move] = output[move - 1];
+                output[insert] = item;
+                used = Mathf.Min(used + 1, output.Length);
+            }
+            for (int i = used; i < output.Length; i++) output[i] = default;
+            return used;
+        }
+
+        private static float Score(AarisTacticalSoundEvent item, float distanceSquared) =>
+            (item.Kind == AarisTacticalSoundKind.Footstep ? 1.30f :
+             item.Kind == AarisTacticalSoundKind.Gunfire ? 1.15f : 1f) -
+            distanceSquared / (item.Range * item.Range);
+
+        internal void ResetForNewMatch()
+        { Array.Clear(entries, 0, entries.Length); cursor = count = 0; }
+
+        internal static bool Finite(Vector3 p) => Finite(p.x) && Finite(p.y) && Finite(p.z);
+        internal static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+    }
+}

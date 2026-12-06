@@ -89,6 +89,7 @@ namespace Aaris.MapReview
         private AarisOfflineDrop drop;
         private CharacterController capsule;
         private AudioSource planeLoop, windLoop, engineLoop;
+        private int flyoverVoiceSlot = -1;
         private const string ForestAirKey = "SFX/forest_air_loop";
         private const string ForestRustleKey = "SFX/forest_rustle_loop";
         private const string ForestTreeIndexKey = "SFX/forest_rustle_trees";
@@ -711,7 +712,7 @@ namespace Aaris.MapReview
 
         /// <summary>Only successful weapon shots call this, never a held Fire button.</summary>
         public static void GunShot(string category, string id, Vector3 position,
-            bool isPlayerShot = true)
+            bool isPlayerShot = true, int sourceId = 0)
         {
             if (instance == null || !instance.isActiveAndEnabled || Time.timeScale <= 0f ||
                 !AarisLeafMotion.Finite(position)) return;
@@ -722,6 +723,8 @@ namespace Aaris.MapReview
                 (position - instance.transform.position).sqrMagnitude >
                     GunshotAudibleDistance * GunshotAudibleDistance)
                 return;
+            if (!isPlayerShot)
+                AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire, position, sourceId);
             string sound = category == "SMG" ? "smg_shot" :
                 category == "Sniper" ? "sniper_shot" :
                 category == "Shotgun" ? "shotgun_shot" :
@@ -830,7 +833,59 @@ namespace Aaris.MapReview
                 out RaycastHit floor, 1.6f, Physics.DefaultRaycastLayers,
                 QueryTriggerInteraction.Ignore) || floor.collider.transform.IsChildOf(actor)) return;
             string cue = FootstepSurfaceAt(floor.collider, floor.point);
+            AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep,
+                floor.point, actor.gameObject.GetInstanceID());
             director.OneShot(cue, floor.point, .54f, director.NextGunshotPitch(), forceWorld: true);
+        }
+
+        // The supply plane borrows one of the existing eight spatial voices.
+        // Repeated position updates move this one cue; they never layer loops.
+        internal static void AirdropFlyover(Vector3 position)
+        {
+            AarisAudioDirector director = instance;
+            if (director == null || !director.isActiveAndEnabled ||
+                Time.timeScale <= 0f || !AarisLeafMotion.Finite(position) ||
+                (position - director.transform.position).sqrMagnitude > 550f * 550f) return;
+            AudioClip clip = director.GetClip("plane_engine_loop");
+            if (clip == null) return;
+            double now = AudioSettings.dspTime;
+            int slot = director.flyoverVoiceSlot;
+            if (slot >= LocalVoiceCount && slot < WorldStepVoiceStart &&
+                director.voiceKeys[slot] == "plane_engine_loop" && director.voiceUntil[slot] > now)
+            {
+                director.voices[slot].transform.position = position;
+                return;
+            }
+            slot = director.SelectVoice(LocalVoiceCount, WorldStepVoiceStart - LocalVoiceCount,
+                director.nextWorldVoice, 185, true, now);
+            if (slot < 0) return;
+            AudioSource voice = director.voices[slot];
+            director.flyoverVoiceSlot = slot;
+            voice.transform.position = position; voice.clip = clip; voice.pitch = 1f;
+            voice.loop = false; voice.spatialBlend = 1f; voice.priority = 185;
+            voice.rolloffMode = AudioRolloffMode.Linear; voice.minDistance = 40f; voice.maxDistance = 550f;
+            if (director.voiceFilters[slot] != null) director.voiceFilters[slot].enabled = false;
+            director.voiceKeys[slot] = "plane_engine_loop"; director.voicePriorities[slot] = 185;
+            director.voiceStartedAt[slot] = now;
+            director.voiceUntil[slot] = now + (double)clip.samples / clip.frequency;
+            director.worldVoiceUntil[slot] = director.voiceUntil[slot];
+            director.voiceGains[slot] = director.worldVoiceGains[slot] = .48f;
+            director.explosionVoice[slot] = false;
+            director.UpdateWorldHeadroom(now, 0f);
+            voice.volume = .48f * director.worldMixScale;
+            voice.Play();
+        }
+
+        internal static void StopAirdropFlyover()
+        {
+            AarisAudioDirector director = instance;
+            if (director == null) return;
+            int slot = director.flyoverVoiceSlot; director.flyoverVoiceSlot = -1;
+            if (slot < LocalVoiceCount || slot >= WorldStepVoiceStart ||
+                director.voiceKeys[slot] != "plane_engine_loop") return;
+            director.voices[slot].Stop(); director.voiceKeys[slot] = null;
+            director.voiceUntil[slot] = director.worldVoiceUntil[slot] = 0d;
+            director.voiceGains[slot] = director.worldVoiceGains[slot] = 0f;
         }
 
         /// <summary>First contact only; callers deduplicate their pooled shell.</summary>
@@ -1558,6 +1613,7 @@ namespace Aaris.MapReview
         private void OnDisable()
         {
             if (instance != this) return;
+            flyoverVoiceSlot = -1;
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (stagedAudioLoad != null) { StopCoroutine(stagedAudioLoad); stagedAudioLoad = null; }
 #endif

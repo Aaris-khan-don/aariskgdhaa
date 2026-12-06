@@ -20,7 +20,7 @@ namespace Aaris.MapReview
     /// No network, NavMesh bake, asset download or scene authoring required.
     /// </summary>
     [DisallowMultipleComponent, DefaultExecutionOrder(280)]
-    public sealed class AarisOfflineBRDirector : MonoBehaviour
+    public sealed partial class AarisOfflineBRDirector : MonoBehaviour
     {
         private const int RivalCount = 100;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -770,6 +770,7 @@ namespace Aaris.MapReview
             rivalGunfire = GetComponent<AarisRivalGunfireVfx>();
             if (rivalGunfire == null) rivalGunfire = gameObject.AddComponent<AarisRivalGunfireVfx>();
             rivalGunfire.Bind(player);
+            InitializeTacticalDirector();
             AarisCombatSurfaceResolver.Prewarm(refresh: true);
             AarisCombatImpactPool.Prewarm(player);
             StartCoroutine(PrewarmRivalVisuals());
@@ -810,6 +811,7 @@ namespace Aaris.MapReview
             // Drive staged player-attacker selection once per rendered frame.
             // Do not rely on individual bots' staggered 0.35s think ticks.
             RefreshPlayerAttackers();
+            TickMatchPacing(now);
             if (!spawnComplete && Time.time >= nextSpawn &&
                 CanAttemptRivalSpawn())
             {
@@ -846,6 +848,7 @@ namespace Aaris.MapReview
             {
                 nextZoneTick = Time.time + 0.5f;
                 EvaluateZone(elapsed);
+                AarisTacticalAwareness.PublishSafeZone(SafeZoneCenter, radius);
                 RefreshStatus(elapsed);
                 if (recentKillFeed != null && recentKillFeed.gameObject.activeSelf &&
                     Time.time >= killFeedClearAt)
@@ -892,6 +895,7 @@ namespace Aaris.MapReview
         {
             started = true;
             startedAt = Time.time;
+            ResetTacticalForNewMatch();
             nextSpawn = Time.time + 0.6f;
             terrains = Terrain.activeTerrains;
             CacheTerrainProbeMetadata();
@@ -937,9 +941,13 @@ namespace Aaris.MapReview
                 float x = -910f + (float)random.NextDouble() * 1820f;
                 float z = -910f + (float)random.NextDouble() * 1820f;
                 float dx = x - player.position.x, dz = z - player.position.z;
-                if (dx * dx + dz * dz < 45f * 45f) continue;
+                // Never introduce an unseen actor inside the player's 60m bubble.
+                if (dx * dx + dz * dz <= 60f * 60f) continue;
                 if (!TryGetGround(x, z, out float ground)) continue;
                 Vector3 point = new Vector3(x, ground + 0.08f, z);
+                // Frustum rejection is conservative even behind distant cover:
+                // a retry later must never pop a newly created rival into view.
+                if (IsDistantRivalOnScreen(point)) continue;
                 if (!IsRivalSpaceClear(point, -1, 8f) || !SpawnClear(point)) continue;
 
                 var actor = new GameObject("Aaris Offline Rival " + (index + 1));
@@ -1589,6 +1597,17 @@ namespace Aaris.MapReview
         internal void ReportRivalElimination(GameObject killer, GameObject victim)
         {
             if (victim == null) return;
+            bool localKill = killer != null && player != null &&
+                (killer.transform == player || killer.transform.IsChildOf(player));
+            bool headshot = victim.TryGetComponent(out AarisOfflineHealth killedHealth) &&
+                killedHealth.KillingHeadshot;
+            if (AarisTacticalAwareness.NotifyElimination(killer, victim, headshot))
+            {
+                // Keep the authoritative match summary count; awareness owns
+                // the pooled presentation and elimination audio exactly once.
+                if (localKill) playerEliminations++;
+                return;
+            }
             if (killer != null && player != null &&
                 (killer.transform == player || killer.transform.IsChildOf(player)))
                 ShowPlayerKillConfirmation();
@@ -2512,7 +2531,7 @@ namespace Aaris.MapReview
             statusText.Clear();
             if (spawnComplete) statusText.Append("ALIVE ").Append(count);
             else statusText.Append("RIVALS ").Append(count).Append('/').Append(RivalCount);
-            statusText.Append("    ZONE ").Append(metres).Append("m    ");
+            statusText.Append("  ZONE ").Append(metres).Append("m\n");
             if (outside) statusText.Append("OUTSIDE ZONE");
             else if (seconds > 0) statusText.Append("CLOSE IN ").Append(seconds).Append('s');
             else statusText.Append(final ? "FINAL ZONE" : "ZONE MOVING");
@@ -2609,13 +2628,14 @@ namespace Aaris.MapReview
             var labelRoot = new GameObject("Alive and zone", typeof(RectTransform), typeof(Text));
             labelRoot.transform.SetParent(canvasRoot.transform, false);
             var rect = labelRoot.GetComponent<RectTransform>();
-            rect.anchorMin = rect.anchorMax = new Vector2(.5f, .98f);
-            rect.sizeDelta = new Vector2(670f, 44f);
+            rect.anchorMin = rect.anchorMax = Vector2.one;
+            rect.anchoredPosition = new Vector2(-135f, -32f);
+            rect.sizeDelta = new Vector2(250f, 48f);
             status = labelRoot.GetComponent<Text>();
             shownStatus = null;
             status.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            status.fontSize = 18;
-            status.alignment = TextAnchor.MiddleCenter;
+            status.fontSize = 14;
+            status.alignment = TextAnchor.MiddleRight;
             status.color = Color.white;
             status.raycastTarget = false;
             // Prebuild feedback before the first elimination, not on its damage frame.
@@ -2746,6 +2766,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             cameraVisibilityJob?.Dispose();
 #endif
+            ResetTacticalForNewMatch();
             Application.lowMemory -= ClearRetiredRivalRigPool;
             ClearRetiredRivalRigPool();
             if (activeDirector == this) activeDirector = null;
@@ -2865,8 +2886,23 @@ namespace Aaris.MapReview
         private int burstRemaining;
         private Transform engagedOpponent;
 
+        internal bool CanAcceptStrategicOrder(float now) =>
+            IsAlive && !canSee && engagedOpponent == null && now >= coverUntil &&
+            healingUntil <= 0f && now >= recentRivalAttackerUntil && !groundWindowVaultActive;
+
         private void Patrol(float now, Vector3 feet, ref Vector3 desired, ref float speed)
         {
+            // The director changes intent only. Existing acceleration, terrain,
+            // cover, spacing and capsule/virtual movement remain authoritative.
+            if (owner.TryGetStrategicWaypoint(spatialSlot, now, out Vector3 waypoint))
+            {
+                Vector3 approach = waypoint - feet;
+                approach.y = 0f;
+                float arrival = owner.StrategicArrivalDistance(spatialSlot);
+                speed = approach.sqrMagnitude > arrival * arrival ? owner.RivalJogSpeed : 0f;
+                desired = approach.normalized * speed;
+                return;
+            }
             if (carriedGun == null && scavengeTarget != null && !scavengeTarget.IsConsumed &&
                 scavengeTarget.gameObject.activeInHierarchy)
             {
@@ -3478,7 +3514,7 @@ namespace Aaris.MapReview
             horizontalVelocity = Vector3.zero;
             return true;
         }
-        private float nextLootAt;
+        private float nextLootAt, nextSupplyLootAt;
         private AarisWeaponPickup scavengeTarget;
         private AarisWeaponSpec carriedGun;
         private int carriedMagazine, carriedReserve;
@@ -4318,6 +4354,25 @@ namespace Aaris.MapReview
             // Off-screen guns are not streamed: simulate ONE bounded scavenge
             // from the ready catalog without creating any distant gun meshes.
             // Camera-only presentation must not advance scavenging state.
+            if (simulationDue && owner.HasLandedSupply && now >= nextSupplyLootAt)
+            {
+                nextSupplyLootAt = now + .65f + (spatialSlot % 5) * .07f;
+                if (owner.TryTakeSupplyForRival(transform, out AarisWeaponState supply,
+                    out int supplyMedkits, out bool supplyHelmet, out bool supplyVest))
+                {
+                    if (supply != null)
+                    {
+                        carriedGun = supply.Spec;
+                        carriedMagazine = supply.Magazine;
+                        carriedReserve = supply.Reserve;
+                        remoteLoadoutGiven = true;
+                        scavengeTarget = null;
+                    }
+                    medkits = Mathf.Min(4, medkits + supplyMedkits);
+                    if (supplyHelmet) health.TryEquipSupplyHelmet();
+                    if (supplyVest) health.TryEquipSupplyVest();
+                }
+            }
             if (simulationDue && carriedGun == null && now >= nextLootAt)
             {
                 nextLootAt = now + 3.5f;
@@ -4765,7 +4820,7 @@ namespace Aaris.MapReview
                     // Enemy fire must be directional world audio, not an
                     // unattenuated local player gunshot in the 4-voice mix.
                     AarisAudioDirector.GunShot(carriedGun.category, carriedGun.id,
-                        transform.position + Vector3.up, isPlayerShot: false);
+                        transform.position + Vector3.up, isPlayerShot: false, sourceId: spatialSlot + 1);
                 }
                 else
                     AarisAudioDirector.Punch(transform.position + Vector3.up);

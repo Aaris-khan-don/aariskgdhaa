@@ -729,9 +729,20 @@ namespace Aaris.MapReview
                 motor.SetWeaponAimFov(aiming ? motor.WeaponAimFov(equipped.Spec) : -1f);
         }
 
+        public void InterruptForTacticalAction()
+        {
+            if (!AcceptsPlayerWeaponInput) return;
+            if (tacticalHud != null) tacticalHud.CancelHealingForAction();
+            SetSupplySling(null);
+            if (combat != null) combat.SetFireHeld(false);
+            CancelAim();
+            ResetWeaponPresentation();
+            if (equipped != null) equipped.CancelReload();
+        }
+
         private void ResetCombatTransition()
         {
-            if (tacticalHud != null) tacticalHud.CancelHealingForAction();
+            if (tacticalHud != null) tacticalHud.CancelForWeaponAction();
             SetSupplySling(null);
             if (combat != null) combat.SetFireHeld(false);
             CancelAim();

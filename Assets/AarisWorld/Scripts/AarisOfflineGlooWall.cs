@@ -57,6 +57,13 @@ namespace Aaris.MapReview
         public int Count => carriedWalls;
         internal bool CanReceiveWall => carriedWalls < MaximumCarriedWalls;
         public bool Aiming => aiming;
+        public bool PlacementValid => aiming && placementValid;
+        public Vector3 PlacementPoint => proposedPoint;
+        public void ResetForNewMatch()
+        {
+            CancelAim();
+            nextDeployment = 0f;
+        }
         public bool CanUse
         {
             get
@@ -140,7 +147,7 @@ namespace Aaris.MapReview
             // Gameplay controls do not wait for optional async art. Even on
             // the first eligible frame the blue/red hologram remains visible.
             EnsureGhostCreated();
-            if (tacticalHud != null) tacticalHud.CancelHealingForAction();
+            if (tacticalHud != null) tacticalHud.PrepareGlooAim();
             aiming = true;
             placementValid = false;
             previewPoseCached = false;
@@ -293,7 +300,7 @@ namespace Aaris.MapReview
             if (!ghostTintInitialized || ghostTintValid != placementValid)
             {
                 AarisGlooWallVisuals.Tint(ghostRenderers, placementValid
-                    ? new Color(0.20f, 0.78f, 0.98f, 0.40f)
+                    ? new Color(0.22f, 0.95f, 0.48f, 0.40f)
                     : new Color(1f, 0.2f, 0.2f, 0.45f));
                 ghostTintValid = placementValid;
                 ghostTintInitialized = true;

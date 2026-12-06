@@ -1,0 +1,556 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using Unity.Profiling;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+using Object = UnityEngine.Object;
+
+namespace Aaris.MapReview.Editor
+{
+    /// <summary>
+    /// Dedicated native Play Mode acceptance on the exported production scene.
+    /// Test fixtures exist only in Play Mode. No source scene or asset is saved.
+    /// </summary>
+    [InitializeOnLoad]
+    public static partial class AarisTacticalSystemsAcceptanceQA
+    {
+        private const string Key = "AarisTacticalSystemsAcceptanceQA";
+        private const BindingFlags Members = BindingFlags.Instance | BindingFlags.Static |
+            BindingFlags.Public | BindingFlags.NonPublic;
+        private const int FrameCapacity = 32768;
+        private static readonly double[] frameSamples = new double[FrameCapacity];
+        private static readonly double[] mainSamples = new double[FrameCapacity];
+        private static readonly double[] gcSamples = new double[FrameCapacity];
+        private static readonly Vector3[] rivalOrigins = new Vector3[100];
+        private static readonly Component[] seenRivals = new Component[100];
+        private static readonly AarisOfflineHealth[] rivalHealth = new AarisOfflineHealth[100];
+        private static byte[] measuredStrategicKinds;
+        private static float[] measuredStrategicUntil;
+        private static int inspectedPacingTick, peakPressureReservations;
+        private static readonly Object[] retiredObjects = new Object[8];
+        private static Evidence report;
+        private static string folder;
+        private static bool active, finishing, runtimeError, noticesBound;
+        private static int phase, lastFrame = -1, initialFrame, frameCount, nativeTicksAtStart;
+        private static int progressPhase = -1;
+        private static readonly string[] PhaseNames = { "world_boot", "freefall", "canopy", "native_touchdown",
+            "sound_damage", "sound_expiry", "100_rival_population", "profile_warmup", "measured_profile",
+            "supply_flight", "supply_pickup", "native_movement", "grenade_gloo", "result_screen", "scene_reload", "rival_supply_arrival" };
+        private static float phaseStarted, sampleStarted, nextSound, sampleSeconds;
+        private static float priorTimeScale, priorFixedDelta, previousDropHeight, descentTravel;
+        private static int descentFrames, worldLoads, launchLoads, worldUnloads;
+        private static int lastSpawned, playerIdBeforeRestart, directorIdBeforeRestart;
+        private static float movementStarted, movementLastProgress, movementBestZ;
+        private static bool movementCorner;
+        private static GameObject landingSupport, fixture, soundActor, damageActor;
+        private static Vector3 naturalGroundPosition, movementOrigin;
+        private static AarisThirdPersonPlayer motor;
+        private static CharacterController capsule;
+        private static AarisOfflineBRDirector director;
+        private static AarisTacticalAirdrop supply;
+        private static AarisOfflineDrop drop;
+        private static AarisOfflineHealth health;
+        private static AarisOfflineTacticalHUD tactical;
+        private static AarisTacticalAwareness awareness;
+        private static AarisGrenadeTrajectory trajectory;
+        private static AarisOfflineGlooWall gloo;
+        private static AarisWeaponInventory inventory;
+        private static AarisBattleActions battle;
+        private static AarisOfflineMatchEnd matchEnd;
+        private static Array rivals;
+        private static Component supplyRival;
+        private static Vector3 supplyRivalStart;
+        private static int supplyRivalFrames, supplyRivalSlot, supplyRivalExpectedMedkits;
+        private static AarisDamageNotice lastNotice;
+        private static int noticeCount;
+        private static ProfilerRecorder mainRecorder, gcRecorder, directorRecorder, soundRecorder, publishRecorder;
+
+        [Serializable] private sealed class Case
+        {
+            public string name, detail;
+            public bool passed;
+        }
+
+        [Serializable] private sealed class Distribution
+        {
+            public int samples;
+            public double mean, p95, p99, maximum;
+        }
+
+        [Serializable] private sealed class Evidence
+        {
+            public string result = "RUNNING", unity, sourceCommit, utcStarted, utcFinished, failure, failureStack;
+            public string environment, graphicsDevice, graphicsAPI;
+            public string scope = "Actual Unity Linux Editor Play Mode on the saved production world and native PhysX fixtures. " +
+                "A drop deadline is requested through the production scheduler without waiting 105 seconds; " +
+                "aircraft and supply descent then advance through real Update frames. " +
+                "Movement fixture relocation is test setup, never Match Director behavior. " +
+                "After actual player cargo pickup, a production supply receipt at the same validated landing point tests " +
+                "an assigned rival walking its last six metres with target selection held quiet for the isolated arrival fixture. " +
+                "Frame/GC measurements include Editor and software-renderer overhead. No Android device or player build.";
+            public string workload = "100 authored rival slots, ordinary rival combat and pacing; " +
+                "one audible synthetic event every 0.2 seconds keeps the pooled tactical HUD working. " +
+                "Active marker invocations are measured separately from their amortized per-frame cost. " +
+                "The automation restores observer health below 70%; fixtureHealthRestores exposes those ordinary API calls.";
+            public bool actualPlayMode, androidDeviceTested, androidPlayerBuilt;
+            public int matchesObserved, completedRestarts, worldLoads, launchLoads, worldUnloads;
+            public int spawnedRivals, aliveAtSampleStart, aliveAtSampleEnd, strategicOrders, peakPressureReservations;
+            public int measuredFrames, actualPacingTicks, actualSoundTicks, supplyDescentFrames, fixtureHealthRestores;
+            public double sampleSeconds, directorCpuMsPerFrame, soundCpuMsPerFrame, soundPublishGcTotalBytes;
+            public Distribution frameMs, mainThreadMs, gcBytesPerFrame, directorTickMs, soundTickMs, publishTickMs;
+            public List<Case> cases = new List<Case>();
+        }
+
+        static AarisTacticalSystemsAcceptanceQA()
+        {
+            EditorApplication.update += Tick;
+            Application.logMessageReceived += Log;
+        }
+
+        public static void Run()
+        {
+            Require(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode &&
+                !EditorApplication.isCompiling, "DEDICATED_IDLE_BATCH_EDITOR_REQUIRED");
+            Require(Application.unityVersion == "6000.3.26f1", "EXACT_UNITY_VERSION_REQUIRED");
+            string requested = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_DIR");
+            folder = Path.GetFullPath(string.IsNullOrWhiteSpace(requested) ? "/tmp/aaris-tactical-systems-qa" : requested);
+            Require(folder.StartsWith("/tmp/", StringComparison.Ordinal), "OUTPUT_MUST_REMAIN_UNDER_TMP");
+            Directory.CreateDirectory(folder);
+            SessionState.SetString(Key + ".folder", folder);
+            SessionState.SetBool(Key + ".start", true);
+            SessionState.SetBool(Key + ".running", false);
+            SessionState.SetBool(Key + ".finish", false);
+            SessionState.SetInt(Key + ".exit", 1);
+            SessionState.SetFloat(Key + ".deadline", (float)EditorApplication.timeSinceStartup + 1000f);
+        }
+
+        private static void Require(bool pass, string reason)
+        {
+            if (!pass) throw new InvalidOperationException(reason);
+        }
+
+        private static object Read(object target, string member)
+        {
+            Type type = target as Type ?? target.GetType();
+            var field = type.GetField(member, Members);
+            if (field != null) return field.GetValue(target is Type ? null : target);
+            var property = type.GetProperty(member, Members);
+            if (property != null) return property.GetValue(target is Type ? null : target);
+            throw new MissingMemberException(type.FullName, member);
+        }
+
+        private static void Set(object target, string member, object value)
+        {
+            var field = target.GetType().GetField(member, Members);
+            Require(field != null, "FIXTURE_FIELD_MISSING_" + member);
+            field.SetValue(target, value);
+        }
+
+        private static object Call(object target, string method, params object[] args)
+        {
+            Type type = target as Type ?? target.GetType();
+            var member = type.GetMethod(method, Members);
+            Require(member != null, "FIXTURE_METHOD_MISSING_" + method);
+            return member.Invoke(target is Type ? null : target, args);
+        }
+
+        private static void Check(bool pass, string name, string detail = "")
+        {
+            report.cases.Add(new Case { name = name, passed = pass, detail = detail });
+            if (!pass) throw new InvalidOperationException(name + ": " + detail);
+        }
+
+        private static void Log(string message, string stack, LogType kind)
+        {
+            if (!active || finishing || (kind != LogType.Error && kind != LogType.Exception && kind != LogType.Assert)) return;
+            runtimeError = true;
+            if (report != null && string.IsNullOrEmpty(report.failure))
+            {
+                report.failure = kind + ": " + message;
+                report.failureStack = stack;
+            }
+        }
+
+        private static void Loaded(Scene scene, LoadSceneMode mode)
+        {
+            if (scene.path == AarisMatchLoading.WorldScenePath) worldLoads++;
+            if (scene.path == AarisMatchLoading.LaunchScenePath) launchLoads++;
+        }
+
+        private static void Unloaded(Scene scene)
+        {
+            if (scene.path == AarisMatchLoading.WorldScenePath) worldUnloads++;
+        }
+
+        private static void Tick()
+        {
+            if (SessionState.GetBool(Key + ".finish", false))
+            {
+                if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+                SessionState.SetBool(Key + ".finish", false);
+                SessionState.SetBool(Key + ".running", false);
+                EditorApplication.Exit(SessionState.GetInt(Key + ".exit", 1));
+                return;
+            }
+            if (SessionState.GetBool(Key + ".start", false))
+            {
+                if (EditorApplication.isCompiling || EditorApplication.isUpdating || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                SessionState.SetBool(Key + ".start", false);
+                EditorSceneManager.OpenScene(AarisMatchLoading.WorldScenePath, OpenSceneMode.Single);
+                SessionState.SetBool(Key + ".running", true);
+                EditorApplication.isPlaying = true;
+                return;
+            }
+            if (!active)
+            {
+                if (!SessionState.GetBool(Key + ".running", false) || !EditorApplication.isPlaying) return;
+                BeginRuntime();
+            }
+            if (finishing || !EditorApplication.isPlaying || lastFrame == Time.frameCount) return;
+            lastFrame = Time.frameCount;
+            try
+            {
+                Require(EditorApplication.timeSinceStartup <= SessionState.GetFloat(Key + ".deadline", 0f), "ACCEPTANCE_DEADLINE");
+                Require(!runtimeError, report.failure ?? "RUNTIME_ERROR");
+                if (phase != progressPhase)
+                {
+                    progressPhase = phase;
+                    File.AppendAllText(Path.Combine(folder, "progress.txt"), DateTime.UtcNow.ToString("O") +
+                        " phase=" + PhaseNames[phase] + " match=" + report.matchesObserved + " cases=" + report.cases.Count + "\n");
+                }
+                // Automated endurance has no human evasion input. Keep its
+                // observer alive through the ordinary healing API and expose
+                // the count; whole-scene timing still includes those callbacks.
+                if ((phase >= 6 && phase <= 12 || phase == 15) && health != null && !health.IsDead &&
+                    health.CurrentHealth < health.MaximumHealth * .70f)
+                {
+                    health.RestoreHealth(health.MaximumHealth);
+                    report.fixtureHealthRestores++;
+                }
+                switch (phase)
+                {
+                    case 0: AwaitWorld(); break;
+                    case 1: Freefall(); break;
+                    case 2: Canopy(); break;
+                    case 3: Touchdown(); break;
+                    case 4: GroundFeatures(); break;
+                    case 5: ExpireSounds(); break;
+                    case 6: AwaitPopulation(); break;
+                    case 7: Warmup(); break;
+                    case 8: Sample(); break;
+                    case 9: SupplyFlight(); break;
+                    case 10: SupplyLootAndMovement(); break;
+                    case 11: Movement(); break;
+                    case 12: TacticalActions(); break;
+                    case 13: ResultScreen(); break;
+                    case 14: AwaitReload(); break;
+                    case 15: RivalSupplyArrival(); break;
+                    default: throw new InvalidOperationException("UNKNOWN_TEST_PHASE");
+                }
+            }
+            catch (Exception error)
+            {
+                Exception cause = error.GetBaseException();
+                report.failureStack = cause.ToString();
+                Finish(false, cause.GetType().Name + ": " + cause.Message);
+            }
+        }
+
+        private static void BeginRuntime()
+        {
+            active = true;
+            finishing = runtimeError = false;
+            folder = SessionState.GetString(Key + ".folder", "");
+            Require(folder.StartsWith("/tmp/", StringComparison.Ordinal), "MISSING_OUTPUT_PATH");
+            report = new Evidence { unity = Application.unityVersion, actualPlayMode = Application.isPlaying,
+                sourceCommit = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_COMMIT") ?? "unrecorded",
+                utcStarted = DateTime.UtcNow.ToString("O"), environment = SystemInfo.operatingSystem,
+                graphicsDevice = SystemInfo.graphicsDeviceName, graphicsAPI = SystemInfo.graphicsDeviceType.ToString() };
+            float requested;
+            sampleSeconds = float.TryParse(Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_SAMPLE_SECONDS"),
+                NumberStyles.Float, CultureInfo.InvariantCulture, out requested) ? Mathf.Clamp(requested, 15f, 120f) : 45f;
+            priorTimeScale = Time.timeScale;
+            priorFixedDelta = Time.fixedDeltaTime;
+            Time.timeScale = 1f;
+            worldLoads = 1;
+            launchLoads = worldUnloads = 0;
+            SceneManager.sceneLoaded += Loaded;
+            SceneManager.sceneUnloaded += Unloaded;
+            phase = 0;
+            progressPhase = -1;
+            phaseStarted = Time.unscaledTime;
+        }
+
+        private static void AwaitWorld()
+        {
+            if (SceneManager.GetActiveScene().path != AarisMatchLoading.WorldScenePath || Time.frameCount < 8) return;
+            motor = Object.FindFirstObjectByType<AarisThirdPersonPlayer>();
+            director = Object.FindFirstObjectByType<AarisOfflineBRDirector>();
+            if (motor == null || director == null || motor.AimCamera == null) return;
+            drop = motor.GetComponent<AarisOfflineDrop>();
+            health = motor.GetComponent<AarisOfflineHealth>();
+            tactical = motor.GetComponent<AarisOfflineTacticalHUD>();
+            awareness = motor.GetComponent<AarisTacticalAwareness>();
+            trajectory = motor.GetComponent<AarisGrenadeTrajectory>();
+            gloo = motor.GetComponent<AarisOfflineGlooWall>();
+            inventory = motor.GetComponent<AarisWeaponInventory>();
+            battle = motor.GetComponent<AarisBattleActions>();
+            matchEnd = motor.GetComponent<AarisOfflineMatchEnd>();
+            capsule = motor.GetComponent<CharacterController>();
+            supply = director.SupplyDrop;
+            if (drop == null || health == null || tactical == null || awareness == null || trajectory == null ||
+                gloo == null || inventory == null || battle == null || matchEnd == null || capsule == null || supply == null ||
+                !(bool)Read(tactical, "initialized") || !(bool)Read(drop, "planeReady"))
+            {
+                Require(Time.unscaledTime - phaseStarted < 80f, "WORLD_COMPONENT_BOOT_TIMEOUT");
+                return;
+            }
+            report.matchesObserved++;
+            Check(Object.FindObjectsByType<AarisOfflineBRDirector>(FindObjectsSortMode.None).Length == 1 &&
+                Object.FindObjectsByType<AarisTacticalAwareness>(FindObjectsSortMode.None).Length == 1 &&
+                Object.FindObjectsByType<AarisTacticalAirdrop>(FindObjectsSortMode.None).Length == 1,
+                "One director, awareness HUD and supply event in match " + report.matchesObserved);
+            Check(AarisTacticalAwareness.LiveSoundCount == 0 && AarisTacticalAwareness.PlayerEliminations == 0 &&
+                AarisTacticalAwareness.ActiveDamageArcs == 0 && !trajectory.Visible && !gloo.Aiming &&
+                supply.DropRevision == 0 && supply.Phase == AarisTacticalAirdrop.AirdropPhase.Waiting,
+                "Fresh match transient buffers and event state " + report.matchesObserved);
+            Check(Time.timeScale > 0f && !AudioListener.pause && !matchEnd.IsFinished,
+                "Restart restores simulation and audio " + report.matchesObserved);
+            if (report.completedRestarts > 0)
+            {
+                Check(motor.gameObject.GetInstanceID() != playerIdBeforeRestart &&
+                    director.GetInstanceID() != directorIdBeforeRestart, "New scene owns new player/director instances");
+                for (int i = 0; i < retiredObjects.Length; i++)
+                    Check(retiredObjects[i] == null, "Previous match object released " + i);
+            }
+            naturalGroundPosition = (Vector3)Read(drop, "preFlightGroundPosition");
+            drop.OnAction();
+            Check(drop.IsFreefall, "Real plane action enters freefall " + report.matchesObserved);
+            previousDropHeight = motor.transform.position.y;
+            phaseStarted = Time.time;
+            phase = 1;
+        }
+
+        private static void Freefall()
+        {
+            if (Time.time - phaseStarted < .55f) return;
+            Check(motor.transform.position.y < previousDropHeight - .2f, "Freefall advances through native movement frames");
+            drop.OnAction();
+            Check(drop.IsUnderCanopy, "Parachute action accepted after real airborne interval");
+            phaseStarted = Time.time;
+            phase = 2;
+        }
+
+        private static void Canopy()
+        {
+            if (drop.Phase != AarisOfflineDrop.DropPhase.Gliding)
+            {
+                Require(Time.time - phaseStarted < 5f, "PARACHUTE_OPENING_TIMEOUT");
+                return;
+            }
+            Check(drop.IsUnderCanopy && !motor.enabled, "Opening blends into gliding while aerial controller owns movement");
+            // A temporary native support below the current canopy exercises
+            // the real touchdown path quickly; no authored terrain is changed.
+            landingSupport = new GameObject("QA temporary canopy touchdown support", typeof(BoxCollider));
+            landingSupport.transform.position = motor.transform.position + Vector3.down * 4f;
+            landingSupport.GetComponent<BoxCollider>().size = new Vector3(80f, .5f, 80f);
+            Physics.SyncTransforms();
+            phaseStarted = Time.time;
+            phase = 3;
+        }
+
+        private static void Touchdown()
+        {
+            if (!drop.HasLanded)
+            {
+                Require(Time.time - phaseStarted < 8f, "NATIVE_TOUCHDOWN_TIMEOUT");
+                return;
+            }
+            Check(motor.enabled && capsule.enabled && capsule.stepOffset > 0f,
+                "Actual capsule touchdown restores ground controls and step offset");
+            landingSupport.SetActive(false);
+            Object.Destroy(landingSupport);
+            landingSupport = null;
+            PlacePlayer(naturalGroundPosition + Vector3.up * .1f);
+            if (report.matchesObserved >= 3)
+            {
+                Check(report.completedRestarts == 2 && launchLoads >= 2 && worldLoads >= 3 && worldUnloads >= 2,
+                    "Three production matches via two result-button launcher/world reloads");
+                Finish(true, "");
+                return;
+            }
+            phaseStarted = Time.time;
+            phase = report.matchesObserved == 1 ? 4 : 13;
+        }
+
+        private static void PlacePlayer(Vector3 position)
+        {
+            capsule.enabled = false;
+            motor.transform.SetPositionAndRotation(position, Quaternion.identity);
+            capsule.enabled = true;
+            Set(motor, "horizontalVelocity", Vector3.zero);
+            Set(motor, "verticalVelocity", -1f);
+            Set(motor, "yaw", 0f);
+            Set(motor, "pitch", 12f);
+            motor.CancelAutoSprint();
+            motor.SetEditorLocomotionQAInput(Vector2.zero);
+            motor.ResetCameraAfterVehicle();
+            Physics.SyncTransforms();
+        }
+
+        private static void ObserveNotice(AarisOfflineHealth receiver, AarisDamageNotice notice)
+        {
+            if (receiver != health) return;
+            lastNotice = notice;
+            noticeCount++;
+        }
+
+        private static void ResultScreen()
+        {
+            if (!matchEnd.IsFinished)
+            {
+                AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire,
+                    motor.transform.position + Vector3.right * 10f, -4242);
+                tactical.SetGrenadeAim(true);
+                trajectory.RefreshPreview();
+                gloo.BeginAim();
+                health.ApplyExplosionDamage(1f, motor.gameObject, motor.transform.position + Vector3.back * 5f);
+                AarisTacticalAwareness.NotifyElimination(motor.gameObject, damageActor != null ? damageActor : director.gameObject, true);
+                if (supply.Prepared && supply.Phase != AarisTacticalAirdrop.AirdropPhase.Flyover &&
+                    supply.Phase != AarisTacticalAirdrop.AirdropPhase.Descending)
+                    supply.TryScheduleDrop((float)Read(supply, "nextDropElapsed"));
+                retiredObjects[0] = motor; retiredObjects[1] = director; retiredObjects[2] = awareness;
+                retiredObjects[3] = trajectory; retiredObjects[4] = supply; retiredObjects[5] = gloo;
+                retiredObjects[6] = tactical; retiredObjects[7] = matchEnd;
+                playerIdBeforeRestart = motor.gameObject.GetInstanceID();
+                directorIdBeforeRestart = director.GetInstanceID();
+                if (report.matchesObserved == 1) matchEnd.WinMatch();
+                else health.ApplyDamage(10000f, null);
+                Check(matchEnd.IsFinished && Time.timeScale == 0f, report.matchesObserved == 1 ?
+                    "Victory screen owns paused match input" : "Elimination screen owns paused match input");
+                phaseStarted = Time.unscaledTime;
+                return;
+            }
+            if (Time.unscaledTime - phaseStarted < .25f) return;
+            var button = (Button)Read(matchEnd, "restartButton");
+            Check(button != null && button.gameObject.activeInHierarchy && button.interactable,
+                "Production result exposes an enabled Play Again button");
+            if (noticesBound) { health.DamageReceived -= ObserveNotice; noticesBound = false; }
+            button.onClick.Invoke();
+            Check(!button.interactable, "Restart button accepts once and disables duplicate requests");
+            phaseStarted = Time.unscaledTime;
+            phase = 14;
+        }
+
+        private static void AwaitReload()
+        {
+            Require(Time.unscaledTime - phaseStarted < 120f, "PRODUCTION_MATCH_RELOAD_TIMEOUT");
+            if (retiredObjects[0] != null || SceneManager.GetActiveScene().path != AarisMatchLoading.WorldScenePath) return;
+            report.completedRestarts++;
+            phaseStarted = Time.unscaledTime;
+            phase = 0;
+        }
+
+        private static Distribution Summarize(double[] source, int count)
+        {
+            Require(count > 0, "NO_MEASURED_SAMPLES");
+            var sorted = new double[count];
+            Array.Copy(source, sorted, count);
+            Array.Sort(sorted);
+            double total = 0d;
+            for (int i = 0; i < count; i++) { Require(!double.IsNaN(sorted[i]) && !double.IsInfinity(sorted[i]) && sorted[i] >= 0d, "INVALID_PROFILE_SAMPLE"); total += sorted[i]; }
+            return new Distribution { samples = count, mean = total / count,
+                p95 = sorted[Mathf.Clamp(Mathf.CeilToInt(count * .95f) - 1, 0, count - 1)],
+                p99 = sorted[Mathf.Clamp(Mathf.CeilToInt(count * .99f) - 1, 0, count - 1)], maximum = sorted[count - 1] };
+        }
+
+        private static Distribution SummarizeRecorder(ProfilerRecorder recorder, out double total)
+        {
+            int count = recorder.Count;
+            Require(count > 0 && !recorder.WrappedAround, "MISSING_OR_OVERWRITTEN_MARKER_SAMPLES");
+            var values = new double[count];
+            total = 0d;
+            for (int i = 0; i < count; i++) { values[i] = recorder.GetSample(i).Value / 1000000d; total += values[i]; }
+            return Summarize(values, count);
+        }
+
+        private static void WriteSamples()
+        {
+            using (var writer = new StreamWriter(Path.Combine(folder, "frame-samples.csv")))
+            {
+                writer.WriteLine("sample,frame_ms,main_thread_ms,gc_bytes");
+                for (int i = 0; i < frameCount; i++)
+                    writer.WriteLine(i.ToString(CultureInfo.InvariantCulture) + "," +
+                        frameSamples[i].ToString("R", CultureInfo.InvariantCulture) + "," +
+                        mainSamples[i].ToString("R", CultureInfo.InvariantCulture) + "," +
+                        gcSamples[i].ToString("R", CultureInfo.InvariantCulture));
+            }
+            using (var writer = new StreamWriter(Path.Combine(folder, "marker-samples.csv")))
+            {
+                writer.WriteLine("marker,sample,milliseconds");
+                WriteMarker(writer, "Aaris.MatchDirector.Pacing", directorRecorder);
+                WriteMarker(writer, "Aaris.TacticalHUD.Tick", soundRecorder);
+                WriteMarker(writer, "Aaris.TacticalSound.Publish", publishRecorder);
+            }
+        }
+
+        private static void WriteMarker(StreamWriter writer, string name, ProfilerRecorder recorder)
+        {
+            for (int i = 0; i < recorder.Count; i++)
+                writer.WriteLine(name + "," + i.ToString(CultureInfo.InvariantCulture) + "," +
+                    (recorder.GetSample(i).Value / 1000000d).ToString("R", CultureInfo.InvariantCulture));
+        }
+
+        private static void DisposeRecorders()
+        {
+            if (mainRecorder.Valid) mainRecorder.Dispose();
+            if (gcRecorder.Valid) gcRecorder.Dispose();
+            if (directorRecorder.Valid) directorRecorder.Dispose();
+            if (soundRecorder.Valid) soundRecorder.Dispose();
+            if (publishRecorder.Valid) publishRecorder.Dispose();
+        }
+
+        private static void Finish(bool success, string failure)
+        {
+            if (finishing) return;
+            finishing = true;
+            DisposeRecorders();
+            SceneManager.sceneLoaded -= Loaded;
+            SceneManager.sceneUnloaded -= Unloaded;
+            if (noticesBound && health != null) health.DamageReceived -= ObserveNotice;
+            noticesBound = false;
+            if (motor != null) motor.ClearEditorLocomotionQAInput();
+            Time.timeScale = priorTimeScale;
+            Time.fixedDeltaTime = priorFixedDelta;
+            report.result = success ? "PASS" : "FAIL";
+            report.failure = failure;
+            report.utcFinished = DateTime.UtcNow.ToString("O");
+            report.worldLoads = worldLoads; report.launchLoads = launchLoads; report.worldUnloads = worldUnloads;
+            File.AppendAllText(Path.Combine(folder, "progress.txt"), DateTime.UtcNow.ToString("O") +
+                " result=" + report.result + " failure=" + failure + "\n");
+            File.WriteAllText(Path.Combine(folder, "acceptance-evidence.json"), JsonUtility.ToJson(report, true));
+            using (var writer = new StreamWriter(Path.Combine(folder, "report.txt")))
+            {
+                writer.WriteLine("UNITY=" + report.unity);
+                writer.WriteLine("REAL_PLAY_MODE=true");
+                foreach (var item in report.cases) writer.WriteLine((item.passed ? "PASS " : "FAIL ") + item.name + " " + item.detail);
+                writer.WriteLine("MATCHES=" + report.matchesObserved + " RESTARTS=" + report.completedRestarts);
+                if (!string.IsNullOrEmpty(failure)) writer.WriteLine("FAIL " + failure);
+                writer.WriteLine("RESULT=" + report.result);
+            }
+            Debug.Log("AARIS_TACTICAL_SYSTEMS_ACCEPTANCE_" + report.result + " cases=" + report.cases.Count + " " + failure);
+            SessionState.SetInt(Key + ".exit", success ? 0 : 1);
+            SessionState.SetBool(Key + ".finish", true);
+            EditorApplication.isPlaying = false;
+        }
+    }
+}
+#endif

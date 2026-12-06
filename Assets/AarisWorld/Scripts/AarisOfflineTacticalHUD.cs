@@ -38,6 +38,9 @@ namespace Aaris.MapReview
             public bool taken;
             public int rounds = 24;
             public AarisSupplyKind kind;
+            public int compoundCandidate = -1;
+            public bool premiumArmor;
+            public Vector2 compoundOffset;
             public float retry;
         }
         private readonly List<MedicalSite> medicalSites = new List<MedicalSite>(80);
@@ -86,6 +89,12 @@ namespace Aaris.MapReview
         private AarisOfflineGlooWall gloo;
         private AarisGlooTouchButton wallTouch;
         private AarisFragTouchPreview fragTouch;
+        private AarisGrenadeTrajectory grenadeTrajectory;
+        private bool grenadeAimRequested;
+        private AarisWeaponLootWorld compoundLootWorld;
+        private bool compoundSuppliesLoaded;
+        public int GuaranteedCompoundCount { get; private set; }
+        public bool GrenadeAiming => grenadeAimRequested;
         private AarisOfflineDrop drop;
         private AarisVehicleSession vehicle;
         private Canvas canvas;
@@ -113,7 +122,7 @@ namespace Aaris.MapReview
             if (!initialized) return false;
             if (!healing)
             {
-                if (fragTouch != null && fragTouch.Held && fragGrenades > 0 &&
+                if (grenadeAimRequested && fragGrenades > 0 &&
                     Time.time >= nextThrow && motor != null && motor.AimCamera != null)
                     kind = AarisSupplyKind.FragPickup;
                 else if (gloo != null && gloo.Aiming)
@@ -159,11 +168,15 @@ namespace Aaris.MapReview
                 player.gameObject.AddComponent<AarisOfflineGlooWall>();
             if (player.GetComponent<AarisOfflineTacticalHUD>() == null)
                 player.gameObject.AddComponent<AarisOfflineTacticalHUD>();
+            AarisTacticalAwareness.EnsureForPlayer(player);
         }
 
         private void Start()
         {
             motor = GetComponent<AarisThirdPersonPlayer>();
+            compoundLootWorld = FindFirstObjectByType<AarisWeaponLootWorld>();
+            grenadeTrajectory = GetComponent<AarisGrenadeTrajectory>();
+            if (grenadeTrajectory == null) grenadeTrajectory = gameObject.AddComponent<AarisGrenadeTrajectory>();
             gloo = GetComponent<AarisOfflineGlooWall>();
             if (gloo != null) gloo.BindTacticalHud(this);
             inventory = GetComponent<AarisWeaponInventory>();
@@ -261,7 +274,8 @@ namespace Aaris.MapReview
                 if (fragTouch != null) fragTouch.Clear();
                 return;
             }
-            if (Input.GetKeyDown(KeyCode.Q)) ThrowFrag();
+            if (Input.GetKeyDown(KeyCode.Q)) SetGrenadeAim(true);
+            if (Input.GetKeyUp(KeyCode.Q)) CommitGrenadeAim();
             if (Input.GetKeyDown(KeyCode.M)) StartHealing();
             // Weapon keyboard actions execute at order 310, after this HUD.
             // Resolve the channel in LateUpdate so the expiry frame observes
@@ -317,6 +331,71 @@ namespace Aaris.MapReview
             return true;
         }
 
+        public void SetGrenadeAim(bool held)
+        {
+            if (held && (!AcceptsTacticalInput || fragGrenades <= 0 || Time.time < nextThrow)) return;
+            grenadeAimRequested = held;
+            if (held)
+            {
+                if (gloo != null) gloo.CancelAim();
+                if (inventory != null) inventory.InterruptForTacticalAction();
+                if (grenadeTrajectory != null) grenadeTrajectory.RefreshPreview();
+            }
+            else if (grenadeTrajectory != null) grenadeTrajectory.ResetForNewMatch();
+        }
+
+        // Only an accepted, uncancelled press owns a release. Fire, weapon swap,
+        // gloo, focus loss and pointer exit revoke this latch immediately.
+        internal void CommitGrenadeAim()
+        {
+            if (!grenadeAimRequested) return;
+            ThrowFrag();
+            SetGrenadeAim(false);
+        }
+
+        internal bool TryGetGrenadePreview(out Vector3 hand, out Vector3 origin, out Vector3 velocity)
+        {
+            hand = origin = velocity = Vector3.zero;
+            if (!AcceptsTacticalInput || fragGrenades <= 0 || Time.time < nextThrow ||
+                motor.AimCamera == null || (drop != null && !drop.HasLanded) ||
+                (vehicle != null && vehicle.IsDriving)) return false;
+            Vector3 forward = motor.AimCamera.transform.forward.normalized;
+            Vector3 flat = Vector3.ProjectOnPlane(forward, Vector3.up).normalized;
+            if (flat.sqrMagnitude < .1f) flat = transform.forward;
+            Bounds bounds = medicalController != null && medicalController.enabled
+                ? medicalController.bounds
+                : new Bounds(transform.position + Vector3.up, new Vector3(.6f, 2f, .6f));
+            hand = new Vector3(bounds.center.x, bounds.min.y + bounds.size.y * .70f, bounds.center.z);
+            origin = hand + flat * .85f;
+            velocity = forward * 16f + Vector3.up * 6f;
+            return true;
+        }
+
+        internal void CancelForWeaponAction()
+        {
+            CancelHealingForAction();
+            SetGrenadeAim(false);
+            if (fragTouch != null) fragTouch.Clear();
+            if (gloo != null) gloo.CancelAim();
+        }
+
+        internal void PrepareGlooAim()
+        {
+            SetGrenadeAim(false);
+            if (fragTouch != null) fragTouch.Clear();
+            CancelHealingForAction();
+            if (inventory != null) inventory.InterruptForTacticalAction();
+        }
+
+        public void ResetForNewMatch()
+        {
+            CancelTacticalInput();
+            grenadeAimRequested = false;
+            nextThrow = 0f;
+            if (grenadeTrajectory != null) grenadeTrajectory.ResetForNewMatch();
+            if (gloo != null) gloo.ResetForNewMatch();
+        }
+
         public void ThrowFrag()
         {
             if (!AcceptsTacticalInput || fragGrenades <= 0 || motor.AimCamera == null ||
@@ -334,7 +413,10 @@ namespace Aaris.MapReview
             // A blocked release must never teleport the grenade beyond a wall.
             if (!TryGetGrenadeRelease(flat, out Vector3 origin)) return;
             Vector3 velocity = forward * 16f + Vector3.up * 6f;
+            if (inventory != null) inventory.InterruptForTacticalAction();
+            if (gloo != null) gloo.CancelAim();
             AarisOfflineFragGrenade.Throw(origin, velocity, gameObject);
+            SetGrenadeAim(false);
             // A stationary player could previously channel a medkit while
             // throwing a grenade: throwing is combat and cancels that channel.
             // Only cancel after a valid throw; cooldown/empty-ammo taps must
@@ -416,21 +498,20 @@ namespace Aaris.MapReview
                 out GameObject grenadeButton);
             var button = grenadeButton.AddComponent<Button>();
             button.targetGraphic = grenadeButton.GetComponent<Image>();
-            button.onClick.AddListener(ThrowFrag);
             fragTouch = grenadeButton.AddComponent<AarisFragTouchPreview>();
             fragTouch.Bind(button);
-            // Canvas sortingOrder 200 would otherwise intercept HUD Fire (180).
-            // Separate Medkit horizontally from Fire/Gloo across all phone
-            // aspect ratios, including compact and letterboxed Game Views.
-            medicalText = CreateAction("Medkit", new Vector2(1f, 0.85f),
-                new Vector2(-445f, 0f), new Color(0.8f, 0.96f, 0.78f),
+            fragTouch.BindOwner(this);
+            // Keep the top-center compass clear and place healing below health,
+            // outside both the left movement stick and right fire/gloo cluster.
+            medicalText = CreateAction("Medkit", new Vector2(0f, 1f),
+                new Vector2(282f, -195f), new Color(0.8f, 0.96f, 0.78f),
                 out GameObject medButton);
             var healButton = medButton.AddComponent<Button>();
             healButton.targetGraphic = medButton.GetComponent<Image>();
             healButton.onClick.AddListener(StartHealing);
             // Keep status outside the central 2x/4x aiming ring, below health.
             helmetText = CreateAction("Helmet durability", new Vector2(0f, 1f),
-                new Vector2(64f, -164f), new Color(0.80f, 0.87f, 0.95f, 1f),
+                new Vector2(64f, -188f), new Color(0.80f, 0.87f, 0.95f, 1f),
                 out GameObject helmetIndicator);
             // Status-only indicator must not intercept right-thumb aiming.
             helmetIndicator.GetComponent<Image>().raycastTarget = false;
@@ -478,6 +559,48 @@ namespace Aaris.MapReview
             safe.anchorMin = new Vector2(area.xMin / Screen.width, area.yMin / Screen.height);
             safe.anchorMax = new Vector2(area.xMax / Screen.width, area.yMax / Screen.height);
             safe.offsetMin = safe.offsetMax = Vector2.zero;
+        }
+
+        private bool LoadCompoundSupplies()
+        {
+            if (compoundSuppliesLoaded) return true;
+            if (compoundLootWorld == null) compoundLootWorld = FindFirstObjectByType<AarisWeaponLootWorld>();
+            AarisCompoundLootPlan plan = compoundLootWorld != null ? compoundLootWorld.CompoundPlan : null;
+            if (plan == null)
+            {
+                // Await a pending weapon import, but keep existing outdoor
+                // medical supplies available if that import definitively fails.
+                if (compoundLootWorld != null && !compoundLootWorld.CompoundPlanUnavailable) return false;
+                compoundSuppliesLoaded = true;
+                return true;
+            }
+            for (int i = 0; i < plan.HomeCount; i++)
+            {
+                AarisCompoundLootPlan.Home home = plan.GetHome(i);
+                if (home.SecondIndex >= 0)
+                    medicalSites.Add(new MedicalSite { position = home.Center,
+                        kind = AarisSupplyKind.Ammo, compoundCandidate = home.SecondIndex,
+                        rounds = home.IsPremium ? 48 : 30 });
+                if (home.ThirdIndex >= 0)
+                    medicalSites.Add(new MedicalSite { position = home.Center,
+                        kind = AarisSupplyKind.Medkit, compoundCandidate = home.ThirdIndex });
+                if (home.IsPremium)
+                    medicalSites.Add(new MedicalSite { position = home.Center,
+                        kind = (i & 1) == 0 ? AarisSupplyKind.VestKit : AarisSupplyKind.Helmet,
+                        compoundCandidate = home.FirstIndex, premiumArmor = true,
+                        compoundOffset = new Vector2(.70f, .55f) });
+            }
+            GuaranteedCompoundCount = plan.HomeCount;
+            compoundSuppliesLoaded = true;
+            return true;
+        }
+
+        private bool CanReceiveSite(MedicalSite site)
+        {
+            if (site.premiumArmor && medicalHealth != null)
+                return site.kind == AarisSupplyKind.Helmet
+                    ? medicalHealth.CanEquipSupplyHelmet : medicalHealth.CanEquipSupplyVest;
+            return CanReceiveSupply(site.kind);
         }
 
         private void LoadMedicalSites()
@@ -593,7 +716,7 @@ namespace Aaris.MapReview
             for (int i = 0; i < activeMedicalSites.Count; i++)
             {
                 MedicalSite site = activeMedicalSites[i];
-                if (site.visual == null || !CanReceiveSupply(site.kind)) continue;
+                if (site.visual == null || !CanReceiveSite(site)) continue;
                 Vector3 delta = site.visual.transform.position - feet;
                 float planar = delta.x * delta.x + delta.z * delta.z;
                 if (planar > 2.15f * 2.15f || Mathf.Abs(delta.y) >= 1.25f ||
@@ -613,6 +736,12 @@ namespace Aaris.MapReview
                 if (added == 0) return false;
                 site.rounds -= added;
                 if (site.rounds > 0) return true;
+            }
+            else if (site.premiumArmor && medicalHealth != null)
+            {
+                bool equipped = site.kind == AarisSupplyKind.Helmet
+                    ? medicalHealth.TryEquipSupplyHelmet() : medicalHealth.TryEquipSupplyVest();
+                if (!equipped) return false;
             }
             else if (!CollectSupply(site.kind)) return false;
             site.taken = true;
@@ -650,7 +779,7 @@ namespace Aaris.MapReview
                 (motor != null && (motor.HasLocomotionIntent || motor.IsInAir)) ||
                 (medicalBattle != null && (medicalBattle.FireHeld ||
                     Time.time < medicalBattle.LastPunchTime + AarisBattleActions.PunchVisualDuration)) ||
-                (gloo != null && gloo.Aiming) ||
+                grenadeAimRequested || (gloo != null && gloo.Aiming) ||
                 (inventory != null && (inventory.Aiming ||
                     (inventory.HasGun && inventory.Current.Reloading)));
         }
@@ -708,7 +837,7 @@ namespace Aaris.MapReview
             foreach (MedicalSite site in activeMedicalSites)
             {
                 if (site.visual == null || !site.visual.activeInHierarchy ||
-                    !CanReceiveSupply(site.kind)) continue;
+                    !CanReceiveSite(site)) continue;
                 Vector3 origin = site.visual.transform.position;
                 float distance = (origin - playerPosition).sqrMagnitude;
                 if (distance >= alternateDistance) continue;
@@ -796,6 +925,7 @@ namespace Aaris.MapReview
                 // fetch the document while its native load is in flight.
                 if (!AarisLootDocument.AndroidWarmupFinished) return;
 #endif
+                if (!LoadCompoundSupplies()) return;
                 medicalSitesLoaded = true;
                 LoadMedicalSites();
                 if (medicalSites.Count == 0) return;
@@ -833,12 +963,13 @@ namespace Aaris.MapReview
                         activeMedicalSites.RemoveAt(i);
                         continue;
                     }
-                    float dx = site.position.x - playerPosition.x;
-                    float dz = site.position.z - playerPosition.z;
+                    Vector3 liveSitePosition = site.visual.transform.position;
+                    float dx = liveSitePosition.x - playerPosition.x;
+                    float dz = liveSitePosition.z - playerPosition.z;
                     float distanceSq = dx * dx + dz * dz;
                     if (checkPickup && distanceSq <= 2.15f * 2.15f &&
                         Mathf.Abs(site.visual.transform.position.y - playerPosition.y) < 1.25f &&
-                        CanReceiveSupply(site.kind) && CanCollectMedical(site) && TransferSupply(i))
+                        CanReceiveSite(site) && CanCollectMedical(site) && TransferSupply(i))
                     {
                         if (!site.taken) i++;
                         continue;
@@ -994,10 +1125,19 @@ namespace Aaris.MapReview
                 medicalTerrains = Terrain.activeTerrains;
             if (medicalTerrains == null) return false;
             Vector3 p = site.position;
+            bool compoundSupply = site.compoundCandidate >= 0;
             float ground = float.NegativeInfinity;
             bool supported = false;
             Vector3 normal = Vector3.up;
-            for (int i = 0; i < medicalTerrains.Length; i++)
+            if (compoundSupply)
+            {
+                if (compoundLootWorld == null || !compoundLootWorld.TryResolveCompoundSupply(
+                    site.compoundCandidate, site.compoundOffset, out Vector3 floor, out normal)) return false;
+                p = floor;
+                ground = floor.y;
+                supported = true;
+            }
+            for (int i = 0; !compoundSupply && i < medicalTerrains.Length; i++)
             {
                 Terrain tile = medicalTerrains[i];
                 if (tile == null || tile.terrainData == null) continue;
@@ -1017,7 +1157,7 @@ namespace Aaris.MapReview
             Vector3 spot = new Vector3(p.x, ground, p.z) + normal * .008f;
             Quaternion rotation = Quaternion.FromToRotation(Vector3.up, normal);
             // Reject loot hidden under sealed houses, including high ceilings.
-            if (Physics.Raycast(spot + Vector3.up * 0.65f, Vector3.up,
+            if (!compoundSupply && Physics.Raycast(spot + Vector3.up * 0.65f, Vector3.up,
                 out RaycastHit overhead, 7f, Physics.DefaultRaycastLayers,
                 QueryTriggerInteraction.Ignore) &&
                 !(overhead.collider is TerrainCollider) && overhead.normal.y < -0.65f)
@@ -1096,6 +1236,7 @@ namespace Aaris.MapReview
 
         private void CancelTacticalInput()
         {
+            SetGrenadeAim(false);
             StopHealing();
             SetSupplyCue(null);
             if (wallTouch != null) wallTouch.CancelHold();
@@ -1120,6 +1261,7 @@ namespace Aaris.MapReview
                 if (visual.root != null) Destroy(visual.root);
             medicalVisualPool.Clear();
             if (canvas != null) Destroy(canvas.gameObject);
+            if (grenadeTrajectory != null) grenadeTrajectory.ResetForNewMatch();
         }
     }
 
@@ -1204,14 +1346,16 @@ namespace Aaris.MapReview
         private void OnApplicationFocus(bool focused) { if (!focused) CancelHold(); }
     }
 
-    // The existing Button owns the click. This component previews the prop
-    // while the same pointer is held, without taking over the release.
+    // One pointer owns preview and release. uGUI Button.onClick deliberately
+    // has no throw listener: it can remain click-eligible after an action cancel.
     internal sealed class AarisFragTouchPreview : MonoBehaviour,
         IPointerDownHandler, IPointerUpHandler, IPointerExitHandler, ICancelHandler
     {
         private const int NoPointer = int.MinValue;
         private int pointer = NoPointer;
         private Button button;
+        private AarisOfflineTacticalHUD owner;
+        internal void BindOwner(AarisOfflineTacticalHUD value) => owner = value;
 
         internal bool Held => pointer != NoPointer && button != null &&
             button.isActiveAndEnabled && button.IsInteractable();
@@ -1222,12 +1366,21 @@ namespace Aaris.MapReview
             if (pointer == NoPointer && data != null &&
                 data.button == PointerEventData.InputButton.Left &&
                 button != null && button.isActiveAndEnabled && button.IsInteractable())
-                pointer = data.pointerId;
+            {
+                if (owner != null) owner.SetGrenadeAim(true);
+                if (owner != null && owner.GrenadeAiming) pointer = data.pointerId;
+            }
         }
 
         public void OnPointerUp(PointerEventData data)
         {
-            if (data != null && pointer == data.pointerId) Clear();
+            if (data == null || pointer != data.pointerId) return;
+            bool commit = Held && owner != null && owner.GrenadeAiming &&
+                RectTransformUtility.RectangleContainsScreenPoint(
+                    (RectTransform)transform, data.position, data.pressEventCamera);
+            pointer = NoPointer;
+            if (commit) owner.CommitGrenadeAim();
+            else if (owner != null) owner.SetGrenadeAim(false);
         }
 
         public void OnPointerExit(PointerEventData data)
@@ -1246,7 +1399,11 @@ namespace Aaris.MapReview
         }
 
         public void OnCancel(BaseEventData data) => Clear();
-        internal void Clear() => pointer = NoPointer;
+        internal void Clear()
+        {
+            pointer = NoPointer;
+            if (owner != null) owner.SetGrenadeAim(false);
+        }
         private void OnDisable() => Clear();
     }
 }

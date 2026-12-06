@@ -966,6 +966,18 @@ namespace Aaris.MapReview
             reloading = false;
         }
 
+        // Only the completed reload transfers cartridges. Cancelling cannot
+        // refill the magazine, duplicate reserves or erase the shot cooldown.
+        public bool CancelReload()
+        {
+            RefreshReload();
+            if (!reloading) return false;
+            reloading = false;
+            reloadUntil = 0f;
+            BreakAutomaticCadence();
+            return true;
+        }
+
         public bool BeginReload()
         {
             RefreshReload();
@@ -1005,6 +1017,8 @@ namespace Aaris.MapReview
         public bool TryFire(Camera camera, GameObject owner)
         {
             RefreshReload();
+            if (spec != null && camera != null && owner != null && reloading && magazine > 0 &&
+                Time.time >= nextFire) CancelReload();
             if (spec == null || camera == null || owner == null || reloading ||
                 Time.time < nextFire) return false;
             if (magazine <= 0)

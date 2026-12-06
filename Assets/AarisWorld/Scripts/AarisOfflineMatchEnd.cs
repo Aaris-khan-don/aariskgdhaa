@@ -103,6 +103,7 @@ namespace Aaris.MapReview
             restartButton.onClick.AddListener(Restart);
             restartLabel = MakeText(action.transform, "PLAY AGAIN", 22);
             Fill(restartLabel.rectTransform);
+            overlay.AddComponent<AarisMatchResultPolish>().Initialize(winner, titleOverride == null);
         }
 
         private static void Fill(RectTransform rect)
@@ -143,7 +144,12 @@ namespace Aaris.MapReview
                     if (launch >= 0) nextScene = launch;
                 }
                 if (nextScene >= 0 && SceneManager.LoadSceneAsync(nextScene, LoadSceneMode.Single) != null)
+                {
+                    AarisTacticalAwareness.ResetForNewMatch();
+                    var tactical = GetComponent<AarisOfflineTacticalHUD>();
+                    if (tactical != null) tactical.ResetForNewMatch();
                     return;
+                }
             }
             catch (ArgumentException error)
             {

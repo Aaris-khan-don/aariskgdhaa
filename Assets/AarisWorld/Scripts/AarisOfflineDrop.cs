@@ -53,6 +53,7 @@ namespace Aaris.MapReview
         private Quaternion cachedPlayerRotation;
         private Quaternion planeHeadingRotation = Quaternion.identity;
         private float planeMotionPhase;
+        private float flightBaseFov, canopyOpenedAt = -10f;
         private float flightProgress, pathDuration, downwardSpeed, yaw, pitch, openingProgress, airborneSince;
         private readonly Plane[] aircraftFrustum = new Plane[6];
         private float nextAircraftVisibilityCheck;
@@ -127,6 +128,7 @@ namespace Aaris.MapReview
             for (int i = 0; i < initialPlayerRenderers.Length; i++)
                 previousRendererStates[i] = initialPlayerRenderers[i].enabled;
 
+            flightBaseFov = view.fieldOfView;
             controlsSuspended = true;
             combatWasEnabled = combat != null && combat.enabled;
             if (combat != null) { combat.SetFireHeld(false); combat.enabled = false; }
@@ -822,6 +824,7 @@ namespace Aaris.MapReview
             canopyRequested = false;
             phase = DropPhase.Opening;
             openingProgress = 0f;
+            canopyOpenedAt = Time.time;
             canopy = AarisOfflineDropVisuals.CreateElongatedCanopy(transform);
             SetCanopyOpeningScale(InitialCanopyScale);
             ApplyLegacyFallbackPose(true);
@@ -967,6 +970,21 @@ namespace Aaris.MapReview
                     + Vector3.up * (phase == DropPhase.Freefall ? 3.2f : 4.6f);
                 focus = transform.position + Vector3.up * 2.8f;
             }
+            // Speed reads through the lens; gameplay steering and the capsule
+            // stay independent. The short canopy impulse is critically bounded
+            // and applied before the existing wall/terrain camera sweeps.
+            float fallBlend = phase == DropPhase.Freefall
+                ? Mathf.InverseLerp(6f, freefallFastSink, Mathf.Abs(downwardSpeed)) : 0f;
+            float openingAge = Mathf.Max(0f, Time.time - canopyOpenedAt);
+            float openingKick = phase == DropPhase.Opening || phase == DropPhase.Gliding
+                ? Mathf.Sin(Mathf.Min(1f, openingAge / .55f) * Mathf.PI) *
+                    Mathf.Clamp01(1f - openingAge / .55f) : 0f;
+            pos += Vector3.up * (openingKick * .42f);
+            focus += Vector3.down * (openingKick * .14f);
+            float fovTarget = flightBaseFov + fallBlend * 9f - openingKick * 2.5f;
+            if (Mathf.Abs(view.fieldOfView - fovTarget) > .01f)
+                view.fieldOfView = Mathf.Lerp(view.fieldOfView, fovTarget,
+                    1f - Mathf.Exp(-6f * Time.deltaTime));
             // The aircraft flies hundreds of metres above the highest saved
             // terrain point; its own collider is excluded from this sweep.
             // Skip the two unnecessary per-frame physics casts in plane mode.
@@ -993,6 +1011,9 @@ namespace Aaris.MapReview
         private void RestoreFootControls()
         {
             controlsSuspended = false;
+            canopyOpenedAt = -10f;
+            // The foot motor resumes its own FOV authority at touchdown.
+            if (view != null && flightBaseFov > 0f) view.fieldOfView = flightBaseFov;
             if (hud != null)
             {
                 hud.gameObject.SetActive(false);
