@@ -8,9 +8,16 @@ identities for the reviewed runtime.
 The setup block below installs the commands and starts or resumes `CF`. In the
 Cloudflare approval, use the account for the Worker. Run `CD` when adding or
 switching the Codespace hosting account. `CD` opens GitHub approval and
-saves the confirmed Codespace. Use `CD --resume` later for the project setup
-on that machine. Use `MAIN OWNER/REPO [BRANCH]` when you want to change the
+saves the confirmed Codespace. Use `CD --resume` later to install the agent
+directly from GitHub, verify its Cloudflare terminal and continue project setup
+on that machine. It uses saved authorization without opening another GitHub or
+Cloudflare sign-in. Use `MAIN OWNER/REPO [BRANCH]` when you want to change the
 project selection.
+
+For an already saved hosting selection, `CD --terminal` connects only the
+Cloudflare terminal using the saved authorization. It never opens a GitHub
+sign-in flow. See [Terminal only](#terminal-only-with-the-saved-account) below
+before using an older installed release.
 
 The current runtime uses Worker **aaris-turbo-unity-game-aris**. The phone
 stores its state and releases under repository ID **1476186335** and
@@ -88,10 +95,12 @@ Worker source downloads can also fall back to the GitHub Contents API.
 | `MAIN [OWNER/REPO] [BRANCH]` | Verify or change the saved project GitHub repository and branch. |
 | `MAIN --status` | Show the saved project selection locally. |
 | `CD` | Open GitHub approval, then reuse or create a Codespace and save the hosting selection. Repeat to finish an unfinished selection. |
-| `CD --resume` | Continue an unfinished selection or start or resume the separate agent and project setup for the saved machine. |
+| `CD --resume` | Install the GitHub-hosted agent on the saved machine, verify the Cloudflare terminal, then continue project setup using saved authorization. |
+| `CD --terminal` | Connect the saved Codespace's Cloudflare terminal using existing authorization, then stop before project provisioning. |
+| `CD --terminal --detach-stale` | Explicitly permit a validated stale predecessor to be detached while preserving unknown job outcomes. |
 | `CD --status` | Show the saved hosting selection and any project setup status. |
 | `cd` | In interactive Bash, run the same Codespace operation as `CD`. |
-| `cd --status` / `cd --resume` | Interactive lowercase equivalents of the corresponding `CD` options. |
+| `cd --status` / `cd --resume` / `cd --terminal` | Interactive lowercase equivalents of the corresponding `CD` options. |
 | `cd path`, `cd ..`, `cd ~`, `cd -` | Normal Bash directory navigation. |
 
 The `cd` function is installed only in interactive Bash and is not exported.
@@ -100,10 +109,135 @@ when you want Bash's original no-argument home navigation.
 
 After a completed `CD`, another plain `CD` opens a fresh hosting-account
 approval. A paused selection keeps its verified account and any submitted
-create request. `CD --resume` handles agent and Unity/LFS setup separately.
+create request. `CD --resume` requires that saved authorization and never opens
+a new account sign-in. It connects the agent before Unity/LFS setup.
 The phone retains a started handover's original machine and source revision
 until its outcome can be reconciled. Detached Unity/LFS setup can keep
 running while `CF` saves a new broker or `CD` selects a hosting account.
+
+## GitHub-backed handover with CD --resume
+
+```bash
+CD --resume
+```
+
+The selected new Codespace receives the agent program directly from the reviewed
+canonical GitHub commit through the signed bootstrap workflow. The program and
+handover protocol are not transferred from the old Codespace. Each new host gets
+its own scoped grant. The controller verifies a real `pwd` command through
+Cloudflare, with output `/workspaces` and exit code zero, before continuing Git
+access, Unity, licensing and LFS setup. An unfinished project operation on the
+same host retains its original revision and provisioning journal after agent
+renewal.
+
+When an unreachable predecessor has blocked handover with expired claims,
+`CD --resume` uses the broker's independent detachment protocol. It does not need
+the old hosting account, old SSH access or proof from a suspended account. It
+requires an exact authenticated candidate, registry generation, stale heartbeat
+and expired-claim snapshot. It permanently fences that old generation, retains
+running jobs as `outcome_unknown`, and abandons unclaimed queued jobs without
+executing them. It never replays that work on the new host. Fresh claims, a live
+heartbeat, changed evidence or a same-machine running process still block the
+handover. Detachment does not prove the old process stopped.
+
+If a reply is lost, another `CD --resume` continues the exact saved transaction,
+detachment snapshot and probe ID. A pending candidate for an obsolete selection
+can be retired only after the broker verifies it was aborted before becoming
+active. No predecessor login is opened as a fallback. Valid saved access to the
+new host and canonical repository is still required; GitHub cannot install an
+agent in an account that is itself suspended or inaccessible.
+
+The first update uses the pinned installer in the release instructions.
+Subsequent `CD --resume` invocations follow `termux_release.json` automatically.
+
+## Terminal only with the saved account
+
+After installing the reviewed release that supports this option, run:
+
+```bash
+CD --terminal
+```
+
+The command reuses the exact saved Codespace and existing hosting and
+canonical-owner credentials. It performs the authenticated agent preparation,
+handover and connection publication, then returns before Git bridge setup,
+Unity installation, licensing or LFS hydration. It does not create a Codespace
+or start a browser login. Missing or expired authorization is reported as a
+specific prerequisite failure; it is never replaced with an interactive login.
+The saved private receipts and original operation identity survive retries.
+
+If the selected broker needs this terminal protocol, the command upgrades that
+same Worker with the phone's saved Cloudflare authorization. It preserves the
+Durable Object namespace, bindings, secrets and original deployment receipt.
+It never starts a Cloudflare account switch. A missing saved Cloudflare profile
+or expired permission is reported without opening login.
+
+A previously connected session is checked against the broker's current
+selection, generation, heartbeat and expiry. A stale or expiring session on
+the same host receives one new signed bootstrap transaction, while the old
+operation, credentials, pending command evidence and Unity setup journal remain
+intact. Retries resume that renewal. A stopped legacy Codespace must still pass
+the existing startup review; this command does not bypass that gate or claim
+that a suspended or inaccessible account can be restarted automatically.
+
+Both `CD --terminal` and `CD --resume` follow the reviewed
+`Tools/Codespaces/termux_release.json` channel. Earlier installed launchers
+recognize only `--resume`, so the first update must install the reviewed
+release before invoking `--terminal`. Use the pinned installer and its published
+SHA-256 from the release instructions. The installer preserves the phone's
+saved account profiles and receipts. Subsequent `CD --terminal` calls update
+through the same channel without starting an account switch.
+
+The agent's program, installer and startup hooks remain in the canonical
+GitHub repository. For a newly selected and already authorized Codespace,
+`CD --terminal` automatically installs its authenticated agent through the
+signed canonical bootstrap workflow. It obtains the program from GitHub;
+it does not copy the old Codespace's local installation or credentials.
+The minimal and full devcontainer startup hooks resume only an existing saved
+session. The full hook attempts terminal recovery before optional GUI startup,
+and a recovery failure leaves desktop startup available. A new machine or an
+expired session still requires the signed bootstrap command; the startup hook
+does not mint a grant or approve itself. Private tokens, terminal command
+output and screenshots must remain outside this public repository. A saved
+handover result establishes that the installation succeeded at that time;
+current control still requires a fresh heartbeat and a completed, exit-zero
+terminal command through Cloudflare.
+
+### Explicitly detach an unreachable predecessor
+
+Normal `CD --terminal` preserves the existing drain safeguards. An ordinary
+host change with no unfinished predecessor jobs does not need another flag.
+Normal full `CD --resume` already includes the authorized independent recovery
+described above. To connect only the terminal when an unreachable predecessor's
+expired jobs block handover, the explicit terminal-only recovery command is:
+
+```bash
+CD --terminal --detach-stale
+```
+
+This opt-in lets the authenticated broker inspect the exact old generation,
+the pending candidate, the saved claims and the heartbeat before retiring the
+stale connection. The broker refuses fresh/live claims or mismatched evidence.
+It permanently fences the detached generation against further dispatch,
+archives the original job records, records expired running work as
+`outcome_unknown`, and records unclaimed queued work as `abandoned_queued`.
+It does not mark either category completed or replay it on the new machine.
+
+Detaching is a control-plane decision. The old Codespace process may still be
+running or may have stopped without reporting its result; this command cannot
+prove which. Keep those unknown outcomes for inspection before repeating any
+related operation. The explicit flag is required in terminal-only mode; full
+`CD --resume` includes this recovery. If its response is lost, later retries
+reconcile the exact saved authorized
+intent, even when the flag is omitted; they do not submit a different snapshot.
+The option also retains terminal-only/no-login behavior, and
+`cd --terminal --detach-stale` is its interactive lowercase equivalent.
+
+If a different Codespace has been selected while an older candidate remains
+pending, the controller may retire that candidate only after the authenticated
+broker confirms a pre-commit abort and that the candidate never became active.
+It preserves the old journal and credentials. An active candidate, uncertain
+abort or pending detachment must be reconciled before continuing.
 
 ## Change the project repository
 
@@ -403,7 +537,7 @@ Runtime and game revisions are recorded separately:
 | Operation `project_sha` | Game revision of the repo and branch pinned by the operation. |
 | Provisioner's `--source-sha` / state `source_sha` | The game revision passed from `project_sha`, not the runtime release SHA. |
 
-Compatible `CD --resume` updates can advance the controller under the reviewed
+Compatible `CD --resume` and `CD --terminal` updates can advance the controller under the reviewed
 journal contract while preserving the original source and pinned game revision.
 Unsupported receipts require explicit migration review. CF retains its original
 Worker identity and uses only its separately reviewed compatibility paths.

@@ -3,9 +3,9 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(CDPATH= builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 command -v python3 >/dev/null || { printf '%s\n' 'Python missing: pkg install python'; exit 2; }
 
-# Only CD --resume follows the reviewed release channel. The installer already
-# takes the common switch lock, verifies canonical numeric IDs and atomically
-# publishes an immutable release. Never update CF or MAIN as a side effect.
+# Saved-machine CD --resume and CD --terminal follow the reviewed release channel.
+# The installer takes the common switch lock, verifies canonical numeric IDs
+# and atomically publishes an immutable release. Never update CF or MAIN as a side effect.
 refresh_cd_release() (
   umask 077
   local_root="$HOME/.local/share/aaris-termux/repos/1476186335"
@@ -41,7 +41,7 @@ PY
   if [[ "$(cat "$local_root/current/SOURCE_SHA")" == "$sha" ]]; then
     exit 0
   fi
-  echo 'CD resume: installing reviewed compatible controller update.'
+  echo 'CD: installing reviewed compatible controller update.'
   fetch "$sha" Tools/Codespaces/install_termux_commands.sh "$work/installer.sh" || exit 75
   printf '%s  %s\n' "$digest" "$work/installer.sh" | sha256sum -c --status || {
     echo 'CD release installer checksum mismatch; existing state preserved.'
@@ -50,7 +50,9 @@ PY
   bash -n "$work/installer.sh" || exit 4
   AARIS_INSTALL_BUNDLE_DIR='' AARIS_INSTALL_SHA="$sha" bash "$work/installer.sh" || exit $?
 )
-if [[ $# -eq 2 && "$1" == codespace && "$2" == --resume && -n "${PREFIX:-}" && -z "${PD_CONTAINER:-}" ]] &&
+if { [[ $# -eq 2 && "$1" == codespace && ( "$2" == --resume || "$2" == --terminal ) ]] ||
+     [[ $# -eq 3 && "$1" == codespace && "$2" == --terminal && "$3" == --detach-stale ]]; } &&
+   [[ -n "${PREFIX:-}" && -z "${PD_CONTAINER:-}" ]] &&
    command -v pkg >/dev/null &&
    [[ -f "$HOME/.local/share/aaris-termux/repos/1476186335/current/SOURCE_SHA" ]]; then
   refresh_cd_release || exit $?

@@ -2,6 +2,47 @@
 
 Repository: sundamunda299-rok/Unity-Game-Aris. Branch: main. Repository ID: 1476186335. Owner ID: 362433507. The repository is public. Keep credentials, Unity license files, Hub state, and private content off GitHub.
 
+## Repository-backed terminal setup — 2026-12-07
+
+The owner requires `CD --resume` to install the handover agent directly from
+this GitHub repository onto the saved new Codespace, verify a completed
+Cloudflare `pwd` command, and then continue the existing project setup. A
+suspended predecessor account must not be required to supply source, credentials,
+SSH or a GitHub login. Reuse saved authorization without opening a new GitHub or
+Cloudflare sign-in. `CD --terminal` (also `cd --terminal`) uses the same connection
+path and stops before Unity/LFS/project provisioning. The reviewed agent,
+installer, startup hooks and handover protocol live here. Each new authorized
+host receives its own scoped generation through canonical Actions OIDC. Startup
+hooks resume saved sessions; they cannot authorize a fresh session themselves.
+
+For `CD --resume`, the owner authorizes independent cross-host takeover when
+the broker proves the predecessor heartbeat stale and all claimed jobs expired.
+Terminal-only recovery also exposes `CD --terminal --detach-stale`. This is a
+different operation from proving that the old process stopped or completed.
+The broker must verify the exact candidate/registry/generation/pause and whole
+queue snapshot, persist retirement and original job evidence, and permanently
+fence the old generation. Claimed work becomes `outcome_unknown`; queued work
+is abandoned without execution. Never replay either on the new machine, erase
+the original evidence, or report those jobs as successful. An authenticated
+late result is separate reconciliation. Fresh/live claims and same-machine
+renewals retain their drain requirement. Never use detachment to evade that
+requirement or infer that unconfirmed work succeeded.
+
+Keep the same saved detach intent and probe ID after an uncertain response.
+An already authorized detach intent may be reconciled by a later terminal
+retry without repeating the flag. Never replace its snapshot or job identity.
+Stale same-host sessions renew through a new signed transaction after checking
+the saved host identity and current broker generation; preserve the old
+operation and unfinished project journal. Existing startup review still applies
+to stopped hosts. An obsolete candidate may be retired only with a verified,
+inactive pre-commit broker abort; uncertain or active candidates remain blockers.
+The terminal broker updater uses only the existing selected Cloudflare profile,
+preserves its namespace/bindings/secrets and original deployment receipt, and
+reconciles an uncertain upload before another write. Missing saved permission
+is a specific blocker, never permission to prompt for login in terminal mode.
+See [the Termux guide](Docs/TERMUX_ACCOUNT_SWITCH.md) for first installation,
+the explicit detachment boundary and live verification requirements.
+
 ## Owner-authorized autonomous completion on main — 2026-12-02
 
 The owner explicitly authorizes AI agents to finish requested repository work by
