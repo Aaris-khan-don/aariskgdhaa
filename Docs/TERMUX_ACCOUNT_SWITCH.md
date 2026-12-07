@@ -173,12 +173,31 @@ configurations, dirty or missing Git-state evidence, identity mismatches and
 changed startup files remain explicit review failures. The fixed
 `startup_review` field identifies that condition without exposing raw metadata.
 
+GitHub can also report literal `HEAD` for a selected detached checkout. That
+value stays unresolved; it is never replaced with remote `main`, remote `HEAD`
+or the saved creation SHA. For this case, the owner's requested lifecycle start
+uses the exact original minimal-host creation receipt, reviewed creation source,
+fresh machine/owner/repository identity, definite clean metadata and integer
+ahead/behind counters that are both zero. These checks authorize waking that
+selected host; they do not identify its current on-disk commit.
+
 The bootstrap sends one START request and reconciles accepted or uncertain
-responses through reads. Once GitHub reports `Available`, the signed agent
-installation proceeds. Only the later completed Cloudflare `pwd` establishes
-terminal control; provider availability alone does not. The same full resume
-then continues project setup. No previous hosting account supplies code or
-credentials, and this path does not create another Codespace or open sign-in.
+responses through reads. Once GitHub reports `Available`, every bootstrap with
+a saved creation receipt runs a fixed read-only SSH probe before requesting
+OIDC or an agent grant. This includes an already-running host and every retry,
+so a previous verification failure cannot be skipped after START succeeds.
+The probe reads the actual local commit and hashes the regular, non-symlink
+startup files without running them or modifying the checkout. The commit must
+belong to canonical main history and the startup bytes must match the reviewed
+source. Missing, changed or unconfirmed data stops the new grant; it never
+triggers a reset, checkout or overwrite. This check protects the new grant and
+does not retroactively attest the lifecycle hook that START may already run.
+
+The signed agent installation follows successful local verification. Only the
+later completed Cloudflare `pwd` establishes terminal control; provider
+availability alone does not. The same full resume then continues project
+setup. No previous hosting account supplies code or credentials, and this path
+does not create another Codespace or open sign-in.
 
 If an earlier completed workflow proves it failed before requesting any agent
 grant and its create/start outcomes are resolved, a later resume may make one

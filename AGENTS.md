@@ -57,6 +57,20 @@ current handover SHA. These are provider/repository checks, not a claim of
 reading the stopped filesystem. Unverified full/custom hooks, missing or dirty
 metadata and mismatched identity still require review with a fixed reason.
 
+GitHub may report the selected detached checkout as literal `HEAD`. Keep that
+value unresolved: it is not the remote repository's HEAD or proof of the
+creation SHA. The owner's requested lifecycle START covers the exact originally
+created minimal host when its saved identity, known creation source, definite
+clean metadata and zero ahead/behind counters are verified. After `Available`,
+read its actual local commit and startup-file hashes through a fixed read-only
+probe before requesting OIDC or issuing any new agent grant. Every bootstrap
+with this saved creation receipt must perform that local check, including an
+already-running host and a retry after failed verification. Compare the actual
+commit with canonical history and the regular on-disk startup files with the
+reviewed source. Never reset or overwrite files to pass. This authorizes the
+requested lifecycle start; the later check protects the new agent grant and
+does not retroactively attest which lifecycle code ran during startup.
+
 Pin `bootstrap_source_sha` before the first dispatch. Retain it for every
 uncertain or in-progress attempt; legacy dispatched attempts use their original
 source. Keep the operation's source/project pins and saved hosting profile.

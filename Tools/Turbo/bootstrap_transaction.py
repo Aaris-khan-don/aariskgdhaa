@@ -31,11 +31,14 @@ SOURCE_RE = re.compile(r"[0-9a-f]{40}\Z")
 DEVCONTAINER = ".devcontainer/minimal-ubuntu/devcontainer.json"
 STARTUP_FILES = (DEVCONTAINER, "Tools/Turbo/ensure_agent.sh")
 STARTUP_HISTORY_LIMIT = 64
+STARTUP_WORKSPACE = "/workspaces/" + REPO_NAME
+STARTUP_FILE_LIMIT = 1024 * 1024
 STARTUP_REVIEW_REASONS = frozenset({
     "MISSING_SELECTION_PROVENANCE", "SELECTION_IDENTITY_INVALID", "HOST_IDENTITY_CHANGED",
     "DEVCONTAINER_UNREVIEWED", "GIT_STATE_UNCONFIRMED", "LOCAL_CHANGES_PRESENT",
     "GIT_REF_UNREVIEWED", "STARTUP_SOURCE_UNCONFIRMED", "STARTUP_CONTENT_CHANGED",
     "STARTUP_HISTORY_UNCONFIRMED", "PROVIDER_METADATA_CHANGED",
+    "LOCAL_CHECKOUT_UNCONFIRMED", "LOCAL_STARTUP_CONTENT_CHANGED",
 })
 TRANSIENT_HTTP = {408, 429, 500, 502, 503, 504}
 
@@ -408,8 +411,11 @@ def review_stopped_startup(info, machine, txn, source, selected_host=None, expec
     The selected host was explicitly authorized for START. A branch name is
     not a checkout SHA: accept canonical main only while both startup files
     have remained unchanged throughout its possible post-creation history.
-    Definite clean/ahead/behind metadata bounds that history. Missing metadata,
-    dirty source and unreviewed full-container hooks still require review.
+    Definite clean/ahead/behind metadata bounds that history. Literal HEAD
+    remains unresolved: the owner's lifecycle authorization covers the exact
+    originally created minimal host, followed by mandatory on-disk verification
+    before any new grant. That later proof cannot attest what START already ran.
+    Missing metadata, dirty source and full/custom hooks still require review.
     """
     if info.get("devcontainer_path") != DEVCONTAINER:
         startup_refusal("DEVCONTAINER_UNREVIEWED")
@@ -449,8 +455,24 @@ def review_stopped_startup(info, machine, txn, source, selected_host=None, expec
                 or user["login"].lower() != selected_host["hosting_login"].lower()))):
         startup_refusal("HOST_IDENTITY_CHANGED")
     ref = git.get("ref")
-    if not isinstance(ref, str) or not (SOURCE_RE.fullmatch(ref) or ref in ("main", "refs/heads/main")):
+    if not isinstance(ref, str) or not (SOURCE_RE.fullmatch(ref) or ref in ("main", "refs/heads/main", "HEAD")):
         startup_refusal("GIT_REF_UNREVIEWED")
+    if ref == "HEAD":
+        if selected_host is None:
+            startup_refusal("MISSING_SELECTION_PROVENANCE")
+        if (type(git.get("ahead")) is not int or type(git.get("behind")) is not int
+                or git["ahead"] < 0 or git["behind"] < 0):
+            startup_refusal("GIT_STATE_UNCONFIRMED")
+        if git["ahead"] != 0:
+            startup_refusal("LOCAL_CHANGES_PRESENT")
+        if git["behind"] != 0:
+            startup_refusal("GIT_STATE_UNCONFIRMED")
+        main = canonical_startup_main()
+        canonical_ancestor(creation, main)
+        review_startup_files(creation)
+        # Do not resolve the provider's opaque HEAD against the remote default
+        # branch or infer a current disk revision from this creation receipt.
+        return main
     main = canonical_startup_main()
     interval = canonical_ancestor(creation, main)
     review_startup_files(creation)
@@ -484,6 +506,99 @@ def review_stopped_startup(info, machine, txn, source, selected_host=None, expec
     return main
 
 
+def read_startup_checkout(machine):
+    """Return a bounded local proof, or None while read-only SSH is not ready."""
+    if not isinstance(machine, str) or not MACHINE_RE.fullmatch(machine):
+        startup_refusal("LOCAL_CHECKOUT_UNCONFIRMED")
+    try:
+        probe = (Path(__file__).resolve().parent / "startup_probe.py").read_text()
+    except (OSError, ValueError):
+        startup_refusal("LOCAL_CHECKOUT_UNCONFIRMED")
+    if not 0 < len(probe) <= 65536:
+        startup_refusal("LOCAL_CHECKOUT_UNCONFIRMED")
+    result = run(["gh", "codespace", "ssh", "-c", machine, "--", "/usr/bin/python3 -I -"],
+                 payload=probe, check=False, timeout=45)
+    if len(result.stdout) > 16384:
+        startup_refusal("LOCAL_CHECKOUT_UNCONFIRMED")
+    try:
+        def unique_keys(pairs):
+            item = {}
+            for key, value in pairs:
+                if key in item:
+                    raise ValueError("duplicate_key")
+                item[key] = value
+            return item
+        proof = json.loads(result.stdout, object_pairs_hook=unique_keys)
+    except (ValueError, TypeError):
+        if result.returncode:
+            return None
+        startup_refusal("LOCAL_CHECKOUT_UNCONFIRMED")
+    if result.returncode:
+        if (isinstance(proof, dict) and set(proof) == {"version", "error"}
+                and type(proof.get("version")) is int and proof["version"] == 1
+                and isinstance(proof.get("error"), str)
+                and proof.get("error") in {"LOCAL_CHECKOUT_UNCONFIRMED", "LOCAL_STARTUP_CONTENT_CHANGED"}):
+            startup_refusal(proof["error"])
+        return None
+    if (not isinstance(proof, dict) or set(proof) != {"version", "root", "head", "files"}
+            or type(proof.get("version")) is not int or proof["version"] != 1
+            or proof.get("root") != STARTUP_WORKSPACE
+            or not isinstance(proof.get("head"), str) or not SOURCE_RE.fullmatch(proof["head"])
+            or not isinstance(proof.get("files"), dict) or set(proof["files"]) != set(STARTUP_FILES)):
+        startup_refusal("LOCAL_CHECKOUT_UNCONFIRMED")
+    for value in proof["files"].values():
+        if (not isinstance(value, dict) or set(value) != {"sha256", "size"}
+                or not isinstance(value.get("sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", value["sha256"])
+                or type(value.get("size")) is not int or not 0 < value["size"] <= STARTUP_FILE_LIMIT):
+            startup_refusal("LOCAL_CHECKOUT_UNCONFIRMED")
+    return proof
+
+
+def verify_running_startup(info, machine, selected_host):
+    """Observe actual local HEAD and startup files before granting a session.
+
+    Run for every selected-host Available observation, including retries after
+    a failed proof. Unrelated working-tree edits do not prevent reconnection.
+    """
+    validate_selected_host(selected_host, machine, "")
+    proof = None
+    for attempt in range(3):
+        if attempt:
+            info = api("user/codespaces/" + machine)
+        verify_selected_host_identity(info, selected_host)
+        if info.get("state") != "Available":
+            startup_refusal("LOCAL_CHECKOUT_UNCONFIRMED")
+        if info.get("devcontainer_path") != DEVCONTAINER:
+            startup_refusal("DEVCONTAINER_UNREVIEWED")
+        proof = read_startup_checkout(machine)
+        if proof is not None:
+            break
+        if attempt < 2:
+            mark("TURBO_WAITING_FOR_STARTUP_CHECK")
+            time.sleep(3)
+    if proof is None:
+        startup_refusal("LOCAL_CHECKOUT_UNCONFIRMED")
+    main = canonical_startup_main()
+    canonical_ancestor(proof["head"], main)
+    review_startup_files(proof["head"])
+    root = Path(__file__).resolve().parents[2]
+    for path in STARTUP_FILES:
+        try:
+            content = (root / path).read_bytes()
+        except OSError:
+            startup_refusal("STARTUP_SOURCE_UNCONFIRMED")
+        if proof["files"][path] != {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}:
+            startup_refusal("LOCAL_STARTUP_CONTENT_CHANGED")
+    latest = api("user/codespaces/" + machine)
+    verify_selected_host_identity(latest, selected_host)
+    if latest.get("state") != "Available":
+        startup_refusal("LOCAL_CHECKOUT_UNCONFIRMED")
+    if latest.get("devcontainer_path") != DEVCONTAINER:
+        startup_refusal("DEVCONTAINER_UNREVIEWED")
+    mark("TURBO_LOCAL_STARTUP_VERIFIED")
+
+
 def wait_available(machine, txn, source, progress=None, *, selected_host=None, expected_host=""):
     progress = progress if progress is not None else {}
     start_requested = False
@@ -500,6 +615,8 @@ def wait_available(machine, txn, source, progress=None, *, selected_host=None, e
         if state == "Available":
             if start_requested:
                 progress["start_outcome"] = "CONFIRMED"
+            if selected_host is not None:
+                verify_running_startup(info, machine, selected_host)
             mark("TURBO_CODESPACE_AVAILABLE")
             return
         if state in ("Shutdown", "Stopped") and not start_requested:
@@ -510,6 +627,8 @@ def wait_available(machine, txn, source, progress=None, *, selected_host=None, e
             if startup_fingerprint(latest) != startup_fingerprint(info):
                 startup_refusal("PROVIDER_METADATA_CHANGED")
             if latest.get("state") == "Available":
+                if selected_host is not None:
+                    verify_running_startup(latest, machine, selected_host)
                 mark("TURBO_CODESPACE_AVAILABLE")
                 return
             if latest.get("state") not in ("Shutdown", "Stopped"):

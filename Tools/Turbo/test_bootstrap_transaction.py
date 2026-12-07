@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -284,6 +285,7 @@ class SelectedHostStartupTests(unittest.TestCase):
         self.main = "f" * 40
         self.history = ["1" * 40, "2" * 40, self.main]
         self.changed_commits = set()
+        self.noncanonical = set()
         self.history_incomplete = False
         self.host = {
             "version": 1, "selection_id": self.selection, "source_sha": SOURCE,
@@ -305,6 +307,13 @@ class SelectedHostStartupTests(unittest.TestCase):
         self.writes = []
         self.progress = {}
         self.reader = Mock(side_effect=self.provider)
+        self.checkout = {"version": 1, "root": "/workspaces/Unity-Game-Aris", "head": SOURCE,
+                         "files": {}}
+        for filename in bootstrap.STARTUP_FILES:
+            data = (ROOT.parents[1] / filename).read_bytes()
+            self.checkout["files"][filename] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+        self.probe = Mock(return_value=self.checkout)
+        self.output = io.StringIO()
 
     def provider(self, path, method="GET", body=None, check=True):
         if method == "POST":
@@ -324,6 +333,8 @@ class SelectedHostStartupTests(unittest.TestCase):
                     "sha": "9" * 40 if self.main_moved and self.main_reads > 1 else self.main}}
         if "/compare/" in path:
             ancestor, descendant = path.split("/compare/", 1)[1].split("?", 1)[0].split("...")
+            if ancestor in self.noncanonical:
+                return {"status": "diverged", "merge_base_commit": {"sha": "9" * 40}}
             return {"status": "ahead", "merge_base_commit": {"sha": ancestor}, "total_commits": len(self.history),
                     "commits": [{"sha": sha} for sha in (self.history[:-1] if self.history_incomplete else self.history)]}
         if "/contents/" in path:
@@ -339,15 +350,20 @@ class SelectedHostStartupTests(unittest.TestCase):
 
     def start(self, *, host=True, reads=None, source=None):
         self.reads = copy.deepcopy(reads or [self.info, self.info, {**self.info, "state": "Available"}])
+        if host and self.reads[-1].get("state") == "Available":
+            self.reads.append(copy.deepcopy(self.reads[-1]))
+        self.output = io.StringIO()
         with patch.object(bootstrap, "api", self.reader), patch.object(bootstrap.time, "sleep"), \
-             contextlib.redirect_stdout(io.StringIO()) as output:
+             patch.object(bootstrap, "read_startup_checkout", self.probe), \
+             contextlib.redirect_stdout(self.output):
             bootstrap.wait_available(MACHINE, TX, source or self.runtime, self.progress,
                                      selected_host=self.host if host else None, expected_host="hosting-account")
-        return output.getvalue()
+        return self.output.getvalue()
 
     def assert_refused(self, reason, *, host=True, reads=None):
         with contextlib.redirect_stdout(io.StringIO()) as output, \
-             patch.object(bootstrap, "api", self.reader), patch.object(bootstrap.time, "sleep"):
+             patch.object(bootstrap, "api", self.reader), patch.object(bootstrap.time, "sleep"), \
+             patch.object(bootstrap, "read_startup_checkout", self.probe):
             self.reads = copy.deepcopy(reads or [self.info, self.info])
             with self.assertRaisesRegex(bootstrap.Failure, "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED"):
                 bootstrap.wait_available(MACHINE, TX, self.runtime, self.progress,
@@ -367,7 +383,9 @@ class SelectedHostStartupTests(unittest.TestCase):
         # Every possible commit is checked, including side histories of merges;
         # endpoint equality or simplified path history must never replace this.
         reviewed = [call.args[0].split("?ref=")[1] for call in self.reader.call_args_list if "/contents/" in call.args[0]]
-        self.assertCountEqual(reviewed, [sha for sha in [SOURCE, *self.history] for _ in bootstrap.STARTUP_FILES])
+        for sha in [SOURCE, *self.history]:
+            self.assertGreaterEqual(reviewed.count(sha), len(bootstrap.STARTUP_FILES))
+        self.probe.assert_called_once_with(MACHINE)
         self.assertFalse(any("/commits?" in call.args[0] for call in self.reader.call_args_list))
 
     def test_exact_commit_ref_has_no_branch_history_guess(self):
@@ -375,6 +393,64 @@ class SelectedHostStartupTests(unittest.TestCase):
         self.start()
         self.assertEqual(len(self.writes), 1)
         self.assertFalse(any("/commits?" in call.args[0] for call in self.reader.call_args_list))
+
+    def test_selected_opaque_head_starts_once_then_verifies_actual_distinct_commit(self):
+        self.info["git_status"].update(ref="HEAD", ahead=0, behind=0)
+        actual = self.history[0]
+        self.checkout["head"] = actual
+
+        def local_checkout(machine):
+            self.assertEqual(machine, MACHINE)
+            self.assertEqual(len(self.writes), 1, "The opaque HEAD label must not be resolved before START")
+            return self.checkout
+
+        self.probe.side_effect = local_checkout
+        output = self.start()
+        self.probe.assert_called_once_with(MACHINE)
+        self.assertEqual(self.progress["start_outcome"], "CONFIRMED")
+        self.assertIn("TURBO_CODESPACE_AVAILABLE", output)
+        paths = [call.args[0] for call in self.reader.call_args_list]
+        self.assertTrue(any("/compare/" + actual + "..." in path for path in paths))
+        self.assertFalse(any("?ref=HEAD" in path or "/compare/HEAD" in path or "/commits/HEAD" in path for path in paths))
+
+    def test_opaque_head_without_original_creation_proof_cannot_start(self):
+        self.info["git_status"].update(ref="HEAD", ahead=0, behind=0)
+        self.assert_refused("MISSING_SELECTION_PROVENANCE", host=False)
+        self.probe.assert_not_called()
+
+    def test_opaque_head_requires_literal_zero_counters_and_clean_flags(self):
+        original = {**self.info["git_status"], "ref": "HEAD", "ahead": 0, "behind": 0}
+        for field, value in (("ahead", None), ("ahead", False), ("ahead", "0"),
+                             ("behind", None), ("behind", False), ("behind", "0"),
+                             ("ahead", 1), ("behind", 1),
+                             ("has_uncommitted_changes", True), ("has_unpushed_changes", "false")):
+            with self.subTest(field=field, value=value):
+                self.info["git_status"] = {**original, field: value}
+                with self.assertRaisesRegex(bootstrap.Failure, "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED"):
+                    self.start()
+                self.assertEqual(self.writes, [])
+                self.probe.assert_not_called()
+
+    def test_opaque_head_still_refuses_changed_creation_startup_before_start(self):
+        self.info["git_status"].update(ref="HEAD", ahead=0, behind=0)
+        self.changed_commits = {SOURCE}
+        self.assert_refused("STARTUP_CONTENT_CHANGED")
+        self.probe.assert_not_called()
+
+    def test_opaque_head_checks_observed_source_without_assuming_named_main_history(self):
+        self.info["git_status"].update(ref="HEAD", ahead=0, behind=0)
+        changed = self.history[0]
+        self.changed_commits = {changed}
+        # An opaque detached checkout has no claimed main-branch interval. The
+        # creation review permits START, then the actual source decides grant.
+        output = self.start()
+        self.assertIn("TURBO_CODESPACE_AVAILABLE", output)
+        self.checkout["head"] = changed
+        with self.assertRaisesRegex(bootstrap.Failure, "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED"):
+            self.start(reads=[{**self.info, "state": "Available"}])
+        self.assertEqual(len(self.writes), 1)
+        self.assertIn("TURBO_STARTUP_REVIEW_REASON=STARTUP_CONTENT_CHANGED", self.output.getvalue())
+        self.assertNotIn("TURBO_CODESPACE_AVAILABLE", self.output.getvalue())
 
     def test_main_branch_at_original_creation_has_complete_empty_interval(self):
         self.main = SOURCE
@@ -394,10 +470,112 @@ class SelectedHostStartupTests(unittest.TestCase):
     def test_old_selection_without_provenance_cannot_adopt_new_transaction(self):
         self.assert_refused("MISSING_SELECTION_PROVENANCE", host=False)
 
-    def test_already_available_does_not_restart_or_read_startup_sources(self):
+    def test_already_available_still_checks_actual_checkout_before_ready(self):
         self.start(reads=[{**self.info, "state": "Available"}])
-        self.assertEqual(self.reader.call_count, 1)
+        self.probe.assert_called_once_with(MACHINE)
+        self.assertTrue(any("/compare/" + SOURCE + "..." in call.args[0] for call in self.reader.call_args_list))
         self.assertEqual(self.writes, [])
+
+    def test_available_unrelated_dirty_project_files_do_not_require_reset(self):
+        info = copy.deepcopy(self.info)
+        info["state"] = "Available"
+        info["git_status"].update(has_uncommitted_changes=True)
+        output = self.start(reads=[info])
+        self.probe.assert_called_once_with(MACHINE)
+        self.assertEqual(self.writes, [])
+        self.assertIn("TURBO_CODESPACE_AVAILABLE", output)
+
+    def test_actual_noncanonical_commit_is_refused_after_start(self):
+        self.checkout["head"] = "6" * 40
+        self.noncanonical.add(self.checkout["head"])
+        with self.assertRaisesRegex(bootstrap.Failure, "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED"):
+            self.start()
+        self.assertEqual(len(self.writes), 1)
+        self.assertNotIn("TURBO_CODESPACE_AVAILABLE", self.output.getvalue())
+
+    def test_changed_local_startup_hash_is_refused_again_on_available_retry(self):
+        self.checkout["files"]["Tools/Turbo/ensure_agent.sh"]["sha256"] = "0" * 64
+        for reads in (None, [{**self.info, "state": "Available"}]):
+            with self.assertRaisesRegex(bootstrap.Failure, "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED"):
+                self.start(reads=reads)
+            self.assertIn("TURBO_STARTUP_REVIEW_REASON=LOCAL_STARTUP_CONTENT_CHANGED", self.output.getvalue())
+            self.assertNotIn("TURBO_CODESPACE_AVAILABLE", self.output.getvalue())
+            self.assertEqual(len(self.writes), 1)
+        self.assertEqual(self.probe.call_count, 2)
+
+    def test_probe_failure_after_unknown_start_never_resends_start(self):
+        self.post_result = None
+        self.probe.side_effect = bootstrap.Failure("TURBO_EXISTING_STARTUP_REVIEW_REQUIRED")
+        with self.assertRaisesRegex(bootstrap.Failure, "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED"):
+            self.start(reads=[self.info, self.info, self.info, {**self.info, "state": "Starting"},
+                              {**self.info, "state": "Available"}])
+        self.assertEqual(len(self.writes), 1)
+        self.assertEqual(self.progress["start_outcome"], "CONFIRMED")
+        self.assertNotIn("TURBO_CODESPACE_AVAILABLE", self.output.getvalue())
+
+    def test_missing_probe_after_accepted_or_unknown_start_has_bounded_read_only_retries(self):
+        available = {**self.info, "state": "Available"}
+        for accepted in ({"state": "Starting"}, None):
+            with self.subTest(start_response=accepted):
+                self.post_result = accepted
+                self.writes.clear()
+                self.probe.reset_mock()
+                self.probe.return_value = None
+                with self.assertRaisesRegex(bootstrap.Failure, "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED"):
+                    self.start(reads=[self.info, self.info, self.info, available, available, available])
+                self.assertEqual(len(self.writes), 1)
+                self.assertEqual(self.probe.call_count, 3)
+                self.assertEqual(self.progress["start_outcome"], "CONFIRMED")
+                self.assertIn("TURBO_STARTUP_REVIEW_REASON=LOCAL_CHECKOUT_UNCONFIRMED", self.output.getvalue())
+                self.assertNotIn("TURBO_CODESPACE_AVAILABLE", self.output.getvalue())
+
+    def test_transient_ssh_read_failure_can_recover_without_any_start_write(self):
+        available = {**self.info, "state": "Available"}
+        self.probe.side_effect = [None, None, self.checkout]
+        output = self.start(reads=[available, available, available])
+        self.assertEqual(self.probe.call_count, 3)
+        self.assertEqual(self.writes, [])
+        self.assertIn("TURBO_LOCAL_STARTUP_VERIFIED", output)
+        self.assertIn("TURBO_CODESPACE_AVAILABLE", output)
+
+    def test_provider_identity_change_during_local_probe_is_refused(self):
+        available = {**self.info, "state": "Available"}
+        wrong = {**available, "id": 82}
+        with self.assertRaisesRegex(bootstrap.Failure, "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED"):
+            self.start(reads=[available, wrong])
+        self.probe.assert_called_once_with(MACHINE)
+        self.assertEqual(self.writes, [])
+        self.assertNotIn("TURBO_CODESPACE_AVAILABLE", self.output.getvalue())
+
+    def test_failed_actual_checkout_never_requests_oidc_or_agent_grant(self):
+        self.info["git_status"].update(ref="HEAD", ahead=0, behind=0)
+        available = {**self.info, "state": "Available"}
+        self.reads = copy.deepcopy([self.info, self.info, available, available])
+        self.checkout["files"]["Tools/Turbo/ensure_agent.sh"]["sha256"] = "0" * 64
+        with patch.object(bootstrap, "identities", return_value=(TX, True, "1" * 64,
+                 "https://aaris-turbo-unity-game-aris.example.workers.dev", "hosting-account")), \
+             patch.object(bootstrap, "candidate_selected_host", return_value=self.host), \
+             patch.object(bootstrap, "validate_source", return_value=self.runtime), \
+             patch.object(bootstrap, "choose_machine", return_value=MACHINE), \
+             patch.object(bootstrap, "api", self.reader), patch.object(bootstrap.time, "sleep"), \
+             patch.object(bootstrap, "read_startup_checkout", self.probe), \
+             patch.object(bootstrap, "request", return_value={"service": "aaris-turbo", "transaction_protocol": 1}) as request, \
+             patch.object(bootstrap, "oidc") as oidc, patch.object(bootstrap, "install_and_observe") as install, \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaisesRegex(bootstrap.Failure, "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED"):
+                bootstrap.main()
+        self.assertEqual(len(self.writes), 1)
+        self.assertEqual(request.call_count, 1)
+        self.assertTrue(request.call_args.args[0].endswith("/health"))
+        oidc.assert_not_called()
+        install.assert_not_called()
+        self.assertNotIn("TURBO_CODESPACE_AVAILABLE", output.getvalue())
+        receipt_line = next(line for line in output.getvalue().splitlines() if line.startswith("TURBO_PRE_AGENT_FAILURE="))
+        encoded = receipt_line.split("=", 1)[1]
+        receipt = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        self.assertIs(receipt["agent_prepare_sent"], False)
+        self.assertEqual(receipt["machine"], MACHINE)
+        self.assertEqual(receipt["start_outcome"], "CONFIRMED")
 
     def test_already_available_wrong_machine_id_is_not_reported_ready(self):
         self.assert_refused("HOST_IDENTITY_CHANGED", reads=[{**self.info, "state": "Available", "id": 82}])
@@ -537,6 +715,64 @@ class SelectedHostStartupTests(unittest.TestCase):
         self.assertEqual(wait.call_args.args[:3], (MACHINE, TX, self.runtime))
         self.assertNotIn(candidate["hosting_token"], output.getvalue())
         self.assertNotIn(candidate["agent_token"], output.getvalue())
+
+
+class StartupProbeTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.proof = {"version": 1, "root": "/workspaces/Unity-Game-Aris", "head": SOURCE,
+                      "files": {filename: {"sha256": "d" * 64, "size": 10}
+                                for filename in bootstrap.STARTUP_FILES}}
+
+    def test_ssh_runs_only_fixed_isolated_probe_with_no_candidate_credentials(self):
+        private = "fixture-private-agent-credential"
+        with patch.dict(os.environ, {"AARIS_CANDIDATE_CREDENTIAL": private}), \
+             patch.object(bootstrap, "run", return_value=response(value=self.proof)) as runner, \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(bootstrap.read_startup_checkout(MACHINE), self.proof)
+        self.assertEqual(runner.call_args.args[0],
+                         ["gh", "codespace", "ssh", "-c", MACHINE, "--", "/usr/bin/python3 -I -"])
+        self.assertEqual(runner.call_args.kwargs["payload"], (ROOT / "startup_probe.py").read_text())
+        self.assertFalse(runner.call_args.kwargs["check"])
+        self.assertEqual(runner.call_args.kwargs["timeout"], 45)
+        self.assertNotIn(private, runner.call_args.kwargs["payload"])
+        self.assertNotIn(private, output.getvalue())
+
+    def test_malformed_or_unbounded_success_output_is_refused_without_echo(self):
+        invalid = ["fixture-private-provider-output", "x" * 16385,
+                   json.dumps({**self.proof, "version": True}),
+                   json.dumps({**self.proof, "root": "/workspaces/unrelated"}),
+                   json.dumps({**self.proof, "head": "HEAD"}),
+                   json.dumps({**self.proof, "head": SOURCE[:7]}),
+                   json.dumps({**self.proof, "files": {}}),
+                   json.dumps(self.proof)[:-1] + ',"version":1}']
+        bad_size = copy.deepcopy(self.proof)
+        bad_size["files"][bootstrap.STARTUP_FILES[0]]["size"] = True
+        invalid.append(json.dumps(bad_size))
+        for value in invalid:
+            with self.subTest(value=value[:80]), \
+                 patch.object(bootstrap, "run", return_value=response(value=value)), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                with self.assertRaisesRegex(bootstrap.Failure, "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED"):
+                    bootstrap.read_startup_checkout(MACHINE)
+            self.assertIn("TURBO_STARTUP_REVIEW_REASON=LOCAL_CHECKOUT_UNCONFIRMED", output.getvalue())
+            self.assertNotIn("fixture-private-provider-output", output.getvalue())
+
+    def test_fixed_probe_error_is_definitive_while_transport_error_is_retryable(self):
+        with patch.object(bootstrap, "run", return_value=response(1, "", "fixture-private-ssh-stderr")):
+            self.assertIsNone(bootstrap.read_startup_checkout(MACHINE))
+        with patch.object(bootstrap, "run", return_value=response(1,
+                 {"version": 1, "error": "LOCAL_STARTUP_CONTENT_CHANGED"}, "fixture-private-ssh-stderr")), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaisesRegex(bootstrap.Failure, "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED"):
+                bootstrap.read_startup_checkout(MACHINE)
+        self.assertIn("TURBO_STARTUP_REVIEW_REASON=LOCAL_STARTUP_CONTENT_CHANGED", output.getvalue())
+        self.assertNotIn("fixture-private-ssh-stderr", output.getvalue())
+
+    def test_malformed_remote_error_is_an_unconfirmed_read_without_traceback(self):
+        for error in ([], {}, None, 1):
+            with self.subTest(error=error), patch.object(bootstrap, "run",
+                    return_value=response(1, {"version": 1, "error": error})):
+                self.assertIsNone(bootstrap.read_startup_checkout(MACHINE))
 
 
 if __name__ == "__main__":

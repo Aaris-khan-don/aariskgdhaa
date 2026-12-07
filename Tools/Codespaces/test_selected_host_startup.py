@@ -333,6 +333,36 @@ class SelectedHostStartupTests(unittest.TestCase):
         self.assertEqual(self.c.secrets_file().read_bytes(), before)
         self.c.gh_json.assert_not_called()
 
+    def test_failed_local_verification_after_confirmed_start_preserves_selection_and_receipt(self):
+        self.c.bootstrap_runtime()
+        receipt = {**self.failure_receipt(), "start_outcome": "CONFIRMED"}
+        self.failed_run(receipt, reason="LOCAL_CHECKOUT_UNCONFIRMED")
+        with self.assertRaises(control.SetupError) as caught:
+            self.c.prepare_agent(BROKER)
+        self.c.reporter.error(caught.exception)
+        self.assertIn("startup_review=LOCAL_CHECKOUT_UNCONFIRMED", self.output.getvalue())
+        self.assertEqual(self.c.op["status"], "CANCELLED")
+        self.assertEqual(self.c.op["pre_agent_failure"], receipt)
+        self.assertIs(self.c.op["pre_agent_failure_safe"], True)
+        previous_id = self.c.op["id"]
+        previous_path = self.c.secrets_file().with_name("operation.json")
+        previous_bytes = previous_path.read_bytes()
+        self.c.op = None
+        self.c.load_operation("codespace", resume=True)
+        self.assertNotEqual(self.c.op["id"], previous_id)
+        self.assertEqual(self.c.op["bootstrap_retry"]["operation_id"], previous_id)
+        self.assertEqual(self.c.selected_host_startup_evidence()["selection_id"], SELECTION)
+        self.assertEqual(previous_path.read_bytes(), previous_bytes)
+        self.assert_saved_identity()
+        self.assertFalse(self.dispatched)
+
+    def test_local_startup_failure_reason_is_allowed_without_raw_remote_output(self):
+        logs = "TURBO_STARTUP_REVIEW_REASON=LOCAL_STARTUP_CONTENT_CHANGED\nTURBO_EXISTING_STARTUP_REVIEW_REQUIRED\n"
+        failure = self.c.workflow_failure(logs)
+        self.assertEqual(failure.startup_reason, "LOCAL_STARTUP_CONTENT_CHANGED")
+        self.c.reporter.error(failure)
+        self.assertIn("startup_review=LOCAL_STARTUP_CONTENT_CHANGED", self.output.getvalue())
+
     def test_unknown_start_receipt_retains_same_operation_and_never_retries(self):
         self.failed_run(self.failure_receipt(unknown=True))
         before = self.c.secrets_file().read_bytes()
