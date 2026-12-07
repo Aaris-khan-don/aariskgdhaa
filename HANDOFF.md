@@ -6,7 +6,9 @@ Establish terminal control on the selected Codespace and continue the project se
 
 ## Last verified checkpoint
 
-On 2026-12-07 the selected host reached GitHub Codespaces Available. The signed workflow verified its local startup files and prepared the candidate agent. That run did not establish completed Cloudflare terminal control.
+On 2026-12-07 PR #155 merged as 42f8de77ae08ef0103cbaaa4752b00491982e464. The Termux release pins 33cf0f5224305eddd420ca7fc82182b75e4ed8ea. Both GitHub PR checks passed. A blank-home test verified delivery of GitHub instructions and handoff notes, and a controller regression verified terminal-first ordering. Setup progress and the selected account stay in the private Termux journal.
+
+On the selected host, the prior signed bootstrap run reached the prepared stage. The active registry had yet to change when these checks finished. Specifically, the selected host reached GitHub Codespaces Available. The signed workflow verified its local startup files and prepared the candidate agent. That run did not establish completed Cloudflare terminal control.
 
 ## Next action
 
