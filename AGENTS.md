@@ -43,6 +43,29 @@ is a specific blocker, never permission to prompt for login in terminal mode.
 See [the Termux guide](Docs/TERMUX_ACCOUNT_SWITCH.md) for first installation,
 the explicit detachment boundary and live verification requirements.
 
+### Start the saved host before setup — 2026-12-07
+
+The owner requires the same `CD --resume` command to start the saved offline
+Codespace before installing its agent and continuing project setup. Use its
+existing hosting authorization. Preserve the original selection/creation
+identity separately from a new handover transaction and bootstrap runtime.
+The reviewed minimal-host startup policy checks current exact machine/owner/
+repository identity, creation provenance, definite clean Git metadata and
+reviewed startup files. A Git ref may be a branch name; resolve the supported
+canonical ref before reviewing its source rather than equating it to the
+current handover SHA. These are provider/repository checks, not a claim of
+reading the stopped filesystem. Unverified full/custom hooks, missing or dirty
+metadata and mismatched identity still require review with a fixed reason.
+
+Pin `bootstrap_source_sha` before the first dispatch. Retain it for every
+uncertain or in-progress attempt; legacy dispatched attempts use their original
+source. Keep the operation's source/project pins and saved hosting profile.
+Only a completed, exactly correlated pre-agent failure with resolved create/
+start outcomes permits a new attempt for that selection. Preserve the old
+receipt. An accepted or unknown START is reconciled through reads, never
+resent blindly. Require provider `Available`, the signed agent handover and a
+completed Cloudflare terminal command in that order before project setup.
+
 ## Owner-authorized autonomous completion on main — 2026-12-02
 
 The owner explicitly authorizes AI agents to finish requested repository work by
