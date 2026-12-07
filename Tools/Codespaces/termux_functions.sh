@@ -12,10 +12,18 @@ if [[ $- == *i* ]]; then
   CF() { _aaris_control cf "$@"; }
   cf() { _aaris_control cf "$@"; }
   MAIN() { _aaris_control main "$@"; }
-  CD() { _aaris_control codespace "$@"; }
+  CD() {
+    if [[ $# -eq 1 && "$1" == resume ]]; then
+      _aaris_control codespace --resume
+    else
+      _aaris_control codespace "$@"
+    fi
+  }
   cd() {
     if [[ $# -eq 0 ]]; then
       _aaris_control codespace
+    elif [[ $# -eq 1 && "$1" == resume ]]; then
+      _aaris_control codespace --resume
     elif [[ $# -eq 1 && ( "$1" == --status || "$1" == --resume || "$1" == --terminal ) ]]; then
       _aaris_control codespace "$1"
     elif [[ $# -eq 2 && "$1" == --terminal && "$2" == --detach-stale ]]; then

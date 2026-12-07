@@ -59,6 +59,7 @@ FILES=(
   Tools/Codespaces/termux_controller.sh
   Tools/Codespaces/termux_functions.sh
   Tools/Codespaces/switch_controller.py
+  Tools/Codespaces/cd_handoff.py
   Tools/Codespaces/terminal_broker_upgrade.py
   Tools/Codespaces/container_probe.py
   Tools/Codespaces/main_repository.py

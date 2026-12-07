@@ -62,6 +62,7 @@ jobs:
           python3 Tools/Codespaces/test_runtime_migration.py
           python3 Tools/Codespaces/test_selected_host_startup.py
           python3 Tools/Codespaces/test_terminal_session_renewal.py
+          python3 Tools/Codespaces/test_cd_handoff.py
           python3 Tools/Codespaces/test_repository_handover.py
           python3 Tools/Codespaces/test_terminal_broker_upgrade.py
           python3 Tools/Codespaces/test_broker_verification.py

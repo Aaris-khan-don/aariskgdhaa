@@ -81,12 +81,13 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse(any("fork" in call.args[0] for call in api.call_args_list))
 
     def test_exact_existing_machine_does_not_create_or_restart(self):
-        values = [{"login": "hosting-account"}, {"codespaces": [{"name": MACHINE,
-                  "repository": {"full_name": "hosting-account/"+bootstrap.REPO_NAME}}]},
+        values = [{"login": "hosting-account"}, {"name": MACHINE, "owner": {"login": "hosting-account"},
+                  "repository": {"full_name": "hosting-account/"+bootstrap.REPO_NAME}},
                   {"fork":True,"parent":{"full_name":bootstrap.CANONICAL}}]
         with patch.object(bootstrap, "api", side_effect=values) as api, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(bootstrap.choose_machine(TX, "hosting-account", MACHINE, SOURCE), MACHINE)
         self.assertEqual(api.call_count, 3)
+        self.assertEqual(api.call_args_list[1].args, ("user/codespaces/" + MACHINE,))
 
     def test_new_request_preserves_old_and_reconciles_its_own_display(self):
         old={"name":"old-stopped-machine","repository":{"full_name":bootstrap.CANONICAL}}
@@ -212,8 +213,8 @@ class BootstrapTests(unittest.TestCase):
                 bootstrap.oidc()
 
     def test_old_repository_basename_is_not_an_eligible_migration_target(self):
-        values=[{"login":"hosting-account"},{"codespaces":[{"name":MACHINE,
-                "repository":{"full_name":"hosting-account/aariskgdhaa"}}]}]
+        values=[{"login":"hosting-account"},{"name":MACHINE,"owner":{"login":"hosting-account"},
+                "repository":{"full_name":"hosting-account/aariskgdhaa"}}]
         with patch.object(bootstrap,"api",side_effect=values) as api, contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(bootstrap.Failure,"EXACT_MACHINE_NOT_FOUND"):
                 bootstrap.choose_machine(TX,"hosting-account",MACHINE,SOURCE)

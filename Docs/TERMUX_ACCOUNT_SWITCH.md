@@ -115,6 +115,34 @@ The phone retains a started handover's original machine and source revision
 until its outcome can be reconciled. Detached Unity/LFS setup can keep
 running while `CF` saves a new broker or `CD` selects a hosting account.
 
+## Resuming on a disposable Codespace
+
+Use `cd` to log in to a hosting account and select or create its Codespace.
+Run `cd resume` or `cd --resume` to attach it. Existing shells can run
+`cd --resume` to install the update. A newly opened interactive Termux Bash
+then also recognizes `cd resume`. Use `cd ./resume` to enter a directory
+literally named `resume`.
+
+After the Cloudflare command succeeds, resume reads these external sources:
+
+- The canonical GitHub `main` revision supplies `AGENTS.md`.
+- The canonical `state/cd-handoff` branch supplies `HANDOFF.md` for the default
+  project. Other repositories or branches use
+  `projects/<repository-id>-<sha256-of-branch>/HANDOFF.md` on that branch.
+  A project without notes starts with an empty handoff. Agents checkpoint
+  project-shareable task notes on this branch. Git history keeps prior notes.
+- Private Termux state under `~/.config/aaris-ai/repos/1476186335/work/` keeps
+  a checkpoint and the delivered documents per project and branch. The phone
+  records observed setup milestones in the operation's private history.
+  An unfinished project's Git revision carries over to its replacement host.
+  Local Git access, Editor installation and licenses are verified there.
+
+The selected host receives the three data files in
+`~/.aaris-handoff/current/`. A verified digest acknowledges the complete
+delivery. An interrupted transfer can be retried with the same command.
+Only completed external checkpoints survive loss of a machine. Uncommitted
+workspace files and unreported terminal activity are outside the checkpoint.
+
 ## GitHub-backed handover with CD --resume
 
 ```bash

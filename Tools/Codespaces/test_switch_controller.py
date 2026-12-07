@@ -717,6 +717,7 @@ class ControllerTests(unittest.TestCase):
         self.c.ensure_master = Mock(return_value=True)
         self.c.ensure_terminal_broker = Mock()
         self.c.verify_terminal_command = Mock()
+        self.c.restore_handoff = Mock()
         self.c.prepare_agent = Mock()
         self.c.remote_transaction = Mock(return_value={"transaction_id": TXN, "state": "READY"})
         self.c.remember_broker_variables = Mock(side_effect=control.SetupError("CANONICAL_CONFIG_READ_UNCONFIRMED"))
@@ -828,6 +829,22 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.c.config["project_operation"], TXN)
         self.c.do_codespace.assert_called_once()
 
+    def test_new_selection_skips_previous_prepare_only_candidate_even_without_its_grant(self):
+        self.mock_codespaces_login()
+        self.c.op.update(command="codespace", machine="old-machine", dispatch_sent=True, status="PAUSED")
+        self.c.save()
+        self.c.gh = Mock(return_value=(0, json.dumps([self.codespace_fixture()])))
+        self.c.execute("codespace")
+        self.c.lock.close()
+        self.c.terminal_transaction = Mock(side_effect=AssertionError("old grant must not be used"))
+        self.c.do_codespace = Mock()
+        self.c.execute("codespace", resume=True)
+        self.assertEqual(self.c.op["machine"], "exact-machine")
+        self.c.reconcile_prior_transition()
+        self.c.terminal_transaction.assert_not_called()
+        archived = control.read_json(self.c.base / "operations" / TXN / "operation.json")
+        self.assertTrue(archived["dispatch_sent"])
+
     def test_cd_new_saved_selection_keeps_uncertain_predecessor(self):
         self.mock_codespaces_login()
         self.c.op.update(command="codespace", machine="old-machine", commit_requested=True, status="PAUSED")
@@ -836,14 +853,18 @@ class ControllerTests(unittest.TestCase):
         self.c.execute("codespace")
         self.c.lock.close()
         self.c.terminal_transaction = Mock(side_effect=control.SetupError("HANDOVER_UNCERTAIN"))
-        self.c.do_codespace = Mock(side_effect=AssertionError("Uncertain predecessor must block a new host"))
+        self.c.do_codespace = Mock()
+        self.c.execute("codespace", resume=True)
+        self.assertEqual(self.c.op["machine"], "exact-machine")
+        self.c.terminal_transaction.assert_not_called()
+        self.assertEqual(self.c.op["prior_broker_transitions"], [TXN])
         with self.assertRaisesRegex(control.SetupError, "HANDOVER_UNCERTAIN"):
-            self.c.execute("codespace", resume=True)
-        self.assertEqual(self.c.op["machine"], "old-machine")
-        self.assertTrue(self.c.op["commit_requested"])
-        self.assertEqual(self.c.read_codespace_selection("codespace_selected")["machine"], "exact-machine")
+            self.c.reconcile_prior_transition()
+        self.assertEqual(self.c.op["machine"], "exact-machine")
+        self.assertEqual(self.c.op["prior_broker_transitions"], [TXN])
+        prior = control.read_json(self.c.base / "operations" / TXN / "operation.json")
+        self.assertTrue(prior["commit_requested"])
         self.c.terminal_transaction.assert_called_once_with("status")
-        self.c.do_codespace.assert_not_called()
 
     def test_pending_cloudflare_preserves_active_connection_and_host_secret(self):
         self.c.config["active"] = {"broker_url": OLD, "machine": "old-machine"}
@@ -1624,13 +1645,14 @@ class ControllerTests(unittest.TestCase):
 
     def test_shell_shortcuts_preserve_directory_arguments(self):
         script = Path(__file__).with_name("termux_functions.sh")
-        code = 'source "$1"; _aaris_control() { printf "CONTROL:%s\\n" "$*"; }; cd "$2"; pwd; CCF; CD --status; cd --status; cd; cd ..; pwd'
+        code = 'source "$1"; _aaris_control() { printf "CONTROL:%s\\n" "$*"; }; cd "$2"; pwd; CCF; CD --status; cd --status; cd; cd resume; CD resume; cd ..; pwd'
         result = subprocess.run(["bash", "--noprofile", "--norc", "-ic", code, "aaris-test", str(script), str(self.base)],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         self.assertIn(str(self.base), result.stdout)
         self.assertIn("CONTROL:cf", result.stdout)
         self.assertEqual(result.stdout.count("CONTROL:codespace --status"), 2)
         self.assertIn("CONTROL:codespace\n", result.stdout)
+        self.assertEqual(result.stdout.count("CONTROL:codespace --resume"), 2)
 
     def test_shortcuts_install_over_old_aliases_without_bash_parse_error(self):
         script = Path(__file__).with_name("termux_functions.sh")
@@ -1674,6 +1696,7 @@ class TerminalOnlyTests(unittest.TestCase):
         self.c.remember_broker_variables = Mock()
         self.c.publish_connection = Mock(side_effect=lambda broker: self.c.op.update(committed=True))
         self.c.verify_terminal_command = Mock()
+        self.c.restore_handoff = Mock()
         self.c.discover_project = Mock(side_effect=AssertionError("no project provisioning"))
         self.c.latest_sha = Mock(side_effect=AssertionError("no project fetch"))
         self.c.auth = Mock(side_effect=AssertionError("no login"))
@@ -1760,7 +1783,7 @@ class TerminalOnlyTests(unittest.TestCase):
         self.c.github_user = Mock(return_value={})
         self.c.previous_host_login_needed = Mock(return_value=True)
         self.c.auth = Mock(side_effect=AssertionError("no login"))
-        with self.assertRaisesRegex(control.SetupError, "PREVIOUS_HOST_AUTHORIZATION_UNAVAILABLE_NO_LOGIN"):
+        with self.assertRaisesRegex(control.SetupError, "PREVIOUS_HOST_ACCESS_DISABLED"):
             self.c.previous_host_profile({"hosting_user_id": 7, "hosting_login": "old-owner",
                                           "hosting_profile": "old-profile"})
         self.c.auth.assert_not_called()
