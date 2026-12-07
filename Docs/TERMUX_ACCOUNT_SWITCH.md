@@ -147,6 +147,12 @@ active. No predecessor login is opened as a fallback. Valid saved access to the
 new host and canonical repository is still required; GitHub cannot install an
 agent in an account that is itself suspended or inaccessible.
 
+A fresh `CD` login for the same machine also takes effect on resume when its
+agent is still healthy. The controller uses the newly authorized hosting
+profile and the original creation receipt for the exact machine and owner.
+Full resume verifies the new terminal with a Cloudflare `pwd` before publishing
+the hosting credential for power control or starting project setup.
+
 The first update uses the pinned installer in the release instructions.
 Subsequent `CD --resume` invocations follow `termux_release.json` automatically.
 

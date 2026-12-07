@@ -286,6 +286,26 @@ class SelectedHostStartupTests(unittest.TestCase):
                 self.assertIsNone(self.c.selected_host_startup_evidence())
         self.c.gh.assert_not_called()
 
+    def test_reselection_stages_new_login_and_original_machine_creation_together(self):
+        current_id = "e" * 32
+        current_path = self.c.selection_path(current_id)
+        current_profile = current_path.parent / "github-staging"
+        current = {**self.selection, "id": current_id, "hosting_profile": str(current_profile),
+                   "created_codespace": False, "source_sha": INSTALLED}
+        current.pop("create_display_name")
+        control.atomic_json(current_path, current)
+        self.c.op.update(codespace_selection_id=current_id, hosting_profile=str(current_profile))
+        self.profile = current_profile  # The GitHub mock rejects any other token source.
+        self.c.stage_credential()
+        evidence = self.staged[0]["selected_host"]
+        self.assertEqual((evidence["selection_id"], evidence["source_sha"]), (SELECTION, ORIGINAL))
+        self.assertEqual(control.read_json(current_path), current)
+        for changes in ({"machine_id": 72}, {"machine": "another-host"}, {"hosting_user_id": 8},
+                        {"hosting_login": "other-user"}, {"created_codespace": False}):
+            with self.subTest(changes=changes):
+                control.atomic_json(self.selection_path, {**self.selection, **changes})
+                self.assertIsNone(self.c.selected_host_startup_evidence())
+
     def test_changed_selection_identity_refuses_before_staging_credential(self):
         for changes in ({"machine": "other-machine"}, {"hosting_login": "other-owner"},
                         {"hosting_user_id": 8}, {"hosting_profile": str(self.base / "other-profile")}):

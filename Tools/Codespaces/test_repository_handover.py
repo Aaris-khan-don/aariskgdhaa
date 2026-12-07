@@ -4,7 +4,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import switch_controller as control
 
@@ -82,6 +82,20 @@ class RepositoryHandoverTests(unittest.TestCase):
         self.c.github_user.assert_not_called()
         self.c.offline_host_state.assert_not_called()
         self.c.auth.assert_not_called()
+
+    def test_late_expired_predecessor_is_reconciled_in_the_same_resume(self):
+        self.c.remote_transaction = Mock(side_effect=[
+            {"state": "DRAINING"},
+            {"state": "RECONCILE_REQUIRED", "error": "JOB_COMPLETION_UNCONFIRMED"},
+            {"abort_verified": False}])
+        self.c.recover_expired_drain = Mock(return_value={"state": "READY"})
+        with patch.object(control.time, "sleep"):
+            self.c.commit_agent()
+        self.assertEqual([call.args[0] for call in self.c.remote_transaction.call_args_list],
+                         ["commit", "status", "inspect-abort"])
+        self.c.recover_expired_drain.assert_called_once_with()
+        self.assertTrue(self.c.op["agent_ready"])
+        self.c.offline_host_state.assert_not_called()
 
     def test_ineligible_predecessor_never_falls_back_to_old_account_login(self):
         self.c.remote_transaction = Mock(return_value={"state": "DRAINING", "drain_verified": False})

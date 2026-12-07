@@ -180,8 +180,7 @@ class TerminalSessionRenewalTests(unittest.TestCase):
         self.assertEqual(self.c.config, self.saved_config)
         self.assert_old_preserved()
 
-    def test_newer_saved_profile_for_same_host_identity_is_reused(self):
-        self.status["last_seen"] = NOW - 100
+    def test_fresh_agent_renews_with_newly_selected_login(self):
         profile = str(self.base / "newer-saved-host")
         self.c.read_codespace_selection = Mock(return_value={"id": "f" * 32, "machine": "saved-machine",
             "hosting_login": "saved-owner", "hosting_user_id": 23, "hosting_profile": profile})
@@ -189,6 +188,7 @@ class TerminalSessionRenewalTests(unittest.TestCase):
         self.c.github_user.assert_called_once_with(profile)
         self.assertEqual(self.c.op["hosting_profile"], profile)
         self.assertEqual(self.c.op["codespace_selection_id"], "f" * 32)
+        self.assertEqual(self.c.op["renewal_reason"], "HOST_LOGIN_CHANGED")
         self.assert_old_preserved()
 
 
