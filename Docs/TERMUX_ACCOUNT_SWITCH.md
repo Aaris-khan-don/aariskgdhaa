@@ -539,6 +539,12 @@ Runtime and game revisions are recorded separately:
 
 Compatible `CD --resume` and `CD --terminal` updates can advance the controller under the reviewed
 journal contract while preserving the original source and pinned game revision.
+New setup journals record the current controller contract immediately, including
+when a saved selection pins an older bootstrap source. The reviewed `2ae2d54`
+release and its exact controller blob can also resume an already-saved journal
+that lacks that marker. An explicit different contract is never overwritten by
+source compatibility. These updates preserve the selected host, credentials,
+operation identity and any existing dispatch or commit evidence.
 Unsupported receipts require explicit migration review. CF retains its original
 Worker identity and uses only its separately reviewed compatibility paths.
 
