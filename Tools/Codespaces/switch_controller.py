@@ -1689,18 +1689,50 @@ class Controller:
                 or type(selection.get("hosting_user_id")) is not int or selection["hosting_user_id"] < 1
                 or self.op.get("hosting_user_id", selection["hosting_user_id"]) != selection["hosting_user_id"]):
             raise SetupError("CODESPACE_SELECTION_RECEIPT_INVALID")
-        # Missing historical creation evidence cannot authorize a stopped host.
-        # Available hosts keep the existing exact-machine bootstrap path.
-        if (selection.get("created_codespace") is not True or selection.get("machine_repository") != CANONICAL
-                or type(selection.get("machine_id")) is not int or selection["machine_id"] < 1
-                or not isinstance(selection.get("source_sha"), str) or not SHA_RE.fullmatch(selection["source_sha"])
-                or selection.get("create_display_name") != "aaris-setup-" + ident[:16]):
+        if (selection.get("machine_repository") != CANONICAL
+                or type(selection.get("machine_id")) is not int or selection["machine_id"] < 1):
+            return None
+        if selection.get("created_codespace") is True:
+            return self.creation_evidence(selection, self.selection_path(ident), selection)
+        if selection.get("created_codespace") is not False:
+            return None
+        # A new CD login creates a new selection even when it selects the same
+        # machine. Recover only its creation facts, never an archived credential.
+        original = None
+        for path in (self.base / "operations").glob("*/codespace_selection.json"):
+            if path.parent.is_symlink() or path.is_symlink() or not OP_RE.fullmatch(path.parent.name):
+                continue
+            try:
+                candidate = read_json(path)
+            except (SetupError, OSError):
+                continue  # An unreadable receipt supplies no creation evidence.
+            proof = self.creation_evidence(candidate, path, selection)
+            if proof is not None:
+                if original is not None:
+                    raise SetupError("CODESPACE_CREATION_RECEIPT_AMBIGUOUS")
+                original = proof
+        return original
+
+    @staticmethod
+    def creation_evidence(candidate, path, selection):
+        ident = path.parent.name
+        if (not isinstance(candidate, dict) or candidate.get("id") != ident
+                or candidate.get("command") != HOST_SELECTION_COMMAND or candidate.get("canonical") != CANONICAL
+                or candidate.get("status") != "COMPLETE" or candidate.get("created_codespace") is not True
+                or candidate.get("hosting_profile") != str(path.parent / "github-staging")
+                or type(candidate.get("machine_id")) is not int or type(candidate.get("hosting_user_id")) is not int
+                or any(candidate.get(key) != selection[key] for key in (
+                    "machine", "machine_id", "machine_repository", "hosting_user_id"))
+                or not isinstance(candidate.get("hosting_login"), str)
+                or candidate["hosting_login"].lower() != selection["hosting_login"].lower()
+                or not isinstance(candidate.get("source_sha"), str) or not SHA_RE.fullmatch(candidate["source_sha"])
+                or candidate.get("create_display_name") != "aaris-setup-" + ident[:16]):
             return None
         return {"version": 1, "selection_id": ident, "machine": selection["machine"],
                 "machine_id": selection["machine_id"], "repository": CANONICAL,
                 "hosting_login": selection["hosting_login"], "hosting_user_id": selection["hosting_user_id"],
-                "source_sha": selection["source_sha"], "created_codespace": True,
-                "create_display_name": selection["create_display_name"]}
+                "source_sha": candidate["source_sha"], "created_codespace": True,
+                "create_display_name": candidate["create_display_name"]}
 
     def stage_credential(self):
         source = self.bootstrap_runtime()
@@ -2236,15 +2268,20 @@ class Controller:
             self.op["commit_requested"] = True
             self.save()
             status = self.remote_transaction("commit")
-        if (self.op.get("command") == "codespace" and status.get("state") == "RECONCILE_REQUIRED"
-                and status.get("error") == "JOB_COMPLETION_UNCONFIRMED"):
-            retired = self.remote_transaction("inspect-abort")
-            if retired.get("state") == "ABORTED" and retired.get("abort_verified") is True:
-                status = retired
-            else:
-                status = self.recover_expired_drain() or status
         deadline = time.monotonic() + 180
-        while status.get("state", status.get("phase")) in HANDOVER_PENDING:
+        recovery_attempted = False
+        while True:
+            if (not recovery_attempted and self.op.get("command") == "codespace"
+                    and status.get("state") == "RECONCILE_REQUIRED"
+                    and status.get("error") == "JOB_COMPLETION_UNCONFIRMED"):
+                recovery_attempted = True
+                retired = self.remote_transaction("inspect-abort")
+                if retired.get("state") == "ABORTED" and retired.get("abort_verified") is True:
+                    status = retired
+                else:
+                    status = self.recover_expired_drain() or status
+            if status.get("state", status.get("phase")) not in HANDOVER_PENDING:
+                break
             if time.monotonic() >= deadline:
                 raise SetupError("AGENT_HANDOVER_STILL_PENDING", rc=75)
             self.reporter.note("⏳ चल रहे काम के बाद agent handover पूरा होगा।")
@@ -2795,13 +2832,19 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
         if (type(heartbeat) is not int or heartbeat <= 0 or heartbeat > now + 60
                 or type(expiry) is not int or expiry <= 0):
             raise SetupError("TERMINAL_SESSION_TIMESTAMPS_UNCONFIRMED")
-        if now - heartbeat <= 90 and expiry > now + 60:
+        profile = selection.get("hosting_profile") or previous.get("hosting_profile")
+        if profile != previous.get("hosting_profile"):
+            reason = "HOST_LOGIN_CHANGED"
+        elif expiry <= now + 60:
+            reason = "SESSION_EXPIRED"
+        elif now - heartbeat > 90:
+            reason = "AGENT_STALE"
+        else:
             return False
 
         # Current selection can provide a newer saved profile for the same
         # verified account. It never authorizes changing the host or identity.
-        profile = selection.get("hosting_profile") or previous.get("hosting_profile")
-        login = previous.get("hosting_login", "")
+        login = selection.get("hosting_login") or previous.get("hosting_login", "")
         owner = previous.get("hosting_user_id", selection.get("hosting_user_id"))
         if (not isinstance(profile, str) or not profile
                 or not LOGIN_RE.fullmatch(login) or type(owner) is not int or owner < 1
@@ -2824,7 +2867,7 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
             "created": now, "phase": "START", "status": "RUNNING", "committed": False,
             "source_sha": source, "cd_runtime_contract": CD_RUNTIME_CONTRACT,
             "renewal_of": previous["id"], "renewal_generation": generation,
-            "renewal_reason": "SESSION_EXPIRED" if expiry <= now + 60 else "AGENT_STALE",
+            "renewal_reason": reason,
             "renewal_observed_at": now, "broker_url": previous["broker_url"],
             "machine": previous["machine"], "hosting_profile": profile,
             "hosting_login": login, "hosting_user_id": owner,
@@ -2931,22 +2974,23 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
             self.renew_terminal_if_needed()
         else:
             self.ensure_master()
+        if not self.op.get("committed") and not self.op.get("agent_ready"):
+            self.prepare_agent(broker)
+            self.commit_agent()
+        selection = self.read_codespace_selection("codespace_selected")
+        different = self.selected_machine_differs(self.op, selection)
+        if (self.terminal_only or self.saved_handover) and not different:
+            self.verify_terminal_command()
         if not self.op.get("committed"):
-            if not self.op.get("agent_ready"):
-                self.prepare_agent(broker)
-                self.commit_agent()
             self.remember_broker_variables()
             self.publish_connection(broker)
         else:
             self.retry_cleanup()
-        selection = self.read_codespace_selection("codespace_selected")
-        if self.selected_machine_differs(self.op, selection):
+        if different:
             # A completed predecessor must be published before changing
             # machines, but its Unity setup must not block the new selection.
             self.reporter.note("पिछला handover सुरक्षित है; अब चुने हुए Codespace पर जारी रहेगा।")
             return "NEXT_SELECTION"
-        if self.terminal_only or self.saved_handover:
-            self.verify_terminal_command()
         if self.terminal_only:
             if not self.op.get("provision_installed"):
                 self.op["status"] = "TERMINAL_READY"

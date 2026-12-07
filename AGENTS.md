@@ -71,6 +71,11 @@ reviewed source. Never reset or overwrite files to pass. This authorizes the
 requested lifecycle start; the later check protects the new agent grant and
 does not retroactively attest which lifecycle code ran during startup.
 
+A repeat `CD` login for the same host selects its new hosting authorization.
+On resume, preserve the original creation record for that exact machine,
+repository and owner. Verify the Cloudflare terminal command before publishing
+the new hosting credential for power control and continuing project setup.
+
 Pin `bootstrap_source_sha` before the first dispatch. Retain it for every
 uncertain or in-progress attempt; legacy dispatched attempts use their original
 source. Keep the operation's source/project pins and saved hosting profile.

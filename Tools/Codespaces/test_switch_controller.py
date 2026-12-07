@@ -1684,6 +1684,21 @@ class TerminalOnlyTests(unittest.TestCase):
         self.assertNotIn("git_bridge_ready", self.c.op)
         self.c.auth.assert_not_called()
 
+    def test_new_connection_waits_for_real_terminal_probe_before_publishing_login(self):
+        self.terminal_fixture()
+        self.c.saved_handover = True
+        self.c.terminal_only = False
+        self.c.op["agent_ready"] = True
+        self.c.ensure_master = Mock(return_value=True)
+        self.c.ensure_terminal_broker = Mock()
+        self.c.verify_terminal_command = Mock(side_effect=control.SetupError("TERMINAL_PROBE_STILL_PENDING"))
+        self.c.publish_connection = Mock()
+        self.c.discover_project = Mock()
+        with self.assertRaisesRegex(control.SetupError, "TERMINAL_PROBE_STILL_PENDING"):
+            self.c.do_codespace()
+        self.c.publish_connection.assert_not_called()
+        self.c.discover_project.assert_not_called()
+
     def test_terminal_requires_saved_selection_without_creating_one(self):
         self.c.auth = Mock(side_effect=AssertionError("no login"))
         self.c.do_codespace_selection = Mock(side_effect=AssertionError("no new machine"))
