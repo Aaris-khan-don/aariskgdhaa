@@ -214,6 +214,12 @@ TURBO_USE_SAFE_START_NOT_IMPLICIT_RESTART TURBO_TRANSACTION_RECONCILE_REQUIRED
 TURBO_TRANSACTION_ROLLBACK_FAILED TURBO_TRANSACTION_ABORTED
 TURBO_TRANSACTION_ROLLED_BACK TURBO_TRANSACTION_FAILED
 """.split())
+STARTUP_REVIEW_REASONS = {
+    "MISSING_SELECTION_PROVENANCE", "SELECTION_IDENTITY_INVALID", "HOST_IDENTITY_CHANGED",
+    "DEVCONTAINER_UNREVIEWED", "GIT_STATE_UNCONFIRMED", "LOCAL_CHANGES_PRESENT",
+    "GIT_REF_UNREVIEWED", "STARTUP_SOURCE_UNCONFIRMED", "STARTUP_CONTENT_CHANGED",
+    "STARTUP_HISTORY_UNCONFIRMED", "PROVIDER_METADATA_CHANGED",
+}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -223,9 +229,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class SetupError(Exception):
-    def __init__(self, code, *, rc=1, http=0, cause=None):
+    def __init__(self, code, *, rc=1, http=0, cause=None, startup_reason=None):
         self.code, self.rc, self.http = code, rc, http
         self.cause = cause if isinstance(cause, str) and cause in CF_PROBE_FAILURES else None
+        self.startup_reason = (startup_reason if isinstance(startup_reason, str)
+                               and startup_reason in STARTUP_REVIEW_REASONS else None)
         super().__init__(code)
 
 
@@ -356,6 +364,8 @@ class Reporter:
         print("exit_code=" + str(int(failure.rc)) + " http_status=" + str(int(failure.http)), file=self.stream)
         if failure.cause:
             print("broker_failure=" + failure.cause, file=self.stream)
+        if failure.startup_reason:
+            print("startup_review=" + failure.startup_reason, file=self.stream)
         if terminal_verified:
             print("terminal_handover=VERIFIED", file=self.stream)
         for event in self.events:
@@ -914,6 +924,45 @@ class Controller:
             self.op = before
         return project
 
+    def saved_pre_agent_retry(self, previous, selection):
+        """Carry provenance from a definitely failed attempt, never its writes."""
+        if (not previous or not selection or previous.get("status") != "CANCELLED"
+                or previous.get("command") != "codespace" or not previous.get("pre_agent_failure")
+                or previous.get("codespace_selection_id") != selection.get("id")
+                or previous.get("machine") != selection.get("machine")
+                or previous.get("hosting_login") != selection.get("hosting_login")
+                or previous.get("hosting_profile") != selection.get("hosting_profile")):
+            return {}
+        receipt = previous["pre_agent_failure"]
+        source = previous.get("bootstrap_source_sha", previous.get("source_sha"))
+        if (not isinstance(receipt, dict) or previous.get("pre_agent_failure_safe") is not True
+                or not isinstance(source, str) or not SHA_RE.fullmatch(source)
+                or previous.get("dispatch_sent") is not True
+                or type(previous.get("run_id")) is not int or previous["run_id"] < 1
+                or any(previous.get(key) for key in ("remote_prepared", "commit_requested", "agent_ready", "committed"))
+                or type(receipt.get("version")) is not int or receipt["version"] != 1
+                or receipt.get("canonical") != CANONICAL or receipt.get("repository_id") != REPOSITORY_ID
+                or receipt.get("actor_id") != OWNER_ID or receipt.get("transaction_id") != previous.get("id")
+                or receipt.get("source_sha") != source or receipt.get("hosting_login") != selection["hosting_login"]
+                or receipt.get("machine") != selection["machine"] or receipt.get("agent_prepare_sent") is not False
+                or receipt.get("retry_safe") is not True
+                or receipt.get("create_outcome") not in ("NOT_REQUESTED", "REJECTED", "CONFIRMED")
+                or receipt.get("start_outcome") not in ("NOT_REQUESTED", "REJECTED", "CONFIRMED")
+                or receipt.get("error") not in BOOTSTRAP_ERRORS
+                or previous.get("hosting_user_id", selection["hosting_user_id"]) != selection["hosting_user_id"]):
+            raise SetupError("PRE_AGENT_FAILURE_RECONCILIATION_REQUIRED")
+        current = self.op
+        try:
+            self.op = previous
+            self.validate_operation()
+        finally:
+            self.op = current
+        result = {key: previous[key] for key in ("source_sha", "project_sha", "project_target", "project_dir")
+                  if key in previous}
+        result["bootstrap_retry"] = {"operation_id": previous["id"], "run_id": previous["run_id"],
+                                     "source_sha": source, "error": receipt["error"]}
+        return result
+
     def load_operation(self, command, resume=False):
         selection = self.read_codespace_selection("codespace_selected") if resume and command == "codespace" else {}
         pending = self.config.get("operation")
@@ -964,8 +1013,7 @@ class Controller:
                         # intentional, so do not reopen its Unity monitor.
                         self.config["project_operation"] = old["id"]
                         self.save()
-                    elif different and not any(old.get(key) for key in (
-                            "dispatch_sent", "remote_prepared", "commit_requested", "agent_ready", "run_id")):
+                    elif different and not self.agent_request_recorded(old):
                         # No remote request was sent. Retire only this journal.
                         self.op["status"] = "CANCELLED"
                         self.cleanup_secret()
@@ -1005,9 +1053,16 @@ class Controller:
         prior_setup = read_json(self.selection_path(selection["id"]).with_name("operation.json")) if selection else {}
         if not isinstance(prior_setup, dict):
             raise SetupError("CODESPACE_SETUP_RECEIPT_INVALID")
+        for previous in (old, prior_setup):
+            if (previous.get("status") == "CANCELLED" and previous.get("phase") == "CLOUDFLARE_REQUIRED"
+                    and self.agent_request_recorded(previous)):
+                raise SetupError("SAVED_BROKER_IDENTITY_MISSING_RECONCILE_REQUIRED")
+        retry = self.saved_pre_agent_retry(old, selection) if resume and command == "codespace" else {}
+        if not retry and selection and prior_setup.get("id") != old.get("id"):
+            retry = self.saved_pre_agent_retry(prior_setup, selection)
         first_setup = bool(selection) and (not prior_setup or (
             prior_setup.get("status") == "CANCELLED" and prior_setup.get("phase") == "CLOUDFLARE_REQUIRED"
-            and not prior_setup.get("dispatch_sent")))
+            and not self.agent_request_recorded(prior_setup)))
         ident = selection["id"] if first_setup else secrets.token_hex(16)
         self.op = {"id": ident, "command": command, "canonical": CANONICAL, "created": int(time.time()), "phase": "START", "status": "RUNNING", "committed": False}
         if command == "codespace":
@@ -1022,6 +1077,7 @@ class Controller:
             self.op.update(codespace_selection_id=selection["id"], hosting_user_id=selection["hosting_user_id"])
         if first_setup:
             self.op["source_sha"] = selection["source_sha"]
+        self.op.update(retry)
         self.config["operation"] = ident
         private_dir(self.base / "operations" / ident)
         self.save()
@@ -1074,6 +1130,9 @@ class Controller:
             raise SetupError("OPERATION_SOURCE_SHA_INVALID")
         if "runtime_sha" in self.op and not SHA_RE.fullmatch(str(self.op["runtime_sha"])):
             raise SetupError("OPERATION_RUNTIME_SHA_INVALID")
+        if "bootstrap_source_sha" in self.op and (not isinstance(self.op["bootstrap_source_sha"], str)
+                                                 or not SHA_RE.fullmatch(self.op["bootstrap_source_sha"])):
+            raise SetupError("OPERATION_BOOTSTRAP_SOURCE_SHA_INVALID")
         if "provision_runtime_sha" in self.op and (not isinstance(self.op["provision_runtime_sha"], str)
                                                   or not SHA_RE.fullmatch(self.op["provision_runtime_sha"])):
             raise SetupError("OPERATION_PROVISION_RUNTIME_SHA_INVALID")
@@ -1591,14 +1650,71 @@ class Controller:
         self.op.update(hosting_profile=str(profile), hosting_login=login, machine=machine)
         self.save()
 
+    @staticmethod
+    def agent_request_recorded(operation):
+        # A saved run is evidence even when older journals lack dispatch_sent.
+        # Malformed or empty present values must not imply a safe fresh start.
+        return "run_id" in operation or any(operation.get(key, False) is not False for key in (
+            "dispatch_sent", "remote_prepared", "commit_requested", "agent_ready", "committed"))
+
+    def bootstrap_runtime(self):
+        # Workflow inputs are immutable once sent. An older dispatched journal
+        # used source_sha directly, even if this phone now runs newer code.
+        if "bootstrap_source_sha" not in self.op:
+            started = self.agent_request_recorded(self.op)
+            source = self.op.get("source_sha") if started else self.installed_sha()
+            if not isinstance(source, str) or not SHA_RE.fullmatch(source):
+                raise SetupError("OPERATION_BOOTSTRAP_SOURCE_SHA_INVALID")
+            self.op["bootstrap_source_sha"] = source
+            self.save()
+        source = self.op["bootstrap_source_sha"]
+        if not isinstance(source, str) or not SHA_RE.fullmatch(source):
+            raise SetupError("OPERATION_BOOTSTRAP_SOURCE_SHA_INVALID")
+        return source
+
+    def selected_host_startup_evidence(self):
+        ident = self.op.get("codespace_selection_id")
+        if ident is None:
+            return None
+        if not isinstance(ident, str) or not OP_RE.fullmatch(ident):
+            raise SetupError("CODESPACE_SELECTION_RECEIPT_INVALID")
+        selection = read_json(self.selection_path(ident))
+        if (not isinstance(selection, dict) or selection.get("id") != ident
+                or selection.get("command") != HOST_SELECTION_COMMAND or selection.get("canonical") != CANONICAL
+                or selection.get("status") != "COMPLETE" or selection.get("machine") != self.op.get("machine")
+                or selection.get("hosting_login") != self.op.get("hosting_login")
+                or selection.get("hosting_profile") != self.hosting_profile()
+                or selection.get("hosting_profile") != str(self.selection_path(ident).parent / "github-staging")
+                or type(selection.get("hosting_user_id")) is not int or selection["hosting_user_id"] < 1
+                or self.op.get("hosting_user_id", selection["hosting_user_id"]) != selection["hosting_user_id"]):
+            raise SetupError("CODESPACE_SELECTION_RECEIPT_INVALID")
+        # Missing historical creation evidence cannot authorize a stopped host.
+        # Available hosts keep the existing exact-machine bootstrap path.
+        if (selection.get("created_codespace") is not True or selection.get("machine_repository") != CANONICAL
+                or type(selection.get("machine_id")) is not int or selection["machine_id"] < 1
+                or not isinstance(selection.get("source_sha"), str) or not SHA_RE.fullmatch(selection["source_sha"])
+                or selection.get("create_display_name") != "aaris-setup-" + ident[:16]):
+            return None
+        return {"version": 1, "selection_id": ident, "machine": selection["machine"],
+                "machine_id": selection["machine_id"], "repository": CANONICAL,
+                "hosting_login": selection["hosting_login"], "hosting_user_id": selection["hosting_user_id"],
+                "source_sha": selection["source_sha"], "created_codespace": True,
+                "create_display_name": selection["create_display_name"]}
+
     def stage_credential(self):
-        if self.op.get("credential_staged"):
+        source = self.bootstrap_runtime()
+        if self.agent_request_recorded(self.op):
             return
+        if self.op.get("credential_staged") and self.op.get("credential_bootstrap_source_sha") == source:
+            return
+        evidence = self.selected_host_startup_evidence()
         _, token = self.gh(["auth", "token", "-h", "github.com"], self.hosting_profile())
         credential = {"hosting_token": token.strip(), "agent_token": self.credentials()["agent_token"]}
+        if evidence is not None:
+            credential["selected_host"] = evidence
         name = "AARIS_STAGE_" + self.op["id"].upper()
         self.gh(["secret", "set", name, "-R", CANONICAL], data=json.dumps(credential))
-        self.op.update(credential_staged=True, credential_secret=name)
+        self.op.update(credential_staged=True, credential_secret=name, credential_bootstrap_source_sha=source)
         self.save()
 
     def find_run(self):
@@ -1612,21 +1728,24 @@ class Controller:
     def workflow_failure(logs):
         codes = [m for m in re.findall(r"(?:^|\s)(TURBO_[A-Z0-9_]+)(?=\s|$)", logs) if m in BOOTSTRAP_ERRORS]
         statuses = re.findall(r"(?:^|\s)TURBO_HTTP_STATUS=(\d{3})(?=\s|$)", logs)
-        return SetupError(codes[-1], http=int(statuses[-1]) if statuses else 0) if codes else None
+        reasons = re.findall(r"(?:^|\s)TURBO_STARTUP_REVIEW_REASON=([A-Z0-9_]{1,80})(?=\s|$)", logs)
+        reason = reasons[0] if len(reasons) == 1 and codes and codes[-1] == "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED" else None
+        return SetupError(codes[-1], http=int(statuses[-1]) if statuses else 0, startup_reason=reason) if codes else None
 
     def prepare_agent(self, broker):
         if self.op.get("remote_prepared"):
             return True
+        source = self.bootstrap_runtime()
         self.stage_credential()
-        self.phase("AGENT_PREPARE", "Exact Codespace पर सुरक्षित candidate agent तैयार हो रहा है")
+        self.phase("AGENT_PREPARE", "पहले चुना हुआ Codespace online होगा; फिर GitHub से उसका Cloudflare agent तैयार होगा")
         run_info = self.find_run()
-        if run_info is None and not self.op.get("dispatch_sent"):
+        if run_info is None and not self.agent_request_recorded(self.op):
             self.op["dispatch_sent"] = True
             self.save()  # Receipt precedes side effect; unknown dispatch is not repeated.
             rc, _ = self.gh(["workflow", "run", "aaris-turbo-bootstrap.yml", "-R", CANONICAL, "--ref", BRANCH,
                 "-f", "machine=" + self.op["machine"], "-f", "hosting_login=" + self.op["hosting_login"],
                 "-f", "transaction_id=" + self.op["id"], "-f", "candidate_broker=" + broker,
-                "-f", "credential_secret=" + self.op["credential_secret"], "-f", "source_sha=" + self.op["source_sha"]], check=False)
+                "-f", "credential_secret=" + self.op["credential_secret"], "-f", "source_sha=" + source], check=False)
             self.op["dispatch_exit"] = rc
             self.save()
         for delay in (1, 2, 4, 5, 5, 5, 5):
@@ -1646,10 +1765,13 @@ class Controller:
             time.sleep(delay)
             delay = min(10, delay * 2)
             run_info = self.gh_json(["run", "view", str(self.op["run_id"]), "-R", CANONICAL, "--json", "status,conclusion"])
-            self.reporter.note("⏳ GitHub bootstrap जारी है; पुराने active endpoint को नहीं बदला गया।")
+            self.reporter.note("⏳ चुने हुए Codespace के online होने और GitHub agent तैयार होने की प्रतीक्षा है।")
         _, logs = self.gh(["run", "view", str(self.op["run_id"]), "-R", CANONICAL, "--log"], check=False)
         failure = self.workflow_failure(logs)
         if run_info.get("conclusion") != "success" and failure:
+            if failure.startup_reason:
+                self.op["startup_review_reason"] = failure.startup_reason
+                self.save()
             # A completed, exactly correlated trusted workflow may explicitly
             # prove it failed before its first agent-grant write. Missing logs,
             # a timeout/cancellation, or silence never provide that proof.
@@ -1664,7 +1786,7 @@ class Controller:
                     safe = create not in {"REQUESTED", "UNKNOWN"} and start not in {"REQUESTED", "UNKNOWN"}
                     if (value.get("version") != 1 or value.get("canonical") != CANONICAL
                             or value.get("repository_id") != REPOSITORY_ID or value.get("actor_id") != OWNER_ID
-                            or value.get("transaction_id") != self.op["id"] or value.get("source_sha") != self.op["source_sha"]
+                            or value.get("transaction_id") != self.op["id"] or value.get("source_sha") != source
                             or value.get("hosting_login") != self.op["hosting_login"]
                             or value.get("agent_prepare_sent") is not False or value.get("retry_safe") is not safe
                             or create not in outcomes or start not in outcomes
@@ -1703,7 +1825,12 @@ class Controller:
                     # Retire only this safely failed pre-agent attempt. Any
                     # confirmed Codespace remains intact for the next selection.
                     self.cancel()
-                    self.reporter.note("Agent grant बदले बिना यह attempt समाप्त है। नया account चुनने या quota ठीक होने के बाद CD फिर चलाएँ।")
+                    if failure.code == "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED":
+                        reason = failure.startup_reason or failure.code
+                        self.reporter.note("चुना हुआ Codespace और उसका saved login सुरक्षित हैं। Startup जाँच का कारण: " + reason
+                                           + "। इस जाँच के सुधार के बाद उसी host पर CD --resume चलाएँ।")
+                    else:
+                        self.reporter.note("Agent grant बदले बिना यह attempt समाप्त है। कारण ठीक होने पर उसी saved host के लिए CD --resume चलाएँ।")
             raise failure
         names = set(re.findall(r"TURBO_MACHINE=([A-Za-z0-9][A-Za-z0-9-]{2,119})(?:\s|$)", logs))
         if self.op["machine"] in ("auto", "new"):
@@ -2763,7 +2890,7 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
             # No hosting login, VM creation, or handover has started. Finish this
             # prerequisite-only attempt so the instructed CCF command is usable.
             # A real remote transaction must still retain its recovery receipt.
-            remote_started = any(self.op.get(key) for key in ("dispatch_sent", "committed", "commit_requested"))
+            remote_started = self.agent_request_recorded(self.op)
             if not remote_started and (self.op.get("codespace_selection_id") or not any(
                     self.op.get(key) for key in ("machine", "hosting_profile"))):
                 self.op["status"] = "CANCELLED"
@@ -2959,7 +3086,7 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
             return
         receipt = self.op.get("pre_agent_failure") or {}
         proven_pre_agent = (receipt.get("transaction_id") == self.op["id"]
-                            and receipt.get("source_sha") == self.op.get("source_sha")
+                            and receipt.get("source_sha") == self.op.get("bootstrap_source_sha", self.op.get("source_sha"))
                             and receipt.get("canonical") == CANONICAL
                             and receipt.get("agent_prepare_sent") is False)
         if proven_pre_agent and not self.op.get("pre_agent_failure_safe"):
@@ -2976,11 +3103,12 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
                 self.save()
                 self.reporter.note("ℹ️ Cloudflare request का परिणाम अस्पष्ट है। पुराना active profile सुरक्षित है; CCF उसी operation को जाँचकर आगे बढ़ाएगा।")
                 return
-        safe_to_remove = (proven_pre_agent and self.op.get("pre_agent_failure_safe") is True) or not self.op.get("dispatch_sent")
+        remote_started = self.agent_request_recorded(self.op)
+        safe_to_remove = (proven_pre_agent and self.op.get("pre_agent_failure_safe") is True) or not remote_started
         if self.op.get("run_id") and not proven_pre_agent:
             with contextlib.suppress(SetupError):
                 self.gh(["run", "cancel", str(self.op["run_id"]), "-R", CANONICAL], check=False, transport_limit=15)
-        if self.op.get("dispatch_sent") and not proven_pre_agent and self.op.get("machine") not in (None, "auto", "new"):
+        if remote_started and not proven_pre_agent and self.op.get("machine") not in (None, "auto", "new"):
             try:
                 state = self.remote_transaction("abort")
                 safe_to_remove = state.get("state", state.get("phase")) in ("ABORTED", "ROLLED_BACK")

@@ -95,7 +95,7 @@ Worker source downloads can also fall back to the GitHub Contents API.
 | `MAIN [OWNER/REPO] [BRANCH]` | Verify or change the saved project GitHub repository and branch. |
 | `MAIN --status` | Show the saved project selection locally. |
 | `CD` | Open GitHub approval, then reuse or create a Codespace and save the hosting selection. Repeat to finish an unfinished selection. |
-| `CD --resume` | Install the GitHub-hosted agent on the saved machine, verify the Cloudflare terminal, then continue project setup using saved authorization. |
+| `CD --resume` | Start the saved, reviewed Codespace when stopped; install its GitHub-hosted agent, verify the Cloudflare terminal, then continue project setup using saved authorization. |
 | `CD --terminal` | Connect the saved Codespace's Cloudflare terminal using existing authorization, then stop before project provisioning. |
 | `CD --terminal --detach-stale` | Explicitly permit a validated stale predecessor to be detached while preserving unknown job outcomes. |
 | `CD --status` | Show the saved hosting selection and any project setup status. |
@@ -149,6 +149,42 @@ agent in an account that is itself suspended or inaccessible.
 
 The first update uses the pinned installer in the release instructions.
 Subsequent `CD --resume` invocations follow `termux_release.json` automatically.
+
+### Start the saved Codespace before agent installation
+
+`CD --resume` and `CD --terminal` use the saved hosting authorization to bring
+the selected Codespace online before requesting an agent grant. An already
+`Available` machine is reused. For a stopped minimal Codespace created by the
+controller, the bootstrap checks the original selection receipt, current
+machine and owner IDs, canonical repository, devcontainer and definite clean
+Git-state metadata. Its original creation identity is independent of the new
+handover transaction ID and bootstrap release.
+
+Startup review compares the minimal configuration and saved-agent recovery
+hook with the reviewed GitHub source. A reported Git ref is treated as a ref;
+the supported canonical `main` branch is resolved before reviewing the complete
+creation-to-main commit interval, including merges. Branch review is bounded
+to 64 commits and requires both startup files to match at every commit. Larger
+or incomplete intervals require review; an exact canonical commit ref uses
+its own startup files directly.
+These provider fields and repository checks are startup authorization evidence,
+not a measurement of the stopped machine's on-disk bytes. Unknown/full startup
+configurations, dirty or missing Git-state evidence, identity mismatches and
+changed startup files remain explicit review failures. The fixed
+`startup_review` field identifies that condition without exposing raw metadata.
+
+The bootstrap sends one START request and reconciles accepted or uncertain
+responses through reads. Once GitHub reports `Available`, the signed agent
+installation proceeds. Only the later completed Cloudflare `pwd` establishes
+terminal control; provider availability alone does not. The same full resume
+then continues project setup. No previous hosting account supplies code or
+credentials, and this path does not create another Codespace or open sign-in.
+
+If an earlier completed workflow proves it failed before requesting any agent
+grant and its create/start outcomes are resolved, a later resume may make one
+new bootstrap attempt for that same selection. It retains the failed receipt,
+original source and project pins. An unknown create, start, dispatch or grant
+outcome must first be reconciled; it cannot authorize a replacement attempt.
 
 ## Terminal only with the saved account
 
@@ -363,8 +399,10 @@ setup. It uses the saved hosting profile and machine. If hosting selection is
 unfinished, it completes that step first. The signed bootstrap verifies the
 exact machine's command path and saves `AGENT_READY` before any GitHub broker
 variable publication or project-specific authentication, Git bridge, Unity,
-and LFS setup. A stopped legacy machine with unverified startup scripts may
-return `TURBO_EXISTING_STARTUP_REVIEW_REQUIRED` before startup.
+and LFS setup. It automatically starts the saved stopped host after the
+[startup review](#start-the-saved-codespace-before-agent-installation).
+An unverified startup configuration returns
+`TURBO_EXISTING_STARTUP_REVIEW_REQUIRED` with a fixed review reason.
 
 After the terminal handover, the same command continues project setup. The
 handover receipt survives project failures and is visible in `CD --status` as
@@ -533,6 +571,7 @@ Runtime and game revisions are recorded separately:
 | --- | --- |
 | Runtime `source_sha` / installed `SOURCE_SHA` | Original operation implementation / currently installed reviewed release. |
 | Operation `runtime_sha` | Compatible reviewed controller selected for the saved operation. |
+| Operation `bootstrap_source_sha` | Reviewed bootstrap release pinned before dispatch; existing dispatched attempts retain their original runtime. |
 | Operation `provision_runtime_sha` | Reviewed version of the remote provision helper bundle, when selected. |
 | Operation `project_sha` | Game revision of the repo and branch pinned by the operation. |
 | Provisioner's `--source-sha` / state `source_sha` | The game revision passed from `project_sha`, not the runtime release SHA. |
@@ -547,6 +586,15 @@ source compatibility. These updates preserve the selected host, credentials,
 operation identity and any existing dispatch or commit evidence.
 Unsupported receipts require explicit migration review. CF retains its original
 Worker identity and uses only its separately reviewed compatibility paths.
+
+Before the first bootstrap dispatch, the controller pins the currently
+installed reviewed release separately as `bootstrap_source_sha`. This allows
+startup fixes to reach a selection saved by an older release while keeping
+its original `source_sha` and `project_sha`. Once a dispatch may have occurred,
+that bootstrap pin is immutable. Failure receipts must match the same pin;
+older dispatched journals without the field continue using their original
+source. Staged private credentials carry only the verified selected-host
+receipt needed for startup alongside the existing scoped credentials.
 
 The controller installs the small provision bundle under
 `~/.local/share/aaris-provision/<operation>/releases/<runtime SHA>` and records
@@ -641,6 +689,8 @@ Relevant suites can be run locally without credentials:
 ```bash
 python3 Tools/Codespaces/test_provision_codespace.py
 python3 Tools/Codespaces/test_switch_controller.py
+python3 Tools/Codespaces/test_selected_host_startup.py
+python3 Tools/Turbo/test_bootstrap_transaction.py
 python3 Tools/Codespaces/test_broker_verification.py
 python3 Tools/Codespaces/test_git_bridge.py
 ```

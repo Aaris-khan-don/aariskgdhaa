@@ -29,6 +29,14 @@ MACHINE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{2,119}\Z")
 LOGIN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}\Z")
 SOURCE_RE = re.compile(r"[0-9a-f]{40}\Z")
 DEVCONTAINER = ".devcontainer/minimal-ubuntu/devcontainer.json"
+STARTUP_FILES = (DEVCONTAINER, "Tools/Turbo/ensure_agent.sh")
+STARTUP_HISTORY_LIMIT = 64
+STARTUP_REVIEW_REASONS = frozenset({
+    "MISSING_SELECTION_PROVENANCE", "SELECTION_IDENTITY_INVALID", "HOST_IDENTITY_CHANGED",
+    "DEVCONTAINER_UNREVIEWED", "GIT_STATE_UNCONFIRMED", "LOCAL_CHANGES_PRESENT",
+    "GIT_REF_UNREVIEWED", "STARTUP_SOURCE_UNCONFIRMED", "STARTUP_CONTENT_CHANGED",
+    "STARTUP_HISTORY_UNCONFIRMED", "PROVIDER_METADATA_CHANGED",
+})
 TRANSIENT_HTTP = {408, 429, 500, 502, 503, 504}
 
 
@@ -275,29 +283,245 @@ def choose_machine(txn, expected, requested, source, progress=None):
             raise Failure("TURBO_DUPLICATE_CREATION_REQUIRES_REVIEW")
 
 
-def wait_available(machine, txn, source, progress=None):
+def startup_refusal(reason):
+    if reason not in STARTUP_REVIEW_REASONS:
+        raise ValueError("unknown_startup_reason")
+    mark("TURBO_STARTUP_REVIEW_REASON", reason)
+    raise Failure("TURBO_EXISTING_STARTUP_REVIEW_REQUIRED")
+
+
+def candidate_selected_host(env):
+    # identities() already validated/masked this private staged document. An
+    # absent old-format field retains the narrow legacy startup rule below.
+    try:
+        candidate = json.loads(env.get("AARIS_CANDIDATE_CREDENTIAL", "{}"))
+    except (ValueError, TypeError):
+        startup_refusal("SELECTION_IDENTITY_INVALID")
+    if not isinstance(candidate, dict):
+        startup_refusal("SELECTION_IDENTITY_INVALID")
+    return candidate.get("selected_host")
+
+
+def startup_fingerprint(info):
+    git, owner, repository = (info.get("git_status") or {}, info.get("owner") or {},
+                              info.get("repository") or {})
+    if not all(isinstance(value, dict) for value in (git, owner, repository)):
+        startup_refusal("PROVIDER_METADATA_CHANGED")
+    return {"machine": {key: info.get(key) for key in (
+                "name", "id", "display_name", "devcontainer_path")},
+            "owner": {key: owner.get(key) for key in ("login", "id")},
+            "repository": {key: repository.get(key) for key in ("full_name", "id")},
+            "git": {key: git.get(key) for key in (
+                "ref", "ahead", "behind", "has_uncommitted_changes", "has_unpushed_changes")}}
+
+
+def validate_selected_host(receipt, machine, expected_host):
+    if (not isinstance(receipt, dict) or type(receipt.get("version")) is not int
+            or receipt["version"] != 1 or receipt.get("created_codespace") is not True
+            or not isinstance(receipt.get("selection_id"), str)
+            or not re.fullmatch(r"[0-9a-f]{32}", receipt["selection_id"])
+            or receipt.get("machine") != machine
+            or type(receipt.get("machine_id")) is not int or receipt["machine_id"] < 1
+            or receipt.get("repository") != CANONICAL
+            or type(receipt.get("hosting_user_id")) is not int or receipt["hosting_user_id"] < 1
+            or not isinstance(receipt.get("hosting_login"), str)
+            or not LOGIN_RE.fullmatch(receipt["hosting_login"])
+            or not isinstance(receipt.get("source_sha"), str)
+            or not SOURCE_RE.fullmatch(receipt["source_sha"])
+            or receipt.get("create_display_name") != "aaris-setup-" + receipt["selection_id"][:16]
+            or (expected_host and receipt["hosting_login"].lower() != expected_host.lower())):
+        startup_refusal("SELECTION_IDENTITY_INVALID")
+
+
+def startup_target_identity(info):
+    owner, repository = info.get("owner") or {}, info.get("repository") or {}
+    if (not isinstance(owner, dict) or not isinstance(repository, dict)
+            or type(info.get("id")) is not int or info["id"] < 1
+            or not isinstance(info.get("name"), str) or not MACHINE_RE.fullmatch(info["name"])
+            or type(owner.get("id")) is not int or owner["id"] < 1
+            or not isinstance(owner.get("login"), str) or not LOGIN_RE.fullmatch(owner["login"])
+            or type(repository.get("id")) is not int or repository["id"] != int(REPOSITORY_ID)
+            or repository.get("full_name") != CANONICAL):
+        startup_refusal("HOST_IDENTITY_CHANGED")
+    return (info["name"], info["id"], owner["login"].lower(), owner["id"],
+            repository["full_name"], repository["id"])
+
+
+def verify_selected_host_identity(info, receipt):
+    if startup_target_identity(info) != (receipt["machine"], receipt["machine_id"],
+            receipt["hosting_login"].lower(), receipt["hosting_user_id"], CANONICAL, int(REPOSITORY_ID)):
+        startup_refusal("HOST_IDENTITY_CHANGED")
+
+
+def canonical_startup_main():
+    result = api("repos/" + CANONICAL + "/git/ref/heads/main")
+    obj = result.get("object") or {}
+    main = obj.get("sha") if isinstance(obj, dict) else None
+    if (not isinstance(main, str) or not SOURCE_RE.fullmatch(main)
+            or result.get("ref") != "refs/heads/main" or obj.get("type") != "commit"):
+        startup_refusal("STARTUP_SOURCE_UNCONFIRMED")
+    return main
+
+
+def canonical_ancestor(ancestor, descendant):
+    if ancestor == descendant:
+        return {"total_commits": 0, "commits": []}
+    result = api("repos/" + CANONICAL + "/compare/" + ancestor + "..." + descendant
+                 + "?per_page=" + str(STARTUP_HISTORY_LIMIT + 1) + "&page=1")
+    merge_base = result.get("merge_base_commit")
+    if (result.get("status") not in ("ahead", "identical") or not isinstance(merge_base, dict)
+            or merge_base.get("sha") != ancestor):
+        startup_refusal("STARTUP_HISTORY_UNCONFIRMED")
+    return result
+
+
+def review_startup_files(source):
+    root = Path(__file__).resolve().parents[2]
+    for path in STARTUP_FILES:
+        result = api("repos/" + CANONICAL + "/contents/" + path + "?ref=" + source)
+        try:
+            local = (root / path).read_bytes()
+            raw = base64.b64decode(result["content"], validate=False)
+        except (KeyError, OSError, ValueError, TypeError):
+            startup_refusal("STARTUP_SOURCE_UNCONFIRMED")
+        expected_blob = hashlib.sha1(b"blob " + str(len(local)).encode("ascii") + b"\0" + local).hexdigest()
+        if (result.get("type") != "file" or result.get("path") != path
+                or result.get("encoding") != "base64" or result.get("sha") != expected_blob
+                or raw != local):
+            startup_refusal("STARTUP_CONTENT_CHANGED")
+        if path == DEVCONTAINER:
+            try:
+                config = json.loads(raw)
+            except (ValueError, TypeError):
+                startup_refusal("STARTUP_CONTENT_CHANGED")
+            hooks = ("initializeCommand", "onCreateCommand", "updateContentCommand",
+                     "postCreateCommand", "postAttachCommand")
+            if (config.get("containerEnv", {}).get("GIT_LFS_SKIP_SMUDGE") != "1"
+                    or any(config.get(key) for key in hooks)
+                    or config.get("postStartCommand") != "bash Tools/Turbo/ensure_agent.sh"):
+                startup_refusal("STARTUP_CONTENT_CHANGED")
+
+
+def review_stopped_startup(info, machine, txn, source, selected_host=None, expected_host=""):
+    """Review provider metadata and canonical history, not on-disk file hashes.
+
+    The selected host was explicitly authorized for START. A branch name is
+    not a checkout SHA: accept canonical main only while both startup files
+    have remained unchanged throughout its possible post-creation history.
+    Definite clean/ahead/behind metadata bounds that history. Missing metadata,
+    dirty source and unreviewed full-container hooks still require review.
+    """
+    if info.get("devcontainer_path") != DEVCONTAINER:
+        startup_refusal("DEVCONTAINER_UNREVIEWED")
+    git = info.get("git_status") or {}
+    if not isinstance(git, dict) or any(type(git.get(key)) is not bool for key in (
+            "has_uncommitted_changes", "has_unpushed_changes")):
+        startup_refusal("GIT_STATE_UNCONFIRMED")
+    if git["has_uncommitted_changes"] or git["has_unpushed_changes"]:
+        startup_refusal("LOCAL_CHANGES_PRESENT")
+    if selected_host is None:
+        # Preserve the old operation-owned, exact-source creation path. New
+        # transactions for an older selection must supply its original receipt.
+        if (info.get("display_name") != "aaris-setup-" + txn[:16]
+                or git.get("ref") != source):
+            startup_refusal("MISSING_SELECTION_PROVENANCE")
+        creation = source
+    else:
+        receipt = selected_host
+        validate_selected_host(receipt, machine, expected_host)
+        verify_selected_host_identity(info, receipt)
+        creation = receipt["source_sha"]
+        if (info.get("id") != receipt["machine_id"]
+                or info.get("display_name") != receipt["create_display_name"]):
+            startup_refusal("HOST_IDENTITY_CHANGED")
+    user = api("user")
+    owner, repository = info.get("owner") or {}, info.get("repository") or {}
+    if (not isinstance(owner, dict) or not isinstance(repository, dict)
+            or type(user.get("id")) is not int or user["id"] < 1
+            or not isinstance(user.get("login"), str) or not LOGIN_RE.fullmatch(user["login"])
+            or (expected_host and user["login"].lower() != expected_host.lower())
+            or info.get("name") != machine or type(info.get("id")) is not int or info["id"] < 1
+            or type(owner.get("id")) is not int or owner["id"] != user["id"]
+            or str(owner.get("login", "")).lower() != user["login"].lower()
+            or type(repository.get("id")) is not int or repository["id"] != int(REPOSITORY_ID)
+            or repository.get("full_name") != CANONICAL
+            or (selected_host is not None and (user["id"] != selected_host["hosting_user_id"]
+                or user["login"].lower() != selected_host["hosting_login"].lower()))):
+        startup_refusal("HOST_IDENTITY_CHANGED")
+    ref = git.get("ref")
+    if not isinstance(ref, str) or not (SOURCE_RE.fullmatch(ref) or ref in ("main", "refs/heads/main")):
+        startup_refusal("GIT_REF_UNREVIEWED")
+    main = canonical_startup_main()
+    interval = canonical_ancestor(creation, main)
+    review_startup_files(creation)
+    if SOURCE_RE.fullmatch(ref):
+        canonical_ancestor(ref, main)
+        if ref != creation:
+            review_startup_files(ref)
+        return main
+    if (type(git.get("ahead")) is not int or type(git.get("behind")) is not int
+            or git["ahead"] < 0 or git["behind"] < 0):
+        startup_refusal("GIT_STATE_UNCONFIRMED")
+    if git["ahead"] != 0:
+        startup_refusal("LOCAL_CHANGES_PRESENT")
+    distance = interval.get("total_commits")
+    if type(distance) is not int or distance < 0 or git["behind"] > distance:
+        startup_refusal("STARTUP_HISTORY_UNCONFIRMED")
+    commits = interval.get("commits")
+    if (distance > STARTUP_HISTORY_LIMIT or not isinstance(commits, list) or len(commits) != distance
+            or any(not isinstance(item, dict) or not isinstance(item.get("sha"), str)
+                   or not SOURCE_RE.fullmatch(item["sha"]) for item in commits)):
+        startup_refusal("STARTUP_HISTORY_UNCONFIRMED")
+    revisions = [item["sha"] for item in commits]
+    if (len(set(revisions)) != distance or (distance and main not in revisions)
+            or creation in revisions or (not distance and creation != main)):
+        startup_refusal("STARTUP_HISTORY_UNCONFIRMED")
+    # Compare supplies the complete bounded commit interval, including merged
+    # side histories. Path-filtered history can simplify away an unsafe merge
+    # parent; equal endpoints (or the latest touching commit) are insufficient.
+    for revision in revisions:
+        review_startup_files(revision)
+    return main
+
+
+def wait_available(machine, txn, source, progress=None, *, selected_host=None, expected_host=""):
     progress = progress if progress is not None else {}
     start_requested = False
+    frozen_identity = None
+    if selected_host is not None:
+        validate_selected_host(selected_host, machine, expected_host)
     while True:
         info = api("user/codespaces/" + machine)
+        if selected_host is not None:
+            verify_selected_host_identity(info, selected_host)
+        if frozen_identity is not None and startup_target_identity(info) != frozen_identity:
+            startup_refusal("HOST_IDENTITY_CHANGED")
         state = info.get("state")
         if state == "Available":
             if start_requested:
                 progress["start_outcome"] = "CONFIRMED"
+            mark("TURBO_CODESPACE_AVAILABLE")
             return
         if state in ("Shutdown", "Stopped") and not start_requested:
-            # The API cannot prove the on-disk hooks of an old stopped machine.
-            # Only resume an operation-owned machine at the reviewed immutable
-            # ref. Existing running machines are reused without any restart.
-            git = info.get("git_status") or {}
-            if (info.get("display_name") != "aaris-setup-" + txn[:16]
-                    or (info.get("repository") or {}).get("full_name") != CANONICAL
-                    or info.get("devcontainer_path") != DEVCONTAINER
-                    or git.get("ref") != source or git.get("has_uncommitted_changes") is not False
-                    or git.get("has_unpushed_changes") is not False):
-                raise Failure("TURBO_EXISTING_STARTUP_REVIEW_REQUIRED")
+            reviewed_main = review_stopped_startup(info, machine, txn, source, selected_host, expected_host)
+            if canonical_startup_main() != reviewed_main:
+                startup_refusal("PROVIDER_METADATA_CHANGED")
+            latest = api("user/codespaces/" + machine)
+            if startup_fingerprint(latest) != startup_fingerprint(info):
+                startup_refusal("PROVIDER_METADATA_CHANGED")
+            if latest.get("state") == "Available":
+                mark("TURBO_CODESPACE_AVAILABLE")
+                return
+            if latest.get("state") not in ("Shutdown", "Stopped"):
+                if latest.get("state") not in ("ShuttingDown", "Starting", "Queued", "Provisioning", "Rebuilding", "Updating", "Awaiting"):
+                    raise Failure("TURBO_CODESPACE_UNSAFE_OR_FAILED_STATE")
+                mark("TURBO_WAITING_FOR_CODESPACE")
+                time.sleep(10)
+                continue
+            frozen_identity = startup_target_identity(latest)
             start_requested = True
             progress["start_outcome"] = "REQUESTED"
+            mark("TURBO_CODESPACE_START_REQUESTED")
             try:
                 started = api("user/codespaces/" + machine + "/start", "POST", check=False)
             except Failure as exc:
@@ -427,7 +651,8 @@ def main():
             raise Failure("TURBO_INVALID_MACHINE_RESPONSE")
         progress["machine"] = machine
         mark("TURBO_MACHINE", machine)
-        wait_available(machine, txn, source, progress)
+        wait_available(machine, txn, source, progress,
+                       selected_host=candidate_selected_host(dict(os.environ)), expected_host=expected)
         authorization = oidc()
     except Failure as exc:
         pre_agent_failure_receipt(txn, source, expected, progress, exc)

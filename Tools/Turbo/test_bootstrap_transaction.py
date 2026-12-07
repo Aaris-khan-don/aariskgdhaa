@@ -2,6 +2,7 @@
 """Failure-oriented bootstrap tests. No GitHub, Cloudflare or SSH calls."""
 import base64
 import contextlib
+import copy
 import importlib.util
 import io
 import json
@@ -107,13 +108,17 @@ class BootstrapTests(unittest.TestCase):
 
     def test_start_quota_denial_is_reported_once(self):
         info = {"state": "Stopped", "display_name": "aaris-setup-" + TX[:16],
-                "repository": {"full_name": bootstrap.CANONICAL}, "devcontainer_path": bootstrap.DEVCONTAINER,
+                "name": MACHINE, "id": 81, "owner": {"id": 7, "login": "hosting-account"},
+                "repository": {"id": int(bootstrap.REPOSITORY_ID), "full_name": bootstrap.CANONICAL},
+                "devcontainer_path": bootstrap.DEVCONTAINER,
                 "git_status": {"ref": SOURCE, "has_uncommitted_changes": False, "has_unpushed_changes": False}}
-        with patch.object(bootstrap, "api", side_effect=[info, bootstrap.Failure("TURBO_PROVIDER_REQUEST_REJECTED", 403)]) as api:
+        with patch.object(bootstrap, "api", side_effect=[info, info, bootstrap.Failure("TURBO_PROVIDER_REQUEST_REJECTED", 403)]) as api, \
+             patch.object(bootstrap, "review_stopped_startup", return_value=SOURCE), \
+             patch.object(bootstrap, "canonical_startup_main", return_value=SOURCE):
             with self.assertRaises(bootstrap.Failure) as caught:
                 bootstrap.wait_available(MACHINE, TX, SOURCE)
         self.assertEqual(caught.exception.http, 403)
-        self.assertEqual(api.call_count, 2)
+        self.assertEqual(sum(len(call.args) > 1 and call.args[1] == "POST" for call in api.call_args_list), 1)
 
     def test_source_must_be_canonical_main_ancestor_and_actual_checkout(self):
         with patch.object(bootstrap, "run", return_value=response(value=SOURCE + "\n")), patch.object(bootstrap, "api", side_effect=[{"object": {"sha": "c" * 40}}, {"status": "diverged", "merge_base_commit": {"sha": "d" * 40}}]):
@@ -270,6 +275,268 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual((receipt["transaction_id"],receipt["source_sha"],receipt["machine"]),(TX,SOURCE,MACHINE))
         self.assertIs(receipt["retry_safe"],True)
         self.assertNotIn("1"*64,json.dumps(receipt))
+
+
+class SelectedHostStartupTests(unittest.TestCase):
+    def setUp(self):
+        self.selection = "d" * 32
+        self.runtime = "c" * 40
+        self.main = "f" * 40
+        self.history = ["1" * 40, "2" * 40, self.main]
+        self.changed_commits = set()
+        self.history_incomplete = False
+        self.host = {
+            "version": 1, "selection_id": self.selection, "source_sha": SOURCE,
+            "machine": MACHINE, "machine_id": 81, "repository": bootstrap.CANONICAL,
+            "hosting_login": "hosting-account", "hosting_user_id": 7,
+            "created_codespace": True, "create_display_name": "aaris-setup-" + self.selection[:16],
+        }
+        self.info = {"name": MACHINE, "id": 81, "state": "Shutdown",
+            "display_name": self.host["create_display_name"], "devcontainer_path": bootstrap.DEVCONTAINER,
+            "owner": {"id": 7, "login": "hosting-account"},
+            "repository": {"id": int(bootstrap.REPOSITORY_ID), "full_name": bootstrap.CANONICAL},
+            "git_status": {"ref": "main", "ahead": 0, "behind": 2,
+                           "has_uncommitted_changes": False, "has_unpushed_changes": False}}
+        self.reads = []
+        self.post_result = {"state": "Starting"}
+        self.source_changed = False
+        self.main_moved = False
+        self.main_reads = 0
+        self.writes = []
+        self.progress = {}
+        self.reader = Mock(side_effect=self.provider)
+
+    def provider(self, path, method="GET", body=None, check=True):
+        if method == "POST":
+            self.assertEqual(path, "user/codespaces/" + MACHINE + "/start")
+            self.writes.append(path)
+            if isinstance(self.post_result, Exception):
+                raise self.post_result
+            return self.post_result
+        if path == "user/codespaces/" + MACHINE:
+            self.assertTrue(self.reads, "Unexpected extra provider read")
+            return self.reads.pop(0)
+        if path == "user":
+            return {"id": 7, "login": "hosting-account"}
+        if path.endswith("/git/ref/heads/main"):
+            self.main_reads += 1
+            return {"ref": "refs/heads/main", "object": {"type": "commit",
+                    "sha": "9" * 40 if self.main_moved and self.main_reads > 1 else self.main}}
+        if "/compare/" in path:
+            ancestor, descendant = path.split("/compare/", 1)[1].split("?", 1)[0].split("...")
+            return {"status": "ahead", "merge_base_commit": {"sha": ancestor}, "total_commits": len(self.history),
+                    "commits": [{"sha": sha} for sha in (self.history[:-1] if self.history_incomplete else self.history)]}
+        if "/contents/" in path:
+            filename, revision = path.split("/contents/", 1)[1].split("?ref=")
+            self.assertIn(filename, bootstrap.STARTUP_FILES)
+            data = (ROOT.parents[1] / filename).read_bytes()
+            if (self.source_changed or revision in self.changed_commits) and filename == "Tools/Turbo/ensure_agent.sh":
+                data += b"\necho changed-startup\n"
+            blob = bootstrap.hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + b"\0" + data).hexdigest()
+            return {"type": "file", "path": filename, "encoding": "base64", "sha": blob,
+                    "content": base64.b64encode(data).decode()}
+        self.fail("Unexpected endpoint: " + path)
+
+    def start(self, *, host=True, reads=None, source=None):
+        self.reads = copy.deepcopy(reads or [self.info, self.info, {**self.info, "state": "Available"}])
+        with patch.object(bootstrap, "api", self.reader), patch.object(bootstrap.time, "sleep"), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            bootstrap.wait_available(MACHINE, TX, source or self.runtime, self.progress,
+                                     selected_host=self.host if host else None, expected_host="hosting-account")
+        return output.getvalue()
+
+    def assert_refused(self, reason, *, host=True, reads=None):
+        with contextlib.redirect_stdout(io.StringIO()) as output, \
+             patch.object(bootstrap, "api", self.reader), patch.object(bootstrap.time, "sleep"):
+            self.reads = copy.deepcopy(reads or [self.info, self.info])
+            with self.assertRaisesRegex(bootstrap.Failure, "TURBO_EXISTING_STARTUP_REVIEW_REQUIRED"):
+                bootstrap.wait_available(MACHINE, TX, self.runtime, self.progress,
+                                         selected_host=self.host if host else None, expected_host="hosting-account")
+        self.assertIn("TURBO_STARTUP_REVIEW_REASON=" + reason, output.getvalue())
+        self.assertEqual(self.writes, [])
+        self.assertNotIn("TURBO_CODESPACE_START_REQUESTED", output.getvalue())
+
+    def test_branch_start_uses_original_selection_not_new_transaction_or_runtime(self):
+        original = copy.deepcopy(self.host)
+        output = self.start()
+        self.assertEqual(self.writes, ["user/codespaces/" + MACHINE + "/start"])
+        self.assertEqual(self.progress["start_outcome"], "CONFIRMED")
+        self.assertEqual(self.host, original)
+        self.assertIn("TURBO_CODESPACE_START_REQUESTED", output)
+        self.assertIn("TURBO_CODESPACE_AVAILABLE", output)
+        # Every possible commit is checked, including side histories of merges;
+        # endpoint equality or simplified path history must never replace this.
+        reviewed = [call.args[0].split("?ref=")[1] for call in self.reader.call_args_list if "/contents/" in call.args[0]]
+        self.assertCountEqual(reviewed, [sha for sha in [SOURCE, *self.history] for _ in bootstrap.STARTUP_FILES])
+        self.assertFalse(any("/commits?" in call.args[0] for call in self.reader.call_args_list))
+
+    def test_exact_commit_ref_has_no_branch_history_guess(self):
+        self.info["git_status"] = {"ref": SOURCE, "has_uncommitted_changes": False, "has_unpushed_changes": False}
+        self.start()
+        self.assertEqual(len(self.writes), 1)
+        self.assertFalse(any("/commits?" in call.args[0] for call in self.reader.call_args_list))
+
+    def test_main_branch_at_original_creation_has_complete_empty_interval(self):
+        self.main = SOURCE
+        self.history = []
+        self.info["git_status"]["behind"] = 0
+        self.start()
+        self.assertEqual(len(self.writes), 1)
+        self.assertFalse(any("/compare/" in call.args[0] for call in self.reader.call_args_list))
+        self.assertEqual(self.progress["start_outcome"], "CONFIRMED")
+
+    def test_legacy_same_operation_exact_source_start_is_retained(self):
+        self.info.update(display_name="aaris-setup-" + TX[:16])
+        self.info["git_status"]["ref"] = SOURCE
+        self.start(host=False, source=SOURCE)
+        self.assertEqual(len(self.writes), 1)
+
+    def test_old_selection_without_provenance_cannot_adopt_new_transaction(self):
+        self.assert_refused("MISSING_SELECTION_PROVENANCE", host=False)
+
+    def test_already_available_does_not_restart_or_read_startup_sources(self):
+        self.start(reads=[{**self.info, "state": "Available"}])
+        self.assertEqual(self.reader.call_count, 1)
+        self.assertEqual(self.writes, [])
+
+    def test_already_available_wrong_machine_id_is_not_reported_ready(self):
+        self.assert_refused("HOST_IDENTITY_CHANGED", reads=[{**self.info, "state": "Available", "id": 82}])
+
+    def test_identity_change_after_start_never_reports_available(self):
+        wrong = {**self.info, "state": "Available", "owner": {"id": 8, "login": "different-owner"}}
+        self.reads = copy.deepcopy([self.info, self.info, wrong])
+        with patch.object(bootstrap, "api", self.reader), patch.object(bootstrap.time, "sleep"), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaisesRegex(bootstrap.Failure, "EXISTING_STARTUP_REVIEW_REQUIRED"):
+                bootstrap.wait_available(MACHINE, TX, self.runtime, self.progress,
+                                         selected_host=self.host, expected_host="hosting-account")
+        self.assertEqual(len(self.writes), 1)
+        self.assertIn("TURBO_STARTUP_REVIEW_REASON=HOST_IDENTITY_CHANGED", output.getvalue())
+        self.assertNotIn("TURBO_CODESPACE_AVAILABLE", output.getvalue())
+
+    def test_malformed_history_parent_is_a_safe_review_failure(self):
+        with patch.object(bootstrap, "api", return_value={"status": "ahead", "merge_base_commit": [SOURCE]}), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaisesRegex(bootstrap.Failure, "EXISTING_STARTUP_REVIEW_REQUIRED"):
+                bootstrap.canonical_ancestor(SOURCE, self.main)
+        self.assertIn("TURBO_STARTUP_REVIEW_REASON=STARTUP_HISTORY_UNCONFIRMED", output.getvalue())
+
+    def test_tampered_creation_provenance_is_rejected(self):
+        original = copy.deepcopy(self.host)
+        for change in ({"version": True}, {"created_codespace": False}, {"selection_id": "unknown"},
+                       {"machine": "another-machine"}, {"repository": "someone/Unity-Game-Aris"},
+                       {"hosting_user_id": True}, {"hosting_login": "different-owner"},
+                       {"create_display_name": "aaris-setup-" + TX[:16]}):
+            with self.subTest(change=change):
+                self.host = {**original, **change}
+                self.assert_refused("SELECTION_IDENTITY_INVALID")
+
+    def test_current_owner_machine_and_canonical_repository_must_match(self):
+        original = copy.deepcopy(self.info)
+        for change in ({"id": 82}, {"name": "another-machine"},
+                       {"owner": {"id": 8, "login": "hosting-account"}},
+                       {"owner": {"id": 7, "login": "another-owner"}},
+                       {"repository": {"id": 1, "full_name": bootstrap.CANONICAL}},
+                       {"repository": {"id": int(bootstrap.REPOSITORY_ID), "full_name": "owner/fork"}}):
+            with self.subTest(change=change):
+                self.info = {**original, **change}
+                self.assert_refused("HOST_IDENTITY_CHANGED")
+
+    def test_missing_or_dirty_metadata_never_means_clean(self):
+        original = copy.deepcopy(self.info["git_status"])
+        for field, value, reason in (
+                ("has_uncommitted_changes", None, "GIT_STATE_UNCONFIRMED"),
+                ("has_unpushed_changes", "false", "GIT_STATE_UNCONFIRMED"),
+                ("has_uncommitted_changes", True, "LOCAL_CHANGES_PRESENT"),
+                ("has_unpushed_changes", True, "LOCAL_CHANGES_PRESENT"),
+                ("ahead", None, "GIT_STATE_UNCONFIRMED"), ("behind", True, "GIT_STATE_UNCONFIRMED"),
+                ("ahead", 1, "LOCAL_CHANGES_PRESENT"), ("behind", 1001, "STARTUP_HISTORY_UNCONFIRMED")):
+            with self.subTest(field=field, value=value):
+                self.info["git_status"] = {**original, field: value}
+                self.assert_refused(reason)
+
+    def test_unreviewed_full_container_or_branch_is_not_a_path_exception(self):
+        self.info["devcontainer_path"] = ".devcontainer/devcontainer.json"
+        self.assert_refused("DEVCONTAINER_UNREVIEWED")
+        self.info["devcontainer_path"] = bootstrap.DEVCONTAINER
+        for ref in ("feature", "refs/tags/main", "main/../feature", None):
+            with self.subTest(ref=ref):
+                self.info["git_status"]["ref"] = ref
+                self.assert_refused("GIT_REF_UNREVIEWED")
+
+    def test_changed_startup_bytes_are_refused(self):
+        self.source_changed = True
+        self.assert_refused("STARTUP_CONTENT_CHANGED")
+
+    def test_change_then_revert_cannot_hide_an_unreviewed_intermediate_hook(self):
+        self.changed_commits.add(self.history[0])
+        self.assert_refused("STARTUP_CONTENT_CHANGED")
+
+    def test_merge_restoration_cannot_hide_changed_first_parent(self):
+        # C -> D changes ensure_agent; S branches from C unchanged; M merges
+        # D and S while restoring S's safe tree. Simplified path history can
+        # omit D, but complete compare history must include and reject it.
+        unsafe_parent, safe_side, safe_merge = "3" * 40, "4" * 40, self.main
+        self.history = [unsafe_parent, safe_side, safe_merge]
+        self.changed_commits.add(unsafe_parent)
+        self.assert_refused("STARTUP_CONTENT_CHANGED")
+        self.assertTrue(any("?ref=" + unsafe_parent in call.args[0] for call in self.reader.call_args_list))
+
+    def test_incomplete_duplicate_or_excessive_history_never_authorizes_start(self):
+        self.history_incomplete = True
+        self.assert_refused("STARTUP_HISTORY_UNCONFIRMED")
+        self.history_incomplete = False
+        self.history = ["1" * 40, "1" * 40, self.main]
+        self.assert_refused("STARTUP_HISTORY_UNCONFIRMED")
+        self.history = [format(index + 1, "040x") for index in range(bootstrap.STARTUP_HISTORY_LIMIT)] + [self.main]
+        self.assert_refused("STARTUP_HISTORY_UNCONFIRMED")
+
+    def test_main_or_host_metadata_change_before_start_is_rejected(self):
+        self.main_moved = True
+        self.assert_refused("PROVIDER_METADATA_CHANGED")
+        self.main_moved = False
+        latest = copy.deepcopy(self.info)
+        latest["git_status"]["has_uncommitted_changes"] = True
+        self.assert_refused("PROVIDER_METADATA_CHANGED", reads=[self.info, latest])
+
+    def test_unknown_start_response_is_reconciled_by_reads_without_second_post(self):
+        self.post_result = None
+        self.start(reads=[self.info, self.info, self.info, {**self.info, "state": "Starting"},
+                          {**self.info, "state": "Available"}])
+        self.assertEqual(len(self.writes), 1)
+        self.assertEqual(self.progress["start_outcome"], "CONFIRMED")
+
+    def test_rejected_start_retains_definite_outcome_and_is_not_resent(self):
+        self.post_result = bootstrap.Failure("TURBO_PROVIDER_REQUEST_REJECTED", 403)
+        with self.assertRaises(bootstrap.Failure) as caught:
+            self.start()
+        self.assertEqual(caught.exception.http, 403)
+        self.assertEqual(len(self.writes), 1)
+        self.assertEqual(self.progress["start_outcome"], "REJECTED")
+
+    def test_available_transition_during_review_does_not_send_start(self):
+        self.start(reads=[self.info, {**self.info, "state": "Available"}])
+        self.assertEqual(self.writes, [])
+
+    def test_main_passes_private_selection_evidence_to_startup_review(self):
+        candidate = {"hosting_token": "fixture-private-host-credential", "agent_token": "1" * 64,
+                     "selected_host": self.host}
+        with patch.dict(os.environ, {"AARIS_CANDIDATE_CREDENTIAL": json.dumps(candidate)}), \
+             patch.object(bootstrap, "identities", return_value=(TX, True, "1" * 64,
+                 "https://aaris-turbo-unity-game-aris.example.workers.dev", "hosting-account")), \
+             patch.object(bootstrap, "validate_source", return_value=self.runtime), \
+             patch.object(bootstrap, "request", return_value={"service": "aaris-turbo", "transaction_protocol": 1}), \
+             patch.object(bootstrap, "choose_machine", return_value=MACHINE), \
+             patch.object(bootstrap, "wait_available") as wait, \
+             patch.object(bootstrap, "oidc", side_effect=bootstrap.Failure("TURBO_OIDC_INVALID")), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaises(bootstrap.Failure):
+                bootstrap.main()
+        self.assertEqual(wait.call_args.kwargs["selected_host"], self.host)
+        self.assertEqual(wait.call_args.kwargs["expected_host"], "hosting-account")
+        self.assertEqual(wait.call_args.args[:3], (MACHINE, TX, self.runtime))
+        self.assertNotIn(candidate["hosting_token"], output.getvalue())
+        self.assertNotIn(candidate["agent_token"], output.getvalue())
 
 
 if __name__ == "__main__":
