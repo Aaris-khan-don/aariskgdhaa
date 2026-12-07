@@ -87,6 +87,7 @@ CD_COMPATIBLE_RESUME_RELEASES = {
     "bca452a808cc04260bea451f15d6ccf729e2dcec",
     "b2e343a03991dad73ebc6700906b8fe1999a2bfc",
     "ab57f7b3d4179176b56b3a51ff00f5e6837f8cc0",
+    "2ae2d54f4b2de31c41c34ba37e060c69e00f0ab8",  # same bootstrap/install/provision contract
 }
 # The same reviewed runtime can occur at many game-only commit SHAs.
 # These Git blob identities were reviewed against the unchanged transaction
@@ -99,6 +100,7 @@ CD_COMPATIBLE_CONTROLLER_BLOBS = {
     "b7234cc1a9b437ee6612b917fc62e4f2895b5fd7",  # separate selection
     "11670654d40cda8b0456ce74ab182a25fe3d2bf6",
     "9a43d053021bbb959e4eee1a5e212778aa7549b1",  # interrupted-handover recovery
+    "ac8fe5fac5708cbb73e7a827b12f2b70e430851b",  # reviewed 2ae2d54 legacy release
 }
 CD_SELECTION_CONTROLLER_BLOBS = CD_COMPATIBLE_CONTROLLER_BLOBS - {
     "c21bcfb61a15e5b999200e70f944342270066075",
@@ -789,6 +791,14 @@ class Controller:
             return None
 
     def resume_pinned_runtime(self, command, resume):
+        is_cd = command == "codespace" and (self.op.get("command") == HOST_SELECTION_COMMAND
+                    or (resume and self.op.get("command") == "codespace"))
+        if is_cd and "cd_runtime_contract" in self.op and (
+                type(self.op["cd_runtime_contract"]) is not int
+                or self.op["cd_runtime_contract"] != CD_RUNTIME_CONTRACT):
+            # A known source/blob may identify a receipt with no contract, but
+            # must never overwrite an explicitly different journal schema.
+            raise SetupError("CD_SAVED_RUNTIME_MIGRATION_REVIEW_REQUIRED")
         source = self.op.get("runtime_sha") or self.op.get("source_sha")
         if not source:
             if command == "codespace" and self.op.get("command") == "codespace":
@@ -803,8 +813,6 @@ class Controller:
                 # Do not re-exec an old implementation that might replace a
                 # lost probe credential after a deployment already occurred.
                 self.saved_probe_token()
-        is_cd = command == "codespace" and (self.op.get("command") == HOST_SELECTION_COMMAND
-                    or (resume and self.op.get("command") == "codespace"))
         if source == installed:
             if is_cd and self.op.get("cd_runtime_contract") != CD_RUNTIME_CONTRACT:
                 self.op["cd_runtime_contract"] = CD_RUNTIME_CONTRACT
@@ -1003,6 +1011,10 @@ class Controller:
         ident = selection["id"] if first_setup else secrets.token_hex(16)
         self.op = {"id": ident, "command": command, "canonical": CANONICAL, "created": int(time.time()), "phase": "START", "status": "RUNNING", "committed": False}
         if command == "codespace":
+            # This controller authored the new journal, even when first setup
+            # retains an older selection's immutable bootstrap source. Do not
+            # mistake source provenance for an unknown local journal contract.
+            self.op["cd_runtime_contract"] = CD_RUNTIME_CONTRACT
             self.op["project_target"] = self.main_selection().receipt()
         if reuse:
             self.op.update({key: reuse[key] for key in ("hosting_profile", "hosting_login", "machine") if key in reuse})
