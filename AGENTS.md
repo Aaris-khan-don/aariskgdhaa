@@ -2,6 +2,26 @@
 
 Repository: sundamunda299-rok/Unity-Game-Aris. Branch: main. Repository ID: 1476186335. Owner ID: 362433507. The repository is public. Keep credentials, Unity license files, Hub state, and private content off GitHub.
 
+## Disposable Codespaces and external checkpoints
+
+Treat the selected Codespace as replaceable. Use canonical GitHub for agent
+code and instructions, the `state/cd-handoff` branch for project handoff notes,
+and the private Termux project journal for setup milestones and the pinned
+project revision. After each task checkpoint, update `HANDOFF.md` on the state
+branch from its current revision. Record the current task, verified work,
+pending work and applicable Git revisions. Use an expected head or file SHA
+when writing so concurrent checkpoints cannot silently overwrite each other.
+For other selected projects, use the scoped path in the Termux guide. Only
+repository-shareable notes belong on GitHub. Keep raw terminal output, private
+data, host authorization and license material off the branch.
+
+`cd resume` and `cd --resume` use one selected-host flow. Verify the new
+agent with a completed command before delivering its handoff. Query GitHub
+for the exact selected Codespace. Never query or SSH to the previous VM to
+recover state. Broker-side fencing preserves unfinished job evidence. Read
+the delivered notes at `~/.aaris-handoff/current/HANDOFF.md`. Recheck
+machine-specific prerequisites on every replacement host.
+
 ## Repository-backed terminal setup — 2026-12-07
 
 The owner requires `CD --resume` to install the handover agent directly from
@@ -496,10 +516,10 @@ work; never create, delete, rebuild or reset a Codespace as a power fallback.
 
 - CD --resume is the single setup/recovery command after the one-time shortcut installation. The Termux launcher reads only the reviewed `Tools/Codespaces/termux_release.json` channel, not every game commit, and installs a new immutable controller only when that channel changes. Keep the previous release and phone receipts; never re-run CF or ask for another login unless an actual prerequisite fails. If the release channel is unavailable, use the already installed controller. A failed update or invalid manifest must not silently run obsolete code.
 - Compatible older CD journals migrate by reviewed controller Git blob identity (or explicit stable journal contract), not an exhaustive list of Unity commit SHAs. Keep source_sha, project_sha, transaction ID and hosting profile unchanged. Unsupported receipts stop with CD_SAVED_RUNTIME_MIGRATION_REVIEW_REQUIRED rather than executing the old controller again.
-- Finish interrupted hosting selection and begin setup in the same CD --resume invocation. Prioritize the exact selected Codespace's terminal handover; a previous committed Unity/LFS monitor must not block a newly confirmed hosting selection. If a predecessor's remote outcome is unknown, reconcile it first; never discard uncertain work or force dispatch.
+- Finish interrupted hosting selection and begin setup in the same CD --resume invocation. Prioritize the exact selected Codespace's terminal handover; a previous committed Unity/LFS monitor must not block a newly confirmed hosting selection. If a predecessor may already have requested a cutover, preserve its receipt, prepare the new selection, and reconcile outstanding cutovers only at the broker before publishing.
 - Publish reviewed release manifests only after static checks pass, with an immutable canonical main-history source SHA and the actual installer SHA-256. Do not add game-only commits to the release channel. Ordinary resume must not reinstall packages, run full Unity/LFS verification before the agent, or change the selected Cloudflare account. Actual live handover is proven separately from static CI.
 
-- A successful plain CD selection in Provisioning is not a terminal handover. CD --resume must reconcile the pinned older operation before starting the confirmed selection. Do not create another Codespace or reauthorize Cloudflare to recover this error.
+- A successful plain CD selection in Provisioning is not a terminal handover. CD --resume starts the confirmed selection with its own saved identity. An outstanding cutover is reconciled from external records before publication. Do not create another Codespace or reauthorize Cloudflare to recover this error.
 - A retry reads the exact saved transaction first. An authenticated READY receipt is reused; an unfinished transaction is resumed under its existing lock. Never repeat a commit blindly after an unknown SSH result.
 - When a terminal local journal reports RECONCILE_REQUIRED or FAILED, the phone may inspect its authenticated backend status using the already installed candidate and install lock. Only an exact aborted transaction with matching generation, unselected candidate, unchanged predecessor fingerprint, and no running candidate/supervisor can be retired automatically. A verified local ABORTED or ROLLED_BACK receipt also permits retirement. CD --resume may make one new handover attempt for the saved Codespace selection, not another VM creation. If the evidence is missing or contradictory, preserve all receipts, grants and workspace files; require reconciliation.
 - CD --status includes pending_handover separately from the newest selected Codespace. The error copy box identifies AGENT_COMMIT_RECONCILE and a safe state/error category rather than START or a generic handover failure. Never share tokens, raw remote logs or credential values. No live recovery is implied by the offline regression tests.

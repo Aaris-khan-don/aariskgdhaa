@@ -35,6 +35,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT.parent / "Turbo"))
+import cd_handoff
 from device_oauth_parse import safe_auth_url
 from main_repository import DEFAULT_MAIN, LOGIN_RE, MainRepository, validate_ref
 
@@ -503,14 +504,86 @@ class Controller:
             atomic_json(self.selection_path(self.op["id"]), self.op)
             atomic_json(self.config_file, self.config)
             return
-        atomic_json(self.config_file, self.config)
         if self.op:
             atomic_json(self.base / "operations" / self.op["id"] / "operation.json", self.op)
+        atomic_json(self.config_file, self.config)
 
     def phase(self, name, text, passed=False):
         self.op["phase"] = name
         self.save()
         self.reporter.event(name, text, passed=passed)
+        if self.op.get("command") == "codespace" and name in (
+                "PROJECT_SETUP", "GIT_ACCESS_READY", "PROJECT_PROVISION", "PROJECT_READY"):
+            self.record_project_checkpoint(name)
+
+    def checkpoint_path(self, target):
+        return self.base / "work" / cd_handoff.project_key(target) / "checkpoint.json"
+
+    def record_project_checkpoint(self, phase):
+        target = self.project_target()
+        revision = self.op.get("project_sha")
+        if not SHA_RE.fullmatch(str(revision)) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}", str(phase)):
+            return
+        record = {"target": target.receipt(), "project_sha": revision, "phase": phase,
+                  "operation": self.op["id"], "observed_at": int(time.time())}
+        atomic_json(self.checkpoint_path(target), record)
+        # A private session log of observed milestones. Never copy process
+        # output, tokens, agent generations or license state into the handoff.
+        history = self.op.setdefault("checkpoint_history", [])
+        if not history or history[-1]["phase"] != phase:
+            history.append({"phase": phase, "observed_at": record["observed_at"]})
+            self.save()
+
+    def portable_project_checkpoint(self, target):
+        record = read_json(self.checkpoint_path(target))
+        if not record:
+            # Upgrade an installation whose only external checkpoint was the
+            # Termux project journal. Its path, grants and machine flags stay local.
+            ident = self.config.get("project_operation")
+            if not isinstance(ident, str) or not OP_RE.fullmatch(ident):
+                return {}
+            previous = read_json(self.base / "operations" / ident / "operation.json")
+            if (not isinstance(previous, dict) or previous.get("id") != ident
+                    or previous.get("command") != "codespace" or previous.get("committed") is not True
+                    or previous.get("project_target", DEFAULT_MAIN.receipt()) != target.receipt()
+                    or not SHA_RE.fullmatch(str(previous.get("project_sha", "")))):
+                return {}
+            record = {"target": target.receipt(), "project_sha": previous["project_sha"],
+                      "phase": previous.get("phase", "PROJECT_SETUP"), "operation": ident}
+            if isinstance(record["phase"], str) and re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}", record["phase"]):
+                atomic_json(self.checkpoint_path(target), record)
+        if (not isinstance(record, dict) or record.get("target") != target.receipt()
+                or not SHA_RE.fullmatch(str(record.get("project_sha", "")))
+                or not OP_RE.fullmatch(str(record.get("operation", "")))
+                or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}", str(record.get("phase", "")))):
+            raise SetupError("PORTABLE_CHECKPOINT_INVALID")
+        return {key: record[key] for key in ("project_sha", "operation", "phase")}
+
+    def restore_handoff(self):
+        target = self.project_target()
+        checkpoint = self.portable_project_checkpoint(target)
+        try:
+            files = cd_handoff.snapshot(self, target, checkpoint, SetupError)
+        except (ValueError, TypeError, KeyError):
+            raise SetupError("PORTABLE_HANDOFF_SOURCE_INVALID") from None
+        data = json.dumps(files, ensure_ascii=False, sort_keys=True)
+        if len(data.encode()) > 2 * 1024 * 1024:
+            raise SetupError("PORTABLE_HANDOFF_TOO_LARGE")
+        digest = hashlib.sha256(data.encode()).hexdigest()
+        atomic_json(self.checkpoint_path(target).with_name("documents.json"), files)
+        machine = self.op["machine"]
+        rc, result = self.gh(["codespace", "ssh", "-c", machine, "--",
+                              "/usr/bin/python3 -I -c " + shlex.quote(cd_handoff.RECEIVER)],
+                             self.hosting_profile(), data=data, check=False, transport_limit=60)
+        if rc or result.strip() != digest:
+            raise SetupError("SELECTED_HOST_HANDOFF_DELIVERY_UNCONFIRMED", rc=rc or 1)
+        if checkpoint and checkpoint["operation"] != self.op["id"]:
+            self.op.setdefault("resumed_checkpoint", checkpoint)
+            if not self.op.get("project_sha") and checkpoint["phase"] != "PROJECT_READY":
+                self.op["project_sha"] = checkpoint["project_sha"]
+        self.op["handoff_digest"] = digest
+        self.save()
+        self.reporter.note("चुनी हुई मशीन पर AGENTS.md, काम के नोट्स और बाहरी checkpoint मिल गए।")
 
     def profile_env(self, profile):
         env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "GH_HOST", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")}
@@ -521,6 +594,19 @@ class Controller:
         return env
 
     def gh(self, args, profile=None, **kwargs):
+        if self.saved_handover or self.terminal_only:
+            # Keep the transport pinned even on cancellation and reconciliation.
+            # An interrupted CD selection may still inventory the newly logged-in account.
+            if self.op and self.op.get("command") == "codespace":
+                chosen = self.read_codespace_selection("codespace_selected") or self.config.get("active") or {}
+                machine = chosen.get("machine")
+                if args[:1] == ["codespace"]:
+                    if (not machine or args[1:3] not in (["ssh", "-c"], ["rebuild", "-c"])
+                            or len(args) < 4 or args[3] != machine):
+                        raise SetupError("TERMINAL_SAVED_SELECTION_CHANGED")
+                if args[:1] == ["api"] and any(arg.startswith("user/codespaces") and
+                        arg != "user/codespaces/" + str(machine) for arg in args):
+                    raise SetupError("TERMINAL_SAVED_SELECTION_CHANGED")
         return self.runner.run(["gh", *args], env=self.profile_env(profile or self.master()), **kwargs)
 
     def master(self):
@@ -958,8 +1044,8 @@ class Controller:
             self.validate_operation()
         finally:
             self.op = current
-        result = {key: previous[key] for key in ("source_sha", "project_sha", "project_target", "project_dir")
-                  if key in previous}
+        result = {key: previous[key] for key in ("source_sha", "project_sha", "project_target", "project_dir",
+                                                     "prior_broker_transitions") if key in previous}
         result["bootstrap_retry"] = {"operation_id": previous["id"], "run_id": previous["run_id"],
                                      "source_sha": source, "error": receipt["error"]}
         return result
@@ -967,6 +1053,7 @@ class Controller:
     def load_operation(self, command, resume=False):
         selection = self.read_codespace_selection("codespace_selected") if resume and command == "codespace" else {}
         pending = self.config.get("operation")
+        prior_transitions = []
         old = read_json(self.base / "operations" / pending / "operation.json") if (
             isinstance(pending, str) and OP_RE.fullmatch(pending)) else {}
         saved_control = command == "codespace" and resume and (self.saved_handover or self.terminal_only)
@@ -1015,11 +1102,24 @@ class Controller:
                         self.config["project_operation"] = old["id"]
                         self.save()
                     elif different and not self.agent_request_recorded(old):
+                        prior_transitions = list(old.get("prior_broker_transitions", []))
                         # No remote request was sent. Retire only this journal.
                         self.op["status"] = "CANCELLED"
                         self.cleanup_secret()
                         self.save()
-                    elif different and (self.terminal_only or self.saved_handover):
+                    elif different and self.saved_handover:
+                        # A different machine gets its own signed preparation immediately.
+                        # A prepare-only workflow cannot commit itself. Reconcile an actual
+                        # outstanding cutover from the broker only, before new publication.
+                        prior_transitions = list(old.get("prior_broker_transitions", []))
+                        if any(old.get(key, False) is not False for key in (
+                                "commit_requested", "agent_ready", "terminal_detach_intent")):
+                            prior_transitions.append(old["id"])
+                        elif old.get("remote_prepared") is True:
+                            # The saved workflow finished reading its one-use secret.
+                            self.cleanup_secret()
+                            self.save()
+                    elif different and self.terminal_only:
                         # A newly selected host must not require SSH or login
                         # to an obsolete candidate that never became active.
                         # Only an authenticated pre-commit broker abort permits
@@ -1028,7 +1128,7 @@ class Controller:
                     else:
                         self.reporter.note("अधूरा operation resume हो रहा है; नया duplicate switch नहीं बनेगा।")
                         return
-        if saved_control:
+        if saved_control and not prior_transitions:
             active = self.active_terminal_operation(selection)
             if active:
                 self.op = active
@@ -1079,16 +1179,51 @@ class Controller:
         if first_setup:
             self.op["source_sha"] = selection["source_sha"]
         self.op.update(retry)
+        if prior_transitions:
+            self.op["prior_broker_transitions"] = prior_transitions
         self.config["operation"] = ident
         private_dir(self.base / "operations" / ident)
         self.save()
 
+    def reconcile_prior_transition(self):
+        current = self.op
+        transitions = current.get("prior_broker_transitions", [])
+        while transitions:
+            self.reconcile_prior_receipt(transitions[0])
+            transitions.pop(0)
+            self.save()
+
+    def reconcile_prior_receipt(self, ident):
+        current = self.op
+        prior = read_json(self.base / "operations" / ident / "operation.json")
+        if (not isinstance(prior, dict) or prior.get("id") != ident
+                or prior.get("command") != "codespace" or prior.get("canonical") != CANONICAL
+                or not MACHINE_RE.fullmatch(str(prior.get("machine", "")))):
+            raise SetupError("PENDING_OPERATION_RECEIPT_INVALID")
+        if prior.get("status") != "CANCELLED":
+            try:
+                self.op = prior
+                self.validate_operation()
+                self.retire_superseded_candidate()
+            finally:
+                self.op = current
+
     def retire_superseded_candidate(self):
-        if not (self.terminal_only or self.saved_handover) or self.op.get("committed") or self.op.get("agent_ready"):
+        if not (self.terminal_only or self.saved_handover) or self.op.get("committed"):
             raise SetupError("PENDING_HANDOVER_RECONCILIATION_REQUIRED")
         self.phase("PENDING_HANDOVER_RECONCILE", "नए चुने हुए Codespace से पहले पुराने candidate की सुरक्षित स्थिति जाँची जा रही है")
         backend = self.terminal_transaction("status")
         generation = backend["generation"]
+        if (backend.get("state") == "ready" and backend.get("selected") is True
+                and backend.get("active_generation") == generation and backend.get("retired") is not True
+                and backend.get("detach_pending") is not True):
+            # The broker already selected the predecessor. Leave its private
+            # journal, credentials and unknown jobs intact. The new signed
+            # transaction uses the registry revision to fence it at cutover.
+            self.reporter.note("Cloudflare ने पिछला handover दर्ज किया था। अब नई मशीन पर अलग एजेंट तैयार होगा।")
+            return
+        if self.op.get("agent_ready"):
+            raise SetupError("PENDING_HANDOVER_RECONCILIATION_REQUIRED")
         if (backend.get("detach_pending") is True
                 and backend.get("state") in ("prepared", "draining")
                 and backend.get("selected") is False
@@ -1125,6 +1260,11 @@ class Controller:
         self.reporter.note("पुराना candidate कभी active नहीं हुआ था; उसका abort सत्यापित है। रिकॉर्ड सुरक्षित रखकर नए चुने हुए host पर जारी है।")
 
     def validate_operation(self):
+        transitions = self.op.get("prior_broker_transitions", [])
+        if (not isinstance(transitions, list)
+                or any(not isinstance(i, str) or not OP_RE.fullmatch(i) or i == self.op.get("id") for i in transitions)
+                or len(set(transitions)) != len(transitions)):
+            raise SetupError("PENDING_OPERATION_RECEIPT_INVALID")
         if not OP_RE.fullmatch(str(self.op.get("id", ""))) or self.op.get("canonical") != CANONICAL:
             raise SetupError("OPERATION_IDENTITY_INVALID")
         if "source_sha" in self.op and not SHA_RE.fullmatch(str(self.op["source_sha"])):
@@ -1916,6 +2056,8 @@ class Controller:
         raise SetupError("PREVIOUS_HOST_GITHUB_READ_UNCONFIRMED", rc=rc or 1, http=status)
 
     def previous_host_profile(self, previous):
+        if self.saved_handover or self.terminal_only:
+            raise SetupError("PREVIOUS_HOST_ACCESS_DISABLED")
         """Find a verified owner login without changing the selected account."""
         owner = previous.get("hosting_user_id")
         if type(owner) is not int:
@@ -2368,6 +2510,8 @@ class Controller:
             project = self.unfinished_project_operation(self.op.get("machine"))
             if project:
                 project_id = project["id"]
+        if self.op.get("command") == "codespace" and self.saved_handover:
+            self.portable_project_checkpoint(self.project_target())  # import legacy pin before switching project_operation
         self.phase("SAVE_CONNECTION", "सत्यापित configuration सेव हो रही है")
         # A verified broker with no reachable agent is desired state. Keep the
         # actually active broker untouched, including from other clients.
@@ -2773,6 +2917,7 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
         while True:
             phase = state.get("phase", "UNKNOWN")
             if phase != previous:
+                self.record_project_checkpoint(phase)
                 self.reporter.note("⏳ Codespace setup: " + re.sub(r"[^A-Z0-9_]", "", str(phase))[:80])
                 previous = phase
                 delay = 2
@@ -2927,6 +3072,10 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
         return True
 
     def do_codespace(self):
+        if self.saved_handover or self.terminal_only:
+            selected = self.read_codespace_selection("codespace_selected")
+            if self.selected_machine_differs(self.op, selected):
+                raise SetupError("TERMINAL_SAVED_SELECTION_CHANGED")
         broker = self.op.get("broker_url") or (self.config.get("desired_broker") or {}).get("broker_url")
         if not broker and self.ensure_master(allow_login=False):
             broker = self.read_broker_variable("AARIS_NEXT_BROKER_URL") or self.read_broker_variable("AARIS_BROKER_URL")
@@ -2976,6 +3125,7 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
             self.ensure_master()
         if not self.op.get("committed") and not self.op.get("agent_ready"):
             self.prepare_agent(broker)
+            self.reconcile_prior_transition()
             self.commit_agent()
         selection = self.read_codespace_selection("codespace_selected")
         different = self.selected_machine_differs(self.op, selection)
@@ -2991,6 +3141,8 @@ print(json.dumps({'canonical':CANONICAL_VALUE,'projects':projects,'container':fa
             # machines, but its Unity setup must not block the new selection.
             self.reporter.note("पिछला handover सुरक्षित है; अब चुने हुए Codespace पर जारी रहेगा।")
             return "NEXT_SELECTION"
+        if self.saved_handover or self.terminal_only:
+            self.restore_handoff()
         if self.terminal_only:
             if not self.op.get("provision_installed"):
                 self.op["status"] = "TERMINAL_READY"

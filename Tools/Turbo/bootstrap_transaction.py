@@ -231,17 +231,20 @@ def choose_machine(txn, expected, requested, source, progress=None):
     if not LOGIN_RE.fullmatch(user) or (expected and user != expected):
         raise Failure("TURBO_CODESPACE_ACCOUNT_MISMATCH")
     mark("TURBO_AUTHORIZED_CODESPACE_ACCOUNT", user)
+    if requested and requested not in {"auto", "new"}:
+        if not MACHINE_RE.fullmatch(requested):
+            raise Failure("TURBO_INVALID_MACHINE")
+        selected = api("user/codespaces/" + requested)
+        owner = selected.get("owner") or {}
+        if (selected.get("name") != requested or not isinstance(owner, dict)
+                or str(owner.get("login", "")).lower() != user.lower()
+                or not (selected.get("repository") or {}).get("full_name", "").endswith("/" + REPO_NAME)):
+            raise Failure("TURBO_EXACT_MACHINE_NOT_FOUND")
+        return verified_machine(selected)
     listing = api("user/codespaces?per_page=100").get("codespaces", [])
     if len(listing) == 100:
         raise Failure("TURBO_MACHINE_LIST_REQUIRES_EXACT_REVIEW")
     eligible = [m for m in listing if (m.get("repository") or {}).get("full_name", "").endswith("/" + REPO_NAME)]
-    if requested and requested not in {"auto", "new"}:
-        if not MACHINE_RE.fullmatch(requested):
-            raise Failure("TURBO_INVALID_MACHINE")
-        selected = [m for m in eligible if m.get("name") == requested]
-        if len(selected) != 1:
-            raise Failure("TURBO_EXACT_MACHINE_NOT_FOUND")
-        return verified_machine(selected[0])
     display = "aaris-setup-" + txn[:16]
     ours = [m for m in eligible if m.get("display_name") == display]
     if len(ours) == 1:

@@ -221,6 +221,7 @@ class SavedHandoverContinuationTests(unittest.TestCase):
         self.c.ensure_terminal_broker = Mock(side_effect=lambda broker: self.events.append(("broker", self.c.op["id"])))
         self.c.retry_cleanup = Mock()
         self.c.verify_terminal_command = Mock(side_effect=lambda: self.events.append(("probe", self.c.op["id"])))
+        self.c.restore_handoff = Mock()
         def discover():
             self.events.append(("project", self.c.op["id"]))
             self.c.container = {"kind": "ubuntu"}
