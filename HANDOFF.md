@@ -2,9 +2,26 @@
 
 ## Current task
 
-Establish terminal control on the selected Codespace and continue the project setup from the private Termux checkpoint. The signed GitHub workflow bootstraps the agent from the canonical repository. The controller checks a completed Cloudflare command before project setup.
+Completed the owner's request to fully download and synchronize the existing project checkout with canonical `main`, including all Git LFS and ordinary repository files.
 
-## Last verified checkpoint
+## Source download checkpoint — 2026-12-07
+
+The owner requested the complete latest canonical main commit, including every Git LFS asset, in the existing project checkout.
+
+- Verified canonical repository: `sundamunda299-rok/Unity-Game-Aris`.
+- Verified commit: `42f8de77ae08ef0103cbaaa4752b00491982e464`. Canonical `main` still matched this commit at the final check.
+- All **7,576 tracked files** were accounted for.
+- **2,020 LFS files** passed their pointer-declared size and SHA256 checks, totaling **4,503,726,352 bytes** in the working tree.
+- All **1,904 unique LFS objects** were downloaded, totaling **4,336,803,732 bytes**.
+- **5,556 ordinary Git files** matched their committed blob hashes, sizes and executable modes, totaling **157,756,305 bytes**.
+- Missing files, unexpanded LFS pointers and integrity mismatches: **zero**.
+- Final HEAD and index matched the verified commit. Git connectivity checks passed, and the checkout had no tracked or untracked changes.
+- All **15 pre-existing Git hooks** retained their exact content/mode/link identity. Git LFS added only its standard `post-checkout` and `pre-push` hooks; both contents matched the official templates.
+- The previous setup receipt retained its original pinned revision. This latest-main task has a separate completion record. Existing work was preserved, and no additional checkout or worktree was created.
+
+This checkpoint certifies repository source and asset completeness. No Unity project import, gameplay validation or APK build was performed.
+
+## Earlier controller checkpoint
 
 On 2026-12-07 PR #155 merged as 42f8de77ae08ef0103cbaaa4752b00491982e464. The Termux release pins 33cf0f5224305eddd420ca7fc82182b75e4ed8ea. Both GitHub PR checks passed. A blank-home test verified delivery of GitHub instructions and handoff notes, and a controller regression verified terminal-first ordering. Setup progress and the selected account stay in the private Termux journal.
 
@@ -12,7 +29,7 @@ On the selected host, the prior signed bootstrap run reached the prepared stage.
 
 ## Next action
 
-Read the project revision and last observed setup phase in `checkpoint.json`. Verify the terminal on the selected host. Check Git access, Editor, LFS and licensing against that host before advancing the project checkpoint.
+Continue project work from the verified revision above. Preserve the completed asset cache. The older private setup operation remains pinned to its original revision; retain its history and use the supported checkpoint flow for any later resume instead of retargeting that receipt in place.
 
 ## Recording later work
 
