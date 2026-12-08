@@ -2,6 +2,12 @@
 
 ## Current task
 
+Tactical match upgrade is in validation on [PR #158](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/158). Canonical base is `49b12e40fcc3552e54931fadf00651c0f0b7f52c`. The published head `3db93903933c5c0c7d6ffa513f05995bd51d45a6` and the clean Codespace candidate `e9235e5d22653021056ce59e3f5e4ad098df1d0d` share tree `80d915faeba8b0c6a751f75e9085912600859a79`.
+
+Twelve focused source suites and the HUD safe-area checks passed. A fresh Unity 6000.3.26f1 headless baseline completed three matches and two restarts. Candidate Play Mode and presentation checks, Android shader verification, PR CI, merge and Codespace synchronization are pending. The default Editor has Linux support. The exact-version Android module is being prepared for Editor-only shader verification.
+
+## Previous task
+
 Completed the owner's vehicle realism upgrade. [PR #157](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/157) merged into canonical `main` as `49b12e40fcc3552e54931fadf00651c0f0b7f52c`. The existing Codespace was fast-forwarded to the same revision and verified clean.
 
 ## Vehicle realism checkpoint — 2026-12-08
