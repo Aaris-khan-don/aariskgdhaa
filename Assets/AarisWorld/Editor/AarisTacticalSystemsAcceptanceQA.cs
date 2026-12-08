@@ -56,7 +56,7 @@ namespace Aaris.MapReview.Editor
         private static readonly string[] PhaseNames = { "world_boot", "freefall", "canopy", "native_touchdown",
             "sound_damage", "sound_expiry", "100_rival_population", "profile_warmup", "measured_profile",
             "supply_flight", "supply_pickup", "native_movement", "grenade_gloo", "result_screen", "scene_reload", "rival_supply_arrival",
-            "sound_producers", "compound_pickup_samples", "buffered_action_cancellation", "stance_weapon_transitions", "presentation_supply", "medical_pool_admission" };
+            "sound_producers", "compound_pickup_samples", "buffered_action_cancellation", "stance_weapon_transitions", "presentation_supply", "medical_pool_admission", "map_hud" };
         private static float phaseStarted, sampleStarted, nextSound, sampleSeconds;
         private static float priorTimeScale, priorFixedDelta, previousDropHeight, descentTravel;
         private static int descentFrames, worldLoads, launchLoads, worldUnloads;
@@ -248,7 +248,7 @@ namespace Aaris.MapReview.Editor
             for (int i = 0; i < total; i++)
             {
                 object size = Call(group, "GetGameViewSize", i);
-                if ((int)Read(size, "width") == 1280 && (int)Read(size, "height") == 720 &&
+                if ((int)Read(size, "width") == LandscapeWidth && (int)Read(size, "height") == 720 &&
                     Read(size, "sizeType").ToString() == "FixedResolution") { selected = i; break; }
             }
             if (selected < 0)
@@ -256,7 +256,7 @@ namespace Aaris.MapReview.Editor
                 Type sizeType = EditorType("UnityEditor.GameViewSize");
                 object kind = Enum.Parse(EditorType("UnityEditor.GameViewSizeType"), "FixedResolution");
                 object fixedSize = Activator.CreateInstance(sizeType, Members, null,
-                    new object[] { kind, 1280, 720, "Aaris native QA landscape" }, CultureInfo.InvariantCulture);
+                    new object[] { kind, LandscapeWidth, 720, "Aaris native QA landscape" }, CultureInfo.InvariantCulture);
                 Call(group, "AddCustomSize", fixedSize);
                 selected = (int)Call(group, "GetTotalCount") - 1;
             }
@@ -425,6 +425,7 @@ namespace Aaris.MapReview.Editor
                     case 19: StanceWeaponTransitions(); break;
                     case 20: PresentationSupply(); break;
                     case 21: MedicalPoolAdmission(); break;
+                    case 22: MapHud(); break;
                     default: throw new InvalidOperationException("UNKNOWN_TEST_PHASE");
                 }
             }
@@ -532,7 +533,8 @@ namespace Aaris.MapReview.Editor
                 Require(Time.unscaledTime - phaseStarted < 80f, "WORLD_COMPONENT_BOOT_TIMEOUT");
                 return;
             }
-            Require(HeadlessSimulation || Screen.width == 1280 && Screen.height == 720, "NATIVE_GAMEVIEW_NOT_1280_BY_720");
+            Require(HeadlessSimulation || Screen.width == LandscapeWidth && Screen.height == 720,
+                "NATIVE_GAMEVIEW_WRONG_LANDSCAPE_SIZE");
             report.screenWidth = Screen.width; report.screenHeight = Screen.height;
             if (PresentationBeforePlaneAction()) return;
             report.matchesObserved++;
@@ -616,7 +618,7 @@ namespace Aaris.MapReview.Editor
                 return;
             }
             phaseStarted = Time.time;
-            phase = report.matchesObserved == 1 ? 4 : 13;
+            phase = report.matchesObserved == 1 ? (MapHudRequested ? 22 : 4) : 13;
         }
 
         private static void PlacePlayer(Vector3 position)

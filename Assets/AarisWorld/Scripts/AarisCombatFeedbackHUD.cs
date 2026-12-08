@@ -283,6 +283,7 @@ namespace Aaris.MapReview
             opticalRing.gameObject.SetActive(false);
             var reticleRoot = Rect(root.transform, "Red lock reticle",
                 new Vector2(.5f, .5f), new Vector2(60f, 60f), Vector2.zero);
+            reticleRoot.gameObject.AddComponent<Canvas>();
             Vector2[] positions = {
                 new Vector2(-16f, 0f), new Vector2(16f, 0f),
                 new Vector2(0f, -16f), new Vector2(0f, 16f)

@@ -80,6 +80,7 @@ namespace Aaris.MapReview
                 CancelDrivingInput();
                 return;
             }
+            if (AarisTacticalAwareness.BlocksPlayerInput(transform)) return;
             if (world == null || footMotor == null) return;
             if (!IsDriving && !footMotor.isActiveAndEnabled)
             {
@@ -148,7 +149,7 @@ namespace Aaris.MapReview
         {
             // EventSystem/button callbacks can arrive after this component
             // was disabled. Never hand fresh drive input to a suspended car.
-            if (!isActiveAndEnabled || Time.timeScale <= 0f ||
+            if (!isActiveAndEnabled || Time.timeScale <= 0f || AarisTacticalAwareness.BlocksPlayerInput(transform) ||
                 car == null || !car.isActiveAndEnabled)
             {
                 ClearHeldDrivingInput();
@@ -172,6 +173,7 @@ namespace Aaris.MapReview
                 CancelDrivingInput();
                 return false;
             }
+            if (AarisTacticalAwareness.BlocksPlayerInput(transform)) return false;
             return IsDriving ? TryExit() : TryEnter();
         }
 
@@ -739,7 +741,7 @@ namespace Aaris.MapReview
             if (car == vehicle) CancelDrivingInput();
         }
 
-        private void CancelDrivingInput()
+        internal void CancelDrivingInput()
         {
             ClearHeldDrivingInput();
             if (vehicleHud != null) vehicleHud.CancelInput(this);

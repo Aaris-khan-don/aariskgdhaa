@@ -56,9 +56,12 @@ namespace Aaris.MapReview
             Disable(GetComponent<AarisOfflineGlooWall>());
             Disable(GetComponent<AarisOfflineTacticalHUD>());
             Disable(GetComponent<AarisVehicleSession>());
+            Disable(GetComponent<AarisTacticalAwareness>());
             Disable(FindFirstObjectByType<AarisWeaponLootWorld>());
             var hud = FindFirstObjectByType<AarisBattleHUD>();
-            if (hud != null) hud.CancelVehicleInputs();
+            if (hud != null) hud.gameObject.SetActive(false);
+            var weaponHud = FindFirstObjectByType<AarisWeaponHUD>();
+            if (weaponHud != null) weaponHud.gameObject.SetActive(false);
         }
 
         private static void Disable(Behaviour behaviour)

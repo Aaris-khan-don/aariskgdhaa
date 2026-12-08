@@ -118,11 +118,13 @@ namespace Aaris.MapReview
     [DisallowMultipleComponent, DefaultExecutionOrder(210)]
     public sealed class AarisVehicleHUD : MonoBehaviour
     {
+        private static AarisVehicleHUD activeHud;
         private AarisVehicleSession session;
         private Canvas canvas;
         private RectTransform safeRoot;
         private GameObject arrowPanel;
         private GameObject driveButton;
+        private RectTransform driveBounds;
         private Text driveCaption;
         private GameObject speedPanel;
         private Text speedCaption;
@@ -141,11 +143,18 @@ namespace Aaris.MapReview
 
         private bool CanDrive => isActiveAndEnabled && Time.timeScale > 0f &&
             session != null && session.isActiveAndEnabled &&
+            !AarisTacticalAwareness.BlocksPlayerInput(session.transform) &&
             session.DrivenCar != null && session.DrivenCar.isActiveAndEnabled;
+
+        internal static bool CapturesEnter(Vector2 position) => activeHud != null &&
+            activeHud.isActiveAndEnabled && activeHud.driveBounds != null &&
+            activeHud.driveBounds.gameObject.activeInHierarchy &&
+            RectTransformUtility.RectangleContainsScreenPoint(activeHud.driveBounds, position);
 
         public void Configure(AarisVehicleSession player)
         {
             session = player;
+            activeHud = this;
             if (session != null) session.BindVehicleHud(this);
             var obj = new GameObject("Vehicle Arrow Canvas", typeof(RectTransform),
                 typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
@@ -176,9 +185,8 @@ namespace Aaris.MapReview
             driveButton = new GameObject("Vehicle DRIVE or EXIT",
                 typeof(RectTransform), typeof(Image), typeof(Button));
             driveButton.transform.SetParent(safeRoot, false);
-            var rect = driveButton.GetComponent<RectTransform>();
-            rect.anchorMin = rect.anchorMax = new Vector2(1f, 1f);
-            rect.anchoredPosition = new Vector2(-78f, -144f);
+            var rect = driveBounds = driveButton.GetComponent<RectTransform>();
+            PositionDriveButton(false);
             rect.sizeDelta = new Vector2(84f, 84f);
             var bg = driveButton.GetComponent<Image>();
             bg.sprite = AarisHudGlyphs.Ring;
@@ -209,11 +217,11 @@ namespace Aaris.MapReview
             // animated speedometer. Anchored to the notch-safe viewport.
             // No world-space gauges, physics queries or per-frame materials.
             speedPanel = new GameObject("Vehicle Speedometer",
-                typeof(RectTransform), typeof(Image));
+                typeof(RectTransform), typeof(Canvas), typeof(Image));
             speedPanel.transform.SetParent(safeRoot, false);
             var speedRect = (RectTransform)speedPanel.transform;
-            speedRect.anchorMin = speedRect.anchorMax = new Vector2(.5f, 1f);
-            speedRect.anchoredPosition = new Vector2(0f, -52f);
+            speedRect.anchorMin = speedRect.anchorMax = Vector2.one;
+            speedRect.anchoredPosition = new Vector2(-114f, -58f);
             speedRect.sizeDelta = new Vector2(194f, 68f);
             var speedBackground = speedPanel.GetComponent<Image>();
             speedBackground.color = new Color(.025f, .04f, .075f, .74f);
@@ -431,8 +439,18 @@ namespace Aaris.MapReview
             {
                 string desiredCaption = driving ? "EXIT" : "DRIVE";
                 if (driveCaption.text != desiredCaption)
+                {
+                    PositionDriveButton(driving);
                     driveCaption.text = desiredCaption;
+                }
             }
+        }
+
+        private void PositionDriveButton(bool driving)
+        {
+            if (driveBounds == null) return;
+            driveBounds.anchorMin = driveBounds.anchorMax = driving ? Vector2.one : Vector2.zero;
+            driveBounds.anchoredPosition = driving ? new Vector2(-78f, -144f) : new Vector2(260f, 100f);
         }
 
         private void OnApplicationPause(bool paused)
@@ -443,8 +461,14 @@ namespace Aaris.MapReview
         {
             if (!focused) ClearArrows();
         }
+        private void OnEnable()
+        {
+            if (canvas != null) activeHud = this;
+        }
+
         private void OnDisable()
         {
+            if (activeHud == this) activeHud = null;
             // Disabling only this MonoBehaviour leaves child UI objects active.
             // Release held input, then remove every interactive control until
             // LateUpdate can restore valid controls after re-enabling.

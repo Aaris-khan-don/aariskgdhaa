@@ -370,6 +370,14 @@ namespace Aaris.MapReview
             if (battle != null) battle.SetFireHeld(false);
         }
 
+        internal void ClearInputForPanel()
+        {
+            ClearInput();
+            if (battle != null) battle.InterruptForTacticalAction();
+            CancelAutoSprint();
+            lastMouse = Input.mousePosition;
+        }
+
         private void Layout()
         {
             uiScale = Mathf.Clamp(Mathf.Min(Screen.width / 960f, Screen.height / 540f), 0.5f, 3f);
@@ -431,7 +439,8 @@ namespace Aaris.MapReview
         // Ignore drags while another system owns the camera (flight/vehicle).
         public void ForwardLookDelta(Vector2 pixels)
         {
-            if (!isActiveAndEnabled || pixels.sqrMagnitude < 0.0001f) return;
+            if (!isActiveAndEnabled || pixels.sqrMagnitude < 0.0001f ||
+                AarisTacticalAwareness.BlocksPlayerInput(transform)) return;
             // One camera owner at a time: with an independent right-thumb
             // look active, Fire/Jump hold drags must not ALSO rotate the
             // camera and double the swipe response in multi-touch play.
@@ -442,6 +451,11 @@ namespace Aaris.MapReview
         private void ReadInput()
         {
             Layout();
+            if (AarisTacticalAwareness.BlocksPlayerInput(transform))
+            {
+                lastMouse = Input.mousePosition;
+                return;
+            }
             // On some Android devices a finger can disappear from the touch
             // snapshot without a delivered Ended event (navigation gesture,
             // app interruption, multi-finger cancel). Recover each authority
@@ -482,7 +496,10 @@ namespace Aaris.MapReview
                     else
                     {
                         if (AarisBattleHUD.CapturesScreenPosition(t.position) ||
-                            AarisWeaponHUD.CapturesScreenPosition(t.position)) continue;
+                            AarisWeaponHUD.CapturesScreenPosition(t.position) ||
+                            AarisTacticalAwareness.CapturesScreenPosition(t.position) ||
+                            AarisOfflineTacticalHUD.CapturesScreenPosition(t.position) ||
+                            AarisVehicleHUD.CapturesEnter(t.position)) continue;
                         if (OverButton(p)) { PressButton(p); continue; }
                         if (lookFinger == -1 && p.x > Screen.width / uiScale * 0.4f)
                             lookFinger = t.fingerId;
@@ -1247,6 +1264,7 @@ namespace Aaris.MapReview
 
         private void OnGUI()
         {
+            if (AarisTacticalAwareness.BlocksPlayerInput(transform)) return;
             bool fallback = !AarisBattleHUD.IsVisible;
             if (Event.current.type != EventType.Repaint || (!fallback && !Debug.isDebugBuild)) return;
             if (buttonStyle == null)

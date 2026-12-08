@@ -69,6 +69,7 @@ namespace Aaris.MapReview
             get
             {
                 if (!isActiveAndEnabled || Time.timeScale <= 0f || carriedWalls <= 0 ||
+                    AarisTacticalAwareness.BlocksPlayerInput(transform) ||
                     motor == null || !motor.isActiveAndEnabled) return false;
                 RefreshOptionalComponents();
                 return (drop == null || drop.HasLanded) &&

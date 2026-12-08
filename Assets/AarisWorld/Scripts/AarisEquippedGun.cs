@@ -158,6 +158,7 @@ namespace Aaris.MapReview
         public int Magazine { get { RefreshReload(); return magazine; } }
         public int Reserve { get { RefreshReload(); return reserve; } }
         public bool Reloading { get { RefreshReload(); return reloading; } }
+        internal float ReloadTimeLeft => reloading ? Mathf.Max(0f, reloadUntil - Time.time) : 0f;
         public string DisplayName => spec != null ? spec.displayName : "Unarmed";
         public float ScopeFov => AarisCombatFeel.AimFov(60f, spec);
         public string ModelResource => spec != null ? spec.modelResource : null;

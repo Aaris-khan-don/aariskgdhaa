@@ -16,6 +16,8 @@ namespace Aaris.MapReview.Editor
     {
         private const string ShaderPath = "Assets/Resources/AarisAirdropSmoke.shader";
         private const string ShaderName = "Aaris/TacticalAirdropSmoke";
+        private const string OverlayPath = "Assets/Resources/AarisHUDOverlay.shader";
+        private const string OverlayName = "Aaris/UI/MobileOverlay";
         private static readonly ShaderCompilerPlatform[] Platforms =
             { ShaderCompilerPlatform.GLES3x, ShaderCompilerPlatform.Vulkan };
         private static Evidence evidence;
@@ -104,10 +106,10 @@ namespace Aaris.MapReview.Editor
             return false;
         }
 
-        private static void Compile(Shader shader)
+        private static void Compile(Shader shader, bool overlay)
         {
             var data = ShaderUtil.GetShaderData(shader);
-            Require(data.SubshaderCount > 0, "Production smoke shader has no subshader.");
+            Require(data.SubshaderCount > 0, "Production shader has no subshader.");
             for (int sub = 0; sub < data.SubshaderCount; sub++)
             {
                 var subshader = data.GetSubshader(sub);
@@ -115,17 +117,25 @@ namespace Aaris.MapReview.Editor
                 {
                     var pass = subshader.GetPass(passIndex);
                     Require(pass.HasShaderStage(ShaderType.Vertex) && pass.HasShaderStage(ShaderType.Fragment),
-                        "Smoke pass must contain both vertex and fragment programs.");
+                        "Pass must contain both vertex and fragment programs.");
                     var fogModes = new List<string> { null };
                     foreach (string fog in new[] { "FOG_LINEAR", "FOG_EXP", "FOG_EXP2" })
                         if (Declares(shader, sub, passIndex, fog)) fogModes.Add(fog);
                     int instanceModes = Declares(shader, sub, passIndex, "INSTANCING_ON") ? 2 : 1;
+                    string[] clipKeywords = { "UNITY_UI_CLIP_RECT", "UNITY_UI_ALPHACLIP" };
+                    if (overlay)
+                        foreach (string keyword in clipKeywords)
+                            Require(Declares(shader, sub, passIndex, keyword), "Missing UI keyword " + keyword);
+                    int clipModes = overlay ? 4 : 1;
                     foreach (string fog in fogModes)
                     for (int instanced = 0; instanced < instanceModes; instanced++)
+                    for (int clipping = 0; clipping < clipModes; clipping++)
                     {
                         var keywords = new List<string>();
                         if (fog != null) keywords.Add(fog);
                         if (instanced != 0) keywords.Add("INSTANCING_ON");
+                        for (int bit = 0; bit < clipKeywords.Length; bit++)
+                            if ((clipping & (1 << bit)) != 0) keywords.Add(clipKeywords[bit]);
                         foreach (var platform in Platforms)
                         {
                             var item = new Program { platform = platform.ToString(), pass = pass.Name,
@@ -160,13 +170,17 @@ namespace Aaris.MapReview.Editor
                 if (message.severity == ShaderCompilerMessageSeverity.Error) evidence.errors.Add(message.message);
                 else if (message.severity == ShaderCompilerMessageSeverity.Warning) evidence.warnings.Add(message.message);
             }
-            Require(evidence.programs.Count >= Platforms.Length, "No Android smoke shader programs were compiled.");
+            Require(evidence.programs.Count >= Platforms.Length, "No Android shader programs were compiled.");
             foreach (var item in evidence.programs)
                 Require(item.passed, "Required Android shader variant failed: " + item.platform + "/" + item.pass);
             Require(evidence.errors.Count == 0 && evidence.warnings.Count == 0, "Shader import contains errors or warnings.");
         }
 
-        public static void Run()
+        public static void Run() => RunShader(ShaderPath, ShaderName, false);
+
+        public static void RunMobileOverlay() => RunShader(OverlayPath, OverlayName, true);
+
+        private static void RunShader(string shaderPath, string shaderName, bool overlay)
         {
             Require(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode,
                 "Dedicated batch Editor outside Play Mode is required.");
@@ -174,22 +188,24 @@ namespace Aaris.MapReview.Editor
             folder = Path.GetFullPath(string.IsNullOrWhiteSpace(requested) ? "/tmp/aaris-tactical-systems-shader-qa" : requested);
             Require(folder.StartsWith("/tmp/", StringComparison.Ordinal), "QA output must remain under /tmp.");
             Directory.CreateDirectory(folder);
-            evidence = new Evidence { unity = Application.unityVersion, shaderPath = ShaderPath,
+            evidence = new Evidence { unity = Application.unityVersion, shaderPath = shaderPath,
                 sourceCommit = Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_COMMIT") ?? "unrecorded",
                 utcStarted = DateTime.UtcNow.ToString("O"), editorGraphicsAPI = SystemInfo.graphicsDeviceType.ToString() };
+            if (overlay) evidence.scope = "Native Android GLES3x and Vulkan compilation of the mobile UI overlay, " +
+                "including rectangular clipping and alpha clip keyword combinations. No player build or handset profiling.";
             bool oldAsync = ShaderUtil.allowAsyncCompilation;
             int exit = 1;
             try
             {
                 Require(Application.unityVersion == "6000.3.26f1", "Exact requested Unity version is required.");
                 CheckCompilers();
-                var shader = AssetDatabase.LoadAssetAtPath<Shader>(ShaderPath);
-                Require(shader != null && shader.name == ShaderName, "Production smoke shader is missing or renamed.");
+                var shader = AssetDatabase.LoadAssetAtPath<Shader>(shaderPath);
+                Require(shader != null && shader.name == shaderName, "Production shader is missing or renamed.");
                 evidence.shaderName = shader.name;
-                evidence.shaderSha256 = Hash(File.ReadAllBytes(ShaderPath));
-                evidence.dependencyHash = AssetDatabase.GetAssetDependencyHash(ShaderPath).ToString();
+                evidence.shaderSha256 = Hash(File.ReadAllBytes(shaderPath));
+                evidence.dependencyHash = AssetDatabase.GetAssetDependencyHash(shaderPath).ToString();
                 ShaderUtil.allowAsyncCompilation = false;
-                Compile(shader);
+                Compile(shader, overlay);
                 evidence.result = "PASS";
                 exit = 0;
             }

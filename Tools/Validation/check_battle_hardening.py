@@ -91,7 +91,9 @@ def audit() -> None:
     assert "material = Finish;" in supplies
     assert "if (mesh == null || material == null) return null;" in supplies
     assert "out RaycastHit overhead, 7f" in tactical
-    assert 'helmetIndicator.GetComponent<Image>().raycastTarget = false;' in tactical
+    assert 'var plate = helmetIndicator.GetComponent<Image>();' in tactical
+    assert 'plate.raycastTarget = false;' in tactical
+    assert 'track.raycastTarget = false;' in tactical and 'fill.raycastTarget = false;' in tactical
 
     # The eight streamed 3D medkits must reuse visuals without relaxing
     # terrain, rooftop or wall checks or leaking their shared materials.

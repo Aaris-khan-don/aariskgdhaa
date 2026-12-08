@@ -3125,6 +3125,23 @@ namespace Aaris.MapReview
                 if (cabin != null) Destroy(cabin);
         }
 
+        internal int CopyMapVehicles(Vector3 origin, float maxDistance, Vector3[] positions)
+        {
+            int count = 0;
+            float limit = maxDistance * maxDistance;
+            foreach (var record in plans)
+            {
+                AarisVehicleMotor motor = record.visible;
+                if (motor == null || !motor.isActiveAndEnabled || motor.IsOccupied) continue;
+                Vector3 position = motor.transform.position;
+                Vector3 delta = position - origin;
+                if (delta.x * delta.x + delta.z * delta.z > limit) continue;
+                positions[count++] = position;
+                if (count == positions.Length) break;
+            }
+            return count;
+        }
+
         public AarisVehicleMotor NearestAvailable(Vector3 origin, float maxDistance)
         {
             AarisVehicleMotor nearest = null;

@@ -16,6 +16,7 @@ namespace Aaris.MapReview
         internal enum Action { Fire, Jump, Crouch, Prone, Sprint }
 
         private static AarisBattleHUD instance;
+        private static readonly string[] ActionLabels = { "FIRE", "JUMP", "CROUCH", "LIE DOWN", "SPRINT" };
         public static bool IsVisible => instance != null && instance.isActiveAndEnabled &&
             instance.canvas != null && instance.canvas.isActiveAndEnabled;
         private Canvas canvas;
@@ -124,15 +125,28 @@ namespace Aaris.MapReview
                 typeof(RectTransform), typeof(Image));
             iconObj.transform.SetParent(item.transform, false);
             var iconRect = iconObj.GetComponent<RectTransform>();
-            iconRect.anchorMin = Vector2.zero;
-            iconRect.anchorMax = Vector2.one;
-            iconRect.offsetMin = new Vector2(diameter * 0.23f, diameter * 0.23f);
-            iconRect.offsetMax = new Vector2(-diameter * 0.23f, -diameter * 0.23f);
+            iconRect.anchorMin = iconRect.anchorMax = new Vector2(.5f, .5f);
+            iconRect.anchoredPosition = new Vector2(0f, diameter * .095f);
+            iconRect.sizeDelta = Vector2.one * (diameter * .56f);
             var icon = iconObj.GetComponent<Image>();
             icon.sprite = AarisHudGlyphs.Get((AarisHudGlyphs.Glyph)action);
             icon.preserveAspect = true;
             icon.raycastTarget = false;
             icon.color = new Color(1f, 1f, 1f, 0.97f);
+
+            var captionObject = new GameObject("Action label", typeof(RectTransform), typeof(Text));
+            captionObject.transform.SetParent(item.transform, false);
+            var caption = captionObject.GetComponent<Text>();
+            caption.rectTransform.anchorMin = caption.rectTransform.anchorMax = new Vector2(.5f, .5f);
+            caption.rectTransform.sizeDelta = new Vector2(diameter - 16f, 20f);
+            caption.rectTransform.anchoredPosition = new Vector2(0f, -diameter * .249f);
+            caption.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            caption.fontStyle = FontStyle.Bold;
+            caption.fontSize = action == Action.Prone ? 13 : 15;
+            caption.text = ActionLabels[(int)action];
+            caption.alignment = TextAnchor.MiddleCenter;
+            caption.raycastTarget = false;
+            caption.color = Color.white;
 
             var button = item.GetComponent<AarisHudButton>();
             button.Configure(this, action, background);
@@ -201,7 +215,7 @@ namespace Aaris.MapReview
 
         internal void Down(Action action)
         {
-            if (actions == null || player == null) return;
+            if (actions == null || player == null || AarisTacticalAwareness.BlocksPlayerInput(player.transform)) return;
             switch (action)
             {
                 case Action.Fire: actions.SetFireHeld(true); break;
@@ -244,6 +258,11 @@ namespace Aaris.MapReview
 
         /// <summary>Clear held Fire/Jump before switching control modes.</summary>
         public void CancelVehicleInputs() => ReleaseAllPointers();
+
+        internal static void ReleasePlayerPointers()
+        {
+            if (instance != null) instance.ReleaseAllPointers();
+        }
 
         private void ReleaseAllPointers()
         {

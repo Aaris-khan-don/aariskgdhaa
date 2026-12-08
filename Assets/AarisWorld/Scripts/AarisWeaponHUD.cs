@@ -36,6 +36,7 @@ namespace Aaris.MapReview
         private float nextSafeAreaPollAt;
         private int shownMagazine = -1, shownReserve = -1;
         private bool shownReloading;
+        private int shownReloadTenths = -1;
         // Separate prebuilt labels avoid an allocated "magazine/reserve"
         // string for every round. One numeric cache serves every weapon;
         // it does not create a magazine-by-reserve matrix.
@@ -96,7 +97,11 @@ namespace Aaris.MapReview
             area.transform.SetParent(go.transform, false);
             safeRoot = area.GetComponent<RectTransform>();
             Add("ADS", new Vector2(-309f, -57f), () => inventory.ToggleAim());
-            Add("PICK", new Vector2(-225f, -57f), () => inventory.RequestPickup());
+            Add("PICK", new Vector2(-225f, -57f), () =>
+            {
+                inventory.RequestPickup();
+                nextNearbyGunHintAt = 0f;
+            });
             Add("DROP", new Vector2(-141f, -57f), () => inventory.DropCurrent());
             Add("RELOAD", new Vector2(-57f, -57f), () => inventory.Reload());
             Add("SWAP", new Vector2(-141f, -137f), () => inventory.SwapWeapons());
@@ -130,12 +135,24 @@ namespace Aaris.MapReview
             textRect.anchorMax = Vector2.one;
             textRect.offsetMin = textRect.offsetMax = Vector2.zero;
             var text = txt.GetComponent<Text>();
-            text.text = label;
+            text.text = label == "PICK" ? "PICK UP" : label;
             text.color = Color.white;
             text.fontSize = 13;
             text.alignment = TextAnchor.MiddleCenter;
             text.raycastTarget = false;
             text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (label == "PICK")
+            {
+                text.fontStyle = FontStyle.Bold;
+                textRect.anchoredPosition = new Vector2(0f, -10f);
+                var glyph = new GameObject("Pick up arrow", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+                glyph.rectTransform.SetParent(go.transform, false);
+                glyph.rectTransform.sizeDelta = new Vector2(24f, 24f);
+                glyph.rectTransform.anchoredPosition = new Vector2(0f, 11f);
+                glyph.sprite = AarisHudGlyphs.VehicleChevrons;
+                glyph.color = new Color(.58f, 1f, .78f);
+                glyph.raycastTarget = false;
+            }
             hitRects.Add(rect);
             buttons.Add(button);
             captions.Add(text);
@@ -146,6 +163,13 @@ namespace Aaris.MapReview
             // Force numeric/font initialization during HUD creation, before
             // the first accepted shot can update any text geometry.
             Text magazine = captions[3];
+            var counters = new GameObject("Changing ammo labels", typeof(RectTransform), typeof(Canvas));
+            var layout = (RectTransform)counters.transform;
+            layout.SetParent(magazine.transform.parent, false);
+            layout.anchorMin = Vector2.zero;
+            layout.anchorMax = Vector2.one;
+            layout.offsetMin = layout.offsetMax = Vector2.zero;
+            magazine.rectTransform.SetParent(layout, false);
             string zero = AmmoNumber(0);
             if (magazine.font != null)
                 magazine.font.RequestCharactersInTexture("0123456789/+LOADING", 13, FontStyle.Normal);
@@ -386,6 +410,7 @@ namespace Aaris.MapReview
                 // cached ammo when another weapon is picked up.
                 if (captions.Count > 0 && captions[0] != null && captions[0].text != "ADS") captions[0].text = "ADS";
                 shownMagazine = shownReserve = -1;
+                shownReloadTenths = -1;
                 shownReloading = false;
                 ShowAmmoCounter(false);
                 return;
@@ -394,15 +419,29 @@ namespace Aaris.MapReview
             if (captions.Count > 0 && captions[0] != null && captions[0].text != aimCaption)
                 captions[0].text = aimCaption;
             var gun = inventory.Current;
-            if (shownMagazine != gun.Magazine || shownReserve != gun.Reserve || shownReloading != gun.Reloading)
+            int magazine = gun.Magazine, reserve = gun.Reserve;
+            bool reloading = gun.Reloading;
+            if (shownMagazine != magazine || shownReserve != reserve || shownReloading != reloading)
             {
-                shownMagazine = gun.Magazine;
-                shownReserve = gun.Reserve;
-                shownReloading = gun.Reloading;
+                shownMagazine = magazine;
+                shownReserve = reserve;
+                shownReloading = reloading;
                 ShowAmmoCounter(!shownReloading);
-                captions[3].text = shownReloading ? "LOADING" : AmmoNumber(shownMagazine);
                 if (!shownReloading && reserveCaption != null)
+                {
+                    shownReloadTenths = -1;
+                    captions[3].text = AmmoNumber(shownMagazine);
                     reserveCaption.text = AmmoNumber(shownReserve);
+                }
+            }
+            if (reloading)
+            {
+                int tenths = Mathf.CeilToInt(gun.ReloadTimeLeft * 10f);
+                if (shownReloadTenths != tenths)
+                {
+                    shownReloadTenths = tenths;
+                    captions[3].text = "RELOAD\n" + AmmoNumber(tenths / 10) + "." + AmmoNumber(tenths % 10) + "s";
+                }
             }
         }
 
