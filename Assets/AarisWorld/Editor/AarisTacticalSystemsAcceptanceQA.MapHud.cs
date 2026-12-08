@@ -185,19 +185,22 @@ namespace Aaris.MapReview.Editor
             {
                 Require(Time.time - phaseStarted < 8f, "HUD_VEHICLE_WHEELS_DID_NOT_SETTLE");
                 if (!hudCar.IsSafeToExit) return true;
-                Vector3 beside = hudCar.transform.position - hudCar.transform.right * 2f;
-                beside.y = movementOrigin.y + .08f;
-                PlacePlayer(beside);
-                Set(hudDriver, "nearbyCar", hudCar);
-                bool canEnter = hudDriver.CanEnter;
-                bool hasAccess = (bool)Call(hudDriver, "HasClearVehicleAccess", beside + Vector3.up * 1.1f,
-                    hudCar.transform.position + Vector3.up * 1.1f, hudCar.transform);
-                bool boarded = hudDriver.TryEnterOrExit();
-                Check(boarded && hudDriver.DrivenCar == hudCar && !motor.enabled,
+                Vector3 carPosition = hudCar.transform.position;
+                Vector3 right = hudCar.transform.right, forward = hudCar.transform.forward;
+                Vector3[] approaches = { -right, right, -forward, forward };
+                foreach (var approach in approaches)
+                {
+                    Vector3 beside = carPosition + approach * 2.2f;
+                    if (!Physics.Raycast(beside + Vector3.up, Vector3.down, out RaycastHit ground, 3.5f,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
+                        ground.collider.transform.IsChildOf(hudCar.transform)) continue;
+                    PlacePlayer(ground.point + Vector3.up * .08f);
+                    Set(hudDriver, "nearbyCar", hudCar);
+                    if (hudDriver.TryEnterOrExit()) break;
+                }
+                Check(hudDriver.DrivenCar == hudCar && !motor.enabled,
                     "Vehicle seating hands movement and HUD authority to the actual wheel motor",
-                    "canEnter=" + canEnter + " access=" + hasAccess + " boarded=" + boarded +
-                    " camera=" + (Read(hudDriver, "followCamera") != null) + " distance=" +
-                    Vector3.Distance(beside, hudCar.transform.position));
+                    "fixture position=" + carPosition + " actor=" + motor.transform.position);
                 hudDriver.SetSteering(1f, 0f);
                 phaseStarted = Time.time;
                 mapHudStep = 9;
