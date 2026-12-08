@@ -82,10 +82,10 @@ namespace Aaris.MapReview
             nextRefresh = Time.unscaledTime + 1f / 12f;
             if (owner == null || arc == null || material == null || !owner.GrenadeAiming ||
                 !owner.TryGetGrenadePreview(out Vector3 hand, out Vector3 start, out Vector3 velocity))
-            { ResetForNewMatch(); return; }
+            { HidePreview(); return; }
             using (PreviewMarker.Auto())
             {
-                if (BlockedRelease(hand, start)) { ResetForNewMatch(); return; }
+                if (BlockedRelease(hand, start)) { HidePreview(); return; }
                 HasImpact = false;
                 Vector3 position = start;
                 Vector3 normal = Vector3.up;
@@ -93,26 +93,34 @@ namespace Aaris.MapReview
                 int used = 1;
                 float segmentTime = AarisOfflineFragGrenade.DefaultFuseSeconds / (SampleCount - 1);
                 float fixedStep = Mathf.Clamp(Time.fixedDeltaTime, .005f, .04f);
+                Vector3 previousStep = start, latestStep = start;
+                float simulatedTime = 0f;
+                Vector3 gravity = Physics.gravity;
+                float damping = Mathf.Max(0f, 1f - AarisOfflineFragGrenade.LaunchDamping * fixedStep);
+                float castRadius = AarisOfflineFragGrenade.PhysicalRadius +
+                    gravity.magnitude * segmentTime * segmentTime * .125f;
                 for (int i = 1; i < SampleCount; i++)
                 {
-                    Vector3 next = position;
-                    float elapsed = 0f;
-                    while (elapsed < segmentTime)
+                    // Keep one physics clock across the 24 display samples.
+                    // A short last step per segment rewinds damping relative
+                    // to the released Rigidbody and shifts the landing cue.
+                    float sampleTime = i * segmentTime;
+                    while (simulatedTime < sampleTime)
                     {
-                        float dt = Mathf.Min(fixedStep, segmentTime - elapsed);
-                        velocity = (velocity + Physics.gravity * dt) *
-                            Mathf.Max(0f, 1f - AarisOfflineFragGrenade.LaunchDamping * dt);
-                        next += velocity * dt;
-                        elapsed += dt;
+                        previousStep = latestStep;
+                        velocity = (velocity + gravity * fixedStep) * damping;
+                        latestStep += velocity * fixedStep;
+                        simulatedTime += fixedStep;
                     }
+                    Vector3 next = Vector3.Lerp(previousStep, latestStep,
+                        (sampleTime - (simulatedTime - fixedStep)) / fixedStep);
                     Vector3 delta = next - position;
                     float distance = delta.magnitude;
                     int count = distance > .0001f ? Physics.SphereCastNonAlloc(position,
-                        AarisOfflineFragGrenade.PhysicalRadius +
-                            Physics.gravity.magnitude * segmentTime * segmentTime * .125f,
+                        castRadius,
                         delta / distance, hits, distance, ~0, QueryTriggerInteraction.Ignore) : 0;
                     // A saturated unordered query must never draw a path through unknown cover.
-                    if (count >= hits.Length) { ResetForNewMatch(); return; }
+                    if (count >= hits.Length) { HidePreview(); return; }
                     else
                     {
                         float nearest = distance + 1f;
@@ -166,6 +174,12 @@ namespace Aaris.MapReview
         }
 
         public void ResetForNewMatch()
+        {
+            nextRefresh = 0f;
+            HidePreview();
+        }
+
+        private void HidePreview()
         {
             if (arc != null && arc.enabled) arc.enabled = false;
             if (impact != null && impact.activeSelf) impact.SetActive(false);

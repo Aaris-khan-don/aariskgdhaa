@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Aaris.MapReview
 {
     /// <summary>One-player offline deployable cover; uses the existing weapon IAarisDamageable pipeline.</summary>
-    [DisallowMultipleComponent, RequireComponent(typeof(AarisThirdPersonPlayer))]
+    [DisallowMultipleComponent, RequireComponent(typeof(AarisThirdPersonPlayer)), DefaultExecutionOrder(285)]
     public sealed class AarisOfflineGlooWall : MonoBehaviour
     {
         [Header("Offline cover balance")]
@@ -40,7 +40,7 @@ namespace Aaris.MapReview
         private Vector3 proposedPoint;
         private Quaternion proposedRotation;
         private bool aiming, placementValid;
-        // Preview tint is either valid (blue) or blocked (red). Preserve the
+        // Preview tint is either valid (green) or blocked (red). Preserve the
         // renderer property block across frames instead of submitting identical
         // native color updates at 30/60/120 FPS while the wall is held.
         private bool ghostTintInitialized, ghostTintValid;
@@ -131,8 +131,14 @@ namespace Aaris.MapReview
         {
             if (Input.GetKeyDown(KeyCode.B)) BeginAim();
             if (Input.GetKeyUp(KeyCode.B)) ReleaseAndDeploy();
+        }
+
+        private void LateUpdate()
+        {
             if (!aiming) return;
             if (!CanUse) { CancelAim(); return; }
+            // Preview the latest rendered shoulder pose after the motor moves
+            // its camera. The release path still performs fresh clearance.
             UpdatePlacement();
         }
 

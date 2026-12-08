@@ -138,18 +138,19 @@ class CompoundLootEconomy(unittest.TestCase):
         self.assertIn("rounds = home.IsPremium ? 48 : 30", MEDICAL)
 
     def test_both_tiers_use_valid_fighting_primaries_and_never_pistol_rolls(self):
-        selection = PLAN.split("string id = home.IsPremium", 1)[1].split(
-            "AarisWeaponSpec primary", 1)[0]
-        premium, basic = selection.split(": (roll < .55f", 1)
-        self.assertEqual(set(re.findall(r'"([A-Za-z]+)"', premium)), {"BattleRifle", "DMR", "Sniper"})
-        self.assertEqual(set(re.findall(r'"([A-Za-z]+)"', basic)), {"SMG", "AssaultRifle", "Shotgun"})
+        basic = re.search(r"BasicPrimaryIds\s*=\s*\{([^}]+)\}", PLAN).group(1)
+        premium = re.search(r"PremiumPrimaryIds\s*=\s*\{([^}]+)\}", PLAN).group(1)
+        basic_ids = set(re.findall(r'"([A-Za-z]+)"', basic))
+        premium_ids = set(re.findall(r'"([A-Za-z]+)"', premium))
+        self.assertEqual(premium_ids, {"BattleRifle", "DMR", "Sniper"})
+        self.assertEqual(basic_ids, {"SMG", "AssaultRifle", "Shotgun"})
         weapons = {weapon["id"]: weapon for weapon in CATALOG["weapons"]}
-        for weapon_id in re.findall(r'"([A-Za-z]+)"', selection):
+        for weapon_id in basic_ids | premium_ids:
             with self.subTest(weapon=weapon_id):
                 weapon = weapons[weapon_id]
                 self.assertGreater(weapon["magazineSize"], 0)
                 self.assertGreater(weapon["reserveAmmo"], 0)
-        self.assertNotIn('"Pistol"', selection)
+        self.assertNotIn("Pistol", basic_ids | premium_ids)
 
     def test_every_current_residential_collider_has_a_survival_pack(self):
         # The helper independently checks actual persistent collider identity,

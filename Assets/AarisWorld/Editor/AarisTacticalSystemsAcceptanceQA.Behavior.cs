@@ -19,6 +19,8 @@ namespace Aaris.MapReview.Editor
     public static partial class AarisTacticalSystemsAcceptanceQA
     {
         private const int SyntheticSoundSource = -2000000000;
+        private static readonly float[] rivalAttackDeadlines = new float[100];
+        private static readonly float[] rivalSupplyDeadlines = new float[100];
         private static void GroundFeatures()
         {
             if (Time.time - phaseStarted < .35f || !AarisTacticalAwareness.IsVisible) return;
@@ -35,6 +37,13 @@ namespace Aaris.MapReview.Editor
             Check(AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep, here + Vector3.right * 10f, -200) &&
                 AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep, here + Vector3.forward * 10f, -200) &&
                 AarisTacticalAwareness.LiveSoundCount == 1, "Repeated source refreshes one cue");
+            for (int i = 0; i < 40; i++)
+                AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Vehicle,
+                    here + Vector3.forward * 85f, SyntheticSoundSource - i);
+            var ring = (AarisTacticalSoundEvent[])Read(Read(awareness, "sounds"), "entries");
+            Check(Array.Exists(ring, entry => entry.SourceId == -200),
+                "A nearby footstep survives a burst of distant moving vehicles");
+            AarisTacticalAwareness.ResetForNewMatch();
             for (int i = 0; i < 40; i++)
                 Require(AarisTacticalAwareness.PublishSound((AarisTacticalSoundKind)(i % 3),
                     here + new Vector3(i % 7 - 3f, 0f, 8f), SyntheticSoundSource - i), "AUDIBLE_EVENT_REJECTED");
@@ -66,7 +75,8 @@ namespace Aaris.MapReview.Editor
             Check(lastNotice.Kind == AarisDamageKind.Zone && !lastNotice.HasDirection &&
                 AarisTacticalAwareness.ActiveDamageArcs >= 3,
                 "Zone damage uses an environmental ring without a false shooter direction");
-            AarisTacticalAwareness.PublishSafeZone(here + Vector3.forward * 300f, 500f);
+            AarisTacticalAwareness.PublishSafeZone(here + Vector3.forward * 300f, 220f);
+            health.ApplyDamage(1f, null);
             Vector3 headingVector = motor.AimCamera.transform.forward;
             float markerBearing = Mathf.Atan2(headingVector.x, headingVector.z) - 70f * Mathf.Deg2Rad;
             AarisTacticalAwareness.PublishAirdrop(here +
@@ -81,21 +91,9 @@ namespace Aaris.MapReview.Editor
             if (Time.frameCount <= initialFrame + 2 || Time.time - phaseStarted < .15f) return;
             if (initialFrame >= 0)
             {
-                Check(AarisTacticalAwareness.VisibleSoundCount > 0 && AarisTacticalAwareness.VisibleSoundCount <= 6,
-                    "Audible cues appear through the actual 12Hz pooled HUD");
-                var arcs = (Array)Read(awareness, "damageArcs");
-                var arc = (MaskableGraphic)arcs.GetValue(0);
-                Vector3 direction = damageActor.transform.position - motor.transform.position;
-                float sourceBearing = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
-                Vector3 view = motor.AimCamera.transform.forward;
-                float heading = Mathf.Atan2(view.x, view.z) * Mathf.Rad2Deg;
-                float expectedZ = -Mathf.DeltaAngle(heading, sourceBearing);
-                Check(arc.gameObject.activeInHierarchy &&
-                    Mathf.Abs(Mathf.DeltaAngle(expectedZ, arc.rectTransform.localEulerAngles.z)) < 2f,
-                    "Damage arc renders the camera-relative incoming bearing");
-                Check(((Image)Read(awareness, "zoneMarker")).gameObject.activeInHierarchy &&
-                    ((Image)Read(awareness, "airdropMarker")).gameObject.activeInHierarchy,
-                    "Safe zone and supply markers appear on the compass");
+                // The graphics fixture publishes fresh inputs after its
+                // rendering gates are ready, and inspects that exact frame.
+                if (!PresentationOnly) CheckGameplayDamageBearings();
                 initialFrame = -1;
                 VerifyCompassClearance();
                 RequestScreenshot("tactical-sound-and-damage-hud");
@@ -116,6 +114,38 @@ namespace Aaris.MapReview.Editor
             if (PresentationOnly) { BeginPresentationSupply(); return; }
             phaseStarted = Time.time;
             phase = 6;
+        }
+
+        private static void CheckGameplayDamageBearings()
+        {
+            Check(AarisTacticalAwareness.VisibleSoundCount > 0 && AarisTacticalAwareness.VisibleSoundCount <= 6,
+                "Audible cues appear through the actual 12Hz pooled HUD");
+            var arcs = (Array)Read(awareness, "damageArcs");
+            var arc = (MaskableGraphic)arcs.GetValue(0);
+            Vector3 direction = damageActor.transform.position - motor.transform.position;
+            float sourceBearing = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
+            Vector3 view = motor.AimCamera.transform.forward;
+            float heading = Mathf.Atan2(view.x, view.z) * Mathf.Rad2Deg;
+            float expectedZ = -Mathf.DeltaAngle(heading, sourceBearing);
+            Check(arc.gameObject.activeInHierarchy &&
+                Mathf.Abs(Mathf.DeltaAngle(expectedZ, arc.rectTransform.localEulerAngles.z)) < 2f,
+                "Damage arc renders the camera-relative incoming bearing");
+            var boundaryArc = (MaskableGraphic)Read(awareness, "zoneBoundaryDamage");
+            var zonePosition = (Vector3)Read(awareness, "zoneDamageCenter");
+            Vector3 safeSide = zonePosition - motor.transform.position;
+            float safeBearing = Mathf.Atan2(safeSide.x, safeSide.z) * Mathf.Rad2Deg;
+            float expectedBoundary = 180f - Mathf.DeltaAngle(heading, safeBearing);
+            float actualBoundary = boundaryArc.rectTransform.localEulerAngles.z;
+            float remaining = (float)Read(awareness, "zoneDamageUntil") - Time.time;
+            Check(boundaryArc.gameObject.activeInHierarchy &&
+                Vector3.Dot(safeSide, Vector3.forward) > 290f &&
+                Mathf.Abs(Mathf.DeltaAngle(expectedBoundary, actualBoundary)) < 2f,
+                "Actual zone HP loss places a red arc on the unsafe side",
+                $"active={boundaryArc.gameObject.activeInHierarchy}, expected={expectedBoundary:F1}, " +
+                $"observed={actualBoundary:F1}, remaining={remaining:F3}, safe offset={safeSide}");
+            Check(((Image)Read(awareness, "zoneMarker")).gameObject.activeInHierarchy &&
+                ((Image)Read(awareness, "airdropMarker")).gameObject.activeInHierarchy,
+                "Safe zone and supply markers appear on the compass");
         }
 
         private static void AwaitPopulation()
@@ -163,9 +193,72 @@ namespace Aaris.MapReview.Editor
             }
             Check((int)Read(director, "spawnedRivals") == spawned,
                 "Pacing updates waypoints without spawning or relocating a rival");
+            VerifyMinimapCoordinates();
+            VerifyCompoundCrowdCapacity();
             VerifyLootPlan();
             phaseStarted = Time.time;
             phase = 7;
+        }
+
+        private static void VerifyMinimapCoordinates()
+        {
+            var map = (MaskableGraphic)Read(awareness, "minimap");
+            float heading = (float)Read(map, "heading") * Mathf.Deg2Rad;
+            Vector2 center = (Vector2)Read(map, "viewCenter");
+            Vector2 right = (Vector2)Call(map, "ViewWorldPoint", Vector2.right);
+            Vector2 up = (Vector2)Call(map, "ViewWorldPoint", Vector2.up);
+            Check((bool)Read(map, "HasTerrain") && !map.raycastTarget &&
+                (right - center - new Vector2(Mathf.Cos(heading), -Mathf.Sin(heading)) * 120f).sqrMagnitude < .001f &&
+                (up - center - new Vector2(Mathf.Sin(heading), Mathf.Cos(heading)) * 120f).sqrMagnitude < .001f,
+                "Native minimap uses terrain and matches sound bearings across the full local range");
+        }
+
+        private static void VerifyCompoundCrowdCapacity()
+        {
+            var positions = (Vector3[])Read(director, "rivalSpatialPositions");
+            var kinds = (byte[])Read(director, "strategicKinds");
+            var expiry = (float[])Read(director, "strategicUntil");
+            var destinations = (Vector3[])Read(director, "strategicWaypoints");
+            Vector3 rally = new Vector3(-895f, 0f, -895f);
+            for (int i = 0; i < 12 &&
+                (int)Call(director, "CountRivalsAround", rally, 65f, 6) != 0; i++)
+                rally.x += 140f;
+            Require((int)Call(director, "CountRivalsAround", rally, 65f, 6) == 0,
+                "NO_EMPTY_RALLY_FOR_CAPACITY_FIXTURE");
+            byte[] originalKinds = (byte[])kinds.Clone();
+            float[] originalExpiry = (float[])expiry.Clone();
+            Vector3[] originalDestinations = (Vector3[])destinations.Clone();
+            float now = Time.time;
+            int assigned = 0, last = -1;
+            try
+            {
+                // Use real registered rivals. Alter only pending destinations,
+                // then restore every order before the next simulation frame.
+                Array.Clear(kinds, 0, kinds.Length);
+                for (int i = 0; i < rivals.Length && assigned < 6; i++)
+                {
+                    if (rivalHealth[i] == null || rivalHealth[i].IsDead) continue;
+                    Vector3 offset = positions[i] - rally;
+                    offset.y = 0f;
+                    if (offset.sqrMagnitude < 65f * 65f) continue;
+                    kinds[i] = 2;
+                    expiry[i] = now + 45f;
+                    destinations[i] = rally;
+                    last = i;
+                    assigned++;
+                }
+                Require(assigned == 6, "RALLY_CAPACITY_NEEDS_SIX_LIVE_RIVALS");
+                bool full = !(bool)Call(director, "HasCompoundCapacity", rally, now);
+                expiry[last] = now;
+                Check(full && (bool)Call(director, "HasCompoundCapacity", rally, now),
+                    "A compound counts in-flight rival arrivals and releases space when orders expire");
+            }
+            finally
+            {
+                Array.Copy(originalKinds, kinds, kinds.Length);
+                Array.Copy(originalExpiry, expiry, expiry.Length);
+                Array.Copy(originalDestinations, destinations, destinations.Length);
+            }
         }
 
         private static void VerifyLootPlan()
@@ -419,6 +512,12 @@ namespace Aaris.MapReview.Editor
                 supplyRival = candidate; supplyRivalSlot = i; break;
             }
             Require(supplyRival != null, "NO_ASSIGNED_RIVAL_FOR_SUPPLY_ARRIVAL");
+            // The earlier test ran all 100 rivals normally around the real
+            // event. Isolate the chosen actor's final pickup here so another
+            // rival cannot kill the subject or consume its crate at random.
+            SetSupplyArrivalCompetition(false);
+            var receiver = supplyRival.GetComponent<AarisOfflineHealth>();
+            receiver.RestoreHealth(receiver.MaximumHealth);
             Vector3 point = supply.LandingPosition + Vector3.right * 6f;
             object[] ground = { point.x, point.z, 0f, 0f };
             Require((bool)Call(director, "TryGetGround", ground), "RIVAL_ARRIVAL_FIXTURE_HAS_NO_TERRAIN");
@@ -473,10 +572,11 @@ namespace Aaris.MapReview.Editor
 
         private static void RivalSupplyArrival()
         {
-            Require(supplyRival != null && !supplyRival.GetComponent<AarisOfflineHealth>().IsDead,
-                "SUPPLY_ARRIVAL_RIVAL_DIED");
+            var receiver = supplyRival != null ? supplyRival.GetComponent<AarisOfflineHealth>() : null;
+            Require(receiver != null && !receiver.IsDead,
+                "SUPPLY_ARRIVAL_RIVAL_DIED: " + (receiver != null && receiver.KillingAttacker != null
+                    ? receiver.KillingAttacker.name : "no attacker"));
             supplyRivalFrames++;
-            var receiver = supplyRival.GetComponent<AarisOfflineHealth>();
             var weapon = Read(supplyRival, "carriedGun") as AarisWeaponSpec;
             bool collected = receiver.HelmetDurability >= 120f && receiver.VestDurability >= 150f &&
                 weapon != null && weapon.id == inventory.Current.Spec.id &&
@@ -492,9 +592,27 @@ namespace Aaris.MapReview.Editor
                 "arrival frames=" + supplyRivalFrames);
             Check((int)Read(supplyRival, "carriedMagazine") > 0 && (int)Read(supplyRival, "carriedReserve") > 0,
                 "Ordinary rival update consumes supply gun, ammunition, armor and medkits");
+            SetSupplyArrivalCompetition(true);
             Set(supplyRival, "nextThink", Time.time);
             BuildMovementFixture();
             phase = 11;
+        }
+
+        private static void SetSupplyArrivalCompetition(bool restore)
+        {
+            float heldUntil = Time.time + 20f;
+            for (int i = 0; i < rivals.Length; i++)
+            {
+                var actor = rivals.GetValue(i) as Component;
+                if (actor == null || actor == supplyRival) continue;
+                if (!restore)
+                {
+                    rivalAttackDeadlines[i] = (float)Read(actor, "nextAttack");
+                    rivalSupplyDeadlines[i] = (float)Read(actor, "nextSupplyLootAt");
+                }
+                Set(actor, "nextAttack", restore ? rivalAttackDeadlines[i] : heldUntil);
+                Set(actor, "nextSupplyLootAt", restore ? rivalSupplyDeadlines[i] : heldUntil);
+            }
         }
 
         private static void BuildMovementFixture()
@@ -623,7 +741,13 @@ namespace Aaris.MapReview.Editor
         {
             var corners = new Vector3[4];
             transform.GetWorldCorners(corners);
-            return Rect.MinMaxRect(corners[0].x, corners[0].y, corners[2].x, corners[2].y);
+            Vector2 min = corners[0], max = corners[0];
+            for (int i = 1; i < corners.Length; i++)
+            {
+                min = Vector2.Min(min, corners[i]);
+                max = Vector2.Max(max, corners[i]);
+            }
+            return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
         }
 
         private static void VerifyCompassClearance()

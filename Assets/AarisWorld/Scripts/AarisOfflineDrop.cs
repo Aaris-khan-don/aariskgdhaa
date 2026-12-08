@@ -53,7 +53,7 @@ namespace Aaris.MapReview
         private Quaternion cachedPlayerRotation;
         private Quaternion planeHeadingRotation = Quaternion.identity;
         private float planeMotionPhase;
-        private float flightBaseFov, canopyOpenedAt = -10f;
+        private float flightBaseFov, canopyOpenedAt = -10f, canopyBank;
         private float flightProgress, pathDuration, downwardSpeed, yaw, pitch, openingProgress, airborneSince;
         private readonly Plane[] aircraftFrustum = new Plane[6];
         private float nextAircraftVisibilityCheck;
@@ -554,6 +554,15 @@ namespace Aaris.MapReview
             }
             float steering = input.x;
             yaw += steering * 48f * dt;
+            if (canopy != null)
+            {
+                // Show steering in the canopy cloth without tilting the
+                // touch camera, capsule, or its forward travel.
+                float bank = Mathf.MoveTowards(canopyBank, -steering * 11f, 42f * dt);
+                if (!Mathf.Approximately(bank, canopyBank))
+                    canopy.transform.localRotation = Quaternion.Euler(0f, 0f, bank);
+                canopyBank = bank;
+            }
             float speed = glideForwardSpeed * Mathf.Lerp(0.68f, 1.15f, (input.y + 1f) * 0.5f);
             Vector3 forward = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
             horizontalVelocity = Vector3.MoveTowards(horizontalVelocity,
@@ -834,6 +843,7 @@ namespace Aaris.MapReview
             canopyRequested = false;
             phase = DropPhase.Opening;
             openingProgress = 0f;
+            canopyBank = 0f;
             canopyOpenedAt = Time.time;
             canopy = AarisOfflineDropVisuals.CreateElongatedCanopy(transform);
             SetCanopyOpeningScale(InitialCanopyScale);

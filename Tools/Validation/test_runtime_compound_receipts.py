@@ -113,9 +113,24 @@ class Cases {
   Check(!plan.TryFindHome("NeverPlaced",out extra),"unplaced origin absent");
  }
  static int Main(string[] args){try{
-  switch(args[0]){case "timing":BeforeAndAfter();break;case "reset":LimitsAndRestart();break;case "capacity":StableReservedTail();break;default:throw new Exception("unknown case");}
+  switch(args[0]){case "timing":BeforeAndAfter();break;case "reset":LimitsAndRestart();break;case "capacity":StableReservedTail();break;case "variety":Variety();break;default:throw new Exception("unknown case");}
   Console.WriteLine("PASS "+args[0]+" assertions="+checks);return 0;
  }catch(Exception e){Console.Error.WriteLine(e);return 1;}}
+ static void Variety(){
+  for(uint match=1;match<=32;match++){
+   var slots=StaticSlots(6);
+   for(int i=12;i<slots.Length;i++)slots[i].origin="Anchor_warehouse_loading_dock_"+(i/3);
+   var plan=new AarisCompoundLootPlan(slots);
+   var choices=new AarisWeaponSpec[slots.Length];
+   uint seed=match;
+   plan.ApplyWeapons(choices,ref seed);
+   Check(choices[0]!=choices[3]&&choices[0]!=choices[6]&&choices[3]!=choices[6],
+    "first three neighbouring ordinary homes use distinct primaries");
+   Check(choices[12]!=choices[15],"neighbouring premium anchors use distinct primaries");
+   for(int i=0;i<slots.Length;i+=3)
+    Check(choices[i]!=null&&choices[i+1]==null&&choices[i+2]==null,"preserve primary, ammo and healing roles");
+  }
+ }
 }
 '''
 
@@ -157,6 +172,9 @@ class RuntimeCompoundReceipts(unittest.TestCase):
 
     def test_reserved_tail_never_moves_existing_home_indices(self):
         self.run_case("capacity")
+
+    def test_nearby_home_loadouts_keep_both_tiers_varied(self):
+        self.run_case("variety")
 
     def test_duplicate_production_hook_cannot_clear_consumption(self):
         source = (SCRIPTS / "AarisWeaponLootWorld.cs").read_text()

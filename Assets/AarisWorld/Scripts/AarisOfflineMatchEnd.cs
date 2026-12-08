@@ -103,7 +103,11 @@ namespace Aaris.MapReview
             restartButton.onClick.AddListener(Restart);
             restartLabel = MakeText(action.transform, "PLAY AGAIN", 22);
             Fill(restartLabel.rectTransform);
-            overlay.AddComponent<AarisMatchResultPolish>().Initialize(winner, titleOverride == null);
+            var director = AarisOfflineBRDirector.ForPlayer(transform);
+            int place = winner ? 1 : director != null ? director.CurrentPlacement : 0;
+            float survived = director != null ? director.MatchElapsed : 0f;
+            overlay.AddComponent<AarisMatchResultPolish>().Initialize(winner, titleOverride == null, place, survived);
+            AarisHudGlyphs.ApplyCanvasShader(overlay.transform);
         }
 
         private static void Fill(RectTransform rect)
@@ -145,9 +149,7 @@ namespace Aaris.MapReview
                 }
                 if (nextScene >= 0 && SceneManager.LoadSceneAsync(nextScene, LoadSceneMode.Single) != null)
                 {
-                    AarisTacticalAwareness.ResetForNewMatch();
-                    var tactical = GetComponent<AarisOfflineTacticalHUD>();
-                    if (tactical != null) tactical.ResetForNewMatch();
+                    ResetForNewMatch();
                     return;
                 }
             }
@@ -157,6 +159,15 @@ namespace Aaris.MapReview
             }
             restartLabel.text = "RETRY";
             restartButton.interactable = true;
+        }
+
+        private void ResetForNewMatch()
+        {
+            var director = AarisOfflineBRDirector.ForPlayer(transform);
+            if (director != null) director.ResetTacticalForNewMatch();
+            AarisTacticalAwareness.ResetForNewMatch();
+            var tactical = GetComponent<AarisOfflineTacticalHUD>();
+            if (tactical != null) tactical.ResetForNewMatch();
         }
 
         private void OnDestroy()

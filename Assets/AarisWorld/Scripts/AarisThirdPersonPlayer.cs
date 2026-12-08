@@ -74,8 +74,8 @@ namespace Aaris.MapReview
         private AarisCharacterVisual characterVisual;
         private float nextOptionalComponentRefresh;
         private Vector3 horizontalVelocity;
-        private Vector3 recentWallNormal;
-        private float recentWallContactAt = -10f;
+        private AarisWallContact wallContact;
+        private float aerialCameraHandoffUntil = -10f;
         private float normalCameraFov;
         private float normalCameraFovTangent;
         // Cache only the player-visual bit: other camera layers may change during ADS.
@@ -688,9 +688,8 @@ namespace Aaris.MapReview
             // second Move. Remove only intent into a tall wall; the remaining
             // tangent keeps open corners responsive. Low stair risers never
             // enter this path and keep the normal stepOffset behavior.
-            if (wasGrounded && !launchJump && now - recentWallContactAt <= .08f &&
-                Vector3.Dot(horizontalVelocity, recentWallNormal) < -.001f)
-                horizontalVelocity = Vector3.ProjectOnPlane(horizontalVelocity, recentWallNormal);
+            if (wasGrounded && !launchJump && wallContact.TryNormal(horizontalVelocity, out Vector3 wallNormal))
+                horizontalVelocity = Vector3.ProjectOnPlane(horizontalVelocity, wallNormal);
             Vector3 candidate = transform.position + horizontalVelocity * dt;
             // Original 2km map bounds and shoreline/bridge checks survive.
             // No horizontal displacement: let CharacterController handle vertical
@@ -865,14 +864,8 @@ namespace Aaris.MapReview
         }
         private void OnControllerColliderHit(ControllerColliderHit hit)
         {
-            if (controller == null || hit.normal.y > .20f || hit.normal.y < -.20f) return;
-            float feet = controller.bounds.min.y;
             float step = battle != null ? battle.GroundStepOffset : savedGroundStepOffset;
-            if (hit.point.y <= feet + step + controller.skinWidth + .02f) return;
-            Vector3 normal = Vector3.ProjectOnPlane(hit.normal, Vector3.up);
-            if (normal.sqrMagnitude < .5f) return;
-            recentWallNormal = normal.normalized;
-            recentWallContactAt = Time.unscaledTime;
+            wallContact.Record(hit, controller, step);
         }
 
         private bool HasWalkableGroundWithinStep()
@@ -1002,6 +995,8 @@ namespace Aaris.MapReview
             ClearInput();
             RestorePlayerCameraVisibility();
             weaponCameraBlend = 0f;
+            wallContact = default;
+            aerialCameraHandoffUntil = -10f;
         }
 
         private void PlaceCamera(bool instant)
@@ -1107,9 +1102,11 @@ namespace Aaris.MapReview
             // app hitch in one rendered frame. Use the same bounded delta as
             // stance/character presentation; instant camera handoffs still
             // bypass smoothing and snap to their verified location.
+            bool landingHandoff = !instant && Time.unscaledTime < aerialCameraHandoffUntil &&
+                weaponAimFov <= 0f && (battle == null || !battle.FireHeld);
             Vector3 next = instant ? wanted : Vector3.SmoothDamp(
                 followCamera.transform.position, wanted, ref cameraVelocity,
-                0.07f, Mathf.Infinity, recoilDt);
+                landingHandoff ? .14f : 0.07f, Mathf.Infinity, recoilDt);
             // Sweep the position this frame will actually render. A clear
             // orbit target can still leave the smoothed camera behind a wall
             // during a turn. A collision also stops the spring pushing into it.
@@ -1118,8 +1115,10 @@ namespace Aaris.MapReview
             if ((next - preCollision).sqrMagnitude > 0.00000001f)
                 cameraVelocity = Vector3.zero;
             UpdatePlayerNearClipVisibility(pivot, next);
-            followCamera.transform.SetPositionAndRotation(next,
-                Quaternion.LookRotation(aimReference - next, Vector3.up));
+            Quaternion rotation = Quaternion.LookRotation(aimReference - next, Vector3.up);
+            if (landingHandoff)
+                rotation = Quaternion.Slerp(followCamera.transform.rotation, rotation, 1f - Mathf.Exp(-17f * recoilDt));
+            followCamera.transform.SetPositionAndRotation(next, rotation);
         }
         private void LateUpdate() { PlaceCamera(false); }
 
@@ -1146,6 +1145,7 @@ namespace Aaris.MapReview
         {
             if (controller == null) controller = GetComponent<CharacterController>();
             if (controller == null) return;
+            bool blendLandingCamera = hasPendingAerialLook && landingImpactSpeed > 0f;
             yaw = hasPendingAerialLook ? pendingAerialYaw : transform.eulerAngles.y;
             pitch = hasPendingAerialLook
                 ? Mathf.Clamp(pendingAerialPitch, minLookPitch, maxLookPitch) : 12f;
@@ -1165,6 +1165,7 @@ namespace Aaris.MapReview
             running = jumpButtonHeld = false;
             moveFinger = lookFinger = -1;
             moveInput = Vector2.zero;
+            wallContact = default;
             controller.stepOffset = battle != null ? battle.GroundStepOffset : savedGroundStepOffset;
             cameraVelocity = Vector3.zero;
             if (followCamera != null) followCamera.fieldOfView = normalCameraFov;
@@ -1172,7 +1173,10 @@ namespace Aaris.MapReview
             weaponCameraBlend = 0f;
             ResetWeaponPresentation();
             lastMouse = Input.mousePosition;
-            PlaceCamera(true);
+            // Start the normal locomotion immediately. Only the shared camera
+            // eases out of the wider glide framing on a real touchdown.
+            aerialCameraHandoffUntil = blendLandingCamera ? Time.unscaledTime + .28f : -10f;
+            if (!blendLandingCamera) PlaceCamera(true);
         }
 
         /// <summary>
@@ -1193,6 +1197,8 @@ namespace Aaris.MapReview
         /// <summary>Release the vehicle chase camera back to the walking motor.</summary>
         public void ResetCameraAfterVehicle()
         {
+            wallContact = default;
+            aerialCameraHandoffUntil = -10f;
             // Clear any stale left/right finger IDs captured before entering
             // the car; a held arrow must not turn into an on-foot joystick.
             ClearInput();

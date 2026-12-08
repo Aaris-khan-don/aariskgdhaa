@@ -339,4 +339,33 @@ namespace Aaris.MapReview
         private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
         private static bool Finite(Vector3 value) => Finite(value.x) && Finite(value.y) && Finite(value.z);
     }
+
+    // A real capsule contact from the latest Move. Low risers remain under
+    // CharacterController.stepOffset; only walls project horizontal travel.
+    internal struct AarisWallContact
+    {
+        private Vector3 normal;
+        private float mostOpposed;
+        private int frame;
+
+        internal void Record(ControllerColliderHit hit, CharacterController capsule, float step)
+        {
+            if (capsule == null || Mathf.Abs(hit.normal.y) > .2f) return;
+            if (hit.point.y <= capsule.bounds.min.y + step + capsule.skinWidth + .02f) return;
+            Vector3 flat = hit.normal;
+            flat.y = 0f;
+            float opposing = -Vector3.Dot(flat, hit.moveDirection);
+            int currentFrame = Time.frameCount;
+            if (opposing <= .001f || (frame == currentFrame && opposing <= mostOpposed)) return;
+            frame = currentFrame;
+            mostOpposed = opposing;
+            normal = flat.normalized;
+        }
+
+        internal bool TryNormal(Vector3 movement, out Vector3 wall)
+        {
+            wall = normal;
+            return Time.frameCount - frame <= 1 && Vector3.Dot(movement, wall) < -.001f;
+        }
+    }
 }
