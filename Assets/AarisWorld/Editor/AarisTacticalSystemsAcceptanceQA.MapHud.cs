@@ -11,12 +11,17 @@ namespace Aaris.MapReview.Editor
     {
         private static readonly bool MapHudRequested =
             Environment.GetEnvironmentVariable("AARIS_MAP_HUD_QA") == "1";
+        private static readonly bool MapHudOnly = MapHudRequested &&
+            Environment.GetEnvironmentVariable("AARIS_MAP_HUD_ONLY") == "1";
         private static readonly int LandscapeWidth =
             MapHudRequested && Environment.GetEnvironmentVariable("AARIS_MAP_HUD_WIDE") == "1" ? 1600 : 1280;
         private static int mapHudStep;
         private static float savedMatchStart;
         private static RawImage mapAtlas;
         private static Button mapClose, bagClose;
+        private static AarisVehicleSession hudDriver;
+        private static AarisVehicleMotor hudCar;
+        private static bool capturedRestartHud;
 
         private static void MapHud()
         {
@@ -33,6 +38,7 @@ namespace Aaris.MapReview.Editor
                     "Map bounds match the four 1 km native terrain tiles");
                 VerifyMinimapCoordinates();
                 CheckMapControls();
+                if (PresentationOnly) RefreshPresentationVisuals();
                 motor.SetEditorLocomotionQAInput(Vector2.up);
                 mapHudStep = 1;
                 phaseStarted = Time.time;
@@ -134,12 +140,97 @@ namespace Aaris.MapReview.Editor
                 mapHudStep = 7;
                 return;
             }
+            if (MapHudOnly && MapHudVehicle()) return;
             health.RestoreHealth(health.MaximumHealth);
             AarisTacticalAwareness.ResetForNewMatch();
             Check(!MapBlocksInput() && !(bool)Read(awareness, "hasWaypoint") &&
                 AarisTacticalAwareness.LiveSoundCount == 0, "Match reset clears panels, pins and sound contacts");
             phaseStarted = Time.time;
-            phase = 4;
+            phase = MapHudOnly ? 13 : 4;
+        }
+
+        private static bool MapHudVehicle()
+        {
+            if (mapHudStep == 7)
+            {
+                health.RestoreHealth(health.MaximumHealth);
+                BuildMovementFixture();
+                PlacePlayer(movementOrigin + new Vector3(-12f, .08f, 8f));
+                hudDriver = motor.GetComponent<AarisVehicleSession>();
+                Require(hudDriver != null, "NATIVE_DRIVE_SESSION_MISSING");
+                var car = new GameObject("QA HUD four-wheel vehicle", typeof(Rigidbody));
+                car.transform.SetParent(fixture.transform, true);
+                car.transform.SetPositionAndRotation(movementOrigin + new Vector3(-10f, .75f, 8f), Quaternion.identity);
+                hudCar = car.AddComponent<AarisVehicleMotor>();
+                hudCar.Configure("qa_map_hud", 20f, 1250f);
+                phaseStarted = Time.time;
+                mapHudStep = 8;
+                return true;
+            }
+            if (mapHudStep == 8)
+            {
+                Require(Time.time - phaseStarted < 8f, "HUD_VEHICLE_WHEELS_DID_NOT_SETTLE");
+                if (!hudCar.IsSafeToExit) return true;
+                Set(hudDriver, "nearbyCar", hudCar);
+                Check(hudDriver.TryEnterOrExit() && hudDriver.DrivenCar == hudCar && !motor.enabled,
+                    "Vehicle seating hands movement and HUD authority to the actual wheel motor");
+                hudDriver.SetSteering(1f, 0f);
+                phaseStarted = Time.time;
+                mapHudStep = 9;
+                return true;
+            }
+            if (mapHudStep == 9)
+            {
+                Require(Time.time - phaseStarted < 8f, "HUD_VEHICLE_DID_NOT_MOVE");
+                if (hudCar.TotalSpeedMetresPerSecond < 1.5f) return true;
+                var vehicleHud = Object.FindFirstObjectByType<AarisVehicleHUD>();
+                if (vehicleHud == null || ((Text)Read(vehicleHud, "speedCaption")).text
+                    .StartsWith("0 km/h", StringComparison.Ordinal)) return true;
+                Check(((Text)Read(vehicleHud, "driveCaption")).text == "EXIT" &&
+                    ((GameObject)Read(vehicleHud, "speedPanel")).activeInHierarchy,
+                    "Moving vehicle shows live speed and EXIT on the driving HUD");
+                RequestScreenshot("map-hud-driving");
+                mapHudStep = 10;
+                return true;
+            }
+            if (mapHudStep == 10)
+            {
+                ((RectTransform)Read(awareness, "mapButton")).GetComponent<Button>().onClick.Invoke();
+                Check(MapBlocksInput() && hudDriver.IsDriving && hudCar.ThrottleInput == 0f &&
+                    (float)Read(hudDriver, "touchMove") == 0f,
+                    "Map releases driving input while keeping the player seated");
+                mapClose.onClick.Invoke();
+                hudDriver.SetSteering(.2f, 0f);
+                Check(!MapBlocksInput() && hudCar.ThrottleInput > 0f,
+                    "Fresh steering works after exiting the map while seated");
+                hudDriver.SetSteering(0f, 0f);
+                phaseStarted = Time.time;
+                mapHudStep = 11;
+                return true;
+            }
+            Require(Time.time - phaseStarted < 15f, "HUD_VEHICLE_EXIT_DID_NOT_SETTLE");
+            if (!hudCar.IsSafeToExit && Time.time - phaseStarted < 3f) return true;
+            if (!hudDriver.TryEnterOrExit()) return true;
+            Check(motor.enabled && !hudDriver.IsDriving, "Vehicle EXIT restores the walking HUD owner");
+            PlacePlayer(naturalGroundPosition + Vector3.up * .1f);
+            Object.Destroy(fixture);
+            fixture = null;
+            return false;
+        }
+
+        private static void MapHudRestart()
+        {
+            if (!capturedRestartHud)
+            {
+                if (!AarisTacticalAwareness.IsVisible) return;
+                Check(!MapBlocksInput() && !(bool)Read(awareness, "hasWaypoint") &&
+                    !inventory.Aiming && !battle.FireHeld && !AudioListener.pause,
+                    "Third match opens with fresh map, touch, aim and audio state");
+                capturedRestartHud = true;
+                RequestScreenshot("map-hud-after-play-again");
+                return;
+            }
+            Finish(true, "");
         }
 
         private static bool MapBlocksInput() =>

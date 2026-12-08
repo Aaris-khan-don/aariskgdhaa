@@ -56,7 +56,7 @@ namespace Aaris.MapReview.Editor
         private static readonly string[] PhaseNames = { "world_boot", "freefall", "canopy", "native_touchdown",
             "sound_damage", "sound_expiry", "100_rival_population", "profile_warmup", "measured_profile",
             "supply_flight", "supply_pickup", "native_movement", "grenade_gloo", "result_screen", "scene_reload", "rival_supply_arrival",
-            "sound_producers", "compound_pickup_samples", "buffered_action_cancellation", "stance_weapon_transitions", "presentation_supply", "medical_pool_admission", "map_hud" };
+            "sound_producers", "compound_pickup_samples", "buffered_action_cancellation", "stance_weapon_transitions", "presentation_supply", "medical_pool_admission", "map_hud", "map_hud_restart" };
         private static float phaseStarted, sampleStarted, nextSound, sampleSeconds;
         private static float priorTimeScale, priorFixedDelta, previousDropHeight, descentTravel;
         private static int descentFrames, worldLoads, launchLoads, worldUnloads;
@@ -426,6 +426,7 @@ namespace Aaris.MapReview.Editor
                     case 20: PresentationSupply(); break;
                     case 21: MedicalPoolAdmission(); break;
                     case 22: MapHud(); break;
+                    case 23: MapHudRestart(); break;
                     default: throw new InvalidOperationException("UNKNOWN_TEST_PHASE");
                 }
             }
@@ -614,6 +615,7 @@ namespace Aaris.MapReview.Editor
             {
                 Check(report.completedRestarts == 2 && launchLoads >= 2 && worldLoads >= 3 && worldUnloads >= 2,
                     "Three production matches via two result-button launcher/world reloads");
+                if (MapHudOnly) { phase = 23; return; }
                 Finish(true, "");
                 return;
             }
@@ -677,7 +679,7 @@ namespace Aaris.MapReview.Editor
                 RequestScreenshot(report.matchesObserved == 1 ? "victory-result" : "elimination-result");
                 return;
             }
-            if (PresentationResultComplete()) return;
+            if (!MapHudOnly && PresentationResultComplete()) return;
             var button = (Button)Read(matchEnd, "restartButton");
             Check(button != null && button.gameObject.activeInHierarchy && button.interactable,
                 "Production result exposes an enabled Play Again button");
