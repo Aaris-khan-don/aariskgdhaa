@@ -718,6 +718,7 @@ namespace Aaris.MapReview.Editor
             screenshotCaptureIssuedFrame = -1;
             screenshotCaptureIssuedAt = 0f;
             screenshotCaptureUtc = null;
+            if (name.StartsWith("map-hud-", StringComparison.Ordinal)) return;
             if (TrySchedulePresentationFrameCapture(name)) return;
             Canvas.ForceUpdateCanvases();
             MarkScreenshotCaptureIssued();
@@ -739,7 +740,8 @@ namespace Aaris.MapReview.Editor
             // readiness/asset work. Its asynchronous file-write budget begins
             // at that actual call; pre-capture readiness remains bounded too.
             float since = screenshotCaptureIssued ? screenshotCaptureIssuedAt : screenshotRequestedAt;
-            Require(Time.unscaledTime - since < 15f, screenshotCaptureIssued ?
+            float limit = !screenshotCaptureIssued && IsMapHudCapture(pendingScreenshot) ? 45f : 15f;
+            Require(Time.unscaledTime - since < limit, screenshotCaptureIssued ?
                 "RENDERED_SCREENSHOT_FILE_WRITE_TIMEOUT" : "RENDERED_SCREENSHOT_NATIVE_READINESS_TIMEOUT");
             return false;
         }
@@ -748,6 +750,17 @@ namespace Aaris.MapReview.Editor
         {
             if (pendingScreenshot == null) return true;
             Require(phase != 7 && phase != 8, "SCREENSHOT_IO_ENTERED_PROFILE_WINDOW");
+            if (!screenshotCaptureIssued && IsMapHudCapture(pendingScreenshot))
+            {
+                // Render the new Canvas and shader variants before capture.
+                // The Editor can show a cyan placeholder on the first frame.
+                if (Time.frameCount <= screenshotRequestedFrame + 2 || ShaderUtil.anythingCompiling)
+                    return WaitForScreenshotFile();
+                Canvas.ForceUpdateCanvases();
+                MarkScreenshotCaptureIssued();
+                ScreenCapture.CaptureScreenshot(pendingScreenshot);
+                return false;
+            }
             // Completion wins a polling deadline race. Unique filenames plus
             // PNG signature/IHDR/IEND prove an actual complete native output;
             // an arbitrary three-frame delay from the earlier request does not.
@@ -772,6 +785,7 @@ namespace Aaris.MapReview.Editor
             }
             RecordPresentationScreenshotComplete(pendingScreenshot);
             VerifyPresentationFrameCapture(pendingScreenshot);
+            if (IsMapHudCapture(pendingScreenshot)) VerifyMapHudPixels(pendingScreenshot);
             ConfirmPresentationScreenshotVerified();
             report.screenshots.Add(Path.GetFileName(pendingScreenshot));
             Check(true, "Rendered UI capture completed outside measured profiling", Path.GetFileName(pendingScreenshot));

@@ -539,15 +539,15 @@ namespace Aaris.MapReview
             healButton.onClick.AddListener(StartHealing);
             // Keep status outside the central 2x/4x aiming ring, below health.
             helmetText = CreateAction("Helmet durability", new Vector2(0f, 1f),
-                new Vector2(76f, -181f), new Color(0.80f, 0.87f, 0.95f, 1f),
+                new Vector2(69f, -181f), new Color(0.80f, 0.87f, 0.95f, 1f),
                 out GameObject helmetIndicator);
             // Status-only indicator must not intercept right-thumb aiming.
             var plate = helmetIndicator.GetComponent<Image>();
             plate.raycastTarget = false;
             plate.sprite = null;
             plate.color = new Color(.035f, .05f, .065f, .88f);
-            plate.rectTransform.sizeDelta = new Vector2(120f, 52f);
-            helmetText.fontSize = 13;
+            plate.rectTransform.sizeDelta = new Vector2(106f, 52f);
+            helmetText.fontSize = 12;
             helmetText.alignment = TextAnchor.MiddleLeft;
             helmetText.rectTransform.offsetMin = new Vector2(8f, 0f);
             helmetFill = CreateProtectionTrack(plate.rectTransform, "Helmet", 7f);
@@ -560,8 +560,8 @@ namespace Aaris.MapReview
             var track = new GameObject(name + " track", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
             track.rectTransform.SetParent(parent, false);
             track.rectTransform.anchorMin = track.rectTransform.anchorMax = Vector2.one * .5f;
-            track.rectTransform.anchoredPosition = new Vector2(32f, y);
-            track.rectTransform.sizeDelta = new Vector2(39f, 5f);
+            track.rectTransform.anchoredPosition = new Vector2(31f, y);
+            track.rectTransform.sizeDelta = new Vector2(30f, 5f);
             track.color = new Color(.25f, .32f, .40f);
             track.raycastTarget = false;
             var fill = new GameObject(name + " fill", typeof(RectTransform), typeof(Image)).GetComponent<Image>();

@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System;
+using System.IO;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -163,6 +164,11 @@ namespace Aaris.MapReview.Editor
             {
                 health.RestoreHealth(health.MaximumHealth);
                 BuildMovementFixture();
+                // Keep the wheel and walking tests above authored roofs and
+                // trees. Flight and the native island remain loaded below.
+                Vector3 clearance = Vector3.up * 65f;
+                fixture.transform.position += clearance;
+                movementOrigin += clearance;
                 PlacePlayer(movementOrigin + new Vector3(-12f, .08f, 8f));
                 hudDriver = motor.GetComponent<AarisVehicleSession>();
                 Require(hudDriver != null, "NATIVE_DRIVE_SESSION_MISSING");
@@ -179,9 +185,19 @@ namespace Aaris.MapReview.Editor
             {
                 Require(Time.time - phaseStarted < 8f, "HUD_VEHICLE_WHEELS_DID_NOT_SETTLE");
                 if (!hudCar.IsSafeToExit) return true;
+                Vector3 beside = hudCar.transform.position - hudCar.transform.right * 2f;
+                beside.y = movementOrigin.y + .08f;
+                PlacePlayer(beside);
                 Set(hudDriver, "nearbyCar", hudCar);
-                Check(hudDriver.TryEnterOrExit() && hudDriver.DrivenCar == hudCar && !motor.enabled,
-                    "Vehicle seating hands movement and HUD authority to the actual wheel motor");
+                bool canEnter = hudDriver.CanEnter;
+                bool hasAccess = (bool)Call(hudDriver, "HasClearVehicleAccess", beside + Vector3.up * 1.1f,
+                    hudCar.transform.position + Vector3.up * 1.1f, hudCar.transform);
+                bool boarded = hudDriver.TryEnterOrExit();
+                Check(boarded && hudDriver.DrivenCar == hudCar && !motor.enabled,
+                    "Vehicle seating hands movement and HUD authority to the actual wheel motor",
+                    "canEnter=" + canEnter + " access=" + hasAccess + " boarded=" + boarded +
+                    " camera=" + (Read(hudDriver, "followCamera") != null) + " distance=" +
+                    Vector3.Distance(beside, hudCar.transform.position));
                 hudDriver.SetSteering(1f, 0f);
                 phaseStarted = Time.time;
                 mapHudStep = 9;
@@ -244,6 +260,31 @@ namespace Aaris.MapReview.Editor
         private static bool MapBlocksInput() =>
             (bool)Call(typeof(AarisTacticalAwareness), "BlocksPlayerInput", motor.transform);
 
+        private static bool IsMapHudCapture(string path) =>
+            Path.GetFileName(path).StartsWith("map-hud-", StringComparison.Ordinal);
+
+        private static void VerifyMapHudPixels(string path)
+        {
+            var image = new Texture2D(2, 2, TextureFormat.RGB24, false);
+            try
+            {
+                Require(ImageConversion.LoadImage(image, File.ReadAllBytes(path), false) &&
+                    image.width == LandscapeWidth && image.height == 720, "MAP_HUD_CAPTURE_SIZE_OR_FORMAT");
+                var pixels = image.GetPixels32();
+                int cyan = 0, details = 0;
+                Color32 corner = pixels[0];
+                foreach (Color32 pixel in pixels)
+                {
+                    if (pixel.r < 8 && pixel.g > 247 && pixel.b > 247) cyan++;
+                    if (Math.Abs(pixel.r - corner.r) + Math.Abs(pixel.g - corner.g) +
+                        Math.Abs(pixel.b - corner.b) > 35) details++;
+                }
+                Check(cyan < pixels.Length / 10 && details > pixels.Length / 100,
+                    "Rendered HUD PNG contains visible UI without the Editor shader placeholder", Path.GetFileName(path));
+            }
+            finally { Object.DestroyImmediate(image); }
+        }
+
         private static void CheckMapControls()
         {
             var hud = Object.FindFirstObjectByType<AarisBattleHUD>();
@@ -255,7 +296,8 @@ namespace Aaris.MapReview.Editor
             {
                 int index = Convert.ToInt32(Read(action, "Kind"));
                 var label = action.GetComponentInChildren<Text>();
-                Check(label != null && label.text == captions[index] && !label.raycastTarget,
+                Check(label != null && label.text == captions[index] && !label.raycastTarget &&
+                    label.preferredWidth <= label.rectTransform.sizeDelta.x + .5f,
                     "Touch label is readable without blocking its action", captions[index]);
             }
             var labels = weaponHud.GetComponentsInChildren<Text>(true);

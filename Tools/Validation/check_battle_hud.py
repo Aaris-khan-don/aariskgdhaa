@@ -606,6 +606,8 @@ def check() -> None:
             assert not overlaps(area, compass), (width, height, label, "Compass")
             assert not overlaps(area, radar_with_label), (width, height, label, "Sound radar")
         assert not overlaps(touch, health_bounds), (width, height, "Medkit", "HP")
+        assert not overlaps(bounds(helmet, safe_width, safe_height), bounds(sprint, safe_width, safe_height)), (
+            width, height, "Armor plate", "Sprint")
         assert 0 <= touch[0] < touch[2] <= safe_width and 0 <= touch[1] < touch[3] <= safe_height
         bag_y = -167.0 if safe_width < 880 else bag_offset_y
         bag = bounds(((1.0, 1.0), (bag_offset_x, bag_y), (bag_size_x, bag_size_y)), safe_width, safe_height)

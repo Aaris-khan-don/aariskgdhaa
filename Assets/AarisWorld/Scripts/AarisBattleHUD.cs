@@ -138,13 +138,15 @@ namespace Aaris.MapReview
             captionObject.transform.SetParent(item.transform, false);
             var caption = captionObject.GetComponent<Text>();
             caption.rectTransform.anchorMin = caption.rectTransform.anchorMax = new Vector2(.5f, .5f);
-            caption.rectTransform.sizeDelta = new Vector2(diameter - 16f, 20f);
+            caption.rectTransform.sizeDelta = new Vector2(diameter - 4f, 23f);
             caption.rectTransform.anchoredPosition = new Vector2(0f, -diameter * .249f);
             caption.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             caption.fontStyle = FontStyle.Bold;
-            caption.fontSize = action == Action.Prone ? 13 : 15;
+            caption.fontSize = 14;
             caption.text = ActionLabels[(int)action];
             caption.alignment = TextAnchor.MiddleCenter;
+            caption.horizontalOverflow = HorizontalWrapMode.Overflow;
+            caption.verticalOverflow = VerticalWrapMode.Overflow;
             caption.raycastTarget = false;
             caption.color = Color.white;
 

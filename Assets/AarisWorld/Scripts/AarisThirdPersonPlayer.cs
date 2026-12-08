@@ -65,6 +65,8 @@ namespace Aaris.MapReview
 #endif
         private Vector3 lastMouse;
         private Rect jumpButton, runButton, homeButton, reportButton, fpsButton;
+        private bool showDiagnostics;
+        private bool ShowDiagnostics => Debug.isDebugBuild && (showDiagnostics || !AarisBattleHUD.IsVisible);
         private float reportCopiedUntil;
         private Vector2 stickCenter;
         private GUIStyle buttonStyle, labelStyle;
@@ -401,7 +403,7 @@ namespace Aaris.MapReview
         private Vector2 ToGUI(Vector2 p) => new Vector2(p.x / uiScale, (Screen.height - p.y) / uiScale);
         private bool OverButton(Vector2 p) =>
             (!AarisBattleHUD.IsVisible && (jumpButton.Contains(p) || runButton.Contains(p))) ||
-            (Debug.isDebugBuild && (homeButton.Contains(p) ||
+            (ShowDiagnostics && (homeButton.Contains(p) ||
                 reportButton.Contains(p) || fpsButton.Contains(p)));
         private void PressButton(Vector2 p)
         {
@@ -456,6 +458,7 @@ namespace Aaris.MapReview
                 lastMouse = Input.mousePosition;
                 return;
             }
+            if (Debug.isDebugBuild && Input.GetKeyDown(KeyCode.F10)) showDiagnostics = !showDiagnostics;
             // On some Android devices a finger can disappear from the touch
             // snapshot without a delivered Ended event (navigation gesture,
             // app interruption, multi-finger cancel). Recover each authority
@@ -1266,7 +1269,7 @@ namespace Aaris.MapReview
         {
             if (AarisTacticalAwareness.BlocksPlayerInput(transform)) return;
             bool fallback = !AarisBattleHUD.IsVisible;
-            if (Event.current.type != EventType.Repaint || (!fallback && !Debug.isDebugBuild)) return;
+            if (Event.current.type != EventType.Repaint || (!fallback && !ShowDiagnostics)) return;
             if (buttonStyle == null)
             {
                 buttonStyle = new GUIStyle(GUI.skin.box) { fontSize = 17, alignment = TextAnchor.MiddleCenter };
@@ -1290,7 +1293,7 @@ namespace Aaris.MapReview
                 GUI.Box(jumpButton, "JUMP", buttonStyle);
                 GUI.Box(runButton, running ? "RUN: ON" : "WALK", buttonStyle);
             }
-            if (Debug.isDebugBuild)
+            if (ShowDiagnostics)
             {
                 GUI.Box(homeButton, "HOME", buttonStyle);
                 GUI.Box(reportButton, Time.unscaledTime < reportCopiedUntil ? "COPIED" : "REPORT", buttonStyle);
