@@ -16,6 +16,8 @@ namespace Aaris.MapReview
         private const float SeaLevel = -38.07552f;
         private static readonly Vector2[] Rim = CreateRim();
         private static readonly Color32 Water = new Color32(19, 34, 51, 255);
+        private static Texture2D savedIslandRelief;
+        private static Rect savedIslandBounds;
         private Texture2D terrainMap;
         private Vector2 origin, extent, viewCenter;
         private Vector2 viewRight = Vector2.right * ViewMetres;
@@ -37,6 +39,14 @@ namespace Aaris.MapReview
             }
         }
         public override Texture mainTexture => terrainMap != null ? terrainMap : Texture2D.whiteTexture;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetSavedIslandRelief()
+        {
+            if (savedIslandRelief != null) Destroy(savedIslandRelief);
+            savedIslandRelief = null;
+            savedIslandBounds = default;
+        }
 
         protected override void Start()
         {
@@ -72,6 +82,12 @@ namespace Aaris.MapReview
             // when the 120m view clips the rectangular world edge.
             origin = min - Vector2.one * ViewMetres;
             extent = max - min + Vector2.one * (ViewMetres * 2f);
+            bool useSavedIslandRelief = gameObject.scene.path == AarisMatchLoading.WorldScenePath;
+            if (useSavedIslandRelief && savedIslandRelief != null && savedIslandBounds == WorldBounds)
+            {
+                UseTerrain(savedIslandRelief);
+                yield break;
+            }
             var colors = new Color32[TextureSide * TextureSide];
             float cellX = extent.x / TextureSide, cellZ = extent.y / TextureSide;
             double deadline = Time.realtimeSinceStartupAsDouble + BuildSliceSeconds;
@@ -128,14 +144,28 @@ namespace Aaris.MapReview
                     PaintHome(colors, Horizontal(home.Center), home.IsPremium
                         ? new Color32(191, 154, 103, 255) : new Color32(147, 145, 119, 255));
                 }
-            terrainMap = new Texture2D(TextureSide, TextureSide, TextureFormat.RGBA32, false)
+            var finished = new Texture2D(TextureSide, TextureSide, TextureFormat.RGBA32, false)
             {
                 name = "Aaris tactical terrain relief",
                 wrapMode = TextureWrapMode.Clamp,
                 filterMode = FilterMode.Bilinear
             };
-            terrainMap.SetPixels32(colors);
-            terrainMap.Apply(false, true);
+            finished.SetPixels32(colors);
+            finished.Apply(false, true);
+            if (useSavedIslandRelief && savedIslandRelief == null)
+            {
+                // Keep only the immutable 576 KiB texture across the launcher.
+                // Zone, marker and input state still belong to the new scene.
+                finished.hideFlags = HideFlags.DontSave;
+                savedIslandRelief = finished;
+                savedIslandBounds = WorldBounds;
+            }
+            UseTerrain(finished);
+        }
+
+        private void UseTerrain(Texture2D texture)
+        {
+            terrainMap = texture;
             SetMaterialDirty();
             SetVerticesDirty();
         }
@@ -238,7 +268,7 @@ namespace Aaris.MapReview
 
         protected override void OnDestroy()
         {
-            if (terrainMap != null) Destroy(terrainMap);
+            if (terrainMap != null && terrainMap != savedIslandRelief) Destroy(terrainMap);
             base.OnDestroy();
         }
     }

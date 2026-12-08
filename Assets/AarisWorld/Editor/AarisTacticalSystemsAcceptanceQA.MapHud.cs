@@ -17,6 +17,7 @@ namespace Aaris.MapReview.Editor
         private static readonly int LandscapeWidth =
             MapHudRequested && Environment.GetEnvironmentVariable("AARIS_MAP_HUD_WIDE") == "1" ? 1600 : 1280;
         private static int mapHudStep;
+        private static int firstMapReliefId;
         private static float savedMatchStart;
         private static RawImage mapAtlas;
         private static Button mapClose, bagClose;
@@ -39,6 +40,7 @@ namespace Aaris.MapReview.Editor
                 Rect world = (Rect)Read(relief, "WorldBounds");
                 Check(world == Rect.MinMaxRect(-1000f, -1000f, 1000f, 1000f),
                     "Map bounds match the four 1 km native terrain tiles");
+                firstMapReliefId = relief.mainTexture.GetInstanceID();
                 VerifyMinimapCoordinates();
                 CheckMapControls();
                 if (PresentationOnly) RefreshPresentationVisuals();
@@ -253,6 +255,9 @@ namespace Aaris.MapReview.Editor
                 Check(!MapBlocksInput() && !(bool)Read(awareness, "hasWaypoint") &&
                     !inventory.Aiming && !battle.FireHeld && !AudioListener.pause,
                     "Third match opens with fresh map, touch, aim and audio state");
+                var relief = (MaskableGraphic)Read(awareness, "minimap");
+                Check((bool)Read(relief, "HasTerrain") && relief.mainTexture.GetInstanceID() == firstMapReliefId,
+                    "Immutable saved terrain is already visible on the third match's first ground HUD");
                 capturedRestartHud = true;
                 RequestScreenshot("map-hud-after-play-again");
                 return;
