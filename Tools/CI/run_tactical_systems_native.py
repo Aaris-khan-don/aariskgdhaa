@@ -280,13 +280,14 @@ def check_presentation_report(folder: Path, report: dict, revision: str, started
     if damage.get("result") != "PASS" or not damage.get("realPngReadbackVerified") or \
             damage.get("centralRedPixels", 0) < 120 or damage.get("activeDirectionalArcs", 0) < 2 or \
             not damage.get("nativeRenderersVerified") or damage.get("nativeDirectionalMeshes", 0) < 2 or \
-            not damage.get("ringActive") or damage.get("ringAlpha", 0) <= .4 or \
+            damage.get("ringActive") or not damage.get("zoneArcActive") or damage.get("zoneArcAlpha", 0) <= .4 or \
+            not damage.get("zoneBearingVerified") or \
             damage.get("captureFrame", 0) != damage.get("damageFrame", -1) or \
             damage.get("realRivalDeaths") != 3 or damage.get("playerEliminationsAfter", 0) != damage.get("playerEliminationsBefore", 0) + 3:
         raise RuntimeError("presentation: the real damage/kill-feed capture frame was not verified")
     for field in ("captureRenderers", "completeObservedRenderers"):
         snapshots = damage.get(field, [])
-        if len(snapshots) != 5 or any(item.get("nativeFrame", 0) <= 0 or
+        if len(snapshots) != 6 or any(item.get("nativeFrame", 0) <= 0 or
                 "componentPresentBeforeGetter" not in item or not item.get("hierarchyPath") for item in snapshots):
             raise RuntimeError("presentation: actual arc/ring renderer observations are incomplete")
     geometry = load_current_auxiliary(folder, "presentation-hud-rectangles.json", revision, started)

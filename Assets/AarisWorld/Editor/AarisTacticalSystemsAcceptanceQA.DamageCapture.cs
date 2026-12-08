@@ -20,8 +20,8 @@ namespace Aaris.MapReview.Editor
                 "actual pooled HUD observed after its ordinary LateUpdate; ScreenCapture PNG checked in the central damage annulus. " +
                 "No production expiry, color, geometry or rendering method is modified.";
             public int damageFrame, captureFrame, inspectedFrame, activeDirectionalArcs, centralRedPixels;
-            public float damageTime, captureTime, captureUnscaledTime, healthAfterDamage, ringAlpha;
-            public bool ringActive, realPngReadbackVerified;
+            public float damageTime, captureTime, captureUnscaledTime, healthAfterDamage, zoneArcAlpha;
+            public bool ringActive, zoneArcActive, zoneBearingVerified, realPngReadbackVerified;
             public bool nativeRenderersVerified;
             public int nativeDirectionalMeshes;
             public bool captureAnythingCompiling, completeObservedAnythingCompiling, editorAsyncShaderCompilation;
@@ -311,16 +311,17 @@ namespace Aaris.MapReview.Editor
         private static DamageRendererSnapshot[] ObserveDamageRenderers()
         {
             var arcs = (Array)Read(awareness, "damageArcs");
-            var states = new DamageRendererSnapshot[arcs.Length + 1];
+            var states = new DamageRendererSnapshot[arcs.Length + 2];
             for (int i = 0; i < arcs.Length; i++) states[i] = ObserveDamageRenderer((MaskableGraphic)arcs.GetValue(i));
-            states[arcs.Length] = ObserveDamageRenderer((MaskableGraphic)Read(awareness, "zoneDamage"));
+            states[arcs.Length] = ObserveDamageRenderer((MaskableGraphic)Read(awareness, "zoneBoundaryDamage"));
+            states[arcs.Length + 1] = ObserveDamageRenderer((MaskableGraphic)Read(awareness, "zoneDamage"));
             return states;
         }
 
         private static bool FreshDamageMeshesValid()
         {
             DamageRendererSnapshot[] states = presentationDamageEvidence.captureRenderers;
-            if (states == null || states.Length != 5) return false;
+            if (states == null || states.Length != 6) return false;
             int directional = 0;
             for (int i = 0; i < states.Length; i++)
             {
@@ -328,16 +329,22 @@ namespace Aaris.MapReview.Editor
                 // Even an inactive pooled graphic must own the required native
                 // renderer from construction, without a QA getter adding it.
                 if (!state.componentPresentBeforeGetter) return false;
-                bool ring = i == states.Length - 1;
-                bool fresh = state.activeInHierarchy && state.graphicColor.a > (ring ? .4f : .6f);
-                if (!fresh) { if (ring) return false; else continue; }
+                // This fixture applies damage outside a known safe circle.
+                // Confirm the directional zone strip and the inactive fallback.
+                if (i == states.Length - 1)
+                {
+                    if (state.activeInHierarchy) return false;
+                    continue;
+                }
+                bool zone = i == states.Length - 2;
+                float opacity = state.minimumVertexAlpha * state.rendererAlpha * state.inheritedAlpha;
+                bool fresh = state.activeInHierarchy && opacity > (zone ? .4f : .6f);
+                if (!fresh) { if (zone) return false; else continue; }
                 if (!state.graphicEnabled || !state.canvasEnabled || state.cull ||
-                    state.rendererAlpha <= .99f || state.inheritedAlpha <= .99f ||
                     !state.meshPresent || !state.meshReadable || !state.shaderSupported || state.materialCount < 1 ||
-                    state.vertices != (ring ? 130 : 26) || state.indices != (ring ? 384 : 72) ||
-                    state.colorCount != state.vertices || state.minimumVertexAlpha <= (ring ? .4f : .6f) ||
+                    state.vertices != 26 || state.indices != 72 || state.colorCount != state.vertices ||
                     state.minimumVertexColor.r < .95f) return false;
-                if (!ring) directional++;
+                if (!zone) directional++;
             }
             presentationDamageEvidence.nativeDirectionalMeshes = directional;
             return directional >= 2;
@@ -445,17 +452,28 @@ namespace Aaris.MapReview.Editor
             InspectLiveHudRectangles();
             var arcs = (Array)Read(awareness, "damageArcs");
             var ring = (MaskableGraphic)Read(awareness, "zoneDamage");
+            var zone = (MaskableGraphic)Read(awareness, "zoneBoundaryDamage");
             for (int i = 0; i < arcs.Length; i++)
             {
                 var arc = (MaskableGraphic)arcs.GetValue(i);
-                presentationDamageEvidence.directionalAlpha[i] = arc.color.a;
+                float alpha = arc.color.a * arc.canvasRenderer.GetAlpha() * arc.canvasRenderer.GetInheritedAlpha();
+                presentationDamageEvidence.directionalAlpha[i] = alpha;
                 presentationDamageEvidence.directionalAngle[i] = arc.rectTransform.localEulerAngles.z;
-                if (arc.gameObject.activeInHierarchy && arc.color.a > .6f)
+                if (arc.gameObject.activeInHierarchy && alpha > .6f)
                     presentationDamageEvidence.activeDirectionalArcs++;
             }
             presentationDamageEvidence.ringActive = ring.gameObject.activeInHierarchy;
-            presentationDamageEvidence.ringAlpha = ring.color.a;
-            Rect bounds = ScreenBounds(ring.rectTransform);
+            presentationDamageEvidence.zoneArcActive = zone.gameObject.activeInHierarchy;
+            presentationDamageEvidence.zoneArcAlpha = zone.color.a * zone.canvasRenderer.GetAlpha() *
+                zone.canvasRenderer.GetInheritedAlpha();
+            Vector3 safeSide = presentationCompassZonePosition - motor.transform.position;
+            Vector3 look = motor.AimCamera.transform.forward;
+            float heading = Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg;
+            float safeBearing = Mathf.Atan2(safeSide.x, safeSide.z) * Mathf.Rad2Deg;
+            float expected = 180f - Mathf.DeltaAngle(heading, safeBearing);
+            presentationDamageEvidence.zoneBearingVerified =
+                Mathf.Abs(Mathf.DeltaAngle(expected, zone.rectTransform.localEulerAngles.z)) < 2f;
+            Rect bounds = ScreenBounds(zone.rectTransform);
             presentationDamageEvidence.centre = bounds.center;
             presentationDamageEvidence.innerPixelRadius = Mathf.Max(1f, bounds.width * .5f - 22f);
             presentationDamageEvidence.outerPixelRadius = bounds.width * .5f + 8f;
@@ -510,7 +528,8 @@ namespace Aaris.MapReview.Editor
                 presentationDamageEvidence.nativeRenderersVerified = FreshDamageMeshesValid();
                 bool valid = red >= 120 && presentationDamageEvidence.nativeRenderersVerified &&
                     presentationDamageEvidence.activeDirectionalArcs >= 2 &&
-                    presentationDamageEvidence.ringActive && presentationDamageEvidence.ringAlpha > .4f &&
+                    !presentationDamageEvidence.ringActive && presentationDamageEvidence.zoneArcActive &&
+                    presentationDamageEvidence.zoneArcAlpha > .4f && presentationDamageEvidence.zoneBearingVerified &&
                     presentationDamageEvidence.captureFrame == presentationDamageEvidence.damageFrame;
                 presentationDamageEvidence.realPngReadbackVerified = valid;
                 presentationDamageEvidence.result = valid ? "PASS" : "FAIL";
@@ -525,8 +544,9 @@ namespace Aaris.MapReview.Editor
                     presentationDamageEvidence.playerEliminationsBefore + 3,
                     "Native tactical image includes three real authoritative elimination confirmations");
                 Check(presentationDamageEvidence.nativeRenderersVerified,
-                    "Fresh directional arcs and environment ring own real native CanvasRenderer meshes",
-                    "directional=" + presentationDamageEvidence.nativeDirectionalMeshes + "; expected26v/72i and130v/384i");
+                    "Fresh combat and zone arcs have their real native CanvasRenderer meshes",
+                    "combat=" + presentationDamageEvidence.nativeDirectionalMeshes +
+                    "; zone alpha=" + presentationDamageEvidence.zoneArcAlpha + "; expected 26 vertices and 72 indices each");
                 Check(valid, "Native tactical PNG contains fresh real damage state and red pixels in the central annulus",
                     "pixels=" + red + "; damage/capture frame=" + presentationDamageEvidence.captureFrame);
             }
