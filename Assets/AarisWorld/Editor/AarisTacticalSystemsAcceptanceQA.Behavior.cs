@@ -102,10 +102,18 @@ namespace Aaris.MapReview.Editor
                     Mathf.Abs(Mathf.DeltaAngle(expectedZ, arc.rectTransform.localEulerAngles.z)) < 2f,
                     "Damage arc renders the camera-relative incoming bearing");
                 var boundaryArc = (MaskableGraphic)Read(awareness, "zoneBoundaryDamage");
+                var zonePosition = (Vector3)Read(awareness, "zoneDamageCenter");
+                Vector3 safeSide = zonePosition - motor.transform.position;
+                float safeBearing = Mathf.Atan2(safeSide.x, safeSide.z) * Mathf.Rad2Deg;
+                float expectedBoundary = 180f - Mathf.DeltaAngle(heading, safeBearing);
+                float actualBoundary = boundaryArc.rectTransform.localEulerAngles.z;
+                float remaining = (float)Read(awareness, "zoneDamageUntil") - Time.time;
                 Check(boundaryArc.gameObject.activeInHierarchy &&
-                    Mathf.Abs(Mathf.DeltaAngle(180f - Mathf.DeltaAngle(heading, 0f),
-                        boundaryArc.rectTransform.localEulerAngles.z)) < 2f,
-                    "Actual zone HP loss places a red arc on the unsafe side");
+                    Vector3.Dot(safeSide, Vector3.forward) > 290f &&
+                    Mathf.Abs(Mathf.DeltaAngle(expectedBoundary, actualBoundary)) < 2f,
+                    "Actual zone HP loss places a red arc on the unsafe side",
+                    $"active={boundaryArc.gameObject.activeInHierarchy}, expected={expectedBoundary:F1}, " +
+                    $"observed={actualBoundary:F1}, remaining={remaining:F3}, safe offset={safeSide}");
                 Check(((Image)Read(awareness, "zoneMarker")).gameObject.activeInHierarchy &&
                     ((Image)Read(awareness, "airdropMarker")).gameObject.activeInHierarchy,
                     "Safe zone and supply markers appear on the compass");

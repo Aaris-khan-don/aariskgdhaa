@@ -12,6 +12,7 @@ namespace Aaris.MapReview
     {
         private const int SoundDisplayCount = 6, EdgeDisplayCount = 3, DamageDisplayCount = 4;
         private const float HudInterval = 1f / 12f, RadarRadius = 48f;
+        private const float DamageFlashSeconds = .8f;
         private static readonly ProfilerMarker PublishMarker = new ProfilerMarker("Aaris.TacticalSound.Publish");
         private static readonly ProfilerMarker TickMarker = new ProfilerMarker("Aaris.TacticalHUD.Tick");
         private static readonly string[] Headings = BuildHeadings();
@@ -192,11 +193,11 @@ namespace Aaris.MapReview
             {
                 int slot = damageCursor++ % DamageDisplayCount;
                 damageOrigins[slot] = notice.Origin;
-                damageUntil[slot] = Time.time + .8f;
+                damageUntil[slot] = Time.time + DamageFlashSeconds;
             }
             else
             {
-                zoneDamageUntil = Time.time + .6f;
+                zoneDamageUntil = Time.time + DamageFlashSeconds;
                 Vector3 toZone = zonePosition - transform.position;
                 toZone.y = 0f;
                 float safe = Mathf.Max(1f, zoneRadius - 2f);
@@ -302,7 +303,7 @@ namespace Aaris.MapReview
                         zoneBoundaryDamage.rectTransform.localRotation = Quaternion.Euler(0f, 0f,
                             180f - RelativeBearing(transform.position, zoneDamageCenter, heading));
                     (boundaryVisible ? zoneBoundaryDamage : zoneDamage).canvasRenderer.SetAlpha(
-                        Mathf.Clamp01((zoneDamageUntil - now) / .6f) * .85f);
+                        Mathf.Clamp01((zoneDamageUntil - now) / DamageFlashSeconds) * .85f);
                 }
                 SetActive(headshotLabel.gameObject, headshotUntil > now && eliminationUntil <= now);
                 SetActive(eliminationBadge.gameObject, eliminationUntil > now);
