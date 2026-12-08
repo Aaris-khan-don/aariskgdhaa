@@ -2,11 +2,12 @@
 
 ## Current task
 
-Map, mobile HUD and input audit is in [PR #160](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/160). The candidate head is `20bb3dd49500a5ee45ba779a533b8ece15cf9e6f` and the reviewed base is `a27f67da1cdacbefe048d0b95ee9daf8177a3da9`.
+Map, mobile HUD and input audit is in [PR #160](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/160). Candidate `e94ff85b54aa59fa92d8ffb326168e2f178420cc` is based on `a27f67da1cdacbefe048d0b95ee9daf8177a3da9`.
 
-- The source audit covered the rotating minimap, a new north-up overview, zone boundaries, marker lifetime, touch layout, inventory and player/vehicle input handoffs. The gesture labels and touch rectangles are checked in the HUD validator.
-- Source geometry checks passed for five safe-area profiles. The 59 Python checks from the mobile gameplay job passed locally. Workflow C# harness results and native Play Mode are being checked.
-- The selected Codespace answered the private terminal check on the exact project. The full-world baseline stalled on entering Play Mode. The candidate uses a private /tmp export for native checks. Canonical main and the live checkout await final acceptance.
+- The saved island passed 308 checks and two scene restarts in Unity Linux headless Play Mode. The current candidate passed 89 focused native checks including actual wheel-supported driving, map input handoff, and two result-button restarts.
+- Unity compiled four GLES3x and four Vulkan variants of the production mobile overlay with zero shader warnings or errors. All 12 applicable GitHub workflows passed.
+- The first native HUD captures exposed cropped action captions, legacy diagnostics over the compass and an Editor shader placeholder. The candidate corrects the layout and checks actual screenshot pixels. The final 16:9 and 20:9 rendering runs are in progress.
+- The selected Codespace completed command verification against the original checkout. Native checks run in a private temporary export. Final report and canonical merge/sync await the remaining visual checks.
 
 ## Previous tactical match upgrade
 
