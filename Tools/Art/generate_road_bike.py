@@ -156,7 +156,10 @@ def finned_cylinder(x):
     tube("Engine",base,tuple(base[j]+axis[j]*.173 for j in range(3)),.060,10,capped=False)
     for i in range(4):
         center = tuple(base[j]+axis[j]*(.024+i*.033) for j in range(3))
-        ring("Engine",center,axis,((-.003,.059),(-.003,.083),(.003,.083),(.003,.059)),10,closed=False)
+        # A machined outer land catches light while the fin faces stay cast.
+        ring("Engine",center,axis,((-.003,.059),(-.003,.083)),10,closed=False)
+        ring("Rim",center,axis,((-.003,.083),(.003,.083)),10,closed=False)
+        ring("Engine",center,axis,((.003,.083),(.003,.059)),10,closed=False)
     head = tuple(base[j]+axis[j]*.175 for j in range(3))
     # Rocker covers taper at both ends rather than reading as striped bricks.
     ring("Engine",head,axis,((-.025,.061),(-.017,.078),(.013,.078),(.025,.061)),10,closed=False)
@@ -434,6 +437,9 @@ def build():
 
     # Lower knee pockets, a continuous tank/saddle junction and a low tail cowl.
     formed_tank()
+    # The airbox and tank cradle meet the upper frame beneath the tank.
+    loft("Engine",((-.36,.824,.081,.020),(-.21,.821,.119,.027),
+                   (.035,.827,.137,.031),(.19,.835,.100,.024)),8)
     loft("Seat",((-.91,.863,.100,.024),(-.79,.874,.149,.028),
                  (-.63,.863,.154,.026),(-.47,.827,.135,.022),
                  (-.335,.849,.087,.022)),16)

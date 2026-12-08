@@ -111,8 +111,8 @@ class BikeVisuals(unittest.TestCase):
             "private void Update()", 1)[0]
         self.assertIn('AarisShaderCache.Find("Aaris/Mobile Automotive Lit")', setup)
         self.assertIn('surfaces[0].SetFloat("_AarisPaintMaskMode", 0f)', setup)
-        self.assertIn('surfaces[0].SetFloat("_ClearCoatMask", .45f)', setup)
-        self.assertIn('surfaces[0].SetFloat("_ClearCoatSmoothness", .84f)', setup)
+        self.assertIn('surfaces[0].SetFloat("_ClearCoatMask", .46f)', setup)
+        self.assertIn('surfaces[0].SetFloat("_ClearCoatSmoothness", .83f)', setup)
         self.assertEqual(setup.count('EnableKeyword("_AARIS_AUTOMOTIVE_FINISH")'), 1)
         self.assertNotIn('EnableKeyword("_CLEARCOAT")', setup)
         self.assertIn('SetBikePaintColour(paintVariants[i], paints[i]);', setup)

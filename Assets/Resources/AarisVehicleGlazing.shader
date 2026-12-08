@@ -78,22 +78,25 @@ Shader "Aaris/Mobile Vehicle Glazing"
                 half3 reflection = reflect(-viewWS, normalWS);
                 half horizonY = reflection.y - (0.04h + 0.06h * reflection.x);
                 half gradient = min(0.16h, 0.75h * fwidth(horizonY));
-                half width = 0.016h + gradient;
+                half width = 0.012h + gradient;
                 half horizon = saturate(1.0h - abs(horizonY) / width);
                 // Raked windscreens reflect high sky, well above the road
                 // horizon. A single oblique cloud edge supplies controlled
                 // contrast there without raising Fresnel or tinting the cabin.
                 // Both transitions are derivative-filtered in reflection space.
                 half sky = smoothstep(-0.12h, 0.18h, horizonY);
-                half upperSky = reflection.x + 0.16h * reflection.y;
-                half skyEdgeCenter = 0.68h;
-                half skyEdgeWidth = 0.040h + min(0.10h, 0.75h * fwidth(upperSky));
+                half upperSky = reflection.x + 0.24h * reflection.y;
+                half skyEdgeCenter = 0.748h;
+                half skyEdgeWidth = 0.035h + min(0.10h, 0.75h * fwidth(upperSky));
                 half skyEdge = smoothstep(skyEdgeCenter - skyEdgeWidth,
                     skyEdgeCenter + skyEdgeWidth, upperSky);
-                half3 daylight = lerp(half3(0.62h, 0.71h, 0.78h),
-                    half3(0.055h, 0.105h, 0.18h), skyEdge);
+                half3 daylight = lerp(half3(0.54h, 0.67h, 0.82h),
+                    half3(0.045h, 0.084h, 0.149h), skyEdge);
+                // Keep the lower sky subdued so broad panes retain their smoke tint.
+                half skyHeight = saturate(0.17h + reflection.y);
+                daylight *= lerp(0.78h, 1.08h, skyHeight);
                 half3 reflected = lerp(half3(0.012h, 0.016h, 0.021h), daylight, sky);
-                reflected += half3(0.60h, 0.68h, 0.75h) * (horizon * horizon);
+                reflected += half3(0.44h, 0.54h, 0.66h) * (horizon * horizon);
 
                 // One depth-writing exterior pane. No scene-colour sample, second
                 // pane, distance-dependent transparency or bright cabin bleed.
