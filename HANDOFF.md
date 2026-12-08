@@ -2,6 +2,14 @@
 
 ## Current task
 
+Map, mobile HUD and input audit is in [PR #160](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/160). The candidate head is `20bb3dd49500a5ee45ba779a533b8ece15cf9e6f` and the reviewed base is `a27f67da1cdacbefe048d0b95ee9daf8177a3da9`.
+
+- The source audit covered the rotating minimap, a new north-up overview, zone boundaries, marker lifetime, touch layout, inventory and player/vehicle input handoffs. The gesture labels and touch rectangles are checked in the HUD validator.
+- Source geometry checks passed for five safe-area profiles. The 59 Python checks from the mobile gameplay job passed locally. Workflow C# harness results and native Play Mode are being checked.
+- The selected Codespace answered the private terminal check on the exact project. The full-world baseline stalled on entering Play Mode. The candidate uses a private /tmp export for native checks. Canonical main and the live checkout await final acceptance.
+
+## Previous tactical match upgrade
+
 Completed the tactical match upgrade in [PR #158](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/158). Canonical `main` and the existing clean Codespace at `/workspaces/Unity-Game-Aris` both resolved to `a27f67da1cdacbefe048d0b95ee9daf8177a3da9`. The checked-out tree `38545e78cbb0c996e6fb80a9cf043638ccec69a7` matches verified PR head `8674305c2c1d98599523e5c724c9fcd7373421c9`.
 
 - Updated compound and airdrop pacing, the terrain minimap and directional sound/damage HUD, wall contact and throwable prediction, compound economy, drop controls and results. The two actual match restarts verified clean tactical state.
