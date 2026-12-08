@@ -40,7 +40,7 @@ class OfflineWeaponPauseAndLandingAuthority(unittest.TestCase):
         self.assertLess(update.index("if (!onFoot || !AcceptsTacticalInput)"),
                         update.index("Input.GetKeyDown("))
         self.assertLess(update.index("StopHealing();"), update.index("StreamMedicalSites();"))
-        cancel = section(TACTICAL, "private void CancelTacticalInput()", "private void OnDestroy()")
+        cancel = section(TACTICAL, "void CancelTacticalInput()", "private void OnDestroy()")
         for token in ("StopHealing();", "wallTouch.CancelHold();", "gloo.CancelAim();",
                       "if (paused) CancelTacticalInput();", "if (!focused) CancelTacticalInput();"):
             self.assertIn(token, cancel)
@@ -56,6 +56,7 @@ class OfflineWeaponPauseAndLandingAuthority(unittest.TestCase):
             INVENTORY, "private bool AcceptsPlayerWeaponInput =>",
             "public void RequestPickup()")
         for text in ("isActiveAndEnabled", "Time.timeScale > 0f",
+                     "!AarisTacticalAwareness.BlocksPlayerInput(transform)",
                      "motor != null && motor.isActiveAndEnabled",
                      "combat == null || combat.isActiveAndEnabled"):
             self.assertIn(text, authority)
