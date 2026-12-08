@@ -485,10 +485,15 @@ namespace Aaris.MapReview.Editor
             presentationDamageEvidence.combatBearingsVerified =
                 CaptureCombatBearingMatches(captureBulletOrigin, captureBulletSlot, heading) &&
                 CaptureCombatBearingMatches(captureBlastOrigin, captureBlastSlot, heading);
-            Rect bounds = ScreenBounds(zone.rectTransform);
-            presentationDamageEvidence.centre = bounds.center;
-            presentationDamageEvidence.innerPixelRadius = Mathf.Max(1f, bounds.width * .5f - 22f);
-            presentationDamageEvidence.outerPixelRadius = bounds.width * .5f + 8f;
+            var corners = new Vector3[4];
+            zone.rectTransform.GetWorldCorners(corners);
+            // Measure adjacent edges, so rotating a square around the reticle
+            // cannot shrink or inflate the pixel annulus for its red arc.
+            float radius = .5f * Mathf.Min(Vector2.Distance(corners[0], corners[1]),
+                Vector2.Distance(corners[0], corners[3]));
+            presentationDamageEvidence.centre = (corners[0] + corners[2]) * .5f;
+            presentationDamageEvidence.innerPixelRadius = Mathf.Max(1f, radius - 22f);
+            presentationDamageEvidence.outerPixelRadius = radius + 8f;
             presentationDamageEvidence.captureFrame = Time.frameCount;
             presentationDamageEvidence.captureTime = Time.time;
             presentationDamageEvidence.captureUnscaledTime = Time.unscaledTime;
