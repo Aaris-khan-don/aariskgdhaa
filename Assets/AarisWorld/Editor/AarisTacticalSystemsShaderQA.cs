@@ -116,6 +116,9 @@ namespace Aaris.MapReview.Editor
                 for (int passIndex = 0; passIndex < subshader.PassCount; passIndex++)
                 {
                     var pass = subshader.GetPass(passIndex);
+                    // Unity includes the built-in fallback's passes in this
+                    // data. Check the exact named production HUD pass.
+                    if (overlay && pass.Name != "Mobile HUD Overlay") continue;
                     Require(pass.HasShaderStage(ShaderType.Vertex) && pass.HasShaderStage(ShaderType.Fragment),
                         "Pass must contain both vertex and fragment programs.");
                     var fogModes = new List<string> { null };
@@ -170,7 +173,8 @@ namespace Aaris.MapReview.Editor
                 if (message.severity == ShaderCompilerMessageSeverity.Error) evidence.errors.Add(message.message);
                 else if (message.severity == ShaderCompilerMessageSeverity.Warning) evidence.warnings.Add(message.message);
             }
-            Require(evidence.programs.Count >= Platforms.Length, "No Android shader programs were compiled.");
+            int minimumPrograms = Platforms.Length * (overlay ? 4 : 1);
+            Require(evidence.programs.Count >= minimumPrograms, "Required Android shader programs are missing.");
             foreach (var item in evidence.programs)
                 Require(item.passed, "Required Android shader variant failed: " + item.platform + "/" + item.pass);
             Require(evidence.errors.Count == 0 && evidence.warnings.Count == 0, "Shader import contains errors or warnings.");
