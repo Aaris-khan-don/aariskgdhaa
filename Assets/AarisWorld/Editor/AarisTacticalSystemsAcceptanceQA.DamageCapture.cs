@@ -21,7 +21,7 @@ namespace Aaris.MapReview.Editor
                 "No production expiry, color, geometry or rendering method is modified.";
             public int damageFrame, captureFrame, inspectedFrame, activeDirectionalArcs, centralRedPixels;
             public float damageTime, captureTime, captureUnscaledTime, healthAfterDamage, zoneArcAlpha;
-            public bool ringActive, zoneArcActive, zoneBearingVerified, realPngReadbackVerified;
+            public bool ringActive, zoneArcActive, zoneBearingVerified, combatBearingsVerified, realPngReadbackVerified;
             public bool nativeRenderersVerified;
             public int nativeDirectionalMeshes;
             public bool captureAnythingCompiling, completeObservedAnythingCompiling, editorAsyncShaderCompilation;
@@ -86,6 +86,8 @@ namespace Aaris.MapReview.Editor
         private static DamageCaptureEvidence presentationDamageEvidence;
         private static CharacterCaptureFrames presentationCharacterFrames;
         private static string presentationFrameName;
+        private static int captureBulletSlot, captureBlastSlot;
+        private static Vector3 captureBulletOrigin, captureBlastOrigin;
         private static HudRectangleEvidence presentationHudRectangles;
         private static BoardingShaderReadiness boardingShaderReadiness;
 
@@ -114,6 +116,7 @@ namespace Aaris.MapReview.Editor
         private static bool ReadyForPresentationFrameInput()
         {
             if (presentationFrameName != "tactical-sound-and-damage-hud") return true;
+            if (!(bool)Read(Read(awareness, "minimap"), "HasTerrain")) return false;
             var weaponHud = Object.FindFirstObjectByType<AarisWeaponHUD>();
             if (weaponHud == null) return false;
             var hint = Read(weaponHud, "nearbyGunHint") as Text;
@@ -425,9 +428,15 @@ namespace Aaris.MapReview.Editor
                 presentationDamageEvidence.playerEliminationsAfter == presentationDamageEvidence.playerEliminationsBefore + 3,
                 "NATIVE_CAPTURE_FEED_DID_NOT_CONFIRM_THREE_REAL_DEATHS");
             Vector3 here = motor.transform.position;
-            damageActor.transform.position = here + Vector3.right * 10f;
+            captureBulletOrigin = here + Vector3.right * 10f;
+            captureBlastOrigin = here + Vector3.left * 7f;
+            damageActor.transform.position = captureBulletOrigin;
+            int cursor = (int)Read(awareness, "damageCursor");
+            int slotCount = ((Array)Read(awareness, "damageArcs")).Length;
+            captureBulletSlot = cursor % slotCount;
+            captureBlastSlot = (cursor + 1) % slotCount;
             health.ApplyHitDamage(2f, damageActor, false);
-            health.ApplyExplosionDamage(2f, damageActor, here + Vector3.left * 7f);
+            health.ApplyExplosionDamage(2f, damageActor, captureBlastOrigin);
             health.ApplyDamage(1f, null);
             Require(AarisTacticalAwareness.ActiveDamageArcs >= 3, "FRESH_REAL_DAMAGE_DID_NOT_REACH_HUD");
             // Keep all three auditory symbols visible on this exact slow-host
@@ -473,6 +482,9 @@ namespace Aaris.MapReview.Editor
             float expected = 180f - Mathf.DeltaAngle(heading, safeBearing);
             presentationDamageEvidence.zoneBearingVerified =
                 Mathf.Abs(Mathf.DeltaAngle(expected, zone.rectTransform.localEulerAngles.z)) < 2f;
+            presentationDamageEvidence.combatBearingsVerified =
+                CaptureCombatBearingMatches(captureBulletOrigin, captureBulletSlot, heading) &&
+                CaptureCombatBearingMatches(captureBlastOrigin, captureBlastSlot, heading);
             Rect bounds = ScreenBounds(zone.rectTransform);
             presentationDamageEvidence.centre = bounds.center;
             presentationDamageEvidence.innerPixelRadius = Mathf.Max(1f, bounds.width * .5f - 22f);
@@ -487,6 +499,15 @@ namespace Aaris.MapReview.Editor
             WriteDamageCaptureEvidence();
             MarkScreenshotCaptureIssued();
             ScreenCapture.CaptureScreenshot(pendingScreenshot);
+        }
+
+        private static bool CaptureCombatBearingMatches(Vector3 origin, int slot, float heading)
+        {
+            Vector3 offset = origin - motor.transform.position;
+            float bearing = Mathf.Atan2(offset.x, offset.z) * Mathf.Rad2Deg;
+            float expected = -Mathf.DeltaAngle(heading, bearing);
+            return presentationDamageEvidence.directionalAlpha[slot] > .6f &&
+                Mathf.Abs(Mathf.DeltaAngle(expected, presentationDamageEvidence.directionalAngle[slot])) < 2f;
         }
 
         private static void VerifyPresentationFrameCapture(string path)
@@ -530,6 +551,7 @@ namespace Aaris.MapReview.Editor
                     presentationDamageEvidence.activeDirectionalArcs >= 2 &&
                     !presentationDamageEvidence.ringActive && presentationDamageEvidence.zoneArcActive &&
                     presentationDamageEvidence.zoneArcAlpha > .4f && presentationDamageEvidence.zoneBearingVerified &&
+                    presentationDamageEvidence.combatBearingsVerified &&
                     presentationDamageEvidence.captureFrame == presentationDamageEvidence.damageFrame;
                 presentationDamageEvidence.realPngReadbackVerified = valid;
                 presentationDamageEvidence.result = valid ? "PASS" : "FAIL";
@@ -547,6 +569,8 @@ namespace Aaris.MapReview.Editor
                     "Fresh combat and zone arcs have their real native CanvasRenderer meshes",
                     "combat=" + presentationDamageEvidence.nativeDirectionalMeshes +
                     "; zone alpha=" + presentationDamageEvidence.zoneArcAlpha + "; expected 26 vertices and 72 indices each");
+                Check(presentationDamageEvidence.combatBearingsVerified && presentationDamageEvidence.zoneBearingVerified,
+                    "Fresh bullet, explosion and zone arcs match their bearings on the actual capture frame");
                 Check(valid, "Native tactical PNG contains fresh real damage state and red pixels in the central annulus",
                     "pixels=" + red + "; damage/capture frame=" + presentationDamageEvidence.captureFrame);
             }
@@ -938,6 +962,7 @@ namespace Aaris.MapReview.Editor
                 "NATIVE_COMPASS_PREPARATION_EXCEEDED_READINESS_BOUND_PHASE_" + presentationCompassPreparationPhase);
             if (presentationCompassPreparationPhase == 5)
             {
+                if (Time.unscaledTime < (float)Read(awareness, "nextSoundAt")) return false;
                 PublishPresentationCompassBearings(135f, 160f, true);
                 presentationCompassSetupFrame = Time.frameCount;
                 return true;

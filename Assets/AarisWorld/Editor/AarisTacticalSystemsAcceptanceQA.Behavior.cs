@@ -91,34 +91,9 @@ namespace Aaris.MapReview.Editor
             if (Time.frameCount <= initialFrame + 2 || Time.time - phaseStarted < .15f) return;
             if (initialFrame >= 0)
             {
-                Check(AarisTacticalAwareness.VisibleSoundCount > 0 && AarisTacticalAwareness.VisibleSoundCount <= 6,
-                    "Audible cues appear through the actual 12Hz pooled HUD");
-                var arcs = (Array)Read(awareness, "damageArcs");
-                var arc = (MaskableGraphic)arcs.GetValue(0);
-                Vector3 direction = damageActor.transform.position - motor.transform.position;
-                float sourceBearing = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
-                Vector3 view = motor.AimCamera.transform.forward;
-                float heading = Mathf.Atan2(view.x, view.z) * Mathf.Rad2Deg;
-                float expectedZ = -Mathf.DeltaAngle(heading, sourceBearing);
-                Check(arc.gameObject.activeInHierarchy &&
-                    Mathf.Abs(Mathf.DeltaAngle(expectedZ, arc.rectTransform.localEulerAngles.z)) < 2f,
-                    "Damage arc renders the camera-relative incoming bearing");
-                var boundaryArc = (MaskableGraphic)Read(awareness, "zoneBoundaryDamage");
-                var zonePosition = (Vector3)Read(awareness, "zoneDamageCenter");
-                Vector3 safeSide = zonePosition - motor.transform.position;
-                float safeBearing = Mathf.Atan2(safeSide.x, safeSide.z) * Mathf.Rad2Deg;
-                float expectedBoundary = 180f - Mathf.DeltaAngle(heading, safeBearing);
-                float actualBoundary = boundaryArc.rectTransform.localEulerAngles.z;
-                float remaining = (float)Read(awareness, "zoneDamageUntil") - Time.time;
-                Check(boundaryArc.gameObject.activeInHierarchy &&
-                    Vector3.Dot(safeSide, Vector3.forward) > 290f &&
-                    Mathf.Abs(Mathf.DeltaAngle(expectedBoundary, actualBoundary)) < 2f,
-                    "Actual zone HP loss places a red arc on the unsafe side",
-                    $"active={boundaryArc.gameObject.activeInHierarchy}, expected={expectedBoundary:F1}, " +
-                    $"observed={actualBoundary:F1}, remaining={remaining:F3}, safe offset={safeSide}");
-                Check(((Image)Read(awareness, "zoneMarker")).gameObject.activeInHierarchy &&
-                    ((Image)Read(awareness, "airdropMarker")).gameObject.activeInHierarchy,
-                    "Safe zone and supply markers appear on the compass");
+                // The graphics fixture publishes fresh inputs after its
+                // rendering gates are ready, and inspects that exact frame.
+                if (!PresentationOnly) CheckGameplayDamageBearings();
                 initialFrame = -1;
                 VerifyCompassClearance();
                 RequestScreenshot("tactical-sound-and-damage-hud");
@@ -139,6 +114,38 @@ namespace Aaris.MapReview.Editor
             if (PresentationOnly) { BeginPresentationSupply(); return; }
             phaseStarted = Time.time;
             phase = 6;
+        }
+
+        private static void CheckGameplayDamageBearings()
+        {
+            Check(AarisTacticalAwareness.VisibleSoundCount > 0 && AarisTacticalAwareness.VisibleSoundCount <= 6,
+                "Audible cues appear through the actual 12Hz pooled HUD");
+            var arcs = (Array)Read(awareness, "damageArcs");
+            var arc = (MaskableGraphic)arcs.GetValue(0);
+            Vector3 direction = damageActor.transform.position - motor.transform.position;
+            float sourceBearing = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
+            Vector3 view = motor.AimCamera.transform.forward;
+            float heading = Mathf.Atan2(view.x, view.z) * Mathf.Rad2Deg;
+            float expectedZ = -Mathf.DeltaAngle(heading, sourceBearing);
+            Check(arc.gameObject.activeInHierarchy &&
+                Mathf.Abs(Mathf.DeltaAngle(expectedZ, arc.rectTransform.localEulerAngles.z)) < 2f,
+                "Damage arc renders the camera-relative incoming bearing");
+            var boundaryArc = (MaskableGraphic)Read(awareness, "zoneBoundaryDamage");
+            var zonePosition = (Vector3)Read(awareness, "zoneDamageCenter");
+            Vector3 safeSide = zonePosition - motor.transform.position;
+            float safeBearing = Mathf.Atan2(safeSide.x, safeSide.z) * Mathf.Rad2Deg;
+            float expectedBoundary = 180f - Mathf.DeltaAngle(heading, safeBearing);
+            float actualBoundary = boundaryArc.rectTransform.localEulerAngles.z;
+            float remaining = (float)Read(awareness, "zoneDamageUntil") - Time.time;
+            Check(boundaryArc.gameObject.activeInHierarchy &&
+                Vector3.Dot(safeSide, Vector3.forward) > 290f &&
+                Mathf.Abs(Mathf.DeltaAngle(expectedBoundary, actualBoundary)) < 2f,
+                "Actual zone HP loss places a red arc on the unsafe side",
+                $"active={boundaryArc.gameObject.activeInHierarchy}, expected={expectedBoundary:F1}, " +
+                $"observed={actualBoundary:F1}, remaining={remaining:F3}, safe offset={safeSide}");
+            Check(((Image)Read(awareness, "zoneMarker")).gameObject.activeInHierarchy &&
+                ((Image)Read(awareness, "airdropMarker")).gameObject.activeInHierarchy,
+                "Safe zone and supply markers appear on the compass");
         }
 
         private static void AwaitPopulation()

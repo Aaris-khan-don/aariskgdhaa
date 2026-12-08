@@ -281,7 +281,7 @@ def check_presentation_report(folder: Path, report: dict, revision: str, started
             damage.get("centralRedPixels", 0) < 120 or damage.get("activeDirectionalArcs", 0) < 2 or \
             not damage.get("nativeRenderersVerified") or damage.get("nativeDirectionalMeshes", 0) < 2 or \
             damage.get("ringActive") or not damage.get("zoneArcActive") or damage.get("zoneArcAlpha", 0) <= .4 or \
-            not damage.get("zoneBearingVerified") or \
+            not damage.get("zoneBearingVerified") or not damage.get("combatBearingsVerified") or \
             damage.get("captureFrame", 0) != damage.get("damageFrame", -1) or \
             damage.get("realRivalDeaths") != 3 or damage.get("playerEliminationsAfter", 0) != damage.get("playerEliminationsBefore", 0) + 3:
         raise RuntimeError("presentation: the real damage/kill-feed capture frame was not verified")
