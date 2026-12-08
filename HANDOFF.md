@@ -2,9 +2,12 @@
 
 ## Current task
 
-Tactical match upgrade is in validation on [PR #158](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/158). Published head `390f26a32b304939e0276ef8412de9f4c6a173f0` shares tree `88b6c0cbb9b81797679f36e74c90914f68e339a3` with the clean Codespace candidate `0742d9fc18f7e63fa02cdf92572126a452ebd93e`.
+The tactical match upgrade is on [PR #158](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/158). Published head `8674305c2c1d98599523e5c724c9fcd7373421c9` and the clean existing Codespace candidate `c7d3238e9ef1b8a1b476ce40c71585806ec78cf1` share tree `38545e78cbb0c996e6fb80a9cf043638ccec69a7`.
 
-The production sources passed 288 native headless checks in Unity 6000.3.26f1, with 100 rivals and two production restarts. All eight smoke shader binaries compiled on GLES3x and Vulkan without shader warnings or errors. Later commits adjust the rendered test harness and its evidence checks. The current head is running exact-source native acceptance and GitHub CI. Merge and clean checkout synchronization remain pending.
+- Exact-source Unity 6000.3.26f1 headless acceptance passed 288 checks with 100 rivals, three production match sessions and two actual restarts. The controlled 45-second Linux sample measured 0.020 ms director P95. Ten thousand warmed sound publications allocated 0 managed bytes.
+- Exact-source Linux rendered acceptance passed 92 checks and retained 14 Unity PNGs. The supply smoke produced 146 foreground pixels in the isolated 400-metre camera view. The actual tactical HUD, placement previews, Victory and Elimination passed.
+- Unity compiled four GLES3x and four Vulkan programs. The disposable source export matched the original manifest after reviewed Editor-only settings restoration. Handset FPS, RAM and GPU measurements remain open.
+- Last PR CI observation recorded five successful workflows, one in progress and one skipped by a branch filter. Merge and clean Codespace synchronization are pending.
 
 ## Previous task
 
