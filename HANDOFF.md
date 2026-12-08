@@ -2,12 +2,12 @@
 
 ## Current task
 
-The tactical match upgrade is on [PR #158](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/158). Published head `8674305c2c1d98599523e5c724c9fcd7373421c9` and the clean existing Codespace candidate `c7d3238e9ef1b8a1b476ce40c71585806ec78cf1` share tree `38545e78cbb0c996e6fb80a9cf043638ccec69a7`.
+Completed the tactical match upgrade in [PR #158](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/158). Canonical `main` and the existing clean Codespace at `/workspaces/Unity-Game-Aris` both resolved to `a27f67da1cdacbefe048d0b95ee9daf8177a3da9`. The checked-out tree `38545e78cbb0c996e6fb80a9cf043638ccec69a7` matches verified PR head `8674305c2c1d98599523e5c724c9fcd7373421c9`.
 
-- Exact-source Unity 6000.3.26f1 headless acceptance passed 288 checks with 100 rivals, three production match sessions and two actual restarts. The controlled 45-second Linux sample measured 0.020 ms director P95. Ten thousand warmed sound publications allocated 0 managed bytes.
-- Exact-source Linux rendered acceptance passed 92 checks and retained 14 Unity PNGs. The supply smoke produced 146 foreground pixels in the isolated 400-metre camera view. The actual tactical HUD, placement previews, Victory and Elimination passed.
-- Unity compiled four GLES3x and four Vulkan programs. The disposable source export matched the original manifest after reviewed Editor-only settings restoration. Handset FPS, RAM and GPU measurements remain open.
-- Last PR CI observation recorded five successful workflows, one in progress and one skipped by a branch filter. Merge and clean Codespace synchronization are pending.
+- Updated compound and airdrop pacing, the terrain minimap and directional sound/damage HUD, wall contact and throwable prediction, compound economy, drop controls and results. The two actual match restarts verified clean tactical state.
+- Unity 6000.3.26f1 passed 288 Linux headless Play Mode checks and 92 Linux rendered Play Mode checks. The controlled 45-second sample with 100 rivals measured director P95 of 0.020 ms. Ten thousand warmed sound publications allocated 0 managed bytes.
+- All 14 native captures passed. The supply smoke at an isolated 400 metres rendered 146 foreground pixels. Unity's Android shader compilers produced four GLES3x binaries and four Vulkan binaries. All six applicable GitHub Actions workflows passed. The older branch-filtered native workflow was skipped.
+- Native evidence remains under `/tmp` in the Codespace. Handset FPS, GPU time and peak RAM await device profiling.
 
 ## Previous task
 
