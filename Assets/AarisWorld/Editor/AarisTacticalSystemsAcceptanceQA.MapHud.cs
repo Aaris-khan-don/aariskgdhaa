@@ -302,6 +302,22 @@ namespace Aaris.MapReview.Editor
                 Check(label != null && label.text == captions[index] && !label.raycastTarget &&
                     label.preferredWidth <= label.rectTransform.sizeDelta.x + .5f,
                     "Touch label is readable without blocking its action", captions[index]);
+                if (captions[index] == "SPRINT" && !HeadlessSimulation)
+                {
+                    Canvas.ForceUpdateCanvases();
+                    var feedback = motor.GetComponent<AarisCombatFeedbackHUD>();
+                    var healthRoot = (RectTransform)Read(feedback, "healthSafeRoot");
+                    var hp = healthRoot.Find("HP background") as RectTransform;
+                    Require(hp != null, "NATIVE_HP_BACKGROUND_MISSING");
+                    Rect healthBounds = ScreenBounds(hp);
+                    Rect sprintBounds = ScreenBounds((RectTransform)action.transform);
+                    Check(healthBounds.xMin - sprintBounds.xMax >= 8f,
+                        "Sprint clears the real HP background by at least eight display pixels",
+                        Screen.width + "x" + Screen.height);
+                    var hpLabel = (Text)Read(feedback, "healthText");
+                    Check(hpLabel.preferredWidth <= hpLabel.rectTransform.rect.width,
+                        "The full health value fits inside the compact HP plate", hpLabel.text);
+                }
             }
             var labels = weaponHud.GetComponentsInChildren<Text>(true);
             Check(Array.Exists(labels, label => label.text == "PICK UP" && !label.raycastTarget),

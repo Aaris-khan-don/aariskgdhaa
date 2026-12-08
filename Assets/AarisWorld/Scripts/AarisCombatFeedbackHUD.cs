@@ -12,6 +12,7 @@ namespace Aaris.MapReview
     public sealed class AarisCombatFeedbackHUD : MonoBehaviour
     {
         private static AarisCombatFeedbackHUD instance;
+        private const float HealthBarWidth = 160f;
         private static readonly string[] DamageLabels = CreateDamageLabels();
         // Cached once: no string allocations on ordinary HP hit events.
         private static readonly string[] Hp200Labels = CreateHp200Labels();
@@ -260,19 +261,19 @@ namespace Aaris.MapReview
             healthSafeRoot.offsetMin = healthSafeRoot.offsetMax = Vector2.zero;
             RefreshHealthSafeArea(true);
             Block(healthSafeRoot, "HP background", new Vector2(0f, 1f),
-                new Vector2(258f, 51f), new Vector2(282f, -115f),
+                new Vector2(190f, 51f), new Vector2(320f, -115f),
                 new Color(.035f, .05f, .065f, .88f));
             var track = Block(healthSafeRoot, "HP track", new Vector2(0f, 1f),
-                new Vector2(220f, 10f), new Vector2(282f, -135f),
+                new Vector2(HealthBarWidth, 10f), new Vector2(320f, -135f),
                 new Color(.23f, .21f, .22f, .95f));
             healthFill = Block(track.transform, "HP fill", new Vector2(0f, .5f),
-                new Vector2(220f, 10f), Vector2.zero,
+                new Vector2(HealthBarWidth, 10f), Vector2.zero,
                 new Color(.20f, .92f, .42f, 1f));
             // Plain uGUI images without a Sprite can ignore Image.fillAmount;
             // use explicit geometry width so the bar always visually shrinks.
             healthFill.rectTransform.pivot = new Vector2(0f, .5f);
             healthText = Label(healthSafeRoot, "Readable HP 200", new Vector2(0f, 1f),
-                new Vector2(244f, 30f), new Vector2(282f, -108f),
+                new Vector2(172f, 30f), new Vector2(320f, -108f),
                 21, TextAnchor.MiddleCenter);
             healthText.fontStyle = FontStyle.Bold;
 
@@ -356,7 +357,7 @@ namespace Aaris.MapReview
             }
             // Keep the actual fill width authoritative even if sub-1 HP
             // damage or healing leaves the rounded integer label unchanged.
-            targetHealthFillWidth = 220f * Mathf.Clamp01(changed.CurrentHealth /
+            targetHealthFillWidth = HealthBarWidth * Mathf.Clamp01(changed.CurrentHealth /
                 Mathf.Max(1f, changed.MaximumHealth));
             if (displayedHealthFillWidth < 0f) UpdateHealthFill(0f);
         }

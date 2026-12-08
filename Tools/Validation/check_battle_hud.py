@@ -606,8 +606,9 @@ def check() -> None:
             assert not overlaps(area, compass), (width, height, label, "Compass")
             assert not overlaps(area, radar_with_label), (width, height, label, "Sound radar")
         assert not overlaps(touch, health_bounds), (width, height, "Medkit", "HP")
-        assert not overlaps(bounds(helmet, safe_width, safe_height), bounds(sprint, safe_width, safe_height)), (
-            width, height, "Armor plate", "Sprint")
+        sprint_bounds = bounds(sprint, safe_width, safe_height)
+        assert health_bounds[0] - sprint_bounds[2] >= 8.0, (width, height, "HP", "Sprint")
+        assert not overlaps(bounds(helmet, safe_width, safe_height), sprint_bounds), (width, height, "Armor plate", "Sprint")
         assert 0 <= touch[0] < touch[2] <= safe_width and 0 <= touch[1] < touch[3] <= safe_height
         bag_y = -167.0 if safe_width < 880 else bag_offset_y
         bag = bounds(((1.0, 1.0), (bag_offset_x, bag_y), (bag_size_x, bag_size_y)), safe_width, safe_height)
@@ -616,7 +617,7 @@ def check() -> None:
         drive_area = bounds(drive, safe_width, safe_height)
         stick_scale = max(.5, min(3.0, width / 960.0, height / 540.0)) / scale
         assert drive_area[0] > (100 + 110) * stick_scale, (width, height, "DRIVE", "movement touch")
-        assert not overlaps(drive_area, bounds(sprint, safe_width, safe_height))
+        assert not overlaps(drive_area, sprint_bounds)
     assert "canvas.sortingOrder = 200;" in tactical
     assert "canvas.sortingOrder = 180;" in hud
 
