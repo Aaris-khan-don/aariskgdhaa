@@ -2,13 +2,14 @@
 
 ## Current task
 
-Completed the owner's request to fully download and synchronize the existing project checkout with canonical `main`, including all Git LFS and ordinary repository files.
+Completed the owner's vehicle realism upgrade. [PR #157](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/157) merged into canonical `main` as `49b12e40fcc3552e54931fadf00651c0f0b7f52c`. The existing Codespace was fast-forwarded to the same revision and verified clean.
 
 ## Vehicle realism checkpoint — 2026-12-08
 
-- Verified the selected Codespace directly through its Cloudflare command queue. The existing checkout started clean at `42f8de77ae08ef0103cbaaa4752b00491982e464` and uses Unity 6000.3.26f1.
-- A fresh licensed Unity Editor run loaded all five production vehicle factories. After fixing stale renderer selection in the capture fixture, it produced 55 valid studio PNGs with four native ground contacts per car and zero captured errors. The saved island runway also produced a native daylight photo, while full-island software rendering took too long for every comparison angle.
-- In progress. Continue controlled runway comparisons, the photo-driven art changes, native Android shader compilation, and merge only the reviewed source once validated. No APK build was requested.
+- Completed two reviewed visual passes on all four car models and the road bike. Unity 6000.3.26f1 rendered 45 final comparison views in the saved island daylight and two full-island hero photographs. All five factories used their authored models. Every car settled on four wheel contacts, and the native runs recorded zero errors.
+- Passed 15 focused source checks, the production material and runtime integration checks on the selected Codespace, and native saved LOD dependency validation. Unity compiled 40 GLES3x and 40 Vulkan shader programs with zero reported warnings or errors. No handset frame-time measurement was performed.
+- Five GitHub PR workflows had passed at merge. The remaining three were running, with their production material and runtime checks verified separately on the same candidate in the Codespace.
+- The two final photographs were delivered privately. Temporary captures and import-recovery files stayed outside tracked source. The live checkout and canonical `main` were verified at the same merge revision.
 
 ## Source download checkpoint — 2026-12-07
 
