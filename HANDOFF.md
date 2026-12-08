@@ -4,6 +4,12 @@
 
 Completed the owner's request to fully download and synchronize the existing project checkout with canonical `main`, including all Git LFS and ordinary repository files.
 
+## Vehicle realism checkpoint — 2026-12-08
+
+- Verified the selected Codespace directly through its Cloudflare command queue. The existing checkout started clean at `42f8de77ae08ef0103cbaaa4752b00491982e464` and uses Unity 6000.3.26f1.
+- A fresh licensed Unity Editor run loaded all five production vehicle factories. After fixing stale renderer selection in the capture fixture, it produced 55 valid studio PNGs with four native ground contacts per car and zero captured errors. The saved island runway also produced a native daylight photo, while full-island software rendering took too long for every comparison angle.
+- In progress. Continue controlled runway comparisons, the photo-driven art changes, native Android shader compilation, and merge only the reviewed source once validated. No APK build was requested.
+
 ## Source download checkpoint — 2026-12-07
 
 The owner requested the complete latest canonical main commit, including every Git LFS asset, in the existing project checkout.
