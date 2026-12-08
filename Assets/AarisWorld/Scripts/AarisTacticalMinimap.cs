@@ -12,6 +12,7 @@ namespace Aaris.MapReview
         internal const float ViewMetres = 120f;
         private const int TextureSide = 384;
         private const int RimSegments = 64;
+        private const double BuildSliceSeconds = .0009;
         private const float SeaLevel = -38.07552f;
         private static readonly Vector2[] Rim = CreateRim();
         private static readonly Color32 Water = new Color32(19, 34, 51, 255);
@@ -73,6 +74,7 @@ namespace Aaris.MapReview
             extent = max - min + Vector2.one * (ViewMetres * 2f);
             var colors = new Color32[TextureSide * TextureSide];
             float cellX = extent.x / TextureSide, cellZ = extent.y / TextureSide;
+            double deadline = Time.realtimeSinceStartupAsDouble + BuildSliceSeconds;
             for (int row = 0; row < TextureSide; row++)
             {
                 float z = origin.y + (row + .5f) * cellZ;
@@ -91,8 +93,13 @@ namespace Aaris.MapReview
                     }
                     colors[row * TextureSide + column] = pixel;
                 }
-                // Fixed per-frame work, starting during boarding.
-                if ((row & 1) == 1) yield return null;
+                // Bound CPU time and rows. A low rendering frame rate alone
+                // should not hold up the map when sampling still fits the slice.
+                if (row % 12 == 11 || Time.realtimeSinceStartupAsDouble >= deadline)
+                {
+                    yield return null;
+                    deadline = Time.realtimeSinceStartupAsDouble + BuildSliceSeconds;
+                }
             }
             // The road centre lines and landmark locations come from the same
             // map layout that authored the world, in native X/Z metres.
@@ -102,8 +109,12 @@ namespace Aaris.MapReview
                 foreach (var road in landmarks.roads)
                 {
                     for (int i = 1; i < road.points.Length; i++)
+                    {
                         PaintRoad(colors, road.points[i - 1], road.points[i], road.width);
-                    yield return null;
+                        if (Time.realtimeSinceStartupAsDouble < deadline) continue;
+                        yield return null;
+                        deadline = Time.realtimeSinceStartupAsDouble + BuildSliceSeconds;
+                    }
                 }
             if (landmarks?.homes != null)
                 foreach (Vector2 home in landmarks.homes)

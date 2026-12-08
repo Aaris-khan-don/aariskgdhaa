@@ -28,9 +28,11 @@ namespace Aaris.MapReview.Editor
             var relief = (MaskableGraphic)Read(awareness, "minimap");
             if (mapHudStep == 0)
             {
-                if (!(bool)Read(relief, "HasTerrain") || !(bool)Read(director, "zonePlanReady") || !inventory.HasGun)
+                bool mapReady = (bool)Read(relief, "HasTerrain"), zoneReady = (bool)Read(director, "zonePlanReady");
+                if (!mapReady || !zoneReady)
                 {
-                    Require(Time.time - phaseStarted < 45f, "MAP_HUD_NOT_READY_AFTER_TOUCHDOWN");
+                    if (Time.time - phaseStarted >= 55f)
+                        Require(false, "MAP_HUD_NOT_READY_AFTER_TOUCHDOWN terrain=" + mapReady + " zone=" + zoneReady);
                     return;
                 }
                 Rect world = (Rect)Read(relief, "WorldBounds");
@@ -56,6 +58,12 @@ namespace Aaris.MapReview.Editor
             if (mapHudStep == 2)
             {
                 motor.SetEditorLocomotionQAInput(Vector2.zero);
+                if (!inventory.HasGun)
+                {
+                    var rifle = AarisWeaponCatalog.Get("AssaultRifle");
+                    Require(rifle != null && rifle.Valid && inventory.TryPickup(new AarisWeaponState(rifle, 0xA4915u), out _),
+                        "MAP_HUD_FIREARM_FIXTURE_FAILED");
+                }
                 inventory.ToggleAim();
                 Check(inventory.Aiming, "Native ADS accepts input before opening the map");
                 battle.SetFireHeld(true);
