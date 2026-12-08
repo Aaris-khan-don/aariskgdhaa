@@ -69,7 +69,8 @@ class MedicalLowMemoryPool(unittest.TestCase):
         self.assertLess(recycle.index("Destroy(visual);"), recycle.index(entry))
 
     def test_subscribe_lifetime_and_original_scene_cleanup(self):
-        self.assertIn("private void OnEnable() { Application.lowMemory += OnLowMemory; }", SOURCE)
+        enable = SOURCE.split("private void OnEnable()", 1)[1].split("private void OnDisable()", 1)[0]
+        self.assertEqual(enable.count("Application.lowMemory += OnLowMemory;"), 1)
         disable = SOURCE.split("private void OnDisable()", 1)[1].split(
             "private void OnApplicationPause", 1)[0]
         self.assertIn("Application.lowMemory -= OnLowMemory;", disable)
