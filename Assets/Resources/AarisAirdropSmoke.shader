@@ -22,17 +22,27 @@ Shader "Aaris/TacticalAirdropSmoke"
                 half4 _Color;
             CBUFFER_END
             struct Attributes { float3 positionOS : POSITION; float2 uv : TEXCOORD0; };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; half fog : TEXCOORD1; };
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                float2 uv : TEXCOORD0;
+                half fog : TEXCOORD1;
+                half distant : TEXCOORD2;
+            };
             Varyings Vert(Attributes input)
             {
                 Varyings output;
                 float3 origin = TransformObjectToWorld(float3(0,0,0));
                 float3 right = normalize(float3(UNITY_MATRIX_V._m00, 0, UNITY_MATRIX_V._m02) + float3(.0001,0,0));
                 float sway = sin(input.uv.y * 5.0 - _Time.y * .65) * input.uv.y * 2.0;
-                float3 position = origin + float3(0,input.positionOS.y,0) + right * (input.positionOS.x + sway);
+                // Keep the silhouette readable as the ribbon approaches a few screen pixels.
+                float distant = saturate((distance(GetCameraPositionWS(), origin) - 120.0) / 240.0);
+                float width = input.positionOS.x * lerp(1.0, 2.15, distant);
+                float3 position = origin + float3(0,input.positionOS.y,0) + right * (width + sway);
                 output.positionCS = TransformWorldToHClip(position);
                 output.uv = input.uv;
                 output.fog = ComputeFogFactor(output.positionCS.z);
+                output.distant = distant;
                 return output;
             }
             half SoftPuff(half2 uv, half age, half offset)
@@ -52,7 +62,8 @@ Shader "Aaris/TacticalAirdropSmoke"
                 half age = frac(_Time.y * .47);
                 half puff = SoftPuff(input.uv, age, -.11h) +
                     SoftPuff(input.uv, frac(age + .5h), .14h);
-                half alpha = _Color.a * edge * height * saturate(edge * .70h + puff * .40h);
+                half density = saturate(edge * (.70h + .27h * input.distant) + puff * .40h);
+                half alpha = saturate(_Color.a * edge * height * density * (1.0h + .52h * input.distant));
                 return half4(MixFog(_Color.rgb, input.fog), alpha);
             }
             ENDHLSL
