@@ -36,6 +36,13 @@ namespace Aaris.MapReview.Editor
                 AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep, here + Vector3.forward * 10f, -200) &&
                 AarisTacticalAwareness.LiveSoundCount == 1, "Repeated source refreshes one cue");
             for (int i = 0; i < 40; i++)
+                AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Vehicle,
+                    here + Vector3.forward * 85f, SyntheticSoundSource - i);
+            var ring = (AarisTacticalSoundEvent[])Read(Read(awareness, "sounds"), "entries");
+            Check(Array.Exists(ring, entry => entry.SourceId == -200),
+                "A nearby footstep survives a burst of distant moving vehicles");
+            AarisTacticalAwareness.ResetForNewMatch();
+            for (int i = 0; i < 40; i++)
                 Require(AarisTacticalAwareness.PublishSound((AarisTacticalSoundKind)(i % 3),
                     here + new Vector3(i % 7 - 3f, 0f, 8f), SyntheticSoundSource - i), "AUDIBLE_EVENT_REJECTED");
             Check(AarisTacticalAwareness.LiveSoundCount == 24, "Sound ring stays bounded after forty distinct events");
@@ -66,7 +73,8 @@ namespace Aaris.MapReview.Editor
             Check(lastNotice.Kind == AarisDamageKind.Zone && !lastNotice.HasDirection &&
                 AarisTacticalAwareness.ActiveDamageArcs >= 3,
                 "Zone damage uses an environmental ring without a false shooter direction");
-            AarisTacticalAwareness.PublishSafeZone(here + Vector3.forward * 300f, 500f);
+            AarisTacticalAwareness.PublishSafeZone(here + Vector3.forward * 300f, 220f);
+            health.ApplyDamage(1f, null);
             Vector3 headingVector = motor.AimCamera.transform.forward;
             float markerBearing = Mathf.Atan2(headingVector.x, headingVector.z) - 70f * Mathf.Deg2Rad;
             AarisTacticalAwareness.PublishAirdrop(here +
@@ -93,6 +101,11 @@ namespace Aaris.MapReview.Editor
                 Check(arc.gameObject.activeInHierarchy &&
                     Mathf.Abs(Mathf.DeltaAngle(expectedZ, arc.rectTransform.localEulerAngles.z)) < 2f,
                     "Damage arc renders the camera-relative incoming bearing");
+                var boundaryArc = (MaskableGraphic)Read(awareness, "zoneBoundaryDamage");
+                Check(boundaryArc.gameObject.activeInHierarchy &&
+                    Mathf.Abs(Mathf.DeltaAngle(180f - Mathf.DeltaAngle(heading, 0f),
+                        boundaryArc.rectTransform.localEulerAngles.z)) < 2f,
+                    "Actual zone HP loss places a red arc on the unsafe side");
                 Check(((Image)Read(awareness, "zoneMarker")).gameObject.activeInHierarchy &&
                     ((Image)Read(awareness, "airdropMarker")).gameObject.activeInHierarchy,
                     "Safe zone and supply markers appear on the compass");
@@ -163,9 +176,72 @@ namespace Aaris.MapReview.Editor
             }
             Check((int)Read(director, "spawnedRivals") == spawned,
                 "Pacing updates waypoints without spawning or relocating a rival");
+            VerifyMinimapCoordinates();
+            VerifyCompoundCrowdCapacity();
             VerifyLootPlan();
             phaseStarted = Time.time;
             phase = 7;
+        }
+
+        private static void VerifyMinimapCoordinates()
+        {
+            var map = (MaskableGraphic)Read(awareness, "minimap");
+            float heading = (float)Read(map, "heading") * Mathf.Deg2Rad;
+            Vector2 center = (Vector2)Read(map, "viewCenter");
+            Vector2 right = (Vector2)Call(map, "ViewWorldPoint", Vector2.right);
+            Vector2 up = (Vector2)Call(map, "ViewWorldPoint", Vector2.up);
+            Check((bool)Read(map, "HasTerrain") && !map.raycastTarget &&
+                (right - center - new Vector2(Mathf.Cos(heading), -Mathf.Sin(heading)) * 120f).sqrMagnitude < .001f &&
+                (up - center - new Vector2(Mathf.Sin(heading), Mathf.Cos(heading)) * 120f).sqrMagnitude < .001f,
+                "Native minimap uses terrain and matches sound bearings across the full local range");
+        }
+
+        private static void VerifyCompoundCrowdCapacity()
+        {
+            var positions = (Vector3[])Read(director, "rivalSpatialPositions");
+            var kinds = (byte[])Read(director, "strategicKinds");
+            var expiry = (float[])Read(director, "strategicUntil");
+            var destinations = (Vector3[])Read(director, "strategicWaypoints");
+            Vector3 rally = new Vector3(-895f, 0f, -895f);
+            for (int i = 0; i < 12 &&
+                (int)Call(director, "CountRivalsAround", rally, 65f, 6) != 0; i++)
+                rally.x += 140f;
+            Require((int)Call(director, "CountRivalsAround", rally, 65f, 6) == 0,
+                "NO_EMPTY_RALLY_FOR_CAPACITY_FIXTURE");
+            byte[] originalKinds = (byte[])kinds.Clone();
+            float[] originalExpiry = (float[])expiry.Clone();
+            Vector3[] originalDestinations = (Vector3[])destinations.Clone();
+            float now = Time.time;
+            int assigned = 0, last = -1;
+            try
+            {
+                // Use real registered rivals. Alter only pending destinations,
+                // then restore every order before the next simulation frame.
+                Array.Clear(kinds, 0, kinds.Length);
+                for (int i = 0; i < rivals.Length && assigned < 6; i++)
+                {
+                    if (rivalHealth[i] == null || rivalHealth[i].IsDead) continue;
+                    Vector3 offset = positions[i] - rally;
+                    offset.y = 0f;
+                    if (offset.sqrMagnitude < 65f * 65f) continue;
+                    kinds[i] = 2;
+                    expiry[i] = now + 45f;
+                    destinations[i] = rally;
+                    last = i;
+                    assigned++;
+                }
+                Require(assigned == 6, "RALLY_CAPACITY_NEEDS_SIX_LIVE_RIVALS");
+                bool full = !(bool)Call(director, "HasCompoundCapacity", rally, now);
+                expiry[last] = now;
+                Check(full && (bool)Call(director, "HasCompoundCapacity", rally, now),
+                    "A compound counts in-flight rival arrivals and releases space when orders expire");
+            }
+            finally
+            {
+                Array.Copy(originalKinds, kinds, kinds.Length);
+                Array.Copy(originalExpiry, expiry, expiry.Length);
+                Array.Copy(originalDestinations, destinations, destinations.Length);
+            }
         }
 
         private static void VerifyLootPlan()

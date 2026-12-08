@@ -40,7 +40,8 @@ namespace Aaris.MapReview
                 !Finite(position) || !Finite(listener) || !Finite(now) || now < 0f) return false;
             float range = AudibleRange(kind);
             if ((position - listener).sqrMagnitude > range * range) return false;
-            int free = -1;
+            int free = -1, weakestSlot = cursor;
+            float weakestScore = float.PositiveInfinity;
             for (int offset = 0; offset < Capacity; offset++)
             {
                 int i = (cursor + offset) % Capacity;
@@ -55,11 +56,20 @@ namespace Aaris.MapReview
                 // Legacy callers without identity merge only a tiny local area.
                 bool sameSource = sourceId != 0 ? item.SourceId == sourceId :
                     item.SourceId == 0 && (item.Position - position).sqrMagnitude <= 9f;
-                if (item.Kind != kind || !sameSource) continue;
-                entries[i] = Make(kind, position, sourceId, now, range);
-                return true;
+                if (item.Kind == kind && sameSource)
+                {
+                    entries[i] = Make(kind, position, sourceId, now, range);
+                    return true;
+                }
+                float score = Score(item, (item.Position - listener).sqrMagnitude) +
+                    .15f * (item.ExpiresAt - now) / Lifetime(item.Kind);
+                if (score >= weakestScore) continue;
+                weakestScore = score;
+                weakestSlot = i;
             }
-            int slot = free >= 0 ? free : cursor;
+            // Under a burst, preserve near threats even when far engines or
+            // sustained gunfire would have overwritten them in FIFO order.
+            int slot = free >= 0 ? free : weakestSlot;
             if (entries[slot].ExpiresAt == 0f) count++;
             entries[slot] = Make(kind, position, sourceId, now, range);
             cursor = (slot + 1) % Capacity;

@@ -35,12 +35,24 @@ Shader "Aaris/TacticalAirdropSmoke"
                 output.fog = ComputeFogFactor(output.positionCS.z);
                 return output;
             }
+            half SoftPuff(half2 uv, half age, half offset)
+            {
+                half2 distance = (uv - half2(.5h + offset * age, .10h + age * .66h)) *
+                    half2(3.8h - age, 9.5h - age * 2.0h);
+                half mask = saturate(1.0h - dot(distance, distance));
+                return mask * mask * (1.0h - age);
+            }
+
             half4 Frag(Varyings input) : SV_Target
             {
                 half edge = saturate(1.0h - abs(input.uv.x * 2.0h - 1.0h));
                 half height = saturate(input.uv.y * 10.0h) * saturate((1.0h - input.uv.y) * 3.0h);
-                half billow = .66h + .34h * sin(input.uv.y * 31.0h - _Time.y * 1.7h + sin(input.uv.x * 13.0h));
-                half alpha = _Color.a * edge * edge * height * billow;
+                // Two repeating soft puffs share the ribbon's one blended
+                // surface. Both reuse the same texels and depth test.
+                half age = frac(_Time.y * .47);
+                half puff = SoftPuff(input.uv, age, -.11h) +
+                    SoftPuff(input.uv, frac(age + .5h), .14h);
+                half alpha = _Color.a * edge * height * saturate(edge * .70h + puff * .40h);
                 return half4(MixFog(_Color.rgb, input.fog), alpha);
             }
             ENDHLSL

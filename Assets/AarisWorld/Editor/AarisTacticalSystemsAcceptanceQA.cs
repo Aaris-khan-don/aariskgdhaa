@@ -601,6 +601,9 @@ namespace Aaris.MapReview.Editor
             }
             Check(motor.enabled && capsule.enabled && capsule.stepOffset > 0f,
                 "Actual capsule touchdown restores ground controls and step offset");
+            Check(motor.LastLandingImpactSpeed > 0f &&
+                (float)Read(motor, "aerialCameraHandoffUntil") >= Time.unscaledTime,
+                "Touchdown retains physical impact while the chase camera eases into ground framing");
             landingSupport.SetActive(false);
             Object.Destroy(landingSupport);
             landingSupport = null;

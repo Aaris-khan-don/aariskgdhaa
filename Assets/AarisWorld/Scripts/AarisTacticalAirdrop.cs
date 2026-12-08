@@ -14,7 +14,7 @@ namespace Aaris.MapReview
         public enum AirdropPhase { Waiting, Flyover, Descending, Landed, Exhausted }
         public const float FlightSeconds = 8f;
         public const float DescentSeconds = 22f;
-        private const float ReleaseHeight = 145f;
+        internal const float ReleaseHeight = 145f;
         private const int MaximumDrops = 2;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private static readonly ProfilerMarker k_AirdropTick =
@@ -239,7 +239,7 @@ namespace Aaris.MapReview
             crate.SetActive(false);
             LandingPosition = location;
             DropRevision++;
-            nextDropElapsed = DropRevision == 1 ? resetEpoch + 255f : float.PositiveInfinity;
+            nextDropElapsed = DropRevision == 1 ? Mathf.Max(resetEpoch + 255f, elapsed + 90f) : float.PositiveInfinity;
             float angle = DropRevision == 1 ? .72f : 2.05f;
             flightDirection = new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle));
             flightStart = location + Vector3.up * ReleaseHeight - flightDirection * 520f;
@@ -342,6 +342,7 @@ namespace Aaris.MapReview
             resetEpoch = director != null ? director.MatchElapsed : 0f;
             nextDropElapsed = resetEpoch + 105f;
             phaseStarted = flyoverStarted = nextScheduleAt = nextLootPollAt = 0f;
+            nextScheduleAt = Time.time + .32f;
             nextFlybyAudioAt = 0f;
             AarisAudioDirector.StopAirdropFlyover();
             if (plane != null) plane.SetActive(false);

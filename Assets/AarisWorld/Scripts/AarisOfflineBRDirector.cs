@@ -2909,6 +2909,8 @@ namespace Aaris.MapReview
         private float roamUntil, roamPauseUntil, roamPace, measureProgressAt, escapeUntil;
         private int burstRemaining;
         private Transform engagedOpponent;
+        private const float RivalGroundStep = .28f;
+        private AarisWallContact wallContact;
 
         internal bool CanAcceptStrategicOrder(float now) =>
             IsAlive && !canSee && engagedOpponent == null && now >= coverUntil &&
@@ -3800,7 +3802,7 @@ namespace Aaris.MapReview
                 capsule.height = 1.8f;
                 capsule.radius = 0.31f;
                 capsule.center = new Vector3(0f, 0.9f, 0f);
-                capsule.stepOffset = 0.28f;
+                capsule.stepOffset = RivalGroundStep;
                 capsule.skinWidth = 0.05f;
                 capsule.slopeLimit = 43f;
             }
@@ -4711,6 +4713,19 @@ namespace Aaris.MapReview
                 Mathf.Abs(moveSpeed), now, dt);
             if (followingArchitecture && desired.sqrMagnitude > .000001f)
                 displacement = desired.normalized * Mathf.Min(displacement.magnitude, routeRemaining);
+            bool groundedBeforeMove = capsule.isGrounded;
+            if (groundedBeforeMove && !followingArchitecture &&
+                wallContact.TryNormal(displacement, out Vector3 wallNormal))
+            {
+                Vector3 slide = Vector3.ProjectOnPlane(displacement, wallNormal);
+                // Defer to the authored passage when following one. For open
+                // roaming, step around a head-on wall immediately instead of
+                // waiting for the blocked-travel timeout.
+                if (!canSee && !retreat && slide.sqrMagnitude < displacement.sqrMagnitude * .12f)
+                    slide = Vector3.Cross(Vector3.up, wallNormal) *
+                        (avoidanceHandedness * displacement.magnitude * .80f);
+                displacement = slide;
+            }
             if (now >= nextArchitecturalSupportAt)
             {
                 nextArchitecturalSupportAt = now + .2f;
@@ -4747,13 +4762,17 @@ namespace Aaris.MapReview
             // Enough downward contact velocity for a normal downhill sprint;
             // CharacterController resolves the floor, with no Transform snap
             // or second horizontal displacement on slopes.
-            verticalSpeed = capsule.isGrounded
+            float stepHeight = groundedBeforeMove ? RivalGroundStep : 0f;
+            if (capsule.stepOffset != stepHeight) capsule.stepOffset = stepHeight;
+            verticalSpeed = groundedBeforeMove
                 ? -Mathf.Min(7f, 1.5f + horizontalVelocity.magnitude) :
                 Mathf.Max(-24f, verticalSpeed - 19.6f * dt);
             Vector3 beforeMove = transform.position;
             CollisionFlags hit = capsule.Move(displacement +
                 Vector3.up * (verticalSpeed * dt));
             if (!IsAlive) return;
+            if ((hit & CollisionFlags.Below) != 0 && stepHeight == 0f)
+                capsule.stepOffset = RivalGroundStep;
             if (hitReceiver != null) hitReceiver.Publish();
             // Snapshot the authoritative post-collision pose ONCE for spatial
             // registration, animation travel and real firing admission.
@@ -4869,6 +4888,9 @@ namespace Aaris.MapReview
                 }
             }
         }
+
+        private void OnControllerColliderHit(ControllerColliderHit hit) =>
+            wallContact.Record(hit, capsule, RivalGroundStep);
 
         private bool ResolveRivalPellet(Vector3 shotOrigin, Vector3 aim, bool showPath,
             out RaycastHit shotHit, ref bool roundImpactShown)

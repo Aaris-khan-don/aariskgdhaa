@@ -13,6 +13,9 @@ namespace Aaris.MapReview
         private const int MaximumSupplyResponders = 6;
         private const int MaximumPlayerBandReservations = 3;
         private const float PlayerPressureRadius = 180f;
+        private const int CompoundSectorCount = 4;
+        private const int CompoundCapacity = 6;
+        private const float CompoundCrowdRadius = 65f;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private static readonly ProfilerMarker k_MatchPacing =
             new ProfilerMarker("Aaris.MatchDirector.Pacing");
@@ -21,9 +24,11 @@ namespace Aaris.MapReview
         private readonly float[] strategicUntil = new float[RivalCount];
         private readonly byte[] strategicKinds = new byte[RivalCount];
         private readonly int[] supplyResponders = new int[MaximumSupplyResponders];
+        private readonly Vector3[] compoundRallyPoints = new Vector3[CompoundSectorCount];
+        private readonly bool[] compoundRallyReady = new bool[CompoundSectorCount];
         private float nextMatchPacingAt, lastPlayerCombatAt;
         private uint lastPlayerDamageRevision, pacingRandom = 0x41617269u;
-        private int pacingCursor, supplyResponderCount, strategicSupplyRevision;
+        private int pacingCursor, compoundSectorCursor, supplyResponderCount, strategicSupplyRevision;
         private AarisTacticalAirdrop tacticalAirdrop;
         private AarisBattleActions pacingPlayerCombat;
         private int lastPlayerAttackSequence;
@@ -37,6 +42,10 @@ namespace Aaris.MapReview
         public float MatchElapsed => started ? Mathf.Max(0f, Time.time - startedAt) : 0f;
         public AarisTacticalAirdrop SupplyDrop => tacticalAirdrop;
         internal bool HasLandedSupply => tacticalAirdrop != null && tacticalAirdrop.HasLoot;
+        internal int CurrentPlacement => spawnComplete ? activeRivals + 1 : 0;
+
+        internal static AarisOfflineBRDirector ForPlayer(Transform actor) =>
+            activeDirector != null && activeDirector.player == actor ? activeDirector : null;
 
         private void InitializeTacticalDirector()
         {
@@ -54,7 +63,9 @@ namespace Aaris.MapReview
             Array.Clear(strategicUntil, 0, strategicUntil.Length);
             Array.Clear(strategicKinds, 0, strategicKinds.Length);
             Array.Clear(supplyResponders, 0, supplyResponders.Length);
-            pacingCursor = supplyResponderCount = strategicSupplyRevision = 0;
+            Array.Clear(compoundRallyPoints, 0, compoundRallyPoints.Length);
+            Array.Clear(compoundRallyReady, 0, compoundRallyReady.Length);
+            pacingCursor = compoundSectorCursor = supplyResponderCount = strategicSupplyRevision = 0;
             PacingTickCount = StrategicOrderCount = LastPacingCandidateCount = 0;
             nextMatchPacingAt = 0f;
             lastPlayerCombatAt = Time.time;
@@ -81,6 +92,7 @@ namespace Aaris.MapReview
 #endif
             PacingTickCount++;
             LastPacingCandidateCount = 0;
+            RefreshCompoundRallyPoint();
             if (playerHealth.DamageRevision != lastPlayerDamageRevision)
             {
                 lastPlayerDamageRevision = playerHealth.DamageRevision;
@@ -132,16 +144,17 @@ namespace Aaris.MapReview
                     !bot.CanAcceptStrategicOrder(now)) continue;
                 Vector3 feet = rivalSpatialPositions[slot];
                 bool supplyCandidate = supplyActive && supplyResponderCount < MaximumSupplyResponders &&
-                    (feet - tacticalAirdrop.LandingPosition).sqrMagnitude < 420f * 420f &&
+                    HorizontalDistanceSquared(feet, tacticalAirdrop.LandingPosition) < 420f * 420f &&
                     !IsSupplyResponder(slot);
                 // A fresh drop may replace idle roaming, never a real fight.
                 if (now < strategicUntil[slot] && !supplyCandidate) continue;
-                float playerDistance = (feet - here).sqrMagnitude;
+                float playerDistance = HorizontalDistanceSquared(feet, here);
                 // Local combat, cover and zone evacuation retain priority.
                 if (playerDistance < 70f * 70f ||
                     TryZoneRetreatDirection(feet, out _)) continue;
                 Vector3 goal;
                 byte kind;
+                Vector3 rally = default;
                 if (supplyCandidate)
                 {
                     float angle = slot * 2.399963f;
@@ -163,16 +176,15 @@ namespace Aaris.MapReview
                 }
                 else
                 {
-                    // Shared sectors create real rival encounters at separate
-                    // compounds. Existing loot-grid landmarks anchor the goals.
-                    float phase = slot % 3 * (Mathf.PI * 2f / 3f) +
-                        Mathf.Floor(MatchElapsed / 45f) * .65f;
-                    float band = Mathf.Min(310f, radius * .38f);
-                    goal = SafeZoneCenter +
-                        new Vector3(Mathf.Cos(phase), 0f, Mathf.Sin(phase)) * band;
-                    if (rivalLootWorld != null &&
-                        rivalLootWorld.TryRoamLandmark(goal, out Vector3 compound))
-                        goal = compound;
+                    // Different approach bearings take rivals to the edges of
+                    // a compound, where ordinary cover/combat can take over.
+                    int sector = (slot + PacingTickCount / CompoundSectorCount) % CompoundSectorCount;
+                    if (!compoundRallyReady[sector]) continue;
+                    rally = compoundRallyPoints[sector];
+                    if (!HasCompoundCapacity(rally, now)) continue;
+                    float angle = slot * 2.399963f;
+                    float band = 14f + slot % 4 * 4f;
+                    goal = rally + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * band;
                     kind = 2;
                 }
                 Vector2 inside = Vector2.ClampMagnitude(
@@ -181,12 +193,12 @@ namespace Aaris.MapReview
                 goal.z = Mathf.Clamp(center.y + inside.y, -950f, 950f);
                 if (!TryGetGround(goal.x, goal.z, out float ground)) continue;
                 goal.y = ground + .08f;
-                if ((goal - feet).sqrMagnitude < 20f * 20f) continue;
+                if (HorizontalDistanceSquared(goal, feet) < 20f * 20f) continue;
                 // Do not steer a compound/pressure order into the player's
                 // personal bubble when a closing circle clamps its destination.
-                if (kind != 3 && (goal - here).sqrMagnitude < 90f * 90f) continue;
-                if (kind == 2 && (CountRivalsAround(goal, 55f, 6) >= 6 ||
-                    CountReservedCompoundArrivals(goal, now) >= 6)) continue;
+                if (kind != 3 && HorizontalDistanceSquared(goal, here) < 90f * 90f) continue;
+                if (kind == 2 && HorizontalDistanceSquared(goal, rally) >= CompoundCrowdRadius * CompoundCrowdRadius)
+                    continue;
                 if (strategicKinds[slot] == 1 && now < strategicUntil[slot])
                     pressureReservations--;
                 if (kind == 1) pressureReservations++;
@@ -208,14 +220,61 @@ namespace Aaris.MapReview
             return count;
         }
 
-        private int CountReservedCompoundArrivals(Vector3 destination, float now)
+        private void RefreshCompoundRallyPoint()
         {
-            int count = 0;
+            // Refresh one sector per turn. Permanent house groups can still
+            // draw encounters after their pickup slots have been consumed.
+            int sector = compoundSectorCursor;
+            compoundSectorCursor = (sector + 1) % CompoundSectorCount;
+            float angle = sector * Mathf.PI * 2f / CompoundSectorCount + Mathf.Floor(MatchElapsed / 65f) * .54f;
+            Vector3 aim = SafeZoneCenter + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) *
+                Mathf.Min(350f, radius * .44f);
+            AarisCompoundLootPlan plan = rivalLootWorld != null ? rivalLootWorld.CompoundPlan : null;
+            float safe = Mathf.Max(4f, radius - 35f);
+            Vector3 chosen = aim;
+            float best = 270f * 270f;
+            if (plan != null)
+                for (int i = 0; i < plan.AuthoredHomeCount; i++)
+                {
+                    var home = plan.GetHome(i);
+                    if (home.NearbyHomeCount < 3 || HorizontalDistanceSquared(home.Center, SafeZoneCenter) > safe * safe)
+                        continue;
+                    float score = HorizontalDistanceSquared(home.Center, aim);
+                    if (score >= best) continue;
+                    // Avoid making adjacent sectors fight over one compound.
+                    bool overlaps = false;
+                    for (int other = 0; other < CompoundSectorCount; other++)
+                        if (other != sector && compoundRallyReady[other] &&
+                            HorizontalDistanceSquared(home.Center, compoundRallyPoints[other]) < 120f * 120f)
+                        { overlaps = true; break; }
+                    if (overlaps) continue;
+                    best = score;
+                    chosen = home.Center;
+                }
+            chosen.x = Mathf.Clamp(chosen.x, -910f, 910f);
+            chosen.z = Mathf.Clamp(chosen.z, -910f, 910f);
+            compoundRallyPoints[sector] = chosen;
+            compoundRallyReady[sector] = true;
+        }
+
+        private bool HasCompoundCapacity(Vector3 destination, float now)
+        {
+            int count = CountRivalsAround(destination, CompoundCrowdRadius, CompoundCapacity);
+            if (count >= CompoundCapacity) return false;
+            const float rangeSquared = CompoundCrowdRadius * CompoundCrowdRadius;
             for (int i = 0; i < RivalCount; i++)
                 if (strategicKinds[i] == 2 && strategicUntil[i] > now &&
-                    (strategicWaypoints[i] - destination).sqrMagnitude < 65f * 65f &&
-                    ++count >= 6) return count;
-            return count;
+                    rivalSpatialRegistered[i] && rivals[i] != null && rivals[i].IsAlive &&
+                    HorizontalDistanceSquared(strategicWaypoints[i], destination) < rangeSquared &&
+                    HorizontalDistanceSquared(rivalSpatialPositions[i], destination) >= rangeSquared &&
+                    ++count >= CompoundCapacity) return false;
+            return true;
+        }
+
+        private static float HorizontalDistanceSquared(Vector3 a, Vector3 b)
+        {
+            float x = a.x - b.x, z = a.z - b.z;
+            return x * x + z * z;
         }
 
         private bool IsSupplyResponder(int slot)
@@ -232,15 +291,16 @@ namespace Aaris.MapReview
             if (!rivalBucketsInitialized) return 0;
             int found = 0, examined = 0;
             float square = range * range;
-            for (int x = RivalCell(position.x - range); x <= RivalCell(position.x + range); x++)
-                for (int z = RivalCell(position.z - range); z <= RivalCell(position.z + range); z++)
+            int maxX = RivalCell(position.x + range), maxZ = RivalCell(position.z + range);
+            for (int x = RivalCell(position.x - range); x <= maxX; x++)
+                for (int z = RivalCell(position.z - range); z <= maxZ; z++)
                 {
                     long key = RivalCellKey(x, z);
                     for (int i = rivalBucketHeads[RivalBucket(x, z)]; i >= 0; i = rivalSpatialNext[i])
                     {
                         if (++examined > 64) return stopAt;
                         if (rivalSpatialKeys[i] != key || !rivalSpatialRegistered[i]) continue;
-                        if ((rivalSpatialPositions[i] - position).sqrMagnitude < square &&
+                        if (HorizontalDistanceSquared(rivalSpatialPositions[i], position) < square &&
                             ++found >= stopAt) return found;
                     }
                 }
@@ -309,7 +369,7 @@ namespace Aaris.MapReview
                 float z = futureCenter.y + Mathf.Sin(angle) * band;
                 if (!TryGetGround(x, z, out float ground)) continue;
                 Vector3 candidate = new Vector3(x, ground + .08f, z);
-                if ((candidate - player.position).sqrMagnitude < 80f * 80f ||
+                if (HorizontalDistanceSquared(candidate, player.position) < 80f * 80f ||
                     Outside(candidate) || !SupplySiteClear(candidate)) continue;
                 position = candidate;
                 return true;
@@ -319,14 +379,28 @@ namespace Aaris.MapReview
 
         private bool SupplySiteClear(Vector3 point)
         {
-            Vector3 middle = point + Vector3.up * 2.2f;
-            Vector3 half = new Vector3(2.2f, 2.1f, 2.2f);
+            // Check the loaded and streamed geometry along the whole descent
+            // corridor. A tiny ground probe alone can accept a crate under a roof.
+            float halfHeight = AarisTacticalAirdrop.ReleaseHeight * .5f;
+            Vector3 middle = point + Vector3.up * (halfHeight + .2f);
+            Vector3 half = new Vector3(3.8f, halfHeight, 3.8f);
             if (nearbyColliders != null && nearbyColliders.HasPotentialInactiveObstacle(
                 middle, half, Quaternion.identity)) return false;
             int count = Physics.OverlapBoxNonAlloc(middle, half, spawnHits,
                 Quaternion.identity, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-            if (count == spawnHits.Length) return false;
-            return !AarisPhysicsHitBuffer.ContainsNonTerrain(spawnHits, count);
+            if (count == spawnHits.Length || AarisPhysicsHitBuffer.ContainsNonTerrain(spawnHits, count))
+                return false;
+            // Keep the large crate accessible from all four sides and off
+            // abrupt shelves even when its centre sampled a legal slope.
+            for (int side = 0; side < 4; side++)
+            {
+                float offset = (side & 1) == 0 ? 1.6f : -1.6f;
+                float x = point.x + (side < 2 ? offset : 0f);
+                float z = point.z + (side >= 2 ? offset : 0f);
+                if (!TryGetGround(x, z, out float height) || Mathf.Abs(height + .08f - point.y) > .55f)
+                    return false;
+            }
+            return true;
         }
     }
 }

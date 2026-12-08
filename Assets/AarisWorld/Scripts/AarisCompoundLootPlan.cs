@@ -8,12 +8,15 @@ namespace Aaris.MapReview
     public sealed class AarisCompoundLootPlan
     {
         public const int MaximumRuntimeHomes = 18;
+        private static readonly string[] BasicPrimaryIds = { "SMG", "AssaultRifle", "Shotgun" };
+        private static readonly string[] PremiumPrimaryIds = { "BattleRifle", "DMR", "Sniper" };
 
         public struct Home
         {
             public string Origin;
             public Vector3 Center;
             public int FirstIndex, SecondIndex, ThirdIndex;
+            internal int NearbyHomeCount;
             public bool IsPremium;
             public bool IsRuntime;
         }
@@ -68,6 +71,7 @@ namespace Aaris.MapReview
                     if (delta.x * delta.x + delta.z * delta.z <= 180f * 180f) neighbors++;
                 }
                 Home home = homes[i];
+                home.NearbyHomeCount = neighbors;
                 home.IsPremium = IsPremiumHome(home.Origin, neighbors);
                 homes[i] = home;
                 if (home.IsPremium) PremiumHomeCount++;
@@ -89,10 +93,34 @@ namespace Aaris.MapReview
 
         internal void ApplyWeapons(AarisWeaponSpec[] choices, ref uint seed)
         {
+            AarisWeaponSpec[] basic = ResolvePrimaries(BasicPrimaryIds);
+            AarisWeaponSpec[] premium = ResolvePrimaries(PremiumPrimaryIds);
+            var nearby = new int[3];
             for (int i = 0; i < homeCount; i++)
             {
                 Home home = homes[i];
-                AarisWeaponSpec primary = SelectPrimary(home, ref seed);
+                AarisWeaponSpec[] tier = home.IsPremium ? premium : basic;
+                int preferred = PreferredPrimary(home.IsPremium, ref seed);
+                Array.Clear(nearby, 0, nearby.Length);
+                for (int j = 0; j < i; j++)
+                {
+                    Home neighbor = homes[j];
+                    if (neighbor.IsPremium != home.IsPremium) continue;
+                    Vector3 delta = neighbor.Center - home.Center;
+                    if (delta.x * delta.x + delta.z * delta.z > 90f * 90f) continue;
+                    AarisWeaponSpec assigned = choices[neighbor.FirstIndex];
+                    for (int role = 0; role < tier.Length; role++)
+                        if (assigned != null && assigned == tier[role])
+                        { nearby[role]++; break; }
+                }
+                int selected = preferred;
+                for (int step = 1; step < tier.Length; step++)
+                {
+                    int role = (preferred + step) % tier.Length;
+                    if (tier[role] != null && (tier[selected] == null || nearby[role] < nearby[selected]))
+                        selected = role;
+                }
+                AarisWeaponSpec primary = tier[selected] ?? basic[0];
                 if (primary != null) choices[home.FirstIndex] = primary;
                 // The other two authored slots now have distinct useful roles.
                 // Medical HUD streams these same positions, so a cabin cannot
@@ -104,12 +132,23 @@ namespace Aaris.MapReview
 
         internal static AarisWeaponSpec SelectPrimary(Home home, ref uint seed)
         {
+            int role = PreferredPrimary(home.IsPremium, ref seed);
+            string[] tier = home.IsPremium ? PremiumPrimaryIds : BasicPrimaryIds;
+            return AarisWeaponCatalog.Get(tier[role]) ?? AarisWeaponCatalog.Get(BasicPrimaryIds[0]);
+        }
+
+        private static AarisWeaponSpec[] ResolvePrimaries(string[] ids)
+        {
+            var specs = new AarisWeaponSpec[ids.Length];
+            for (int i = 0; i < ids.Length; i++) specs[i] = AarisWeaponCatalog.Get(ids[i]);
+            return specs;
+        }
+
+        private static int PreferredPrimary(bool premium, ref uint seed)
+        {
             float roll = AarisWeaponRandom.Next01(ref seed);
-            string id = home.IsPremium
-                ? (roll < .40f ? "BattleRifle" : roll < .75f ? "DMR" : "Sniper")
-                : (roll < .55f ? "SMG" : roll < .85f ? "AssaultRifle" : "Shotgun");
-            AarisWeaponSpec primary = AarisWeaponCatalog.Get(id) ?? AarisWeaponCatalog.Get("SMG");
-            return primary;
+            if (roll < (premium ? .40f : .55f)) return 0;
+            return roll < (premium ? .75f : .85f) ? 1 : 2;
         }
 
         public bool TryFindHome(string origin, out int index)
