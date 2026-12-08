@@ -212,9 +212,9 @@ namespace Aaris.MapReview
             Shader paintShader = AarisShaderCache.Find("Aaris/Mobile Automotive Lit");
             if (paintShader == null || !paintShader.isSupported) paintShader = shader;
             Color[] tones = {
-                new Color(.06f,.13f,.22f), new Color(.047f,.049f,.051f),
-                new Color(.25f,.28f,.31f), new Color(.085f,.090f,.096f),
-                new Color(.030f,.032f,.035f), new Color(.20f,.25f,.30f),
+                new Color(.073f,.157f,.267f), new Color(.041f,.045f,.050f),
+                new Color(.30f,.32f,.34f), new Color(.103f,.112f,.122f),
+                new Color(.044f,.041f,.038f), new Color(.20f,.25f,.30f),
                 new Color(.38f,.012f,.020f), new Color(.55f,.19f,.018f)
             };
             for (int i = 0; i < surfaces.Length; i++)
@@ -240,18 +240,18 @@ namespace Aaris.MapReview
                 if (i == 1 && tyreNormal != null && surfaces[i].HasProperty("_BumpMap"))
                 {
                     surfaces[i].SetTexture("_BumpMap", tyreNormal);
-                    surfaces[i].SetFloat("_BumpScale", .85f);
+                    surfaces[i].SetFloat("_BumpScale", .98f);
                     surfaces[i].EnableKeyword("_NORMALMAP");
                 }
                 // Keep rubber, satin engine, machined alloy and recessed lens
                 // contrast in the same eight immutable shared surface slots.
                 surfaces[i].SetFloat("_Metallic",
                     i == 0 ? .26f : i == 2 ? .82f :
-                    i == 3 ? .30f : i == 5 ? .14f : .0f);
+                    i == 3 ? .32f : i == 5 ? .14f : .0f);
                 surfaces[i].SetFloat("_Smoothness",
-                    i == 0 ? .66f : i == 1 ? .16f :
-                    i == 2 ? .49f : i == 3 ? .30f :
-                    i == 4 ? .21f : i == 5 ? .86f :
+                    i == 0 ? .61f : i == 1 ? .13f :
+                    i == 2 ? .44f : i == 3 ? .27f :
+                    i == 4 ? .14f : i == 5 ? .86f :
                     i == 6 ? .78f : .67f);
                 if (i == 5 && surfaces[i].HasProperty("_ClearCoatMask"))
                 {
@@ -275,11 +275,11 @@ namespace Aaris.MapReview
                 surfaces[0].SetFloat("_AarisPaintMaskMode", 0f);
                 surfaces[0].SetFloat("_AarisPaintReferenceLuma", 1f);
                 surfaces[0].SetFloat("_AarisPaintMetallic", .26f);
-                surfaces[0].SetFloat("_AarisPaintSmoothness", .66f);
-                surfaces[0].SetFloat("_ClearCoatMask", .45f);
-                surfaces[0].SetFloat("_ClearCoatSmoothness", .84f);
+                surfaces[0].SetFloat("_AarisPaintSmoothness", .61f);
+                surfaces[0].SetFloat("_ClearCoatMask", .46f);
+                surfaces[0].SetFloat("_ClearCoatSmoothness", .83f);
                 surfaces[0].SetFloat("_AarisReflectionStrength", .65f);
-                surfaces[0].SetFloat("_AarisSpecularAA", .25f);
+                surfaces[0].SetFloat("_AarisSpecularAA", .34f);
                 surfaces[0].DisableKeyword("_CLEARCOAT");
                 surfaces[0].DisableKeyword("_CLEARCOATMAP");
                 surfaces[0].EnableKeyword("_AARIS_AUTOMOTIVE_FINISH");
@@ -300,7 +300,7 @@ namespace Aaris.MapReview
 #endif
             paintVariants[0] = surfaces[0];
             Color[] paints = {
-                new Color(.06f,.13f,.22f),
+                tones[0],
                 new Color(.23f,.025f,.037f),
                 new Color(.08f,.09f,.10f),
                 new Color(.03f,.14f,.12f)

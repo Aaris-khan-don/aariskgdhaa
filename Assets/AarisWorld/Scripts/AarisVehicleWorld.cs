@@ -854,7 +854,8 @@ namespace Aaris.MapReview
                 };
                 float[] depth = { -.021f, -.014f, .013f, .021f };
                 int count = outline.Length;
-                var vertices = new Vector3[count * depth.Length];
+                int sideVertices = count * depth.Length;
+                var vertices = new Vector3[sideVertices + count * 2];
                 var indices = new List<int>(180);
                 for (int ring = 0; ring < depth.Length; ring++)
                 {
@@ -869,11 +870,16 @@ namespace Aaris.MapReview
                         indices.Add(next - count); indices.Add(next); indices.Add(at);
                     }
                 }
-                int face = vertices.Length - count;
+                // Split the mounting faces from the bevels so each machined
+                // face reads flat at grazing angles. Triangle count is unchanged.
+                int innerFace = sideVertices;
+                int outerFace = innerFace + count;
+                Array.Copy(vertices, 0, vertices, innerFace, count);
+                Array.Copy(vertices, sideVertices - count, vertices, outerFace, count);
                 for (int i = 1; i + 1 < count; i++)
                 {
-                    indices.Add(0); indices.Add(i + 1); indices.Add(i);
-                    indices.Add(face); indices.Add(face + i); indices.Add(face + i + 1);
+                    indices.Add(innerFace); indices.Add(innerFace + i + 1); indices.Add(innerFace + i);
+                    indices.Add(outerFace); indices.Add(outerFace + i); indices.Add(outerFace + i + 1);
                 }
                 sharedBrakeCaliperMesh = new Mesh { name = "Aaris shared cast brake housing" };
                 sharedBrakeCaliperMesh.vertices = vertices;
@@ -886,9 +892,9 @@ namespace Aaris.MapReview
                     name = "Aaris shared cast brake metal",
                     enableInstancing = true
                 };
-                sharedBrakeCaliperMaterial.SetColor("_BaseColor", new Color(.27f, .20f, .16f));
+                sharedBrakeCaliperMaterial.SetColor("_BaseColor", new Color(.34f, .088f, .052f));
                 sharedBrakeCaliperMaterial.SetFloat("_Metallic", .34f);
-                sharedBrakeCaliperMaterial.SetFloat("_Smoothness", .36f);
+                sharedBrakeCaliperMaterial.SetFloat("_Smoothness", .42f);
                 if (sharedBrakeCaliperMaterial.HasProperty("_ClearCoatMask"))
                     sharedBrakeCaliperMaterial.SetFloat("_ClearCoatMask", 0f);
             }
@@ -1322,13 +1328,13 @@ namespace Aaris.MapReview
                 {
                     // Explicit rubber/trim slots: keep authored texture and normal detail.
                     Color original = source.GetColor("_BaseColor");
-                    float scale = tyre ? .59f : .62f;
+                    float scale = tyre ? .68f : .62f;
                     polished.SetColor("_BaseColor", new Color(original.r * scale,
                         original.g * scale, original.b * scale, original.a));
                     polished.SetFloat("_Metallic", 0f);
-                    polished.SetFloat("_Smoothness", tyre ? .17f : .28f);
+                    polished.SetFloat("_Smoothness", tyre ? .14f : .28f);
                     if (tyre && source.IsKeywordEnabled("_NORMALMAP"))
-                        polished.SetFloat("_BumpScale", 1.16f);
+                        polished.SetFloat("_BumpScale", 1.20f);
                 }
                 else if (rim)
                 {
@@ -1336,9 +1342,9 @@ namespace Aaris.MapReview
                     // The existing hubcap slot carries recessed brake steel;
                     // keep it distinct from the brighter outer alloy and lugs.
                     polished.SetColor("_BaseColor", steelRotor
-                        ? new Color(.14f, .15f, .17f, 1f) : new Color(.28f, .30f, .33f, 1f));
+                        ? new Color(.18f, .19f, .205f, 1f) : new Color(.32f, .33f, .345f, 1f));
                     polished.SetFloat("_Metallic", steelRotor ? .75f : .82f);
-                    polished.SetFloat("_Smoothness", steelRotor ? .30f : .43f);
+                    polished.SetFloat("_Smoothness", steelRotor ? .38f : .41f);
                 }
                 authoredMaterialCache[source] = polished;
                 if (vendorWheel && wheelKind >= 0)
@@ -2049,8 +2055,8 @@ namespace Aaris.MapReview
         // rather than collapsing into four nearly identical grey-blue cars.
         private static readonly Color[] BodyPaintColours =
         {
-            new Color(.86f, .83f, .79f, 1f), // warm ceramic pearl
-            new Color(.66f, .70f, .74f, 1f), // satin titanium
+            new Color(.795f, .755f, .710f, 1f), // warm ceramic pearl
+            new Color(.565f, .615f, .680f, 1f), // satin titanium
             new Color(.31f, .36f, .42f, 1f), // graphite blue steel
             new Color(.55f, .14f, .17f, 1f), // deep burgundy
             new Color(.12f, .20f, .47f, 1f), // navy sapphire (midnight finish)

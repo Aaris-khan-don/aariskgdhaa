@@ -29,6 +29,11 @@ namespace Aaris.MapReview.Editor
         static string directory;
         static Camera camera;
         static GameObject floor;
+        static MeshCollider stagedRoadCollider;
+        static Vector3 stageOrigin;
+        static readonly List<Renderer> hiddenScenery = new List<Renderer>();
+        static readonly List<(Terrain terrain, bool heightmap, bool foliage)> hiddenTerrains =
+            new List<(Terrain, bool, bool)>();
         static AarisCharacterVisual scalePlayer;
         static Vector3 scalePlayerAnchor;
         static Material floorMaterial;
@@ -38,34 +43,40 @@ namespace Aaris.MapReview.Editor
         static readonly string[] SubjectIds = { "Hatchback", "SUV", "GT", "Utility", "Bike" };
         static readonly int[] PaintVariants = { 0, 2, 3, 5, 0 };
         static readonly string[] ViewNames = { "front", "rear", "side", "low", "paint", "glass", "wheel", "headlight", "taillight" };
+        static readonly int[] RoadViews = { 0, 1, 2, 5, 6, 7, 8 };
+        static readonly int[] HeroFleetIndices = { 2, 4 };
+        static int BaseViewCount => nativeRoad ? RoadViews.Length : ViewNames.Length;
         static readonly string[] ActiveViewNames = { "active-front", "active-brake", "active-reverse" };
         static bool activeLampLayout;
         static bool scaleViews;
         static bool carsOnly;
         static bool heroViews;
-        static bool manualContacts;
+        static bool manualContacts, nativeRoad, heroPair;
         static EditorContactPreview stagedContacts;
         static string diagnosticMaterial, diagnosticSurface;
         // The optional car scope omits the final Bike entry; the default fleet is unchanged.
-        static int ExpectedSubjects => carsOnly ? SubjectIds.Length - 1 : SubjectIds.Length;
+        static int ExpectedSubjects => heroPair ? HeroFleetIndices.Length :
+            carsOnly ? SubjectIds.Length - 1 : SubjectIds.Length;
+        static int FleetIndex(int index) => heroPair ? HeroFleetIndices[index] : index;
         static int ExpectedImages
         {
             get
             {
                 int images = 0;
-                for (int i = 0; i < ExpectedSubjects; i++) images += ViewCount(SubjectIds[i]);
+                for (int i = 0; i < ExpectedSubjects; i++) images += ViewCount(SubjectIds[FleetIndex(i)]);
                 return images;
             }
         }
         static int ViewCount(Subject s) => ViewCount(s.id);
-        static int ViewCount(string id) => ViewNames.Length +
+        static int ViewCount(string id) => heroPair ? 1 : BaseViewCount +
             (scaleViews ? (id == "Bike" ? 2 : 1) : 0) +
             (heroViews && id != "Bike" ? 1 : 0) +
             (activeLampLayout && id != "Bike" ? ActiveViewNames.Length : 0);
         static string ViewName(Subject s, int index)
         {
-            if (index < ViewNames.Length) return ViewNames[index];
-            index -= ViewNames.Length;
+            if (heroPair) return "hero";
+            if (index < BaseViewCount) return ViewNames[nativeRoad ? RoadViews[index] : index];
+            index -= BaseViewCount;
             if (scaleViews)
             {
                 if (index == 0) return "player-scale";
@@ -113,7 +124,8 @@ namespace Aaris.MapReview.Editor
         }
         [Serializable] sealed class Evidence
         {
-            public string stage, unity, graphicsApi, graphicsDevice, result;
+            public string stage, unity, graphicsApi, graphicsDevice, result, nativeScene;
+            public Vector3 roadPosition;
             public bool hardwarePerformanceMeasured, androidShaderCompilationMeasured;
             public bool productionContactBatchCaptured;
             public bool manualEditorContactStaging, productionContactRegistrationCaptured;
@@ -633,7 +645,119 @@ namespace Aaris.MapReview.Editor
                 // Report it without changing the photograph or treating it as a pass/fail gate.
             }
         }
+        static void SetupNativeRoad()
+        {
+            const string scenePath = "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity";
+            ReportProgress("open-island-scene", true);
+            Scene scene = EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
+            ReportProgress("island-scene-loaded", true);
+            saved = new SavedSettings();
+            Need(scene.isLoaded && RenderSettings.sun != null && RenderSettings.skybox != null,
+                "The saved island scene and its daylight are required");
+            floor = GameObject.Find("Airfield_240m_Runway");
+            Need(floor != null && floor.scene == scene, "Saved island runway is missing");
+            var surface = floor.GetComponent<MeshRenderer>();
+            var mesh = floor.GetComponent<MeshFilter>().sharedMesh;
+            floorMaterial = surface.sharedMaterial;
+            // The saved runway is a visual road mesh. Match the photo-stage
+            // receiver to its triangles in memory, without saving the scene.
+            if (!floor.TryGetComponent(out Collider receiver))
+            {
+                stagedRoadCollider = floor.AddComponent<MeshCollider>();
+                stagedRoadCollider.sharedMesh = mesh;
+                receiver = stagedRoadCollider;
+            }
+            Physics.SyncTransforms();
+            Bounds bounds = surface.bounds;
+            Vector3 above = new Vector3(bounds.center.x, bounds.max.y + 5f, bounds.center.z);
+            Vector3 shoulder = (bounds.size.x > bounds.size.z ? Vector3.forward : Vector3.right) * 4f;
+            float distance = bounds.size.y + 10f;
+            if (!receiver.Raycast(new Ray(above + shoulder, Vector3.down), out RaycastHit hit, distance))
+                Need(receiver.Raycast(new Ray(above, Vector3.down), out hit, distance),
+                    "No runway receiver at the photo position");
+            Need(hit.normal.y > .98f, "No flat runway receiver at the photo position");
+            stageOrigin = hit.point;
+            evidence.roadPosition = stageOrigin;
+            evidence.nativeScene = scene.path;
+            evidence.scope += " Saved island daylight, sky and runway; a temporary receiver matches the runway mesh.";
+            if (!heroPair) HideSceneryForRoadComparison(scene, surface);
+        }
+        static void HideSceneryForRoadComparison(Scene scene, Renderer runway)
+        {
+            // Keep the authored light and pavement for repeatable all-angle
+            // comparison, and reserve the full island draw for the hero pair.
+            foreach (GameObject root in scene.GetRootGameObjects())
+            {
+                foreach (Renderer item in root.GetComponentsInChildren<Renderer>())
+                {
+                    if (item == runway || item.forceRenderingOff) continue;
+                    hiddenScenery.Add(item);
+                    item.forceRenderingOff = true;
+                }
+                foreach (Terrain terrain in root.GetComponentsInChildren<Terrain>())
+                {
+                    hiddenTerrains.Add((terrain, terrain.drawHeightmap, terrain.drawTreesAndFoliage));
+                    terrain.drawHeightmap = false;
+                    terrain.drawTreesAndFoliage = false;
+                }
+            }
+            evidence.scope += " Island scenery hidden for fleet comparisons; light and runway are unchanged.";
+        }
+        static void RestoreScenery()
+        {
+            foreach (Renderer item in hiddenScenery) if (item != null) item.forceRenderingOff = false;
+            foreach (var item in hiddenTerrains)
+            {
+                if (item.terrain == null) continue;
+                item.terrain.drawHeightmap = item.heightmap;
+                item.terrain.drawTreesAndFoliage = item.foliage;
+            }
+            hiddenScenery.Clear();
+            hiddenTerrains.Clear();
+        }
         static void SetupStudio()
+        {
+            if (!nativeRoad) SetupStudioLightingAndFloor();
+            camera = new GameObject("Fleet QA native camera").AddComponent<Camera>();
+            camera.enabled = false;
+            camera.clearFlags = nativeRoad ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(.36f, .43f, .51f);
+            camera.allowHDR = false;
+            camera.nearClipPlane = .025f;
+            camera.farClipPlane = nativeRoad ? 180f : 100f;
+            camera.fieldOfView = 38f; camera.aspect = Width / (float)Height;
+            if (nativeRoad) camera.transform.position = stageOrigin + Vector3.up * 1.1f;
+            var urp = camera.GetUniversalAdditionalCameraData(); urp.renderPostProcessing = false;
+            urp.antialiasing = AntialiasingMode.None; urp.requiresDepthTexture = false; urp.requiresColorTexture = false;
+            // Android Auto depth priming is disabled by URP. The Linux offscreen
+            // camera must not enter its desktop-only depth prepass/equal-test path.
+            ReportProgress("initialize-camera-renderer", true);
+            InitializeCameraRenderer();
+            PrepareCaptureRenderer();
+            evidence.scope += " Desktop depth priming disabled on the temporary renderer instance; asset settings are unchanged.";
+        }
+        static void InitializeCameraRenderer()
+        {
+            // Force SRP creation without drawing the open world to the desktop.
+            var target = RenderTexture.GetTemporary(32, 32, 24, RenderTextureFormat.ARGB32);
+            int mask = camera.cullingMask;
+            CameraClearFlags clearFlags = camera.clearFlags;
+            try
+            {
+                camera.cullingMask = 0;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.targetTexture = target;
+                camera.Render();
+            }
+            finally
+            {
+                camera.targetTexture = null;
+                camera.clearFlags = clearFlags;
+                camera.cullingMask = mask;
+                RenderTexture.ReleaseTemporary(target);
+            }
+        }
+        static void SetupStudioLightingAndFloor()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             RenderSettings.skybox = null; RenderSettings.ambientMode = AmbientMode.Trilight;
@@ -650,21 +774,6 @@ namespace Aaris.MapReview.Editor
             floorMaterial = new Material(Shader.Find("Universal Render Pipeline/Lit"));
             floorMaterial.SetColor("_BaseColor", new Color(.27f, .30f, .27f));
             floorMaterial.SetFloat("_Smoothness", .16f); floor.GetComponent<Renderer>().sharedMaterial = floorMaterial;
-            camera = new GameObject("Fleet QA native camera").AddComponent<Camera>();
-            camera.enabled = false; camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = new Color(.36f, .43f, .51f); camera.allowHDR = false;
-            camera.nearClipPlane = .025f; camera.farClipPlane = 100f;
-            camera.fieldOfView = 38f; camera.aspect = Width / (float)Height;
-            var urp = camera.GetUniversalAdditionalCameraData(); urp.renderPostProcessing = false;
-            urp.antialiasing = AntialiasingMode.None; urp.requiresDepthTexture = false; urp.requiresColorTexture = false;
-            // Android Auto depth priming is disabled by URP. The Linux offscreen
-            // studio must not enter its desktop-only depth prepass/equal-test path.
-            camera.Render(); // Initialize the SRP before selecting its live renderer instance.
-            studioRenderer = urp.scriptableRenderer as UniversalRenderer;
-            Need(studioRenderer != null, "A Universal forward renderer is required");
-            previousDepthPriming = studioRenderer.depthPrimingMode;
-            studioRenderer.depthPrimingMode = DepthPrimingMode.Disabled;
-            evidence.scope += " Desktop depth priming disabled on the temporary renderer instance; asset settings are unchanged.";
         }
         static GameObject BuildCar(AarisVehicleWorld world, Subject s)
         {
@@ -684,8 +793,9 @@ namespace Aaris.MapReview.Editor
             Need(!s.usedFallback, "Factory retained fallback; authored body/wheel contract failed: " + s.id);
             object record = Activator.CreateInstance(Record, true);
             Set(record, "point", NewPoint(s.pointId)); Set(record, "type", type);
-            Set(record, "rotation", Quaternion.identity); Set(record, "position", Vector3.up * .72f);
-            s.factoryBuilt = (bool)Call(world, "Build", record, Vector3.up * .72f);
+            Vector3 spawn = stageOrigin + Vector3.up * .72f;
+            Set(record, "rotation", Quaternion.identity); Set(record, "position", spawn);
+            s.factoryBuilt = (bool)Call(world, "Build", record, spawn);
             // Capture the post-Build source too: Build may reject an import and select a verified fallback.
             actual = ((GameObject[])Get(world, "prefabs"))[index]; s.usedFallback |= actual != source;
             s.actualBodyAsset = AssetDatabase.GetAssetPath(actual);
@@ -716,7 +826,7 @@ namespace Aaris.MapReview.Editor
             GameObject source = Resources.Load<GameObject>(s.requestedResource); Need(source != null, "Bike source missing");
             s.actualBodyAsset = AssetDatabase.GetAssetPath(source); Set(factory, "bikeSource", source);
             Set(factory, "bikeFarSource", Resources.Load<GameObject>("AarisVehicles/Authored/AarisRoadBike_LOD1"));
-            Call(factory, "SetupMaterials"); var root = (GameObject)Call(factory, "CreateBike", NewPoint(s.pointId), Vector3.zero);
+            Call(factory, "SetupMaterials"); var root = (GameObject)Call(factory, "CreateBike", NewPoint(s.pointId), stageOrigin);
             s.factoryBuilt = root != null; Need(s.factoryBuilt, "Production CreateBike failed");
             Physics.SyncTransforms(); return root;
         }
@@ -730,20 +840,22 @@ namespace Aaris.MapReview.Editor
         static void WriteView(GameObject root, Subject s, int view)
         {
             Bounds b = BoundsOf(root); float size = Mathf.Max(b.size.x, b.size.z);
-            if (view >= ViewNames.Length)
+            if (heroPair) { WriteHero(root, s, b); return; }
+            if (view >= BaseViewCount)
             {
                 string name = ViewName(s, view);
                 if (name == "player-scale") { WritePlayerScale(root, s, b); return; }
                 if (name == "hero") { WriteHero(root, s, b); return; }
                 if (name == "engine")
                 {
-                    WriteShot(root, s, name, new Vector3(0f, .59f, -.15f),
+                    WriteShot(root, s, name, stageOrigin + new Vector3(0f, .59f, -.15f),
                         new Vector3(-1f, .13f, .20f), 1.55f);
                     return;
                 }
                 WriteActiveLamps(root, s, Array.IndexOf(ActiveViewNames, name));
                 return;
             }
+            if (nativeRoad) view = RoadViews[view];
             switch (view)
             {
                 case 0: WriteShot(root, s, "front", b.center, new Vector3(-1, .56f, 1.55f), size * 1.5f); return;
@@ -764,14 +876,16 @@ namespace Aaris.MapReview.Editor
         }
         static void WriteHero(GameObject root, Subject s, Bounds b)
         {
-            Need(s.id != "Bike" && (scalePlayer == null || !scalePlayer.gameObject.activeInHierarchy),
-                "Hero capture requires one car without the player reference");
+            Need(scalePlayer == null || !scalePlayer.gameObject.activeInHierarchy,
+                "Hero capture requires the vehicle without the player reference");
             float previousFieldOfView = camera.fieldOfView;
             bool previousOrthographic = camera.orthographic;
             try
             {
                 camera.orthographic = false; camera.fieldOfView = 32f;
-                Vector3 target = b.center, azimuth = new Vector3(-1f, 0f, 1.55f).normalized;
+                bool motorcycle = s.id == "Bike";
+                Vector3 target = b.center;
+                Vector3 azimuth = (motorcycle ? new Vector3(-1.40f, 0f, 1.25f) : new Vector3(-1f, 0f, 1.55f)).normalized;
                 Vector3 eye = default;
                 float distance = Mathf.Max(b.size.x, b.size.z);
                 bool framed = false;
@@ -779,7 +893,7 @@ namespace Aaris.MapReview.Editor
                 // corners inside 8% horizontal / 10% vertical image margins.
                 for (int attempt = 0; attempt < 24 && !framed; attempt++)
                 {
-                    eye = target + azimuth * distance; eye.y = 1.10f;
+                    eye = target + azimuth * distance; eye.y = stageOrigin.y + (motorcycle ? .95f : 1.10f);
                     camera.transform.position = eye; camera.transform.LookAt(target);
                     framed = true;
                     for (int corner = 0; corner < 8; corner++)
@@ -792,7 +906,7 @@ namespace Aaris.MapReview.Editor
                     }
                     if (!framed) distance *= 1.06f;
                 }
-                Need(framed, "Could not frame the complete hero car: " + s.id);
+                Need(framed, "Could not frame the complete hero vehicle: " + s.id);
                 Vector3 offset = eye - target;
                 WriteShot(root, s, "hero", target, offset, offset.magnitude);
             }
@@ -848,10 +962,10 @@ namespace Aaris.MapReview.Editor
         static void WritePlayerScale(GameObject root, Subject s, Bounds b)
         {
             float playerZ = b.max.z + .63f;
-            scalePlayer.transform.position = scalePlayerAnchor + new Vector3(b.center.x, 0f, playerZ);
+            scalePlayer.transform.position = scalePlayerAnchor + new Vector3(b.center.x, stageOrigin.y, playerZ);
             scalePlayer.gameObject.SetActive(true);
-            float height = Mathf.Max(evidence.playerHeightMetres, b.max.y);
-            var aim = new Vector3(b.center.x, height * .50f, (b.min.z + playerZ + .39f) * .50f);
+            float height = Mathf.Max(evidence.playerHeightMetres, b.max.y - stageOrigin.y);
+            var aim = new Vector3(b.center.x, stageOrigin.y + height * .50f, (b.min.z + playerZ + .39f) * .50f);
             camera.orthographic = true;
             camera.orthographicSize = Mathf.Max(height * .58f, (playerZ + .39f - b.min.z) * .58f / camera.aspect);
             try { WriteShot(root, s, "player-scale", aim, new Vector3(-1f, .14f, 0f), 9f); }
@@ -1038,8 +1152,22 @@ namespace Aaris.MapReview.Editor
             }
             return state;
         }
+        static void PrepareCaptureRenderer()
+        {
+            var active = camera.GetUniversalAdditionalCameraData().scriptableRenderer as UniversalRenderer;
+            Need(active != null, "A Universal forward renderer is required");
+            if (!ReferenceEquals(active, studioRenderer))
+            {
+                // Asset import and scene loading can recreate the renderer between Editor updates.
+                if (studioRenderer != null) studioRenderer.depthPrimingMode = previousDepthPriming;
+                studioRenderer = active;
+                previousDepthPriming = active.depthPrimingMode;
+            }
+            active.depthPrimingMode = DepthPrimingMode.Disabled;
+        }
         static void RenderStudio(RenderTexture destination)
         {
+            PrepareCaptureRenderer();
             // URP's synchronous off-loop request completes before CPU readback.
             // Keep the same camera, render target, lighting and production materials.
             var request = new UniversalRenderPipeline.SingleCameraRequest { destination = destination };
@@ -1049,7 +1177,7 @@ namespace Aaris.MapReview.Editor
         static void WriteShot(GameObject root, Subject s, string view, Vector3 target, Vector3 direction, float distance, bool low = false)
         {
             camera.transform.position = target + direction.normalized * distance;
-            if (low) camera.transform.position = new Vector3(camera.transform.position.x, .16f, camera.transform.position.z);
+            if (low) camera.transform.position = new Vector3(camera.transform.position.x, stageOrigin.y + .16f, camera.transform.position.z);
             camera.transform.LookAt(target); var shot = new Shot { view = view, file = s.id.ToLowerInvariant() + "_" + view + ".png", eye = camera.transform.position, target = target,
                 fieldOfView = camera.fieldOfView,
                 forcedActiveLensLayout = diagnosticMaterial != null, forcedLampMaterial = diagnosticMaterial, forcedLampSurface = diagnosticSurface };
@@ -1066,6 +1194,7 @@ namespace Aaris.MapReview.Editor
             try
             {
                 camera.targetTexture = rt;
+                PrepareCaptureRenderer();
                 if (stagedContacts != null) camera.cullingMask = previousCullingMask | (1 << EditorContactPreview.Layer);
                 shot.capture = InspectCaptureState(root);
                 Debug.Log("AARIS_FLEET_CAPTURE_STATE " + s.id + "/" + view + " " + JsonUtility.ToJson(shot.capture));
@@ -1080,7 +1209,10 @@ namespace Aaris.MapReview.Editor
                 ReportProgress("readback-background");
                 output.ReadPixels(new Rect(0, 0, Width, Height), 0, 0); output.Apply(); Color32[] background = output.GetPixels32();
                 for (int i = 0; i < renderers.Length; i++) renderers[i].forceRenderingOff = wasForcedOff[i];
-                ReportProgress("render-subject-warmup"); RenderStudio(rt);
+                if (!nativeRoad)
+                {
+                    ReportProgress("render-subject-warmup"); RenderStudio(rt);
+                }
                 if (contactProof)
                 {
                     Need(shot.contact.submittedInstances == 5 && shot.contact.probes == 1 && shot.contact.validReceiver &&
@@ -1197,7 +1329,8 @@ namespace Aaris.MapReview.Editor
                 if (phase == Phase.Build)
                 {
                     if (subjectIndex == ExpectedSubjects) { Finish(); return; }
-                    currentSubject = new Subject { id = SubjectIds[subjectIndex], paintVariant = PaintVariants[subjectIndex] };
+                    int index = FleetIndex(subjectIndex);
+                    currentSubject = new Subject { id = SubjectIds[index], paintVariant = PaintVariants[index] };
                     evidence.subjects.Add(currentSubject); viewIndex = 0;
                     currentSubject.pointId = PaintPoint(currentSubject.id, currentSubject.paintVariant);
                     ReportProgress("build-subject", true); Save();
@@ -1262,9 +1395,14 @@ namespace Aaris.MapReview.Editor
             Attempt(() => DisposeFactory(world), "Car factory cleanup");
             Attempt(DestroyPlayerScaleReference, "Production player reference cleanup");
             Attempt(() => { if (camera != null) Object.DestroyImmediate(camera.gameObject); }, "Camera cleanup");
-            Attempt(() => { if (floor != null) Object.DestroyImmediate(floor); }, "Floor cleanup");
-            Attempt(() => { if (floorMaterial != null) Object.DestroyImmediate(floorMaterial); }, "Floor material cleanup");
-            Attempt(() => { if (RenderSettings.sun != null) Object.DestroyImmediate(RenderSettings.sun.gameObject); }, "Sun cleanup");
+            Attempt(() => { if (stagedRoadCollider != null) Object.DestroyImmediate(stagedRoadCollider); }, "Road receiver cleanup");
+            Attempt(RestoreScenery, "Island scenery restore");
+            if (!nativeRoad)
+            {
+                Attempt(() => { if (floor != null) Object.DestroyImmediate(floor); }, "Floor cleanup");
+                Attempt(() => { if (floorMaterial != null) Object.DestroyImmediate(floorMaterial); }, "Floor material cleanup");
+                Attempt(() => { if (RenderSettings.sun != null) Object.DestroyImmediate(RenderSettings.sun.gameObject); }, "Sun cleanup");
+            }
             Attempt(() =>
             {
                 ShaderUtil.allowAsyncCompilation = saved.asyncCompilation; Physics.simulationMode = saved.simulation;
@@ -1342,7 +1480,12 @@ namespace Aaris.MapReview.Editor
             carsOnly = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_CARS_ONLY") == "1";
             heroViews = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_HERO") == "1";
             manualContacts = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_MANUAL_CONTACTS") == "1";
-            Need(!manualContacts || carsOnly, "Manual production contact staging is explicitly cars-only");
+            nativeRoad = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_NATIVE_ROAD") == "1";
+            heroPair = Environment.GetEnvironmentVariable("AARIS_FLEET_QA_NATIVE_HERO_PAIR") == "1";
+            Need(!heroPair || (nativeRoad && !carsOnly && !manualContacts && !activeLampLayout && !scaleViews),
+                "The native hero pair requires the island scene and no other capture variants");
+            stageOrigin = Vector3.zero;
+            Need(!manualContacts || (carsOnly && !nativeRoad), "Manual production contact staging requires the cars-only studio");
             evidence.manualEditorContactStaging = manualContacts;
             evidence.productionContactRegistrationCaptured = false;
             if (manualContacts) evidence.scope += " Existing production contact renderer/material/BindVehicle footprint manually staged in Editor; Play registration and runtime frame scheduling are not measured. Wheel views include a layer-isolated native pixel control.";
@@ -1351,10 +1494,11 @@ namespace Aaris.MapReview.Editor
             evidence.carsOnly = carsOnly;
             evidence.heroViews = heroViews;
             evidence.expectedSubjects = ExpectedSubjects; evidence.expectedImages = ExpectedImages;
-            evidence.scope += carsOnly ? " Cars-only capture: Hatchback, SUV, GT and Utility; Bike is excluded." :
+            evidence.scope += heroPair ? " Two hero views in the full island scene, one for GT and one for Bike." :
+                carsOnly ? " Cars-only capture: Hatchback, SUV, GT and Utility; Bike is excluded." :
                 " Default fleet capture includes Hatchback, SUV, GT, Utility and Bike.";
             if (scaleViews) evidence.scope += " Scale views use the production player model in its authored pose at the game's configured standing height.";
-            if (heroViews) evidence.scope += " Extra car hero views use a 1.10m camera height and 32-degree vertical field of view with full-car framing margins; production assets and fixed studio lighting are unchanged.";
+            if (heroViews) evidence.scope += " Extra car hero views use a 1.10m camera height and 32-degree vertical field of view with full-car framing margins; production assets and stage lighting are unchanged.";
             if (activeLampLayout) evidence.scope += " Extra car views show forced active lens layout, not driving physics: production headlampOn/brakeLamp materials and reverse-lens renderer, restored after each view.";
             evidence.qualityAntiAliasingBefore = saved.antiAliasing; evidence.qualityLODCrossFadeBefore = saved.lodCrossFade;
             subjectIndex = 0; viewIndex = 0; phase = Phase.Build; running = true;
@@ -1362,6 +1506,7 @@ namespace Aaris.MapReview.Editor
             try
             {
                 ReportProgress("studio-setup", true); Save();
+                if (nativeRoad) SetupNativeRoad();
                 ShaderUtil.allowAsyncCompilation = false; Physics.simulationMode = SimulationMode.Script; SetupStudio();
                 if (scaleViews) BuildPlayerScaleReference();
                 evidence.qualityAntiAliasingInitialized = QualitySettings.antiAliasing;
