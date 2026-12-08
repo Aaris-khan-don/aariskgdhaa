@@ -518,14 +518,25 @@ namespace Aaris.MapReview.Editor
             SetSupplyArrivalCompetition(false);
             var receiver = supplyRival.GetComponent<AarisOfflineHealth>();
             receiver.RestoreHealth(receiver.MaximumHealth);
-            Vector3 point = supply.LandingPosition + Vector3.right * 6f;
-            object[] ground = { point.x, point.z, 0f, 0f };
-            Require((bool)Call(director, "TryGetGround", ground), "RIVAL_ARRIVAL_FIXTURE_HAS_NO_TERRAIN");
-            point.y = (float)ground[2] + .08f;
+            Vector3 sector = Vector3.zero, point = default;
+            // The live crate can land beside a coast or steep slope. Use a
+            // grounded approach while retaining both fixture distances.
+            for (int bearing = 0; bearing < 8; bearing++)
+            {
+                Vector3 direction = Quaternion.AngleAxis(45f * bearing, Vector3.up) * Vector3.right;
+                point = supply.LandingPosition + direction * 6f;
+                object[] ground = { point.x, point.z, 0f, 0f };
+                if (!(bool)Call(director, "TryGetGround", ground)) continue;
+                point.y = (float)ground[2] + .08f;
+                if (!(bool)Call(director, "SpawnClear", point)) continue;
+                sector = direction;
+                break;
+            }
+            Require(sector != Vector3.zero, "RIVAL_ARRIVAL_FIXTURE_HAS_NO_GROUNDED_APPROACH");
             var body = supplyRival.GetComponent<CharacterController>();
             bool wasEnabled = body != null && body.enabled;
             if (body != null) body.enabled = false;
-            supplyRival.transform.SetPositionAndRotation(point, Quaternion.LookRotation(Vector3.left));
+            supplyRival.transform.SetPositionAndRotation(point, Quaternion.LookRotation(-sector));
             if (body != null) body.enabled = wasEnabled;
             Set(supplyRival, "horizontalVelocity", Vector3.zero);
             Set(supplyRival, "verticalSpeed", 0f);
@@ -548,7 +559,7 @@ namespace Aaris.MapReview.Editor
             // Start six metres from cargo, eight metres from the assigned
             // fourteen-metre cover sector: the production resolver must latch
             // the final approach and retain it on every subsequent turn.
-            waypoints[supplyRivalSlot] = supply.LandingPosition + Vector3.right * 14f;
+            waypoints[supplyRivalSlot] = supply.LandingPosition + sector * 14f;
             until[supplyRivalSlot] = Time.time + 25f;
             object loot = Read(supply, "loot");
             int id = (int)Call(loot, "SpawnSupply", supply.LandingPosition, inventory.Current.Spec, (uint)0x51554133);
