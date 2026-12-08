@@ -2,9 +2,9 @@
 
 ## Current task
 
-Tactical match upgrade is in validation on [PR #158](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/158). Canonical base is `49b12e40fcc3552e54931fadf00651c0f0b7f52c`. The published head `3db93903933c5c0c7d6ffa513f05995bd51d45a6` and the clean Codespace candidate `e9235e5d22653021056ce59e3f5e4ad098df1d0d` share tree `80d915faeba8b0c6a751f75e9085912600859a79`.
+Tactical match upgrade is in validation on [PR #158](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/158). Published head `390f26a32b304939e0276ef8412de9f4c6a173f0` shares tree `88b6c0cbb9b81797679f36e74c90914f68e339a3` with the clean Codespace candidate `0742d9fc18f7e63fa02cdf92572126a452ebd93e`.
 
-Twelve focused source suites and the HUD safe-area checks passed. A fresh Unity 6000.3.26f1 headless baseline completed three matches and two restarts. Candidate Play Mode and presentation checks, Android shader verification, PR CI, merge and Codespace synchronization are pending. The default Editor has Linux support. The exact-version Android module is being prepared for Editor-only shader verification.
+The production sources passed 288 native headless checks in Unity 6000.3.26f1, with 100 rivals and two production restarts. All eight smoke shader binaries compiled on GLES3x and Vulkan without shader warnings or errors. Later commits adjust the rendered test harness and its evidence checks. The current head is running exact-source native acceptance and GitHub CI. Merge and clean checkout synchronization remain pending.
 
 ## Previous task
 
