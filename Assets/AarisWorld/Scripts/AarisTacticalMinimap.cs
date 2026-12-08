@@ -23,7 +23,13 @@ namespace Aaris.MapReview
         internal bool HasTerrain => terrainMap != null;
         public override Texture mainTexture => terrainMap != null ? terrainMap : Texture2D.whiteTexture;
 
-        private IEnumerator Start()
+        protected override void Start()
+        {
+            base.Start();
+            StartCoroutine(BuildTerrain());
+        }
+
+        private IEnumerator BuildTerrain()
         {
             // Reuse the saved terrain height fields. No render texture,
             // overhead camera, extra world draw or scene polling is needed.

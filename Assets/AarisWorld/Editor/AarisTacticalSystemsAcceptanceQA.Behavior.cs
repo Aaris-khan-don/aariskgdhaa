@@ -19,6 +19,8 @@ namespace Aaris.MapReview.Editor
     public static partial class AarisTacticalSystemsAcceptanceQA
     {
         private const int SyntheticSoundSource = -2000000000;
+        private static readonly float[] rivalAttackDeadlines = new float[100];
+        private static readonly float[] rivalSupplyDeadlines = new float[100];
         private static void GroundFeatures()
         {
             if (Time.time - phaseStarted < .35f || !AarisTacticalAwareness.IsVisible) return;
@@ -503,6 +505,12 @@ namespace Aaris.MapReview.Editor
                 supplyRival = candidate; supplyRivalSlot = i; break;
             }
             Require(supplyRival != null, "NO_ASSIGNED_RIVAL_FOR_SUPPLY_ARRIVAL");
+            // The earlier test ran all 100 rivals normally around the real
+            // event. Isolate the chosen actor's final pickup here so another
+            // rival cannot kill the subject or consume its crate at random.
+            SetSupplyArrivalCompetition(false);
+            var receiver = supplyRival.GetComponent<AarisOfflineHealth>();
+            receiver.RestoreHealth(receiver.MaximumHealth);
             Vector3 point = supply.LandingPosition + Vector3.right * 6f;
             object[] ground = { point.x, point.z, 0f, 0f };
             Require((bool)Call(director, "TryGetGround", ground), "RIVAL_ARRIVAL_FIXTURE_HAS_NO_TERRAIN");
@@ -557,10 +565,11 @@ namespace Aaris.MapReview.Editor
 
         private static void RivalSupplyArrival()
         {
-            Require(supplyRival != null && !supplyRival.GetComponent<AarisOfflineHealth>().IsDead,
-                "SUPPLY_ARRIVAL_RIVAL_DIED");
+            var receiver = supplyRival != null ? supplyRival.GetComponent<AarisOfflineHealth>() : null;
+            Require(receiver != null && !receiver.IsDead,
+                "SUPPLY_ARRIVAL_RIVAL_DIED: " + (receiver != null && receiver.KillingAttacker != null
+                    ? receiver.KillingAttacker.name : "no attacker"));
             supplyRivalFrames++;
-            var receiver = supplyRival.GetComponent<AarisOfflineHealth>();
             var weapon = Read(supplyRival, "carriedGun") as AarisWeaponSpec;
             bool collected = receiver.HelmetDurability >= 120f && receiver.VestDurability >= 150f &&
                 weapon != null && weapon.id == inventory.Current.Spec.id &&
@@ -576,9 +585,27 @@ namespace Aaris.MapReview.Editor
                 "arrival frames=" + supplyRivalFrames);
             Check((int)Read(supplyRival, "carriedMagazine") > 0 && (int)Read(supplyRival, "carriedReserve") > 0,
                 "Ordinary rival update consumes supply gun, ammunition, armor and medkits");
+            SetSupplyArrivalCompetition(true);
             Set(supplyRival, "nextThink", Time.time);
             BuildMovementFixture();
             phase = 11;
+        }
+
+        private static void SetSupplyArrivalCompetition(bool restore)
+        {
+            float heldUntil = Time.time + 20f;
+            for (int i = 0; i < rivals.Length; i++)
+            {
+                var actor = rivals.GetValue(i) as Component;
+                if (actor == null || actor == supplyRival) continue;
+                if (!restore)
+                {
+                    rivalAttackDeadlines[i] = (float)Read(actor, "nextAttack");
+                    rivalSupplyDeadlines[i] = (float)Read(actor, "nextSupplyLootAt");
+                }
+                Set(actor, "nextAttack", restore ? rivalAttackDeadlines[i] : heldUntil);
+                Set(actor, "nextSupplyLootAt", restore ? rivalSupplyDeadlines[i] : heldUntil);
+            }
         }
 
         private static void BuildMovementFixture()
