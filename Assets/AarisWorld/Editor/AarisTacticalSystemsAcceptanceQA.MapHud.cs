@@ -293,7 +293,9 @@ namespace Aaris.MapReview.Editor
                     if (Math.Abs(pixel.r - corner.r) + Math.Abs(pixel.g - corner.g) +
                         Math.Abs(pixel.b - corner.b) > 35) details++;
                 }
-                Check(cyan < pixels.Length / 10 && details > pixels.Length / 100,
+                bool showsCar = Path.GetFileName(path) == "mobile-hud-drive.png";
+                int maximumCyan = pixels.Length / (showsCar ? 100 : 10);
+                Check(cyan < maximumCyan && details > pixels.Length / 100,
                     "Rendered HUD PNG contains visible UI without the Editor shader placeholder", Path.GetFileName(path));
             }
             finally { Object.DestroyImmediate(image); }

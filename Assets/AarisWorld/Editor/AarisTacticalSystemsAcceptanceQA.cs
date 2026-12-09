@@ -733,7 +733,7 @@ namespace Aaris.MapReview.Editor
             screenshotCaptureIssuedFrame = -1;
             screenshotCaptureIssuedAt = 0f;
             screenshotCaptureUtc = null;
-            if (name.StartsWith("map-hud-", StringComparison.Ordinal)) return;
+            if (IsMapHudCapture(pendingScreenshot)) return;
             if (TrySchedulePresentationFrameCapture(name)) return;
             Canvas.ForceUpdateCanvases();
             MarkScreenshotCaptureIssued();
