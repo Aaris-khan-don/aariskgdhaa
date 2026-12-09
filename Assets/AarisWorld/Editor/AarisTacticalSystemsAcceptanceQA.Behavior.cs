@@ -834,8 +834,8 @@ namespace Aaris.MapReview.Editor
             }
             Canvas.ForceUpdateCanvases();
             Rect compass = ScreenBounds((RectTransform)Read(awareness, "compassRoot"));
-            Rect medkit = ScreenBounds((RectTransform)((Text)Read(tactical, "medicalText")).transform.parent);
-            Rect armor = ScreenBounds((RectTransform)((Text)Read(tactical, "helmetText")).transform.parent);
+            Rect medkit = ScreenBounds(((Image)Read(tactical, "medicalBacking")).rectTransform);
+            Rect armor = ScreenBounds((RectTransform)((RectTransform)Read(tactical, "safe")).Find("Protection"));
             // Eight actual display pixels of separation at this native
             // rendered resolution; screenshots also retain the full layout.
             compass.xMin -= 8f; compass.xMax += 8f;

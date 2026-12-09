@@ -113,14 +113,27 @@ namespace Aaris.MapReview.Editor
             return true;
         }
 
+        private static bool addedPresentationLoot;
+
         private static bool ReadyForPresentationFrameInput()
         {
             if (presentationFrameName != "tactical-sound-and-damage-hud") return true;
             if (!(bool)Read(Read(awareness, "minimap"), "HasTerrain")) return false;
             var weaponHud = Object.FindFirstObjectByType<AarisWeaponHUD>();
             if (weaponHud == null) return false;
-            var hint = Read(weaponHud, "nearbyGunHint") as Text;
-            if (hint == null || !hint.enabled || !hint.gameObject.activeInHierarchy || string.IsNullOrEmpty(hint.text)) return false;
+            var prompt = (Button)Read(weaponHud, "pickupButton");
+            if (!prompt.isActiveAndEnabled)
+            {
+                if (!addedPresentationLoot && inventory.HasGun)
+                {
+                    if (!inventory.HasStowedGun &&
+                        !(bool)Call(inventory, "TryAutoPickup", inventory.Current.CaptureState())) return false;
+                    mobileLoot = Object.FindFirstObjectByType<AarisWeaponLootWorld>();
+                    PlaceHudLoot("Pistol");
+                    addedPresentationLoot = true;
+                }
+                return false;
+            }
             var population = (Array)Read(director, "rivals");
             int alive = 0;
             for (int i = 0; i < population.Length; i++)
@@ -730,25 +743,21 @@ namespace Aaris.MapReview.Editor
             var weaponHud = Object.FindFirstObjectByType<AarisWeaponHUD>();
             var battleHud = Object.FindFirstObjectByType<AarisBattleHUD>();
             Require(weaponHud != null && battleHud != null, "NATIVE_CONTROL_HUDS_MISSING");
-            var hint = (Text)Read(weaponHud, "nearbyGunHint");
+            var prompt = (Button)Read(weaponHud, "pickupButton");
+            var preview = (Image)Read(weaponHud, "lootPreview");
             var status = (Text)Read(director, "status");
-            presentationHudRectangles.nearbyHint = hint.text;
+            presentationHudRectangles.nearbyHint = prompt.name;
             presentationHudRectangles.status = status.text;
-            if (!hint.enabled || !hint.gameObject.activeInHierarchy || string.IsNullOrEmpty(hint.text))
-                presentationHudRectangles.failures.Add("Actual nearby discovery hint was not populated");
+            if (!prompt.isActiveAndEnabled || !preview.enabled || preview.sprite == null)
+                presentationHudRectangles.failures.Add("The actual contextual loot pictogram was not visible");
             if (!status.enabled || !status.gameObject.activeInHierarchy || string.IsNullOrEmpty(status.text) || status.text.Contains("\n"))
                 presentationHudRectangles.failures.Add("Actual alive/zone status was not a visible single line");
-            Rect hintRect = RecordHudRect("Nearby discovery hint", hint.rectTransform);
             Rect statusRect = RecordHudRect("Alive and zone status", status.rectTransform);
-            var compass = (RectTransform)Read(awareness, "compassRoot");
-            VerifySeparated("Nearby discovery hint overlaps compass", hintRect, RecordHudRect("Compass", compass));
-            foreach (var label in compass.GetComponentsInChildren<Text>(false))
-                VerifySeparated("Nearby discovery hint overlaps compass label " + label.name, hintRect,
-                    RecordHudRect("Compass label " + label.name, label.rectTransform));
 
             var protectedRects = new List<HudRectangle>();
             foreach (var control in (List<RectTransform>)Read(weaponHud, "hitRects"))
             {
+                if (!control.gameObject.activeInHierarchy) continue;
                 Rect rectangle = RecordHudRect("Weapon " + control.name, control);
                 protectedRects.Add(new HudRectangle { name = "weapon " + control.name, pixels = rectangle });
                 VerifySeparated("Alive/zone status overlaps " + control.name, statusRect, rectangle);
@@ -763,12 +772,14 @@ namespace Aaris.MapReview.Editor
                 }
             Rect stick = RecordHudRect("Movement joystick", (RectTransform)Read(battleHud, "moveRing"));
             protectedRects.Add(new HudRectangle { name = "movement joystick", pixels = stick });
-            foreach (string field in new[] { "medicalText", "helmetText", "wallLabel", "grenadeLabel" })
+            foreach (string field in new[] { "medicalBacking", "wallBacking", "grenadeBacking" })
             {
-                var label = (Text)Read(tactical, field);
-                Rect rectangle = RecordHudRect(field, (RectTransform)label.transform.parent);
+                var image = (Image)Read(tactical, field);
+                Rect rectangle = RecordHudRect(field, image.rectTransform);
                 protectedRects.Add(new HudRectangle { name = field, pixels = rectangle });
             }
+            var protection = (RectTransform)((RectTransform)Read(tactical, "safe")).Find("Protection");
+            protectedRects.Add(new HudRectangle { name = "protection", pixels = RecordHudRect("Protection", protection) });
             bool foundHp = false;
             var feedback = motor.GetComponent<AarisCombatFeedbackHUD>();
             Require(feedback != null, "NATIVE_HP_FEEDBACK_MISSING_AT_CAPTURE");
@@ -791,13 +802,12 @@ namespace Aaris.MapReview.Editor
                     VerifySeparated("Elimination row " + i + " overlaps " + obstacle.name, row, obstacle.pixels);
                 protectedRects.Add(new HudRectangle { name = "elimination feed row " + i, pixels = row });
             }
-            protectedRects.Add(new HudRectangle { name = "nearby discovery hint", pixels = hintRect });
             protectedRects.Add(new HudRectangle { name = "alive/zone status", pixels = statusRect });
             InspectCompassCaptureGeometry(protectedRects);
             InspectBadgeAndSoundCueGeometry(protectedRects);
-            if (presentationHudRectangles.weaponControlCount != 6 || presentationHudRectangles.battleControlCount != 5 ||
+            if (presentationHudRectangles.weaponControlCount != 7 || presentationHudRectangles.battleControlCount != 6 ||
                 presentationHudRectangles.visibleFeedRows != 3)
-                presentationHudRectangles.failures.Add("Expected six weapon controls, five battle controls and three actual visible elimination rows");
+                presentationHudRectangles.failures.Add("Expected seven weapon controls, six battle controls and three actual visible elimination rows");
             presentationHudRectangles.passed = presentationHudRectangles.failures.Count == 0;
             File.WriteAllText(Path.Combine(folder, "presentation-hud-rectangles.json"), JsonUtility.ToJson(presentationHudRectangles, true));
         }
