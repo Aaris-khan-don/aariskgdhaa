@@ -2,11 +2,11 @@
 
 ## Current task
 
-The owner requested a fresh full-game Aaris discovery audit in the existing Codespace. [PR #161](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/161) is open at `79d935077001c2246109dd958d17da7bbe057551`. The source was re-read at canonical base `099076287d52afc9b35b01b23f9b8cadf1f4ec47`. Cloudflare completed the direct workspace probe. The audit uses source exports under `/tmp`.
+The full-game Aaris audit is complete for the validated source scope in [PR #161](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/161). GitHub `main`, Codespace `main` and its `origin/main` resolve to `6faabb0ce679938d39dfc5ac8ee6b72d89ee76d1`. The verified Git tree is `ae437c4829d40a116f1b8bf18335392de52dd2bb`. The existing checkout is clean and the 7,577 unchanged source files and all 17 Git hooks matched their baseline hashes.
 
-- Fixed cancellation of grenade input, safe-zone classification and damage during rival retries, terrain sampling for the zone line, and the boarding HUD. Unity headless passed 293 cases for the grenade and zone candidate, with 100 logical rivals and two Play Again transitions. The updated boarding HUD appeared in real isolated GameView captures.
-- The full Python validation suite passed 1,276 cases. A standalone C# fixture repair passed and the applicable PR CI jobs are green at the revision above. Unity compiled the supply, mobile overlay and combat shaders on GLES3x and Vulkan.
-- Complete the remaining native graphics, integrity and vehicle shader checks. Then publish the Hindi audit, merge the checked PR and verify Codespace main and the original source and hook hashes. Handset performance remains a separate measurement.
+- Fixed grenade cancellation, safe-zone damage and terrain alignment, and the flight telemetry and stick. Unity 6000.3.26f1 passed 293 headless Play Mode checks across three matches and two Play Again transitions. The separate 20:9 isolated presentation run passed 115 checks with 12 native GameView captures.
+- Passed 1,276 Python tests, 18 standalone C# runners, seven applicable PR workflows, and ten applicable main push workflows. Unity compiled 112 Android shader variants across GLES3x and Vulkan. The APK workflow was skipped.
+- Pending evidence includes continuous full-world rendering, the supplemental offscreen supply-smoke and landed pose captures, and physical Snapdragon 680 / Adreno 610 performance and touch checks. Preserve those limits in later reporting. [Hindi audit](https://github.com/sundamunda299-rok/Unity-Game-Aris/blob/6faabb0ce679938d39dfc5ac8ee6b72d89ee76d1/Docs/QA/2026-12-09-full-game-discovery-audit-hi.md)
 
 ## Previous map and HUD audit
 
