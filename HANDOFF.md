@@ -1,12 +1,13 @@
 # Unity-Game-Aris handoff
 
-## 9 December self-healing audit in progress
+## Completed 9 December self-healing audit
 
-[PR #166](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/166) is open at `0b7b4b6ae124230a38ed1b7138f7fdda5d3a8698` against `982a786e3c2b35a3a1586a8e10712e3c70e6349a`. Unity source and assets match native candidate `92b55a81e6dffd47d57846408ef91c1cd721e2d7`. The later commits update validators.
+[PR #166](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/166) merged at `2e1932f2530205e1700f409297c667712d063eeb`. GitHub main, the existing Codespace main, and its origin/main matched the exact merged tree. Git status was clean at both checkpoints. SHA-256 matched for 7,582 files and all 17 existing hooks. The manifest digest was `2c2ae361c57c03f6c62e551cd044928a6202b8a4af6c6e57e9e6f7053774ccd8`.
 
-- Reproduced a loot-card tap taking a different weapon after a fresh scan. The same native assertion passes with the fix. The rendered HUD run passed 142 assertions. Headless simulation passed 294 assertions across three matches and two restarts.
-- The PR workflows for gameplay, weapons, loot streaming, offline assets, and map exploration passed. The optional workflow requiring a separate native runner was skipped. Android smoke shader compilation passed on GLES3x and Vulkan and the HUD shader and remaining Editor checks are running.
-- The existing Codespace checkout is clean at the original main revision. Recorded hashes for the files outside the PR and the existing Git hooks before the eventual fast-forward.
+- Fixed a loot-card tap that could swap a different nearby gun after the card was drawn. The native check reproduced the issue before the fix and passed afterward. Repaired stale verifier assumptions, isolated the old demo prefab script links, and corrected LFS attributes for 11 existing blobs.
+- Unity 6000.3.26f1 passed 294 headless and 142 rendered HUD assertions across three matches and two restarts in each suite, 96 core Play Mode assertions, 28 player-action assertions and 16 vehicle assertions. Unity loaded 15 scenes and 138 prefabs with zero missing scripts or unresolved serialized object references.
+- The smoke, HUD overlay and combat shader gates compiled 32 Android programs across GLES3x and Vulkan. The five applicable PR workflows passed before merge. The synced checkout passed Git LFS pointer verification.
+- Full-terrain visuals and sustained Snapdragon 680 performance remain for device verification. The Play Mode HUD captures used isolated rendering after the full-scene software render stalled.
 
 ## Completed mobile HUD task
 
