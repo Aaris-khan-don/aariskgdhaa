@@ -1,4 +1,4 @@
-name: Aaris Android 13 APK install
+name: Aaris Android ARM APK install diagnosis
 on:
   pull_request:
     paths:
@@ -10,8 +10,17 @@ jobs:
     if: github.repository_id == '1476186335' && github.event.pull_request.head.repo.id == 1476186335
     runs-on: ubuntu-24.04
     timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 33
+            flavor: google_apis_playstore
+          - api: 35
+            flavor: google_apis
     env:
-      SDK_IMAGE: system-images;android-33;google_apis;x86_64
+      EXPECTED_API: ${{ matrix.api }}
+      SDK_IMAGE: system-images;android-${{ matrix.api }};${{ matrix.flavor }};x86_64
       APK_URL: https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-48298823644-1/AarisGame.apk
       APK_SHA256: 1fe0213f0e3b40522680dd87f97d8b4396e9ca96d5d69f04185a6683ab5cc1b6
       EXPECTED_PACKAGE: com.aaris.game
@@ -27,7 +36,7 @@ jobs:
           previous="$RUNNER_TEMP/PreviousAarisGame.apk"
           curl --fail --location --silent --show-error --retry 3 --max-time 240 "$OLD_APK_URL" --output "$previous"
           printf '%s  %s\n' "$OLD_APK_SHA256" "$previous" | sha256sum --check
-      - name: Boot Android 13 and install the APK through Package Manager
+      - name: Boot Android ARM-compatible and install the APK through Package Manager
         run: |
           set -euo pipefail
           sdk="$RUNNER_TEMP/aaris-sdk"
@@ -78,9 +87,13 @@ jobs:
             tail -n 45 "$RUNNER_TEMP/emulator.log"
             exit 23
           fi
-          test "$("$adb" -s "$device" shell getprop ro.build.version.sdk | tr -d '\r')" = 33
-          printf 'Android 13 ABIs: '
-          "$adb" -s "$device" shell getprop ro.product.cpu.abilist
+          test "$("$adb" -s "$device" shell getprop ro.build.version.sdk | tr -d '\r')" = "$EXPECTED_API"
+          abis="$("$adb" -s "$device" shell getprop ro.product.cpu.abilist | tr -d '\r')"
+          printf 'Android API %s ABIs: %s\n' "$EXPECTED_API" "$abis"
+          if [[ ",$abis," != *,arm64-v8a,* && ",$abis," != *,armeabi-v7a,* ]]; then
+            echo ANDROID_TEST_IMAGE_HAS_NO_ARM_ABI
+            exit 26
+          fi
           "$adb" -s "$device" shell df -h /data
           "$adb" -s "$device" logcat -c
           if ! timeout 300 "$adb" -s "$device" install --no-streaming "$RUNNER_TEMP/AarisGame.apk"; then
