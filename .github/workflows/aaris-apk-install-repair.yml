@@ -1,0 +1,179 @@
+name: Aaris APK install repair
+run-name: Aaris install repair #${{ github.event.issue.number || github.run_number }}
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/aaris-apk-install-repair.yml'
+      - 'Tools/Codespaces/android_install_repair.sh'
+      - 'Tools/Codespaces/android_install_smoke.sh'
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+jobs:
+  source-check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          persist-credentials: false
+      - run: |
+          bash -n Tools/Codespaces/android_install_repair.sh
+          bash -n Tools/Codespaces/android_install_smoke.sh
+  install-repair:
+    if: >-
+      github.event_name == 'issues' &&
+      github.repository_id == '1476186335' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '362433507' &&
+      github.event.sender.id == 362433507 &&
+      github.event.issue.user.id == 362433507 &&
+      github.event.issue.title == 'AARIS APK INSTALL REPAIR'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    concurrency:
+      group: aaris-codespace-control
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      issues: write
+    env:
+      SOURCE_RUN: 48298823644-1
+      SOURCE_SHA: 39c2edfd8305c797af03496c7cde1d0ec81ac9b5
+      SOURCE_APK_SHA256: 1fe0213f0e3b40522680dd87f97d8b4396e9ca96d5d69f04185a6683ab5cc1b6
+      ORIGINAL_APK_URL: https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-48298823644-1/AarisGame.apk
+      PREVIOUS_APK_URL: https://github.com/sundamunda289-art/Unity-Game-Aris/releases/download/apk-test-44987106691/AarisGame.apk
+      PREVIOUS_APK_SHA256: 0f32300b3822707bd3e097e7245c53296f4f43a3c3007e185521393698f40a1c
+      SMOKE_API: '35'
+      SMOKE_IMAGE: google_apis
+    steps:
+      - name: Checkout the reviewed repair script
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          lfs: false
+          persist-credentials: false
+      - name: Resolve the owner-approved Codespace
+        env:
+          GH_TOKEN: ${{ secrets.CODESPACE_PAT }}
+          BROKER_URL: ${{ vars.AARIS_BROKER_URL }}
+        run: |
+          set -euo pipefail
+          PYTHONPATH=Tools/Codespaces python3 - <<'PY'
+          import json
+          import os
+          from power_control import APIError, GitHub, Refusal, SELECTOR_RE, digest, resolve
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+              request = SELECTOR_RE.fullmatch((json.load(event)["issue"].get("body") or "").strip())
+          broker = os.environ["BROKER_URL"]
+          token = os.environ["GH_TOKEN"]
+          if not token or not broker or not request or digest(broker) != request[1]:
+              raise SystemExit("AARIS_INSTALL_REPAIR_TARGET_UNVERIFIED")
+          try:
+              _, machine, read = resolve(GitHub(token), request[2])
+              if read()["state"] != "Available":
+                  raise SystemExit("AARIS_INSTALL_REPAIR_CODESPACE_UNAVAILABLE")
+          except Refusal as error:
+              raise SystemExit("AARIS_INSTALL_REPAIR_" + error.code) from None
+          except APIError:
+              raise SystemExit("AARIS_INSTALL_REPAIR_CODESPACE_API_FAILED") from None
+          print("::add-mask::" + machine, flush=True)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write("CODESPACE=" + machine + "\n")
+          PY
+      - name: Verify the repaired APK on the existing Codespace and copy it
+        env:
+          GH_TOKEN: ${{ secrets.CODESPACE_PAT }}
+        timeout-minutes: 23
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+-[0-9]+$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ &&
+             "$SOURCE_APK_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          mkdir -p dist
+          timeout 1150 gh codespace ssh -c "$CODESPACE" -- \
+            -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
+            "bash -s -- $SOURCE_RUN $SOURCE_SHA $SOURCE_APK_SHA256" \
+            < Tools/Codespaces/android_install_repair.sh \
+            2>"$RUNNER_TEMP/private-repair-ssh.log" | tee "$RUNNER_TEMP/repair-status.txt"
+          grep -qxF AARIS_INSTALL_REPAIR_PACKAGE_VERIFIED "$RUNNER_TEMP/repair-status.txt"
+          remote="/tmp/aaris-codespaces/android-apk/install-repair-$SOURCE_RUN"
+          apk=AarisGame-InstallFix.apk
+          sum=AarisGame-InstallFix.sha256
+          if ! timeout 420 gh codespace cp -e -c "$CODESPACE" "remote:$remote/$apk" "dist/$apk" \
+              >"$RUNNER_TEMP/private-repair-copy.log" 2>&1; then
+            timeout 420 gh codespace ssh -c "$CODESPACE" -- \
+              -o ConnectTimeout=20 -o ServerAliveInterval=30 "cat $remote/$apk" \
+              >"dist/$apk" 2>"$RUNNER_TEMP/private-repair-stream.log"
+          fi
+          timeout 60 gh codespace ssh -c "$CODESPACE" -- "cat $remote/$sum" >"dist/$sum" \
+            2>"$RUNNER_TEMP/private-repair-checksum.log"
+          cd dist
+          grep -qxE '[a-f0-9]{64}  AarisGame-InstallFix\.apk' "$sum"
+          sha256sum --check "$sum"
+      - name: Reproduce the old update conflict and install the fix
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          original="$RUNNER_TEMP/ReportedAarisGame.apk"
+          previous="$RUNNER_TEMP/PreviousAarisGame.apk"
+          curl --fail --location --silent --show-error --retry 3 --max-time 240 \
+            "$ORIGINAL_APK_URL" --output "$original"
+          curl --fail --location --silent --show-error --retry 3 --max-time 240 \
+            "$PREVIOUS_APK_URL" --output "$previous"
+          printf '%s  %s\n' "$SOURCE_APK_SHA256" "$original" "$PREVIOUS_APK_SHA256" "$previous" |
+            sha256sum --check
+          bash Tools/Codespaces/android_install_smoke.sh \
+            "$previous" "$original" dist/AarisGame-InstallFix.apk "$SMOKE_API" "$SMOKE_IMAGE"
+      - name: Publish the verified install repair
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="apk-installfix-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          apk=dist/AarisGame-InstallFix.apk
+          sum=dist/AarisGame-InstallFix.sha256
+          digest="$(cut -d' ' -f1 "$sum")"
+          cat >"$RUNNER_TEMP/repair-notes.md" <<EOF
+          Aaris Game (Install Fix) uses a separate Android install ID, com.aaris.game.installfix.
+          The previous Aaris remains installed with its own data. This package has separate app data.
+          Unity source commit: $SOURCE_SHA
+          The game assets and native library code match the original Unity APK. The Swappy build IDs may differ.
+          Passed fresh and side-by-side installation in the Android API $SMOKE_API emulator.
+          EOF
+          gh release create "$tag" "$apk" "$sum" -R "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
+            --title "Aaris Game Android Install Fix" --notes-file "$RUNNER_TEMP/repair-notes.md" \
+            --prerelease --draft
+          release_id="$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" |
+            jq -e --arg sha "$SOURCE_SHA" --arg digest "sha256:$digest" --argjson size "$(stat -c %s "$apk")" '
+              .target_commitish == $sha and
+              any(.assets[]; .name == "AarisGame-InstallFix.apk" and .state == "uploaded" and
+                .size == $size and .digest == $digest) and
+              any(.assets[]; .name == "AarisGame-InstallFix.sha256" and .state == "uploaded")
+            ' >/dev/null
+          gh release edit "$tag" -R "$GITHUB_REPOSITORY" --draft=false
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json url,isDraft \
+            --jq 'select(.isDraft == false) | .url' >"$RUNNER_TEMP/repair-release.txt"
+          test -s "$RUNNER_TEMP/repair-release.txt"
+          printf '[Download verified install fix](%s)\n' "$(cat "$RUNNER_TEMP/repair-release.txt")" >>"$GITHUB_STEP_SUMMARY"
+      - name: Record the install repair result
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ job.status }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          {
+            printf 'Aaris APK install repair · **%s**\n\n' "$RESULT"
+            printf '[GitHub Actions log](https://github.com/%s/actions/runs/%s)\n\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            if test -s "$RUNNER_TEMP/repair-release.txt"; then
+              printf '[Download verified install fix](%s)\n' "$(cat "$RUNNER_TEMP/repair-release.txt")"
+            fi
+          } >"$RUNNER_TEMP/repair-issue.md"
+          gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/repair-issue.md"
+          gh issue close "$ISSUE" -R "$GITHUB_REPOSITORY"
