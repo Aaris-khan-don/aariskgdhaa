@@ -11,7 +11,7 @@ namespace Aaris.MapReview
             Aim, Reload, Medkit, Shield, Grenade, Bag, Drop, Pick, Swap, Steering,
             Bike, Exit, Gas, Brake, Left, Right, Fist, Helmet, Vest, Ammo, Rifle,
             Compact, Sniper, Shotgun, Pistol, Marksman, Close, ClearPin, Empty,
-            Crate, Control, Plate, Compass
+            Crate, Control, Plate, Compass, Fire
         }
 
         internal static readonly Color Warm = new Color(1f, .76f, .47f);
@@ -20,7 +20,7 @@ namespace Aaris.MapReview
         internal static readonly Color Danger = new Color(1f, .65f, .59f);
         internal static readonly Color Inactive = new Color(.73f, .81f, .86f, .84f);
         private static readonly Vector2 Center = new Vector2(.5f, .5f);
-        private static readonly Sprite[] Icons = new Sprite[(int)Icon.Compass + 1];
+        private static readonly Sprite[] Icons = new Sprite[(int)Icon.Fire + 1];
         private static Font font;
 
 #if UNITY_EDITOR

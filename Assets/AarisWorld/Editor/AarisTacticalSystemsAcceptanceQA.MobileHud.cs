@@ -153,8 +153,10 @@ namespace Aaris.MapReview.Editor
             var floor = new object[] { Vector3.zero, Quaternion.identity, true };
             Require((bool)Call(mobileLoot, "TryFindDropSpot", floor), "HUD_QA_REACHABLE_FLOOR_REQUIRED");
             var state = new AarisWeaponState(spec, 0x41524953u);
-            Require(Call(mobileLoot, "CreateDropped", state, floor[0], floor[1], false, false) != null,
-                "HUD_QA_COULD_NOT_SPAWN_NATIVE_LOOT");
+            object record = Call(mobileLoot, "CreateDropped", state, floor[0], floor[1], false, false);
+            Require(record != null, "HUD_QA_COULD_NOT_SPAWN_NATIVE_LOOT");
+            if (PresentationOnly && id == "Pistol")
+                AarisNativePresentationIsolation.IncludeVisualHierarchy(((Component)Read(record, "visible")).gameObject);
         }
 
         private static void VerifyOwnerLock()
@@ -270,6 +272,7 @@ namespace Aaris.MapReview.Editor
                         break;
                     }
                     if (hudCar == null || !ApproachHudVehicle()) return true;
+                    if (PresentationOnly) AarisNativePresentationIsolation.IncludeVisualHierarchy(hudCar.gameObject);
                     mobileVehicleStep++;
                     return true;
 

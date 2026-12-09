@@ -107,8 +107,9 @@ namespace Aaris.MapReview
             string name = fire && !dragAim ? "HUD Left Fire" : "HUD " + action;
             var background = AarisMobileHudStyle.Backing(safeRoot, name, anchor, offset,
                 Vector2.one * diameter, false, fire ? AarisMobileHudStyle.Warm : Color.white);
-            var icon = AarisMobileHudStyle.Symbol(background.transform,
-                AarisHudGlyphs.Get((AarisHudGlyphs.Glyph)action), Vector2.zero,
+            var glyph = fire ? AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Fire) :
+                AarisHudGlyphs.Get((AarisHudGlyphs.Glyph)action);
+            var icon = AarisMobileHudStyle.Symbol(background.transform, glyph, Vector2.zero,
                 Vector2.one * (diameter * .76f), Color.white);
             var button = background.gameObject.AddComponent<AarisHudButton>();
             button.Configure(this, action, background, icon, dragAim);

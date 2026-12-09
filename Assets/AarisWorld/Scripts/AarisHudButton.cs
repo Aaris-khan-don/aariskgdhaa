@@ -57,8 +57,8 @@ namespace Aaris.MapReview
 
         internal void ShowFireSymbol(bool armed)
         {
-            Sprite desired = armed ? AarisHudGlyphs.Get(AarisHudGlyphs.Glyph.Fire) :
-                AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Fist);
+            Sprite desired = AarisMobileHudStyle.SpriteFor(armed ?
+                AarisMobileHudStyle.Icon.Fire : AarisMobileHudStyle.Icon.Fist);
             if (symbol.sprite != desired) symbol.sprite = desired;
         }
 

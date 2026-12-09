@@ -79,13 +79,14 @@ namespace Aaris.MapReview
 
         private static string ScopeHudText(int power, bool aiming)
         {
+            if (!aiming) return string.Empty;
             switch (power)
             {
-                case 6: return aiming ? "6X ADS" : "6X";
-                case 4: return aiming ? "4X ADS" : "4X";
-                case 2: return aiming ? "2X ADS" : "2X";
-                case 1: return aiming ? "NORMAL ADS" : "NORMAL";
-                default: return aiming ? "NO SCOPE ADS" : "NO SCOPE";
+                case 6: return "6X ADS";
+                case 4: return "4X ADS";
+                case 2: return "2X ADS";
+                case 1: return "NORMAL ADS";
+                default: return "NO SCOPE ADS";
             }
         }
 
