@@ -86,10 +86,12 @@ namespace Aaris.MapReview.Editor
             var motor = typeof(AarisThirdPersonPlayer);
             var place = motor.GetMethod("PlaceCamera", Private);
             var spring = motor.GetField("cameraVelocity", Private);
+            var landingHandoff = motor.GetField("aerialCameraHandoffUntil", Private);
             Vector3 savedPlayerPosition = player.transform.position;
             Vector3 savedCameraPosition = cameraTransform.position;
             Quaternion savedCameraRotation = cameraTransform.rotation;
             var savedSpring = (Vector3)spring.GetValue(player);
+            float savedLandingHandoff = (float)landingHandoff.GetValue(player);
             var wall = new GameObject("Temporary camera clearance wall");
             wall.SetActive(false);
             wall.AddComponent<BoxCollider>().size = new Vector3(.5f, 4f, .08f);
@@ -97,6 +99,8 @@ namespace Aaris.MapReview.Editor
             {
                 capsule.enabled = false;
                 player.transform.position = new Vector3(1250f, 150f, 1250f);
+                // Finish the earlier landing fixture before measuring the normal follow spring.
+                landingHandoff.SetValue(player, -10f);
                 place.Invoke(player, new object[] { true });
                 Vector3 pivot = player.transform.position + Vector3.up * battle.CameraEyeHeight;
                 Vector3 wanted = cameraTransform.position;
@@ -140,6 +144,7 @@ namespace Aaris.MapReview.Editor
                 capsule.enabled = true;
                 cameraTransform.SetPositionAndRotation(savedCameraPosition, savedCameraRotation);
                 spring.SetValue(player, savedSpring);
+                landingHandoff.SetValue(player, savedLandingHandoff);
             }
         }
 
@@ -173,7 +178,7 @@ namespace Aaris.MapReview.Editor
                 }
                 Check(direction != Vector3.zero, "Two ground weapons can be reached from the test position");
                 var nearerDrop = worldType.GetMethod("CreateDropped", Private).Invoke(world,
-                    new object[] { drop, origin + direction, Quaternion.identity, 0f, false });
+                    new object[] { drop, origin + direction, Quaternion.identity, true, false });
                 Check(nearerDrop != null && active.Count == 1, "Real dropped weapon is within reach");
                 var droppedPickup = active[0];
                 AarisWeaponPickup AddAuthoredPickup(int index)
@@ -188,7 +193,7 @@ namespace Aaris.MapReview.Editor
                     return pickup;
                 }
                 bool Refresh() => (bool)worldType.GetMethod("RefreshPickups", Private)
-                    .Invoke(world, new object[] { origin, Time.unscaledTime });
+                    .Invoke(world, new object[] { origin, Time.unscaledTime, false });
 
                 var automatic = AddAuthoredPickup(0);
                 Physics.SyncTransforms();
@@ -306,13 +311,22 @@ namespace Aaris.MapReview.Editor
                     s.clip != null && s.clip.channels == 1),
                     "Optional forest ambience uses at most two low-priority mono loops");
                 var sources = allSources.Except(ambience).ToArray();
-                Check(sources.Length == 15 && sources.Count(s => s.loop) == 3 &&
-                    sources.Count(s => !s.loop && s.spatialBlend == 0f) == 4 &&
-                    sources.Count(s => !s.loop && s.spatialBlend == 1f) == 8,
-                    "Four local voices, eight spatial world voices and three reusable local loops are pooled");
+                Check(sources.Length == 19 && sources.Count(s => s.loop && s.spatialBlend == 0f) == 3 &&
+                    sources.Count(s => !s.loop && s.spatialBlend == 0f) == 6 &&
+                    sources.Count(s => !s.loop && s.spatialBlend == 1f) == 10,
+                    "Six local voices, ten spatial world voices and three reusable local loops are pooled");
                 bool Cue(string name, float blend = 0f) => sources.Any(source =>
                     source.clip != null && source.clip.name == name && source.spatialBlend == blend);
                 void TickAudio() => typeof(AarisAudioDirector).GetMethod("LateUpdate", Private).Invoke(audio, null);
+                var voiceKeys = (string[])typeof(AarisAudioDirector).GetField("voiceKeys", Private).GetValue(audio);
+                void SettleFixtureCues()
+                {
+                    // These separate gameplay events are exercised in one frame.
+                    // Stop the clips and retire their same-DSP-block reservations.
+                    foreach (var source in sources)
+                        if (!source.loop) source.Stop();
+                    Array.Clear(voiceKeys, 0, voiceKeys.Length);
+                }
                 var drop = player.GetComponent<AarisOfflineDrop>();
                 Check(drop != null && drop.Phase == AarisOfflineDrop.DropPhase.InPlane, "Audio test starts in the airplane");
                 TickAudio();
@@ -338,8 +352,7 @@ namespace Aaris.MapReview.Editor
                     "Real parachute contact transfers descent speed to the on-foot landing");
                 TickAudio();
                 Check(Cue("parachute_land"), "Parachute touchdown emits its cue");
-                foreach (var source in sources)
-                    if (!source.loop) source.Stop();
+                SettleFixtureCues();
                 // Jump/landing audio is now driven by the authoritative motor
                 // timestamps, not private AudioDirector helper methods. Advance
                 // those real event edges and let LateUpdate consume them exactly
@@ -353,8 +366,7 @@ namespace Aaris.MapReview.Editor
                     Mathf.Max(Time.unscaledTime, player.LastJumpStartedTime + 0.01f));
                 TickAudio();
                 Check(Cue("jump_start"), "Ground jump uses the local feedback pool");
-                foreach (var source in sources)
-                    if (!source.loop) source.Stop();
+                SettleFixtureCues();
                 // Parachute touchdown intentionally consumes the current
                 // landing timestamp to suppress a duplicate generic thud.
                 // Advance by a strict edge so this verifies the NEXT landing.

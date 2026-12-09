@@ -11,6 +11,7 @@ SRC = Path(__file__).resolve().parents[2] / "Assets/AarisWorld/Scripts"
 WORLD = (SRC / "AarisVehicleWorld.cs").read_text("utf-8")
 MOTOR = (SRC / "AarisVehicleMotor.cs").read_text("utf-8")
 HUD = (SRC / "AarisVehicleHUD.cs").read_text("utf-8")
+HUD_STYLE = (SRC / "AarisMobileHudStyle.cs").read_text("utf-8")
 AUDIO = (SRC / "AarisAudioDirector.cs").read_text("utf-8")
 
 
@@ -101,8 +102,9 @@ class VehicleDamageExhaust(unittest.TestCase):
 
     def test_damage_hud_does_not_take_pointer_events(self):
         self.assertIn("private Text conditionCaption;", HUD)
-        self.assertIn('"Vehicle Damage Condition"', HUD)
-        self.assertIn("conditionCaption.raycastTarget = false;", HUD)
+        self.assertIn('conditionCaption = AarisMobileHudStyle.Number(speedPanel.transform, "Condition",', HUD)
+        number = HUD_STYLE.split("internal static Text Number(", 1)[1]
+        self.assertLess(number.index("number.raycastTarget = false;"), number.index("return number;"))
         self.assertIn("conditionCaption.enabled = false;", HUD)
         self.assertIn("bool damaged = vehicle.Damage01 > .025f;", HUD)
         self.assertIn("Mathf.RoundToInt((1f - vehicle.Damage01) * 100f)", HUD)

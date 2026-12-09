@@ -110,11 +110,10 @@ namespace Aaris.MapReview
             slot == equippedSlot ? equipped : slot == 1 - equippedSlot ? stowed : null;
 
         internal bool ShowWeaponControls => AcceptsPlayerWeaponInput;
-        internal AarisWeaponSpec NearbyWeapon => lootWorld != null ? lootWorld.ManualPickupSpec : null;
+        internal AarisWeaponPickup NearbyWeapon => lootWorld != null ? lootWorld.ManualPickup : null;
         internal bool CratePickupAvailable => AcceptsPlayerWeaponInput &&
             AarisDeathCrateWorld.HasPickupNear(transform);
         internal AarisSupplyKind? NearbySupply => tacticalHud != null ? tacticalHud.DisplayedSupply : null;
-        internal bool SupplyPickupAvailable => AcceptsPlayerWeaponInput && NearbySupply.HasValue;
 
         // Do not leave a seemingly live PICK while the input owner is paused.
         public bool PickupAvailable => AcceptsPlayerWeaponInput &&
@@ -495,15 +494,16 @@ namespace Aaris.MapReview
                 lootWorld.RequestPickup();
         }
 
-        internal void RequestContextPickup()
+        internal void RequestContextPickup(bool crate, AarisSupplyKind? supply,
+            AarisWeaponPickup weapon, int candidateIndex, bool swap)
         {
             if (!AcceptsPlayerWeaponInput) return;
-            if (CratePickupAvailable)
+            if (crate)
                 AarisDeathCrateWorld.TryLootNearest(transform, this);
-            else if (SupplyPickupAvailable)
-                tacticalHud.TryPickDisplayedSupply();
-            else if (lootWorld != null)
-                lootWorld.TakeDisplayedPickup();
+            else if (supply.HasValue && tacticalHud != null)
+                tacticalHud.TryPickDisplayedSupply(supply.Value);
+            else if (weapon != null && lootWorld != null && RequiresExchangeDrop == swap)
+                lootWorld.TakeDisplayedPickup(weapon, candidateIndex);
         }
 
         // No physical query or FBX load during the 0.25s crate hint scan.

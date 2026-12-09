@@ -95,7 +95,20 @@ namespace Aaris.MapReview.Editor
 
                 case 4:
                     Call(firstHudGun, "EjectCasingNow");
-                    Tap(mobilePickup);
+                    var pictured = (AarisWeaponPickup)Read(mobileLoot, "manualPickup");
+                    Require(pictured != null && pictured.Spec.category == "Pistol", "PISTOL_CARD_FIXTURE_REQUIRED");
+                    var otherOffer = PlaceHudLoot("SMG");
+                    var otherPickup = (AarisWeaponPickup)Read(otherOffer, "visible");
+                    try
+                    {
+                        // The normal loot tick can select another candidate
+                        // after the card is drawn and before this tap arrives.
+                        Set(mobileLoot, "manualPickup", otherPickup);
+                        Tap(mobilePickup);
+                        Check(pictured.IsConsumed && !otherPickup.IsConsumed,
+                            "A change in the nearby scan cannot swap the weapon pictured on the loot card");
+                    }
+                    finally { Call(mobileLoot, "UndoDrop", otherOffer); }
                     mobileDeadline = Time.unscaledTime + 8f;
                     mobileStep++;
                     return false;
@@ -161,7 +174,7 @@ namespace Aaris.MapReview.Editor
             }
         }
 
-        private static void PlaceHudLoot(string id)
+        private static object PlaceHudLoot(string id)
         {
             var spec = AarisWeaponCatalog.Get(id);
             Require(spec != null, "HUD_QA_WEAPON_NOT_IN_CATALOG_" + id);
@@ -172,6 +185,7 @@ namespace Aaris.MapReview.Editor
             Require(record != null, "HUD_QA_COULD_NOT_SPAWN_NATIVE_LOOT");
             if (PresentationOnly && id == "Pistol")
                 AarisNativePresentationIsolation.IncludeVisualHierarchy(((Component)Read(record, "visible")).gameObject);
+            return record;
         }
 
         private static void VerifyOwnerLock()

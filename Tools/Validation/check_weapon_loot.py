@@ -612,10 +612,11 @@ def run():
     assert "RuntimeInitializeLoadType.SubsystemRegistration" in pickup_cs
     assert "if (state != null && model != null && !consumed)" in pickup_cs
     # The cached actionable target drives the same pictogram and transaction.
-    assert "var spec = inventory.NearbyWeapon;" in hud
-    assert "inventory.RequestContextPickup" in hud
+    assert "? inventory.NearbyWeapon : null;" in hud
+    assert "AarisMobileHudStyle.Weapon(shownWeapon.Spec)" in hud
+    assert "inventory.RequestContextPickup(shownCrate, shownSupply, shownWeapon, shownCandidateIndex, shownSwap)" in hud
     assert "manualPickup = bestPickup;" in world
-    assert "if (ManualPickupSpec != null && CanReachPickup(target)) TryTake(target);" in world
+    assert "InPickupRange(target) && target.CandidateIndex == candidateIndex && CanReachPickup(target)" in world
     assert "nextPickupScan = now + .10f;" in world
     assert "FindObjectsByType<AarisWeaponPickup>" not in hud
     assert "private bool CanReachPickup(AarisWeaponPickup pickup)" in world

@@ -74,7 +74,9 @@ class AndroidLootFramePressureTests(unittest.TestCase):
         update = SRC.split("private void Update()", 1)[1].split(
             "private bool RefreshPickups(", 1
         )[0]
-        self.assertIn("RefreshPickups(playerPosition, now)", update)
+        self.assertIn("if (refresh || now >= nextPickupScan)", update)
+        self.assertLess(update.index("RefreshPickups(playerPosition, now, refresh)"),
+                        update.index("if (streamFramesRemaining > 0)"))
         self.assertEqual(update.count("EnsureStarterLoot(playerPosition);"), 1)
         self.assertIn("if (!starterLootSettled && HasLandingAuthority && now >= nextStarterRetryAt)", update)
         self.assertLess(update.index("if (StreamNearby(playerPosition, now)) return;"),
