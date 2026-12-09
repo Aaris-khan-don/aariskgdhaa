@@ -191,6 +191,9 @@ namespace Aaris.MapReview.Editor
             Directory.CreateDirectory(folder);
             WritePrePlayProgress("preplay_setup");
             if (PresentationOnly) AarisNativePresentationIsolation.PrepareBeforeSceneOpen(folder);
+            if (MobileHudRequested)
+                foreach (var view in Resources.FindObjectsOfTypeAll<SceneView>())
+                    if (view != null) view.Close();
             if (!HeadlessSimulation) ConfigureLandscapeGameView();
             SessionState.SetString(Key + ".folder", folder);
             SessionState.SetBool(Key + ".start", true);

@@ -159,7 +159,7 @@ def check_back_holster_contract(inventory, coat):
     assert "visualBounds.size * scale" in pickup
     assert "CacheBackWeaponFit(root.transform, slingBounds, bodyBounds, mesh);" in pickup
     assert pickup.index("CacheBackWeaponFit(root.transform,") < pickup.index("equipped = next;")
-    assert "backWeaponFits.Remove(removedRoot);" in pickup
+    assert "DestroyGunRoot(removedRoot);" in pickup
     assert "backWeaponFits.Remove(discarded);" in inventory
     rotated = section("private static Bounds RotatedBackBounds(",
                       "private void CacheBackWeaponFit(")

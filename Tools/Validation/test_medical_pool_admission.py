@@ -82,7 +82,7 @@ class MedicalPoolAdmission(unittest.TestCase):
         pooled = spawn.split("IdleSupply idle =", 1)[1].split("#if UNITY_ANDROID", 1)[0]
         self.assertLess(pooled.index("SuspendMedicalReplacement(replacementIndex)"),
                         pooled.index("idle.root.SetActive(true);"))
-        fresh = spawn.split("if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())", 1)[1]
+        fresh = spawn.split("if (!immediateDrop && !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())", 1)[1]
         self.assertLess(fresh.index("deferredByBudget = true;"), fresh.index("SuspendMedicalReplacement(replacementIndex)"))
         self.assertLess(fresh.index("SuspendMedicalReplacement(replacementIndex)"),
                         fresh.index("GameObject root = AarisSupplyGeometry.Create(site.kind);"))

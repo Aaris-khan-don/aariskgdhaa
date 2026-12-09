@@ -14,7 +14,7 @@ namespace Aaris.MapReview.Editor
         private static readonly bool MobileHudRequested =
             Environment.GetEnvironmentVariable("AARIS_MOBILE_HUD_QA") == "1";
         private static int mobileStep, mobileVehicleStep;
-        private static float mobileDeadline, mobileDroppedAt;
+        private static float mobileDeadline, mobileDroppedAt, earliestLayoutCheck;
         private static AarisEquippedGun firstHudGun;
         private static AarisWeaponLootWorld mobileLoot;
         private static Button mobilePickup;
@@ -43,12 +43,13 @@ namespace Aaris.MapReview.Editor
                         Require((bool)Call(inventory, "TryRemoveGun", spare, null), "QA_SPARE_SLOT_SETUP");
                     PlaceHudLoot("Sniper");
                     mobileDeadline = Time.unscaledTime + 8f;
+                    earliestLayoutCheck = Time.unscaledTime + .55f;
                     mobileStep++;
                     return false;
 
                 case 1:
                     Require(Time.unscaledTime < mobileDeadline, "SPARE_SLOT_DID_NOT_AUTO_PICKUP");
-                    if (!inventory.HasStowedGun) return false;
+                    if (!inventory.HasStowedGun || Time.unscaledTime < earliestLayoutCheck) return false;
                     Check(inventory.Current == firstHudGun, "A spare slot fills without pulling the gun out of the player's hands");
                     int firstSlot = (int)Read(inventory, "SelectedSlot");
                     var slots = (Array)Read(weaponHud, "slots");
