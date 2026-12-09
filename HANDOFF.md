@@ -2,6 +2,14 @@
 
 ## Current task
 
+The owner requested a fresh full-game Aaris discovery audit in the existing Codespace. [PR #161](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/161) is open at `79d935077001c2246109dd958d17da7bbe057551`. The source was re-read at canonical base `099076287d52afc9b35b01b23f9b8cadf1f4ec47`. Cloudflare completed the direct workspace probe. The audit uses source exports under `/tmp`.
+
+- Fixed cancellation of grenade input, safe-zone classification and damage during rival retries, terrain sampling for the zone line, and the boarding HUD. Unity headless passed 293 cases for the grenade and zone candidate, with 100 logical rivals and two Play Again transitions. The updated boarding HUD appeared in real isolated GameView captures.
+- The full Python validation suite passed 1,276 cases. A standalone C# fixture repair passed and the applicable PR CI jobs are green at the revision above. Unity compiled the supply, mobile overlay and combat shaders on GLES3x and Vulkan.
+- Complete the remaining native graphics, integrity and vehicle shader checks. Then publish the Hindi audit, merge the checked PR and verify Codespace main and the original source and hook hashes. Handset performance remains a separate measurement.
+
+## Previous map and HUD audit
+
 Completed the map, mobile HUD and gameplay audit in [PR #160](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/160). Canonical `main`, the existing Codespace checkout at `/workspaces/Unity-Game-Aris`, and its `origin/main` all resolved to `099076287d52afc9b35b01b23f9b8cadf1f4ec47`. The fast-forward preserved the checkout's detached mode. Tree `ac6427613fb70f714f1ad4eeeec133e0d8d60b93` matches the reviewed PR tip `7bcf0af0174130188de058d25a9a5fa8a3f1c3bb`. The before and after preservation manifests contained zero modified, staged or untracked source paths and had identical SHA-256 digests.
 
 - Unity 6000.3.26f1 verified `41dd5eb447bafb389fa10e0462e8970f4286616f` with 308 full headless and 90 focused native checks. Both 1280 × 720 and 1600 × 720 GameView runs passed 114 checks and produced 12 PNGs each. Native gates completed two Play Again transitions and verified a fresh HUD, touch, markers and audio with the island atlas already available.
