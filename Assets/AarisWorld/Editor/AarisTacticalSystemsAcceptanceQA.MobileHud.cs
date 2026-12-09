@@ -82,6 +82,7 @@ namespace Aaris.MapReview.Editor
                     return false;
 
                 case 4:
+                    Call(firstHudGun, "EjectCasingNow");
                     Tap(mobilePickup);
                     mobileDeadline = Time.unscaledTime + 8f;
                     mobileStep++;

@@ -674,13 +674,14 @@ namespace Aaris.MapReview
         {
             pendingCasingEjections = 0;
             casingDeadlineHead = 0;
-            HideCasing();
+            // OnDisable can run while Unity is deactivating this hierarchy.
+            // Keep ejected casings hidden in world space for reuse or OnDestroy.
+            if (casingRenderer != null) casingRenderer.enabled = false;
+            casingRested = false;
             for (int i = 0; i < shellTrail.Length; i++)
             {
                 ShellState slot = shellTrail[i];
                 if (slot.renderer != null) slot.renderer.enabled = false;
-                if (slot.pose != null && slot.pose.parent != transform)
-                    slot.pose.SetParent(transform, false);
                 slot.rested = false;
                 shellTrail[i] = slot;
             }
@@ -946,8 +947,7 @@ namespace Aaris.MapReview
 
         private void OnDestroy()
         {
-            // Active casings are temporarily detached into world space. Do not
-            // leave that pooled visual behind if its owning gun is destroyed.
+            // Ejected casings can still be in world space when the gun is destroyed.
             if (casingTransform != null && casingTransform.parent != transform)
                 Destroy(casingTransform.gameObject);
             for (int i = 0; i < shellTrail.Length; i++)
