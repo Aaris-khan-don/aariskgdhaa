@@ -1,12 +1,12 @@
 # Unity-Game-Aris handoff
 
-## Current task
+## Completed mobile HUD task
 
-[PR #163](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/163) introduces original pictograms, the upper-left minimap, two direct weapon slots, automatic loot rules, protected voluntary drops and contextual controls for the existing cars. Candidate head is `355f50a74bbe2641d36275b19d37a3ae44795857` and eight applicable CI workflows pass. Native Unity 6000.3.26f1 compiled four GLES3x and four Vulkan overlay variants. There was no player build.
+[PR #163](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/163) was merged into main at `982a786e3c2b35a3a1586a8e10712e3c70e6349a` from verified candidate `7d45a6b1b2811d8901d3142d94964bffddc3e5a6`. It adds original action pictograms, the upper-left minimap, two direct weapon slots, capped automatic loot, upgrade pickups, protected voluntary drops and local car entry and driving controls. Existing roadside motorcycles are scenery.
 
-Native Play Mode at 1280×720 reached all five HUD snapshots after fixing the ejected casing error on weapon replacement. The 1600×720 run reached the foot HUD and failed its manual swap assertion. The prior 1280×720 run also encountered a Unity artifact read error for an existing airfield texture on Play Again. The source image matches its immutable LFS hash and loaded all 11 mips in a fresh standalone Editor import. The selected Codespace is rebuilding the disposable project cache and retesting both dimensions with deferred screenshot capture.
+Unity 6000.3.26f1 passed 141 native Play Mode assertions each at 1280×720 and 1600×720 with cutout insets. Each run captured the five HUD states and completed two Play Again restarts. Images were reviewed from the isolated rendering run using the game scene and original hatchback. The production Android HUD overlay compiled all four UI clipping combinations on each of GLES3x and Vulkan. All eight applicable GitHub Actions workflows passed. No Android player was built or measured.
 
-The original checkout was confirmed clean at `6faabb0ce679938d39dfc5ac8ee6b72d89ee76d1`. Keep the PR unmerged pending the requested native reviews. Compare the local-change snapshot before and after a safe fast-forward once the PR merges.
+The original Codespace checkout fast-forwarded to exactly `982a786e3c2b35a3a1586a8e10712e3c70e6349a`. Its local-change manifest was empty before and after. Both SHA-256 results equal `44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a`.
 
 ## Previous full-game audit
 
