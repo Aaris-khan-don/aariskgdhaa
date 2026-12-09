@@ -2,6 +2,12 @@
 
 ## Current task
 
+Mobile controls, pickups and the inventory are under review in [PR #163](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/163). The source candidate adds original pictograms, a framed minimap at the upper left, two fixed weapon slots, guarded drops and contextual car controls. The original Codespace checkout was clean at `6faabb0ce679938d39dfc5ac8ee6b72d89ee76d1` before testing and remained clean after its resume. Candidate testing uses a standalone temporary checkout.
+
+The five-viewport layout check passed. Unity 6000.3.26f1 compiled the initial implementation, imported the native island and verified the player assets. Native Play Mode screenshots and Android GLES3x and Vulkan shader verification on the reviewed candidate are pending. Complete those checks and check the PR head CI before merging and comparing the original checkout preservation snapshot.
+
+## Previous full-game audit
+
 The full-game Aaris audit is complete for the validated source scope in [PR #161](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/161). GitHub `main`, Codespace `main` and its `origin/main` resolve to `6faabb0ce679938d39dfc5ac8ee6b72d89ee76d1`. The verified Git tree is `ae437c4829d40a116f1b8bf18335392de52dd2bb`. The existing checkout is clean and the 7,577 unchanged source files and all 17 Git hooks matched their baseline hashes.
 
 - Fixed grenade cancellation, safe-zone damage and terrain alignment, and the flight telemetry and stick. Unity 6000.3.26f1 passed 293 headless Play Mode checks across three matches and two Play Again transitions. The separate 20:9 isolated presentation run passed 115 checks with 12 native GameView captures.
