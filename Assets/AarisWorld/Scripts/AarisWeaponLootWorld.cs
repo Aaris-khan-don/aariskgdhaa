@@ -87,6 +87,26 @@ namespace Aaris.MapReview
         }
     }
 
+    internal struct AarisOwnerDropLock
+    {
+        internal const float PickupRadius = 2.15f;
+        internal const float Cooldown = 3.5f;
+        private float readyAt;
+        private bool waitingForExit;
+
+        internal AarisOwnerDropLock(float now)
+        {
+            readyAt = now + Cooldown;
+            waitingForExit = true;
+        }
+
+        internal bool AllowsAutoPickup(float distanceSquared, float now)
+        {
+            if (distanceSquared > PickupRadius * PickupRadius) waitingForExit = false;
+            return !waitingForExit && now >= readyAt;
+        }
+    }
+
     /// <summary>
     /// A physical dropped gun retains magazine/reload state even when its
     /// mesh is streamed out at distance. Negative indices never overlap
@@ -98,7 +118,8 @@ namespace Aaris.MapReview
         public AarisWeaponState state;
         public Vector3 position;
         public Quaternion rotation;
-        public float blockedUntil, nextVisualAttemptAt;
+        public AarisOwnerDropLock ownerLock;
+        public float nextVisualAttemptAt;
         public AarisWeaponPickup visible;
     }
 
@@ -123,7 +144,7 @@ namespace Aaris.MapReview
         private const int MaximumCandidateProbesPerFrame = 6;
         private const float RetryDelaySeconds = 3f;
         private const int MaximumDroppedLoot = 320;
-        private const float PickupDistance = 2.15f;
+        private const float PickupDistance = AarisOwnerDropLock.PickupRadius;
         private const float LootRootFloorClearance = 0.005f;
         private const float SeaLevel = -38.07552f;
         private const float CandidateCellMetres = 64f;
@@ -195,7 +216,8 @@ namespace Aaris.MapReview
         // Cache the player's shared collider index once, not per pickup/bot.
         private AarisThirdPersonPlayer playerMotor;
         private AarisOfflineDrop drop;
-        private float nextRefresh, requestPickupUntil, nextStarterRetryAt;
+        private float nextRefresh, nextPickupScan, requestPickupUntil, nextStarterRetryAt;
+        private AarisWeaponPickup manualPickup;
         private float starterUnarmedSince = -1f;
         private int streamFramesRemaining;
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -204,13 +226,16 @@ namespace Aaris.MapReview
         private bool budgetAndroidLootStreaming;
 #endif
         private int nextDropId = -1;
-        // Only the one match-start fallback may auto-equip like authored loot.
-        // Never auto-pick player-dropped or exchanged negative-ID guns.
+        // This gate controls the one-shot landing fallback.
         private int starterLootId;
         private bool allowInitialAutoPickup = true;
         private bool starterLootSettled;
         private uint rng, matchSeed;
-        public bool HasPickupInRange { get; private set; }
+        public bool HasPickupInRange => ManualPickupSpec != null;
+        internal AarisWeaponSpec ManualPickupSpec => manualPickup != null && player != null &&
+            !manualPickup.IsConsumed &&
+            (manualPickup.transform.position - player.position).sqrMagnitude <= PickupDistance * PickupDistance
+                ? manualPickup.Spec : null;
 
         // Near-ground prestream may show loot before touchdown, but visibility
         // must never grant pickup authority while an active aerial drop is
@@ -218,7 +243,7 @@ namespace Aaris.MapReview
         private bool HasLandingAuthority =>
             drop == null || !drop.isActiveAndEnabled || drop.HasLanded;
 
-        /// <summary>Explicit pickup replaces the single carried gun.</summary>
+        /// <summary>Explicit pickup may replace the active gun in a full inventory.</summary>
         public void RequestPickup()
         {
             // UI callbacks can arrive while the game is paused or the
@@ -231,7 +256,15 @@ namespace Aaris.MapReview
             // on a low-FPS phone the next routine poll may arrive too late.
             // Defer physics to the next Update, retaining all LOS/range checks.
             requestPickupUntil = Time.unscaledTime + 1.5f;
-            nextRefresh = 0f;
+            nextPickupScan = 0f;
+        }
+
+        internal void TakeDisplayedPickup()
+        {
+            // A tap belongs to the weapon rendered in the card. Revalidate
+            // reach and cover before any reservation in the world.
+            AarisWeaponPickup target = manualPickup;
+            if (ManualPickupSpec != null && CanReachPickup(target)) TryTake(target);
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -1072,7 +1105,7 @@ namespace Aaris.MapReview
         }
 
         private AarisDroppedWeapon CreateDropped(AarisWeaponState state,
-            Vector3 point, Quaternion rotation, float graceSeconds, bool deferVisual = false)
+            Vector3 point, Quaternion rotation, bool protectOwner, bool deferVisual = false)
         {
             if (state == null || state.Spec == null ||
                 dropped.Count >= MaximumDroppedLoot) return null;
@@ -1086,7 +1119,7 @@ namespace Aaris.MapReview
             var record = new AarisDroppedWeapon
             {
                 id = id, state = state, position = point, rotation = rotation,
-                blockedUntil = Time.unscaledTime + graceSeconds
+                ownerLock = protectOwner ? new AarisOwnerDropLock(Time.unscaledTime) : default
             };
             // During an exchange, defer the previous gun mesh to the next
             // bounded loot-stream tick. This avoids two FBX Instantiates
@@ -1123,7 +1156,7 @@ namespace Aaris.MapReview
             DeleteDrop(record.id);
         }
 
-        private bool TryFindDropSpot(out Vector3 position, out Quaternion rotation,
+        internal bool TryFindDropSpot(out Vector3 position, out Quaternion rotation,
             bool requireReachable = false)
         {
             position = Vector3.zero;
@@ -1259,7 +1292,7 @@ namespace Aaris.MapReview
                 return false;
 
             AarisWeaponState outgoing = inventory.Current.CaptureState();
-            AarisDroppedWeapon reserved = CreateDropped(outgoing, point, rotation, 1.25f,
+            AarisDroppedWeapon reserved = CreateDropped(outgoing, point, rotation, protectOwner: true,
                 deferVisual: true);
             if (reserved == null) return false;
             if (!inventory.TryPickup(incoming, out AarisWeaponState displaced))
@@ -1279,50 +1312,38 @@ namespace Aaris.MapReview
         /// Preserve the equipped gun on validated ground before removing it.
         /// If no safe floor is found, keep the gun in hand; never delete it.
         /// </summary>
-        public bool TryDropEquipped()
+        public bool TryDropEquipped() =>
+            inventory != null && inventory.HasGun && inventory.ShowWeaponControls && TryDropGun(inventory.Current);
+
+        internal bool TryDropGun(AarisEquippedGun gun)
         {
-            // Reject pause, suspended inventory and aircraft transitions
-            // before any floor raycast or mutation of the held weapon.
-            if (!isActiveAndEnabled || Time.timeScale <= 0f ||
-                inventory == null || !inventory.isActiveAndEnabled ||
-                player == null || !HasLandingAuthority)
-                return false;
-            // Refuse the action before its physics checks when the visual
-            // budget is full. The held gun remains owned by the player.
-            if (inventory == null || !inventory.HasGun ||
+            // Reserve a real floor object before removing state from either slot.
+            if (!isActiveAndEnabled || Time.timeScale <= 0f || inventory == null ||
+                !inventory.isActiveAndEnabled || player == null || !HasLandingAuthority ||
+                gun == null || (gun != inventory.Current && gun != inventory.Stowed) ||
                 active.Count >= MaximumActiveLoot ||
                 !TryFindDropSpot(out Vector3 point, out Quaternion rotation)) return false;
-            var state = inventory.Current.CaptureState();
-            var record = CreateDropped(state, point, rotation, 1.25f);
+            var state = gun.CaptureState();
+            var record = CreateDropped(state, point, rotation, protectOwner: true);
             if (record == null) return false;
-            if (!inventory.TryRemove(out AarisWeaponState removed))
+            if (!inventory.TryRemoveGun(gun, out _))
             {
                 UndoDrop(record);
                 return false;
             }
             requestPickupUntil = 0f;
-            // A voluntary DROP means the player intends to be unarmed.
-            // Do not automatically equip another floor gun a frame later.
+            nextPickupScan = 0f;
             allowInitialAutoPickup = false;
             return true;
         }
 
-        private bool IsBlockedDrop(AarisWeaponPickup pickup)
-        {
-            if (pickup.CandidateIndex >= 0) return false;
-            var record = FindDrop(pickup.CandidateIndex);
-            return record == null || Time.unscaledTime < record.blockedUntil;
-        }
+        private bool TryTake(AarisWeaponPickup pickup) => CommitPickup(pickup, false);
 
-        private bool IsInitialAutoPickupCandidate(AarisWeaponPickup pickup) =>
-            pickup.CandidateIndex >= 0 || pickup.CandidateIndex == starterLootId;
-
-        private bool TryTake(AarisWeaponPickup pickup)
+        private bool CommitPickup(AarisWeaponPickup pickup, bool automatic)
         {
             if (!HasLandingAuthority || Time.timeScale <= 0f ||
                 pickup == null || pickup.State == null || inventory == null ||
-                !inventory.isActiveAndEnabled ||
-                IsBlockedDrop(pickup) || !pickup.TryReserve()) return false;
+                !inventory.ShowWeaponControls || !pickup.TryReserve()) return false;
 
             // Reserve the previous gun at the location already proven to be
             // a reachable, clear loot spot. This prevents inventing a second
@@ -1330,10 +1351,10 @@ namespace Aaris.MapReview
             // A spare back slot absorbs the previous gun without creating a
             // phantom ground pickup. Reserve a replacement only when both
             // physical carried slots are already full.
-            var outgoing = inventory.RequiresExchangeDrop && inventory.Current != null
+            var outgoing = !automatic && inventory.RequiresExchangeDrop && inventory.Current != null
                 ? inventory.Current.CaptureState() : null;
             var replacement = outgoing != null
-                ? CreateDropped(outgoing, pickup.transform.position, pickup.transform.rotation, 1.25f,
+                ? CreateDropped(outgoing, pickup.transform.position, pickup.transform.rotation, protectOwner: true,
                     deferVisual: true) : null;
             if (outgoing != null && replacement == null)
             {
@@ -1341,7 +1362,11 @@ namespace Aaris.MapReview
                 return false;
             }
 
-            if (!inventory.TryPickup(pickup.State, out AarisWeaponState exchanged))
+            AarisWeaponState exchanged = null;
+            bool installed = automatic
+                ? inventory.TryAutoPickup(pickup.State)
+                : inventory.TryPickup(pickup.State, out exchanged);
+            if (!installed)
             {
                 UndoDrop(replacement);
                 pickup.ReleaseReservation();
@@ -1367,9 +1392,9 @@ namespace Aaris.MapReview
 #endif
             Destroy(pickup.gameObject);
             requestPickupUntil = 0f;
-            HasPickupInRange = false;
+            manualPickup = null;
             if (Debug.isDebugBuild)
-                Debug.Log("AARIS_LOOT_COLLECTED " + inventory.Current.DisplayName +
+                Debug.Log("AARIS_LOOT_COLLECTED " + pickup.Spec.displayName +
                     " from=" + id + " saved_old=" + (exchanged != null));
             return true;
         }
@@ -1382,7 +1407,7 @@ namespace Aaris.MapReview
             foreach (var pickup in active)
             {
                 if (pickup == null || pickup.IsConsumed || pickup.State == null ||
-                    !pickup.gameObject.activeInHierarchy || IsBlockedDrop(pickup)) continue;
+                    !pickup.gameObject.activeInHierarchy) continue;
                 Vector3 delta = pickup.transform.position - feet;
                 float square = delta.sqrMagnitude;
                 if (square >= best || Mathf.Abs(delta.y) > 2.5f) continue;
@@ -1408,7 +1433,7 @@ namespace Aaris.MapReview
                     !pickup.gameObject.activeInHierarchy)
                     continue;
                 if ((pickup.transform.position - position).sqrMagnitude >
-                    PickupDistance * PickupDistance || IsBlockedDrop(pickup)) continue;
+                    PickupDistance * PickupDistance) continue;
                 // Never consume or reserve a floor gun through solid cover.
                 if (!HasClearPickupPath(rival, pickup.transform.position)) continue;
                 if (!pickup.TryReserve()) continue;
@@ -1457,10 +1482,10 @@ namespace Aaris.MapReview
             // Streamed loot uses unscaled time, so a game pause otherwise still
             // completes pickup/drop transactions while the character is frozen.
             // Clear latched taps and force one fresh range/LOS poll on resume.
-            if (Time.timeScale <= 0f || !inventory.isActiveAndEnabled)
+            if (Time.timeScale <= 0f || !inventory.ShowWeaponControls)
             {
                 requestPickupUntil = 0f;
-                HasPickupInRange = false;
+                manualPickup = null;
                 nextRefresh = 0f;
                 streamFramesRemaining = 0;
                 return;
@@ -1468,17 +1493,23 @@ namespace Aaris.MapReview
             if (drop != null && drop.ShouldDeferGroundLoot)
             {
                 requestPickupUntil = 0f;
-                HasPickupInRange = false;
+                manualPickup = null;
                 nextRefresh = 0f; // Resume the normal budget on the first near-ground frame.
                 streamFramesRemaining = 0;
                 return;
             }
             float now = Time.unscaledTime;
             Vector3 playerPosition = player.position;
-            if (now >= nextRefresh)
+            bool refresh = now >= nextRefresh;
+            if (refresh)
             {
                 nextRefresh = now + .33f;
-                streamFramesRemaining = RefreshPickups(playerPosition, now) ? 0 : StreamFramesPerRefresh;
+                streamFramesRemaining = StreamFramesPerRefresh;
+            }
+            if (refresh || now >= nextPickupScan)
+            {
+                nextPickupScan = now + .10f;
+                if (RefreshPickups(playerPosition, now, refresh)) streamFramesRemaining = 0;
             }
             if (streamFramesRemaining > 0)
             {
@@ -1497,16 +1528,16 @@ namespace Aaris.MapReview
             }
         }
 
-        private bool RefreshPickups(Vector3 playerPosition, float now)
+        private bool RefreshPickups(Vector3 playerPosition, float now, bool unloadFar)
         {
             float releaseSquared = ReleaseMetres * ReleaseMetres;
             float pickupSquared = PickupDistance * PickupDistance;
             bool mayPickup = HasLandingAuthority && Time.timeScale > 0f &&
-                inventory != null && inventory.isActiveAndEnabled;
+                inventory != null && inventory.ShowWeaponControls;
             bool explicitPickup = mayPickup && requestPickupUntil > 0f &&
                 now <= requestPickupUntil;
             bool automaticPickup = mayPickup && !explicitPickup &&
-                !inventory.HasAnyGun && allowInitialAutoPickup;
+                !inventory.RequiresExchangeDrop;
             AarisWeaponPickup bestPickup = null;
             AarisWeaponPickup bestAutomaticPickup = null;
             float bestDistance = pickupSquared;
@@ -1523,17 +1554,15 @@ namespace Aaris.MapReview
                     continue;
                 }
                 float d2 = (pickup.transform.position - playerPosition).sqrMagnitude;
-                if (d2 > releaseSquared)
+                var dropRecord = pickup.CandidateIndex < 0 ? FindDrop(pickup.CandidateIndex) : null;
+                bool unlocked = dropRecord == null || dropRecord.ownerLock.AllowsAutoPickup(d2, now);
+                if (unloadFar && d2 > releaseSquared)
                 {
                     // Already too far for interaction. Delay excess visual
                     // teardown to later 330 ms polls instead of stalling a frame.
                     if (unloaded >= MaximumUnloadsPerRefresh) continue;
-                    if (pickup.CandidateIndex < 0)
-                    {
-                        var rec = FindDrop(pickup.CandidateIndex);
-                        if (rec != null) rec.visible = null;
-                    }
-                    else candidateVisuals[pickup.CandidateIndex] = null;
+                    if (dropRecord != null) dropRecord.visible = null;
+                    if (pickup.CandidateIndex >= 0) candidateVisuals[pickup.CandidateIndex] = null;
                     active.RemoveAt(i);
 #if UNITY_ANDROID && !UNITY_EDITOR
                     // Retiring up to six imported gun hierarchies is native
@@ -1549,12 +1578,13 @@ namespace Aaris.MapReview
                     unloaded++;
                     continue;
                 }
-                // Dropped weapons can be manually picked up, but a nearer
-                // drop should never hide eligible authored loot from auto-pickup.
-                bool nearest = mayPickup && d2 <= bestDistance;
-                bool nearestAutomatic = automaticPickup &&
-                    d2 <= bestAutomaticDistance && IsInitialAutoPickupCandidate(pickup);
-                if ((!nearest && !nearestAutomatic) || IsBlockedDrop(pickup) ||
+                // An open slot fills automatically. Protected owner loot
+                // remains available immediately to a deliberate tap.
+                bool nearest = mayPickup && d2 <= bestDistance &&
+                    (explicitPickup || inventory.RequiresExchangeDrop || !unlocked);
+                bool nearestAutomatic = automaticPickup && unlocked &&
+                    d2 <= bestAutomaticDistance;
+                if ((!nearest && !nearestAutomatic) ||
                     !CanReachPickup(pickup)) continue;
                 if (nearest)
                 {
@@ -1567,9 +1597,9 @@ namespace Aaris.MapReview
                     bestAutomaticDistance = d2;
                 }
             }
-            HasPickupInRange = mayPickup && bestPickup != null;
-            AarisWeaponPickup selected = explicitPickup ? bestPickup : bestAutomaticPickup;
-            return selected != null && TryTake(selected);
+            manualPickup = bestPickup;
+            if (explicitPickup) return bestPickup != null && TryTake(bestPickup);
+            return bestAutomaticPickup != null && CommitPickup(bestAutomaticPickup, true);
         }
 
         private bool StreamNearby(Vector3 playerPosition, float now)
@@ -1738,8 +1768,8 @@ namespace Aaris.MapReview
             for (int i = 0; i < active.Count; i++)
             {
                 var pickup = active[i];
-                if (pickup == null || !IsInitialAutoPickupCandidate(pickup) ||
-                    IsBlockedDrop(pickup) ||
+                if (pickup == null ||
+                    (pickup.CandidateIndex < 0 && pickup.CandidateIndex != starterLootId) ||
                     (pickup.transform.position - playerPosition).sqrMagnitude > PickupDistance * PickupDistance ||
                     !CanReachPickup(pickup))
                     continue;
@@ -1768,7 +1798,7 @@ namespace Aaris.MapReview
             var spec = AarisWeaponCatalog.Select(ref rng, false);
             if (spec == null) return;
             var state = new AarisWeaponState(spec, matchSeed ^ 0x4F67A2C1u);
-            var starter = CreateDropped(state, point, rotation, 0f);
+            var starter = CreateDropped(state, point, rotation, protectOwner: false);
             if (starter == null)
             {
                 TryLastResortStarterEquip();

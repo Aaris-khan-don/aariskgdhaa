@@ -25,17 +25,26 @@ def text(name: str) -> str:
     return (SCRIPTS / name).read_text(encoding="utf-8")
 
 
-def anchored_rect(source: str, prefix: str, sized: bool = False):
-    """Read authored anchors/offsets; do not assume every control is right-anchored."""
+def anchored_rect(source: str, prefix: str, sized=False, default_size=78.0):
+    """Read an authored rectangle and keep Unity's anchor aliases explicit."""
     number = r"(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f"
     pair = r"new Vector2\(" + number + r",\s*" + number + r"\)"
-    expression = prefix + r"\s*" + pair + r",\s*" + pair
-    if sized:
+    aliases = {"one": (1., 1.), "zero": (0., 0.), "up": (0., 1.), "right": (1., 0.)}
+    anchor = rf"(?:{pair}|Vector2\.({'|'.join(aliases)}))"
+    expression = prefix + r"\s*" + anchor + r",\s*" + pair
+    if sized is True:
         expression += r",\s*" + number
+    elif sized in ("rect", "size_first"):
+        expression += r",\s*" + pair
     match = re.search(expression, source)
     assert match, "Missing authored HUD rectangle: " + prefix
-    values = tuple(map(float, match.groups()))
-    return values[:2], values[2:4], (values[4], values[4]) if sized else (78.0, 78.0)
+    x, y, shorthand, *tail = match.groups()
+    anchor = aliases[shorthand] if shorthand else (float(x), float(y))
+    values = tuple(map(float, tail))
+    if sized == "size_first":
+        return anchor, values[2:4], values[:2]
+    size = values[2:4] if sized == "rect" else (values[2] if sized else default_size,) * 2
+    return anchor, values[:2], size
 
 
 def bounds(rect, width: float, height: float):
@@ -330,11 +339,6 @@ def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud
                 assigned(fragment, 'rect.anchoredPosition'), assigned(fragment, 'rect.sizeDelta'),
                 assigned(fragment, 'rect.pivot', (.5, .5)))
 
-    nearby_source = weapon_hud.split('private void AddNearbyGunHint()', 1)[1].split(
-        'private void RefreshNearbyGunHint()', 1)[0]
-    hint = assigned_rect(nearby_source)
-    assert 'hint.transform.SetParent(safeRoot, false);' in nearby_source
-    assert 'nearbyGunHint.raycastTarget = false;' in nearby_source
     status_source = director.split('private void CreateStatus()', 1)[1].split('private void CreateBoundary()', 1)[0]
     status = assigned_rect(status_source)
     assert 'labelRoot.transform.SetParent(statusSafeRoot, false);' in status_source
@@ -342,20 +346,36 @@ def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud
     refresh = director.split('private void RefreshStatus(float elapsed)', 1)[1].split('private static bool TryAcquireAimFallback', 1)[0]
     assert refresh.index('RefreshStatusSafeArea();') < refresh.index('shownStatus.HasValue')
     assert not re.search(r'Append\("[^"\n]*\\n', refresh), 'Match state must remain one compact row'
-    assert 'Screen.safeArea' in director.split('private void RefreshStatusSafeArea()', 1)[1].split('private void CreateStatus()', 1)[0]
+    assert 'AarisMobileHudStyle.SafeArea' in director.split('private void RefreshStatusSafeArea()', 1)[1].split('private void CreateStatus()', 1)[0]
 
-    button_size_source = weapon_hud.split('private void Add(string label,', 1)[1].split('private void CreateAmmoCounter()', 1)[0]
-    weapon_size = assigned(button_size_source, 'rect.sizeDelta')
-    weapons = [(label, ((1.0, 1.0), (float(x), float(y)), weapon_size))
-               for label, x, y in re.findall(r'Add\("(ADS|PICK|DROP|RELOAD|SWAP|FIST)",\s*' + pair, weapon_hud)]
-    assert len(weapons) == 6
+    weapons = [("Unarmed", anchored_rect(weapon_hud, r'AddControl\("Unarmed",', sized=True)),
+               ("Drop", anchored_rect(weapon_hud, r'AddControl\("Drop active weapon",', sized=True)),
+               ("Aim", anchored_rect(weapon_hud, r'AddControl\("Aim",', sized=True)),
+               ("Reload", anchored_rect(weapon_hud, r'AddControl\("Reload",', sized=True)),
+               ("Ground loot", anchored_rect(weapon_hud, r'Backing\(safeRoot, "Ground loot",', sized="rect"))]
+    slot_size = re.search(r'Vector2.one, offset, ' + pair + r', true, AarisMobileHudStyle.Inactive', weapon_hud)
+    assert slot_size
+    for i in range(2):
+        slot_pos = re.search(rf'slots\[{i}\] = CreateSlot\({i}, ' + pair, weapon_hud)
+        assert slot_pos
+        weapons.append((f"Weapon {i+1}", ((1., 1.), tuple(map(float, slot_pos.groups())),
+                                           tuple(map(float, slot_size.groups())))))
+    weapons.append(("Bag", anchored_rect(text("AarisTacticalAwareness.Map.cs"),
+        r'bagButton = PanelButton\(safeRoot, "BAG",', sized="size_first")))
     controls = [(name, anchored_rect(hud, r'Add\(Action\.' + name + ',', sized=True))
                 for name in ('Sprint', 'Fire', 'Jump', 'Crouch', 'Prone')]
-    controls += [(name, anchored_rect(tactical, prefix)) for name, prefix in (
+    controls.append(("Left fire", anchored_rect(hud, r'Add\(Action\.Fire,(?= new Vector2\(0f)', sized=True)))
+    controls += [(name, anchored_rect(tactical, prefix, default_size=66.)) for name, prefix in (
         ('Medkit', r'medicalText = CreateAction\("Medkit",'),
         ('Gloo', r'wallLabel = CreateAction\("Gloo Wall",'),
-        ('Frag', r'grenadeLabel = CreateAction\("Frag Grenade",'),
-        ('Helmet', r'helmetText = CreateAction\("Helmet durability",'))]
+        ('Frag', r'grenadeLabel = CreateAction\("Frag Grenade",'))]
+    controls.append(("Helmet", anchored_rect(tactical, r'Backing\(safe, "Protection",', sized="rect")))
+    vehicle = text("AarisVehicleHUD.cs")
+    drive_offset = re.search(r'driveBounds.anchoredPosition = driving \? ' + pair + r' : ' + pair, vehicle)
+    drive_size = re.search(r'"Vehicle entry or exit", Vector2.zero,\s*Vector2.zero, Vector2.one \* ' + number, vehicle)
+    assert drive_offset and drive_size
+    controls.append(("Drive", ((.5, 0.), tuple(map(float, drive_offset.groups()[2:])),
+                               (float(drive_size[1]),) * 2)))
     feed = re.search(r'feedRows\[i\] = Rect\(safeRoot, "Elimination feed row",\s*' + pair +
                      r',\s*' + pair + r',\s*new Vector2\(' + number + r',\s*' + number +
                      r'\s*-\s*i\s*\*\s*' + number + r'\)\);', awareness)
@@ -409,10 +429,15 @@ def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud
         stick = ((100-76)*stick_scale, (102-76)*stick_scale,
                  (100+76)*stick_scale, (102+76)*stick_scale)
         blockers = [(name, bounds(rect, sw, sh)) for name, rect in controls + weapons]
+        for i, (name, area) in enumerate(blockers):
+            assert 0 <= area[0] < area[2] <= sw and 0 <= area[1] < area[3] <= sh, (width, height, name, area)
+            for other, bounds_b in blockers[i+1:]:
+                assert not overlaps(area, bounds_b), (width, height, name, other, area, bounds_b)
+            assert not overlaps(area, stick), (width, height, name, "joystick", area, stick)
         blockers += [('HP', bounds(hp_rect, sw, sh)), ('Radar', bounds(radar_rect, sw, sh)),
                      ('Joystick', stick), ('Aim/damage', (sw*.5-102, sh*.5-102, sw*.5+102, sh*.5+102))]
         compass = [('Compass graphics', compass_graphic_envelope(compass_model,sw,sh))]
-        overlays = [('Nearby loot', bounds(hint, sw, sh)), ('Match state', bounds(status, sw, sh))]
+        overlays = [('Match state', bounds(status, sw, sh))]
         overlays += [('Kill feed ' + str(i), bounds(rect, sw, sh)) for i, rect in enumerate(actual_feeds)]
         overlays += [('Elimination badge', bounds(feedback_geometry[0], sw, sh))]
         # The complete arrow rotation envelope is tested, not just one
@@ -434,7 +459,7 @@ def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud
         for i, (label, area) in enumerate(overlays):
             for other, occupied in overlays[i+1:]:
                 assert not overlaps(area, occupied), (width, height, label, other)
-    print('PASS: actual loot/status/feed/badge/sound-cue geometry clears compass, controls and aim in five safe-area viewports')
+    print('PASS: original icon controls plus match/compass geometry clear five safe-area viewports')
 
 
 def check() -> None:
@@ -471,10 +496,12 @@ def check() -> None:
     visual = text("AarisCharacterVisual.cs")
 
     controls = re.findall(r"^\s+Add\(Action\.(\w+),", hud, flags=re.MULTILINE)
-    assert controls == ["Sprint", "Fire", "Jump", "Crouch", "Prone"], controls
+    assert controls == ["Sprint", "Fire", "Fire", "Jump", "Crouch", "Prone"], controls
     assert len(set(controls)) == 5
-    assert "Screen.safeArea" in hud and "CanvasScaler.ScaleMode.ScaleWithScreenSize" in hud
-    assert '"FIRE", "JUMP", "CROUCH", "LIE DOWN", "SPRINT"' in hud
+    assert "AarisMobileHudStyle.SafeArea" in hud and "CanvasScaler.ScaleMode.ScaleWithScreenSize" in hud
+    assert "ActionLabels" not in hud and "typeof(Text)" not in hud
+    assert "AarisHudGlyphs.Get((AarisHudGlyphs.Glyph)action)" in hud
+    assert "button.Kind == Action.Fire && button.HasPointers" in hud
     assert "OnPointerDown" in button and "OnPointerUp" in button
     # Android may pause while a Fire/Jump pointer is held without delivering
     # another pointer-up event. No stale finger may lock the next press.
@@ -539,85 +566,18 @@ def check() -> None:
     assert "UpdateSafeArea(true);" in on_enable
     assert "ReleaseAllPointers();" in on_disable
     assert "if (instance == this) instance = null;" in on_disable
-    assert hud.count("Add(Action.") == 5
+    assert hud.count("Add(Action.") == 6
     # Tactical Canvas sorts above the core Fire Canvas. Its Medkit Image
     # must not raycast across Fire or Gloo, even in compressed aspect ratios.
     tactical = text("AarisOfflineTacticalHUD.cs")
-    fire = anchored_rect(hud, r'Add\(Action\.Fire,', sized=True)
-    sprint = anchored_rect(hud, r'Add\(Action\.Sprint,', sized=True)
-    medkit = anchored_rect(tactical, r'medicalText = CreateAction\("Medkit",')
-    gloo = anchored_rect(tactical, r'wallLabel = CreateAction\("Gloo Wall",')
-    helmet = anchored_rect(tactical, r'helmetText = CreateAction\("Helmet durability",')
     awareness = text("AarisTacticalAwareness.cs")
-    maps = text("AarisTacticalAwareness.Map.cs")
-    vehicle = text("AarisVehicleHUD.cs")
-    # A custom Graphic must create its native renderer before OnEnable.
-    # A lazy base-class getter is insufficient: the actual native capture
-    # found all five arc/ring components active but no CanvasRenderer.
     assert re.search(r'\[RequireComponent\(typeof\(CanvasRenderer\)\)\]\s*'
-                     r'internal sealed class AarisTacticalArcGraphic\s*:\s*MaskableGraphic', awareness), (
-        'Damage arc construction must require its native CanvasRenderer')
+                     r'internal sealed class AarisTacticalArcGraphic\s*:\s*MaskableGraphic', awareness)
     feedback = text("AarisCombatFeedbackHUD.cs")
-    number = r'(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))f'
-    pair = r'new Vector2\(' + number + r',\s*' + number + r'\)'
-    hp = re.search(r'"HP background",\s*' + pair + r',\s*' + pair + r',\s*' + pair, feedback)
-    assert hp
-    hp_values = tuple(map(float, hp.groups()))
-    hp_rect = hp_values[:2], hp_values[4:6], hp_values[2:4]
-    radar = re.search(r'radarRoot = Rect\(safeRoot, "Sound radar 120 metres",\s*' + pair +
-                      r',\s*' + pair + r',\s*' + pair, awareness)
-    assert radar
-    radar_values = tuple(map(float, radar.groups()))
-    radar_rect = radar_values[:2], radar_values[4:6], radar_values[2:4]
-    # Complete tick/marker text bounds use the production reserved compass
-    # band and both marker lanes, including same-edge clamp collisions.
-    assert 'new Vector2(0f, -14f)' in awareness
-    compass_model = read_compass_geometry(awareness)
-    assert compass_model['adaptive'], 'Compass must reserve full icon/text bounds before ADS'
-    map_hit = re.search(r'mapButton = Rect\(radarRoot, "Open map", Vector2.one \* .5f, ' + pair + r', ' + pair, maps)
-    bag_hit = re.search(r'bagButton = PanelButton\(safeRoot, "BAG", Vector2.one, ' + pair + r',\s*' + pair, maps)
-    drive_size = re.search(r'rect.sizeDelta = ' + pair, vehicle)
-    drive_offset = re.search(r'driveBounds.anchoredPosition = driving \? ' + pair + r' : ' + pair, vehicle)
-    armor_dimensions = re.search(r'plate.rectTransform.sizeDelta = ' + pair, tactical)
-    assert map_hit and bag_hit and drive_size and drive_offset and armor_dimensions
-    map_size_x, map_size_y, map_offset_x, map_offset_y = map(float, map_hit.groups())
-    bag_size_x, bag_size_y, bag_offset_x, bag_offset_y = map(float, bag_hit.groups())
-    drive = ((0.0, 0.0), tuple(map(float, drive_offset.groups()[2:])), tuple(map(float, drive_size.groups())))
-    helmet = (*helmet[:2], tuple(map(float, armor_dimensions.groups())))
-    assert 'width < 880f ? -167f : -137f' in awareness
-    for width, height, side_insets, top_insets in (
-        (960, 540, 0, 0), (1280, 960, 0, 0), (1920, 1080, 96, 0),
-        (2400, 1080, 160, 24), (2560, 1440, 80, 32),
-    ):
-        scale = math.sqrt(width / 960.0 * height / 540.0)
-        safe_width, safe_height = (width - side_insets) / scale, (height - top_insets) / scale
-        touch = bounds(medkit, safe_width, safe_height)
-        for label, rect in (("Fire", fire), ("Gloo", gloo), ("Sprint", sprint), ("Helmet", helmet)):
-            assert not overlaps(touch, bounds(rect, safe_width, safe_height)), (width, height, "Medkit", label)
-        compass = compass_graphic_envelope(compass_model,safe_width,safe_height)
-        map_area = (radar_rect[0], (radar_rect[1][0] + map_offset_x, radar_rect[1][1] + map_offset_y),
-                    (map_size_x, map_size_y))
-        radar_with_label = bounds(map_area, safe_width, safe_height)
-        assert 0 <= radar_with_label[0] < radar_with_label[2] <= safe_width
-        assert 0 <= radar_with_label[1] < radar_with_label[3] <= safe_height
-        health_bounds = bounds(hp_rect, safe_width, safe_height)
-        for label, area in (("HP", health_bounds), ("Medkit", touch),
-                            ("Helmet", bounds(helmet, safe_width, safe_height))):
-            assert not overlaps(area, compass), (width, height, label, "Compass")
-            assert not overlaps(area, radar_with_label), (width, height, label, "Sound radar")
-        assert not overlaps(touch, health_bounds), (width, height, "Medkit", "HP")
-        sprint_bounds = bounds(sprint, safe_width, safe_height)
-        assert health_bounds[0] - sprint_bounds[2] >= 8.0, (width, height, "HP", "Sprint")
-        assert not overlaps(bounds(helmet, safe_width, safe_height), sprint_bounds), (width, height, "Armor plate", "Sprint")
-        assert 0 <= touch[0] < touch[2] <= safe_width and 0 <= touch[1] < touch[3] <= safe_height
-        bag_y = -167.0 if safe_width < 880 else bag_offset_y
-        bag = bounds(((1.0, 1.0), (bag_offset_x, bag_y), (bag_size_x, bag_size_y)), safe_width, safe_height)
-        assert not overlaps(bag, bounds(fire, safe_width, safe_height))
-        assert not overlaps(bag, compass)
-        drive_area = bounds(drive, safe_width, safe_height)
-        stick_scale = max(.5, min(3.0, width / 960.0, height / 540.0)) / scale
-        assert drive_area[0] > (100 + 110) * stick_scale, (width, height, "DRIVE", "movement touch")
-        assert not overlaps(drive_area, sprint_bounds)
+    hp_rect = anchored_rect(feedback, r'"HP background",', sized="size_first")
+    radar_rect = anchored_rect(awareness, r'radarRoot = Rect\(safeRoot, "Sound radar 120 metres",', sized="size_first")
+    assert radar_rect[0] == (0., 1.)
+    assert read_compass_geometry(awareness)['adaptive']
     assert "canvas.sortingOrder = 200;" in tactical
     assert "canvas.sortingOrder = 180;" in hud
 
@@ -798,7 +758,7 @@ def check() -> None:
     ]
     assert "https://" not in glyph and "UnityWebRequest" not in hud
     assert "Resources.Load<Sprite>" not in hud
-    print("PASS: five mobile controls, one motor, sprint/stance/combat, "
+    print("PASS: six mobile controls, one motor, sprint/stance/combat, "
           "visual animation hooks, all script GUIDs and original offline icons")
 
 

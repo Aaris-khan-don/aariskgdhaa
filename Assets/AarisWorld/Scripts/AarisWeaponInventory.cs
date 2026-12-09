@@ -65,6 +65,7 @@ namespace Aaris.MapReview
         private CharacterController capsule;
         private float nextRigSearch;
         private bool aiming, fistMode, weaponInputSuspended;
+        private int equippedSlot;
         private GameObject medkitModel, fragModel, glooCanisterModel, heldSupplyModel;
         private Transform supplySlingRoot;
         private float sprintReadyBlend;
@@ -104,6 +105,17 @@ namespace Aaris.MapReview
         public bool HasAnyGun => equipped != null && equipped.Configured;
         public bool FistMode => fistMode;
         public bool RequiresExchangeDrop => equipped != null && stowed != null;
+        internal int SelectedSlot => HasGun ? equippedSlot : -1;
+        internal AarisEquippedGun GunInSlot(int slot) =>
+            slot == equippedSlot ? equipped : slot == 1 - equippedSlot ? stowed : null;
+
+        internal bool ShowWeaponControls => AcceptsPlayerWeaponInput;
+        internal AarisWeaponSpec NearbyWeapon => lootWorld != null ? lootWorld.ManualPickupSpec : null;
+        internal bool CratePickupAvailable => AcceptsPlayerWeaponInput &&
+            AarisDeathCrateWorld.HasPickupNear(transform);
+        internal AarisSupplyKind? NearbySupply => tacticalHud != null ? tacticalHud.DisplayedSupply : null;
+        internal bool SupplyPickupAvailable => AcceptsPlayerWeaponInput && NearbySupply.HasValue;
+
         // Do not leave a seemingly live PICK while the input owner is paused.
         public bool PickupAvailable => AcceptsPlayerWeaponInput &&
             ((lootWorld != null && lootWorld.HasPickupInRange) ||
@@ -463,11 +475,13 @@ namespace Aaris.MapReview
         // Both touchscreen and keyboard actions share the same on-foot authority.
         // Paused time, suspended combat and vehicle seats must not mutate ammo,
         // stances or floor loot through a still-visible HUD callback.
-        private bool AcceptsPlayerWeaponInput =>
+        private bool HasWeaponAuthority =>
             isActiveAndEnabled && Time.timeScale > 0f &&
-            !AarisTacticalAwareness.BlocksPlayerInput(transform) &&
             motor != null && motor.isActiveAndEnabled &&
             (combat == null || combat.isActiveAndEnabled);
+        private bool AcceptsPlayerWeaponInput =>
+            HasWeaponAuthority && !AarisTacticalAwareness.BlocksPlayerInput(transform);
+        internal bool CanEditBag => HasWeaponAuthority && AarisTacticalAwareness.IsBagOpen(transform);
 
         public void RequestPickup()
         {
@@ -481,6 +495,17 @@ namespace Aaris.MapReview
                 lootWorld.RequestPickup();
         }
 
+        internal void RequestContextPickup()
+        {
+            if (!AcceptsPlayerWeaponInput) return;
+            if (CratePickupAvailable)
+                AarisDeathCrateWorld.TryLootNearest(transform, this);
+            else if (SupplyPickupAvailable)
+                tacticalHud.TryPickDisplayedSupply();
+            else if (lootWorld != null)
+                lootWorld.TakeDisplayedPickup();
+        }
+
         // No physical query or FBX load during the 0.25s crate hint scan.
         // Two occupied slots need an active floor world to preserve the
         // outgoing weapon before accepting another.
@@ -489,16 +514,14 @@ namespace Aaris.MapReview
             (!RequiresExchangeDrop ||
              (lootWorld != null && lootWorld.isActiveAndEnabled));
 
-        internal bool HasFieldAmmoSpace => AcceptsPlayerWeaponInput &&
-            ((equipped != null && equipped.HasReserveSpace) || (stowed != null && stowed.HasReserveSpace));
+        // Authored field packs supply the active weapon only. Dropped ammo
+        // carries its weapon type and cannot refill an unrelated gun.
+        internal bool CanReceiveFieldAmmo(AarisWeaponSpec source) =>
+            AcceptsPlayerWeaponInput && HasGun &&
+            (source == null || equipped.Spec.id == source.id) && equipped.HasReserveSpace;
 
-        internal int AddFieldAmmo(int rounds)
-        {
-            if (!HasFieldAmmoSpace || rounds <= 0) return 0;
-            int added = equipped != null ? equipped.AddReserve(rounds) : 0;
-            if (added < rounds && stowed != null) added += stowed.AddReserve(rounds - added);
-            return added;
-        }
+        internal int AddFieldAmmo(int rounds, AarisWeaponSpec source = null) =>
+            CanReceiveFieldAmmo(source) ? equipped.AddReserve(rounds) : 0;
 
         internal bool CanReceiveDeathCrateAmmo(AarisWeaponSpec spec)
         {
@@ -536,6 +559,20 @@ namespace Aaris.MapReview
         public bool DropCurrent() => AcceptsPlayerWeaponInput &&
             lootWorld != null && lootWorld.TryDropEquipped();
 
+        internal bool DropSlotFromBag(int slot) => CanEditBag &&
+            lootWorld != null && lootWorld.TryDropGun(GunInSlot(slot));
+
+        internal bool SelectSlot(int slot)
+        {
+            if (!AcceptsPlayerWeaponInput) return false;
+            AarisEquippedGun selected = GunInSlot(slot);
+            if (selected == null) return false;
+            if (selected == stowed) return SwapWeapons();
+            return !fistMode || ToggleFists();
+        }
+
+        internal bool SelectFists() => HasGun && ToggleFists();
+
         private static void SetHierarchyLayer(GameObject root, int layer)
         {
             if (root == null) return;
@@ -548,7 +585,14 @@ namespace Aaris.MapReview
         /// existing gun. The previous gun is returned as a complete state
         /// snapshot so the world can leave it on the ground.
         /// </summary>
-        public bool TryPickup(AarisWeaponState incoming, out AarisWeaponState dropped)
+        public bool TryPickup(AarisWeaponState incoming, out AarisWeaponState dropped) =>
+            TryInstallPickup(incoming, false, out dropped);
+
+        internal bool TryAutoPickup(AarisWeaponState incoming) =>
+            AcceptsPlayerWeaponInput && !RequiresExchangeDrop &&
+            TryInstallPickup(incoming, true, out _);
+
+        private bool TryInstallPickup(AarisWeaponState incoming, bool fillSpare, out AarisWeaponState dropped)
         {
             dropped = null;
             if (incoming == null || incoming.Spec == null || !incoming.Spec.Valid)
@@ -621,6 +665,17 @@ namespace Aaris.MapReview
                 visualBounds.size * scale);
             CacheBackWeaponFit(root.transform, slingBounds, bodyBounds, mesh);
 
+            // Automatic pickup into a spare slot preserves the current draw,
+            // camera aim, reload and physical slot positions.
+            if (fillSpare && equipped != null)
+            {
+                stowed = next;
+                stowedRoot = root.transform;
+                stowed.enabled = false;
+                AttachModelsToSockets();
+                return true;
+            }
+
             // Commit only after the new visible FBX and weapon state are valid.
             // First replacement fills the spare/back slot without losing ammo.
             // A full inventory retains its spare and drops just the old hand gun.
@@ -632,6 +687,7 @@ namespace Aaris.MapReview
                 stowed = equipped;
                 stowedRoot = weaponRoot;
                 stowed.enabled = false; // Stowed reload resolves when drawn.
+                equippedSlot = 1 - equippedSlot;
             }
             ResetCombatTransition();
             equipped = next;
@@ -640,12 +696,7 @@ namespace Aaris.MapReview
             fistMode = false;
             if (combat != null) combat.Equip(equipped);
             AttachModelsToSockets();
-            if (removedRoot != null)
-            {
-                backWeaponFits.Remove(removedRoot);
-                removedRoot.gameObject.SetActive(false);
-                Destroy(removedRoot.gameObject);
-            }
+            DestroyGunRoot(removedRoot);
             Debug.Log("Aaris: equipped " + next.DisplayName +
                 (dropped != null ? " (replaced hand gun dropped)" :
                  stowed != null ? " (previous gun on back)" : ""));
@@ -656,27 +707,45 @@ namespace Aaris.MapReview
         /// Called only after the world validates a physical floor and
         /// reserves a drop pickup. Cannot lose a gun on invalid terrain.
         /// </summary>
-        public bool TryRemove(out AarisWeaponState removed)
+        public bool TryRemove(out AarisWeaponState removed) => TryRemoveGun(equipped, out removed);
+
+        internal bool TryRemoveGun(AarisEquippedGun gun, out AarisWeaponState removed)
         {
-            removed = equipped != null ? equipped.CaptureState() : null;
+            removed = null;
+            if (gun == null || (gun != equipped && gun != stowed)) return false;
+            removed = gun.CaptureState();
             if (removed == null) return false;
+            if (gun == stowed)
+            {
+                Transform discardedBack = stowedRoot;
+                stowed = null;
+                stowedRoot = null;
+                DestroyGunRoot(discardedBack);
+                AttachModelsToSockets();
+                return true;
+            }
+
             ResetCombatTransition();
             Transform discarded = weaponRoot;
             equipped = stowed;
             weaponRoot = stowedRoot;
+            equippedSlot = equipped != null ? 1 - equippedSlot : 0;
             stowed = null;
             stowedRoot = null;
             fistMode = false;
             if (equipped != null) equipped.enabled = true;
             if (combat != null) combat.Equip(equipped);
-            if (discarded != null)
-            {
-                backWeaponFits.Remove(discarded);
-                discarded.gameObject.SetActive(false);
-                Destroy(discarded.gameObject);
-            }
+            DestroyGunRoot(discarded);
             AttachModelsToSockets();
             return true;
+        }
+
+        private void DestroyGunRoot(Transform discarded)
+        {
+            if (discarded == null) return;
+            backWeaponFits.Remove(discarded);
+            discarded.gameObject.SetActive(false);
+            Destroy(discarded.gameObject);
         }
 
         public bool Reload()
@@ -710,6 +779,7 @@ namespace Aaris.MapReview
             Transform oldRoot = weaponRoot;
             weaponRoot = stowedRoot;
             stowedRoot = oldRoot;
+            equippedSlot = 1 - equippedSlot;
             fistMode = false;
             equipped.enabled = true;
             stowed.enabled = false;

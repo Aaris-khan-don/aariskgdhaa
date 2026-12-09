@@ -79,7 +79,7 @@ class HierarchyAdmission(unittest.TestCase):
         self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", body)
         self.assertEqual(body.count("AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()"), 1)
         reuse = body.index("IdleSupply idle = medicalVisualPool[i];")
-        gate = body.index("if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())")
+        gate = body.index("if (!immediateDrop && !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())")
         spawn = body.index("AarisSupplyGeometry.Create(site.kind)")
         self.assertLess(body.index("Physics.OverlapBoxNonAlloc"), reuse)
         self.assertLess(reuse, gate)

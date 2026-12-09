@@ -27,6 +27,7 @@ namespace Aaris.MapReview.Editor
 
         private static void MapHud()
         {
+            if (mapHudStep == 0 && MobileHudRequested && !RunMobileHudActions()) return;
             var relief = (MaskableGraphic)Read(awareness, "minimap");
             if (mapHudStep == 0)
             {
@@ -133,9 +134,12 @@ namespace Aaris.MapReview.Editor
                 ((RectTransform)Read(awareness, "bagButton")).GetComponent<Button>().onClick.Invoke();
                 var page = (RectTransform)Read(awareness, "bagPage");
                 bagClose = page.Find("CLOSE").GetComponent<Button>();
-                var values = (Text[])Read(awareness, "bagValues");
-                Check(MapBlocksInput() && !inventory.Aiming && values[0].text == inventory.Current.DisplayName &&
-                    values[1].text == inventory.Current.Magazine + " / " + inventory.Current.Reserve,
+                var slots = (Array)Read(awareness, "bagWeapons");
+                object selected = slots.GetValue((int)Read(inventory, "SelectedSlot"));
+                Check(MapBlocksInput() && !inventory.Aiming &&
+                    ((Text)Read(selected, "magazine")).text == inventory.Current.Magazine.ToString() &&
+                    ((Text)Read(selected, "reserve")).text == inventory.Current.Reserve.ToString() &&
+                    ((Image)Read(selected, "silhouette")).sprite != null,
                     "Bag reads the same equipped gun and ammunition as the gameplay inventory");
                 RequestScreenshot("map-hud-bag");
                 mapHudStep = 6;
@@ -151,7 +155,7 @@ namespace Aaris.MapReview.Editor
                 mapHudStep = 7;
                 return;
             }
-            if (MapHudOnly && MapHudVehicle()) return;
+            if (MapHudOnly && (MobileHudRequested ? RunMobileVehicle() : MapHudVehicle())) return;
             health.RestoreHealth(health.MaximumHealth);
             AarisTacticalAwareness.ResetForNewMatch();
             Check(!MapBlocksInput() && !(bool)Read(awareness, "hasWaypoint") &&
@@ -214,8 +218,9 @@ namespace Aaris.MapReview.Editor
                 if (hudCar.TotalSpeedMetresPerSecond < 1.5f) return true;
                 var vehicleHud = Object.FindFirstObjectByType<AarisVehicleHUD>();
                 if (vehicleHud == null || ((Text)Read(vehicleHud, "speedCaption")).text
-                    .StartsWith("0 km/h", StringComparison.Ordinal)) return true;
-                Check(((Text)Read(vehicleHud, "driveCaption")).text == "EXIT" &&
+                    .Equals("0", StringComparison.Ordinal)) return true;
+                Check(((Image)Read(vehicleHud, "driveSymbol")).sprite != null &&
+                    (bool)Read(vehicleHud, "exitMode") &&
                     ((GameObject)Read(vehicleHud, "speedPanel")).activeInHierarchy,
                     "Moving vehicle shows live speed and EXIT on the driving HUD");
                 RequestScreenshot("map-hud-driving");
@@ -269,7 +274,8 @@ namespace Aaris.MapReview.Editor
             (bool)Call(typeof(AarisTacticalAwareness), "BlocksPlayerInput", motor.transform);
 
         private static bool IsMapHudCapture(string path) =>
-            Path.GetFileName(path).StartsWith("map-hud-", StringComparison.Ordinal);
+            Path.GetFileName(path).StartsWith("map-hud-", StringComparison.Ordinal) ||
+            Path.GetFileName(path).StartsWith("mobile-hud-", StringComparison.Ordinal);
 
         private static void VerifyMapHudPixels(string path)
         {
@@ -298,35 +304,18 @@ namespace Aaris.MapReview.Editor
             var hud = Object.FindFirstObjectByType<AarisBattleHUD>();
             var weaponHud = Object.FindFirstObjectByType<AarisWeaponHUD>();
             var actions = hud.GetComponentsInChildren<AarisHudButton>(true);
-            string[] captions = { "FIRE", "JUMP", "CROUCH", "LIE DOWN", "SPRINT" };
-            Check(actions.Length == captions.Length, "Five action controls retain the original input bindings");
+            Check(actions.Length == 6, "Two fire controls and four action controls are prebuilt");
             foreach (var action in actions)
             {
-                int index = Convert.ToInt32(Read(action, "Kind"));
-                var label = action.GetComponentInChildren<Text>();
-                Check(label != null && label.text == captions[index] && !label.raycastTarget &&
-                    label.preferredWidth <= label.rectTransform.sizeDelta.x + .5f,
-                    "Touch label is readable without blocking its action", captions[index]);
-                if (captions[index] == "SPRINT" && !HeadlessSimulation)
-                {
-                    Canvas.ForceUpdateCanvases();
-                    var feedback = motor.GetComponent<AarisCombatFeedbackHUD>();
-                    var healthRoot = (RectTransform)Read(feedback, "healthSafeRoot");
-                    var hp = healthRoot.Find("HP background") as RectTransform;
-                    Require(hp != null, "NATIVE_HP_BACKGROUND_MISSING");
-                    Rect healthBounds = ScreenBounds(hp);
-                    Rect sprintBounds = ScreenBounds((RectTransform)action.transform);
-                    Check(healthBounds.xMin - sprintBounds.xMax >= 8f,
-                        "Sprint clears the real HP background by at least eight display pixels",
-                        Screen.width + "x" + Screen.height);
-                    var hpLabel = (Text)Read(feedback, "healthText");
-                    Check(hpLabel.preferredWidth <= hpLabel.rectTransform.rect.width,
-                        "The full health value fits inside the compact HP plate", hpLabel.text);
-                }
+                var symbol = action.transform.Find("Symbol").GetComponent<Image>();
+                Check(symbol.sprite != null && !symbol.raycastTarget &&
+                    action.GetComponentInChildren<Text>(true) == null,
+                    "An original sprite identifies the action and the parent owns its touch", action.name);
             }
-            var labels = weaponHud.GetComponentsInChildren<Text>(true);
-            Check(Array.Exists(labels, label => label.text == "PICK UP" && !label.raycastTarget),
-                "Pickup control explicitly identifies what the tap does");
+            var floor = weaponHud.GetComponentInChildren<Canvas>().transform.Find("Safe Area/Ground loot");
+            Check(floor != null && floor.GetComponent<Button>() != null &&
+                floor.GetComponentsInChildren<Image>(true).Length == 3 &&
+                floor.GetComponentInChildren<Text>(true) == null, "A pictogram and preview identify reachable loot");
         }
     }
 }

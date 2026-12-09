@@ -73,6 +73,52 @@ namespace Aaris.MapReview
             HealthChanged?.Invoke(this);
             return true;
         }
+        internal bool GetArmor(bool helmet, out bool premium, out float durability)
+        {
+            premium = helmet ? supplyHelmet : supplyVest;
+            durability = helmet ? helmetDurability : vestDurability;
+            return !dead && durability > .01f;
+        }
+
+        internal bool CanEquipRecoveredArmor(bool helmet, bool premium, float durability)
+        {
+            if (dead || durability <= .01f) return false;
+            if (!GetArmor(helmet, out bool currentPremium, out float currentDurability)) return true;
+            return currentPremium == premium ? durability > currentDurability + .01f : premium;
+        }
+
+        internal bool TryEquipRecoveredArmor(bool helmet, bool premium, float durability)
+        {
+            if (!CanEquipRecoveredArmor(helmet, premium, durability)) return false;
+            if (helmet)
+            {
+                supplyHelmet = premium;
+                helmetDurability = durability;
+            }
+            else
+            {
+                supplyVest = premium;
+                vestDurability = durability;
+            }
+            HealthChanged?.Invoke(this);
+            return true;
+        }
+
+        internal void RemoveArmor(bool helmet)
+        {
+            if (helmet)
+            {
+                supplyHelmet = false;
+                helmetDurability = 0f;
+            }
+            else
+            {
+                supplyVest = false;
+                vestDurability = 0f;
+            }
+            HealthChanged?.Invoke(this);
+        }
+
         private bool dead;
         private uint damageRevision;
 

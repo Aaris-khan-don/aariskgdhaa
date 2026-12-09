@@ -20,7 +20,7 @@ def section(src, start, end):
 
 class OfflineWeaponPauseAndLandingAuthority(unittest.TestCase):
     def test_tactical_callbacks_reject_paused_or_inactive_owners(self):
-        authority = section(TACTICAL, "private bool AcceptsTacticalInput =>",
+        authority = section(TACTICAL, "private bool HasTacticalAuthority =>",
                             "[RuntimeInitializeOnLoadMethod(")
         for token in ("isActiveAndEnabled", "Time.timeScale > 0f",
                       "motor != null && motor.isActiveAndEnabled",
@@ -53,7 +53,7 @@ class OfflineWeaponPauseAndLandingAuthority(unittest.TestCase):
 
     def test_all_keyboard_and_hud_commands_share_on_foot_guard(self):
         authority = section(
-            INVENTORY, "private bool AcceptsPlayerWeaponInput =>",
+            INVENTORY, "private bool HasWeaponAuthority =>",
             "public void RequestPickup()")
         for text in ("isActiveAndEnabled", "Time.timeScale > 0f",
                      "!AarisTacticalAwareness.BlocksPlayerInput(transform)",
@@ -168,10 +168,10 @@ class OfflineWeaponPauseAndLandingAuthority(unittest.TestCase):
         # Near-ground prestream still works; only interaction is gated.
         refresh = section(LOOT, "private bool RefreshPickups(", "private bool StreamNearby(")
         self.assertIn("bool mayPickup = HasLandingAuthority && Time.timeScale > 0f", refresh)
-        self.assertIn("bool nearest = mayPickup && d2 <= bestDistance;", refresh)
+        self.assertIn("bool nearest = mayPickup && d2 <= bestDistance &&", refresh)
         self.assertIn("bool automaticPickup = mayPickup && !explicitPickup &&", refresh)
-        self.assertIn("HasPickupInRange = mayPickup && bestPickup != null;", refresh)
-        self.assertIn("return selected != null && TryTake(selected);", refresh)
+        self.assertIn("manualPickup = bestPickup;", refresh)
+        self.assertIn("return bestAutomaticPickup != null && CommitPickup(bestAutomaticPickup, true);", refresh)
         take = section(LOOT, "private bool TryTake(", "private void Update()")
         self.assertLess(take.index("!HasLandingAuthority"), take.index("pickup.TryReserve()"))
 
@@ -181,10 +181,10 @@ class OfflineWeaponPauseAndLandingAuthority(unittest.TestCase):
         self.assertIn("!HasLandingAuthority", request)
         update = section(LOOT, "private void Update()", "private bool RefreshPickups(")
         self.assertLess(update.index("Time.timeScale <= 0f"), update.index("RefreshPickups("))
-        for token in ("requestPickupUntil = 0f;", "HasPickupInRange = false;",
+        for token in ("requestPickupUntil = 0f;", "manualPickup = null;",
                       "nextRefresh = 0f;", "streamFramesRemaining = 0;"):
             self.assertIn(token, update)
-        drop = section(LOOT, "public bool TryDropEquipped()", "private bool IsBlockedDrop(")
+        drop = section(LOOT, "public bool TryDropEquipped()", "private bool TryTake(")
         for token in ("Time.timeScale <= 0f", "!HasLandingAuthority",
                       "!inventory.isActiveAndEnabled"):
             self.assertIn(token, drop)

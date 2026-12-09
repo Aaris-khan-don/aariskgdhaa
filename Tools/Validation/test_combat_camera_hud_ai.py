@@ -58,12 +58,12 @@ class CombatRegression(unittest.TestCase):
         build = HUD.split("private void Build()", 1)[1].split(
             "private void RefreshHealthSafeArea", 1)[0]
         self.assertIn('new GameObject("HP safe area"', build)
-        self.assertIn('Block(healthSafeRoot, "HP background", new Vector2(0f, 1f)', build)
-        self.assertIn('Label(healthSafeRoot, "Readable HP 200", new Vector2(0f, 1f)', build)
+        self.assertIn('Block(healthSafeRoot, "HP background", new Vector2(.5f, 0f)', build)
+        self.assertIn('Label(healthSafeRoot, "Readable HP 200", new Vector2(.5f, 0f)', build)
         self.assertIn("RefreshHealthSafeArea(true);", build)
         layout = HUD.split("private void RefreshHealthSafeArea", 1)[1].split(
             "private void HealthChanged", 1)[0]
-        self.assertIn("Screen.safeArea", layout)
+        self.assertIn("AarisMobileHudStyle.SafeArea", layout)
         self.assertIn("Screen.width", layout)
         self.assertIn("Screen.height", layout)
         self.assertIn("lastHealthSafeArea", layout)

@@ -46,7 +46,7 @@ class AndroidFlightTacticalHud(unittest.TestCase):
 
     def test_existing_tactical_controls_and_prewarm_retained(self):
         for token in ('CreateAction("Gloo Wall"', 'CreateAction("Frag Grenade"',
-                      'CreateAction("Medkit"', 'CreateAction("Helmet durability"',
+                      'CreateAction("Medkit"', 'AarisMobileHudStyle.Backing(safe, "Protection"',
                       "StartCoroutine(AarisOfflineFragGrenade.PrewarmGrenadeAssets());"):
             self.assertIn(token, TACTICAL)
         # The low-memory eviction patch extends OnDisable to unsubscribe

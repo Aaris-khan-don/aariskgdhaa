@@ -14,13 +14,14 @@ namespace Aaris.MapReview
     {
         private AarisBattleHUD owner;
         private AarisBattleHUD.Action kind;
-        private Image background;
+        private Image background, symbol;
+        private bool dragAim;
         private RectTransform bounds;
         // Fire and Jump are hold actions: multiple fingers may overlap.
         // The action remains held until the LAST finger releases, unlike
         // the previous single-pointer implementation that stopped Fire early.
         private readonly System.Collections.Generic.HashSet<int> heldPointers =
-            new System.Collections.Generic.HashSet<int>();
+            new System.Collections.Generic.HashSet<int>(4);
         // One Fire finger owns camera aim; other fingers only hold Fire.
         private int aimPointerId = int.MinValue;
         // Reused only while a button is held; no per-frame allocation.
@@ -30,27 +31,40 @@ namespace Aaris.MapReview
         private static readonly Color Selected = new Color(1f, 0.85f, 0.62f, 1f);
 
         internal AarisBattleHUD.Action Kind => kind;
+        internal bool HasPointers => heldPointers.Count > 0;
 
-        internal void Configure(AarisBattleHUD controller, AarisBattleHUD.Action action, Image image)
+        internal void Configure(AarisBattleHUD controller, AarisBattleHUD.Action action,
+            Image image, Image icon, bool canDragAim)
         {
             owner = controller;
             kind = action;
             background = image;
+            symbol = icon;
+            dragAim = canDragAim;
             bounds = transform as RectTransform;
         }
 
         internal bool IsWithin(Vector2 point) =>
-            bounds != null && RectTransformUtility.RectangleContainsScreenPoint(bounds, point, null);
+            isActiveAndEnabled && bounds != null &&
+            RectTransformUtility.RectangleContainsScreenPoint(bounds, point, null);
 
         internal void SetSelected(bool selected)
         {
-            Color tint = selected || heldPointers.Count > 0 ? Selected : Normal;
+            Color tint = selected || HasPointers ? Selected :
+                kind == AarisBattleHUD.Action.Fire ? AarisMobileHudStyle.Warm : Normal;
             if (background != null && background.color != tint) background.color = tint;
+        }
+
+        internal void ShowFireSymbol(bool armed)
+        {
+            Sprite desired = armed ? AarisHudGlyphs.Get(AarisHudGlyphs.Glyph.Fire) :
+                AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Fist);
+            if (symbol.sprite != desired) symbol.sprite = desired;
         }
 
         public void OnPointerDown(PointerEventData eventData)
         {
-            if (owner == null || !AarisBattleHUD.IsVisible || eventData == null ||
+            if (!isActiveAndEnabled || owner == null || !AarisBattleHUD.IsVisible || eventData == null ||
                 eventData.button != PointerEventData.InputButton.Left) return;
             bool isHoldAction = kind == AarisBattleHUD.Action.Fire ||
                 kind == AarisBattleHUD.Action.Jump;
@@ -68,7 +82,7 @@ namespace Aaris.MapReview
         // Disable it for this pointer only; never change the global EventSystem.
         public void OnInitializePotentialDrag(PointerEventData eventData)
         {
-            if (eventData != null && kind == AarisBattleHUD.Action.Fire)
+            if (eventData != null && dragAim && kind == AarisBattleHUD.Action.Fire)
                 eventData.useDragThreshold = false;
         }
 
@@ -83,7 +97,7 @@ namespace Aaris.MapReview
                 !heldPointers.Contains(eventData.pointerId)) return;
             if (kind == AarisBattleHUD.Action.Fire)
             {
-                if (eventData.pointerId == aimPointerId)
+                if (dragAim && eventData.pointerId == aimPointerId)
                     owner.ForwardLookDelta(eventData.delta);
             }
         }

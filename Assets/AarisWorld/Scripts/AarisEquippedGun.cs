@@ -220,6 +220,8 @@ namespace Aaris.MapReview
             return received;
         }
 
+        internal void RemoveReserve(int rounds) => reserve = Mathf.Max(0, reserve - rounds);
+
         public AarisWeaponState CaptureState()
         {
             RefreshReload();

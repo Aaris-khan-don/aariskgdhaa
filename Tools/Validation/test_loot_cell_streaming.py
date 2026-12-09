@@ -22,7 +22,7 @@ class LootGridRegression(unittest.TestCase):
         stream = SOURCE.split("private bool StreamNearby(", 1)[1].split("private void EnsureStarterLoot", 1)[0]
         self.assertIn("active.Add(pickup);\n                candidateVisuals[i] = pickup;", stream)
         self.assertEqual(SOURCE.count("candidateVisuals[id] = null;"), 2)  # Player and bot pickup.
-        retire = SOURCE.split("if (d2 > releaseSquared)", 1)[1].split("unloaded++;", 1)[0]
+        retire = SOURCE.split("if (unloadFar && d2 > releaseSquared)", 1)[1].split("unloaded++;", 1)[0]
         self.assertLess(retire.index("candidateVisuals[pickup.CandidateIndex] = null"),
                         retire.index("TryRecycleFarVisual("))
         lookup = SOURCE.split("private bool IsCurrentlyActive(", 1)[1]
@@ -273,12 +273,12 @@ class LootGridRegression(unittest.TestCase):
         self.assertIn("if (!deferVisual)", direct)
 
         drop = SOURCE[SOURCE.index("public bool TryDropEquipped()"):
-                      SOURCE.index("private bool IsBlockedDrop(")]
+                      SOURCE.index("private bool TryTake(")]
         self.assertIn("active.Count >= MaximumActiveLoot", drop)
         self.assertLess(drop.index("active.Count >= MaximumActiveLoot"),
                         drop.index("!TryFindDropSpot(out Vector3 point, out Quaternion rotation)"))
-        self.assertLess(drop.index("CreateDropped(state, point, rotation, 1.25f)"),
-                        drop.index("inventory.TryRemove(out AarisWeaponState removed)"))
+        self.assertLess(drop.index("CreateDropped(state, point, rotation, protectOwner: true)"),
+                        drop.index("inventory.TryRemoveGun(gun, out _)"))
         # Swapping a gun must still reserve its persistent record without
         # constructing a second model on the same frame.
         self.assertIn("deferVisual: true", SOURCE)
@@ -328,7 +328,7 @@ class LootGridRegression(unittest.TestCase):
         self.assertIn("TryFindDropSpot(out Vector3 point, out Quaternion rotation, requireReachable: true)", starter)
         self.assertIn("starterLootId = starter.id;", starter)
         # No new gun is spawned without a nearby real supporting collider:
-        placement = SOURCE[SOURCE.index("private bool TryFindDropSpot("):
+        placement = SOURCE[SOURCE.index("internal bool TryFindDropSpot("):
                            SOURCE.index("public bool TryDropEquipped()")]
         for safety in ("Physics.RaycastNonAlloc(", "Physics.OverlapCapsuleNonAlloc(",
                        "if (floor == null) continue;", "if (!clear) continue;",

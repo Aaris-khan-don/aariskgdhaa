@@ -45,7 +45,7 @@ class MobileAssetLifecycleBudget(unittest.TestCase):
         self.assertIn("previousScreen.x != Screen.width", update)
         self.assertIn("previousScreen.y != Screen.height", update)
         self.assertIn("ApplySafeArea();", update)
-        self.assertNotIn("Screen.safeArea", update)
+        self.assertNotIn("AarisMobileHudStyle.SafeArea", update)
 
     def test_loot_terrain_queries_reuse_fixed_world_tiles(self):
         self.assertIn("private Terrain[] cachedTerrains;", LOOT)
@@ -79,13 +79,13 @@ class MobileAssetLifecycleBudget(unittest.TestCase):
                 self.assertIn(resolution_guard, block)
                 self.assertIn("Time.unscaledTime < nextSafeAreaPollAt", block)
                 self.assertIn("nextSafeAreaPollAt = Time.unscaledTime + 0.4f;", block)
-                self.assertIn("Screen.safeArea", block)
+                self.assertIn("AarisMobileHudStyle.SafeArea", block)
                 self.assertIn("safe.anchorMin" if file_name == "AarisOfflineTacticalHUD.cs"
                               else "safeRoot.anchorMin", block)
                 self.assertLess(block.index("Time.unscaledTime < nextSafeAreaPollAt"),
-                                block.index("Screen.safeArea"))
+                                block.index("AarisMobileHudStyle.SafeArea"))
                 self.assertLess(block.index("nextSafeAreaPollAt = Time.unscaledTime + 0.4f;"),
-                                block.index("Screen.safeArea"))
+                                block.index("AarisMobileHudStyle.SafeArea"))
 
     def test_owned_mesh_cleanup_runs_once_per_owned_mesh(self):
         editor = os.getenv("AARIS_UNITY_EDITOR_DATA")

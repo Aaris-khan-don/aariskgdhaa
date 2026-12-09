@@ -5,44 +5,34 @@ using UnityEngine.UI;
 
 namespace Aaris.MapReview
 {
-    /// <summary>
-    /// Compact utility HUD: ADS, PICK, DROP, RELOAD, SWAP and FIST/DRAW.
-    /// The original five movement/combat buttons remain unchanged.
-    /// PICK is available near reachable floor loot, even with equipped guns.
-    /// </summary>
+    /// <summary>Two fixed, directly selectable weapon slots and contextual loot.</summary>
     public sealed class AarisWeaponHUD : MonoBehaviour
     {
         private static AarisWeaponHUD instance;
-        private readonly List<RectTransform> hitRects = new List<RectTransform>(6);
-        private readonly List<Button> buttons = new List<Button>(6);
-        private readonly List<Text> captions = new List<Text>(6);
-        // Two prebuilt strokes allow a distinct critical-hit marker with no
-        // per-hit GameObjects, materials, or sprite allocations.
+        private readonly List<RectTransform> hitRects = new List<RectTransform>(8);
         private readonly Image[] hitMarkerStrokes = new Image[2];
         private static readonly Color NormalHitTint = new Color(1f, .86f, .45f, .95f);
         private static readonly Color CriticalHitTint = new Color(1f, .31f, .13f, 1f);
+        private readonly WeaponSlot[] slots = new WeaponSlot[2];
         private AarisWeaponInventory inventory;
-        private Text nearbyGunHint;
-        private string lastHintPrefix, lastHintName, lastHintSuffix;
-        private int lastHintMetres;
+        private Button aimButton, reloadButton, dropButton, fistButton, pickupButton;
+        private Image aimBacking, reloadProgress, pickupGlyph, lootPreview;
         private RectTransform hitMarker;
         private float hitMarkerUntil, criticalHitMarkerUntil;
-        private Transform nearbyGunOwner;
-        private float nextNearbyGunHintAt;
         private Canvas canvas;
         private RectTransform safeRoot;
         private Vector2 previousScreen;
         private Rect previousSafe;
         private float nextSafeAreaPollAt;
-        private int shownMagazine = -1, shownReserve = -1;
-        private bool shownReloading;
-        private int shownReloadTenths = -1;
-        // Separate prebuilt labels avoid an allocated "magazine/reserve"
-        // string for every round. One numeric cache serves every weapon;
-        // it does not create a magazine-by-reserve matrix.
         private static readonly string[] AmmoNumbers = CreateAmmoNumbers();
-        private Text reserveCaption, ammoSeparator;
-        private bool ammoCounterVisible;
+
+        private sealed class WeaponSlot
+        {
+            internal Button button;
+            internal Image plate, silhouette;
+            internal Text magazine, reserve;
+            internal GameObject separator;
+        }
 
         private static string[] CreateAmmoNumbers()
         {
@@ -74,7 +64,6 @@ namespace Aaris.MapReview
         {
             instance = this;
             inventory = inv;
-            nearbyGunOwner = inv.transform;
             if (FindFirstObjectByType<EventSystem>() == null)
             {
                 var system = new GameObject("Aaris Input EventSystem");
@@ -96,116 +85,76 @@ namespace Aaris.MapReview
             var area = new GameObject("Safe Area", typeof(RectTransform));
             area.transform.SetParent(go.transform, false);
             safeRoot = area.GetComponent<RectTransform>();
-            Add("ADS", new Vector2(-309f, -57f), () => inventory.ToggleAim());
-            Add("PICK", new Vector2(-225f, -57f), () =>
-            {
-                inventory.RequestPickup();
-                nextNearbyGunHintAt = 0f;
-            });
-            Add("DROP", new Vector2(-141f, -57f), () => inventory.DropCurrent());
-            Add("RELOAD", new Vector2(-57f, -57f), () => inventory.Reload());
-            Add("SWAP", new Vector2(-141f, -137f), () => inventory.SwapWeapons());
-            Add("FIST", new Vector2(-57f, -137f), () => inventory.ToggleFists());
-            CreateAmmoCounter();
-            AddNearbyGunHint();
+            slots[0] = CreateSlot(0, new Vector2(-103f, -54f));
+            slots[1] = CreateSlot(1, new Vector2(-103f, -112f));
+            fistButton = AddControl("Unarmed", Vector2.one, new Vector2(-226f, -112f),
+                52f, AarisMobileHudStyle.Icon.Fist, Color.white, () => inventory.SelectFists(), out _);
+            dropButton = AddControl("Drop active weapon", Vector2.one, new Vector2(-287f, -54f),
+                52f, AarisMobileHudStyle.Icon.Drop, AarisMobileHudStyle.Danger,
+                () => inventory.DropCurrent(), out _);
+            aimButton = AddControl("Aim", new Vector2(1f, .5f), new Vector2(-68f, 56f),
+                68f, AarisMobileHudStyle.Icon.Aim, Color.white, () => inventory.ToggleAim(), out aimBacking);
+            reloadButton = AddControl("Reload", new Vector2(1f, .5f), new Vector2(-249f, -94f),
+                66f, AarisMobileHudStyle.Icon.Reload, Color.white, () => inventory.Reload(), out Image reloadBacking);
+
+            reloadProgress = AarisMobileHudStyle.Graphic(reloadBacking.transform, "Reload progress",
+                Vector2.one * .5f, Vector2.zero, Vector2.one * 64f, AarisHudGlyphs.Optic,
+                AarisMobileHudStyle.Cool);
+            reloadProgress.type = Image.Type.Filled;
+            reloadProgress.fillMethod = Image.FillMethod.Radial360;
+            reloadProgress.fillOrigin = (int)Image.Origin360.Top;
+            reloadProgress.enabled = false;
+
+            var pickup = AarisMobileHudStyle.Backing(safeRoot, "Ground loot", new Vector2(.5f, 0f),
+                new Vector2(-57f, 121f), new Vector2(108f, 61f), true, AarisMobileHudStyle.Mint);
+            pickupGlyph = AarisMobileHudStyle.Symbol(pickup.transform,
+                AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Pick),
+                new Vector2(-26f, 0f), new Vector2(40f, 40f), Color.white);
+            lootPreview = AarisMobileHudStyle.Symbol(pickup.transform,
+                AarisMobileHudStyle.Weapon(null), new Vector2(25f, 0f), new Vector2(53f, 53f), Color.white);
+            pickupButton = AarisMobileHudStyle.BindButton(pickup, inventory.RequestContextPickup);
+            hitRects.Add(pickup.rectTransform);
+            pickup.gameObject.SetActive(false);
+
             CreateHitMarker(go.transform);
             AarisHudGlyphs.ApplyCanvasShader(go.transform);
             UpdateArea(true);
+            RefreshControls();
         }
 
-        private void Add(string label, Vector2 offset, UnityEngine.Events.UnityAction callback)
+        private Button AddControl(string name, Vector2 anchor, Vector2 offset, float size,
+            AarisMobileHudStyle.Icon symbol, Color tint, UnityEngine.Events.UnityAction onClick, out Image background)
         {
-            var go = new GameObject(label, typeof(RectTransform), typeof(Image), typeof(Button));
-            go.transform.SetParent(safeRoot, false);
-            var rect = go.GetComponent<RectTransform>();
-            rect.anchorMin = rect.anchorMax = Vector2.one;
-            rect.pivot = new Vector2(.5f, .5f);
-            rect.anchoredPosition = offset;
-            rect.sizeDelta = new Vector2(66f, 66f);
-            var image = go.GetComponent<Image>();
-            image.sprite = AarisHudGlyphs.Ring;
-            image.color = Color.white;
-            var button = go.GetComponent<Button>();
-            button.targetGraphic = image;
-            button.onClick.AddListener(callback);
-            var txt = new GameObject("Label", typeof(RectTransform), typeof(Text));
-            txt.transform.SetParent(go.transform, false);
-            var textRect = txt.GetComponent<RectTransform>();
-            textRect.anchorMin = Vector2.zero;
-            textRect.anchorMax = Vector2.one;
-            textRect.offsetMin = textRect.offsetMax = Vector2.zero;
-            var text = txt.GetComponent<Text>();
-            text.text = label == "PICK" ? "PICK UP" : label;
-            text.color = Color.white;
-            text.fontSize = 13;
-            text.alignment = TextAnchor.MiddleCenter;
-            text.raycastTarget = false;
-            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            if (label == "PICK")
-            {
-                text.fontStyle = FontStyle.Bold;
-                textRect.anchoredPosition = new Vector2(0f, -10f);
-                var glyph = new GameObject("Pick up arrow", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
-                glyph.rectTransform.SetParent(go.transform, false);
-                glyph.rectTransform.sizeDelta = new Vector2(24f, 24f);
-                glyph.rectTransform.anchoredPosition = new Vector2(0f, 11f);
-                glyph.sprite = AarisHudGlyphs.VehicleChevrons;
-                glyph.color = new Color(.58f, 1f, .78f);
-                glyph.raycastTarget = false;
-            }
-            hitRects.Add(rect);
-            buttons.Add(button);
-            captions.Add(text);
+            background = AarisMobileHudStyle.Backing(safeRoot, name, anchor, offset, Vector2.one * size, false, tint);
+            AarisMobileHudStyle.Symbol(background.transform, AarisMobileHudStyle.SpriteFor(symbol),
+                Vector2.zero, Vector2.one * (size * .69f), Color.white);
+            hitRects.Add(background.rectTransform);
+            return AarisMobileHudStyle.BindButton(background, onClick);
         }
 
-        private void CreateAmmoCounter()
+        private WeaponSlot CreateSlot(int index, Vector2 offset)
         {
-            // Force numeric/font initialization during HUD creation, before
-            // the first accepted shot can update any text geometry.
-            Text magazine = captions[3];
-            var counters = new GameObject("Changing ammo labels", typeof(RectTransform), typeof(Canvas));
-            var layout = (RectTransform)counters.transform;
-            layout.SetParent(magazine.transform.parent, false);
-            layout.anchorMin = Vector2.zero;
-            layout.anchorMax = Vector2.one;
-            layout.offsetMin = layout.offsetMax = Vector2.zero;
-            magazine.rectTransform.SetParent(layout, false);
-            string zero = AmmoNumber(0);
-            if (magazine.font != null)
-                magazine.font.RequestCharactersInTexture("0123456789/+LOADING", 13, FontStyle.Normal);
-            reserveCaption = CreateAmmoPart(magazine, "Reserve", .56f, 1f, zero);
-            ammoSeparator = CreateAmmoPart(magazine, "Slash", .44f, .56f, "/");
-            reserveCaption.gameObject.SetActive(false);
-            ammoSeparator.gameObject.SetActive(false);
-        }
-
-        private static Text CreateAmmoPart(Text template, string name,
-            float left, float right, string initial)
-        {
-            var go = new GameObject(name, typeof(RectTransform), typeof(Text));
-            go.transform.SetParent(template.transform.parent, false);
-            Text label = go.GetComponent<Text>();
-            label.font = template.font;
-            label.fontSize = template.fontSize;
-            label.color = template.color;
-            label.alignment = TextAnchor.MiddleCenter;
-            label.raycastTarget = false;
-            label.text = initial;
-            RectTransform rect = label.rectTransform;
-            rect.anchorMin = new Vector2(left, 0f);
-            rect.anchorMax = new Vector2(right, 1f);
-            rect.offsetMin = rect.offsetMax = Vector2.zero;
-            return label;
-        }
-
-        private void ShowAmmoCounter(bool visible)
-        {
-            if (ammoCounterVisible == visible || reserveCaption == null || ammoSeparator == null) return;
-            ammoCounterVisible = visible;
-            RectTransform magazine = captions[3].rectTransform;
-            magazine.anchorMax = visible ? new Vector2(.44f, 1f) : Vector2.one;
-            reserveCaption.gameObject.SetActive(visible);
-            ammoSeparator.gameObject.SetActive(visible);
+            var plate = AarisMobileHudStyle.Backing(safeRoot, index == 0 ? "Weapon slot 1" : "Weapon slot 2",
+                Vector2.one, offset, new Vector2(176f, 52f), true, AarisMobileHudStyle.Inactive);
+            var slot = new WeaponSlot { plate = plate };
+            slot.button = AarisMobileHudStyle.BindButton(plate, () => inventory.SelectSlot(index));
+            slot.silhouette = AarisMobileHudStyle.Symbol(plate.transform, AarisMobileHudStyle.Weapon(null),
+                new Vector2(-45f, 0f), Vector2.one * 66f, Color.white);
+            // Numeric geometry is independent of the button plate and glyph.
+            var counters = AarisMobileHudStyle.Place(plate.transform, "Changing ammo labels",
+                Vector2.one * .5f, new Vector2(31f, 0f), new Vector2(96f, 42f));
+            counters.gameObject.AddComponent<Canvas>();
+            slot.magazine = AarisMobileHudStyle.Number(counters, "Magazine", new Vector2(-20f, 0f),
+                new Vector2(43f, 29f), 18, TextAnchor.MiddleRight);
+            slot.reserve = AarisMobileHudStyle.Number(counters, "Reserve", new Vector2(25f, 0f),
+                new Vector2(38f, 29f), 13, TextAnchor.MiddleLeft);
+            slot.reserve.color = AarisMobileHudStyle.Cool;
+            var divider = AarisMobileHudStyle.Number(counters, "Ammo separator", Vector2.zero,
+                new Vector2(12f, 22f), 12);
+            divider.text = "/";
+            slot.separator = divider.gameObject;
+            hitRects.Add(plate.rectTransform);
+            return slot;
         }
 
         // Prebuilt overlay: no object creation, raycast or GC during firing.
@@ -260,107 +209,13 @@ namespace Aaris.MapReview
                 instance.hitMarker.gameObject.SetActive(true);
         }
 
-        private void AddNearbyGunHint()
-        {
-            // Text-only, raycast-free location feedback: no extra 3D mesh,
-            // camera scan, lighting pass or mobile control obstruction.
-            var hint = new GameObject("Nearby gun direction hint",
-                typeof(RectTransform), typeof(Text));
-            hint.transform.SetParent(safeRoot, false);
-            var rect = hint.GetComponent<RectTransform>();
-            // The top band belongs to bearings and match state. Keep loot
-            // discovery in the bottom safe-area gap between the two thumbs.
-            rect.anchorMin = rect.anchorMax = new Vector2(.5f, 0f);
-            rect.pivot = new Vector2(.5f, 0f);
-            rect.anchoredPosition = new Vector2(0f, 16f);
-            rect.sizeDelta = new Vector2(420f, 30f);
-            nearbyGunHint = hint.GetComponent<Text>();
-            nearbyGunHint.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            nearbyGunHint.alignment = TextAnchor.MiddleCenter;
-            nearbyGunHint.fontSize = 15;
-            nearbyGunHint.color = new Color(.9f, .95f, 1f, .9f);
-            nearbyGunHint.raycastTarget = false;
-            nearbyGunHint.enabled = false;
-        }
-
-        private void RefreshNearbyGunHint()
-        {
-            if (nearbyGunHint == null || nearbyGunOwner == null)
-                return;
-            AarisWeaponPickup closest = null;
-            float closestSquare = 48f * 48f;
-            Vector3 playerPosition = nearbyGunOwner.position;
-            // Only the <=40 live, already-streamed pickups are checked.
-            // No physics query, FindObjectsByType call or world activation.
-            var pickups = AarisWeaponPickup.EnumerateActivePickups();
-            while (pickups.MoveNext())
-            {
-                var pickup = pickups.Current;
-                if (pickup == null || pickup.IsConsumed || pickup.Spec == null ||
-                    !pickup.gameObject.activeInHierarchy) continue;
-                Vector3 direction = pickup.transform.position - playerPosition;
-                if (Mathf.Abs(direction.y) > 4f) continue;
-                float distanceSquare = direction.sqrMagnitude;
-                if (distanceSquare >= closestSquare) continue;
-                closest = pickup;
-                closestSquare = distanceSquare;
-            }
-            // A reachable crate wins the PICK tap even when a floor gun is
-            // closer. Distant crates are discovery hints, never pickup prompts.
-            if (AarisDeathCrateWorld.TryGetNearbyHint(nearbyGunOwner,
-                out string crateLabel, out float crateDistance,
-                out bool cratePickupReady) &&
-                (cratePickupReady || closest == null ||
-                 crateDistance * crateDistance < closestSquare))
-            {
-                ShowNearbyHint("DEATH CRATE  ", crateLabel, Mathf.RoundToInt(crateDistance),
-                    cratePickupReady ? "  PICK" : "");
-                return;
-            }
-            if (closest == null)
-            {
-                nearbyGunHint.enabled = false;
-                return;
-            }
-            Vector3 toGun = closest.transform.position - playerPosition;
-            // Classify the horizontal bearing in the player's yaw frame.
-            // A rear pickup must not be reported as ahead; elevation must not
-            // change the compass sector of an otherwise identical pickup.
-            toGun.y = 0f;
-            Vector3 forward = nearbyGunOwner.forward;
-            forward.y = 0f;
-            if (forward.sqrMagnitude < .0001f) forward = Vector3.forward;
-            float front = Vector3.Dot(forward, toGun);
-            float side = Vector3.Dot(Vector3.Cross(Vector3.up, forward), toGun);
-            string directionLabel = toGun.sqrMagnitude < .01f ? "  HERE" :
-                Mathf.Abs(side) > Mathf.Abs(front) ? (side > 0f ? "  RIGHT" : "  LEFT") :
-                (front >= 0f ? "  AHEAD" : "  BEHIND");
-            // Proximity only; a solid wall can still obstruct pickup.
-            ShowNearbyHint("GUN NEARBY  ", closest.Spec.displayName,
-                Mathf.RoundToInt(Mathf.Sqrt(closestSquare)), directionLabel);
-        }
-
-        private void ShowNearbyHint(string prefix, string name, int metres, string suffix)
-        {
-            if (prefix != lastHintPrefix || name != lastHintName ||
-                metres != lastHintMetres || suffix != lastHintSuffix)
-            {
-                nearbyGunHint.text = prefix + name + "  " + metres + "m" + suffix;
-                lastHintPrefix = prefix;
-                lastHintName = name;
-                lastHintMetres = metres;
-                lastHintSuffix = suffix;
-            }
-            nearbyGunHint.enabled = true;
-        }
-
         private void UpdateArea(bool force)
         {
             Vector2 screen = new Vector2(Screen.width, Screen.height);
             if (!force && previousScreen == screen &&
                 Time.unscaledTime < nextSafeAreaPollAt) return;
             nextSafeAreaPollAt = Time.unscaledTime + 0.4f;
-            Rect safe = Screen.safeArea;
+            Rect safe = AarisMobileHudStyle.SafeArea;
             if (!force && previousScreen == screen && previousSafe == safe) return;
             previousScreen = screen;
             previousSafe = safe;
@@ -377,72 +232,79 @@ namespace Aaris.MapReview
             if (hitMarker != null && hitMarker.gameObject.activeSelf &&
                 Time.unscaledTime >= hitMarkerUntil)
                 hitMarker.gameObject.SetActive(false);
-            // Script/domain reload can leave this HUD partially rebuilt for one frame.
-            // Never index a caption until all six authored controls exist.
-            if (captions.Count < 6) return;
-            bool armed = inventory != null && inventory.HasGun;
-            // The gun hint is refreshed at most once per 1.25s, never by a
-            // scene-wide search or during each mobile HUD frame.
-            // An auto-equipped starter gun must not hide discovery of nearby
-            // floor loot: players still need to fill/swap their back weapon.
-            // The hint scans only the already-streamed pickups every 1.25s,
-            // without additional physics, 3D draw calls or touch targets.
-            if (Time.unscaledTime >= nextNearbyGunHintAt)
+            RefreshControls();
+        }
+
+        private void RefreshControls()
+        {
+            bool usable = inventory != null && inventory.ShowWeaponControls;
+            bool armed = usable && inventory.HasGun;
+            SetVisible(aimButton, armed);
+            SetVisible(reloadButton, armed);
+            SetVisible(dropButton, armed);
+            SetVisible(fistButton, usable && inventory.HasAnyGun);
+            Color fistsTint = usable && inventory.FistMode ? AarisMobileHudStyle.Warm : Color.white;
+            if (fistButton.targetGraphic.color != fistsTint) fistButton.targetGraphic.color = fistsTint;
+            for (int i = 0; i < slots.Length; i++)
             {
-                nextNearbyGunHintAt = Time.unscaledTime + 1.25f;
-                RefreshNearbyGunHint();
+                var slot = slots[i];
+                SetVisible(slot.button, usable);
+                if (usable) DrawSlot(slot, inventory.GunInSlot(i), inventory.SelectedSlot == i);
             }
-            bool canPick = inventory != null && inventory.PickupAvailable;
-            bool hasStored = inventory != null && inventory.HasStowedGun;
-            bool hasAny = inventory != null && inventory.HasAnyGun;
-            for (int i = 0; i < buttons.Count; i++)
+
+            bool pickup = usable && inventory.PickupAvailable;
+            SetVisible(pickupButton, pickup);
+            if (pickup)
             {
-                bool show = i == 1 ? canPick :
-                    i == 4 ? hasStored : i == 5 ? hasAny : armed;
-                if (buttons[i].gameObject.activeSelf != show)
-                    buttons[i].gameObject.SetActive(show);
+                bool crate = inventory.CratePickupAvailable;
+                AarisSupplyKind? supplyType = crate ? null : inventory.NearbySupply;
+                bool supply = supplyType.HasValue;
+                var spec = inventory.NearbyWeapon;
+                bool swap = !crate && !supply && inventory.RequiresExchangeDrop;
+                Sprite symbol = AarisMobileHudStyle.SpriteFor(swap ? AarisMobileHudStyle.Icon.Swap :
+                    AarisMobileHudStyle.Icon.Pick);
+                Sprite preview = crate ? AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Crate) :
+                    supply ? AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Supply(supplyType.Value)) :
+                        AarisMobileHudStyle.Weapon(spec);
+                if (pickupGlyph.sprite != symbol) pickupGlyph.sprite = symbol;
+                if (lootPreview.sprite != preview) lootPreview.sprite = preview;
+                Color tint = swap ? AarisMobileHudStyle.Warm : AarisMobileHudStyle.Mint;
+                if (pickupButton.targetGraphic.color != tint) pickupButton.targetGraphic.color = tint;
             }
-            string fistLabel = inventory != null && inventory.FistMode ? "DRAW" : "FIST";
-            if (captions.Count > 5 && captions[5] != null && captions[5].text != fistLabel) captions[5].text = fistLabel;
-            if (!armed)
+
+            if (!armed) return;
+            Color aimTint = inventory.Aiming ? AarisMobileHudStyle.Cool : Color.white;
+            if (aimBacking.color != aimTint) aimBacking.color = aimTint;
+            var active = inventory.Current;
+            if (reloadProgress.enabled != active.Reloading) reloadProgress.enabled = active.Reloading;
+            if (active.Reloading)
             {
-                // A drop while aiming must not retain stale ADS text or
-                // cached ammo when another weapon is picked up.
-                if (captions.Count > 0 && captions[0] != null && captions[0].text != "ADS") captions[0].text = "ADS";
-                shownMagazine = shownReserve = -1;
-                shownReloadTenths = -1;
-                shownReloading = false;
-                ShowAmmoCounter(false);
-                return;
+                float fraction = 1f - active.ReloadTimeLeft / active.Spec.reloadSeconds;
+                // Quantize the ring to avoid rebuilding its sub-mesh for
+                // imperceptible fractional updates on high refresh displays.
+                reloadProgress.fillAmount = Mathf.Clamp01(Mathf.Round(fraction * 32f) / 32f);
             }
-            string aimCaption = inventory.Aiming ? "ADS ON" : "ADS";
-            if (captions.Count > 0 && captions[0] != null && captions[0].text != aimCaption)
-                captions[0].text = aimCaption;
-            var gun = inventory.Current;
-            int magazine = gun.Magazine, reserve = gun.Reserve;
-            bool reloading = gun.Reloading;
-            if (shownMagazine != magazine || shownReserve != reserve || shownReloading != reloading)
-            {
-                shownMagazine = magazine;
-                shownReserve = reserve;
-                shownReloading = reloading;
-                ShowAmmoCounter(!shownReloading);
-                if (!shownReloading && reserveCaption != null)
-                {
-                    shownReloadTenths = -1;
-                    captions[3].text = AmmoNumber(shownMagazine);
-                    reserveCaption.text = AmmoNumber(shownReserve);
-                }
-            }
-            if (reloading)
-            {
-                int tenths = Mathf.CeilToInt(gun.ReloadTimeLeft * 10f);
-                if (shownReloadTenths != tenths)
-                {
-                    shownReloadTenths = tenths;
-                    captions[3].text = "RELOAD\n" + AmmoNumber(tenths / 10) + "." + AmmoNumber(tenths % 10) + "s";
-                }
-            }
+        }
+
+        private static void DrawSlot(WeaponSlot slot, AarisEquippedGun gun, bool selected)
+        {
+            Color tint = selected ? AarisMobileHudStyle.Warm :
+                gun != null ? Color.white : AarisMobileHudStyle.Inactive;
+            if (slot.plate.color != tint) slot.plate.color = tint;
+            var desired = AarisMobileHudStyle.Weapon(gun != null ? gun.Spec : null);
+            if (slot.silhouette.sprite != desired) slot.silhouette.sprite = desired;
+            if (slot.silhouette.color != tint) slot.silhouette.color = tint;
+            if (slot.button.interactable != (gun != null)) slot.button.interactable = gun != null;
+            if (slot.separator.activeSelf != (gun != null)) slot.separator.SetActive(gun != null);
+            string magazine = gun != null ? AmmoNumber(gun.Magazine) : "";
+            string reserve = gun != null ? AmmoNumber(gun.Reserve) : "";
+            if (slot.magazine.text != magazine) slot.magazine.text = magazine;
+            if (slot.reserve.text != reserve) slot.reserve.text = reserve;
+        }
+
+        private static void SetVisible(Button button, bool visible)
+        {
+            if (button.gameObject.activeSelf != visible) button.gameObject.SetActive(visible);
         }
 
         public static bool CapturesScreenPosition(Vector2 screenPosition)

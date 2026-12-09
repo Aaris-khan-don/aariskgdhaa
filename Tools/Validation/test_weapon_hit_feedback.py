@@ -33,7 +33,7 @@ class WeaponFeedbackContract(unittest.TestCase):
         self.assertIn('new GameObject("Hit stroke"', build)
         self.assertIn("graphic.raycastTarget = false;", build)
         update = HUD.split("public static void NotifyHit(", 1)[1].split(
-            "private void AddNearbyGunHint", 1)[0]
+            "private void UpdateArea", 1)[0]
         for token in ("new ", "Instantiate(", "Destroy(", "FindObject", "GetComponent("):
             self.assertNotIn(token, update)
         self.assertIn("attacker != instance.inventory.gameObject", update)

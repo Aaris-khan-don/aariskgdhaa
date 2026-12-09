@@ -2658,7 +2658,7 @@ namespace Aaris.MapReview
         private void RefreshStatusSafeArea()
         {
             if (statusSafeRoot == null || Screen.width <= 0 || Screen.height <= 0) return;
-            Rect safe = Screen.safeArea;
+            Rect safe = AarisMobileHudStyle.SafeArea;
             Vector2 size = new Vector2(Screen.width, Screen.height);
             if (safe == statusSafeArea && size == statusScreenSize) return;
             statusSafeArea = safe; statusScreenSize = size;

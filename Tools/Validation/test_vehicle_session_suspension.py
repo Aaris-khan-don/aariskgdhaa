@@ -63,11 +63,11 @@ class VehicleSessionSuspension(unittest.TestCase):
                              HUD.index("public sealed class AarisVehicleHUD")):
                    HUD.index("private void OnApplicationPause(",
                              HUD.index("public sealed class AarisVehicleHUD"))]
-        self.assertIn("if (session == null || !session.isActiveAndEnabled || Time.timeScale <= 0f)", late)
+        self.assertIn("if (session == null || !session.isActiveAndEnabled || Time.timeScale <= 0f ||", late)
         self.assertIn("ClearArrows();", late)
         self.assertIn("arrowPanel.SetActive(false);", late)
         self.assertIn("driveButton.SetActive(false);", late)
-        self.assertLess(late.index("if (session == null || !session.isActiveAndEnabled || Time.timeScale <= 0f)"),
+        self.assertLess(late.index("if (session == null || !session.isActiveAndEnabled || Time.timeScale <= 0f ||"),
                         late.index("bool driving = session.IsDriving;"))
         self.assertIn("bool show = driving || session.CanEnter;", late)
 
@@ -97,8 +97,8 @@ class VehicleSessionSuspension(unittest.TestCase):
 
 
     def test_disabled_hud_cannot_leave_drive_ui_interactive(self):
-        click = HUD.split("button.onClick.AddListener(() =>", 1)[1].split("});", 1)[0]
-        self.assertIn("if (isActiveAndEnabled && session != null)", click)
+        click = HUD.split("AarisMobileHudStyle.BindButton(driveBacking, () =>", 1)[1].split("});", 1)[0]
+        self.assertIn("if (!isActiveAndEnabled || session == null) return;", click)
         arrow = HUD.split("public void ArrowState(int dir, bool on)", 1)[1].split(
             "private void ApplyInput()", 1)[0]
         self.assertIn("(on && !isActiveAndEnabled)", arrow)

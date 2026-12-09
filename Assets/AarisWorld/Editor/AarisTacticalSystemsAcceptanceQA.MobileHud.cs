@@ -1,0 +1,346 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+using Object = UnityEngine.Object;
+
+namespace Aaris.MapReview.Editor
+{
+    public static partial class AarisTacticalSystemsAcceptanceQA
+    {
+        private static readonly bool MobileHudRequested =
+            Environment.GetEnvironmentVariable("AARIS_MOBILE_HUD_QA") == "1";
+        private static int mobileStep, mobileVehicleStep;
+        private static float mobileDeadline, mobileDroppedAt;
+        private static AarisEquippedGun firstHudGun;
+        private static AarisWeaponLootWorld mobileLoot;
+        private static Button mobilePickup;
+        private static int mobileDropSlot;
+        private static Vector3 mobileCarSite;
+        private static AarisVehicleHUD mobileVehicleHud;
+
+        private static bool RunMobileHudActions()
+        {
+            var weaponHud = Object.FindFirstObjectByType<AarisWeaponHUD>();
+            switch (mobileStep)
+            {
+                case 0:
+                    if (!inventory.HasGun || !(bool)Read(Read(awareness, "minimap"), "HasTerrain")) return false;
+                    // Insets simulate a left cutout and small top and right
+                    // system insets in both requested GameView aspect ratios.
+                    var style = typeof(AarisWeaponHUD).Assembly.GetType("Aaris.MapReview.AarisMobileHudStyle", true);
+                    if (!HeadlessSimulation)
+                        style.GetField("SafeAreaOverride", Members).SetValue(null,
+                            new Rect(66f, 12f, Screen.width - 97f, Screen.height - 36f));
+                    mobileLoot = Object.FindFirstObjectByType<AarisWeaponLootWorld>();
+                    mobilePickup = (Button)Read(weaponHud, "pickupButton");
+                    firstHudGun = inventory.Current;
+                    AarisEquippedGun spare = (AarisEquippedGun)Read(inventory, "Stowed");
+                    if (spare != null)
+                        Require((bool)Call(inventory, "TryRemoveGun", spare, null), "QA_SPARE_SLOT_SETUP");
+                    PlaceHudLoot("Sniper");
+                    mobileDeadline = Time.unscaledTime + 8f;
+                    mobileStep++;
+                    return false;
+
+                case 1:
+                    Require(Time.unscaledTime < mobileDeadline, "SPARE_SLOT_DID_NOT_AUTO_PICKUP");
+                    if (!inventory.HasStowedGun) return false;
+                    Check(inventory.Current == firstHudGun, "A spare slot fills without pulling the gun out of the player's hands");
+                    int firstSlot = (int)Read(inventory, "SelectedSlot");
+                    var slots = (Array)Read(weaponHud, "slots");
+                    var spareGun = (AarisEquippedGun)Read(inventory, "Stowed");
+                    Tap((Button)Read(slots.GetValue(1 - firstSlot), "button"));
+                    Check(inventory.Current == spareGun && (int)Read(inventory, "SelectedSlot") == 1 - firstSlot,
+                        "Direct tap draws the exact alternate slot");
+                    Tap((Button)Read(slots.GetValue(firstSlot), "button"));
+                    Check(inventory.Current == firstHudGun, "A second direct tap restores the original slot");
+                    VerifyTwoFirePointers();
+                    VerifyTouchLayout("foot", false);
+                    Check(!mobilePickup.gameObject.activeInHierarchy, "The floor prompt stays hidden after filling the spare slot");
+                    RequestScreenshot("mobile-hud-foot");
+                    mobileStep++;
+                    return false;
+
+                case 2:
+                    PlaceHudLoot("Pistol");
+                    mobileDeadline = Time.unscaledTime + 8f;
+                    mobileStep++;
+                    return false;
+
+                case 3:
+                    Require(Time.unscaledTime < mobileDeadline, "SWAP_PICTOGRAM_NOT_SHOWN");
+                    if (!mobilePickup.gameObject.activeInHierarchy) return false;
+                    Check(inventory.Current == firstHudGun && inventory.HasStowedGun, "Full slots require a deliberate tap to swap");
+                    VerifyTouchLayout("loot", false);
+                    RequestScreenshot("mobile-hud-loot");
+                    mobileStep++;
+                    return false;
+
+                case 4:
+                    Tap(mobilePickup);
+                    mobileDeadline = Time.unscaledTime + 8f;
+                    mobileStep++;
+                    return false;
+
+                case 5:
+                    Require(Time.unscaledTime < mobileDeadline, "FLOOR_SWAP_DID_NOT_COMMIT");
+                    if (inventory.Current == firstHudGun) return false;
+                    Check(inventory.Current.Spec.category == "Pistol" && inventory.HasStowedGun,
+                        "Manual floor tap installs the incoming weapon in the selected slot");
+                    health.TryEquipHelmet();
+                    health.TryEquipSupplyVest();
+                    tactical.TryGiveGrenades(2);
+                    Tap(((RectTransform)Read(awareness, "bagButton")).GetComponent<Button>());
+                    Check(MapBlocksInput() && !battle.FireHeld, "Inventory gives touch authority to its overlay");
+                    mobileDropSlot = (int)Read(inventory, "SelectedSlot");
+                    RequestScreenshot("mobile-hud-drop");
+                    mobileStep++;
+                    return false;
+
+                case 6:
+                    var bag = (Array)Read(awareness, "bagWeapons");
+                    var other = bag.GetValue(1 - mobileDropSlot);
+                    var drops = (Button[])Read(awareness, "bagDrops");
+                    int grenades = (int)Read(tactical, "GrenadeCount");
+                    Tap(drops[5]);
+                    Check((int)Read(tactical, "GrenadeCount") == grenades - 1, "Drop transfers exactly one grenade from the bag to the floor");
+                    Tap((Button)Read(other, "drop"));
+                    Check(!inventory.HasStowedGun && inventory.Current.Spec.category == "Pistol",
+                        "Dropping the spare slot leaves the selected firearm in hand");
+                    Tap(((RectTransform)Read(awareness, "bagPage")).Find("CLOSE").GetComponent<Button>());
+                    mobileDroppedAt = Time.unscaledTime;
+                    mobileStep++;
+                    return false;
+
+                case 7:
+                    if (Time.unscaledTime - mobileDroppedAt < .6f) return false;
+                    Check(!inventory.HasStowedGun, "A voluntary drop remains on the floor while inside pickup radius");
+                    Check(mobilePickup.gameObject.activeInHierarchy, "An owner drop offers an immediate deliberate pickup");
+                    Tap(mobilePickup);
+                    mobileDeadline = Time.unscaledTime + 8f;
+                    mobileStep++;
+                    return false;
+
+                case 8:
+                    Require(Time.unscaledTime < mobileDeadline, "MANUAL_OWNER_PICKUP_DID_NOT_COMMIT");
+                    if (!inventory.HasStowedGun && !mobilePickup.gameObject.activeInHierarchy) return false;
+                    // Nearby dropped supplies can win the first context tap.
+                    // Try the next reachable floor pickup once its icon reappears.
+                    if (!inventory.HasStowedGun)
+                    {
+                        Tap(mobilePickup);
+                        return false;
+                    }
+                    Check(inventory.HasGun, "A deliberate pickup can recover the weapon without waiting for auto-pickup");
+                    VerifyOwnerLock();
+                    mobileStep++;
+                    return true;
+
+                default: return true;
+            }
+        }
+
+        private static void PlaceHudLoot(string id)
+        {
+            var spec = AarisWeaponCatalog.Get(id);
+            Require(spec != null, "HUD_QA_WEAPON_NOT_IN_CATALOG_" + id);
+            var floor = new object[] { Vector3.zero, Quaternion.identity, true };
+            Require((bool)Call(mobileLoot, "TryFindDropSpot", floor), "HUD_QA_REACHABLE_FLOOR_REQUIRED");
+            var state = new AarisWeaponState(spec, 0x41524953u);
+            Require(Call(mobileLoot, "CreateDropped", state, floor[0], floor[1], false, false) != null,
+                "HUD_QA_COULD_NOT_SPAWN_NATIVE_LOOT");
+        }
+
+        private static void VerifyOwnerLock()
+        {
+            Type type = typeof(AarisWeaponLootWorld).Assembly.GetType("Aaris.MapReview.AarisOwnerDropLock", true);
+            object state = Activator.CreateInstance(type, Members, null, new object[] { 10f }, null);
+            Check(!(bool)Call(state, "AllowsAutoPickup", 1f, 13.6f) &&
+                !(bool)Call(state, "AllowsAutoPickup", 20f, 11f) &&
+                !(bool)Call(state, "AllowsAutoPickup", 1f, 13.4f) &&
+                (bool)Call(state, "AllowsAutoPickup", 1f, 13.6f),
+                "Auto-pickup requires both leaving the radius and the 3.5 second cooldown");
+        }
+
+        private static void Tap(Button button)
+        {
+            Require(button != null && button.isActiveAndEnabled && button.interactable,
+                "VISIBLE_TAP_TARGET_REQUIRED_" + (button == null ? "missing" : button.name));
+            var finger = new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left };
+            ExecuteEvents.Execute(button.gameObject, finger, ExecuteEvents.pointerClickHandler);
+        }
+
+        private static void VerifyTwoFirePointers()
+        {
+            var hud = Object.FindFirstObjectByType<AarisBattleHUD>();
+            var left = hud.transform.Find("Mobile Battle Canvas/Safe Area/HUD Left Fire").GetComponent<AarisHudButton>();
+            var right = hud.transform.Find("Mobile Battle Canvas/Safe Area/HUD Fire").GetComponent<AarisHudButton>();
+            var a = new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left, pointerId = 31 };
+            var b = new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left, pointerId = 32, delta = new Vector2(15f, 0f) };
+            left.OnPointerDown(a);
+            right.OnPointerDown(b);
+            right.OnDrag(b);
+            left.OnPointerUp(a);
+            Check(battle.FireHeld, "Releasing left fire preserves the separate right-hand held pointer");
+            right.OnPointerUp(b);
+            Check(!battle.FireHeld, "Releasing the last fire finger clears firing");
+        }
+
+        private static void VerifyTouchLayout(string stage, bool driving)
+        {
+            if (HeadlessSimulation) return;
+            Canvas.ForceUpdateCanvases();
+            var controls = new List<RectTransform>();
+            foreach (var action in Object.FindObjectsByType<AarisHudButton>(FindObjectsSortMode.None))
+                if (action.isActiveAndEnabled && !driving) controls.Add((RectTransform)action.transform);
+            var weapons = Object.FindFirstObjectByType<AarisWeaponHUD>();
+            if (!driving)
+            {
+                foreach (var rect in (List<RectTransform>)Read(weapons, "hitRects"))
+                    if (rect.gameObject.activeInHierarchy) controls.Add(rect);
+                foreach (var name in new[] { "medicalBacking", "wallBacking", "grenadeBacking" })
+                    controls.Add(((Image)Read(tactical, name)).rectTransform);
+                controls.Add((RectTransform)Read(awareness, "bagButton"));
+            }
+            controls.Add((RectTransform)Read(awareness, "mapButton"));
+            var vehicle = Object.FindFirstObjectByType<AarisVehicleHUD>();
+            if (vehicle != null)
+            {
+                var drive = (RectTransform)Read(vehicle, "driveBounds");
+                if (drive.gameObject.activeInHierarchy) controls.Add(drive);
+                if (driving)
+                    foreach (var arrow in (AarisVehicleArrowButton[])Read(vehicle, "arrows"))
+                        controls.Add((RectTransform)arrow.transform);
+            }
+            for (int i = 0; i < controls.Count; i++)
+            {
+                Rect a = ScreenBounds(controls[i]);
+                Require(a.xMin >= 65f && a.xMax <= Screen.width - 30f &&
+                    a.yMin >= 11f && a.yMax <= Screen.height - 23f,
+                    "CUTOUT_CLIPS_" + controls[i].name + " " + a);
+                Require(a.width >= 56f && a.height >= 56f, "TOUCH_AREA_TOO_SMALL_" + controls[i].name);
+                for (int j = 0; j < i; j++)
+                    Require(!a.Overlaps(ScreenBounds(controls[j])), "HUD_OVERLAP_" + controls[i].name + "_" + controls[j].name);
+            }
+            Check(true, "Rendered touch rectangles clear the safe area and one another", stage + " " + Screen.width + "x" + Screen.height);
+        }
+
+        private static bool RunMobileVehicle()
+        {
+            switch (mobileVehicleStep)
+            {
+                case 0:
+                    health.RestoreHealth(health.MaximumHealth);
+                    hudDriver = motor.GetComponent<AarisVehicleSession>();
+                    mobileVehicleHud = Object.FindFirstObjectByType<AarisVehicleHUD>();
+                    var world = Object.FindFirstObjectByType<AarisVehicleWorld>();
+                    Require(hudDriver != null && mobileVehicleHud != null && world != null,
+                        "NATIVE_VEHICLE_UI_REQUIRED");
+                    float best = float.PositiveInfinity;
+                    foreach (object record in (IEnumerable)Read(world, "plans"))
+                    {
+                        var point = Read(record, "point");
+                        if ((string)Read(point, "kind") != "roadside") continue;
+                        var position = (Vector3)Read(record, "position");
+                        float square = (position - motor.transform.position).sqrMagnitude;
+                        if (square >= best) continue;
+                        best = square;
+                        mobileCarSite = position;
+                    }
+                    Require(!float.IsInfinity(best), "VEHICLE_ROADSIDE_PLAN_REQUIRED");
+                    PlacePlayer(mobileCarSite + new Vector3(6f, 2f, 0f));
+                    mobileDeadline = Time.unscaledTime + 40f;
+                    mobileVehicleStep++;
+                    return true;
+
+                case 1:
+                    Require(Time.unscaledTime < mobileDeadline, "AUTHORED_VEHICLE_DID_NOT_STREAM");
+                    hudCar = null;
+                    foreach (var vehicle in Object.FindObjectsByType<AarisVehicleMotor>(FindObjectsSortMode.None))
+                    {
+                        if (!vehicle.isActiveAndEnabled || vehicle.IsOccupied || !vehicle.IsSafeToExit ||
+                            (vehicle.transform.position - mobileCarSite).sqrMagnitude > 100f) continue;
+                        hudCar = vehicle;
+                        break;
+                    }
+                    if (hudCar == null || !ApproachHudVehicle()) return true;
+                    mobileVehicleStep++;
+                    return true;
+
+                case 2:
+                    Require(Time.unscaledTime < mobileDeadline, "CONTEXT_DRIVE_BUTTON_DID_NOT_APPEAR");
+                    var entry = ((GameObject)Read(mobileVehicleHud, "driveButton")).GetComponent<Button>();
+                    if (!entry.isActiveAndEnabled) return true;
+                    Check(hudDriver.CanEnter && !hudDriver.IsDriving && (bool)Read(mobileVehicleHud, "exitMode") == false,
+                        "An actual streamed vehicle enables the local entry prompt on approach");
+                    VerifyTouchLayout("vehicle entry", false);
+                    RequestScreenshot("mobile-hud-drive");
+                    mobileVehicleStep++;
+                    return true;
+
+                case 3:
+                    Tap(((GameObject)Read(mobileVehicleHud, "driveButton")).GetComponent<Button>());
+                    Check(hudDriver.IsDriving && !motor.isActiveAndEnabled, "Entry tap hands control to the native motor");
+                    mobileDeadline = Time.unscaledTime + 13f;
+                    mobileVehicleStep++;
+                    return true;
+
+                case 4:
+                    Require(Time.unscaledTime < mobileDeadline, "PHYSICAL_CAR_DID_NOT_ACCELERATE");
+                    hudDriver.SetSteering(1f, 0f);
+                    if (hudDriver.DrivenCar.TotalSpeedMetresPerSecond < 1.2f) return true;
+                    Check((bool)Read(mobileVehicleHud, "exitMode") && !AarisBattleHUD.IsVisible,
+                        "Driving exposes Exit and hides on-foot touch controls");
+                    VerifyTouchLayout("driving", true);
+                    RequestScreenshot("mobile-hud-driving");
+                    mobileVehicleStep++;
+                    mobileDeadline = Time.unscaledTime + 22f;
+                    return true;
+
+                case 5:
+                    hudDriver.SetSteering(0f, 0f);
+                    Require(Time.unscaledTime < mobileDeadline, "DRIVING_EXIT_FAILED");
+                    if (!hudDriver.TryEnterOrExit()) return true;
+                    Check(!hudDriver.IsDriving && motor.isActiveAndEnabled, "Exit restores on-foot authority and releases the drive inputs");
+                    PlacePlayer(naturalGroundPosition + Vector3.up * .1f);
+                    mobileVehicleStep++;
+                    return true;
+
+                default:
+                    if (hudDriver.CanEnter) return true;
+                    Check(!((GameObject)Read(mobileVehicleHud, "driveButton")).activeInHierarchy,
+                        "The contextual vehicle control disappears when leaving the vehicle");
+                    return false;
+            }
+        }
+
+        private static bool ApproachHudVehicle()
+        {
+            Vector3 car = hudCar.transform.position;
+            var directions = new[] { hudCar.transform.right, -hudCar.transform.right, -hudCar.transform.forward };
+            foreach (Vector3 direction in directions)
+            {
+                Vector3 beside = car + direction * 2.8f;
+                if (!Physics.Raycast(beside + Vector3.up, Vector3.down, out RaycastHit hit, 4f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
+                    hit.collider.transform.IsChildOf(hudCar.transform)) continue;
+                Vector3 feet = hit.point + Vector3.up * .08f;
+                if (!(bool)Call(hudDriver, "HasClearVehicleAccess", feet + Vector3.up * 1.1f,
+                    car + Vector3.up * 1.1f, hudCar.transform)) continue;
+                PlacePlayer(feet);
+                Vector3 toward = car - feet;
+                float yaw = Mathf.Atan2(toward.x, toward.z) * Mathf.Rad2Deg;
+                Set(motor, "yaw", yaw);
+                motor.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+                motor.ResetCameraAfterVehicle();
+                return true;
+            }
+            return false;
+        }
+    }
+}
+#endif

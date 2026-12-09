@@ -148,6 +148,8 @@ namespace Aaris.MapReview
             carriedWalls += Mathf.Clamp(count, 0, MaximumCarriedWalls - carriedWalls);
         }
 
+        internal void RemoveWall() => carriedWalls = Mathf.Max(0, carriedWalls - 1);
+
         public void BeginAim()
         {
             if (!CanUse || Time.time < nextDeployment) return;
