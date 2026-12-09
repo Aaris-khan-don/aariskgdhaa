@@ -54,7 +54,9 @@ def audit():
     assert "dropped = full ? equipped.CaptureState() : null;" in inventory
     assert "if (!full && equipped != null)" in inventory
     assert "stowed = equipped;" in inventory
-    assert "if (removedRoot != null)" in inventory and "removedRoot.gameObject.SetActive(false);" in inventory
+    cleanup = inventory.split("private void DestroyGunRoot(Transform discarded)", 1)[1].split("public bool Reload()", 1)[0]
+    assert "DestroyGunRoot(removedRoot);" in inventory
+    assert cleanup.index("discarded.gameObject.SetActive(false);") < cleanup.index("Destroy(discarded.gameObject);")
     # A composite FBX cannot be sized from its first child Renderer.
     assert "var renderers = visible.GetComponentsInChildren<Renderer>(true);" in inventory
     # Real Unity Play Mode proved Renderer.bounds can be stale immediately
