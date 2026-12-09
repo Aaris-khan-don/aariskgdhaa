@@ -59,6 +59,7 @@ namespace UnityEngine
         public const float PI=(float)Math.PI;
         public static float Cos(float x)=>(float)Math.Cos(x);
         public static float Sin(float x)=>(float)Math.Sin(x);
+        public static float Max(float a,float b)=>Math.Max(a,b);
     }
     public sealed class LineRenderer
     {
@@ -125,8 +126,44 @@ internal sealed class BoundaryFixture
         else DrawBoundary();
     }
     internal void Draw() { Tick(); while (boundaryCursor >= 0) Tick(); }
-    private bool TryGetGround(float x,float z,out float ground)
-    { terrainCalls++; ground=x*.002f+z*.003f; return !(x>600f && z>600f); }
+    private struct TerrainProbeMeta
+    {
+        internal Vector3 origin, size;
+        internal TerrainSamples data;
+    }
+
+    private sealed class TerrainSamples
+    {
+        private readonly BoundaryFixture fixture;
+        private readonly float left;
+
+        public TerrainSamples(BoundaryFixture fixture, float left)
+        {
+            this.fixture = fixture;
+            this.left = left;
+        }
+
+        internal float GetInterpolatedHeight(float u, float v)
+        {
+            fixture.terrainCalls++;
+            float x = left + u * 1000f, z = -1000f + v * 2000f;
+            return x * .002f + z * .003f;
+        }
+    }
+
+    private readonly TerrainProbeMeta[] terrainProbeMeta;
+
+    public BoundaryFixture()
+    {
+        var size = new Vector3(1000f, 80f, 2000f);
+        terrainProbeMeta = new[]
+        {
+            new TerrainProbeMeta { origin = new Vector3(-1000f, 0f, -1000f),
+                size = size, data = new TerrainSamples(this, -1000f) },
+            new TerrainProbeMeta { origin = new Vector3(0f, 0f, -1000f),
+                size = size, data = new TerrainSamples(this, 0f) }
+        };
+    }
     /* DRAW_METHOD */
 }
 
@@ -283,6 +320,20 @@ internal static class RuntimeNativeWorkTests
         Check(f.boundary.uploads==1 && f.terrainCalls==260,"Replacement renderer reused stale cache");
         f.boundary=null; f.Draw();
         Check(f.terrainCalls==260,"Missing renderer sampled terrain");
+
+        var seam = new BoundaryFixture
+        {
+            boundary = new LineRenderer(), center = new Vector2(-400f, -30f), radius = 400f
+        };
+        seam.Draw();
+        Vector3 atSeam = seam.boundary.points[0];
+        Check(atSeam.x == 0f && Math.Abs(atSeam.y - 1.11f) < .0001f,
+            "The boundary uses native height at an exact tile edge");
+        seam.center = new Vector2(1500f, 1500f);
+        int calls = seam.terrainCalls;
+        seam.Draw();
+        Check(Math.Abs(seam.boundary.points[0].y - (-37.35f + 1.2f)) < .0001f &&
+            seam.terrainCalls == calls, "A ring outside terrain keeps the water line without sampling");
     }
     public static void Main()
     {

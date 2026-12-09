@@ -1558,7 +1558,10 @@ namespace Aaris.MapReview
         public void OnPointerUp(PointerEventData data)
         {
             if (data == null || pointer != data.pointerId) return;
+            // The legacy input module sends PointerUp for canceled touches
+            // with no current raycast, even if the last point is on the button.
             bool commit = Held && owner != null && owner.GrenadeAiming &&
+                data.pointerCurrentRaycast.isValid &&
                 RectTransformUtility.RectangleContainsScreenPoint(
                     (RectTransform)transform, data.position, data.pressEventCamera);
             pointer = NoPointer;

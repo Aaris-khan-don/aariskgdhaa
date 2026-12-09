@@ -537,8 +537,19 @@ namespace Aaris.MapReview.Editor
             Require(HeadlessSimulation || Screen.width == LandscapeWidth && Screen.height == 720,
                 "NATIVE_GAMEVIEW_WRONG_LANDSCAPE_SIZE");
             report.screenWidth = Screen.width; report.screenHeight = Screen.height;
+            var dropHud = (AarisOfflineDropHud)Read(drop, "hud");
+            if (dropHud == null || !(bool)Read(dropHud, "hasTelemetry")) return;
             if (PresentationBeforePlaneAction()) return;
             report.matchesObserved++;
+            var flightStick = (RectTransform)Read(dropHud, "stickHitRect");
+            if (report.matchesObserved == 1)
+            {
+                var telemetry = (Text)Read(dropHud, "altitude");
+                var background = telemetry.transform.parent.GetComponent<Image>();
+                Check(telemetry.text.EndsWith("ON BOARD", StringComparison.Ordinal) &&
+                    background != null && !background.raycastTarget && !flightStick.gameObject.activeInHierarchy,
+                    "Boarding displays readable telemetry without an inactive movement control");
+            }
             Check(Object.FindObjectsByType<AarisOfflineBRDirector>(FindObjectsSortMode.None).Length == 1 &&
                 Object.FindObjectsByType<AarisTacticalAwareness>(FindObjectsSortMode.None).Length == 1 &&
                 Object.FindObjectsByType<AarisTacticalAirdrop>(FindObjectsSortMode.None).Length == 1,
@@ -559,7 +570,8 @@ namespace Aaris.MapReview.Editor
             ObserveFreshCompoundGeneration();
             naturalGroundPosition = (Vector3)Read(drop, "preFlightGroundPosition");
             drop.OnAction();
-            Check(drop.IsFreefall, "Real plane action enters freefall " + report.matchesObserved);
+            Check(drop.IsFreefall && flightStick.gameObject.activeInHierarchy,
+                "Real plane action enters freefall and shows movement in match " + report.matchesObserved);
             previousDropHeight = motor.transform.position.y;
             phaseStarted = Time.time;
             phase = 1;
