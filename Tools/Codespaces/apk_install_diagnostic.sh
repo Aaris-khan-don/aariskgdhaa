@@ -2,7 +2,7 @@
 # Read-only installability audit of the ACTUAL 363 MB release APK.
 # Never prints private Unity logs, certificate identity, license or tokens.
 set -Eeuo pipefail
-BASE=/tmp/aaris-codespaces/android-apk
+BASE="${AARIS_APK_BASE:-/tmp/aaris-codespaces/android-apk}"
 APK="$BASE/Build/AarisGame.apk"
 test -s "$APK" || { echo APK_INSTALL_DIAG_FILE_MISSING; exit 11; }
 mkdir -p "$BASE"

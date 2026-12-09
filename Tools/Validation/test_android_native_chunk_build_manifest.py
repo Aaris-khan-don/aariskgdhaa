@@ -64,7 +64,11 @@ class AndroidNativeChunkBuildManifestTests(unittest.TestCase):
         self.assertNotIn("enabled.Length != 1", BUILDER)
         self.assertIn("included=re.findall(", SHELL)
         self.assertIn('d["sceneCount"]==len(included)', SHELL)
-        self.assertIn("assert len(included)>=2", SHELL)
+        self.assertIn("enabled[0] != AarisMatchLoading.LaunchScenePath", BUILDER)
+        self.assertIn("enabled[1] != MainScene", BUILDER)
+        self.assertIn("assert included[:3]==[", SHELL)
+        self.assertLess(SHELL.index('        "Assets/AarisWorld/Scenes/AarisMatchLoading.unity",'),
+                        SHELL.index('        "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity",'))
         self.assertIn("assert all(pathlib.Path(path).is_file() for path in included)", SHELL)
         self.assertNotIn('d["sceneCount"]==1', SHELL)
         self.assertNotIn("git worktree add", SHELL)
