@@ -1,6 +1,5 @@
 #if UNITY_EDITOR
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -20,9 +19,11 @@ namespace Aaris.MapReview.Editor
         private static Button mobilePickup;
         private static int mobileDropSlot;
         private static GameObject mobileLootFloor;
-        private static readonly List<Vector3> mobileCarSites = new List<Vector3>();
-        private static int mobileCarSiteIndex;
-        private static float nextCarSiteCheck;
+        private static GameObject mobileVehicleTrack;
+        private static AarisVehicleWorld mobileVehicleWorld;
+        private static object mobileCarRecord;
+        private static int mobileCarTypeIndex;
+        private static Vector3 mobileCarOrigin;
         private static AarisVehicleHUD mobileVehicleHud;
 
         private static bool RunMobileHudActions()
@@ -254,44 +255,31 @@ namespace Aaris.MapReview.Editor
                     health.RestoreHealth(health.MaximumHealth);
                     hudDriver = motor.GetComponent<AarisVehicleSession>();
                     mobileVehicleHud = Object.FindFirstObjectByType<AarisVehicleHUD>();
-                    var world = Object.FindFirstObjectByType<AarisVehicleWorld>();
-                    Require(hudDriver != null && mobileVehicleHud != null && world != null,
+                    mobileVehicleWorld = Object.FindFirstObjectByType<AarisVehicleWorld>();
+                    Require(hudDriver != null && mobileVehicleHud != null && mobileVehicleWorld != null,
                         "NATIVE_VEHICLE_UI_REQUIRED");
-                    Vector3 origin = motor.transform.position;
-                    mobileCarSites.Clear();
-                    foreach (object record in (IEnumerable)Read(world, "plans"))
-                    {
-                        var point = Read(record, "point");
-                        if ((string)Read(point, "kind") != "roadside") continue;
-                        mobileCarSites.Add((Vector3)Read(record, "position"));
-                    }
-                    Require(mobileCarSites.Count > 0, "VEHICLE_ROADSIDE_PLAN_REQUIRED");
-                    mobileCarSites.Sort((a, b) => (a - origin).sqrMagnitude.CompareTo((b - origin).sqrMagnitude));
-                    mobileCarSiteIndex = 0;
-                    nextCarSiteCheck = Time.unscaledTime + 2f;
-                    mobileDeadline = Time.unscaledTime + 60f;
+                    StageMobileVehicle();
+                    mobileDeadline = Time.unscaledTime + 30f;
                     mobileVehicleStep++;
                     return true;
 
                 case 1:
-                    Require(Time.unscaledTime < mobileDeadline, "AUTHORED_VEHICLE_DID_NOT_STREAM");
-                    foreach (var vehicle in Object.FindObjectsByType<AarisVehicleMotor>(FindObjectsSortMode.None))
+                    Require(Time.unscaledTime < mobileDeadline, "PRODUCTION_HATCHBACK_DID_NOT_BECOME_READY");
+                    if (hudCar == null)
                     {
-                        if (!vehicle.isActiveAndEnabled || vehicle.IsOccupied || !vehicle.IsSafeToExit ||
-                            (vehicle.transform.position - motor.transform.position).sqrMagnitude > 65f * 65f) continue;
-                        hudCar = vehicle;
-                        if (!ApproachHudVehicle()) continue;
-                        if (PresentationOnly) AarisNativePresentationIsolation.IncludeVisualHierarchy(hudCar.gameObject);
-                        mobileVehicleStep++;
+                        if (!((bool[])Read(mobileVehicleWorld, "authoredBodyResolved"))[mobileCarTypeIndex])
+                        {
+                            Call(mobileVehicleWorld, "StartAuthoredBodyPrewarm", mobileCarTypeIndex);
+                            return true;
+                        }
+                        if (!(bool)Call(mobileVehicleWorld, "Build", mobileCarRecord, mobileCarOrigin)) return true;
+                        hudCar = (AarisVehicleMotor)Read(mobileCarRecord, "visible");
+                        Require(hudCar != null, "PRODUCTION_HATCHBACK_MOTOR_REQUIRED");
                         return true;
                     }
-                    // Some plans are legitimately rejected by the loaded
-                    // parking colliders. Check other real roadside sites.
-                    if (Time.unscaledTime >= nextCarSiteCheck && mobileCarSiteIndex < mobileCarSites.Count)
-                    {
-                        PlacePlayer(mobileCarSites[mobileCarSiteIndex++] + new Vector3(6f, 2f, 0f));
-                        nextCarSiteCheck = Time.unscaledTime + 6f;
-                    }
+                    if (!hudCar.IsSafeToExit || !ApproachHudVehicle()) return true;
+                    if (PresentationOnly) AarisNativePresentationIsolation.IncludeVisualHierarchy(hudCar.gameObject);
+                    mobileVehicleStep++;
                     return true;
 
                 case 2:
@@ -299,7 +287,7 @@ namespace Aaris.MapReview.Editor
                     var entry = ((GameObject)Read(mobileVehicleHud, "driveButton")).GetComponent<Button>();
                     if (!entry.isActiveAndEnabled) return true;
                     Check(hudDriver.CanEnter && !hudDriver.IsDriving && (bool)Read(mobileVehicleHud, "exitMode") == false,
-                        "An actual streamed vehicle enables the local entry prompt on approach");
+                        "The production vehicle enables the local entry prompt on approach");
                     VerifyTouchLayout("vehicle entry", false);
                     RequestScreenshot("mobile-hud-drive");
                     mobileVehicleStep++;
@@ -330,6 +318,8 @@ namespace Aaris.MapReview.Editor
                     if (!hudDriver.TryEnterOrExit()) return true;
                     Check(!hudDriver.IsDriving && motor.isActiveAndEnabled, "Exit restores on-foot authority and releases the drive inputs");
                     PlacePlayer(naturalGroundPosition + Vector3.up * .1f);
+                    Object.Destroy(hudCar.gameObject);
+                    Object.Destroy(mobileVehicleTrack);
                     mobileVehicleStep++;
                     return true;
 
@@ -339,6 +329,33 @@ namespace Aaris.MapReview.Editor
                         "The contextual vehicle control disappears when leaving the vehicle");
                     return false;
             }
+        }
+
+        private static void StageMobileVehicle()
+        {
+            var types = (Array)Read(mobileVehicleWorld, "vehicleTypes");
+            mobileCarTypeIndex = -1;
+            for (int i = 0; i < types.Length; i++)
+                if ((string)Read(types.GetValue(i), "id") == "Hatchback") { mobileCarTypeIndex = i; break; }
+            Require(mobileCarTypeIndex >= 0, "PRODUCTION_HATCHBACK_CATALOG_ENTRY_REQUIRED");
+
+            // Route the original chassis, tyres, drive motor and HUD through a
+            // repeatable native track away from match traffic and map scenery.
+            Vector3 floor = naturalGroundPosition + Vector3.up * 65f;
+            mobileVehicleTrack = new GameObject("QA Mobile HUD driving track", typeof(BoxCollider));
+            mobileVehicleTrack.transform.position = floor - Vector3.up * .5f;
+            mobileVehicleTrack.GetComponent<BoxCollider>().size = new Vector3(48f, 1f, 48f);
+            PlacePlayer(floor + new Vector3(-6f, .08f, 0f));
+            mobileCarOrigin = floor + Vector3.up * .74f;
+
+            var assembly = typeof(AarisVehicleWorld).Assembly;
+            object point = Activator.CreateInstance(assembly.GetType("Aaris.MapReview.AarisVehiclePoint", true), true);
+            Set(point, "id", "qa-mobile-hud-track");
+            mobileCarRecord = Activator.CreateInstance(assembly.GetType("Aaris.MapReview.AarisVehicleRecord", true), true);
+            Set(mobileCarRecord, "point", point);
+            Set(mobileCarRecord, "type", types.GetValue(mobileCarTypeIndex));
+            Set(mobileCarRecord, "position", mobileCarOrigin);
+            Set(mobileCarRecord, "rotation", Quaternion.identity);
         }
 
         private static bool ApproachHudVehicle()
