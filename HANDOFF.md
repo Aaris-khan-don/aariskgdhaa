@@ -2,9 +2,11 @@
 
 ## Current task
 
-Mobile controls, pickups and the inventory are under review in [PR #163](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/163). The source candidate adds original pictograms, a framed minimap at the upper left, two fixed weapon slots, guarded drops and contextual car controls. The original Codespace checkout was clean at `6faabb0ce679938d39dfc5ac8ee6b72d89ee76d1` before testing and remained clean after its resume. Candidate testing uses a standalone temporary checkout.
+[PR #163](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/163) introduces original pictograms, the upper-left minimap, two direct weapon slots, automatic loot rules, protected voluntary drops and contextual controls for the existing cars. Candidate head is `355f50a74bbe2641d36275b19d37a3ae44795857` and eight applicable CI workflows pass. Native Unity 6000.3.26f1 compiled four GLES3x and four Vulkan overlay variants. There was no player build.
 
-The five-viewport layout check passed. Unity 6000.3.26f1 compiled the initial implementation, imported the native island and verified the player assets. Native Play Mode screenshots and Android GLES3x and Vulkan shader verification on the reviewed candidate are pending. Complete those checks and check the PR head CI before merging and comparing the original checkout preservation snapshot.
+Native Play Mode at 1280×720 reached all five HUD snapshots after fixing the ejected casing error on weapon replacement. The 1600×720 run reached the foot HUD and failed its manual swap assertion. The prior 1280×720 run also encountered a Unity artifact read error for an existing airfield texture on Play Again. The source image matches its immutable LFS hash and loaded all 11 mips in a fresh standalone Editor import. The selected Codespace is rebuilding the disposable project cache and retesting both dimensions with deferred screenshot capture.
+
+The original checkout was confirmed clean at `6faabb0ce679938d39dfc5ac8ee6b72d89ee76d1`. Keep the PR unmerged pending the requested native reviews. Compare the local-change snapshot before and after a safe fast-forward once the PR merges.
 
 ## Previous full-game audit
 
