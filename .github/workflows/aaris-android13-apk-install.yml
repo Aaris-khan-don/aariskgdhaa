@@ -15,6 +15,8 @@ jobs:
       APK_URL: https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-48298823644-1/AarisGame.apk
       APK_SHA256: 1fe0213f0e3b40522680dd87f97d8b4396e9ca96d5d69f04185a6683ab5cc1b6
       EXPECTED_PACKAGE: com.aaris.game
+      OLD_APK_URL: https://github.com/sundamunda289-art/Unity-Game-Aris/releases/download/apk-test-44987106691/AarisGame.apk
+      OLD_APK_SHA256: 0f32300b3822707bd3e097e7245c53296f4f43a3c3007e185521393698f40a1c
     steps:
       - name: Download the reported release and check its SHA-256
         run: |
@@ -22,10 +24,13 @@ jobs:
           apk="$RUNNER_TEMP/AarisGame.apk"
           curl --fail --location --silent --show-error --retry 3 --max-time 240 "$APK_URL" --output "$apk"
           printf '%s  %s\n' "$APK_SHA256" "$apk" | sha256sum --check
+          previous="$RUNNER_TEMP/PreviousAarisGame.apk"
+          curl --fail --location --silent --show-error --retry 3 --max-time 240 "$OLD_APK_URL" --output "$previous"
+          printf '%s  %s\n' "$OLD_APK_SHA256" "$previous" | sha256sum --check
       - name: Boot Android 13 and install the APK through Package Manager
         run: |
           set -euo pipefail
-          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK is required}}"
+          sdk="$RUNNER_TEMP/aaris-sdk"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/aaris-avd"
           mkdir -p "$ANDROID_AVD_HOME"
           if ! test -c /dev/kvm; then
@@ -35,14 +40,24 @@ jobs:
           if ! test -r /dev/kvm || ! test -w /dev/kvm; then
             sudo chmod a+rw /dev/kvm
           fi
-          if ! test -x "$sdk/emulator/emulator"; then
-            sdkmanager 'emulator' >/dev/null
-          fi
-          sdkmanager "$SDK_IMAGE" >"$RUNNER_TEMP/android-image.txt" 2>&1 || {
+          if test -n "${JAVA_HOME_21_X64:-}"; then export JAVA_HOME="$JAVA_HOME_21_X64"; fi
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cli="$RUNNER_TEMP/android-command-line-tools.zip"
+          curl --fail --location --silent --show-error --retry 3 --max-time 180 \
+            https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip --output "$cli"
+          printf '%s  %s\n' 004febf4fc1c08a429c3a8bb9811ce5b48c69652 "$cli" | sha1sum --check
+          mkdir -p "$sdk/cmdline-tools"
+          unzip -q "$cli" -d "$sdk/cmdline-tools"
+          mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+          cli="$sdk/cmdline-tools/latest/bin"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          { yes || true; } | "$cli/sdkmanager" --sdk_root="$sdk" --licenses >"$RUNNER_TEMP/android-licenses.txt"
+          "$cli/sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator' "$SDK_IMAGE" \
+            >"$RUNNER_TEMP/android-image.txt" 2>&1 || {
             tail -n 24 "$RUNNER_TEMP/android-image.txt"
             exit 22
           }
-          printf 'no\n' | avdmanager create avd --name aaris-api33 --package "$SDK_IMAGE" --force
+          printf 'no\n' | "$cli/avdmanager" create avd --name aaris-api33 --package "$SDK_IMAGE" --force
           adb="$sdk/platform-tools/adb"
           emulator="$sdk/emulator/emulator"
           port=5554
@@ -75,3 +90,14 @@ jobs:
           fi
           "$adb" -s "$device" shell pm path "$EXPECTED_PACKAGE" | grep -q '/base\.apk'
           echo ANDROID_13_PACKAGE_INSTALL_PASSED
+          "$adb" -s "$device" uninstall "$EXPECTED_PACKAGE"
+          timeout 300 "$adb" -s "$device" install --no-streaming "$RUNNER_TEMP/PreviousAarisGame.apk"
+          if timeout 300 "$adb" -s "$device" install --no-streaming -r "$RUNNER_TEMP/AarisGame.apk" 2>&1 |
+              tee "$RUNNER_TEMP/aaris-upgrade.txt"; then
+            echo ANDROID_13_PREVIOUS_RELEASE_UPDATE_PASSED
+          elif grep -qF INSTALL_FAILED_UPDATE_INCOMPATIBLE "$RUNNER_TEMP/aaris-upgrade.txt"; then
+            echo ANDROID_13_OLD_RELEASE_SIGNER_CONFLICT_REPRODUCED
+          else
+            echo ANDROID_13_UNEXPECTED_UPDATE_FAILURE
+            exit 25
+          fi
