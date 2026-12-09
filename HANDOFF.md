@@ -1,5 +1,13 @@
 # Unity-Game-Aris handoff
 
+## 9 December self-healing audit in progress
+
+[PR #166](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/166) is open at `0b7b4b6ae124230a38ed1b7138f7fdda5d3a8698` against `982a786e3c2b35a3a1586a8e10712e3c70e6349a`. Unity source and assets match native candidate `92b55a81e6dffd47d57846408ef91c1cd721e2d7`. The later commits update validators.
+
+- Reproduced a loot-card tap taking a different weapon after a fresh scan. The same native assertion passes with the fix. The rendered HUD run passed 142 assertions. Headless simulation passed 294 assertions across three matches and two restarts.
+- The PR workflows for gameplay, weapons, loot streaming, offline assets, and map exploration passed. The optional workflow requiring a separate native runner was skipped. Android smoke shader compilation passed on GLES3x and Vulkan and the HUD shader and remaining Editor checks are running.
+- The existing Codespace checkout is clean at the original main revision. Recorded hashes for the files outside the PR and the existing Git hooks before the eventual fast-forward.
+
 ## Completed mobile HUD task
 
 [PR #163](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/163) was merged into main at `982a786e3c2b35a3a1586a8e10712e3c70e6349a` from verified candidate `7d45a6b1b2811d8901d3142d94964bffddc3e5a6`. It adds original action pictograms, the upper-left minimap, two direct weapon slots, capped automatic loot, upgrade pickups, protected voluntary drops and local car entry and driving controls. Existing roadside motorcycles are scenery.
