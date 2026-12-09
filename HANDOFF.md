@@ -6,7 +6,7 @@
 
 - Fixed a loot-card tap that could swap a different nearby gun after the card was drawn. The native check reproduced the issue before the fix and passed afterward. Repaired stale verifier assumptions, isolated the old demo prefab script links, and corrected LFS attributes for 11 existing blobs.
 - Unity 6000.3.26f1 passed 294 headless and 142 rendered HUD assertions across three matches and two restarts in each suite, 96 core Play Mode assertions, 28 player-action assertions and 16 vehicle assertions. Unity loaded 15 scenes and 138 prefabs with zero missing scripts or unresolved serialized object references.
-- The smoke, HUD overlay and combat shader gates compiled 32 Android programs across GLES3x and Vulkan. The five applicable PR workflows passed before merge. The synced checkout passed Git LFS pointer verification.
+- The smoke, HUD overlay and combat shader gates compiled 32 Android programs across GLES3x and Vulkan. Five PR workflows and eight workflows on the merged main commit passed. The synced checkout passed Git LFS pointer verification.
 - Full-terrain visuals and sustained Snapdragon 680 performance remain for device verification. The Play Mode HUD captures used isolated rendering after the full-scene software render stalled.
 
 ## Completed mobile HUD task
