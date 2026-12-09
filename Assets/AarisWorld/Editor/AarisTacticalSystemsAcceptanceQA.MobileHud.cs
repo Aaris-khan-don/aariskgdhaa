@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -275,6 +276,7 @@ namespace Aaris.MapReview.Editor
                         if (!(bool)Call(mobileVehicleWorld, "Build", mobileCarRecord, mobileCarOrigin)) return true;
                         hudCar = (AarisVehicleMotor)Read(mobileCarRecord, "visible");
                         Require(hudCar != null, "PRODUCTION_HATCHBACK_MOTOR_REQUIRED");
+                        ((IList)Read(mobileVehicleWorld, "plans")).Add(mobileCarRecord);
                         return true;
                     }
                     if (!hudCar.IsSafeToExit || !ApproachHudVehicle()) return true;
@@ -318,6 +320,7 @@ namespace Aaris.MapReview.Editor
                     if (!hudDriver.TryEnterOrExit()) return true;
                     Check(!hudDriver.IsDriving && motor.isActiveAndEnabled, "Exit restores on-foot authority and releases the drive inputs");
                     PlacePlayer(naturalGroundPosition + Vector3.up * .1f);
+                    ((IList)Read(mobileVehicleWorld, "plans")).Remove(mobileCarRecord);
                     Object.Destroy(hudCar.gameObject);
                     Object.Destroy(mobileVehicleTrack);
                     mobileVehicleStep++;
