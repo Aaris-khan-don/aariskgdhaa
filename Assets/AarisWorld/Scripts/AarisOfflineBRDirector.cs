@@ -1614,13 +1614,15 @@ namespace Aaris.MapReview
         private bool Outside(Vector3 position)
         {
             float dx = position.x - center.x, dz = position.z - center.y;
-            float safe = Mathf.Max(1f, radius - 2f);
-            return dx * dx + dz * dz > safe * safe;
+            return dx * dx + dz * dz > radius * radius;
         }
 
         private void ApplyZoneDamage()
         {
-            if (!spawnComplete || playerHealth == null || playerHealth.IsDead) return;
+            if (playerHealth == null || playerHealth.IsDead) return;
+            // Preserve opening spawn grace. Pending rival spawns cannot
+            // suspend damage once the safe zone starts closing.
+            if (!spawnComplete && MatchElapsed < CloseStarts[0]) return;
             if (Outside(player.position))
                 playerHealth.ApplyDamage(7f, null);
             for (int i = 0; i < rivals.Length; i++)
@@ -2761,8 +2763,7 @@ namespace Aaris.MapReview
                 float angle = i * Mathf.PI * 2f / 64f;
                 float x = samplingCenter.x + Mathf.Cos(angle) * samplingRadius;
                 float z = samplingCenter.y + Mathf.Sin(angle) * samplingRadius;
-                float ground = TryGetGround(x, z, out float sample) ? sample : OceanCutoff;
-                boundaryPoints[i] = new Vector3(x, ground + 1.2f, z);
+                boundaryPoints[i] = new Vector3(x, BoundaryHeightAt(x, z) + 1.2f, z);
             }
             boundaryCursor = end;
             if (end < boundaryPoints.Length) return;
@@ -2772,6 +2773,24 @@ namespace Aaris.MapReview
             drawnBoundaryCenter = samplingCenter;
             drawnBoundaryRadius = samplingRadius;
             if (!boundary.enabled) boundary.enabled = true;
+        }
+
+        private float BoundaryHeightAt(float x, float z)
+        {
+            // The line marks the ring over hills and tile seams as well as
+            // walkable ground. Keep the same one height sample per point.
+            if (terrainProbeMeta != null)
+                for (int i = 0; i < terrainProbeMeta.Length; i++)
+                {
+                    TerrainProbeMeta tile = terrainProbeMeta[i];
+                    if (tile.data == null || tile.size.x <= 0f || tile.size.z <= 0f ||
+                        x < tile.origin.x || x > tile.origin.x + tile.size.x ||
+                        z < tile.origin.z || z > tile.origin.z + tile.size.z) continue;
+                    float u = (x - tile.origin.x) / tile.size.x;
+                    float v = (z - tile.origin.z) / tile.size.z;
+                    return Mathf.Max(OceanCutoff, tile.origin.y + tile.data.GetInterpolatedHeight(u, v));
+                }
+            return OceanCutoff;
         }
 
         // Source rig uses some legacy shaders. Never modify imported materials:

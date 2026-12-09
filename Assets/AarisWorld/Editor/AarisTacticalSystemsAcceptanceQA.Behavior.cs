@@ -23,7 +23,10 @@ namespace Aaris.MapReview.Editor
         private static readonly float[] rivalSupplyDeadlines = new float[100];
         private static void GroundFeatures()
         {
-            if (Time.time - phaseStarted < .35f || !AarisTacticalAwareness.IsVisible) return;
+            if (Time.time - phaseStarted < .35f || !AarisTacticalAwareness.IsVisible ||
+                !(bool)Read(director, "zonePlanReady")) return;
+            VerifyZoneDamageAtVisibleBoundary();
+            VerifyZoneLineAtTerrainSeam();
             AarisTacticalAwareness.ResetForNewMatch();
             Vector3 here = motor.transform.position;
             Check(!AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep, here + Vector3.right * 3f, -100, true) &&
@@ -84,6 +87,64 @@ namespace Aaris.MapReview.Editor
             phaseStarted = Time.time;
             initialFrame = Time.frameCount;
             phase = 5;
+        }
+
+        private static void VerifyZoneDamageAtVisibleBoundary()
+        {
+            var originalCenter = (Vector2)Read(director, "center");
+            var originalRadius = (float)Read(director, "radius");
+            var originalStart = (float)Read(director, "startedAt");
+            var originalSpawnComplete = (bool)Read(director, "spawnComplete");
+            Vector3 feet = motor.transform.position;
+            float before = health.CurrentHealth;
+            const float radius = 65f;
+            try
+            {
+                Set(director, "radius", radius);
+                Set(director, "spawnComplete", false);
+                float firstClose = ((float[])Read(director, "CloseStarts"))[0];
+                Set(director, "startedAt", Time.time - firstClose - 1f);
+                Set(director, "center", new Vector2(feet.x - radius + 1f, feet.z));
+                Check(!(bool)Call(director, "Outside", feet),
+                    "The visible metre inside the blue ring is safe");
+                Call(director, "ApplyZoneDamage");
+                Check(health.CurrentHealth == before, "Inside the blue ring no zone damage is applied");
+                Set(director, "center", new Vector2(feet.x - radius - 1f, feet.z));
+                Call(director, "ApplyZoneDamage");
+                Check(health.CurrentHealth < before,
+                    "A closing zone damages exposed players during pending rival spawns");
+            }
+            finally
+            {
+                Set(director, "center", originalCenter);
+                Set(director, "radius", originalRadius);
+                Set(director, "startedAt", originalStart);
+                Set(director, "spawnComplete", originalSpawnComplete);
+                health.RestoreHealth(before - health.CurrentHealth);
+            }
+        }
+
+        private static void VerifyZoneLineAtTerrainSeam()
+        {
+            foreach (var tile in (Terrain[])Read(director, "terrains"))
+            {
+                var origin = tile.transform.position;
+                var size = tile.terrainData.size;
+                if (origin.x != 0f) continue;
+                for (int i = 1; i < 8; i++)
+                {
+                    float z = origin.z + size.z * (i / 8f);
+                    var point = new Vector3(0f, 0f, z);
+                    float ground = origin.y + tile.SampleHeight(point);
+                    if (ground <= -32f) continue;
+                    object[] support = { 0f, z, 0f, 2f };
+                    Check(!(bool)Call(director, "TryGetGround", support) &&
+                        Mathf.Abs((float)Call(director, "BoundaryHeightAt", 0f, z) - ground) < .1f,
+                        "The zone line follows real terrain across a seam where bot spawn probes reject it");
+                    return;
+                }
+            }
+            Require(false, "ZONE_LINE_TEST_NEEDS_DRY_NATIVE_SEAM");
         }
 
         private static void ExpireSounds()
@@ -707,12 +768,15 @@ namespace Aaris.MapReview.Editor
                 object[] launch = { Vector3.zero, Vector3.zero, Vector3.zero };
                 Check((bool)Call(tactical, "TryGetGrenadePreview", launch), "Preview receives a valid production throw pose");
                 int grenades = (int)Read(tactical, "fragGrenades");
-                Call(tactical, "CommitGrenadeAim");
+                var touch = (MonoBehaviour)Read(tactical, "fragTouch");
+                var pointer = GrenadePointer(touch, 41);
+                ExecuteEvents.Execute(touch.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+                ExecuteEvents.Execute(touch.gameObject, pointer, ExecuteEvents.pointerUpHandler);
                 AarisOfflineFragGrenade grenade = null;
                 foreach (var candidate in Object.FindObjectsByType<AarisOfflineFragGrenade>(FindObjectsSortMode.None))
                     if ((GameObject)Read(candidate, "owner") == motor.gameObject) { grenade = candidate; break; }
                 Check(grenade != null && (int)Read(tactical, "fragGrenades") == grenades - 1,
-                    "Accepted keyboard-release dispatch spends exactly one grenade and creates the real projectile");
+                    "A valid touch release spends exactly one grenade and creates the real projectile");
                 var body = grenade.GetComponent<Rigidbody>();
                 Check(body != null && Vector3.Distance(body.position, (Vector3)launch[1]) < .1f &&
                     Vector3.Distance(body.linearVelocity, (Vector3)launch[2]) < .1f,
@@ -798,6 +862,24 @@ namespace Aaris.MapReview.Editor
                 "All currently visible compass label rectangles tested against native HP bounds");
         }
 
+        private static PointerEventData GrenadePointer(MonoBehaviour touch, int id)
+        {
+            var rect = (RectTransform)touch.transform;
+            var hit = new RaycastResult
+            {
+                gameObject = touch.gameObject,
+                module = touch.GetComponentInParent<GraphicRaycaster>()
+            };
+            return new PointerEventData(EventSystem.current)
+            {
+                pointerId = id,
+                button = PointerEventData.InputButton.Left,
+                position = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center)),
+                pointerCurrentRaycast = hit,
+                pointerPressRaycast = hit
+            };
+        }
+
         private static void VerifyCanceledGrenadeReleases()
         {
             // Exercise the production Q-up dispatch target and actual uGUI
@@ -808,10 +890,7 @@ namespace Aaris.MapReview.Editor
             Canvas.ForceUpdateCanvases();
             var touch = (MonoBehaviour)Read(tactical, "fragTouch");
             Require(touch != null && EventSystem.current != null, "GRENADE_TOUCH_HANDLER_MISSING");
-            var rect = (RectTransform)touch.transform;
-            var pointer = new PointerEventData(EventSystem.current) { pointerId = 41,
-                button = PointerEventData.InputButton.Left,
-                position = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center)) };
+            var pointer = GrenadePointer(touch, 41);
             int grenadeCount = (int)Read(tactical, "fragGrenades");
             Require(grenadeCount > 0, "GRENADE_CANCEL_FIXTURE_EMPTY");
             for (int path = 0; path < 2; path++)
@@ -870,6 +949,15 @@ namespace Aaris.MapReview.Editor
             ExecuteEvents.Execute<IPointerClickHandler>(touch.gameObject, pointer, ExecuteEvents.pointerClickHandler);
             Check(!tactical.GrenadeAiming && (int)Read(tactical, "fragGrenades") == grenadeCount,
                 "Pointer exit revokes grenade release and stale click ownership");
+
+            // StandaloneInputModule dispatches this same PointerUp shape for
+            // TouchPhase.Canceled even though the position is still inside.
+            ExecuteEvents.Execute(touch.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+            Require(tactical.GrenadeAiming, "GRENADE_CANCEL_TEST_PRESS_NOT_ACCEPTED");
+            pointer.pointerCurrentRaycast = default;
+            ExecuteEvents.Execute(touch.gameObject, pointer, ExecuteEvents.pointerUpHandler);
+            Check(!tactical.GrenadeAiming && !trajectory.Visible && (int)Read(tactical, "fragGrenades") == grenadeCount,
+                "Canceled Android touch on the button cannot spend a grenade");
         }
 
     }

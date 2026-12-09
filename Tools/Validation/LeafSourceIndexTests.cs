@@ -20,33 +20,37 @@ internal static class LeafSourceIndexTests
         int bottom = roots.Min(r => AarisLeafSourceIndex.Cell(r.z));
         int width = roots.Max(r => AarisLeafSourceIndex.Cell(r.x)) - left + 1;
         int depth = roots.Max(r => AarisLeafSourceIndex.Cell(r.z)) - bottom + 1;
-        int Key(Vector3 r) => (AarisLeafSourceIndex.Cell(r.z) - bottom) * width + AarisLeafSourceIndex.Cell(r.x) - left;
-        var ordered = roots.Select((root, tree) => new { root, tree }).OrderBy(r => Key(r.root)).ThenBy(r => r.tree).ToArray();
-        using var stream = new MemoryStream();
-        using var writer = new BinaryWriter(stream);
-        writer.Write(AarisLeafSourceIndex.Signature);
-        writer.Write((ushort)AarisLeafSourceIndex.Version); writer.Write((ushort)AarisLeafSourceIndex.CellSize);
-        writer.Write(left); writer.Write(bottom); writer.Write((ushort)width); writer.Write((ushort)depth);
-        writer.Write(roots.Length); writer.Write(roots.Length); writer.Write(AarisLeafSourceIndex.RecordSize);
-        for (int i = 0; i < 32; i++) writer.Write((byte)(i + 1));
-        int next = 0;
-        for (int cell = 0; cell < width * depth; cell++)
+        Func<Vector3, int> key = root =>
+            (AarisLeafSourceIndex.Cell(root.z) - bottom) * width + AarisLeafSourceIndex.Cell(root.x) - left;
+        var ordered = roots.Select((root, tree) => new { root, tree })
+            .OrderBy(entry => key(entry.root)).ThenBy(entry => entry.tree).ToArray();
+        using (var stream = new MemoryStream())
+        using (var writer = new BinaryWriter(stream))
         {
+            writer.Write(AarisLeafSourceIndex.Signature);
+            writer.Write((ushort)AarisLeafSourceIndex.Version); writer.Write((ushort)AarisLeafSourceIndex.CellSize);
+            writer.Write(left); writer.Write(bottom); writer.Write((ushort)width); writer.Write((ushort)depth);
+            writer.Write(roots.Length); writer.Write(roots.Length); writer.Write(AarisLeafSourceIndex.RecordSize);
+            for (int i = 0; i < 32; i++) writer.Write((byte)(i + 1));
+            int next = 0;
+            for (int cell = 0; cell < width * depth; cell++)
+            {
+                writer.Write(next);
+                while (next < ordered.Length && key(ordered[next].root) == cell) next++;
+            }
             writer.Write(next);
-            while (next < ordered.Length && Key(ordered[next].root) == cell) next++;
+            foreach (var source in ordered)
+            {
+                writer.Write(source.tree);
+                writer.Write(source.root.x); writer.Write(source.root.y + 5f); writer.Write(source.root.z);
+                writer.Write(source.root.x); writer.Write(source.root.y); writer.Write(source.root.z);
+                writer.Write(0f); writer.Write(1f); writer.Write(0f); writer.Write(10f);
+                writer.Write(0.1f); writer.Write(0.2f); writer.Write(0.1f); writer.Write(0.1f);
+                writer.Write(0);
+            }
+            writer.Flush();
+            return stream.ToArray();
         }
-        writer.Write(next);
-        foreach (var source in ordered)
-        {
-            writer.Write(source.tree);
-            writer.Write(source.root.x); writer.Write(source.root.y + 5f); writer.Write(source.root.z);
-            writer.Write(source.root.x); writer.Write(source.root.y); writer.Write(source.root.z);
-            writer.Write(0f); writer.Write(1f); writer.Write(0f); writer.Write(10f);
-            writer.Write(0.1f); writer.Write(0.2f); writer.Write(0.1f); writer.Write(0.1f);
-            writer.Write(0);
-        }
-        writer.Flush();
-        return stream.ToArray();
     }
 
     private static void Reject(byte[] good, int at, byte[] value, string name)

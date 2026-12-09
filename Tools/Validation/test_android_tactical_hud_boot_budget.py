@@ -37,7 +37,7 @@ class AndroidFlightTacticalHud(unittest.TestCase):
     def test_aircraft_controls_not_blocked_by_new_overlay(self):
         method = TACTICAL.split("private IEnumerator BuildAfterAndroidFlightFrames()", 1)[1].split(
             "// Stripped player prefabs", 1)[0]
-        self.assertIn("bool onFoot = (drop == null || drop.HasLanded)", method)
+        self.assertIn("bool onFoot = Time.timeScale > 0f && (drop == null || drop.HasLanded)", method)
         self.assertIn("(vehicle == null || !vehicle.IsDriving)", method)
         self.assertIn("canvas.enabled = false;", method)
         self.assertIn("raycaster.enabled = false;", method)

@@ -75,7 +75,8 @@ class BalancedGtAndFleet(unittest.TestCase):
         # the canonical five-subject default and every native image check.
         for required in (
                 'Environment.GetEnvironmentVariable("AARIS_FLEET_QA_CARS_ONLY") == "1"',
-                'static int ExpectedSubjects => carsOnly ? SubjectIds.Length - 1 : SubjectIds.Length;',
+                'static int ExpectedSubjects => heroPair ? HeroFleetIndices.Length :',
+                'carsOnly ? SubjectIds.Length - 1 : SubjectIds.Length;',
                 'if (subjectIndex == ExpectedSubjects) { Finish(); return; }',
                 'evidence.carsOnly = carsOnly;',
                 'evidence.expectedSubjects = ExpectedSubjects; evidence.expectedImages = ExpectedImages;',
@@ -90,7 +91,8 @@ class BalancedGtAndFleet(unittest.TestCase):
             self.assertIn(required, FLEET)
         image_count = FLEET.split('static int ExpectedImages', 1)[1].split('static int ViewCount(', 1)[0]
         self.assertIn('i < ExpectedSubjects', image_count)
-        self.assertIn('images += ViewCount(SubjectIds[i])', image_count)
+        self.assertIn('images += ViewCount(SubjectIds[FleetIndex(i)])', image_count)
+        self.assertRegex(FLEET, r'static int FleetIndex\(int \w+\)\s*=>\s*heroPair \? HeroFleetIndices\[\w+\] : \w+;')
         self.assertIn('static int ViewCount(Subject s) => ViewCount(s.id);', FLEET)
         self.assertNotIn('evidence.completedSubjects != 5', FLEET)
         self.assertNotIn('evidence.subjects.Count != 5', FLEET)

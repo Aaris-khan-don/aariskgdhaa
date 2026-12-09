@@ -833,7 +833,11 @@ namespace Aaris.MapReview
             horizontalVelocity = planeFlightDirection *
                 Mathf.Min(freefallForwardSpeed, planeSpeed * 0.55f);
             airborneSince = Time.time;
-            if (hud != null) hud.SetAction("OPEN", true);
+            if (hud != null)
+            {
+                hud.ShowAerialMovement();
+                hud.SetAction("OPEN", true);
+            }
             // AdvanceDepartingAircraft handles the short-lived flyaway.
         }
 
@@ -1152,13 +1156,18 @@ namespace Aaris.MapReview
             actionLabel = Label(buttonRoot.transform, "EJECT", 23, TextAnchor.MiddleCenter);
             Stretch(actionLabel.rectTransform);
 
-            var altitudeRoot = new GameObject("Flight Telemetry", typeof(RectTransform));
+            var altitudeRoot = new GameObject("Flight Telemetry", typeof(RectTransform), typeof(Image));
             altitudeRoot.transform.SetParent(safe, false);
             var altRect = altitudeRoot.GetComponent<RectTransform>();
             altRect.anchorMin = altRect.anchorMax = new Vector2(0.80f, 0.89f);
-            altRect.sizeDelta = new Vector2(220f, 84f);
+            altRect.sizeDelta = new Vector2(170f, 88f);
+            var altitudeBackground = altitudeRoot.GetComponent<Image>();
+            altitudeBackground.color = new Color(.04f, .07f, .10f, .67f);
+            altitudeBackground.raycastTarget = false;
             altitude = Label(altitudeRoot.transform, "ALT  -- m\nSPD  -- km/h", 20, TextAnchor.MiddleRight);
             Stretch(altitude.rectTransform);
+            altitude.rectTransform.offsetMin = new Vector2(9f, 4f);
+            altitude.rectTransform.offsetMax = new Vector2(-9f, -4f);
 
             var baseStick = new GameObject("Skydiving Stick", typeof(RectTransform),
                 typeof(Image), typeof(AarisOfflineDropStick));
@@ -1170,6 +1179,7 @@ namespace Aaris.MapReview
             baseStick.GetComponent<Image>().sprite = AarisHudGlyphs.Ring;
             stick = baseStick.GetComponent<AarisOfflineDropStick>();
             stick.Build();
+            baseStick.SetActive(false);
             AarisHudGlyphs.ApplyCanvasShader(root.transform);
         }
 
@@ -1204,6 +1214,8 @@ namespace Aaris.MapReview
             if (action != null) action.gameObject.SetActive(visible);
             if (actionLabel != null) actionLabel.text = label;
         }
+        internal void ShowAerialMovement() => stick.gameObject.SetActive(true);
+
         public void SetTelemetry(float metres, float kmph, AarisOfflineDrop.DropPhase phase)
         {
             if (altitude == null || !TelemetryDue) return;
@@ -1216,7 +1228,16 @@ namespace Aaris.MapReview
             lastAltitudeMetres = altitudeMetres;
             lastSpeedKmh = speedKmh;
             lastTelemetryPhase = phase;
-            altitude.text = "ALT " + altitudeMetres + " m\nSPD " + speedKmh + " km/h\n" + phase;
+            string phaseLabel = phase switch
+            {
+                AarisOfflineDrop.DropPhase.InPlane => "ON BOARD",
+                AarisOfflineDrop.DropPhase.Freefall => "FREEFALL",
+                AarisOfflineDrop.DropPhase.Opening => "DEPLOYING",
+                AarisOfflineDrop.DropPhase.Gliding => "PARACHUTE",
+                AarisOfflineDrop.DropPhase.Landing => "LANDING",
+                _ => "LANDED"
+            };
+            altitude.text = "ALT " + altitudeMetres + " m\nSPD " + speedKmh + " km/h\n" + phaseLabel;
         }
         private static Text Label(Transform parent, string value, int fontSize, TextAnchor align)
         {
