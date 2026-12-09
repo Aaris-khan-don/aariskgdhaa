@@ -1,5 +1,11 @@
 # Unity-Game-Aris handoff
 
+## Android APK install repair checkpoint
+
+The 447,146,157-byte APK of `39c2edfd8305c797af03496c7cde1d0ec81ac9b5` passed checksum verification and installed on a clean Android API 35 emulator with ARM64 support. With the older public release `apk-test-44987106691` installed, the same APK reproduced `INSTALL_FAILED_UPDATE_INCOMPATIBLE` because both packages use `com.aaris.game` with different signing certificates. The generic screenshot alone cannot establish the state of the owner’s handset. Both attempted API 33 emulator images lacked ARM install support.
+
+The selected Codespace has verified a separate-install package `com.aaris.game.installfix` against the immutable Unity payload and recorded SHA-256 `3b2be7faef8dd8efc54eda8ed12be63f7ab39ebb1437761586ecb58fa714655e`. The original APK and any handset data are preserved. [PR #170](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/170) adds checked packaging and actual fresh/side-by-side emulator install gates before GitHub publication. Publication is pending.
+
 ## Android APK pipeline checkpoint
 
 Cloudflare terminal access was reverified after the selected Codespace returned `Available` via [power run 48296679287](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/48296679287). The checkout was clean at `2e1932f2530205e1700f409297c667712d063eeb` and the Unity license status check succeeded.
