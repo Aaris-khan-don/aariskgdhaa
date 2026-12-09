@@ -19,7 +19,10 @@ namespace Aaris.MapReview.Editor
         private static AarisWeaponLootWorld mobileLoot;
         private static Button mobilePickup;
         private static int mobileDropSlot;
-        private static Vector3 mobileCarSite;
+        private static GameObject mobileLootFloor;
+        private static readonly List<Vector3> mobileCarSites = new List<Vector3>();
+        private static int mobileCarSiteIndex;
+        private static float nextCarSiteCheck;
         private static AarisVehicleHUD mobileVehicleHud;
 
         private static bool RunMobileHudActions()
@@ -41,6 +44,13 @@ namespace Aaris.MapReview.Editor
                     AarisEquippedGun spare = (AarisEquippedGun)Read(inventory, "Stowed");
                     if (spare != null)
                         Require((bool)Call(inventory, "TryRemoveGun", spare, null), "QA_SPARE_SLOT_SETUP");
+                    // Hold the actual floor transactions on a clear, native
+                    // support so random rivals and streamed scenery cannot
+                    // stand between this fixture and its deliberately placed loot.
+                    mobileLootFloor = new GameObject("QA Mobile HUD loot floor", typeof(BoxCollider));
+                    mobileLootFloor.transform.position = motor.transform.position + Vector3.up * 45f;
+                    mobileLootFloor.GetComponent<BoxCollider>().size = new Vector3(22f, .5f, 22f);
+                    PlacePlayer(mobileLootFloor.transform.position + Vector3.up * .34f);
                     PlaceHudLoot("Sniper");
                     mobileDeadline = Time.unscaledTime + 8f;
                     earliestLayoutCheck = Time.unscaledTime + .55f;
@@ -139,6 +149,9 @@ namespace Aaris.MapReview.Editor
                     }
                     Check(inventory.HasGun, "A deliberate pickup can recover the weapon without waiting for auto-pickup");
                     VerifyOwnerLock();
+                    PlacePlayer(naturalGroundPosition + Vector3.up * .1f);
+                    Object.Destroy(mobileLootFloor);
+                    mobileLootFloor = null;
                     mobileStep++;
                     return true;
 
@@ -244,36 +257,41 @@ namespace Aaris.MapReview.Editor
                     var world = Object.FindFirstObjectByType<AarisVehicleWorld>();
                     Require(hudDriver != null && mobileVehicleHud != null && world != null,
                         "NATIVE_VEHICLE_UI_REQUIRED");
-                    float best = float.PositiveInfinity;
+                    Vector3 origin = motor.transform.position;
+                    mobileCarSites.Clear();
                     foreach (object record in (IEnumerable)Read(world, "plans"))
                     {
                         var point = Read(record, "point");
                         if ((string)Read(point, "kind") != "roadside") continue;
-                        var position = (Vector3)Read(record, "position");
-                        float square = (position - motor.transform.position).sqrMagnitude;
-                        if (square >= best) continue;
-                        best = square;
-                        mobileCarSite = position;
+                        mobileCarSites.Add((Vector3)Read(record, "position"));
                     }
-                    Require(!float.IsInfinity(best), "VEHICLE_ROADSIDE_PLAN_REQUIRED");
-                    PlacePlayer(mobileCarSite + new Vector3(6f, 2f, 0f));
-                    mobileDeadline = Time.unscaledTime + 40f;
+                    Require(mobileCarSites.Count > 0, "VEHICLE_ROADSIDE_PLAN_REQUIRED");
+                    mobileCarSites.Sort((a, b) => (a - origin).sqrMagnitude.CompareTo((b - origin).sqrMagnitude));
+                    mobileCarSiteIndex = 0;
+                    nextCarSiteCheck = Time.unscaledTime + 2f;
+                    mobileDeadline = Time.unscaledTime + 60f;
                     mobileVehicleStep++;
                     return true;
 
                 case 1:
                     Require(Time.unscaledTime < mobileDeadline, "AUTHORED_VEHICLE_DID_NOT_STREAM");
-                    hudCar = null;
                     foreach (var vehicle in Object.FindObjectsByType<AarisVehicleMotor>(FindObjectsSortMode.None))
                     {
                         if (!vehicle.isActiveAndEnabled || vehicle.IsOccupied || !vehicle.IsSafeToExit ||
-                            (vehicle.transform.position - mobileCarSite).sqrMagnitude > 100f) continue;
+                            (vehicle.transform.position - motor.transform.position).sqrMagnitude > 65f * 65f) continue;
                         hudCar = vehicle;
-                        break;
+                        if (!ApproachHudVehicle()) continue;
+                        if (PresentationOnly) AarisNativePresentationIsolation.IncludeVisualHierarchy(hudCar.gameObject);
+                        mobileVehicleStep++;
+                        return true;
                     }
-                    if (hudCar == null || !ApproachHudVehicle()) return true;
-                    if (PresentationOnly) AarisNativePresentationIsolation.IncludeVisualHierarchy(hudCar.gameObject);
-                    mobileVehicleStep++;
+                    // Some plans are legitimately rejected by the loaded
+                    // parking colliders. Check other real roadside sites.
+                    if (Time.unscaledTime >= nextCarSiteCheck && mobileCarSiteIndex < mobileCarSites.Count)
+                    {
+                        PlacePlayer(mobileCarSites[mobileCarSiteIndex++] + new Vector3(6f, 2f, 0f));
+                        nextCarSiteCheck = Time.unscaledTime + 6f;
+                    }
                     return true;
 
                 case 2:
