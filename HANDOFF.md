@@ -4,7 +4,7 @@
 
 Cloudflare terminal access was reverified after the selected Codespace returned `Available` via [power run 48296679287](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/48296679287). The checkout was clean at `2e1932f2530205e1700f409297c667712d063eeb` and the Unity license status check succeeded.
 
-[PR #168](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/168) repairs the owner-authenticated APK workflow, the committed launcher scene order and pinned LFS verification. The Android SDK/JDK/NDK installation is running on the selected Codespace. Native build and verified release publication are pending.
+[PR #168](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/168) repairs the owner-authenticated APK workflow, the committed launcher scene order and pinned LFS verification. The PR merged into canonical main as `39c2edfd8305c797af03496c7cde1d0ec81ac9b5` after all seven PR workflows passed. The Codespace advanced to that exact clean revision. [APK run 48298823644](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/48298823644) passed official Android toolchain preflight, SHA-256-verified all 2,020 LFS payloads in the isolated build snapshot, and started Unity. The native build and release are still pending.
 
 ## Completed 9 December self-healing audit
 
