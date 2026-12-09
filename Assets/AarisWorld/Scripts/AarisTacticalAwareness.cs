@@ -8,7 +8,7 @@ namespace Aaris.MapReview
 {
     /// <summary>Camera-relative sound memory and confirmed combat feedback.</summary>
     [DisallowMultipleComponent, DefaultExecutionOrder(950)]
-    public sealed class AarisTacticalAwareness : MonoBehaviour
+    public sealed partial class AarisTacticalAwareness : MonoBehaviour
     {
         private const int SoundDisplayCount = 6, EdgeDisplayCount = 3, DamageDisplayCount = 4;
         private const float HudInterval = 1f / 12f, RadarRadius = 48f;
@@ -39,6 +39,8 @@ namespace Aaris.MapReview
         private AarisOfflineDrop drop;
         private AarisOfflineMatchEnd matchEnd;
         private Canvas canvas;
+        private Canvas radarCanvas;
+        private GraphicRaycaster awarenessRaycaster, radarRaycaster;
         private RectTransform safeRoot, compassRoot, radarRoot;
         private AarisTacticalMinimap minimap;
         private Image zoneMarker, airdropMarker, radarZone, radarAirdrop;
@@ -154,7 +156,8 @@ namespace Aaris.MapReview
         public static bool NotifyElimination(GameObject killer, GameObject victim, bool headshot)
         {
             AarisTacticalAwareness hud = instance;
-            if (hud == null || !hud.isActiveAndEnabled || victim == null) return false;
+            if (hud == null || !hud.isActiveAndEnabled || victim == null || Time.timeScale <= 0f ||
+                (hud.matchEnd != null && hud.matchEnd.IsFinished)) return false;
             bool localKill = killer != null &&
                 (killer == hud.gameObject || killer.transform.IsChildOf(hud.transform));
             int row = hud.feedCursor++ % hud.feedRows.Length;
@@ -212,6 +215,7 @@ namespace Aaris.MapReview
         {
             if (instance == null) return;
             instance.ClearTransient();
+            instance.ClearMapState();
             instance.playerEliminations = 0;
             instance.hasZone = instance.hasAirdrop = false;
             instance.zoneRadius = 0f;
@@ -258,11 +262,12 @@ namespace Aaris.MapReview
                     if (drop == null) drop = GetComponent<AarisOfflineDrop>();
                     if (matchEnd == null) matchEnd = GetComponent<AarisOfflineMatchEnd>();
                     if (health == null) BindHealth();
+                    if (panelVehicle == null) panelVehicle = GetComponent<AarisVehicleSession>();
                 }
                 bool show = Time.timeScale > 0f && (health == null || !health.IsDead) &&
                     (matchEnd == null || !matchEnd.IsFinished) && (drop == null || drop.HasLanded);
-                if (canvas.enabled != show) canvas.enabled = show;
-                if (!show) return;
+                SetBaseVisibility(show);
+                if (!show) { SetPanel(Panel.None); return; }
                 RefreshSafeArea();
                 RefreshCompassLayout();
                 RefreshFeedLayout();
@@ -282,6 +287,7 @@ namespace Aaris.MapReview
                     DrawSounds(heading, now);
                 }
                 DrawMarkers(heading);
+                DrawMaps(heading);
                 for (int i = 0; i < DamageDisplayCount; i++)
                 {
                     bool visible = damageUntil[i] > now;
@@ -342,7 +348,7 @@ namespace Aaris.MapReview
             for (int i = 0; i < SoundDisplayCount; i++)
             {
                 bool visible = i < visibleSoundCount;
-                SetActive(radarSounds[i].gameObject, visible);
+                if (!visible) SetActive(radarSounds[i].gameObject, false);
                 if (i < EdgeDisplayCount) SetActive(edgeSounds[i].gameObject, visible);
                 if (!visible) continue;
                 AarisTacticalSoundEvent sound = visibleSounds[i];
@@ -350,10 +356,7 @@ namespace Aaris.MapReview
                 Vector3 delta = sound.Position - listener;
                 delta.y = 0f;
                 float distance = delta.magnitude;
-                Vector2 direction = new Vector2(Mathf.Sin(angle), Mathf.Cos(angle));
-                float radius = Mathf.Clamp01(distance / AarisTacticalMinimap.ViewMetres) * RadarRadius;
                 Image radar = radarSounds[i];
-                SetPosition(radar.rectTransform, direction * radius);
                 Sprite sprite = SoundSprite(sound.Kind);
                 if (radar.sprite != sprite) radar.sprite = sprite;
                 float fade = Mathf.Clamp01((sound.ExpiresAt - now) / .3f);
@@ -362,6 +365,7 @@ namespace Aaris.MapReview
                 float size = Mathf.Lerp(18f, 11f, Mathf.Clamp01(distance / sound.Range));
                 Vector2 dimensions = new Vector2(size, size);
                 if (radar.rectTransform.sizeDelta != dimensions) radar.rectTransform.sizeDelta = dimensions;
+                PlaceMini(radar, true, sound.Position);
                 if (i >= EdgeDisplayCount) continue;
                 Image edge = edgeSounds[i];
                 if (edge.sprite != sprite) edge.sprite = sprite;
@@ -417,10 +421,7 @@ namespace Aaris.MapReview
             }
             SetPosition(label.rectTransform, compassMarkersSeparated ?
                 new Vector2(labelRight ? 32f : -32f, 0f) : new Vector2(0f, -14f));
-            float angle = bearing * Mathf.Deg2Rad;
-            Vector3 delta = position - transform.position; delta.y = 0f;
-            float radius = Mathf.Clamp01(delta.magnitude / AarisTacticalMinimap.ViewMetres) * RadarRadius;
-            SetPosition(radar.rectTransform, new Vector2(Mathf.Sin(angle), Mathf.Cos(angle)) * radius);
+            PlaceMini(radar, true, position, true);
         }
 
         private static Sprite SoundSprite(AarisTacticalSoundKind kind) =>
@@ -432,10 +433,12 @@ namespace Aaris.MapReview
 
         private void Build()
         {
-            var root = new GameObject("Aaris Tactical Awareness", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
+            var root = new GameObject("Aaris Tactical Awareness", typeof(RectTransform), typeof(Canvas),
+                typeof(CanvasScaler), typeof(GraphicRaycaster));
             if (root.scene != gameObject.scene && gameObject.scene.isLoaded)
                 SceneManager.MoveGameObjectToScene(root, gameObject.scene);
             canvas = root.GetComponent<Canvas>();
+            awarenessRaycaster = root.GetComponent<GraphicRaycaster>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay; canvas.sortingOrder = 187;
             CanvasScaler scaler = root.GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -451,14 +454,14 @@ namespace Aaris.MapReview
             airdropMarker = Marker(compassRoot, "DROP", new Color(1f, .77f, .20f), true, out airdropMarkerLabel);
 
             radarRoot = Rect(safeRoot, "Sound radar 120 metres", new Vector2(0f, 1f), new Vector2(114f, 114f), new Vector2(75f, -73f));
+            radarCanvas = radarRoot.gameObject.AddComponent<Canvas>();
+            radarRaycaster = radarRoot.gameObject.AddComponent<GraphicRaycaster>();
             RectTransform relief = Rect(radarRoot, "Terrain minimap", new Vector2(.5f, .5f),
                 Vector2.one * (RadarRadius * 2f), Vector2.zero);
             minimap = relief.gameObject.AddComponent<AarisTacticalMinimap>();
             minimap.raycastTarget = false;
-            Image radarBackground = Icon(radarRoot, "Radar ring", new Vector2(114f, 114f), AarisHudGlyphs.Ring);
-            radarBackground.color = new Color(.47f, .61f, .69f, .78f);
-            Icon(radarRoot, "You", new Vector2(12f, 12f), AarisHudGlyphs.VehicleChevrons).color = Color.white;
-            Label(radarRoot, "Minimap range", new Vector2(.5f, .5f), new Vector2(88f, 14f), new Vector2(0f, -60f), 10).text = "120m";
+            var radarBorder = Arc(radarRoot, "Radar ring", 360f, (RadarRadius + 4f) * 2f);
+            radarBorder.color = new Color(.47f, .61f, .69f, .9f);
             radarZone = Marker(radarRoot, "Zone point", new Color(.25f, .88f, 1f), false, out _);
             radarAirdrop = Marker(radarRoot, "Drop point", new Color(1f, .77f, .20f), false, out _);
             for (int i = 0; i < SoundDisplayCount; i++) radarSounds[i] = Icon(radarRoot, "Heard sound", new Vector2(16f, 16f), SoundSprite(AarisTacticalSoundKind.Footstep));
@@ -493,6 +496,7 @@ namespace Aaris.MapReview
                 feedKinds[i] = Label(feedRows[i], "Confirmed cause", new Vector2(.5f, .5f), new Vector2(26f, 22f), Vector2.zero, 12);
                 feedVictims[i] = Label(feedRows[i], "Victim", new Vector2(.5f, .5f), new Vector2(85f, 22f), new Vector2(60f, 0f), 12);
             }
+            BuildMapsAndBag();
             AarisHudGlyphs.ApplyCanvasShader(root.transform);
             RefreshSafeArea();
         }
@@ -514,6 +518,8 @@ namespace Aaris.MapReview
             float width = safeRoot.rect.width;
             if (width <= 0f || width == compassSafeWidth) return;
             compassSafeWidth = width;
+            if (bagButton != null)
+                SetPosition(bagButton, new Vector2(-225f, width < 880f ? -167f : -137f));
             // Reserve the authored radar and ADS touch bounds plus 8 units.
             // This changes only on a safe-area resize, never scans UI objects.
             float left = 140f;
@@ -540,6 +546,7 @@ namespace Aaris.MapReview
             safeRoot.anchorMin = new Vector2(area.xMin / screen.x, area.yMin / screen.y);
             safeRoot.anchorMax = new Vector2(area.xMax / screen.x, area.yMax / screen.y);
             safeRoot.offsetMin = safeRoot.offsetMax = Vector2.zero;
+            AlignOverlaySafeArea();
         }
 
         private static Image Marker(Transform parent, string name, Color color, bool label, out Text text)
@@ -579,6 +586,15 @@ namespace Aaris.MapReview
         }
         private static void SetActive(GameObject target, bool active) { if (target.activeSelf != active) target.SetActive(active); }
         private static void SetPosition(RectTransform rect, Vector2 position) { if (rect.anchoredPosition != position) rect.anchoredPosition = position; }
+
+        private void SetBaseVisibility(bool visible)
+        {
+            if (canvas == null || canvas.enabled == visible) return;
+            canvas.enabled = visible;
+            awarenessRaycaster.enabled = visible;
+            radarCanvas.enabled = visible;
+            radarRaycaster.enabled = visible;
+        }
         private static string[] BuildHeadings() { var values = new string[360]; for (int i = 0; i < values.Length; i++) values[i] = i.ToString("000") + "°"; return values; }
         private static string[] BuildRivalLabels() { var values = new string[100]; for (int i = 0; i < values.Length; i++) values[i] = "RIVAL " + (i + 1).ToString("00"); return values; }
         private static string[] BuildEliminationCounts() { var values = new string[101]; for (int i = 0; i < values.Length; i++) values[i] = "ELIMINATIONS  " + i; return values; }
@@ -593,8 +609,19 @@ namespace Aaris.MapReview
             return values;
         }
 
-        private void OnApplicationPause(bool paused) { if (paused) ClearTransient(); }
-        private void OnDisable() { ClearTransient(); if (canvas != null) canvas.enabled = false; }
+        private void OnApplicationPause(bool paused)
+        {
+            if (!paused) return;
+            SetPanel(Panel.None);
+            ClearTransient();
+        }
+
+        private void OnDisable()
+        {
+            SetPanel(Panel.None);
+            ClearTransient();
+            SetBaseVisibility(false);
+        }
         private void OnDestroy()
         {
             if (health != null) health.DamageReceived -= Damaged;

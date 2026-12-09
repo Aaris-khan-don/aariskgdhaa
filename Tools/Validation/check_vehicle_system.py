@@ -613,10 +613,11 @@ def test():
     focus = session.split("private void OnApplicationFocus(bool focused)", 1)[1].split(
         "private void OnDisable", 1)[0]
     disabled = session.split("private void OnDisable()", 1)[1]
-    cancel_input = session.split("private void CancelDrivingInput()", 1)[1].split(
+    cancel_input = session.split("void CancelDrivingInput()", 1)[1].split(
         "private void ClearHeldDrivingInput()", 1)[0]
     assert "ClearHeldDrivingInput();" in cancel_input
     assert "vehicleHud.CancelInput(this);" in cancel_input
+    assert "AarisTacticalAwareness.BlocksPlayerInput(transform)" in session
     assert "if (paused) CancelDrivingInput();" in pause
     assert "if (!focused) CancelDrivingInput();" in focus
     assert "CancelDrivingInput();" in disabled

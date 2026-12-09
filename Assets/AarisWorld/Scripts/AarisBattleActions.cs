@@ -72,6 +72,7 @@ namespace Aaris.MapReview
         // motor. Never let a stale touch press or queued melee hit bypass it.
         private bool AcceptsCombatInput =>
             isActiveAndEnabled && Time.timeScale > 0f &&
+            !AarisTacticalAwareness.BlocksPlayerInput(transform) &&
             motor != null && motor.isActiveAndEnabled;
         public float CameraEyeHeight
         {

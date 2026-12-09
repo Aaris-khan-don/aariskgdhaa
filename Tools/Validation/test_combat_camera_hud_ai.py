@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Source and numerical regression for combat camera HUD and AI scheduling."""
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2] / "Assets/AarisWorld/Scripts"
@@ -34,7 +35,10 @@ class CombatRegression(unittest.TestCase):
         self.assertIn(
             "changed.CurrentHealth < changed.MaximumHealth && current >= max", hp)
         self.assertIn("current = Mathf.Max(0, max - 1);", hp)
-        self.assertIn("targetHealthFillWidth = 220f * Mathf.Clamp01(changed.CurrentHealth /", hp)
+        self.assertIn("targetHealthFillWidth = HealthBarWidth * Mathf.Clamp01(changed.CurrentHealth /", hp)
+        width_match = re.search(r"const float HealthBarWidth = ([\d.]+)f", HUD)
+        self.assertIsNotNone(width_match)
+        width = float(width_match.group(1))
         self.assertIn("Mathf.Lerp(displayedHealthFillWidth, targetHealthFillWidth,", hp)
         self.assertIn("UpdateHealthFill(Time.unscaledDeltaTime);", HUD)
         self.assertIn("new Vector2(fillWidth, 10f)", hp)
@@ -48,7 +52,7 @@ class CombatRegression(unittest.TestCase):
         self.assertEqual(displayed(199.8, 200.0), 199)
         self.assertEqual(displayed(0.25, 200.0), 1)
         self.assertEqual(displayed(0.0, 200.0), 0)
-        self.assertNotEqual(220 * (199.8 / 200), 220 * (199.2 / 200))
+        self.assertNotEqual(width * (199.8 / 200), width * (199.2 / 200))
 
     def test_hp_readability_avoids_joystick_and_cutout(self):
         build = HUD.split("private void Build()", 1)[1].split(

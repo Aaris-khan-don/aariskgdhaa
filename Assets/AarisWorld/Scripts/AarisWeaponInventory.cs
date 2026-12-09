@@ -94,6 +94,7 @@ namespace Aaris.MapReview
         public bool IsSprintHolstered { get; private set; }
 
         public AarisEquippedGun Current => equipped;
+        internal AarisEquippedGun Stowed => stowed;
         public bool Aiming => aiming;
         public bool HasGun => equipped != null && equipped.Configured && !fistMode;
         internal int ActiveScopePower => aiming && HasGun ? equipped.Spec.scopePower : 0;
@@ -464,6 +465,7 @@ namespace Aaris.MapReview
         // stances or floor loot through a still-visible HUD callback.
         private bool AcceptsPlayerWeaponInput =>
             isActiveAndEnabled && Time.timeScale > 0f &&
+            !AarisTacticalAwareness.BlocksPlayerInput(transform) &&
             motor != null && motor.isActiveAndEnabled &&
             (combat == null || combat.isActiveAndEnabled);
 

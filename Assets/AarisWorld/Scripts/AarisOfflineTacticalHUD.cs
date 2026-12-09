@@ -13,6 +13,7 @@ namespace Aaris.MapReview
     [DisallowMultipleComponent, DefaultExecutionOrder(250)]
     public sealed class AarisOfflineTacticalHUD : MonoBehaviour
     {
+        private static AarisOfflineTacticalHUD activeHud;
         [SerializeField, Range(0, 10)] private int fragGrenades = 3;
         [SerializeField, Min(0.3f)] private float grenadeCooldown = 1.1f;
 
@@ -80,7 +81,7 @@ namespace Aaris.MapReview
         private AarisBattleActions medicalBattle;
         private CharacterController medicalController;
         private Text medicalText, helmetText;
-        private int medkits, shownMedkits = -1, shownSeconds = -1;
+        private int medkits, shownMedkits = -1, shownMedkitCapacity = -1, shownSeconds = -1;
         private int shownHelmetDurability = -1;
         private bool healing, hasBackpack;
         private int MedkitCapacity => maxMedkits + (hasBackpack ? 3 : 0);
@@ -104,6 +105,7 @@ namespace Aaris.MapReview
         private Canvas canvas;
         private GraphicRaycaster raycaster;
         private RectTransform safe;
+        private RectTransform medkitButton, helmetFill, vestFill;
         private Text wallLabel, grenadeLabel;
         private float nextThrow;
         private float nextOptionalComponentRefresh;
@@ -117,8 +119,25 @@ namespace Aaris.MapReview
         // Update still runs while timeScale is zero, and disabled components
         // can still receive a callback from an already-created UI Button.
         private bool AcceptsTacticalInput => isActiveAndEnabled && Time.timeScale > 0f &&
+            !AarisTacticalAwareness.BlocksPlayerInput(transform) &&
             motor != null && motor.isActiveAndEnabled &&
             (medicalHealth == null || !medicalHealth.IsDead);
+
+        internal int MedkitCount => medkits;
+        internal int WallCount => gloo != null ? gloo.Count : 0;
+        internal int GrenadeCount => fragGrenades;
+
+        internal static bool CapturesScreenPosition(Vector2 position)
+        {
+            AarisOfflineTacticalHUD hud = activeHud;
+            if (hud == null || hud.canvas == null || !hud.canvas.isActiveAndEnabled) return false;
+            return (hud.wallTouch != null && Contains(hud.wallTouch.transform, position)) ||
+                (hud.fragTouch != null && Contains(hud.fragTouch.transform, position)) ||
+                Contains(hud.medkitButton, position);
+        }
+
+        private static bool Contains(Transform control, Vector2 point) => control is RectTransform rect &&
+            rect.gameObject.activeInHierarchy && RectTransformUtility.RectangleContainsScreenPoint(rect, point);
 
         internal bool TryGetHeldSupply(out AarisSupplyKind kind)
         {
@@ -229,7 +248,7 @@ namespace Aaris.MapReview
             Build();
             // A new overlay must never intercept aircraft/drop controls
             // before its first Update has had a chance to hide it.
-            bool onFoot = (drop == null || drop.HasLanded) &&
+            bool onFoot = Time.timeScale > 0f && (drop == null || drop.HasLanded) &&
                           (vehicle == null || !vehicle.IsDriving);
             if (!onFoot)
             {
@@ -294,9 +313,10 @@ namespace Aaris.MapReview
                     medicalText.text = "HEAL\n" + seconds + "s";
                 }
             }
-            else if (shownMedkits != medkits || shownSeconds >= 0)
+            else if (shownMedkits != medkits || shownMedkitCapacity != MedkitCapacity || shownSeconds >= 0)
             {
                 shownMedkits = medkits;
+                shownMedkitCapacity = MedkitCapacity;
                 shownSeconds = -1;
                 medicalText.text = "MED\n" + medkits + "/" + MedkitCapacity;
             }
@@ -309,8 +329,10 @@ namespace Aaris.MapReview
                 {
                     shownHelmetDurability = durability;
                     shownVestDurability = vest;
-                    helmetText.text = "HELM " + durability + "\nVEST " + vest;
+                    helmetText.text = "HELM " + durability + "\nARMOR " + vest;
                 }
+                SetProtectionFill(helmetFill, medicalHealth != null ? medicalHealth.HelmetProtection : 0f);
+                SetProtectionFill(vestFill, medicalHealth != null ? medicalHealth.VestProtection : 0f);
             }
             if (shownWalls != gloo.Count)
             {
@@ -472,6 +494,7 @@ namespace Aaris.MapReview
 
         private void Build()
         {
+            activeHud = this;
             if (FindFirstObjectByType<EventSystem>() == null)
                 new GameObject("Aaris Tactical Event System", typeof(EventSystem),
                     typeof(StandaloneInputModule));
@@ -511,15 +534,51 @@ namespace Aaris.MapReview
                 new Vector2(282f, -195f), new Color(0.8f, 0.96f, 0.78f),
                 out GameObject medButton);
             var healButton = medButton.AddComponent<Button>();
+            medkitButton = (RectTransform)medButton.transform;
             healButton.targetGraphic = medButton.GetComponent<Image>();
             healButton.onClick.AddListener(StartHealing);
             // Keep status outside the central 2x/4x aiming ring, below health.
             helmetText = CreateAction("Helmet durability", new Vector2(0f, 1f),
-                new Vector2(64f, -188f), new Color(0.80f, 0.87f, 0.95f, 1f),
+                new Vector2(69f, -181f), new Color(0.80f, 0.87f, 0.95f, 1f),
                 out GameObject helmetIndicator);
             // Status-only indicator must not intercept right-thumb aiming.
-            helmetIndicator.GetComponent<Image>().raycastTarget = false;
+            var plate = helmetIndicator.GetComponent<Image>();
+            plate.raycastTarget = false;
+            plate.sprite = null;
+            plate.color = new Color(.035f, .05f, .065f, .88f);
+            plate.rectTransform.sizeDelta = new Vector2(106f, 52f);
+            helmetText.fontSize = 12;
+            helmetText.alignment = TextAnchor.MiddleLeft;
+            helmetText.rectTransform.offsetMin = new Vector2(8f, 0f);
+            helmetFill = CreateProtectionTrack(plate.rectTransform, "Helmet", 7f);
+            vestFill = CreateProtectionTrack(plate.rectTransform, "Armor", -8f);
             AarisHudGlyphs.ApplyCanvasShader(canvasObject.transform);
+        }
+
+        private static RectTransform CreateProtectionTrack(RectTransform parent, string name, float y)
+        {
+            var track = new GameObject(name + " track", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            track.rectTransform.SetParent(parent, false);
+            track.rectTransform.anchorMin = track.rectTransform.anchorMax = Vector2.one * .5f;
+            track.rectTransform.anchoredPosition = new Vector2(31f, y);
+            track.rectTransform.sizeDelta = new Vector2(30f, 5f);
+            track.color = new Color(.25f, .32f, .40f);
+            track.raycastTarget = false;
+            var fill = new GameObject(name + " fill", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            fill.rectTransform.SetParent(track.rectTransform, false);
+            fill.rectTransform.anchorMin = Vector2.zero;
+            fill.rectTransform.anchorMax = Vector2.up;
+            fill.rectTransform.offsetMin = fill.rectTransform.offsetMax = Vector2.zero;
+            fill.color = new Color(.39f, .75f, .98f);
+            fill.raycastTarget = false;
+            return fill.rectTransform;
+        }
+
+        private static void SetProtectionFill(RectTransform fill, float percentage)
+        {
+            if (fill == null) return;
+            var maximum = new Vector2(percentage, 1f);
+            if (fill.anchorMax != maximum) fill.anchorMax = maximum;
         }
 
         private Text CreateAction(string name, Vector2 anchor, Vector2 offset, Color color,
@@ -1351,7 +1410,7 @@ namespace Aaris.MapReview
             RefreshSafeArea();
         }
 
-        private void CancelTacticalInput()
+        internal void CancelTacticalInput()
         {
             SetGrenadeAim(false);
             StopHealing();
@@ -1361,11 +1420,18 @@ namespace Aaris.MapReview
             if (fragTouch != null) fragTouch.Clear();
         }
 
-        private void OnEnable() { Application.lowMemory += OnLowMemory; }
+        private void OnEnable()
+        {
+            Application.lowMemory += OnLowMemory;
+            if (canvas != null) activeHud = this;
+        }
         private void OnDisable()
         {
             Application.lowMemory -= OnLowMemory;
             CancelTacticalInput();
+            if (canvas != null) canvas.enabled = false;
+            if (raycaster != null) raycaster.enabled = false;
+            if (activeHud == this) activeHud = null;
         }
         private void OnApplicationPause(bool paused) { if (paused) CancelTacticalInput(); }
         private void OnApplicationFocus(bool focused) { if (!focused) CancelTacticalInput(); }

@@ -424,7 +424,7 @@ namespace Aaris.MapReview
         private Vector2 statusScreenSize;
         private Text status;
         private readonly StringBuilder statusText = new StringBuilder(64);
-        private (bool complete, int count, int metres, int seconds, bool outside, bool final)? shownStatus;
+        private (bool complete, int count, int kills, int metres, int seconds, bool outside, bool final)? shownStatus;
         private Text recentKillFeed;
         private float killFeedClearAt;
         private GameObject playerKillBanner;
@@ -847,10 +847,12 @@ namespace Aaris.MapReview
                 }
             }
 
+            // Keep the damage, navigation and map views on the same current
+            // circle. Text formatting and the 3D boundary keep their budgets.
+            EvaluateZone(elapsed);
             if (Time.time >= nextZoneTick)
             {
                 nextZoneTick = Time.time + 0.5f;
-                EvaluateZone(elapsed);
                 AarisTacticalAwareness.PublishSafeZone(SafeZoneCenter, radius);
                 RefreshStatus(elapsed);
                 if (recentKillFeed != null && recentKillFeed.gameObject.activeSelf &&
@@ -1538,6 +1540,38 @@ namespace Aaris.MapReview
                     return;
                 }
             }
+        }
+
+        internal bool TryGetMapZones(out Vector3 current, out float currentRadius,
+            out Vector3 next, out float nextRadius)
+        {
+            current = SafeZoneCenter;
+            currentRadius = radius;
+            next = Vector3.zero;
+            nextRadius = 0f;
+            if (!started || !zonePlanReady) return false;
+            float elapsed = MatchElapsed;
+            for (int stage = 0; stage < CloseEnds.Length; stage++)
+            {
+                if (elapsed >= CloseEnds[stage]) continue;
+                Vector2 target = centers[stage + 1];
+                next = new Vector3(target.x, 0f, target.y);
+                nextRadius = ZoneRadii[stage + 1];
+                break;
+            }
+            return true;
+        }
+
+        internal bool TryGetMapThreat(int index, out Vector3 position)
+        {
+            AarisOfflineRival rival = index == 0 ? attackerOne : attackerTwo;
+            position = Vector3.zero;
+            // Only the existing close combat contacts with established sight
+            // are eligible. Preserve fog of war for the rest of the roster.
+            if (rival == null || !rival.isActiveAndEnabled || !rival.IsAlive || !rival.HasVisibleBody)
+                return false;
+            position = rival.transform.position;
+            return true;
         }
 
         // During the closing phases rivals should actually migrate into
@@ -2529,12 +2563,13 @@ namespace Aaris.MapReview
             bool final = !outside && elapsed >= CloseEnds[CloseEnds.Length - 1];
             int metres = Mathf.CeilToInt(radius);
             int count = spawnComplete ? activeRivals + 1 : spawnedRivals;
-            var snapshot = (spawnComplete, count, metres, seconds, outside, final);
+            var snapshot = (spawnComplete, count, playerEliminations, metres, seconds, outside, final);
             if (shownStatus.HasValue && shownStatus.Value.Equals(snapshot)) return;
             shownStatus = snapshot;
             statusText.Clear();
             if (spawnComplete) statusText.Append("ALIVE ").Append(count);
             else statusText.Append("RIVALS ").Append(count).Append('/').Append(RivalCount);
+            statusText.Append("  KILLS ").Append(playerEliminations);
             statusText.Append("  ZONE ").Append(metres).Append("m  ");
             if (outside) statusText.Append("OUTSIDE");
             else if (seconds > 0) statusText.Append("CLOSE ").Append(seconds).Append('s');
@@ -2651,8 +2686,8 @@ namespace Aaris.MapReview
             var rect = labelRoot.GetComponent<RectTransform>();
             rect.anchorMin = rect.anchorMax = Vector2.one;
             // One compact line ends above the utility buttons' top edge.
-            rect.anchoredPosition = new Vector2(-135f, -12f);
-            rect.sizeDelta = new Vector2(250f, 20f);
+            rect.anchoredPosition = new Vector2(-170f, -12f);
+            rect.sizeDelta = new Vector2(320f, 20f);
             status = labelRoot.GetComponent<Text>();
             shownStatus = null;
             status.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");

@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
@@ -9,19 +10,43 @@ namespace Aaris.MapReview
     internal sealed class AarisTacticalMinimap : MaskableGraphic
     {
         internal const float ViewMetres = 120f;
-        private const int TextureSide = 160;
-        private const int RimSegments = 32;
+        private const int TextureSide = 384;
+        private const int RimSegments = 64;
+        private const double BuildSliceSeconds = .0009;
         private const float SeaLevel = -38.07552f;
         private static readonly Vector2[] Rim = CreateRim();
         private static readonly Color32 Water = new Color32(19, 34, 51, 255);
+        private static Texture2D savedIslandRelief;
+        private static Rect savedIslandBounds;
         private Texture2D terrainMap;
         private Vector2 origin, extent, viewCenter;
         private Vector2 viewRight = Vector2.right * ViewMetres;
         private Vector2 viewUp = Vector2.up * ViewMetres;
         private float heading;
 
+        [Serializable] private sealed class Landmarks { public Road[] roads; public Vector2[] homes; }
+        [Serializable] private sealed class Road { public float width; public Vector2[] points; }
+
         internal bool HasTerrain => terrainMap != null;
+        internal Rect WorldBounds { get; private set; }
+        internal Rect OverviewUv
+        {
+            get
+            {
+                Vector2 low = WorldUv(WorldBounds.min);
+                Vector2 high = WorldUv(WorldBounds.max);
+                return Rect.MinMaxRect(low.x, low.y, high.x, high.y);
+            }
+        }
         public override Texture mainTexture => terrainMap != null ? terrainMap : Texture2D.whiteTexture;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetSavedIslandRelief()
+        {
+            if (savedIslandRelief != null) Destroy(savedIslandRelief);
+            savedIslandRelief = null;
+            savedIslandBounds = default;
+        }
 
         protected override void Start()
         {
@@ -52,12 +77,20 @@ namespace Aaris.MapReview
                 max = Vector2.Max(max, bounds[i].max);
             }
             if (!(max.x > min.x && max.y > min.y)) yield break;
+            WorldBounds = Rect.MinMaxRect(min.x, min.y, max.x, max.y);
             // Keep a water border just outside the playable heightfields
             // when the 120m view clips the rectangular world edge.
             origin = min - Vector2.one * ViewMetres;
             extent = max - min + Vector2.one * (ViewMetres * 2f);
+            bool useSavedIslandRelief = gameObject.scene.path == AarisMatchLoading.WorldScenePath;
+            if (useSavedIslandRelief && savedIslandRelief != null && savedIslandBounds == WorldBounds)
+            {
+                UseTerrain(savedIslandRelief);
+                yield break;
+            }
             var colors = new Color32[TextureSide * TextureSide];
             float cellX = extent.x / TextureSide, cellZ = extent.y / TextureSide;
+            double deadline = Time.realtimeSinceStartupAsDouble + BuildSliceSeconds;
             for (int row = 0; row < TextureSide; row++)
             {
                 float z = origin.y + (row + .5f) * cellZ;
@@ -76,31 +109,95 @@ namespace Aaris.MapReview
                     }
                     colors[row * TextureSide + column] = pixel;
                 }
-                // Fixed per-frame work, starting during boarding.
-                if ((row & 3) == 3) yield return null;
+                // Bound CPU time and rows. A low rendering frame rate alone
+                // should not hold up the map when sampling still fits the slice.
+                if (row % 12 == 11 || Time.realtimeSinceStartupAsDouble >= deadline)
+                {
+                    yield return null;
+                    deadline = Time.realtimeSinceStartupAsDouble + BuildSliceSeconds;
+                }
             }
+            // The road centre lines and landmark locations come from the same
+            // map layout that authored the world, in native X/Z metres.
+            var source = Resources.Load<TextAsset>("AarisTacticalLandmarks");
+            var landmarks = source != null ? JsonUtility.FromJson<Landmarks>(source.text) : null;
+            if (landmarks?.roads != null)
+                foreach (var road in landmarks.roads)
+                {
+                    for (int i = 1; i < road.points.Length; i++)
+                    {
+                        PaintRoad(colors, road.points[i - 1], road.points[i], road.width);
+                        if (Time.realtimeSinceStartupAsDouble < deadline) continue;
+                        yield return null;
+                        deadline = Time.realtimeSinceStartupAsDouble + BuildSliceSeconds;
+                    }
+                }
+            if (landmarks?.homes != null)
+                foreach (Vector2 home in landmarks.homes)
+                    PaintHome(colors, home, new Color32(169, 156, 123, 255));
             var world = FindFirstObjectByType<AarisWeaponLootWorld>();
             AarisCompoundLootPlan plan = world != null ? world.CompoundPlan : null;
             if (plan != null)
                 for (int i = 0; i < plan.AuthoredHomeCount; i++)
                 {
                     var home = plan.GetHome(i);
-                    Vector2 uv = WorldUv(new Vector2(home.Center.x, home.Center.z));
-                    int x = Mathf.Clamp((int)(uv.x * TextureSide), 0, TextureSide - 1);
-                    int y = Mathf.Clamp((int)(uv.y * TextureSide), 0, TextureSide - 1);
-                    colors[y * TextureSide + x] = home.IsPremium
-                        ? new Color32(157, 136, 100, 255) : new Color32(125, 126, 108, 255);
+                    PaintHome(colors, Horizontal(home.Center), home.IsPremium
+                        ? new Color32(191, 154, 103, 255) : new Color32(147, 145, 119, 255));
                 }
-            terrainMap = new Texture2D(TextureSide, TextureSide, TextureFormat.RGBA32, false)
+            var finished = new Texture2D(TextureSide, TextureSide, TextureFormat.RGBA32, false)
             {
                 name = "Aaris tactical terrain relief",
                 wrapMode = TextureWrapMode.Clamp,
                 filterMode = FilterMode.Bilinear
             };
-            terrainMap.SetPixels32(colors);
-            terrainMap.Apply(false, true);
+            finished.SetPixels32(colors);
+            finished.Apply(false, true);
+            if (useSavedIslandRelief && savedIslandRelief == null)
+            {
+                // Keep only the immutable 576 KiB texture across the launcher.
+                // Zone, marker and input state still belong to the new scene.
+                finished.hideFlags = HideFlags.DontSave;
+                savedIslandRelief = finished;
+                savedIslandBounds = WorldBounds;
+            }
+            UseTerrain(finished);
+        }
+
+        private void UseTerrain(Texture2D texture)
+        {
+            terrainMap = texture;
             SetMaterialDirty();
             SetVerticesDirty();
+        }
+
+        private void PaintRoad(Color32[] pixels, Vector2 start, Vector2 end, float width)
+        {
+            float feather = Mathf.Max(extent.x, extent.y) / TextureSide;
+            float reach = width * .5f + feather;
+            Vector2 margin = Vector2.one * reach;
+            Vector2 first = WorldUv(Vector2.Min(start, end) - margin) * TextureSide;
+            Vector2 last = WorldUv(Vector2.Max(start, end) + margin) * TextureSide;
+            Vector2 delta = end - start;
+            float inverseLengthSquared = 1f / Mathf.Max(.001f, delta.sqrMagnitude);
+            int lastX = Mathf.Min(TextureSide - 1, Mathf.FloorToInt(last.x));
+            int lastY = Mathf.Min(TextureSide - 1, Mathf.FloorToInt(last.y));
+            for (int y = Mathf.Max(0, Mathf.FloorToInt(first.y)); y <= lastY; y++)
+                for (int x = Mathf.Max(0, Mathf.FloorToInt(first.x)); x <= lastX; x++)
+                {
+                    Vector2 world = origin + Vector2.Scale(extent,
+                        new Vector2((x + .5f) / TextureSide, (y + .5f) / TextureSide));
+                    float t = Mathf.Clamp01(Vector2.Dot(world - start, delta) * inverseLengthSquared);
+                    float coverage = Mathf.Clamp01((reach - (world - (start + delta * t)).magnitude) / feather);
+                    int target = y * TextureSide + x;
+                    pixels[target] = Color32.Lerp(pixels[target], new Color32(153, 154, 148, 255), coverage * .87f);
+                }
+        }
+
+        private void PaintHome(Color32[] pixels, Vector2 home, Color32 ink)
+        {
+            if (!WorldBounds.Contains(home)) return;
+            Vector2 point = WorldUv(home) * TextureSide;
+            pixels[(int)point.y * TextureSide + (int)point.x] = ink;
         }
 
         private static Color32 TerrainInk(float elevation)
@@ -139,6 +236,15 @@ namespace Aaris.MapReview
         private Vector2 WorldUv(Vector2 world) =>
             new Vector2((world.x - origin.x) / extent.x, (world.y - origin.y) / extent.y);
 
+        internal static Vector2 Horizontal(Vector3 world) => new Vector2(world.x, world.z);
+
+        internal Vector2 WorldToView(Vector3 world)
+        {
+            Vector2 offset = Horizontal(world) - viewCenter;
+            const float inverseScale = 1f / (ViewMetres * ViewMetres);
+            return new Vector2(Vector2.Dot(offset, viewRight), Vector2.Dot(offset, viewUp)) * inverseScale;
+        }
+
         internal Vector2 ViewWorldPoint(Vector2 local) =>
             viewCenter + viewRight * local.x + viewUp * local.y;
 
@@ -162,7 +268,7 @@ namespace Aaris.MapReview
 
         protected override void OnDestroy()
         {
-            if (terrainMap != null) Destroy(terrainMap);
+            if (terrainMap != null && terrainMap != savedIslandRelief) Destroy(terrainMap);
             base.OnDestroy();
         }
     }

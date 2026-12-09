@@ -105,7 +105,10 @@ def tactical_feedback_geometry(source):
         assert 'Mathf.Clamp(Mathf.RoundToInt(Vector3.Distance(listener, sound.Position)), 0, 120)' in source
         draw = source.split('private void DrawSounds(', 1)[1].split('private void DrawMarker(', 1)[0]
         assert 'ToString(' not in draw and 'GetComponents' not in draw and 'FindObject' not in draw
-        assert 'direction * radius' in draw, 'The radar must retain actual sound bearings and distance'
+        assert 'PlaceMini(radar, true, sound.Position);' in draw
+        projection = text('AarisTacticalAwareness.Map.cs').split('private void PlaceMini(', 1)[1]
+        assert 'minimap.WorldToView(position)' in projection and 'local * RadarRadius' in projection
+        assert 'RadarRadius - margin' in projection, 'The complete sound glyph must fit within the map lens'
         return badge, tuple(extent), ('strip', *map(float, strip.groups()))
     legacy = re.search(r'direction.x \* Mathf.Max\(' + number + r', safeSize.x \* ' + number +
                        r'\),\s*direction.y \* Mathf.Max\(' + number + r', safeSize.y \* ' + number + r'\)', source)
@@ -443,6 +446,8 @@ def check() -> None:
         "AarisEquippedGun.cs",
         "AarisHudGlyphs.cs",
         "AarisCharacterVisual.cs",
+        "AarisTacticalAwareness.Map.cs",
+        "AarisMapZoneGraphic.cs",
     )
     parser = Parser(Language(tree_sitter_c_sharp.language()))
     guids = set()
@@ -469,6 +474,7 @@ def check() -> None:
     assert controls == ["Sprint", "Fire", "Jump", "Crouch", "Prone"], controls
     assert len(set(controls)) == 5
     assert "Screen.safeArea" in hud and "CanvasScaler.ScaleMode.ScaleWithScreenSize" in hud
+    assert '"FIRE", "JUMP", "CROUCH", "LIE DOWN", "SPRINT"' in hud
     assert "OnPointerDown" in button and "OnPointerUp" in button
     # Android may pause while a Fire/Jump pointer is held without delivering
     # another pointer-up event. No stale finger may lock the next press.
@@ -543,6 +549,8 @@ def check() -> None:
     gloo = anchored_rect(tactical, r'wallLabel = CreateAction\("Gloo Wall",')
     helmet = anchored_rect(tactical, r'helmetText = CreateAction\("Helmet durability",')
     awareness = text("AarisTacticalAwareness.cs")
+    maps = text("AarisTacticalAwareness.Map.cs")
+    vehicle = text("AarisVehicleHUD.cs")
     # A custom Graphic must create its native renderer before OnEnable.
     # A lazy base-class getter is insufficient: the actual native capture
     # found all five arc/ring components active but no CanvasRenderer.
@@ -566,7 +574,17 @@ def check() -> None:
     assert 'new Vector2(0f, -14f)' in awareness
     compass_model = read_compass_geometry(awareness)
     assert compass_model['adaptive'], 'Compass must reserve full icon/text bounds before ADS'
-    assert 'new Vector2(0f, -60f)' in awareness and 'new Vector2(88f, 14f)' in awareness
+    map_hit = re.search(r'mapButton = Rect\(radarRoot, "Open map", Vector2.one \* .5f, ' + pair + r', ' + pair, maps)
+    bag_hit = re.search(r'bagButton = PanelButton\(safeRoot, "BAG", Vector2.one, ' + pair + r',\s*' + pair, maps)
+    drive_size = re.search(r'rect.sizeDelta = ' + pair, vehicle)
+    drive_offset = re.search(r'driveBounds.anchoredPosition = driving \? ' + pair + r' : ' + pair, vehicle)
+    armor_dimensions = re.search(r'plate.rectTransform.sizeDelta = ' + pair, tactical)
+    assert map_hit and bag_hit and drive_size and drive_offset and armor_dimensions
+    map_size_x, map_size_y, map_offset_x, map_offset_y = map(float, map_hit.groups())
+    bag_size_x, bag_size_y, bag_offset_x, bag_offset_y = map(float, bag_hit.groups())
+    drive = ((0.0, 0.0), tuple(map(float, drive_offset.groups()[2:])), tuple(map(float, drive_size.groups())))
+    helmet = (*helmet[:2], tuple(map(float, armor_dimensions.groups())))
+    assert 'width < 880f ? -167f : -137f' in awareness
     for width, height, side_insets, top_insets in (
         (960, 540, 0, 0), (1280, 960, 0, 0), (1920, 1080, 96, 0),
         (2400, 1080, 160, 24), (2560, 1440, 80, 32),
@@ -577,15 +595,29 @@ def check() -> None:
         for label, rect in (("Fire", fire), ("Gloo", gloo), ("Sprint", sprint), ("Helmet", helmet)):
             assert not overlaps(touch, bounds(rect, safe_width, safe_height)), (width, height, "Medkit", label)
         compass = compass_graphic_envelope(compass_model,safe_width,safe_height)
-        radar_bounds = bounds(radar_rect, safe_width, safe_height)
-        radar_with_label = radar_bounds[0], min(radar_bounds[1], safe_height - 140), radar_bounds[2], radar_bounds[3]
+        map_area = (radar_rect[0], (radar_rect[1][0] + map_offset_x, radar_rect[1][1] + map_offset_y),
+                    (map_size_x, map_size_y))
+        radar_with_label = bounds(map_area, safe_width, safe_height)
+        assert 0 <= radar_with_label[0] < radar_with_label[2] <= safe_width
+        assert 0 <= radar_with_label[1] < radar_with_label[3] <= safe_height
         health_bounds = bounds(hp_rect, safe_width, safe_height)
         for label, area in (("HP", health_bounds), ("Medkit", touch),
                             ("Helmet", bounds(helmet, safe_width, safe_height))):
             assert not overlaps(area, compass), (width, height, label, "Compass")
             assert not overlaps(area, radar_with_label), (width, height, label, "Sound radar")
         assert not overlaps(touch, health_bounds), (width, height, "Medkit", "HP")
+        sprint_bounds = bounds(sprint, safe_width, safe_height)
+        assert health_bounds[0] - sprint_bounds[2] >= 8.0, (width, height, "HP", "Sprint")
+        assert not overlaps(bounds(helmet, safe_width, safe_height), sprint_bounds), (width, height, "Armor plate", "Sprint")
         assert 0 <= touch[0] < touch[2] <= safe_width and 0 <= touch[1] < touch[3] <= safe_height
+        bag_y = -167.0 if safe_width < 880 else bag_offset_y
+        bag = bounds(((1.0, 1.0), (bag_offset_x, bag_y), (bag_size_x, bag_size_y)), safe_width, safe_height)
+        assert not overlaps(bag, bounds(fire, safe_width, safe_height))
+        assert not overlaps(bag, compass)
+        drive_area = bounds(drive, safe_width, safe_height)
+        stick_scale = max(.5, min(3.0, width / 960.0, height / 540.0)) / scale
+        assert drive_area[0] > (100 + 110) * stick_scale, (width, height, "DRIVE", "movement touch")
+        assert not overlaps(drive_area, sprint_bounds)
     assert "canvas.sortingOrder = 200;" in tactical
     assert "canvas.sortingOrder = 180;" in hud
 
@@ -754,6 +786,16 @@ def check() -> None:
     assert 'Resources.Load<Texture2D>("AarisHudAtlas")' in glyph
     assert glyph.count("new Texture2D(") == 1 and "BuildAtlas()" in glyph and "Sprite.Create" in glyph
     assert 'AddStickGraphic("Move Stick", AarisHudGlyphs.Ring' in hud
+    layout = json.loads((ROOT / "Docs/MAP_LAYOUT.json").read_text())
+    landmarks = json.loads((ROOT / "Assets/Resources/AarisTacticalLandmarks.json").read_text())
+    assert landmarks["roads"] == [
+        {"width": road["width"], "points": [{"x": round(p[0], 2), "y": round(p[2], 2)} for p in road["points"]]}
+        for road in layout["roads"]
+    ]
+    assert landmarks["homes"] == [
+        {"x": round(building["position_m"][0], 2), "y": round(building["position_m"][2], 2)}
+        for building in layout["buildings"]
+    ]
     assert "https://" not in glyph and "UnityWebRequest" not in hud
     assert "Resources.Load<Sprite>" not in hud
     print("PASS: five mobile controls, one motor, sprint/stance/combat, "

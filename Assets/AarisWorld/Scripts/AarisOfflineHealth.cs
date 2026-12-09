@@ -34,6 +34,10 @@ namespace Aaris.MapReview
         private float current, helmetDurability, vestDurability;
         private bool supplyHelmet, supplyVest;
         public float VestDurability => vestDurability;
+        internal float VestProtection => Mathf.Clamp01(vestDurability /
+            (supplyVest ? SupplyVestDurability : MaximumVestDurability));
+        internal float HelmetProtection => Mathf.Clamp01(helmetDurability / Mathf.Max(1f,
+            supplyHelmet ? Mathf.Max(SupplyHelmetDurability, maximumHelmetDurability) : maximumHelmetDurability));
         internal bool CanEquipHelmet => !dead && (!supplyHelmet || helmetDurability <= .01f) &&
             helmetDurability < maximumHelmetDurability - .01f;
         internal bool CanEquipVest => !dead && (!supplyVest || vestDurability <= .01f) &&
