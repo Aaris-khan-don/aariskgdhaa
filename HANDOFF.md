@@ -2,12 +2,11 @@
 
 ## Current task
 
-Map, mobile HUD and input audit is in [PR #160](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/160). Candidate `e94ff85b54aa59fa92d8ffb326168e2f178420cc` is based on `a27f67da1cdacbefe048d0b95ee9daf8177a3da9`.
+Completed the map, mobile HUD and gameplay audit in [PR #160](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/160). Canonical `main`, the existing Codespace checkout at `/workspaces/Unity-Game-Aris`, and its `origin/main` all resolved to `099076287d52afc9b35b01b23f9b8cadf1f4ec47`. The fast-forward preserved the checkout's detached mode. Tree `ac6427613fb70f714f1ad4eeeec133e0d8d60b93` matches the reviewed PR tip `7bcf0af0174130188de058d25a9a5fa8a3f1c3bb`. The before and after preservation manifests contained zero modified, staged or untracked source paths and had identical SHA-256 digests.
 
-- The saved island passed 308 checks and two scene restarts in Unity Linux headless Play Mode. The current candidate passed 89 focused native checks including actual wheel-supported driving, map input handoff, and two result-button restarts.
-- Unity compiled four GLES3x and four Vulkan variants of the production mobile overlay with zero shader warnings or errors. All 12 applicable GitHub workflows passed.
-- The first native HUD captures exposed cropped action captions, legacy diagnostics over the compass and an Editor shader placeholder. The candidate corrects the layout and checks actual screenshot pixels. The final 16:9 and 20:9 rendering runs are in progress.
-- The selected Codespace completed command verification against the original checkout. Native checks run in a private temporary export. Final report and canonical merge/sync await the remaining visual checks.
+- Unity 6000.3.26f1 verified `41dd5eb447bafb389fa10e0462e8970f4286616f` with 308 full headless and 90 focused native checks. Both 1280 × 720 and 1600 × 720 GameView runs passed 114 checks and produced 12 PNGs each. Native gates completed two Play Again transitions and verified a fresh HUD, touch, markers and audio with the island atlas already available.
+- The exact PR tip passed all 12 applicable GitHub workflows. Unity compiled four GLES3x and four Vulkan overlay shader variants with zero shader warnings or errors.
+- The native captures, logs and manifests remain under `/tmp/aaris-map-hud-audit/`. The rendered checks used isolated presentation mode. Full-island rendering and Snapdragon 680 / Adreno 610 player performance and physical cutout measurements remain open. [QA report](https://github.com/sundamunda299-rok/Unity-Game-Aris/blob/099076287d52afc9b35b01b23f9b8cadf1f4ec47/Docs/QA/2026-12-09-map-hud-gameplay-audit.md)
 
 ## Previous tactical match upgrade
 
