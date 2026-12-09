@@ -82,7 +82,7 @@ def audit() -> None:
     assert "helmetDurability=Mathf.Max(SupplyHelmetDurability,maximumHelmetDurability);" in compact_health
     assert "vestDurability=SupplyVestDurability;" in compact_health
     collect = tactical.split("private bool CollectSupply(", 1)[1].split("private void StartHealing", 1)[0]
-    assert "case AarisSupplyKind.Backpack:" in collect and "hasBackpack = true;" in collect and "medkits++;" in collect
+    assert "if (site.kind == AarisSupplyKind.Backpack)" in collect and "backpackLevel = site.level;" in collect and "medkits++;" in collect
     assert "case AarisSupplyKind.VestKit:" in collect and "return medicalHealth.TryEquipVest();" in collect and "return medicalHealth.TryEquipHelmet();" in collect
     assert "case AarisSupplyKind.GlooCanister:" in collect and "gloo.AddWalls(1);" in collect
     assert "case AarisSupplyKind.FragPickup:" in collect and "return TryGiveGrenades(1);" in collect
@@ -91,7 +91,7 @@ def audit() -> None:
     assert "material = Finish;" in supplies
     assert "if (mesh == null || material == null) return null;" in supplies
     assert "out RaycastHit overhead, 7f" in tactical
-    assert 'var plate = helmetIndicator.GetComponent<Image>();' in tactical
+    assert 'var plate = AarisMobileHudStyle.Backing(safe, "Protection",' in tactical
     assert 'plate.raycastTarget = false;' in tactical
     assert 'track.raycastTarget = false;' in tactical and 'fill.raycastTarget = false;' in tactical
 
@@ -130,7 +130,7 @@ def audit() -> None:
     pooled = medical_spawn.split("IdleSupply idle =", 1)[1].split("#if UNITY_ANDROID", 1)[0]
     assert pooled.index("SuspendMedicalReplacement(replacementIndex)") < pooled.index("idle.root.SetActive(true);")
     assert pooled.index("site.visual = idle.root;") < pooled.index("RecycleMedicalCase(retained);")
-    fresh = medical_spawn.split("if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())", 1)[1]
+    fresh = medical_spawn.split("if (!immediateDrop && !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())", 1)[1]
     assert fresh.index("deferredByBudget = true;") < fresh.index("SuspendMedicalReplacement(replacementIndex)")
     assert fresh.index("SuspendMedicalReplacement(replacementIndex)") < fresh.index("AarisSupplyGeometry.Create(site.kind)")
     assert re.search(r"if \(root == null\)\s*\{\s*RestoreMedicalReplacement\(displaced, replacementIndex\);\s*return false;", fresh)
@@ -430,8 +430,8 @@ def audit() -> None:
     assert "if (moveRing.sizeDelta != ringSize)" in ui
     assert "if (moveKnob.anchoredPosition != knobPosition)" in ui
     assert "if (moveKnob.sizeDelta != knobSize)" in ui
-    assert "captions[0] != null && captions[0].text != aimCaption" in weapon_hud
-    assert "if (driveCaption.text != desiredCaption)" in vehicle_hud
+    assert "if (aimBacking.color != aimTint)" in weapon_hud
+    assert "if (show && exitMode != driving)" in vehicle_hud
     assert "savedGroundStepOffset + 0.1f" in motor
     assert "public float GroundStepOffset" in state
     assert "0.18f : 0.075f" in state

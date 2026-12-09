@@ -159,7 +159,7 @@ def check_back_holster_contract(inventory, coat):
     assert "visualBounds.size * scale" in pickup
     assert "CacheBackWeaponFit(root.transform, slingBounds, bodyBounds, mesh);" in pickup
     assert pickup.index("CacheBackWeaponFit(root.transform,") < pickup.index("equipped = next;")
-    assert "backWeaponFits.Remove(removedRoot);" in pickup
+    assert "DestroyGunRoot(removedRoot);" in pickup
     assert "backWeaponFits.Remove(discarded);" in inventory
     rotated = section("private static Bounds RotatedBackBounds(",
                       "private void CacheBackWeaponFit(")
@@ -570,28 +570,28 @@ def run():
     # the collected world pickup without duping its ammo/weapon state.
     assert "private AarisDroppedWeapon CreateDropped" in world
     assert "private bool TryTake(AarisWeaponPickup pickup)" in world
-    assert "CreateDropped(outgoing, pickup.transform.position, pickup.transform.rotation, 1.25f," in world
+    assert "CreateDropped(outgoing, pickup.transform.position, pickup.transform.rotation, protectOwner: true," in world
     assert "deferVisual: true" in world and "pickup.CommitConsumed();" in world
     assert "UndoDrop(replacement)" in world
-    assert "inventory.TryPickup(pickup.State, out AarisWeaponState exchanged)" in world
+    assert "inventory.TryPickup(pickup.State, out exchanged)" in world
     assert "consumed[id] = true;" in world and "DeleteDrop(id);" in world
     assert "TryDropEquipped()" in world and "TryFindDropSpot" in world
-    assert "TryRemove(out AarisWeaponState removed)" in world
+    assert "TryRemoveGun(gun, out _)" in world
     assert "MaximumDroppedLoot = 320" in world
-    assert "rec.visible = null;" in world and "record.state" in world
+    assert "dropRecord.visible = null;" in world and "record.state" in world
     # Deliberate exchange, never auto-pick a recently dropped gun.
-    assert "!inventory.HasAnyGun && allowInitialAutoPickup;" in world
-    assert "explicitPickup ? bestPickup : bestAutomaticPickup" in world
+    assert "!inventory.RequiresExchangeDrop;" in world
+    assert "if (explicitPickup) return bestPickup != null && TryTake(bestPickup);" in world
     assert "requestPickupUntil = Time.unscaledTime + 1.5f;" in world
     assert "nextRefresh = 0f;" in world
     assert "allowInitialAutoPickup = false;" in world
-    assert "IsBlockedDrop(pickup)" in world
+    assert "dropRecord.ownerLock.AllowsAutoPickup(d2, now)" in world
     # A nearby gun must actually complete the pickup transaction before the
     # one-time landing fallback is marked settled. Merely seeing a floor gun
     # can strand a fast-moving player unarmed between streaming polls.
     starter = world.split("private void EnsureStarterLoot(Vector3 playerPosition)", 1)[1]
     starter = starter.split("private bool IsCurrentlyActive", 1)[0]
-    assert "!IsInitialAutoPickupCandidate(pickup)" in starter
+    assert "(pickup.CandidateIndex < 0 && pickup.CandidateIndex != starterLootId)" in starter
     assert "if (TryTake(pickup))" in starter
     assert "foreach (var pickup in active)" not in starter
     assert "starterLootSettled = true;" in starter
@@ -600,9 +600,9 @@ def run():
     assert "if (starter.visible != null && TryTake(starter.visible))" in starter
     assert "UndoDrop(starter);" in starter
     assert "starterLootId = 0;" in starter
-    assert 'Add("PICK"' in hud and 'Add("DROP"' in hud
-    assert 'Add("SWAP"' in hud and 'Add("FIST"' in hud
-    assert "i == 4 ? hasStored : i == 5 ? hasAny : armed;" in hud
+    assert '"Ground loot"' in hud and "AarisMobileHudStyle.Icon.Drop" in hud
+    assert "AarisMobileHudStyle.Icon.Swap" in hud and "AarisMobileHudStyle.Icon.Fist" in hud
+    assert "inventory.SelectSlot(index)" in hud and "inventory.SelectedSlot == i" in hud
     assert "inventory.RequiresExchangeDrop" in world
     # Players must be able to discover an already-streamed gun without
     # camera-wide scans, extra 3D markers or touch-blocking HUD graphics.
@@ -611,17 +611,12 @@ def run():
     assert "activePickups.Remove(this);" in pickup_cs
     assert "RuntimeInitializeLoadType.SubsystemRegistration" in pickup_cs
     assert "if (state != null && model != null && !consumed)" in pickup_cs
-    assert "var pickups = AarisWeaponPickup.EnumerateActivePickups();" in hud
-    # An automatically equipped starter must not suppress discovery of the
-    # next floor gun. Preserve 1.25s throttling and the existing model cap.
-    hint_tick = hud.split("private void LateUpdate()", 1)[1].split(
-        "bool canPick =", 1)[0]
-    assert "if (armed)" not in hint_tick
-    assert "if (Time.unscaledTime >= nextNearbyGunHintAt)" in hint_tick
-    assert "RefreshNearbyGunHint();" in hint_tick
-    assert "nextNearbyGunHintAt = Time.unscaledTime + 1.25f;" in hud
-    assert "nearbyGunHint.raycastTarget = false;" in hud
-    assert "float closestSquare = 48f * 48f;" in hud
+    # The cached actionable target drives the same pictogram and transaction.
+    assert "var spec = inventory.NearbyWeapon;" in hud
+    assert "inventory.RequestContextPickup" in hud
+    assert "manualPickup = bestPickup;" in world
+    assert "if (ManualPickupSpec != null && CanReachPickup(target)) TryTake(target);" in world
+    assert "nextPickupScan = now + .10f;" in world
     assert "FindObjectsByType<AarisWeaponPickup>" not in hud
     assert "private bool CanReachPickup(AarisWeaponPickup pickup)" in world
     assert "Physics.RaycastNonAlloc(sightLine, pickupObstructions, distance" in world

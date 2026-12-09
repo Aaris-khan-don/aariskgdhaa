@@ -174,7 +174,7 @@ namespace Aaris.MapReview.Editor
 
                 detail = "healing=" + Get<bool>(hud, "healing") + " medkits=" + Get<int>(hud, "medkits") +
                     " health=" + health.CurrentHealth + " grenades=" + Get<int>(hud, "fragGrenades") +
-                    " wallAim=" + wall.Aiming + " backpack=" + Get<bool>(hud, "hasBackpack") +
+                    " wallAim=" + wall.Aiming + " backpack=" + Get<int>(hud, "backpackLevel") +
                     " kitCapacity=" + typeof(AarisOfflineTacticalHUD).GetProperty("MedkitCapacity", Private).GetValue(hud) +
                     " vest=" + health.VestDurability + " helmet=" + health.HelmetDurability;
                 return passed;
@@ -282,25 +282,12 @@ namespace Aaris.MapReview.Editor
                     item.GetComponent<MeshRenderer>().sharedMaterial == null ||
                     item.GetComponentsInChildren<Collider>().Length > 0)
                     return false;
+                if (name == "Backpack") return CheckBackpackUpgrades(hud, args[0]);
                 float helmetBefore = health.HelmetDurability, vestBefore = health.VestDurability;
                 if (!(bool)canReceive.Invoke(hud, args) || !(bool)collect.Invoke(hud, args))
                     return false;
                 switch (name)
                 {
-                    case "Backpack":
-                        // A backpack expands storage; it never creates healing items.
-                        int capacity = (int)type.GetProperty("MedkitCapacity", Private).GetValue(hud);
-                        int authoredCapacity = Get<int>(hud, "maxMedkits");
-                        if (!Get<bool>(hud, "hasBackpack") || capacity != authoredCapacity + 3 ||
-                            Get<int>(hud, "medkits") != 4 || (bool)canReceive.Invoke(hud, args)) return false;
-                        // Use the real capped transfer boundary and retain the exact
-                        // received quantity so a capacity increase cannot hide item minting.
-                        MethodInfo transfer = type.GetMethod("AddDeathCrateMedkits", Private);
-                        int received = (int)transfer.Invoke(hud, new object[] { capacity + 10 });
-                        return received == capacity - 4 && Get<int>(hud, "medkits") == capacity &&
-                            (int)transfer.Invoke(hud, new object[] { 1 }) == 0 &&
-                            (int)transfer.Invoke(hud, new object[] { -1 }) == 0 &&
-                            Get<int>(hud, "medkits") == capacity && !(bool)canReceive.Invoke(hud, args);
                     case "VestKit":
                         return Get<int>(hud, "medkits") == 1 && health.VestDurability > vestBefore &&
                             Mathf.Approximately(health.HelmetDurability, helmetBefore) &&
@@ -315,6 +302,34 @@ namespace Aaris.MapReview.Editor
             {
                 if (item != null) Object.DestroyImmediate(item);
             }
+        }
+        private static bool CheckBackpackUpgrades(AarisOfflineTacticalHUD hud, object supplyKind)
+        {
+            Type type = typeof(AarisOfflineTacticalHUD);
+            Type siteType = type.GetNestedType("MedicalSite", BindingFlags.NonPublic);
+            MethodInfo receive = type.GetMethod("CanReceiveSite", Private);
+            MethodInfo pickup = type.GetMethod("TransferSupply", Private);
+            var live = (System.Collections.IList)type.GetField("activeMedicalSites", Private).GetValue(hud);
+            int authoredCapacity = Get<int>(hud, "maxMedkits");
+            for (int level = 1; level <= 2; level++)
+            {
+                object site = Activator.CreateInstance(siteType, true);
+                siteType.GetField("kind").SetValue(site, supplyKind);
+                siteType.GetField("level").SetValue(site, level);
+                if (!(bool)receive.Invoke(hud, new[] { site })) return false;
+                int index = live.Add(site);
+                if (!(bool)pickup.Invoke(hud, new object[] { index }) ||
+                    (bool)receive.Invoke(hud, new[] { site }) ||
+                    Get<int>(hud, "backpackLevel") != level ||
+                    (int)type.GetProperty("MedkitCapacity", Private).GetValue(hud) != authoredCapacity + 3 * level ||
+                    Get<int>(hud, "medkits") != 4) return false;
+            }
+            MethodInfo transfer = type.GetMethod("AddDeathCrateMedkits", Private);
+            int capacity = authoredCapacity + 6;
+            return (int)transfer.Invoke(hud, new object[] { capacity + 10 }) == capacity - 4 &&
+                (int)transfer.Invoke(hud, new object[] { 1 }) == 0 &&
+                (int)transfer.Invoke(hud, new object[] { -1 }) == 0 &&
+                Get<int>(hud, "medkits") == capacity;
         }
     }
 }

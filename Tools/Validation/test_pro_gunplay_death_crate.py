@@ -353,8 +353,8 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("instance.Nearest(seeker.position, PickupRadius, true, 0, true)", CRATE)
         self.assertIn("canPick = inReach != null;", CRATE)
         self.assertIn("Drop drop = inReach ?? instance.Nearest", CRATE)
-        self.assertIn("cratePickupReady || closest == null", HUD)
-        self.assertIn('cratePickupReady ? "  PICK" : ""', HUD)
+        self.assertIn("bool crate = inventory.CratePickupAvailable;", HUD)
+        self.assertIn("bool swap = !crate && !supply && inventory.RequiresExchangeDrop;", HUD)
         self.assertIn("instance.cachedPickupNear = false;", CRATE)
 
     def test_ground_weapon_pickup_cannot_peek_over_cover_in_prone(self):
@@ -544,7 +544,7 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("internal int AddDeathCrateMedkits(int amount)",MEDICAL)
         self.assertIn("MedkitCapacity - medkits",MEDICAL)
         self.assertIn("AarisDeathCrateWorld.HasPickupNear(transform)",INVENTORY)
-        self.assertIn("AarisDeathCrateWorld.TryGetNearbyHint",HUD)
+        self.assertIn("inventory.CratePickupAvailable", HUD)
 
 
     def test_nearby_bot_barrel_and_ejection_follow_real_weapon_length(self):
@@ -777,8 +777,8 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("Time.time - director.lastEmptyCueAt < .18f", AUDIO)
         self.assertIn("private readonly AudioClip[] combatCueClips = new AudioClip[5];", AUDIO)
         self.assertNotIn('shownMagazine + "/" + shownReserve', HUD)
-        self.assertIn("CreateAmmoCounter();", HUD)
-        self.assertIn("reserveCaption.text = AmmoNumber(shownReserve);", HUD)
+        self.assertIn("slots[0] = CreateSlot(0,", HUD)
+        self.assertIn("gun != null ? AmmoNumber(gun.Reserve)", HUD)
         self.assertIn("new string[1000]", HUD)
         self.assertNotIn("UnityEngine.Random.Range(", AUDIO)
 

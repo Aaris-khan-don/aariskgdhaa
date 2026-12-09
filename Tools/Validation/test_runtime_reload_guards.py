@@ -5,9 +5,9 @@ hud = (SRC / "AarisWeaponHUD.cs").read_text("utf-8")
 visual = (SRC / "AarisCharacterVisual.cs").read_text("utf-8")
 audio = (SRC / "AarisAudioDirector.cs").read_text("utf-8")
 
-assert "if (captions.Count < 6) return;" in hud
-assert "captions.Count > 5 && captions[5] != null" in hud
-assert "captions.Count > 0 && captions[0] != null" in hud
+assert "if (canvas == null || !canvas.isActiveAndEnabled) return;" in hud
+assert hud.index("slots[1] = CreateSlot(") < hud.index("RefreshControls();")
+assert "if (canvas == null || (instance != null && instance != this)) return;" in hud
 
 assert "!output.IsValid()" in visual
 assert "index >= previous.Length || index >= output.GetInputCount()" in visual

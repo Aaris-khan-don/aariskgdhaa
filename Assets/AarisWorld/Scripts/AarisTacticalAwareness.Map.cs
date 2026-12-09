@@ -19,7 +19,21 @@ namespace Aaris.MapReview
         private readonly Image[] miniThreats = new Image[ThreatMarkerCount];
         private readonly Image[] overviewThreats = new Image[ThreatMarkerCount];
         private readonly Image[] overviewSounds = new Image[SoundDisplayCount];
-        private readonly Text[] bagValues = new Text[10];
+        private readonly BagWeapon[] bagWeapons = new BagWeapon[2];
+        private readonly Text[] bagValues = new Text[7];
+        private readonly Button[] bagDrops = new Button[6];
+        private static readonly AarisSupplyKind[] BagKinds =
+        {
+            AarisSupplyKind.Backpack, AarisSupplyKind.Helmet, AarisSupplyKind.VestKit,
+            AarisSupplyKind.Medkit, AarisSupplyKind.GlooCanister, AarisSupplyKind.FragPickup
+        };
+
+        private sealed class BagWeapon
+        {
+            internal Image plate, silhouette;
+            internal Text magazine, reserve;
+            internal Button drop, dropAmmo;
+        }
 
         private AarisMapZoneGraphic miniZones, overviewZones;
         private Image miniPlayer, overviewPlayer, miniPin, overviewPin, overviewDrop;
@@ -38,6 +52,9 @@ namespace Aaris.MapReview
 
         internal static bool BlocksPlayerInput(Transform actor) =>
             instance != null && instance.transform == actor && instance.openPanel != Panel.None;
+
+        internal static bool IsBagOpen(Transform actor) =>
+            instance != null && instance.transform == actor && instance.openPanel == Panel.Bag;
 
         internal static bool CapturesScreenPosition(Vector2 screenPosition)
         {
@@ -58,24 +75,23 @@ namespace Aaris.MapReview
             for (int i = 0; i < ThreatMarkerCount; i++)
                 miniThreats[i] = MapMarker(radarRoot, "Nearby rival", 7f, new Color(1f, .34f, .3f));
             miniPin = MapMarker(radarRoot, "Waypoint", 9f, PinInk);
-            miniPlayer = Icon(radarRoot, "You", new Vector2(15f, 15f), AarisHudGlyphs.VehicleChevrons);
+            miniPlayer = Icon(radarRoot, "You", new Vector2(22f, 22f),
+                AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Compass));
             miniNorth = Label(radarRoot, "North", new Vector2(.5f, .5f), new Vector2(14f, 14f),
-                new Vector2(0f, 39f), 10);
+                new Vector2(0f, 46f), 12);
             miniNorth.text = "N";
             miniNorth.fontStyle = FontStyle.Bold;
 
-            mapButton = Rect(radarRoot, "Open map", Vector2.one * .5f, new Vector2(114f, 132f), new Vector2(0f, -6f));
+            mapButton = Rect(radarRoot, "Open map", Vector2.one * .5f, new Vector2(124f, 124f), Vector2.zero);
             var hit = mapButton.gameObject.AddComponent<Image>();
             hit.color = Color.clear;
             var tap = mapButton.gameObject.AddComponent<Button>();
             tap.targetGraphic = hit;
             tap.transition = Selectable.Transition.None;
             tap.onClick.AddListener(() => SetPanel(Panel.Map));
-            Label(mapButton, "Map caption", Vector2.one * .5f, new Vector2(104f, 18f), new Vector2(0f, -57f), 12)
-                .text = "MAP  ·  120 m";
-
-            bagButton = PanelButton(safeRoot, "BAG", Vector2.one, new Vector2(66f, 60f),
-                new Vector2(-225f, -137f), () => SetPanel(Panel.Bag));
+            bagButton = PanelButton(safeRoot, "BAG", Vector2.one, new Vector2(52f, 52f),
+                new Vector2(-226f, -54f), AarisMobileHudStyle.Icon.Bag,
+                () => SetPanel(Panel.Bag)).GetComponent<RectTransform>();
 
             var overlayObject = new GameObject("Match panels", typeof(RectTransform),
                 typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster), typeof(Image));
@@ -105,8 +121,8 @@ namespace Aaris.MapReview
             heading.alignment = TextAnchor.MiddleLeft;
             heading.fontStyle = FontStyle.Bold;
             heading.text = title;
-            PanelButton(page, "CLOSE", Vector2.one, new Vector2(108f, 52f),
-                new Vector2(-70f, -36f), () => SetPanel(Panel.None));
+            PanelButton(page, "CLOSE", Vector2.one, new Vector2(58f, 58f),
+                new Vector2(-46f, -42f), AarisMobileHudStyle.Icon.Close, () => SetPanel(Panel.None));
             page.gameObject.SetActive(false);
             return page;
         }
@@ -140,8 +156,8 @@ namespace Aaris.MapReview
             legend.supportRichText = true;
             legend.text = "<color=#44BFFF>Blue boundary</color>   <color=#FFFAE7>Safe zone</color>   " +
                 "<color=#FFC433>Airdrop</color>   <color=#61EBBA>Vehicle</color>   <color=#EB8CFF>Waypoint</color>";
-            PanelButton(page, "CLEAR PIN", new Vector2(0f, 0f), new Vector2(118f, 50f),
-                new Vector2(83f, 46f), () => hasWaypoint = false);
+            PanelButton(page, "CLEAR PIN", Vector2.zero, new Vector2(56f, 56f),
+                new Vector2(47f, 46f), AarisMobileHudStyle.Icon.ClearPin, () => hasWaypoint = false);
         }
 
         private static void AddCardinal(RectTransform page, string direction, Vector2 anchor, Vector2 offset)
@@ -154,24 +170,70 @@ namespace Aaris.MapReview
         private void BuildBag(RectTransform page)
         {
             bagPage = page;
-            var card = Rect(page, "Inventory contents", Vector2.one * .5f, new Vector2(392f, 352f), Vector2.zero);
-            var background = card.gameObject.AddComponent<Image>();
-            background.color = new Color(.08f, .13f, .18f);
-            background.raycastTarget = false;
-            string[] names = { "Active slot", "Magazine / reserve", "Back slot", "Back-slot reserve",
-                "Health", "Helmet", "Armor", "Medkits", "Gloo walls", "Grenades" };
-            for (int i = 0; i < names.Length; i++)
+            var weaponColumn = Rect(page, "Carried weapons", Vector2.one * .5f,
+                new Vector2(228f, 306f), new Vector2(-140f, -11f));
+            for (int i = 0; i < bagWeapons.Length; i++)
             {
-                float y = 150f - i * 33f;
-                var name = Label(card, names[i], new Vector2(0f, .5f), new Vector2(168f, 29f),
-                    new Vector2(104f, y), 16);
-                name.alignment = TextAnchor.MiddleLeft;
-                name.color = new Color(.66f, .77f, .85f);
-                name.text = names[i];
-                bagValues[i] = Label(card, "Value", new Vector2(1f, .5f), new Vector2(205f, 29f),
-                    new Vector2(-122f, y), 16);
-                bagValues[i].alignment = TextAnchor.MiddleRight;
-                bagValues[i].fontStyle = FontStyle.Bold;
+                int slot = i;
+                var card = AarisMobileHudStyle.Backing(weaponColumn, "Weapon " + (i + 1),
+                    Vector2.one * .5f, new Vector2(0f, 78f - i * 154f),
+                    new Vector2(228f, 140f), true, AarisMobileHudStyle.Inactive);
+                card.raycastTarget = false;
+                var item = bagWeapons[i] = new BagWeapon { plate = card };
+                item.silhouette = AarisMobileHudStyle.Symbol(card.transform,
+                    AarisMobileHudStyle.Weapon(null), new Vector2(-29f, 36f),
+                    new Vector2(100f, 100f), Color.white);
+                item.drop = PanelButton(card.transform, "Drop gun", Vector2.one * .5f,
+                    new Vector2(49f, 49f), new Vector2(78f, 36f), AarisMobileHudStyle.Icon.Drop,
+                    () =>
+                    {
+                        if (panelInventory != null && panelInventory.DropSlotFromBag(slot)) DrawBag();
+                    }, AarisMobileHudStyle.Danger);
+                AarisMobileHudStyle.Symbol(card.transform, AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Ammo),
+                    new Vector2(-82f, -36f), new Vector2(34f, 34f), AarisMobileHudStyle.Cool);
+                item.magazine = AarisMobileHudStyle.Number(card.transform, "Magazine", new Vector2(-40f, -36f),
+                    new Vector2(42f, 26f), 19);
+                var divider = AarisMobileHudStyle.Number(card.transform, "Separator", new Vector2(-9f, -36f),
+                    new Vector2(19f, 26f), 14);
+                divider.text = "/";
+                item.reserve = AarisMobileHudStyle.Number(card.transform, "Reserve", new Vector2(23f, -36f),
+                    new Vector2(44f, 26f), 17);
+                item.reserve.color = AarisMobileHudStyle.Cool;
+                item.dropAmmo = PanelButton(card.transform, "Drop reserve ammo", Vector2.one * .5f,
+                    new Vector2(49f, 49f), new Vector2(78f, -36f), AarisMobileHudStyle.Icon.Drop,
+                    () =>
+                    {
+                        if (panelInventory != null && panelSupplies != null &&
+                            panelSupplies.DropBagAmmo(panelInventory.GunInSlot(slot))) DrawBag();
+                    }, AarisMobileHudStyle.Danger);
+            }
+
+            var supplyColumn = Rect(page, "Carried supplies", Vector2.one * .5f,
+                new Vector2(250f, 350f), new Vector2(128f, -11f));
+            for (int i = 0; i < bagValues.Length; i++)
+            {
+                var symbol = i < BagKinds.Length ? AarisMobileHudStyle.Supply(BagKinds[i]) : AarisMobileHudStyle.Icon.Medkit;
+                float y = 153f - 51f * i;
+                var row = AarisMobileHudStyle.Backing(supplyColumn, i < BagKinds.Length ? BagKinds[i].ToString() : "Health",
+                    Vector2.one * .5f, new Vector2(0f, y), new Vector2(248f, 44f), true, AarisMobileHudStyle.Inactive);
+                row.raycastTarget = false;
+                AarisMobileHudStyle.Symbol(row.transform, AarisMobileHudStyle.SpriteFor(symbol),
+                    new Vector2(-90f, 0f), Vector2.one * 33f, Color.white);
+                bagValues[i] = AarisMobileHudStyle.Number(row.transform, "Quantity", new Vector2(-3f, 0f),
+                    new Vector2(99f, 34f), 19);
+                if (i >= BagKinds.Length)
+                {
+                    row.color = AarisMobileHudStyle.Mint;
+                    bagValues[i].color = AarisMobileHudStyle.Mint;
+                    continue;
+                }
+                AarisSupplyKind kind = BagKinds[i];
+                bagDrops[i] = PanelButton(row.transform, "Drop " + kind, Vector2.one * .5f,
+                    new Vector2(47f, 45f), new Vector2(91f, 0f), AarisMobileHudStyle.Icon.Drop,
+                    () =>
+                    {
+                        if (panelSupplies != null && panelSupplies.DropBagSupply(kind)) DrawBag();
+                    }, AarisMobileHudStyle.Danger);
             }
         }
 
@@ -182,19 +244,15 @@ namespace Aaris.MapReview
             rect.offsetMin = rect.offsetMax = Vector2.zero;
         }
 
-        private static RectTransform PanelButton(Transform parent, string text, Vector2 anchor,
-            Vector2 size, Vector2 position, UnityEngine.Events.UnityAction action)
+        private static Button PanelButton(Transform parent, string name, Vector2 anchor,
+            Vector2 size, Vector2 position, AarisMobileHudStyle.Icon icon, UnityEngine.Events.UnityAction action,
+            Color? tint = null)
         {
-            RectTransform bounds = Rect(parent, text, anchor, size, position);
-            var fill = bounds.gameObject.AddComponent<Image>();
-            fill.color = new Color(.15f, .24f, .32f, .98f);
-            var button = bounds.gameObject.AddComponent<Button>();
-            button.targetGraphic = fill;
-            button.onClick.AddListener(action);
-            Text caption = Label(bounds, "Button label", Vector2.one * .5f, size, Vector2.zero, 15);
-            caption.fontStyle = FontStyle.Bold;
-            caption.text = text;
-            return bounds;
+            var fill = AarisMobileHudStyle.Backing(parent, name, anchor, position, size, false,
+                tint ?? AarisMobileHudStyle.Cool);
+            AarisMobileHudStyle.Symbol(fill.transform, AarisMobileHudStyle.SpriteFor(icon),
+                Vector2.zero, Vector2.one * (Mathf.Min(size.x, size.y) * .78f), Color.white);
+            return AarisMobileHudStyle.BindButton(fill, action);
         }
 
         private static AarisMapZoneGraphic CreateZones(Transform parent, bool circular)
@@ -261,32 +319,41 @@ namespace Aaris.MapReview
 
         private void DrawBag()
         {
-            AarisEquippedGun active = panelInventory != null ? panelInventory.Current : null;
-            AarisEquippedGun stowed = panelInventory != null ? panelInventory.Stowed : null;
-            SetText(bagValues[0], active != null ? active.DisplayName : "Empty");
-            if (active == null) SetText(bagValues[1], "—");
-            else
+            for (int i = 0; i < bagWeapons.Length; i++)
             {
-                int mag = active.Magazine, reserve = active.Reserve;
-                if (mag != bagMagazine || reserve != bagReserve)
-                {
-                    bagMagazine = mag;
-                    bagReserve = reserve;
-                    SetText(bagValues[1], AarisWeaponHUD.AmmoNumber(mag) + " / " + AarisWeaponHUD.AmmoNumber(reserve));
-                }
+                BagWeapon slot = bagWeapons[i];
+                AarisEquippedGun gun = panelInventory != null ? panelInventory.GunInSlot(i) : null;
+                Sprite sprite = AarisMobileHudStyle.Weapon(gun != null ? gun.Spec : null);
+                if (slot.silhouette.sprite != sprite) slot.silhouette.sprite = sprite;
+                Color tint = panelInventory != null && panelInventory.SelectedSlot == i
+                    ? AarisMobileHudStyle.Warm : AarisMobileHudStyle.Inactive;
+                if (slot.plate.color != tint) slot.plate.color = tint;
+                SetText(slot.magazine, gun != null ? AarisWeaponHUD.AmmoNumber(gun.Magazine) : "–");
+                SetText(slot.reserve, gun != null ? AarisWeaponHUD.AmmoNumber(gun.Reserve) : "–");
+                SetActive(slot.drop.gameObject, gun != null);
+                SetActive(slot.dropAmmo.gameObject, gun != null && gun.Reserve > 0);
             }
-            if (active == null) bagMagazine = bagReserve = -1;
-            SetText(bagValues[2], stowed != null ? stowed.DisplayName : "Empty");
-            SetText(bagValues[3], stowed != null ? AarisWeaponHUD.AmmoNumber(stowed.Reserve) : "—");
-            SetText(bagValues[4], AarisWeaponHUD.AmmoNumber(health != null ? Mathf.CeilToInt(health.CurrentHealth) : 0));
-            SetText(bagValues[5], AarisWeaponHUD.AmmoNumber(health != null ? Mathf.CeilToInt(health.HelmetDurability) : 0));
-            SetText(bagValues[6], AarisWeaponHUD.AmmoNumber(health != null ? Mathf.CeilToInt(health.VestDurability) : 0));
-            SetText(bagValues[7], AarisWeaponHUD.AmmoNumber(panelSupplies != null ? panelSupplies.MedkitCount : 0));
-            SetText(bagValues[8], AarisWeaponHUD.AmmoNumber(panelSupplies != null ? panelSupplies.WallCount : 0));
-            SetText(bagValues[9], AarisWeaponHUD.AmmoNumber(panelSupplies != null ? panelSupplies.GrenadeCount : 0));
+
+            int pack = panelSupplies != null ? panelSupplies.BackpackLevel : 0;
+            int helmet = health != null ? Mathf.CeilToInt(health.HelmetDurability) : 0;
+            int vest = health != null ? Mathf.CeilToInt(health.VestDurability) : 0;
+            int kits = panelSupplies != null ? panelSupplies.MedkitCount : 0;
+            int walls = panelSupplies != null ? panelSupplies.WallCount : 0;
+            int grenades = panelSupplies != null ? panelSupplies.GrenadeCount : 0;
+            BagQuantity(0, pack, panelSupplies != null && panelSupplies.CanDropBackpack);
+            BagQuantity(1, helmet, helmet > 0);
+            BagQuantity(2, vest, vest > 0);
+            BagQuantity(3, kits, kits > 0);
+            BagQuantity(4, walls, walls > 0);
+            BagQuantity(5, grenades, grenades > 0);
+            SetText(bagValues[6], AarisWeaponHUD.AmmoNumber(health != null ? Mathf.CeilToInt(health.CurrentHealth) : 0));
         }
 
-        private int bagMagazine = -1, bagReserve = -1;
+        private void BagQuantity(int row, int quantity, bool canDrop)
+        {
+            SetText(bagValues[row], AarisWeaponHUD.AmmoNumber(quantity));
+            SetActive(bagDrops[row].gameObject, canDrop);
+        }
 
         private static void SetText(Text text, string value)
         {
@@ -315,7 +382,7 @@ namespace Aaris.MapReview
 
         private void DrawMaps(float heading)
         {
-            SetActive(bagButton.gameObject, panelVehicle == null || !panelVehicle.IsDriving);
+            SetActive(bagButton.gameObject, CanOpenPanel() && (panelVehicle == null || !panelVehicle.IsDriving));
             Vector3 playerPosition = transform.position;
             Transform actor = panelVehicle != null && panelVehicle.DrivenCar != null
                 ? panelVehicle.DrivenCar.transform : transform;
@@ -323,7 +390,7 @@ namespace Aaris.MapReview
             SetHeading(miniPlayer, Mathf.DeltaAngle(heading, facing));
 
             Vector2 north = minimap.WorldToView(playerPosition + Vector3.forward * AarisTacticalMinimap.ViewMetres);
-            SetPosition(miniNorth.rectTransform, north.normalized * 38f);
+            SetPosition(miniNorth.rectTransform, north.normalized * 45f);
 
             AarisOfflineBRDirector director = AarisOfflineBRDirector.ForPlayer(transform);
             Vector3 current = Vector3.zero, forecast = Vector3.zero;

@@ -11,7 +11,7 @@ namespace Aaris.MapReview
     public sealed partial class AarisTacticalAwareness : MonoBehaviour
     {
         private const int SoundDisplayCount = 6, EdgeDisplayCount = 3, DamageDisplayCount = 4;
-        private const float HudInterval = 1f / 12f, RadarRadius = 48f;
+        private const float HudInterval = 1f / 12f, RadarRadius = 53f;
         private const float DamageFlashSeconds = .8f;
         private static readonly ProfilerMarker PublishMarker = new ProfilerMarker("Aaris.TacticalSound.Publish");
         private static readonly ProfilerMarker TickMarker = new ProfilerMarker("Aaris.TacticalHUD.Tick");
@@ -55,7 +55,6 @@ namespace Aaris.MapReview
         private Rect previousSafeArea;
         private Vector2 previousScreen;
         private float nextHudAt, nextSoundAt, nextSafeAreaAt, nextComponentRefreshAt;
-        private float feedSafeHeight = -1f;
         private float compassSafeWidth = -1f, compassPixelsPerDegree = 1.9f;
         private float compassLabelSideDeadband;
         private float headshotUntil, eliminationUntil, zoneDamageUntil, zoneRadius;
@@ -270,8 +269,7 @@ namespace Aaris.MapReview
                 if (!show) { SetPanel(Panel.None); return; }
                 RefreshSafeArea();
                 RefreshCompassLayout();
-                RefreshFeedLayout();
-                Camera camera = motor != null ? motor.AimCamera : null;
+                    Camera camera = motor != null ? motor.AimCamera : null;
                 Vector3 forward = camera != null ? camera.transform.forward : transform.forward;
                 forward.y = 0f;
                 if (forward.sqrMagnitude < .0001f) forward = transform.forward;
@@ -373,7 +371,7 @@ namespace Aaris.MapReview
                 // The top-edge cue strip stays outside the touch controls.
                 // Its arrow, not its slot, conveys the full camera-relative
                 // bearing; the radar retains exact relative sound positions.
-                SetPosition(edge.rectTransform, new Vector2(Mathf.Max(452f, safeSize.x * .5f - 66f) + i * 66f, -106f));
+                SetPosition(edge.rectTransform, new Vector2(Mathf.Max(390f, safeSize.x * .5f - 40f) + i * 66f, -106f));
                 edgeDirections[i].rectTransform.localRotation = Quaternion.Euler(0f, 0f, -angle * Mathf.Rad2Deg);
                 edgeDirections[i].color = color;
                 int metres = Mathf.Clamp(Mathf.RoundToInt(Vector3.Distance(listener, sound.Position)), 0, 120);
@@ -453,15 +451,18 @@ namespace Aaris.MapReview
             zoneMarker = Marker(compassRoot, "ZONE", new Color(.25f, .88f, 1f), true, out zoneMarkerLabel);
             airdropMarker = Marker(compassRoot, "DROP", new Color(1f, .77f, .20f), true, out airdropMarkerLabel);
 
-            radarRoot = Rect(safeRoot, "Sound radar 120 metres", new Vector2(0f, 1f), new Vector2(114f, 114f), new Vector2(75f, -73f));
+            radarRoot = Rect(safeRoot, "Sound radar 120 metres", new Vector2(0f, 1f), new Vector2(128f, 128f), new Vector2(77f, -76f));
             radarCanvas = radarRoot.gameObject.AddComponent<Canvas>();
             radarRaycaster = radarRoot.gameObject.AddComponent<GraphicRaycaster>();
+            var mapBacking = AarisMobileHudStyle.Backing(radarRoot, "Minimap bezel", Vector2.one * .5f,
+                Vector2.zero, Vector2.one * 126f, false, Color.white);
+            mapBacking.raycastTarget = false;
             RectTransform relief = Rect(radarRoot, "Terrain minimap", new Vector2(.5f, .5f),
                 Vector2.one * (RadarRadius * 2f), Vector2.zero);
             minimap = relief.gameObject.AddComponent<AarisTacticalMinimap>();
             minimap.raycastTarget = false;
             var radarBorder = Arc(radarRoot, "Radar ring", 360f, (RadarRadius + 4f) * 2f);
-            radarBorder.color = new Color(.47f, .61f, .69f, .9f);
+            radarBorder.color = new Color(.82f, .93f, .99f, .95f);
             radarZone = Marker(radarRoot, "Zone point", new Color(.25f, .88f, 1f), false, out _);
             radarAirdrop = Marker(radarRoot, "Drop point", new Color(1f, .77f, .20f), false, out _);
             for (int i = 0; i < SoundDisplayCount; i++) radarSounds[i] = Icon(radarRoot, "Heard sound", new Vector2(16f, 16f), SoundSprite(AarisTacticalSoundKind.Footstep));
@@ -478,20 +479,18 @@ namespace Aaris.MapReview
             zoneBoundaryDamage = Arc(safeRoot, "Zone boundary damage arc", 46f, 202f);
             headshotLabel = Label(safeRoot, "Headshot confirmation", new Vector2(.5f, .5f), new Vector2(180f, 25f), new Vector2(0f, 76f), 16);
             headshotLabel.text = "HEADSHOT"; headshotLabel.color = new Color(1f, .76f, .28f);
-            eliminationBadge = Rect(safeRoot, "Elimination badge", new Vector2(.5f, 0f), new Vector2(240f, 40f), new Vector2(-16f, 76f));
+            eliminationBadge = Rect(safeRoot, "Elimination badge", new Vector2(0f, 1f), new Vector2(164f, 40f), new Vector2(255f, -188f));
             Image badge = eliminationBadge.gameObject.AddComponent<Image>(); badge.raycastTarget = false;
             badge.color = new Color(.045f, .065f, .08f, .86f);
             Image kill = Icon(eliminationBadge, "Elimination symbol", new Vector2(26f, 26f), AarisHudGlyphs.Get(AarisHudGlyphs.Glyph.Kill));
-            kill.rectTransform.anchoredPosition = new Vector2(-100f, 0f); kill.color = new Color(1f, .78f, .26f);
-            eliminationLabel = Label(eliminationBadge, "Confirmed elimination", new Vector2(.5f, .5f), new Vector2(190f, 20f), new Vector2(13f, 8f), 15);
+            kill.rectTransform.anchoredPosition = new Vector2(-61f, 0f); kill.color = new Color(1f, .78f, .26f);
+            eliminationLabel = Label(eliminationBadge, "Confirmed elimination", new Vector2(.5f, .5f), new Vector2(119f, 20f), new Vector2(14f, 8f), 15);
             eliminationLabel.fontStyle = FontStyle.Bold;
-            eliminationCount = Label(eliminationBadge, "Elimination count", new Vector2(.5f, .5f), new Vector2(190f, 16f), new Vector2(13f, -12f), 11);
+            eliminationCount = Label(eliminationBadge, "Elimination count", new Vector2(.5f, .5f), new Vector2(119f, 16f), new Vector2(14f, -12f), 11);
             for (int i = 0; i < feedRows.Length; i++)
             {
-                // Below health/medical controls, right of the movement thumb,
-                // and left of the reticle/damage ring across landscape ratios.
-                // The upper-right belongs to the existing weapon controls.
-                feedRows[i] = Rect(safeRoot, "Elimination feed row", new Vector2(.5f, 1f), new Vector2(210f, 22f), new Vector2(-221f, -254f - i * 23f));
+                // Under the compass, clear of both thumb clusters.
+                feedRows[i] = Rect(safeRoot, "Elimination feed row", new Vector2(0f, 1f), new Vector2(210f, 22f), new Vector2(249f, -111f - i * 23f));
                 feedKillers[i] = Label(feedRows[i], "Killer", new Vector2(.5f, .5f), new Vector2(85f, 22f), new Vector2(-60f, 0f), 12);
                 feedKinds[i] = Label(feedRows[i], "Confirmed cause", new Vector2(.5f, .5f), new Vector2(26f, 22f), Vector2.zero, 12);
                 feedVictims[i] = Label(feedRows[i], "Victim", new Vector2(.5f, .5f), new Vector2(85f, 22f), new Vector2(60f, 0f), 12);
@@ -501,28 +500,14 @@ namespace Aaris.MapReview
             RefreshSafeArea();
         }
 
-        private void RefreshFeedLayout()
-        {
-            float height = safeRoot.rect.height;
-            if (height <= 0f || height == feedSafeHeight) return;
-            feedSafeHeight = height;
-            // Sprint is vertically anchored at .66: taller tablet safe areas
-            // need the feed below it as well as below the fixed medkit row.
-            float top = Mathf.Max(254f, height * .34f + 62f);
-            for (int i = 0; i < feedRows.Length; i++)
-                feedRows[i].anchoredPosition = new Vector2(-221f, -top - i * 23f);
-        }
-
         private void RefreshCompassLayout()
         {
             float width = safeRoot.rect.width;
             if (width <= 0f || width == compassSafeWidth) return;
             compassSafeWidth = width;
-            if (bagButton != null)
-                SetPosition(bagButton, new Vector2(-225f, width < 880f ? -167f : -137f));
-            // Reserve the authored radar and ADS touch bounds plus 8 units.
+            // Leave room for the radar on the left and the weapon cards on the right.
             // This changes only on a safe-area resize, never scans UI objects.
-            float left = 140f;
+            float left = 149f;
             float right = Mathf.Max(left + 128f, width - 350f);
             float halfSpan = Mathf.Min(190f, (right - left) * .5f);
             float center = Mathf.Clamp(width * .5f, left + halfSpan, right - halfSpan);
@@ -540,7 +525,7 @@ namespace Aaris.MapReview
         {
             if (Screen.width <= 0 || Screen.height <= 0 || Time.unscaledTime < nextSafeAreaAt) return;
             nextSafeAreaAt = Time.unscaledTime + .5f;
-            Rect area = Screen.safeArea; Vector2 screen = new Vector2(Screen.width, Screen.height);
+            Rect area = AarisMobileHudStyle.SafeArea; Vector2 screen = new Vector2(Screen.width, Screen.height);
             if (hasSafeArea && area == previousSafeArea && screen == previousScreen) return;
             hasSafeArea = true; previousSafeArea = area; previousScreen = screen;
             safeRoot.anchorMin = new Vector2(area.xMin / screen.x, area.yMin / screen.y);

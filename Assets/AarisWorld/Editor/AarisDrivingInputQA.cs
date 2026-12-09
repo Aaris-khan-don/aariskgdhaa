@@ -7,7 +7,6 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
-using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
 namespace Aaris.MapReview.Editor
@@ -84,15 +83,18 @@ namespace Aaris.MapReview.Editor
                 var car = carObj.AddComponent<AarisVehicleMotor>();
                 Set(session, "car", car); Set(car, "driver", session);
                 var hudObj = new GameObject("Drive HUD"); hudObj.transform.SetParent(root.transform);
-                var hud = hudObj.AddComponent<AarisVehicleHUD>(); Set(hud, "session", session);
-                // The new cached link is installed by the normal HUD Configure.
-                session.GetType().GetField("vehicleHud", Private)?.SetValue(session, hud);
+                var hud = hudObj.AddComponent<AarisVehicleHUD>();
+                Set(hud, "session", session);
+                Set(session, "vehicleHud", hud);
                 var arrows = new GameObject("Arrows"); arrows.transform.SetParent(root.transform);
                 var button = new GameObject("Exit button"); button.transform.SetParent(root.transform);
                 var speed = new GameObject("Speed"); speed.transform.SetParent(root.transform);
-                var label = new GameObject("Caption", typeof(RectTransform), typeof(Text)); label.transform.SetParent(root.transform);
-                Set(hud, "arrowPanel", arrows); Set(hud, "driveButton", button); Set(hud, "speedPanel", speed);
-                Set(hud, "driveCaption", label.GetComponent<Text>());
+                Set(hud, "arrowPanel", arrows);
+                Set(hud, "driveButton", button);
+                Set(hud, "speedPanel", speed);
+                // This fixture begins seated. The rendered Play Mode gate
+                // independently verifies the actual entry/exit icon change.
+                Set(hud, "exitMode", true);
                 bool[] pressed = Get<bool[]>(hud, "pressed");
                 Action seed = () => {
                     Set(session, "touchMove", 1f); Set(session, "touchSteer", 1f);

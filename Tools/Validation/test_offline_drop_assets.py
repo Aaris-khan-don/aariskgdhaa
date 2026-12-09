@@ -1266,7 +1266,7 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("var doc = AarisLootDocument.AndroidCached;", script)
         self.assertIn('if (c == null || c.kind != "open" ||', script)
         self.assertIn("!TrySupplyKind(i, out AarisSupplyKind kind)", script)
-        self.assertIn("position = position, kind = kind", script)
+        self.assertRegex(script, r"position = position,\s+kind = kind,\s+level =")
         self.assertIn("AarisSupplyGeometry.Create(site.kind)", script)
         self.assertIn("site.taken = true;", script)
         self.assertIn("CanCollectMedical(site)", script)

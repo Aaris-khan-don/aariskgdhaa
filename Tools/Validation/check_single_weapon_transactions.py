@@ -54,7 +54,9 @@ def audit():
     assert "dropped = full ? equipped.CaptureState() : null;" in inventory
     assert "if (!full && equipped != null)" in inventory
     assert "stowed = equipped;" in inventory
-    assert "if (removedRoot != null)" in inventory and "removedRoot.gameObject.SetActive(false);" in inventory
+    cleanup = inventory.split("private void DestroyGunRoot(Transform discarded)", 1)[1].split("public bool Reload()", 1)[0]
+    assert "DestroyGunRoot(removedRoot);" in inventory
+    assert cleanup.index("discarded.gameObject.SetActive(false);") < cleanup.index("Destroy(discarded.gameObject);")
     # A composite FBX cannot be sized from its first child Renderer.
     assert "var renderers = visible.GetComponentsInChildren<Renderer>(true);" in inventory
     # Real Unity Play Mode proved Renderer.bounds can be stale immediately
@@ -82,25 +84,25 @@ def audit():
     assert "pickup.ReleaseReservation();" in world
     assert "pickup.CommitConsumed();" in world
     assert "public bool TryReserve()" in pickup
-    reserve = world.index("CreateDropped(outgoing, pickup.transform.position, pickup.transform.rotation, 1.25f,")
-    commit = world.index("inventory.TryPickup(pickup.State, out AarisWeaponState exchanged)")
+    reserve = world.index("CreateDropped(outgoing, pickup.transform.position, pickup.transform.rotation, protectOwner: true,")
+    commit = world.index("inventory.TryPickup(pickup.State, out exchanged)")
     assert reserve < commit, "World must reserve old weapon on floor before swap."
     assert "UndoDrop(replacement)" in world
     assert "if (id >= 0)" in world and "consumed[id] = true;" in world
     assert "DeleteDrop(id);" in world
     assert "TryFindDropSpot(out Vector3 point, out Quaternion rotation)" in world
-    assert "inventory.TryRemove(out AarisWeaponState removed)" in world
-    assert "rec.visible = null;" in world
+    assert "inventory.TryRemoveGun(gun, out _)" in world
+    assert "dropRecord.visible = null;" in world
     assert "if (record.visible != null) continue;" in world
-    assert "Time.unscaledTime < record.blockedUntil" in world
-    assert "!inventory.HasAnyGun && allowInitialAutoPickup;" in world
-    assert "pickup.CandidateIndex >= 0 || pickup.CandidateIndex == starterLootId;" in world
-    assert "explicitPickup ? bestPickup : bestAutomaticPickup" in world
+    assert "dropRecord.ownerLock.AllowsAutoPickup(d2, now)" in world
+    assert "!inventory.RequiresExchangeDrop;" in world
+    assert "(pickup.CandidateIndex < 0 && pickup.CandidateIndex != starterLootId)" in world
+    assert "if (explicitPickup) return bestPickup != null && TryTake(bestPickup);" in world
     # PICK is time-buffered and forces the next scheduled physics refresh.
     assert "requestPickupUntil = Time.unscaledTime + 1.5f;" in world
     assert "nextRefresh = 0f;" in world
     assert "allowInitialAutoPickup = false;" in world
-    assert "HasPickupInRange = mayPickup && bestPickup != null;" in world
+    assert "manualPickup = bestPickup;" in world
     assert "bool mayPickup = HasLandingAuthority && Time.timeScale > 0f" in world
     assert "Physics.RaycastNonAlloc(sightLine, pickupObstructions, distance" in world
     # Full hit sets remain mandatory on overflow; reuse 128-slot scratch
@@ -119,9 +121,9 @@ def audit():
     assert "var obstacle = nearbyBlockers[i];" in world
     assert "RetryDelaySeconds = 3f;" in world
     assert "nextCandidateProbeAt[i] = now + RetryDelaySeconds;" in world
-    assert 'Add("PICK"' in hud and 'Add("DROP"' in hud
-    assert 'Add("SWAP"' in hud and 'Add("FIST"' in hud
-    assert "i == 4 ? hasStored : i == 5 ? hasAny : armed;" in hud
+    assert '"Ground loot"' in hud and "AarisMobileHudStyle.Icon.Drop" in hud
+    assert "AarisMobileHudStyle.Icon.Swap" in hud and "AarisMobileHudStyle.Icon.Fist" in hud
+    assert "inventory.SelectSlot(index)" in hud and "inventory.SelectedSlot == i" in hud
     assert "inventory.RequiresExchangeDrop" in world
     assert "private void AlignSupportHand()" in inventory
     assert "private void PlaceOnBack(" in inventory

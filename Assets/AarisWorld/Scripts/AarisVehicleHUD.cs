@@ -9,23 +9,25 @@ namespace Aaris.MapReview
     public sealed class AarisVehicleArrowButton : MonoBehaviour,
         IPointerDownHandler, IPointerUpHandler, ICancelHandler
     {
-        private readonly HashSet<int> fingers = new HashSet<int>();
+        private readonly HashSet<int> fingers = new HashSet<int>(4);
         // Reused only while an arrow is held; no per-frame allocation.
         private readonly List<int> staleFingers = new List<int>(4);
         private AarisVehicleHUD owner;
         private int direction;
         private Image ring;
+        private Color idleTint;
         public void Initialize(AarisVehicleHUD hud, int command, Image image)
         {
             owner = hud;
             direction = command;
             ring = image;
+            idleTint = image.color;
         }
         public void OnPointerDown(PointerEventData e)
         {
             // Touch and the primary mouse button are valid drive inputs.
             // A secondary mouse click must never latch throttle/steering.
-            if (e == null || e.button != PointerEventData.InputButton.Left ||
+            if (!isActiveAndEnabled || e == null || e.button != PointerEventData.InputButton.Left ||
                 !fingers.Add(e.pointerId)) return;
             if (fingers.Count == 1) State(true);
         }
@@ -106,14 +108,13 @@ namespace Aaris.MapReview
         private void State(bool pressed)
         {
             if (ring != null) ring.color = pressed
-                ? new Color(1f, .85f, .62f, 1f) : Color.white;
+                ? AarisMobileHudStyle.Warm : idleTint;
             if (owner != null) owner.ArrowState(direction, pressed);
         }
     }
 
     /// <summary>
-    /// Four premium up/down/left/right arrows ONLY while driving.
-    /// No separate accelerator pedal or fake multi-speed teleport logic.
+    /// Contextual vehicle entry and held driving controls.
     /// </summary>
     [DisallowMultipleComponent, DefaultExecutionOrder(210)]
     public sealed class AarisVehicleHUD : MonoBehaviour
@@ -125,9 +126,10 @@ namespace Aaris.MapReview
         private GameObject arrowPanel;
         private GameObject driveButton;
         private RectTransform driveBounds;
-        private Text driveCaption;
+        private Image driveSymbol, driveBacking;
+        private bool exitMode;
         private GameObject speedPanel;
-        private Text speedCaption;
+        private Text speedCaption, directionCaption;
         private Text conditionCaption;
         private float nextSpeedUpdate;
         // Reuse the existing UI text while speed and damage stay unchanged.
@@ -135,6 +137,14 @@ namespace Aaris.MapReview
         private int lastRenderedKmh = -1;
         private string lastRenderedDirection;
         private int lastRenderedConditionPercent = -1;
+        private static readonly string[] ConditionNumbers = BuildConditionNumbers();
+
+        private static string[] BuildConditionNumbers()
+        {
+            var result = new string[101];
+            for (int i = 0; i < result.Length; i++) result[i] = i + "%";
+            return result;
+        }
         private AarisVehicleArrowButton[] arrows = new AarisVehicleArrowButton[4];
         private readonly bool[] pressed = new bool[4];
         private Vector2 lastScreen;
@@ -176,42 +186,26 @@ namespace Aaris.MapReview
             panel.anchorMin = Vector2.zero;
             panel.anchorMax = Vector2.one;
             panel.offsetMin = panel.offsetMax = Vector2.zero;
-            // Direction: 0 forward, 1 reverse, 2 left, 3 right.
-            AddArrow(0, Vector2.zero, new Vector2(118f, 176f), 0f);
-            AddArrow(1, Vector2.zero, new Vector2(118f, 70f), 180f);
-            AddArrow(2, Vector2.right, new Vector2(-206f, 92f), 90f);
-            AddArrow(3, Vector2.right, new Vector2(-99f, 92f), -90f);
+            // Right thumb controls speed, left thumb steers.
+            AddArrow(0, Vector2.right, new Vector2(-66f, 166f), AarisMobileHudStyle.Icon.Gas, AarisMobileHudStyle.Mint);
+            AddArrow(1, Vector2.right, new Vector2(-66f, 66f), AarisMobileHudStyle.Icon.Brake, AarisMobileHudStyle.Danger);
+            AddArrow(2, Vector2.zero, new Vector2(67f, 99f), AarisMobileHudStyle.Icon.Left, Color.white);
+            AddArrow(3, Vector2.zero, new Vector2(169f, 99f), AarisMobileHudStyle.Icon.Right, Color.white);
 
-            driveButton = new GameObject("Vehicle DRIVE or EXIT",
-                typeof(RectTransform), typeof(Image), typeof(Button));
-            driveButton.transform.SetParent(safeRoot, false);
-            var rect = driveBounds = driveButton.GetComponent<RectTransform>();
+            driveBacking = AarisMobileHudStyle.Backing(safeRoot, "Vehicle entry or exit", Vector2.zero,
+                Vector2.zero, Vector2.one * 72f, false, AarisMobileHudStyle.Cool);
+            driveButton = driveBacking.gameObject;
+            driveBounds = driveBacking.rectTransform;
             PositionDriveButton(false);
-            rect.sizeDelta = new Vector2(84f, 84f);
-            var bg = driveButton.GetComponent<Image>();
-            bg.sprite = AarisHudGlyphs.Ring;
-            bg.color = Color.white;
-            var button = driveButton.GetComponent<Button>();
-            button.targetGraphic = bg;
-            button.onClick.AddListener(() =>
+            driveSymbol = AarisMobileHudStyle.Symbol(driveButton.transform,
+                AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Steering),
+                Vector2.zero, Vector2.one * 54f, Color.white);
+            AarisMobileHudStyle.BindButton(driveBacking, () =>
             {
-                if (isActiveAndEnabled && session != null)
-                {
-                    ClearArrows();
-                    session.TryEnterOrExit();
-                }
+                if (!isActiveAndEnabled || session == null) return;
+                ClearArrows();
+                session.TryEnterOrExit();
             });
-            var labelObject = new GameObject("Caption", typeof(RectTransform), typeof(Text));
-            labelObject.transform.SetParent(driveButton.transform, false);
-            var labelRect = (RectTransform)labelObject.transform;
-            labelRect.anchorMin = Vector2.zero; labelRect.anchorMax = Vector2.one;
-            labelRect.offsetMin = labelRect.offsetMax = Vector2.zero;
-            driveCaption = labelObject.GetComponent<Text>();
-            driveCaption.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            driveCaption.alignment = TextAnchor.MiddleCenter;
-            driveCaption.fontSize = 17;
-            driveCaption.color = Color.white;
-            driveCaption.raycastTarget = false;
 
             // Real physics speed + forward/reverse direction, not a fake
             // animated speedometer. Anchored to the notch-safe viewport.
@@ -240,23 +234,18 @@ namespace Aaris.MapReview
             speedCaption.alignment = TextAnchor.MiddleCenter;
             speedCaption.color = Color.white;
             speedCaption.raycastTarget = false;
-            speedCaption.text = "0 km/h   N";
+            speedCaption.text = "0";
+            speedCaption.rectTransform.offsetMax = new Vector2(-46f, 0f);
+            directionCaption = AarisMobileHudStyle.Number(speedPanel.transform, "Gear",
+                new Vector2(64f, 8f), new Vector2(32f, 26f), 15);
+            directionCaption.text = "N";
+            var units = AarisMobileHudStyle.Number(speedPanel.transform, "Units",
+                new Vector2(-23f, -13f), new Vector2(54f, 16f), 10);
+            units.text = "km/h";
 
-            // Small second line appears only after a real vehicle impact.
-            // This reports persistent condition; it is not player health.
-            var conditionObject = new GameObject("Vehicle Damage Condition",
-                typeof(RectTransform), typeof(Text));
-            conditionObject.transform.SetParent(speedPanel.transform, false);
-            var conditionRect = (RectTransform)conditionObject.transform;
-            conditionRect.anchorMin = Vector2.zero;
-            conditionRect.anchorMax = new Vector2(1f, .32f);
-            conditionRect.offsetMin = conditionRect.offsetMax = Vector2.zero;
-            conditionCaption = conditionObject.GetComponent<Text>();
-            conditionCaption.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            conditionCaption.fontSize = 13;
-            conditionCaption.alignment = TextAnchor.MiddleCenter;
-            conditionCaption.color = new Color(1f, .76f, .48f, 1f);
-            conditionCaption.raycastTarget = false;
+            conditionCaption = AarisMobileHudStyle.Number(speedPanel.transform, "Condition",
+                new Vector2(57f, -14f), new Vector2(49f, 16f), 11);
+            conditionCaption.color = AarisMobileHudStyle.Danger;
             conditionCaption.enabled = false;
             speedPanel.SetActive(false);
             arrowPanel.SetActive(false);
@@ -265,30 +254,14 @@ namespace Aaris.MapReview
             UpdateSafe(true);
         }
 
-        private void AddArrow(int direction, Vector2 anchor, Vector2 offset, float angle)
+        private void AddArrow(int direction, Vector2 anchor, Vector2 offset,
+            AarisMobileHudStyle.Icon glyph, Color tint)
         {
-            var obj = new GameObject("Drive " + direction,
-                typeof(RectTransform), typeof(Image), typeof(AarisVehicleArrowButton));
-            obj.transform.SetParent(arrowPanel.transform, false);
-            var rect = (RectTransform)obj.transform;
-            rect.anchorMin = rect.anchorMax = anchor;
-            rect.anchoredPosition = offset;
-            rect.sizeDelta = new Vector2(89f, 89f);
-            var ring = obj.GetComponent<Image>();
-            ring.sprite = AarisHudGlyphs.Ring;
-            var child = new GameObject("Double Chevron", typeof(RectTransform), typeof(Image));
-            child.transform.SetParent(obj.transform, false);
-            var glyphRect = (RectTransform)child.transform;
-            glyphRect.anchorMin = Vector2.zero;
-            glyphRect.anchorMax = Vector2.one;
-            glyphRect.offsetMin = new Vector2(20f, 20f);
-            glyphRect.offsetMax = new Vector2(-20f, -20f);
-            glyphRect.localRotation = Quaternion.Euler(0f, 0f, angle);
-            var icon = child.GetComponent<Image>();
-            icon.sprite = AarisHudGlyphs.VehicleChevrons;
-            icon.raycastTarget = false;
-            icon.color = Color.white;
-            var input = obj.GetComponent<AarisVehicleArrowButton>();
+            var ring = AarisMobileHudStyle.Backing(arrowPanel.transform, "Drive " + direction,
+                anchor, offset, Vector2.one * 84f, false, tint);
+            AarisMobileHudStyle.Symbol(ring.transform, AarisMobileHudStyle.SpriteFor(glyph),
+                Vector2.zero, Vector2.one * 57f, Color.white);
+            var input = ring.gameObject.AddComponent<AarisVehicleArrowButton>();
             input.Initialize(this, direction, ring);
             arrows[direction] = input;
         }
@@ -334,7 +307,7 @@ namespace Aaris.MapReview
             if (!force && screen == lastScreen &&
                 Time.unscaledTime < nextSafeAreaPollAt) return;
             nextSafeAreaPollAt = Time.unscaledTime + 0.4f;
-            var safe = Screen.safeArea;
+            var safe = AarisMobileHudStyle.SafeArea;
             if (!force && screen == lastScreen && safe == lastSafe) return;
             lastScreen = screen;
             lastSafe = safe;
@@ -365,8 +338,8 @@ namespace Aaris.MapReview
                 longitudinal > .4f || throttle > .1f ? "F" : "N";
             if (kmh != lastRenderedKmh || direction != lastRenderedDirection)
             {
-                string caption = kmh + " km/h   " + direction;
-                if (speedCaption.text != caption) speedCaption.text = caption;
+                speedCaption.text = AarisWeaponHUD.AmmoNumber(kmh);
+                directionCaption.text = direction;
                 lastRenderedKmh = kmh;
                 lastRenderedDirection = direction;
             }
@@ -387,9 +360,7 @@ namespace Aaris.MapReview
                     int percent = Mathf.RoundToInt((1f - vehicle.Damage01) * 100f);
                     if (percent != lastRenderedConditionPercent)
                     {
-                        string condition = "CAR CONDITION " + percent + "%";
-                        if (conditionCaption.text != condition)
-                            conditionCaption.text = condition;
+                        conditionCaption.text = ConditionNumbers[Mathf.Clamp(percent, 0, 100)];
                         lastRenderedConditionPercent = percent;
                     }
                 }
@@ -405,7 +376,8 @@ namespace Aaris.MapReview
             // both controls and release previously held arrow pointers.
             // Keep the car occupancy state intact: only a validated exit may
             // restore the walking CharacterController.
-            if (session == null || !session.isActiveAndEnabled || Time.timeScale <= 0f)
+            if (session == null || !session.isActiveAndEnabled || Time.timeScale <= 0f ||
+                AarisTacticalAwareness.BlocksPlayerInput(session.transform))
             {
                 if (arrowPanel.activeSelf)
                 {
@@ -435,22 +407,21 @@ namespace Aaris.MapReview
             if (driving) UpdateSpeedIndicator();
             bool show = driving || session.CanEnter;
             if (driveButton.activeSelf != show) driveButton.SetActive(show);
-            if (show)
+            if (show && exitMode != driving)
             {
-                string desiredCaption = driving ? "EXIT" : "DRIVE";
-                if (driveCaption.text != desiredCaption)
-                {
-                    PositionDriveButton(driving);
-                    driveCaption.text = desiredCaption;
-                }
+                exitMode = driving;
+                PositionDriveButton(driving);
+                driveSymbol.sprite = AarisMobileHudStyle.SpriteFor(driving ? AarisMobileHudStyle.Icon.Exit :
+                    AarisMobileHudStyle.Icon.Steering);
+                driveBacking.color = driving ? AarisMobileHudStyle.Danger : AarisMobileHudStyle.Cool;
             }
         }
 
         private void PositionDriveButton(bool driving)
         {
             if (driveBounds == null) return;
-            driveBounds.anchorMin = driveBounds.anchorMax = driving ? Vector2.one : Vector2.zero;
-            driveBounds.anchoredPosition = driving ? new Vector2(-78f, -144f) : new Vector2(260f, 100f);
+            driveBounds.anchorMin = driveBounds.anchorMax = driving ? Vector2.one : new Vector2(.5f, 0f);
+            driveBounds.anchoredPosition = driving ? new Vector2(-65f, -147f) : new Vector2(59f, 121f);
         }
 
         private void OnApplicationPause(bool paused)

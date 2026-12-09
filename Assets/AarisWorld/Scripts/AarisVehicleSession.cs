@@ -57,7 +57,8 @@ namespace Aaris.MapReview
         // Hide DRIVE for overturned, still-moving or unsupported vehicles.
         // The final authority remains AarisVehicleMotor.TryTakeDriver.
         public bool CanEnter => nearbyCar != null &&
-            nearbyCar.isActiveAndEnabled && nearbyCar.IsSafeToExit &&
+            nearbyCar.isActiveAndEnabled && !nearbyCar.IsOccupied && nearbyCar.IsSafeToExit &&
+            (nearbyCar.transform.position - transform.position).sqrMagnitude <= 16f &&
             !IsDriving && footMotor != null && footMotor.isActiveAndEnabled;
         public AarisVehicleMotor DrivenCar => car;
 
@@ -89,7 +90,7 @@ namespace Aaris.MapReview
             }
             if (car == null && Time.unscaledTime >= nextVehicleSearch)
             {
-                nextVehicleSearch = Time.unscaledTime + .25f;
+                nextVehicleSearch = Time.unscaledTime + .12f;
                 nearbyCar = world.NearestAvailable(transform.position, 4.0f);
             }
             if (Input.GetKeyDown(KeyCode.F) && !IsDriving) TryEnterOrExit();

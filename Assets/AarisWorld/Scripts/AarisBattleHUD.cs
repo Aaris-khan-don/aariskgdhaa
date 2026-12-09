@@ -5,25 +5,22 @@ using UnityEngine.UI;
 
 namespace Aaris.MapReview
 {
-    /// <summary>
-    /// Exactly five transparent mobile action buttons, laid out in safe-area
-    /// coordinates. Input and presentation are decoupled from movement/physics.
-    /// Created once at scene load; no prefab, Inspector setup or online images.
-    /// </summary>
+    /// <summary>Safe-area movement and combat controls, built once per match.</summary>
     [DisallowMultipleComponent]
     public sealed class AarisBattleHUD : MonoBehaviour
     {
         internal enum Action { Fire, Jump, Crouch, Prone, Sprint }
 
         private static AarisBattleHUD instance;
-        private static readonly string[] ActionLabels = { "FIRE", "JUMP", "CROUCH", "LIE DOWN", "SPRINT" };
         public static bool IsVisible => instance != null && instance.isActiveAndEnabled &&
             instance.canvas != null && instance.canvas.isActiveAndEnabled;
         private Canvas canvas;
         private RectTransform moveRing, moveKnob;
-        private readonly List<AarisHudButton> buttons = new List<AarisHudButton>(5);
+        private readonly List<AarisHudButton> buttons = new List<AarisHudButton>(6);
         private AarisBattleActions actions;
         private AarisThirdPersonPlayer player;
+        private AarisWeaponInventory inventory;
+        private AarisOfflineHealth health;
         private RectTransform safeRoot;
         private Vector2 previousScreen;
         private Rect previousSafeArea;
@@ -82,13 +79,14 @@ namespace Aaris.MapReview
             safeRoot.offsetMin = Vector2.zero;
             safeRoot.offsetMax = Vector2.zero;
 
-            // Positions are local to the display cutout-safe rectangle. The
-            // reference style uses a left sprint and right clustered actions.
-            Add(Action.Sprint, new Vector2(0f, 0.66f), new Vector2(173f, 0f), 84f);
-            Add(Action.Fire, new Vector2(1f, 0.49f), new Vector2(-218f, 0f), 108f);
-            Add(Action.Jump, new Vector2(1f, 0.51f), new Vector2(-78f, 0f), 88f);
-            Add(Action.Crouch, new Vector2(1f, 0.17f), new Vector2(-78f, 0f), 86f);
-            Add(Action.Prone, new Vector2(1f, 0.15f), new Vector2(-193f, 0f), 84f);
+            // Left thumb moves and sprints. Either hand can hold Fire;
+            // the right control also drags to aim.
+            Add(Action.Sprint, new Vector2(0f, .5f), new Vector2(134f, 12f), 64f);
+            Add(Action.Fire, new Vector2(1f, .5f), new Vector2(-185f, -5f), 94f);
+            Add(Action.Fire, new Vector2(0f, .5f), new Vector2(54f, 12f), 64f, false);
+            Add(Action.Jump, new Vector2(1f, .5f), new Vector2(-68f, -48f), 74f);
+            Add(Action.Crouch, new Vector2(1f, 0f), new Vector2(-63f, 86f), 70f);
+            Add(Action.Prone, new Vector2(1f, 0f), new Vector2(-158f, 66f), 70f);
 
             // Stick movement should rebuild only its two graphics.
             var stickLayer = new GameObject("Joystick Canvas", typeof(RectTransform), typeof(Canvas));
@@ -101,57 +99,20 @@ namespace Aaris.MapReview
             moveKnob = AddStickGraphic("Move Knob", AarisHudGlyphs.Knob, moveRing);
             AarisHudGlyphs.ApplyCanvasShader(canvasObj.transform);
             UpdateSafeArea(true);
-            Debug.Log("Aaris HUD: five original offline action buttons enabled: Fire/Punch, Jump, Crouch, Prone, Sprint.");
         }
 
-        private void Add(Action action, Vector2 anchor, Vector2 offset, float diameter)
+        private void Add(Action action, Vector2 anchor, Vector2 offset, float diameter, bool dragAim = true)
         {
-            var item = new GameObject("HUD " + action, typeof(RectTransform),
-                typeof(Image), typeof(AarisHudButton));
-            item.transform.SetParent(safeRoot, false);
-            var rect = item.GetComponent<RectTransform>();
-            rect.anchorMin = rect.anchorMax = anchor;
-            rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.anchoredPosition = offset;
-            rect.sizeDelta = new Vector2(diameter, diameter);
-
-            var background = item.GetComponent<Image>();
-            background.sprite = AarisHudGlyphs.Ring;
-            background.type = Image.Type.Simple;
-            background.preserveAspect = true;
-            background.raycastTarget = true;
-
-            var iconObj = new GameObject("White " + action + " Silhouette",
-                typeof(RectTransform), typeof(Image));
-            iconObj.transform.SetParent(item.transform, false);
-            var iconRect = iconObj.GetComponent<RectTransform>();
-            iconRect.anchorMin = iconRect.anchorMax = new Vector2(.5f, .5f);
-            iconRect.anchoredPosition = new Vector2(0f, diameter * .095f);
-            iconRect.sizeDelta = Vector2.one * (diameter * .56f);
-            var icon = iconObj.GetComponent<Image>();
-            icon.sprite = AarisHudGlyphs.Get((AarisHudGlyphs.Glyph)action);
-            icon.preserveAspect = true;
-            icon.raycastTarget = false;
-            icon.color = new Color(1f, 1f, 1f, 0.97f);
-
-            var captionObject = new GameObject("Action label", typeof(RectTransform), typeof(Text));
-            captionObject.transform.SetParent(item.transform, false);
-            var caption = captionObject.GetComponent<Text>();
-            caption.rectTransform.anchorMin = caption.rectTransform.anchorMax = new Vector2(.5f, .5f);
-            caption.rectTransform.sizeDelta = new Vector2(diameter - 4f, 23f);
-            caption.rectTransform.anchoredPosition = new Vector2(0f, -diameter * .249f);
-            caption.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            caption.fontStyle = FontStyle.Bold;
-            caption.fontSize = 14;
-            caption.text = ActionLabels[(int)action];
-            caption.alignment = TextAnchor.MiddleCenter;
-            caption.horizontalOverflow = HorizontalWrapMode.Overflow;
-            caption.verticalOverflow = VerticalWrapMode.Overflow;
-            caption.raycastTarget = false;
-            caption.color = Color.white;
-
-            var button = item.GetComponent<AarisHudButton>();
-            button.Configure(this, action, background);
+            bool fire = action == Action.Fire;
+            string name = fire && !dragAim ? "HUD Left Fire" : "HUD " + action;
+            var background = AarisMobileHudStyle.Backing(safeRoot, name, anchor, offset,
+                Vector2.one * diameter, false, fire ? AarisMobileHudStyle.Warm : Color.white);
+            var glyph = fire ? AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Fire) :
+                AarisHudGlyphs.Get((AarisHudGlyphs.Glyph)action);
+            var icon = AarisMobileHudStyle.Symbol(background.transform, glyph, Vector2.zero,
+                Vector2.one * (diameter * .76f), Color.white);
+            var button = background.gameObject.AddComponent<AarisHudButton>();
+            button.Configure(this, action, background, icon, dragAim);
             buttons.Add(button);
         }
 
@@ -171,7 +132,7 @@ namespace Aaris.MapReview
             if (!force && previousScreen == resolution &&
                 Time.unscaledTime < nextSafeAreaPollAt) return;
             nextSafeAreaPollAt = Time.unscaledTime + 0.4f;
-            var safe = Screen.safeArea;
+            var safe = AarisMobileHudStyle.SafeArea;
             if (!force && previousScreen == resolution && previousSafeArea == safe) return;
             previousScreen = resolution;
             previousSafeArea = safe;
@@ -185,6 +146,15 @@ namespace Aaris.MapReview
         {
             if (!IsVisible) return;
             UpdateSafeArea(false);
+            if (health == null && player != null) health = player.GetComponent<AarisOfflineHealth>();
+            bool visible = (health == null || !health.IsDead) && Time.timeScale > 0f;
+            if (safeRoot.gameObject.activeSelf != visible)
+            {
+                if (!visible) ReleaseAllPointers();
+                safeRoot.gameObject.SetActive(visible);
+            }
+            if (!visible) return;
+            if (inventory == null && player != null) inventory = player.GetComponent<AarisWeaponInventory>();
             if (player != null && RectTransformUtility.ScreenPointToLocalPointInRectangle(
                 safeRoot, player.MoveStickScreenCenter, null, out Vector2 stickPosition))
             {
@@ -212,12 +182,16 @@ namespace Aaris.MapReview
                     button.Kind == Action.Prone && actions != null &&
                         actions.Stance == AarisBattleActions.PlayerStance.Prone;
                 button.SetSelected(selected);
+                if (button.Kind == Action.Fire)
+                    button.ShowFireSymbol(inventory != null && inventory.HasGun);
             }
         }
 
         internal void Down(Action action)
         {
-            if (actions == null || player == null || AarisTacticalAwareness.BlocksPlayerInput(player.transform)) return;
+            if (actions == null || !actions.isActiveAndEnabled || player == null ||
+                !player.isActiveAndEnabled || Time.timeScale <= 0f ||
+                AarisTacticalAwareness.BlocksPlayerInput(player.transform)) return;
             switch (action)
             {
                 case Action.Fire: actions.SetFireHeld(true); break;
@@ -236,7 +210,12 @@ namespace Aaris.MapReview
 
         internal void Up(Action action)
         {
-            if (action == Action.Fire && actions != null) actions.SetFireHeld(false);
+            if (action == Action.Fire && actions != null)
+            {
+                foreach (var button in buttons)
+                    if (button.Kind == Action.Fire && button.HasPointers) return;
+                actions.SetFireHeld(false);
+            }
             if (action == Action.Jump && player != null) player.SetJumpHeld(false);
         }
 
@@ -292,7 +271,7 @@ namespace Aaris.MapReview
             // A paused or temporarily disabled HUD must reclaim its shared
             // input visibility after reactivation. Boot() only runs at scene
             // load, so OnDisable's cleared instance was previously never set
-            // again, leaving all five controls unresponsive on re-enable.
+            // again, leaving the controls unresponsive on re-enable.
             // OnEnable precedes Build() for a newly added component: only
             // register an already constructed canvas and never steal another HUD.
             if (canvas == null || (instance != null && instance != this)) return;

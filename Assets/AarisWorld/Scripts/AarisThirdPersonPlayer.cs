@@ -383,7 +383,7 @@ namespace Aaris.MapReview
         private void Layout()
         {
             uiScale = Mathf.Clamp(Mathf.Min(Screen.width / 960f, Screen.height / 540f), 0.5f, 3f);
-            Rect safe = Screen.safeArea;
+            Rect safe = AarisMobileHudStyle.SafeArea;
             float left = safe.xMin / uiScale + 12f;
             float right = safe.xMax / uiScale - 12f;
             float bottom = (Screen.height - safe.yMin) / uiScale - 12f;

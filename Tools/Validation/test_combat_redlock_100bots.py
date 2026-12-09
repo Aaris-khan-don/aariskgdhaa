@@ -237,7 +237,7 @@ class CombatEndToEndContract(unittest.TestCase):
             "screen.x > safe.xMax",
             "screen.y < safe.yMin",
             "screen.y > safe.yMax",
-            "Screen.safeArea",
+            "AarisMobileHudStyle.SafeArea",
             "RectTransformUtility.ScreenPointToLocalPointInRectangle(",
         ):
             self.assertIn(clause, number)
