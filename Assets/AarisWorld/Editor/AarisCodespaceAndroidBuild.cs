@@ -15,7 +15,7 @@ namespace Aaris.MapReview.Editor
 {
     /// <summary>
     /// One-time production Unity Editor Android test APK builder.
-    /// Operates in a detached, fully authenticated Git LFS worktree.
+    /// Operates on an isolated, verified snapshot of the Codespace project.
     /// Never edits the user's dirty GUI project or creates runtime helpers.
     /// </summary>
     public static class AarisCodespaceAndroidBuild
@@ -25,8 +25,7 @@ namespace Aaris.MapReview.Editor
         private const string ExpectedAppId = "com.aaris.game";
         private const string ExpectedVersion = AarisExplorerBuild.AndroidVersionName;
         private const int ExpectedVersionCode = AarisExplorerBuild.AndroidVersionCode;
-        private const string Output = "/tmp/aaris-codespaces/android-apk";
-        private const string Apk = "/tmp/aaris-codespaces/android-apk/Build/AarisGame.apk";
+        private const string DefaultOutput = "/tmp/aaris-codespaces/android-apk";
 
         [Serializable] private sealed class BuildEvidence
         {
@@ -49,8 +48,10 @@ namespace Aaris.MapReview.Editor
         [MenuItem("Aaris/CI/Build Android test APK from saved native map")]
         public static void BuildTestApk()
         {
-            Directory.CreateDirectory(Output);
-            Directory.CreateDirectory(Path.GetDirectoryName(Apk));
+            string output = Environment.GetEnvironmentVariable("AARIS_APK_BASE");
+            if (String.IsNullOrEmpty(output)) output = DefaultOutput;
+            string apkPath = Path.Combine(output, "Build", "AarisGame.apk");
+            Directory.CreateDirectory(Path.GetDirectoryName(apkPath));
             var evidence = new BuildEvidence { unityVersion = Application.unityVersion };
             try
             {
@@ -107,7 +108,8 @@ namespace Aaris.MapReview.Editor
                 // even though the Editor has their chunks and physics proxies.
                 var enabled = AarisExplorerBuild.VerifiedBuildScenes();
                 evidence.sceneCount = enabled.Length;
-                if (enabled.Length < 2 || enabled[0] != MainScene)
+                if (enabled.Length < 3 || enabled[0] != AarisMatchLoading.LaunchScenePath ||
+                    enabled[1] != MainScene)
                     throw new InvalidOperationException("ANDROID_SCENE_MANIFEST_INVALID");
 
                 EditorSceneManager.OpenScene(MainScene, OpenSceneMode.Single);
@@ -153,7 +155,7 @@ namespace Aaris.MapReview.Editor
                 // Unity's imported PlayerSettings may retain stale values from a
                 // previous isolated Library import. Explicitly enforce the
                 // reviewed native Android identity before BuildPipeline.
-                // This is an isolated worktree only, never the owner's GUI project.
+                // These settings apply to the isolated build snapshot.
                 PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android,
                                                         "com.aaris.game");
                 PlayerSettings.bundleVersion = ExpectedVersion;
@@ -186,9 +188,10 @@ namespace Aaris.MapReview.Editor
                     throw new InvalidOperationException("ANDROID_GAME_IDENTITY_PREBUILD_MISMATCH");
 
 
+                Debug.Log("AARIS_ANDROID_NATIVE_SCENE_PREFLIGHT_READY");
                 var request = new BuildPlayerOptions {
                     scenes = enabled,
-                    locationPathName = Apk,
+                    locationPathName = apkPath,
                     target = BuildTarget.Android,
                     options = BuildOptions.None
                 };
@@ -214,7 +217,7 @@ namespace Aaris.MapReview.Editor
                 if (PlayerSettings.Android.targetArchitectures != AarisExplorerBuild.AndroidArchitectures ||
                     PlayerSettings.Android.buildApkPerCpuArchitecture)
                     throw new InvalidOperationException("ANDROID_UNIVERSAL_APK_SETTINGS_CHANGED");
-                FileInfo apk = new FileInfo(Apk);
+                FileInfo apk = new FileInfo(apkPath);
                 if (!apk.Exists || apk.Length < 100000)
                     throw new InvalidOperationException("ANDROID_APK_FILE_INVALID");
                 evidence.apkBytes = apk.Length;
@@ -231,7 +234,7 @@ namespace Aaris.MapReview.Editor
             }
             finally
             {
-                File.WriteAllText(Path.Combine(Output, "build-report.json"),
+                File.WriteAllText(Path.Combine(output, "build-report.json"),
                                   JsonUtility.ToJson(evidence, true));
             }
         }
