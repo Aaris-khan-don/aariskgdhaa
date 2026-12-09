@@ -22,7 +22,8 @@ class RealVehicleTelemetry(unittest.TestCase):
         self.assertIn("vehicle.ThrottleInput", HUD)
         self.assertIn("metresPerSecond * 3.6f", HUD)
         self.assertIn("Time.unscaledTime + .125f", HUD)
-        self.assertIn("if (speedCaption.text != caption) speedCaption.text = caption;", HUD)
+        self.assertIn("speedCaption.text = AarisWeaponHUD.AmmoNumber(kmh);", HUD)
+        self.assertIn("directionCaption.text = direction;", HUD)
         self.assertIn("vehicle.IsServiceBraking", HUD)
         self.assertNotIn("AddListener(", HUD.split("new GameObject(\"Vehicle Speedometer\"", 1)[1].split("arrowPanel.SetActive(false)", 1)[0])
         self.assertIn("speedPanel.SetActive(false);", HUD)
@@ -50,16 +51,16 @@ class RealVehicleTelemetry(unittest.TestCase):
             "private void LateUpdate()", 1)[0]
         self.assertIn("if (kmh != lastRenderedKmh || direction != lastRenderedDirection)", render)
         self.assertLess(render.index("if (kmh != lastRenderedKmh"),
-                        render.index('string caption = kmh + " km/h   " + direction;'))
+                        render.index("speedCaption.text = AarisWeaponHUD.AmmoNumber(kmh);"))
         self.assertIn("if (percent != lastRenderedConditionPercent)", render)
         self.assertLess(render.index("if (percent != lastRenderedConditionPercent)"),
-                        render.index('string condition = "CAR CONDITION " + percent + "%";'))
+                        render.index("conditionCaption.text = ConditionNumbers[Mathf.Clamp(percent, 0, 100)];"))
         self.assertIn("else lastRenderedConditionPercent = -1;", render)
-        # After entering, a long stable parked car should format exactly once.
+        # After entering, a stable parked car should update each label once.
         last_speed = -1
         last_dir = None
         last_condition = -1
-        formatted_speed = formatted_condition = 0
+        speed_updates = condition_updates = 0
         for speed, direction, condition in (
             [(0, "N", 100)] * 240 +
             [(12, "F", 98)] * 240 +
@@ -67,15 +68,15 @@ class RealVehicleTelemetry(unittest.TestCase):
             [(12, "F", 98)] * 240
         ):
             if (speed, direction) != (last_speed, last_dir):
-                formatted_speed += 1
+                speed_updates += 1
                 last_speed, last_dir = speed, direction
             if condition is None:
                 last_condition = -1
             elif condition != last_condition:
-                formatted_condition += 1
+                condition_updates += 1
                 last_condition = condition
-        self.assertEqual(formatted_speed, 2)
-        self.assertEqual(formatted_condition, 3)
+        self.assertEqual(speed_updates, 2)
+        self.assertEqual(condition_updates, 3)
         toggle = HUD.split("if (speedPanel != null && speedPanel.activeSelf != driving)", 1)[1].split(
             "if (driving) UpdateSpeedIndicator();", 1)[0]
         for s in ("lastRenderedKmh = -1;", "lastRenderedDirection = null;",

@@ -59,7 +59,9 @@ class SharedLootCandidateImport(unittest.TestCase):
                         stream.index("medicalSitesLoaded = true;"))
         self.assertLess(stream.index("medicalSitesLoaded = true;"),
                         stream.index("LoadMedicalSites();"))
-        self.assertIn("if (medicalSites.Count == 0) return;", stream)
+        self.assertIn("if (medicalSiteIndex == null && ownerDrops.Count == 0) return;", stream)
+        self.assertIn("if (medicalSiteIndex != null) RefreshMedicalCandidates(playerPosition);", stream)
+        self.assertIn("RefreshDroppedSupplies(playerPosition, now);", stream)
         self.assertIn("if (site.taken || site.visual != null || now < site.retry) continue;", stream)
 
     def test_android_gun_world_never_falls_back_to_sync_document_load(self):
