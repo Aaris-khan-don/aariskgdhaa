@@ -231,11 +231,12 @@ namespace Aaris.MapReview
         private bool allowInitialAutoPickup = true;
         private bool starterLootSettled;
         private uint rng, matchSeed;
-        public bool HasPickupInRange => ManualPickupSpec != null;
-        internal AarisWeaponSpec ManualPickupSpec => manualPickup != null && player != null &&
-            !manualPickup.IsConsumed &&
-            (manualPickup.transform.position - player.position).sqrMagnitude <= PickupDistance * PickupDistance
-                ? manualPickup.Spec : null;
+        public bool HasPickupInRange => ManualPickup != null;
+        internal AarisWeaponPickup ManualPickup => InPickupRange(manualPickup) ? manualPickup : null;
+
+        private bool InPickupRange(AarisWeaponPickup pickup) =>
+            pickup != null && pickup.isActiveAndEnabled && !pickup.IsConsumed && player != null &&
+            (pickup.transform.position - player.position).sqrMagnitude <= PickupDistance * PickupDistance;
 
         // Near-ground prestream may show loot before touchdown, but visibility
         // must never grant pickup authority while an active aerial drop is
@@ -259,12 +260,12 @@ namespace Aaris.MapReview
             nextPickupScan = 0f;
         }
 
-        internal void TakeDisplayedPickup()
+        internal void TakeDisplayedPickup(AarisWeaponPickup target, int candidateIndex)
         {
-            // A tap belongs to the weapon rendered in the card. Revalidate
-            // reach and cover before any reservation in the world.
-            AarisWeaponPickup target = manualPickup;
-            if (ManualPickupSpec != null && CanReachPickup(target)) TryTake(target);
+            // A pooled visual can be reassigned between drawing the card and
+            // processing the tap. Check its candidate ID as well as reach.
+            if (InPickupRange(target) && target.CandidateIndex == candidateIndex && CanReachPickup(target))
+                TryTake(target);
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]

@@ -819,9 +819,9 @@ namespace Aaris.MapReview
 
         internal AarisSupplyKind? DisplayedSupply => HasManualSupply ? manualSupply.kind : (AarisSupplyKind?)null;
 
-        internal void TryPickDisplayedSupply()
+        internal void TryPickDisplayedSupply(AarisSupplyKind kind)
         {
-            if (!HasManualSupply || !CanCollectMedical(manualSupply)) return;
+            if (!HasManualSupply || manualSupply.kind != kind || !CanCollectMedical(manualSupply)) return;
             int index = activeMedicalSites.IndexOf(manualSupply);
             if (index >= 0) TransferSupply(index);
         }

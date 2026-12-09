@@ -15,6 +15,10 @@ namespace Aaris.MapReview
         private static readonly Color CriticalHitTint = new Color(1f, .31f, .13f, 1f);
         private readonly WeaponSlot[] slots = new WeaponSlot[2];
         private AarisWeaponInventory inventory;
+        private AarisWeaponPickup shownWeapon;
+        private AarisSupplyKind? shownSupply;
+        private int shownCandidateIndex;
+        private bool shownCrate, shownSwap;
         private Button aimButton, reloadButton, dropButton, fistButton, pickupButton;
         private Image aimBacking, reloadProgress, pickupGlyph, lootPreview;
         private RectTransform hitMarker;
@@ -112,7 +116,7 @@ namespace Aaris.MapReview
                 new Vector2(-26f, 0f), new Vector2(40f, 40f), Color.white);
             lootPreview = AarisMobileHudStyle.Symbol(pickup.transform,
                 AarisMobileHudStyle.Weapon(null), new Vector2(25f, 0f), new Vector2(53f, 53f), Color.white);
-            pickupButton = AarisMobileHudStyle.BindButton(pickup, inventory.RequestContextPickup);
+            pickupButton = AarisMobileHudStyle.BindButton(pickup, TakeShownPickup);
             hitRects.Add(pickup.rectTransform);
             pickup.gameObject.SetActive(false);
 
@@ -252,23 +256,23 @@ namespace Aaris.MapReview
                 if (usable) DrawSlot(slot, inventory.GunInSlot(i), inventory.SelectedSlot == i);
             }
 
-            bool pickup = usable && inventory.PickupAvailable;
+            shownCrate = usable && inventory.CratePickupAvailable;
+            shownSupply = usable && !shownCrate ? inventory.NearbySupply : null;
+            shownWeapon = usable && !shownCrate && !shownSupply.HasValue ? inventory.NearbyWeapon : null;
+            shownCandidateIndex = shownWeapon != null ? shownWeapon.CandidateIndex : 0;
+            shownSwap = shownWeapon != null && inventory.RequiresExchangeDrop;
+            bool pickup = shownCrate || shownSupply.HasValue || shownWeapon != null;
             SetVisible(pickupButton, pickup);
             if (pickup)
             {
-                bool crate = inventory.CratePickupAvailable;
-                AarisSupplyKind? supplyType = crate ? null : inventory.NearbySupply;
-                bool supply = supplyType.HasValue;
-                var spec = inventory.NearbyWeapon;
-                bool swap = !crate && !supply && inventory.RequiresExchangeDrop;
-                Sprite symbol = AarisMobileHudStyle.SpriteFor(swap ? AarisMobileHudStyle.Icon.Swap :
+                Sprite symbol = AarisMobileHudStyle.SpriteFor(shownSwap ? AarisMobileHudStyle.Icon.Swap :
                     AarisMobileHudStyle.Icon.Pick);
-                Sprite preview = crate ? AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Crate) :
-                    supply ? AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Supply(supplyType.Value)) :
-                        AarisMobileHudStyle.Weapon(spec);
+                Sprite preview = shownCrate ? AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Crate) :
+                    shownSupply.HasValue ? AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Supply(shownSupply.Value)) :
+                        AarisMobileHudStyle.Weapon(shownWeapon.Spec);
                 if (pickupGlyph.sprite != symbol) pickupGlyph.sprite = symbol;
                 if (lootPreview.sprite != preview) lootPreview.sprite = preview;
-                Color tint = swap ? AarisMobileHudStyle.Warm : AarisMobileHudStyle.Mint;
+                Color tint = shownSwap ? AarisMobileHudStyle.Warm : AarisMobileHudStyle.Mint;
                 if (pickupButton.targetGraphic.color != tint) pickupButton.targetGraphic.color = tint;
             }
 
@@ -284,6 +288,12 @@ namespace Aaris.MapReview
                 // imperceptible fractional updates on high refresh displays.
                 reloadProgress.fillAmount = Mathf.Clamp01(Mathf.Round(fraction * 32f) / 32f);
             }
+        }
+
+        private void TakeShownPickup()
+        {
+            if (inventory != null && pickupButton.isActiveAndEnabled)
+                inventory.RequestContextPickup(shownCrate, shownSupply, shownWeapon, shownCandidateIndex, shownSwap);
         }
 
         private static void DrawSlot(WeaponSlot slot, AarisEquippedGun gun, bool selected)

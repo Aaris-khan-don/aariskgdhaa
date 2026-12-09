@@ -173,7 +173,7 @@ namespace Aaris.MapReview.Editor
                 }
                 Check(direction != Vector3.zero, "Two ground weapons can be reached from the test position");
                 var nearerDrop = worldType.GetMethod("CreateDropped", Private).Invoke(world,
-                    new object[] { drop, origin + direction, Quaternion.identity, 0f, false });
+                    new object[] { drop, origin + direction, Quaternion.identity, true, false });
                 Check(nearerDrop != null && active.Count == 1, "Real dropped weapon is within reach");
                 var droppedPickup = active[0];
                 AarisWeaponPickup AddAuthoredPickup(int index)
@@ -188,7 +188,7 @@ namespace Aaris.MapReview.Editor
                     return pickup;
                 }
                 bool Refresh() => (bool)worldType.GetMethod("RefreshPickups", Private)
-                    .Invoke(world, new object[] { origin, Time.unscaledTime });
+                    .Invoke(world, new object[] { origin, Time.unscaledTime, false });
 
                 var automatic = AddAuthoredPickup(0);
                 Physics.SyncTransforms();
