@@ -1,5 +1,9 @@
 # Unity-Game-Aris handoff
 
+## Android Install Fix follow-up, 10 December 2026
+
+The published Install Fix APK was reported rejected on a handset. The [release run](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/48333808042) passed fresh and side-by-side installs on an Android API 35 emulator with ARM64 support. The handset PackageManager failure code is pending. The [selected Codespace start request](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/172) ended at Shutdown with `AARIS_POWER_QUOTA_OR_BILLING_BLOCKED`. No rebuild or new APK publication took place. Resume diagnosis with the exact install error and restore availability of the selected build host before running the Unity build.
+
 ## Android APK install repair checkpoint
 
 The 447,146,157-byte APK of `39c2edfd8305c797af03496c7cde1d0ec81ac9b5` passed checksum verification and installed on a clean Android API 35 emulator with ARM64 support. With the older public release `apk-test-44987106691` installed, the same APK reproduced `INSTALL_FAILED_UPDATE_INCOMPATIBLE` because both packages use `com.aaris.game` with different signing certificates. The generic screenshot alone cannot establish the state of the owner’s handset. Both attempted API 33 emulator images lacked ARM install support.
