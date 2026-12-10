@@ -67,11 +67,17 @@ install_android_editor() (
   test -n "$prior" || { echo APK_UNITY_CLI_INSTALL_PATH_UNAVAILABLE; exit 12; }
   restore_path() { "$CLI" install-path --set "$prior" >"$BASE/private-cli-restore.log" 2>&1; }
   trap restore_path EXIT
-  mkdir -p "$ROOT/managed-editors"
+  mkdir -p "$ROOT/managed-editors" "$ROOT/download-cache"
   "$CLI" install-path --set "$ROOT/managed-editors" >"$BASE/private-cli-path.log" 2>&1
   echo APK_OFFICIAL_UNITY_ANDROID_TOOLCHAIN_DOWNLOADING
-  timeout --signal=TERM --kill-after=15 3200 "$CLI" install "$VERSION" -c de8167e7440c \
-    -m android --cm --yes --accept-eula >"$BASE/private-android-install.log" 2>&1 || {
+  # Download bytes must use the same spacious build filesystem as extraction.
+  # The CLI's default Hub cache is in the persistent home, which can be much
+  # smaller than /tmp. Scope this override to the installer; preserve saved
+  # preferences and earlier download/receipt evidence. Do not blindly resume
+  # an old operation whose stored destination may have disappeared on restart.
+  timeout --signal=TERM --kill-after=15 3200 env UNITY_DOWNLOAD_CACHE="$ROOT/download-cache" \
+    "$CLI" install "$VERSION" -c de8167e7440c \
+    -m android --cm --yes --accept-eula --timeout 60 >"$BASE/private-android-install.log" 2>&1 || {
       echo APK_OFFICIAL_ANDROID_TOOLCHAIN_INSTALL_FAILED; exit 12;
     }
   echo APK_OFFICIAL_UNITY_ANDROID_TOOLCHAIN_INSTALLED
