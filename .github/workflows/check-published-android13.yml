@@ -1,0 +1,117 @@
+name: Check published APK through Android 13 Downloads
+on:
+  push:
+    branches: [diagnostics/android13-installfix-download]
+    paths: ['.github/workflows/check-published-android13.yml']
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Inspect the exact published APK
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          apk="$RUNNER_TEMP/AarisGame-InstallFix.apk"
+          curl -fsSL --retry 3 'https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-installfix-48333808042-1/AarisGame-InstallFix.apk' -o "$apk"
+          echo "3b2be7faef8dd8efc54eda8ed12be63f7ab39ebb1437761586ecb58fa714655e  $apk" | sha256sum -c
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify --min-sdk-version 33 --max-sdk-version 33 --verbose "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/aapt" dump badging "$apk" | grep -E '^(package:|sdkVersion:|targetSdkVersion:|native-code:|launchable-activity:)'
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" | grep -E '^lib/[^/]+/lib(unity|main|il2cpp)\.so$'
+      - name: Boot an ARM-capable Android 13 system image
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME"
+          sudo chmod a+rw /dev/kvm
+          export JAVA_HOME="${JAVA_HOME_21_X64}"
+          export PATH="$JAVA_HOME/bin:$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$PATH"
+          sdkmanager --install 'emulator' 'platform-tools' >/dev/null
+          # Recent API 33 x86_64 image revisions can omit ARM translation.
+          # Use a Google-distributed Android 13 image from the earlier series.
+          image="$sdk/system-images/android-33/google_apis/x86_64"
+          for revision in 10 09 08 07 06 05 04 03 12; do
+            url="https://dl.google.com/android/repository/sys-img/google_apis/x86_64-33_r${revision}.zip"
+            if curl -fsIL --max-time 20 "$url" >/dev/null; then
+              echo "Downloading Google Android 13 image revision $revision"
+              curl -fsSL --retry 2 "$url" -o "$RUNNER_TEMP/image.zip"
+              mkdir -p "$image" "$RUNNER_TEMP/aaris-api33-image"
+              unzip -q "$RUNNER_TEMP/image.zip" -d "$RUNNER_TEMP/aaris-api33-image"
+              src="$(find "$RUNNER_TEMP/aaris-api33-image" -name system.img -printf '%h\n' -quit)"
+              test -n "$src"
+              cp -al "$src/." "$image/"
+              break
+            fi
+          done
+          if [ ! -s "$image/system.img" ]; then sdkmanager 'system-images;android-33;google_apis;x86_64' >/dev/null; fi
+          cat "$image/source.properties"
+          printf 'no\n' | avdmanager create avd -n AarisApi33 -k 'system-images;android-33;google_apis;x86_64' --force
+          nohup "$sdk/emulator/emulator" -avd AarisApi33 -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 2 -partition-size 6144 >"$RUNNER_TEMP/emulator.log" 2>&1 </dev/null &
+          if ! timeout 360 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 3; done'; then tail -n 35 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 33
+          adb shell getprop ro.build.fingerprint
+          adb shell getprop ro.product.cpu.abilist
+          adb shell getprop ro.dalvik.vm.native.bridge
+          adb shell wm dismiss-keyguard
+      - name: Install by opening the downloaded file
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          adb="$ANDROID_HOME/platform-tools/adb"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          "$adb" shell mkdir -p /sdcard/Download
+          "$adb" push "$RUNNER_TEMP/AarisGame-InstallFix.apk" '/sdcard/Download/AarisGame-InstallFix (1).apk'
+          "$adb" shell "sha256sum '/sdcard/Download/AarisGame-InstallFix (1).apk'" | grep -F 3b2be7faef8dd8efc54eda8ed12be63f7ab39ebb1437761586ecb58fa714655e
+          "$adb" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/AarisGame-InstallFix%20%281%29.apk'
+          documents="$("$adb" shell cmd package resolve-activity --brief -a android.intent.action.OPEN_DOCUMENT -t '*/*' | tr -d '\r' | tail -1 | cut -d/ -f1)"
+          "$adb" shell appops set "$documents" REQUEST_INSTALL_PACKAGES allow
+          "$adb" shell am start -a android.intent.action.VIEW -d 'content://com.android.externalstorage.documents/document/primary%3ADownload' -t vnd.android.document/directory -p "$documents"
+          "$adb" logcat -c
+          python3 - <<'PY'
+          import re, subprocess, time, xml.etree.ElementTree as ET
+          from pathlib import Path
+          def adb(*args):
+              return subprocess.run(["adb", *args], capture_output=True, text=True, timeout=25)
+          pkg = "com.aaris.game.installfix"
+          seen = None
+          deadline = time.monotonic() + 120
+          active = None
+          while time.monotonic() < deadline:
+              if "/base.apk" in adb("shell", "pm", "path", pkg).stdout:
+                  print("DOWNLOADS_UI_FRESH_INSTALL_PASSED", flush=True)
+                  break
+              dump = adb("shell", "uiautomator", "dump", "/sdcard/aaris-window.xml")
+              if dump.returncode: continue
+              try: nodes = list(ET.fromstring(adb("exec-out", "cat", "/sdcard/aaris-window.xml").stdout).iter("node"))
+              except ET.ParseError: continue
+              labels = [(n.get("text") or n.get("content-desc") or "").strip() for n in nodes]
+              state = [s for s in labels if s]
+              if state != seen:
+                  print("Installer screen", state[:30], flush=True)
+                  seen = state
+              if any("not installed" in s.lower() or "appears to be invalid" in s.lower() for s in labels):
+                  break
+              for test in [lambda s: s.casefold() in {"install", "continue"}, lambda s: s.startswith("AarisGame-InstallFix")]:
+                  target = next((n for n, s in zip(nodes, labels) if test(s) and n.get("enabled") == "true"), None)
+                  if target is not None:
+                      if active != state:
+                          x1, y1, x2, y2 = map(int, re.findall(r"\d+", target.get("bounds")))
+                          adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+                          active = state
+                      break
+              time.sleep(1)
+          else:
+              print("Downloads UI timed out", flush=True)
+          if "/base.apk" not in adb("shell", "pm", "path", pkg).stdout:
+              diag = adb("shell", "logcat", "-d", "-s", "PackageInstaller", "PackageManager", "PackageInstallerSession", "NativeLibraryHelper")
+              print(diag.stdout[-7000:])
+              print("PackageManager control install on the same emulator:", flush=True)
+              r = subprocess.run(["adb", "install", "--no-streaming", str(Path.cwd() / "AarisGame-InstallFix.apk")], timeout=180)
+              raise SystemExit(1)
+          PY
+          "$adb" shell dumpsys package com.aaris.game.installfix | grep -E 'versionCode=|primaryCpuAbi=' | head
