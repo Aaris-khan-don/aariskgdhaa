@@ -22,7 +22,6 @@ namespace Aaris.MapReview.Editor
     {
         private const string MainScene =
             "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity";
-        private const string ExpectedAppId = "com.aaris.game";
         private const string ExpectedVersion = AarisExplorerBuild.AndroidVersionName;
         private const int ExpectedVersionCode = AarisExplorerBuild.AndroidVersionCode;
         private const string DefaultOutput = "/tmp/aaris-codespaces/android-apk";
@@ -34,6 +33,8 @@ namespace Aaris.MapReview.Editor
             public string unityVersion;
             public string buildTarget = "Android";
             public string applicationId;
+            public string signingMode;
+            public string certificateSha256;
             public string applicationVersion;
             public int applicationVersionCode;
             public int targetSdk;
@@ -55,6 +56,10 @@ namespace Aaris.MapReview.Editor
             var evidence = new BuildEvidence { unityVersion = Application.unityVersion };
             try
             {
+                var identity = AarisExplorerBuild.ResolveAndroidBuildIdentity(true);
+                string expectedAppId = identity.ApplicationId;
+                evidence.signingMode = identity.Mode;
+                evidence.certificateSha256 = identity.CertificateSha256;
                 if (Application.unityVersion != "6000.3.26f1")
                     throw new InvalidOperationException("EDITOR_VERSION_MISMATCH");
                 if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
@@ -147,27 +152,25 @@ namespace Aaris.MapReview.Editor
                 }
                 Debug.Log("AARIS_TERRAIN_ANDROID_PREFLIGHT_FOUR_PAINTED_TILES_READY");
 
-                // This app has no signing key in the repository. The initial
-                // diagnostic installable APK uses Unity's debug signature only.
-                // Do not overwrite a production keystore or change product ID.
+                // The shell pins a private test signer before Unity starts.
+                // Isolated tests use a certificate-derived app ID; existing
+                // app builds require the explicitly expected existing signer.
                 EditorUserBuildSettings.buildAppBundle = false;
                 EditorUserBuildSettings.exportAsGoogleAndroidProject = false;
                 // Unity's imported PlayerSettings may retain stale values from a
                 // previous isolated Library import. Explicitly enforce the
                 // reviewed native Android identity before BuildPipeline.
                 // These settings apply to the isolated build snapshot.
-                PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android,
-                                                        "com.aaris.game");
+                AarisExplorerBuild.ConfigureAndroidIdentity(identity);
                 PlayerSettings.bundleVersion = ExpectedVersion;
                 PlayerSettings.Android.bundleVersionCode = ExpectedVersionCode;
                 PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
                 PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevel33;
                 if (PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android) !=
-                        "com.aaris.game" ||
+                        expectedAppId ||
                     PlayerSettings.Android.bundleVersionCode != ExpectedVersionCode ||
                     PlayerSettings.Android.targetSdkVersion != AndroidSdkVersions.AndroidApiLevel33)
                     throw new InvalidOperationException("ANDROID_RELEASE_SETTINGS_NOT_APPLIED");
-                PlayerSettings.Android.useCustomKeystore = false;
                 PlayerSettings.Android.targetArchitectures = AarisExplorerBuild.AndroidArchitectures;
                 PlayerSettings.Android.buildApkPerCpuArchitecture = false;
                 PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android,
@@ -181,7 +184,7 @@ namespace Aaris.MapReview.Editor
                 // AarisExplorerBuild implements IPreprocessBuildWithReport; its
                 // Configure() previously overwrote the game manifest with the
                 // legacy v6 map explorer ID during BuildPipeline.BuildPlayer.
-                if (evidence.applicationId != ExpectedAppId ||
+                if (evidence.applicationId != expectedAppId ||
                     PlayerSettings.bundleVersion != ExpectedVersion ||
                     PlayerSettings.Android.bundleVersionCode != ExpectedVersionCode ||
                     PlayerSettings.Android.targetSdkVersion != AndroidSdkVersions.AndroidApiLevel33)
@@ -189,6 +192,7 @@ namespace Aaris.MapReview.Editor
 
 
                 Debug.Log("AARIS_ANDROID_NATIVE_SCENE_PREFLIGHT_READY");
+                AarisExplorerBuild.AssertAndroidBuildIdentity(identity);
                 var request = new BuildPlayerOptions {
                     scenes = enabled,
                     locationPathName = apkPath,
@@ -209,11 +213,12 @@ namespace Aaris.MapReview.Editor
                 evidence.applicationVersion = PlayerSettings.bundleVersion;
                 evidence.applicationVersionCode = PlayerSettings.Android.bundleVersionCode;
                 evidence.targetSdk = (int)PlayerSettings.Android.targetSdkVersion;
-                if (evidence.applicationId != ExpectedAppId ||
+                if (evidence.applicationId != expectedAppId ||
                     evidence.applicationVersion != ExpectedVersion ||
                     evidence.applicationVersionCode != ExpectedVersionCode ||
                     PlayerSettings.Android.targetSdkVersion != AndroidSdkVersions.AndroidApiLevel33)
                     throw new InvalidOperationException("ANDROID_GAME_IDENTITY_POSTBUILD_MISMATCH");
+                AarisExplorerBuild.AssertAndroidBuildIdentity(identity);
                 if (PlayerSettings.Android.targetArchitectures != AarisExplorerBuild.AndroidArchitectures ||
                     PlayerSettings.Android.buildApkPerCpuArchitecture)
                     throw new InvalidOperationException("ANDROID_UNIVERSAL_APK_SETTINGS_CHANGED");
@@ -268,3 +273,4 @@ namespace Aaris.MapReview.Editor
     }
 #endif
 }
+

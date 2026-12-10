@@ -15,6 +15,17 @@ on:
         description: Exact existing Codespace name approved for this repository
         type: string
         required: true
+      signing_mode:
+        description: Existing app signer, or a separate certificate-bound test app
+        type: choice
+        options: [existing, isolated-test]
+        default: existing
+        required: true
+      expected_signer_sha256:
+        description: Public certificate SHA-256 (required for existing app; no private key)
+        type: string
+        default: ''
+        required: false
 permissions:
   contents: read
 jobs:
@@ -28,6 +39,7 @@ jobs:
         github.event.sender.id == 362433507 &&
         github.event.issue.user.id == 362433507 &&
         (github.event.issue.title == 'AARIS APK BUILD' ||
+         github.event.issue.title == 'AARIS APK TEST BUILD' ||
          github.event.issue.title == 'AARIS APK PREFLIGHT')))
     runs-on: ubuntu-latest
     timeout-minutes: 355
@@ -39,6 +51,9 @@ jobs:
       issues: write
     env:
       OPERATION: ${{ inputs.operation || (github.event.issue.title == 'AARIS APK PREFLIGHT' && 'preflight' || 'build') }}
+      SIGNING_MODE: ${{ inputs.signing_mode || (github.event.issue.title == 'AARIS APK TEST BUILD' && 'isolated-test' || 'existing') }}
+      REQUESTED_SIGNER: ${{ inputs.expected_signer_sha256 }}
+      EXISTING_SIGNER: ${{ vars.AARIS_ANDROID_EXPECTED_SIGNER_SHA256 }}
       SOURCE_SHA: ${{ github.sha }}
       BUILD_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
       BUILD_ROOT: /tmp/aaris-codespaces/android-apk/run-${{ github.run_id }}-${{ github.run_attempt }}
@@ -58,7 +73,19 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           bash -n Tools/Codespaces/android_apk.sh
+          bash -n Tools/Codespaces/android_apk_install_smoke.sh
+          python3 Tools/Codespaces/test_android_signing.py
           python3 Tools/Validation/test_android_native_chunk_build_manifest.py
+          case "$SIGNING_MODE" in existing|isolated-test) ;; *) exit 28 ;; esac
+          expected="$REQUESTED_SIGNER"
+          if test "$SIGNING_MODE" = existing && test -z "$expected"; then expected="$EXISTING_SIGNER"; fi
+          if test -n "$expected" && ! [[ "$expected" =~ ^[a-f0-9]{64}$ ]]; then
+            echo APK_SIGNING_EXPECTED_CERT_INVALID; exit 28
+          fi
+          if test "$OPERATION" = build && test "$SIGNING_MODE" = existing && test -z "$expected"; then
+            echo APK_SIGNING_EXPECTED_CERT_REQUIRED; exit 28
+          fi
+          printf 'EXPECTED_SIGNER=%s\n' "$expected" >>"$GITHUB_ENV"
           mkdir -p apk-evidence
           # Use the same identity checks as the owner-only power controller.
           PYTHONPATH=Tools/Codespaces python3 - <<'PY'
@@ -123,7 +150,7 @@ jobs:
           timeout 16900 gh codespace ssh -c "$CODESPACE" -- \
             -o ConnectTimeout=30 -o ConnectionAttempts=3 \
             -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
-            "env AARIS_EXPECTED_BUILD_SHA=$SOURCE_SHA AARIS_APK_RUN=$BUILD_RUN bash -s -- build" \
+            "env AARIS_EXPECTED_BUILD_SHA=$SOURCE_SHA AARIS_APK_RUN=$BUILD_RUN AARIS_APK_SIGNING_MODE=$SIGNING_MODE AARIS_APK_EXPECTED_SIGNER_SHA256=$EXPECTED_SIGNER bash -s -- build" \
             < Tools/Codespaces/android_apk.sh \
             2> "$RUNNER_TEMP/private-build-ssh.log" | tee apk-evidence/build-status.txt
           grep -qxF APK_SOURCE_LFS_SHA256_VERIFIED apk-evidence/build-status.txt
@@ -150,10 +177,76 @@ jobs:
           timeout 60 gh codespace ssh -c "$CODESPACE" -- \
             "cat $BUILD_ROOT/apk-sha256.txt" > dist/AarisGame.sha256 \
             2>"$RUNNER_TEMP/private-hash-ssh.log"
+          timeout 60 gh codespace ssh -c "$CODESPACE" -- \
+            "cat $BUILD_ROOT/apk-identity.json" > dist/AarisGame.identity.json \
+            2>"$RUNNER_TEMP/private-identity-ssh.log"
+          PYTHONPATH=Tools/Codespaces python3 - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          from android_signing import application_id
+          r=json.loads(Path('dist/AarisGame.identity.json').read_text())
+          assert set(r)=={'schema','mode','application_id','product_name','certificate_sha256',
+                          'source_sha','version_code','physical_device_tested'}
+          assert r['schema']==1 and r['source_sha']==os.environ['SOURCE_SHA']
+          assert r['mode']==os.environ['SIGNING_MODE']
+          assert re.fullmatch('[a-f0-9]{64}',r['certificate_sha256'])
+          assert r['application_id']==application_id(r['mode'],r['certificate_sha256'])
+          assert r['product_name']==('Aaris Game' if r['mode']=='existing' else 'Aaris Test')
+          assert type(r['version_code']) is int and 0<r['version_code']<=2100000000
+          assert r['physical_device_tested'] is False
+          if os.environ['EXPECTED_SIGNER']:
+              assert r['certificate_sha256']==os.environ['EXPECTED_SIGNER']
+          with open(os.environ['GITHUB_ENV'],'a') as output:
+              output.write('APK_APPLICATION_ID='+r['application_id']+'\n')
+              output.write('APK_CERTIFICATE_SHA256='+r['certificate_sha256']+'\n')
+          PY
           cd dist
           grep -qxE '[a-f0-9]{64}  AarisGame\.apk' AarisGame.sha256
           sha256sum -c AarisGame.sha256
           echo APK_RELEASE_BYTES_VERIFIED
+      - name: Install and reinstall the exact APK on Android Package Manager
+        if: env.OPERATION == 'build'
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          bash Tools/Codespaces/android_apk_install_smoke.sh \
+            dist/AarisGame.apk "$APK_APPLICATION_ID" "$APK_CERTIFICATE_SHA256" \
+            | tee "$RUNNER_TEMP/apk-install-status.txt"
+          grep -qxF AARIS_APK_INSTALL_SMOKE_FRESH_PASSED "$RUNNER_TEMP/apk-install-status.txt"
+          grep -qxF AARIS_APK_INSTALL_SMOKE_REINSTALL_PASSED "$RUNNER_TEMP/apk-install-status.txt"
+          grep -qxF AARIS_APK_INSTALL_SMOKE_INSTALLED_BYTES_VERIFIED "$RUNNER_TEMP/apk-install-status.txt"
+          if test "$SIGNING_MODE" = isolated-test; then
+            grep -qxF AARIS_APK_INSTALL_SMOKE_LEGACY_COEXISTENCE_PASSED "$RUNNER_TEMP/apk-install-status.txt"
+          fi
+          grep -qxF AARIS_APK_INSTALL_SMOKE_PASSED "$RUNNER_TEMP/apk-install-status.txt"
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          status=(Path(os.environ['RUNNER_TEMP'])/'apk-install-status.txt').read_text().splitlines()
+          reports=[line.removeprefix('AARIS_APK_INSTALL_SMOKE_REPORT ') for line in status
+                   if line.startswith('AARIS_APK_INSTALL_SMOKE_REPORT ')]
+          assert len(reports)==1
+          report=json.loads(reports[0])
+          identity=json.loads(Path('dist/AarisGame.identity.json').read_text())
+          apk=Path('dist/AarisGame.apk')
+          digest=hashlib.sha256()
+          with apk.open('rb') as stream:
+              for block in iter(lambda:stream.read(1024*1024),b''): digest.update(block)
+          assert report['schema']==1 and report['status']=='passed'
+          assert report['package']==identity['application_id']
+          assert report['certificate_sha256']==identity['certificate_sha256']
+          assert report['version_code']==identity['version_code']
+          assert report['apk_sha256']==digest.hexdigest() and report['apk_bytes']==apk.stat().st_size
+          assert report['api']==33 and report['primary_abi']=='arm64-v8a'
+          for field in ('fresh_install','same_apk_reinstall','installed_bytes_match','unity_launcher_resolved'):
+              assert report[field] is True
+          assert report['physical_device_tested'] is False and report['game_runtime_tested'] is False
+          assert report['legacy_coexistence']==(['com.aaris.game','com.aaris.game.installfix']
+                                               if identity['mode']=='isolated-test' else [])
+          Path('dist/AarisGame.install-report.json').write_text(json.dumps(report,sort_keys=True)+'\n')
+          PY
       - name: Publish the verified APK and checksum
         if: env.OPERATION == 'build'
         env:
@@ -161,13 +254,30 @@ jobs:
         run: |
           set -euo pipefail
           TAG="apk-test-$BUILD_RUN"
-          cat > apk-evidence/release-notes.md <<EOF
-          Aaris Android test APK for ARM64 and ARMv7, signed with the Codespace test key.
-          Unity source commit: $SOURCE_SHA
-          Download AarisGame.apk and its SHA-256 file from Assets.
-          The package passed signature, manifest, ZIP and ABI checks. Installation on a physical phone is a separate check.
-          EOF
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path('dist/AarisGame.identity.json').read_text())
+          notes=[
+              'Aaris Android test APK for ARM64 and ARMv7.',
+              'Unity source commit: '+r['source_sha'],
+              'Android application ID: '+r['application_id'],
+              'Version code: '+str(r['version_code']),
+              'Signing certificate SHA-256: '+r['certificate_sha256'],
+          ]
+          if r['mode']=='isolated-test':
+              notes += ['Aaris Test installs as a separate app with separate data. It does not replace or migrate previous Aaris games.',
+                        'Also passed side-by-side installation with the hash-pinned previous Aaris Game and Aaris Game (Install Fix) releases.',
+                        'The test key is retained privately on the selected Codespace. Reusing this app ID on another host requires that same private key.']
+          else:
+              notes += ['Uses the explicitly pinned existing signer. Updating a previously installed game requires its signing identity to match.']
+          notes += ['Passed APK signatures, manifest, ZIP, ABI, checksum, Android API 33 fresh install and same-package reinstall checks.',
+                    'Installation and gameplay on a physical phone remain separate checks.',
+                    'Download AarisGame.apk and AarisGame.sha256 from Assets.']
+          Path('apk-evidence/release-notes.md').write_text('\n\n'.join(notes)+'\n')
+          PY
           gh release create "$TAG" dist/AarisGame.apk dist/AarisGame.sha256 \
+            dist/AarisGame.identity.json dist/AarisGame.install-report.json \
             -R "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
             --title "Aaris Android APK (${SOURCE_SHA:0:7})" \
             --notes-file apk-evidence/release-notes.md --prerelease --draft
@@ -180,7 +290,9 @@ jobs:
               .target_commitish == $sha and
               any(.assets[]; .name == "AarisGame.apk" and .state == "uploaded" and
                 .size == $size and .digest == $digest) and
-              any(.assets[]; .name == "AarisGame.sha256" and .state == "uploaded")
+              any(.assets[]; .name == "AarisGame.sha256" and .state == "uploaded") and
+              any(.assets[]; .name == "AarisGame.identity.json" and .state == "uploaded") and
+              any(.assets[]; .name == "AarisGame.install-report.json" and .state == "uploaded")
             ' "$RUNNER_TEMP/release.json" >/dev/null
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url,isDraft \
@@ -208,3 +320,4 @@ jobs:
             gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/apk-result.md"
             gh issue close "$ISSUE" -R "$GITHUB_REPOSITORY"
           fi
+

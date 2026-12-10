@@ -4,6 +4,12 @@ set -Eeuo pipefail
 umask 077
 MODE="${1:-preflight}"
 case "$MODE" in preflight|setup|build) ;; *) echo APK_UNSUPPORTED_MODE; exit 2 ;; esac
+SIGNING_MODE="${AARIS_APK_SIGNING_MODE:-existing}"
+case "$SIGNING_MODE" in existing|isolated-test) ;; *) echo APK_SIGNING_MODE_INVALID; exit 28 ;; esac
+EXPECTED_SIGNER="${AARIS_APK_EXPECTED_SIGNER_SHA256:-}"
+if test -n "$EXPECTED_SIGNER" && ! [[ "$EXPECTED_SIGNER" =~ ^[a-f0-9]{64}$ ]]; then
+  echo APK_SIGNING_EXPECTED_CERT_INVALID; exit 28
+fi
 SOURCE=/workspaces/Unity-Game-Aris
 CANONICAL=https://github.com/sundamunda299-rok/Unity-Game-Aris.git
 ROOT=/tmp/aaris-codespaces/android-apk
@@ -118,6 +124,35 @@ fi
 test "$(git -C "$SOURCE" rev-parse HEAD)" = "$SHA" || exit 22
 echo APK_CODESPACE_MAIN_SYNCED
 
+# Resolve the signer before creating/importing a build snapshot. Existing app
+# identity never authorizes a replacement key. Isolated tests get their own
+# certificate-derived app ID and retain one private signer in the actual Git dir.
+if ! python3 "$SOURCE/Tools/Codespaces/android_signing.py" --project "$SOURCE" \
+    --mode "$SIGNING_MODE" --expected-cert "$EXPECTED_SIGNER" \
+    --keytool "$JAVA_HOME/bin/keytool" >"$BASE/private-signing-identity.json" \
+    2>"$BASE/private-signing-error.log"; then
+  grep -m1 -E '^APK_SIGNING_[A-Z_]+$' "$BASE/private-signing-error.log" || echo APK_SIGNING_PREPARATION_FAILED
+  exit 28
+fi
+signing_fields="$(python3 - "$BASE/private-signing-identity.json" <<'PYSIGN'
+import json,sys
+r=json.load(open(sys.argv[1]))
+for key in ("mode","certificate_sha256","application_id","product_name","keystore"):
+    value=r[key]
+    assert isinstance(value,str) and value and "\n" not in value and "\r" not in value
+    print(value)
+PYSIGN
+)"
+mapfile -t signing <<<"$signing_fields"
+test "${#signing[@]}" = 5 || { echo APK_SIGNING_IDENTITY_INVALID; exit 28; }
+export AARIS_APK_SIGNING_MODE="${signing[0]}"
+export AARIS_APK_EXPECTED_SIGNER_SHA256="${signing[1]}"
+export AARIS_APK_APPLICATION_ID="${signing[2]}"
+export AARIS_APK_PRODUCT_NAME="${signing[3]}"
+export AARIS_APK_KEYSTORE_PATH="${signing[4]}"
+expected_cert="$AARIS_APK_EXPECTED_SIGNER_SHA256"
+echo APK_TEST_SIGNING_CERTIFICATE_PINNED
+
 PROJECT="$BASE/source"
 test ! -e "$PROJECT" && test ! -L "$PROJECT" && test ! -e "$BASE/Build/AarisGame.apk" || {
   echo APK_BUILD_DIRECTORY_ALREADY_USED; exit 23;
@@ -168,33 +203,6 @@ test -s "$sdk/platforms/android-33/android.jar" && test -s "$sdk/platforms/andro
 }
 EXPECTED_VERSION_CODE="$(awk '$1 == "AndroidBundleVersionCode:" {print $2}' ProjectSettings/ProjectSettings.asset)"
 [[ "$EXPECTED_VERSION_CODE" =~ ^[1-9][0-9]*$ ]] || { echo APK_SOURCE_VERSION_CODE_INVALID; exit 27; }
-
-signing_dir="$owner_dir/.android"
-test ! -L "$signing_dir" || { echo APK_SIGNING_DIRECTORY_REDIRECTED; exit 28; }
-mkdir -p "$signing_dir"
-keystore="$signing_dir/debug.keystore"
-if test ! -e "$keystore" && test ! -L "$keystore"; then
-  key_stage="$(mktemp -d "$signing_dir/.aaris-key.XXXXXXXX")"
-  if ! keytool -genkeypair -keystore "$key_stage/debug.keystore" -storetype JKS \
-      -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
-      -validity 10000 -dname 'CN=Android Debug,O=Android,C=US' \
-      >"$BASE/private-signing-setup.log" 2>&1; then
-    rm -f "$key_stage/debug.keystore"
-    rmdir "$key_stage"
-    echo APK_TEST_SIGNING_KEY_CREATION_FAILED
-    exit 28
-  fi
-  ln "$key_stage/debug.keystore" "$keystore" || test -s "$keystore"
-  rm -f "$key_stage/debug.keystore"
-  rmdir "$key_stage"
-  echo APK_LOCAL_TEST_SIGNING_KEY_PREPARED
-fi
-test -s "$keystore" && test ! -L "$keystore" || exit 28
-expected_cert="$(keytool -exportcert -alias androiddebugkey -keystore "$keystore" -storepass android \
-  2>"$BASE/private-signing-read.log" | sha256sum | cut -d' ' -f1)" || {
-    echo APK_EXISTING_TEST_SIGNING_KEY_UNUSABLE; exit 28;
-  }
-echo APK_TEST_SIGNING_CERTIFICATE_READY
 
 export GRADLE_USER_HOME="$ROOT/GradleUserHome"
 mkdir -p "$BASE/UnityTemp" "$BASE/Build" "$GRADLE_USER_HOME"
@@ -307,7 +315,7 @@ PYREPORT
   exit 30
 fi
 python3 - "$BASE" <<'PY'
-import json,pathlib,sys,hashlib,zipfile,re
+import json,pathlib,sys,hashlib,zipfile,re,os
 root=pathlib.Path(sys.argv[1])
 p=root/"Build/AarisGame.apk"
 j=root/"build-report.json"
@@ -323,6 +331,9 @@ try:
     ]
     assert all(pathlib.Path(path).is_file() for path in included)
     assert d["buildTarget"]=="Android" and d["sceneCount"]==len(included)
+    assert d["applicationId"]==os.environ["AARIS_APK_APPLICATION_ID"]
+    assert d["signingMode"]==os.environ["AARIS_APK_SIGNING_MODE"]
+    assert d["certificateSha256"]==os.environ["AARIS_APK_EXPECTED_SIGNER_SHA256"]
     assert p.is_file() and 100000<p.stat().st_size<2_000_000_000
     with zipfile.ZipFile(p) as z:
         names=set(z.namelist())
@@ -378,15 +389,27 @@ grep -qxF apk_min_sdk=26 "$CHECK"
 grep -qxF apk_target_sdk=33 "$CHECK" || {
   echo APK_ANDROID_API_TARGET_UNEXPECTED; exit 37;
 }
-# New standalone Aaris Game package must not conflict with mapexplorer.
+# Compare the built package to the exact selected identity, never a loose prefix.
 AAPT="$ANDROID/SDK/build-tools/36.0.0/aapt"
 if ! test -x "$AAPT"; then echo APK_AAPT_MISSING; exit 38; fi
 timeout 120 "$AAPT" dump badging "$BASE/Build/AarisGame.apk" \
   > "$BASE/private-package-id-report.log" 2>&1 || exit 39
-grep -Eq "^package: name='com[.]aaris[.]game' versionCode='$EXPECTED_VERSION_CODE'([[:space:]]|$)" \
-  "$BASE/private-package-id-report.log" || {
-    echo APK_PACKAGE_ID_OR_VERSION_INVALID; exit 40;
-  }
+python3 - "$BASE" "$EXPECTED_VERSION_CODE" "$SHA" <<'PYIDENTITY'
+import json,os,re,sys
+from pathlib import Path
+root=Path(sys.argv[1])
+text=(root/"private-package-id-report.log").read_text()
+package=re.search(r"^package: name='([^']+)' versionCode='([0-9]+)'",text,re.M)
+label=re.search(r"^application-label:'([^']+)'$",text,re.M)
+if not package or package.groups()!=(os.environ["AARIS_APK_APPLICATION_ID"],sys.argv[2]):
+    raise SystemExit("APK_PACKAGE_ID_OR_VERSION_INVALID")
+if not label or label[1]!=os.environ["AARIS_APK_PRODUCT_NAME"]:
+    raise SystemExit("APK_PRODUCT_NAME_INVALID")
+r=json.loads((root/"private-signing-identity.json").read_text())
+public={key:r[key] for key in ("schema","mode","application_id","product_name","certificate_sha256")}
+public.update(source_sha=sys.argv[3],version_code=int(sys.argv[2]),physical_device_tested=False)
+(root/"apk-identity.json").write_text(json.dumps(public,sort_keys=True)+"\n")
+PYIDENTITY
 timeout 120 "$AAPT" dump xmltree "$BASE/Build/AarisGame.apk" AndroidManifest.xml \
   >"$BASE/private-manifest-tree.log" 2>&1 || { echo APK_MERGED_MANIFEST_UNREADABLE; exit 41; }
 if grep -Eq 'A: android:(testOnly|isSplitRequired)\([^)]*\)=\(type 0x12\)0x[fF]+' \
@@ -398,3 +421,4 @@ fi
 echo APK_INSTALLABILITY_SIGNATURE_MANIFEST_API33_VERIFIED
 echo "apk_commit=$SHA"
 echo APK_UPLOAD_READY
+

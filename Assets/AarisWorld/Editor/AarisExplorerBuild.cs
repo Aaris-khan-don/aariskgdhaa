@@ -20,16 +20,89 @@ namespace Aaris.MapReview.Editor
 
         public int callbackOrder => 0;
 
+        internal sealed class AndroidBuildIdentity
+        {
+            internal string Mode;
+            internal string ApplicationId;
+            internal string ProductName;
+            internal string CertificateSha256;
+            internal string KeystorePath;
+        }
+
+        internal static AndroidBuildIdentity ResolveAndroidBuildIdentity(bool requireSigning = false)
+        {
+            string mode = Environment.GetEnvironmentVariable("AARIS_APK_SIGNING_MODE");
+            if (String.IsNullOrEmpty(mode)) mode = "existing";
+            if (mode != "existing" && mode != "isolated-test")
+                throw new BuildFailedException("ANDROID_SIGNING_MODE_INVALID");
+            string certificate = Environment.GetEnvironmentVariable("AARIS_APK_EXPECTED_SIGNER_SHA256");
+            bool hasCertificate = !String.IsNullOrEmpty(certificate);
+            if ((hasCertificate && (certificate.Length != 64 ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(certificate, "^[0-9a-f]{64}$"))) ||
+                ((!hasCertificate) && (requireSigning || mode == "isolated-test")))
+                throw new BuildFailedException("ANDROID_SIGNING_CERTIFICATE_REQUIRED");
+            string applicationId = mode == "existing" ? "com.aaris.game" :
+                "com.aaris.game.test.k" + certificate;
+            string productName = mode == "existing" ? "Aaris Game" : "Aaris Test";
+            string requestedId = Environment.GetEnvironmentVariable("AARIS_APK_APPLICATION_ID");
+            string requestedName = Environment.GetEnvironmentVariable("AARIS_APK_PRODUCT_NAME");
+            if ((requireSigning || !String.IsNullOrEmpty(requestedId)) && requestedId != applicationId ||
+                (requireSigning || !String.IsNullOrEmpty(requestedName)) && requestedName != productName)
+                throw new BuildFailedException("ANDROID_SIGNING_IDENTITY_MISMATCH");
+            string keystore = Environment.GetEnvironmentVariable("AARIS_APK_KEYSTORE_PATH");
+            if (requireSigning || !String.IsNullOrEmpty(keystore))
+            {
+                if (String.IsNullOrEmpty(keystore) || !Path.IsPathRooted(keystore) ||
+                    Path.GetFullPath(keystore) != keystore || keystore.IndexOfAny(new[] {'\r', '\n'}) >= 0 ||
+                    !File.Exists(keystore) || (File.GetAttributes(keystore) & FileAttributes.ReparsePoint) != 0)
+                    throw new BuildFailedException("ANDROID_PINNED_KEYSTORE_REQUIRED");
+            }
+            return new AndroidBuildIdentity {
+                Mode = mode, ApplicationId = applicationId, ProductName = productName,
+                CertificateSha256 = certificate, KeystorePath = keystore
+            };
+        }
+
+        internal static void ConfigureAndroidIdentity(AndroidBuildIdentity identity)
+        {
+            PlayerSettings.productName = identity.ProductName;
+            PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, identity.ApplicationId);
+            if (!String.IsNullOrEmpty(identity.KeystorePath))
+            {
+                // Test keys use the Android test password. The private key stays
+                // outside source; the shell verifies its pinned certificate.
+                PlayerSettings.Android.useCustomKeystore = true;
+                PlayerSettings.Android.keystoreName = identity.KeystorePath;
+                PlayerSettings.Android.keystorePass = "android";
+                PlayerSettings.Android.keyaliasName = "androiddebugkey";
+                PlayerSettings.Android.keyaliasPass = "android";
+            }
+        }
+
+        internal static void AssertAndroidBuildIdentity(AndroidBuildIdentity identity)
+        {
+            if (PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android) != identity.ApplicationId ||
+                PlayerSettings.productName != identity.ProductName ||
+                !PlayerSettings.Android.useCustomKeystore ||
+                PlayerSettings.Android.keystoreName != identity.KeystorePath ||
+                PlayerSettings.Android.keyaliasName != "androiddebugkey")
+                throw new BuildFailedException("ANDROID_PINNED_SIGNING_SETTINGS_CHANGED");
+        }
+
         public void OnPreprocessBuild(BuildReport report)
         {
             if (buildSceneValidated) return;
+            if (report.summary.platform == BuildTarget.Android) ResolveAndroidBuildIdentity(true);
             Configure();
             ValidateSavedScene();
         }
 
         internal static BuildReport BuildValidatedPlayer(BuildPlayerOptions options)
         {
+            AndroidBuildIdentity identity = options.target == BuildTarget.Android ?
+                ResolveAndroidBuildIdentity(true) : null;
             Configure();
+            if (identity != null) AssertAndroidBuildIdentity(identity);
             ValidateSavedScene();
             // An Android build without the registered additive scenes silently
             // renders only their persistent far-LOD proxies on the phone.
@@ -42,7 +115,9 @@ namespace Aaris.MapReview.Editor
             buildSceneValidated = true;
             try
             {
-                return BuildPipeline.BuildPlayer(options);
+                BuildReport report = BuildPipeline.BuildPlayer(options);
+                if (identity != null) AssertAndroidBuildIdentity(identity);
+                return report;
             }
             finally
             {
@@ -65,7 +140,7 @@ namespace Aaris.MapReview.Editor
         public static void Configure()
         {
             PlayerSettings.companyName = "Aaris";
-            PlayerSettings.productName = "Aaris Game";
+            ConfigureAndroidIdentity(ResolveAndroidBuildIdentity());
             PlayerSettings.bundleVersion = AndroidVersionName;
             PlayerSettings.Android.bundleVersionCode = AndroidVersionCode;
             PlayerSettings.colorSpace = ColorSpace.Linear;
@@ -74,7 +149,6 @@ namespace Aaris.MapReview.Editor
             PlayerSettings.allowedAutorotateToLandscapeRight = true;
             PlayerSettings.allowedAutorotateToPortrait = false;
             PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
-            PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android, "com.aaris.game");
             // A single sideloadable APK supports both Android ARM userlands.
             PlayerSettings.Android.targetArchitectures = AndroidArchitectures;
             PlayerSettings.Android.buildApkPerCpuArchitecture = false;
@@ -238,3 +312,4 @@ namespace Aaris.MapReview.Editor
         }
     }
 }
+
