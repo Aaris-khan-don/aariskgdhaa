@@ -20,7 +20,49 @@ if test -n "${AARIS_APK_RUN:-}"; then
   BASE="$ROOT/run-$AARIS_APK_RUN"
 fi
 export AARIS_APK_BASE="$BASE"
-mkdir -p "$BASE"
+# A default ACL can override umask for mkdir and shell redirections. Establish
+# owner-only task directories before any private log is opened. Keep /tmp,
+# inherited default ACLs and existing file contents/modes unchanged.
+python3 - "$BASE" <<'PYPRIVATE'
+import os,re,stat,sys
+descriptors=[]
+try:
+    target=sys.argv[1]
+    if not re.fullmatch(r'/tmp/aaris-codespaces/android-apk(?:/run-[0-9]+-[0-9]+)?',target):
+        raise ValueError('invalid task path')
+    flags=os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent=os.open('/tmp',flags)
+    descriptors.append(parent)
+    anchor=os.fstat(parent)
+    if anchor.st_uid != 0 or not anchor.st_mode & stat.S_ISVTX:
+        raise ValueError('untrusted temporary directory')
+    for name in target.removeprefix('/tmp/').split('/'):
+        try:
+            os.mkdir(name,mode=0o700,dir_fd=parent)
+        except FileExistsError:
+            pass
+        child=os.open(name,flags,dir_fd=parent)
+        descriptors.append(child)
+        before=os.fstat(child)
+        entry=os.stat(name,dir_fd=parent,follow_symlinks=False)
+        if (before.st_uid != os.geteuid() or
+            (before.st_dev,before.st_ino) != (entry.st_dev,entry.st_ino)):
+            raise ValueError('task directory ownership changed')
+        os.fchmod(child,0o700)
+        after=os.fstat(child)
+        entry=os.stat(name,dir_fd=parent,follow_symlinks=False)
+        if (stat.S_IMODE(after.st_mode) != 0o700 or
+            (after.st_dev,after.st_ino) != (entry.st_dev,entry.st_ino)):
+            raise ValueError('task directory not private')
+        parent=child
+except (OSError,ValueError):
+    print('APK_PRIVATE_BUILD_DIRECTORY_UNSAFE',file=sys.stderr)
+    raise SystemExit(16)
+finally:
+    for descriptor in reversed(descriptors):
+        os.close(descriptor)
+print('APK_PRIVATE_BUILD_DIRECTORY_READY')
+PYPRIVATE
 owner_dir="$(getent passwd "$(id -u)" | cut -d: -f6)"
 git_dir="$(git -C "$SOURCE" rev-parse --absolute-git-dir 2>"$BASE/private-git.log")" || {
   echo APK_SOURCE_WORKSPACE_NOT_FOUND; exit 10;
@@ -427,4 +469,5 @@ fi
 echo APK_INSTALLABILITY_SIGNATURE_MANIFEST_API33_VERIFIED
 echo "apk_commit=$SHA"
 echo APK_UPLOAD_READY
+
 
