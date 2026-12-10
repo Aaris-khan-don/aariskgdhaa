@@ -5,6 +5,13 @@ Keep the native Unity version, Android modules, project revision, Git LFS,
 disk, scene and package checks in that script. A successful Unity build alone
 does not establish Android installation or update compatibility.
 
+Before opening private build logs, the script verifies and explicitly sets
+its owned task directories to mode `0700`, without following symbolic links.
+This is necessary on hosts whose inherited default ACL overrides `umask`.
+The enclosing directories restrict log access even when a newly created file
+inherits a broader mode. The script does not change `/tmp`, remove default
+ACLs, or recursively change existing files or their permissions.
+
 Android toolchain setup places both the Editor and its installer download cache
 on the `/tmp` build filesystem. It scopes Unity CLI 1.3.0's
 `UNITY_DOWNLOAD_CACHE` to the installer invocation, preserving prior downloads
@@ -100,3 +107,4 @@ The release includes an APK checksum, public identity JSON and sanitized
 installation report. These report emulator installation separately from
 physical-phone installation and game runtime, which remain untested until
 actually exercised. Preserve the private signer; never attach it to a release.
+
