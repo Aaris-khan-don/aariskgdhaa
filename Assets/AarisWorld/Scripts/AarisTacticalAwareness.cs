@@ -47,6 +47,10 @@ namespace Aaris.MapReview
         private Text zoneMarkerLabel, airdropMarkerLabel;
         private Text headingLabel, headshotLabel, eliminationLabel, eliminationCount;
         private RectTransform eliminationBadge;
+        private Image eliminationIcon;
+        private CanvasGroup eliminationGroup;
+        private Sprite eliminationSymbol, headshotSymbol;
+        private float eliminationStartedAt;
         private AarisTacticalArcGraphic zoneDamage, zoneBoundaryDamage;
         private Vector3 zonePosition, airdropPosition, zoneDamageCenter;
         private bool hasZone, hasAirdrop, hasSafeArea;
@@ -147,7 +151,8 @@ namespace Aaris.MapReview
             if (!headshot || instance == null || owner != instance.gameObject ||
                 !instance.isActiveAndEnabled) return;
             instance.headshotUntil = Time.time + .65f;
-            instance.nextHudAt = 0f;
+            if (instance.eliminationUntil <= Time.time)
+                SetActive(instance.headshotLabel.gameObject, true);
         }
 
         // Called by the authoritative director after actual zero HP, never
@@ -157,6 +162,7 @@ namespace Aaris.MapReview
             AarisTacticalAwareness hud = instance;
             if (hud == null || !hud.isActiveAndEnabled || victim == null || Time.timeScale <= 0f ||
                 (hud.matchEnd != null && hud.matchEnd.IsFinished)) return false;
+            AarisMobileStreamingFrameGate.MarkActivity(AarisMobileStreamingFrameGate.FrameActivity.Kill);
             bool localKill = killer != null &&
                 (killer == hud.gameObject || killer.transform.IsChildOf(hud.transform));
             int row = hud.feedCursor++ % hud.feedRows.Length;
@@ -171,11 +177,18 @@ namespace Aaris.MapReview
             {
                 hud.playerEliminations = Mathf.Min(100, hud.playerEliminations + 1);
                 hud.eliminationLabel.text = headshot ? "HEADSHOT" : "ELIMINATED";
+                Color accent = headshot ? new Color(1f, .08f, .065f) : new Color(1f, .86f, .38f);
+                hud.eliminationLabel.color = hud.eliminationIcon.color = accent;
+                hud.eliminationIcon.sprite = headshot ? hud.headshotSymbol : hud.eliminationSymbol;
                 hud.eliminationCount.text = EliminationCounts[hud.playerEliminations];
+                hud.eliminationStartedAt = Time.time;
                 hud.eliminationUntil = Time.time + 1.65f;
+                hud.eliminationGroup.alpha = 1f;
+                hud.eliminationBadge.localScale = Vector3.one * .86f;
+                SetActive(hud.headshotLabel.gameObject, false);
+                SetActive(hud.eliminationBadge.gameObject, true);
                 AarisAudioDirector.PlayerElimination(hud.playerEliminations == 1, hud.transform.position);
             }
-            hud.nextHudAt = 0f;
             return true;
         }
 
@@ -251,7 +264,11 @@ namespace Aaris.MapReview
 
         private void LateUpdate()
         {
-            if (canvas == null || Time.unscaledTime < nextHudAt) return;
+            if (canvas == null) return;
+            // The small combat canvas animates at display cadence. Confirmed
+            // hits no longer wake compass/map/sound scans on every bullet.
+            AnimateEliminationBadge();
+            if (Time.unscaledTime < nextHudAt) return;
             nextHudAt = Time.unscaledTime + HudInterval;
             using (TickMarker.Auto())
             {
@@ -316,6 +333,20 @@ namespace Aaris.MapReview
             }
         }
 
+        private void AnimateEliminationBadge()
+        {
+            if (eliminationBadge == null || !eliminationBadge.gameObject.activeSelf ||
+                Time.timeScale <= 0f) return;
+            float age = Time.time - eliminationStartedAt;
+            float scale = age < .075f ? Mathf.Lerp(.86f, 1.08f, age / .075f) :
+                Mathf.Lerp(1.08f, 1f, Mathf.Clamp01((age - .075f) / .14f));
+            Vector3 size = Vector3.one * scale;
+            if (eliminationBadge.localScale != size) eliminationBadge.localScale = size;
+            float alpha = 1f - Mathf.Clamp01((age - 1.26f) / .39f);
+            if (eliminationGroup.alpha != alpha) eliminationGroup.alpha = alpha;
+            if (Time.time >= eliminationUntil) SetActive(eliminationBadge.gameObject, false);
+        }
+
         internal static float RelativeBearing(Vector3 listener, Vector3 source, float heading)
         {
             Vector3 delta = source - listener;
@@ -374,8 +405,8 @@ namespace Aaris.MapReview
                 SetPosition(edge.rectTransform, new Vector2(Mathf.Max(390f, safeSize.x * .5f - 40f) + i * 66f, -106f));
                 edgeDirections[i].rectTransform.localRotation = Quaternion.Euler(0f, 0f, -angle * Mathf.Rad2Deg);
                 edgeDirections[i].color = color;
-                int metres = Mathf.Clamp(Mathf.RoundToInt(Vector3.Distance(listener, sound.Position)), 0, 120);
-                string description = SoundDistanceLabels[(int)sound.Kind * 121 + metres];
+                int metres = Mathf.Clamp(Mathf.RoundToInt(Vector3.Distance(listener, sound.Position)), 0, 180);
+                string description = SoundDistanceLabels[(int)sound.Kind * 181 + metres];
                 if (edgeLabels[i].text != description) edgeLabels[i].text = description;
                 edgeLabels[i].color = color;
             }
@@ -451,7 +482,7 @@ namespace Aaris.MapReview
             zoneMarker = Marker(compassRoot, "ZONE", new Color(.25f, .88f, 1f), true, out zoneMarkerLabel);
             airdropMarker = Marker(compassRoot, "DROP", new Color(1f, .77f, .20f), true, out airdropMarkerLabel);
 
-            radarRoot = Rect(safeRoot, "Sound radar 120 metres", new Vector2(0f, 1f), new Vector2(128f, 128f), new Vector2(77f, -76f));
+            radarRoot = Rect(safeRoot, "Sound radar 180 metres", new Vector2(0f, 1f), new Vector2(128f, 128f), new Vector2(77f, -76f));
             radarCanvas = radarRoot.gameObject.AddComponent<Canvas>();
             radarRaycaster = radarRoot.gameObject.AddComponent<GraphicRaycaster>();
             var mapBacking = AarisMobileHudStyle.Backing(radarRoot, "Minimap bezel", Vector2.one * .5f,
@@ -478,12 +509,19 @@ namespace Aaris.MapReview
             zoneDamage = Arc(safeRoot, "Environmental damage ring", 360f, 202f);
             zoneBoundaryDamage = Arc(safeRoot, "Zone boundary damage arc", 46f, 202f);
             headshotLabel = Label(safeRoot, "Headshot confirmation", new Vector2(.5f, .5f), new Vector2(180f, 25f), new Vector2(0f, 76f), 16);
-            headshotLabel.text = "HEADSHOT"; headshotLabel.color = new Color(1f, .76f, .28f);
+            headshotLabel.text = "HEADSHOT"; headshotLabel.color = new Color(1f, .08f, .065f);
             eliminationBadge = Rect(safeRoot, "Elimination badge", new Vector2(0f, 1f), new Vector2(164f, 40f), new Vector2(255f, -188f));
+            eliminationBadge.gameObject.AddComponent<Canvas>();
+            eliminationGroup = eliminationBadge.gameObject.AddComponent<CanvasGroup>();
+            eliminationGroup.interactable = false;
+            eliminationGroup.blocksRaycasts = false;
             Image badge = eliminationBadge.gameObject.AddComponent<Image>(); badge.raycastTarget = false;
             badge.color = new Color(.045f, .065f, .08f, .86f);
-            Image kill = Icon(eliminationBadge, "Elimination symbol", new Vector2(26f, 26f), AarisHudGlyphs.Get(AarisHudGlyphs.Glyph.Kill));
-            kill.rectTransform.anchoredPosition = new Vector2(-61f, 0f); kill.color = new Color(1f, .78f, .26f);
+            eliminationSymbol = AarisHudGlyphs.Get(AarisHudGlyphs.Glyph.Kill);
+            headshotSymbol = AarisHudGlyphs.Optic;
+            eliminationIcon = Icon(eliminationBadge, "Elimination symbol", new Vector2(26f, 26f), eliminationSymbol);
+            eliminationIcon.rectTransform.anchoredPosition = new Vector2(-61f, 0f);
+            eliminationIcon.color = new Color(1f, .78f, .26f);
             eliminationLabel = Label(eliminationBadge, "Confirmed elimination", new Vector2(.5f, .5f), new Vector2(119f, 20f), new Vector2(14f, 8f), 15);
             eliminationLabel.fontStyle = FontStyle.Bold;
             eliminationCount = Label(eliminationBadge, "Elimination count", new Vector2(.5f, .5f), new Vector2(119f, 16f), new Vector2(14f, -12f), 11);
@@ -498,6 +536,26 @@ namespace Aaris.MapReview
             BuildMapsAndBag();
             AarisHudGlyphs.ApplyCanvasShader(root.transform);
             RefreshSafeArea();
+            // Warm every cached confirmation/feed string's glyph repertoire
+            // and longest mesh while loading, before Reset hides the pool.
+            WarmCombatText(headshotLabel, "HEADSHOT");
+            WarmCombatText(eliminationLabel, "HEADSHOT ELIMINATED");
+            WarmCombatText(eliminationCount, "ELIMINATIONS  0123456789");
+            for (int i = 0; i < feedRows.Length; i++)
+            {
+                WarmCombatText(feedKillers[i], "RIVAL 0123456789 YOU ZONE");
+                WarmCombatText(feedVictims[i], "RIVAL 0123456789 YOU");
+                WarmCombatText(feedKinds[i], "HS>");
+            }
+            Canvas.ForceUpdateCanvases();
+        }
+
+        private static void WarmCombatText(Text label, string glyphs)
+        {
+            label.font.RequestCharactersInTexture(glyphs, label.fontSize, label.fontStyle);
+            label.text = glyphs;
+            label.cachedTextGenerator.Populate(glyphs,
+                label.GetGenerationSettings(new Vector2(640f, 40f)));
         }
 
         private void RefreshCompassLayout()
@@ -586,10 +644,10 @@ namespace Aaris.MapReview
         private static string[] BuildSoundDistanceLabels()
         {
             // One bounded startup cache; cue refreshes never format strings.
-            var values = new string[3 * 121];
+            var values = new string[3 * 181];
             for (int kind = 0; kind < 3; kind++)
-                for (int metres = 0; metres <= 120; metres++)
-                    values[kind * 121 + metres] = (kind == 0 ? "STEP " : kind == 1 ? "FIRE " : "CAR ") +
+                for (int metres = 0; metres <= 180; metres++)
+                    values[kind * 181 + metres] = (kind == 0 ? "STEP " : kind == 1 ? "FIRE " : "CAR ") +
                         (metres == 0 ? "<1m" : metres.ToString() + "m");
             return values;
         }

@@ -20,7 +20,8 @@ namespace Aaris.MapReview
         internal enum FrameActivity
         {
             None = 0, Turn = 1, Shot = 2, Scope = 4, Physics = 8,
-            AssetCleanup = 16, SceneIntegration = 32, Input = 64
+            AssetCleanup = 16, SceneIntegration = 32, Input = 64,
+            Hit = 128, Kill = 256, Loot = 512, BotWake = 1024
         }
 
         private static long frameStartTicks;

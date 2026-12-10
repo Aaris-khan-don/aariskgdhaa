@@ -617,6 +617,7 @@ namespace Aaris.MapReview.Editor
                 Call(rival, "Initialize", director, deadHealth, actor.transform, Health(actor), 0);
                 Set(rival, "carriedGun", AarisWeaponCatalog.Get("DMR"));
                 Set(rival, "carriedMagazine", 3); Set(rival, "carriedReserve", 17); Set(rival, "medkits", 0);
+                uint deathSeed = (uint)Read(rival, "remoteLootSeed");
                 deadActor.transform.position = new Vector3(1.8f, 0f, 0f); deadCapsule.enabled = true;
                 Physics.SyncTransforms();
                 var records = (IList)Read(crate, "drops"); int beforeDeaths = records.Count;
@@ -624,8 +625,9 @@ namespace Aaris.MapReview.Editor
                 Check(deadHealth.IsDead && !deadCapsule.enabled && records.Count == beforeDeaths + 1,
                     "Actual rival fatality spawns exactly one grounded crate");
                 var deathRecord = records[records.Count - 1];
-                var deathGun = (AarisWeaponState)Read(deathRecord, "gun");
-                Check(deathGun.Spec.id == "DMR" && deathGun.Magazine == 3 &&
+                var deathGun = (AarisWeaponSpec)Read(deathRecord, "gun");
+                Check(deathGun.id == "DMR" && (int)Read(deathRecord, "magazine") == 3 &&
+                    (uint)Read(deathRecord, "spreadSeed") == deathSeed &&
                     (int)Read(deathRecord, "looseAmmo") == 17 && (int)Read(deathRecord, "medkits") == 0 &&
                     Mathf.Abs(((Vector3)Read(deathRecord, "position")).y) < .02f,
                     "Fatality crate preserves real gun, spent ammo and zero medkits on real floor");

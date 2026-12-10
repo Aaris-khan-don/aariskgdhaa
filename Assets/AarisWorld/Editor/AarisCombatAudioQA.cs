@@ -356,6 +356,17 @@ namespace Aaris.MapReview.Editor
                 double emptyStarted = starts[empty];
                 for (int i = 0; i < 100; i++) AarisAudioDirector.EmptyMagazine(Vector3.zero);
                 Check(starts[empty] == emptyStarted, "Held empty trigger is rate limited");
+                AudioClip killCue = (AudioClip)Read(audio, "eliminationCue");
+                Check(killCue != null && killCue.channels == 1 && killCue.frequency == 22050 &&
+                    killCue.samples <= 2700, "Distinct short elimination cue is resident before the first kill");
+                Reset(audio, voices, keys, until);
+                AudioClip firstSpeech = clips.TryGetValue("first_kill", out AudioClip firstValue) ? firstValue : null;
+                clips["first_kill"] = null;
+                AarisAudioDirector.PlayerElimination(true, Vector3.zero);
+                int killVoice = Index(keys, "kill_confirm");
+                Check(killVoice >= 3 && killVoice <= 5 && voices[killVoice].clip == killCue,
+                    "Early kill confirms immediately even while optional announcer speech is absent");
+                clips["first_kill"] = firstSpeech;
                 int allSources = Object.FindObjectsByType<AudioSource>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length;
                 Reset(audio, voices, keys, until);
                 AarisAudioDirector.GunShot("AR", "AssaultRifle", Vector3.right * 90f, false);
@@ -368,8 +379,14 @@ namespace Aaris.MapReview.Editor
                 Check(keys[far] == "ar_shot" && !filters[far].enabled && voices[far].priority < 110,
                     "A reused nearby shot clears distant filtering and restores tactical priority");
                 Reset(audio, voices, keys, until);
-                AarisAudioDirector.GunShot("AR", "AssaultRifle", Vector3.right * 121f, false);
-                Check(Index(keys, "ar_shot") == -1, "Gunfire beyond120m is dropped before a voice is assigned");
+                AarisAudioDirector.GunShot("AR", "AssaultRifle", Vector3.right * 150f, false);
+                int approachCue = Index(keys, "ar_shot", 6);
+                Check(approachCue >= 6 && approachCue < 14 && filters[approachCue].enabled &&
+                    filters[approachCue].cutoffFrequency <= 1700f,
+                    "Real approaching 150m gunfire remains a filtered bounded spatial cue");
+                Reset(audio, voices, keys, until);
+                AarisAudioDirector.GunShot("AR", "AssaultRifle", Vector3.right * 181f, false);
+                Check(Index(keys, "ar_shot") == -1, "Gunfire beyond180m is dropped before a voice is assigned");
                 play("step_dirt", Vector3.right * 10f, .5f, 1f, true);
                 Check(Index(keys, "step_dirt") >= 14, "Nearby rival footsteps use reserved spatial channels");
                 double now = AudioSettings.dspTime;

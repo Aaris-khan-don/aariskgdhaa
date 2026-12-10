@@ -33,7 +33,7 @@ namespace Aaris.MapReview.Editor
                 !AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire, here + Vector3.right * 3f, motor.gameObject.GetInstanceID()),
                 "Own footsteps and gunfire do not reveal a false enemy cue");
             Check(!AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep, here + Vector3.right * 36f, -101) &&
-                !AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire, here + Vector3.right * 121f, -102) &&
+                !AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire, here + Vector3.right * 181f, -102) &&
                 !AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Vehicle, here + Vector3.right * 91f, -103) &&
                 !AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire, new Vector3(float.NaN, 0f, 0f), -104),
                 "Range-limited and finite sound sources only");
@@ -257,8 +257,142 @@ namespace Aaris.MapReview.Editor
             VerifyMinimapCoordinates();
             VerifyCompoundCrowdCapacity();
             VerifyLootPlan();
+            VerifyAuthoredMapPressureAdmission(positions);
             phaseStarted = Time.time;
             phase = 7;
+        }
+
+        private static void VerifyAuthoredMapPressureAdmission(Vector3[] actorPositions)
+        {
+            // Placement integration only: no actor, camera, circle or order is
+            // relocated. Run before the measured warmup, not inside Sample().
+            var plan = Object.FindFirstObjectByType<AarisWeaponLootWorld>().CompoundPlan;
+            var tiles = (Terrain[])Read(director, "terrains");
+            Vector3 savedHeading = (Vector3)Read(director, "pacingTravelDirection");
+            float savedSpeed = (float)Read(director, "pacingTravelSpeed");
+            int savedCursor = (int)Read(director, "pressureHomeCursor");
+            Vector3 playerPosition = motor.transform.position;
+            int spawned = (int)Read(director, "spawnedRivals");
+            int orders = director.StrategicOrderCount;
+            var observers = new Vector3[3];
+            observers[0] = playerPosition;
+            float safeRadius = Mathf.Max(4f, director.SafeZoneRadius - 30f);
+            try
+            {
+                // Select two separated residential samples by map position,
+                // before asking whether any waypoint succeeds. This prevents
+                // selecting an observer merely because its route passed.
+                for (int sample = 1; sample < observers.Length; sample++)
+                {
+                    Vector3 aim = director.SafeZoneCenter + Vector3.right *
+                        ((sample == 1 ? -1f : 1f) * Mathf.Min(300f, safeRadius * .35f));
+                    float best = float.PositiveInfinity;
+                    bool found = false;
+                    for (int home = 0; home < plan.AuthoredHomeCount; home++)
+                    {
+                        Vector3 center = plan.GetHome(home).Center;
+                        Vector3 inward = director.SafeZoneCenter - center; inward.y = 0f;
+                        if (inward.sqrMagnitude < 1f) inward = Vector3.forward;
+                        Vector3 candidate = center + inward.normalized * 28f;
+                        Vector3 zoneOffset = candidate - director.SafeZoneCenter; zoneOffset.y = 0f;
+                        if (zoneOffset.magnitude > safeRadius - 180f) continue;
+                        bool separated = true;
+                        for (int previous = 0; previous < sample; previous++)
+                        {
+                            Vector3 delta = candidate - observers[previous]; delta.y = 0f;
+                            if (delta.sqrMagnitude < 150f * 150f) separated = false;
+                        }
+                        Vector3 fromAim = candidate - aim; fromAim.y = 0f;
+                        if (!separated || fromAim.sqrMagnitude >= best ||
+                            !TryPressureProbeGround(tiles, candidate, out float height)) continue;
+                        candidate.y = height + .08f;
+                        if (!(bool)Call(director, "SpawnClear", candidate)) continue;
+                        best = fromAim.sqrMagnitude;
+                        observers[sample] = candidate;
+                        found = true;
+                    }
+                    Require(found, "NO_SEPARATED_AUTHORED_PRESSURE_OBSERVER_" + sample);
+                }
+                Set(director, "pacingTravelSpeed", 4.2f);
+                for (int sample = 0; sample < observers.Length; sample++)
+                {
+                    Vector3 here = observers[sample];
+                    int staging = 0, approach = 0, attempts = 0;
+                    for (int bearing = 0; bearing < 4; bearing++)
+                    {
+                        Set(director, "pacingTravelDirection", Quaternion.Euler(0f, bearing * 90f, 0f) * Vector3.forward);
+                        int considered = 0;
+                        for (int n = 0; n < rivals.Length && considered < 4; n++)
+                        {
+                            int slot = (n + bearing * 25) % rivals.Length;
+                            if (rivalHealth[slot] == null || rivalHealth[slot].IsDead) continue;
+                            Vector3 delta = actorPositions[slot] - here; delta.y = 0f;
+                            if (delta.sqrMagnitude < 70f * 70f || delta.sqrMagnitude > 650f * 650f) continue;
+                            considered++;
+                            for (int stage = 0; stage < 2; stage++)
+                            {
+                                object[] arguments = { slot, actorPositions[slot], here, stage == 1, Vector3.zero };
+                                attempts++;
+                                if (!(bool)Call(director, "TryPressureWaypoint", arguments)) continue;
+                                Vector3 goal = (Vector3)arguments[4];
+                                bool finite = !float.IsNaN(goal.x) && !float.IsInfinity(goal.x) &&
+                                    !float.IsNaN(goal.y) && !float.IsInfinity(goal.y) &&
+                                    !float.IsNaN(goal.z) && !float.IsInfinity(goal.z);
+                                Require(finite, "PRESSURE_GOAL_IS_NOT_FINITE");
+                                bool grounded = TryPressureProbeGround(tiles, goal, out float height);
+                                Require(grounded, "PRESSURE_GOAL_HAS_NO_SUPPORTED_NATIVE_TERRAIN");
+                                Vector3 offset = goal - here; offset.y = 0f;
+                                Vector3 zoneOffset = goal - director.SafeZoneCenter; zoneOffset.y = 0f;
+                                Require(Mathf.Abs(goal.y - height - .08f) < .035f &&
+                                    zoneOffset.magnitude <= safeRadius + .05f &&
+                                    offset.magnitude >= (stage == 0 ? 80f : 58f) - .05f &&
+                                    offset.magnitude <= 180f + .05f &&
+                                    Mathf.Abs(goal.x) <= 950.05f && Mathf.Abs(goal.z) <= 950.05f,
+                                    "PRESSURE_GOAL_VIOLATES_NATIVE_HEIGHT_CIRCLE_OR_PLAYER_BAND");
+                                if (stage == 0) staging++; else approach++;
+                            }
+                        }
+                    }
+                    Check(staging > 0 && approach > 0 && attempts <= 32,
+                        "Actual-map staging and approach admission at observer " + sample,
+                        "observer=" + here + "; calls=" + attempts + "; staging=" + staging +
+                        "; approach=" + approach + "; four headings, actual live rival feet; placement only");
+                }
+            }
+            finally
+            {
+                Set(director, "pacingTravelDirection", savedHeading);
+                Set(director, "pacingTravelSpeed", savedSpeed);
+                Set(director, "pressureHomeCursor", savedCursor);
+            }
+            for (int i = 0; i < rivals.Length; i++)
+            {
+                var actor = rivals.GetValue(i) as Component;
+                Require(actor == null || actor.transform.position == actorPositions[i], "PRESSURE_PROBE_MOVED_RIVAL_" + i);
+            }
+            Check(motor.transform.position == playerPosition && (int)Read(director, "spawnedRivals") == spawned &&
+                director.StrategicOrderCount == orders && (Vector3)Read(director, "pacingTravelDirection") == savedHeading &&
+                (float)Read(director, "pacingTravelSpeed") == savedSpeed && (int)Read(director, "pressureHomeCursor") == savedCursor,
+                "Actual-map pressure probes preserve actors, roster, orders and query state");
+        }
+
+        private static bool TryPressureProbeGround(Terrain[] tiles, Vector3 point, out float height)
+        {
+            // Read native TerrainData independently of the director's cached
+            // tile metadata and SampleHeight path, including coast and slope.
+            for (int i = 0; i < tiles.Length; i++)
+            {
+                Terrain tile = tiles[i];
+                if (tile == null || tile.terrainData == null) continue;
+                TerrainData data = tile.terrainData;
+                Vector3 local = point - tile.transform.position;
+                if (local.x < 0f || local.z < 0f || local.x > data.size.x || local.z > data.size.z) continue;
+                float u = local.x / data.size.x, v = local.z / data.size.z;
+                height = tile.transform.position.y + data.GetInterpolatedHeight(u, v);
+                if (height > -37.35f && data.GetInterpolatedNormal(u, v).y >= .78f) return true;
+            }
+            height = 0f;
+            return false;
         }
 
         private static void VerifyMinimapCoordinates()

@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = (ROOT / "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
-BOT = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
+BOT = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[1]
 HELPER = (ROOT / "Assets/AarisWorld/Scripts/AarisRivalHitReceiver.cs").read_text()
 PIER = (ROOT / "Assets/AarisWorld/Scripts/AarisNearbyColliders.RivalPier.cs").read_text()
 
@@ -56,11 +56,18 @@ class CurrentPoseReceiverOwnership(unittest.TestCase):
         self.assertLess(physical.index("hitReceiver.Publish();"), physical.index("IsPostMoveShotInRangeAndFacing"))
         visible = between(BOT, "private void AdvanceVisibleVirtualMotion(float now)", "#if UNITY_ANDROID")
         self.assertEqual(visible.count("capsule.Move("), 1)
-        self.assertGreater(visible.index("hitReceiver.Publish();"), visible.index("Quaternion.LookRotation(facing)"))
+        self.assertGreater(visible.index("hitReceiver.Publish();"), visible.index("TurnTowardsTravel(facing, dt);"))
         self.assertNotIn("transform.position =", visible)
         vault = between(BOT, "private bool AdvanceGroundWindowVault(", "private Transform playerTarget;")
-        self.assertGreater(vault.index("hitReceiver.Publish();"), vault.index("Quaternion.LookRotation(actualTravel)"))
+        self.assertGreater(vault.index("hitReceiver.Publish();"), vault.index("TurnTowardsTravel(actualTravel, dt);"))
         self.assertLess(vault.index("if (!IsAlive) return true;"), vault.index("hitReceiver.Publish();"))
+        # The shared damped helper finishes the actual transform rotation
+        # before either receiver publishes. It cannot move the actor or tick AI.
+        turning = between(BOT, "private void TurnTowardsTravel(", "private void ObserveOpponent(")
+        self.assertIn("StepFacingYaw(transform.eulerAngles.y, wanted, ref facingYawVelocity, dt)", turning)
+        self.assertIn("transform.rotation = Quaternion.Euler(0f, yaw, 0f);", turning)
+        for forbidden in ("transform.position =", "capsule.Move(", "Physics.", "nextAttack =", "nextThink ="):
+            self.assertNotIn(forbidden, turning)
 
     def test_disable_death_and_retirement_release_exact_query_owner(self):
         enabled = between(BOT, "private void SetNativeReceiverEnabled(bool value)",

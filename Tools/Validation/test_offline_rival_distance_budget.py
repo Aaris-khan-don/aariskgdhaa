@@ -72,7 +72,7 @@ def simulate_hundred_phase_ticks(fps, seconds):
 
 class FarRivalBudget(unittest.TestCase):
     def test_source_preserves_nearby_physics_and_sight(self):
-        bot = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
+        bot = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[1]
         update = bot.split("private void Update()", 1)[1].split("private bool HasSight()", 1)[0]
         self.assertIn("private const float FarSimulationDistance = 90f;", bot)
         self.assertIn("private const float FarSimulationInterval = 0.35f;", bot)
@@ -90,7 +90,7 @@ class FarRivalBudget(unittest.TestCase):
         self.assertIn("owner.WouldCrossInactiveCover", update)
 
     def test_render_and_simulation_lods_are_independent(self):
-        bot = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
+        bot = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[1]
         update = bot.split("private void Update()", 1)[1].split(
             "private void UpdateAnimationBlend", 1)[0]
         self.assertIn("skin.updateWhenOffscreen = false;", bot)
@@ -144,7 +144,7 @@ class FarRivalBudget(unittest.TestCase):
                 self.assertGreater(far_frames, 20)
 
     def test_android_far_tick_phases_spread_cpu_and_physics(self):
-        bot = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
+        bot = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[1]
         self.assertIn("private const int RivalCount = 100;", SOURCE)
         self.assertIn("rival.Initialize(this, health, player, playerHealth, index);", SOURCE)
         self.assertIn("farSimulationPhase = encounterSlot * (FarSimulationInterval / 100f);", bot)
@@ -165,7 +165,7 @@ class FarRivalBudget(unittest.TestCase):
                     self.assertLessEqual(ticks, 31)
 
     def test_camera_entry_does_not_force_distant_math_combat(self):
-        bot = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
+        bot = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[1]
         update = bot.split("private void Update()", 1)[1].split(
             "private void TickVirtualCombat(", 1)[0]
         due = update.index("bool simulationDue = !farSimulation || now >= nextFarSimulation;")
@@ -218,7 +218,7 @@ class FarRivalBudget(unittest.TestCase):
         self.assertGreater(wakes, 100)
 
     def test_camera_exit_immediately_culls_remote_native_work(self):
-        bot = csharp_block(SOURCE, "internal sealed class AarisOfflineRival")
+        bot = csharp_block(SOURCE, "internal sealed partial class AarisOfflineRival")
         update = csharp_block(bot, "private void TickRival(float now, Vector3 playerPosition)")
         exit_block = csharp_block(update, "if (!cameraRelevant && playerDistanceSqr >= 55f * 55f)")
         self.assertIn("if (!cameraRelevant && playerDistanceSqr >= 55f * 55f)", update)
@@ -243,7 +243,7 @@ class FarRivalBudget(unittest.TestCase):
         self.assertIn("FarSimulationDistance * FarSimulationDistance", exit_block)
 
     def test_leaving_485m_eviction_precedes_far_tick_gate(self):
-        bot = csharp_block(SOURCE, "internal sealed class AarisOfflineRival")
+        bot = csharp_block(SOURCE, "internal sealed partial class AarisOfflineRival")
         update = csharp_block(bot, "private void TickRival(float now, Vector3 playerPosition)")
         outside = csharp_block(update,
                                "if (playerDistanceSqr < FarVisualDistance * FarVisualDistance)",
@@ -268,7 +268,7 @@ class FarRivalBudget(unittest.TestCase):
         self.assertIn("TickVirtualCombat(now, dt, playerPosition);", update)
 
     def test_body_transition_keeps_active_vault_state(self):
-        bot = csharp_block(SOURCE, "internal sealed class AarisOfflineRival")
+        bot = csharp_block(SOURCE, "internal sealed partial class AarisOfflineRival")
         body = csharp_block(bot, "private void SetSimulationBody(bool virtualized)")
         receiver = csharp_block(body, "if (capsule != null)")
         self.assertIn("if (virtualBody == virtualized) return;", body)
@@ -308,7 +308,7 @@ class FarRivalBudget(unittest.TestCase):
                 self.assertNotIn(forbidden, clean)
 
     def test_near_offcamera_renderer_gate_preserves_combat_body(self):
-        bot = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
+        bot = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[1]
         cache = bot.split("private void CacheDetailedRenderers()", 1)[1].split(
             "private void BuildVisual()", 1)[0]
         update = bot.split("private void Update()", 1)[1].split(
@@ -335,7 +335,7 @@ class FarRivalBudget(unittest.TestCase):
         self.assertIn("TickVirtualCombat(now, dt, playerPosition);", update)
 
     def test_denied_camera_admission_retries_without_extra_combat(self):
-        update = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
+        update = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[1]
         update = update.split("private void Update()", 1)[1]
         update = update.split("private void TickVirtualCombat", 1)[0]
         retry = update.index("bool presentationRetryDue = cameraRelevant")

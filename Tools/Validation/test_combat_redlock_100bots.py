@@ -243,9 +243,9 @@ class CombatEndToEndContract(unittest.TestCase):
             self.assertIn(clause, number)
         # Validate fast-path order, not just the existence of a branch.
         self.assertLess(number.index("WorldToScreenPoint(worldHitPosition)"),
-                        number.index("int index = numberIndex++ % numbers.Length;"))
+                        number.index("int index = numberIndex;"))
         self.assertLess(number.index("if (screen.z <= 0f"),
-                        number.index("int index = numberIndex++ % numbers.Length;"))
+                        number.index("int index = numberIndex;"))
         self.assertLess(number.index("return;\n\n            int index"),
                         number.index("label.gameObject.SetActive(true);"))
         self.assertIn("Vector2 origin = local +", number)
@@ -486,7 +486,11 @@ class PositionlessMeleeFeedbackContract(unittest.TestCase):
         self.assertIn("hitPosition ?? collider.bounds.center", health_case)
         self.assertNotIn("victim && hitPosition.HasValue", GUN)
         qa = (ROOT / "Assets/AarisWorld/Editor/AarisFullSceneCombatSoak.cs").read_text()
-        self.assertIn("MELEE_DAMAGE_FLOATING_NUMBER_MISSING", qa)
+        self.assertIn('VerifyPooledDamagePopup(hud, preparedDamageNumbers, meleePopupBefore, 1, "MELEE", "10");', qa)
+        self.assertIn("(after - before + capacity) % capacity", qa)
+        self.assertIn("!ReferenceEquals(label, prepared[slot])", qa)
+        self.assertIn("!label.gameObject.activeInHierarchy", qa)
+        self.assertIn("Mathf.Abs(lifetime - .78f)", qa)
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 S=(Path(__file__).resolve().parents[2]/"Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
 R=S.split("private void TickVirtualCombat(",1)[1].split("private float NextVirtualRandom()",1)[0]
-B=S.split("internal sealed class AarisOfflineRival",1)[1]
+B=S.split("internal sealed partial class AarisOfflineRival",1)[1]
 
 class RemoteDamageCache(unittest.TestCase):
     def test_target_health_destroyed_component_invalidation(self):

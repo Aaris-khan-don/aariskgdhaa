@@ -222,7 +222,7 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
     def test_nearby_rival_only_pooled_visuals(self):
         self.assertIn("private const int MaximumSlots = 32;",FX)
         self.assertIn("if (!prewarmed || observer == null || shooter == null || Time.timeScale <= 0f)",FX)
-        self.assertIn("120f * 120f",FX)
+        self.assertIn("180f * 180f",FX)
         self.assertIn("PathNearObserver(from, target, observer.position)", FX)
         bind = FX.split("internal void Bind(", 1)[1].split("private bool ShotCompletelyOffscreen", 1)[0]
         self.assertIn("slots[i] = CreateSlot()", bind)
@@ -233,7 +233,17 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("owner.ShowRivalGunfire(transform, end, carriedGun);",RIVAL)
         self.assertIn("shotHit.point, carriedGun.headshotMultiplier);",RIVAL)
         self.assertIn("AarisEquippedGun.SharedMuzzleFlameMesh()",FX)
-        self.assertNotIn("ShowRivalGunfire",RIVAL.split("private void TickVirtualCombat",1)[1])
+        # A real remote engagement may now be audible/visible in the approach
+        # band. Cues require actual ammunition and the existing cover gates;
+        # neither a fabricated firefight nor unbounded distant VFX is allowed.
+        virtual = RIVAL.split("private void TickVirtualCombat", 1)[1]
+        self.assertIn("(selfPosition - playerPosition).sqrMagnitude <= 180f * 180f", virtual)
+        self.assertIn("if (carriedGun != null) carriedMagazine--;", virtual)
+        self.assertIn("owner.IsVirtualShotBlocked(selfPosition, targetPosition)", virtual)
+        self.assertLess(virtual.index("owner.IsVirtualShotBlocked(selfPosition, targetPosition)"),
+                        virtual.index("owner.ShowRivalGunfire("))
+        self.assertLess(virtual.index("if (carriedGun != null) carriedMagazine--;"),
+                        virtual.index("owner.ShowRivalGunfire("))
 
     def test_rival_casing_survives_tracer_slot_reuse(self):
         self.assertIn("private const int MaximumSlots = 32;", FX)
@@ -288,16 +298,21 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("botEffectColliders += filter.GetComponentsInChildren<Collider>(true).Length;", native)
         self.assertNotIn("bots.GetComponentsInChildren<Collider>(true).Length == 0", native)
 
-    def test_bot_death_spawns_crate_before_destruction(self):
+    def test_bot_death_spawns_crate_before_prewarmed_corpse_presentation(self):
         death=RIVAL.split("private void OnDied(AarisOfflineHealth defeated)",1)[1].split(
             "private void OnDestroy()",1)[0]
         for item in ("SetNativeReceiverEnabled(false);",
                      "owner.DropRivalLoot(transform.position, carriedGun,",
                      "carriedMagazine, carriedReserve, medkits, remoteLootSeed);",
-                     "owner.RemoveRival(this);","Destroy(gameObject, 1.2f);"):
+                     "owner.RemoveRival(this);", "enabled = false;",
+                     "BeginRivalDeathPresentation();"):
             self.assertIn(item,death)
         # Retire both contact/query receivers before observer-visible roster,
-        # elimination or loot work; the delayed corpse lifetime is unchanged.
+        # elimination or loot work. The existing presentation component owns
+        # the subsequent fall; no native teardown runs on the kill callback.
+        self.assertNotIn("Destroy(", death)
+        self.assertNotIn("Instantiate(", death)
+        self.assertNotIn("AddComponent", death)
         for observer in ("owner.RemoveRival(this);",
                          "owner.ReportRivalElimination(attacker, gameObject);",
                          "owner.DropRivalLoot("):
@@ -314,7 +329,7 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("health.Died += receiver.OnSourceDied;", receiver)
         self.assertIn("SourceHealth.Died -= OnSourceDied;", receiver)
         self.assertLess(death.index("owner.DropRivalLoot("),
-                        death.index("Destroy(gameObject, 1.2f);"))
+                        death.index("BeginRivalDeathPresentation();"))
         self.assertIn("private const int MaxVisuals = 16;",CRATE)
         # Keep 100 rival death receipts plus exactly two scheduled supplies.
         # Logical capacity must not expand the existing 16 live crate visuals.
@@ -324,25 +339,39 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("for (int i = 0; i < RecordCapacity; i++) unusedDrops.Push(new Drop());", CRATE)
         self.assertIn("private const int MaximumDrops = 2;", read("AarisTacticalAirdrop.cs"))
         self.assertIn("Time.time + 0.25f;",CRATE)
-        self.assertIn("unusedVisuals.Pop() : CreateVisual();",CRATE)
+        warm = CRATE.split("private IEnumerator PrewarmVisuals()", 1)[1].split("internal void Spawn(", 1)[0]
+        self.assertIn("prewarmedVisuals < MaxVisuals", warm)
+        self.assertIn("GameObject visual = CreateVisual();", warm)
+        self.assertIn("unusedVisuals.Push(visual);", warm)
+        self.assertIn("yield return null;", warm)
+        admit = CRATE.split("private void AdmitVisual(", 1)[1].split("private void Release(", 1)[0]
+        self.assertIn("!Prewarmed", admit)
+        self.assertIn("GameObject view = unusedVisuals.Pop();", admit)
+        self.assertNotIn("CreateVisual(", admit)
+        self.assertNotIn("new GameObject", admit)
         self.assertIn("Vertical loot marker",CRATE)
         self.assertIn("position.y = bestSupportY;",CRATE)
 
     def test_crowded_death_crate_chooses_static_floor_not_live_bot(self):
         spawn = CRATE.split("internal void Spawn(", 1)[1].split(
             "internal static bool HasPickupNear(", 1)[0]
-        self.assertIn("private RaycastHit[] spawnGroundHits = new RaycastHit[16];", CRATE)
-        self.assertIn("AarisPhysicsHitBuffer.Raycast(", spawn)
-        self.assertIn("ref spawnGroundHits, 256,", spawn)
+        self.assertIn("private readonly RaycastHit[] spawnGroundHits = new RaycastHit[256];", CRATE)
+        self.assertIn("Physics.RaycastNonAlloc(", spawn)
+        self.assertIn("groundCount >= spawnGroundHits.Length", spawn)
+        self.assertIn("GroundQuerySaturations++; return position;", spawn)
+        self.assertNotIn("Physics.RaycastAll(", spawn)
+        self.assertNotIn("ref spawnGroundHits", spawn)
         self.assertIn("surface.attachedRigidbody != null", spawn)
-        self.assertIn("surface.GetComponentInParent<CharacterController>() != null", spawn)
+        self.assertIn("HasActorCapsule(surface.transform)", spawn)
+        self.assertIn("for (; node != null; node = node.parent)", spawn)
+        self.assertIn("node.TryGetComponent<CharacterController>(out _)", spawn)
         self.assertIn("hit.normal.y <= 0.45f", spawn)
         self.assertIn("hit.point.y > position.y + 0.35f", spawn)
         self.assertIn("hit.point.y <= bestSupportY", spawn)
         self.assertIn("position.y = bestSupportY;", spawn)
-        self.assertIn("bool emptyMarker = state == null && medkits <= 0;", spawn)
+        self.assertIn("bool emptyMarker = !hasGun && medkits <= 0;", spawn)
         self.assertLess(spawn.index("bool emptyMarker ="),
-                        spawn.index("AarisPhysicsHitBuffer.Raycast("))
+                        spawn.index("Physics.RaycastNonAlloc("))
         fixture = (ROOT / "Assets/AarisWorld/Editor/AarisProGunplayQA.cs").read_text()
         self.assertIn("Crate ignores living rival cap and anchors on real floor", fixture)
         self.assertIn("Depleted rival leaves a temporary empty death marker", fixture)
@@ -433,7 +462,7 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("drop.gun != null && inventory.CanPickupDeathCrateGun", CRATE)
         hint = CRATE.split("internal static bool TryGetNearbyHint(", 1)[1].split(
             "internal static bool TryLootNearest(", 1)[0]
-        self.assertIn('drop.gun.Spec.displayName + " AMMO" :', hint)
+        self.assertIn('drop.gun.displayName + " AMMO" :', hint)
         self.assertIn("bool canReceiveArmor = seeker.TryGetComponent(out AarisOfflineHealth armorHealth)", hint)
         self.assertIn("drop.supplyHelmet && armorHealth.CanEquipSupplyHelmet", hint)
         self.assertIn("drop.supplyVest && armorHealth.CanEquipSupplyVest", hint)
@@ -448,7 +477,9 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("Release(furthestVisible);", world)
         self.assertIn("bestDistance + 0.25f >= furthestVisualDistance", world)
         self.assertLess(world.index("Release(furthestVisible);"),
-                        world.index("CreateVisual();"))
+                        world.index("AdmitVisual(drops[bestIndex]);"))
+        self.assertNotIn("CreateVisual(", world)
+        self.assertIn("GameObject view = unusedVisuals.Pop();", world)
         self.assertIn("nextPoll = Time.time + 0.25f;", world)
 
     def test_uncollectable_nearer_crate_does_not_block_other_pickup(self):
@@ -524,7 +555,7 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
     def test_spent_medkits_do_not_respawn_in_death_crates(self):
         spawn = CRATE.split("internal void Spawn(",1)[1].split(
             "internal static bool HasPickupNear",1)[0]
-        self.assertIn("bool emptyMarker = state == null && medkits <= 0;",spawn)
+        self.assertIn("bool emptyMarker = !hasGun && medkits <= 0;",spawn)
         self.assertIn("markerUntil = emptyMarker ? Time.time + 18f : 0f",spawn)
         self.assertIn("if (!drop.HasContent", CRATE)
         self.assertIn("medkits = Mathf.Max(0, medkits)",spawn)
@@ -712,7 +743,7 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
             "public static void BulletImpact(", 1)[0]
         self.assertIn("if (!isPlayerShot &&", gunshot)
         self.assertIn("GunshotAudibleDistance * GunshotAudibleDistance", gunshot)
-        self.assertIn("private const float GunshotAudibleDistance = 120f;", AUDIO)
+        self.assertIn("private const float GunshotAudibleDistance = 180f;", AUDIO)
         self.assertLess(gunshot.index("if (!isPlayerShot &&"),
                         gunshot.index("instance.OneShot(sound, position"))
         self.assertIn("public bool Local;", AUDIO)

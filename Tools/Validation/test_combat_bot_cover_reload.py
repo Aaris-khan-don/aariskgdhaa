@@ -10,7 +10,7 @@ import unittest
 SOURCE = (Path(__file__).resolve().parents[2] /
           "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text(
               encoding="utf-8")
-RIVAL_UPDATE = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
+RIVAL_UPDATE = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[1]
 RIVAL_UPDATE = RIVAL_UPDATE.split("private void Update()", 1)[1]
 RIVAL_UPDATE = RIVAL_UPDATE.split("private void UpdateAnimationBlend", 1)[0]
 # Physical and virtual opponents deliberately have independent reload paths.

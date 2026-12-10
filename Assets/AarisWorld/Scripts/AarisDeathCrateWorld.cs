@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -19,7 +20,11 @@ namespace Aaris.MapReview
         private sealed class Drop
         {
             internal Vector3 position;
-            internal AarisWeaponState gun;
+            // Store the immutable weapon payload inline until PICK transfers
+            // ownership. Constructing AarisWeaponState here allocated per kill.
+            internal AarisWeaponSpec gun;
+            internal int magazine;
+            internal uint spreadSeed;
             internal int looseAmmo, medkits, supplyId;
             internal bool supplyHelmet, supplyVest, externalVisual;
             internal GameObject visual;
@@ -51,11 +56,15 @@ namespace Aaris.MapReview
         private float nextPoll;
         private int pickupProbeSerial;
         private int liveVisuals;
-        private bool cachedPickupNear;
-        private RaycastHit[] pickupHits = new RaycastHit[16];
+        private bool cachedPickupNear, prewarmStarted;
+        private int prewarmedVisuals;
+        internal bool Prewarmed => prewarmedVisuals == MaxVisuals;
+        internal int PoolExhaustions { get; private set; }
+        internal int GroundQuerySaturations { get; private set; }
+        private readonly RaycastHit[] pickupHits = new RaycastHit[256];
         // Death-time only: retain the probe buffer across all 100 bot deaths.
         // Never let a live rival capsule or moving vehicle become crate floor.
-        private RaycastHit[] spawnGroundHits = new RaycastHit[16];
+        private readonly RaycastHit[] spawnGroundHits = new RaycastHit[256];
 
         private void Awake()
         {
@@ -71,6 +80,8 @@ namespace Aaris.MapReview
             drop.supplyId = 0;
             drop.supplyHelmet = drop.supplyVest = drop.externalVisual = false;
             drop.gun = null;
+            drop.magazine = 0;
+            drop.spreadSeed = 0u;
             drop.looseAmmo = drop.medkits = drop.lastPickupProbe = 0;
             drop.pendingGroundSnap = false;
             drop.markerUntil = 0f;
@@ -85,37 +96,71 @@ namespace Aaris.MapReview
             playerMotor = target != null
                 ? target.GetComponent<AarisThirdPersonPlayer>() : null;
             nextPoll = 0f;
+            if (!prewarmStarted && target != null)
+            {
+                prewarmStarted = true;
+                StartCoroutine(PrewarmVisuals());
+            }
+        }
+
+        // The director waits for Prewarmed before starting the ground match.
+        // One shell per frame spreads native renderer/contact registration
+        // across the existing drop/loading window, never a lethal hit frame.
+        private IEnumerator PrewarmVisuals()
+        {
+            while (!AarisSupplyGeometry.PrepareCrate()) yield return null;
+            while (prewarmedVisuals < MaxVisuals)
+            {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                // Loading still shares a rendered frame with terrain, rigs
+                // and other streamers. One local shell per frame alone did
+                // not prevent those native integrations from stacking up.
+                while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.VisualIn, true)) yield return null;
+                long startedAt = AarisMobileStreamingFrameGate.Timestamp();
+#endif
+                GameObject visual = CreateVisual();
+                visual.SetActive(false);
+                unusedVisuals.Push(visual);
+                prewarmedVisuals++;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.VisualIn, startedAt);
+#endif
+                yield return null;
+            }
         }
 
         internal void Spawn(Vector3 position, AarisWeaponSpec gun,
             int magazine, int reserve, int medkits, uint seed)
         {
-            AarisWeaponState state = gun != null && gun.Valid
-                ? new AarisWeaponState(gun, Mathf.Clamp(magazine, 0, gun.magazineSize),
-                    0, 0f, 0f, false, seed) : null;
-            // Reserve ammo stays separately tracked so it can be transferred to
-            // a matching carried gun without duplicating the death weapon.
-            // A rival that spent its last medkit must not conjure a fresh one.
-            // Do not mint resources when a bot spent everything. An empty
-            // death marker is visible but never actionable or permanent.
-            bool emptyMarker = state == null && medkits <= 0;
-            // No distant loot renderer exists: delay physics until within
-            // the 95m interaction/visual band, preserving bridge-floor snapping.
+            // Every real match has at most 100 rivals plus two supply events.
+            // A corrupt/repeated producer cannot grow the pool in combat or
+            // evict existing authoritative loot. QA checks this diagnostic.
+            if (unusedDrops.Count == 0) { PoolExhaustions++; return; }
+            bool hasGun = gun != null && gun.Valid;
+            bool emptyMarker = !hasGun && medkits <= 0;
             bool deferGroundSnap = player != null &&
                 (position - player.position).sqrMagnitude >
                     (VisualRadius + 20f) * (VisualRadius + 20f);
             if (!deferGroundSnap)
                 position = SnapToStationaryGround(position);
-            // Unexpected extra synthetic spawns must not silently delete loot.
-            Drop record = unusedDrops.Count > 0 ? unusedDrops.Pop() : new Drop();
+            Drop record = unusedDrops.Pop();
             record.position = position;
             record.pendingGroundSnap = deferGroundSnap;
-            record.gun = state;
-            record.looseAmmo = state != null ? Mathf.Max(0, reserve) : 0;
+            record.gun = hasGun ? gun : null;
+            record.magazine = hasGun ? Mathf.Clamp(magazine, 0, gun.magazineSize) : 0;
+            record.spreadSeed = seed;
+            record.looseAmmo = hasGun ? Mathf.Max(0, reserve) : 0;
             record.medkits = Mathf.Max(0, medkits);
             record.markerUntil = emptyMarker ? Time.time + 18f : 0f;
             drops.Add(record);
-            // Do not allocate meshes, lights or native materials on the death hit.
+            AarisMobileStreamingFrameGate.MarkActivity(AarisMobileStreamingFrameGate.FrameActivity.Loot);
+            // Show an already-built shell on the same accepted death. Keep all
+            // logical loot even when the bounded visual pool is saturated.
+            if (!deferGroundSnap && player != null &&
+                (position - player.position).sqrMagnitude <= VisualRadius * VisualRadius)
+                AdmitVisual(record);
             nextPoll = 0f;
         }
 
@@ -124,9 +169,12 @@ namespace Aaris.MapReview
         internal int SpawnSupply(Vector3 position, AarisWeaponSpec gun, uint seed)
         {
             if (gun == null || !gun.Valid) return 0;
+            int beforeCount = drops.Count;
             Spawn(position, gun, gun.magazineSize, Mathf.Max(gun.reserveAmmo,
                 gun.magazineSize * 4), 3, seed);
+            if (drops.Count == beforeCount) return 0;
             Drop supply = drops[drops.Count - 1];
+            Release(supply);
             supply.supplyId = ++nextSupplyId;
             supply.supplyHelmet = supply.supplyVest = true;
             supply.externalVisual = true;
@@ -179,8 +227,8 @@ namespace Aaris.MapReview
                 (supply.position - rival.position).sqrMagnitude > PickupRadius * PickupRadius ||
                 !ReachableForActor(rival.position, supply.position, rival)) return false;
             if (supply.gun != null)
-                gun = new AarisWeaponState(supply.gun.Spec, supply.gun.Magazine,
-                    supply.looseAmmo, 0f, 0f, false, supply.gun.SpreadSeed);
+                gun = new AarisWeaponState(supply.gun, supply.magazine,
+                    supply.looseAmmo, 0f, 0f, false, supply.spreadSeed);
             medkits = supply.medkits;
             helmet = supply.supplyHelmet;
             vest = supply.supplyVest;
@@ -195,10 +243,13 @@ namespace Aaris.MapReview
         {
             // Ignore moving actors and use highest stationary support.
             Vector3 probe = position + Vector3.up * 1.85f;
-            int groundCount = AarisPhysicsHitBuffer.Raycast(
-                new Ray(probe, Vector3.down), 5.5f,
-                Physics.DefaultRaycastLayers, ref spawnGroundHits, 256,
-                out RaycastHit[] supportHits);
+            int groundCount = Physics.RaycastNonAlloc(new Ray(probe, Vector3.down),
+                spawnGroundHits, 5.5f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            // With a saturated unordered query, the actor's already-grounded
+            // foot position is safer than selecting an incomplete higher floor.
+            if (groundCount >= spawnGroundHits.Length)
+            { GroundQuerySaturations++; return position; }
+            RaycastHit[] supportHits = spawnGroundHits;
             float bestSupportY = float.NegativeInfinity;
             for (int i = 0; i < groundCount; i++)
             {
@@ -206,7 +257,7 @@ namespace Aaris.MapReview
                 Collider surface = hit.collider;
                 if (surface == null ||
                     surface.attachedRigidbody != null ||
-                    surface.GetComponentInParent<CharacterController>() != null ||
+                    HasActorCapsule(surface.transform) ||
                     hit.normal.y <= 0.45f ||
                     hit.point.y > position.y + 0.35f ||
                     hit.point.y <= bestSupportY)
@@ -216,6 +267,16 @@ namespace Aaris.MapReview
             if (bestSupportY > float.NegativeInfinity)
                 position.y = bestSupportY;
             return position;
+        }
+
+        private static bool HasActorCapsule(Transform node)
+        {
+            // Unlike a failed GetComponent lookup in the Editor, the Try path
+            // does not manufacture a missing-component diagnostic object.
+            // Child colliders still inherit their actor's moving-body status.
+            for (; node != null; node = node.parent)
+                if (node.TryGetComponent<CharacterController>(out _)) return true;
+            return false;
         }
 
         internal static bool HasPickupNear(Transform seeker)
@@ -238,7 +299,7 @@ namespace Aaris.MapReview
             Drop drop = inReach ?? instance.Nearest(seeker.position, 48f, false);
             if (drop == null) return false;
             canPick = inReach != null;
-            weapon = drop.gun != null ? drop.gun.Spec.displayName :
+            weapon = drop.gun != null ? drop.gun.displayName :
                 drop.supplyHelmet || drop.supplyVest ? "LEVEL 3 ARMOR" : "MEDKIT";
             // Label the resource the button can ACTUALLY receive: a full
             // inventory without a floor-exchange world may take ammo or meds,
@@ -251,8 +312,8 @@ namespace Aaris.MapReview
                     ((drop.supplyHelmet && armorHealth.CanEquipSupplyHelmet) ||
                      (drop.supplyVest && armorHealth.CanEquipSupplyVest));
                 weapon = drop.looseAmmo > 0 &&
-                    inventory.CanReceiveDeathCrateAmmo(drop.gun.Spec)
-                    ? drop.gun.Spec.displayName + " AMMO" :
+                    inventory.CanReceiveDeathCrateAmmo(drop.gun)
+                    ? drop.gun.displayName + " AMMO" :
                     canReceiveArmor ? "LEVEL 3 ARMOR" : "MEDKIT";
             }
             distance = Vector3.Distance(seeker.position, drop.position);
@@ -288,9 +349,9 @@ namespace Aaris.MapReview
                 // The inventory routes that case through its normal loot world.
                 if (drop.gun != null && inventory.CanPickupDeathCrateGun)
                 {
-                    AarisWeaponState transfer = new AarisWeaponState(drop.gun.Spec,
-                        drop.gun.Magazine, drop.looseAmmo, 0f, 0f, false,
-                        drop.gun.SpreadSeed);
+                    AarisWeaponState transfer = new AarisWeaponState(drop.gun,
+                        drop.magazine, drop.looseAmmo, 0f, 0f, false,
+                        drop.spreadSeed);
                     if (inventory.TryPickupDeathCrateGun(transfer))
                     {
                         drop.gun = null;
@@ -302,7 +363,7 @@ namespace Aaris.MapReview
                 // Unused rounds remain in the crate until there is reserve space.
                 if (drop.gun != null && drop.looseAmmo > 0)
                 {
-                    int added = inventory.AddDeathCrateAmmo(drop.gun.Spec,
+                    int added = inventory.AddDeathCrateAmmo(drop.gun,
                         drop.looseAmmo);
                     drop.looseAmmo -= added;
                     taken |= added > 0;
@@ -367,9 +428,12 @@ namespace Aaris.MapReview
             float distance = delta.magnitude;
             if (distance < .001f) return true;
             Ray pickupRay = new Ray(origin, delta / distance);
-            int count = AarisPhysicsHitBuffer.Raycast(pickupRay,
-                distance, Physics.DefaultRaycastLayers, ref pickupHits, 256,
-                out RaycastHit[] hits);
+            int count = Physics.RaycastNonAlloc(pickupRay, pickupHits,
+                distance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            // Fail closed rather than allocating RaycastAll or allowing PICK
+            // through a wall omitted by a saturated unordered result.
+            if (count >= pickupHits.Length) return false;
+            RaycastHit[] hits = pickupHits;
             // At prone/stance transitions the pickup ray may begin above the
             // capsule and cross it. Own bodies and held-gun attachments must
             // not be mistaken for a wall between the player and the crate.
@@ -423,7 +487,7 @@ namespace Aaris.MapReview
                     bool takeGun = drop.gun != null && canTakeGun;
                     bool takeAmmo = drop.gun != null && drop.looseAmmo > 0 &&
                         !takeGun && inventory != null &&
-                        inventory.CanReceiveDeathCrateAmmo(drop.gun.Spec);
+                        inventory.CanReceiveDeathCrateAmmo(drop.gun);
                     bool takeMedkits = drop.medkits > 0 && canTakeMedkits;
                     bool takeArmor = armorHealth != null &&
                         ((drop.supplyHelmet && armorHealth.CanEquipSupplyHelmet) ||
@@ -522,17 +586,31 @@ namespace Aaris.MapReview
                     bestDistance + 0.25f >= furthestVisualDistance) return;
                 Release(furthestVisible);
             }
-#if UNITY_ANDROID && !UNITY_EDITOR
-            if (unusedVisuals.Count == 0 && !AarisSupplyGeometry.PrepareCrate()) return;
-            if (unusedVisuals.Count == 0 &&
-                !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;
-#endif
-            Drop chosen = drops[bestIndex];
-            GameObject view = unusedVisuals.Count > 0
-                ? unusedVisuals.Pop() : CreateVisual();
-            if (view == null) return;
+            AdmitVisual(drops[bestIndex]);
+        }
+
+        private void AdmitVisual(Drop chosen)
+        {
+            if (chosen.visual != null || chosen.externalVisual || !Prewarmed) return;
+            if (unusedVisuals.Count == 0)
+            {
+                Drop furthest = null;
+                float distance = (chosen.position - player.position).sqrMagnitude;
+                for (int i = 0; i < drops.Count; i++)
+                {
+                    Drop candidate = drops[i];
+                    if (candidate.visual == null) continue;
+                    float other = (candidate.position - player.position).sqrMagnitude;
+                    if (other <= distance + .25f) continue;
+                    furthest = candidate;
+                    distance = other;
+                }
+                if (furthest == null) return;
+                Release(furthest);
+            }
+            if (unusedVisuals.Count == 0) return;
+            GameObject view = unusedVisuals.Pop();
             chosen.visual = view;
-            // Cache only when assigning a pooled visual: never Find in Update.
             chosen.beamPose = view.transform.Find("Vertical loot marker");
             if (chosen.beamPose != null)
                 chosen.beamPose.localScale = chosen.HasContent
@@ -548,7 +626,6 @@ namespace Aaris.MapReview
             drop.visual.SetActive(false);
             if (unusedVisuals.Count < MaxVisuals)
                 unusedVisuals.Push(drop.visual);
-            else Destroy(drop.visual);
             drop.visual = null;
             drop.beamPose = null;
             liveVisuals = Mathf.Max(0, liveVisuals - 1);

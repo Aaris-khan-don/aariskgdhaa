@@ -613,9 +613,24 @@ namespace Aaris.MapReview.Editor
             if (healthLabel == null || fill == null || scopeLabel == null ||
                 optic == null || reticle.Length != 4)
                 throw new InvalidOperationException("LIVE_COMBAT_HUD_WIDGET_MISSING");
+            // The shipped HUD track is 160 units wide. The older fixture
+            // still asserted its retired 220-unit layout. Validate the real
+            // track first, then verify fill ratios against that exact geometry.
+            var healthTrack = fill.rectTransform.parent as RectTransform;
+            if (healthTrack == null || healthTrack.name != "HP track" ||
+                Mathf.Abs(healthTrack.sizeDelta.x - 160f) > .01f)
+                throw new InvalidOperationException("HP_TRACK_GEOMETRY_CHANGED width=" +
+                    (healthTrack != null ? healthTrack.sizeDelta.x : -1f));
+            float fullHealthWidth = healthTrack.sizeDelta.x;
+            float damagedHealthWidth = fullHealthWidth * (175f / 200f);
+            var damageNumberPool = (Text[])Read(hud, "numbers");
+            var preparedDamageNumbers = (Text[])damageNumberPool.Clone();
+            if (preparedDamageNumbers.Length != 16)
+                throw new InvalidOperationException("DAMAGE_NUMBER_POOL_CAPACITY_CHANGED count=" + preparedDamageNumbers.Length);
             if (healthLabel.text != "HP 200 / 200" ||
-                Mathf.Abs(fill.rectTransform.sizeDelta.x - 220f) > .1f)
-                throw new InvalidOperationException("HP200_LABEL_OR_BAR_NOT_FULL");
+                Mathf.Abs(fill.rectTransform.sizeDelta.x - fullHealthWidth) > .1f)
+                throw new InvalidOperationException("HP200_LABEL_OR_BAR_NOT_FULL label=" +
+                    healthLabel.text + " width=" + fill.rectTransform.sizeDelta.x);
             Note("PASS native player HP 200 text and full-width bar");
 
             // Includes every authored optical category: no scope, normal,
@@ -672,11 +687,12 @@ namespace Aaris.MapReview.Editor
                 int popupIndex = (int)Read(hud, "numberIndex");
                 bool fired = inventory.Current.TryFire(camera, player.gameObject);
                 if (!fired || inventory.Current.Magazine != ammo - 1 ||
-                    victimHp.CurrentHealth >= before ||
-                    (int)Read(hud, "numberIndex") <= popupIndex)
+                    victimHp.CurrentHealth >= before)
                     throw new InvalidOperationException("REAL_SCOPE_SHOT_NOT_DAMAGING_" + guns[i] +
                         " fired=" + fired + " ammo=" + inventory.Current.Magazine +
                         " hp=" + victimHp.CurrentHealth);
+                VerifyPooledDamagePopup(hud, preparedDamageNumbers, popupIndex,
+                    Mathf.Max(1, spec.pellets), "SCOPE_" + guns[i]);
                 Note("PASS " + guns[i] + " scope=" + spec.scopePower +
                     " Red-Lock, " + expected[i] + ", physical bullet, HUD damage popup");
                 if (inventory.Current.TryFire(camera, player.gameObject) || !inventory.Reload() ||
@@ -784,42 +800,89 @@ namespace Aaris.MapReview.Editor
             if (meleeRoute == null)
                 throw new InvalidOperationException("MELEE_DAMAGE_ROUTE_MISSING");
             meleeRoute.Invoke(null, new object[] { victimCapsule, 10f, player.gameObject });
-            if (Mathf.Abs(victimHp.CurrentHealth - 190f) > .001f ||
-                (int)Read(hud, "numberIndex") != meleePopupBefore + 1)
-                throw new InvalidOperationException("MELEE_DAMAGE_FLOATING_NUMBER_MISSING");
-            Note("PASS unpositioned melee hits body HP and shows pooled damage popup");
+            if (Mathf.Abs(victimHp.CurrentHealth - 190f) > .001f)
+                throw new InvalidOperationException("MELEE_BODY_DAMAGE_FAILED hp=" + victimHp.CurrentHealth);
+            VerifyPooledDamagePopup(hud, preparedDamageNumbers, meleePopupBefore, 1, "MELEE", "10");
+            Note("PASS unpositioned melee hits body HP and shows the active reused damage label for 10");
 
-            // Real incoming damage must report a camera-relative hit bearing,
-            // not just flash a red overlay. The calibrated rival is directly
-            // in front of the same authored camera used by the weapon.
+            // The production tactical overlay owns incoming-hit feedback.
+            // Check its actual camera-relative arc and immutable source, while
+            // the legacy full-screen flash/text remain suppressed to avoid
+            // duplicate feedback. No runtime overlay is disabled for this QA.
+            var awareness = player.GetComponent<AarisTacticalAwareness>();
+            if (awareness == null || !AarisTacticalAwareness.IsVisible)
+                throw new InvalidOperationException("LIVE_TACTICAL_DAMAGE_OVERLAY_NOT_VISIBLE");
+            var damageArcs = (Array)Read(awareness, "damageArcs");
+            var damageOrigins = (Vector3[])Read(awareness, "damageOrigins");
+            var damageUntil = (float[])Read(awareness, "damageUntil");
+            int damageCursorBefore = (int)Read(awareness, "damageCursor");
+            int incomingSlot = damageCursorBefore % damageArcs.Length;
+            var incomingArc = (MaskableGraphic)damageArcs.GetValue(incomingSlot);
+            Vector3 incomingOrigin = victim.transform.position;
             health.ApplyDamage(25f, victim.gameObject);
+            awareness.GetType().GetMethod("LateUpdate", Private).Invoke(awareness, null);
             var directionLabel = (Text)Read(hud, "hitDirection");
-            if (healthLabel.text != "HP 175 / 200" ||
-                Mathf.Abs(fill.rectTransform.sizeDelta.x - 220f) > .1f ||
-                !((Image)Read(hud, "hitFlash")).gameObject.activeSelf ||
-                directionLabel == null || !directionLabel.gameObject.activeSelf ||
-                directionLabel.text != "HIT FRONT")
-                throw new InvalidOperationException("HP175_FLASH_OR_HIT_BEARING_FAILED");
+            var legacyFlash = (Image)Read(hud, "hitFlash");
+            Vector3 incomingDirection = incomingOrigin - player.transform.position;
+            Vector3 viewDirection = camera.transform.forward;
+            float expectedBearing = -Mathf.DeltaAngle(
+                Mathf.Atan2(viewDirection.x, viewDirection.z) * Mathf.Rad2Deg,
+                Mathf.Atan2(incomingDirection.x, incomingDirection.z) * Mathf.Rad2Deg);
+            float actualBearing = incomingArc.rectTransform.localEulerAngles.z;
+            float incomingLifetime = damageUntil[incomingSlot] - Time.time;
+            if (health.CurrentHealth != 175f || healthLabel.text != "HP 175 / 200" ||
+                Mathf.Abs(fill.rectTransform.sizeDelta.x - fullHealthWidth) > .1f ||
+                (int)Read(awareness, "damageCursor") != damageCursorBefore + 1 ||
+                damageOrigins[incomingSlot] != incomingOrigin ||
+                !ReferenceEquals(incomingArc, ((Array)Read(awareness, "damageArcs")).GetValue(incomingSlot)) ||
+                !incomingArc.gameObject.activeInHierarchy || incomingArc.canvasRenderer.GetAlpha() < .99f ||
+                Mathf.Abs(Mathf.DeltaAngle(expectedBearing, actualBearing)) > 1f ||
+                Mathf.Abs(incomingLifetime - .8f) > .002f ||
+                legacyFlash == null || legacyFlash.gameObject.activeSelf ||
+                directionLabel == null || directionLabel.gameObject.activeSelf)
+                throw new InvalidOperationException("HP175_POOLED_INCOMING_ARC_FAILED hp=" + health.CurrentHealth +
+                    " label=" + healthLabel.text + " width=" + fill.rectTransform.sizeDelta.x +
+                    " slot=" + incomingSlot + " cursor=" + Read(awareness, "damageCursor") +
+                    " expectedBearing=" + expectedBearing + " actualBearing=" + actualBearing +
+                    " lifetime=" + incomingLifetime + " active=" + incomingArc.gameObject.activeInHierarchy +
+                    " alpha=" + incomingArc.canvasRenderer.GetAlpha());
             AdvanceHealthFill(hud, .04f);
-            if (fill.rectTransform.sizeDelta.x <= 192.5f || fill.rectTransform.sizeDelta.x >= 220f)
-                throw new InvalidOperationException("HP_BAR_DID_NOT_ANIMATE_DOWN");
+            if (fill.rectTransform.sizeDelta.x <= damagedHealthWidth || fill.rectTransform.sizeDelta.x >= fullHealthWidth)
+                throw new InvalidOperationException("HP_BAR_DID_NOT_ANIMATE_DOWN width=" + fill.rectTransform.sizeDelta.x +
+                    " target=" + damagedHealthWidth + " full=" + fullHealthWidth);
             AdvanceHealthFill(hud, .5f);
-            if (Mathf.Abs(fill.rectTransform.sizeDelta.x - 192.5f) > .1f)
-                throw new InvalidOperationException("HP_BAR_DID_NOT_SETTLE_AT_87_5");
-            Note("PASS native HP 175 / 200, 87.5% bar, hit flash and HIT FRONT");
-            // A self-inflicted hit must never keep the previous enemy bearing.
+            if (Mathf.Abs(fill.rectTransform.sizeDelta.x - damagedHealthWidth) > .1f)
+                throw new InvalidOperationException("HP_BAR_DID_NOT_SETTLE_AT_87_5 width=" + fill.rectTransform.sizeDelta.x +
+                    " expected=" + damagedHealthWidth);
+            Note("PASS native HP 175 / 200, 87.5% bar and visible camera-relative pooled damage arc with .8s lifetime");
+            // A self impact must not invent or renew an enemy bearing. The
+            // prior real arc may finish its own lifetime; the new self hit
+            // receives the existing nondirectional environmental ring.
+            int directionalCursor = (int)Read(awareness, "damageCursor");
+            float priorEnemyDeadline = damageUntil[incomingSlot];
             health.ApplyDamage(1f, player.gameObject);
-            if (directionLabel.gameObject.activeSelf)
-                throw new InvalidOperationException("SELF_DAMAGE_STALE_ENEMY_DIRECTION");
-            Note("PASS self damage clears the old enemy hit direction");
+            awareness.GetType().GetMethod("LateUpdate", Private).Invoke(awareness, null);
+            var selfRing = (MaskableGraphic)Read(awareness, "zoneDamage");
+            if (health.CurrentHealth != 174f || healthLabel.text != "HP 174 / 200" ||
+                (int)Read(awareness, "damageCursor") != directionalCursor ||
+                damageOrigins[incomingSlot] != incomingOrigin || damageUntil[incomingSlot] != priorEnemyDeadline ||
+                !selfRing.gameObject.activeInHierarchy ||
+                Mathf.Abs((float)Read(awareness, "zoneDamageUntil") - Time.time - .8f) > .002f ||
+                legacyFlash.gameObject.activeSelf || directionLabel.gameObject.activeSelf)
+                throw new InvalidOperationException("SELF_DAMAGE_CREATED_ENEMY_BEARING hp=" + health.CurrentHealth +
+                    " label=" + healthLabel.text + " cursor=" + Read(awareness, "damageCursor") +
+                    " ringActive=" + selfRing.gameObject.activeInHierarchy);
+            Note("PASS self impact uses nondirectional ring without creating or refreshing enemy direction");
             health.RestoreHealth(26f);
             AdvanceHealthFill(hud, .04f);
             if (healthLabel.text != "HP 200 / 200" ||
-                fill.rectTransform.sizeDelta.x <= 192.5f || fill.rectTransform.sizeDelta.x >= 220f)
-                throw new InvalidOperationException("HP_BAR_DID_NOT_ANIMATE_HEAL");
+                fill.rectTransform.sizeDelta.x <= damagedHealthWidth || fill.rectTransform.sizeDelta.x >= fullHealthWidth)
+                throw new InvalidOperationException("HP_BAR_DID_NOT_ANIMATE_HEAL label=" + healthLabel.text +
+                    " width=" + fill.rectTransform.sizeDelta.x + " lower=" + damagedHealthWidth + " full=" + fullHealthWidth);
             AdvanceHealthFill(hud, .5f);
-            if (Mathf.Abs(fill.rectTransform.sizeDelta.x - 220f) > .1f)
-                throw new InvalidOperationException("HEALED_HP_BAR_NOT_FULL");
+            if (Mathf.Abs(fill.rectTransform.sizeDelta.x - fullHealthWidth) > .1f)
+                throw new InvalidOperationException("HEALED_HP_BAR_NOT_FULL width=" + fill.rectTransform.sizeDelta.x +
+                    " expected=" + fullHealthWidth);
             Note("PASS authoritative HP text and smooth damage/heal fill");
             VerifyClusteredSupplies(inventory);
             Note("SCOPE_TIERS_VERIFIED=5/5");
@@ -994,6 +1057,40 @@ namespace Aaris.MapReview.Editor
             }
         }
 
+        private static void VerifyPooledDamagePopup(AarisCombatFeedbackHUD hud, Text[] prepared,
+            int before, int maximumEvents, string context, string exactText = null)
+        {
+            var numbers = (Text[])Read(hud, "numbers");
+            var deadlines = (float[])Read(hud, "numberUntil");
+            int after = (int)Read(hud, "numberIndex");
+            int capacity = prepared.Length;
+            if (numbers.Length != capacity || deadlines.Length != capacity ||
+                before < 0 || before >= capacity || after < 0 || after >= capacity ||
+                maximumEvents >= capacity)
+                throw new InvalidOperationException("DAMAGE_POPUP_POOL_CONTRACT_" + context +
+                    " before=" + before + " after=" + after + " capacity=" + capacity + " maxEvents=" + maximumEvents);
+            // The cursor identifies the next reusable slot and wraps at the
+            // fixed capacity. Each authored gun emits fewer than 16 pellets.
+            int advanced = (after - before + capacity) % capacity;
+            if (advanced < 1 || advanced > maximumEvents)
+                throw new InvalidOperationException("DAMAGE_POPUP_RING_DID_NOT_ADVANCE_" + context +
+                    " before=" + before + " after=" + after + " advanced=" + advanced);
+            for (int i = 0; i < advanced; i++)
+            {
+                int slot = (before + i) % capacity;
+                Text label = numbers[slot];
+                float lifetime = deadlines[slot] - Time.unscaledTime;
+                if (!ReferenceEquals(label, prepared[slot]) || label == null ||
+                    !label.gameObject.activeInHierarchy || label.canvasRenderer.GetAlpha() < .99f ||
+                    Mathf.Abs(lifetime - .78f) > .002f ||
+                    !int.TryParse(label.text, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ||
+                    value < 1 || value > 500 || exactText != null && label.text != exactText)
+                    throw new InvalidOperationException("DAMAGE_POPUP_REUSE_OR_LIFETIME_" + context +
+                        " slot=" + slot + " text=" + (label != null ? label.text : "<missing>") +
+                        " lifetime=" + lifetime + " reused=" + ReferenceEquals(label, prepared[slot]));
+            }
+        }
+
         private static void AdvanceHealthFill(AarisCombatFeedbackHUD hud, float seconds)
         {
             hud.GetType().GetMethod("UpdateHealthFill", Private).Invoke(hud,
@@ -1033,9 +1130,11 @@ namespace Aaris.MapReview.Editor
         private static void Capture(List<float> cpu, List<long> gc,
             List<float> frames)
         {
-            if (mainThread.Valid && mainThread.LastValue > 0)
+            if (mainThread.Valid && mainThread.Count > 0 &&
+                mainThread.UnitType == ProfilerMarkerDataUnit.TimeNanoseconds && mainThread.LastValue > 0)
                 cpu.Add(mainThread.LastValue / 1000000f);
-            if (gcFrame.Valid && gcFrame.LastValue >= 0)
+            if (gcFrame.Valid && gcFrame.Count > 0 &&
+                gcFrame.UnitType == ProfilerMarkerDataUnit.Bytes && gcFrame.LastValue >= 0)
                 gc.Add(gcFrame.LastValue);
             float elapsed = Time.unscaledDeltaTime * 1000f;
             if (elapsed > 0f && elapsed < 3000f) frames.Add(elapsed);
@@ -1052,7 +1151,9 @@ namespace Aaris.MapReview.Editor
                 0, sorted.Length - 1);
             return "frames=" + sorted.Length + " mean=" +
                 (total / sorted.Length).ToString("F3") +
-                "ms p95=" + sorted[index].ToString("F3") + "ms";
+                "ms p95=" + sorted[index].ToString("F3") +
+                "ms p99=" + sorted[Mathf.Clamp(Mathf.CeilToInt(sorted.Length * .99f) - 1, 0, sorted.Length - 1)].ToString("F3") +
+                "ms max=" + sorted[sorted.Length - 1].ToString("F3") + "ms";
         }
 
         private static string GcStats(List<long> values)

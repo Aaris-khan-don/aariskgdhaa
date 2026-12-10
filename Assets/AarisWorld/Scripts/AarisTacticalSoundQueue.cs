@@ -27,7 +27,7 @@ namespace Aaris.MapReview
 
         internal static float AudibleRange(AarisTacticalSoundKind kind) =>
             kind == AarisTacticalSoundKind.Footstep ? 35f :
-            kind == AarisTacticalSoundKind.Gunfire ? 120f : 90f;
+            kind == AarisTacticalSoundKind.Gunfire ? 180f : 90f;
 
         internal static float Lifetime(AarisTacticalSoundKind kind) =>
             kind == AarisTacticalSoundKind.Footstep ? .85f :

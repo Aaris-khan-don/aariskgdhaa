@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = (ROOT / "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
-DIRECTOR, RIVAL = SRC.split("internal sealed class AarisOfflineRival", 1)
+DIRECTOR, RIVAL = SRC.split("internal sealed partial class AarisOfflineRival", 1)
 BENCH = (ROOT / "Assets/AarisWorld/Editor/AarisBotFrameBenchmark.cs").read_text()
 
 

@@ -31,7 +31,7 @@ class PickupStreamedCoverContracts(unittest.TestCase):
             "actorCapsule.center.y", "actorCapsule.height * .65f",
             "Mathf.Clamp(footOffset +", "Vector3 origin = from + Vector3.up * rayLift",
             "Ray pickupRay = new Ray(origin, delta / distance)",
-            "AarisPhysicsHitBuffer.Raycast(pickupRay,", "playerMotor.CombatCover",
+            "Physics.RaycastNonAlloc(pickupRay, pickupHits,", "playerMotor.CombatCover",
             "!cover.TryGetInactiveCoverHit(pickupRay, distance, out _)",
         ):
             self.assertIn(required, reach)

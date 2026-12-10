@@ -52,7 +52,7 @@ class StreamedRivalTargetGates(unittest.TestCase):
     def test_hidden_midrange_bot_does_not_prebuild_a_humanoid(self):
         # At 55-105m, the camera-facing transition must request a rig;
         # offscreen bots must continue logical simulation without one.
-        bot = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
+        bot = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[1]
         segment = bot.split("private void Update()", 1)[1].split(
             "private void TickVirtualCombat", 1)[0]
         self.assertIn("if (cameraRelevant != lastCameraRelevant) nextVisualCheck = now;", segment)

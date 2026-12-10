@@ -16,9 +16,12 @@ namespace Aaris.MapReview
         private static readonly string[] DamageLabels = CreateDamageLabels();
         // Cached once: no string allocations on ordinary HP hit events.
         private static readonly string[] Hp200Labels = CreateHp200Labels();
-        private readonly Text[] numbers = new Text[10];
-        private readonly float[] numberUntil = new float[10];
-        private readonly Vector2[] numberOrigin = new Vector2[10];
+        private const int DamageNumberCapacity = 16;
+        private readonly Text[] numbers = new Text[DamageNumberCapacity];
+        private readonly RectTransform[] numberRects = new RectTransform[DamageNumberCapacity];
+        private readonly float[] numberUntil = new float[DamageNumberCapacity];
+        private readonly Vector2[] numberOrigin = new Vector2[DamageNumberCapacity];
+        private readonly bool[] numberHeadshots = new bool[DamageNumberCapacity];
         private readonly Image[] crosshair = new Image[4];
         private readonly RectTransform[] crosshairRects = new RectTransform[4];
         private AarisOfflineHealth health;
@@ -305,15 +308,33 @@ namespace Aaris.MapReview
             hitDirection.color = new Color(1f, .2f, .2f, 1f);
             hitDirection.gameObject.SetActive(false);
 
+            // Keep animated combat glyphs on a child canvas, so each rise/pop
+            // does not rebuild the static HP and scope canvas on mobile.
+            RectTransform numberRoot = Rect(root.transform, "Damage number canvas",
+                new Vector2(.5f, .5f), Vector2.zero, Vector2.zero);
+            numberRoot.gameObject.AddComponent<Canvas>();
+            Font damageFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            damageFont.RequestCharactersInTexture("0123456789", 26, FontStyle.Bold);
             for (int i = 0; i < numbers.Length; i++)
             {
-                numbers[i] = Label(root.transform, "Pooled damage number",
-                    new Vector2(.5f, .5f), new Vector2(94f, 30f),
-                    Vector2.zero, 22, TextAnchor.MiddleCenter);
+                numbers[i] = Label(numberRoot, "Pooled damage number",
+                    new Vector2(.5f, .5f), new Vector2(116f, 46f),
+                    Vector2.zero, 26, TextAnchor.MiddleCenter);
                 numbers[i].fontStyle = FontStyle.Bold;
-                numbers[i].gameObject.SetActive(false);
+                numbers[i].supportRichText = false;
+                numberRects[i] = numbers[i].rectTransform;
+                var outline = numbers[i].gameObject.AddComponent<Outline>();
+                outline.effectColor = new Color(.025f, .018f, .018f, .86f);
+                outline.effectDistance = new Vector2(.8f, -.8f);
+                // Allocate the longest supported text/outline geometry during
+                // HUD creation, including the native canvas vertex buffers.
+                numbers[i].text = "888";
+                numbers[i].canvasRenderer.SetAlpha(0f);
             }
             AarisHudGlyphs.ApplyCanvasShader(root.transform);
+            Canvas.ForceUpdateCanvases();
+            for (int i = 0; i < numbers.Length; i++)
+                numbers[i].gameObject.SetActive(false);
         }
 
         // Safe-area layout changes only after a rotation/cutout change;
@@ -430,6 +451,7 @@ namespace Aaris.MapReview
         {
             if (instance == null || attacker == null || instance.gameObject != attacker ||
                 !instance.isActiveAndEnabled || amount <= 0f) return;
+            AarisMobileStreamingFrameGate.MarkActivity(AarisMobileStreamingFrameGate.FrameActivity.Hit);
             instance.AddNumber(amount, headshot, worldHitPosition);
             AarisTacticalAwareness.NotifyHit(attacker, headshot);
         }
@@ -452,19 +474,23 @@ namespace Aaris.MapReview
                 canvasRect, new Vector2(screen.x, screen.y), null, out Vector2 local))
                 return;
 
-            int index = numberIndex++ % numbers.Length;
+            int index = numberIndex;
+            numberIndex = (numberIndex + 1) % numbers.Length;
             int rounded = Mathf.Clamp(Mathf.CeilToInt(amount), 0, DamageLabels.Length - 1);
             var label = numbers[index];
             label.text = DamageLabels[rounded];
-            label.color = headshot ? new Color(1f, .36f, .12f, 1f) :
-                new Color(1f, .88f, .35f, 1f);
+            label.color = AarisCombatFeel.DamageNumberColor(headshot, amount);
+            numberHeadshots[index] = headshot;
             Vector2 origin = local +
-                new Vector2(((index % 5) - 2) * 22f, 21f + (index % 3) * 12f);
+                new Vector2(((index % 3) - 1) * 16f, 30f + (index % 2) * 10f);
             numberOrigin[index] = origin;
-            label.rectTransform.anchoredPosition = origin;
+            numberRects[index].anchoredPosition = origin;
+            numberRects[index].localScale = Vector3.one *
+                AarisCombatFeel.DamageNumberScale(0f, headshot);
+            label.canvasRenderer.SetAlpha(1f);
             if (numberUntil[index] == 0f) activeNumberCount++;
-            numberUntil[index] = Time.unscaledTime + .75f;
-            label.gameObject.SetActive(true);
+            numberUntil[index] = Time.unscaledTime + AarisCombatFeel.DamageNumberSeconds;
+            if (!label.gameObject.activeSelf) label.gameObject.SetActive(true);
         }
 
         private void LateUpdate()
@@ -496,8 +522,12 @@ namespace Aaris.MapReview
                     label.gameObject.SetActive(false);
                     continue;
                 }
-                label.rectTransform.anchoredPosition =
-                    numberOrigin[i] + Vector2.up * ((.75f - remaining) * 52f);
+                float age = AarisCombatFeel.DamageNumberSeconds - remaining;
+                numberRects[i].anchoredPosition =
+                    numberOrigin[i] + Vector2.up * (age * 47f);
+                numberRects[i].localScale = Vector3.one *
+                    AarisCombatFeel.DamageNumberScale(age, numberHeadshots[i]);
+                label.canvasRenderer.SetAlpha(AarisCombatFeel.DamageNumberAlpha(age));
             }
             if (inventory == null) inventory = GetComponent<AarisWeaponInventory>();
             // Keep the Red-Lock marker honest: if fire input is suspended,

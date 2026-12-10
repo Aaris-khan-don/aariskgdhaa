@@ -113,7 +113,29 @@ class CombatJuiceVfxContract(unittest.TestCase):
         self.assertIn("return hitSurface && target != null && shotHit.collider.transform.IsChildOf(target);", shot)
         virtual = body(self.director, "private void TickVirtualCombat(")
         self.assertNotIn("ShowRivalImpact", virtual)
-        self.assertNotIn("ShowRivalGunfire", virtual)
+        # Midrange simulated rivals spend real rounds. Their existing pooled
+        # muzzle/tracer/audio may signal that fight, but never synthesize a
+        # hit surface or bypass range, victim mode, cover, or ammo authority.
+        cue_gate = "if (carriedGun != null &&\n                (selfPosition - playerPosition).sqrMagnitude <= 180f * 180f)"
+        cue = body(virtual, cue_gate)
+        self.assertIn("AarisAudioDirector.GunShot(", cue)
+        self.assertIn("isPlayerShot: false, sourceId: spatialSlot + 1", cue)
+        self.assertIn("owner.ShowRivalGunfire(transform, targetPosition + Vector3.up, carriedGun);", cue)
+        self.assertEqual(virtual.count("ShowRivalGunfire("), 1)
+        spent_round = virtual.index("if (carriedGun != null) carriedMagazine--;")
+        for guard in (
+            "!targetHealth.IsDead && target != playerTarget",
+            "if (healing || retreat || !hasTarget || now < nextAttack ||",
+            "shotDistanceSqr > shotReach * shotReach",
+            "(targetPosition - playerPosition).sqrMagnitude <",
+            "if (!cachedVirtualDamageRival.virtualBody)",
+            "if (owner.IsVirtualShotBlocked(selfPosition, targetPosition))",
+        ):
+            self.assertLess(virtual.index(guard), spent_round)
+        self.assertLess(spent_round, virtual.index(cue_gate))
+        self.assertLess(virtual.index(cue_gate), virtual.index("float hitChance"))
+        for forbidden in ("new GameObject", "new Material", "Instantiate(", "Destroy(", "Resources.Load", "ApplyDamage("):
+            self.assertNotIn(forbidden, cue)
 
     def test_native_saturation_fixture_includes_first_shot_and_gc_checks(self):
         native = (ROOT / "Assets/AarisWorld/Editor/AarisCombatVfxQA.cs").read_text()

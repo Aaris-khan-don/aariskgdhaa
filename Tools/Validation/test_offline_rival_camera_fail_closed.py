@@ -10,7 +10,7 @@ SOURCE = (Path(__file__).resolve().parents[2] /
           "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text("utf-8")
 HIT_RECEIVER = (Path(__file__).resolve().parents[2] /
                 "Assets/AarisWorld/Scripts/AarisRivalHitReceiver.cs").read_text("utf-8")
-DIRECTOR, RIVAL = SOURCE.split("internal sealed class AarisOfflineRival", 1)
+DIRECTOR, RIVAL = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)
 
 
 def permitted_full_rig(distance, on_camera):

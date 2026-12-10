@@ -1,0 +1,203 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace Aaris.MapReview.Editor
+{
+    /// <summary>Actual Play Mode loot admission, saturation and allocation checks.</summary>
+    [InitializeOnLoad]
+    public static class AarisDeathCratePoolQA
+    {
+        private const string Session = "AarisDeathCratePoolQA";
+        private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        private static readonly string Folder = Path.Combine(Path.GetTempPath(), "aaris-death-crate-pool-qa");
+        private static GameObject root;
+        private static AarisDeathCrateWorld crates;
+        private static StringBuilder report;
+        private static double started;
+        private static bool runtimeError;
+        private delegate void Spawn(Vector3 point, AarisWeaponSpec gun, int magazine, int reserve, int medkits, uint seed);
+        private delegate int Supply(Vector3 point, AarisWeaponSpec gun, uint seed);
+        private delegate Vector3 Ground(Vector3 point);
+
+        static AarisDeathCratePoolQA() { EditorApplication.update += Tick; }
+
+        public static void Run()
+        {
+            if (!Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("DEDICATED_BATCH_EDITOR_REQUIRED");
+            SessionState.SetInt(Session, 1);
+        }
+
+        private static object Read(object target, string name) =>
+            target.GetType().GetField(name, Hidden).GetValue(target);
+        private static object Call(object target, string name, params object[] args) =>
+            target.GetType().GetMethod(name, Hidden).Invoke(target, args);
+        private static int Counter(string name) =>
+            (int)typeof(AarisDeathCrateWorld).GetProperty(name, Hidden).GetValue(crates);
+        private static void Check(bool value, string label)
+        {
+            if (!value) throw new InvalidOperationException(label);
+            report.AppendLine("PASS " + label);
+        }
+        private static void Log(string message, string stack, LogType kind)
+        {
+            if (kind == LogType.Error || kind == LogType.Exception || kind == LogType.Assert)
+                runtimeError = true;
+        }
+
+        private static void Tick()
+        {
+            int phase = SessionState.GetInt(Session, 0);
+            if (phase == 0 || EditorApplication.isCompiling || EditorApplication.isUpdating) return;
+            if (phase == 4)
+            {
+                if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+                SessionState.SetInt(Session, 0);
+                EditorApplication.Exit(SessionState.GetInt(Session + "Exit", 1));
+                return;
+            }
+            try
+            {
+                if (phase == 1)
+                {
+                    if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                    SessionState.SetInt(Session, 2);
+                    EditorApplication.isPlaying = true;
+                    return;
+                }
+                if (!EditorApplication.isPlaying || Time.frameCount < 3) return;
+                if (phase == 2)
+                {
+                    report = new StringBuilder("UNITY=" + Application.unityVersion + "\nPLAY_MODE=true\n");
+                    runtimeError = false;
+                    Application.logMessageReceived += Log;
+                    Time.timeScale = 1f;
+                    root = new GameObject("Unsaved death crate pool fixture");
+                    var floor = new GameObject("Stationary crate support");
+                    floor.transform.SetParent(root.transform, false);
+                    floor.transform.position = Vector3.down * .1f;
+                    floor.AddComponent<BoxCollider>().size = new Vector3(160f, .2f, 160f);
+                    var player = new GameObject("Pool observer");
+                    player.transform.SetParent(root.transform, false);
+                    crates = root.AddComponent<AarisDeathCrateWorld>();
+                    Call(crates, "Bind", player.transform);
+                    started = EditorApplication.timeSinceStartup;
+                    SessionState.SetInt(Session, 3);
+                    return;
+                }
+                bool ready = (bool)typeof(AarisDeathCrateWorld).GetProperty("Prewarmed", Hidden).GetValue(crates);
+                if (!ready)
+                {
+                    if (EditorApplication.timeSinceStartup - started > 45d)
+                        throw new InvalidOperationException("Crate prewarm did not finish in 45 seconds");
+                    return;
+                }
+                VerifyPool();
+                Check(!runtimeError, "No Unity runtime errors in loot pool fixture");
+                Finish(0);
+            }
+            catch (Exception error)
+            {
+                if (report == null) report = new StringBuilder();
+                report.AppendLine("FAIL " + error.GetBaseException());
+                Finish(1);
+            }
+        }
+
+        private static void VerifyPool()
+        {
+            var spawn = (Spawn)Delegate.CreateDelegate(typeof(Spawn), crates,
+                typeof(AarisDeathCrateWorld).GetMethod("Spawn", Hidden));
+            var supply = (Supply)Delegate.CreateDelegate(typeof(Supply), crates,
+                typeof(AarisDeathCrateWorld).GetMethod("SpawnSupply", Hidden));
+            var ground = (Ground)Delegate.CreateDelegate(typeof(Ground), crates,
+                typeof(AarisDeathCrateWorld).GetMethod("SnapToStationaryGround", Hidden));
+            var drops = (IList)Read(crates, "drops");
+            AarisWeaponSpec gun = AarisWeaponCatalog.Get("DMR");
+            Check(gun != null && gun.Valid, "Real shipped DMR specification is available");
+            Check((int)Read(crates, "prewarmedVisuals") == 16 &&
+                root.GetComponentsInChildren<MeshRenderer>(true).Length >= 32,
+                "All sixteen crate shells and beams exist before combat");
+            Check(((RaycastHit[])Read(crates, "spawnGroundHits")).Length == 256 &&
+                ((RaycastHit[])Read(crates, "pickupHits")).Length == 256,
+                "Death and pickup ray buffers are at their bounded capacity before combat");
+
+            Physics.SyncTransforms();
+            ground(Vector3.zero);
+            // Warm the entry point and telemetry only; this distant empty
+            // record admits no local renderer and is recycled before capture.
+            spawn(Vector3.forward * 300f, null, 0, 0, 0, 1u);
+            object warm = drops[0];
+            drops.RemoveAt(0);
+            Call(crates, "RecycleDrop", warm);
+            int objectsBefore = root.GetComponentsInChildren<Transform>(true).Length;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+                spawn(new Vector3((i % 10 - 5) * 3f, 0f, 10f + (i / 10) * 2f),
+                    gun, 3, 17, i & 1, (uint)(42 + i));
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            report.AppendLine("HUNDRED_DEATH_DISPATCH_GC_BYTES=" + allocated);
+            Check(allocated == 0, "One hundred warmed real loot spawns allocate zero managed dispatch bytes");
+            Check(drops.Count == 100 && (int)Read(crates, "liveVisuals") == 16 && Counter("PoolExhaustions") == 0,
+                "One hundred deaths retain all logical loot within sixteen visible shells");
+            object first = drops[0];
+            Check(ReferenceEquals(Read(first, "gun"), gun) && (int)Read(first, "magazine") == 3 &&
+                (int)Read(first, "looseAmmo") == 17 && (uint)Read(first, "spreadSeed") == 42u,
+                "Inline death record preserves exact gun magazine reserve and spread seed");
+            Check(root.GetComponentsInChildren<Transform>(true).Length == objectsBefore,
+                "A hundred death events create no new native object hierarchy");
+            int firstSupply = supply(Vector3.left * 18f, gun, 500u);
+            int secondSupply = supply(Vector3.right * 18f, gun, 501u);
+            Check(firstSupply != 0 && secondSupply != 0 && firstSupply != secondSupply &&
+                drops.Count == 102 && Counter("PoolExhaustions") == 0,
+                "Both real match supply records fit alongside all hundred rival records");
+            before = GC.GetAllocatedBytesForCurrentThread();
+            spawn(Vector3.forward, gun, 3, 17, 1, 999u);
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Check(allocated == 0 && drops.Count == 102 && ReferenceEquals(first, drops[0]) &&
+                Counter("PoolExhaustions") == 1,
+                "Invalid excess producer neither expands memory nor erases existing loot");
+
+            // PhysX NonAlloc is unordered when full. Exercise the exact hard
+            // saturation path rather than letting RaycastAll allocate silently.
+            for (int i = 0; i < 260; i++)
+            {
+                var support = new GameObject("Crowded support");
+                support.transform.SetParent(root.transform, false);
+                support.transform.position = new Vector3(500f, -.01f * i, 0f);
+                support.AddComponent<BoxCollider>().size = new Vector3(2f, .004f, 2f);
+            }
+            Physics.SyncTransforms();
+            Vector3 currentFoot = new Vector3(500f, .1f, 0f);
+            before = GC.GetAllocatedBytesForCurrentThread();
+            Vector3 preserved = ground(currentFoot);
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Check(allocated == 0 && preserved == currentFoot && Counter("GroundQuerySaturations") == 1,
+                "Saturated floor query preserves grounded position without allocating an All result");
+            report.AppendLine("MEASUREMENT_SCOPE=managed event dispatch, not canvas rebuild or whole Android frame");
+        }
+
+        private static void Finish(int exit)
+        {
+            Application.logMessageReceived -= Log;
+            if (root != null) { root.SetActive(false); Object.DestroyImmediate(root); }
+            crates = null;
+            Directory.CreateDirectory(Folder);
+            report.AppendLine("RESULT=" + (exit == 0 ? "PASS" : "FAIL"));
+            File.WriteAllText(Path.Combine(Folder, "report.txt"), report.ToString());
+            SessionState.SetInt(Session + "Exit", exit);
+            SessionState.SetInt(Session, 4);
+            EditorApplication.isPlaying = false;
+        }
+    }
+}
+#endif

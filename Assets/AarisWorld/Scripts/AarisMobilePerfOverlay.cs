@@ -24,7 +24,9 @@ namespace Aaris.MapReview
         private const double BytesPerMiB = 1048576.0;
         private const int CaptureBuckets = 4001;
         private const float CaptureWarmupSeconds = 20f;
-        private const int HitchCapacity = 48;
+        private const int HitchReportLines = 48;
+        private const float HitchThresholdMs = 20f;
+        private const int MaximumCaptureSeconds = 1200;
 
         private static AarisMobilePerfOverlay instance;
         private readonly float[] recentFramesMs = new float[SampleCapacity];
@@ -39,18 +41,20 @@ namespace Aaris.MapReview
         private GUIStyle overlayStyle;
         private ProfilerRecorder mainThreadRecorder, gcAllocRecorder, drawsRecorder, batchesRecorder, setPassRecorder;
         private ProfilerRecorder renderThreadRecorder, gpuRecorder;
-        private readonly HitchSample[] hitches = new HitchSample[HitchCapacity];
+        private HitchSample[] hitches = Array.Empty<HitchSample>();
         private struct HitchSample
         {
-            internal int sample, activity, streamingWork;
+            internal int sample, unityFrame, activity, streamingWork;
             internal long gcBytes, draws, setPasses;
-            internal float durationMs;
+            internal float durationMs, cpuMainMs, cpuRenderMs;
         }
         private int hitchCount;
         private int drawCount, batchCount, setPassCount, gcCount;
         private double drawTotal, batchTotal, setPassTotal, gcTotal;
         private long gcPeak;
         private Task writeTask;
+        private Task hitchWriteTask;
+        private string hitchCsvPath;
         private FrameTiming[] frameTiming;
         private AarisVehicleWorld vehicleWorld;
         private int[] captureHistogram;
@@ -96,6 +100,12 @@ namespace Aaris.MapReview
         private void Update()
         {
             HandleControls();
+            if (hitchWriteTask != null && hitchWriteTask.IsCompleted &&
+                (hitchWriteTask.IsFaulted || hitchWriteTask.IsCanceled))
+            {
+                captureReport += "\nHITCH EXPORT FAILED; the in-memory evidence remains available.";
+                hitchWriteTask = null;
+            }
             if (capturing) AarisMobileStreamingFrameGate.BeginBudgetFrame();
             if (!overlayVisible && !recording && !capturing)
             {
@@ -223,6 +233,15 @@ namespace Aaris.MapReview
 
         private void StartCapture(int seconds)
         {
+            // The writer reads this fixed buffer after capture. Never mutate it
+            // until the previous export completes, and never resize in gameplay.
+            if (hitchWriteTask != null && !hitchWriteTask.IsCompleted) return;
+            seconds = Mathf.Clamp(seconds, 1, MaximumCaptureSeconds);
+            // Each stored interval consumes >20ms of the capture duration, so
+            // at most 50 samples/second fit. Reserve two polling frames of slack.
+            int required = seconds * 50 + 128;
+            if (hitches.Length < required) hitches = new HitchSample[required];
+            hitchCsvPath = null;
             if (captureHistogram == null) captureHistogram = new int[CaptureBuckets];
             else Array.Clear(captureHistogram, 0, captureHistogram.Length);
             captureFrames = captureStalls = captureLongStalls = hitchCount = 0;
@@ -264,12 +283,20 @@ namespace Aaris.MapReview
                 gcCount++;
                 gcPeak = Math.Max(gcPeak, gcBytes);
             }
-            if (ms >= 2000f / Math.Max(1, Application.targetFrameRate))
+            // Keep every >20ms interval, including 20-33ms microstutters at
+            // 60Hz. A capped 30Hz frame is also recorded and labelled honestly;
+            // CPU work and presentation interval are separate measurements.
+            if (ms > HitchThresholdMs)
             {
-                hitches[hitchCount++ % HitchCapacity] = new HitchSample
+                int slot = hitchCount++;
+                if (slot >= hitches.Length) return; // Report overflow explicitly.
+                hitches[slot] = new HitchSample
                 {
                     sample = captureFrames,
+                    unityFrame = Mathf.Max(0, Time.frameCount - 1),
                     durationMs = ms,
+                    cpuMainMs = (float)ReadTimingMs(mainThreadRecorder),
+                    cpuRenderMs = (float)ReadTimingMs(renderThreadRecorder),
                     gcBytes = gcBytes,
                     draws = draws,
                     setPasses = setPasses,
@@ -374,14 +401,18 @@ namespace Aaris.MapReview
             var report = new StringBuilder(captureReport);
             report.AppendFormat(CultureInfo.InvariantCulture,
                 "\np95 frame {0} ms | mean draws {1} | mean batches {2} | mean SetPass {7} | enabled renderers at end {3}" +
-                "\nGC mean {4} B | GC max {5} B | hitches >= 2 target frames {6}",
+                "\nGC mean {4} B | GC max {5} B | intervals >20 ms {6}",
                 CapturePercentile(0.95), FormatAverage(drawTotal, drawCount),
                 FormatAverage(batchTotal, batchCount), activeRenderers,
                 FormatAverage(gcTotal, gcCount), gcPeak >= 0 ? gcPeak.ToString(CultureInfo.InvariantCulture) : "n/a",
                 hitchCount, FormatAverage(setPassTotal, setPassCount));
-            for (int i = Math.Max(0, hitchCount - HitchCapacity); i < hitchCount; i++)
+            int retained = Math.Min(hitchCount, hitches.Length);
+            report.Append("\nFrame intervals include the FPS cap; they are not CPU work time.");
+            if (hitchCount > retained)
+                report.AppendFormat(CultureInfo.InvariantCulture, "\nEVIDENCE INCOMPLETE: {0} intervals exceeded capture capacity.", hitchCount - retained);
+            for (int i = Math.Max(0, retained - HitchReportLines); i < retained; i++)
             {
-                HitchSample hitch = hitches[i % HitchCapacity];
+                HitchSample hitch = hitches[i];
                 report.AppendFormat(CultureInfo.InvariantCulture,
                     "\nFrame {0}, {1:F2} ms, GC {2} B, signals {3}, streaming mask {4:X}, draws {5}, SetPass {6}",
                     hitch.sample, hitch.durationMs,
@@ -390,7 +421,42 @@ namespace Aaris.MapReview
                     hitch.draws >= 0 ? hitch.draws.ToString(CultureInfo.InvariantCulture) : "n/a",
                     hitch.setPasses >= 0 ? hitch.setPasses.ToString(CultureInfo.InvariantCulture) : "n/a");
             }
+            ExportCaptureHitches(retained);
+            if (!string.IsNullOrEmpty(hitchCsvPath))
+                report.Append("\nAll >20ms intervals are exported asynchronously: ").Append(hitchCsvPath);
             captureReport = report.ToString();
+        }
+
+        private void ExportCaptureHitches(int count)
+        {
+            // Formatting and file IO run after the measured window. The hot
+            // capture path only writes structs into the preallocated buffer.
+#if UNITY_EDITOR
+            string folder = Path.Combine(Path.GetTempPath(), "aaris-mobile-perf");
+#else
+            string folder = Path.Combine(Application.persistentDataPath, "aaris-diagnostics");
+#endif
+            hitchCsvPath = Path.Combine(folder, "hitches_" +
+                DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + ".csv");
+            string path = hitchCsvPath;
+            HitchSample[] samples = hitches;
+            hitchWriteTask = Task.Run(() =>
+            {
+                Directory.CreateDirectory(folder);
+                using (var writer = new StreamWriter(path, false, Encoding.UTF8, 16384))
+                {
+                    writer.WriteLine("sample,unity_frame,interval_ms,cpu_main_latest_ms,cpu_render_latest_ms,gc_bytes,activity_mask,streaming_mask,draws,setpasses");
+                    for (int i = 0; i < count; i++)
+                    {
+                        HitchSample sample = samples[i];
+                        writer.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                            "{0},{1},{2:F3},{3:F3},{4:F3},{5},{6},{7},{8},{9}",
+                            sample.sample, sample.unityFrame, sample.durationMs,
+                            sample.cpuMainMs, sample.cpuRenderMs, sample.gcBytes,
+                            sample.activity, sample.streamingWork, sample.draws, sample.setPasses));
+                    }
+                }
+            });
         }
 
         private string CaptureStatus(float now)

@@ -11,13 +11,17 @@ using UnityEngine.Rendering;
 
 namespace Aaris.MapReview.Editor
 {
-    /// <summary>Compile the production supply smoke using both native Android shader compilers. No player build.</summary>
+    /// <summary>Compile selected production shaders using both native Android shader compilers. No player build.</summary>
     public static class AarisTacticalSystemsShaderQA
     {
         private const string ShaderPath = "Assets/Resources/AarisAirdropSmoke.shader";
         private const string ShaderName = "Aaris/TacticalAirdropSmoke";
         private const string OverlayPath = "Assets/Resources/AarisHUDOverlay.shader";
         private const string OverlayName = "Aaris/UI/MobileOverlay";
+        private const string SubjectPath = "Assets/Resources/AarisMobileSubjectLit.shader";
+        private const string SubjectName = "Aaris/Mobile Subject Lit";
+        private const string RivalPrefabPath =
+            "Assets/Resources/AarisCharacters/Primary/TacticalSoldier/TacticalSoldier.fbx";
         private static readonly ShaderCompilerPlatform[] Platforms =
             { ShaderCompilerPlatform.GLES3x, ShaderCompilerPlatform.Vulkan };
         private static Evidence evidence;
@@ -27,6 +31,10 @@ namespace Aaris.MapReview.Editor
         {
             public string result = "RUNNING", unity, sourceCommit, utcStarted, utcFinished;
             public string shaderPath, shaderName, shaderSha256, dependencyHash, editorGraphicsAPI;
+            public string subjectPrefabPath, subjectPrefabDependencyHash;
+            public List<MaterialProfile> materialProfiles = new List<MaterialProfile>();
+            public List<PassDeclaration> passDeclarations = new List<PassDeclaration>();
+            public int distinctInstancingPayloadPairs;
             public string scope = "Native Unity Android GLES3x and Vulkan compilation of the actual supply-smoke shader. " +
                 "All its passes and declared fog/ordinary-instancing combinations are compiled. " +
                 "This does not measure phone pixels, GPU cost, overdraw, frame timing, or player shader stripping.";
@@ -42,9 +50,28 @@ namespace Aaris.MapReview.Editor
             public bool available;
         }
 
+        [Serializable] private sealed class MaterialProfile
+        {
+            public string path, name, sha256, dependencyHash;
+            public string[] keywords;
+            public bool instancingEnabled;
+            public int renderQueue;
+        }
+
+        [Serializable] private sealed class PassDeclaration
+        {
+            public string pass, keywordShaderPath, keywordShaderName, keywordShaderSha256, keywordDependencyHash;
+            public string usePass;
+            public int consumerPassIndex, keywordSubshader, keywordPassIndex;
+            public int ownerSubshaderCount, matchingOwnerPassCount;
+            public string[] consumerKeywords, declaredKeywords, ownerPassLayout;
+        }
+
         [Serializable] private sealed class Program
         {
             public string platform, pass, payloadFile, sha256;
+            public string materialPath, scenario;
+            public string[] omittedMaterialKeywords;
             public string stage = "Vertex (Android combined vertex and fragment payload)";
             public int subshader, passIndex, payloadBytes;
             public string[] keywords;
@@ -180,11 +207,244 @@ namespace Aaris.MapReview.Editor
             Require(evidence.errors.Count == 0 && evidence.warnings.Count == 0, "Shader import contains errors or warnings.");
         }
 
+        private static List<MaterialProfile> RivalMaterialProfiles(Shader shader)
+        {
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(RivalPrefabPath);
+            Require(prefab != null, "Actual TacticalSoldier FBX prefab is unavailable.");
+            evidence.subjectPrefabPath = RivalPrefabPath;
+            evidence.subjectPrefabDependencyHash = AssetDatabase.GetAssetDependencyHash(RivalPrefabPath).ToString();
+            var unique = new HashSet<Material>();
+            foreach (SkinnedMeshRenderer renderer in prefab.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            foreach (Material material in renderer.sharedMaterials)
+            {
+                if (material == null || !unique.Add(material)) continue;
+                Require(material.shader == shader,
+                    "Actual rival material uses an unexpected shader: " + AssetDatabase.GetAssetPath(material));
+                string path = AssetDatabase.GetAssetPath(material);
+                Require(!string.IsNullOrEmpty(path) && File.Exists(path), "Rival material must be a serialized asset.");
+                string[] keywords = material.shaderKeywords;
+                Array.Sort(keywords, StringComparer.Ordinal);
+                evidence.materialProfiles.Add(new MaterialProfile {
+                    path = path, name = material.name, sha256 = Hash(File.ReadAllBytes(path)),
+                    dependencyHash = AssetDatabase.GetAssetDependencyHash(path).ToString(),
+                    keywords = keywords, instancingEnabled = material.enableInstancing, renderQueue = material.renderQueue });
+            }
+            evidence.materialProfiles.Sort((left, right) => StringComparer.Ordinal.Compare(left.path, right.path));
+            Require(evidence.materialProfiles.Count == 5,
+                "Expected the actual rival's five authored material profiles; review coverage if the rig changes.");
+            bool hasFace = false, hasGear = false;
+            foreach (MaterialProfile profile in evidence.materialProfiles)
+            {
+                hasFace |= Array.IndexOf(profile.keywords, "_AARIS_HERO_FACE") >= 0;
+                hasGear |= Array.IndexOf(profile.keywords, "_AARIS_HERO_GEAR") >= 0;
+            }
+            Require(hasFace && hasGear, "Actual rival face and gear keyword profiles must both be covered.");
+            return evidence.materialProfiles;
+        }
+
+        private static void CompileRivalProgram(ShaderData.Pass pass, int passIndex,
+            MaterialProfile profile, string scenario, string[] keywords, string[] omitted,
+            ShaderCompilerPlatform platform)
+        {
+            var item = new Program { platform = platform.ToString(), pass = pass.Name,
+                subshader = 0, passIndex = passIndex, materialPath = profile.path,
+                scenario = scenario, keywords = keywords, omittedMaterialKeywords = omitted };
+            evidence.programs.Add(item);
+            try
+            {
+                // These Android targets return a combined vertex/fragment
+                // payload from Vertex. A separate fragment payload can be empty.
+                var compiled = pass.CompileVariant(ShaderType.Vertex, keywords, platform, BuildTarget.Android);
+                item.nativeSuccess = compiled.Success;
+                item.payloadBytes = compiled.ShaderData == null ? 0 : compiled.ShaderData.Length;
+                if (compiled.Messages != null) foreach (var message in compiled.Messages)
+                {
+                    if (message.severity == ShaderCompilerMessageSeverity.Error) item.errors.Add(message.message);
+                    else if (message.severity == ShaderCompilerMessageSeverity.Warning) item.warnings.Add(message.message);
+                }
+                if (item.payloadBytes > 0)
+                {
+                    item.payloadFile = "program-" + evidence.programs.Count.ToString("D3") + "-" + platform + ".bin";
+                    item.sha256 = Hash(compiled.ShaderData);
+                    File.WriteAllBytes(Path.Combine(folder, item.payloadFile), compiled.ShaderData);
+                }
+                item.passed = item.nativeSuccess && item.payloadBytes > 0 && item.errors.Count == 0 && item.warnings.Count == 0;
+            }
+            catch (Exception error) { item.errors.Add(error.GetBaseException().ToString()); }
+            Save();
+        }
+
+        private static HashSet<string> RivalPassKeywords(Shader consumer, int consumerIndex,
+            ShaderData.Pass consumerPass, bool forward)
+        {
+            var declaration = new PassDeclaration { pass = consumerPass.Name, consumerPassIndex = consumerIndex };
+            // Keep partial resolution diagnostics even when a later gate fails.
+            evidence.passDeclarations.Add(declaration);
+            var consumerKeywords = new List<string>();
+            foreach (var keyword in ShaderUtil.GetPassKeywords(consumer, new PassIdentifier(0, (uint)consumerIndex)))
+                consumerKeywords.Add(keyword.name);
+            consumerKeywords.Sort(StringComparer.Ordinal);
+            declaration.consumerKeywords = consumerKeywords.ToArray();
+            Shader keywordShader = consumer;
+            string keywordPath = SubjectPath;
+            string physicalPath = SubjectPath;
+            int keywordSubshader = 0, keywordIndex = consumerIndex;
+            if (!forward)
+            {
+                // Unity's imported UsePass entry can omit the owner's keyword
+                // declarations. Resolve that exact owner rather than dropping
+                // instancing or normal-map variants from the native gate.
+                keywordPath = "Packages/com.unity.render-pipelines.universal/Shaders/Lit.shader";
+                keywordShader = AssetDatabase.LoadAssetAtPath<Shader>(keywordPath);
+                Require(keywordShader != null, "Production UsePass shader owner is unavailable.");
+                declaration.usePass = keywordShader.name + "/" + consumerPass.Name.ToUpperInvariant();
+                Require(File.ReadAllText(SubjectPath).IndexOf("UsePass \"" + declaration.usePass + "\"", StringComparison.Ordinal) >= 0,
+                    "Subject pass does not reference the reviewed URP owner: " + consumerPass.Name);
+                var ownerData = ShaderUtil.GetShaderData(keywordShader);
+                declaration.ownerSubshaderCount = ownerData.SubshaderCount;
+                var layout = new List<string>();
+                keywordIndex = -1;
+                // ShaderData includes fallback subshaders. Inspect all of them
+                // instead of equating the source file's SubShader count with
+                // the imported layout. A unique match makes UsePass selection
+                // unambiguous; multiple matches need explicit support review.
+                for (int sub = 0; sub < ownerData.SubshaderCount; sub++)
+                {
+                    var owner = ownerData.GetSubshader(sub);
+                    layout.Add("subshader=" + sub + "; passes=" + owner.PassCount);
+                    for (int index = 0; index < owner.PassCount; index++)
+                    {
+                        var candidate = owner.GetPass(index);
+                        layout.Add(sub + "/" + index + ":" + candidate.Name);
+                        if (!string.Equals(candidate.Name, consumerPass.Name, StringComparison.OrdinalIgnoreCase)) continue;
+                        declaration.matchingOwnerPassCount++;
+                        keywordSubshader = sub;
+                        keywordIndex = index;
+                    }
+                }
+                declaration.ownerPassLayout = layout.ToArray();
+                Require(declaration.matchingOwnerPassCount == 1,
+                    "Expected one unambiguous imported pass owner for " + consumerPass.Name +
+                    "; matches=" + declaration.matchingOwnerPassCount + "; " + string.Join(", ", declaration.ownerPassLayout));
+                var selected = ownerData.GetSubshader(keywordSubshader).GetPass(keywordIndex);
+                Require(selected.HasShaderStage(ShaderType.Vertex) && selected.HasShaderStage(ShaderType.Fragment),
+                    "Imported pass owner is missing a shader stage: " + consumerPass.Name);
+                var package = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(keywordPath);
+                Require(package != null, "Installed URP package source cannot be resolved.");
+                physicalPath = Path.Combine(package.resolvedPath, "Shaders/Lit.shader");
+            }
+            Require(File.Exists(physicalPath), "Keyword owner source is unavailable: " + physicalPath);
+            declaration.keywordShaderPath = keywordPath;
+            declaration.keywordShaderName = keywordShader.name;
+            declaration.keywordShaderSha256 = Hash(File.ReadAllBytes(physicalPath));
+            declaration.keywordDependencyHash = AssetDatabase.GetAssetDependencyHash(keywordPath).ToString();
+            declaration.keywordSubshader = keywordSubshader;
+            declaration.keywordPassIndex = keywordIndex;
+            var declared = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var keyword in ShaderUtil.GetPassKeywords(keywordShader, new PassIdentifier((uint)keywordSubshader, (uint)keywordIndex)))
+                declared.Add(keyword.name);
+            var sorted = new List<string>(declared);
+            sorted.Sort(StringComparer.Ordinal);
+            declaration.declaredKeywords = sorted.ToArray();
+            return declared;
+        }
+
+        private static void CompileRivalSubject(Shader shader)
+        {
+            List<MaterialProfile> profiles = RivalMaterialProfiles(shader);
+            var data = ShaderUtil.GetShaderData(shader);
+            Require(data.SubshaderCount == 1, "Reviewed subject shader must have one production subshader.");
+            var subshader = data.GetSubshader(0);
+            var found = new HashSet<string>(StringComparer.Ordinal);
+            int expectedPrograms = 0;
+            for (int index = 0; index < subshader.PassCount; index++)
+            {
+                var pass = subshader.GetPass(index);
+                bool forward = pass.Name == "SubjectForward";
+                bool covered = forward || pass.Name == "ShadowCaster" || pass.Name == "DepthOnly" || pass.Name == "DepthNormals";
+                // Meta/lightmap baking is not part of this moving rival gate.
+                if (!covered) continue;
+                Require(found.Add(pass.Name), "Ambiguous production subject pass: " + pass.Name);
+                Require(pass.HasShaderStage(ShaderType.Vertex) && pass.HasShaderStage(ShaderType.Fragment),
+                    "Subject pass must have vertex and fragment stages: " + pass.Name);
+                HashSet<string> declared = RivalPassKeywords(shader, index, pass, forward);
+                Require(declared.Contains("INSTANCING_ON"), "Ordinary instancing is missing from " + pass.Name);
+                string[][] lighting = forward ? new[] {
+                    new string[0],
+                    new[] { "_MAIN_LIGHT_SHADOWS" },
+                    new[] { "_MAIN_LIGHT_SHADOWS_CASCADE", "_SHADOWS_SOFT_LOW", "FOG_LINEAR" }
+                } : new[] { new string[0] };
+                string[] scenarios = forward ? new[] { "base", "main-light-shadow", "cascade-soft-low-linear-fog" }
+                    : new[] { pass.Name == "ShadowCaster" ? "directional-shadow" : "depth" };
+                foreach (string[] additions in lighting)
+                    foreach (string keyword in additions)
+                        Require(declared.Contains(keyword), "Selected mobile keyword is absent from " + pass.Name + ": " + keyword);
+                foreach (MaterialProfile profile in profiles)
+                {
+                    var materialKeywords = new List<string>();
+                    var omitted = new List<string>();
+                    foreach (string keyword in profile.keywords)
+                    {
+                        if (declared.Contains(keyword)) materialKeywords.Add(keyword);
+                        else omitted.Add(keyword);
+                    }
+                    // Authored features all belong to the production forward
+                    // pass. Depth/shadow UsePass programs deliberately omit
+                    // face, gear and other surface-only material keywords.
+                    if (forward) Require(omitted.Count == 0,
+                        "Uncovered forward material keyword on " + profile.path + ": " + string.Join(",", omitted));
+                    for (int scenario = 0; scenario < lighting.Length; scenario++)
+                    for (int instanced = 0; instanced < 2; instanced++)
+                    {
+                        var keywords = new List<string>(materialKeywords);
+                        foreach (string keyword in lighting[scenario])
+                            if (!keywords.Contains(keyword)) keywords.Add(keyword);
+                        if (instanced != 0 && !keywords.Contains("INSTANCING_ON")) keywords.Add("INSTANCING_ON");
+                        keywords.Sort(StringComparer.Ordinal);
+                        foreach (var platform in Platforms)
+                        {
+                            expectedPrograms++;
+                            CompileRivalProgram(pass, index, profile,
+                                scenarios[scenario] + (instanced != 0 ? "/instanced" : "/ordinary"),
+                                keywords.ToArray(), omitted.ToArray(), platform);
+                        }
+                    }
+                }
+            }
+            Require(found.SetEquals(new[] { "SubjectForward", "ShadowCaster", "DepthOnly", "DepthNormals" }),
+                "Required production subject forward, shadow and depth passes were not all found.");
+            foreach (var message in ShaderUtil.GetShaderMessages(shader))
+            {
+                if (message.severity == ShaderCompilerMessageSeverity.Error) evidence.errors.Add(message.message);
+                else if (message.severity == ShaderCompilerMessageSeverity.Warning) evidence.warnings.Add(message.message);
+            }
+            Require(evidence.programs.Count == expectedPrograms && expectedPrograms == 120,
+                "Five material profiles must produce all 120 selected native Android subject programs.");
+            foreach (var item in evidence.programs)
+                Require(item.passed, "Native rival program failed: " + item.platform + "/" + item.pass + "/" + item.materialPath + "/" + item.scenario);
+            foreach (var instanced in evidence.programs)
+            {
+                if (!instanced.scenario.EndsWith("/instanced", StringComparison.Ordinal)) continue;
+                string ordinaryScenario = instanced.scenario.Substring(0, instanced.scenario.Length - 10) + "/ordinary";
+                Program ordinary = evidence.programs.Find(item => item.platform == instanced.platform && item.pass == instanced.pass &&
+                    item.materialPath == instanced.materialPath && item.scenario == ordinaryScenario);
+                Require(ordinary != null && ordinary.sha256 != instanced.sha256,
+                    "Native subject pass did not produce distinct ordinary/instanced payloads: " +
+                    instanced.platform + "/" + instanced.pass + "/" + instanced.materialPath + "/" + instanced.scenario);
+                evidence.distinctInstancingPayloadPairs++;
+            }
+            Require(evidence.distinctInstancingPayloadPairs == 60,
+                "All sixty ordinary/instanced native payload pairs must remain distinguishable.");
+            Require(evidence.errors.Count == 0 && evidence.warnings.Count == 0, "Subject shader import contains diagnostics.");
+        }
+
         public static void Run() => RunShader(ShaderPath, ShaderName, false);
 
         public static void RunMobileOverlay() => RunShader(OverlayPath, OverlayName, true);
 
-        private static void RunShader(string shaderPath, string shaderName, bool overlay)
+        public static void RunRivalSubject() => RunShader(SubjectPath, SubjectName, false, true);
+
+        private static void RunShader(string shaderPath, string shaderName, bool overlay, bool rivalSubject = false)
         {
             Require(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode,
                 "Dedicated batch Editor outside Play Mode is required.");
@@ -197,6 +457,13 @@ namespace Aaris.MapReview.Editor
                 utcStarted = DateTime.UtcNow.ToString("O"), editorGraphicsAPI = SystemInfo.graphicsDeviceType.ToString() };
             if (overlay) evidence.scope = "Native Android GLES3x and Vulkan compilation of the mobile UI overlay, " +
                 "including rectangular clipping and alpha clip keyword combinations. No player build or handset profiling.";
+            if (rivalSubject) evidence.scope = "Native Android GLES3x and Vulkan compilation of the actual TacticalSoldier prefab's " +
+                "five authored material keyword profiles. Covers SubjectForward base, main-light shadow, and cascade/soft-low/linear-fog " +
+                "scenarios, plus directional ShadowCaster, DepthOnly and DepthNormals; each with ordinary instancing disabled and enabled. " +
+                "UsePass keyword declarations are resolved from the hashed installed URP owner; native variants still compile on the " +
+                "consuming subject pass, with distinct ordinary/instanced payloads required. Only pass-declared keywords are sent to " +
+                "the native compiler. This is selected material/pass coverage, not all shader " +
+                "combinations, player stripping, driver pipeline-state warmup, device pixels, or handset performance.";
             bool oldAsync = ShaderUtil.allowAsyncCompilation;
             int exit = 1;
             try
@@ -209,7 +476,8 @@ namespace Aaris.MapReview.Editor
                 evidence.shaderSha256 = Hash(File.ReadAllBytes(shaderPath));
                 evidence.dependencyHash = AssetDatabase.GetAssetDependencyHash(shaderPath).ToString();
                 ShaderUtil.allowAsyncCompilation = false;
-                Compile(shader, overlay);
+                if (rivalSubject) CompileRivalSubject(shader);
+                else Compile(shader, overlay);
                 evidence.result = "PASS";
                 exit = 0;
             }
@@ -222,6 +490,7 @@ namespace Aaris.MapReview.Editor
                 Save();
                 File.WriteAllText(Path.Combine(folder, "report.txt"), "RESULT=" + evidence.result +
                     "\nUNITY=" + evidence.unity + "\nPROGRAMS=" + evidence.programs.Count +
+                    "\nMATERIAL_PROFILES=" + evidence.materialProfiles.Count +
                     "\nANDROID_PLAYER_BUILT=false\nANDROID_DEVICE_TESTED=false\n");
             }
             Debug.Log("AARIS_TACTICAL_SHADER_QA_" + evidence.result + " programs=" + evidence.programs.Count);

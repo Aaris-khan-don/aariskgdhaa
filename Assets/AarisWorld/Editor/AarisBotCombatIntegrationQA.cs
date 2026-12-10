@@ -1071,8 +1071,28 @@ namespace Aaris.MapReview.Editor
                 {
                     if (loss > 0f) lastAttacker = attacker;
                 };
-                for (int i = 0; i < 110 && !bravoHP.IsDead; i++)
-                    Call(alphaBot, "TickVirtualCombat", 60f + i * 1.5f, 0.35f, Origin);
+                // This synchronous fixture owns a synthetic combat clock;
+                // Time.time/MatchElapsed do not advance. Early-match remote
+                // pacing therefore remains fully active. Step to the actual
+                // nextAttack deadline so 110 attempts still mean up to 110
+                // scheduled attacks rather than repeatedly polling cooldown.
+                const float remoteStart = 60f, remoteTimeout = 300f;
+                float remoteNow = remoteStart;
+                int scheduledAttempts = 0;
+                for (; scheduledAttempts < 110 && !bravoHP.IsDead; scheduledAttempts++)
+                {
+                    Call(alphaBot, "TickVirtualCombat", remoteNow, 0.35f, Origin);
+                    if (bravoHP.IsDead) break;
+                    float nextAttack = (float)Get(alphaBot, "nextAttack");
+                    if (float.IsNaN(nextAttack) || float.IsInfinity(nextAttack))
+                        throw new InvalidOperationException("Remote combat produced a nonfinite scheduled attack deadline");
+                    remoteNow = Mathf.Max(remoteNow + 1.5f, nextAttack + .001f);
+                    if (remoteNow - remoteStart > remoteTimeout)
+                        throw new InvalidOperationException("Remote combat exceeded the bounded 300-second synthetic fixture window");
+                }
+                report.AppendLine("REMOTE_COMBAT_FIXTURE_CLOCK=synthetic nextAttack deadlines; early-match pacing retained; elapsed=" +
+                    (remoteNow - remoteStart).ToString("F3", System.Globalization.CultureInfo.InvariantCulture) +
+                    "s; attempt_limit=110; timeout=300s");
                 Check(bravoHP.IsDead && remoteDeaths == 1,
                     "Remote virtual combat eliminates actual rival exactly once", report);
                 Check(lastAttacker == alpha,

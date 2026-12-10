@@ -5,7 +5,7 @@ import unittest
 
 SOURCE = (Path(__file__).resolve().parents[2] /
           "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
-BOT = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
+BOT = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[1]
 UPDATE = BOT.split("private void Update()", 1)[1].split(
     "private void TickVirtualCombat(", 1)[0]
 

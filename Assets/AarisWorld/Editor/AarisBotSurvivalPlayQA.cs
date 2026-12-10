@@ -92,6 +92,8 @@ namespace Aaris.MapReview.Editor
                 farReceiverAligned = true, farPromotedWithoutPoseJump,
                 pierReactivatedForExactSupport, pierRejectsRailAndBeam, pierRejectsGap,
                 pierPinExpires, pierKeepsAuthoredOff, actualHumanoidPoseResumed,
+                humanoidStrideMatchesActualTravel, humanoidReversePhaseVerified,
+                humanoidRunClockFrozen, humanoidStoppedPhasePreserved, humanoidStoppedBlendIdle,
                 doorwayCrowdCleared, visibleVaultLaunchHasNoDebt, visibleVaultDebtDiscarded,
                 visibleVaultFrameBudget = true, visibleVaultBrainClockPreserved = true,
                 visibleVaultCompleted, cameraEntryCarriesWithoutBrainTick,
@@ -103,6 +105,7 @@ namespace Aaris.MapReview.Editor
             public int lethalVehicleControllerContacts;
             public float minimumCrowdClearance = float.MaxValue;
             public float initialCrowdClearance, authoredDoorWidth;
+            public float humanoidMeasuredTravelMetres, humanoidMaximumThighChange;
             public bool initialCrowdOverlapWitnessed, crowdNativeHouseClearance = true;
             public CrowdTrace[] crowdTrace;
             public Stage[] stages = new Stage[12];
@@ -594,15 +597,89 @@ namespace Aaris.MapReview.Editor
             Animator animator = Get<Animator>(bot, "detailedAnimator");
             var graph = Get<PlayableGraph>(bot, "graph");
             var mixer = Get<AnimationMixerPlayable>(bot, "animations");
-            Check(animator != null && animator.isHuman && graph.IsValid() && mixer.IsValid(),
+            var run = Get<AnimationClipPlayable>(bot, "runPlayable");
+            Check(animator != null && animator.isHuman && graph.IsValid() && mixer.IsValid() && run.IsValid(),
                 "Authored Humanoid or real animation mixer unavailable");
             Transform thigh = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
             Check(thigh != null, "Authored Humanoid has no leg bone");
+            float stride = Get<float>(bot, "rivalStrideMetres");
+            float cycle = Get<float>(bot, "rivalRunSeconds");
+            Check(stride >= 1.2f && stride <= 3.6f && cycle >= .1f,
+                "Actual run clip stride calibration is invalid");
             Call(bot, "SetDetailedRenderVisibility", true);
             AnimatorCullingMode culling = animator.cullingMode;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-            graph.Evaluate(.17f);
+            graph.Evaluate(0f);
+            Quaternion initialPose = thigh.localRotation;
+            report.humanoidStrideMatchesActualTravel = true;
+            // The controller's measured displacement is the production input.
+            // Equal path lengths at different elapsed times must advance equal
+            // stride fractions; elapsed graph time alone must advance none.
+            for (int sample = 0; sample < 4; sample++)
+            {
+                float dt = (sample & 1) == 0 ? .04f : .08f;
+                float phaseBefore = Get<float>(bot, "rivalTravelPhase");
+                Vector3 before = actor.transform.position;
+                capsule.Move(actor.transform.forward * (jog * .05f));
+                Vector3 actual = actor.transform.position - before;
+                actual.y = 0f;
+                Check(actual.magnitude > .01f, "Native stride fixture did not really move");
+                Call(bot, "UpdateAnimationBlend", Mathf.Clamp01(actual.magnitude / dt / 1.4f), dt);
+                Call(bot, "TickRivalLocomotion", actual, dt);
+                float expected = Mathf.Repeat(phaseBefore + actual.magnitude / stride, 1f);
+                graph.Evaluate(0f);
+                report.humanoidStrideMatchesActualTravel &=
+                    Mathf.Abs(Mathf.DeltaAngle(Get<float>(bot, "rivalTravelPhase") * 360f, expected * 360f)) < .01f &&
+                    Math.Abs(run.GetTime() - expected * cycle) < .0001d &&
+                    Mathf.Abs(Get<float>(bot, "rivalActualSpeed") - actual.magnitude / dt) < .001f;
+                report.humanoidMeasuredTravelMetres += actual.magnitude;
+                report.humanoidMaximumThighChange = Mathf.Max(report.humanoidMaximumThighChange,
+                    Quaternion.Angle(initialPose, thigh.localRotation));
+            }
+            Check(report.humanoidStrideMatchesActualTravel && report.humanoidMaximumThighChange > 2f,
+                "Native measured travel did not advance the actual Humanoid stride and pose");
+
+            float reversePhase = Get<float>(bot, "rivalTravelPhase");
+            Vector3 beforeReverse = actor.transform.position;
+            capsule.Move(-actor.transform.forward * (jog * .05f));
+            Vector3 reverse = actor.transform.position - beforeReverse; reverse.y = 0f;
+            Check(reverse.magnitude > .01f && Vector3.Dot(reverse, actor.transform.forward) < 0f,
+                "Native reverse-stride fixture did not really move backwards");
+            Call(bot, "TickRivalLocomotion", reverse, .05f);
+            float expectedReverse = Mathf.Repeat(reversePhase - reverse.magnitude / stride, 1f);
+            graph.Evaluate(0f);
+            report.humanoidReversePhaseVerified =
+                Mathf.Abs(Mathf.DeltaAngle(Get<float>(bot, "rivalTravelPhase") * 360f, expectedReverse * 360f)) < .01f &&
+                Math.Abs(run.GetTime() - expectedReverse * cycle) < .0001d;
+            Check(report.humanoidReversePhaseVerified, "Backward controller travel did not reverse the run phase");
+
+            float stoppedPhase = Get<float>(bot, "rivalTravelPhase");
+            double stoppedTime = run.GetTime();
+            Call(bot, "TickRivalLocomotion", Vector3.zero, .1f);
+            Call(bot, "UpdateAnimationBlend", 0f, .1f);
+            graph.Evaluate(.37f);
+            // Ground height changes also cannot spend horizontal stride.
+            Call(bot, "TickRivalLocomotion", Vector3.up * .2f, .1f);
+            graph.Evaluate(.11f);
+            report.humanoidRunClockFrozen = Math.Abs(run.GetSpeed()) < .000001d &&
+                Mathf.Abs(Get<float>(bot, "runPlaybackSpeed")) < .000001f;
+            report.humanoidStoppedPhasePreserved =
+                Mathf.Abs(Get<float>(bot, "rivalTravelPhase") - stoppedPhase) < .000001f &&
+                Math.Abs(run.GetTime() - stoppedTime) < .0001d &&
+                Get<float>(bot, "rivalActualSpeed") < .000001f;
+            report.humanoidStoppedBlendIdle = mixer.GetInputWeight(0) > .999f && mixer.GetInputWeight(1) < .001f;
+            Check(report.humanoidRunClockFrozen && report.humanoidStoppedPhasePreserved && report.humanoidStoppedBlendIdle,
+                "Stopped or vertical-only travel continued the run clock or failed to settle into idle");
+
+            Vector3 beforeResume = actor.transform.position;
+            capsule.Move(actor.transform.forward * (jog * .05f));
+            Vector3 resumeTravel = actor.transform.position - beforeResume; resumeTravel.y = 0f;
+            Call(bot, "TickRivalLocomotion", resumeTravel, .05f);
+            Call(bot, "UpdateAnimationBlend", 1f, .25f);
+            graph.Evaluate(0f);
             Quaternion runningPose = thigh.localRotation;
+            float resumedPhase = Get<float>(bot, "rivalTravelPhase");
+            double resumedTime = run.GetTime();
             animator.cullingMode = culling;
             Vector3 rootBefore = actor.transform.position;
             Call(bot, "SetDetailedRenderVisibility", false);
@@ -611,8 +688,9 @@ namespace Aaris.MapReview.Editor
             report.actualHumanoidPoseResumed = mixer.GetInputWeight(1) > .999f &&
                 Quaternion.Angle(thigh.localRotation, runningPose) < .5f &&
                 (actor.transform.position - rootBefore).sqrMagnitude < .000001f &&
-                Mathf.Abs((float)Get<AnimationClipPlayable>(bot, "runPlayable").GetSpeed() - 1f) < .001f;
-            Check(report.actualHumanoidPoseResumed, "Rig promotion/resume displayed stale pose or wrong running weight");
+                Mathf.Abs(Get<float>(bot, "rivalTravelPhase") - resumedPhase) < .000001f &&
+                Math.Abs(run.GetTime() - resumedTime) < .0001d && Math.Abs(run.GetSpeed()) < .000001d;
+            Check(report.actualHumanoidPoseResumed, "Rig promotion/resume displayed stale pose, phase or wrong running weight");
         }
 
         private static void BeginDoorwayCrowd()

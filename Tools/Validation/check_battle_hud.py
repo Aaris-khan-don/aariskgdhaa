@@ -76,8 +76,8 @@ def tactical_feedback_geometry(source):
         area = bounds(child, *badge[2])
         assert 0 <= area[0] < area[2] <= badge[2][0] and 0 <= area[1] < area[3] <= badge[2][1], (
             'Elimination badge child escapes its reserved rectangle', member, area)
-    kill_size = re.search(r'Image kill = Icon\(eliminationBadge, "Elimination symbol",\s*' + pair, source)
-    kill_offset = re.search(r'kill.rectTransform.anchoredPosition =\s*' + pair, source)
+    kill_size = re.search(r'eliminationIcon = Icon\(eliminationBadge, "Elimination symbol",\s*' + pair, source)
+    kill_offset = re.search(r'eliminationIcon.rectTransform.anchoredPosition =\s*' + pair, source)
     assert kill_size and kill_offset
     size, offset = tuple(map(float, kill_size.groups())), tuple(map(float, kill_offset.groups()))
     assert abs(offset[0]) + size[0] / 2 <= badge[2][0] / 2
@@ -110,8 +110,8 @@ def tactical_feedback_geometry(source):
         assert arrow_size, 'A fixed cue slot must retain a real 360-degree bearing arrow'
         assert 'edgeSounds[i].rectTransform.anchorMin = edgeSounds[i].rectTransform.anchorMax = new Vector2(0f, 1f);' in source
         assert 'Quaternion.Euler(0f, 0f, -angle * Mathf.Rad2Deg)' in source, 'Sound arrow must preserve camera-relative bearing handedness'
-        assert 'SoundDistanceLabels[(int)sound.Kind * 121 + metres]' in source
-        assert 'Mathf.Clamp(Mathf.RoundToInt(Vector3.Distance(listener, sound.Position)), 0, 120)' in source
+        assert 'SoundDistanceLabels[(int)sound.Kind * 181 + metres]' in source
+        assert 'Mathf.Clamp(Mathf.RoundToInt(Vector3.Distance(listener, sound.Position)), 0, 180)' in source
         draw = source.split('private void DrawSounds(', 1)[1].split('private void DrawMarker(', 1)[0]
         assert 'ToString(' not in draw and 'GetComponents' not in draw and 'FindObject' not in draw
         assert 'PlaceMini(radar, true, sound.Position);' in draw
@@ -575,7 +575,7 @@ def check() -> None:
                      r'internal sealed class AarisTacticalArcGraphic\s*:\s*MaskableGraphic', awareness)
     feedback = text("AarisCombatFeedbackHUD.cs")
     hp_rect = anchored_rect(feedback, r'"HP background",', sized="size_first")
-    radar_rect = anchored_rect(awareness, r'radarRoot = Rect\(safeRoot, "Sound radar 120 metres",', sized="size_first")
+    radar_rect = anchored_rect(awareness, r'radarRoot = Rect\(safeRoot, "Sound radar 180 metres",', sized="size_first")
     assert radar_rect[0] == (0., 1.)
     assert read_compass_geometry(awareness)['adaptive']
     assert "canvas.sortingOrder = 200;" in tactical

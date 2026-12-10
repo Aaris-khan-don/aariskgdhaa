@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 
 SRC=(Path(__file__).resolve().parents[2]/'Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs').read_text()
-RIVAL=SRC.split('internal sealed class AarisOfflineRival',1)[1]
+RIVAL=SRC.split('internal sealed partial class AarisOfflineRival',1)[1]
 
 class DistantCombatMemory(unittest.TestCase):
  def test_distant_spawn_does_not_allocate_query_arrays(self):

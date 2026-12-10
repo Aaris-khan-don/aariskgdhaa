@@ -6,17 +6,17 @@ import unittest
 
 SOURCE = (Path(__file__).resolve().parents[2] /
           "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text("utf-8")
-RIVAL = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
+RIVAL = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[1]
 UPDATE = RIVAL.split("private void Update()", 1)[1].split(
     "private bool HasSight()", 1)[0]
 
 
-def facing_2d(toward, displacement, can_see, retreat):
+def facing_2d(toward, displacement, can_see, retreat, has_target=True, forward=(0, 1)):
     dx, dz = displacement
     if (not can_see or retreat) and dx*dx + dz*dz > .000001:
         length = math.hypot(dx, dz)
         return (dx / length, dz / length)
-    return toward
+    return toward if has_target else forward
 
 
 class RivalFacingRegression(unittest.TestCase):
@@ -33,9 +33,15 @@ class RivalFacingRegression(unittest.TestCase):
         self.assertLess(UPDATE.index("facing = displacement.normalized;"),
                         UPDATE.index("capsule.Move("))
         self.assertIn(
-            "Vector3 facing = distance > .05f ? toward : selfForward;", facing)
+            "Vector3 facing = hasTarget && distance > .05f ? toward : selfForward;", facing)
         self.assertNotIn("Physics.", facing)
         self.assertNotIn("GetComponent", facing)
+
+    def test_idle_without_target_keeps_current_forward(self):
+        # A synthetic roaming heading must not turn a stationary actor on
+        # every rendered frame while its actual patrol is paused.
+        self.assertEqual(facing_2d((.6, .8), (0, 0), False, False,
+                                  has_target=False, forward=(0, 1)), (0, 1))
 
     def test_visible_engagement_preserves_target_facing(self):
         self.assertEqual(facing_2d((0, 1), (1, 0), True, False), (0, 1))

@@ -10,18 +10,51 @@ import wave
 ROOT = Path(__file__).resolve().parents[2]
 AUDIO = (ROOT / "Assets/AarisWorld/Scripts/AarisAudioDirector.cs").read_text()
 DIRECTOR = (ROOT / "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
+FALLBACK = (ROOT / "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.CombatFallback.cs").read_text()
 GLYPHS = (ROOT / "Assets/AarisWorld/Scripts/AarisHudGlyphs.cs").read_text()
+
+
+def body(source, signature):
+    start = source.index("{", source.index(signature))
+    end, depth = start + 1, 1
+    while depth:
+        if source[end] == "{":
+            depth += 1
+        elif source[end] == "}":
+            depth -= 1
+        end += 1
+    return source[start + 1:end - 1]
 
 
 class KillAnnouncerTests(unittest.TestCase):
     def test_player_only_authoritative_fatality_drives_announcement(self):
-        report = DIRECTOR.split(
-            "internal void ReportRivalElimination(GameObject killer, GameObject victim)", 1
-        )[1].split("internal void ShowRivalGunfire", 1)[0]
+        report = body(DIRECTOR,
+            "internal void ReportRivalElimination(GameObject killer, GameObject victim)")
         self.assertIn("if (victim == null) return;", report)
         self.assertIn("killer.transform == player || killer.transform.IsChildOf(player)", report)
-        self.assertIn("ShowPlayerKillConfirmation();", report)
+        self.assertIn("bool localKill = killer != null && player != null &&", report)
         self.assertNotIn("killer == null", report)
+        awareness_gate = "if (AarisTacticalAwareness.NotifyElimination(killer, victim, headshot))"
+        handled = body(report, awareness_gate)
+        self.assertIn("if (localKill) playerEliminations++;", handled)
+        self.assertIn("return;", handled)
+        self.assertNotIn("ShowPlayerKillConfirmation", handled)
+        self.assertNotIn("PlayerElimination(", handled)
+        delegate = "PublishFallbackElimination(killer, victim, localKill, headshot);"
+        self.assertEqual(report.count(delegate), 1)
+        self.assertLess(report.index(awareness_gate), report.index(delegate))
+        self.assertEqual(report.count("playerEliminations++;"), 1)
+        fallback = body(FALLBACK, "private void PublishFallbackElimination(")
+        self.assertIn("if (localKill) ShowPlayerKillConfirmation();", fallback)
+        self.assertEqual(fallback.count("ShowPlayerKillConfirmation();"), 1)
+        self.assertNotIn("playerEliminations", fallback)
+        self.assertNotIn("PlayerElimination(", fallback)
+        self.assertLess(fallback.index("if (localKill) ShowPlayerKillConfirmation();"),
+                        fallback.index("if (recentKillFeed == null"))
+        # Nonlocal kills can show their participants, but cannot announce or
+        # award player credit. The local decision survives delegation intact.
+        self.assertIn("fallbackKillKiller.text = FallbackActorLabel(killer);", fallback)
+        self.assertIn("fallbackKillVictim.text = FallbackActorLabel(victim);", fallback)
 
         damaged = DIRECTOR.split(
             "private void OnDamaged(AarisOfflineHealth victim, float loss, GameObject attacker)", 1
@@ -43,11 +76,22 @@ class KillAnnouncerTests(unittest.TestCase):
             "playerEliminations++;",
             "bool firstKill = playerEliminations == 1;",
             'firstKill ? "FIRST KILL" : "ONE MORE KILL"',
-            '"KILLS  " + playerEliminations',
+            "FallbackKillCounts[Mathf.Clamp(playerEliminations, 0, RivalCount)]",
             "AarisAudioDirector.PlayerElimination(firstKill,",
             "playerKillBannerClearAt = Time.time + 2.35f;",
         ):
             self.assertIn(token, show)
+        self.assertEqual(show.count("playerEliminations++;"), 1)
+        self.assertEqual(show.count("AarisAudioDirector.PlayerElimination("), 1)
+        self.assertNotIn('"KILLS  " + playerEliminations', show)
+        for forbidden in (".ToString(", "string.Format(", "new GameObject", "EnsurePlayerKillBanner("):
+            self.assertNotIn(forbidden, show)
+        self.assertIn("private static readonly string[] FallbackKillCounts = CreateFallbackKillCounts();", FALLBACK)
+        cached_counts = body(FALLBACK, "private static string[] CreateFallbackKillCounts()")
+        self.assertIn("new string[RivalCount + 1]", cached_counts)
+        self.assertIn('for (int i = 0; i < labels.Length; i++) labels[i] = "KILLS  " + i;', cached_counts)
+        self.assertIn("playerKillCountLabel.text = FallbackKillCounts[0];",
+                      body(FALLBACK, "private void PrewarmFallbackKillBanner()"))
         labels = ["FIRST KILL" if count == 1 else "ONE MORE KILL"
                   for count in range(1, 8)]
         self.assertEqual(labels[0], "FIRST KILL")
