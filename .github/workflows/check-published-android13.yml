@@ -70,8 +70,23 @@ jobs:
           set -euo pipefail
           adb="$ANDROID_HOME/platform-tools/adb"
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          # Install once as a PackageManager control, then remove only the test copy on this emulator.
+          "$adb" install --no-streaming "$RUNNER_TEMP/AarisGame-InstallFix.apk"
+          "$adb" shell pm path com.aaris.game.installfix | grep -F /base.apk
+          echo ANDROID_13_ARM64_PACKAGE_MANAGER_FRESH_INSTALL_PASSED
+          "$adb" uninstall com.aaris.game.installfix
+          "$adb" shell input keyevent KEYCODE_WAKEUP
+          "$adb" shell wm dismiss-keyguard
           "$adb" shell mkdir -p /sdcard/Download
-          "$adb" push "$RUNNER_TEMP/AarisGame-InstallFix.apk" '/sdcard/Download/AarisGame-InstallFix (1).apk'
+          # Write the file through Android's Downloads media collection, as an app can under scoped storage.
+          media='content://media/external_primary/downloads'
+          "$adb" shell "content insert --uri '$media' --bind '_display_name:s:AarisGame-InstallFix (1).apk' --bind 'mime_type:s:application/vnd.android.package-archive' --bind 'relative_path:s:Download/'"
+          rows="$("$adb" shell "content query --uri '$media' --projection _id:_display_name")"
+          echo "$rows"
+          rowid="$(sed -nE 's/.*_id=([0-9]+), _display_name=AarisGame-InstallFix \(1\)\.apk.*/\1/p' <<< "$rows")"
+          [[ "$rowid" =~ ^[0-9]+$ ]]
+          "$adb" shell -T "content write --uri '$media/$rowid'" < "$RUNNER_TEMP/AarisGame-InstallFix.apk"
+          "$adb" exec-out content read --uri "$media/$rowid" | sha256sum | grep -F 3b2be7faef8dd8efc54eda8ed12be63f7ab39ebb1437761586ecb58fa714655e
           "$adb" shell "sha256sum '/sdcard/Download/AarisGame-InstallFix (1).apk'" | grep -F 3b2be7faef8dd8efc54eda8ed12be63f7ab39ebb1437761586ecb58fa714655e
           "$adb" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/AarisGame-InstallFix%20%281%29.apk'
           documents="$("$adb" shell cmd package resolve-activity --brief -a android.intent.action.OPEN_DOCUMENT -t '*/*' | tr -d '\r' | tail -1 | cut -d/ -f1)"
