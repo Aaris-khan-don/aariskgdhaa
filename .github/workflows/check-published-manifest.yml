@@ -1,0 +1,58 @@
+name: Verify published Aaris manifest and signer
+on:
+  push:
+    branches: [diagnostics/android13-installfix-download]
+    paths: ['.github/workflows/check-published-manifest.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify release bytes and inspect the packaged manifest
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          apk=AarisGame-InstallFix.apk
+          curl -fsSL --retry 3 'https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-installfix-48333808042-1/AarisGame-InstallFix.apk' -o "$apk"
+          stat -c 'APK bytes = %s' "$apk"
+          echo "3b2be7faef8dd8efc54eda8ed12be63f7ab39ebb1437761586ecb58fa714655e  $apk" | sha256sum -c
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee signing.txt
+          grep -q '^Verified using v2 scheme .*: true$' signing.txt
+          grep -q '^Verified using v3 scheme .*: true$' signing.txt
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/aapt2" dump badging "$apk" | grep -E '^(package:|sdkVersion:|targetSdkVersion:|native-code:|launchable-activity:)'
+          "$tools/aapt2" dump xmltree "$apk" --file AndroidManifest.xml > xmltree.txt
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" > manifest.xml
+          python3 - <<'PY'
+          from xml.etree import ElementTree as ET
+          import struct, zipfile
+          from pathlib import Path
+          root = ET.parse("manifest.xml").getroot()
+          ns = "{http://schemas.android.com/apk/res/android}"
+          app = root.find("application")
+          assert app is not None
+          print("app id =", root.get("package"), "split =", root.get("split"))
+          assert root.get("package") == "com.aaris.game.installfix" and not root.get("split")
+          print("testOnly =", app.get(ns + "testOnly", "false (default)"))
+          assert app.get(ns + "testOnly", "false") == "false"
+          count = 0
+          for comp in app:
+              if comp.tag in {"activity", "activity-alias", "service", "receiver"} and comp.find("intent-filter") is not None:
+                  exported = comp.get(ns + "exported")
+                  print(comp.tag, comp.get(ns + "name"), "exported =", exported)
+                  assert exported in {"true", "false"}
+                  count += 1
+          print("intent-filter components with explicit exported =", count)
+          assert count > 0
+          apk = Path("AarisGame-InstallFix.apk")
+          with zipfile.ZipFile(apk) as z, apk.open("rb") as raw:
+              info = z.getinfo("resources.arsc")
+              raw.seek(info.header_offset + 26)
+              name_size, extra_size = struct.unpack("<HH", raw.read(4))
+              offset = info.header_offset + 30 + name_size + extra_size
+              print("resources.arsc stored =", info.compress_type == zipfile.ZIP_STORED, "offset multiple of four =", offset % 4 == 0)
+              assert info.compress_type == zipfile.ZIP_STORED and offset % 4 == 0
+          PY
