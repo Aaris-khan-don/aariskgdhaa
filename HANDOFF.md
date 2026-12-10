@@ -1,5 +1,13 @@
 # Unity-Game-Aris handoff
 
+## Active mobile gameplay repair — 10 December 2026
+
+The owner requested five handset gameplay fixes: fair encounters, realistic armed rivals and locomotion, stronger hit/kill feedback, and reduced combat/streaming hitches. Work began from canonical main `0dc849acf700ed5556ea1181993e68febff30ae2` in the existing checkout on branch `fix/mobile-encounters-combat-20261210`. No worktree was created. The initial local-change inventory was empty; hashes and modes of all 17 existing hooks were preserved for final comparison.
+
+Fresh source inspection identified encounter waypoints beyond actual firing range, occluded rivals counted as successful pressure, absent held weapons on the production rival rig, late crate presentation work and incomplete hitch capture. Candidate changes and native regression fixtures are being reviewed. Unity 6000.3.26f1 and the LFS payload check passed on the selected host. The first native asset import is in progress; visual captures, Play Mode outcomes and shader results are not yet verified. No Android player build or device performance result is claimed.
+
+Next: finish the native baseline, inspect actual before/after rival captures, integrate the reviewed changes, run native and source validation, publish a ready PR, require applicable checks, merge the exact verified candidate and synchronize the same checkout. Keep transient captures and logs under `/tmp`; do not add interactive house doors/windows. Physical Adreno 610 acceptance remains distinct from Editor evidence.
+
 ## Android signing continuity repair — 10 December 2026
 
 The owner explicitly requested diagnosis and a corrected new APK after the source fetch. [PR #176](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/176) merged as `a57ac26429eb8f8cf54357db86aa446d607c3e97` after the relevant GitHub checks passed. Independent source review and 22 real-key signing tests, five native-scene manifest tests and four frame-pacing preservation tests passed. No player build or emulator result is inferred from these source checks.
