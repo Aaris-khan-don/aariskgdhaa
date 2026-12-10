@@ -4,6 +4,9 @@ on:
     paths:
       - 'Assets/AarisWorld/Editor/AarisCodespaceAndroidBuild.cs'
       - 'Tools/Codespaces/android_apk.sh'
+      - 'Tools/Codespaces/android_signing.py'
+      - 'Tools/Codespaces/test_android_signing.py'
+      - 'Assets/AarisWorld/Editor/AarisExplorerBuild.cs'
       - '.github/workflows/aaris-verify-native-v7.yml'
 permissions:
   contents: read
@@ -24,16 +27,17 @@ jobs:
           b=Path("Tools/Codespaces/android_apk.sh").read_text()
           s=Path("ProjectSettings/ProjectSettings.asset").read_text()
           required=[
-            'PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android,',
-            '"com.aaris.game"', 'PlayerSettings.Android.bundleVersionCode = ExpectedVersionCode;',
+            'AarisExplorerBuild.ConfigureAndroidIdentity(identity)',
+            'string expectedAppId = identity.ApplicationId;', 'PlayerSettings.Android.bundleVersionCode = ExpectedVersionCode;',
             'PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;',
             'PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevel33;',
             'ANDROID_RELEASE_SETTINGS_NOT_APPLIED', 'AarisExplorerBuild.BuildValidatedPlayer(request)',
           ]
           for x in required: assert x in c,x
-          assert c.index('PlayerSettings.SetApplicationIdentifier(')<c.index('AarisExplorerBuild.BuildValidatedPlayer(request)')
+          assert c.index('AarisExplorerBuild.ConfigureAndroidIdentity(identity)')<c.index('AarisExplorerBuild.BuildValidatedPlayer(request)')
           assert c.index('PlayerSettings.Android.targetSdkVersion =')<c.index('AarisExplorerBuild.BuildValidatedPlayer(request)')
-          for x in ('apk_target_sdk=33', "com[.]aaris[.]game", "versionCode='$EXPECTED_VERSION_CODE'",
+          for x in ('apk_target_sdk=33', 'os.environ["AARIS_APK_APPLICATION_ID"],sys.argv[2]',
+                    'APK_PACKAGE_ID_OR_VERSION_INVALID', 'APK_TEST_SIGNING_CERTIFICATE_PINNED',
                     'APK_INSTALLABILITY_SIGNATURE_MANIFEST_API33_VERIFIED',
                     'APK_V2_SIGNATURE_MISSING', 'APK_ZIPALIGN_VERIFICATION_FAILED'):
               assert x in b,x
@@ -47,3 +51,5 @@ jobs:
               assert x in s,x
           print("AARIS_NATIVE_ANDROID_CURRENT_STATIC_GATE_PASS")
           PY
+          python3 Tools/Codespaces/test_android_signing.py
+

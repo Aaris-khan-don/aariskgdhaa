@@ -6,6 +6,9 @@ on:
       - 'Assets/AarisWorld/Editor/AarisExplorerBuild.cs'
       - 'Assets/AarisWorld/Editor/AarisCodespaceAndroidBuild.cs'
       - 'Tools/Codespaces/android_apk.sh'
+      - 'Tools/Codespaces/android_signing.py'
+      - 'Tools/Codespaces/test_android_signing.py'
+      - 'Tools/Codespaces/android_apk_install_smoke.sh'
       - '.github/workflows/aaris-codespace-android-apk.yml'
       - '.github/workflows/aaris-android-install-compat-ci.yml'
 jobs:
@@ -51,7 +54,8 @@ jobs:
               'apk_min_sdk=26',
               'apk_target_sdk=33',
               'APK_INSTALLABILITY_SIGNATURE_MANIFEST_API33_VERIFIED',
-              'com[.]aaris[.]game',
+              'os.environ["AARIS_APK_APPLICATION_ID"],sys.argv[2]',
+              'APK_TEST_SIGNING_CERTIFICATE_PINNED',
           ):
               assert check in script, check
           workflow=Path('.github/workflows/aaris-codespace-android-apk.yml').read_text()
@@ -65,10 +69,15 @@ jobs:
           assert 'public void OnPreprocessBuild(BuildReport report)' in explorer
           assert 'Configure();' in explorer
           for statement in (
-              'PlayerSettings.productName = "Aaris Game";',
+              'PlayerSettings.productName = identity.ProductName;',
               'PlayerSettings.bundleVersion = AndroidVersionName;',
               'PlayerSettings.Android.bundleVersionCode = AndroidVersionCode;',
-              'PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android, "com.aaris.game");',
+              'PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, identity.ApplicationId);',
+              '"com.aaris.game.test.k" + certificate',
+              'ConfigureAndroidIdentity(ResolveAndroidBuildIdentity());',
+              'ResolveAndroidBuildIdentity(true)',
+              'PlayerSettings.Android.useCustomKeystore = true;',
+              'ANDROID_PINNED_SIGNING_SETTINGS_CHANGED',
               'PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevel33;',
               'Builds/Android/AarisGame.apk',
           ):
@@ -79,7 +88,9 @@ jobs:
           for marker in (
               'ANDROID_GAME_IDENTITY_PREBUILD_MISMATCH',
               'ANDROID_GAME_IDENTITY_POSTBUILD_MISMATCH',
-              'ExpectedAppId = "com.aaris.game"',
+              'string expectedAppId = identity.ApplicationId;',
+              'AarisExplorerBuild.ResolveAndroidBuildIdentity(true)',
+              'AarisExplorerBuild.AssertAndroidBuildIdentity(identity)',
               'ExpectedVersionCode = AarisExplorerBuild.AndroidVersionCode',
               'AndroidSdkVersions.AndroidApiLevel33',
           ):
@@ -88,4 +99,7 @@ jobs:
           PY
           bash -n Tools/Codespaces/android_apk.sh
           bash -n Tools/Codespaces/apk_install_diagnostic.sh
+          bash -n Tools/Codespaces/android_apk_install_smoke.sh
+          python3 Tools/Codespaces/test_android_signing.py
           echo APK_ANDROID_INSTALL_BASH_VALID
+
