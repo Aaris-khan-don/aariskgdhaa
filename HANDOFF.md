@@ -18,6 +18,8 @@ A real inherited default ACL also overrode shell umask for temporary directories
 
 After reconciling the first terminal failure, the next build was requested exactly once through [issue #180](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/180). [Run 48521994076](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/48521994076) is active at the pinned `0dc849a…` main SHA, using the installed Android toolchain and retained test signer. No new APK or successful live install result has yet been claimed. Monitor this same run and reconcile its result before any further build request.
 
+The active second build has now passed the complete LFS payload gate in its isolated source snapshot: 2,020 tracked LFS paths, zero pointers, missing files, mismatches or unsafe paths, and `AARIS_LFS_HYDRATED`. Required SDK platform installation completed, and the real Unity Editor process is actively importing/building the pinned source. This is actual native execution after successful prerequisite checks; an APK build result, artifact signatures and emulator installation still remain pending. Do not start a duplicate Unity build while this run is active.
+
 The exact APK rejected by the owner's phone and its installed-package state still need correlation. Historical emulator tests reproduced an established-package signer conflict, but do not establish this handset's cause. Aaris Test has separate app data; it does not update or migrate an existing game.
 
 ## Android Install Fix follow-up, 10 December 2026
