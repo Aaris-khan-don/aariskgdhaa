@@ -5,6 +5,20 @@ Keep the native Unity version, Android modules, project revision, Git LFS,
 disk, scene and package checks in that script. A successful Unity build alone
 does not establish Android installation or update compatibility.
 
+Android toolchain setup places both the Editor and its installer download cache
+on the `/tmp` build filesystem. It scopes Unity CLI 1.3.0's
+`UNITY_DOWNLOAD_CACHE` to the installer invocation, leaving home/configuration,
+earlier downloaded payloads, saved install receipts and credentials intact.
+The official installer lock wait is bounded to 60 seconds; the outer command
+still bounds the full installation. A restart can remove `/tmp`, so setup does
+not blindly add `--resume` for a retained operation pointing at an old folder.
+Diagnose a prior install result before choosing an explicit recovery. In the
+Unity CLI, `--download-directory` means a portable install destination, not the
+download cache; it cannot be combined with `--resume`.
+
+See the official [Unity CLI cache reference](https://docs.unity.com/en-us/unity-cli/reference/editor-project-commands#share-the-download-cache-in-ci)
+and [installation reference](https://github.com/Unity-Technologies/skills/blob/main/skills/unity-cli/references/editors-install.md).
+
 ## Existing app
 
 The default signing mode is `existing`. It keeps `com.aaris.game` and requires
