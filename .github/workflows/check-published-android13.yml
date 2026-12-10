@@ -28,6 +28,8 @@ jobs:
         run: |
           set -euo pipefail
           sdk="$ANDROID_HOME"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/aaris-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           sudo chmod a+rw /dev/kvm
           export JAVA_HOME="${JAVA_HOME_21_X64}"
           export PATH="$JAVA_HOME/bin:$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$PATH"
@@ -51,7 +53,11 @@ jobs:
           if [ ! -s "$image/system.img" ]; then sdkmanager 'system-images;android-33;google_apis;x86_64' >/dev/null; fi
           cat "$image/source.properties"
           printf 'no\n' | avdmanager create avd -n AarisApi33 -k 'system-images;android-33;google_apis;x86_64' --force
+          "$sdk/emulator/emulator" -list-avds | grep -Fx AarisApi33
           nohup "$sdk/emulator/emulator" -avd AarisApi33 -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 2 -partition-size 6144 >"$RUNNER_TEMP/emulator.log" 2>&1 </dev/null &
+          emu_pid=$!
+          sleep 3
+          kill -0 "$emu_pid" || { tail -n 35 "$RUNNER_TEMP/emulator.log"; exit 1; }
           if ! timeout 360 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 3; done'; then tail -n 35 "$RUNNER_TEMP/emulator.log"; exit 1; fi
           test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 33
           adb shell getprop ro.build.fingerprint
