@@ -89,9 +89,11 @@ jobs:
           "$adb" exec-out content read --uri "$media/$rowid" | sha256sum | grep -F 3b2be7faef8dd8efc54eda8ed12be63f7ab39ebb1437761586ecb58fa714655e
           "$adb" shell "sha256sum '/sdcard/Download/AarisGame-InstallFix (1).apk'" | grep -F 3b2be7faef8dd8efc54eda8ed12be63f7ab39ebb1437761586ecb58fa714655e
           "$adb" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/AarisGame-InstallFix%20%281%29.apk'
-          documents="$("$adb" shell cmd package resolve-activity --brief -a android.intent.action.OPEN_DOCUMENT -t '*/*' | tr -d '\r' | tail -1 | cut -d/ -f1)"
+          documents="$("$adb" shell pm list packages | tr -d '\r' | sed -nE 's/^package:((com\.google\.android|com\.android)\.documentsui)$/\1/p' | head -1)"
+          test -n "$documents"
+          printf 'Android Files package: %s\n' "$documents"
           "$adb" shell appops set "$documents" REQUEST_INSTALL_PACKAGES allow
-          "$adb" shell am start -a android.intent.action.VIEW -d 'content://com.android.externalstorage.documents/document/primary%3ADownload' -t vnd.android.document/directory -p "$documents"
+          "$adb" shell am start -a android.intent.action.VIEW -d 'content://com.android.externalstorage.documents/document/primary%3ADownload' -t vnd.android.document/directory -n "$documents/com.android.documentsui.files.FilesActivity"
           "$adb" logcat -c
           python3 - <<'PY'
           import re, subprocess, time, xml.etree.ElementTree as ET
@@ -106,9 +108,9 @@ jobs:
               if "/base.apk" in adb("shell", "pm", "path", pkg).stdout:
                   print("DOWNLOADS_UI_FRESH_INSTALL_PASSED", flush=True)
                   break
-              dump = adb("shell", "uiautomator", "dump", "/sdcard/aaris-window.xml")
+              dump = adb("shell", "uiautomator", "dump", "/data/local/tmp/aaris-window.xml")
               if dump.returncode: continue
-              try: nodes = list(ET.fromstring(adb("exec-out", "cat", "/sdcard/aaris-window.xml").stdout).iter("node"))
+              try: nodes = list(ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/aaris-window.xml").stdout).iter("node"))
               except ET.ParseError: continue
               labels = [(n.get("text") or n.get("content-desc") or "").strip() for n in nodes]
               state = [s for s in labels if s]
