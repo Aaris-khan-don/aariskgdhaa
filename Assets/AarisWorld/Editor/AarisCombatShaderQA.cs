@@ -33,7 +33,7 @@ namespace Aaris.MapReview.Editor
             public bool androidBuildSupport, androidShaderCompilationMeasured;
             public bool androidPlayerBuilt = false, androidDeviceTested = false;
             public string materialPath, materialDependencyHash, shaderPath, shaderGuid, shaderDependencyHash, pass;
-            public string[] materialKeywords, passKeywords;
+            public string[] materialKeywords, ignoredLegacyMaterialKeywords, passKeywords;
             public int passIndex = -1, nativeWarningCount, nativeErrorCount;
             public List<Capability> capabilities = new List<Capability>();
             public List<ProgramResult> programs = new List<ProgramResult>();
@@ -118,8 +118,18 @@ namespace Aaris.MapReview.Editor
             evidence.shaderGuid = AssetDatabase.AssetPathToGUID(evidence.shaderPath);
             evidence.shaderDependencyHash = AssetDatabase.GetAssetDependencyHash(evidence.shaderPath).ToString();
             Need(evidence.shaderGuid == ParticleGuid, "Particle material does not reference the installed URP shader GUID.");
-            evidence.materialKeywords = template.shaderKeywords.OrderBy(name => name, StringComparer.Ordinal).ToArray();
-            Need(evidence.materialKeywords.Length == 1 && evidence.materialKeywords[0] == "_SURFACE_TYPE_TRANSPARENT",
+            string[] serializedKeywords = template.shaderKeywords;
+            evidence.materialKeywords = serializedKeywords
+                .Where(name => shader.keywordSpace.FindKeyword(name).isValid)
+                .OrderBy(name => name, StringComparer.Ordinal).ToArray();
+            evidence.ignoredLegacyMaterialKeywords = serializedKeywords
+                .Where(name => !shader.keywordSpace.FindKeyword(name).isValid)
+                .OrderBy(name => name, StringComparer.Ordinal).ToArray();
+            // The Editor upgrader retains an inactive built-in-particle token.
+            // Validate the actual URP keyword space rather than mistaking that
+            // undeclared token for a second shader variant. Unknown tokens fail.
+            Need(evidence.ignoredLegacyMaterialKeywords.All(name => name == "_FLIPBOOKBLENDING_OFF") &&
+                evidence.materialKeywords.Length == 1 && evidence.materialKeywords[0] == "_SURFACE_TYPE_TRANSPARENT",
                 "Production particle keyword set changed; update explicit compilation coverage.");
             Need(template.renderQueue == 3000 && template.GetFloat("_Surface") == 1f &&
                 template.GetFloat("_ZWrite") == 0f, "Production particle template must be transparent without depth writes.");

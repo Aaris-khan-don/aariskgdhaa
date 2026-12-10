@@ -5,7 +5,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = (ROOT / "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
-DIRECTOR, RIVAL = SRC.split("internal sealed class AarisOfflineRival", 1)
+DIRECTOR, RIVAL = SRC.split("internal sealed partial class AarisOfflineRival", 1)
 
 
 class RivalRigPoolBudget(unittest.TestCase):
@@ -44,6 +44,17 @@ class RivalRigPoolBudget(unittest.TestCase):
         self.assertIn("Destroy(retired);", retire)
         self.assertLess(retire.index("renderer.forceRenderingOff ="),
                         retire.index("owner.RecycleRetiredRivalRig(retired)"))
+        # A retirement must not follow another actor's admitted rig build
+        # in the same constrained-device frame. The teardown fence alone is
+        # too late once earlier native work has already been admitted.
+        admission = "TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, true)"
+        record = "RecordMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, retirementStarted)"
+        self.assertIn(admission, retire)
+        self.assertIn(record, retire)
+        self.assertLess(retire.index(admission), retire.index("lastRigRetireFrame = Time.frameCount;"))
+        self.assertLess(retire.index(admission), retire.index("graph.Destroy();"))
+        self.assertLess(retire.index("owner.RecycleRetiredRivalRig(retired)"), retire.index(record))
+        self.assertLess(retire.index("Destroy(retired);"), retire.index(record))
 
     def test_simulation_and_attack_rules_remain_intact(self):
         for token in (

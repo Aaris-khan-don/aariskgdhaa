@@ -5,7 +5,7 @@ from pathlib import Path
 
 SOURCE = (Path(__file__).resolve().parents[2] /
           "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
-DIRECTOR, BOT = SOURCE.split("internal sealed class AarisOfflineRival", 1)
+DIRECTOR, BOT = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)
 
 
 class CentralDormantSchedulerTests(unittest.TestCase):

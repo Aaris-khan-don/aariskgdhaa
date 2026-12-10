@@ -27,6 +27,8 @@ namespace Aaris.MapReview.Editor
         private delegate void Spring(ref float value, ref float velocity, float recovery, float dt);
         private delegate float Fov(float baseline, AarisWeaponSpec spec);
         private delegate float Gap(float baseline, float stance, float speed, float ceiling, bool air, float bloom);
+        private delegate bool Deal(Collider collider, float amount, GameObject attacker, Vector3? point, float multiplier);
+        private delegate float NumberScale(float age, bool headshot);
 
         static AarisCombatFeelQA() { EditorApplication.update += Tick; }
 
@@ -228,6 +230,7 @@ namespace Aaris.MapReview.Editor
             Check(kick > 0f && bloom > 0f && cameraKick > 0f &&
                 gun.Magazine == ammo - 1 && health.CurrentHealth < healthBefore,
                 "Accepted shot consumes ammo, damages collider and supplies all feedback");
+            VerifyConfirmedDamageNumbers(hud, actor, box);
             uint seedAfter = (uint)Read(gun, "spreadSeed");
             Check(seedAfter != seedBefore && !gun.TryFire(camera, actor) &&
                 (uint)Read(gun, "spreadSeed") == seedAfter &&
@@ -303,6 +306,51 @@ namespace Aaris.MapReview.Editor
                 (float)Read(inventory, "visualRecoilDegrees") == 0f &&
                 camera.cullingMask == originalMask,
                 "Suspended or defeated motor relinquishes recoil and optical visibility");
+        }
+
+        private static void VerifyConfirmedDamageNumbers(AarisCombatFeedbackHUD hud,
+            GameObject actor, Collider target)
+        {
+            MethodInfo damage = typeof(AarisEquippedGun).GetMethod("ApplyDamage", Static,
+                null, new[] { typeof(Collider), typeof(float), typeof(GameObject), typeof(Vector3?), typeof(float) }, null);
+            var deal = (Deal)Delegate.CreateDelegate(typeof(Deal), damage);
+            Text[] numbers = (Text[])Read(hud, "numbers");
+            int objectsBefore = ((Canvas)Read(hud, "canvas")).GetComponentsInChildren<Transform>(true).Length;
+            Vector3 body = target.bounds.center;
+            Vector3 head = body + Vector3.up * target.bounds.size.y * .4f;
+            Check(deal(target, 10f, actor, body, 1.75f), "Actual body HP loss accepts feedback");
+            int bodySlot = ((int)Read(hud, "numberIndex") + numbers.Length - 1) % numbers.Length;
+            Text bodyNumber = numbers[bodySlot];
+            Check(bodyNumber.gameObject.activeSelf && bodyNumber.text == "10" &&
+                bodyNumber.color.r > .9f && bodyNumber.color.g > .9f && bodyNumber.color.b > .7f,
+                "Actual body damage projects a crisp light pooled number");
+            Check(deal(target, 10f, actor, head, 1.75f), "Actual head HP loss accepts critical feedback");
+            int headSlot = ((int)Read(hud, "numberIndex") + numbers.Length - 1) % numbers.Length;
+            Text headNumber = numbers[headSlot];
+            Check(headNumber.gameObject.activeSelf && headNumber.text == "18" &&
+                headNumber.color.r > .95f && headNumber.color.g < .12f && headNumber.color.b < .12f &&
+                headNumber.fontSize == bodyNumber.fontSize &&
+                headNumber.rectTransform.localScale.x > bodyNumber.rectTransform.localScale.x * 1.3f,
+                "Actual headshot number is red and larger without a new font size");
+            Type math = typeof(AarisEquippedGun).Assembly.GetType("Aaris.MapReview.AarisCombatFeel", true);
+            var scale = (NumberScale)Delegate.CreateDelegate(typeof(NumberScale), math.GetMethod("DamageNumberScale", Static));
+            Check(scale(.065f, false) > scale(0f, false) &&
+                Mathf.Abs(scale(.3f, false) - 1f) < .001f &&
+                Mathf.Abs(scale(.3f, true) - 1.38f) < .001f,
+                "Damage pop reaches its peak then settles at stable body and head scales");
+            // Measure only event dispatch; canvas rebuild/whole-frame/device
+            // allocation evidence is reported separately by the frame soak.
+            for (int i = 0; i < 64; i++)
+                AarisCombatFeedbackHUD.NotifyOutgoingDamage(actor, i + 1, (i & 1) == 0, body);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 1000; i++)
+                AarisCombatFeedbackHUD.NotifyOutgoingDamage(actor, i % 200 + 1, (i & 1) == 0, body);
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            report.AppendLine("DAMAGE_DISPATCH_GC_BYTES=" + bytes);
+            Check(bytes == 0, "1000 warmed confirmed damage events allocate zero managed dispatch bytes");
+            Check(((Canvas)Read(hud, "canvas")).GetComponentsInChildren<Transform>(true).Length == objectsBefore &&
+                (int)Read(hud, "activeNumberCount") <= numbers.Length,
+                "Burst saturation retains the fixed damage-number and canvas object pool");
         }
 
         private static void Test()

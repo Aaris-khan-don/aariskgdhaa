@@ -100,7 +100,7 @@ namespace Aaris.MapReview.Editor
             Check(ProducerEvent(AarisTacticalSoundKind.Gunfire, shotId, out var accepted) &&
                 (accepted.Position - near).sqrMagnitude < .001f,
                 "Real enemy GunShot producer forwards its actual origin to awareness");
-            Vector3 far = motor.transform.position + Vector3.right * 121f;
+            Vector3 far = motor.transform.position + Vector3.right * 181f;
             AarisAudioDirector.GunShot(category, gun, far, false, shotId);
             Check(ProducerEvent(AarisTacticalSoundKind.Gunfire, shotId, out var afterFar) &&
                 afterFar.Position == accepted.Position && afterFar.ExpiresAt == accepted.ExpiresAt,

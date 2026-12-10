@@ -21,7 +21,7 @@ namespace Aaris.MapReview
         private const int LocalVoiceCount = 6;
         private const int WorldStepVoiceStart = 14;
         private const int WorldStepVoiceCount = 2;
-        private const float GunshotAudibleDistance = 120f;
+        private const float GunshotAudibleDistance = 180f;
         private const float TacticalAudioDistance = 35f;
         private const float GrenadeAudibleDistance = 76f;
         // Fixed-size timed cue queue: zero allocations when automatic guns fire.
@@ -66,6 +66,7 @@ namespace Aaris.MapReview
         private double nextLocalMixAt = double.PositiveInfinity;
         // All original generated cues are created once, never from a shot.
         private readonly AudioClip[] combatCueClips = new AudioClip[5];
+        private AudioClip eliminationCue;
         private float lastHitCueAt = -10f, lastHeadshotCueAt = -10f;
         private float lastEmptyCueAt = -10f, lastImpactCueAt = -10f;
         // Contact samples reuse the director's existing 100 logical slots.
@@ -196,6 +197,7 @@ namespace Aaris.MapReview
             combatCueClips[2] = CreateCombatCue("Aaris Empty Magazine", 2, .055f);
             combatCueClips[3] = CreateCombatCue("Aaris Magazine Latch", 3, .085f);
             combatCueClips[4] = CreateCombatCue("Aaris Interior Footfall", 4, .12f);
+            eliminationCue = CreateCombatCue("Aaris Elimination Confirm", 5, .12f);
             AarisCombatSurfaceResolver.Prewarm();
             audioRoot = new GameObject("Aaris Audio Voices (16 pooled)");
             for (int i = 0; i < voices.Length; i++)
@@ -345,6 +347,7 @@ namespace Aaris.MapReview
 
         private AudioClip GetClip(string name)
         {
+            if (name == "kill_confirm") return eliminationCue;
             if (name == "bullet_passby") return bulletPassbyClip;
             if (name == "hit_tick") return combatCueClips[0];
             if (name == "headshot_crack") return combatCueClips[1];
@@ -403,6 +406,7 @@ namespace Aaris.MapReview
             key == "parachute_open" || key == "parachute_land" ||
             key == "grenade_pin" || key == "grenade_throw" ||
             key == "car_start" || key == "gloo_deploy" ||
+            key == "kill_confirm" ||
             key == "first_kill" || key == "one_more_kill";
 
         // Lower numbers mean more important, matching AudioSource.priority.
@@ -411,6 +415,7 @@ namespace Aaris.MapReview
         internal static int CombatCuePriority(string key, bool local, float distance)
         {
             if (key == "headshot_crack") return 12;
+            if (key == "kill_confirm") return 16;
             if (key == "hit_tick") return 18;
             if (local && IsGunshot(key)) return 24;
             if (key == "first_kill" || key == "one_more_kill") return 32;
@@ -507,7 +512,7 @@ namespace Aaris.MapReview
             voice.minDistance = explosion ? 4f : footstep ? 2f : 3f;
             voice.maxDistance = range;
             float distanceBlend = shot && !local
-                ? Mathf.InverseLerp(TacticalAudioDistance, GunshotAudibleDistance, distance) : 0f;
+                ? Mathf.InverseLerp(TacticalAudioDistance, 120f, distance) : 0f;
             AudioLowPassFilter filter = voiceFilters[selected];
             if (filter != null)
             {
@@ -717,7 +722,7 @@ namespace Aaris.MapReview
             if (instance == null || !instance.isActiveAndEnabled || Time.timeScale <= 0f ||
                 !AarisLeafMotion.Finite(position)) return;
             // Reject before clip selection, pitch RNG or the delayed action
-            // queue. The remaining 35-120m shots share one filtered 3D voice;
+            // queue. The remaining 35-180m shots share one filtered 3D voice;
             // no second echo source or per-shot filter is instantiated.
             if (!isPlayerShot &&
                 (position - instance.transform.position).sqrMagnitude >
@@ -776,7 +781,7 @@ namespace Aaris.MapReview
             else if (now - director.lastHitCueAt < .055f) return;
             director.lastHitCueAt = now;
             director.OneShot(headshot ? "headshot_crack" : "hit_tick",
-                director.transform.position, headshot ? .50f : .34f);
+                director.transform.position, headshot ? .62f : .42f);
         }
 
         public static void EmptyMagazine(Vector3 position)
@@ -996,8 +1001,9 @@ namespace Aaris.MapReview
                     sample = (Mathf.Sin(t * 2f * Mathf.PI * 2600f) * .44f +
                         Mathf.Sin(t * 2f * Mathf.PI * 4300f) * .17f + white * .10f) * Mathf.Exp(-t * 105f);
                 else if (kind == 1)
-                    sample = (white - lowNoise) * .46f * Mathf.Exp(-t * 52f) +
-                        Mathf.Sin(t * 2f * Mathf.PI * 165f) * .31f * Mathf.Exp(-t * 40f);
+                    sample = (white - lowNoise) * .34f * Mathf.Exp(-t * 90f) +
+                        Mathf.Sin(t * 2f * Mathf.PI * 1760f) * .34f * Mathf.Exp(-t * 39f) +
+                        Mathf.Sin(t * 2f * Mathf.PI * 3260f) * .13f * Mathf.Exp(-t * 56f);
                 else if (kind == 2)
                     sample = (white * .33f + Mathf.Sin(t * 2f * Mathf.PI * 1350f) * .29f) * Mathf.Exp(-t * 110f);
                 else if (kind == 3)
@@ -1005,6 +1011,14 @@ namespace Aaris.MapReview
                     float second = Mathf.Max(0f, t - .038f);
                     sample = (white * .34f + Mathf.Sin(t * 2f * Mathf.PI * 780f) * .20f) *
                         (Mathf.Exp(-t * 120f) + (t >= .038f ? .65f * Mathf.Exp(-second * 145f) : 0f));
+                }
+                else if (kind == 5)
+                {
+                    float second = Mathf.Max(0f, t - .035f);
+                    sample = Mathf.Sin(t * 2f * Mathf.PI * 1175f) * .30f * Mathf.Exp(-t * 42f) +
+                        (t >= .035f ? Mathf.Sin(second * 2f * Mathf.PI * 1760f) *
+                            .34f * Mathf.Exp(-second * 45f) : 0f) +
+                        (white - lowNoise) * .12f * Mathf.Exp(-t * 100f);
                 }
                 else
                     sample = (lowNoise * .9f + Mathf.Sin(t * 2f * Mathf.PI * 145f) * .30f +
@@ -1025,6 +1039,9 @@ namespace Aaris.MapReview
         public static void PlayerElimination(bool firstKill, Vector3 position)
         {
             if (instance == null || !instance.isActiveAndEnabled) return;
+            // This resident, short cue is independent of deferred announcer
+            // audio. A first early kill can never be silent while speech loads.
+            instance.OneShot("kill_confirm", position, .62f);
             instance.OneShot(firstKill ? "first_kill" : "one_more_kill",
                 position, 1f);
         }
@@ -1653,6 +1670,7 @@ namespace Aaris.MapReview
             if (instance == this) instance = null;
             if (audioRoot != null) Destroy(audioRoot);
             if (bulletPassbyClip != null) Destroy(bulletPassbyClip);
+            if (eliminationCue != null) Destroy(eliminationCue);
             for (int i = 0; i < combatCueClips.Length; i++)
                 if (combatCueClips[i] != null) Destroy(combatCueClips[i]);
         }

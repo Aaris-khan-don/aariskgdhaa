@@ -101,7 +101,7 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         br = (SCRIPTS / "AarisOfflineBRDirector.cs").read_text("utf-8")
         begin = br.split("private void Begin()", 1)[1].split(
             "private void TrySpawnSlot(", 1)[0]
-        rival = br.split("internal sealed class AarisOfflineRival", 1)[1]
+        rival = re.split(r"internal sealed (?:partial )?class AarisOfflineRival\b", br, maxsplit=1)[1]
         self.assertIn("centers[i] = centers[i - 1];", begin)
         self.assertIn("for (int probe = 0; probe < 8; probe++)", begin)
         self.assertIn("float fraction = 1f - probe * 0.125f;", begin)
@@ -138,7 +138,15 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("Vector3 beforeMove = transform.position;", rival)
         self.assertIn("Vector3 realTravel = afterMove - beforeMove;", rival)
         self.assertIn("realTravel.y = 0f;", rival)
-        self.assertIn("groundSpeed / owner.RivalJogSpeed", rival)
+        self.assertIn("TickRivalLocomotion(realTravel, dt);", rival)
+        # Native stride phase now follows measured planar displacement,
+        # independently of requested speed or the blend weight.
+        presentation = (SCRIPTS / "AarisOfflineRival.Presentation.cs").read_text("utf-8")
+        stride = presentation.split("private void TickRivalLocomotion(Vector3 actualTravel, float dt)", 1)[1].split(
+            "private void LateUpdate()", 1)[0]
+        self.assertIn("actualTravel.y = 0f;", stride)
+        self.assertIn("actualTravel.magnitude / rivalStrideMetres", stride)
+        self.assertIn("runPlayable.SetTime(rivalTravelPhase * rivalRunSeconds);", stride)
         self.assertNotIn("Mathf.Abs(moveSpeed) / 2.9f", rival)
 
         # Representative land/water candidates: scan towards a known

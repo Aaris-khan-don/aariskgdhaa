@@ -13,6 +13,11 @@ namespace Aaris.MapReview
         private const int MaximumSupplyResponders = 6;
         private const int MaximumPlayerBandReservations = 3;
         private const float PlayerPressureRadius = 180f;
+        private const float EncounterQuietSeconds = 12f;
+        private const float EncounterContactRadius = 95f;
+        private const int OpeningEncounterRivals = 3;
+        private const int PressureHomeProbeBudget = 24;
+        private const float PressureRepathSeconds = 3f;
         private const int CompoundSectorCount = 4;
         private const int CompoundCapacity = 6;
         private const float CompoundCrowdRadius = 65f;
@@ -23,10 +28,16 @@ namespace Aaris.MapReview
         private readonly Vector3[] strategicWaypoints = new Vector3[RivalCount];
         private readonly float[] strategicUntil = new float[RivalCount];
         private readonly byte[] strategicKinds = new byte[RivalCount];
+        private readonly byte[] pressureApproachStages = new byte[RivalCount];
+        private readonly float[] pressureRepathAt = new float[RivalCount];
         private readonly int[] supplyResponders = new int[MaximumSupplyResponders];
         private readonly Vector3[] compoundRallyPoints = new Vector3[CompoundSectorCount];
         private readonly bool[] compoundRallyReady = new bool[CompoundSectorCount];
-        private float nextMatchPacingAt, lastPlayerCombatAt;
+        private float nextMatchPacingAt, lastPlayerCombatAt, lastPlayerEncounterAt;
+        private float lastPacingSampleAt, pacingTravelSpeed;
+        private Vector3 lastPacingPlayerPosition, pacingTravelDirection, openingEncounterCenter, openingEncounterHeading;
+        private int pressureHomeCursor;
+        private bool wasEncounterQuiet;
         private uint lastPlayerDamageRevision, pacingRandom = 0x41617269u;
         private int pacingCursor, compoundSectorCursor, supplyResponderCount, strategicSupplyRevision;
         private AarisTacticalAirdrop tacticalAirdrop;
@@ -36,6 +47,8 @@ namespace Aaris.MapReview
         public int PacingTickCount { get; private set; }
         public int StrategicOrderCount { get; private set; }
         public int LastPacingCandidateCount { get; private set; }
+        public int PlayerEncounterCount { get; private set; }
+        public float LongestEncounterGap { get; private set; }
         public int ActivePlayerBandReservations => CountPlayerBandReservations(Time.time);
         public Vector3 SafeZoneCenter => new Vector3(center.x, 0f, center.y);
         public float SafeZoneRadius => radius;
@@ -62,13 +75,25 @@ namespace Aaris.MapReview
             Array.Clear(strategicWaypoints, 0, strategicWaypoints.Length);
             Array.Clear(strategicUntil, 0, strategicUntil.Length);
             Array.Clear(strategicKinds, 0, strategicKinds.Length);
+            Array.Clear(pressureApproachStages, 0, pressureApproachStages.Length);
+            Array.Clear(pressureRepathAt, 0, pressureRepathAt.Length);
             Array.Clear(supplyResponders, 0, supplyResponders.Length);
             Array.Clear(compoundRallyPoints, 0, compoundRallyPoints.Length);
             Array.Clear(compoundRallyReady, 0, compoundRallyReady.Length);
-            pacingCursor = compoundSectorCursor = supplyResponderCount = strategicSupplyRevision = 0;
+            pacingCursor = compoundSectorCursor = supplyResponderCount = strategicSupplyRevision = pressureHomeCursor = 0;
             PacingTickCount = StrategicOrderCount = LastPacingCandidateCount = 0;
+            PlayerEncounterCount = 0;
+            LongestEncounterGap = 0f;
+            wasEncounterQuiet = false;
             nextMatchPacingAt = 0f;
-            lastPlayerCombatAt = Time.time;
+            lastPacingSampleAt = Time.time;
+            pacingTravelSpeed = 0f;
+            lastPlayerCombatAt = lastPlayerEncounterAt = Time.time;
+            openingEncounterCenter = lastPacingPlayerPosition = player != null ? player.position : Vector3.zero;
+            pacingTravelDirection = player != null ? player.forward : Vector3.forward;
+            pacingTravelDirection.y = 0f;
+            openingEncounterHeading = pacingTravelDirection.sqrMagnitude > .01f
+                ? pacingTravelDirection.normalized : Vector3.forward;
             lastPlayerDamageRevision = playerHealth != null ? playerHealth.DamageRevision : 0;
             lastPlayerAttackSequence = pacingPlayerCombat != null ? pacingPlayerCombat.AttackSequence : 0;
             pacingRandom = 0x41617269u;
@@ -107,13 +132,36 @@ namespace Aaris.MapReview
                 lastPlayerCombatAt = now;
             }
             Vector3 here = player.position;
-            int localRivals = CountRivalsAround(here, PlayerPressureRadius, 6);
+            Vector3 travelled = here - lastPacingPlayerPosition;
+            travelled.y = 0f;
+            lastPacingPlayerPosition = here;
+            float routeSeconds = Mathf.Max(.001f, now - lastPacingSampleAt);
+            lastPacingSampleAt = now;
+            pacingTravelSpeed = travelled.sqrMagnitude < 40f * 40f
+                ? Mathf.Min(RivalUnarmedSprintSpeed, travelled.magnitude / routeSeconds) : 0f;
+            // Follow the route the player is already taking. A camera swivel
+            // does not drag every approach point around the player.
+            if (travelled.sqrMagnitude > .25f && travelled.sqrMagnitude < 40f * 40f)
+                pacingTravelDirection = Vector3.Lerp(pacingTravelDirection,
+                    travelled.normalized, .45f).normalized;
+            LongestEncounterGap = Mathf.Max(LongestEncounterGap, now - lastPlayerEncounterAt);
+            int localRivals = CountRivalsAroundCore(here, EncounterContactRadius, 6,
+                requirePlayerEncounter: true);
             int pressureReservations = CountPlayerBandReservations(now);
-            // The 180m census covers every 115-169m destination. Count live
-            // in-flight orders as pressure too: travel time must not admit a
-            // new pair every cadence before the previous pair can arrive.
-            bool quiet = now - lastPlayerCombatAt >= 18f &&
+            // A fighter parked behind a compound 170m away is not an encounter:
+            // its weapon can reach at most80m. Keep the wider staging band,
+            // but count close contacts and real incoming/outgoing fights here.
+            bool quiet = now - Mathf.Max(lastPlayerCombatAt, lastPlayerEncounterAt) >= EncounterQuietSeconds &&
                 localRivals < MaximumPlayerBandReservations;
+            // The original local cohort must approach its landing district
+            // immediately. Sending it to a 350m world compound for the first
+            // twelve seconds leaves even sprinting rivals behind a moving player.
+            bool openingPressure = PlayerEncounterCount == 0 && MatchElapsed < EncounterQuietSeconds;
+            if (quiet && !wasEncounterQuiet ||
+                openingPressure && pressureReservations < MaximumPlayerBandReservations)
+                pacingCursor = 0;
+            wasEncounterQuiet = quiet;
+            int assigned = RefreshPressureApproaches(now, here, quiet || openingPressure);
             bool supplyActive = tacticalAirdrop != null && tacticalAirdrop.AttractsRivals;
             int supplyRevision = tacticalAirdrop != null ? tacticalAirdrop.DropRevision : 0;
             if (!supplyActive || strategicSupplyRevision != supplyRevision)
@@ -133,8 +181,7 @@ namespace Aaris.MapReview
                 strategicUntil[slot] = 0f;
                 supplyResponders[i] = supplyResponders[--supplyResponderCount];
             }
-            int assigned = 0;
-            for (int n = 0; n < PacingCandidateBudget; n++)
+            for (int n = 0; n < PacingCandidateBudget && assigned < 2; n++)
             {
                 int slot = pacingCursor++;
                 if (pacingCursor == RivalCount) pacingCursor = 0;
@@ -146,14 +193,22 @@ namespace Aaris.MapReview
                 bool supplyCandidate = supplyActive && supplyResponderCount < MaximumSupplyResponders &&
                     HorizontalDistanceSquared(feet, tacticalAirdrop.LandingPosition) < 420f * 420f &&
                     !IsSupplyResponder(slot);
-                // A fresh drop may replace idle roaming, never a real fight.
-                if (now < strategicUntil[slot] && !supplyCandidate) continue;
                 float playerDistance = HorizontalDistanceSquared(feet, here);
+                bool pressureCandidate = (quiet || openingPressure && slot < OpeningEncounterRivals) &&
+                    pressureReservations + localRivals < MaximumPlayerBandReservations &&
+                    playerDistance > 70f * 70f && playerDistance < 650f * 650f &&
+                    (playerDistance <= 250f * 250f || !IsDistantRivalOnScreen(feet));
+                // A quiet local route may replace a distant compound patrol.
+                // Do not let an irrelevant45s world order starve the player.
+                // Existing pressure reservations and real supply orders persist.
+                if (now < strategicUntil[slot] && !supplyCandidate &&
+                    !(pressureCandidate && strategicKinds[slot] == 2)) continue;
                 // Local combat, cover and zone evacuation retain priority.
                 if (playerDistance < 70f * 70f ||
                     TryZoneRetreatDirection(feet, out _)) continue;
                 Vector3 goal;
                 byte kind;
+                byte approachStage = 0;
                 Vector3 rally = default;
                 if (supplyCandidate)
                 {
@@ -163,15 +218,13 @@ namespace Aaris.MapReview
                         new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * band;
                     kind = 3;
                 }
-                else if (quiet && pressureReservations + localRivals < MaximumPlayerBandReservations &&
-                    playerDistance > 210f * 210f &&
-                    playerDistance < 650f * 650f && slot % 3 == 0)
+                else if (pressureCandidate)
                 {
-                    // Staggered approach sectors leave player escape space;
-                    // the target is outside immediate gunfight range.
-                    float angle = slot * 2.399963f + PacingTickCount * .013f;
-                    float band = 115f + slot % 4 * 18f;
-                    goal = here + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * band;
+                    // Approach a nearby compound/road from the fighter's
+                    // existing side. Never teleport or spawn on this cadence.
+                    bool approach = playerDistance < 125f * 125f;
+                    if (!TryPressureWaypoint(slot, feet, here, approach, out goal)) continue;
+                    approachStage = approach ? (byte)1 : (byte)0;
                     kind = 1;
                 }
                 else
@@ -196,7 +249,8 @@ namespace Aaris.MapReview
                 if (HorizontalDistanceSquared(goal, feet) < 20f * 20f) continue;
                 // Do not steer a compound/pressure order into the player's
                 // personal bubble when a closing circle clamps its destination.
-                if (kind != 3 && HorizontalDistanceSquared(goal, here) < 90f * 90f) continue;
+                if (kind == 2 && HorizontalDistanceSquared(goal, here) < 90f * 90f ||
+                    kind == 1 && HorizontalDistanceSquared(goal, here) < 58f * 58f) continue;
                 if (kind == 2 && HorizontalDistanceSquared(goal, rally) >= CompoundCrowdRadius * CompoundCrowdRadius)
                     continue;
                 if (strategicKinds[slot] == 1 && now < strategicUntil[slot])
@@ -204,12 +258,157 @@ namespace Aaris.MapReview
                 if (kind == 1) pressureReservations++;
                 strategicWaypoints[slot] = goal;
                 strategicKinds[slot] = kind;
-                strategicUntil[slot] = now + (kind == 3 ? 95f : 45f);
+                pressureApproachStages[slot] = approachStage;
+                pressureRepathAt[slot] = now + PressureRepathSeconds;
+                // A600m ordinary-speed route needs longer than45s. Expiry is
+                // bounded but accounts for travel and a small cover detour.
+                strategicUntil[slot] = now + (kind == 3 ? 95f : kind == 1
+                    ? Mathf.Clamp(Mathf.Sqrt(HorizontalDistanceSquared(goal, feet)) /
+                        Mathf.Max(1f, RivalJogSpeed) + 24f, 38f, 150f) : 45f);
                 if (kind == 3) supplyResponders[supplyResponderCount++] = slot;
                 StrategicOrderCount++;
                 if (++assigned == 2) break;
             }
         }
+
+        internal void RecordPlayerEncounter(float now)
+        {
+            if (now - lastPlayerEncounterAt > 8f) PlayerEncounterCount++;
+            LongestEncounterGap = Mathf.Max(LongestEncounterGap, now - lastPlayerEncounterAt);
+            lastPlayerEncounterAt = now;
+        }
+
+        internal void ReleaseBlockedStrategicOrder(int slot)
+        {
+            if ((uint)slot >= RivalCount || strategicKinds[slot] == 3) return;
+            strategicUntil[slot] = 0f;
+            pressureApproachStages[slot] = 0;
+        }
+
+        // Only the original opening roster receives these authored bands.
+        // Retried slots stay centred on the original landing, not a moving
+        // player. All terrain, occupancy and viewport spawn gates still apply.
+        private Vector3 OpeningEncounterPoint(int slot, int attempt)
+        {
+            // Probe forward flanks just outside the real viewport first;
+            // wider retries remain on the same flank rather than rotating the
+            // two leading contenders all the way behind the landing route.
+            float angle = slot == 0 ? -56f : slot == 1 ? 56f : 145f;
+            angle += (slot == 0 ? -1f : 1f) * attempt * (slot < 2 ? 4f : 13f) +
+                ((float)random.NextDouble() - .5f) * 6f;
+            float band = 135f + (float)random.NextDouble() * 50f;
+            return openingEncounterCenter + Quaternion.Euler(0f, angle, 0f) * openingEncounterHeading * band;
+        }
+
+        private bool TryPressureWaypoint(int slot, Vector3 feet, Vector3 here,
+            bool approach, out Vector3 goal)
+        {
+            Vector3 heading = pacingTravelDirection.sqrMagnitude > .01f
+                ? pacingTravelDirection.normalized : openingEncounterHeading;
+            Vector3 right = Vector3.Cross(Vector3.up, heading);
+            float lateral = Vector3.Dot(feet - here, right);
+            float hand = Mathf.Abs(lateral) > 1f ? Mathf.Sign(lateral) : (slot & 1) == 0 ? 1f : -1f;
+            float side = approach ? 20f + slot % 3 * 4f : 30f + slot % 3 * 5f;
+            // Forecast where the route will be when a lateral rival crosses
+            // it. A point 85m ahead now is already behind the player by the
+            // end of a 20-30s crossing, and a radial inner point stays offscreen.
+            float forwardSpeed = Mathf.Min(pacingTravelSpeed, RivalArmedSprintSpeed * .92f);
+            float crossingSpeed = Mathf.Sqrt(Mathf.Max(1f,
+                RivalArmedSprintSpeed * RivalArmedSprintSpeed - forwardSpeed * forwardSpeed));
+            float crossingSeconds = Mathf.Clamp((Mathf.Abs(lateral) - side) / crossingSpeed, 4f, 26f);
+            float lead = approach
+                ? Mathf.Clamp(62f + pacingTravelSpeed * Mathf.Min(8f, crossingSeconds * .5f), 62f, 105f)
+                : Mathf.Clamp(80f + pacingTravelSpeed * crossingSeconds, 80f, 170f);
+            goal = here + heading * lead + right * (hand * side);
+            if (!approach)
+            {
+                AarisCompoundLootPlan plan = rivalLootWorld != null ? rivalLootWorld.CompoundPlan : null;
+                float best = 60f * 60f;
+                // At most24 authored homes per admitted order; never a full
+                // city scan or an allocation on the pacing/streaming frame.
+                if (plan != null && plan.AuthoredHomeCount > 0)
+                    for (int n = 0; n < PressureHomeProbeBudget && n < plan.AuthoredHomeCount; n++)
+                    {
+                        if (pressureHomeCursor >= plan.AuthoredHomeCount) pressureHomeCursor = 0;
+                        var home = plan.GetHome(pressureHomeCursor++);
+                        float fromPlayer = HorizontalDistanceSquared(home.Center, here);
+                        if (fromPlayer < 85f * 85f || fromPlayer > PlayerPressureRadius * PlayerPressureRadius)
+                            continue;
+                        float score = HorizontalDistanceSquared(home.Center, goal);
+                        if (score >= best) continue;
+                        Vector3 outer = home.Center - here; outer.y = 0f;
+                        // Approach the outside edge, not the centre of a house.
+                        Vector3 candidate = home.Center + outer.normalized * 14f;
+                        Vector3 offset = candidate - here;
+                        if (HorizontalDistanceSquared(candidate, here) > PlayerPressureRadius * PlayerPressureRadius ||
+                            Vector3.Dot(offset, heading) < lead * .75f ||
+                            Mathf.Abs(Vector3.Dot(offset, right)) > 55f)
+                            continue;
+                        best = score;
+                        goal = candidate;
+                    }
+            }
+            Vector2 inside = Vector2.ClampMagnitude(new Vector2(goal.x - center.x, goal.z - center.y),
+                Mathf.Max(4f, radius - 30f));
+            goal.x = Mathf.Clamp(center.x + inside.x, -950f, 950f);
+            goal.z = Mathf.Clamp(center.y + inside.y, -950f, 950f);
+            float minimum = approach ? 58f : 80f;
+            if (HorizontalDistanceSquared(goal, here) < minimum * minimum ||
+                !TryGetGround(goal.x, goal.z, out float ground)) return false;
+            goal.y = ground + .08f;
+            return SpawnClear(goal);
+        }
+
+        private int RefreshPressureApproaches(float now, Vector3 here, bool quiet)
+        {
+            if (!quiet) return 0;
+            int changed = 0;
+            for (int slot = 0; slot < RivalCount; slot++)
+            {
+                if (strategicKinds[slot] != 1 || now >= strategicUntil[slot] ||
+                    !rivalSpatialRegistered[slot]) continue;
+                AarisOfflineRival bot = rivals[slot];
+                if (bot == null || !bot.IsAlive || !bot.CanAcceptStrategicOrder(now)) continue;
+                Vector3 feet = rivalSpatialPositions[slot];
+                bool arrived = HorizontalDistanceSquared(feet, strategicWaypoints[slot]) < 9f * 9f;
+                Vector3 routeOffset = strategicWaypoints[slot] - here;
+                routeOffset.y = 0f;
+                float arrivalSeconds = Mathf.Sqrt(HorizontalDistanceSquared(feet, strategicWaypoints[slot])) /
+                    Mathf.Max(1f, RivalArmedSprintSpeed);
+                float aheadAtArrival = Vector3.Dot(routeOffset, pacingTravelDirection) -
+                    pacingTravelSpeed * arrivalSeconds;
+                bool staleRoute = routeOffset.sqrMagnitude > 210f * 210f ||
+                    Vector3.Dot(routeOffset, pacingTravelDirection) < -35f ||
+                    pacingTravelSpeed > .8f && aheadAtArrival < 45f;
+                bool stageArrived = arrived && pressureApproachStages[slot] == 0;
+                if (!stageArrived && (!staleRoute || now < pressureRepathAt[slot])) continue;
+                // Refresh intent only when its predicted arrival falls behind
+                // the route, with at least 3s between requests for one rival.
+                // An arrived stage closes into an ordinary sight corridor.
+                bool approach = stageArrived || pressureApproachStages[slot] == 1;
+                if (!TryPressureWaypoint(slot, feet, here, approach, out Vector3 goal)) continue;
+                strategicWaypoints[slot] = goal;
+                pressureApproachStages[slot] = approach ? (byte)1 : (byte)0;
+                pressureRepathAt[slot] = now + PressureRepathSeconds;
+                strategicUntil[slot] = now + Mathf.Clamp(
+                    Mathf.Sqrt(HorizontalDistanceSquared(goal, feet)) / Mathf.Max(1f, RivalJogSpeed) + 24f, 32f, 120f);
+                if (++changed == 2) break;
+            }
+            return changed;
+        }
+
+        internal float RemoteCombatIntervalScale(Vector3 shooter, Vector3 victim)
+        {
+            if (player == null || HorizontalDistanceSquared(shooter, player.position) < 250f * 250f ||
+                HorizontalDistanceSquared(victim, player.position) < 250f * 250f) return 1f;
+            // Distant encounters remain real and lethal, but early-world
+            // automatic bursts no longer consume the entire roster offscreen.
+            return Mathf.Lerp(2.25f, 1f, Mathf.Clamp01(MatchElapsed / 360f));
+        }
+
+        internal float StrategicTravelSpeed(int slot) =>
+            slot >= 0 && slot < RivalCount && strategicKinds[slot] == 1
+                ? RivalArmedSprintSpeed : RivalJogSpeed;
 
         private int CountPlayerBandReservations(float now)
         {
@@ -286,7 +485,11 @@ namespace Aaris.MapReview
 
         // Reuse the authoritative 110m rival grid. Saturation means crowded,
         // never an excuse to send more opponents into an uncounted cluster.
-        private int CountRivalsAround(Vector3 position, float range, int stopAt)
+        private int CountRivalsAround(Vector3 position, float range, int stopAt) =>
+            CountRivalsAroundCore(position, range, stopAt, false);
+
+        private int CountRivalsAroundCore(Vector3 position, float range, int stopAt,
+            bool requirePlayerEncounter)
         {
             if (!rivalBucketsInitialized) return 0;
             int found = 0, examined = 0;
@@ -300,6 +503,8 @@ namespace Aaris.MapReview
                     {
                         if (++examined > 64) return stopAt;
                         if (rivalSpatialKeys[i] != key || !rivalSpatialRegistered[i]) continue;
+                        if (requirePlayerEncounter && (rivals[i] == null || !rivals[i].HasLivePlayerEncounter))
+                            continue;
                         if (HorizontalDistanceSquared(rivalSpatialPositions[i], position) < square &&
                             ++found >= stopAt) return found;
                     }

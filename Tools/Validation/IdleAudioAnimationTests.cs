@@ -131,6 +131,30 @@ internal static class IdleAudioAnimationTests
         Check(!AudioFixture.Apply(tiny,0,1,.001f),"Stop threshold prematurely retired pitch fade");
         Check(!tiny.rawPlaying,"Audible-stop threshold changed");
     }
+    private static void AnimationStep(AnimationFixture f,float wanted,float dt)
+    {
+        float before=f.animations.weights[1]; int writes=f.animations.writes;
+        f.Tick(wanted,dt);
+        float next=f.animations.weights[1], idle=f.animations.weights[0];
+        Check(next>=0f && next<=1f && idle>=0f && idle<=1f && Math.Abs(next+idle-1f)<.000001f,
+            "Animation weights lost their normalized bounded range");
+        Check(next>=Math.Min(before,wanted)-.000001f && next<=Math.Max(before,wanted)+.000001f &&
+            Math.Abs(next-wanted)<=Math.Abs(before-wanted)+.000001f,
+            "Animation blend overshot or moved away from its target");
+        Check(f.animations.writes-writes==(next==before ? 0 : 2),
+            "Animation wrote unchanged weights or did not update both mixer inputs once");
+        if(dt==0f) Check(next==before,"Zero elapsed time changed the animation blend");
+        if(dt>.001f && Math.Abs(before-wanted)>.001f)
+            Check(next!=before,"A moving animation target failed to make progress");
+    }
+    private static float SettleAnimation(AnimationFixture f,float wanted,int fps)
+    {
+        float elapsed=0f,dt=1f/fps;
+        for(int frame=0;frame<fps && f.animations.weights[1]!=wanted;frame++)
+        { AnimationStep(f,wanted,dt); elapsed+=dt; }
+        Check(f.animations.weights[1]==wanted,"Animation did not converge within one second");
+        return elapsed;
+    }
     private static void Animation()
     {
         var f=new AnimationFixture();
@@ -141,14 +165,49 @@ internal static class IdleAudioAnimationTests
         int old=f.animations.writes;
         for(int i=0;i<2000;i++) f.Tick(1,1f/60);
         Check(f.animations.writes==old,"Steady run mixer was rewritten");
-        var rng=new Random(20261119); float reference=1;
+
+        // Response requirements replace equality to the obsolete 4/s ramp.
+        // Starts take at most 200ms; stopped feet settle within 100ms plus
+        // one rendered frame, with visible interpolation at ordinary rates.
+        foreach(int fps in new[]{10,15,30,60,90,120})
+        {
+            var response=new AnimationFixture(); float dt=1f/fps;
+            AnimationStep(response,1f,dt);
+            Check(response.animations.weights[1]>0f && response.animations.weights[1]<1f,
+                "Run onset snapped instantly or stayed idle");
+            float start=dt+SettleAnimation(response,1f,fps);
+            Check(start<=.20f+.00001f,"Run onset missed the 200ms response budget");
+            AnimationStep(response,0f,dt);
+            if(fps>=30) Check(response.animations.weights[1]>0f,"Idle transition snapped in one ordinary frame");
+            float stop=dt+SettleAnimation(response,0f,fps);
+            Check(stop<=.10f+dt+.00001f,"Stopped motion failed to settle promptly into idle");
+            SettleAnimation(response,.35f,fps);
+            int settledWrites=response.animations.writes;
+            for(int i=0;i<200;i++) AnimationStep(response,.35f,dt);
+            Check(response.animations.writes==settledWrites,"Steady partial movement rewrote mixer weights");
+        }
+
+        // Partitioning the same elapsed interval must not change the result.
+        // Compare production calls with each other, not an imitation formula.
+        float[] starts={0f,1f,0f,1f},targets={1f,0f,.35f,.35f},seconds={.12f,.06f,.04f,.05f};
+        for(int scenario=0;scenario<starts.Length;scenario++)
+        {
+            float reference=-1f;
+            foreach(int slices in new[]{1,2,4,12})
+            {
+                var partition=new AnimationFixture(); partition.Tick(starts[scenario],1f);
+                for(int i=0;i<slices;i++) AnimationStep(partition,targets[scenario],seconds[scenario]/slices);
+                if(reference<0f) reference=partition.animations.weights[1];
+                Check(Math.Abs(partition.animations.weights[1]-reference)<.00001f,
+                    "Animation response changed with frame partitioning");
+            }
+        }
+        var rng=new Random(20261119);
         for(int i=0;i<20000;i++)
         {
-            float wanted=(float)rng.NextDouble(),dt=(float)(rng.NextDouble()*.15);
-            reference=Mathf.MoveTowards(reference,wanted,dt*4f);
-            f.Tick(wanted,dt);
-            Check(f.animations.weights[0]==1f-reference && f.animations.weights[1]==reference,
-                "Animation blend differs from original");
+            float wanted=i%11==0 ? 0f : i%17==0 ? .024f : (float)rng.NextDouble();
+            float dt=i%19==0 ? 0f : .001f+(float)(rng.NextDouble()*.119);
+            AnimationStep(f,wanted,dt);
         }
         f.Rebuild(); f.Tick(0,.016f);
         Check(f.animations.weights[0]==1 && f.animations.weights[1]==0 && f.animations.writes==0,

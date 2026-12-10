@@ -11,8 +11,9 @@ namespace Aaris.MapReview
         private static AarisWeaponHUD instance;
         private readonly List<RectTransform> hitRects = new List<RectTransform>(8);
         private readonly Image[] hitMarkerStrokes = new Image[2];
-        private static readonly Color NormalHitTint = new Color(1f, .86f, .45f, .95f);
-        private static readonly Color CriticalHitTint = new Color(1f, .31f, .13f, 1f);
+        private static readonly Color NormalHitTint = new Color(1f, .98f, .88f, 1f);
+        private static readonly Color CriticalHitTint = new Color(1f, .07f, .05f, 1f);
+        private static readonly Vector3 CriticalHitScale = Vector3.one * 1.2f;
         private readonly WeaponSlot[] slots = new WeaponSlot[2];
         private AarisWeaponInventory inventory;
         private AarisWeaponPickup shownWeapon;
@@ -124,6 +125,10 @@ namespace Aaris.MapReview
             AarisHudGlyphs.ApplyCanvasShader(go.transform);
             UpdateArea(true);
             RefreshControls();
+            // Build the small native UI mesh now, before the first hit.
+            hitMarker.gameObject.SetActive(true);
+            Canvas.ForceUpdateCanvases();
+            hitMarker.gameObject.SetActive(false);
         }
 
         private Button AddControl(string name, Vector2 anchor, Vector2 offset, float size,
@@ -166,6 +171,7 @@ namespace Aaris.MapReview
         {
             var root = new GameObject("Confirmed damage marker", typeof(RectTransform));
             root.transform.SetParent(parent, false);
+            root.AddComponent<Canvas>();
             hitMarker = root.GetComponent<RectTransform>();
             hitMarker.anchorMin = hitMarker.anchorMax = new Vector2(.5f, .5f);
             hitMarker.pivot = new Vector2(.5f, .5f);
@@ -181,7 +187,7 @@ namespace Aaris.MapReview
                 rect.sizeDelta = new Vector2(19f, 3f);
                 rect.localRotation = Quaternion.Euler(0f, 0f, i == 0 ? 45f : -45f);
                 var graphic = stroke.GetComponent<Image>();
-                graphic.color = new Color(1f, .86f, .45f, .95f);
+                graphic.color = NormalHitTint;
                 graphic.raycastTarget = false;
                 hitMarkerStrokes[i] = graphic;
             }
@@ -201,6 +207,7 @@ namespace Aaris.MapReview
             // pellet arrives in the same shotgun shot.
             if (headshot) instance.criticalHitMarkerUntil = now + 0.21f;
             bool critical = now < instance.criticalHitMarkerUntil;
+            instance.hitMarker.localScale = critical ? CriticalHitScale : Vector3.one;
             Color tint = critical ? CriticalHitTint : NormalHitTint;
             for (int i = 0; i < instance.hitMarkerStrokes.Length; i++)
             {

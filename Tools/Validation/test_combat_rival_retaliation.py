@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = (ROOT / "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text(
     encoding="utf-8")
-RIVAL = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
+RIVAL = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[1]
 THINK = RIVAL.split("if (simulationDue && now >= nextThink)", 1)[1].split(
     "// Only target changes refresh this reference", 1)[0]
 DAMAGE = RIVAL.split("private void OnDamaged(", 1)[1].split(
@@ -73,7 +73,7 @@ class RivalRetaliationTests(unittest.TestCase):
         self.assertLess(COVER.index("nextCoverQuery = now + 1.5f;"),
                         COVER.index("Physics.OverlapSphereNonAlloc"))
         self.assertNotIn("Physics.", DAMAGE)
-        director = SOURCE.split("internal sealed class AarisOfflineRival", 1)[0]
+        director = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[0]
         self.assertIn("private const int AttackerSelectionPerFrame = 12;", director)
         self.assertIn("return bot == attackerOne || bot == attackerTwo;", director)
 

@@ -32,7 +32,7 @@ class PlayerAttackerThreatBudget(unittest.TestCase):
     def test_source_binds_threat_to_actual_two_slot_selector(self):
         director = SOURCE.split("private void RefreshPlayerAttackers()", 1)[1].split(
             "internal bool MayAttackPlayer", 1)[0]
-        rival_source = SOURCE.split("internal sealed class AarisOfflineRival", 1)[1]
+        rival_source = SOURCE.split("internal sealed partial class AarisOfflineRival", 1)[1]
         sight = rival_source.split("internal bool HasPlayerSightForSelection()", 1)[1].split(
             "private bool HasSight()", 1)[0]
         self.assertIn("private const int AttackerSelectionPerFrame = 12;", SOURCE)

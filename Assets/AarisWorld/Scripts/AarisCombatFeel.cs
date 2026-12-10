@@ -8,6 +8,28 @@ namespace Aaris.MapReview
     /// </summary>
     internal static class AarisCombatFeel
     {
+        internal const float DamageNumberSeconds = .78f;
+
+        internal static Color DamageNumberColor(bool headshot, float damage)
+        {
+            if (headshot) return new Color(1f, .08f, .065f, 1f);
+            return damage >= 60f ? new Color(1f, .9f, .38f, 1f) :
+                new Color(1f, .98f, .9f, 1f);
+        }
+
+        // Animate a fixed-size, prewarmed glyph mesh. Changing font sizes on
+        // a critical hit would rasterize another dynamic-font atlas entry.
+        internal static float DamageNumberScale(float age, bool headshot)
+        {
+            float pop = age < .065f
+                ? Mathf.Lerp(.78f, 1.16f, Mathf.Clamp01(age / .065f))
+                : Mathf.Lerp(1.16f, 1f, Mathf.Clamp01((age - .065f) / .12f));
+            return pop * (headshot ? 1.38f : 1f);
+        }
+
+        internal static float DamageNumberAlpha(float age) =>
+            1f - Mathf.Clamp01((age - .46f) / (DamageNumberSeconds - .46f));
+
         internal readonly struct Profile
         {
             internal readonly float cameraRecovery, pitchRise, yawScale;

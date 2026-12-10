@@ -14,7 +14,8 @@ namespace Aaris.MapReview
     {
         private readonly Matrix4x4[] drawMatrices;
         private readonly Vector3[] groundPoints, groundNormals, positions;
-        private readonly Transform[] actors;
+        private readonly Transform[] actors, leftFeet, rightFeet;
+        private readonly float[] leftAnkleClearance, rightAnkleClearance;
         private readonly float[] nextProbe, eligibleUntil, distancesSquared;
         private readonly bool[] grounded;
         private readonly RaycastHit[] groundHits = new RaycastHit[12];
@@ -28,11 +29,15 @@ namespace Aaris.MapReview
 
         internal AarisRivalPresentation(int capacity)
         {
-            drawMatrices = new Matrix4x4[capacity];
+            drawMatrices = new Matrix4x4[capacity * 2];
             groundPoints = new Vector3[capacity];
             groundNormals = new Vector3[capacity];
             positions = new Vector3[capacity];
             actors = new Transform[capacity];
+            leftFeet = new Transform[capacity];
+            rightFeet = new Transform[capacity];
+            leftAnkleClearance = new float[capacity];
+            rightAnkleClearance = new float[capacity];
             distancesSquared = new float[capacity];
             nextProbe = new float[capacity];
             eligibleUntil = new float[capacity];
@@ -50,7 +55,22 @@ namespace Aaris.MapReview
                 enableInstancing = true,
                 hideFlags = HideFlags.HideAndDontSave
             };
+            // Match the existing player contact receiver: authored road
+            // overlays rise up to 12 cm above their TerrainCollider. A zero
+            // depth tolerance hides the otherwise valid stamp beneath roads.
+            material.SetFloat("_ReceiverDepthBias", .13f);
             mesh = AarisSubjectContacts.CreateContactMesh();
+        }
+
+        // Cache actual Humanoid ankles when the rig is prepared, never search
+        // its hierarchy during drawing. The unrigged far LOD keeps one stamp.
+        internal void BindFeet(int slot, Transform left, Transform right,
+            float leftClearance = .075f, float rightClearance = .075f)
+        {
+            if (slot < 0 || slot >= leftFeet.Length) return;
+            leftFeet[slot] = left; rightFeet[slot] = right;
+            leftAnkleClearance[slot] = leftClearance;
+            rightAnkleClearance[slot] = rightClearance;
         }
 
         internal void Clear(int slot)
@@ -164,6 +184,33 @@ namespace Aaris.MapReview
             return true;
         }
 
+        private bool PrepareFootMatrix(int slot, Transform foot, float ankleClearance, int drawIndex)
+        {
+            if (foot == null) return false;
+            Vector3 position = foot.position, sample = groundPoints[slot], normal = groundNormals[slot];
+            float dx = position.x - sample.x, dz = position.z - sample.z;
+            if (dx * dx + dz * dz > 2.0f * 2.0f) return false;
+            float floor = sample.y - (normal.x * dx + normal.z * dz) / normal.y;
+            // Humanoid ankle pivots sit inside the boot, up to 24 cm above
+            // its sole in the normalized tactical rig. Fade from the cached
+            // idle sole clearance, not the raw ankle height; otherwise a
+            // planted boot incorrectly loses almost its entire contact.
+            // Use the same normal distance as the live foot solver, so a
+            // planted boot on a slope does not fade merely from its vertical
+            // ankle height increasing with the support-plane inclination.
+            float gap = Vector3.Dot(position - sample, normal) - ankleClearance;
+            if (gap < -.08f || gap > .25f) return false;
+            float distanceFade = Mathf.Clamp01((65f - Mathf.Sqrt(distancesSquared[slot])) / 15f);
+            float contact = distanceFade * Mathf.InverseLerp(.25f, .05f, gap);
+            if (contact < .04f) return false;
+            Transform actor = actors[slot];
+            Vector3 forward = Vector3.ProjectOnPlane(actor != null ? actor.forward : Vector3.forward, normal);
+            if (forward.sqrMagnitude < .0001f) return false;
+            drawMatrices[drawIndex] = Matrix4x4.TRS(new Vector3(position.x, floor + .018f, position.z),
+                Quaternion.LookRotation(forward, normal), new Vector3(.27f * contact, 1f, .39f * contact));
+            return true;
+        }
+
         internal void Draw(Camera camera, float now)
         {
             LastDrawCount = 0;
@@ -174,8 +221,15 @@ namespace Aaris.MapReview
             // Graphics instancing performs group culling. Visibility/grounding
             // is checked for EACH rival before adding it to this batch.
             for (int i = 0; i < eligibleUntil.Length; i++)
-                if (eligibleUntil[i] > now && PrepareContactMatrix(i, LastDrawCount))
-                    LastDrawCount++;
+            {
+                if (eligibleUntil[i] <= now || !PrepareContactMatrix(i, LastDrawCount)) continue;
+                if (leftFeet[i] != null && rightFeet[i] != null)
+                {
+                    if (PrepareFootMatrix(i, leftFeet[i], leftAnkleClearance[i], LastDrawCount)) LastDrawCount++;
+                    if (PrepareFootMatrix(i, rightFeet[i], rightAnkleClearance[i], LastDrawCount)) LastDrawCount++;
+                }
+                else LastDrawCount++;
+            }
             if (LastDrawCount == 0) return;
             Graphics.DrawMeshInstanced(mesh, 0, material, drawMatrices, LastDrawCount,
                 null, ShadowCastingMode.Off, false, 0, camera, LightProbeUsage.Off);

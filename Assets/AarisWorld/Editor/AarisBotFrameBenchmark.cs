@@ -311,9 +311,11 @@ namespace Aaris.MapReview.Editor
         {
             float delta = Time.unscaledDeltaTime * 1000f;
             if (delta > 0f && delta < 3000f) frameValues.Add(delta);
-            if (mainRecorder.Valid && mainRecorder.LastValue > 0)
+            if (mainRecorder.Valid && mainRecorder.Count > 0 &&
+                mainRecorder.UnitType == Unity.Profiling.ProfilerMarkerDataUnit.TimeNanoseconds && mainRecorder.LastValue > 0)
                 cpuValues.Add(mainRecorder.LastValue / 1000000f);
-            if (gcRecorder.Valid && gcRecorder.LastValue >= 0)
+            if (gcRecorder.Valid && gcRecorder.Count > 0 &&
+                gcRecorder.UnitType == Unity.Profiling.ProfilerMarkerDataUnit.Bytes && gcRecorder.LastValue >= 0)
                 gcValues.Add(gcRecorder.LastValue);
         }
 
@@ -327,7 +329,10 @@ namespace Aaris.MapReview.Editor
             return "count=" + ordered.Length + " mean=" +
                 (total / ordered.Length).ToString("F3") + "ms p95=" +
                 ordered[(int)Mathf.Clamp(Mathf.Ceil(ordered.Length * .95f) - 1,
-                    0, ordered.Length - 1)].ToString("F3") + "ms";
+                    0, ordered.Length - 1)].ToString("F3") + "ms p99=" +
+                ordered[(int)Mathf.Clamp(Mathf.Ceil(ordered.Length * .99f) - 1,
+                    0, ordered.Length - 1)].ToString("F3") + "ms max=" +
+                ordered[ordered.Length - 1].ToString("F3") + "ms";
         }
 
         private static string GcStats(List<long> bytes)

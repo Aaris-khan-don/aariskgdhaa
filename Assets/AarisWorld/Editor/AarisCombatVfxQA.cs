@@ -124,8 +124,24 @@ namespace Aaris.MapReview.Editor
                     AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(impactTemplate.shader)) ==
                         "0406db5a14f94604a8c57ccfbc9f3b46",
                     "Resources impact template references the installed URP particle shader");
+                report.AppendLine("IMPACT_TEMPLATE keywords=" + string.Join(",", impactTemplate.shaderKeywords) +
+                    " transparent=" + impactTemplate.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT") +
+                    " queue=" + impactTemplate.renderQueue + " surface=" + impactTemplate.GetFloat("_Surface") +
+                    " zwrite=" + impactTemplate.GetFloat("_ZWrite") + " src=" + impactTemplate.GetFloat("_SrcBlend") +
+                    " dst=" + impactTemplate.GetFloat("_DstBlend"));
+                int declaredKeywordCount = 0;
+                bool knownInactiveLegacyOnly = true;
+                foreach (string keyword in impactTemplate.shaderKeywords)
+                {
+                    if (impactTemplate.shader.keywordSpace.FindKeyword(keyword).isValid) declaredKeywordCount++;
+                    else knownInactiveLegacyOnly &= keyword == "_FLIPBOOKBLENDING_OFF";
+                }
+                // Unity's material upgrader can retain the undeclared legacy
+                // flipbook-off token. It cannot select a URP program variant;
+                // require the same single declared transparent keyword, and
+                // reject every other unexpected declared or legacy token.
                 Check(impactTemplate.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT") &&
-                    impactTemplate.shaderKeywords.Length == 1 && impactTemplate.renderQueue == 3000 &&
+                    declaredKeywordCount == 1 && knownInactiveLegacyOnly && impactTemplate.renderQueue == 3000 &&
                     impactTemplate.GetFloat("_Surface") == 1f && impactTemplate.GetFloat("_ZWrite") == 0f &&
                     impactTemplate.GetFloat("_SrcBlend") == 5f && impactTemplate.GetFloat("_DstBlend") == 10f,
                     "Resources template retains the transparent particle variant and alpha blend state");

@@ -4,8 +4,8 @@ using UnityEngine.Rendering;
 namespace Aaris.MapReview
 {
     /// <summary>
-    /// Shared bot gunfire presentation. Only true physically simulated
-    /// near-range gunshots emit; virtual offscreen combat stays math-only.
+    /// Shared bot gunfire presentation. Actual spent rounds can emit inside
+    /// the encounter band; remote offscreen combat stays math-only.
     /// Thirty-two prewarmed muzzle/tracer slots and twelve independent ballistic
     /// casing slots shared by the match; no per-bot renderer or Update.
     /// </summary>
@@ -36,6 +36,7 @@ namespace Aaris.MapReview
             internal bool grounded, queued, groundContactPlayed, hasGround;
             // Preserve the real shooter until the bolt/pump actually cycles.
             internal Transform shooter;
+            internal AarisOfflineRival rival;
             internal float portReach, sideSpeed, upSpeed, backSpeed;
         }
 
@@ -73,6 +74,9 @@ namespace Aaris.MapReview
             if (shooter != null)
             {
                 port = EjectionPort(shooter, casing.portReach);
+                if (casing.rival != null &&
+                    casing.rival.TryGetHeldGunEjectionPort(out Vector3 heldPort))
+                    port = heldPort;
                 casing.pose.position = port;
                 casing.pose.rotation = shooter.rotation *
                     Quaternion.Euler(90f, 0f, 0f);
@@ -130,10 +134,10 @@ namespace Aaris.MapReview
 
         private static bool PathNearObserver(Vector3 from, Vector3 to, Vector3 observerPoint)
         {
-            // Shots up to 120m retain readable direction. A genuine incoming
+            // Shots up to 180m retain readable direction. A genuine incoming
             // segment crossing within 35m is also admitted even when its
             // shooter is outside that radius; never extend a stopped bullet.
-            if ((from - observerPoint).sqrMagnitude <= 120f * 120f) return true;
+            if ((from - observerPoint).sqrMagnitude <= 180f * 180f) return true;
             Vector3 path = to - from;
             float lengthSquared = path.sqrMagnitude;
             if (lengthSquared < .0001f) return false;
@@ -226,6 +230,11 @@ namespace Aaris.MapReview
                 return;
             Vector3 from = shooter.position + Vector3.up * 1.29f +
                 shooter.forward * barrelReach;
+            // Read the fitted receiver once per real shot. Synthetic origins
+            // remain for unloaded presentation and the lightweight QA proxy.
+            shooter.TryGetComponent(out AarisOfflineRival rival);
+            if (rival != null && rival.TryGetHeldGunMuzzle(out Vector3 heldMuzzle))
+                from = heldMuzzle;
             if (!Finite(from) || !Finite(target)) return;
             float length = (target - from).magnitude;
             if (length < .18f || !PathNearObserver(from, target, observer.position) ||
@@ -273,8 +282,11 @@ namespace Aaris.MapReview
             CasingSlot casing = casings[casingIndex];
             casing.renderer.sharedMaterial = shotgun ? shotgunMaterial : brassMaterial;
             casing.shooter = shooter;
+            casing.rival = rival;
             casing.portReach = portReach;
             casing.pose.position = EjectionPort(shooter, portReach);
+            if (rival != null && rival.TryGetHeldGunEjectionPort(out Vector3 heldPort))
+                casing.pose.position = heldPort;
             casing.pose.rotation = shooter.rotation * Quaternion.Euler(90f, 0f, 0f);
             casing.pose.localScale = shotgun
                 ? new Vector3(.008f, .023f, .008f)

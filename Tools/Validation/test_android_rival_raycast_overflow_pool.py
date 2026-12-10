@@ -9,8 +9,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = (ROOT / "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
-MANAGER = SRC.split("internal sealed class AarisOfflineRival", 1)[0]
-RIVAL = SRC.split("internal sealed class AarisOfflineRival", 1)[1]
+MANAGER = SRC.split("internal sealed partial class AarisOfflineRival", 1)[0]
+RIVAL = SRC.split("internal sealed partial class AarisOfflineRival", 1)[1]
 
 
 class RivalNonAllocOverflow(unittest.TestCase):

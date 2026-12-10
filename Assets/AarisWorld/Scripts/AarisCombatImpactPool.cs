@@ -223,7 +223,8 @@ namespace Aaris.MapReview
                 Mathf.Abs(normal.y) > .9f ? Vector3.forward : Vector3.up).normalized;
             Vector3 bitangent = Vector3.Cross(normal, tangent);
             Color32 tint = Tint(surface);
-            int count = surface == AarisCombatSurface.Flesh ? 3 : metal ? 5 : 4;
+            bool flesh = surface == AarisCombatSurface.Flesh;
+            int count = metal ? 5 : 4;
             float lifetime = metal ? .13f : surface == AarisCombatSurface.Flesh ? .14f : .28f;
             slot.particles.Play(false);
             for (int i = 0; i < count; i++)
@@ -232,15 +233,19 @@ namespace Aaris.MapReview
                 Vector3 direction = normal * (.55f + Next01() * .45f) +
                     tangent * (Next01() - .5f) + bitangent * (Next01() - .5f);
                 bool concreteChip = surface == AarisCombatSurface.Concrete && i == 0;
+                // A brief pale contact chip reads against a dark tactical vest;
+                // the old three tiny dark motes disappeared on a phone screen.
+                bool hitChip = flesh && i == 0;
                 var particle = new ParticleSystem.EmitParams
                 {
                     position = point + normal * .018f,
                     velocity = direction * speed + (metal ? Vector3.zero : Vector3.up * .1f),
-                    startLifetime = lifetime * (.8f + Next01() * .2f),
-                    startSize = metal || concreteChip ? .012f + Next01() * .01f :
-                        surface == AarisCombatSurface.Flesh ? .027f + Next01() * .018f :
+                    startLifetime = hitChip ? .075f : lifetime * (.8f + Next01() * .2f),
+                    startSize = hitChip ? .07f : metal || concreteChip ? .012f + Next01() * .01f :
+                        flesh ? .035f + Next01() * .018f :
                         .055f + Next01() * .045f,
-                    startColor = concreteChip ? new Color32(244, 207, 131, 205) : tint,
+                    startColor = hitChip ? new Color32(255, 237, 173, 245) :
+                        concreteChip ? new Color32(244, 207, 131, 205) : tint,
                     rotation = Next01() * 360f,
                     randomSeed = variation == 0 ? 1u : variation
                 };

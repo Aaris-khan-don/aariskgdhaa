@@ -83,6 +83,9 @@ namespace Aaris.MapReview
         private static readonly int MetallicId = Shader.PropertyToID("_Metallic");
         private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
         public static bool Ready => specs != null && specs.Length > 0;
+        // Read-only view for match-loading presentation prewarm. Consumers must
+        // not trigger model imports from a hit, equip or camera-entry frame.
+        internal static IReadOnlyList<AarisWeaponSpec> LoadedSpecs => specs;
         // Once per cold Android import; -1 if not yet attempted.
         internal static float AndroidDefinitionParseMs { get; private set; } = -1f;
 

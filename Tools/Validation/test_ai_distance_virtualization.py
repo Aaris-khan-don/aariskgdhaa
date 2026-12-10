@@ -6,6 +6,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DIR = (ROOT / "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
 CRATE = (ROOT / "Assets/AarisWorld/Scripts/AarisDeathCrateWorld.cs").read_text()
+PRESENTATION = (ROOT / "Assets/AarisWorld/Scripts/AarisOfflineRival.Presentation.cs").read_text()
 
 class RemoteBotBudget(unittest.TestCase):
     def test_100_rivals_keep_real_combat_and_physical_player_gate(self):
@@ -69,13 +70,29 @@ class RemoteBotBudget(unittest.TestCase):
             "owner.RemoveRival(this);",
             "if (graph.IsValid()) graph.Stop();",
             "enabled = false;",
-            "Destroy(gameObject, 1.2f);",
+            "SetNativeReceiverEnabled(false);",
+            "BeginRivalDeathPresentation();",
         ):
             self.assertIn(token, on_died)
         self.assertLess(on_died.index("owner.RemoveRival(this);"),
                         on_died.index("\n            enabled = false;"))
         self.assertLess(on_died.index("\n            enabled = false;"),
-                        on_died.index("Destroy(gameObject, 1.2f);"))
+                        on_died.index("BeginRivalDeathPresentation();"))
+        # Logical death still disables gameplay immediately; a separate,
+        # prewarmed presentation finishes the fall and recycles the rig later.
+        # This source guard supplements the actual native corpse fixture.
+        for hot_operation in ("Instantiate(", "Destroy(", "AddComponent<"):
+            self.assertNotIn(hot_operation, on_died)
+        retirement = PRESENTATION.split("internal void TickRivalDeathPresentation()", 1)[1].split(
+            "private void ClearRivalPoseReferences()", 1)[0]
+        self.assertIn("elapsed < 3.2f || lastRigRetireFrame == Time.frameCount", retirement)
+        self.assertIn("TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig", retirement)
+        self.assertIn("owner.RecycleRetiredRivalRig(retired)", retirement)
+        self.assertLess(retirement.index("graph.Destroy();"),
+                        retirement.index("owner.RecycleRetiredRivalRig(retired)"))
+        self.assertLess(retirement.index("owner.RecycleRetiredRivalRig(retired)"),
+                        retirement.index("Destroy(retired);"))
+        self.assertIn("gameObject.SetActive(false);", retirement)
 
     def test_invalid_clips_still_cull_prefab_animator_without_losing_visual(self):
         visual = DIR.split("private void BuildVisual()", 1)[1]

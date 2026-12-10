@@ -4,7 +4,7 @@ from pathlib import Path
 
 source = (Path(__file__).resolve().parents[2] /
           "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
-director, bot = source.split("internal sealed class AarisOfflineRival", 1)
+director, bot = source.split("internal sealed partial class AarisOfflineRival", 1)
 
 class VisibleFarCentralSleepTests(unittest.TestCase):
     def test_visible_virtual_only_not_close_physical(self):
@@ -50,12 +50,28 @@ class VisibleFarCentralSleepTests(unittest.TestCase):
         self.assertIn("disagreement.sqrMagnitude > .025f * .025f", step)
         self.assertNotIn("transform.position =", step)
         self.assertGreater(step.index("hitReceiver.Publish();"),
-                           step.index("Quaternion.LookRotation(facing)"))
+                           step.index("TurnTowardsTravel(facing, dt);"))
+        turning = bot.split("private void TurnTowardsTravel(", 1)[1].split(
+            "private void ObserveOpponent(", 1)[0]
+        self.assertIn("StepFacingYaw(transform.eulerAngles.y, wanted, ref facingYawVelocity, dt)", turning)
+        self.assertIn("transform.rotation = Quaternion.Euler(0f, yaw, 0f);", turning)
+        for forbidden in ("transform.position =", "capsule.Move(", "Physics.", "nextAttack =", "nextThink ="):
+            self.assertNotIn(forbidden, turning)
         virtual = bot.split("private void TickVirtualCombat(", 1)[1].split(
             "private static float HorizontalShotDistanceSquared", 1)[0]
         self.assertIn("nextFarSimulation - now", virtual)
         self.assertIn("float checkedSeconds = movementSeconds + .12f;", virtual)
-        self.assertIn("virtualMotionPath = new Vector3[27]", virtual)
+        # The route belongs to the staggered component spawn, including
+        # native synthetic actors that bypass Initialize. Camera entry and
+        # ordinary virtual combat must reuse this exact bounded array.
+        self.assertIn("private readonly Vector3[] virtualMotionPath = new Vector3[27];", bot)
+        self.assertEqual(bot.count("new Vector3[27]"), 1)
+        self.assertNotIn("new Vector3[", virtual)
+        self.assertNotIn("smoothVirtualMotion = false;", virtual)
+        carry = bot.split("private void CarryVisibleVirtualMotion(float now)", 1)[1].split(
+            "private void AdvanceVisibleVirtualMotion(float now)", 1)[0]
+        self.assertNotIn("new Vector3[", carry)
+        self.assertIn("virtualMotionPath == null", carry)
         self.assertIn("owner.TryVirtualSupportedMove(selfPosition, step, out next)", virtual)
         self.assertLess(virtual.index("owner.TryVirtualMotionPath("),
                         virtual.index("virtualMotionPointCount = checkedPoints;"))

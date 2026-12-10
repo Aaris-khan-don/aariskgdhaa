@@ -7,6 +7,7 @@ using System.Text;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
 namespace Aaris.MapReview.Editor
@@ -21,6 +22,7 @@ namespace Aaris.MapReview.Editor
         private static readonly string Output = Path.Combine(Path.GetTempPath(), "aaris-combat-health-qa");
         private static StringBuilder report;
         private static bool runtimeError;
+        private delegate void Elimination(GameObject killer, GameObject victim);
 
         static AarisCombatHealthConsistencyQA() { EditorApplication.update += Tick; }
 
@@ -108,6 +110,7 @@ namespace Aaris.MapReview.Editor
                 CheckNestedFatality(root.transform);
                 CheckHealthAndArmor(root.transform);
                 RunMatchBoundaryChecks(root.transform);
+                CheckFallbackEliminationPool(root.transform);
                 CheckMedkit(root.transform);
                 Check(!runtimeError, "No Unity error or exception in runtime fixtures");
                 report.AppendLine("RESULT=PASS");
@@ -182,8 +185,8 @@ namespace Aaris.MapReview.Editor
                 Read<int>(director, "activeRivals") == 1 && records.Count == 1,
                 "Production Died subscription credits one kill and one loot crate");
             object record = records[0];
-            var gun = Read<AarisWeaponState>(record, "gun");
-            Check(gun != null && gun.Spec.id == "DMR" && gun.Magazine == 3 &&
+            var gun = Read<AarisWeaponSpec>(record, "gun");
+            Check(gun != null && gun.id == "DMR" && Read<int>(record, "magazine") == 3 &&
                 Read<int>(record, "looseAmmo") == 17 && Read<int>(record, "medkits") == 0,
                 "Nested fatality preserves the bot's actual unspent inventory");
             Call(rival, "OnDied", health);
@@ -369,7 +372,7 @@ namespace Aaris.MapReview.Editor
                 rival.transform.position = origin + Vector3.back * 5f;
                 var state = new AarisWeaponState(AarisWeaponCatalog.Get("DMR"), 17u);
                 object record = Call(loot, "CreateDropped", state,
-                    rival.transform.position + Vector3.right, Quaternion.identity, 0f, false);
+                    rival.transform.position + Vector3.right, Quaternion.identity, false, false);
                 if (record == null) throw new InvalidOperationException("Floor weapon fixture could not load.");
                 var pickup = Read<AarisWeaponPickup>(record, "visible");
 
@@ -406,6 +409,78 @@ namespace Aaris.MapReview.Editor
             {
                 Physics.simulationMode = originalMode;
                 Time.timeScale = originalTimeScale;
+                Object.DestroyImmediate(scenario);
+            }
+        }
+
+        private static void CheckFallbackEliminationPool(Transform root)
+        {
+            var scenario = Child(root, "Terminal fallback elimination fixture");
+            float priorScale = Time.timeScale;
+            try
+            {
+                var player = Child(scenario.transform, "Fallback local actor");
+                var health = Health(player);
+                var end = player.AddComponent<AarisOfflineMatchEnd>();
+                var awareness = player.AddComponent<AarisTacticalAwareness>();
+                var director = Child(scenario.transform, "Fallback director").AddComponent<AarisOfflineBRDirector>();
+                director.enabled = false;
+                Set(director, "player", player.transform);
+                Set(director, "playerHealth", health);
+                Set(director, "matchEnd", end);
+                Call(director, "CreateStatus");
+                Type rivalType = typeof(AarisOfflineBRDirector).Assembly.GetType("Aaris.MapReview.AarisOfflineRival", true);
+                var victim = Child(scenario.transform, "Distinct victim object name");
+                Component victimBot = victim.AddComponent(rivalType);
+                Set(victimBot, "spatialSlot", 7);
+                var victimHealth = Health(victim);
+                Hit(victimHealth, 250f, player, true);
+                var opponent = Child(scenario.transform, "Distinct killer object name");
+                Component opponentBot = opponent.AddComponent(rivalType);
+                Set(opponentBot, "spatialSlot", 3);
+                end.WinMatch();
+                Time.timeScale = 1f;
+                Check(end.IsFinished &&
+                    !AarisTacticalAwareness.NotifyElimination(player, victim, true),
+                    "Finished match rejects normal awareness presentation and reaches the real fallback");
+                var publish = (Elimination)Delegate.CreateDelegate(typeof(Elimination), director,
+                    typeof(AarisOfflineBRDirector).GetMethod("ReportRivalElimination", Private));
+                Text killer = Read<Text>(director, "fallbackKillKiller");
+                Text target = Read<Text>(director, "fallbackKillVictim");
+                Text kind = Read<Text>(director, "recentKillFeed");
+                Text count = Read<Text>(director, "playerKillCountLabel");
+                int objects = scenario.GetComponentsInChildren<Transform>(true).Length;
+                Canvas.ForceUpdateCanvases();
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                publish(player, victim);
+                long firstBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                report.AppendLine("FIRST_FALLBACK_KILL_DISPATCH_GC_BYTES=" + firstBytes);
+                Check(firstBytes == 0 && killer.text == "YOU" && target.text == "RIVAL 08" &&
+                    kind.text == "HS" && count.text == "KILLS  1" &&
+                    Read<int>(director, "playerEliminations") == 1,
+                    "First terminal headshot fallback uses prewarmed actor labels and count without allocation");
+                publish(opponent, victim);
+                Check(killer.text == "RIVAL 04" && target.text == "RIVAL 08" &&
+                    Read<int>(director, "playerEliminations") == 1,
+                    "Fallback preserves both cached rival identities without local kill credit");
+                publish(null, victim);
+                Check(killer.text == "ZONE" && target.text == "RIVAL 08" &&
+                    Read<int>(director, "playerEliminations") == 1,
+                    "Fallback preserves the zone attribution without local kill credit");
+                before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 256; i++)
+                    publish(i % 3 == 0 ? player : i % 3 == 1 ? opponent : null, victim);
+                long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                report.AppendLine("TERMINAL_FALLBACK_KILL_DISPATCH_GC_BYTES=" + bytes);
+                Check(bytes == 0 && scenario.GetComponentsInChildren<Transform>(true).Length == objects &&
+                    Read<int>(director, "playerEliminations") == 87 && count.text == "KILLS  87",
+                    "Repeated terminal fallback dispatch allocates zero bytes and keeps the same native UI pool");
+                Check(AarisTacticalAwareness.PlayerEliminations == 0,
+                    "Terminal fallback cannot duplicate awareness kill credit");
+            }
+            finally
+            {
+                Time.timeScale = priorScale;
                 Object.DestroyImmediate(scenario);
             }
         }
@@ -549,6 +624,14 @@ namespace Aaris.MapReview.Editor
             Set(hud, "medicalSitesLoaded", true);
             Read<IList>(hud, "medicalSites").Add(site);
             Read<IList>(hud, "activeMedicalSites").Add(site);
+            // Match the production loaded-state invariant: a loaded compound
+            // list owns a spatial index. Otherwise StreamMedicalSites returns
+            // before exercising either the denied or successful pickup path.
+            Type indexType = typeof(AarisOfflineTacticalHUD).GetField("medicalSiteIndex", Private).FieldType;
+            object medicalIndex = Activator.CreateInstance(indexType, Private, null, new object[] { 1, 64d }, null);
+            Call(medicalIndex, "Add", 0, visual.transform.position.x,
+                visual.transform.position.z, 0f, 0f);
+            Set(hud, "medicalSiteIndex", medicalIndex);
             Set(hud, "nextMedicalScan", Time.unscaledTime + 60f);
             Set(hud, "nextMedicalPickup", Time.unscaledTime - 1f);
             Call(hud, "StreamMedicalSites");
