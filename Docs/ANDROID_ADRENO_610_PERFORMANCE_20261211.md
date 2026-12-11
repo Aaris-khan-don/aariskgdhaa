@@ -84,7 +84,8 @@ Play Mode में सामान्य gameplay camera से हर पो�
 
 - 1,278 Python tests, mobile scene review और GitHub के सात PR workflows पास हुए। C# के controlled diagnostics और native work fixtures भी पास हुए।
 - Unity के native render-profile restore, streamed vehicle physics और combat soak पास हुए। दोनों revisions में तीन मैच चले और दो restart पूरे हुए। अलग stress window में 100 जीवित rivals अंत तक रहे।
-- Android GLES3x और Vulkan के लिए 290 native shader programs बिना error या warning compile हुए। इनमें terrain/grass के 26, SpeedTree के 128, TacticalSoldier के 120, supply smoke के 8 और HUD के 8 हैं। TacticalSoldier के 60 ordinary/instanced payload pairs अलग मिले। आखिरी तीन shader समूहों के लिए अलग diagnostic ने repository की native compile assertions सीधे चलाईं। सामान्य TacticalSoldier gate को Android Player Build Support module उपलब्ध नहीं मिला।
+- Android GLES3x और Vulkan के लिए 290 native shader programs बिना error या warning compile हुए। इनमें terrain/grass के 26, SpeedTree के 128, TacticalSoldier के 120, supply smoke के 8 और HUD के 8 हैं। TacticalSoldier के 60 ordinary/instanced payload pairs अलग मिले। Unity के आधिकारिक Android Build Support module को अस्थायी Editor कॉपी में लगाकर TacticalSoldier, HUD और smoke की repository वाली मूल C# checks भी पास हुईं।
+- गाड़ियों की production material QA ने GLES3x और Vulkan पर 80 और shader programs compile किए। Shader compiler और native validation में errors और warnings शून्य रहे।
 - 38 पहले से मौजूद स्थानीय फ़ाइलों के SHA-256 और mode फिर से मिलाए गए। इस जाँच में मूल checkout का `HEAD` baseline revision पर रहा।
 
 PR ड्राफ्ट है। पाँच Play Mode दृश्यों के render counters उपलब्ध हैं। वास्तविक stutter के लिए लगातार rendered frame-time trace और कम्पाउंड में बढ़े GC peak का allocation source अभी बाकी है। `main` में मर्ज और उसी commit पर Codespace sync बाकी हैं।
