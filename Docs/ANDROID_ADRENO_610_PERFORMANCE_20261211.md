@@ -14,16 +14,17 @@ Baseline `7f97857293be0e5fbd36e49c3d18bed3a327d270` था। बदलावो
 | गाड़ी के आसपास के colliders | गाड़ी की support bounds बदलने पर खिलाड़ी के इलाके की भी पूरी दोबारा जाँच | अगले physics step से पहले गाड़ी के swept bounds वाले cells की जाँच। खिलाड़ी, इमारत और गाड़ी के पुराने pins तय समय पर साथ जाँचे जाते हैं |
 | मोबाइल की performance capture | CPU, GPU, draw, batch, SetPass और GC counters | P50, triangles, shadow casters और sampled memory peaks भी। Capture खत्म करते समय सभी scene renderers की सूची लेने का काम हटाया |
 
-`AarisAdreno610RenderSettings` को `AarisMobileRuntime` से world startup पर लागू किया गया है। मैच बंद होने पर scoped URP settings वापस आती हैं। `AarisNearbyColliders` के native test ने गाड़ी को चलते और pool से वापस आते हुए अगले physics step से पहले असली floor collider मिलने की पुष्टि की।
+`AarisMobileRuntime` world startup पर `AarisAdreno610RenderSettings` लागू करता है। मैच बंद होने पर scoped URP settings वापस आती हैं। `AarisVehiclePhysicsResidencyQA` ने पुष्टि की कि बदला हुआ `AarisNearbyColliders` चलती और pool से लौटती गाड़ी को अगले physics step से पहले असली floor collider देता है। `AarisMobilePerfOverlay` में नई read-only capture metrics जोड़ी हैं।
 
 1080p पर 0.80 scale world render target के करीब 36% pixels बचाता है। 4096 से 1024 atlas करने पर अधिकतम texels 16 गुना कम होते हैं। ये render target के आकार से निकली गणनाएँ हैं।
 
 ## कोड और एसेट में क्या मिला
 
 - Gameplay camera में depth copy, opaque copy और post-processing के overrides पहले से Off हैं। Gameplay का Coastal Water shader अपनी geometry और lighting इस्तेमाल करता है। पुराने demo water Shader Graph में scene texture inputs भी हैं।
-- URP में SRP Batcher चालू है। झाड़ियाँ और कुछ combat contacts पहले से instanced draws इस्तेमाल करते हैं। Districts में authored LOD, दूर के silhouettes और पास की visual roots को अलग-अलग फ़्रेम में सक्रिय करने की व्यवस्था मिली।
+- URP में SRP Batcher चालू है। `AarisTacticalBushScatter` और `AarisSubjectContacts` पहले से instanced draws इस्तेमाल करते हैं। Districts में authored LOD, दूर के silhouettes और पास की visual roots को अलग-अलग फ़्रेम में सक्रिय करने की व्यवस्था मिली। प्रॉप्स के कुछ समूह, झाड़ियाँ, ट्रेसर और वाहन की केबिन पहले से shadow pass से बाहर हैं।
 - HUD में minimap, joystick, damage और elimination के लिए अलग canvas मिले। सामान्य मुकाबले का HUD pooled feedback इस्तेमाल करता है। घरों पर बदलाव existing colliders की residency तक सीमित हैं।
-- बॉट director में दूरी के हिसाब से virtual bodies, dormant deadline queue और bounded wake work पहले से हैं। Stress test में 100 जीवित rivals ने दोनों revisions पर पूरा माप पूरा किया।
+- बॉट director में दूरी के हिसाब से virtual bodies, dormant deadline queue और bounded wake work पहले से हैं। Stress test में 100 जीवित rivals दोनों revisions पर पूरे sample में रहे। Hot-path scan में collision queries प्रायः reusable buffers इस्तेमाल करती हैं। Buffer भरने पर कुछ combat और vehicle paths में allocation वाली fallback queries अब भी हैं।
+- `AarisMobileShaderResidency` में पहले से सीमित runtime warm-up है। Android के driver पर shader के पहली बार इस्तेमाल का खर्च और frame deadline पर उसका असर मापना बाकी है।
 - स्रोत के import settings में बड़े world textures के लिए mipmaps और चुनिंदा Android ASTC overrides मिले। विमान, पैराशूट और गाड़ी के engine loops compressed-in-memory हैं। TacticalSoldier का readable mesh runtime के कुछ pose और baking रास्तों में इस्तेमाल होता है। असली 4–6 GB फ़ोन की texture residency अलग माप है।
 
 ## Unity में Before और After
@@ -65,7 +66,19 @@ Graphics बंद रखने पर औसत GC में पहले Edito
 
 Unity Edit Mode में नए Adreno profile के साथ Clocktower कम्पाउंड और उसकी तरफ़ जाती सड़क के दो 960 × 540 असली scene screenshots जाँचे। दोनों में terrain, सड़क, इमारतें और पेड़ दिखे। PNGs Codespace के `/tmp` में हैं। चलते हुए वाहन का Play Mode screenshot अभी सत्यापित नहीं हुआ है।
 
-Play Mode के offscreen samples में flat background और शून्य render counters आए। सामान्य कैमरा के पहले retry में एक callback मिला और निर्धारित capture window पूरी नहीं हुई। इस वजह से Draw Calls, Batches, SetPass, Triangles और सक्रिय Shadow Casters की वैध Before/After तुलना अभी बाकी है। इस Unity मेज़बान पर OpenGL Mesa software renderer चला। Vulkan shader compilation की जाँच अलग है। Snapdragon 680 पर frame pacing, GPU time, RAM और लगातार खेलने के बाद thermal throttling की स्थिति भी अभी मापी नहीं गई है।
+Play Mode में सामान्य gameplay camera से हर पोज़ पर एक फ़्रेम पुरानी Adreno settings के साथ और एक फ़्रेम नई settings के साथ मापा। दोनों फ़्रेमों की camera position समान रही। पुराने URP मान test में फिर से लगाए गए और नए मान सीधे `AarisAdreno610RenderSettings` से आए। UnityStats और ProfilerRecorder के सभी पाँच counters मिले। ये 640 × 360 के Unity OpenGL software-rendered samples हैं। दोनों settings ने समान Linux Editor foliage और mesh settings इस्तेमाल कीं।
+
+| दृश्य | Draw Calls पहले → बाद | Batches पहले → बाद | SetPass पहले → बाद | Triangles पहले → बाद | Shadow Casters पहले → बाद |
+| --- | --- | --- | --- | --- | --- |
+| कम्पाउंड | 582 → 472 | 533 → 429 | 191 → 126 | 1,878,567 → 1,769,125 | 104 → 55 |
+| जंगल | 971 → 910 | 905 → 849 | 233 → 216 | 8,892,606 → 8,704,725 | 226 → 135 |
+| सड़क | 535 → 498 | 484 → 452 | 138 → 134 | 1,872,987 → 1,818,375 | 86 → 52 |
+| गाड़ी चलाना | 493 → 476 | 452 → 435 | 135 → 128 | 1,947,891 → 1,901,992 | 69 → 52 |
+| 100 बॉट spawn वाला मुकाबला | 1,369 → 1,264 | 1,241 → 1,138 | 343 → 275 | 6,989,779 → 6,858,497 | 109 → 47 |
+
+मुकाबले के render sample वाले मैच में 100 बॉट spawn हुए। दोनों कैमरा फ़्रेमों के लिए मुकाबला एक ही स्थिति पर रोका गया। उस समय 90 बॉट ज़िंदा थे, तीन बॉटों की close rigs सक्रिय थीं और खिलाड़ी पाँच बार असली combat damage ले चुका था। ऊपर दिया 100-बॉट CPU sample अलग soak run से है।
+
+कम्पाउंड के sample में Draw Calls करीब 19% और SetPass करीब 34% कम हुए। जंगल में 910 draw calls और लगभग 87 लाख triangles अब भी दर्ज हुए। Android का device-specific foliage budget इन Editor samples में लागू नहीं था। पूरे मुकाबले के लगातार rendered frame times और Snapdragon 680 पर GPU time, frame pacing, RAM व thermal throttling की स्थिति अभी मापी नहीं गई है।
 
 ## चेक और Codespace
 
@@ -74,4 +87,4 @@ Play Mode के offscreen samples में flat background और शून्
 - Android GLES3x और Vulkan के लिए 290 native shader programs बिना error या warning compile हुए। इनमें terrain/grass के 26, SpeedTree के 128, TacticalSoldier के 120, supply smoke के 8 और HUD के 8 हैं। TacticalSoldier के 60 ordinary/instanced payload pairs अलग मिले। आखिरी तीन shader समूहों के लिए अलग diagnostic ने repository की native compile assertions सीधे चलाईं। सामान्य TacticalSoldier gate को Android Player Build Support module उपलब्ध नहीं मिला।
 - 38 पहले से मौजूद स्थानीय फ़ाइलों के SHA-256 और mode फिर से मिलाए गए। इस जाँच में मूल checkout का `HEAD` baseline revision पर रहा।
 
-Play Mode में वैध render तुलना बाकी रहने की वजह से PR ड्राफ्ट है। `main` में मर्ज और उसी commit पर Codespace का sync बाकी हैं।
+PR ड्राफ्ट है। पाँच Play Mode दृश्यों के render counters उपलब्ध हैं। वास्तविक stutter के लिए लगातार rendered frame-time trace और कम्पाउंड में बढ़े GC peak का allocation source अभी बाकी है। `main` में मर्ज और उसी commit पर Codespace sync बाकी हैं।
