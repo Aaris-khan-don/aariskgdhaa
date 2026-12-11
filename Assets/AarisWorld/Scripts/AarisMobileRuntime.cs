@@ -410,10 +410,11 @@ namespace Aaris.MapReview
             // Enable the constrained-GPU path without blurring stronger GPUs.
             int memoryMB = SystemInfo.systemMemorySize;
             bool constrainedGraphics = memoryMB <= 2304 || IsBudgetAndroidGpu();
+            if (memoryMB <= 0) return;
             if (IsAdreno610(SystemInfo.graphicsDeviceName ?? ""))
                 AarisConstrainedRendering.InstallAdreno610Profile();
             androidPipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
-            if (androidPipeline == null || memoryMB <= 0) return;
+            if (androidPipeline == null) return;
             AarisConstrainedRendering.ConfigureMainLight(androidPipeline);
             originalRenderScale = androidPipeline.renderScale;
             lastAppliedRenderScale = originalRenderScale;
