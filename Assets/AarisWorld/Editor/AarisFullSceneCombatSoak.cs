@@ -28,12 +28,20 @@ namespace Aaris.MapReview.Editor
         private const string SessionStart = Session + "Start", SessionFinish = Session + "Finish";
         private const string SessionExit = Session + "Exit", SessionDeadline = Session + "Deadline";
         private static bool runActive, startRequested, finishRequested;
-        private static double runDeadline;
+        private static double runDeadline, failedDrainDeadline;
         private static int pendingExit, finishAfterFrame;
         private static readonly string DirectoryPath =
             Path.Combine(Path.GetTempPath(), "aaris-full-scene-combat-soak");
         private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
         private const int BaselineSamples = 200;
+        private const int SpawnPollFrameInterval = 20;
+        private static int nextSpawnPollFrame;
+        private static double nextSetupProgressAt;
+        private static AarisOfflineMatchEnd setupMatchEnd;
+        private static AarisOfflineHealth spawnReserveHealth;
+        private static FieldInfo spawnMaximumField, spawnCurrentField;
+        private static float spawnOriginalMaximum, spawnOriginalCurrent;
+        private static bool spawnReserveApplied;
         // Keep the usual CI smoke fast. Set AARIS_FULLSCENE_SOAK_SECONDS=25
         // to sample sustained real-scene combat without editing scene assets.
         // Read once per Editor domain load, not per PlayMode frame.
@@ -135,6 +143,7 @@ namespace Aaris.MapReview.Editor
                 "\nTARGET_LOADED_SECONDS=" + LoadedSecondsMinimum.ToString("F2", CultureInfo.InvariantCulture) +
                 "\nTARGET_LOADED_MIN_FRAMES=" + LoadedSamplesMinimum +
                 "\nLIMIT=Linux headless Editor only; not Android device FPS\n");
+            VerifySpawnPollControls();
             AarisCombatSoakCaptureQA.VerifyBufferContracts();
             Note("PASS bounded capture/history retention and warmed storage allocation checks");
             runActive = false; startRequested = true; finishRequested = false;
@@ -145,6 +154,12 @@ namespace Aaris.MapReview.Editor
             SessionState.SetInt(SessionExit, 1);
             SessionState.SetFloat(SessionDeadline, (float)runDeadline);
             stage = 0;
+            nextSpawnPollFrame = 0;
+            nextSetupProgressAt = failedDrainDeadline = 0d;
+            setupMatchEnd = null;
+            spawnReserveHealth = null;
+            spawnReserveApplied = false;
+            peakSpawned = peakActive = 0;
             rigRebuildTarget = null;
             rigsBeforeTravel = originalRigRenderers = 0;
             peakCloseRigs = peakVisibleBodies = peakNearbyAlive = visualSampleFrames = 0;
@@ -216,7 +231,12 @@ namespace Aaris.MapReview.Editor
                 return;
             }
             if (stage != 6 && EditorApplication.timeSinceStartup > runDeadline)
-            { Fail("TIMEOUT stage=" + stage + " spawned=" + peakSpawned); return; }
+            { Fail("TIMEOUT " + SetupState()); return; }
+            // A failed paused match must still export its failure if no more
+            // game frames arrive. Successful captures retain the full drain.
+            if (stage == 6 && pendingExit != 0 &&
+                EditorApplication.timeSinceStartup >= failedDrainDeadline)
+            { FinishNow(); return; }
             if (!EditorApplication.isPlaying) return;
             int frame = Time.frameCount;
             if (frame == lastFrame || frame == 0) return;
@@ -299,6 +319,8 @@ namespace Aaris.MapReview.Editor
             health = player.GetComponent<AarisOfflineHealth>();
             if (drop == null || health == null)
                 throw new InvalidOperationException("SAVED_PLAYER_MISSING_DROP_OR_HEALTH");
+            setupMatchEnd = player.GetComponent<AarisOfflineMatchEnd>();
+            RequireSetupAlive();
             director.enabled = false;
             if (!drop.HasLanded)
             {
@@ -336,6 +358,7 @@ namespace Aaris.MapReview.Editor
 
         private static void PrewarmAndBaseline()
         {
+            RequireSetupAlive();
             // Keep naturally scheduled async Resources prewarm; a disabled
             // MonoBehaviour still runs an already-started Coroutine in Unity.
             if (!prewarmComplete()) return;
@@ -345,10 +368,121 @@ namespace Aaris.MapReview.Editor
             capture.CurrentPhase = CapturePhase.Spawn;
             Note("PASS 0-bot prestart reference captured; director paused only for this reference");
             Note("COMPARISON_SCOPE=prestart reference versus production-enabled loaded combat; not a matched AI-only delta");
+            BeginSpawnHealthReserve();
+            nextSpawnPollFrame = Time.frameCount;
+            nextSetupProgressAt = 0d;
             director.enabled = true;
             Time.timeScale = 8f;
             Time.fixedDeltaTime = previousFixedDelta * 8f;
             stage = 2;
+        }
+
+        private static string SetupState() =>
+            "stage=" + stage + " frame=" + Time.frameCount +
+            " spawned=" + peakSpawned + " active=" + peakActive +
+            " health=" + (health == null ? "missing" :
+                health.CurrentHealth.ToString("R", CultureInfo.InvariantCulture) + "/" +
+                health.MaximumHealth.ToString("R", CultureInfo.InvariantCulture)) +
+            " dead=" + (health != null && health.IsDead) +
+            " matchFinished=" + (setupMatchEnd != null && setupMatchEnd.IsFinished) +
+            " timeScale=" + Time.timeScale.ToString("R", CultureInfo.InvariantCulture);
+
+        private static void RequireSetupAlive()
+        {
+            if (player == null || health == null || director == null ||
+                health.gameObject != player.gameObject || setupMatchEnd == null ||
+                setupMatchEnd.gameObject != player.gameObject ||
+                (spawnReserveApplied && health != spawnReserveHealth))
+                throw new InvalidOperationException("SETUP_ACTOR_IDENTITY_INVALID " + SetupState());
+            if (health.IsDead || !(health.CurrentHealth > 0f) ||
+                float.IsInfinity(health.CurrentHealth) || setupMatchEnd.IsFinished ||
+                !(Time.timeScale > 0f) || float.IsInfinity(Time.timeScale))
+                throw new InvalidOperationException("SETUP_PLAYER_OR_MATCH_STOPPED " + SetupState());
+        }
+
+        private static void BeginSpawnHealthReserve()
+        {
+            RequireSetupAlive();
+            if (spawnReserveApplied)
+                throw new InvalidOperationException("SPAWN_HEALTH_RESERVE_ALREADY_ACTIVE");
+            spawnMaximumField = typeof(AarisOfflineHealth).GetField("maximumHealth", Private);
+            spawnCurrentField = typeof(AarisOfflineHealth).GetField("current", Private);
+            if (spawnMaximumField == null || spawnCurrentField == null)
+                throw new InvalidOperationException("SPAWN_HEALTH_FIELDS_MISSING");
+            spawnOriginalMaximum = health.MaximumHealth;
+            spawnOriginalCurrent = health.CurrentHealth;
+            if (!(spawnOriginalMaximum > 0f) || !(spawnOriginalCurrent > 0f) ||
+                float.IsInfinity(spawnOriginalMaximum) || float.IsInfinity(spawnOriginalCurrent) ||
+                spawnOriginalCurrent > spawnOriginalMaximum)
+                throw new InvalidOperationException("SPAWN_ORIGINAL_HEALTH_INVALID " + SetupState());
+            // This reserve is only for the accelerated setup. Real incoming
+            // damage and death semantics are restored before ordinary warmup.
+            spawnReserveHealth = health;
+            spawnReserveApplied = true;
+            spawnMaximumField.SetValue(health, Mathf.Max(100000f, spawnOriginalMaximum));
+            health.RestoreHealth(100000f);
+            Note("SPAWN_SETUP_HEALTH_RESERVE " + SetupState());
+        }
+
+        private static void RestoreSpawnHealth(bool requireLiveSetup)
+        {
+            if (!spawnReserveApplied) return;
+            if (requireLiveSetup) RequireSetupAlive();
+            if (spawnReserveHealth != null)
+            {
+                spawnMaximumField.SetValue(spawnReserveHealth, spawnOriginalMaximum);
+                // Cleanup must never revive an already-dead component. The
+                // ordinary success path requires an alive, identical player.
+                if (!spawnReserveHealth.IsDead)
+                    spawnCurrentField.SetValue(spawnReserveHealth, spawnOriginalCurrent);
+            }
+            spawnReserveApplied = false;
+            if (requireLiveSetup)
+            {
+                if (health.MaximumHealth != spawnOriginalMaximum ||
+                    health.CurrentHealth != spawnOriginalCurrent || health.IsDead)
+                    throw new InvalidOperationException("SPAWN_HEALTH_NOT_RESTORED " + SetupState());
+                // Existing incoming-damage/HUD controls below publish the
+                // restored health through real hits/healing before warmup.
+                Note("PASS spawn setup health restored before normal warmup " + SetupState());
+            }
+        }
+
+        private static bool SpawnPollDue(int frame)
+        {
+            // EditorApplication.update need not observe every game frame.
+            // An exact modulo can permanently miss all even multiples when
+            // callbacks see only odd frames; elapsed admission cannot alias.
+            if (frame < nextSpawnPollFrame) return false;
+            nextSpawnPollFrame = frame + SpawnPollFrameInterval;
+            return true;
+        }
+
+        private static void VerifySpawnPollControls()
+        {
+            int savedNext = nextSpawnPollFrame;
+            try
+            {
+                nextSpawnPollFrame = 0;
+                int admitted = 0, legacyModuloAdmissions = 0, previous = -20;
+                for (int frame = 1; frame <= 101; frame += 2)
+                {
+                    if ((frame % SpawnPollFrameInterval) == 0) legacyModuloAdmissions++;
+                    if (!SpawnPollDue(frame)) continue;
+                    if (frame - previous < SpawnPollFrameInterval)
+                        throw new InvalidOperationException("SPAWN_POLL_OVERSCHEDULED");
+                    previous = frame;
+                    admitted++;
+                }
+                if (legacyModuloAdmissions != 0 || admitted != 6)
+                    throw new InvalidOperationException("SPAWN_POLL_ODD_FRAME_STARVATION");
+                nextSpawnPollFrame = 0;
+                if (!SpawnPollDue(3) || SpawnPollDue(22) || !SpawnPollDue(43) ||
+                    SpawnPollDue(43) || !SpawnPollDue(103))
+                    throw new InvalidOperationException("SPAWN_POLL_SKIPPED_OR_DUPLICATE_FRAME");
+            }
+            finally { nextSpawnPollFrame = savedNext; }
+            Note("PASS spawn polling progresses on odd-only and skipped frames; modulo negative control starves");
         }
 
         // The authored terrain can rise/fall sharply over a few metres. The
@@ -373,15 +507,25 @@ namespace Aaris.MapReview.Editor
 
         private static void SpawnAll()
         {
-            if ((Time.frameCount % 20) != 0) return;
+            RequireSetupAlive();
+            if (!director.isActiveAndEnabled)
+                throw new InvalidOperationException("SPAWN_PRODUCTION_DIRECTOR_DISABLED " + SetupState());
+            if (!SpawnPollDue(Time.frameCount)) return;
             int spawned = (int)Read(director, "spawnedRivals");
             int active = (int)Read(director, "activeRivals");
             if (spawned > peakSpawned) peakSpawned = spawned;
             if (active > peakActive) peakActive = active;
+            if (EditorApplication.timeSinceStartup >= nextSetupProgressAt)
+            {
+                nextSetupProgressAt = EditorApplication.timeSinceStartup + 5d;
+                Note("SPAWN_PROGRESS " + SetupState() +
+                    " passes=" + Read(director, "spawnPasses"));
+            }
             if (!(bool)Read(director, "spawnComplete")) return;
             rivals = (Array)Read(director, "rivals");
             Note("SPAWNED_REAL_SCENE=" + spawned + "/100" +
                 " ACTIVE=" + active + " ATTEMPTED_PASSES=" + Read(director, "spawnPasses"));
+            RestoreSpawnHealth(true);
             Time.timeScale = 1f;
             Time.fixedDeltaTime = previousFixedDelta;
             // Real model import happens naturally on the next visual update.
@@ -436,6 +580,8 @@ namespace Aaris.MapReview.Editor
 
         private static void MoveToCombatAndMeasure()
         {
+            if (spawnReserveApplied)
+                throw new InvalidOperationException("SPAWN_HEALTH_RESERVE_LEAKED_INTO_PROFILE");
             if (health.IsDead)
                 throw new InvalidOperationException("PLAYER_DIED_BEFORE_PROFILE");
             if (health.CurrentHealth < 130f) health.RestoreHealth(150f);
@@ -1739,12 +1885,20 @@ namespace Aaris.MapReview.Editor
                 finishAfterFrame = Time.frameCount + 5;
                 stage = 6;
             }
+            if (code != 0 && failedDrainDeadline <= 0d)
+                failedDrainDeadline = EditorApplication.timeSinceStartup + 5d;
             if (!EditorApplication.isPlaying || capture == null) FinishNow();
         }
 
         private static void FinishNow()
         {
             int code = hadRuntimeError ? 1 : pendingExit;
+            try { RestoreSpawnHealth(false); }
+            catch (Exception ex)
+            {
+                code = 1;
+                Note("SPAWN_HEALTH_CLEANUP=FAIL " + ex.GetType().Name + " " + ex.Message);
+            }
             if (capture != null)
             {
                 capture.Dispose();
@@ -1780,7 +1934,11 @@ namespace Aaris.MapReview.Editor
                         rivalObservations[i].health.Damaged -= TrackPlayerOutgoingDamage;
                         rivalObservations[i].health.Died -= TrackPlayerOutgoingDeath;
                     }
-            Time.timeScale = previousTimeScale > 0 ? previousTimeScale : 1f;
+            // Do not unpause an ended/dead match while reporting a setup
+            // failure. Exit Play Mode with its terminal state still intact.
+            if ((health == null || !health.IsDead) &&
+                (setupMatchEnd == null || !setupMatchEnd.IsFinished))
+                Time.timeScale = previousTimeScale > 0 ? previousTimeScale : 1f;
             if (previousFixedDelta > 0) Time.fixedDeltaTime = previousFixedDelta;
             Note("RESULT=" + (code == 0 ? "PASS" : "FAIL"));
             SessionState.SetInt(SessionExit, code);
