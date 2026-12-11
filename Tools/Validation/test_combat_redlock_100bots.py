@@ -148,24 +148,44 @@ class CombatEndToEndContract(unittest.TestCase):
             "bodyReceiver = true; bounds = source.bounds; }")
         self.assertIn(promotion, damage)
         self.assertEqual(damage.count("bodyReceiver = true;"), 1)
-        # A canonical full-body receiver takes only its physical height
-        # branch. Authored child hitboxes retain their explicit-name branch;
-        # an ordinary child limb cannot inherit the receiver's head region.
+        # The canonical body companion keeps its physical height branch.
+        # A separately registered anatomical head can override that cutoff;
+        # authored child hitboxes keep their explicit-name branch, and an
+        # ordinary child limb cannot inherit the receiver's head region.
         # This also keeps Object.name marshalling off normal body hits.
         self.assertIn(
             "headshot = bodyReceiver ? bounds.size.y > .28f && hitPosition.Value.y >= "
             "bounds.min.y + bounds.size.y * .79f : IsAuthoredHeadHit(collider, node);", damage)
         self.assertEqual(damage.count("IsAuthoredHeadHit(collider, node)"), 1)
         self.assertNotIn("headshot = IsAuthoredHeadHit", damage)
+        self.assertIn(
+            "if (!headshot && bodyReceiver && "
+            "AarisRivalHitReceiver.IsHeadQueryReceiver(collider)) headshot = true;", damage)
         helper = (ROOT / "Assets/AarisWorld/Scripts/AarisRivalHitReceiver.cs").read_text()
         canonical = method_body(helper, "internal static bool TryGetCanonicalSource(")
-        self.assertIn("if (candidate == null || candidate is CharacterController) return false;", canonical)
+        # Only registered capsule/head companions can promote a child hit.
+        # Reject native-null wrappers and other shapes before a hierarchy query.
+        shape_guard = ("if (candidate == null || (!(candidate is CapsuleCollider) && "
+                       "!(candidate is SphereCollider))) return false;")
+        self.assertIn(shape_guard, canonical)
+        self.assertLess(canonical.index(shape_guard),
+                        canonical.index("candidate.GetComponentInParent<AarisRivalHitReceiver>()"))
         rejection = (
             "if (receiver == null || !receiver.IsActive || "
-            "receiver.QueryCollider != candidate) return false;")
+            "receiver.QueryCollider != candidate && receiver.HeadCollider != candidate) return false;")
         self.assertIn(rejection, canonical)
+        head_rejection = (
+            "if (receiver.HeadCollider == candidate && "
+            "(!receiver.headPoseValid || !receiver.HeadCollider.enabled)) return false;")
+        self.assertIn(head_rejection, canonical)
         self.assertIn("source = receiver.SourceCapsule; return source != null;", canonical)
         self.assertLess(canonical.index(rejection), canonical.index("source = receiver.SourceCapsule;"))
+        self.assertLess(canonical.index(head_rejection), canonical.index("source = receiver.SourceCapsule;"))
+        head_alias = method_body(helper, "internal static bool IsHeadQueryReceiver(")
+        self.assertIn("if (candidate == null || !(candidate is SphereCollider)) return false;", head_alias)
+        self.assertIn(
+            "return receiver != null && receiver.IsActive && receiver.HeadCollider == candidate && "
+            "receiver.headPoseValid && receiver.HeadCollider.enabled;", head_alias)
         # An authored HeadCollider is a positive head hit regardless of size.
         # A child forearm's upper rim is not a head, even at 90% of its bounds.
         def is_head(authored_head, is_receiver_root, height_fraction):

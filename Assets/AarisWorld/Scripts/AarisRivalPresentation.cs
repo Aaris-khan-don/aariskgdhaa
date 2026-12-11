@@ -145,6 +145,7 @@ namespace Aaris.MapReview
                 RaycastHit hit = groundHits[i];
                 Collider collider = hit.collider;
                 if (collider == null || collider is CharacterController ||
+                    AarisRivalHitReceiver.IsQueryReceiver(collider) ||
                     (actor != null && collider.transform.IsChildOf(actor)) ||
                     hit.normal.y < .65f || hit.distance >= nearest) continue;
                 nearest = hit.distance;

@@ -254,12 +254,15 @@ namespace Aaris.MapReview
             }
             if (sharedSceneCompletionFrame == Time.frameCount) return;
 #endif
-            // Spread one-time managed index allocations across render frames,
-            // never overlap a pending scene activation or native retirement.
-            // Even if a loading screen ends early, full-scan fallback prevents
-            // a missing cell while this one-time warmup is still in progress.
-            BuildSpatialIndexSlice();
-            if (now < nextPollAt) return;
+            // Index warmup shares the native-work admission slot. Doing it
+            // before a due poll would make this streamer deny its own urgent
+            // load on every warmup frame. Build between polls instead; until
+            // complete, the full scan still finds every required nearby cell.
+            if (now < nextPollAt)
+            {
+                BuildSpatialIndexSlice();
+                return;
+            }
             if (now < nextTransitionAt)
             {
                 // Wake at the end of the native cooldown. A check just
@@ -476,6 +479,10 @@ namespace Aaris.MapReview
                 if (stage != null && !stage.PrepareForUnload())
                 {
                     nextPollAt = now;
+                    // Retirement retries every frame. If its heavier step was
+                    // denied, a cheap index slice may still fit; if it ran,
+                    // the shared gate rejects a second job in this frame.
+                    BuildSpatialIndexSlice();
                     return;
                 }
 #endif
@@ -526,6 +533,9 @@ namespace Aaris.MapReview
                 if (inFlight != null && loadCell == viewCell) cameraWarmCell = loadCell;
 #endif
             }
+            // An idle poll can advance the index too, after required loads and
+            // retirements have had first refusal on this frame's work budget.
+            if (inFlight == null) BuildSpatialIndexSlice();
         }
 
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -599,8 +609,7 @@ namespace Aaris.MapReview
 #if UNITY_6000_0_OR_NEWER
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (AarisMobileStreamingFrameGate.IsConstrainedDevice() &&
-                AarisMobileStreamingFrameGate.RemainingWorkMs(false) <
-                    AarisMobileStreamingFrameGate.EstimateMs(AarisMobileStreamingFrameGate.Work.Index))
+                !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.Index))
                 return;
 #endif
             long startedAt = AarisMobileStreamingFrameGate.Timestamp();

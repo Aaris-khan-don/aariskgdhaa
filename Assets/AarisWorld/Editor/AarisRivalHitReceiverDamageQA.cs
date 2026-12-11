@@ -74,7 +74,7 @@ namespace Aaris.MapReview.Editor
                 "clearance-gloo-cover-wall", "clearance-gloo-aim-stale",
                 "clearance-gloo-aim-current", "clearance-gloo-aim-wall"
             } : new[] { "body-region", "head-region", "ordinary-child-body",
-                "frag-current-distance-once", "frag-stale-only-outside-radius",
+                "frag-current-distance-once", "frag-current-distance-once-with-head", "frag-stale-only-outside-radius",
                 "frag-current-only-inside-radius", "receiver-disable-restores-source" };
             int failed = 0;
             foreach (string name in cases)
@@ -124,6 +124,37 @@ namespace Aaris.MapReview.Editor
                 Call(receiver, "Publish");
                 Collider query = Get<Collider>(receiver, "QueryCollider");
                 Require(query != null && victim.layer == 2, "SOURCE_QUERY_AUTHORITY_NOT_TRANSFERRED");
+                SphereCollider anatomicalHead = null;
+                if (name == "frag-current-distance-once-with-head")
+                {
+                    // Prepare the additional shape before the measured damage
+                    // action, then use the production binding/publication path.
+                    // Real-rig fitting and loading-slot reuse have their own
+                    // presentation QA; this fixture isolates blast deduplication.
+                    var headNode = new GameObject("Prepared anatomical head blast fixture");
+                    headNode.SetActive(false);
+                    headNode.transform.SetParent(victim.transform, false);
+                    // Set the disabled pair's authored pose before native admission.
+                    // A same-callback Rigidbody.position write updates native rays,
+                    // but Collider.ClosestPoint can still read its old Transform.
+                    // A settled prewarmed pair has both clocks at the head, not feet.
+                    headNode.transform.localPosition = Vector3.up * 1.66f;
+                    var headBody = headNode.AddComponent<Rigidbody>();
+                    headBody.isKinematic = true; headBody.useGravity = false;
+                    headBody.interpolation = RigidbodyInterpolation.None;
+                    anatomicalHead = headNode.AddComponent<SphereCollider>();
+                    anatomicalHead.enabled = false; anatomicalHead.isTrigger = false;
+                    anatomicalHead.excludeLayers = -1; anatomicalHead.layerOverridePriority = 1;
+                    headNode.SetActive(true);
+                    Call(receiver, "BindHeadQuery", headBody, anatomicalHead);
+                    Call(receiver, "PublishHeadPose", victim.transform.position + Vector3.up * 1.66f, .11f);
+                    Require(anatomicalHead.enabled && Get<Collider>(receiver, "HeadCollider") == anatomicalHead,
+                        "SECOND_REGISTERED_QUERY_SHAPE_REQUIRED");
+                    object[] canonical = { anatomicalHead, null };
+                    Require((bool)typeof(AarisRivalHitReceiver).GetMethod("TryGetCanonicalSource", Methods)
+                        .Invoke(null, canonical) && (CharacterController)canonical[1] == cc,
+                        "HEAD_ALIAS_MUST_RESOLVE_EXACT_BLAST_HEALTH_OWNER");
+                }
                 var attacker = new GameObject("Attacker"); attacker.transform.SetParent(root.transform, false);
                 int damageEvents = 0; GameObject recordedAttacker = null;
                 health.Damaged += (_, __, who) => { damageEvents++; recordedAttacker = who; };
@@ -146,7 +177,8 @@ namespace Aaris.MapReview.Editor
                     // ONCE while the original controller is stationary. Bounds
                     // and nominal radius do not define ClosestPoint geometry.
                     Vector3 relativeBlast = name == "frag-stale-only-outside-radius" ? Vector3.back * 5.8f :
-                        name == "frag-current-only-inside-radius" ? Vector3.forward * 4.9f : Vector3.back * 2f;
+                        name == "frag-current-only-inside-radius" ? Vector3.forward * 4.9f :
+                        anatomicalHead != null ? Vector3.up * 2.1f : Vector3.back * 2f;
                     Vector3 baselineBlast = Origin + Vector3.up * .9f + relativeBlast;
                     stationaryDamageDistance = Vector3.Distance(cc.ClosestPoint(baselineBlast), baselineBlast);
                 }
@@ -162,14 +194,19 @@ namespace Aaris.MapReview.Editor
                     bool entersRadius = name == "frag-current-only-inside-radius";
                     Vector3 blast = leavesRadius
                         ? Origin + Vector3.up * .9f + Vector3.back * 4.8f
-                        : feet + Vector3.up * .9f + (entersRadius ? Vector3.forward * 4.9f : Vector3.back * 2f);
+                        : feet + Vector3.up * .9f + (entersRadius ? Vector3.forward * 4.9f :
+                            anatomicalHead != null ? Vector3.up * 2.1f : Vector3.back * 2f);
                     float currentDistance = Vector3.Distance(cc.ClosestPoint(blast), blast);
                     float queryDistance = Vector3.Distance(query.ClosestPoint(blast), blast);
-                    bool sourceOverlaps = false, queryOverlaps = false;
+                    bool sourceOverlaps = false, queryOverlaps = false, headOverlaps = false;
                     foreach (Collider overlap in Physics.OverlapSphere(blast, 5f, ~0, QueryTriggerInteraction.Ignore))
-                    { sourceOverlaps |= overlap == cc; queryOverlaps |= overlap == query; }
+                    {
+                        sourceOverlaps |= overlap == cc; queryOverlaps |= overlap == query;
+                        headOverlaps |= anatomicalHead != null && overlap == anatomicalHead;
+                    }
                     report.AppendLine("CONTROL " + name + " source-overlap=" + sourceOverlaps +
-                        " query-overlap=" + queryOverlaps + " canonical-distance=" + currentDistance.ToString("F4") +
+                        " query-overlap=" + queryOverlaps + " head-overlap=" + headOverlaps +
+                        " canonical-distance=" + currentDistance.ToString("F4") +
                         " query-distance=" + queryDistance.ToString("F4"));
                     Require(!cc.Raycast(new Ray(feet + Vector3.up * .9f + Vector3.left, Vector3.right), out _, 2f),
                         "OLD_NATIVE_CCT_CONTROL_ALREADY_PUBLISHED");
@@ -182,6 +219,35 @@ namespace Aaris.MapReview.Editor
                         Require(!sourceOverlaps && queryOverlaps && currentDistance < 5f,
                             "CURRENT_ONLY_NATIVE_OVERLAP_CONTROL_MISSING");
                     else Require(sourceOverlaps && queryOverlaps, "TWO_NATIVE_RECEIVERS_NOT_OBSERVED");
+                    float unmappedHeadDamage = 0f;
+                    if (anatomicalHead != null)
+                    {
+                        Require(sourceOverlaps && queryOverlaps && headOverlaps,
+                            "SOURCE_BODY_AND_HEAD_MUST_ALL_OVERLAP_THE_SAME_BLAST");
+                        float headDistance = Vector3.Distance(anatomicalHead.ClosestPoint(blast), blast);
+                        report.AppendLine("CONTROL " + name + " head-distance=" + headDistance.ToString("F4") +
+                            " head-bounds-center=" + anatomicalHead.bounds.center.ToString("F4") +
+                            " head-bounds-extents=" + anatomicalHead.bounds.extents.ToString("F4") +
+                            " head-transform=" + anatomicalHead.transform.position.ToString("F4") +
+                            " head-rigidbody=" + anatomicalHead.attachedRigidbody.position.ToString("F4") +
+                            " head-radius=" + anatomicalHead.radius.ToString("F4") +
+                            " head-scale=" + anatomicalHead.transform.lossyScale.ToString("F4") +
+                            " head-closest=" + anatomicalHead.ClosestPoint(blast).ToString("F4") +
+                            " blast=" + blast.ToString("F4"));
+                        // The anatomical sphere is genuinely closer from above.
+                        // Missing canonical falloff mapping must fail this case,
+                        // even if the existing dictionary still deduplicates it.
+                        Require(headDistance + .04f < currentDistance,
+                            "HEAD_SURFACE_MUST_HAVE_DISTINCT_STRONGER_UNMAPPED_BLAST_FALLOFF");
+                        Require(anatomicalHead.Raycast(new Ray(blast, Vector3.down),
+                            out RaycastHit nativeHeadHit, 5f) &&
+                            Mathf.Abs(nativeHeadHit.distance - headDistance) < .002f,
+                            "PREWARMED_HEAD_LOGICAL_AND_NATIVE_SURFACES_MUST_AGREE");
+                        unmappedHeadDamage = 135f * (1f - headDistance * headDistance / 25f);
+                        report.AppendLine("CONTROL " + name + " native-head-distance=" +
+                            nativeHeadHit.distance.ToString("F4") + " unmapped-head-damage=" +
+                            unmappedHeadDamage.ToString("F4"));
+                    }
                     float expectedDistance = stationaryDamageDistance;
                     report.AppendLine("BASELINE " + name + " stationary-native-distance=" + expectedDistance.ToString("F4"));
                     Require(Mathf.Abs(currentDistance - expectedDistance) < .002f &&
@@ -198,6 +264,43 @@ namespace Aaris.MapReview.Editor
                     Require(expected == 0f || recordedAttacker == attacker, "BLAST_ATTACKER_LOST");
                     report.AppendLine("MEASURE " + name + " current-distance=" + currentDistance.ToString("F4") +
                         " query-distance=" + queryDistance.ToString("F4") + " damage=" + (200f - health.CurrentHealth).ToString("F4"));
+                    if (anatomicalHead != null)
+                    {
+                        // Fault-inject only the registration, leaving the same
+                        // physical body/head and real Detonate path unchanged.
+                        // This must expose the stronger raw-head falloff, proving
+                        // the registered check would catch a missing alias mapping.
+                        health.RestoreHealth(health.MaximumHealth);
+                        Require(Mathf.Abs(health.CurrentHealth - health.MaximumHealth) < .001f,
+                            "UNMAPPED_CONTROL_REQUIRES_RESTORED_ISOLATED_VICTIM");
+                        damageEvents = 0; recordedAttacker = null;
+                        PropertyInfo headAlias = receiver.GetType().GetProperty("HeadCollider", Methods);
+                        Require(headAlias != null, "HEAD_ALIAS_REGISTRATION_PROPERTY_REQUIRED");
+                        try
+                        {
+                            headAlias.SetValue(receiver, null);
+                            object[] canonical = { anatomicalHead, null };
+                            Require(!(bool)typeof(AarisRivalHitReceiver).GetMethod("TryGetCanonicalSource", Methods)
+                                .Invoke(null, canonical), "NEGATIVE_CONTROL_MUST_REMOVE_ONLY_HEAD_ALIAS");
+                            var negativeNode = new GameObject("Unregistered head falloff negative control");
+                            negativeNode.transform.SetParent(root.transform, false);
+                            negativeNode.transform.position = blast;
+                            var negative = negativeNode.AddComponent<AarisOfflineFragGrenade>();
+                            typeof(AarisOfflineFragGrenade).GetField("owner", Methods).SetValue(negative, attacker);
+                            Call(negative, "Detonate");
+                            float loss = health.MaximumHealth - health.CurrentHealth;
+                            Require(Mathf.Abs(loss - unmappedHeadDamage) < .02f && loss > expected + 1f,
+                                "UNMAPPED_NATIVE_HEAD_MUST_EXPOSE_WRONG_STRONGER_FALLOFF");
+                            Require(damageEvents == 1 && recordedAttacker == attacker,
+                                "UNMAPPED_CONTROL_MUST_STILL_DEDUPLICATE_ONE_HEALTH_CALLBACK");
+                            report.AppendLine("NEGATIVE_CONTROL " + name + " unregistered-head-damage=" +
+                                loss.ToString("F4") + " canonical-damage=" + expected.ToString("F4") +
+                                " damage-events=" + damageEvents);
+                        }
+                        finally { headAlias.SetValue(receiver, anatomicalHead); }
+                        Require((bool)typeof(AarisRivalHitReceiver).GetMethod("IsHeadQueryReceiver", Methods)
+                            .Invoke(null, new object[] { anatomicalHead }), "HEAD_ALIAS_NOT_RESTORED_AFTER_CONTROL");
+                    }
                     return;
                 }
 

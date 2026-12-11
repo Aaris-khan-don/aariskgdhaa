@@ -29,7 +29,7 @@ assert 'if (sharedSceneOperation != null)' in streamer
 assert 'if (sharedSceneCompletionFrame == Time.frameCount) return;' in streamer
 assert 'sharedSceneOperation = operation;' in streamer
 assert 'ReferenceEquals(sharedSceneOperation, inFlight)' in streamer
-assert streamer.index('if (sharedSceneOperation != null)') < streamer.index('if (now < nextPollAt) return;')
+assert streamer.index('if (sharedSceneOperation != null)') < streamer.index('if (now < nextPollAt)')
 assert streamer.index('SampleMovement(now);') < streamer.index('if (inFlight != null)')
 assert 'nextPollAt = nextTransitionAt;' in streamer
 assert 'RuntimeInitializeOnLoadMethod' not in streamer  # no auto-bootstrap
@@ -45,4 +45,23 @@ assert 'nearestLoad > entrySquared' not in streamer
 assert 'AarisMobileStreamingFrameGate.IsConstrainedDevice()' in streamer
 assert 'AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();' in streamer
 assert streamer.count('AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();') == 2
+# The bounded spatial-index slice must share native admission and eventual
+# measured-pressure progress; a raw headroom comparison strands the index
+# on slow devices and leaves every poll scanning the entire chunk manifest.
+index_slice = streamer[streamer.index('private void BuildSpatialIndexSlice()'):
+                       streamer.index('private void ObserveReadiness(')]
+assert 'TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.Index)' in index_slice
+assert 'RemainingWorkMs(' not in index_slice
+assert 'const int MaxCellsPerRenderedFrame = 24;' in index_slice
+assert index_slice.index('TryClaimMeasuredWork(') < index_slice.index('Timestamp()') < index_slice.index('spatialIndex.Add(')
+assert index_slice.index('spatialIndex.Add(') < index_slice.index('RecordMeasuredWork(')
+update_loop = streamer[streamer.index('private void Update()'):streamer.index('private void BuildSpatialIndexSlice()')]
+assert update_loop.index('if (inFlight != null)') < update_loop.index('BuildSpatialIndexSlice();')
+assert update_loop.index('if (sharedSceneOperation != null)') < update_loop.index('BuildSpatialIndexSlice();')
+assert update_loop.index('if (sharedSceneCompletionFrame == Time.frameCount) return;') < update_loop.index('BuildSpatialIndexSlice();')
+between_polls = update_loop[update_loop.index('if (now < nextPollAt)'):
+                            update_loop.index('if (now < nextTransitionAt)')]
+assert between_polls.index('BuildSpatialIndexSlice();') < between_polls.index('return;')
+assert 'if (inFlight == null) BuildSpatialIndexSlice();' in update_loop
+assert 'int count = nearby >= 0 ? nearby : chunks.Length;' in update_loop
 print('PASS: opt-in additive streaming safety/source contracts')

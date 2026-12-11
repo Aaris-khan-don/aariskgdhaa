@@ -31,26 +31,67 @@ class VisibleFarCentralSleepTests(unittest.TestCase):
     def test_visible_motion_advances_real_receiver_without_extra_ai_or_queries(self):
         step = bot.split("private void AdvanceVisibleVirtualMotion(float now)", 1)[1].split(
             "#if UNITY_ANDROID", 1)[0]
-        for token in ("if (!virtualMotionActive) return;", "!lastCameraRelevant",
+        for token in ("if (!virtualMotionActive)", "!lastCameraRelevant",
                       "MovementDelta(now, lastMovementTime, Time.deltaTime, false)",
-                      "virtualMotionSpeed * dt", "capsule.Move(requested - before);",
+                      "virtualMotionSpeed * dt", "Vector3 requested = after;",
                       "after = transform.position;",
                       "if (hitReceiver != null) hitReceiver.Publish();",
                       "owner.TrackRivalPosition(spatialSlot, this, after)",
                       "Vector3 actual = after - before;", "virtualTravelSinceThink += actual"):
             self.assertIn(token, step)
-        for forbidden in ("Physics.", "TryVirtualSupportedMove(", "nextAttack =",
+        for forbidden in ("Physics.", "TryVirtualSupportedMove(", "TryVirtualMotionPath(",
+                          "TryVirtualGround(", "TryGetGround(", "nextAttack =",
                           "nextThink =", "new GameObject", "Physics.SyncTransforms", "capsule.enabled ="):
             self.assertNotIn(forbidden, step)
         self.assertEqual(step.count("capsule.Move("), 1)
+        # The abstract support route retains its eight-centimetre clearance;
+        # only the existing native Move spends it against real collision.
+        # Native RivalQA proves actual floor/wall/step contact. These ownership
+        # guards prevent a second Move, a snapped path, or new per-frame probes.
+        self.assertIn("internal const float VirtualGroundClearance = .08f;", director)
+        self.assertIn("capsule.Move(requested - before - Vector3.up * "
+                      "AarisOfflineBRDirector.VirtualGroundClearance);", " ".join(step.split()))
+        path = director.split("private bool ResolveVirtualSupportedMove(", 1)[1].split(
+            "internal bool WouldCrossInactiveCover(", 1)[0]
+        self.assertIn("next.y = ground + VirtualGroundClearance;", path)
+        self.assertIn("desired.y = ground + VirtualGroundClearance;", path)
+        self.assertLess(step.index("if (dt <= 0f) return;"), step.index("capsule.Move("))
         self.assertIn("if (capsule == null || !capsule.enabled)", step)
         self.assertIn("if (!IsAlive) { virtualMotionActive = false; return; }", step)
         self.assertLess(step.index("after = transform.position;"),
                         step.index("owner.TrackRivalPosition(spatialSlot, this, after)"))
         self.assertIn("disagreement.sqrMagnitude > .025f * .025f", step)
+        self.assertIn("Mathf.Abs(after.y - requested.y) > .16f", step)
         self.assertNotIn("transform.position =", step)
         self.assertGreater(step.index("hitReceiver.Publish();"),
                            step.index("TurnTowardsTravel(facing, dt);"))
+        # A retained detailed rig in the 145-155m return band remains virtual.
+        # It needs frame movement and gait even though the far proxy is hidden.
+        # Both representations remain gated by camera visibility and vaulting.
+        admission = bot.split("smoothVirtualMotion = virtualBody && cameraRelevant &&", 1)[1].split(";", 1)[0]
+        self.assertIn("HasVisibleBody && !groundWindowVaultActive", admission)
+        self.assertNotIn("farVisualRoot", admission)
+        visible = bot.split("internal bool HasVisibleBody =>", 1)[1].split(";", 1)[0]
+        self.assertIn("visualRoot != null && visualRoot.activeInHierarchy", visible)
+        self.assertIn("farVisualRoot != null && farVisualRoot.activeInHierarchy", visible)
+        # Stationary detailed animation may settle between distant AI turns,
+        # but hidden/stationary far actors must not gain native body movement.
+        stationary = step.split("if (!virtualMotionActive)", 1)[1].split(
+            "if (!virtualBody ||", 1)[0]
+        for token in ("smoothVirtualMotion && virtualBody && lastCameraRelevant",
+                      "visualRoot != null && visualRoot.activeSelf",
+                      "!detailedRenderingSuppressed && !groundWindowVaultActive",
+                      "AnimateVisibleVirtualTravel(Vector3.zero, stillDelta)", "return;"):
+            self.assertIn(token, stationary)
+        for forbidden in ("capsule.Move(", "transform.position =", "hitReceiver.Publish(",
+                          "owner.TrackRivalPosition(", "Physics.", "TickVirtualCombat("):
+            self.assertNotIn(forbidden, stationary)
+        self.assertIn("AnimateVisibleVirtualTravel(actualPlanar, dt);", step)
+        self.assertLess(step.index("capsule.Move("),
+                        step.index("AnimateVisibleVirtualTravel(actualPlanar, dt);"))
+        gait = step.split("private void AnimateVisibleVirtualTravel(", 1)[1]
+        self.assertIn("!visualRoot.activeSelf || detailedRenderingSuppressed", gait)
+        self.assertIn("TickRivalLocomotion(actualTravel, dt);", gait)
         turning = bot.split("private void TurnTowardsTravel(", 1)[1].split(
             "private void ObserveOpponent(", 1)[0]
         self.assertIn("StepFacingYaw(transform.eulerAngles.y, wanted, ref facingYawVelocity, dt)", turning)
@@ -77,6 +118,7 @@ class VisibleFarCentralSleepTests(unittest.TestCase):
                         virtual.index("virtualMotionPointCount = checkedPoints;"))
         self.assertIn("smoothVirtualMotion ? measuredTravel : selfPosition - beforeVirtualMove", virtual)
         self.assertIn("SetCentralDormancy(false);", virtual)
+        self.assertIn("if (!smoothVirtualMotion && hasAnimations && visualRoot != null &&", virtual)
 
     def test_100_visible_far_agents_preserve_all_combat_ticks(self):
         for fps in (15, 30, 60, 120):

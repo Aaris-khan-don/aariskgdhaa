@@ -210,10 +210,12 @@ namespace Aaris.MapReview
         // Called only for an inactive, previously validated *identical gun*
         // model. No prefab Instantiate, bounds scan or new beacon renderer.
         // Inventory transactions always use the new authoritative gunState;
-        // never reuse a consumed/reserved or different-spec pickup.
+        // a consumed visual requires a different record ID, so its old floor
+        // gun cannot be resurrected. Reservations and spec changes are rejected.
         internal bool RebindForStreaming(AarisWeaponState gunState, int index)
         {
-            if (gameObject.activeSelf || consumed || reserved ||
+            if (gameObject.activeSelf || reserved ||
+                (consumed && index == candidateIndex) ||
                 gunState == null || gunState.Spec == null ||
                 state == null || state.Spec == null ||
                 state.Spec.id != gunState.Spec.id ||

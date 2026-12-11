@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -46,7 +47,8 @@ namespace Aaris.MapReview
         private Transform observer;
         private AarisThirdPersonPlayer observerMotor;
         private int nextSlot, nextCasingSlot;
-        private bool prewarmed;
+        private bool prewarmed, prewarmStarted, prewarmComplete;
+        internal bool Prewarmed => prewarmComplete;
         // Physical bot gunfire is rare: no empty pooled-VFX Update or native
         // component dispatch is needed between nearby encounters.
         private void Awake() { enabled = false; }
@@ -102,17 +104,69 @@ namespace Aaris.MapReview
             observerMotor = player != null
                 ? player.GetComponent<AarisThirdPersonPlayer>() : null;
             if (prewarmed || player == null) return;
-            // Every object/material is ready before the director starts combat.
-            // Both shell categories must be resident even when the first real
-            // encounter uses a shotgun. No lazy creation remains in Emit.
+            if (prewarmStarted) return;
+            prewarmStarted = true;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            StartCoroutine(PrewarmAcrossFrames());
+#else
+            // Keep existing native QA's immediate construction/Emit contract.
+            if (PrepareSharedMaterials())
+            {
+                for (int i = 0; i < slots.Length; i++) slots[i] = CreateSlot();
+                for (int i = 0; i < casings.Length; i++) casings[i] = CreateCasingSlot();
+                prewarmed = true;
+            }
+            prewarmComplete = true;
+#endif
+        }
+
+        private bool PrepareSharedMaterials()
+        {
+            // Both shell categories must be resident before the first fight.
+            // No lazy object/material creation is permitted in Emit.
             glowMaterial = AarisEquippedGun.SharedGunfireGlowMaterial();
             brassMaterial = AarisEquippedGun.SharedCasingWarmupMaterial(false);
             shotgunMaterial = AarisEquippedGun.SharedCasingWarmupMaterial(true);
-            if (glowMaterial == null || brassMaterial == null || shotgunMaterial == null) return;
-            for (int i = 0; i < slots.Length; i++) slots[i] = CreateSlot();
-            for (int i = 0; i < casings.Length; i++) casings[i] = CreateCasingSlot();
-            prewarmed = true;
+            return glowMaterial != null && brassMaterial != null && shotgunMaterial != null;
         }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private IEnumerator PrewarmAcrossFrames()
+        {
+            yield return null;
+            while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.VisualIn, true)) yield return null;
+            long startedAt = AarisMobileStreamingFrameGate.Timestamp();
+            bool materialsReady = PrepareSharedMaterials();
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.VisualIn, startedAt);
+            // Optional VFX failure cannot stall the authoritative match.
+            if (!materialsReady) { prewarmComplete = true; yield break; }
+            yield return null;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.VisualIn, true)) yield return null;
+                startedAt = AarisMobileStreamingFrameGate.Timestamp();
+                slots[i] = CreateSlot();
+                AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.VisualIn, startedAt);
+                yield return null;
+            }
+            for (int i = 0; i < casings.Length; i++)
+            {
+                while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.VisualIn, true)) yield return null;
+                startedAt = AarisMobileStreamingFrameGate.Timestamp();
+                casings[i] = CreateCasingSlot();
+                AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.VisualIn, startedAt);
+                yield return null;
+            }
+            prewarmed = true;
+            prewarmComplete = true;
+        }
+#endif
 
         // Damage and ammo are resolved by the director. Cull only optional
         // presentation when the full shot lies outside the camera frustum.

@@ -4,13 +4,14 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
-using Unity.Profiling;
+using System.Linq.Expressions;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
+using CapturePhase = Aaris.MapReview.Editor.AarisCombatSoakFrameCapture.Phase;
 
 namespace Aaris.MapReview.Editor
 {
@@ -24,6 +25,11 @@ namespace Aaris.MapReview.Editor
     {
         private const string Scene = "Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity";
         private const string Session = "AarisFullSceneCombatSoakV1";
+        private const string SessionStart = Session + "Start", SessionFinish = Session + "Finish";
+        private const string SessionExit = Session + "Exit", SessionDeadline = Session + "Deadline";
+        private static bool runActive, startRequested, finishRequested;
+        private static double runDeadline;
+        private static int pendingExit, finishAfterFrame;
         private static readonly string DirectoryPath =
             Path.Combine(Path.GetTempPath(), "aaris-full-scene-combat-soak");
         private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -34,6 +40,32 @@ namespace Aaris.MapReview.Editor
         private static readonly float LoadedSecondsMinimum = ReadLoadedSecondsMinimum();
         private static readonly int LoadedSamplesMinimum =
             Mathf.Max(200, Mathf.CeilToInt(LoadedSecondsMinimum * 48f));
+        // The short run retains its original rig-retirement fixture. Endurance
+        // runs also measure real outgoing player combat in the same Loaded
+        // frames, with the production director and all raw counters intact.
+        private static bool MeasurePlayerFire => LoadedSecondsMinimum > 5f;
+        private const int MinimumPlayerShots = 12, MinimumPlayerHits = 8;
+        private static AarisWeaponInventory loadedInventory;
+        private static AarisEquippedGun loadedGun;
+        private static AarisCombatFeedbackHUD loadedHud;
+        private static Camera loadedCamera;
+        private static Transform loadedCameraPose;
+        private static GameObject loadedPlayerObject;
+        private static Func<int> loadedNumberIndex, loadedNumberCount, loadedCrateExhaustions;
+        private static Func<Text[]> loadedNumbers;
+        private static Text[] preparedLoadedNumbers;
+        private static System.Collections.IList loadedCrates;
+        private static Func<object, GameObject> loadedCrateVisual;
+        private static Func<object, Vector3> loadedCratePosition;
+        private static HashSet<object> preparedLoadedCrates;
+        private static HashSet<GameObject> preparedLoadedCrateVisuals;
+        private static object[] measuredPlayerCrates;
+        private static bool[] measuredPlayerCrateSeen;
+        private static Vector3[] measuredPlayerCratePositions;
+        private static int playerShotVersion, playerHitEvents, playerKillEvents, playerPopupEvents;
+        private static int playerPooledCrateVisuals, playerFireAttempts, playerTargetCursor, playerCrateCursor;
+        private static int loadedTarget = -1, playerLastShotFrame = -1;
+        private static float playerNextShotAt, playerTargetReadyAt, playerTargetExpiresAt, playerFirstShotAt, playerLastShotAt;
 
         private static float ReadLoadedSecondsMinimum()
         {
@@ -47,16 +79,28 @@ namespace Aaris.MapReview.Editor
         private static AarisOfflineDrop drop;
         private static AarisOfflineHealth health;
         private static AarisThirdPersonPlayer player;
-        private static ProfilerRecorder mainThread, gcFrame;
+        private static AarisCombatSoakFrameCapture capture;
+        private static AarisCombatSoakAllocationScope controllerAllocationScope, rosterAllocationScope;
+        private static Func<bool> prewarmComplete;
+        private struct RivalObservation
+        {
+            internal Component actor;
+            internal GameObject source;
+            internal Transform pose;
+            internal AarisOfflineHealth health;
+            internal Func<bool> visible;
+            internal Func<GameObject> detailed;
+            internal Func<CharacterController> body;
+        }
+        private static RivalObservation[] rivalObservations;
+        private static long rosterObservationGc, rosterObservationAllocations;
         private static Array rivals;
-        private static readonly List<float> baselineMain = new List<float>(250);
-        private static readonly List<float> loadedMain = new List<float>(3500);
-        private static readonly List<long> baselineGc = new List<long>(250);
-        private static readonly List<long> loadedGc = new List<long>(3500);
-        private static readonly List<float> baselineDelta = new List<float>(250);
-        private static readonly List<float> loadedDelta = new List<float>(3500);
         private static int stage, lastFrame = -1, warmup, loadedFrames, damageEvents;
-        private static float sampleStarted, previousTimeScale, previousFixedDelta;
+        private static int ignoredLoadedDamageEvents, incomingDamageFrame = -1;
+        private static uint incomingDamageRevision;
+        private static float incomingDamageAmount;
+        private static GameObject incomingDamageSource;
+        private static float sampleStarted, movementStarted, previousTimeScale, previousFixedDelta;
         private static bool hadRuntimeError;
         private static int peakSpawned, peakActive;
         private static Vector3[] movementOrigins;
@@ -66,6 +110,12 @@ namespace Aaris.MapReview.Editor
         private static string errorFirst = "";
         static AarisFullSceneCombatSoak()
         {
+            // SessionState persists across entering/exiting Play Mode. Read it
+            // once per domain, not in the measured per-frame observer.
+            runActive = SessionState.GetBool(Session, false);
+            startRequested = SessionState.GetBool(SessionStart, false);
+            finishRequested = SessionState.GetBool(SessionFinish, false);
+            runDeadline = SessionState.GetFloat(SessionDeadline, float.MaxValue);
             EditorApplication.update += Tick;
             Application.logMessageReceived += RuntimeLog;
         }
@@ -85,18 +135,29 @@ namespace Aaris.MapReview.Editor
                 "\nTARGET_LOADED_SECONDS=" + LoadedSecondsMinimum.ToString("F2", CultureInfo.InvariantCulture) +
                 "\nTARGET_LOADED_MIN_FRAMES=" + LoadedSamplesMinimum +
                 "\nLIMIT=Linux headless Editor only; not Android device FPS\n");
-            SessionState.SetBool(Session, false);
-            SessionState.SetBool(Session + "Start", true);
-            SessionState.SetBool(Session + "Finish", false);
-            SessionState.SetInt(Session + "Exit", 1);
-            SessionState.SetFloat(Session + "Deadline",
-                (float)EditorApplication.timeSinceStartup + 360f);
+            AarisCombatSoakCaptureQA.VerifyBufferContracts();
+            Note("PASS bounded capture/history retention and warmed storage allocation checks");
+            runActive = false; startRequested = true; finishRequested = false;
+            runDeadline = EditorApplication.timeSinceStartup + 360f;
+            SessionState.SetBool(Session, runActive);
+            SessionState.SetBool(SessionStart, startRequested);
+            SessionState.SetBool(SessionFinish, finishRequested);
+            SessionState.SetInt(SessionExit, 1);
+            SessionState.SetFloat(SessionDeadline, (float)runDeadline);
             stage = 0;
             rigRebuildTarget = null;
             rigsBeforeTravel = originalRigRenderers = 0;
             peakCloseRigs = peakVisibleBodies = peakNearbyAlive = visualSampleFrames = 0;
             hadRuntimeError = false;
             errorFirst = "";
+            rosterObservationGc = rosterObservationAllocations = 0;
+            lastFrame = -1; warmup = loadedFrames = damageEvents = 0;
+            ignoredLoadedDamageEvents = 0;
+            incomingDamageFrame = -1; incomingDamageSource = null;
+            playerShotVersion = playerHitEvents = playerKillEvents = playerPopupEvents = 0;
+            playerPooledCrateVisuals = playerFireAttempts = playerTargetCursor = playerCrateCursor = 0;
+            loadedTarget = playerLastShotFrame = -1;
+            playerNextShotAt = playerTargetReadyAt = playerTargetExpiresAt = playerFirstShotAt = playerLastShotAt = 0f;
         }
 
         private static object Read(object instance, string field)
@@ -111,7 +172,7 @@ namespace Aaris.MapReview.Editor
 
         private static void RuntimeLog(string message, string stack, LogType type)
         {
-            if (!SessionState.GetBool(Session, false)) return;
+            if (!runActive) return;
             if (type != LogType.Exception && type != LogType.Error &&
                 type != LogType.Assert) return;
             // Unity's background Search indexer is unrelated to gameplay.
@@ -126,47 +187,51 @@ namespace Aaris.MapReview.Editor
 
         private static void Tick()
         {
-            if (SessionState.GetBool(Session + "Finish", false))
+            if (finishRequested)
             {
                 if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+                runActive = finishRequested = false;
                 SessionState.SetBool(Session, false);
-                SessionState.SetBool(Session + "Finish", false);
-                int code = SessionState.GetInt(Session + "Exit", 1);
+                SessionState.SetBool(SessionFinish, false);
+                int code = SessionState.GetInt(SessionExit, 1);
                 if (Application.isBatchMode) EditorApplication.Exit(code);
                 return;
             }
-            if (!SessionState.GetBool(Session, false))
+            if (!runActive)
             {
-                if (!SessionState.GetBool(Session + "Start", false) ||
+                if (!startRequested ||
                     EditorApplication.isPlayingOrWillChangePlaymode ||
                     EditorApplication.isCompiling || EditorApplication.isUpdating) return;
                 try
                 {
-                    SessionState.SetBool(Session + "Start", false);
+                    startRequested = false; SessionState.SetBool(SessionStart, false);
                     for (int i = 0; i < SceneManager.sceneCount; i++)
                         if (SceneManager.GetSceneAt(i).isDirty)
                             throw new InvalidOperationException("UNSAVED_SCENE");
                     EditorSceneManager.OpenScene(Scene, OpenSceneMode.Single);
-                    SessionState.SetBool(Session, true);
+                    runActive = true; SessionState.SetBool(Session, true);
                     EditorApplication.isPlaying = true;
                 }
                 catch (Exception ex) { Fail(ex.GetType().Name + " " + ex.Message); }
                 return;
             }
-            if (EditorApplication.timeSinceStartup >
-                SessionState.GetFloat(Session + "Deadline", float.MaxValue))
+            if (stage != 6 && EditorApplication.timeSinceStartup > runDeadline)
             { Fail("TIMEOUT stage=" + stage + " spawned=" + peakSpawned); return; }
             if (!EditorApplication.isPlaying) return;
             int frame = Time.frameCount;
             if (frame == lastFrame || frame == 0) return;
             lastFrame = frame;
+            AarisCombatSoakFrameCapture controllerCapture = capture;
+            AarisCombatSoakAllocationScope controllerMeter = controllerAllocationScope;
+            bool controllerStarted = false, finishAfterController = false;
             try
             {
-                // This QA harness deliberately disables Director.Update to
-                // control spawning. Drive its dormant queue exactly once per
-                // sampled frame so far bots retain their real combat, 100ms
-                // proximity checks and delayed rig retirement in the fixture.
-                if (stage >= 3 && director != null && !director.enabled)
+                if (controllerMeter != null) { controllerMeter.Start(); controllerStarted = true; }
+                if (capture != null && stage != 6) capture.AssertObserverHealthy();
+                // Only the later resource-lifecycle fixture pauses the director.
+                // Production Update/LateUpdate remain enabled throughout the
+                // loaded combat measurement; never double-tick their queue.
+                if ((stage == 4 || stage == 5) && director != null && !director.enabled)
                     director.TickDormantRivals(Time.time);
                 if (stage == 0) { Setup(); return; }
                 if (stage == 1) { PrewarmAndBaseline(); return; }
@@ -174,12 +239,52 @@ namespace Aaris.MapReview.Editor
                 if (stage == 3) { MoveToCombatAndMeasure(); return; }
                 if (stage == 4) { VerifyRigRetirement(); return; }
                 if (stage == 5) { VerifyRigRebuild(); return; }
+                if (stage == 6)
+                {
+                    if (capture != null) capture.CurrentPhase = CapturePhase.Drain;
+                    if (frame >= finishAfterFrame) finishAfterController = true;
+                    return;
+                }
             }
             catch (Exception ex)
             {
+                if (!controllerStarted && controllerMeter != null)
+                {
+                    controllerMeter.Abort();
+                    controllerAllocationScope = null;
+                }
                 Fail(ex.GetType().Name + " " + ex.Message +
                     (ex.InnerException == null ? "" :
                         " => " + ex.InnerException.Message));
+            }
+            finally
+            {
+                if (controllerStarted)
+                {
+                    try
+                    {
+                        AarisCombatSoakAllocationScope.Measurement observed = controllerMeter.Stop();
+                        if (controllerCapture != null)
+                            controllerCapture.RecordControllerAllocation(frame,
+                                controllerMeter.ByteCounterSupported ? observed.bytes : -1, observed.events);
+                    }
+                    catch (Exception ex)
+                    {
+                        controllerMeter.Abort();
+                        controllerAllocationScope = null;
+                        hadRuntimeError = true;
+                        Fail("CONTROLLER_ALLOCATION_SCOPE_FAILED " + ex.Message);
+                    }
+                }
+                // Export/Dispose can only happen after the active control
+                // scope has stopped. A late failure therefore still selects
+                // the failing process exit code and cannot follow a PASS file.
+                if (finishAfterController) FinishNow();
+                else if (finishRequested && controllerMeter != null)
+                {
+                    controllerMeter.Dispose();
+                    controllerAllocationScope = null;
+                }
             }
         }
 
@@ -207,12 +312,24 @@ namespace Aaris.MapReview.Editor
             if (!drop.HasLanded) throw new InvalidOperationException("LAND_FAILED");
             previousTimeScale = Time.timeScale;
             previousFixedDelta = Time.fixedDeltaTime;
-            baselineMain.Clear(); baselineGc.Clear(); baselineDelta.Clear();
-            loadedMain.Clear(); loadedGc.Clear(); loadedDelta.Clear();
-            mainThread = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread", 16);
-            gcFrame = ProfilerRecorder.StartNew(ProfilerCategory.Memory,
-                "GC Allocated In Frame", 16);
+            prewarmComplete = FieldReader<bool>(director, "rivalVisualPrewarmComplete");
+            AarisCombatFeedbackHUD hud = player.GetComponent<AarisCombatFeedbackHUD>();
+            if (hud == null) throw new InvalidOperationException("CAPTURE_COMBAT_HUD_MISSING");
+            Type gate = typeof(AarisOfflineBRDirector).Assembly.GetType(
+                "Aaris.MapReview.AarisMobileStreamingFrameGate", true);
+            capture = new AarisCombatSoakFrameCapture(
+                StaticFieldReader<int>(gate, "timingFrame"),
+                StaticFieldReader<int>(gate, "activity"),
+                StaticFieldReader<int>(gate, "currentWorkMask"),
+                FieldReader<int>(hud, "activeNumberCount"),
+                () => director != null && director.isActiveAndEnabled);
+            capture.CurrentPhase = CapturePhase.Prewarm;
+            controllerAllocationScope = new AarisCombatSoakAllocationScope();
+            rosterAllocationScope = new AarisCombatSoakAllocationScope();
+            AarisCombatSoakAllocationScope.VerifyNestedControls(controllerAllocationScope, rosterAllocationScope);
+            if (!rosterAllocationScope.ByteCounterSupported) rosterObservationGc = -1;
             health.Damaged += TrackDamage;
+            health.DamageReceived += TrackDamageNotice;
             stage = 1;
             Note("PASS scene loaded, original player landed, director temporarily paused");
         }
@@ -221,11 +338,13 @@ namespace Aaris.MapReview.Editor
         {
             // Keep naturally scheduled async Resources prewarm; a disabled
             // MonoBehaviour still runs an already-started Coroutine in Unity.
-            if (!(bool)Read(director, "rivalVisualPrewarmComplete")) return;
+            if (!prewarmComplete()) return;
             if (warmup++ < 40) return;
-            Capture(baselineMain, baselineGc, baselineDelta);
-            if (baselineMain.Count < BaselineSamples) return;
-            Note("PASS 0-bot real-scene baseline captured; prewarm complete");
+            capture.CurrentPhase = CapturePhase.Baseline;
+            if (capture.Samples.CountIn(CapturePhase.Baseline) < BaselineSamples) return;
+            capture.CurrentPhase = CapturePhase.Spawn;
+            Note("PASS 0-bot prestart reference captured; director paused only for this reference");
+            Note("COMPARISON_SCOPE=prestart reference versus production-enabled loaded combat; not a matched AI-only delta");
             director.enabled = true;
             Time.timeScale = 8f;
             Time.fixedDeltaTime = previousFixedDelta * 8f;
@@ -246,7 +365,7 @@ namespace Aaris.MapReview.Editor
                 if (worldPosition.x < origin.x || worldPosition.z < origin.z ||
                     worldPosition.x > origin.x + size.x ||
                     worldPosition.z > origin.z + size.z) continue;
-                worldPosition.y = terrain.SampleHeight(worldPosition) + 0.20f;
+                worldPosition.y = origin.y + terrain.SampleHeight(worldPosition) + 0.20f;
                 return worldPosition;
             }
             return worldPosition;
@@ -305,7 +424,12 @@ namespace Aaris.MapReview.Editor
             for (int i = 0; i < rivals.Length; i++)
                 if (rivals.GetValue(i) is Component moving && moving != null)
                     movementOrigins[i] = moving.transform.position;
-            sampleStarted = Time.time;
+            movementStarted = Time.time;
+            sampleStarted = -1f;
+            CacheRivalObservations();
+            VerifyIncomingDamageControls();
+            if (MeasurePlayerFire) PrepareLoadedPlayerFire();
+            capture.CurrentPhase = CapturePhase.LoadedWarmup;
             warmup = 0;
             stage = 3;
         }
@@ -315,17 +439,42 @@ namespace Aaris.MapReview.Editor
             if (health.IsDead)
                 throw new InvalidOperationException("PLAYER_DIED_BEFORE_PROFILE");
             if (health.CurrentHealth < 130f) health.RestoreHealth(150f);
-            if (warmup++ <= 80) return;
-            Capture(loadedMain, loadedGc, loadedDelta);
-            loadedFrames++;
+            if (!director.isActiveAndEnabled)
+                throw new InvalidOperationException("LOADED_PRODUCTION_DIRECTOR_DISABLED");
+            // Warm the same cached roster accessors before measuring. No
+            // PropertyInfo.GetValue/boxing enters a measured observation.
+            if (warmup++ <= 80)
+            { if ((warmup % 20) == 0) TrackLoadedVisualPeaks(false); return; }
+            if (sampleStarted < 0f)
+            {
+                // Only damage inside the measured Loaded window qualifies.
+                // Airborne setup, accelerated spawning and warmup cannot
+                // supply a combat pass through falling, zone or earlier hits.
+                damageEvents = ignoredLoadedDamageEvents = 0;
+                incomingDamageFrame = -1; incomingDamageSource = null;
+                sampleStarted = Time.time;
+            }
+            capture.CurrentPhase = CapturePhase.Loaded;
+            loadedFrames = capture.Samples.CountIn(CapturePhase.Loaded);
+            if (MeasurePlayerFire) TickLoadedPlayerFire();
             // The 25-second endurance run legitimately ends with zero close
             // humanoids after rival-vs-rival kills and LOD retirement. Sample
             // genuine loaded rigs throughout combat, not only at its last frame.
-            if ((loadedFrames % 20) == 0) TrackLoadedVisualPeaks();
+            if ((Time.frameCount % 20) == 0) TrackLoadedVisualPeaks(true);
             // Native visual imports and 0.55 sec staggered checks must get
             // game-time to run, not just many ultra-fast Editor frames.
             if (Time.time - sampleStarted < LoadedSecondsMinimum ||
                 loadedFrames < LoadedSamplesMinimum) return;
+            // Formatting, screenshots and deterministic functional probes
+            // are exported under their own phase, outside measured combat.
+            capture.CurrentPhase = CapturePhase.Fixture;
+            capture.AssertMeasurementIntegrity();
+            if (rosterObservationAllocations != 0 || rosterObservationGc > 0)
+                throw new InvalidOperationException("ROSTER_OBSERVER_ALLOCATED");
+            if (MeasurePlayerFire) VerifyLoadedPlayerFire();
+            Note("LOADED_DIRECTOR=production Update/LateUpdate enabled");
+            Note("ROSTER_OBSERVER_GC_ALLOC_EVENTS=" + rosterObservationAllocations);
+            Note("ROSTER_OBSERVER_GC_BYTES=" + ScopeBytes(rosterObservationGc));
             int humanoids = 0, far = 0, visible = 0;
             for (int i = 0; i < rivals.Length; i++)
             {
@@ -340,21 +489,23 @@ namespace Aaris.MapReview.Editor
             Note("RUNTIME_ALIVE=" + Read(director, "activeRivals") +
                 " VISIBLE=" + visible + " CLOSE_RIGS=" + humanoids +
                 " FAR_LODS=" + far + " PLAYER_DAMAGE_EVENTS=" + damageEvents);
-            Note("BASELINE_MAIN_THREAD=" + Stats(baselineMain));
-            Note("100_BOT_MAIN_THREAD=" + Stats(loadedMain));
-            Note("BASELINE_GC=" + GcStats(baselineGc));
-            Note("100_BOT_GC=" + GcStats(loadedGc));
-            Note("BASELINE_FRAME=" + Stats(baselineDelta));
-            Note("100_BOT_FRAME=" + Stats(loadedDelta));
+            Note("BASELINE_MAIN_THREAD=" + Stats(CapturePhase.Baseline, false));
+            Note("100_BOT_MAIN_THREAD=" + Stats(CapturePhase.Loaded, false));
+            Note("BASELINE_GC=" + GcStats(CapturePhase.Baseline));
+            Note("100_BOT_GC=" + GcStats(CapturePhase.Loaded));
+            Note("BASELINE_FRAME=" + Stats(CapturePhase.Baseline, true));
+            Note("100_BOT_FRAME=" + Stats(CapturePhase.Loaded, true));
             Note("LOADED_SECONDS=" + (Time.time - sampleStarted).ToString("F3"));
             Note("LOADED_PEAK_NEARBY_ALIVE=" + peakNearbyAlive +
                 " PEAK_CLOSE_RIGS=" + peakCloseRigs +
                 " PEAK_VISIBLE=" + peakVisibleBodies +
                 " VISUAL_SAMPLES=" + visualSampleFrames);
-            // Capture the organic encounter before the deterministic damage
-            // overlay test below adds its own synthetic 25-HP demonstration.
+            // Preserve measured incoming rival fire before the deterministic
+            // overlay fixture below adds its own synthetic damage.
             int realEncounterDamageEvents = damageEvents;
             Note("LIVE_ENCOUNTER_PLAYER_DAMAGE_EVENTS=" + realEncounterDamageEvents);
+            Note("INCOMING_DAMAGE_SCOPE=Loaded-only actual original-roster Bullet/Explosion HP loss; source/notice paired by frame and revision");
+            Note("IGNORED_LOADED_DAMAGE_EVENTS=" + ignoredLoadedDamageEvents);
             int movers = 0;
             float fastest = 0f;
             for (int i = 0; i < rivals.Length; i++)
@@ -364,7 +515,7 @@ namespace Aaris.MapReview.Editor
                 Vector3 travel = bot.transform.position - movementOrigins[i];
                 travel.y = 0f;
                 if (travel.sqrMagnitude > 1f) movers++;
-                fastest = Mathf.Max(fastest, travel.magnitude / (Time.time - sampleStarted));
+                fastest = Mathf.Max(fastest, travel.magnitude / (Time.time - movementStarted));
             }
             Note($"RIVAL_TRAVEL_OVER_1M={movers} MAX_NET_METRES_PER_SECOND={fastest:F2}");
             if (movers == 0 || fastest > 6.2f)
@@ -391,30 +542,337 @@ namespace Aaris.MapReview.Editor
             {
                 Note("PASS sustained 100-bot combat, native scopes, HP, damage and earlier close rigs");
                 Note("RIG_REBUILD_QA=run_default_short_soak_separately");
-                Note("RESULT=PASS");
                 Complete(0);
                 return;
             }
             PrepareRigRetentionCheck();
         }
 
-        private static void TrackLoadedVisualPeaks()
+        private static Func<T> FieldReader<T>(object target, string name)
         {
-            int near = 0, close = 0, visible = 0;
+            FieldInfo field = target.GetType().GetField(name, Private);
+            if (field == null) throw new InvalidOperationException("MISSING_CAPTURE_FIELD_" + name);
+            Expression body = Expression.Field(Expression.Constant(target, target.GetType()), field);
+            if (body.Type != typeof(T)) body = Expression.Convert(body, typeof(T));
+            return Expression.Lambda<Func<T>>(body).Compile();
+        }
+
+        private static Func<T> StaticFieldReader<T>(Type type, string name)
+        {
+            FieldInfo field = type.GetField(name, BindingFlags.Static | BindingFlags.NonPublic);
+            if (field == null) throw new InvalidOperationException("MISSING_CAPTURE_FIELD_" + name);
+            Expression body = Expression.Field(null, field);
+            if (body.Type != typeof(T)) body = Expression.Convert(body, typeof(T));
+            return Expression.Lambda<Func<T>>(body).Compile();
+        }
+
+        private static void CacheRivalObservations()
+        {
+            rivalObservations = new RivalObservation[rivals.Length];
             for (int i = 0; i < rivals.Length; i++)
             {
-                var bot = rivals.GetValue(i) as Component;
-                if (bot == null || !IsAlive(bot)) continue;
-                if ((bot.transform.position - player.transform.position).sqrMagnitude <
-                    155f * 155f) near++;
-                if (HasVisibleBody(bot)) visible++;
-                var rig = (GameObject)Read(bot, "visualRoot");
-                if (rig != null && rig.activeInHierarchy) close++;
+                Component bot = rivals.GetValue(i) as Component;
+                if (bot == null) continue;
+                MethodInfo visible = bot.GetType().GetProperty("HasVisibleBody", Private)?.GetGetMethod(true);
+                AarisOfflineHealth hp = bot.GetComponent<AarisOfflineHealth>();
+                if (visible == null || hp == null)
+                    throw new InvalidOperationException("CAPTURE_RIVAL_ACCESSOR_MISSING");
+                rivalObservations[i] = new RivalObservation {
+                    actor = bot, source = bot.gameObject, pose = bot.transform, health = hp,
+                    visible = (Func<bool>)visible.CreateDelegate(typeof(Func<bool>), bot),
+                    detailed = FieldReader<GameObject>(bot, "visualRoot"),
+                    body = MeasurePlayerFire ? FieldReader<CharacterController>(bot, "capsule") : null
+                };
             }
-            peakNearbyAlive = Mathf.Max(peakNearbyAlive, near);
-            peakCloseRigs = Mathf.Max(peakCloseRigs, close);
-            peakVisibleBodies = Mathf.Max(peakVisibleBodies, visible);
-            visualSampleFrames++;
+        }
+
+        private static Func<object, T> ObjectFieldReader<T>(Type type, string name)
+        {
+            FieldInfo field = type.GetField(name, Private | BindingFlags.Public);
+            if (field == null) throw new InvalidOperationException("MISSING_PLAYER_FIRE_FIELD_" + name);
+            ParameterExpression value = Expression.Parameter(typeof(object), "value");
+            Expression body = Expression.Field(Expression.Convert(value, type), field);
+            if (body.Type != typeof(T)) body = Expression.Convert(body, typeof(T));
+            return Expression.Lambda<Func<object, T>>(body, value).Compile();
+        }
+
+        private static void PrepareLoadedPlayerFire()
+        {
+            loadedInventory = player.GetComponent<AarisWeaponInventory>();
+            loadedHud = player.GetComponent<AarisCombatFeedbackHUD>();
+            loadedCamera = player.AimCamera;
+            loadedPlayerObject = player.gameObject;
+            if (loadedInventory == null || loadedHud == null || loadedCamera == null)
+                throw new InvalidOperationException("LOADED_PLAYER_FIRE_COMPONENTS_MISSING");
+            AarisWeaponSpec spec = AarisWeaponCatalog.Get("SMG");
+            if (spec == null || spec.pellets != 1 ||
+                !loadedInventory.TryPickup(new AarisWeaponState(spec, 0x51A7u), out _) ||
+                !loadedInventory.HasGun)
+                throw new InvalidOperationException("LOADED_REAL_SMG_EQUIP_FAILED");
+            loadedGun = loadedInventory.Current;
+            if (!loadedInventory.Aiming) loadedInventory.ToggleAim();
+            loadedCameraPose = loadedCamera.transform;
+            loadedNumberIndex = FieldReader<int>(loadedHud, "numberIndex");
+            loadedNumberCount = FieldReader<int>(loadedHud, "activeNumberCount");
+            loadedNumbers = FieldReader<Text[]>(loadedHud, "numbers");
+            preparedLoadedNumbers = (Text[])loadedNumbers().Clone();
+            if (preparedLoadedNumbers.Length != 16)
+                throw new InvalidOperationException("LOADED_DAMAGE_POOL_CAPACITY_CHANGED");
+            loadedNumberIndex(); loadedNumberCount(); loadedNumbers();
+
+            AarisDeathCrateWorld crates = Object.FindFirstObjectByType<AarisDeathCrateWorld>();
+            if (crates == null) throw new InvalidOperationException("LOADED_DEATH_CRATE_WORLD_MISSING");
+            loadedCrates = (System.Collections.IList)Read(crates, "drops");
+            Type recordType = typeof(AarisDeathCrateWorld).GetNestedType("Drop", BindingFlags.NonPublic);
+            loadedCrateVisual = ObjectFieldReader<GameObject>(recordType, "visual");
+            loadedCratePosition = ObjectFieldReader<Vector3>(recordType, "position");
+            MethodInfo exhaustions = typeof(AarisDeathCrateWorld).GetProperty("PoolExhaustions", Private)?.GetGetMethod(true);
+            if (exhaustions == null) throw new InvalidOperationException("LOADED_CRATE_POOL_COUNTER_MISSING");
+            loadedCrateExhaustions = (Func<int>)exhaustions.CreateDelegate(typeof(Func<int>), crates);
+            preparedLoadedCrates = new HashSet<object>();
+            preparedLoadedCrateVisuals = new HashSet<GameObject>();
+            foreach (object record in (System.Collections.IEnumerable)Read(crates, "unusedDrops"))
+            {
+                preparedLoadedCrates.Add(record);
+                loadedCrateVisual(record); loadedCratePosition(record);
+            }
+            foreach (GameObject visual in (System.Collections.IEnumerable)Read(crates, "unusedVisuals"))
+                preparedLoadedCrateVisuals.Add(visual);
+            foreach (object record in loadedCrates)
+            {
+                preparedLoadedCrates.Add(record);
+                GameObject visual = loadedCrateVisual(record);
+                if (visual != null) preparedLoadedCrateVisuals.Add(visual);
+                loadedCratePosition(record);
+            }
+            if (preparedLoadedCrates.Count != 102 || preparedLoadedCrateVisuals.Count != 16 ||
+                loadedCrateExhaustions() != 0)
+                throw new InvalidOperationException("LOADED_DEATH_POOLS_NOT_PREWARMED");
+            measuredPlayerCrates = new object[100];
+            measuredPlayerCrateSeen = new bool[100];
+            measuredPlayerCratePositions = new Vector3[100];
+            for (int i = 0; i < rivalObservations.Length; i++)
+            {
+                RivalObservation rival = rivalObservations[i];
+                if (rival.health == null) continue;
+                rival.health.Damaged += TrackPlayerOutgoingDamage;
+                rival.health.Died += TrackPlayerOutgoingDeath;
+                rival.body();
+            }
+            Note("PLAYER_FIRE_SETUP=real SMG equipped before 80-frame warmup; original rivals, health, muzzle/camera rays, HUD and crate pools");
+            Note("PLAYER_FIRE_SCOPE=spaced player fire inside unchanged production-enabled Loaded; no target healing, damage injection or measured relocation");
+        }
+
+        private static void TickLoadedPlayerFire()
+        {
+            float now = Time.time;
+            // Keep every delayed UI/casing/crate frame in Loaded, including
+            // at least 0.9s after the last possible accepted round.
+            bool mayFire = now - sampleStarted < LoadedSecondsMinimum - .9f;
+            if (loadedInventory.Current != loadedGun || !loadedInventory.HasGun)
+                throw new InvalidOperationException("LOADED_MEASURED_GUN_CHANGED");
+            ObservePlayerCrates();
+            if (!mayFire) return;
+            if (loadedTarget >= 0)
+            {
+                RivalObservation current = rivalObservations[loadedTarget];
+                if (current.actor == null || current.health.IsDead || now > playerTargetExpiresAt ||
+                    (current.pose.position - player.transform.position).sqrMagnitude > 65f * 65f)
+                    loadedTarget = -1;
+            }
+            if (loadedTarget < 0)
+            {
+                // A fixed eight-slot scan cannot concentrate 100 lookups in a
+                // shot frame. Native AI continues to move/fight every rival.
+                for (int examined = 0; examined < 8; examined++)
+                {
+                    int slot = playerTargetCursor++ % rivalObservations.Length;
+                    RivalObservation candidate = rivalObservations[slot];
+                    if (candidate.actor == null || candidate.health.IsDead ||
+                        (candidate.pose.position - player.transform.position).sqrMagnitude > 65f * 65f)
+                        continue;
+                    CharacterController body = candidate.body();
+                    if (body == null || !body.enabled) continue;
+                    loadedTarget = slot;
+                    playerTargetReadyAt = now + .25f;
+                    playerTargetExpiresAt = now + 2f;
+                    break;
+                }
+            }
+            if (loadedTarget < 0) return;
+            RivalObservation target = rivalObservations[loadedTarget];
+            CharacterController capsule = target.body();
+            if (capsule == null || !capsule.enabled) { loadedTarget = -1; return; }
+            // Aim the existing camera only; real native muzzle obstruction,
+            // streamed cover, spread, ammo and authoritative HP decide success.
+            Vector3 aim = capsule.transform.TransformPoint(capsule.center);
+            loadedCameraPose.LookAt(aim);
+            if (now < playerTargetReadyAt || now < playerNextShotAt ||
+                !target.visible() || loadedGun.Reloading) return;
+            playerNextShotAt = now + .25f;
+            int ammo = loadedGun.Magazine, hits = playerHitEvents;
+            int popup = loadedNumberIndex();
+            playerFireAttempts++;
+            bool accepted = loadedGun.TryFire(loadedCamera, loadedPlayerObject);
+            if (!accepted) return;
+            if (loadedGun.Magazine != ammo - 1 || Time.frameCount == playerLastShotFrame)
+                throw new InvalidOperationException("LOADED_ACCEPTED_SHOT_AMMO_OR_SPACING_INVALID");
+            // This version advances only after the production accepted-shot
+            // return AND its real cartridge decrement, never from an attempt.
+            playerShotVersion++;
+            playerLastShotFrame = Time.frameCount;
+            if (playerShotVersion == 1) playerFirstShotAt = now;
+            playerLastShotAt = now;
+            capture.RecordAcceptedPlayerShot(Time.frameCount, playerShotVersion);
+            if (playerHitEvents > hits)
+            {
+                Text[] currentNumbers = loadedNumbers();
+                if (loadedNumberIndex() == popup || loadedNumberCount() <= 0 ||
+                    !ReferenceEquals(currentNumbers[popup], preparedLoadedNumbers[popup]) ||
+                    !currentNumbers[popup].gameObject.activeSelf)
+                    throw new InvalidOperationException("LOADED_REAL_HIT_DID_NOT_REUSE_ACTIVE_DAMAGE_LABEL");
+                playerPopupEvents++;
+                // A productive SMG engagement can take longer than 2s against
+                // actual 200-HP/armored rivals. Only genuine HP loss renews it.
+                playerTargetExpiresAt = now + 2f;
+            }
+            else
+            {
+                // Cover/misses remain in the raw profile. Select another
+                // original rival instead of awarding damage through cover.
+                loadedTarget = -1;
+            }
+        }
+
+        private static void TrackPlayerOutgoingDamage(AarisOfflineHealth receiver, float amount, GameObject source)
+        {
+            if (capture != null && capture.CurrentPhase == CapturePhase.Loaded &&
+                source == loadedPlayerObject && amount > 0f) playerHitEvents++;
+        }
+
+        private static void TrackPlayerOutgoingDeath(AarisOfflineHealth receiver)
+        {
+            if (capture == null || capture.CurrentPhase != CapturePhase.Loaded ||
+                receiver.KillingAttacker != loadedPlayerObject) return;
+            if (playerKillEvents >= measuredPlayerCrates.Length || loadedCrates.Count == 0)
+                throw new InvalidOperationException("LOADED_PLAYER_DEATH_EVIDENCE_OVERFLOW_OR_MISSING_LOOT");
+            object record = loadedCrates[loadedCrates.Count - 1];
+            Vector3 offset = loadedCratePosition(record) - receiver.transform.position;
+            offset.y = 0f;
+            if (!preparedLoadedCrates.Contains(record) || offset.sqrMagnitude > .01f ||
+                loadedCrateExhaustions() != 0)
+                throw new InvalidOperationException("LOADED_PLAYER_KILL_DID_NOT_USE_OWN_PREWARMED_LOOT_RECORD");
+            measuredPlayerCratePositions[playerKillEvents] = loadedCratePosition(record);
+            measuredPlayerCrates[playerKillEvents++] = record;
+        }
+
+        private static void ObservePlayerCrates()
+        {
+            if (playerKillEvents == 0) return;
+            for (int visited = 0; visited < Mathf.Min(4, playerKillEvents); visited++)
+            {
+                int slot = playerCrateCursor++ % playerKillEvents;
+                if (measuredPlayerCrateSeen[slot]) continue;
+                if ((loadedCratePosition(measuredPlayerCrates[slot]) - measuredPlayerCratePositions[slot]).sqrMagnitude > .01f)
+                    throw new InvalidOperationException("LOADED_PLAYER_LOOT_RECORD_RECYCLED_BEFORE_VISUAL_EVIDENCE");
+                GameObject visual = loadedCrateVisual(measuredPlayerCrates[slot]);
+                if (visual == null || !visual.activeInHierarchy) continue;
+                if (!preparedLoadedCrateVisuals.Contains(visual))
+                    throw new InvalidOperationException("LOADED_PLAYER_CRATE_CREATED_UNPREWARMED_VISUAL");
+                measuredPlayerCrateSeen[slot] = true;
+                playerPooledCrateVisuals++;
+            }
+        }
+
+        private static void VerifyLoadedPlayerFire()
+        {
+            int shots = 0, hits = 0, labels = 0;
+            for (int i = 0; i < capture.Samples.Count; i++)
+            {
+                var row = capture.Samples[i];
+                if (row.phase != CapturePhase.Loaded) continue;
+                if ((row.events & 2) != 0) shots++;
+                if ((row.events & 128) != 0) hits++;
+                if (row.damageLabels > 0) labels++;
+            }
+            Note("PLAYER_FIRE_REAL accepted=" + playerShotVersion + " attempts=" + playerFireAttempts +
+                " hp_loss_events=" + playerHitEvents + " reused_damage_popups=" + playerPopupEvents +
+                " attributed_kills=" + playerKillEvents + " pooled_visible_crates=" + playerPooledCrateVisuals +
+                " first_to_last_seconds=" + (playerLastShotAt - playerFirstShotAt).ToString("F3", CultureInfo.InvariantCulture));
+            Note("PLAYER_FIRE_CAPTURE shot_frames=" + shots + " hit_frames=" + hits + " active_label_frames=" + labels);
+            Note("PLAYER_FIRE_EVENT_MAIN_THREAD=" + PlayerFireStats(false));
+            Note("PLAYER_FIRE_EVENT_FRAME=" + PlayerFireStats(true));
+            if (playerShotVersion < MinimumPlayerShots || playerHitEvents < MinimumPlayerHits ||
+                playerPopupEvents < MinimumPlayerHits || playerKillEvents < 1 || playerPooledCrateVisuals < 1 ||
+                shots != playerShotVersion || hits < MinimumPlayerHits || labels < MinimumPlayerHits ||
+                playerLastShotAt - playerFirstShotAt < 2.5f)
+                throw new InvalidOperationException("LOADED_PLAYER_FIRE_HIT_UI_KILL_LOOT_COVERAGE_INSUFFICIENT");
+        }
+
+        private static string PlayerFireStats(bool intervals)
+        {
+            // Summarize after leaving Loaded. Every raw frame remains in the
+            // main Loaded metrics and CSV, including misses and aftermath.
+            const int mask = 2 | 128 | AarisCombatSoakFrameCapture.DamageTextActive;
+            var values = new List<float>();
+            long totalGc = 0, peakGc = 0;
+            for (int i = 0; i < capture.Samples.Count; i++)
+            {
+                var row = capture.Samples[i];
+                if (row.phase != CapturePhase.Loaded || ((row.events | row.precedingEvents) & mask) == 0) continue;
+                float value = intervals ? row.intervalMs : row.cpuMs;
+                if (value <= 0f || row.totalGc < 0) throw new InvalidOperationException("PLAYER_FIRE_RAW_COUNTER_UNAVAILABLE");
+                values.Add(value); totalGc += row.totalGc; peakGc = Math.Max(peakGc, row.totalGc);
+            }
+            if (values.Count == 0) return "UNAVAILABLE";
+            values.Sort();
+            int p99 = Mathf.Clamp(Mathf.CeilToInt(values.Count * .99f) - 1, 0, values.Count - 1);
+            return "frames=" + values.Count + " p99=" + values[p99].ToString("F3", CultureInfo.InvariantCulture) +
+                "ms max=" + values[values.Count - 1].ToString("F3", CultureInfo.InvariantCulture) +
+                "ms raw_gc_mean=" + (totalGc / (double)values.Count).ToString("F1", CultureInfo.InvariantCulture) +
+                "B raw_gc_max=" + peakGc + "B scope=real_player_event_and_three_frame_aftermath_subset;all_Loaded_rows_retained";
+        }
+
+        private static void TrackLoadedVisualPeaks(bool measured)
+        {
+            rosterAllocationScope.Start();
+            try
+            {
+                int near = 0, close = 0, visible = 0;
+                Vector3 playerPosition = player.transform.position;
+                for (int i = 0; i < rivalObservations.Length; i++)
+                {
+                    RivalObservation probe = rivalObservations[i];
+                    if (probe.actor == null || probe.health.IsDead) continue;
+                    if ((probe.pose.position - playerPosition).sqrMagnitude < 155f * 155f) near++;
+                    if (probe.visible()) visible++;
+                    GameObject rig = probe.detailed();
+                    if (rig != null && rig.activeInHierarchy) close++;
+                }
+                peakNearbyAlive = Mathf.Max(peakNearbyAlive, near);
+                peakCloseRigs = Mathf.Max(peakCloseRigs, close);
+                peakVisibleBodies = Mathf.Max(peakVisibleBodies, visible);
+                visualSampleFrames++;
+            }
+            catch
+            {
+                // Preserve the original failed getter/roster exception while
+                // ensuring its native allocation recorder cannot stay active.
+                rosterAllocationScope.Abort();
+                throw;
+            }
+            finally
+            {
+                if (rosterAllocationScope.IsRunning)
+                {
+                    AarisCombatSoakAllocationScope.Measurement observed = rosterAllocationScope.Stop();
+                    if (measured)
+                    {
+                        rosterObservationAllocations += observed.events;
+                        if (rosterAllocationScope.ByteCounterSupported) rosterObservationGc += observed.bytes;
+                    }
+                }
+            }
         }
 
         private static void PrepareRigRetentionCheck()
@@ -471,6 +929,7 @@ namespace Aaris.MapReview.Editor
             fixtureCurrent.SetValue(fixtureHealth, fixtureHealthReserve);
             Note("RIG_LIFECYCLE_FIXTURE_PVP_DAMAGE_ISOLATED=1");
             director.enabled = false;
+            capture.CurrentPhase = CapturePhase.Rig;
             health.RestoreHealth(200f);
             sampleStarted = Time.time;
             stage = 4;
@@ -526,7 +985,6 @@ namespace Aaris.MapReview.Editor
                 Note("PASS original native hit receiver restored on player return");
                 Note("PASS original humanoid rig restored with " +
                     renderers + " renderers");
-                Note("RESULT=" + (hadRuntimeError ? "FAIL runtime_error" : "PASS"));
                 Complete(hadRuntimeError ? 1 : 0);
                 return;
             }
@@ -1124,50 +1582,143 @@ namespace Aaris.MapReview.Editor
         private static void TrackDamage(AarisOfflineHealth receiver,
             float amount, GameObject source)
         {
-            if (amount > 0f) damageEvents++;
+            incomingDamageFrame = -1;
+            incomingDamageSource = null;
+            if (capture == null || capture.CurrentPhase != CapturePhase.Loaded ||
+                receiver != health || amount <= 0f) return;
+            incomingDamageFrame = Time.frameCount;
+            incomingDamageRevision = receiver.DamageRevision;
+            incomingDamageAmount = amount;
+            incomingDamageSource = source;
         }
 
-        private static void Capture(List<float> cpu, List<long> gc,
-            List<float> frames)
+        private static void TrackDamageNotice(AarisOfflineHealth receiver, AarisDamageNotice notice)
         {
-            if (mainThread.Valid && mainThread.Count > 0 &&
-                mainThread.UnitType == ProfilerMarkerDataUnit.TimeNanoseconds && mainThread.LastValue > 0)
-                cpu.Add(mainThread.LastValue / 1000000f);
-            if (gcFrame.Valid && gcFrame.Count > 0 &&
-                gcFrame.UnitType == ProfilerMarkerDataUnit.Bytes && gcFrame.LastValue >= 0)
-                gc.Add(gcFrame.LastValue);
-            float elapsed = Time.unscaledDeltaTime * 1000f;
-            if (elapsed > 0f && elapsed < 3000f) frames.Add(elapsed);
+            if (capture == null || capture.CurrentPhase != CapturePhase.Loaded ||
+                receiver != health || notice.Amount <= 0f) return;
+            bool paired = incomingDamageFrame == Time.frameCount &&
+                incomingDamageRevision == receiver.DamageRevision &&
+                Mathf.Approximately(incomingDamageAmount, notice.Amount);
+            if (paired && IsMeasuredRivalDamage(capture.CurrentPhase, notice.Kind, incomingDamageSource))
+                damageEvents++;
+            else ignoredLoadedDamageEvents++;
+            incomingDamageFrame = -1;
+            incomingDamageSource = null;
         }
 
-        private static string Stats(List<float> values)
+        private static bool IsMeasuredRivalDamage(CapturePhase phase, AarisDamageKind kind, GameObject source)
         {
-            if (values.Count == 0) return "UNAVAILABLE";
-            float[] sorted = values.ToArray();
-            Array.Sort(sorted);
-            double total = 0;
-            foreach (float v in sorted) total += v;
-            int index = Mathf.Clamp(Mathf.CeilToInt(sorted.Length * .95f) - 1,
-                0, sorted.Length - 1);
-            return "frames=" + sorted.Length + " mean=" +
-                (total / sorted.Length).ToString("F3") +
-                "ms p95=" + sorted[index].ToString("F3") +
-                "ms p99=" + sorted[Mathf.Clamp(Mathf.CeilToInt(sorted.Length * .99f) - 1, 0, sorted.Length - 1)].ToString("F3") +
-                "ms max=" + sorted[sorted.Length - 1].ToString("F3") + "ms";
+            if (phase != CapturePhase.Loaded || source == null || rivalObservations == null ||
+                (kind != AarisDamageKind.Bullet && kind != AarisDamageKind.Explosion)) return false;
+            for (int i = 0; i < rivalObservations.Length; i++)
+                if (rivalObservations[i].source == source) return true;
+            return false;
         }
 
-        private static string GcStats(List<long> values)
+        private static void VerifyIncomingDamageControls()
         {
-            if (values.Count == 0) return "UNAVAILABLE";
-            long total = 0, peak = 0;
-            foreach (long value in values)
+            GameObject original = null;
+            for (int i = 0; i < rivalObservations.Length && original == null; i++)
+                original = rivalObservations[i].source;
+            if (original == null ||
+                !IsMeasuredRivalDamage(CapturePhase.Loaded, AarisDamageKind.Bullet, original) ||
+                !IsMeasuredRivalDamage(CapturePhase.Loaded, AarisDamageKind.Explosion, original) ||
+                IsMeasuredRivalDamage(CapturePhase.LoadedWarmup, AarisDamageKind.Bullet, original) ||
+                IsMeasuredRivalDamage(CapturePhase.Spawn, AarisDamageKind.Bullet, original) ||
+                IsMeasuredRivalDamage(CapturePhase.Fixture, AarisDamageKind.Bullet, original) ||
+                IsMeasuredRivalDamage(CapturePhase.Drain, AarisDamageKind.Bullet, original) ||
+                IsMeasuredRivalDamage(CapturePhase.Loaded, AarisDamageKind.Zone, original) ||
+                IsMeasuredRivalDamage(CapturePhase.Loaded, AarisDamageKind.Impact, original) ||
+                IsMeasuredRivalDamage(CapturePhase.Loaded, AarisDamageKind.Bullet, null) ||
+                IsMeasuredRivalDamage(CapturePhase.Loaded, AarisDamageKind.Bullet, player.gameObject) ||
+                IsMeasuredRivalDamage(CapturePhase.Loaded, AarisDamageKind.Bullet, director.gameObject))
+                throw new InvalidOperationException("INCOMING_DAMAGE_SOURCE_OR_WINDOW_NEGATIVE_CONTROL_FAILED");
+            Note("PASS incoming-damage original-roster, source, kind and measurement-window controls; no HP injected");
+        }
+
+        private static string Stats(CapturePhase phase, bool intervals)
+        {
+            // Only called after leaving the measured phase. Raw samples stay
+            // intact; sorting a copied summary cannot create a capture spike.
+            var values = new List<float>(capture.Samples.CountIn(phase));
+            for (int i = 0; i < capture.Samples.Count; i++)
             {
-                total += value;
-                peak = Math.Max(peak, value);
+                var row = capture.Samples[i];
+                float value = intervals ? row.intervalMs : row.cpuMs;
+                if (row.phase == phase && value > 0f) values.Add(value);
             }
+            if (values.Count == 0) return "UNAVAILABLE";
+            values.Sort();
+            double total = 0;
+            foreach (float value in values) total += value;
+            int p95 = Mathf.Clamp(Mathf.CeilToInt(values.Count * .95f) - 1, 0, values.Count - 1);
+            int p99 = Mathf.Clamp(Mathf.CeilToInt(values.Count * .99f) - 1, 0, values.Count - 1);
             return "frames=" + values.Count + " mean=" +
-                (total / (double)values.Count).ToString("F1") +
+                (total / values.Count).ToString("F3", CultureInfo.InvariantCulture) +
+                "ms p95=" + values[p95].ToString("F3", CultureInfo.InvariantCulture) +
+                "ms p99=" + values[p99].ToString("F3", CultureInfo.InvariantCulture) +
+                "ms max=" + values[values.Count - 1].ToString("F3", CultureInfo.InvariantCulture) + "ms";
+        }
+
+        private static string GcStats(CapturePhase phase)
+        {
+            long total = 0, peak = 0;
+            int count = 0;
+            for (int i = 0; i < capture.Samples.Count; i++)
+            {
+                var row = capture.Samples[i];
+                if (row.phase != phase || row.totalGc < 0) continue;
+                count++; total += row.totalGc; peak = Math.Max(peak, row.totalGc);
+            }
+            return count == 0 ? "UNAVAILABLE" : "frames=" + count + " mean=" +
+                (total / (double)count).ToString("F1", CultureInfo.InvariantCulture) +
                 "B/frame max=" + peak + "B/frame";
+        }
+
+        private static string ScopeBytes(long bytes) =>
+            bytes < 0 ? "UNAVAILABLE" : bytes.ToString(CultureInfo.InvariantCulture);
+
+        private static void ReportCapture()
+        {
+            Note("CAPTURE_SCOPE=unadjusted complete Editor frame counters; includes Editor, game and QA control");
+            Note("CAPTURE_ALIGNMENT=previous PostLateUpdate footprint plus same-frame late Editor marks paired with next EarlyUpdate last-complete counters");
+            Note("CAPTURE_EVENT_BITS=SHOT:2 HIT:128 KILL:256 LOOT:512 BOT_WAKE:1024 DAMAGE_TEXT_ACTIVE:2048");
+            Note("CAPTURE_NARROW_COUNTER=positively-calibrated-native-GC.Alloc-events; unsupported CLR byte counter is UNAVAILABLE");
+            Note("CAPTURE_OBSERVER_GC_ALLOC_EVENTS=" + capture.TotalObserverAllocations +
+                " PEAK=" + capture.PeakObserverAllocations + " SAMPLES=" + capture.ObserverSamples);
+            Note("CAPTURE_OBSERVER_GC_BYTES=" + ScopeBytes(capture.ScopeByteCounterSupported ? capture.TotalObserverGc : -1) +
+                " PEAK=" + ScopeBytes(capture.ScopeByteCounterSupported ? capture.PeakObserverGc : -1));
+            Note("CAPTURE_CONTROLLER_PEAK_GC_ALLOC_EVENTS=" + capture.PeakControllerAllocations +
+                " BYTES=" + ScopeBytes(capture.ScopeByteCounterSupported ? capture.PeakControllerGc : -1) +
+                " LIMIT=QA control callbacks including production TryFire, synchronous hit/kill callbacks, healing and fixtures; not subtracted from frame totals");
+            Note("CAPTURE_ROWS=" + capture.Samples.Count + " CAPACITY=" + capture.Samples.Capacity +
+                " OVERFLOW=" + capture.Samples.Overflowed + " FRAME_GAPS=" + capture.FrameGaps +
+                " MEASURED_FRAME_GAPS=" + capture.MeasuredFrameGaps +
+                " COUNTER_UNAVAILABLE=" + capture.CounterUnavailableFrames);
+            int[] bits = { 2, 128, 256, 512, 1024, AarisCombatSoakFrameCapture.DamageTextActive };
+            string[] names = { "SHOT", "HIT", "KILL", "LOOT", "BOT_WAKE", "DAMAGE_TEXT_ACTIVE" };
+            foreach (CapturePhase phase in new[] { CapturePhase.Spawn, CapturePhase.Loaded, CapturePhase.Fixture, CapturePhase.Drain })
+                for (int index = 0; index < bits.Length; index++)
+                {
+                    int eventFrames = 0, followingFrames = 0, spikes = 0;
+                    long peak = 0;
+                    for (int i = 0; i < capture.Samples.Count; i++)
+                    {
+                        var row = capture.Samples[i];
+                        if (row.phase != phase) continue;
+                        bool happened = (row.events & bits[index]) != 0;
+                        bool following = (row.precedingEvents & bits[index]) != 0;
+                        if (happened) eventFrames++;
+                        if (following) followingFrames++;
+                        if (!happened && !following) continue;
+                        peak = Math.Max(peak, row.totalGc);
+                        if (row.cpuMs > 20f || row.intervalMs > 20f) spikes++;
+                    }
+                    Note("EVENT_CAPTURE " + phase + " " + names[index] + " event_frames=" + eventFrames +
+                        " following_frames=" + followingFrames + " raw_gc_peak=" + peak +
+                        " over_20ms=" + spikes + " coverage=" +
+                        (eventFrames + followingFrames > 0 ? "observed" : "not_observed"));
+                }
         }
 
         private static void Fail(string failure)
@@ -1178,13 +1729,63 @@ namespace Aaris.MapReview.Editor
 
         private static void Complete(int code)
         {
-            if (mainThread.Valid) mainThread.Dispose();
-            if (gcFrame.Valid) gcFrame.Dispose();
-            if (health != null) health.Damaged -= TrackDamage;
+            // Let current-frame UI/native work and three following frames be
+            // observed before exporting. No artificial GC subtraction or
+            // immediate process exit can hide the aftermath of the last hit.
+            if (stage == 6) pendingExit = Math.Max(pendingExit, code);
+            else
+            {
+                pendingExit = code;
+                finishAfterFrame = Time.frameCount + 5;
+                stage = 6;
+            }
+            if (!EditorApplication.isPlaying || capture == null) FinishNow();
+        }
+
+        private static void FinishNow()
+        {
+            int code = hadRuntimeError ? 1 : pendingExit;
+            if (capture != null)
+            {
+                capture.Dispose();
+                try
+                {
+                    ReportCapture();
+                    capture.WriteCsv(Path.Combine(DirectoryPath, "frame-capture.csv"));
+                    capture.AssertMeasurementIntegrity();
+                    if (rosterObservationAllocations != 0 || rosterObservationGc > 0)
+                        throw new InvalidOperationException("ROSTER_OBSERVER_ALLOCATED");
+                }
+                catch (Exception ex)
+                {
+                    code = 1;
+                    Note("CAPTURE_VALIDATION=FAIL " + ex.GetType().Name + " " + ex.Message);
+                }
+                capture = null;
+            }
+            if (rosterAllocationScope != null) { rosterAllocationScope.Dispose(); rosterAllocationScope = null; }
+            // FinishNow may run inside the measured controller callback. Its
+            // finally block stops/disposes that scope after its last recording.
+            if (controllerAllocationScope != null && !controllerAllocationScope.IsRunning)
+            { controllerAllocationScope.Dispose(); controllerAllocationScope = null; }
+            if (health != null)
+            {
+                health.Damaged -= TrackDamage;
+                health.DamageReceived -= TrackDamageNotice;
+            }
+            if (rivalObservations != null)
+                for (int i = 0; i < rivalObservations.Length; i++)
+                    if (rivalObservations[i].health != null)
+                    {
+                        rivalObservations[i].health.Damaged -= TrackPlayerOutgoingDamage;
+                        rivalObservations[i].health.Died -= TrackPlayerOutgoingDeath;
+                    }
             Time.timeScale = previousTimeScale > 0 ? previousTimeScale : 1f;
             if (previousFixedDelta > 0) Time.fixedDeltaTime = previousFixedDelta;
-            SessionState.SetInt(Session + "Exit", code);
-            SessionState.SetBool(Session + "Finish", true);
+            Note("RESULT=" + (code == 0 ? "PASS" : "FAIL"));
+            SessionState.SetInt(SessionExit, code);
+            finishRequested = true;
+            SessionState.SetBool(SessionFinish, true);
             if (EditorApplication.isPlaying) EditorApplication.isPlaying = false;
         }
     }

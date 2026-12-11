@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
@@ -150,14 +151,21 @@ namespace Aaris.MapReview.Editor
             spring(ref x, ref v, 20f, .35f);
             Check(Finite(x) && Finite(v) && x >= 0f && x < .01f, "Long-frame spring remains stable");
             for (int i = 0; i < 100; i++) spring(ref x, ref v, 20f, .01f);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 10000; i++)
+            using (var allocation = new AarisCombatSoakAllocationScope())
             {
-                x += .0001f;
-                spring(ref x, ref v, 20f, .01f);
+                allocation.Start();
+                for (int i = 0; i < 10000; i++)
+                {
+                    x += .0001f;
+                    spring(ref x, ref v, 20f, .01f);
+                }
+                AarisCombatSoakAllocationScope.Measurement observed = allocation.Stop();
+                report.AppendLine("SPRING_GC_ALLOC_EVENTS=" + observed.events);
+                report.AppendLine("SPRING_GC_BYTES=" + (allocation.ByteCounterSupported
+                    ? observed.bytes.ToString(CultureInfo.InvariantCulture) : "UNAVAILABLE"));
+                Check(observed.events == 0 && (!allocation.ByteCounterSupported || observed.bytes == 0),
+                    "Calibrated native counter observes no allocations in warmed production spring delegate");
             }
-            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-            Check(bytes == 0, "Production spring delegate allocates zero bytes after warmup");
             foreach (float baseline in new[] { 45f, 60f, 80f })
             {
                 foreach (int power in new[] { 0, 1, 2, 4, 6 })
@@ -342,12 +350,18 @@ namespace Aaris.MapReview.Editor
             // allocation evidence is reported separately by the frame soak.
             for (int i = 0; i < 64; i++)
                 AarisCombatFeedbackHUD.NotifyOutgoingDamage(actor, i + 1, (i & 1) == 0, body);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 1000; i++)
-                AarisCombatFeedbackHUD.NotifyOutgoingDamage(actor, i % 200 + 1, (i & 1) == 0, body);
-            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-            report.AppendLine("DAMAGE_DISPATCH_GC_BYTES=" + bytes);
-            Check(bytes == 0, "1000 warmed confirmed damage events allocate zero managed dispatch bytes");
+            using (var allocation = new AarisCombatSoakAllocationScope())
+            {
+                allocation.Start();
+                for (int i = 0; i < 1000; i++)
+                    AarisCombatFeedbackHUD.NotifyOutgoingDamage(actor, i % 200 + 1, (i & 1) == 0, body);
+                AarisCombatSoakAllocationScope.Measurement observed = allocation.Stop();
+                report.AppendLine("DAMAGE_DISPATCH_GC_ALLOC_EVENTS=" + observed.events);
+                report.AppendLine("DAMAGE_DISPATCH_GC_BYTES=" + (allocation.ByteCounterSupported
+                    ? observed.bytes.ToString(CultureInfo.InvariantCulture) : "UNAVAILABLE"));
+                Check(observed.events == 0 && (!allocation.ByteCounterSupported || observed.bytes == 0),
+                    "Calibrated native counter observes no allocations in 1000 warmed damage feedback dispatches");
+            }
             Check(((Canvas)Read(hud, "canvas")).GetComponentsInChildren<Transform>(true).Length == objectsBefore &&
                 (int)Read(hud, "activeNumberCount") <= numbers.Length,
                 "Burst saturation retains the fixed damage-number and canvas object pool");

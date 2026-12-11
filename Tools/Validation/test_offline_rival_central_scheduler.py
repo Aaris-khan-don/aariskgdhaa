@@ -152,12 +152,22 @@ class CentralDormantSchedulerTests(unittest.TestCase):
                  "Assets/AarisWorld/Editor/AarisBotFrameBenchmark.cs").read_text()
         self.assertIn("director.TickDormantRivals(Time.time);", bench)
 
-    def test_real_scene_soak_drives_queue_when_director_disabled(self):
+    def test_real_scene_soak_only_drives_fixture_queue_when_director_disabled(self):
         qa = (Path(__file__).resolve().parents[2] /
               "Assets/AarisWorld/Editor/AarisFullSceneCombatSoak.cs").read_text()
         self.assertIn("director.enabled = false;", qa)
-        self.assertIn("if (stage >= 3 && director != null && !director.enabled)", qa)
+        self.assertIn("if ((stage == 4 || stage == 5) && director != null && !director.enabled)", qa)
         self.assertIn("director.TickDormantRivals(Time.time);", qa)
+        loaded = qa.split("private static void MoveToCombatAndMeasure()", 1)[1].split(
+            "private static Func<T> FieldReader<T>", 1)[0]
+        self.assertIn("if (!director.isActiveAndEnabled)", loaded)
+        self.assertIn('throw new InvalidOperationException("LOADED_PRODUCTION_DIRECTOR_DISABLED")', loaded)
+        self.assertNotIn("director.enabled = false", loaded)
+        self.assertNotIn("director.TickDormantRivals", loaded)
+        capture = (Path(__file__).resolve().parents[2] /
+                   "Assets/AarisWorld/Editor/AarisCombatSoakFrameCapture.cs").read_text()
+        self.assertIn("if (row.phase == Phase.Loaded && !row.directorEnabled)", capture)
+        self.assertIn('throw new InvalidOperationException("PRODUCTION_DIRECTOR_DISABLED_DURING_CAPTURE")', capture)
 
 
 if __name__ == "__main__":

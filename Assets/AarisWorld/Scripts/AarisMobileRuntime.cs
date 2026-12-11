@@ -112,8 +112,10 @@ namespace Aaris.MapReview
         private float nextLongFrameReportAt;
         // Two counters only: no allocations or hierarchy queries per physics tick.
         private int physicsStepsBeforeRender, peakFixedStepsInWindow, fixedStepsInWindow;
-        // Begin at native sharpness and adapt only after sustained FPS misses.
+        // Adreno 610 starts with its measured budget profile; other GPUs
+        // retain their native starting scale and sustained-frame governor.
         private UniversalRenderPipelineAsset androidPipeline;
+        private AarisAdreno610RenderSettings adreno610RenderSettings;
         private float originalRenderScale = 1f;
         private float lastAppliedRenderScale = 1f;
         private int originalMsaaSamples, appliedMsaaSamples;
@@ -162,10 +164,54 @@ namespace Aaris.MapReview
         // A CPU-bound stutter must not be "fixed" by blurring the GPU output.
         // This scratch array is reused; sampling runs at most once per 15 frames.
         private readonly FrameTiming[] mobileFrameTimings = new FrameTiming[1];
+        // Release GLES3 leaves global GPU timing disabled because recording
+        // it can itself stall tile GPUs. Observe only native active CPU work.
+        private ProfilerRecorder cpuOnlyFrameRecorder;
+        private bool cpuOnlyTiming;
+        private int cpuOnlyTimingSamples;
+        private float latestCpuOnlyFrameMs = -1f;
         private int timingFrameCounter, timingSamples, gpuLimitedSamples, cpuLimitedSamples;
         private double gpuFrameTimeTotalMs, cpuMainTimeTotalMs, cpuRenderTimeTotalMs;
 #endif
         public static string LatestReport { get; private set; } = "Starting map...";
+
+        internal static ProfilerRecorder StartCpuOnlyFrameRecorder()
+        {
+            try
+            {
+                return ProfilerRecorder.StartNew(ProfilerCategory.Internal,
+                    "CPU Main Thread Frame Time", 1);
+            }
+            catch (Exception) { return default; }
+        }
+
+        internal static double ConsumeCpuOnlyFrameTiming(ref ProfilerRecorder recorder)
+        {
+            // A missing counter, wrong units, stopped recorder or an empty
+            // interval is unavailable; none is evidence of zero CPU work.
+            if (!recorder.Valid || !recorder.IsRunning ||
+                recorder.UnitType != Unity.Profiling.ProfilerMarkerDataUnit.TimeNanoseconds ||
+                recorder.Count == 0) return -1d;
+            long ns = recorder.LastValue;
+            // Reset stops collection. Restart the same native recorder so
+            // the next 15-frame interval must provide a fresh sample.
+            recorder.Reset();
+            recorder.Start();
+            return ns > 0L && ns < 180000000L ? ns / 1000000d : -1d;
+        }
+
+        internal static void SetCpuOnlyFrameTimingPaused(ref ProfilerRecorder recorder, bool paused)
+        {
+            if (!recorder.Valid) return;
+            recorder.Reset();
+            if (!paused) recorder.Start();
+        }
+
+        internal static void DisposeCpuOnlyFrameRecorder(ref ProfilerRecorder recorder)
+        {
+            if (recorder.Valid) recorder.Dispose();
+            recorder = default;
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSplashScreen)]
         private static void ConfigureEarlyAndroidLoading()
@@ -243,6 +289,14 @@ namespace Aaris.MapReview
 
         private void OnEnable()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Latch before attaching the selective counter; do not turn its
+            // availability into a later request for global GPU measurements.
+            cpuOnlyTiming = !FrameTimingManager.IsFeatureEnabled();
+            if (cpuOnlyTiming) cpuOnlyFrameRecorder = StartCpuOnlyFrameRecorder();
+            latestCpuOnlyFrameMs = -1f;
+            cpuOnlyTimingSamples = 0;
+#endif
             landscapeWind?.Enable();
             AarisFoliageReactions.Enable(this);
             AarisFallingLeaves.Ensure(gameObject);
@@ -250,6 +304,10 @@ namespace Aaris.MapReview
 
         private void OnDisable()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            DisposeCpuOnlyFrameRecorder(ref cpuOnlyFrameRecorder);
+            latestCpuOnlyFrameMs = -1f;
+#endif
             AarisFallingLeaves.SetOwnerEnabled(gameObject, false);
             AarisFoliageReactions.Disable(this);
             landscapeWind?.Disable();
@@ -411,6 +469,7 @@ namespace Aaris.MapReview
             if (memoryMB <= 0) return;
             androidPipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
             if (androidPipeline == null) return;
+            bool adreno610 = IsAdreno610(SystemInfo.graphicsDeviceName ?? "");
             originalRenderScale = androidPipeline.renderScale;
             lastAppliedRenderScale = originalRenderScale;
             lastTargetFps = Application.targetFrameRate;
@@ -427,9 +486,16 @@ namespace Aaris.MapReview
             // Only budget phones need extra foliage/shadow restrictions.
             // All Android phones can use the sustained-frame GPU governor.
             if (memoryMB > 3072 && !constrainedGraphics) return;
-            // Budget Android GPUs can spend significant bandwidth on 4x MSAA.
-            // Preserve native resolution and 2x edge smoothing when needed.
-            if (constrainedGraphics)
+            // Apply the Adreno 610 limits before it renders its first frame.
+            // The other budget GPUs retain their original adaptive policy.
+            if (adreno610)
+            {
+                adreno610RenderSettings = new AarisAdreno610RenderSettings(androidPipeline);
+                lastAppliedRenderScale = androidPipeline.renderScale;
+                appliedMsaaSamples = androidPipeline.msaaSampleCount;
+                appliedShadowCascades = androidPipeline.shadowCascadeCount;
+            }
+            else if (constrainedGraphics)
             {
                 originalMsaaSamples = androidPipeline.msaaSampleCount;
                 appliedMsaaSamples = Mathf.Min(originalMsaaSamples, 2);
@@ -471,16 +537,22 @@ namespace Aaris.MapReview
             // draw and bandwidth budget on tile-based mobile GPUs. Keep
             // nearby buildings and foliage grounded by real shadows, but
             // avoid drawing shadow casters for most of the distant map.
-            // Keep the 4 native cascades / atlas and all source assets intact.
-            originalShadowDistance = androidPipeline.shadowDistance;
-            float mobileShadowDistance = constrainedGraphics ? 120f : 240f;
-            appliedShadowDistance = Mathf.Min(originalShadowDistance, mobileShadowDistance);
-            if (appliedShadowDistance < originalShadowDistance)
+            // The Adreno profile owns its shadow settings; the existing
+            // budget policy continues to own every other device profile.
+            if (adreno610)
+                appliedShadowDistance = androidPipeline.shadowDistance;
+            else
             {
-                androidPipeline.shadowDistance = appliedShadowDistance;
-                modifiedShadowDistance = true;
+                originalShadowDistance = androidPipeline.shadowDistance;
+                float mobileShadowDistance = constrainedGraphics ? 120f : 240f;
+                appliedShadowDistance = Mathf.Min(originalShadowDistance, mobileShadowDistance);
+                if (appliedShadowDistance < originalShadowDistance)
+                {
+                    androidPipeline.shadowDistance = appliedShadowDistance;
+                    modifiedShadowDistance = true;
+                }
             }
-            if (constrainedGraphics)
+            if (constrainedGraphics && !adreno610)
             {
                 // Four cascades render distant shadow casters repeatedly. Keep
                 // two near-camera cascades with real shadows for players,
@@ -492,8 +564,8 @@ namespace Aaris.MapReview
                     androidPipeline.shadowCascadeCount = appliedShadowCascades;
                     modifiedShadowCascades = true;
                 }
-                ConfigureLowMemoryVegetation();
             }
+            if (constrainedGraphics) ConfigureLowMemoryVegetation();
         }
 
         // No texture mip limits, render scale, tree counts or source assets change.
@@ -561,6 +633,19 @@ namespace Aaris.MapReview
         {
             if (++timingFrameCounter < 15) return;
             timingFrameCounter = 0;
+            if (cpuOnlyTiming)
+            {
+                double cpuMs = ConsumeCpuOnlyFrameTiming(ref cpuOnlyFrameRecorder);
+                latestCpuOnlyFrameMs = (float)cpuMs;
+                if (cpuMs > 0d)
+                {
+                    cpuOnlyTimingSamples++;
+                    AarisMobileStreamingFrameGate.ObserveFrameTiming(cpuMs, -1d);
+                }
+                // No GPU observation means no CPU/GPU classification and no
+                // render-scale decision from this CPU-only fallback.
+                return;
+            }
             if (!FrameTimingManager.IsFeatureEnabled()) return;
             FrameTimingManager.CaptureFrameTimings();
             if (FrameTimingManager.GetLatestTimings(1u, mobileFrameTimings) == 0u)
@@ -837,6 +922,9 @@ namespace Aaris.MapReview
         private void TuneAndroidResolution(Sample sample)
         {
             if (androidPipeline == null || !adaptiveAndroidResolution) return;
+            // The generic 0.84 floor / native-resolution recovery would undo
+            // the fixed 0.80 Adreno budget and cause avoidable target resizing.
+            if (adreno610RenderSettings.Applied) return;
             int targetFps = Application.targetFrameRate;
             if (targetFps <= 0) return;
             float effectiveFps = EffectiveAndroidTargetFps(targetFps);
@@ -1212,29 +1300,37 @@ namespace Aaris.MapReview
         private void OnApplicationPause(bool paused)
         {
             resumeLandscapeWind = true;
-            if (paused) Record("pause");
-            else
+            if (!paused)
             {
-                // Do not let the resumed frame or old device-time samples
-                // trigger an inappropriate resolution drop after backgrounding.
+                // Reset the complete frame window before its Android timing
+                // classification so no pre-background interval survives.
                 frameIndex = frameCount = 0;
                 sampleAt = Time.unscaledTime + ReportInterval;
+            }
 #if UNITY_ANDROID && !UNITY_EDITOR
+            SetCpuOnlyFrameTimingPaused(ref cpuOnlyFrameRecorder, paused);
+            AarisMobileStreamingFrameGate.ResetObservedFrameTiming();
+            latestCpuOnlyFrameMs = -1f;
+            cpuOnlyTimingSamples = 0;
+            if (!paused)
+            {
                 slowIntervals = steadyIntervals = 0;
                 // Android background time and stale GPU/CPU classifications do
                 // not belong to the next post-resume render-quality window.
-                // Otherwise the governor can incorrectly reduce scene clarity
-                // even though only the resumed frame was slow.
                 timingFrameCounter = timingSamples = gpuLimitedSamples = cpuLimitedSamples = 0;
                 gpuFrameTimeTotalMs = cpuMainTimeTotalMs = cpuRenderTimeTotalMs = 0d;
-#endif
             }
+#endif
+            if (paused) Record("pause");
         }
         private void OnApplicationQuit() { Record("quit"); }
         private void OnDestroy()
         {
             Application.lowMemory -= OnLowMemory;
             Application.logMessageReceived -= OnLog;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            DisposeCpuOnlyFrameRecorder(ref cpuOnlyFrameRecorder);
+#endif
             // Restore only properties still holding the values that we set.
             // Other water/quality controllers retain their later changes.
             if (oceanShadowRenderer != null)
@@ -1259,6 +1355,7 @@ namespace Aaris.MapReview
             // URP pipeline assets and QualitySettings survive scene reloads.
             // Restore only values still owned by this instance; avoid undoing
             // a deliberate change made by another quality controller.
+            adreno610RenderSettings.Restore();
             if (androidPipeline != null &&
                 Mathf.Approximately(androidPipeline.renderScale, lastAppliedRenderScale))
                 androidPipeline.renderScale = originalRenderScale;
@@ -1337,6 +1434,8 @@ namespace Aaris.MapReview
         {
             public string reason, utc, version, device, gpu, api, lastError;
             public int systemRamMB, targetFps, warningCount, framesOver50Ms, frameSamples;
+            public int cpuOnlyTimingSamples;
+            public float latestCpuOnlyFrameMs = -1f;
             // One-time airplane startup phases, not recurring GPU frame times.
             public float planeModelResolveMs = -1f, planeInstantiateMs = -1f,
                 planeTotalCreationMs = -1f;
@@ -1361,6 +1460,8 @@ namespace Aaris.MapReview
             public float androidForecastThermalHeadroom = -1f;
             public bool speculativePrefetchSuspended, moderateThermalPressure;
             public int optionalStreamImportSettleDeferrals, optionalStreamPressureDeferredFrames;
+            public int optionalStreamMeasuredBudgetDeferredFrames;
+            public int optionalStreamDueProgressAdmissions, optionalStreamSpeculativeProgressAdmissions;
             public int optionalStreamThermalSpacingDeferrals;
             // Render-thread native upload budget, not asset quality or an FPS claim.
             public int asyncUploadTimeSliceMs;
@@ -1486,6 +1587,8 @@ namespace Aaris.MapReview
             s.lowMemoryGrassTilesDisabled = suppressedGrassTiles;
             s.lowMemoryShadowDistance = appliedShadowDistance;
             s.effectiveTargetFps = EffectiveAndroidTargetFps(s.targetFps);
+            s.cpuOnlyTimingSamples = cpuOnlyTimingSamples;
+            s.latestCpuOnlyFrameMs = latestCpuOnlyFrameMs;
             s.gpuTimingSamples = timingSamples;
             s.gpuLimitedSamples = gpuLimitedSamples;
             s.cpuLimitedSamples = cpuLimitedSamples;
@@ -1505,6 +1608,7 @@ namespace Aaris.MapReview
                 peakFixedStepsInWindow = fixedStepsInWindow = 0;
                 if (frameCount >= 30) TuneAndroidResolution(s);
                 TuneAndroidUploadBudget(s);
+                cpuOnlyTimingSamples = 0;
                 timingSamples = gpuLimitedSamples = cpuLimitedSamples = 0;
                 gpuFrameTimeTotalMs = cpuMainTimeTotalMs = cpuRenderTimeTotalMs = 0d;
             }
@@ -1531,6 +1635,12 @@ namespace Aaris.MapReview
                 AarisMobileStreamingFrameGate.ImportSettleDeferredAttempts;
             s.optionalStreamPressureDeferredFrames =
                 AarisMobileStreamingFrameGate.PressureDeferredFrames;
+            s.optionalStreamMeasuredBudgetDeferredFrames =
+                AarisMobileStreamingFrameGate.MeasuredBudgetDeferredFrames;
+            s.optionalStreamDueProgressAdmissions =
+                AarisMobileStreamingFrameGate.MeasuredBudgetDueProgressAdmissions;
+            s.optionalStreamSpeculativeProgressAdmissions =
+                AarisMobileStreamingFrameGate.MeasuredBudgetSpeculativeProgressAdmissions;
             s.optionalStreamThermalSpacingDeferrals =
                 AarisMobileStreamingFrameGate.ThermalSpacingDeferredAttempts;
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset pipeline)

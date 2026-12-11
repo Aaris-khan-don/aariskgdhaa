@@ -175,6 +175,37 @@ namespace Aaris.MapReview
                 enabled = false;
                 return;
             }
+            RestoreState(state);
+            EnsureMuzzleFlash();
+            EnsureCasingVisual();
+            // Equip is outside the fire loop. Bind the shared prewarmed pool
+            // to the player authority rather than the moving weapon socket.
+            var impactOwner = GetComponentInParent<AarisThirdPersonPlayer>();
+            if (impactOwner != null) AarisCombatImpactPool.Prewarm(impactOwner.transform);
+            EnsureTracer();
+            ApplyTracerWeaponProfile();
+            RefreshReload();
+        }
+
+        // A full inventory can exchange one gun for the identical catalog
+        // model without rebuilding its FBX, flash, ten casings or tracers.
+        // Capture the outgoing immutable record before touching ammunition.
+        // This path restores state only: it never imports or creates visuals.
+        internal bool TryReplaceMatchingState(AarisWeaponState state,
+            out AarisWeaponState outgoing)
+        {
+            outgoing = null;
+            if (state == null || state.Spec == null || !state.Spec.Valid ||
+                !ReferenceEquals(spec, state.Spec)) return false;
+            outgoing = CaptureState();
+            ResetShotVisuals();
+            RestoreState(state);
+            RefreshReload();
+            return true;
+        }
+
+        private void RestoreState(AarisWeaponState state)
+        {
             spec = state.Spec;
             combatFeel = AarisCombatFeel.Resolve(spec);
             magazine = Mathf.Clamp(state.Magazine, 0, spec.magazineSize);
@@ -186,15 +217,6 @@ namespace Aaris.MapReview
             BreakAutomaticCadence();
             reloadUntil = state.ReloadUntil;
             reloading = state.Reloading;
-            EnsureMuzzleFlash();
-            EnsureCasingVisual();
-            // Equip is outside the fire loop. Bind the shared prewarmed pool
-            // to the player authority rather than the moving weapon socket.
-            var impactOwner = GetComponentInParent<AarisThirdPersonPlayer>();
-            if (impactOwner != null) AarisCombatImpactPool.Prewarm(impactOwner.transform);
-            EnsureTracer();
-            ApplyTracerWeaponProfile();
-            RefreshReload();
         }
 
         // Cheap exact capacity probe for a nearby crate's PICK hint.
@@ -935,6 +957,11 @@ namespace Aaris.MapReview
         private void OnDisable()
         {
             BreakAutomaticCadence();
+            ResetShotVisuals();
+        }
+
+        private void ResetShotVisuals()
+        {
             if (muzzleFlashRenderer != null)
                 muzzleFlashRenderer.enabled = false;
             if (muzzleLight != null) muzzleLight.enabled = false;
@@ -1271,6 +1298,14 @@ namespace Aaris.MapReview
                                 ? bounds.size.y > .28f && hitPosition.Value.y >=
                                     bounds.min.y + bounds.size.y * .79f
                                 : IsAuthoredHeadHit(collider, node);
+                            // The registered anatomical query belongs to this
+                            // exact body receiver. A leaning/animated skull
+                            // need not stay above the capsule's height cutoff.
+                            // Require its real positioned hit; unpositioned
+                            // melee and ordinary child limbs keep their rules.
+                            if (!headshot && bodyReceiver &&
+                                AarisRivalHitReceiver.IsHeadQueryReceiver(collider))
+                                headshot = true;
                         }
                         if (headshot) damage *= Mathf.Clamp(headshotMultiplier, 1f, 4f);
                         // Subscribers may heal or apply another hit while the

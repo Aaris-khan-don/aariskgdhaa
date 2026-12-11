@@ -15,9 +15,15 @@ namespace Aaris.MapReview
         internal AarisOfflineHealth SourceHealth { get; private set; }
         internal Transform SourceRoot { get; private set; }
         internal CapsuleCollider QueryCollider { get; private set; }
-        private Rigidbody queryBody;
+        internal SphereCollider HeadCollider { get; private set; }
+        private Rigidbody queryBody, headQueryBody;
+        private bool headPoseValid;
+        private Vector3 headRootLocalCenter;
+        private float publishedHeadRadius = -1f;
         private int authoredLayer;
         private bool active;
+        private float nativeRadiusScale, nativeHeightScale, publishedRadius, publishedHeight;
+        private Vector3 publishedCenter;
 
         internal bool IsActive => active && isActiveAndEnabled && queryBody != null &&
             QueryCollider != null && QueryCollider.enabled &&
@@ -63,6 +69,11 @@ namespace Aaris.MapReview
             receiver.QueryCollider.radius = radius;
             receiver.QueryCollider.height = height;
             receiver.QueryCollider.center = source.center;
+            receiver.nativeRadiusScale = radius / source.radius;
+            receiver.nativeHeightScale = height / source.height;
+            receiver.publishedRadius = source.radius;
+            receiver.publishedHeight = source.height;
+            receiver.publishedCenter = source.center;
             receiver.QueryCollider.isTrigger = false;
             // Contact filtering does not remove the shape from scene queries.
             // Keeping it out of all contacts also prevents a teleported
@@ -124,6 +135,7 @@ namespace Aaris.MapReview
                 SourceHealth == null || SourceHealth.IsDead || SourceRoot == null ||
                 !SourceRoot.gameObject.activeInHierarchy || QueryCollider == null || queryBody == null)
             {
+                ClearHeadPose();
                 if (QueryCollider != null) QueryCollider.enabled = false;
                 if (active && SourceRoot != null && SourceRoot.gameObject.layer == 2)
                     SourceRoot.gameObject.layer = authoredLayer;
@@ -154,19 +166,50 @@ namespace Aaris.MapReview
 
         private void PublishPose()
         {
+            // Preserve the measured native query scale when an existing rival
+            // changes stance. Moving a standing-sized companion is not enough:
+            // the previous head volume must disappear with the real CCT.
+            // Stable poses perform no collider property writes or calibration.
+            float sourceRadius = SourceCapsule.radius, sourceHeight = SourceCapsule.height;
+            Vector3 sourceCenter = SourceCapsule.center;
+            if (Mathf.Abs(sourceRadius - publishedRadius) > .0001f)
+            {
+                QueryCollider.radius = Mathf.Max(.01f, sourceRadius * nativeRadiusScale);
+                publishedRadius = sourceRadius;
+            }
+            if (Mathf.Abs(sourceHeight - publishedHeight) > .0001f)
+            {
+                QueryCollider.height = Mathf.Max(QueryCollider.radius * 2f, sourceHeight * nativeHeightScale);
+                publishedHeight = sourceHeight;
+            }
+            if ((sourceCenter - publishedCenter).sqrMagnitude > .00000001f)
+            {
+                QueryCollider.center = sourceCenter;
+                publishedCenter = sourceCenter;
+            }
             // Native Rigidbody pose publication is immediate for queries.
             // No MovePosition target, interpolation, global sync or reinsertion.
             queryBody.position = SourceRoot.position;
             queryBody.rotation = SourceRoot.rotation;
+            // Keep the last completed anatomical pose moving with its actor
+            // between animation phases; LateUpdate then publishes the completed pose.
+            if (headPoseValid && HeadCollider != null && HeadCollider.enabled && headQueryBody != null)
+                headQueryBody.position = SourceRoot.TransformPoint(headRootLocalCenter);
         }
 
         internal static bool TryGetCanonicalSource(Collider candidate,
             out CharacterController source)
         {
             source = null;
-            if (candidate == null || candidate is CharacterController) return false;
+            // Only the capsule body and spherical head are companion query shapes.
+            // Reject terrain/mesh/box cover before walking a hierarchy on each hit.
+            if (candidate == null ||
+                (!(candidate is CapsuleCollider) && !(candidate is SphereCollider))) return false;
             AarisRivalHitReceiver receiver = candidate.GetComponentInParent<AarisRivalHitReceiver>();
-            if (receiver == null || !receiver.IsActive || receiver.QueryCollider != candidate)
+            if (receiver == null || !receiver.IsActive ||
+                receiver.QueryCollider != candidate && receiver.HeadCollider != candidate)
+                return false;
+            if (receiver.HeadCollider == candidate && (!receiver.headPoseValid || !receiver.HeadCollider.enabled))
                 return false;
             source = receiver.SourceCapsule;
             return source != null;
@@ -177,9 +220,64 @@ namespace Aaris.MapReview
 
         internal static bool IsActiveSourceCollider(Collider candidate)
         {
-            if (!(candidate is CharacterController source)) return false;
+            if (candidate == null || !(candidate is CharacterController source)) return false;
             AarisRivalHitReceiver receiver = source.GetComponent<AarisRivalHitReceiver>();
             return receiver != null && receiver.IsActive && receiver.SourceCapsule == source;
+        }
+
+        internal void BindHeadQuery(Rigidbody body, SphereCollider shape)
+        {
+            if (SourceRoot == null || body == null || shape == null || body.gameObject != shape.gameObject) return;
+            if (headQueryBody == body && HeadCollider == shape) return;
+            AarisRivalHitReceiver previous = shape.GetComponentInParent<AarisRivalHitReceiver>();
+            if (previous != null && previous != this) return; // Never steal another slot's head.
+            ClearHeadPose();
+            headQueryBody = body; HeadCollider = shape;
+            HeadCollider.enabled = false;
+            shape.transform.SetParent(SourceRoot, false);
+            shape.gameObject.layer = authoredLayer;
+            publishedHeadRadius = -1f;
+        }
+
+        internal void ClearHeadPose()
+        {
+            if (HeadCollider != null && HeadCollider.enabled) HeadCollider.enabled = false;
+            headPoseValid = false;
+        }
+
+        internal void PublishHeadPose(Vector3 center, float radius)
+        {
+            if (!IsActive || HeadCollider == null || headQueryBody == null || radius <= 0f ||
+                float.IsNaN(radius) || float.IsInfinity(radius) ||
+                float.IsNaN(center.x) || float.IsNaN(center.y) || float.IsNaN(center.z) ||
+                float.IsInfinity(center.x) || float.IsInfinity(center.y) || float.IsInfinity(center.z))
+            { ClearHeadPose(); return; }
+            Vector3 scale = SourceRoot.lossyScale;
+            float largestScale = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+            if (largestScale < .001f) { ClearHeadPose(); return; }
+            float localRadius = radius / largestScale;
+            if (Mathf.Abs(localRadius - publishedHeadRadius) > .0001f)
+            {
+                HeadCollider.radius = localRadius;
+                publishedHeadRadius = localRadius;
+            }
+            headRootLocalCenter = SourceRoot.InverseTransformPoint(center);
+            headQueryBody.position = center;
+            headQueryBody.rotation = SourceRoot.rotation;
+            headPoseValid = true;
+            if (!HeadCollider.enabled)
+            {
+                HeadCollider.gameObject.layer = authoredLayer;
+                HeadCollider.enabled = true;
+            }
+        }
+
+        internal static bool IsHeadQueryReceiver(Collider candidate)
+        {
+            if (candidate == null || !(candidate is SphereCollider)) return false;
+            AarisRivalHitReceiver receiver = candidate.GetComponentInParent<AarisRivalHitReceiver>();
+            return receiver != null && receiver.IsActive && receiver.HeadCollider == candidate &&
+                receiver.headPoseValid && receiver.HeadCollider.enabled;
         }
 
         private void OnSourceDied(AarisOfflineHealth _) => SetActive(false);
@@ -202,6 +300,9 @@ namespace Aaris.MapReview
                 Destroy(node);
 #endif
             }
+            // The head pair belongs to the prewarmed roster slot. Body
+            // retirement invalidates its pose but never destroys/reallocates it.
+            HeadCollider = null; headQueryBody = null; headPoseValid = false;
             QueryCollider = null;
             queryBody = null;
             SourceCapsule = null;

@@ -62,6 +62,8 @@ namespace Aaris.MapReview.Editor
             public List<Declaration> shaders = new List<Declaration>();
             public List<MaterialState> materials = new List<MaterialState>();
             public List<PaintBinding> paintBindings = new List<PaintBinding>();
+            public string paintLifecycleScope = "Production cars retain original shared instancing-enabled materials and indexed per-instance pigment/finish. Native lifecycle probes check lamp-cache preservation, continuous damaged MPB values, calibrated scoped managed allocation, and unchanged source materials across same-paint reuse and repaint. No Android GPU grouping or frame-time claim.";
+            public List<InstancedPaintLifecycle> paintLifecycles = new List<InstancedPaintLifecycle>();
             public List<GlazingBinding> glazingBindings = new List<GlazingBinding>();
             public List<OpticalCoverage> opticalCoverage = new List<OpticalCoverage>();
             public string glazingDepthScope = "Actual opaque car glazing bindings require enabled DepthOnly and DepthNormals passes. GLES3x/Vulkan compile plain and instanced depth programs plus both world-normal and octahedral-normal packing paths. This is compilation evidence; depth-priming visibility, raster depth agreement and driver execution require separate native captures.";
@@ -96,9 +98,20 @@ namespace Aaris.MapReview.Editor
             public string subject, renderer, material, shader, metallicMap;
             public int slot;
             public bool indexedPaintOverride, indexedFinishOverrides, classicInstancingConfigured;
+            public bool sharedPalettePaint, propertyBlockFree;
             public bool indexedSpecularAAOverride, rendererSpecularAAOverride;
             public float maskMode, referenceLuma, effectiveSpecularAA;
             public Color paint;
+        }
+        [Serializable] sealed class InstancedPaintLifecycle
+        {
+            public string subject;
+            public int slots;
+            public long firstDamageManagedBytes = -1, repeatedWearManagedBytes = -1;
+            public long firstDamageAllocationEvents = -1, repeatedWearAllocationEvents = -1;
+            public bool allocationControlsPassed, firstDamageByteCounterSupported, repeatedWearByteCounterSupported;
+            public bool pristineIndexedOverrides, lampsPreservePaint, continuousDamagePreserved;
+            public bool samePaintReuseSharesMaterials, repaintPreservesSourceMaterials, sourceMaterialContentsUnchanged;
         }
         [Serializable] sealed class GlazingBinding
         {
@@ -402,12 +415,15 @@ namespace Aaris.MapReview.Editor
                 block.HasProperty("_AarisPaintSmoothness") && block.HasProperty("_ClearCoatMask");
             bool classicInstancing = material.enableInstancing && ForwardFor(material.shader).keywords.Contains("INSTANCING_ON");
             Need(classicInstancing, "Production automotive material must declare and enable classic GPU instancing: " + subject);
-            if (subject != "Bike") Need(indexed && indexedFinish,
-                "Car paint must preserve all four indexed per-instance finish overrides: " + subject);
+            bool sharedPalette = material.name.StartsWith("Aaris Shared Vehicle Paint ", StringComparison.Ordinal);
+            bool propertyBlockFree = !renderer.HasPropertyBlock();
+            if (subject != "Bike") Need(!sharedPalette && !propertyBlockFree && indexed && indexedFinish,
+                "Pristine car paint must preserve its original shared source and all four indexed per-instance finish overrides: " + subject);
             evidence.paintBindings.Add(new PaintBinding { subject = subject, renderer = renderer.name,
                 material = material.name, shader = material.shader.name, slot = slot, maskMode = mode,
                 referenceLuma = reference, indexedPaintOverride = indexed, indexedFinishOverrides = indexedFinish,
-                classicInstancingConfigured = classicInstancing, indexedSpecularAAOverride = indexedBlock && overrideAA,
+                classicInstancingConfigured = classicInstancing, sharedPalettePaint = sharedPalette,
+                propertyBlockFree = propertyBlockFree, indexedSpecularAAOverride = indexedBlock && overrideAA,
                 rendererSpecularAAOverride = !indexedBlock && overrideAA, effectiveSpecularAA = aa,
                 paint = block.HasColor("_AarisPaintColor") ? block.GetColor("_AarisPaintColor") : material.GetColor("_AarisPaintColor"),
                 metallicMap = metallicMap == null ? null : AssetDatabase.GetAssetPath(metallicMap) });
@@ -517,6 +533,167 @@ namespace Aaris.MapReview.Editor
             if (subject != "Bike") CollectMotorLampMaterials(root, subject);
         }
 
+        static bool SameColor(Color a, Color b) =>
+            Mathf.Abs(a.r - b.r) < .00001f && Mathf.Abs(a.g - b.g) < .00001f &&
+            Mathf.Abs(a.b - b.b) < .00001f && Mathf.Abs(a.a - b.a) < .00001f;
+
+        static Vector3 ExpectedCarFinish(string id)
+        {
+            switch (id)
+            {
+                case "Hatchback": return new Vector3(.22f, .59f, .44f);
+                case "SUV": return new Vector3(.25f, .61f, .49f);
+                case "GT": return new Vector3(.31f, .59f, .51f);
+                case "Utility": return new Vector3(.17f, .58f, .42f);
+                default: throw new InvalidOperationException("Unknown production paint finish: " + id);
+            }
+        }
+
+        static void NeedFinish(Material material, MaterialPropertyBlock block, bool automotive,
+            Vector3 expected, string scope)
+        {
+            string metal = automotive ? "_AarisPaintMetallic" : "_Metallic";
+            string smooth = automotive ? "_AarisPaintSmoothness" : "_Smoothness";
+            Need(Mathf.Approximately(block != null ? block.GetFloat(metal) : material.GetFloat(metal), expected.x) &&
+                Mathf.Approximately(block != null ? block.GetFloat(smooth) : material.GetFloat(smooth), expected.y) &&
+                (!automotive || Mathf.Approximately(block != null ? block.GetFloat("_ClearCoatMask") :
+                    material.GetFloat("_ClearCoatMask"), expected.z)), "Paint finish changed: " + scope);
+        }
+
+        static Color ExpectedSlotPaint(object slot, Color paint)
+        {
+            return (Color)typeof(AarisVehicleWorld).GetMethod("SelectPaintTint", All).Invoke(null,
+                new object[] { Read(slot, "material"), paint, Read(slot, "atlas"), Read(slot, "civilian") });
+        }
+
+        static Material[] VerifyPristinePaint(AarisVehicleMotor motor, Color paint, Vector3 finish,
+            Material[] expectedReferences = null)
+        {
+            var slots = (IList)Read(motor, "bodyPaintSlots");
+            Need(slots.Count > 0, "No production paint slots");
+            var result = new Material[slots.Count];
+            for (int i = 0; i < slots.Count; i++)
+            {
+                object slot = slots[i];
+                var renderer = (Renderer)Read(slot, "renderer");
+                var source = (Material)Read(slot, "material");
+                int index = (int)Read(slot, "index");
+                bool automotive = (bool)Read(slot, "automotive");
+                Material shared = renderer.sharedMaterials[index]; result[i] = shared;
+                Need(shared != null && shared == source && shared.enableInstancing,
+                    "Pristine paint must retain its original instancing-enabled shared material");
+                var block = new MaterialPropertyBlock(); renderer.GetPropertyBlock(block, index);
+                string pigment = automotive ? "_AarisPaintColor" : "_BaseColor";
+                Need(renderer.HasPropertyBlock() && block.HasColor(pigment) &&
+                    SameColor(block.GetColor(pigment), ExpectedSlotPaint(slot, paint)),
+                    "Original indexed paint pigment changed");
+                NeedFinish(shared, block, automotive, finish, motor.VehicleId + "/pristine");
+                foreach (string texture in new[] { "_BaseMap", "_BumpMap", "_MetallicGlossMap", "_EmissionMap" })
+                    if (source.HasProperty(texture)) Need(shared.GetTexture(texture) == source.GetTexture(texture),
+                        "Shared paint replaced an original texture: " + texture);
+                if (expectedReferences != null) Need(shared == expectedReferences[i],
+                    "Paint reuse allocated/replaced an original shared material");
+            }
+            return result;
+        }
+
+        static void VerifyInstancedPaintLifecycle(GameObject root, AarisVehicleWorld world, string id, int colorIndex)
+        {
+            var motor = root.GetComponent<AarisVehicleMotor>();
+            Need(motor != null && motor.Damage01 == 0f, "Expected a pristine production car");
+            var colors = (Color[])typeof(AarisVehicleWorld).GetField("BodyPaintColours", All).GetValue(null);
+            Color paint = colors[colorIndex], nextPaint = colors[(colorIndex + 1) % colors.Length];
+            Vector3 finish = ExpectedCarFinish(id);
+            var entry = new InstancedPaintLifecycle { subject = id };
+            evidence.paintLifecycles.Add(entry);
+            Material[] pristine = VerifyPristinePaint(motor, paint, finish);
+            var originalMaterialJson = new string[pristine.Length];
+            for (int i = 0; i < pristine.Length; i++) originalMaterialJson[i] = EditorJsonUtility.ToJson(pristine[i]);
+            entry.slots = pristine.Length;
+            entry.pristineIndexedOverrides = true;
+            // GT lamps use a cached full-slot array. Toggling a lens must not
+            // put the original unpainted body material back into another slot.
+            foreach (string method in new[] { "SetHeadlampSurface", "SetBrakeLampSurface" })
+                foreach (bool active in new[] { true, false })
+                {
+                    typeof(AarisVehicleMotor).GetMethod(method, All).Invoke(motor, new object[] { active });
+                    VerifyPristinePaint(motor, paint, finish, pristine);
+                }
+            entry.lampsPreservePaint = true;
+            var refresh = (Action)Delegate.CreateDelegate(typeof(Action), motor,
+                typeof(AarisVehicleMotor).GetMethod("RefreshBodyWear", All));
+            using (var allocation = new AarisCombatSoakAllocationScope())
+            {
+                // The first transition itself stays cold; only the native
+                // allocation probe is warmed and positively calibrated.
+                entry.allocationControlsPassed = true;
+                entry.firstDamageByteCounterSupported = allocation.ByteCounterSupported;
+                allocation.Start();
+                motor.RestoreStreamedDamage(.425f); refresh();
+                AarisCombatSoakAllocationScope.Measurement measured = allocation.Stop();
+                entry.firstDamageAllocationEvents = measured.events;
+                entry.firstDamageManagedBytes = allocation.ByteCounterSupported ? measured.bytes : -1;
+                Need(measured.events == 0 && (!allocation.ByteCounterSupported || measured.bytes == 0),
+                    "First damage paint transition allocated managed memory");
+            }
+            var slots = (IList)Read(motor, "bodyPaintSlots");
+            var block = new MaterialPropertyBlock();
+            foreach (float damage in new[] { .17f, .425f, .85f })
+            {
+                motor.RestoreStreamedDamage(damage); refresh();
+                foreach (object slot in slots)
+                {
+                    var renderer = (Renderer)Read(slot, "renderer");
+                    var source = (Material)Read(slot, "material");
+                    int index = (int)Read(slot, "index");
+                    bool automotive = (bool)Read(slot, "automotive");
+                    block.Clear(); renderer.GetPropertyBlock(block, index);
+                    string pigment = automotive ? "_AarisPaintColor" : "_BaseColor";
+                    Color fresh = ExpectedSlotPaint(slot, paint);
+                    float darkness = Mathf.Lerp(1f, (bool)Read(slot, "atlas") ? .73f : .52f, damage / .85f);
+                    Color worn = new Color(fresh.r * darkness, fresh.g * darkness, fresh.b * darkness, fresh.a);
+                    Need(renderer.sharedMaterials[index] == source && block.HasColor(pigment) &&
+                        SameColor(block.GetColor(pigment), worn), "Continuous damaged indexed paint changed");
+                    NeedFinish(source, block, automotive, finish, id + "/damage");
+                }
+            }
+            entry.continuousDamagePreserved = true;
+            // Exercise the actual warmed update delegate, excluding reflection,
+            // assertion formatting and fixture collections from this scope.
+            using (var allocation = new AarisCombatSoakAllocationScope())
+            {
+                entry.repeatedWearByteCounterSupported = allocation.ByteCounterSupported;
+                allocation.Start();
+                for (int i = 0; i < 64; i++)
+                { motor.RestoreStreamedDamage((i & 1) == 0 ? .2f : .6f); refresh(); }
+                AarisCombatSoakAllocationScope.Measurement measured = allocation.Stop();
+                entry.repeatedWearAllocationEvents = measured.events;
+                entry.repeatedWearManagedBytes = allocation.ByteCounterSupported ? measured.bytes : -1;
+                Need(measured.events == 0 && (!allocation.ByteCounterSupported || measured.bytes == 0),
+                    "Warmed damage paint updates allocated managed memory");
+            }
+            var reactivate = typeof(AarisVehicleMotor).GetMethod("ReactivateParkedVehicle", All);
+            Vector3 position = root.transform.position; Quaternion rotation = root.transform.rotation;
+            root.SetActive(false);
+            reactivate.Invoke(motor, new object[] { position, rotation, 0f, paint });
+            VerifyPristinePaint(motor, paint, finish, pristine);
+            entry.samePaintReuseSharesMaterials = true;
+            root.SetActive(false);
+            reactivate.Invoke(motor, new object[] { position, rotation, 0f, nextPaint });
+            Material[] repainted = VerifyPristinePaint(motor, nextPaint, finish, pristine);
+            root.SetActive(false);
+            reactivate.Invoke(motor, new object[] { position, rotation, 0f, nextPaint });
+            VerifyPristinePaint(motor, nextPaint, finish, repainted);
+            root.SetActive(false);
+            reactivate.Invoke(motor, new object[] { position, rotation, 0f, paint });
+            VerifyPristinePaint(motor, paint, finish, pristine);
+            entry.repaintPreservesSourceMaterials = true;
+            for (int i = 0; i < pristine.Length; i++)
+                Need(EditorJsonUtility.ToJson(pristine[i]) == originalMaterialJson[i],
+                    "Paint wear/reuse changed original shared material contents");
+            entry.sourceMaterialContentsUnchanged = true;
+        }
+
         static void CollectProductionFleet()
         {
             object oldEvidence = FixtureRead("evidence");
@@ -555,6 +732,7 @@ namespace Aaris.MapReview.Editor
                         else root = (GameObject)FixtureCall("BuildCar", world, subject);
                         evidence.subjects.Add(new Subject { id = ids[i], actualBodyAsset = (string)Read(subject, "actualBodyAsset"),
                             actualWheelAsset = (string)Read(subject, "actualWheelAsset"), factoryBuilt = (bool)Read(subject, "factoryBuilt"), usedFallback = (bool)Read(subject, "usedFallback") });
+                        if (ids[i] != "Bike") VerifyInstancedPaintLifecycle(root, world, ids[i], colours[i]);
                         Collect(root, ids[i]);
                     }
                     finally
@@ -861,6 +1039,437 @@ namespace Aaris.MapReview.Editor
                 " nativeErrors=" + evidence.nativeErrorCount + " nativeWarnings=" + evidence.nativeWarningCount +
                 " compilerWarnings=" + evidence.compilerWarningCount + " importWarnings=" + evidence.importWarningCount);
             EditorApplication.Exit(exit);
+        }
+    }
+}
+#endif
+
+#if UNITY_EDITOR
+namespace Aaris.MapReview.Editor
+{
+    using Unity.Profiling;
+    using UnityEngine.LowLevel;
+    using UnityEngine.PlayerLoop;
+    using UnityEngine.SceneManagement;
+    using UnityEngine.Rendering.Universal;
+
+    // Same production fleet and camera across each A/B. Native frame counters
+    // and render-target pixels are required; headless zeros cannot pass.
+    [InitializeOnLoad]
+    public static class AarisVehiclePaletteBatchingQA
+    {
+        const string Key = "AarisVehiclePaletteBatchingQA";
+        const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+        const int CarCount = 10, SampleCount = 30;
+        static readonly string Folder = Path.Combine(Path.GetTempPath(), "aaris-vehicle-palette-batching-qa");
+        static readonly string[] Ids = { "Hatchback", "SUV", "GT", "Utility" };
+        static readonly string[] Cases = { "hidden_control", "mixed_mpb", "mixed_palette", "same_mpb", "same_palette" };
+        static readonly Type Fixture = typeof(AarisVehicleFleetVisualQA);
+        static readonly GameObject[] Cars = new GameObject[CarCount];
+        static readonly AarisVehicleMotor[] Motors = new AarisVehicleMotor[CarCount];
+        static readonly MaterialPropertyBlock[][] OriginalPaintBlocks = new MaterialPropertyBlock[CarCount][];
+        static readonly Vector3[][] OriginalFinishes = new Vector3[CarCount][];
+        static readonly List<PaletteVariant> CandidateMaterials = new List<PaletteVariant>(64);
+        static readonly long[] Draws = new long[SampleCount], Passes = new long[SampleCount];
+        static AarisVehicleWorld world;
+        static GameObject floor, lightRoot;
+        static Material floorMaterial;
+        static Camera camera;
+        static RenderTexture target;
+        static UniversalRenderer renderer;
+        static DepthPrimingMode originalDepth;
+        static SimulationMode originalPhysics;
+        static bool originalBatcher, originalAsync, setupStarted, fixtureBound, loopInstalled, caseComplete;
+        static ProfilerRecorder drawCounter, passCounter;
+        static Color32[] controlPixels;
+        static int phase, built, currentCase, nextFrame, lastFrame = -1, samples;
+        static int submittedFrame = -1, submittedCase = -1, cameraFrame = -1, mainCameraRenders, foreignCameraRenders;
+        static int readFrame = -1, warmFrames;
+        static object oldFixtureEvidence, oldFixtureFloor;
+        static Vector3 oldFixtureOrigin;
+        static string pendingFailure;
+        static Report report;
+        struct PublishedPaletteFrame { }
+        struct RenderPaletteFrame { }
+        sealed class PaletteVariant
+        {
+            internal Material source, material;
+            internal Color pigment;
+            internal Vector3 finish;
+        }
+        [Serializable] sealed class Result
+        {
+            public string name, screenshot;
+            public int samples, changedPixels, nonUniformPixels, firstNativeFrame, lastNativeFrame, nativeCameraRenders;
+            public long drawMedian, drawMin, drawMax, setPassMedian, setPassMin, setPassMax;
+        }
+        [Serializable] sealed class Report
+        {
+            public string result = "RUNNING", reason, unity, graphicsApi, gpu;
+            public string scope = "Actual native Editor Play Mode draw/SetPass counter A/B for ten stationary production cars. Four models, fixed camera and geometry; mixed colors and repeated same-color meshes. This is not Adreno610 frame time, Android batching or handset evidence.";
+            public string capturePath = "One synchronous URP SingleCameraRequest per accepted native frame from the disabled measurement camera. The same render target supplies the pixel control; counters are consumed at the next EarlyUpdate after that frame publishes. Other camera renders and stale samples are rejected.";
+            public string productionPath = "original_indexed_instanced_mpb";
+            public string candidateScope = "The palette legs use QA-owned temporary material variants only. They copy the rejected shared-palette pigment/finish binding for comparison, without installing a production palette, changing source assets or weakening original instanced paint lifecycle checks.";
+            public bool srpBatcher, mixedNoDrawRegression, sameNoDrawRegression;
+            public string recommendation;
+            public Result[] cases = new Result[5];
+        }
+
+        static AarisVehiclePaletteBatchingQA() { EditorApplication.update += Tick; }
+        static object Read(object instance, string field) => instance.GetType().GetField(field, Flags).GetValue(instance);
+        static void Write(object instance, string field, object value) => instance.GetType().GetField(field, Flags).SetValue(instance, value);
+        static object CallFixture(string method, params object[] args) => Fixture.GetMethod(method, Flags).Invoke(null, args);
+        static void Need(bool okay, string message) { if (!okay) throw new InvalidOperationException(message); }
+
+        public static void Run()
+        {
+            Need(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isCompiling,
+                "IDLE_BATCH_EDITOR_REQUIRED");
+            Need(SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null, "NATIVE_GRAPHICS_REQUIRED");
+            for (int i = 0; i < SceneManager.sceneCount; i++) Need(!SceneManager.GetSceneAt(i).isDirty, "UNSAVED_SCENE_MUST_BE_PRESERVED");
+            Directory.CreateDirectory(Folder);
+            SessionState.SetBool(Key, true); SessionState.SetBool(Key + "Finish", false);
+            SessionState.SetFloat(Key + "Deadline", (float)EditorApplication.timeSinceStartup + 240f);
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            EditorApplication.isPlaying = true;
+        }
+
+        static void Setup()
+        {
+            report = new Report { unity = Application.unityVersion, graphicsApi = SystemInfo.graphicsDeviceType.ToString(), gpu = SystemInfo.graphicsDeviceName };
+            Need(GraphicsSettings.currentRenderPipeline != null, "ACTUAL_URP_REQUIRED");
+            originalPhysics = Physics.simulationMode;
+            originalBatcher = GraphicsSettings.useScriptableRenderPipelineBatching;
+            originalAsync = ShaderUtil.allowAsyncCompilation; setupStarted = true;
+            Physics.simulationMode = SimulationMode.Script;
+            GraphicsSettings.useScriptableRenderPipelineBatching = true; report.srpBatcher = true;
+            ShaderUtil.allowAsyncCompilation = false;
+            RenderSettings.skybox = null; RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(.5f, .5f, .5f); RenderSettings.fog = false;
+            lightRoot = new GameObject("Palette A/B fixed daylight");
+            var light = lightRoot.AddComponent<Light>(); light.type = LightType.Directional;
+            light.intensity = 1.2f; light.shadows = LightShadows.Soft;
+            light.transform.rotation = Quaternion.Euler(48f, -30f, 0f); RenderSettings.sun = light;
+            floor = GameObject.CreatePrimitive(PrimitiveType.Plane); floor.name = "Palette A/B fixed road";
+            floor.transform.localScale = Vector3.one * 8f;
+            floorMaterial = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            floorMaterial.SetColor("_BaseColor", new Color(.25f, .28f, .25f));
+            floor.GetComponent<Renderer>().sharedMaterial = floorMaterial;
+            oldFixtureEvidence = Fixture.GetField("evidence", Flags).GetValue(null);
+            oldFixtureFloor = Fixture.GetField("floor", Flags).GetValue(null);
+            oldFixtureOrigin = (Vector3)Fixture.GetField("stageOrigin", Flags).GetValue(null);
+            fixtureBound = true;
+            Fixture.GetField("evidence", Flags).SetValue(null, Activator.CreateInstance(Fixture.GetNestedType("Evidence", Flags), true));
+            Fixture.GetField("floor", Flags).SetValue(null, floor);
+            Fixture.GetField("stageOrigin", Flags).SetValue(null, Vector3.zero);
+            world = new GameObject("Palette A/B production factory").AddComponent<AarisVehicleWorld>(); world.enabled = false;
+            Need((bool)typeof(AarisVehicleWorld).GetMethod("Setup", Flags, null, Type.EmptyTypes, null).Invoke(world, null), "PRODUCTION_FACTORY_SETUP_FAILED");
+            camera = new GameObject("Palette A/B fixed camera").AddComponent<Camera>();
+            camera.enabled = false; camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(.36f, .43f, .51f); camera.allowHDR = false; camera.allowMSAA = false;
+            camera.nearClipPlane = .1f; camera.farClipPlane = 110f; camera.fieldOfView = 48f; camera.aspect = 16f / 9f;
+            camera.transform.position = new Vector3(27f, 27f, -26f); camera.transform.LookAt(new Vector3(0f, 0f, 19f));
+            target = new RenderTexture(960, 540, 24, RenderTextureFormat.ARGB32); target.Create(); camera.targetTexture = target;
+            var additional = camera.GetUniversalAdditionalCameraData();
+            additional.renderPostProcessing = false; additional.antialiasing = AntialiasingMode.None;
+            additional.requiresDepthTexture = false; additional.requiresColorTexture = false;
+            drawCounter = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count", 1);
+            passCounter = ProfilerRecorder.StartNew(ProfilerCategory.Render, "SetPass Calls Count", 1);
+            Need(drawCounter.Valid && passCounter.Valid && drawCounter.UnitType == ProfilerMarkerDataUnit.Count &&
+                passCounter.UnitType == ProfilerMarkerDataUnit.Count, "NATIVE_DRAW_COUNTERS_UNAVAILABLE");
+            PlayerLoopSystem loop = PlayerLoop.GetCurrentPlayerLoop();
+            Need(EditLoop(ref loop, true) == 2, "NATIVE_PALETTE_RENDER_AND_PUBLISHED_FRAME_HOOKS_REQUIRED");
+            PlayerLoop.SetPlayerLoop(loop); loopInstalled = true;
+            RenderPipelineManager.endCameraRendering += RecordCamera;
+        }
+
+        static int EditLoop(ref PlayerLoopSystem group, bool install)
+        {
+            PlayerLoopSystem[] old = group.subSystemList;
+            if (old == null) return 0;
+            bool read = group.type == typeof(EarlyUpdate), render = group.type == typeof(PostLateUpdate);
+            if (read || render)
+            {
+                var next = new List<PlayerLoopSystem>(old.Length + 1);
+                if (install) next.Add(new PlayerLoopSystem {
+                    type = read ? typeof(PublishedPaletteFrame) : typeof(RenderPaletteFrame),
+                    updateDelegate = read ? (PlayerLoopSystem.UpdateFunction)ReadPublishedFrame : RenderNativeFrame });
+                for (int i = 0; i < old.Length; i++)
+                    if (old[i].type != typeof(PublishedPaletteFrame) && old[i].type != typeof(RenderPaletteFrame)) next.Add(old[i]);
+                group.subSystemList = next.ToArray();
+                return 1;
+            }
+            int found = 0;
+            for (int i = 0; i < old.Length; i++) found += EditLoop(ref old[i], install);
+            return found;
+        }
+
+        static void RecordCamera(ScriptableRenderContext context, Camera rendered)
+        {
+            if (!loopInstalled || phase != 2) return;
+            if (cameraFrame != Time.frameCount)
+            { cameraFrame = Time.frameCount; mainCameraRenders = foreignCameraRenders = 0; }
+            if (rendered == camera) mainCameraRenders++; else foreignCameraRenders++;
+        }
+
+        static void PrepareCaptureRenderer()
+        {
+            // Loading authored resources can replace the active renderer after
+            // Setup. Match the proven fleet capture path on each actual request.
+            var active = camera.GetUniversalAdditionalCameraData().scriptableRenderer as UniversalRenderer;
+            Need(active != null, "ACTUAL_UNIVERSAL_RENDERER_REQUIRED");
+            if (!ReferenceEquals(active, renderer))
+            {
+                if (renderer != null) renderer.depthPrimingMode = originalDepth;
+                renderer = active; originalDepth = active.depthPrimingMode;
+            }
+            active.depthPrimingMode = DepthPrimingMode.Disabled;
+        }
+
+        static void RenderNativeFrame()
+        {
+            if (!loopInstalled || phase != 2 || caseComplete || !string.IsNullOrEmpty(pendingFailure) ||
+                Time.frameCount < nextFrame || submittedFrame == Time.frameCount) return;
+            try
+            {
+                if (ShaderUtil.anythingCompiling) { warmFrames = 0; return; }
+                Need(camera != null && !camera.enabled && camera.targetTexture == target && target.IsCreated(),
+                    "FIXED_DISABLED_CAMERA_AND_RENDER_TARGET_REQUIRED");
+                PrepareCaptureRenderer();
+                var request = new UniversalRenderPipeline.SingleCameraRequest { destination = target };
+                Need(RenderPipeline.SupportsRenderRequest(camera, request), "URP_SINGLE_CAMERA_REQUEST_REQUIRED");
+                submittedFrame = Time.frameCount; submittedCase = currentCase;
+                RenderPipeline.SubmitRenderRequest(camera, request);
+                Need(cameraFrame == submittedFrame && mainCameraRenders == 1 && foreignCameraRenders == 0,
+                    "EXACT_SUBMITTED_CAMERA_COMPLETION_REQUIRED");
+            }
+            catch (Exception error) { pendingFailure = error.GetBaseException().ToString(); }
+        }
+
+        static void ReadPublishedFrame()
+        {
+            if (!loopInstalled || phase != 2 || caseComplete || !string.IsNullOrEmpty(pendingFailure)) return;
+            int completed = Time.frameCount - 1;
+            if (readFrame == completed) return;
+            readFrame = completed;
+            if (submittedFrame != completed || submittedCase != currentCase || cameraFrame != completed) return;
+            try
+            {
+                Need(mainCameraRenders == 1 && foreignCameraRenders == 0, "ISOLATED_NATIVE_CAMERA_FRAME_REQUIRED");
+                Need(drawCounter.Valid && passCounter.Valid && drawCounter.IsRunning && passCounter.IsRunning &&
+                    drawCounter.Count > 0 && passCounter.Count > 0 && drawCounter.LastValue > 0 && passCounter.LastValue > 0,
+                    "NONZERO_PUBLISHED_NATIVE_DRAW_AND_SETPASS_COUNTERS_REQUIRED");
+                if (ShaderUtil.anythingCompiling) { warmFrames = 0; return; }
+                if (++warmFrames <= 20) return;
+                Result result = report.cases[currentCase];
+                if (samples == 0) result.firstNativeFrame = completed;
+                result.lastNativeFrame = completed; result.nativeCameraRenders += mainCameraRenders;
+                Draws[samples] = drawCounter.LastValue; Passes[samples] = passCounter.LastValue;
+                caseComplete = ++samples == SampleCount;
+            }
+            catch (Exception error) { pendingFailure = error.GetBaseException().ToString(); }
+        }
+
+        static void BuildNext()
+        {
+            string id = Ids[built % Ids.Length]; int color = built % 8;
+            object subject = Activator.CreateInstance(Fixture.GetNestedType("Subject", Flags), true);
+            Write(subject, "id", id); Write(subject, "paintVariant", color);
+            Write(subject, "pointId", CallFixture("PaintPoint", id, color));
+            GameObject root = (GameObject)CallFixture("BuildCar", world, subject);
+            Need((bool)Read(subject, "factoryBuilt") && !(bool)Read(subject, "usedFallback"), "ACTUAL_PRODUCTION_CAR_REQUIRED");
+            var motor = root.GetComponent<AarisVehicleMotor>(); motor.enabled = false;
+            CaptureOriginalPaint(motor, built);
+            foreach (var body in root.GetComponentsInChildren<Rigidbody>()) { body.linearVelocity = Vector3.zero; body.angularVelocity = Vector3.zero; body.isKinematic = true; }
+            foreach (var wheel in root.GetComponentsInChildren<WheelCollider>()) wheel.enabled = false;
+            root.transform.position += new Vector3((built % 3 - 1) * 8f, 0f, 8f + built / 3 * 8f);
+            Cars[built] = root; Motors[built] = motor; built++;
+            Physics.SyncTransforms();
+        }
+
+        static void CaptureOriginalPaint(AarisVehicleMotor motor, int car)
+        {
+            var slots = (IList)Read(motor, "bodyPaintSlots");
+            Need(slots.Count > 0, "ACTUAL_PRODUCTION_PAINT_REQUIRED");
+            var blocks = new MaterialPropertyBlock[slots.Count];
+            var finishes = new Vector3[slots.Count];
+            for (int i = 0; i < slots.Count; i++)
+            {
+                object slot = slots[i]; var owner = (Renderer)Read(slot, "renderer");
+                var source = (Material)Read(slot, "material"); int index = (int)Read(slot, "index");
+                var block = new MaterialPropertyBlock(); owner.GetPropertyBlock(block, index);
+                Need((bool)Read(slot, "automotive") && source.enableInstancing && owner.sharedMaterials[index] == source &&
+                    block.HasColor("_AarisPaintColor") && block.HasProperty("_AarisPaintMetallic") &&
+                    block.HasProperty("_AarisPaintSmoothness") && block.HasProperty("_ClearCoatMask"),
+                    "ORIGINAL_SHARED_SOURCE_AND_FOUR_INDEXED_INSTANCE_OVERRIDES_REQUIRED");
+                blocks[i] = block;
+                finishes[i] = new Vector3(block.GetFloat("_AarisPaintMetallic"), block.GetFloat("_AarisPaintSmoothness"),
+                    block.GetFloat("_ClearCoatMask"));
+            }
+            OriginalPaintBlocks[car] = blocks; OriginalFinishes[car] = finishes;
+        }
+
+        static Material CandidatePaint(Material source, Color pigment, Vector3 finish)
+        {
+            // Exact material properties of the rejected proposal, owned only by
+            // this Editor fixture. All lookup/allocation precedes warm frames.
+            foreach (PaletteVariant item in CandidateMaterials)
+                if (ReferenceEquals(item.source, source) && item.pigment.Equals(pigment) && item.finish.Equals(finish))
+                    return item.material;
+            var material = new Material(source) { name = "Aaris Shared Vehicle Paint " + source.name };
+            material.SetColor("_AarisPaintColor", pigment);
+            material.SetFloat("_AarisPaintMetallic", finish.x);
+            material.SetFloat("_AarisPaintSmoothness", finish.y);
+            material.SetFloat("_ClearCoatMask", finish.z);
+            CandidateMaterials.Add(new PaletteVariant { source = source, material = material, pigment = pigment, finish = finish });
+            return material;
+        }
+
+        static void BindPaint(int car, bool palette, bool sameColor)
+        {
+            var motor = Motors[car]; var slots = (IList)Read(motor, "bodyPaintSlots");
+            Need(slots.Count > 0, "ACTUAL_PAINT_SLOTS_REQUIRED");
+            var colors = (Color[])typeof(AarisVehicleWorld).GetField("BodyPaintColours", Flags).GetValue(null);
+            Color paint = colors[sameColor ? 0 : car % 8];
+            var cachedRenderer = Read(motor, "authoredHeadlampRenderer") as Renderer;
+            var cachedMaterials = Read(motor, "authoredHeadlampMaterials") as Material[];
+            for (int i = 0; i < slots.Count; i++)
+            {
+                object slot = slots[i]; var owner = (Renderer)Read(slot, "renderer");
+                var source = (Material)Read(slot, "material"); int index = (int)Read(slot, "index");
+                bool automotive = (bool)Read(slot, "automotive");
+                Need(automotive && source.enableInstancing, "VERIFIED_INSTANCED_AUTOMOTIVE_SOURCE_REQUIRED");
+                Color fresh = (Color)typeof(AarisVehicleWorld).GetMethod("SelectPaintTint", Flags).Invoke(null,
+                    new object[] { source, paint, Read(slot, "atlas"), Read(slot, "civilian") });
+                Write(slot, "fresh", fresh); slots[i] = slot;
+                Material material = palette ? CandidatePaint(source, fresh, OriginalFinishes[car][i]) : source;
+                Material[] layout = owner.sharedMaterials; layout[index] = material; owner.sharedMaterials = layout;
+                if (owner == cachedRenderer && cachedMaterials != null) cachedMaterials[index] = material;
+                // Restore the exact production block captured before any A/B
+                // override. Only pigment changes between mixed/same-color legs.
+                MaterialPropertyBlock block = OriginalPaintBlocks[car][i];
+                block.SetColor("_AarisPaintColor", fresh);
+                owner.SetPropertyBlock(palette ? null : block, index);
+            }
+            foreach (object slot in slots)
+                Need(((Renderer)Read(slot, "renderer")).HasPropertyBlock() != palette, "A_B_BINDING_CONTROL_FAILED");
+        }
+
+        static void BeginCase()
+        {
+            bool hidden = currentCase == 0, palette = currentCase == 2 || currentCase == 4, same = currentCase >= 3;
+            for (int i = 0; i < CarCount; i++)
+            {
+                if (!hidden) BindPaint(i, palette, same);
+                Cars[i].SetActive(!hidden);
+            }
+            report.cases[currentCase] = new Result { name = Cases[currentCase] };
+            samples = warmFrames = 0; caseComplete = false; nextFrame = Time.frameCount + 1;
+        }
+
+        static void FinishCase()
+        {
+            Result result = report.cases[currentCase]; result.samples = samples;
+            Array.Sort(Draws); Array.Sort(Passes);
+            result.drawMin = Draws[0]; result.drawMedian = Draws[SampleCount / 2]; result.drawMax = Draws[SampleCount - 1];
+            result.setPassMin = Passes[0]; result.setPassMedian = Passes[SampleCount / 2]; result.setPassMax = Passes[SampleCount - 1];
+            RenderTexture previous = RenderTexture.active; var image = new Texture2D(target.width, target.height, TextureFormat.RGB24, false);
+            try
+            {
+                RenderTexture.active = target; image.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0); image.Apply();
+                Color32[] pixels = image.GetPixels32();
+                for (int i = 1; i < pixels.Length; i++)
+                    if (Math.Abs(pixels[i].r - pixels[0].r) + Math.Abs(pixels[i].g - pixels[0].g) + Math.Abs(pixels[i].b - pixels[0].b) > 12)
+                        result.nonUniformPixels++;
+                if (currentCase == 0) controlPixels = pixels;
+                else for (int i = 0; i < pixels.Length; i++)
+                    if (Math.Abs(pixels[i].r - controlPixels[i].r) + Math.Abs(pixels[i].g - controlPixels[i].g) + Math.Abs(pixels[i].b - controlPixels[i].b) > 12)
+                        result.changedPixels++;
+                result.screenshot = Path.Combine(Folder, result.name + ".png"); File.WriteAllBytes(result.screenshot, image.EncodeToPNG());
+            }
+            finally { RenderTexture.active = previous; Object.Destroy(image); }
+            Need(result.nonUniformPixels > 500, "NATIVE_FRAME_MUST_CONTAIN_VISIBLE_GEOMETRY_BEYOND_CAMERA_CLEAR");
+            if (currentCase > 0) Need(result.changedPixels > 500 && result.drawMedian > report.cases[0].drawMedian,
+                "VISIBLE_CAR_RENDER_POSITIVE_CONTROL_FAILED");
+            File.WriteAllText(Path.Combine(Folder, "result.json"), JsonUtility.ToJson(report, true));
+            currentCase++;
+            if (currentCase < Cases.Length) { BeginCase(); return; }
+            report.mixedNoDrawRegression = report.cases[2].drawMedian <= report.cases[1].drawMedian;
+            report.sameNoDrawRegression = report.cases[4].drawMedian <= report.cases[3].drawMedian;
+            report.recommendation = report.mixedNoDrawRegression && report.sameNoDrawRegression
+                ? "No draw-count regression observed; Android CPU/GPU device comparison still required."
+                : "Keep the original instanced MPB path; the shared palette increases native draw calls in a controlled case.";
+            Finish(true, "NATIVE_A_B_MEASUREMENT_COMPLETE");
+        }
+
+        static void Tick()
+        {
+            if (!SessionState.GetBool(Key, false)) return;
+            if (SessionState.GetBool(Key + "Finish", false))
+            {
+                if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+                SessionState.SetBool(Key, false); EditorApplication.Exit(SessionState.GetInt(Key + "Exit", 1)); return;
+            }
+            if (EditorApplication.timeSinceStartup > SessionState.GetFloat(Key + "Deadline", 0)) { Finish(false, "TIMEOUT"); return; }
+            if (!EditorApplication.isPlaying || Time.frameCount < 3 || lastFrame == Time.frameCount) return;
+            lastFrame = Time.frameCount;
+            try
+            {
+                if (phase == 0) { Setup(); phase = 1; return; }
+                if (phase == 1)
+                {
+                    if (built < CarCount) { BuildNext(); return; }
+                    BeginCase(); phase = 2; return;
+                }
+                if (!string.IsNullOrEmpty(pendingFailure)) throw new InvalidOperationException(pendingFailure);
+                if (caseComplete) FinishCase();
+            }
+            catch (Exception error) { Finish(false, error.GetBaseException().ToString()); }
+        }
+
+        static void Finish(bool passed, string reason)
+        {
+            if (SessionState.GetBool(Key + "Finish", false)) return;
+            if (loopInstalled)
+            {
+                loopInstalled = false;
+                RenderPipelineManager.endCameraRendering -= RecordCamera;
+                try
+                {
+                    PlayerLoopSystem loop = PlayerLoop.GetCurrentPlayerLoop(); EditLoop(ref loop, false); PlayerLoop.SetPlayerLoop(loop);
+                }
+                catch (Exception error)
+                {
+                    // Disabled delegates become no-ops even if Unity rejects a
+                    // loop reset. Continue restoring every other owned value.
+                    passed = false; reason = "PLAYER_LOOP_CLEANUP_FAILED: " + error.GetBaseException();
+                }
+            }
+            if (camera != null) camera.enabled = false;
+            if (drawCounter.Valid) drawCounter.Dispose(); if (passCounter.Valid) passCounter.Dispose();
+            if (renderer != null) renderer.depthPrimingMode = originalDepth;
+            if (setupStarted)
+            {
+                Physics.simulationMode = originalPhysics;
+                GraphicsSettings.useScriptableRenderPipelineBatching = originalBatcher;
+                ShaderUtil.allowAsyncCompilation = originalAsync;
+            }
+            if (fixtureBound)
+            {
+                Fixture.GetField("evidence", Flags).SetValue(null, oldFixtureEvidence);
+                Fixture.GetField("floor", Flags).SetValue(null, oldFixtureFloor);
+                Fixture.GetField("stageOrigin", Flags).SetValue(null, oldFixtureOrigin);
+            }
+            if (target != null) { if (camera != null) camera.targetTexture = null; target.Release(); Object.Destroy(target); }
+            if (floorMaterial != null) Object.Destroy(floorMaterial);
+            foreach (PaletteVariant item in CandidateMaterials) if (item.material != null) Object.Destroy(item.material);
+            CandidateMaterials.Clear();
+            for (int i = 0; i < CarCount; i++) { OriginalPaintBlocks[i] = null; OriginalFinishes[i] = null; }
+            if (report == null) report = new Report { unity = Application.unityVersion };
+            report.result = passed ? "PASS_MEASUREMENT" : "FAIL"; report.reason = reason;
+            Directory.CreateDirectory(Folder); File.WriteAllText(Path.Combine(Folder, "result.json"), JsonUtility.ToJson(report, true));
+            SessionState.SetInt(Key + "Exit", passed ? 0 : 1); SessionState.SetBool(Key + "Finish", true);
+            EditorApplication.isPlaying = false;
         }
     }
 }

@@ -24,12 +24,17 @@ namespace Aaris.MapReview
         private static readonly Dictionary<int, HashSet<string>> stagedScenes =
             new Dictionary<int, HashSet<string>>();
         private ChunkVisuals registeredChunk;
+        private string registeredVisualName;
 
         private sealed class ChunkVisuals
         {
             internal readonly string Path;
             internal readonly List<AarisChunkFallbackVisibility> Members =
                 new List<AarisChunkFallbackVisibility>();
+            // Each staged root changes only its corresponding fallback(s).
+            // Scanning every member per root made a full handoff quadratic.
+            internal readonly Dictionary<string, List<AarisChunkFallbackVisibility>> StagedMembers =
+                new Dictionary<string, List<AarisChunkFallbackVisibility>>(StringComparer.Ordinal);
             internal readonly List<int> LoadedHandles = new List<int>(1);
 
             internal ChunkVisuals(string path) { Path = path; }
@@ -72,6 +77,19 @@ namespace Aaris.MapReview
                 }
             }
             registeredChunk.Members.Add(this);
+            // Bind to the authored key for this enabled lifetime. A serialized
+            // name edit must not strand this member in its previous index.
+            registeredVisualName = stagedVisualName;
+            if (!string.IsNullOrEmpty(registeredVisualName))
+            {
+                if (!registeredChunk.StagedMembers.TryGetValue(registeredVisualName,
+                    out List<AarisChunkFallbackVisibility> namedMembers))
+                {
+                    namedMembers = new List<AarisChunkFallbackVisibility>(1);
+                    registeredChunk.StagedMembers.Add(registeredVisualName, namedMembers);
+                }
+                namedMembers.Add(this);
+            }
             RefreshSilhouette(registeredChunk);
         }
 
@@ -80,6 +98,14 @@ namespace Aaris.MapReview
             if (registeredChunk != null)
             {
                 registeredChunk.Members.Remove(this);
+                if (!string.IsNullOrEmpty(registeredVisualName) &&
+                    registeredChunk.StagedMembers.TryGetValue(registeredVisualName,
+                        out List<AarisChunkFallbackVisibility> namedMembers))
+                {
+                    namedMembers.Remove(this);
+                    if (namedMembers.Count == 0)
+                        registeredChunk.StagedMembers.Remove(registeredVisualName);
+                }
                 if (registeredChunk.Members.Count == 0)
                 {
                     foreach (int handle in registeredChunk.LoadedHandles)
@@ -92,6 +118,7 @@ namespace Aaris.MapReview
                     }
                 }
                 registeredChunk = null;
+                registeredVisualName = null;
             }
             // A disabled manager releases its part of the distant skyline.
             ShowSilhouette(true);
@@ -136,9 +163,14 @@ namespace Aaris.MapReview
             if (!stagedScenes.TryGetValue(handle, out HashSet<string> visuals)) return;
             if (ready ? !visuals.Add(name) : !visuals.Remove(name)) return;
             if (!loadedScenes.TryGetValue(handle, out ChunkVisuals chunk)) return;
-            foreach (AarisChunkFallbackVisibility member in chunk.Members)
-                if (string.Equals(member.stagedVisualName, name, StringComparison.Ordinal))
-                    member.RefreshSilhouette(chunk);
+            if (string.IsNullOrEmpty(name) ||
+                !chunk.StagedMembers.TryGetValue(name,
+                    out List<AarisChunkFallbackVisibility> namedMembers)) return;
+            for (int i = 0; i < namedMembers.Count; i++)
+            {
+                AarisChunkFallbackVisibility member = namedMembers[i];
+                if (member != null) member.RefreshSilhouette(chunk);
+            }
         }
 
         internal static void UnregisterStagedScene(int handle)
@@ -159,7 +191,7 @@ namespace Aaris.MapReview
         {
             foreach (int handle in chunk.LoadedHandles)
                 if (!stagedScenes.TryGetValue(handle, out HashSet<string> ready) ||
-                    (!string.IsNullOrEmpty(stagedVisualName) && ready.Contains(stagedVisualName)))
+                    (!string.IsNullOrEmpty(registeredVisualName) && ready.Contains(registeredVisualName)))
                 {
                     ShowSilhouette(false);
                     return;
