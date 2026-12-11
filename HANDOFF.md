@@ -1,5 +1,11 @@
 # Unity-Game-Aris handoff
 
+## Lobby, natural rival motion and streaming follow-up — 11 December 2026
+
+The same Cloudflare-controlled checkout remains on `fix/mobile-encounters-combat-20261211`, based on `7f97857293be0e5fbd36e49c3d18bed3a327d270`. Existing local source changes were preserved before this work. No worktree or APK build was made. A real wardrobe lobby, held-flight presentation handoff, staged Android effect-pool preparation, visible detailed-rig per-frame movement and a CPU-only streaming-budget observation path are under validation. The earlier draft PRs #185 and #186 remain separate work and were not merged by this checkpoint.
+
+Actual Unity 6000.3.26f1 photos exposed a crouch defect that the earlier numerical gate missed: both boots floated roughly 0.60 m above support. Disabling conflicting native Humanoid foot stabilization while preserving the production support solver restored the measured crouch ankles to support across 100 completed frames. Remaining slow-strafe support and boot-surface fitting checks still fail and are being corrected; this is not final acceptance. The new native counter control passed positive, unavailable, pause/resume and disposal cases. All 64 workflow-derived source command entries have now passed across the targeted reruns; native Android script and shader gates, real lobby/flight photographs, natural full-map encounter observations and vehicle batching comparisons remain in progress. No handset FPS, zero-stutter or whole-frame zero-GC claim is established.
+
 ## Android frame pacing audit — 11 December 2026
 
 The verified source patch is `3721cae166e9bb50cb90c7a2f5db2c551185b5d7` on [draft PR #186](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/186). The [Hindi audit](https://github.com/sundamunda299-rok/Unity-Game-Aris/blob/2d3f6aece3930020dde663d3117f4552c5c240a5/Docs/ANDROID_FRAME_PACING_AUDIT_20261211_HI.md) records five headless Play Mode routes per revision, two restarts per run, two genuine scene camera images, 1,278 Python tests per revision, release and development Android C# compilation, and 108 passing GLES3x and 108 passing Vulkan programs. All seven applicable CI workflows passed on the report head `2d3f6aece3930020dde663d3117f4552c5c240a5`.
