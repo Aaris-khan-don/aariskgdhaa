@@ -156,3 +156,9 @@ Continue project work from the verified revision above. Preserve the completed a
 ## Recording later work
 
 At each task checkpoint, commit the current task, completed work, applicable Git revision and next action to this file on the state branch. Keep credentials, uncommitted private work and raw session output in their authorized private storage.
+
+## Adreno 610 performance audit, 2026-12-11
+
+Baseline source is `7f97857293be0e5fbd36e49c3d18bed3a327d270`. The selected Codespace completed a Cloudflare terminal command. An isolated source export verified 2,020 LFS assets by SHA-256. Unity `6000.3.26f1` completed the baseline combat soak and the headless tactical acceptance run.
+
+Candidate branch `fix/adreno610-render-and-physics-budget` starts at `e7c79a7c83f896348ef9e347aa025e8c8511f6a4`. It adds a reversible Adreno 610 render policy and separates urgent vehicle support from scheduled cover sweeps. Candidate Unity validation and rendered comparison are in progress. The original project checkout is reserved for the final verified synchronization.
