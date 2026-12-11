@@ -370,7 +370,14 @@ namespace Aaris.MapReview
             if (!AarisVehicleMotor.CollectPhysicsResidencyBounds(vehiclePhysicsPins))
                 return;
             VehicleSupportRefreshCount++;
-            RefreshWithVehicleBounds(false);
+            // A moving wheel needs its next floor before simulation. Adding
+            // that support only touches the cells crossed by its swept bounds.
+            // The next world refresh reconciles old vehicle pins alongside
+            // player and architectural cover using the usual retention margin.
+            if (vehiclePhysicsPins.Count == 0 || Time.unscaledTime >= nextCheck)
+                RefreshWithVehicleBounds(false);
+            else
+                IncludeVehicleSupport(active);
         }
 
         private bool IsVehicleSupportPinned(int index)
@@ -382,7 +389,7 @@ namespace Aaris.MapReview
             return false;
         }
 
-        private void IncludeVehicleSupport()
+        private void IncludeVehicleSupport(List<int> destination)
         {
             VehiclePinnedColliderCount = 0;
             for (int p = 0; p < vehiclePhysicsPins.Count; p++)
@@ -401,7 +408,7 @@ namespace Aaris.MapReview
                     // can take this bounded fallback. Normal car footprints
                     // visit one to four existing grid cells.
                     for (int i = 0; i < obstacles.Length; i++)
-                        IncludeVehicleSupportCollider(i, pin);
+                        IncludeVehicleSupportCollider(i, pin, destination);
                     continue;
                 }
                 for (long x = firstX; x <= lastX; x++)
@@ -410,14 +417,15 @@ namespace Aaris.MapReview
                         if (!cells.TryGetValue(Key((int)x, (int)z),
                             out List<int> entries)) continue;
                         foreach (int i in entries)
-                            IncludeVehicleSupportCollider(i, pin);
+                            IncludeVehicleSupportCollider(i, pin, destination);
                     }
                 foreach (int i in oversizedIndices)
-                    IncludeVehicleSupportCollider(i, pin);
+                    IncludeVehicleSupportCollider(i, pin, destination);
             }
         }
 
-        private void IncludeVehicleSupportCollider(int i, Bounds pin)
+        private void IncludeVehicleSupportCollider(int i, Bounds pin,
+            List<int> destination)
         {
             // A collider rejected by the player's radius may already have
             // visited==query. Use wanted for deduplication, so the car can
@@ -436,7 +444,7 @@ namespace Aaris.MapReview
                 collider.enabled = true;
                 disabledByStreaming[i] = false;
             }
-            nextActive.Add(i);
+            destination.Add(i);
             VehiclePinnedColliderCount++;
         }
         // Explicit teleport and startup calls still synchronize immediately.
@@ -541,7 +549,7 @@ namespace Aaris.MapReview
                 nextActive.Add(i);
             }
             IncludeArchitecturalSupport();
-            IncludeVehicleSupport();
+            IncludeVehicleSupport(nextActive);
             bool androidMovementRefresh = !forcePhysicsSync &&
                 Application.platform == RuntimePlatform.Android;
             foreach (int i in active)

@@ -114,6 +114,7 @@ namespace Aaris.MapReview
         private int physicsStepsBeforeRender, peakFixedStepsInWindow, fixedStepsInWindow;
         // Begin at native sharpness and adapt only after sustained FPS misses.
         private UniversalRenderPipelineAsset androidPipeline;
+        private AarisAdreno610RenderSettings adreno610RenderSettings;
         private float originalRenderScale = 1f;
         private float lastAppliedRenderScale = 1f;
         private int originalMsaaSamples, appliedMsaaSamples;
@@ -411,6 +412,7 @@ namespace Aaris.MapReview
             if (memoryMB <= 0) return;
             androidPipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
             if (androidPipeline == null) return;
+            bool adreno610 = IsAdreno610(SystemInfo.graphicsDeviceName ?? "");
             originalRenderScale = androidPipeline.renderScale;
             lastAppliedRenderScale = originalRenderScale;
             lastTargetFps = Application.targetFrameRate;
@@ -427,9 +429,11 @@ namespace Aaris.MapReview
             // Only budget phones need extra foliage/shadow restrictions.
             // All Android phones can use the sustained-frame GPU governor.
             if (memoryMB > 3072 && !constrainedGraphics) return;
-            // Budget Android GPUs can spend significant bandwidth on 4x MSAA.
-            // Preserve native resolution and 2x edge smoothing when needed.
-            if (constrainedGraphics)
+            // Apply the Adreno 610 limits before it renders its first frame.
+            // The other budget GPUs retain their original adaptive policy.
+            if (adreno610)
+                adreno610RenderSettings = new AarisAdreno610RenderSettings(androidPipeline);
+            else if (constrainedGraphics)
             {
                 originalMsaaSamples = androidPipeline.msaaSampleCount;
                 appliedMsaaSamples = Mathf.Min(originalMsaaSamples, 2);
@@ -472,15 +476,20 @@ namespace Aaris.MapReview
             // nearby buildings and foliage grounded by real shadows, but
             // avoid drawing shadow casters for most of the distant map.
             // Keep the 4 native cascades / atlas and all source assets intact.
-            originalShadowDistance = androidPipeline.shadowDistance;
-            float mobileShadowDistance = constrainedGraphics ? 120f : 240f;
-            appliedShadowDistance = Mathf.Min(originalShadowDistance, mobileShadowDistance);
-            if (appliedShadowDistance < originalShadowDistance)
+            if (adreno610)
+                appliedShadowDistance = androidPipeline.shadowDistance;
+            else
             {
-                androidPipeline.shadowDistance = appliedShadowDistance;
-                modifiedShadowDistance = true;
+                originalShadowDistance = androidPipeline.shadowDistance;
+                float mobileShadowDistance = constrainedGraphics ? 120f : 240f;
+                appliedShadowDistance = Mathf.Min(originalShadowDistance, mobileShadowDistance);
+                if (appliedShadowDistance < originalShadowDistance)
+                {
+                    androidPipeline.shadowDistance = appliedShadowDistance;
+                    modifiedShadowDistance = true;
+                }
             }
-            if (constrainedGraphics)
+            if (constrainedGraphics && !adreno610)
             {
                 // Four cascades render distant shadow casters repeatedly. Keep
                 // two near-camera cascades with real shadows for players,
@@ -492,8 +501,8 @@ namespace Aaris.MapReview
                     androidPipeline.shadowCascadeCount = appliedShadowCascades;
                     modifiedShadowCascades = true;
                 }
-                ConfigureLowMemoryVegetation();
             }
+            if (constrainedGraphics) ConfigureLowMemoryVegetation();
         }
 
         // No texture mip limits, render scale, tree counts or source assets change.
@@ -837,6 +846,7 @@ namespace Aaris.MapReview
         private void TuneAndroidResolution(Sample sample)
         {
             if (androidPipeline == null || !adaptiveAndroidResolution) return;
+            if (adreno610RenderSettings.Applied) return;
             int targetFps = Application.targetFrameRate;
             if (targetFps <= 0) return;
             float effectiveFps = EffectiveAndroidTargetFps(targetFps);
@@ -1259,6 +1269,7 @@ namespace Aaris.MapReview
             // URP pipeline assets and QualitySettings survive scene reloads.
             // Restore only values still owned by this instance; avoid undoing
             // a deliberate change made by another quality controller.
+            adreno610RenderSettings.Restore();
             if (androidPipeline != null &&
                 Mathf.Approximately(androidPipeline.renderScale, lastAppliedRenderScale))
                 androidPipeline.renderScale = originalRenderScale;

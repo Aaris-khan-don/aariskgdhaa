@@ -134,8 +134,13 @@ namespace Aaris.MapReview.Editor
                 car.enabled = true;
                 Invoke(car, "OnEnable");
 
-                // External pushes/rolling must acquire the next floor while the
-                // observer remains fixed. No distance-based kinematic freeze.
+                // The observer moves within the existing refresh margin.
+                // Moving vehicle pins must acquire a floor without triggering
+                // an early refresh of the observer's whole cover area.
+                Vector3 lastCoverRefresh = Get<Vector3>(index, "lastPosition");
+                player.transform.position += Vector3.forward;
+                float nextCoverRefresh = Get<float>(index, "nextCheck");
+                Set(index, "nextCheck", float.PositiveInfinity);
                 foreach (WheelCollider wheel in wheels) wheel.brakeTorque = 0f;
                 body.WakeUp();
                 float initialX = body.position.x;
@@ -145,9 +150,12 @@ namespace Aaris.MapReview.Editor
                     FixedCollider.Invoke(index, null);
                     physics.Simulate(.02f);
                 }
+                Set(index, "nextCheck", nextCoverRefresh);
                 report.AppendLine("ROLLING_POSITION=" + body.position.ToString("F3"));
                 check(body.position.x > initialX + 10f && body.position.y > 20f && bridgeB.enabled,
-                    "rolling-car-acquires-next-floor-with-stationary-player");
+                    "rolling-car-acquires-next-floor-before-physics");
+                check(Get<Vector3>(index, "lastPosition") == lastCoverRefresh,
+                    "vehicle-support-does-not-rescan-player-cover-before-deadline");
                 check(!body.isKinematic && Array.TrueForAll(wheels, w => w.enabled),
                     "moving-car-keeps-real-rigidbody-and-wheel-authority");
 

@@ -41,6 +41,7 @@ namespace Aaris.MapReview
         private GUIStyle overlayStyle;
         private ProfilerRecorder mainThreadRecorder, gcAllocRecorder, drawsRecorder, batchesRecorder, setPassRecorder;
         private ProfilerRecorder renderThreadRecorder, gpuRecorder;
+        private ProfilerRecorder trianglesRecorder, shadowCastersRecorder;
         private HitchSample[] hitches = Array.Empty<HitchSample>();
         private struct HitchSample
         {
@@ -50,7 +51,9 @@ namespace Aaris.MapReview
         }
         private int hitchCount;
         private int drawCount, batchCount, setPassCount, gcCount;
+        private int triangleCount, shadowCasterCount;
         private double drawTotal, batchTotal, setPassTotal, gcTotal;
+        private double triangleTotal, shadowCasterTotal;
         private long gcPeak;
         private Task writeTask;
         private Task hitchWriteTask;
@@ -65,6 +68,7 @@ namespace Aaris.MapReview
         private int captureCpuCount, captureRenderCount, captureGpuCount;
         private double captureFrameSum, captureCpuSum, captureRenderSum, captureGpuSum;
         private double capturePeakReservedMiB;
+        private double capturePeakAllocatedMiB, capturePeakManagedMiB;
         private float captureWorstMs;
         private int captureThermalStart;
         private string captureReport = "";
@@ -135,6 +139,10 @@ namespace Aaris.MapReview
                 nextCaptureSampleAt = now + RefreshIntervalSeconds;
                 capturePeakReservedMiB = Math.Max(capturePeakReservedMiB,
                     Profiler.GetTotalReservedMemoryLong() / BytesPerMiB);
+                capturePeakAllocatedMiB = Math.Max(capturePeakAllocatedMiB,
+                    Profiler.GetTotalAllocatedMemoryLong() / BytesPerMiB);
+                capturePeakManagedMiB = Math.Max(capturePeakManagedMiB,
+                    GC.GetTotalMemory(false) / BytesPerMiB);
                 SampleCaptureTimings();
                 if (now >= captureEndsAt) FinishCapture();
             }
@@ -247,10 +255,13 @@ namespace Aaris.MapReview
             captureFrames = captureStalls = captureLongStalls = hitchCount = 0;
             drawCount = batchCount = setPassCount = gcCount = 0;
             drawTotal = batchTotal = setPassTotal = gcTotal = 0d;
+            triangleCount = shadowCasterCount = 0;
+            triangleTotal = shadowCasterTotal = 0d;
             gcPeak = -1;
             captureCpuCount = captureRenderCount = captureGpuCount = 0;
             captureFrameSum = captureCpuSum = captureRenderSum = captureGpuSum = 0d;
-            capturePeakReservedMiB = captureWorstMs = 0f;
+            capturePeakReservedMiB = capturePeakAllocatedMiB = capturePeakManagedMiB = 0d;
+            captureWorstMs = 0f;
             captureStartsAt = Time.unscaledTime + CaptureWarmupSeconds;
             captureEndsAt = captureStartsAt + seconds;
             nextCaptureSampleAt = captureStartsAt;
@@ -276,6 +287,8 @@ namespace Aaris.MapReview
             long draws = ObserveCount(drawsRecorder, ref drawTotal, ref drawCount);
             ObserveCount(batchesRecorder, ref batchTotal, ref batchCount);
             long setPasses = ObserveCount(setPassRecorder, ref setPassTotal, ref setPassCount);
+            ObserveCount(trianglesRecorder, ref triangleTotal, ref triangleCount);
+            ObserveCount(shadowCastersRecorder, ref shadowCasterTotal, ref shadowCasterCount);
             long gcBytes = ReadGcAllocatedBytes(gcAllocRecorder);
             if (gcBytes >= 0)
             {
@@ -395,17 +408,19 @@ namespace Aaris.MapReview
                 FormatAverage(captureRenderSum, captureRenderCount), FormatAverage(captureGpuSum, captureGpuCount),
                 captureThermalStart, AarisAndroidThermalGovernor.ThermalStatus, vehicleSummary);
 
-            int activeRenderers = 0;
-            foreach (Renderer renderer in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
-                if (renderer.enabled && !renderer.forceRenderingOff) activeRenderers++;
             var report = new StringBuilder(captureReport);
             report.AppendFormat(CultureInfo.InvariantCulture,
-                "\np95 frame {0} ms | mean draws {1} | mean batches {2} | mean SetPass {7} | enabled renderers at end {3}" +
-                "\nGC mean {4} B | GC max {5} B | intervals >20 ms {6}",
-                CapturePercentile(0.95), FormatAverage(drawTotal, drawCount),
-                FormatAverage(batchTotal, batchCount), activeRenderers,
+                "\nFrame p50/p95 {0}/{1} ms | mean draws/batches/SetPass {2}/{3}/{4}" +
+                "\nMean triangles {5} | mean shadow casters {6}",
+                CapturePercentile(0.50), CapturePercentile(0.95),
+                FormatAverage(drawTotal, drawCount), FormatAverage(batchTotal, batchCount),
+                FormatAverage(setPassTotal, setPassCount), FormatAverage(triangleTotal, triangleCount),
+                FormatAverage(shadowCasterTotal, shadowCasterCount));
+            report.AppendFormat(CultureInfo.InvariantCulture,
+                "\nGC mean {0} B | GC max {1} B | intervals >20 ms {2}" +
+                "\nSampled peak managed {3:F1} MiB | Unity allocated {4:F1} MiB",
                 FormatAverage(gcTotal, gcCount), gcPeak >= 0 ? gcPeak.ToString(CultureInfo.InvariantCulture) : "n/a",
-                hitchCount, FormatAverage(setPassTotal, setPassCount));
+                hitchCount, capturePeakManagedMiB, capturePeakAllocatedMiB);
             int retained = Math.Min(hitchCount, hitches.Length);
             report.Append("\nFrame intervals include the FPS cap; they are not CPU work time.");
             if (hitchCount > retained)
@@ -559,12 +574,18 @@ namespace Aaris.MapReview
                     batchesRecorder = TryStartCounter(ProfilerCategory.Render, "Batches Count");
                 if (!setPassRecorder.Valid)
                     setPassRecorder = TryStartCounter(ProfilerCategory.Render, "SetPass Calls Count");
+                if (!trianglesRecorder.Valid)
+                    trianglesRecorder = TryStartCounter(ProfilerCategory.Render, "Triangles Count");
+                if (!shadowCastersRecorder.Valid)
+                    shadowCastersRecorder = TryStartCounter(ProfilerCategory.Render, "Shadow Casters Count");
             }
             else
             {
                 if (drawsRecorder.Valid) drawsRecorder.Dispose();
                 if (batchesRecorder.Valid) batchesRecorder.Dispose();
                 if (setPassRecorder.Valid) setPassRecorder.Dispose();
+                if (trianglesRecorder.Valid) trianglesRecorder.Dispose();
+                if (shadowCastersRecorder.Valid) shadowCastersRecorder.Dispose();
                 if (renderThreadRecorder.Valid) renderThreadRecorder.Dispose();
                 if (gpuRecorder.Valid) gpuRecorder.Dispose();
             }
@@ -656,6 +677,8 @@ namespace Aaris.MapReview
             if (drawsRecorder.Valid) drawsRecorder.Dispose();
             if (batchesRecorder.Valid) batchesRecorder.Dispose();
             if (setPassRecorder.Valid) setPassRecorder.Dispose();
+            if (trianglesRecorder.Valid) trianglesRecorder.Dispose();
+            if (shadowCastersRecorder.Valid) shadowCastersRecorder.Dispose();
             if (renderThreadRecorder.Valid) renderThreadRecorder.Dispose();
             if (gpuRecorder.Valid) gpuRecorder.Dispose();
             TryFlushCsv();
