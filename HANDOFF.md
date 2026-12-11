@@ -1,5 +1,9 @@
 # Unity-Game-Aris handoff
 
+## Android frame pacing audit in progress — 11 December 2026
+
+The current baseline is `7f97857293be0e5fbd36e49c3d18bed3a327d270`. A completed Cloudflare command verified the selected Codespace and existing Unity 6000.3.26f1 Editor. The baseline project is an archive export below `/tmp`. All 2,020 exported LFS payloads passed SHA-256 verification and the baseline compiled in the Editor. Local changes are recorded privately for later comparison. The performance capture and fixes are still pending.
+
 ## Mobile gameplay follow-up in progress — 11 December 2026
 
 Fresh work starts from main `7f97857293be0e5fbd36e49c3d18bed3a327d270`. The existing selected Codespace was resumed through the authorized power flow and verified through Cloudflare terminal control. Initial source status was clean; all 17 existing hooks were recorded for byte/mode preservation. All 2,020 LFS payloads (4,503,726,352 bytes) passed fresh SHA-256/size verification. No worktree or APK build was created. Current local branch is `fix/mobile-encounters-combat-20261211`; source is not yet published or merged.
