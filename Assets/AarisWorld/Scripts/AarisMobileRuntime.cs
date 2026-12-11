@@ -112,7 +112,7 @@ namespace Aaris.MapReview
         private float nextLongFrameReportAt;
         // Two counters only: no allocations or hierarchy queries per physics tick.
         private int physicsStepsBeforeRender, peakFixedStepsInWindow, fixedStepsInWindow;
-        // Begin at native sharpness and adapt only after sustained FPS misses.
+        // Adapt beneath the selected runtime render-scale ceiling only after sustained misses.
         private UniversalRenderPipelineAsset androidPipeline;
         private float originalRenderScale = 1f;
         private float lastAppliedRenderScale = 1f;
@@ -175,6 +175,8 @@ namespace Aaris.MapReview
             // integration limit applies to the opening load and every replay.
             if (IsBudgetAndroidGpu())
                 Application.backgroundLoadingPriority = UnityEngine.ThreadPriority.Low;
+            if (IsAdreno610(SystemInfo.graphicsDeviceName ?? ""))
+                AarisConstrainedRendering.InstallAdreno610Profile();
 #endif
         }
 
@@ -408,9 +410,11 @@ namespace Aaris.MapReview
             // Enable the constrained-GPU path without blurring stronger GPUs.
             int memoryMB = SystemInfo.systemMemorySize;
             bool constrainedGraphics = memoryMB <= 2304 || IsBudgetAndroidGpu();
-            if (memoryMB <= 0) return;
+            if (IsAdreno610(SystemInfo.graphicsDeviceName ?? ""))
+                AarisConstrainedRendering.InstallAdreno610Profile();
             androidPipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
-            if (androidPipeline == null) return;
+            if (androidPipeline == null || memoryMB <= 0) return;
+            AarisConstrainedRendering.ConfigureMainLight(androidPipeline);
             originalRenderScale = androidPipeline.renderScale;
             lastAppliedRenderScale = originalRenderScale;
             lastTargetFps = Application.targetFrameRate;
@@ -883,8 +887,10 @@ namespace Aaris.MapReview
             }
 
             float current = androidPipeline.renderScale;
-            float floor = Mathf.Min(originalRenderScale,
-                Mathf.Max(0.82f, Mathf.Clamp(minimumAndroidRenderScale, 0.65f, 1f)));
+            float floor = AarisConstrainedRendering.UsesAdreno610Profile(androidPipeline)
+                ? Mathf.Min(originalRenderScale, AarisConstrainedRendering.RenderScaleFloor)
+                : Mathf.Min(originalRenderScale,
+                    Mathf.Max(0.82f, Mathf.Clamp(minimumAndroidRenderScale, 0.65f, 1f)));
             if (slowIntervals >= 2)
             {
                 bool reliableTimings = sample.gpuTimingSamples >= 4;

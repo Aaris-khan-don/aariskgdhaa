@@ -62,6 +62,15 @@ namespace Aaris.MapReview
         // 61m release range. Pin only small live-vehicle support/obstacle
         // footprints, not a second full player-sized physics radius.
         private readonly List<Bounds> vehiclePhysicsPins = new List<Bounds>(44);
+        private readonly List<VehicleSupportQuery> vehicleSupportQueries = new List<VehicleSupportQuery>(44);
+        private int colliderGridRevision;
+
+        private sealed class VehicleSupportQuery
+        {
+            internal Bounds Bounds;
+            internal int GridRevision = -1;
+            internal readonly List<int> Candidates = new List<int>(8);
+        }
         internal int VehicleSupportPinCount => vehiclePhysicsPins.Count;
         internal int VehicleSupportRefreshCount { get; private set; }
         internal int VehiclePinnedColliderCount { get; private set; }
@@ -209,6 +218,7 @@ namespace Aaris.MapReview
                 streamed[i] = false;
                 return;
             }
+            colliderGridRevision++;
             int firstX = Cell(min.x), lastX = Cell(max.x);
             int firstZ = Cell(min.z), lastZ = Cell(max.z);
             long width = (long)lastX - firstX + 1;
@@ -387,43 +397,62 @@ namespace Aaris.MapReview
             VehiclePinnedColliderCount = 0;
             for (int p = 0; p < vehiclePhysicsPins.Count; p++)
             {
+                if (p == vehicleSupportQueries.Count)
+                    vehicleSupportQueries.Add(new VehicleSupportQuery());
+                VehicleSupportQuery support = vehicleSupportQueries[p];
                 Bounds pin = vehiclePhysicsPins[p];
-                Vector3 min = pin.min, max = pin.max;
-                if (!Finite(min) || !Finite(max)) continue;
-                int firstX = Cell(min.x), lastX = Cell(max.x);
-                int firstZ = Cell(min.z), lastZ = Cell(max.z);
-                long width = (long)lastX - firstX + 1;
-                long depth = (long)lastZ - firstZ + 1;
-                if (width <= 0 || depth <= 0 || width > MaxCellsPerProbe ||
-                    depth > MaxCellsPerProbe || width * depth > MaxCellsPerProbe)
+                if (support.GridRevision != colliderGridRevision || !support.Bounds.Equals(pin))
                 {
-                    // Only an invalid/extreme externally supplied velocity
-                    // can take this bounded fallback. Normal car footprints
-                    // visit one to four existing grid cells.
-                    for (int i = 0; i < obstacles.Length; i++)
-                        IncludeVehicleSupportCollider(i, pin);
-                    continue;
+                    support.Bounds = pin;
+                    support.GridRevision = colliderGridRevision;
+                    CollectVehicleSupportCandidates(support);
                 }
-                for (long x = firstX; x <= lastX; x++)
-                    for (long z = firstZ; z <= lastZ; z++)
-                    {
-                        if (!cells.TryGetValue(Key((int)x, (int)z),
-                            out List<int> entries)) continue;
-                        foreach (int i in entries)
-                            IncludeVehicleSupportCollider(i, pin);
-                    }
-                foreach (int i in oversizedIndices)
-                    IncludeVehicleSupportCollider(i, pin);
+
+                // Recheck native state even when the geometry is cached. A
+                // solid may have been disabled or destroyed since the last step.
+                foreach (int i in support.Candidates)
+                    IncludeVehicleSupportCollider(i);
             }
         }
 
-        private void IncludeVehicleSupportCollider(int i, Bounds pin)
+        private void CollectVehicleSupportCandidates(VehicleSupportQuery support)
         {
-            // A collider rejected by the player's radius may already have
-            // visited==query. Use wanted for deduplication, so the car can
-            // still keep that exact floor/obstacle in the shared active set.
-            if (!streamed[i] || wanted[i] == query ||
-                !worldBounds[i].Intersects(pin)) return;
+            var candidates = support.Candidates;
+            candidates.Clear();
+            Bounds pin = support.Bounds;
+            Vector3 min = pin.min, max = pin.max;
+            if (!Finite(min) || !Finite(max)) return;
+            int firstX = Cell(min.x), lastX = Cell(max.x);
+            int firstZ = Cell(min.z), lastZ = Cell(max.z);
+            long width = (long)lastX - firstX + 1;
+            long depth = (long)lastZ - firstZ + 1;
+            if (width <= 0 || depth <= 0 || width > MaxCellsPerProbe ||
+                depth > MaxCellsPerProbe || width * depth > MaxCellsPerProbe)
+            {
+                // Bound pathological velocity leads just as the ordinary grid does.
+                for (int i = 0; i < obstacles.Length; i++)
+                    if (streamed[i] && worldBounds[i].Intersects(pin))
+                        candidates.Add(i);
+                return;
+            }
+            for (long x = firstX; x <= lastX; x++)
+                for (long z = firstZ; z <= lastZ; z++)
+                {
+                    if (!cells.TryGetValue(Key((int)x, (int)z), out List<int> entries)) continue;
+                    foreach (int i in entries)
+                        if (streamed[i] && worldBounds[i].Intersects(pin))
+                            candidates.Add(i);
+                }
+            foreach (int i in oversizedIndices)
+                if (streamed[i] && worldBounds[i].Intersects(pin))
+                    candidates.Add(i);
+        }
+
+        private void IncludeVehicleSupportCollider(int i)
+        {
+            // A collider rejected by the player radius can still support a car.
+            // The current wanted set also deduplicates overlapping grid cells.
+            if (wanted[i] == query) return;
             Collider collider = obstacles[i];
             if (collider == null) return;
             bool enabled = collider.enabled;
