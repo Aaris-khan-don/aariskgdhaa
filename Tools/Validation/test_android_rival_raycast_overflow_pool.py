@@ -9,6 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = (ROOT / "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
+POOL = (ROOT / "Assets/AarisWorld/Scripts/AarisOfflineBRDirector.CombatBuffers.cs").read_text()
 MANAGER = SRC.split("internal sealed partial class AarisOfflineRival", 1)[0]
 RIVAL = SRC.split("internal sealed partial class AarisOfflineRival", 1)[1]
 
@@ -36,8 +37,10 @@ class RivalNonAllocOverflow(unittest.TestCase):
         routine = RIVAL.split("private bool HasSight()", 1)[1].split(
             "internal void TakeZoneDamage", 1
         )[0]
-        self.assertIn("sightHits = new RaycastHit[20];", RIVAL)
-        self.assertIn("crowdedSightHits = new RaycastHit[128];", RIVAL)
+        # Normal matches bind these prewarmed per-slot arrays. The guarded
+        # standalone-fixture fallback is covered by the admission contract.
+        self.assertIn("internal readonly RaycastHit[] sight = new RaycastHit[20];", POOL)
+        self.assertIn("internal readonly RaycastHit[] crowdedSight = new RaycastHit[128];", POOL)
         self.assertIn("Physics.RaycastNonAlloc(ray, sightHits, distance,", routine)
         self.assertIn("hits = crowdedSightHits;", routine)
         self.assertIn("Physics.RaycastNonAlloc(ray, crowdedSightHits, distance,", routine)

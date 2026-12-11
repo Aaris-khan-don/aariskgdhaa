@@ -40,6 +40,21 @@ namespace Aaris.MapReview
             { 1.0f, 1.35f, 1.35f, 0.55f, 0.50f, 1.20f, 1.8f, 0.55f, 0.65f, 0.50f };
         private static readonly float[] typicalCostMs = new float[(int)Work.Count];
         private static readonly float[] tailCostMs = new float[(int)Work.Count];
+        // Historical CPU/GPU pressure may remain above the target for an
+        // entire slow-device match. It must not strand sliced startup pools
+        // or original scene assets indefinitely. Each work kind retains its
+        // own wait, so another cheap/successful job cannot erase that wait.
+        private const int DueMeasuredProgressFrames = 8;
+        private const int SpeculativeMeasuredProgressFrames = 32;
+        private const int MeasuredProgressSpacingFrames = 4;
+        private const int MeasuredWaiterExpiryFrames = 16;
+        private static readonly int[] measuredBudgetWaitFramePlusOne = new int[(int)Work.Count * 2];
+        private static readonly int[] measuredBudgetRequestFramePlusOne = new int[(int)Work.Count * 2];
+        private static int nextMeasuredProgressIndex;
+        private static int lastMeasuredProgressFrame = -1, lastMeasuredDeferralFrame = -1;
+        internal static int MeasuredBudgetDeferredFrames { get; private set; }
+        internal static int MeasuredBudgetDueProgressAdmissions { get; private set; }
+        internal static int MeasuredBudgetSpeculativeProgressAdmissions { get; private set; }
 
         internal static FrameActivity PreviousFrameActivity => priorActivity;
         internal static int PreviousFrameWorkMask => priorWorkMask;
@@ -87,6 +102,24 @@ namespace Aaris.MapReview
                 MarkActivity(protectedActivity);
                 return true;
             }
+        }
+
+        // Pause does not advance frameCount, so the normal 45-frame expiry
+        // cannot remove a pre-background pressure sample on resume.
+        internal static void ResetObservedFrameTiming()
+        {
+            recentCpuMs = recentGpuMs = 0f;
+            lastCpuTimingFrame = lastGpuTimingFrame = -TimingLifetimeFrames;
+            lastFrameStartTimestamp = 0;
+            ResetMeasuredBudgetProgress();
+        }
+
+        private static void ResetMeasuredBudgetProgress()
+        {
+            System.Array.Clear(measuredBudgetWaitFramePlusOne, 0, measuredBudgetWaitFramePlusOne.Length);
+            System.Array.Clear(measuredBudgetRequestFramePlusOne, 0, measuredBudgetRequestFramePlusOne.Length);
+            nextMeasuredProgressIndex = 0;
+            lastMeasuredProgressFrame = lastMeasuredDeferralFrame = -1;
         }
 
         internal static bool ObserveFrameTiming(double cpuMs, double gpuMs, ulong frameStartTimestamp = 0)
@@ -150,16 +183,84 @@ namespace Aaris.MapReview
                 targetMs - occupied - 2.0f));
         }
 
+        private static void NoteMeasuredBudgetRequest(Work work, bool due)
+        {
+            // Called before hard fences: a still-retrying request must not
+            // look abandoned merely because another import owns that frame.
+            // Liveness alone creates no wait and grants no admission.
+            measuredBudgetRequestFramePlusOne[(int)work * 2 + (due ? 1 : 0)] = Time.frameCount + 1;
+        }
+
+        private static bool IsOldestMeasuredBudgetWaiter(int index, int frame)
+        {
+            int winner = -1, oldest = int.MaxValue;
+            int count = measuredBudgetWaitFramePlusOne.Length;
+            for (int offset = 0; offset < count; offset++)
+            {
+                int candidate = (nextMeasuredProgressIndex + offset) % count;
+                int since = measuredBudgetWaitFramePlusOne[candidate];
+                if (since == 0) continue;
+                int requested = measuredBudgetRequestFramePlusOne[candidate];
+                if (requested == 0 || frame - (requested - 1) > MeasuredWaiterExpiryFrames)
+                {
+                    measuredBudgetWaitFramePlusOne[candidate] = 0;
+                    measuredBudgetRequestFramePlusOne[candidate] = 0;
+                    continue;
+                }
+                int minimum = (candidate & 1) != 0 ? DueMeasuredProgressFrames : SpeculativeMeasuredProgressFrames;
+                if (frame - (since - 1) < minimum) continue;
+                // Oldest mature pending work wins; the rotating scan resolves
+                // ties without letting stable MonoBehaviour order starve a
+                // prefab/index prewarm behind continuously due visual work.
+                if (since < oldest) { oldest = since; winner = candidate; }
+            }
+            return winner == index;
+        }
+
         private static bool FitsMeasuredBudget(Work work, bool due)
         {
+            NoteMeasuredBudgetRequest(work, due);
             // Tests and pre-PlayerLoop initialization use the existing fences.
             if (timingFrame != Time.frameCount && !IsInteractionFrame) return true;
+            // This fallback can relax only the measured-budget estimate.
+            // Input and work already performed in this frame remain hard
+            // exclusions, including for a request whose wait has matured.
+            if (IsInteractionFrame || currentWorkMask != 0) return false;
             float remaining = RemainingWorkMs(due);
-            // An oversized historical sample must not permanently strand a
-            // sliced operation. Only a due item and a quiet frame can retry it.
             float estimate = EstimateMs(work);
             if (due) estimate = System.Math.Min(6f, estimate);
-            return remaining >= estimate;
+            int index = (int)work * 2 + (due ? 1 : 0);
+            if (remaining >= estimate)
+            {
+                measuredBudgetWaitFramePlusOne[index] = 0;
+                return true;
+            }
+            int frame = Time.frameCount;
+            if (measuredBudgetWaitFramePlusOne[index] == 0)
+                measuredBudgetWaitFramePlusOne[index] = frame + 1;
+            int waited = frame - (measuredBudgetWaitFramePlusOne[index] - 1);
+            int waitFrames = due ? DueMeasuredProgressFrames : SpeculativeMeasuredProgressFrames;
+            if (waited < waitFrames || (lastMeasuredProgressFrame >= 0 &&
+                frame - lastMeasuredProgressFrame < MeasuredProgressSpacingFrames) ||
+                !IsOldestMeasuredBudgetWaiter(index, frame))
+            {
+                if (lastMeasuredDeferralFrame != frame)
+                {
+                    lastMeasuredDeferralFrame = frame;
+                    MeasuredBudgetDeferredFrames++;
+                }
+                return false;
+            }
+            // All native/import/thermal fences are checked before this call.
+            // Admit one existing bounded step, then reserve its shared slot.
+            // This is progress under sustained pressure, not free frame time.
+            measuredBudgetWaitFramePlusOne[index] = 0;
+            nextMeasuredProgressIndex = (index + 1) % measuredBudgetWaitFramePlusOne.Length;
+            lastMeasuredProgressFrame = frame;
+            currentWorkMask |= 1 << (int)work;
+            if (due) MeasuredBudgetDueProgressAdmissions++;
+            else MeasuredBudgetSpeculativeProgressAdmissions++;
+            return true;
         }
 
         internal static bool TryClaimMeasuredWork(Work work, bool due = false)
@@ -618,6 +719,9 @@ namespace Aaris.MapReview
             lastFrameStartTimestamp = 0;
             System.Array.Clear(typicalCostMs, 0, typicalCostMs.Length);
             System.Array.Clear(tailCostMs, 0, tailCostMs.Length);
+            ResetMeasuredBudgetProgress();
+            MeasuredBudgetDeferredFrames = MeasuredBudgetDueProgressAdmissions =
+                MeasuredBudgetSpeculativeProgressAdmissions = 0;
             lastThermalModelAdmissionFrame = -1;
             ThermalSpacingDeferredAttempts = 0;
             nativeTeardownSettleFrame = -1;
@@ -856,6 +960,7 @@ namespace Aaris.MapReview
         internal static bool TryClaimNonessentialDiagnosticFrame()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
+            NoteMeasuredBudgetRequest(Work.General, false);
             if (IsEssentialRigFrame() || IsAssetCleanupPending()) return false;
             if (IsEssentialJsonParseFrame()) return false;
             if (IsNativeTeardownSettleFrame()) return false;
@@ -925,6 +1030,7 @@ namespace Aaris.MapReview
             bool due = false)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
+            NoteMeasuredBudgetRequest(work, urgentScene || due);
             if (IsEssentialJsonParseFrame()) return false;
             if (IsEssentialRigFrame())
             {
@@ -964,8 +1070,7 @@ namespace Aaris.MapReview
                     SameFrameDeferredAttempts++;
                     return false;
                 }
-                if (ShouldDeferForFramePressure(frame) ||
-                    !FitsMeasuredBudget(work, urgentScene || due)) return false;
+                if (ShouldDeferForFramePressure(frame)) return false;
                 // Android's thermal signal is cached by a separate 5-second
                 // sampler: zero JNI, reflection, allocations or OS reads here.
                 // A 2/4-frame minimum interval amortizes optional native
@@ -980,6 +1085,10 @@ namespace Aaris.MapReview
                     ThermalSpacingDeferredAttempts++;
                     return false;
                 }
+                // The measured-pressure fallback is last: it cannot consume
+                // a progress slot while an earlier native/thermal fence owns
+                // this frame, and cannot bypass any of those fences.
+                if (!FitsMeasuredBudget(work, urgentScene || due)) return false;
                 claimedFrame = frame;
                 currentWorkMask |= 1 << (int)work;
                 lastThermalModelAdmissionFrame = frame;
@@ -997,6 +1106,7 @@ namespace Aaris.MapReview
             if (string.IsNullOrEmpty(path)) return null;
 #if UNITY_ANDROID && !UNITY_EDITOR
             bool constrained = IsConstrainedDevice();
+            if (constrained) NoteMeasuredBudgetRequest(Work.General, false);
             if (IsAssetCleanupPending())
             {
                 CleanupDeferredAttempts++;

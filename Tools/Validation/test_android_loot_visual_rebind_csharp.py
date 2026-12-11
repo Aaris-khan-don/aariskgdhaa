@@ -85,8 +85,8 @@ namespace Aaris.MapReview {
             if (pickup.RebindForStreaming(replacement, 22)) return 3;
             pickup.reserved = false;
             pickup.consumed = true;
-            if (pickup.RebindForStreaming(replacement, 22)) return 4;
-            pickup.consumed = false;
+            if (pickup.RebindForStreaming(replacement, 11)) return 4;
+            if (!pickup.consumed || pickup.state != original) return 12;
             pickup.gameObject.activeSelf = true;
             if (pickup.RebindForStreaming(replacement, 22)) return 5;
             pickup.gameObject.activeSelf = false;
@@ -95,6 +95,10 @@ namespace Aaris.MapReview {
             if (pickup.consumed || pickup.reserved) return 8;
             if (pickup.model.localRotation.marker != 13) return 9;
             if (pickup.beaconObserver != null || pickup.nextBeaconVisibilityCheck != 0) return 10;
+            pickup.consumed = true;
+            pickup.candidateIndex = -7;
+            if (pickup.RebindForStreaming(original, -7)) return 13;
+            if (!pickup.RebindForStreaming(original, -8)) return 14;
             pickup.modelRenderers = null;
             if (pickup.RebindForStreaming(original, 23)) return 11;
             return 0;

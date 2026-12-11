@@ -152,6 +152,8 @@ namespace Aaris.MapReview.Editor
         {
             var inventory = player.GetComponent<AarisWeaponInventory>();
             Check(inventory != null && !inventory.HasAnyGun, "Pickup test starts unarmed");
+            var previousWorld = (AarisWeaponLootWorld)typeof(AarisWeaponInventory)
+                .GetField("lootWorld", Private).GetValue(inventory);
             var fixture = new GameObject("Temporary pickup selection check");
             try
             {
@@ -159,8 +161,9 @@ namespace Aaris.MapReview.Editor
                 var worldType = typeof(AarisWeaponLootWorld);
                 worldType.GetField("inventory", Private).SetValue(world, inventory);
                 worldType.GetField("player", Private).SetValue(world, player.transform);
-                worldType.GetField("consumed", Private).SetValue(world, new bool[2]);
-                var candidateVisuals = new AarisWeaponPickup[2];
+                inventory.BindLootWorld(world);
+                worldType.GetField("consumed", Private).SetValue(world, new bool[3]);
+                var candidateVisuals = new AarisWeaponPickup[3];
                 worldType.GetField("candidateVisuals", Private).SetValue(world, candidateVisuals);
                 var active = (List<AarisWeaponPickup>)worldType.GetField("active", Private).GetValue(world);
                 var drop = new AarisWeaponState(AarisWeaponCatalog.Get("SMG"), 1u);
@@ -181,13 +184,13 @@ namespace Aaris.MapReview.Editor
                     new object[] { drop, origin + direction, Quaternion.identity, true, false });
                 Check(nearerDrop != null && active.Count == 1, "Real dropped weapon is within reach");
                 var droppedPickup = active[0];
-                AarisWeaponPickup AddAuthoredPickup(int index)
+                AarisWeaponPickup AddAuthoredPickup(int index, AarisWeaponState state = null)
                 {
                     var item = new GameObject("Authored loot check");
                     item.transform.SetParent(fixture.transform, false);
                     item.transform.position = origin + direction * 1.8f;
                     var pickup = item.AddComponent<AarisWeaponPickup>();
-                    Check(pickup.Initialize(authored, index), "Authored floor weapon model loads");
+                    Check(pickup.Initialize(state ?? authored, index), "Authored floor weapon model loads");
                     active.Add(pickup);
                     candidateVisuals[index] = pickup;
                     return pickup;
@@ -204,13 +207,219 @@ namespace Aaris.MapReview.Editor
                 world.RequestPickup();
                 Check(Refresh() && droppedPickup.IsConsumed && !otherAuthored.IsConsumed && inventory.HasStowedGun,
                     "Explicit PICK takes the nearer dropped weapon and stows the first gun");
+                VerifyMatchingEquippedReuse(inventory, world, fixture.transform,
+                    origin + direction * 1.8f, state => AddAuthoredPickup(2, state));
+                VerifyConsumedPickupRebind(fixture.transform, drop.Spec, authored.Spec);
             }
             finally
             {
                 inventory.TryRemove(out _);
                 inventory.TryRemove(out _);
+                inventory.BindLootWorld(previousWorld);
                 fixture.SetActive(false);
                 Object.Destroy(fixture);
+            }
+        }
+
+        static object ReadPrivate(object target, string field) =>
+            target.GetType().GetField(field, Private).GetValue(target);
+
+        static object CallPrivate(object target, string method, params object[] arguments) =>
+            target.GetType().GetMethod(method, Private).Invoke(target, arguments);
+
+        static bool SameWeaponState(AarisWeaponState left, AarisWeaponState right) =>
+            left != null && right != null && ReferenceEquals(left.Spec, right.Spec) &&
+            left.Magazine == right.Magazine && left.Reserve == right.Reserve &&
+            left.ReloadUntil == right.ReloadUntil && left.NextShotAt == right.NextShotAt &&
+            left.Reloading == right.Reloading && left.SpreadSeed == right.SpreadSeed;
+
+        static AarisWeaponState DroppedState(object record) =>
+            (AarisWeaponState)record.GetType().GetField("state").GetValue(record);
+
+        static void VerifyMatchingEquippedReuse(AarisWeaponInventory inventory,
+            AarisWeaponLootWorld world, Transform fixture, Vector3 point,
+            Func<AarisWeaponState, AarisWeaponPickup> addPickup)
+        {
+            AarisEquippedGun held = inventory.Current;
+            var spare = (AarisEquippedGun)ReadPrivate(inventory, "stowed");
+            Check(held != null && spare != null && held.Spec != spare.Spec,
+                "Same-model exchange starts with two independent physical slots");
+            Transform heldRoot = held.transform;
+            int slot = (int)ReadPrivate(inventory, "equippedSlot");
+            AarisWeaponState spareState = spare.CaptureState();
+            var outgoing = new AarisWeaponState(held.Spec, 4, 37,
+                Time.time + 9f, Time.time + .7f, true, 0x12345u);
+            held.Configure(outgoing);
+            inventory.ToggleAim();
+            Check(inventory.Aiming, "Same-model exchange begins while ADS is active");
+            typeof(AarisBattleActions).GetField("fireHeld", Private).SetValue(battle, true);
+            typeof(AarisBattleActions).GetField("semiShotQueued", Private).SetValue(battle, true);
+            typeof(AarisBattleActions).GetField("punchContactTime", Private).SetValue(battle, Time.time + 1f);
+            CallPrivate(held, "TriggerMuzzleFlash");
+            for (int i = 0; i < 3; i++)
+                CallPrivate(held, "TriggerTracer", player.transform.position + Vector3.up,
+                    player.transform.position + Vector3.up + Vector3.forward * 10f);
+            CallPrivate(held, "EjectCasingNow");
+            CallPrivate(held, "EjectCasingNow");
+            CallPrivate(held, "ScheduleCasingEjection");
+            var flash = (Renderer)ReadPrivate(held, "muzzleFlashRenderer");
+            var casing = (Renderer)ReadPrivate(held, "casingRenderer");
+            var extraCasing = (Renderer)ReadPrivate(((Array)ReadPrivate(held, "shellTrail")).GetValue(0), "renderer");
+            var tracer = (LineRenderer)ReadPrivate(held, "tracerRenderer");
+            LineRenderer[] tracers = held.GetComponentsInChildren<LineRenderer>(true);
+            Check(flash != null && flash.enabled && casing != null && casing.enabled &&
+                extraCasing != null && extraCasing.enabled && tracer != null && tracer.enabled &&
+                tracers.Length == 3 && tracers.All(item => item.enabled) &&
+                (int)ReadPrivate(held, "pendingCasingEjections") > 0,
+                "Same-model exchange has real active native effects and an old pending casing");
+            Renderer[] beforeRenderers = held.GetComponentsInChildren<Renderer>(true);
+            int[] beforeRendererIds = beforeRenderers.Select(item => item.GetInstanceID()).ToArray();
+            var incoming = new AarisWeaponState(held.Spec, 7, 19,
+                Time.time + 3f, Time.time + .4f, true, 0x78654u);
+            AarisWeaponPickup pickup = addPickup(incoming);
+            var records = (System.Collections.IList)ReadPrivate(world, "dropped");
+            int beforeDrops = records.Count;
+            CallPrivate(world, "TakeDisplayedPickup", pickup, 2);
+            Check(pickup.IsConsumed && ((bool[])ReadPrivate(world, "consumed"))[2] &&
+                ((AarisWeaponPickup[])ReadPrivate(world, "candidateVisuals"))[2] == null,
+                "Real full-slot floor transaction consumes exactly the displayed record");
+            Check(inventory.Current == held && held.transform == heldRoot &&
+                (int)ReadPrivate(inventory, "equippedSlot") == slot &&
+                (AarisEquippedGun)ReadPrivate(inventory, "stowed") == spare,
+                "Identical full-slot replacement keeps both native weapon identities and slot indices");
+            Check(held.GetComponentsInChildren<Renderer>(true).Select(item => item.GetInstanceID())
+                    .SequenceEqual(beforeRendererIds) &&
+                (Renderer)ReadPrivate(held, "casingRenderer") == casing,
+                "Identical exchange creates no replacement FBX, muzzle, casing or tracer renderers");
+            Check(SameWeaponState(held.CaptureState(), incoming) && SameWeaponState(spare.CaptureState(), spareState),
+                "Incoming magazine, reserve, reload, shot deadline and RNG replace only the hand state");
+            Check(records.Count == beforeDrops + 1 && SameWeaponState(DroppedState(records[records.Count - 1]), outgoing),
+                "Real floor replacement preserves the complete outgoing reload and ammunition record");
+            Check(!flash.enabled && !casing.enabled && !extraCasing.enabled &&
+                tracers.All(item => !item.enabled) &&
+                (int)ReadPrivate(held, "pendingCasingEjections") == 0 &&
+                !inventory.Aiming && !battle.FireHeld &&
+                !(bool)ReadPrivate(battle, "semiShotQueued") &&
+                (float)ReadPrivate(battle, "punchContactTime") < 0f &&
+                (AarisEquippedGun)ReadPrivate(battle, "equippedGun") == held,
+                "Reused gun clears old native effects, ADS, queued trigger and melee contact");
+            CallPrivate(world, "TakeDisplayedPickup", pickup, 2);
+            Check(records.Count == beforeDrops + 1 && SameWeaponState(held.CaptureState(), incoming),
+                "A repeated tap cannot consume the old floor gun or duplicate its outgoing drop");
+            Check(!inventory.TryPickup(null, out AarisWeaponState invalidDrop) && invalidDrop == null &&
+                inventory.Current == held && SameWeaponState(held.CaptureState(), incoming),
+                "Invalid replacement leaves the physical gun and its accepted ammunition untouched");
+            var copiedSpec = (AarisWeaponSpec)typeof(object).GetMethod("MemberwiseClone", Private)
+                .Invoke(incoming.Spec, null);
+            object[] differentIdentity = { new AarisWeaponState(copiedSpec, 55u), null };
+            Check(!(bool)CallPrivate(held, "TryReplaceMatchingState", differentIdentity) &&
+                differentIdentity[1] == null && SameWeaponState(held.CaptureState(), incoming),
+                "Matching IDs on different specs cannot silently reuse incompatible visual configuration");
+            Check(inventory.SwapWeapons() && inventory.Current == spare &&
+                inventory.SwapWeapons() && inventory.Current == held &&
+                SameWeaponState(held.CaptureState(), incoming) && SameWeaponState(spare.CaptureState(), spareState),
+                "Both physical slots still swap without changing reload or ammunition after reuse");
+            Check(inventory.ToggleFists() && inventory.FistMode && !held.enabled,
+                "Full inventory can holster a reused gun before the next pickup");
+
+            // Exercise the real crate transfer and its outgoing-floor reservation.
+            // This temporary store replaces only the static test entry point; the
+            // previous match store is restored before any rendered frame resumes.
+            Type cratesType = typeof(AarisDeathCrateWorld);
+            FieldInfo liveCrates = cratesType.GetField("instance", BindingFlags.Static | BindingFlags.NonPublic);
+            object previousCrates = liveCrates.GetValue(null);
+            var crateNode = new GameObject("Temporary same-model death-crate exchange", typeof(AarisDeathCrateWorld));
+            crateNode.transform.SetParent(fixture, false);
+            try
+            {
+                var crates = crateNode.GetComponent<AarisDeathCrateWorld>();
+                crates.enabled = false;
+                cratesType.GetField("player", Private).SetValue(crates, player.transform);
+                cratesType.GetField("playerCapsule", Private).SetValue(crates, player.GetComponent<CharacterController>());
+                cratesType.GetField("playerMotor", Private).SetValue(crates, player);
+                var crateState = new AarisWeaponState(held.Spec, 6, 17, 0f, 0f, false, 0x34567u);
+                CallPrivate(crates, "Spawn", point, held.Spec, 6, 17, 0, crateState.SpreadSeed);
+                MethodInfo loot = cratesType.GetMethod("TryLootNearest", BindingFlags.Static | BindingFlags.NonPublic);
+                int dropsBeforeCrate = records.Count;
+                Check((bool)loot.Invoke(null, new object[] { player.transform, inventory }) &&
+                    inventory.Current == held && held.enabled && !inventory.FistMode &&
+                    SameWeaponState(held.CaptureState(), crateState) &&
+                    SameWeaponState(spare.CaptureState(), spareState),
+                    "Real same-model death-crate pickup restores the held gun from fists with exact transferred ammo");
+                Check(records.Count == dropsBeforeCrate + 1 &&
+                    SameWeaponState(DroppedState(records[records.Count - 1]), incoming) &&
+                    ((System.Collections.IList)ReadPrivate(crates, "drops")).Count == 0 &&
+                    !(bool)loot.Invoke(null, new object[] { player.transform, inventory }),
+                    "Death-crate exchange reserves the old gun once and leaves no collectible ghost crate");
+                int beforeDrop = records.Count;
+                Check((bool)CallPrivate(world, "TryDropGun", held) && inventory.Current == spare &&
+                    !inventory.HasStowedGun && SameWeaponState(spare.CaptureState(), spareState) &&
+                    records.Count == beforeDrop + 1 &&
+                    SameWeaponState(DroppedState(records[records.Count - 1]), crateState) &&
+                    (AarisEquippedGun)ReadPrivate(battle, "equippedGun") == spare,
+                    "A reused gun still drops its exact state and promotes the original back slot");
+                var secondOfSameType = new AarisWeaponState(spare.Spec, 3, 15,
+                    0f, Time.time + .2f, false, 0x45678u);
+                Check(inventory.TryPickup(secondOfSameType, out AarisWeaponState emptySlotDrop) &&
+                    emptySlotDrop == null && inventory.Current != spare &&
+                    (AarisEquippedGun)ReadPrivate(inventory, "stowed") == spare &&
+                    SameWeaponState(inventory.Current.CaptureState(), secondOfSameType) &&
+                    SameWeaponState(spare.CaptureState(), spareState) && records.Count == beforeDrop + 1,
+                    "Filling an empty spare slot with the same model keeps two independent guns and creates no ghost drop");
+            }
+            finally
+            {
+                liveCrates.SetValue(null, previousCrates);
+                crateNode.SetActive(false);
+                Object.Destroy(crateNode);
+            }
+        }
+
+        static void VerifyConsumedPickupRebind(Transform fixture,
+            AarisWeaponSpec sameSpec, AarisWeaponSpec otherSpec)
+        {
+            var node = new GameObject("Temporary consumed-pickup lifecycle", typeof(AarisWeaponPickup));
+            node.transform.SetParent(fixture, false);
+            var pickup = node.GetComponent<AarisWeaponPickup>();
+            var registry = (HashSet<AarisWeaponPickup>)typeof(AarisWeaponPickup)
+                .GetField("activePickups", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            int initialCount = registry.Count;
+            try
+            {
+                Check(pickup.Initialize(new AarisWeaponState(sameSpec, 81u), 900001) &&
+                    registry.Contains(pickup) && registry.Count == initialCount + 1,
+                    "Initialized native pickup registers once for interaction discovery");
+                var incoming = new AarisWeaponState(sameSpec, 5, 23,
+                    Time.time + 3f, Time.time + .3f, true, 82u);
+                Check(pickup.TryReserve(), "Lifecycle pickup has an authoritative live reservation");
+                node.SetActive(false);
+                Check(!registry.Contains(pickup) && registry.Count == initialCount &&
+                    !(bool)CallPrivate(pickup, "RebindForStreaming", incoming, 900002),
+                    "Disabling removes discovery registration and cannot recycle a reserved pickup");
+                pickup.CommitConsumed();
+                Check(pickup.IsConsumed && !pickup.TryReserve() &&
+                    !(bool)CallPrivate(pickup, "RebindForStreaming", incoming, 900001) &&
+                    !(bool)CallPrivate(pickup, "RebindForStreaming", new AarisWeaponState(otherSpec, 83u), 900002),
+                    "Consumed visual cannot resurrect its old record or take another weapon model");
+                Renderer[] renderers = pickup.GetComponentsInChildren<Renderer>(true);
+                Check((bool)CallPrivate(pickup, "RebindForStreaming", incoming, 900002) &&
+                    !pickup.IsConsumed && pickup.CandidateIndex == 900002 &&
+                    ReferenceEquals(pickup.State, incoming) && !registry.Contains(pickup) &&
+                    pickup.GetComponentsInChildren<Renderer>(true).SequenceEqual(renderers),
+                    "Inactive consumed visual rebinds only to the new authoritative state without rebuilding renderers");
+                node.SetActive(true);
+                node.SetActive(true);
+                Check(registry.Contains(pickup) && registry.Count == initialCount + 1 && pickup.TryReserve(),
+                    "Re-enabling reused pickup restores exactly one live registration and one reservation");
+                pickup.ReleaseReservation();
+                node.SetActive(false);
+                Check(!registry.Contains(pickup) && registry.Count == initialCount,
+                    "Repeated disable removes the reused pickup's registry reference");
+            }
+            finally
+            {
+                node.SetActive(false);
+                Object.Destroy(node);
             }
         }
 

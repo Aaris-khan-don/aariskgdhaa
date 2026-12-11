@@ -59,8 +59,13 @@ namespace Aaris.MapReview
         };
 
 #if UNITY_ANDROID && !UNITY_EDITOR
-        private const int WarmupLayer = 30;
         private static bool booted;
+#endif
+#if UNITY_ANDROID || UNITY_EDITOR
+        // The shipped URP renderer excludes layers 30/31 from both opaque
+        // and transparent draws. Ignore Raycast is included in both masks;
+        // the isolated stage and five-metre camera range keep it offscreen.
+        private const int WarmupLayer = 2;
         private Camera warmupCamera;
         private bool drawTargetsUnavailable;
         private MeshRenderer warmupRenderer;
@@ -189,7 +194,9 @@ namespace Aaris.MapReview
 #endif
         }
 
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID || UNITY_EDITOR
+        // Editor QA calls this exact renderer; automatic scheduling and the
+        // memory policy above remain Android-player-only.
         private void DrawOffscreen(Mesh mesh, Material material)
         {
             if (mesh == null || material == null || !material.shader.isSupported ||

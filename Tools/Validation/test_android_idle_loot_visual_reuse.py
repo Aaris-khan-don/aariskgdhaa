@@ -43,7 +43,8 @@ class AndroidIdleLootVisualReuse(unittest.TestCase):
         rebind = PICKUP.split("internal bool RebindForStreaming(", 1)[1].split(
             "private void Update()", 1)[0]
         for invariant in (
-            "gameObject.activeSelf || consumed || reserved",
+            "gameObject.activeSelf || reserved",
+            "(consumed && index == candidateIndex)",
             "state.Spec.id != gunState.Spec.id",
             "state = gunState;",
             "candidateIndex = index;",
@@ -56,7 +57,7 @@ class AndroidIdleLootVisualReuse(unittest.TestCase):
         self.assertNotIn("Resources.Load", rebind)
         self.assertNotIn("model.localRotation", rebind)
 
-    def test_far_unloads_reuse_but_consumed_transactions_still_destroy(self):
+    def test_far_and_committed_consumed_visuals_share_bounded_pool(self):
         far = WORLD.split("private bool RefreshPickups(", 1)[1].split(
             "private bool StreamNearby(", 1)[0]
         self.assertIn("if (unloaded >= MaximumUnloadsPerRefresh) continue;", far)
@@ -68,6 +69,9 @@ class AndroidIdleLootVisualReuse(unittest.TestCase):
         take = WORLD.split("private bool TryTake(", 1)[1].split(
             "private void Update()", 1)[0]
         self.assertIn("pickup.CommitConsumed();", take)
+        self.assertEqual(take.count("if (!TryRecycleConsumedVisual(pickup))"), 2)
+        self.assertLess(take.index("pickup.CommitConsumed();"),
+                        take.index("if (!TryRecycleConsumedVisual(pickup))"))
         self.assertIn("Destroy(pickup.gameObject);", take)
         self.assertNotIn("TryRecycleFarVisual", take)
 

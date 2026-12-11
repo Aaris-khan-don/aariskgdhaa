@@ -54,8 +54,23 @@ class EssentialCharacterRigFrame(unittest.TestCase):
             self.assertIn("return false;" if block is models else "return null;", block)
         self.assertLess(models.index("if (IsEssentialRigFrame())"),
                         models.index("if (IsAssetCleanupPending())"))
-        self.assertLess(imports.index("if (IsEssentialRigFrame())"),
-                        imports.index("if (constrained)"))
+        # Liveness bookkeeping may run before the rig fence; it only writes
+        # the cached request frame. The actual native admission and import
+        # must still be after the fence's early return on every Android path.
+        rig_fence = imports.index("if (IsEssentialRigFrame())")
+        admission = imports.index("if (!TryClaimOptionalModelBuild()) return null;")
+        native_load = imports.index("Resources.LoadAsync<T>(path)")
+        self.assertLess(rig_fence, admission)
+        self.assertLess(admission, native_load)
+        self.assertLess(imports.index("RigReservedDeferredAttempts++;"), admission)
+        self.assertNotIn("Resources.Load", imports[:rig_fence])
+        self.assertNotIn("TryClaimOptionalModelBuild(", imports[:rig_fence])
+        bookkeeping = GATE.split("private static void NoteMeasuredBudgetRequest(", 1)[1].split(
+            "private static bool IsOldestMeasuredBudgetWaiter(", 1)[0]
+        self.assertIn("measuredBudgetRequestFramePlusOne", bookkeeping)
+        self.assertIn("Time.frameCount + 1", bookkeeping)
+        for forbidden in ("Resources.Load", "Instantiate(", "TryClaimOptionalModelBuild("):
+            self.assertNotIn(forbidden, bookkeeping)
         self.assertIn("Resources.LoadAsync<T>(path)", imports)
         self.assertIn("request.priority = -1;", imports)
         self.assertNotIn("Resources.UnloadUnusedAssets()", GATE)

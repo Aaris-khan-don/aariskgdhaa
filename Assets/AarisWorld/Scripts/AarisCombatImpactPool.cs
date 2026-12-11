@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -31,7 +32,13 @@ namespace Aaris.MapReview
         private Transform observer;
         private int nextLocalSlot, nextWorldSlot;
         private uint variation = 0xC04BA715u;
-        private bool ready;
+        private bool ready, prewarmComplete;
+        // A missing optional effect is a completed attempt, not a reason to
+        // hold the real match forever. Emit still requires a usable pool.
+        internal static bool Prewarmed => instance == null || instance.prewarmComplete;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() { instance = null; }
         internal int DroppedWorldImpacts { get; private set; }
         internal int ReusedLocalImpacts { get; private set; }
         internal int Capacity => slots.Length;
@@ -54,11 +61,64 @@ namespace Aaris.MapReview
         {
             instance = this;
             enabled = false;
-            // A referenced Resources material retains this exact transparent
-            // particle variant in players. A name lookup alone does not. Plain
-            // URP Unlit is not a valid fallback: it ignores particle color/fade.
-            Material template = Resources.Load<Material>("AarisCombatImpactTemplate");
-            if (template == null || template.shader == null) return;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Do not stack twelve native particle allocations/simulations on
+            // the director's first aircraft/loading frame.
+            StartCoroutine(PrewarmAcrossFrames());
+#else
+            // Native editor QA can emit immediately after constructing a pool.
+            Gradient fade = PrepareMaterials(Resources.Load<Material>("AarisCombatImpactTemplate"));
+            if (fade != null)
+            {
+                for (int i = 0; i < slots.Length; i++) CreateSlot(i, fade);
+                ready = true;
+            }
+            prewarmComplete = true;
+#endif
+        }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private IEnumerator PrewarmAcrossFrames()
+        {
+            yield return null;
+            // The Resources material retains the exact particle shader variant.
+            // Let its load share the same admission fence as other native work.
+            ResourceRequest request = null;
+            while (request == null)
+            {
+                request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<Material>(
+                    "AarisCombatImpactTemplate");
+                if (request == null) yield return null;
+            }
+            yield return request;
+            while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.VisualIn, true)) yield return null;
+            long startedAt = AarisMobileStreamingFrameGate.Timestamp();
+            Gradient fade = PrepareMaterials(request.asset as Material);
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.VisualIn, startedAt);
+            if (fade == null) { prewarmComplete = true; yield break; }
+            yield return null;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.VisualIn, true)) yield return null;
+                startedAt = AarisMobileStreamingFrameGate.Timestamp();
+                CreateSlot(i, fade);
+                AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.VisualIn, startedAt);
+                yield return null;
+            }
+            ready = true;
+            prewarmComplete = true;
+        }
+#endif
+
+        private Gradient PrepareMaterials(Material template)
+        {
+            // Plain URP Unlit ignores the particle color/fade and is not a
+            // valid fallback if the retained particle template is unavailable.
+            if (template == null || template.shader == null) return null;
             softParticle = CreateSoftParticle();
             dustMaterial = CreateMaterial(template, false);
             sparkMaterial = CreateMaterial(template, true);
@@ -72,48 +132,49 @@ namespace Aaris.MapReview
                     new GradientAlphaKey(.7f, .45f),
                     new GradientAlphaKey(0f, 1f)
                 });
-            for (int i = 0; i < slots.Length; i++)
-            {
-                var item = new GameObject("Prewarmed impact slot " + i);
-                item.transform.SetParent(transform, false);
-                var particles = item.AddComponent<ParticleSystem>();
-                particles.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
-                var main = particles.main;
-                main.loop = false;
-                main.playOnAwake = false;
-                main.maxParticles = ParticlesPerSlot;
-                main.simulationSpace = ParticleSystemSimulationSpace.World;
-                main.cullingMode = ParticleSystemCullingMode.AlwaysSimulate;
-                main.startLifetime = .3f;
-                main.startSpeed = 0f;
-                main.startSize = .05f;
-                main.gravityModifier = .1f;
-                main.stopAction = ParticleSystemStopAction.None;
-                main.useUnscaledTime = false;
-                var emission = particles.emission;
-                emission.enabled = false;
-                var shape = particles.shape;
-                shape.enabled = false;
-                var fadeModule = particles.colorOverLifetime;
-                fadeModule.enabled = true;
-                fadeModule.color = fade;
-                var renderer = item.GetComponent<ParticleSystemRenderer>();
-                renderer.sharedMaterial = dustMaterial;
-                renderer.renderMode = ParticleSystemRenderMode.Billboard;
-                renderer.shadowCastingMode = ShadowCastingMode.Off;
-                renderer.receiveShadows = false;
-                renderer.lightProbeUsage = LightProbeUsage.Off;
-                renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
-                renderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
-                renderer.enabled = false;
-                // Populate/advance the native buffers now, while hidden. Merely
-                // reserving a managed array would leave first-shot work deferred.
-                particles.Emit(ParticlesPerSlot);
-                particles.Simulate(.5f, false, false, false);
-                particles.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
-                slots[i] = new Slot { particles = particles, renderer = renderer };
-            }
-            ready = true;
+            return fade;
+        }
+
+        private void CreateSlot(int i, Gradient fade)
+        {
+            var item = new GameObject("Prewarmed impact slot " + i);
+            item.transform.SetParent(transform, false);
+            var particles = item.AddComponent<ParticleSystem>();
+            particles.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = particles.main;
+            main.loop = false;
+            main.playOnAwake = false;
+            main.maxParticles = ParticlesPerSlot;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.cullingMode = ParticleSystemCullingMode.AlwaysSimulate;
+            main.startLifetime = .3f;
+            main.startSpeed = 0f;
+            main.startSize = .05f;
+            main.gravityModifier = .1f;
+            main.stopAction = ParticleSystemStopAction.None;
+            main.useUnscaledTime = false;
+            var emission = particles.emission;
+            emission.enabled = false;
+            var shape = particles.shape;
+            shape.enabled = false;
+            var fadeModule = particles.colorOverLifetime;
+            fadeModule.enabled = true;
+            fadeModule.color = fade;
+            var renderer = item.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = dustMaterial;
+            renderer.renderMode = ParticleSystemRenderMode.Billboard;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.lightProbeUsage = LightProbeUsage.Off;
+            renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            renderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+            renderer.enabled = false;
+            // Populate/advance the native buffers now, while hidden. Merely
+            // reserving a managed array would leave first-shot work deferred.
+            particles.Emit(ParticlesPerSlot);
+            particles.Simulate(.5f, false, false, false);
+            particles.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+            slots[i] = new Slot { particles = particles, renderer = renderer };
         }
 
         private Texture2D CreateSoftParticle()

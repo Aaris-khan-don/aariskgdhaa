@@ -313,7 +313,7 @@ namespace Aaris.MapReview
                      (drop.supplyVest && armorHealth.CanEquipSupplyVest));
                 weapon = drop.looseAmmo > 0 &&
                     inventory.CanReceiveDeathCrateAmmo(drop.gun)
-                    ? drop.gun.displayName + " AMMO" :
+                    ? drop.gun.AmmoHintLabel :
                     canReceiveArmor ? "LEVEL 3 ARMOR" : "MEDKIT";
             }
             distance = Vector3.Distance(seeker.position, drop.position);

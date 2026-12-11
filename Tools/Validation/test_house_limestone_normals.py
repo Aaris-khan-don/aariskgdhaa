@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline baked, mobile-safe architecture normal-map validation."""
 from pathlib import Path
-import re,struct,hashlib,subprocess,sys,unittest
+import re,struct,hashlib,subprocess,sys,unittest,shutil,tempfile
 R=Path(__file__).resolve().parents[2]
 BASE=R/"Assets/Resources/AarisBuildings/ArchitecturalLimestoneNormal.png"
 SCRIPT=R/"Assets/AarisWorld/Scripts/AarisHouseFacadeTrim.cs"
@@ -28,6 +28,18 @@ class HouseNormalAssets(unittest.TestCase):
   self.assertEqual(src.count("new Material(shader)"),1)
  def test_reproducible_baked_normal(self):
   before=hashlib.sha256(BASE.read_bytes()).hexdigest()
-  subprocess.run([sys.executable,str(GEN)],check=True,capture_output=True)
+  # Reproduce assets in a disposable project layout. Running the authoring
+  # script in the live checkout rewrites four imported assets during tests.
+  with tempfile.TemporaryDirectory(prefix="aaris-limestone-test-",dir="/tmp") as directory:
+   root=Path(directory)
+   generator=root/GEN.relative_to(R)
+   generator.parent.mkdir(parents=True)
+   shutil.copy2(GEN,generator)
+   reference=Path("Assets/AarisWorld/Surfaces/Concrete.png.meta")
+   (root/reference).parent.mkdir(parents=True)
+   shutil.copy2(R/reference,root/reference)
+   subprocess.run([sys.executable,str(generator)],check=True,capture_output=True)
+   generated=root/BASE.relative_to(R)
+   self.assertEqual(before,hashlib.sha256(generated.read_bytes()).hexdigest())
   self.assertEqual(before,hashlib.sha256(BASE.read_bytes()).hexdigest())
 if __name__=="__main__":unittest.main()

@@ -360,7 +360,13 @@ namespace Aaris.MapReview
 
         private bool TryRecycleFarVisualAndroid(AarisWeaponPickup pickup, float now)
         {
-            if (pickup == null || pickup.IsConsumed || idleLootCapacity == 0 ||
+            if (pickup == null || pickup.IsConsumed) return false;
+            return TryRecycleLootVisualAndroid(pickup, now);
+        }
+
+        private bool TryRecycleLootVisualAndroid(AarisWeaponPickup pickup, float now)
+        {
+            if (pickup == null || idleLootCapacity == 0 ||
                 idleLootVisuals.Count >= idleLootCapacity ||
                 idlePoolTrimPending || now < poolSuppressedUntil)
                 return false;
@@ -417,6 +423,19 @@ namespace Aaris.MapReview
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             return TryRecycleFarVisualAndroid(pickup, now);
+#else
+            return false;
+#endif
+        }
+
+        // Only the visual is retained after a successful inventory transaction.
+        // The old candidate/drop stays consumed, and this inactive object stays
+        // unreservable until the streamer binds a different same-spec record.
+        private bool TryRecycleConsumedVisual(AarisWeaponPickup pickup)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            return pickup != null && pickup.IsConsumed &&
+                TryRecycleLootVisualAndroid(pickup, Time.unscaledTime);
 #else
             return false;
 #endif
@@ -1385,13 +1404,16 @@ namespace Aaris.MapReview
                 DeleteDrop(id);
             pickup.CommitConsumed();
             active.Remove(pickup);
+            if (!TryRecycleConsumedVisual(pickup))
+            {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            // The pickup transaction is already committed. Defer only other
-            // OPTIONAL native models/snapshots during the floor visual's
-            // Destroy frame; never delay inventory or an essential gun.
-            AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
+                // The pickup transaction is already committed. Defer only
+                // other OPTIONAL native models/snapshots during a real Destroy
+                // frame; pooled visuals have no native reclamation work.
+                AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
 #endif
-            Destroy(pickup.gameObject);
+                Destroy(pickup.gameObject);
+            }
             requestPickupUntil = 0f;
             manualPickup = null;
             if (Debug.isDebugBuild)
@@ -1456,10 +1478,13 @@ namespace Aaris.MapReview
                 acquired = pickup.State;
                 pickup.CommitConsumed();
                 active.RemoveAt(i);
+                if (!TryRecycleConsumedVisual(pickup))
+                {
 #if UNITY_ANDROID && !UNITY_EDITOR
-                AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
+                    AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
 #endif
-                Destroy(pickup.gameObject);
+                    Destroy(pickup.gameObject);
+                }
                 if (Debug.isDebugBuild)
                     Debug.Log("AARIS_BOT_GROUND_LOOT id=" + id +
                         " gun=" + acquired.Spec.id);

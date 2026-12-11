@@ -11,6 +11,21 @@ namespace Aaris.MapReview
     public sealed class AarisWeaponSpec
     {
         public string id, displayName, modelResource;
+        [NonSerialized] private string ammoHintDisplayName, ammoHintLabel;
+        // Every crate using this definition shares its presentation text.
+        // Public specs can still be renamed by tooling without stale hints.
+        internal string AmmoHintLabel
+        {
+            get
+            {
+                if (ammoHintLabel == null || ammoHintDisplayName != displayName)
+                {
+                    ammoHintDisplayName = displayName;
+                    ammoHintLabel = displayName + " AMMO";
+                }
+                return ammoHintLabel;
+            }
+        }
         // An offline-baked presentation may consolidate the original static
         // parts. Keep modelResource as the authored finish/import identity.
         // All loading and caching use this optional visual resource instead.
@@ -161,6 +176,9 @@ namespace Aaris.MapReview
                     for (int j = 0; j < i; j++)
                         if (doc.weapons[i].id == doc.weapons[j].id)
                             throw new FormatException("Duplicate weapon identifier.");
+                    // Build shared labels during catalog loading, before a
+                    // nearby crate first requests an ammunition-only hint.
+                    _ = doc.weapons[i].AmmoHintLabel;
                 }
                 return doc.weapons;
             }

@@ -16,6 +16,7 @@ namespace Aaris.MapReview
         private static readonly ProfilerMarker activation = new ProfilerMarker("Aaris.Streaming.ActivateVisual");
         private static readonly ProfilerMarker retirement = new ProfilerMarker("Aaris.Streaming.RetireVisual");
         private HashSet<string> readyVisuals;
+        private string[] visualNames;
         private Vector3 focus;
         private bool hasFocus, retiring;
         private float dueAt;
@@ -36,6 +37,11 @@ namespace Aaris.MapReview
         {
             sceneHandle = gameObject.scene.handle;
             readyVisuals = new HashSet<string>(visualRoots.Length, System.StringComparer.Ordinal);
+            // Authored stage names identify the persistent fallback. Retain
+            // each name after its first budgeted activation, so retirement
+            // and re-entry do not allocate another native name string. Leave
+            // inactive roots lazy to avoid a scene-integration name-read burst.
+            visualNames = new string[visualRoots.Length];
             for (int i = 0; i < visualRoots.Length; i++)
             {
                 GameObject root = visualRoots[i];
@@ -46,8 +52,9 @@ namespace Aaris.MapReview
                 }
                 else if (root.activeSelf)
                 {
+                    visualNames[i] = root.name;
                     activeRoots++;
-                    readyVisuals.Add(root.name);
+                    readyVisuals.Add(visualNames[i]);
                 }
             }
             stages.Add(sceneHandle, this);
@@ -122,16 +129,19 @@ namespace Aaris.MapReview
             using ((visible ? activation : retirement).Auto())
             {
                 GameObject root = visualRoots[index];
+                string visualName = visualNames[index];
+                if (visualName == null)
+                    visualNames[index] = visualName = root.name;
                 if (!visible)
                 {
-                    AarisChunkFallbackVisibility.SetStagedVisual(sceneHandle, root.name, false);
+                    AarisChunkFallbackVisibility.SetStagedVisual(sceneHandle, visualName, false);
                     root.SetActive(false);
                     activeRoots--;
                 }
                 else
                 {
                     root.SetActive(true);
-                    AarisChunkFallbackVisibility.SetStagedVisual(sceneHandle, root.name, true);
+                    AarisChunkFallbackVisibility.SetStagedVisual(sceneHandle, visualName, true);
                     activeRoots++;
                 }
             }

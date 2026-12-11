@@ -597,6 +597,24 @@ namespace Aaris.MapReview
             dropped = null;
             if (incoming == null || incoming.Spec == null || !incoming.Spec.Valid)
                 return false;
+            // Only a full-slot replacement can reuse the held model. Filling
+            // the spare slot must keep two independent weapons and ammo states.
+            // Exact catalog identity also preserves the fitted meshes, optic,
+            // materials and hand/back bounds; equal IDs alone are insufficient.
+            if (!fillSpare && equipped != null && stowed != null &&
+                weaponRoot != null && weaponRoot == equipped.transform &&
+                equipped.TryReplaceMatchingState(incoming, out dropped))
+            {
+                ResetCombatTransition();
+                equipped.enabled = true;
+                fistMode = false;
+                if (combat != null) combat.Equip(equipped);
+                AttachModelsToSockets();
+                if (Debug.isDebugBuild)
+                    Debug.Log("Aaris: equipped " + equipped.DisplayName +
+                        " (replaced hand gun dropped)");
+                return true;
+            }
             GameObject prefab = AarisWeaponCatalog.ModelFor(incoming.Spec);
             if (prefab == null) return false;
 
@@ -697,9 +715,10 @@ namespace Aaris.MapReview
             if (combat != null) combat.Equip(equipped);
             AttachModelsToSockets();
             DestroyGunRoot(removedRoot);
-            Debug.Log("Aaris: equipped " + next.DisplayName +
-                (dropped != null ? " (replaced hand gun dropped)" :
-                 stowed != null ? " (previous gun on back)" : ""));
+            if (Debug.isDebugBuild)
+                Debug.Log("Aaris: equipped " + next.DisplayName +
+                    (dropped != null ? " (replaced hand gun dropped)" :
+                     stowed != null ? " (previous gun on back)" : ""));
             return true;
         }
 

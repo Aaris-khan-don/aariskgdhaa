@@ -462,7 +462,27 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn("drop.gun != null && inventory.CanPickupDeathCrateGun", CRATE)
         hint = CRATE.split("internal static bool TryGetNearbyHint(", 1)[1].split(
             "internal static bool TryLootNearest(", 1)[0]
-        self.assertIn('drop.gun.displayName + " AMMO" :', hint)
+        self.assertIn("!inventory.CanPickupDeathCrateGun", hint)
+        self.assertIn("weapon = drop.looseAmmo > 0 &&", hint)
+        self.assertIn("inventory.CanReceiveDeathCrateAmmo(drop.gun)", hint)
+        self.assertIn("? drop.gun.AmmoHintLabel :", hint)
+        self.assertNotIn('displayName + " AMMO"', hint)
+        # One prewarmed label belongs to the shared spec, so every crate can
+        # reuse it. Mutable tooling/test names must still refresh that cache.
+        self.assertIn("[NonSerialized] private string ammoHintDisplayName, ammoHintLabel;", SPEC)
+        label = SPEC.split("internal string AmmoHintLabel", 1)[1].split(
+            "public string presentationResource;", 1)[0]
+        self.assertIn("if (ammoHintLabel == null || ammoHintDisplayName != displayName)", label)
+        self.assertIn("ammoHintDisplayName = displayName;", label)
+        self.assertIn('ammoHintLabel = displayName + " AMMO";', label)
+        self.assertIn("return ammoHintLabel;", label)
+        definitions = SPEC.split("private static AarisWeaponSpec[] ReadDefinitions(", 1)[1].split(
+            "private static void AddUsableModel(", 1)[0]
+        self.assertIn("_ = doc.weapons[i].AmmoHintLabel;", definitions)
+        self.assertLess(definitions.index("!doc.weapons[i].Valid"),
+                        definitions.index("_ = doc.weapons[i].AmmoHintLabel;"))
+        self.assertLess(definitions.index("_ = doc.weapons[i].AmmoHintLabel;"),
+                        definitions.index("return doc.weapons;"))
         self.assertIn("bool canReceiveArmor = seeker.TryGetComponent(out AarisOfflineHealth armorHealth)", hint)
         self.assertIn("drop.supplyHelmet && armorHealth.CanEquipSupplyHelmet", hint)
         self.assertIn("drop.supplyVest && armorHealth.CanEquipSupplyVest", hint)
