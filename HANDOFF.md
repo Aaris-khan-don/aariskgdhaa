@@ -1,5 +1,17 @@
 # Unity-Game-Aris handoff
 
+## Mobile stutter, grounded rivals and encounter pacing — 11 December 2026, current checkpoint
+
+[PR #189](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/189) is ready for review at `1c7839d1dd4978aec51f77ee3cb77cd1e7cbbed0`, based on main `7f97857293be0e5fbd36e49c3d18bed3a327d270`. It contains 54 source/validation paths. It is not merged yet.
+
+Fresh work fixed streaming priority/index costs, pooled compatible loot and held-weapon reuse, catalog-owned ammo-hint strings, Android admission/render policy, bounded weapon-aware encounter approaches, and the visible capsule's virtual-ground clearance error. Native tests reproduced the grounding defect and the corrected return passed 73/73 support frames with approximately 2.7 cm maximum sole gap. Strict native walking, zero-time, wall and step checks, five original-actor weapon approaches, and the authored 100-rival combat soak passed. The 60-second soak recorded 130 actual player shots, five player kills/crates and 21 incoming damage observations. Android release and Editor managed compilation passed. GLES3/Vulkan native shader checks passed 16 combat, 80 fleet and 120 rival programs. Physical handset performance remains unmeasured; no universal zero-GC or zero-stutter claim is supported.
+
+All 1,281 discovery tests passed twice after the final cache change. CI exposed an unrelated pre-existing renderer import hash delta. Six serialized asset/settings changes, including the global AA change and RoadMark shadow-pass change, were then removed from the PR while retaining the exact original local bytes. The canonical render-integrity gate remains unchanged and passed all 182 material records, followed by all 1,281 tests. The latest GitHub Map explorer check passed; the remaining active physics job and the final canonical-asset native capture are pending.
+
+The existing checkout retains concurrent lobby/wardrobe work plus the six import/settings files, covered by 18 protected path fingerprints including its two cache links. No worktree, reset, stash, clean, force push, APK build, new interactive house door/window, temporary probe or screenshot was added to the PR. A Codespaces post-commit hook renamed itself after its failed fork request; its original filename, bytes, mode and mtime were restored with a guarded no-clobber rename. The subsequent scope-only commit used reviewed Git plumbing and preserved all 17 hook fingerprints.
+
+Next: finish the exact-head CI/native acceptance, merge PR #189, safely fast-forward the same checkout and main without overwriting the retained dirty work, recheck its hashes, and update this checkpoint with the merge/sync result. Raw diagnostics and photographs remain private under temporary storage.
+
 ## Lobby, natural rival motion and streaming follow-up — 11 December 2026
 
 The same Cloudflare-controlled checkout remains on `fix/mobile-encounters-combat-20261211`, based on `7f97857293be0e5fbd36e49c3d18bed3a327d270`. Existing local source and ten unrelated dirty asset/settings inputs are preserved; their recovered hashes matched the initial preservation record. No worktree or APK build was made. No new interactive house doors/windows were added. Current code is still uncommitted and is not accepted for merge. Draft PRs #185 and #186 remain separate.
