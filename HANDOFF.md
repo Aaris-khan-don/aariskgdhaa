@@ -4,6 +4,8 @@
 
 [PR #189](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/189) merged into main as `e2ce41042beb90c323a8d1534933fedc2ca702a9`. Its tested head was `e55bffd1c2a5be7f12f78f67cb0a2c12442e46c4`, with 54 source/validation paths and tree `4c1538d89eb2d29856ae87a5644e4919391451d6`. The same existing Codespace is on main at that merge; local main, origin/main and the canonical tracking ref agree.
 
+All 16 workflow runs triggered by the merged main push also passed. The first ForestLookout post-merge attempt timed out in its combined quiet install/compile step; its logs cannot establish the exact subcommand. An unchanged retry passed the production fallback runtime and event-lifecycle fixture: `WORLD_CHUNK_FALLBACK_RUNTIME_PASS checks=29`. No assertions, workflow timeout or source code were altered for either CI retry.
+
 ### Implemented and reviewed
 
 Bounded and prioritized chunk streaming/index work, cached fallback lookup/root names, compatible consumed-loot reuse, same-spec held-weapon reuse with outgoing state preservation, cached catalog ammo-hint labels, prewarmed combat/query resources and Android admission/render settings. A bounded 0.75-second encounter director uses three safe approach leases and the rival's actual weapon range; original rivals walk toward encounters without production teleporting. Corrected the visible native capsule's virtual-ground clearance offset and presentation support recovery. Existing map content, authored materials and vehicle instancing remain intact.
