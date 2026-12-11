@@ -2,7 +2,9 @@
 
 ## Android frame pacing audit — 11 December 2026
 
-Baseline `7f97857293be0e5fbd36e49c3d18bed3a327d270` and candidate source `3721cae166e9bb50cb90c7a2f5db2c551185b5d7` are recorded in [PR #186](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/186). Cloudflare verified the selected Codespace and the compare passed for all 38 pre-existing local paths. Unity 6000.3.26f1 measured five headless Play Mode routes on both revisions. Each run spawned 100 rivals and completed two match restarts. Two actual offscreen scene photos passed. Android shader checks passed for 68 GLES3x and 68 Vulkan programs. Candidate Android conditional C# compiled in release and development modes, 1,278 Python tests passed on both revisions, and seven GitHub workflows passed. Continuous rendered Play Mode remains blocked in the software renderer. A direct-camera Play Mode counter attempt is pending.
+The verified source patch is `3721cae166e9bb50cb90c7a2f5db2c551185b5d7` on [draft PR #186](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/186). The [Hindi audit](https://github.com/sundamunda299-rok/Unity-Game-Aris/blob/2d3f6aece3930020dde663d3117f4552c5c240a5/Docs/ANDROID_FRAME_PACING_AUDIT_20261211_HI.md) records five headless Play Mode routes per revision, two restarts per run, two genuine scene camera images, 1,278 Python tests per revision, release and development Android C# compilation, and 108 passing GLES3x and 108 passing Vulkan programs. All seven applicable CI workflows passed on the report head `2d3f6aece3930020dde663d3117f4552c5c240a5`.
+
+The selected Codespace remains at `7f97857293be0e5fbd36e49c3d18bed3a327d270`. The private preservation comparison matched 38 of 38 original paths. The rendered baseline exceeded its deadline on the available Linux software graphics backends. The paired runtime draw-call capture remains the merge gate. Test evidence and local-change digests remain private.
 
 ## Mobile gameplay follow-up in progress — 11 December 2026
 
