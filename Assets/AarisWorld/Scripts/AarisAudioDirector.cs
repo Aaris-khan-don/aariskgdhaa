@@ -1023,6 +1023,16 @@ namespace Aaris.MapReview
                 else
                     sample = (lowNoise * .9f + Mathf.Sin(t * 2f * Mathf.PI * 145f) * .30f +
                         Mathf.Sin(t * 2f * Mathf.PI * 470f) * .08f) * Mathf.Exp(-t * 33f);
+                // Give the short confirmations a low-mid transient under the
+                // distinct high notes. Integrate the falling pitch so the
+                // attack stays continuous. Synthesized once during warmup.
+                if (kind == 0 || kind == 1 || kind == 5)
+                {
+                    float decay = Mathf.Exp(-t * 85f);
+                    float cycles = 245f * t + (kind == 1 ? 6f : 4f) * (1f - decay);
+                    sample = sample * .90f + Mathf.Sin(2f * Mathf.PI * cycles) *
+                        (kind == 5 ? .22f : .18f) * Mathf.Exp(-t * 60f);
+                }
                 float fade = Mathf.Clamp01(t / .0015f) * Mathf.Clamp01((duration - t) / .004f);
                 data[i] = Mathf.Clamp(sample * fade, -.72f, .72f);
             }

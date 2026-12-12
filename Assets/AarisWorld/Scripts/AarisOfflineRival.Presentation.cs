@@ -787,7 +787,13 @@ namespace Aaris.MapReview
             ApplyRivalCombatStancePose(dt);
             // Lower body follows travel. Keep the torso and firearm towards
             // the threat, with bounded spinal twist rather than a snapped yaw.
-            rivalChest.rotation = Quaternion.AngleAxis(-rivalPoseWarp * .8f, transform.up) * rivalChest.rotation;
+            // The imported carry pose leans back through a hard turn. Pitch
+            // the torso into actual forward travel after unwinding the hips.
+            // Keep the planted legs and the two-hand solve independent.
+            float drive = Mathf.Clamp01(localTravel.z / 5.5f);
+            float pitch = (2f + 4f * drive) * (1f - rivalCrouchPose);
+            rivalChest.rotation = Quaternion.AngleAxis(pitch, transform.right) *
+                Quaternion.AngleAxis(-rivalPoseWarp * .8f, transform.up) * rivalChest.rotation;
             float hitAge = Time.time - rivalHitVisualAt;
             if (hitAge >= 0f && hitAge < .20f)
                 rivalChest.rotation = Quaternion.AngleAxis(-7f * Mathf.Sin(hitAge / .20f * Mathf.PI), transform.right) * rivalChest.rotation;
@@ -1239,6 +1245,8 @@ namespace Aaris.MapReview
             rivalLeftThigh = rivalLeftShin = rivalLeftFoot = rivalRightThigh = rivalRightShin = rivalRightFoot = null;
             rivalSupportValid = rivalLeftPlantLocked = rivalRightPlantLocked = false;
             rivalActualVelocity = Vector3.zero; rivalActualSpeed = 0f;
+            rivalLean = rivalPoseWarp = rivalPoseWarpVelocity = 0f;
+            rivalGroundVisualOffset = rivalSlowSupportDrop = 0f;
             if (rivalHeldWeapon != null) rivalHeldWeapon.gameObject.SetActive(false);
             if (owner != null) owner.BindRivalContactFeet(spatialSlot, null, null);
             PublishRivalFarHeadQuery();

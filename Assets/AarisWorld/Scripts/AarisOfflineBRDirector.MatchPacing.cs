@@ -18,7 +18,7 @@ namespace Aaris.MapReview
         // it adds less than a millimetre to the admitted staging radius.
         private const float PlayerPressureLaneLimitSquared =
             PlayerPressureLaneRadius * PlayerPressureLaneRadius + .1f;
-        private const float EncounterQuietSeconds = 12f;
+        private const float EncounterQuietSeconds = 9f;
         private const float EncounterContactRadius = 95f;
         private const int OpeningEncounterRivals = 3;
         private const int PressureHomeProbeBudget = 24;
@@ -188,11 +188,12 @@ namespace Aaris.MapReview
                 localRivals < MaximumPlayerBandReservations;
             // The original local cohort must approach its landing district
             // immediately. Sending it to a 350m world compound for the first
-            // twelve seconds leaves even sprinting rivals behind a moving player.
+            // opening seconds leaves even sprinting rivals behind a moving player.
             bool openingPressure = PlayerEncounterCount == 0 && MatchElapsed < EncounterQuietSeconds;
-            if (quiet && !wasEncounterQuiet ||
-                openingPressure && pressureReservations < MaximumPlayerBandReservations)
-                pacingCursor = 0;
+            if (quiet && !wasEncounterQuiet) pacingCursor = 0;
+            // Revisit the three landing slots while their loadouts come online,
+            // but keep rotating through the rest of the roster in the same budget.
+            bool prioritizeLanding = openingPressure && pressureReservations < MaximumPlayerBandReservations;
             wasEncounterQuiet = quiet;
             int assigned = RefreshPressureApproaches(now, here, quiet || openingPressure);
             bool supplyActive = tacticalAirdrop != null && tacticalAirdrop.AttractsRivals;
@@ -220,8 +221,16 @@ namespace Aaris.MapReview
             int candidateCount = 0;
             for (int n = 0; n < PacingCandidateBudget && assigned < 2; n++)
             {
-                int slot = pacingCursor++;
-                if (pacingCursor == RivalCount) pacingCursor = 0;
+                int slot;
+                if (prioritizeLanding && n < OpeningEncounterRivals)
+                    slot = n;
+                else
+                {
+                    if (prioritizeLanding && pacingCursor < OpeningEncounterRivals)
+                        pacingCursor = OpeningEncounterRivals;
+                    slot = pacingCursor++;
+                    if (pacingCursor == RivalCount) pacingCursor = 0;
+                }
                 LastPacingCandidateCount++;
                 AarisOfflineRival bot = rivals[slot];
                 if (!rivalSpatialRegistered[slot] || bot == null || !bot.IsAlive ||
@@ -308,7 +317,16 @@ namespace Aaris.MapReview
                 goal.z = Mathf.Clamp(center.y + inside.y, -950f, 950f);
                 if (!TryGetGround(goal.x, goal.z, out float ground)) continue;
                 goal.y = ground + .08f;
-                if (HorizontalDistanceSquared(goal, feet) < 20f * 20f) continue;
+                // A fighter already in the staging lane should close on foot
+                // instead of losing the order to the long patrol dead zone.
+                if (kind == 1 && approachStage == 0 &&
+                    HorizontalDistanceSquared(goal, feet) < 20f * 20f)
+                {
+                    if (!TryPressureWaypoint(slot, feet, here, true, out goal)) continue;
+                    approachStage = 1;
+                }
+                float minimumTravel = kind == 1 ? 3f : 20f;
+                if (HorizontalDistanceSquared(goal, feet) < minimumTravel * minimumTravel) continue;
                 // Authored-home fitting and zone clamping can lengthen the route;
                 // confirm the real admitted destination still fits its horizon.
                 if (kind == 1 && PressureTravelSeconds(feet, goal) > PressureMaximumTravelSeconds) continue;

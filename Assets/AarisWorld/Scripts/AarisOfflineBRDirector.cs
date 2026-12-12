@@ -614,6 +614,9 @@ namespace Aaris.MapReview
                 rivalAssetsResolved = true;
             }
 #endif
+            // Resolve the shared silhouette before the first distant rival
+            // enters the frustum. Split mesh upload and material creation.
+            yield return AarisOfflineRival.PrewarmDistantVisual();
             yield return PrewarmRivalCombatQueries();
             yield return PrewarmRivalHeldWeapons();
             rivalVisualPrewarmComplete = true;
@@ -2984,6 +2987,9 @@ namespace Aaris.MapReview
         }
 
         private Vector3 roamPoint, progressOrigin, escapeDirection;
+        private const float PatrolInterval = .08f;
+        private float nextPatrolAt, patrolSpeed;
+        private Vector3 patrolVelocity;
         private float roamUntil, roamPauseUntil, roamPace, measureProgressAt, escapeUntil;
         private int blockedTravelWindows;
         private int burstRemaining;
@@ -4302,29 +4308,46 @@ namespace Aaris.MapReview
 #endif
         }
 
-        // Built only once per domain. Seven small cuboids yield one shared
-        // humanoid silhouette mesh: no skinning, Animator, extra physics,
-        // texture import, material clones or per-frame managed allocations.
-        private static void AppendFarBox(List<Vector3> vertices, List<int> indices,
-            Vector3 center, Vector3 half)
+        internal static IEnumerator PrewarmDistantVisual()
+        {
+            if (sharedFarVisualMesh == null)
+            {
+                while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+                DistantRivalMesh();
+                yield return null;
+            }
+            if (sharedFarVisualMaterial == null)
+            {
+                while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+                DistantRivalMaterial();
+                yield return null;
+            }
+        }
+
+        // Seven tapered sections retain the single 84-triangle shared mesh.
+        private static void AppendFarSection(List<Vector3> vertices, List<int> indices,
+            Vector3 bottom, Vector2 lower, Vector3 top, Vector2 upper)
         {
             int start = vertices.Count;
-            vertices.Add(center + new Vector3(-half.x, -half.y, -half.z));
-            vertices.Add(center + new Vector3( half.x, -half.y, -half.z));
-            vertices.Add(center + new Vector3( half.x,  half.y, -half.z));
-            vertices.Add(center + new Vector3(-half.x,  half.y, -half.z));
-            vertices.Add(center + new Vector3(-half.x, -half.y,  half.z));
-            vertices.Add(center + new Vector3( half.x, -half.y,  half.z));
-            vertices.Add(center + new Vector3( half.x,  half.y,  half.z));
-            vertices.Add(center + new Vector3(-half.x,  half.y,  half.z));
-            // All six faces wound outward. No collider is added to the LOD.
-            int[] cube = {
-                4,5,6, 4,6,7, 1,0,3, 1,3,2,
-                0,4,7, 0,7,3, 5,1,2, 5,2,6,
-                3,7,6, 3,6,2, 0,1,5, 0,5,4
-            };
-            for (int i = 0; i < cube.Length; i++)
-                indices.Add(start + cube[i]);
+            for (int i = 0; i < 2; i++)
+            {
+                Vector3 c = i == 0 ? bottom : top;
+                Vector2 r = i == 0 ? lower : upper;
+                vertices.Add(c + new Vector3(-r.x, 0f, -r.y));
+                vertices.Add(c + new Vector3( r.x, 0f, -r.y));
+                vertices.Add(c + new Vector3( r.x, 0f,  r.y));
+                vertices.Add(c + new Vector3(-r.x, 0f,  r.y));
+            }
+            for (int i = 0; i < 4; i++)
+            {
+                int a = start + i, b = start + ((i + 1) & 3);
+                indices.Add(a); indices.Add(a + 4); indices.Add(b + 4);
+                indices.Add(a); indices.Add(b + 4); indices.Add(b);
+            }
+            indices.Add(start); indices.Add(start + 1); indices.Add(start + 2);
+            indices.Add(start); indices.Add(start + 2); indices.Add(start + 3);
+            indices.Add(start + 4); indices.Add(start + 6); indices.Add(start + 5);
+            indices.Add(start + 4); indices.Add(start + 7); indices.Add(start + 6);
         }
 
         private static Mesh DistantRivalMesh()
@@ -4332,20 +4355,19 @@ namespace Aaris.MapReview
             if (sharedFarVisualMesh != null) return sharedFarVisualMesh;
             var vertices = new List<Vector3>(56);
             var indices = new List<int>(252);
-            AppendFarBox(vertices, indices, new Vector3(0f, 1.13f, 0f),
-                new Vector3(.27f, .38f, .16f)); // chest
-            AppendFarBox(vertices, indices, new Vector3(0f, 1.65f, 0f),
-                new Vector3(.155f, .17f, .15f)); // head
-            AppendFarBox(vertices, indices, new Vector3(0f, 1.81f, 0f),
-                new Vector3(.20f, .075f, .18f)); // helmet
-            AppendFarBox(vertices, indices, new Vector3(-.375f, 1.13f, 0f),
-                new Vector3(.105f, .34f, .13f)); // left arm
-            AppendFarBox(vertices, indices, new Vector3(.375f, 1.13f, 0f),
-                new Vector3(.105f, .34f, .13f)); // right arm
-            AppendFarBox(vertices, indices, new Vector3(-.145f, .40f, 0f),
-                new Vector3(.12f, .40f, .13f)); // left leg
-            AppendFarBox(vertices, indices, new Vector3(.145f, .40f, 0f),
-                new Vector3(.12f, .40f, .13f)); // right leg
+            AppendFarSection(vertices, indices, new Vector3(0f, .80f, 0f), new Vector2(.16f, .12f),
+                new Vector3(0f, 1.49f, .04f), new Vector2(.218f, .14f));
+            AppendFarSection(vertices, indices, new Vector3(0f, 1.47f, .055f), new Vector2(.084f, .09f),
+                new Vector3(0f, 1.71f, .075f), new Vector2(.11f, .125f));
+            AppendFarSection(vertices, indices, new Vector3(0f, 1.67f, .065f), new Vector2(.135f, .155f),
+                new Vector3(0f, 1.79f, .055f), new Vector2(.09f, .098f));
+            for (int side = -1; side <= 1; side += 2)
+            {
+                AppendFarSection(vertices, indices, new Vector3(.20f * side, 1.03f, .19f), new Vector2(.055f, .082f),
+                    new Vector3(.207f * side, 1.455f, .03f), new Vector2(.079f, .093f));
+                AppendFarSection(vertices, indices, new Vector3(.143f * side, 0f, .115f * side), new Vector2(.066f, .096f),
+                    new Vector3(.094f * side, .88f, 0f), new Vector2(.093f, .118f));
+            }
             var mesh = new Mesh { name = "Aaris shared 4x distant rival LOD" };
             mesh.SetVertices(vertices);
             mesh.SetTriangles(indices, 0);
@@ -4940,7 +4962,29 @@ namespace Aaris.MapReview
                 desired = Vector3.ClampMagnitude(desired, owner.RivalCombatSpeed);
             if (!healing && !retreat && !holdingCover && !canSee &&
                 (target == null || target != recentRivalAttacker || now >= recentRivalAttackerUntil))
-                Patrol(now, selfPosition, ref desired, ref moveSpeed);
+            {
+                // Stagger ordinary mid-range navigation at 12.5 Hz. Only the
+                // requested velocity is reused. Current collisions, zone,
+                // perception, acceleration and animation stay frame accurate.
+                bool stagger = !farSimulation && playerDistanceSqr >= 35f * 35f &&
+                    scavengeTarget == null && now >= escapeUntil;
+                if (!stagger || now >= nextPatrolAt)
+                {
+                    Patrol(now, selfPosition, ref desired, ref moveSpeed);
+                    patrolVelocity = desired;
+                    patrolSpeed = moveSpeed;
+                    float phase = (spatialSlot % 13) * (PatrolInterval / 13f);
+                    nextPatrolAt = stagger
+                        ? (Mathf.Floor((now - phase) / PatrolInterval) + 1f) * PatrolInterval + phase
+                        : 0f;
+                }
+                else
+                {
+                    desired = patrolVelocity;
+                    moveSpeed = patrolSpeed;
+                }
+            }
+            else nextPatrolAt = 0f;
             bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
                 healing || retreat || holdingCover || canSee && distance < FireRange * 1.2f,
                 ref desired, ref moveSpeed, out float routeRemaining);

@@ -126,6 +126,12 @@ namespace Aaris.MapReview
                 enabled = false;
                 return false;
             }
+            // The pooled floor copy already has an instanced contact stamp.
+            // Omit its shadow-map submissions without touching the prefab,
+            // its shared materials, or the player's equipped copy.
+            foreach (Renderer part in modelRenderers)
+                if (part != null && part.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly)
+                    part.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             model = visible.transform;
             model.name = "Local " + state.Spec.displayName + " Model";
             // Loot never interferes with player or map physics. Reuse one
