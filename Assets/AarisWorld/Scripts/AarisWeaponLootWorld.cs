@@ -169,7 +169,7 @@ namespace Aaris.MapReview
         private bool idlePoolTrimPending;
         private float poolSuppressedUntil, nextIdlePoolTrimAt;
 #endif
-        private readonly List<AarisDroppedWeapon> dropped = new List<AarisDroppedWeapon>(16);
+        private readonly List<AarisDroppedWeapon> dropped = new List<AarisDroppedWeapon>(MaximumDroppedLoot);
         private readonly RaycastHit[] pickupObstructions = new RaycastHit[24];
         private readonly RaycastHit[] dropFloorHits = new RaycastHit[32];
         private readonly RaycastHit[] candidateFloorHits = new RaycastHit[32];
@@ -224,6 +224,9 @@ namespace Aaris.MapReview
         // GPU/RAM classification is checked once during match initialization;
         // never allocate device-name strings from the streaming hot path.
         private bool budgetAndroidLootStreaming;
+        private readonly AarisWeaponPickup[] farPickups = new AarisWeaponPickup[MaximumUnloadsPerRefresh];
+        private int farCount;
+        private int nextRetirementFrame, lastPickupFrame = -1;
 #endif
         private int nextDropId = -1;
         // This gate controls the one-shot landing fallback.
@@ -1113,15 +1116,31 @@ namespace Aaris.MapReview
 
         private AarisDroppedWeapon FindDrop(int id)
         {
-            foreach (var record in dropped)
-                if (record.id == id) return record;
-            return null;
+            int index = DropIndex(id);
+            return index >= 0 ? dropped[index] : null;
+        }
+
+        // CreateDropped appends strictly decreasing IDs. RemoveAt preserves
+        // that order even when failed exchanges leave gaps. The 10 Hz pickup
+        // pass must not walk the entire match history for every visible drop.
+        private int DropIndex(int id)
+        {
+            int lo = 0, hi = dropped.Count - 1;
+            while (lo <= hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                int key = dropped[mid].id;
+                if (key == id) return mid;
+                if (key > id) lo = mid + 1;
+                else hi = mid - 1;
+            }
+            return -1;
         }
 
         private void DeleteDrop(int id)
         {
-            for (int i = dropped.Count - 1; i >= 0; i--)
-                if (dropped[i].id == id) { dropped.RemoveAt(i); return; }
+            int index = DropIndex(id);
+            if (index >= 0) dropped.RemoveAt(index);
         }
 
         private AarisDroppedWeapon CreateDropped(AarisWeaponState state,
@@ -1403,6 +1422,9 @@ namespace Aaris.MapReview
             else
                 DeleteDrop(id);
             pickup.CommitConsumed();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            lastPickupFrame = Time.frameCount;
+#endif
             active.Remove(pickup);
             if (!TryRecycleConsumedVisual(pickup))
             {
@@ -1477,6 +1499,9 @@ namespace Aaris.MapReview
                 // or create reserve rounds that never existed on the ground.
                 acquired = pickup.State;
                 pickup.CommitConsumed();
+#if UNITY_ANDROID && !UNITY_EDITOR
+                lastPickupFrame = Time.frameCount;
+#endif
                 active.RemoveAt(i);
                 if (!TryRecycleConsumedVisual(pickup))
                 {
@@ -1537,6 +1562,15 @@ namespace Aaris.MapReview
                 nextPickupScan = now + .10f;
                 if (RefreshPickups(playerPosition, now, refresh)) streamFramesRemaining = 0;
             }
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (farCount > 0 && RetireDeferredPickup(playerPosition, now))
+            {
+                // Keep the build window open through the settle frame, even
+                // when all 40 visible slots were occupied before this pass.
+                streamFramesRemaining = StreamFramesPerRefresh;
+                return;
+            }
+#endif
             if (streamFramesRemaining > 0)
             {
                 streamFramesRemaining--;
@@ -1570,6 +1604,11 @@ namespace Aaris.MapReview
             float bestAutomaticDistance = pickupSquared;
             int unloaded = 0;
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Keep the six-item allowance across slow polls. Replacing a
+            // partial batch would starve the build opportunity at its end.
+            if (farCount > 0) unloadFar = false;
+#endif
             // Unload far visuals, never their planned match state.
             for (int i = active.Count - 1; i >= 0; i--)
             {
@@ -1587,20 +1626,12 @@ namespace Aaris.MapReview
                     // Already too far for interaction. Delay excess visual
                     // teardown to later 330 ms polls instead of stalling a frame.
                     if (unloaded >= MaximumUnloadsPerRefresh) continue;
-                    if (dropRecord != null) dropRecord.visible = null;
-                    if (pickup.CandidateIndex >= 0) candidateVisuals[pickup.CandidateIndex] = null;
-                    active.RemoveAt(i);
 #if UNITY_ANDROID && !UNITY_EDITOR
-                    // Retiring up to six imported gun hierarchies is native
-                    // teardown work. Reserve once before first Destroy so
-                    // optional new models/diagnostics avoid this render frame
-                    // and the following Unity reclamation frame.
-                    // Planned loot, pickup range and original art are unchanged.
-                    if (unloaded == 0)
-                        AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
+                    if (budgetAndroidLootStreaming)
+                        farPickups[farCount++] = pickup;
+                    else
 #endif
-                    if (!TryRecycleFarVisual(pickup, now))
-                        Destroy(pickup.gameObject);
+                        RetireFarPickupAt(i, pickup, now, unloaded);
                     unloaded++;
                     continue;
                 }
@@ -1626,6 +1657,50 @@ namespace Aaris.MapReview
             manualPickup = bestPickup;
             if (explicitPickup) return bestPickup != null && TryTake(bestPickup);
             return bestAutomaticPickup != null && CommitPickup(bestAutomaticPickup, true);
+        }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private bool RetireDeferredPickup(Vector3 playerPosition, float now)
+        {
+            int frame = Time.frameCount;
+            if (frame == lastPickupFrame || frame < nextRetirementFrame) return false;
+            while (farCount > 0)
+            {
+                var pickup = farPickups[--farCount];
+                farPickups[farCount] = null;
+                if (pickup == null || pickup.IsConsumed ||
+                    (pickup.transform.position - playerPosition).sqrMagnitude <= ReleaseMetres * ReleaseMetres)
+                    continue;
+                // A pickup may have been taken, pooled or rebound since
+                // the poll. Only a currently active, still distant model
+                // can retire. Its live record owns all ammunition and locks.
+                int index = active.IndexOf(pickup);
+                if (index < 0) continue;
+                RetireFarPickupAt(index, pickup, now, 0);
+                // After the last release, n+1 settles teardown and n+2
+                // can integrate a new model before another batch starts.
+                nextRetirementFrame = frame + (farCount == 0 ? 3 : 1);
+                return true;
+            }
+            return false;
+        }
+#endif
+
+        private void RetireFarPickupAt(int i, AarisWeaponPickup pickup, float now, int unloaded)
+        {
+            if (pickup.CandidateIndex >= 0) candidateVisuals[pickup.CandidateIndex] = null;
+            else
+            {
+                var dropRecord = FindDrop(pickup.CandidateIndex);
+                if (dropRecord != null) dropRecord.visible = null;
+            }
+            active.RemoveAt(i);
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (unloaded == 0)
+                AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
+#endif
+            if (!TryRecycleFarVisual(pickup, now))
+                Destroy(pickup.gameObject);
         }
 
         private bool StreamNearby(Vector3 playerPosition, float now)
