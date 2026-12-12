@@ -651,25 +651,30 @@ namespace Aaris.MapReview
         {
             actualTravel.y = 0f;
             rivalMotionSampled = true;
-            rivalActualVelocity = dt > .00001f ? actualTravel / dt : Vector3.zero;
-            rivalActualSpeed = rivalActualVelocity.magnitude;
+            float distance = actualTravel.magnitude;
+            float inverseTime = dt > .00001f ? 1f / dt : 0f;
+            rivalActualVelocity = actualTravel * inverseTime;
+            rivalActualSpeed = distance * inverseTime;
             if (!hasAnimations || !runPlayable.IsValid()) return;
-            // Do not reverse the clip for a single frame during a running
-            // pivot. A real combat backstep needs reverse phase AND reverse
-            // lateral yaw, otherwise the stance foot travels across the body.
-            float forward = Vector3.Dot(rivalActualVelocity, transform.forward);
-            if (rivalActualSpeed < .06f || rivalActualSpeed >= owner.RivalJogSpeed * .9f ||
-                forward > -.42f * rivalActualSpeed)
+            // A fast pivot should not reverse the clip for one frame. Only
+            // slower steps need a facing query. Use separate entry and exit
+            // angles so an oblique backstep cannot alternate every frame.
+            if (rivalActualSpeed < .06f || rivalActualSpeed >= owner.RivalJogSpeed * .9f)
                 rivalBackpedalling = false;
-            else if (forward < -.65f * rivalActualSpeed)
-                rivalBackpedalling = true;
+            else
+            {
+                float forward = Vector3.Dot(rivalActualVelocity, transform.forward);
+                if (forward > -.42f * rivalActualSpeed) rivalBackpedalling = false;
+                else if (forward < -.65f * rivalActualSpeed) rivalBackpedalling = true;
+            }
             if (actualTravel.sqrMagnitude > .0000001f)
             {
-                // A blended jog covers less ground than the full clip. Keep
-                // footfalls proportional to travel during a slow reposition.
-                float stride = canSee ? Mathf.Lerp(1.25f, rivalStrideMetres, Mathf.Clamp01(rivalActualSpeed / 1.4f)) : rivalStrideMetres;
-                float distance = actualTravel.magnitude;
-                rivalTravelPhase = Mathf.Repeat(rivalTravelPhase + (rivalBackpedalling ? -distance : distance) / stride, 1f);
+                // A blended jog covers less ground than the full clip.
+                float stride = canSee && rivalActualSpeed < 1.4f
+                    ? Mathf.Lerp(1.25f, rivalStrideMetres, rivalActualSpeed / 1.4f)
+                    : rivalStrideMetres;
+                rivalTravelPhase = Mathf.Repeat(rivalTravelPhase +
+                    (rivalBackpedalling ? -distance : distance) / stride, 1f);
             }
             runPlayable.SetTime(rivalTravelPhase * rivalRunSeconds);
         }
