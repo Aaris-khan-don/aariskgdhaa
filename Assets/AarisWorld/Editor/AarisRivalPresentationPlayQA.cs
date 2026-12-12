@@ -76,7 +76,7 @@ namespace Aaris.MapReview.Editor
             public Vector3 modelLocalScale, modelLocalPosition, actorForward, weaponForward;
             public Vector3 leftGripPosition, rightGripPosition;
             public Vector3 preStanceLeftFoot, preStanceRightFoot;
-            public float humanScale, skinHeight, skinLowestY;
+            public float humanScale, skinHeight, skinLowestY, trunkPitch;
             public float rendererHeight, leftLegRatio, rightLegRatio;
             public float skinBoundsHeight, skinBoundsLowestY;
             public Vector3 lowestSkinVertex, lowestSkinVertexPixel;
@@ -129,6 +129,8 @@ namespace Aaris.MapReview.Editor
             public int completedProductionPoseFrames, fullCyclePhaseBins;
             public float leftLegMetres, rightLegMetres;
             public float completedRunCycles, maximumTurnRate, reversalTravel, strafeTravel;
+            public float minimumRunPitch = 90f, maximumRunPitch = -90f;
+            public int forwardPitchSamples;
             public float stoppedStrideDrift, crouchedHeadHeight, crouchedCapsuleHeight, crouchedQueryHeight, crouchedNativeQueryError;
             public float maximumCrouchQuerySizeError, minimumHeldCrouchHeadHeight = 999f, maximumHeldCrouchHeadHeight = -999f;
             public int heldCrouchFrames;
@@ -388,6 +390,14 @@ namespace Aaris.MapReview.Editor
                         MeasurePlantedFoot("rivalRightPlantLocked", "rivalRightPlant", HumanBodyBones.RightFoot,
                             HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg,
                             ref rightWasPlanted, ref rightPlantGoal, ref rightPlantStart);
+                        if (Time.time - began > .5f && instantaneousSpeed > 2f &&
+                            Vector3.Dot(actor.transform.forward, travel.normalized) > .9f)
+                        {
+                            float pitch = TrunkPitch();
+                            report.minimumRunPitch = Mathf.Min(report.minimumRunPitch, pitch);
+                            report.maximumRunPitch = Mathf.Max(report.maximumRunPitch, pitch);
+                            report.forwardPitchSamples++;
+                        }
                         if (Time.time - began > 1.1f && (diagnosticRunBins & bit) == 0u)
                         { diagnosticRunBins |= bit; RecordCompletedPhase(supportGap); }
                         if (Time.time - began > 8f)
@@ -403,6 +413,9 @@ namespace Aaris.MapReview.Editor
                     {
                         sampledSeconds = Time.time - began;
                         report.supportedRunningPose = supportPhase;
+                        if (ExpectUpgrade)
+                            Require(report.forwardPitchSamples >= 20 && report.minimumRunPitch >= -2f &&
+                                report.maximumRunPitch <= 22f, "FORWARD_JOG_TRUNK_PITCH");
                         report.runningSupportGap = supportGap;
                         report.runningInstantaneousSpeed = instantaneousSpeed;
                         if (ExpectUpgrade) report.runningPhaseAtCapture = Get<float>(bot, "rivalTravelPhase");
@@ -1210,11 +1223,25 @@ namespace Aaris.MapReview.Editor
         {
             Array poses = Get<Array>(bot, "rivalProceduralBones");
             int count = Get<int>(bot, "rivalProceduralBoneCount");
-            Require(count == 13, "NATIVE_DEATH_FIXTURE_MUST_EXERCISE_ALL_PROCEDURAL_BONES");
+            var expected = new HashSet<Transform>();
+            foreach (HumanBodyBones joint in new[]
+            {
+                HumanBodyBones.Spine, HumanBodyBones.Chest, HumanBodyBones.Head,
+                HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand,
+                HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand,
+                HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot,
+                HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot
+            })
+            {
+                Transform jointTransform = animator.GetBoneTransform(joint);
+                Require(jointTransform != null && expected.Add(jointTransform), "MISSING_OR_DUPLICATE_JOINT_" + joint);
+            }
+            Require(count == expected.Count, "NATIVE_DEATH_FIXTURE_MUST_EXERCISE_ALL_PROCEDURAL_BONES");
             for (int i = 0; i < count; i++)
             {
                 object pose = poses.GetValue(i);
                 Transform bone = Get<Transform>(pose, "bone");
+                Require(expected.Remove(bone), "UNEXPECTED_OR_REPEATED_PROCEDURAL_BONE");
                 report.deathProceduralRotationError = Mathf.Max(report.deathProceduralRotationError,
                     Quaternion.Angle(bone.localRotation, Get<Quaternion>(pose, "completedRotation")));
             }
@@ -1924,6 +1951,13 @@ namespace Aaris.MapReview.Editor
             Require(report.helmetSharedResources, "HELMET_EQUIP_MUST_REUSE_SHARED_MESH_AND_MATERIAL");
         }
 
+        private static float TrunkPitch()
+        {
+            Vector3 trunk = animator.GetBoneTransform(HumanBodyBones.Head).position -
+                animator.GetBoneTransform(HumanBodyBones.Hips).position;
+            return Mathf.Atan2(Vector3.Dot(trunk, actor.transform.forward), trunk.y) * Mathf.Rad2Deg;
+        }
+
         private static void CapturePose(string name, Vector3 eyeOffset, float targetHeight)
         {
             Vector3 origin = actor.transform.position;
@@ -1944,6 +1978,7 @@ namespace Aaris.MapReview.Editor
             pose.headAboveAnkles = pose.head.y - Mathf.Min(pose.leftFoot.y, pose.rightFoot.y);
             GameObject model = Get<GameObject>(bot, "visualRoot");
             pose.actorForward = actor.transform.forward;
+            pose.trunkPitch = TrunkPitch();
             pose.modelLocalScale = model.transform.localScale;
             pose.modelLocalPosition = model.transform.localPosition;
             pose.humanScale = animator.humanScale;
@@ -1982,6 +2017,7 @@ namespace Aaris.MapReview.Editor
                     report.poseFailures.Add(name + ": TWO_HAND_GRIP_MISALIGNED");
                 if (name == "front-held" || name == "side-held" || name == "three-quarter-held")
                 {
+                    Require(pose.trunkPitch >= -3f && pose.trunkPitch <= 15f, "STANDING_TRUNK_PITCH");
                     pose.leftLegRatio = MeasureLeg(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg,
                         HumanBodyBones.LeftFoot, pose.skinHeight);
                     pose.rightLegRatio = MeasureLeg(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg,

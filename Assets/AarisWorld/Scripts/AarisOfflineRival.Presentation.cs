@@ -28,6 +28,8 @@ namespace Aaris.MapReview
         private int rivalWeaponPartCapacity;
         private bool rivalWeaponLayoutsReady;
         private bool rivalBodyFitReady, rivalNaturalJog;
+        internal float RivalIdleSpinePitch { get; private set; }
+        internal float RivalJogSpinePitch { get; private set; }
         internal bool RivalUsesNaturalJog => rivalNaturalJog;
         private Vector3 rivalBodyScale, rivalBodyPosition;
         private Quaternion rivalBodyRotation;
@@ -236,6 +238,11 @@ namespace Aaris.MapReview
                             try
                             {
                                 yield return null;
+                                Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+                                Transform spine = animator.GetBoneTransform(HumanBodyBones.Spine);
+                                Transform head = animator.GetBoneTransform(HumanBodyBones.Head);
+                                bool sampleSpine = hips != null && spine != null && head != null;
+                                Vector3 lower = Vector3.zero, upper = Vector3.zero;
                                 const int samples = 32;
                                 for (int sample = 0; sample < samples; sample++)
                                 {
@@ -256,11 +263,21 @@ namespace Aaris.MapReview
                                         right.position.y - transform.position.y - rivalIdleRightAnkle);
                                     rivalRunCycleMinimumGap = Mathf.Min(rivalRunCycleMinimumGap, gap);
                                     rivalRunCycleMaximumGap = Mathf.Max(rivalRunCycleMaximumGap, gap);
+                                    if (sampleSpine)
+                                    {
+                                        Vector3 pivot = spine.position;
+                                        lower += pivot - hips.position;
+                                        upper += head.position - pivot;
+                                    }
                                     rivalRunCalibrationSamples++;
                                     // Four native pose samples per loading frame;
                                     // none run when a rival enters the combat camera.
                                     if ((sample & 3) == 3) yield return null;
                                 }
+                                // Keep the clip's natural oscillation. Only its mean
+                                // retargeting bias is removed, once per shared clip.
+                                if (sampleSpine)
+                                    RivalJogSpinePitch = SpinePitch(lower / samples, upper / samples, transform.forward);
                                 if (!float.IsNaN(rivalRunCycleMinimumGap) && !float.IsInfinity(rivalRunCycleMinimumGap))
                                     rivalRunGroundOffset = Mathf.Clamp(rivalRunCycleMinimumGap, -.15f, .45f);
                             }
@@ -323,6 +340,21 @@ namespace Aaris.MapReview
         }
         internal int RivalWeaponPartCapacity => rivalWeaponLayoutsReady ? rivalWeaponPartCapacity : 0;
 
+        // The avatar can put the head behind the pelvis even in a forward jog.
+        // Rotate about the lumbar joint, leaving the hips and both leg chains
+        // untouched. Solve for a modest forward pitch of the hip-to-head line.
+        // The existing speed-dependent lean is still added by the visual root.
+        private static float SpinePitch(Vector3 lower, Vector3 upper, Vector3 forward)
+        {
+            const float target = 5f * Mathf.Deg2Rad;
+            float z = Vector3.Dot(upper, forward);
+            float reach = Mathf.Sqrt(z * z + upper.y * upper.y);
+            if (reach < .1f || upper.y <= 0f) return 0f;
+            float offset = lower.y * Mathf.Sin(target) - Vector3.Dot(lower, forward) * Mathf.Cos(target);
+            float pitch = target - Mathf.Atan2(z, upper.y) + Mathf.Asin(Mathf.Clamp(offset / reach, -1f, 1f));
+            return Mathf.Clamp(pitch * Mathf.Rad2Deg, 0f, 30f);
+        }
+
         internal void FitAnimatedRivalBody(Transform model, Animator animator, Renderer[] renderers)
         {
             if (model == null || animator == null || !animator.isHuman) return;
@@ -338,6 +370,19 @@ namespace Aaris.MapReview
             // evaluated local AABB can have empty corners below the real sole
             // after a skin's transform rotates it into world space. Fit the
             // actual idle vertices once while loading; later rigs reuse it.
+            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            Transform spine = animator.GetBoneTransform(HumanBodyBones.Spine);
+            Transform head = animator.GetBoneTransform(HumanBodyBones.Head);
+            Quaternion nativeSpine = Quaternion.identity;
+            bool fitSpine = hips != null && spine != null && head != null;
+            if (fitSpine)
+            {
+                Transform actor = model.parent;
+                RivalIdleSpinePitch = SpinePitch(spine.position - hips.position, head.position - spine.position, actor.forward);
+                RivalJogSpinePitch = RivalIdleSpinePitch;
+                nativeSpine = spine.localRotation;
+                spine.rotation = Quaternion.AngleAxis(RivalIdleSpinePitch, actor.right) * spine.rotation;
+            }
             var baked = new Mesh();
             var vertices = new List<Vector3>(16384);
             float low = float.PositiveInfinity, high = float.NegativeInfinity;
@@ -355,6 +400,7 @@ namespace Aaris.MapReview
                     low = Mathf.Min(low, y); high = Mathf.Max(high, y);
                 }
             }
+            if (fitSpine) spine.localRotation = nativeSpine;
             if (Application.isPlaying) Destroy(baked); else DestroyImmediate(baked);
             float height = high - low;
             // Imported Humanoid roots may be metres, centimetres, or already
@@ -425,7 +471,7 @@ namespace Aaris.MapReview
         private AarisOfflineBRDirector.RivalWeaponLayout rivalWeaponLayout;
         private AarisWeaponSpec rivalShownWeapon;
         private Vector3 rivalMuzzleLocal;
-        private Transform rivalHips, rivalChest;
+        private Transform rivalHips, rivalSpine, rivalChest;
         private Transform rivalLeftArm, rivalLeftForearm, rivalLeftHand, rivalLeftMiddle, rivalLeftThumb;
         private Transform rivalRightArm, rivalRightForearm, rivalRightHand;
         private Transform rivalLeftThigh, rivalLeftShin, rivalLeftFoot, rivalRightThigh, rivalRightShin, rivalRightFoot;
@@ -441,10 +487,10 @@ namespace Aaris.MapReview
             internal Transform bone;
             internal Quaternion nativeRotation, completedRotation;
         }
-        // Allocated with the roster slot. Only thirteen transforms are touched:
-        // chest, six arm/hand bones, and six leg/foot bones. Native animation
+        // Allocated with the roster slot. At most fifteen transforms are touched:
+        // spine, chest, head, six arm/hand bones and six leg/foot bones. Native animation
         // need not key every idle channel, so it cannot undo our pose for us.
-        private readonly RivalProceduralBone[] rivalProceduralBones = new RivalProceduralBone[13];
+        private readonly RivalProceduralBone[] rivalProceduralBones = new RivalProceduralBone[15];
         private int rivalProceduralBoneCount;
         private bool rivalProceduralApplied, rivalCompletedPoseAvailable;
         private Vector3 rivalCompletedRootPosition;
@@ -505,8 +551,9 @@ namespace Aaris.MapReview
             rivalHead = detailedAnimator.GetBoneTransform(HumanBodyBones.Head);
             rivalHelmetRenderLayer = hitReceiver != null && hitReceiver.QueryCollider != null
                 ? hitReceiver.QueryCollider.gameObject.layer : gameObject.layer;
+            rivalSpine = detailedAnimator.GetBoneTransform(HumanBodyBones.Spine);
             rivalChest = detailedAnimator.GetBoneTransform(HumanBodyBones.Chest);
-            if (rivalChest == null) rivalChest = detailedAnimator.GetBoneTransform(HumanBodyBones.Spine);
+            if (rivalChest == null) rivalChest = rivalSpine;
             rivalLeftArm = detailedAnimator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
             rivalLeftForearm = detailedAnimator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
             rivalLeftHand = detailedAnimator.GetBoneTransform(HumanBodyBones.LeftHand);
@@ -548,7 +595,9 @@ namespace Aaris.MapReview
         {
             rivalProceduralBoneCount = 0;
             rivalProceduralApplied = rivalCompletedPoseAvailable = false;
+            if (rivalSpine != null && rivalSpine != rivalChest) CacheRivalProceduralBone(rivalSpine);
             CacheRivalProceduralBone(rivalChest);
+            if (rivalHead != null) CacheRivalProceduralBone(rivalHead);
             CacheRivalProceduralBone(rivalLeftArm); CacheRivalProceduralBone(rivalLeftForearm); CacheRivalProceduralBone(rivalLeftHand);
             CacheRivalProceduralBone(rivalRightArm); CacheRivalProceduralBone(rivalRightForearm); CacheRivalProceduralBone(rivalRightHand);
             CacheRivalProceduralBone(rivalLeftThigh); CacheRivalProceduralBone(rivalLeftShin); CacheRivalProceduralBone(rivalLeftFoot);
@@ -802,7 +851,18 @@ namespace Aaris.MapReview
             rivalPoseRawFootGap = ReadRivalPoseFootGap();
 #endif
             visualRoot.transform.localPosition = rivalVisualRestPosition;
-            visualRoot.transform.localRotation = Quaternion.Euler(rivalLean, rivalPoseWarp, 0f) * rivalVisualRestRotation;
+            Quaternion travelRotation = Quaternion.Euler(rivalLean, rivalPoseWarp, 0f);
+            visualRoot.transform.localRotation = travelRotation * rivalVisualRestRotation;
+            if (rivalSpine != null && owner != null)
+            {
+                float pitch = Mathf.Lerp(owner.RivalIdleSpinePitch, owner.RivalJogSpinePitch, visualBlend);
+                Vector3 axis = transform.rotation * (travelRotation * Vector3.right);
+                rivalSpine.rotation = Quaternion.AngleAxis(pitch, axis) * rivalSpine.rotation;
+                // The jog already keys a lowered gaze. Counter most of the
+                // added lumbar pitch at the head without overriding its yaw.
+                if (rivalHead != null && visualBlend > 0f)
+                    rivalHead.rotation = Quaternion.AngleAxis(-.7f * pitch * visualBlend, axis) * rivalHead.rotation;
+            }
             // The correction follows the actual mixer weight, so starting,
             // braking and cull/resume retain the same continuous pose. It is
             // a cached clip-origin fit, not a per-frame floor snap.
@@ -1262,7 +1322,7 @@ namespace Aaris.MapReview
             for (int i = 0; i < rivalProceduralBoneCount; i++) rivalProceduralBones[i] = default;
             rivalProceduralBoneCount = 0;
             rivalProceduralApplied = rivalCompletedPoseAvailable = false;
-            rivalHips = rivalChest = rivalHead = null;
+            rivalHips = rivalSpine = rivalChest = rivalHead = null;
             rivalHelmetVisible = false;
             rivalFittedHelmetMesh = null; rivalFittedHelmetMaterial = null;
             rivalLeftArm = rivalLeftForearm = rivalLeftHand = rivalLeftMiddle = rivalLeftThumb = null;
