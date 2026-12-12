@@ -1,5 +1,11 @@
 # Unity-Game-Aris handoff
 
+## Sustained match profiling, PR #201, 12 December 2026
+
+Head 11529306e6e2c4bb1348dfe3f2cc7bb27f7f4a3f over 55dc834. Recovered a reproducible stale collider retirement, bounded the ongoing release queue, paced Android loot retirement and reused the fallback targeting cleanup from the rival work. Added full-interval Android timing to supplement the 180-frame quality controller. All ten applicable GitHub workflows passed. One historical branch-only job skipped.
+
+The 1160c175 Unity 6000.3.26f1 CPU-only run achieved a complete five-minute gameplay segment and three Play Again transitions. Other rounds ended early. Native Android compilation, shader checks, further gameplay and visual checks on the latest revision are pending. No device or thermal acceptance. The independent rival work in the shared checkout must be preserved.
+
 ## PR #194 — native posture correction, 12 December 2026
 
 Latest draft head `7672057d6d5e66b5ab45f4c8270c2651772c7033` over `0e8c4433e968d212d8f39d695c96de3b9a5a146a`. Native side views and 61 straight running frames confirmed a mean 11.98 degree backward lean. The new spine calibration and gaze correction turned it into an 8.25 degree mean forward pitch, with explicit idle and moving angular checks. The procedural pose test now checks all 15 expected joints individually. All 247 selected tests and the complete Unity 6000.3.26f1 Play Mode test at 30 Hz on software OpenGL Core passed. Standing mesh 1.7835 m, bounds 1.780 m, leg ratios 48.05% and 48.31%, 32 phase bins, 3.38 cycles. The earlier OpenGL 60 Hz test on the parent did not finish. Although Vulkan was requested, Unity reported Vulkan detection 0 on the CPU and switched to Mesa OpenGL Core. Check the actual renderer in the log. No worktrees.
