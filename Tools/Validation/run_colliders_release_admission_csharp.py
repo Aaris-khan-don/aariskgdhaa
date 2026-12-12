@@ -266,8 +266,27 @@ namespace Aaris.MapReview
             Assert(fixture.DisabledCount() == 96 && fixture.pendingColliderRelease.Count == 0,
                 "last batch was not drained");
         }
+        private static void CheckRepeatedSupportPins()
+        {
+            var fixture = new ReleaseFixture(96, 96);
+            var release = fixture.ReleaseDistantAcrossFrames();
+            Assert(release.MoveNext(), "initial deferred frame");
+            for (int tick = 0; tick < 300; tick++)
+                for (int slot = 0; slot < 100; slot++)
+                    fixture.RetainForNextRefresh(slot % 48);
+            Assert(fixture.active.Count == 48, "multiple pins duplicated active entries");
+            for (int i = 0; i < 48; i++)
+                Assert(fixture.wanted[i] == fixture.query, "pin must own this query");
+            while (release.MoveNext()) { }
+            Assert(fixture.DisabledCount() == 48, "stale work retired pinned cover");
+            fixture.active.Clear();
+            fixture.query++;
+            fixture.RetainForNextRefresh(4);
+            Assert(fixture.active.Count == 1, "new query must accept a new pin");
+        }
         public static void Main()
         {
+            CheckRepeatedSupportPins();
             CheckContinuousQueue();
             CheckReturnBetweenSpatialRefreshes();
             CheckReacquiredQueueNoClaims();

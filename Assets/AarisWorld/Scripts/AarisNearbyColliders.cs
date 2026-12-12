@@ -296,7 +296,7 @@ namespace Aaris.MapReview
                         disabledByStreaming[i] = true;
                         c.enabled = false;
                     }
-                    else if (wanted[i] != query) RetainForNextRefresh(i);
+                    else RetainForNextRefresh(i);
                 }
                 processed++;
                 if (processed >= DeferredColliderUpdatesPerFrame ||
@@ -612,9 +612,12 @@ namespace Aaris.MapReview
         // the player immediately reverses direction again.
         private void RetainForNextRefresh(int i)
         {
+            // Between grid passes the current query is also the active-set
+            // membership stamp. Multiple rivals can pin the same building in
+            // one frame, including while an older release is still queued.
+            if (wanted[i] == query) return;
             wanted[i] = query;
-            // A rival can also acquire this support between batches.
-            if (!active.Contains(i)) active.Add(i);
+            active.Add(i);
         }
 
         private IEnumerator ReleaseDistantAcrossFrames()

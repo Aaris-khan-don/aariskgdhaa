@@ -65,6 +65,8 @@ namespace Aaris.MapReview
             obstacles[index] = collider;
             IndexCollider(index);
             if (!streamed[index] || architecturalCover[index] == null) return false;
+            // Freshly appended index, possibly before the first grid query.
+            wanted[index] = query;
             active.Add(index);
             return true;
         }
@@ -142,7 +144,7 @@ namespace Aaris.MapReview
                     collider.enabled = true;
                     disabledByStreaming[index] = false;
                 }
-                if (!active.Contains(index)) active.Add(index);
+                RetainForNextRefresh(index);
             }
         }
 

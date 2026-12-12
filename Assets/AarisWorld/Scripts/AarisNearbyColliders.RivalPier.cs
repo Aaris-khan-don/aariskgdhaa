@@ -56,7 +56,7 @@ namespace Aaris.MapReview
                 pier.enabled = true;
                 disabledByStreaming[rivalPierIndex] = false;
             }
-            if (!active.Contains(rivalPierIndex)) active.Add(rivalPierIndex);
+            RetainForNextRefresh(rivalPierIndex);
             return pier;
         }
 
