@@ -15,11 +15,13 @@ internal static class AarisMobileStreamingFrameGate
 
 namespace UnityEngine
 {
-    public struct Vector2 { public float x, y; public Vector2(float a, float b) { x=a; y=b; } }
     public struct Vector3
     {
         public float x, y, z;
         public Vector3(float a, float b, float c) { x=a; y=b; z=c; }
+        public static Vector3 operator -(Vector3 a, Vector3 b) =>
+            new Vector3(a.x-b.x, a.y-b.y, a.z-b.z);
+        public float sqrMagnitude => x*x + y*y + z*z;
     }
     public struct Bounds
     {
@@ -53,20 +55,6 @@ namespace UnityEngine
         public static bool operator !=(Collider a, Collider b) => !(a==b);
         public override bool Equals(object other) => ReferenceEquals(this,other);
         public override int GetHashCode() => base.GetHashCode();
-    }
-    public static class Mathf
-    {
-        public const float PI=(float)Math.PI;
-        public static float Cos(float x)=>(float)Math.Cos(x);
-        public static float Sin(float x)=>(float)Math.Sin(x);
-        public static float Max(float a,float b)=>Math.Max(a,b);
-    }
-    public sealed class LineRenderer
-    {
-        public bool enabled;
-        public int uploads;
-        public Vector3[] points;
-        public void SetPositions(Vector3[] p) { uploads++; points=(Vector3[])p.Clone(); }
     }
 }
 
@@ -106,65 +94,35 @@ internal sealed class ColliderFixture
     }
 }
 
-internal sealed class BoundaryFixture
+internal sealed class AarisOfflineRival
 {
-    internal LineRenderer boundary;
-    private readonly Vector3[] boundaryPoints=new Vector3[65];
-    private int boundaryCursor = -1;
-    private Vector2 samplingCenter;
-    private float samplingRadius;
-    private LineRenderer drawnBoundary;
-    private Vector2 drawnBoundaryCenter;
-    private float drawnBoundaryRadius;
-    internal Vector2 center;
-    internal float radius;
-    internal int terrainCalls;
-    private const float OceanCutoff=-37.35f;
-    internal void Tick()
-    {
-        if (boundaryCursor >= 0) SampleBoundarySlice();
-        else DrawBoundary();
-    }
-    internal void Draw() { Tick(); while (boundaryCursor >= 0) Tick(); }
-    private struct TerrainProbeMeta
-    {
-        internal Vector3 origin, size;
-        internal TerrainSamples data;
-    }
+    internal int SpatialSlot, reads;
+    internal bool alive = true;
+    internal bool IsAlive { get { reads++; return alive; } }
+    internal AarisOfflineRival transform => this;
+    internal Vector3 position;
+}
 
-    private sealed class TerrainSamples
-    {
-        private readonly BoundaryFixture fixture;
-        private readonly float left;
-
-        public TerrainSamples(BoundaryFixture fixture, float left)
-        {
-            this.fixture = fixture;
-            this.left = left;
-        }
-
-        internal float GetInterpolatedHeight(float u, float v)
-        {
-            fixture.terrainCalls++;
-            float x = left + u * 1000f, z = -1000f + v * 2000f;
-            return x * .002f + z * .003f;
-        }
-    }
-
-    private readonly TerrainProbeMeta[] terrainProbeMeta;
-
-    public BoundaryFixture()
-    {
-        var size = new Vector3(1000f, 80f, 2000f);
-        terrainProbeMeta = new[]
-        {
-            new TerrainProbeMeta { origin = new Vector3(-1000f, 0f, -1000f),
-                size = size, data = new TerrainSamples(this, -1000f) },
-            new TerrainProbeMeta { origin = new Vector3(0f, 0f, -1000f),
-                size = size, data = new TerrainSamples(this, 0f) }
-        };
-    }
-    /* DRAW_METHOD */
+internal sealed class HuntFixture
+{
+    private const int RivalCount = 100;
+    internal readonly AarisOfflineRival[] rivals = new AarisOfflineRival[RivalCount];
+    internal readonly AarisOfflineRival player = new AarisOfflineRival();
+    internal AarisOfflineRival bounty;
+    internal int activeRivals = RivalCount, bountyNumber, wakes, sounds, removals;
+    internal float nextStatusTick = 1f;
+    internal bool CanEngage = true;
+    private HuntFixture AarisTacticalAwareness => this;
+    private HuntFixture AarisAudioDirector => this;
+    private void WakeBountyDisplay() { wakes++; }
+    private void TargetAcquired(Vector3 origin) { sounds++; }
+    // Count calls to other subsystems. Their native state is covered in Play Mode.
+    private void ForgetDormantRival(int slot) { removals++; }
+    private void RemoveRivalSpacingSlot(int slot) { removals++; }
+    private void RemoveRivalSpatialSlot(int slot) { removals++; }
+    private void ClearRivalContact(int slot) { removals++; }
+    internal void Tick() { AcquireBounty(); }
+    /* HUNT_METHODS */
 }
 
 internal static class RuntimeNativeWorkTests
@@ -282,65 +240,52 @@ internal static class RuntimeNativeWorkTests
         Check(f.Probe(c,aperture,true),"missing architectural cache failed open");
         Console.WriteLine("ARCHITECTURAL_EXPRESSION_DISPATCH=PRODUCTION PROVIDER=CONTROLLED_AXIS_ALIGNED_SOLIDS");
     }
-    private static void Ring()
+    private static void Hunt()
     {
-        var f=new BoundaryFixture { boundary=new LineRenderer(),center=new Vector2(10,-30),radius=400 };
+        var f = new HuntFixture();
+        for (int i=0; i<100; i++)
+            f.rivals[i] = new AarisOfflineRival { SpatialSlot=i, position=new Vector3(101-i,0,0) };
+        f.CanEngage=false;
         f.Tick();
-        Check(f.boundary.uploads==0 && f.terrainCalls==8, "First ring slice exceeded budget");
-        f.center = new Vector2(110, 210); f.radius=600;
-        for (int i=1; i<8; i++)
+        Check(f.bounty==null && f.sounds==0, "Locked before match");
+        f.CanEngage=true;
+        f.rivals[98].position=new Vector3(-2,0,0);
+        f.Tick();
+        var first=f.rivals[98];
+        Check(f.bounty==first && f.sounds==1 && f.nextStatusTick==0, "Nearest or stable tie broken");
+        var other=f.rivals[0];
+        other.position=new Vector3(0,0,0);
+        for (int i=0; i<1000; i++)
         {
+            first.position=new Vector3(i,1,-i);
             f.Tick();
-            Check(f.boundary.uploads==0 && f.terrainCalls==8*(i+1), "Partial ring published");
+            Check(f.TryGetBounty(out Vector3 p,out int n) && n==1 && p.x==i && p.z==-i,
+                "Moving actor or sequence lost");
         }
-        f.Tick();
-        f.center=new Vector2(10,-30); f.radius=400;
-        Check(f.boundary.uploads==1 && f.terrainCalls==65,"Initial ring incomplete");
-        for(int i=0;i<65;i++)
+        Check(other.reads==1 && f.sounds==1 && f.wakes==1, "Live reads rescanned roster or replayed feedback");
+        f.RemoveRival(other);
+        f.RemoveRival(other);
+        Check(f.bounty==first && f.activeRivals==99 && f.removals==4, "Off-target or duplicate death changed lock");
+        first.alive=false;
+        Check(!f.TryGetBounty(out Vector3 stale,out int old) && old==0, "Dead lock still visible");
+        f.RemoveRival(first);
+        Check(f.bounty==f.rivals[99] && f.sounds==2 && f.bountyNumber==2, "Missing synchronous second lock");
+        f.RemoveRival(f.bounty);
+        Check(f.bounty==f.rivals[97] && f.sounds==3 && f.bountyNumber==3, "Missing synchronous third lock");
+        for (int i=97; i>=1; i--)
         {
-            Vector3 p=f.boundary.points[i];
-            double angle=i*Math.PI*2/64;
-            Check(Math.Abs(p.x-(10+Math.Cos(angle)*400))<.001,"Ring X changed");
-            Check(Math.Abs(p.z-(-30+Math.Sin(angle)*400))<.001,"Ring Z changed");
-            Check(Math.Abs(p.y-(p.x*.002f+p.z*.003f+1.2f))<.00001,"Ring height changed");
+            Check(f.bounty==f.rivals[i], "Out-of-order re-lock");
+            f.RemoveRival(f.bounty);
         }
-        for(int i=0;i<1000;i++) f.Draw();
-        Check(f.terrainCalls==65 && f.boundary.uploads==1,"Stationary ring repeated native work");
-        f.boundary.enabled=false; f.Draw();
-        Check(f.boundary.enabled && f.terrainCalls==65,"Cached ring did not restore visibility");
-        f.center=new Vector2(10.000001f,-30); f.Draw();
-        Check(f.terrainCalls==130 && f.boundary.uploads==2,"Small real movement was suppressed");
-        f.radius=500; f.Draw();
-        Check(f.terrainCalls==195 && f.boundary.uploads==3,"Radius change not drawn");
-        f.radius=1000; f.Draw();
-        Check(!f.boundary.enabled && f.terrainCalls==195,"Out-of-map ring did work");
-        f.radius=500; f.Draw();
-        Check(f.boundary.enabled && f.terrainCalls==195,"Hidden unchanged ring did not reuse points");
-        f.boundary=new LineRenderer(); f.Draw();
-        Check(f.boundary.uploads==1 && f.terrainCalls==260,"Replacement renderer reused stale cache");
-        f.boundary=null; f.Draw();
-        Check(f.terrainCalls==260,"Missing renderer sampled terrain");
-
-        var seam = new BoundaryFixture
-        {
-            boundary = new LineRenderer(), center = new Vector2(-400f, -30f), radius = 400f
-        };
-        seam.Draw();
-        Vector3 atSeam = seam.boundary.points[0];
-        Check(atSeam.x == 0f && Math.Abs(atSeam.y - 1.11f) < .0001f,
-            "The boundary uses native height at an exact tile edge");
-        seam.center = new Vector2(1500f, 1500f);
-        int calls = seam.terrainCalls;
-        seam.Draw();
-        Check(Math.Abs(seam.boundary.points[0].y - (-37.35f + 1.2f)) < .0001f &&
-            seam.terrainCalls == calls, "A ring outside terrain keeps the water line without sampling");
+        Check(f.activeRivals==0 && f.bounty==null && f.sounds==99 && f.removals==400 &&
+            !f.TryGetBounty(out Vector3 last,out int end) && end==0, "Phantom final target");
     }
     public static void Main()
     {
-        Colliders(); ArchitecturalProbe(); Ring();
+        Colliders(); ArchitecturalProbe(); Hunt();
         Console.WriteLine("RUNTIME_NATIVE_WORK_UNIT_PASS checks="+checks);
         Console.WriteLine("FAR_CANDIDATES_WITH_ZERO_STATE_READS="+skippedStateReads);
-        Console.WriteLine("STATIONARY_RING_REPEATS=1000 EXTRA_TERRAIN_SAMPLES=0 EXTRA_UPLOADS=0");
+        Console.WriteLine("LIVE_HUNT_READS=1000 EXTRA_ROSTER_SCANS=0 REMOVED_RIVALS=100");
         Console.WriteLine("Controlled API fixtures; no native Unity/PhysX or Android FPS claim.");
     }
 }
