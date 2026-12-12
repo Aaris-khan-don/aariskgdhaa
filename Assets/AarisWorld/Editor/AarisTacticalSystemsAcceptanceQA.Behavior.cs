@@ -134,6 +134,15 @@ namespace Aaris.MapReview.Editor
             Check(((Image)Read(awareness, "bountyMarker")).gameObject.activeInHierarchy &&
                 ((Image)Read(awareness, "airdropMarker")).gameObject.activeInHierarchy,
                 "Target and supply markers appear on the compass");
+            var targetMarker = (Image)Read(awareness, "bountyMarker");
+            var supplyMarker = (Image)Read(awareness, "airdropMarker");
+            var liveLayer = targetMarker.canvas;
+            var headingText = (Text)Read(awareness, "headingLabel");
+            Check(liveLayer != null && liveLayer == supplyMarker.canvas &&
+                liveLayer != headingText.canvas && liveLayer.rootCanvas == headingText.canvas.rootCanvas &&
+                !liveLayer.overrideSorting && liveLayer.GetComponent<GraphicRaycaster>() == null &&
+                !targetMarker.raycastTarget && !supplyMarker.raycastTarget,
+                "Both moving compass markers share one passive canvas outside the heading batch");
         }
 
         private static void AwaitPopulation()

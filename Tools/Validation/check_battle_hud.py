@@ -205,6 +205,16 @@ def read_compass_geometry(source):
     assert 'if (x < -compassLabelSideDeadband) labelRight = true;' in markers
     assert 'else if (x > compassLabelSideDeadband) labelRight = false;' in markers
     assert 'out bountyMarkerLabel' in source and 'out airdropMarkerLabel' in source
+    # Both bearings move between HUD polls once the first airdrop is announced.
+    # Keep them on one stretched, non-interactive child of the live compass.
+    assert 'bearings = Rect(compassRoot, "Live bearings", Vector2.zero, Vector2.zero, Vector2.zero)' in source
+    assert 'bearings.anchorMax = Vector2.one;' in source
+    assert 'bearings.offsetMin = bearings.offsetMax = Vector2.zero;' in source
+    assert 'bearingCanvas = bearings.gameObject.AddComponent<Canvas>();' in source
+    assert 'bountyMarker = Marker(bearings, "TARGET"' in source
+    assert 'airdropMarker = Marker(bearings, "DROP"' in source
+    assert 'bearingCanvas.enabled = visible;' in source
+    assert 'bearings.gameObject.AddComponent<GraphicRaycaster>' not in source
     assert 'GetComponent' not in markers and 'ToString(' not in markers
     assert markers.count('.text =') == 1
     assert 'if (metres != shownMetres)' in markers

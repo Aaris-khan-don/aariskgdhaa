@@ -40,6 +40,7 @@ namespace Aaris.MapReview
         private AarisOfflineMatchEnd matchEnd;
         private Canvas canvas;
         private Canvas radarCanvas;
+        private Canvas bearingCanvas;
         private GraphicRaycaster awarenessRaycaster, radarRaycaster;
         private RectTransform safeRoot, compassRoot, radarRoot;
         private AarisTacticalMinimap minimap;
@@ -506,12 +507,18 @@ namespace Aaris.MapReview
             headingLabel.fontStyle = FontStyle.Bold;
             for (int i = 0; i < compassTicks.Length; i++)
                 compassTicks[i] = Label(compassRoot, "Compass bearing", new Vector2(.5f, .5f), new Vector2(40f, 20f), Vector2.zero, 13);
-            bountyMarker = Marker(compassRoot, "TARGET", HuntInk, true, out bountyMarkerLabel);
-            bountyMarker.gameObject.AddComponent<Canvas>();
+            // After the first supply flight both bearings move on the fast
+            // target path between HUD ticks. Share one isolated canvas so a
+            // moving DROP cannot invalidate the compass ticks and combat feed.
+            var bearings = Rect(compassRoot, "Live bearings", Vector2.zero, Vector2.zero, Vector2.zero);
+            bearings.anchorMax = Vector2.one;
+            bearings.offsetMin = bearings.offsetMax = Vector2.zero;
+            bearingCanvas = bearings.gameObject.AddComponent<Canvas>();
+            bountyMarker = Marker(bearings, "TARGET", HuntInk, true, out bountyMarkerLabel);
             bountyMarkerLabel.color = new Color(1f, .78f, .51f);
             bountyMarkerLabel.fontStyle = FontStyle.Bold;
             bountyMarkerLabel.fontSize = 12;
-            airdropMarker = Marker(compassRoot, "DROP", new Color(1f, .77f, .20f), true, out airdropMarkerLabel);
+            airdropMarker = Marker(bearings, "DROP", new Color(1f, .77f, .20f), true, out airdropMarkerLabel);
 
             radarRoot = Rect(safeRoot, "Sound radar 180 metres", new Vector2(0f, 1f), new Vector2(128f, 128f), new Vector2(77f, -76f));
             radarCanvas = radarRoot.gameObject.AddComponent<Canvas>();
@@ -667,6 +674,7 @@ namespace Aaris.MapReview
             canvas.enabled = visible;
             awarenessRaycaster.enabled = visible;
             radarCanvas.enabled = visible;
+            bearingCanvas.enabled = visible;
             radarRaycaster.enabled = visible;
         }
         private static string[] BuildHeadings() { var values = new string[360]; for (int i = 0; i < values.Length; i++) values[i] = i.ToString("000") + "°"; return values; }
