@@ -1,5 +1,9 @@
 # Unity-Game-Aris handoff
 
+## Rival size and movement — 12 December 2026 (in progress)
+
+[PR #194](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/194) on `fix/rival-scale-lod-20261212` is a draft at `3d9e994321ccef541a2a476628d905e9b3937081` against `55dc8342a7b77ac68a8a74ef1c35f3e0e01ab5c8`. The candidate replaces the box proxy with one instanced humanoid, fits the player and rival to a common height, anchors skin bounds at the actor and adjusts stride, backpedal and foot support. The autosaved local asset and settings edits remain separate and verified. All 252 targeted Python cases passed. The initial recording produced solid frames and an oversized near bound. Discarded that capture and corrected the bound. Game View shows a visible 1.780 m proxy at 150 m. The full controlled approach, close comparison photograph, stride lengths over the production Play Mode suite, shader checks, cost review and CI still need final verification before merge. Keep all media and temporary QA in /tmp. No device or APK run. Check the PR for any later head or merge.
+
 ## Sequential stealth hunt — 12 December 2026, merged
 
 [PR #193](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/193) merged as `55dc8342a7b77ac68a8a74ef1c35f3e0e01ab5c8` on main. The reviewed head is `dd2ca920b6954c761c893bc1b1dd13830d20152f` and the merged tree is `80e3b649f6cbf5c630ec5bdbe5f9fb5ad5137893`. The selected Codespace switched from the preserved lobby branch to main and fast-forwarded. HEAD, local main and both main tracking refs matched, with zero divergence. All 47 published paths matched the validation manifest. The 11 existing tracked edits retained their original hashes, Git status and both existing cache links were preserved. The independent draft #191 branch remains at `43d8fe96f112f38b5c944819ddaaaa49a00a710e`.
