@@ -34,7 +34,8 @@ def simulated_budget_gpu(name):
     g57 = any(exact_model("mali g57 " + suffix) for suffix
               in ("mc1", "mc2", "mp1", "mp2"))
     mali = any(exact_model(x) for x in ("mali g52", "mali g51", "mali g31"))
-    adreno = any(exact_model(x) for x in ("adreno 610", "adreno (tm) 610"))
+    adreno = any(exact_model(x) for x in ("adreno 610", "adreno (tm) 610",
+                                               "adreno(tm) 610", "adreno™ 610"))
     powervr = any(exact_model(x) for x
                   in ("powervr ge8320", "powervr rogue ge8320"))
     return g57 or mali or adreno or powervr
@@ -59,6 +60,7 @@ class BudgetGpuNameAliases(unittest.TestCase):
             "Mali-G52", "Mali G52 MC2", "Mali_G52", "MALI-G51",
             "Mali G31", "Mali_G31", "Mali-G57 MC2", "Mali G57 MP1",
             "Adreno 610", "Adreno (TM) 610", "PowerVR GE8320",
+            "Qualcomm Adreno(TM) 610", "Adreno™ 610", "ADRENO_610", "Adreno-610",
             "PowerVR Rogue GE8320",
         )
         for name in names:
@@ -73,6 +75,7 @@ class BudgetGpuNameAliases(unittest.TestCase):
             "Mali G570 MC2", "Mali G310", "unknown", "",
             "Mali G57 MC21", "Mali G57 MP21", "Mali G57 MC4 driver MC2",
             "Adreno 6100", "Adreno (TM) 610X", "PowerVR GE83200",
+            "Adreno(TM) 6100", "Adreno™ 610X", "Adreno-618", "NotAdreno_610",
             "PowerVR Rogue GE8320X",
         )
         for name in names:

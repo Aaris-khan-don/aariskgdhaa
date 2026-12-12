@@ -777,8 +777,15 @@ namespace Aaris.MapReview
 
         private static bool IsAdreno610(string gpu)
         {
+            // Keep this decision shared by frame pacing, URP and streaming.
+            // An attached trademark or a different separator must not let
+            // the same chip skip its sustained profile on a 6 GB phone.
             return HasExactGpuModel(gpu, "Adreno 610") ||
-                   HasExactGpuModel(gpu, "Adreno (TM) 610");
+                   HasExactGpuModel(gpu, "Adreno (TM) 610") ||
+                   HasExactGpuModel(gpu, "Adreno(TM) 610") ||
+                   HasExactGpuModel(gpu, "Adreno™ 610") ||
+                   HasExactGpuModel(gpu, "Adreno-610") ||
+                   HasExactGpuModel(gpu, "Adreno_610");
         }
 
         // Vehicle streaming must use the SAME GPU classification as terrain,

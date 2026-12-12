@@ -216,6 +216,7 @@ internal static class StreamingAdmissionTests
     {
         foreach (int ram in new[] { 0, -1, 4096, 6144, 8192 })
             foreach (string gpu in new[] { "Adreno 610", "Adreno (TM) 610",
+                "Qualcomm Adreno(TM) 610", "Adreno™ 610", "Adreno-610", "ADRENO_610",
                 "Mali_G52", "Mali-G57 MC2", "PowerVR Rogue GE8320" })
             {
                 Configure(ram, gpu);
@@ -232,6 +233,7 @@ internal static class StreamingAdmissionTests
                     "Hot path repeated native device queries");
             }
         foreach (string gpu in new[] { "Adreno 730", "Adreno 6100", "Adreno (TM) 610X",
+            "Adreno(TM) 6100", "Adreno™ 610X", "Adreno-618", "NotAdreno_610",
             "Mali-G57 MC4", "Mali-G520 MC2", "PowerVR GE83200", "unknown", "" })
             foreach (int ram in new[] { 0, 6144, 8192 })
             {
