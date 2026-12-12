@@ -1,5 +1,9 @@
 # Unity-Game-Aris handoff
 
+## 2026-12-12 · Compass isolation and interrupted follow-up soak
+
+Continued PR #201 on 2d8c00f165dc161f7c0aec882d627222c17253bd. Both moving bearings now share a passive child canvas when the first supply flight begins. Five viewport geometry cases passed. Awaiting fresh CI and Unity verification. At b2ae0576 the full Python discovery run passed 1,284 tests and all 18 standalone C# drivers succeeded. The additional CPU-only soak reached at least 153 seconds before loss of the hosting session. Its first 105–120 second interval had a 16.73 ms P95. Treat the run as incomplete until the real logs are reconciled. No device FPS, thermal or rendered acceptance. Preserve separate local rival presentation changes and the open #194 draft.
+
 ## 2026-12-12 • Sustained Android match profiling, PR #201
 
 Ready head b2ae05762396f62dc9e3a0928dd777c012c79e8d against 55dc8342. All ten applicable PR workflows passed. Fixed Android deferred collider retirement ownership, support pin deduplication and queue compaction, spread distant loot retirement over eligible frames, released targeting scratch references, recognized common Adreno 610 names and measured the whole Android sampling interval. Unity 6000.3.26f1 compiled 19 Android assemblies on 39f1ba62 and 116 GLES3x plus 116 Vulkan shader programs on unchanged shader sources. No APK.
