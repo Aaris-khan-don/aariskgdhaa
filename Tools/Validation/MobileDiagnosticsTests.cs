@@ -57,8 +57,46 @@ static class MobileDiagnosticsTests
         if (!passed) throw new Exception(message);
     }
 
+    /* INTERVAL */
+    private static void TestWholeInterval()
+    {
+        var history = new FrameInterval();
+        history.Reset(8);
+        // Only the first two seconds hitch. All these misses have already
+        // left the 180-frame adaptation ring by the time of the report.
+        for (int i = 0; i < 30; i++) history.Add(.0731f);
+        for (int i = 0; i < 400; i++) history.Add(1f / 30);
+        var first = history.Finish(10);
+        Require(first.frames == 430 && first.over50Ms == 30 && first.over100Ms == 0, "early stalls");
+        Require(first.collections == 2 && first.seconds > 15.5 && first.seconds < 15.6, "interval totals");
+        Require(first.p50Ms == 33.5f && first.p95Ms >= 73.09f && first.p99Ms <= 73.25f, "nearest ranks");
+        Require(history.Finish(10).frames == 0, "no duplicate samples");
+        for (int i = 0; i < 99; i++) history.Add(.01f);
+        history.Add(2.75f);
+        var second = history.Finish(10);
+        Require(second.frames == 100 && second.collections == 0 && second.p99Ms == 10.25f, "rank boundary");
+        Require(second.atLeastOneSecond == 1 && second.maxMs == 2750f, "exact long stall");
+        history.Add(3f);
+        history.Reset(20);
+        history.Add(float.NaN); history.Add(float.PositiveInfinity); history.Add(-.1f); history.Add(0f);
+        history.Add(1f);
+        var afterPause = history.Finish(21);
+        Require(afterPause.frames == 1 && afterPause.p50Ms == 1000f &&
+            afterPause.maxMs == 1000f && afterPause.collections == 1, "resume boundary");
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        int count = 0;
+        for (int i = 0; i < 120; i++)
+        {
+            for (int frame = 0; frame < 900; frame++) history.Add(1f / 60);
+            count += history.Finish(21).frames;
+        }
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Require(count == 108000 && allocated == 0, "30 minute loop allocations: " + allocated);
+    }
+
     public static void Main()
     {
+        TestWholeInterval();
         var runtime = new RuntimeFixture();
         AarisMobileStreamingFrameGate.Constrained = true;
         AarisAndroidMemoryPressure.Due = true;

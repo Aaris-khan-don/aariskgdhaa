@@ -4,7 +4,7 @@
 Offline source evidence, not a diagnosis of Android ANRs, LMKs or GPU faults.
 """
 import argparse
-from collections import Counter
+from collections import Counter, deque
 import json
 import math
 from pathlib import Path
@@ -46,6 +46,10 @@ def number(record, key, *, minimum=0.0):
 
 def analyze(lines):
     reasons = Counter()
+    # Keep the latest half hour at the normal 15-second cadence. Export
+    # numeric fields explicitly so device names and raw logs stay private.
+    intervals = deque(maxlen=120)
+    interval_count = 0
     invalid = valid = oversized = 0
     truncated = False
     max_frame = max_p95 = None
@@ -89,6 +93,21 @@ def analyze(lines):
         reason = row.get("reason")
         reason = reason if isinstance(reason, str) and reason in KNOWN_REASONS else "other"
         reasons[reason] += 1
+        interval = row.get("interval")
+        if (reason == "sample" and isinstance(interval, dict) and
+                (number(interval, "frames") or 0) > 0):
+            interval_count += 1
+            trend = {key: number(interval, key) for key in (
+                "frames", "seconds", "p50Ms", "p95Ms", "p99Ms", "maxMs", "collections",
+                "over50Ms", "over100Ms", "atLeastOneSecond")}
+            trend["endUnscaledSeconds"] = number(row, "seconds")
+            for key in ("managedBytes", "unityAllocatedBytes", "androidThermalStatus",
+                        "androidForecastThermalHeadroom", "gpuTimingSamples"):
+                trend[key] = number(row, key)
+            if trend["gpuTimingSamples"]:
+                trend["meanGpuFrameMs"] = number(row, "meanGpuFrameMs")
+                trend["meanCpuMainMs"] = number(row, "meanCpuMainMs")
+            intervals.append(trend)
         max_frame = maximum(max_frame, number(row, "maxFrameMs"))
         max_p95 = maximum(max_p95, number(row, "p95FrameMs"))
         max_unload_ms = maximum(max_unload_ms, number(row, "lastAssetUnloadElapsedMs"))
@@ -165,6 +184,13 @@ def analyze(lines):
         "oversized_records_skipped": oversized,
         "input_truncated_at_record_limit": truncated,
         "event_counts": dict(sorted(reasons.items())),
+        "intervals": {
+            "samples": interval_count,
+            "older_samples_omitted": interval_count - len(intervals),
+            "percentile_bin_ms": 0.25,
+            "percentile_overflow_ms": 1000,
+            "recent": list(intervals),
+        },
         "frame_windows": {
             "explicit_stall_reports": reasons["frame-stall"],
             "max_recorded_rolling_frame_ms": max_frame,

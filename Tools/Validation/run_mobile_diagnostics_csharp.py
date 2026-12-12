@@ -27,8 +27,14 @@ def fixture_source():
     overlay = (SCRIPTS / "AarisMobilePerfOverlay.cs").read_text()
     signature = "internal static long ReadGcAllocatedBytes(ProfilerRecorder recorder)"
     reader = signature + "{" + braced(overlay, signature) + "}"
+    interval = runtime[runtime.index("private struct IntervalStats"):
+                       runtime.index("private readonly FrameInterval frameInterval")]
+    assert "frameInterval.Add(dt);" in braced(runtime, "private void Update()")
+    assert "frameInterval.Reset(" in braced(runtime, "private void OnApplicationPause(")
+    assert "frameInterval.Finish(" in braced(runtime, "private void Record(string reason)")
     fixture = (ROOT / "Tools/Validation/MobileDiagnosticsTests.cs").read_text()
     for marker, production in (("/* MEMORY_GUARD */", memory_guard),
+                               ("/* INTERVAL */", interval),
                                ("/* BYTE_READER */", reader)):
         assert fixture.count(marker) == 1
         fixture = fixture.replace(marker, production)

@@ -33,6 +33,72 @@ namespace Aaris.MapReview
         }
 
 #if UNITY_ANDROID && !UNITY_EDITOR
+        // The 180-frame rolling history drives the existing quality controller.
+        // At 30 Hz it only covers six seconds of a 15-second report. Keep a
+        // separate constant-space histogram for every frame between reports.
+        // Match the overlay's quarter-millisecond bins. 1000 is the overflow
+        // floor, with a separate exact maximum even for multi-second stalls.
+        [Serializable]
+        private struct IntervalStats
+        {
+            public int frames, over50Ms, over100Ms, atLeastOneSecond, collections;
+            public double seconds;
+            public float p50Ms, p95Ms, p99Ms, maxMs;
+        }
+
+        private sealed class FrameInterval
+        {
+            private readonly int[] bins = new int[4001];
+            private IntervalStats stats;
+            private int startingCollections;
+
+            internal void Reset(int collections)
+            {
+                Array.Clear(bins, 0, bins.Length);
+                stats = default;
+                startingCollections = collections;
+            }
+
+            internal void Add(float seconds)
+            {
+                if (!(seconds > 0f) || float.IsInfinity(seconds)) return;
+                float ms = seconds * 1000f;
+                int bin = seconds >= 1f ? 4000 : (int)(ms * 4f);
+                bins[bin]++;
+                stats.frames++;
+                stats.seconds += seconds;
+                if (seconds > .05f) stats.over50Ms++;
+                if (seconds > .1f) stats.over100Ms++;
+                if (ms > stats.maxMs) stats.maxMs = ms;
+            }
+
+            private float Percentile(int percent)
+            {
+                int rank = (int)((stats.frames * (long)percent + 99) / 100);
+                for (int i = 0; i < bins.Length - 1; i++)
+                {
+                    rank -= bins[i];
+                    if (rank <= 0) return Math.Min(stats.maxMs, (i + 1) * .25f);
+                }
+                return 1000f;
+            }
+
+            internal IntervalStats Finish(int collections)
+            {
+                if (stats.frames == 0) return default;
+                stats.atLeastOneSecond = bins[4000];
+                stats.collections = Math.Max(0, collections - startingCollections);
+                stats.p50Ms = Percentile(50);
+                stats.p95Ms = Percentile(95);
+                stats.p99Ms = Percentile(99);
+                IntervalStats result = stats;
+                Reset(collections);
+                return result;
+            }
+        }
+
+        private readonly FrameInterval frameInterval = new FrameInterval();
+
         private const float SceneRetirementCalmSeconds = 2f;
         private const float ProactiveAssetCleanupCooldownSeconds = 30f;
 #endif
@@ -251,6 +317,7 @@ namespace Aaris.MapReview
                     modifiedMaximumDeltaTime = true;
                 }
             }
+            frameInterval.Reset(GC.CollectionCount(0));
             previousInfoLogStackTrace = Application.GetStackTraceLogType(LogType.Log);
             if (previousInfoLogStackTrace != StackTraceLogType.None)
             {
@@ -1077,6 +1144,7 @@ namespace Aaris.MapReview
                 frameCount = Mathf.Min(frameCount + 1, frameTimes.Length);
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
+            frameInterval.Add(dt);
             // Record real multi-second frames for field triage without doing disk
             // I/O on the game thread. Rate-limit bursts after app resume.
             if (dt >= 0.75f && Time.unscaledTime >= nextLongFrameReportAt)
@@ -1314,6 +1382,7 @@ namespace Aaris.MapReview
             cpuOnlyTimingSamples = 0;
             if (!paused)
             {
+                frameInterval.Reset(GC.CollectionCount(0));
                 slowIntervals = steadyIntervals = 0;
                 // Android background time and stale GPU/CPU classifications do
                 // not belong to the next post-resume render-quality window.
@@ -1434,6 +1503,9 @@ namespace Aaris.MapReview
         {
             public string reason, utc, version, device, gpu, api, lastError;
             public int systemRamMB, targetFps, warningCount, framesOver50Ms, frameSamples;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            public IntervalStats interval;
+#endif
             public int cpuOnlyTimingSamples;
             public float latestCpuOnlyFrameMs = -1f;
             // One-time airplane startup phases, not recurring GPU frame times.
@@ -1600,6 +1672,7 @@ namespace Aaris.MapReview
             }
             if (reason == "sample")
             {
+                s.interval = frameInterval.Finish(GC.CollectionCount(0));
                 // Query the estimated GPU allocation only once per 15-second
                 // report, never during startup, low-memory or a frame stall.
                 // This is a Unity estimate, NOT Android PSS or exact GPU RAM.

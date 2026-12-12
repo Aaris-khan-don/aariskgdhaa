@@ -38,6 +38,29 @@ class RuntimeDiagnosticEvidence(unittest.TestCase):
         })
         self.assertNotIn("private-device-name", json.dumps(result))
 
+    def test_full_interval_trends_are_bounded_and_exclude_rolling_events(self):
+        window = {"frames": 450, "seconds": 15, "maxMs": 2712, "p99Ms": 60.25,
+                  "collections": 1, "unexpected": "private-device-name"}
+        rows = [{"reason": "sample", "interval": window, "seconds": i * 15,
+                 "androidThermalStatus": -1, "androidForecastThermalHeadroom": .85,
+                 "managedBytes": 1024, "meanGpuFrameMs": 0} for i in range(1, 124)]
+        result = report(*rows, {"reason": "frame-stall", "interval": window},
+                        {"reason": "sample", "interval": {"frames": False}},
+                        {"reason": "sample", "frameSamples": 180})
+        intervals = result["intervals"]
+        self.assertEqual(intervals["samples"], 123)
+        self.assertEqual(intervals["older_samples_omitted"], 3)
+        first = intervals["recent"][0]
+        self.assertEqual(first["endUnscaledSeconds"], 60)
+        self.assertEqual(first["seconds"], 15)
+        self.assertEqual(first["maxMs"], 2712)
+        self.assertEqual(first["p99Ms"], 60.25)
+        self.assertEqual(first["androidForecastThermalHeadroom"], .85)
+        self.assertIsNone(first["androidThermalStatus"])
+        self.assertNotIn("meanGpuFrameMs", first)
+        self.assertNotIn("private-device-name", json.dumps(result))
+        self.assertIsNone(result["frame_windows"]["max_recorded_rolling_frame_ms"])
+
     def test_empty_log_does_not_invent_crash_cause(self):
         result = MOD.analyze([])
         self.assertEqual(result["valid_records"], 0)
