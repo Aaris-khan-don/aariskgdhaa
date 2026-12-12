@@ -572,6 +572,15 @@ namespace Aaris.MapReview
             }
         }
 
+        internal static Bounds PlayerPoseBounds(CharacterController motor)
+        {
+            // Include the prone footprint, reaching arms and coat tails.
+            // A small vertical margin covers motion around the fitted stance.
+            float sole = motor != null ? motor.skinWidth : .035f;
+            return new Bounds(Vector3.up * (TargetHeightMetres * .5f - sole),
+                new Vector3(2.9f, TargetHeightMetres + .04f, 2.9f));
+        }
+
         private bool ConfigureDrawableSkin(string resourcePath)
         {
             bodySkin = null;
@@ -585,21 +594,11 @@ namespace Aaris.MapReview
                     bodySkin = skin;
                 if (resourcePath != PrimaryModel) continue;
 
-                // TacticalSoldier imports with bounds expressed around its original
-                // bind-space origin. Use the fitted player's envelope in the skin's
-                // root-bone space so culling follows the actor through every pose.
-                Transform boundsRoot = skin.rootBone != null ? skin.rootBone : skin.transform;
-                Vector3 centre = transform.position + Vector3.up * (TargetHeightMetres * 0.5f);
-                const float poseExtent = 2f;
-                Bounds poseBounds = new Bounds(boundsRoot.InverseTransformPoint(centre), Vector3.zero);
-                for (int corner = 0; corner < 8; corner++)
-                {
-                    Vector3 offset = new Vector3(
-                        (corner & 1) == 0 ? -poseExtent : poseExtent,
-                        (corner & 2) == 0 ? -poseExtent : poseExtent,
-                        (corner & 4) == 0 ? -poseExtent : poseExtent);
-                    poseBounds.Encapsulate(boundsRoot.InverseTransformPoint(centre + offset));
-                }
+                // The skeleton and its bind poses still drive skinning. Use
+                // the upright actor as the culling reference so a leaning
+                // hip cannot rotate a wide local envelope into the vertical.
+                Bounds poseBounds = PlayerPoseBounds(controller);
+                skin.rootBone = transform;
                 skin.updateWhenOffscreen = false;
                 skin.localBounds = poseBounds;
             }
