@@ -2,10 +2,11 @@
 
 ## Lobby, wardrobe and flight transition — 12 December 2026 checkpoint (in progress)
 
-The existing checkout is on `fix/lobby-flight-wardrobe-20261212`, with HEAD still at `e2ce41042beb90c323a8d1534933fedc2ca702a9` (the merged PR #189 base). The current candidate consists of the 13 uncommitted paths identified below. This checkpoint records progress; the candidate is not yet accepted for merge. No APK, Android player build, new PR merge or main synchronization has been performed for this follow-up.
+The 13-path candidate is published as commit `43d8fe96f112f38b5c944819ddaaaa49a00a710e`, tree `8c3c9c62e7a75ba54b82ec6defb85425d8f5ca7c`, in [draft PR #191](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/191). Its parent is the merged PR #189 main base `e2ce41042beb90c323a8d1534933fedc2ca702a9`. The existing Codespace feature branch `fix/lobby-flight-wardrobe-20261212` now matches this exact published commit, with an empty staged diff. All 17 hook contents/modes and all excluded local files were preserved. The candidate is not yet accepted for merge: native acceptance is blocked by a separate session's active and queued Unity work on the same Codespace. No APK, Android player build, new main merge or main synchronization has been performed for this follow-up.
 
 ### Verified in this resumed session
 
+- All seven applicable PR workflows passed on exact published head `43d8fe96f112f38b5c944819ddaaaa49a00a710e`: mobile gameplay/hotpath, physics/streaming frame QA, authored additive scene build contracts, bounded collider probes, offline BR static assets, stance integration and map explorer checks. A historical branch filter skips the actual native CI job; the green workflow totals are not native Play Mode/shader acceptance.
 - All 1,281 source/contract tests passed after the recovered loading contract update, before the two final Editor-only QA additions; those additions still require fresh native validation.
 - The native vehicle physics/residency fixture passed all 20 checks.
 - Unity 6000.3.26f1 native import completed and Android Build Support was restored. A fresh Android managed compilation of the final isolated candidate is still required; installation readiness is not a compilation pass.
@@ -21,7 +22,7 @@ The observed concurrent job runs `AarisRivalPresentationPlayQA.Capture` in a sep
 
 ### Remaining acceptance work
 
-1. Finish a fresh canonical export and verify its exact manifest and preservation checks before running final native validation.
+1. Coordinate the separate active Unity session, then finish a fresh canonical export based on the published head and the post-commit preservation record. Preserve the earlier INCOMPLETE export as failed evidence; verify the new exact manifest and all preservation checks before running final native validation. No task-owned mutating command remains pending at this checkpoint.
 2. Complete the actual lobby/wardrobe visual and input loop, including the portrait, outfit changes and Start-to-flight/freefall/landing transition. Inspect the captured images and verify that the player does not flash at an unrelated position before the aircraft sequence.
 3. Run the exact wardrobe material's GLES3x and Vulkan shader gate, retain the existing strict rival/fleet/combat gates, and complete Android managed compilation without producing an APK.
 4. Finish the candidate's player-fire/hit/kill/loot checks, natural rival motion and regular encounter checks in real Play Mode. Retain frame-spike/allocation evidence with its actual measurement scope; source tests and native software rendering do not certify Snapdragon 680/Adreno 610 performance.
@@ -29,7 +30,7 @@ The observed concurrent job runs `AarisRivalPresentationPlayQA.Capture` in a sep
 
 ### Exact intended source manifest
 
-Manifest SHA-256: `67116e698594d6bf0b4eee24e90c55380f77082bf0f252cfbf201320acabfaec` (13 paths). These are source-content hashes, not a committed PR head or an APK identity. Any subsequent edit requires a new manifest and appropriately repeated candidate validation.
+Manifest SHA-256: `67116e698594d6bf0b4eee24e90c55380f77082bf0f252cfbf201320acabfaec` (13 paths). These source-content hashes now correspond to the 13 changed paths in the published PR head above. They are not an APK identity. Any subsequent edit requires a new manifest and appropriately repeated candidate validation.
 
 | Path | SHA-256 |
 | --- | --- |
