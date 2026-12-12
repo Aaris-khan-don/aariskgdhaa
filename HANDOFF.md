@@ -1,5 +1,11 @@
 # Unity-Game-Aris handoff
 
+## PR #194 — native posture correction, 12 December 2026
+
+Latest draft head `7672057d6d5e66b5ab45f4c8270c2651772c7033` over `0e8c4433e968d212d8f39d695c96de3b9a5a146a`. Native side views and 61 straight running frames confirmed a mean 11.98 degree backward lean. The new spine calibration and gaze correction turned it into an 8.25 degree mean forward pitch, with explicit idle and moving angular checks. The procedural pose test now checks all 15 expected joints individually. All 247 selected tests and the complete Unity 6000.3.26f1 Vulkan Play Mode test at 30 Hz passed. Standing mesh 1.7835 m, bounds 1.780 m, leg ratios 48.05% and 48.31%, 32 phase bins, 3.38 cycles. The earlier OpenGL 60 Hz test on the parent did not finish. Use the Vulkan test project and verified sources in /tmp if still available. No worktrees.
+
+Full-map runway input capture is in progress. Confirm the recording, HUD events, reaction and side-by-side evidence before acceptance. Parent Android compilation covered 19 assemblies, 42 shared shader checks and 120 subject programs. Repeat on the final revision. Device frame tails, draw calls and GC remain unverified. Keep PR #194 in draft and leave main unsynced until acceptance.
+
 ## Rival live-motion follow-up — 12 December 2026, validation in progress
 
 Exact PR #194 head remains `0e8c4433e968d212d8f39d695c96de3b9a5a146a` over main `55dc8342a7b77ac68a8a74ef1c35f3e0e01ab5c8`. Fresh selected-host reads confirmed the nine candidate source blobs. The existing candidate native runs completed the 42-check shader contract gate, Android managed compilation, 120 GLES3x/Vulkan tactical shader programs and 67 tactical checks. The native presentation run is still pending; do not infer its result from the preceding successful stages. No APK was built.
