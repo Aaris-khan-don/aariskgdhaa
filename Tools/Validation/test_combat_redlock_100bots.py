@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import math
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -379,6 +380,46 @@ class CombatEndToEndContract(unittest.TestCase):
         self.assertIn("closest.transform.IsChildOf(candidate.transform)", redlock)
         self.assertIn("MuzzlePathOpenTo(shooter, candidate.transform, closestPoint)", redlock)
         self.assertNotIn("rejectedFirst", redlock)
+
+    def test_fallback_aim_scratch_has_unconditional_finally_cleanup(self):
+        # Dependency-free structural source contract. Comment/string tokens
+        # cannot masquerade as a try/finally block. The native ownership QA
+        # separately exercises success, failure, exceptions and collection.
+        tokens = re.findall(
+            r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'
+            r"'(?:\\.|[^'\\])*'|[A-Za-z_][A-Za-z_0-9]*|[0-9]+|[^\s]", BOTS)
+        tokens = [token for token in tokens if not token.startswith(("//", "/*"))]
+        signature = ["private", "static", "bool", "TryAcquireAimFallback", "("]
+        matches = [i for i in range(len(tokens)-len(signature)+1)
+                   if tokens[i:i+len(signature)] == signature]
+        self.assertEqual(len(matches), 1, "Scope cleanup to the single fallback method")
+
+        def block(start):
+            self.assertEqual(tokens[start], "{")
+            depth = 1
+            for end in range(start+1, len(tokens)):
+                depth += (tokens[end] == "{") - (tokens[end] == "}")
+                if depth == 0:
+                    return tokens[start+1:end], end+1
+            self.fail("Unclosed fallback-aim block")
+
+        start = tokens.index("{", matches[0]+len(signature))
+        body, end = block(start)
+        prefix = ["aimedDirection", "=", "Vector3", ".", "zero", ";",
+                  "lockedRival", "=", "null", ";", "try", "{"]
+        self.assertEqual(body[:len(prefix)], prefix)
+        try_body, after_try = block(start+len(prefix))
+        self.assertEqual(tokens[after_try:after_try+2], ["finally", "{"])
+        cleanup, after_cleanup = block(after_try+1)
+        self.assertEqual(cleanup, ["Array", ".", "Clear", "(", "aimBots", ",", "0", ",",
+                                   "aimBots", ".", "Length", ")", ";"])
+        self.assertEqual(after_cleanup, end-1, "Cleanup must cover every method exit")
+        self.assertNotIn("catch", try_body, "Aim failures must still propagate")
+        self.assertIn("aimBots", try_body)
+        self.assertIn(["return", "true", ";"],
+                      [try_body[i:i+3] for i in range(len(try_body)-2)])
+        self.assertIn(["return", "false", ";"],
+                      [try_body[i:i+3] for i in range(len(try_body)-2)])
 
     def test_unarmed_bots_use_contact_melee_without_phantom_gunfire(self):
         attack = BOTS.split("if (simulationDue && !healing && hasTarget && canSee &&", 1)[1].split(

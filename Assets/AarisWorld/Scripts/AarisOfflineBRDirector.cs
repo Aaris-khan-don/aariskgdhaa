@@ -2492,73 +2492,83 @@ namespace Aaris.MapReview
         {
             aimedDirection = Vector3.zero;
             lockedRival = null;
-            int used = 0;
-            for (int i = 0; i < activeDirector.rivals.Length; i++)
+            // This is synchronous scratch, not a target cache. A retained
+            // rival also retains its managed owner/roster after native scene
+            // teardown, including when the selected rival returns early.
+            try
             {
-                AarisOfflineRival bot = activeDirector.rivals[i];
-                if (ReferenceEquals(bot, null) || bot.IsDormantAimInvisible) continue;
-                if (bot == null || bot == first || bot == second || bot == third ||
-                    !bot.IsAlive) continue;
-                Vector3 delta = bot.transform.position + Vector3.up * 1.12f - origin;
-                float sqr = delta.sqrMagnitude;
-                if (sqr < .0625f || sqr > maxRangeSqr) continue;
-                float projected = Vector3.Dot(forward, delta);
-                float cutoff = used < AimBudget ? minimumDot : aimDots[AimBudget - 1];
-                if (projected <= 0f || projected * projected <= cutoff * cutoff * sqr)
-                    continue;
-                if (!bot.HasVisibleBody) continue;
-                float distance = Mathf.Sqrt(sqr);
-                float score = projected / distance;
-                if (score <= cutoff) continue;
-                int slot = 0;
-                while (slot < used && score <= aimDots[slot]) slot++;
-                if (slot >= AimBudget) continue;
-                for (int j = Mathf.Min(used, AimBudget - 1); j > slot; j--)
+                int used = 0;
+                for (int i = 0; i < activeDirector.rivals.Length; i++)
                 {
-                    aimBots[j] = aimBots[j - 1];
-                    aimDirs[j] = aimDirs[j - 1];
-                    aimRanges[j] = aimRanges[j - 1];
-                    aimDots[j] = aimDots[j - 1];
+                    AarisOfflineRival bot = activeDirector.rivals[i];
+                    if (ReferenceEquals(bot, null) || bot.IsDormantAimInvisible) continue;
+                    if (bot == null || bot == first || bot == second || bot == third ||
+                        !bot.IsAlive) continue;
+                    Vector3 delta = bot.transform.position + Vector3.up * 1.12f - origin;
+                    float sqr = delta.sqrMagnitude;
+                    if (sqr < .0625f || sqr > maxRangeSqr) continue;
+                    float projected = Vector3.Dot(forward, delta);
+                    float cutoff = used < AimBudget ? minimumDot : aimDots[AimBudget - 1];
+                    if (projected <= 0f || projected * projected <= cutoff * cutoff * sqr)
+                        continue;
+                    if (!bot.HasVisibleBody) continue;
+                    float distance = Mathf.Sqrt(sqr);
+                    float score = projected / distance;
+                    if (score <= cutoff) continue;
+                    int slot = 0;
+                    while (slot < used && score <= aimDots[slot]) slot++;
+                    if (slot >= AimBudget) continue;
+                    for (int j = Mathf.Min(used, AimBudget - 1); j > slot; j--)
+                    {
+                        aimBots[j] = aimBots[j - 1];
+                        aimDirs[j] = aimDirs[j - 1];
+                        aimRanges[j] = aimRanges[j - 1];
+                        aimDots[j] = aimDots[j - 1];
+                    }
+                    aimBots[slot] = bot;
+                    aimDirs[slot] = delta / distance;
+                    aimRanges[slot] = distance;
+                    aimDots[slot] = score;
+                    if (used < AimBudget) used++;
                 }
-                aimBots[slot] = bot;
-                aimDirs[slot] = delta / distance;
-                aimRanges[slot] = distance;
-                aimDots[slot] = score;
-                if (used < AimBudget) used++;
+                // Only after the original three fail: up to three more true
+                // camera AND muzzle LOS checks; never fire through cover.
+                for (int attempt = 0; attempt < used; attempt++)
+                {
+                    AarisOfflineRival bot = aimBots[attempt];
+                    if (bot == null || !bot.IsAlive || !bot.HasVisibleBody) continue;
+                    Vector3 direction = aimDirs[attempt];
+                    Ray candidateRay = new Ray(origin, direction);
+                    int count = AarisPhysicsHitBuffer.Raycast(candidateRay,
+                        aimRanges[attempt] + .5f, Physics.DefaultRaycastLayers,
+                        ref assistHits, 256, out RaycastHit[] hits);
+                    float nearest = float.PositiveInfinity;
+                    Collider closest = null;
+                    Vector3 point = Vector3.zero;
+                    for (int i = 0; i < count; i++)
+                    {
+                        Collider hit = hits[i].collider;
+                        if (hit == null || hit.transform.IsChildOf(shooter) ||
+                            hits[i].distance >= nearest) continue;
+                        nearest = hits[i].distance;
+                        closest = hit;
+                        point = hits[i].point;
+                    }
+                    if (closest != null && closest.transform.IsChildOf(bot.transform) &&
+                        !StreamedCoverBlocks(candidateRay, nearest) &&
+                        MuzzlePathOpenTo(shooter, bot.transform, point))
+                    {
+                        aimedDirection = direction;
+                        lockedRival = bot;
+                        return true;
+                    }
+                }
+                return false;
             }
-            // Only after the original three fail: up to three more true
-            // camera AND muzzle LOS checks; never fire through cover.
-            for (int attempt = 0; attempt < used; attempt++)
+            finally
             {
-                AarisOfflineRival bot = aimBots[attempt];
-                if (bot == null || !bot.IsAlive || !bot.HasVisibleBody) continue;
-                Vector3 direction = aimDirs[attempt];
-                Ray candidateRay = new Ray(origin, direction);
-                int count = AarisPhysicsHitBuffer.Raycast(candidateRay,
-                    aimRanges[attempt] + .5f, Physics.DefaultRaycastLayers,
-                    ref assistHits, 256, out RaycastHit[] hits);
-                float nearest = float.PositiveInfinity;
-                Collider closest = null;
-                Vector3 point = Vector3.zero;
-                for (int i = 0; i < count; i++)
-                {
-                    Collider hit = hits[i].collider;
-                    if (hit == null || hit.transform.IsChildOf(shooter) ||
-                        hits[i].distance >= nearest) continue;
-                    nearest = hits[i].distance;
-                    closest = hit;
-                    point = hits[i].point;
-                }
-                if (closest != null && closest.transform.IsChildOf(bot.transform) &&
-                    !StreamedCoverBlocks(candidateRay, nearest) &&
-                    MuzzlePathOpenTo(shooter, bot.transform, point))
-                {
-                    aimedDirection = direction;
-                    lockedRival = bot;
-                    return true;
-                }
+                Array.Clear(aimBots, 0, aimBots.Length);
             }
-            return false;
         }
 
         private void RefreshStatusSafeArea()
