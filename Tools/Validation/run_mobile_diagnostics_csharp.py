@@ -28,7 +28,10 @@ def fixture_source():
     signature = "internal static long ReadGcAllocatedBytes(ProfilerRecorder recorder)"
     reader = signature + "{" + braced(overlay, signature) + "}"
     interval = runtime[runtime.index("private struct IntervalStats"):
-                       runtime.index("private readonly FrameInterval frameInterval")]
+                       runtime.index("#if UNITY_ANDROID", runtime.index("private sealed class FrameInterval"))]
+    # The serialized layout must survive both Editor and Android compilation.
+    sample = braced(runtime, "private sealed class Sample")
+    assert "public IntervalStats interval" in sample and "#if" not in sample
     assert "frameInterval.Add(dt);" in braced(runtime, "private void Update()")
     assert "frameInterval.Reset(" in braced(runtime, "private void OnApplicationPause(")
     assert "frameInterval.Finish(" in braced(runtime, "private void Record(string reason)")

@@ -32,7 +32,6 @@ namespace Aaris.MapReview
 #endif
         }
 
-#if UNITY_ANDROID && !UNITY_EDITOR
         // The 180-frame rolling history drives the existing quality controller.
         // At 30 Hz it only covers six seconds of a 15-second report. Keep a
         // separate constant-space histogram for every frame between reports.
@@ -97,6 +96,7 @@ namespace Aaris.MapReview
             }
         }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
         private readonly FrameInterval frameInterval = new FrameInterval();
 
         private const float SceneRetirementCalmSeconds = 2f;
@@ -1503,9 +1503,8 @@ namespace Aaris.MapReview
         {
             public string reason, utc, version, device, gpu, api, lastError;
             public int systemRamMB, targetFps, warningCount, framesOver50Ms, frameSamples;
-#if UNITY_ANDROID && !UNITY_EDITOR
-            public IntervalStats interval;
-#endif
+            // Unity requires identical serialized layouts in Editor and Player.
+            public IntervalStats interval = default;
             public int cpuOnlyTimingSamples;
             public float latestCpuOnlyFrameMs = -1f;
             // One-time airplane startup phases, not recurring GPU frame times.
