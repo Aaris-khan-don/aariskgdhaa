@@ -1,5 +1,11 @@
 # Unity-Game-Aris handoff
 
+## 2026-12-12 • Sustained Android match profiling, PR #201
+
+Ready head b2ae05762396f62dc9e3a0928dd777c012c79e8d against 55dc8342. All ten applicable PR workflows passed. Fixed Android deferred collider retirement ownership, support pin deduplication and queue compaction, spread distant loot retirement over eligible frames, released targeting scratch references, recognized common Adreno 610 names and measured the whole Android sampling interval. Unity 6000.3.26f1 compiled 19 Android assemblies on 39f1ba62 and 116 GLES3x plus 116 Vulkan shader programs on unchanged shader sources. No APK.
+  
+The baseline and first revision each exercised four matches with 100 rivals and three actual Play Again transitions, no runtime errors. At 1160c175, two rounds lasted five minutes. Two ended early through ordinary deaths, so full duration acceptance failed. Full-round Editor P95 stayed near 16.74 ms. The 36.857 ms baseline peak at 114 s was in a window with 28.576 ms of vehicle construction. A similar cold vehicle cost occurred during candidate descent. No persistent two-minute cliff demonstrated on the CPU host. Timing includes Editor observers and excludes graphics. Keep phone thermal, frame pacing and unverified sustained graphics tests open. Further native replay, final Android compilation, PR integration and safe synchronization are pending. Preserve concurrent rival work.
+
 ## Sustained match profiling, PR #201, 12 December 2026
 
 Head 11529306e6e2c4bb1348dfe3f2cc7bb27f7f4a3f over 55dc834. Recovered a reproducible stale collider retirement, bounded the ongoing release queue, paced Android loot retirement and reused the fallback targeting cleanup from the rival work. Added full-interval Android timing to supplement the 180-frame quality controller. All ten applicable GitHub workflows passed. One historical branch-only job skipped.
