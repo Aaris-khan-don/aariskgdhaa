@@ -296,6 +296,7 @@ namespace Aaris.MapReview
                         disabledByStreaming[i] = true;
                         c.enabled = false;
                     }
+                    else if (wanted[i] != query) RetainForNextRefresh(i);
                 }
                 processed++;
                 if (processed >= DeferredColliderUpdatesPerFrame ||
@@ -605,6 +606,17 @@ namespace Aaris.MapReview
             colliderReleaseCursor = 0;
         }
 
+        // A position or support change between the grid pass and a deferred
+        // batch can rescue a solid without a new grid pass. The next refresh
+        // only retires entries from active. Keep this one in that set even if
+        // the player immediately reverses direction again.
+        private void RetainForNextRefresh(int i)
+        {
+            wanted[i] = query;
+            // A rival can also acquire this support between batches.
+            if (!active.Contains(i)) active.Add(i);
+        }
+
         private IEnumerator ReleaseDistantAcrossFrames()
         {
             // An ordinary movement refresh already enabled nearby cover. Give
@@ -644,6 +656,7 @@ namespace Aaris.MapReview
                         disabledByStreaming[i] = true;
                         collider.enabled = false;
                     }
+                    else RetainForNextRefresh(i);
                 }
                 processed++;
                 if (processed >= AndroidReleaseUpdatesPerFrame ||
@@ -652,6 +665,15 @@ namespace Aaris.MapReview
                      AndroidReleaseFrameBudgetSeconds))
                 {
                     processed = 0;
+                    // Continuous driving can enqueue new departures while
+                    // this coroutine is draining. Discard consumed prefixes
+                    // amortized, preserving FIFO order and ownership bits.
+                    if (colliderReleaseCursor >= 64 &&
+                        colliderReleaseCursor >= pendingColliderRelease.Count - colliderReleaseCursor)
+                    {
+                        pendingColliderRelease.RemoveRange(0, colliderReleaseCursor);
+                        colliderReleaseCursor = 0;
+                    }
                     yield return null;
                     framePosition = target != null ? target.position : default(Vector3);
                     retain = Mathf.Max(0f, activationDistance) +

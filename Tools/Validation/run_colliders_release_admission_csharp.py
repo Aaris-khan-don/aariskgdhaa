@@ -66,6 +66,7 @@ namespace Aaris.MapReview
     internal sealed class ReleaseFixture
     {
         private readonly List<int> pendingColliderRelease = new List<int>();
+        private readonly List<int> active = new List<int>();
         private readonly bool[] colliderReleaseQueued;
         private readonly bool[] disabledByStreaming;
         private readonly bool[] vehicleSupportPinned;
@@ -181,7 +182,10 @@ namespace Aaris.MapReview
             // A later spatial refresh requeues the no-longer-pinned solid.
             // Do not expect a drained stale coroutine to invent new work.
             fixture.vehicleSupportPinned[0] = false;
-            fixture.pendingColliderRelease.Add(0);
+            Assert(fixture.active.Count == 1 && fixture.active[0] == 0, "lost pin ownership");
+            fixture.query++;
+            fixture.pendingColliderRelease.AddRange(fixture.active);
+            fixture.active.Clear();
             fixture.colliderReleaseQueued[0] = true;
             work = fixture.ReleaseDistantAcrossFrames();
             Assert(work.MoveNext(), "released pin must use normal retirement pacing");
@@ -206,8 +210,66 @@ namespace Aaris.MapReview
                    AarisMobileStreamingFrameGate.claims == 1,
                    "new support ownership must be rechecked after coroutine yield");
         }
+        private static void CheckReturnBetweenSpatialRefreshes()
+        {
+            // A 3 m refresh near the edge queues the wall at 62 m. The
+            // player moves back 2 m before the coroutine resumes. This is
+            // below the travel trigger, so no grid refresh has reacquired it.
+            var fixture = new ReleaseFixture(1, 1);
+            fixture.worldBounds[0] = new Bounds { cached = new Vector3(62,0,0) };
+            AarisMobileStreamingFrameGate.claims = 0;
+            for (int pass = 0; pass < 3000; pass++)
+            {
+                var work = fixture.ReleaseDistantAcrossFrames();
+                Assert(work.MoveNext(), "missing defer");
+                fixture.target.position = new Vector3(2,0,0);
+                Assert(!work.MoveNext(), "one-item queue must drain");
+                Assert(fixture.DisabledCount() == 0, "re-entered wall was disabled");
+                Assert(fixture.active.Count == 1 && fixture.active[0] == 0,
+                    "retained wall lost from future refreshes");
+                // Only tracked walls are considered when moving away again.
+                fixture.target.position = new Vector3(0,0,0);
+                fixture.query++;
+                fixture.pendingColliderRelease.AddRange(fixture.active);
+                fixture.colliderReleaseQueued[0] = true;
+                fixture.active.Clear();
+            }
+            Assert(AarisMobileStreamingFrameGate.claims == 0, "retention stole a native frame");
+            var final = fixture.ReleaseDistantAcrossFrames();
+            Assert(final.MoveNext() && !final.MoveNext() && fixture.DisabledCount() == 1,
+                "the next real departure must retire the wall");
+            Assert(fixture.active.Count == 0 && AarisMobileStreamingFrameGate.claims == 1,
+                "departure must release ownership exactly once");
+        }
+        private static void CheckContinuousQueue()
+        {
+            var fixture = new ReleaseFixture(96, 96);
+            var work = fixture.ReleaseDistantAcrossFrames();
+            Assert(work.MoveNext(), "initial yield missing");
+            for (int pass = 0; pass < 3000; pass++)
+            {
+                Assert(work.MoveNext(), "worker lost its backlog");
+                Assert(fixture.pendingColliderRelease.Count <= 192,
+                    "processed queue history grew with match time");
+                for (int j = 0; j < 12; j++)
+                {
+                    int i = (12 * pass + j) % 96;
+                    Assert(!fixture.obstacles[i].enabled && !fixture.colliderReleaseQueued[i],
+                        "deferred FIFO skipped or duplicated an entry");
+                    fixture.obstacles[i].enabled = true;
+                    fixture.disabledByStreaming[i] = false;
+                    fixture.pendingColliderRelease.Add(i);
+                    fixture.colliderReleaseQueued[i] = true;
+                }
+            }
+            while (work.MoveNext()) { }
+            Assert(fixture.DisabledCount() == 96 && fixture.pendingColliderRelease.Count == 0,
+                "last batch was not drained");
+        }
         public static void Main()
         {
+            CheckContinuousQueue();
+            CheckReturnBetweenSpatialRefreshes();
             CheckReacquiredQueueNoClaims();
             CheckRealTwoFrames();
             CheckMixedNoopAndReal();
@@ -218,6 +280,7 @@ namespace Aaris.MapReview
     }
 }
 """.replace("__PRODUCTION_METHOD__", extract_method(
+    "private void RetainForNextRefresh(int i)") + "\n" + extract_method(
     "private IEnumerator ReleaseDistantAcrossFrames()"))
 
 
@@ -232,7 +295,7 @@ def main():
         source.write_text(HARNESS, encoding="utf-8")
         subprocess.run([mcs, "-langversion:latest", "-out:" + str(exe), str(source)],
                        check=True, timeout=45)
-        result = subprocess.run([mono, str(exe)], check=True, capture_output=True,
+        result = subprocess.run([mono, str(exe)], check=True, stdout=subprocess.PIPE,
                                 text=True, timeout=20)
         assert "AARIS_COLLIDER_RELEASE_PRODUCTION_CSHARP_PASS" in result.stdout
         print(result.stdout.strip())
