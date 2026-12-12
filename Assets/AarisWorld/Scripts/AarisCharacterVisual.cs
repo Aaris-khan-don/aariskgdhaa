@@ -94,7 +94,12 @@ namespace Aaris.MapReview
         private float readyPoseBlend;
         private bool graphReady;
         private bool presentationPaused;
+        private bool lobbyPreview;
         public bool HasWorkingHumanoid => graphReady && visual != null && animator != null;
+
+        // The first-scene preview uses this exact production rig/fit pipeline,
+        // but owns no movement, collision, weapon or terrain-contact logic.
+        internal void ConfigureLobbyPreview() { lobbyPreview = true; }
         private float runBlend;
         private float airborneBlend;
         // Ignore one-frame grounded loss across terrain seams without delaying a deliberate jump.
@@ -387,7 +392,7 @@ namespace Aaris.MapReview
             rightThigh = animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
             rightShin = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
             rightFootBone = animator.GetBoneTransform(HumanBodyBones.RightFoot);
-            if (tacticalSoldierLoaded || realisticSoldierLoaded)
+            if (!lobbyPreview && (tacticalSoldierLoaded || realisticSoldierLoaded))
                 AarisSubjectContacts.Register(transform, new Vector2(.85f, .75f),
                     .20f, 18f, controller, visual.transform,
                     leftFoot: leftFootBone, rightFoot: rightFootBone);
@@ -428,6 +433,14 @@ namespace Aaris.MapReview
             // Honor its pending hide before the first rendered game frame.
             if (presentationPaused && graphReady) graph.Stop();
             if (presentationPaused) visual.SetActive(false);
+            if (lobbyPreview && graphReady)
+            {
+                graph.SetTimeUpdateMode(DirectorUpdateMode.UnscaledGameTime);
+                idlePlayable.SetSpeed(1d);
+                var renderers = visual.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < renderers.Length; i++)
+                    renderers[i].shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
             Debug.Log("Aaris: locally rigged Humanoid locomotion ready.");
         }
 
@@ -2325,6 +2338,7 @@ namespace Aaris.MapReview
         private void LateUpdate()
         {
             if (presentationPaused || visual == null || controller == null) return;
+            if (lobbyPreview) return;
             // Missing optional components are retried at most once per second,
             // instead of issuing native GetComponent calls at 60/120 Hz.
             if ((actions == null || aerialDrop == null ||

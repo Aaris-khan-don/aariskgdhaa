@@ -50,12 +50,27 @@ class AndroidNativeChunkBuildManifestTests(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^--- !u!(\d+) ", scene),
                          ["1", "4", "114", "1660057539"])
         code = LAUNCH_SCRIPT.read_text()
-        load = code.split("private IEnumerator LoadWorld()", 1)[1]
-        self.assertLess(load.index("yield return null;"), load.index("SceneManager.LoadSceneAsync"))
+        # The retained lobby prepares shared assets before handing the world
+        # request to a separate method. Preserve the original first-frame,
+        # async scene queue and build-index contracts across that refactor.
+        def body(name):
+            match = re.search(
+                r"(?m)^(?P<indent>[ \t]+)private[ \t]+(?:IEnumerator|void)[ \t]+"
+                + re.escape(name) + r"\(\)\s*\{(?P<body>[\s\S]*?)^(?P=indent)\}", code)
+            self.assertIsNotNone(match, "Missing launcher lifecycle method: " + name)
+            return match["body"]
+
+        prepare = body("PrepareLobbyAndWorld")
+        load = body("BeginWorldLoad")
+        self.assertLess(prepare.index("yield return null;"), prepare.index("BeginWorldLoad();"))
+        self.assertLess(prepare.index("yield return PrepareAircraft();"), prepare.index("BeginWorldLoad();"))
         self.assertIn("SceneUtility.GetBuildIndexByScenePath(WorldScenePath)", load)
-        self.assertIn("LoadSceneMode.Single", load)
+        self.assertIn("SceneManager.LoadSceneAsync(index, LoadSceneMode.Single)", load)
         self.assertNotIn("allowSceneActivation", code)
-        self.assertNotIn("Resources.Load", code)
+        # Async resource preparation belongs in the lobby; a synchronous
+        # Resource/scene load would reintroduce the blocked preparation frame.
+        self.assertNotRegex(code, r"\bResources\.Load(?:All)?(?:<[^>]+>)?\s*\(")
+        self.assertNotRegex(code, r"\bSceneManager\.LoadScene\s*\(")
 
     def test_codespace_native_build_and_apk_archive_match_manifest(self):
         self.assertIn("var enabled = AarisExplorerBuild.VerifiedBuildScenes();", BUILDER)

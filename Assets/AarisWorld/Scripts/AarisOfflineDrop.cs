@@ -76,6 +76,8 @@ namespace Aaris.MapReview
         public bool IsFreefall => phase == DropPhase.Freefall;
         internal bool IsRidingAircraft => controlsSuspended && phase == DropPhase.InPlane;
         internal bool WaitingForAircraftVisual => IsRidingAircraft && !planeReady;
+        internal bool PresentationReady => planeReady && plane != null && view != null &&
+            phase == DropPhase.InPlane;
         // Existing altitude telemetry doubles as the ground-loot prestream signal.
         // Start early enough to fill the nearby area during the final glide.
         internal bool ShouldDeferGroundLoot => controlsSuspended &&
@@ -109,6 +111,7 @@ namespace Aaris.MapReview
             if (footMotor == null || capsule == null || view == null)
             {
                 Debug.LogError("Aaris offline drop: existing motor, capsule or game camera missing.");
+                AarisMatchLoading.ReportFlightUnavailable();
                 enabled = false;
                 return;
             }
@@ -120,7 +123,12 @@ namespace Aaris.MapReview
             if (vehicle == null) vehicle = GetComponent<AarisVehicleSession>();
             if (characterVisual == null) characterVisual = GetComponent<AarisCharacterVisual>();
             // Never start aerial transition while driving.
-            if (vehicle != null && vehicle.IsDriving) { enabled = false; return; }
+            if (vehicle != null && vehicle.IsDriving)
+            {
+                AarisMatchLoading.ReportFlightUnavailable();
+                enabled = false;
+                return;
+            }
             cachedPlayerRotation = transform.rotation;
             preFlightGroundPosition = transform.position;
             initialPlayerRenderers = GetComponentsInChildren<Renderer>(true);
@@ -151,8 +159,21 @@ namespace Aaris.MapReview
             if (weaponCanvas != null) weaponCanvas.enabled = false;
 
             BuildFlightPath();
+            // Hide and park the ground avatar before any asynchronous aircraft
+            // load. The retained lobby owns the screen until this real camera
+            // and the character rig are ready, and pauses only the flight clock.
+            capsule.enabled = false;
+            HidePlayer();
+            transform.position = pathStart + Vector3.down * 6f;
+            AarisMatchLoading.RegisterFlight(this, view);
+            if (AarisMatchLoading.TryTakePreparedAircraft(gameObject.scene, pathStart,
+                planeHeadingRotation, out plane, out propellers))
+            {
+                CompleteFlightSetup();
+                return;
+            }
 #if UNITY_ANDROID && !UNITY_EDITOR
-            // Let URP render the opening terrain before loading the authored plane.
+            // Direct-world/editor tests retain the same asynchronous fallback.
             StartCoroutine(LoadPlaneAndBeginFlight());
 #else
             plane = AarisOfflineDropVisuals.CreatePlane(pathStart,
@@ -277,6 +298,7 @@ namespace Aaris.MapReview
 
         private void Update()
         {
+            if (AarisMatchLoading.HoldsFlight) return;
             if (!planeReady || view == null) return;
             if (phase == DropPhase.Landed && plane == null) return;
             // Keep up to 200 ms of elapsed flight time on slower mobile frames.
@@ -809,7 +831,7 @@ namespace Aaris.MapReview
 
         public void OnAction()
         {
-            if (Time.timeScale <= 0f) return;
+            if (Time.timeScale <= 0f || AarisMatchLoading.HoldsFlight) return;
             if (phase == DropPhase.InPlane) Eject();
             else if (phase == DropPhase.Freefall)
             {
@@ -820,7 +842,7 @@ namespace Aaris.MapReview
 
         private void Eject()
         {
-            if (phase != DropPhase.InPlane || !planeReady) return;
+            if (phase != DropPhase.InPlane || !planeReady || AarisMatchLoading.HoldsFlight) return;
             phase = DropPhase.Freefall;
             transform.position = FlightPosition - Vector3.up * 7f;
             transform.rotation = Quaternion.Euler(0f, yaw, 0f);

@@ -173,7 +173,7 @@ namespace Aaris.MapReview
             mesh.RibbonLocal(badge+new Vector3(.040f,.015f,0),badge+new Vector3(0,-.018f,-.002f),.004f,Weight(Chest),Weight(Chest),Silver);
             garmentMesh=mesh.Finish(bones); ownedMeshes.Add(garmentMesh);
             skin=gameObject.AddComponent<SkinnedMeshRenderer>(); skin.sharedMesh=garmentMesh; skin.bones=bones; skin.rootBone=hips;
-            skin.sharedMaterial=FinishMaterial(); skin.quality=SkinQuality.Bone2; skin.updateWhenOffscreen=false;
+            skin.sharedMaterial=AarisWardrobe.Finish(FinishMaterial()); skin.quality=SkinQuality.Bone2; skin.updateWhenOffscreen=false;
             skin.shadowCastingMode=ShadowCastingMode.On; skin.receiveShadows=true; skin.lightProbeUsage=LightProbeUsage.BlendProbes;
             Vector3 centre=actor.position+actor.up*.93f;
             Bounds bound=new Bounds(hips.InverseTransformPoint(centre),Vector3.zero);
@@ -841,6 +841,10 @@ namespace Aaris.MapReview
                 else hemTilt-=crouchBlend*18f;
                 tailTips[i].localRotation=Quaternion.Euler(hemTilt,turnLag*.25f*damping,gait*.3f);
             }
+        }
+        internal void RefreshWardrobe()
+        {
+            if (skin != null) skin.sharedMaterial = AarisWardrobe.Finish(FinishMaterial());
         }
         void OnDestroy(){foreach(var mesh in ownedMeshes)if(mesh!=null)Destroy(mesh);}
         Vector3 World(Vector3 p)=>actor.TransformPoint(p);

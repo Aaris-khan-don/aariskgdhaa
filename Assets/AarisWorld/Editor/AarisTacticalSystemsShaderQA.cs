@@ -22,6 +22,8 @@ namespace Aaris.MapReview.Editor
         private const string SubjectName = "Aaris/Mobile Subject Lit";
         private const string RivalPrefabPath =
             "Assets/Resources/AarisCharacters/Primary/TacticalSoldier/TacticalSoldier.fbx";
+        private const string WardrobeMaterialPath =
+            "Assets/Resources/AarisCharacters/Primary/TacticalSoldier/Vanguard/AarisVanguardCoat.mat";
         private static readonly ShaderCompilerPlatform[] Platforms =
             { ShaderCompilerPlatform.GLES3x, ShaderCompilerPlatform.Vulkan };
         private static Evidence evidence;
@@ -242,6 +244,27 @@ namespace Aaris.MapReview.Editor
             return evidence.materialProfiles;
         }
 
+        private static List<MaterialProfile> WardrobeMaterialProfiles(Shader shader)
+        {
+            Material material = AssetDatabase.LoadAssetAtPath<Material>(WardrobeMaterialPath);
+            Require(material != null && material.shader == shader,
+                "Actual wardrobe source material must use the production subject shader.");
+            Require(AssetDatabase.GetAssetPath(material) == WardrobeMaterialPath && File.Exists(WardrobeMaterialPath),
+                "Wardrobe source material must be the serialized coat asset.");
+            string[] keywords = material.shaderKeywords;
+            Array.Sort(keywords, StringComparer.Ordinal);
+            Require(keywords.Length == 3 && new HashSet<string>(keywords, StringComparer.Ordinal).SetEquals(
+                new[] { "_AARIS_HERO_GEAR", "_METALLICSPECGLOSSMAP", "_NORMALMAP" }),
+                "Wardrobe source keyword profile changed; review its native shader coverage.");
+            evidence.materialProfiles.Add(new MaterialProfile {
+                path = WardrobeMaterialPath, name = material.name,
+                sha256 = Hash(File.ReadAllBytes(WardrobeMaterialPath)),
+                dependencyHash = AssetDatabase.GetAssetDependencyHash(WardrobeMaterialPath).ToString(),
+                keywords = keywords, instancingEnabled = material.enableInstancing, renderQueue = material.renderQueue });
+            Require(evidence.materialProfiles.Count == 1, "Expected one actual wardrobe source material profile.");
+            return evidence.materialProfiles;
+        }
+
         private static void CompileRivalProgram(ShaderData.Pass pass, int passIndex,
             MaterialProfile profile, string scenario, string[] keywords, string[] omitted,
             ShaderCompilerPlatform platform)
@@ -351,7 +374,24 @@ namespace Aaris.MapReview.Editor
 
         private static void CompileRivalSubject(Shader shader)
         {
-            List<MaterialProfile> profiles = RivalMaterialProfiles(shader);
+            CompileSubjectProfiles(shader, RivalMaterialProfiles(shader));
+            Require(evidence.programs.Count == 120,
+                "Five material profiles must produce all 120 selected native Android subject programs.");
+            Require(evidence.distinctInstancingPayloadPairs == 60,
+                "All sixty ordinary/instanced native payload pairs must remain distinguishable.");
+        }
+
+        private static void CompileWardrobeSubject(Shader shader)
+        {
+            CompileSubjectProfiles(shader, WardrobeMaterialProfiles(shader));
+            Require(evidence.programs.Count == 24,
+                "One wardrobe profile must produce all 24 selected native Android subject programs.");
+            Require(evidence.distinctInstancingPayloadPairs == 12,
+                "All twelve wardrobe ordinary/instanced native payload pairs must remain distinguishable.");
+        }
+
+        private static void CompileSubjectProfiles(Shader shader, List<MaterialProfile> profiles)
+        {
             var data = ShaderUtil.GetShaderData(shader);
             Require(data.SubshaderCount == 1, "Reviewed subject shader must have one production subshader.");
             var subshader = data.GetSubshader(0);
@@ -418,10 +458,10 @@ namespace Aaris.MapReview.Editor
                 if (message.severity == ShaderCompilerMessageSeverity.Error) evidence.errors.Add(message.message);
                 else if (message.severity == ShaderCompilerMessageSeverity.Warning) evidence.warnings.Add(message.message);
             }
-            Require(evidence.programs.Count == expectedPrograms && expectedPrograms == 120,
-                "Five material profiles must produce all 120 selected native Android subject programs.");
+            Require(evidence.programs.Count == expectedPrograms,
+                "Material profiles must produce every selected native Android subject program.");
             foreach (var item in evidence.programs)
-                Require(item.passed, "Native rival program failed: " + item.platform + "/" + item.pass + "/" + item.materialPath + "/" + item.scenario);
+                Require(item.passed, "Native subject program failed: " + item.platform + "/" + item.pass + "/" + item.materialPath + "/" + item.scenario);
             foreach (var instanced in evidence.programs)
             {
                 if (!instanced.scenario.EndsWith("/instanced", StringComparison.Ordinal)) continue;
@@ -433,8 +473,8 @@ namespace Aaris.MapReview.Editor
                     instanced.platform + "/" + instanced.pass + "/" + instanced.materialPath + "/" + instanced.scenario);
                 evidence.distinctInstancingPayloadPairs++;
             }
-            Require(evidence.distinctInstancingPayloadPairs == 60,
-                "All sixty ordinary/instanced native payload pairs must remain distinguishable.");
+            Require(evidence.distinctInstancingPayloadPairs * 2 == expectedPrograms,
+                "All selected ordinary/instanced native payload pairs must remain distinguishable.");
             Require(evidence.errors.Count == 0 && evidence.warnings.Count == 0, "Subject shader import contains diagnostics.");
         }
 
@@ -444,7 +484,10 @@ namespace Aaris.MapReview.Editor
 
         public static void RunRivalSubject() => RunShader(SubjectPath, SubjectName, false, true);
 
-        private static void RunShader(string shaderPath, string shaderName, bool overlay, bool rivalSubject = false)
+        public static void RunWardrobeSubject() => RunShader(SubjectPath, SubjectName, false, false, true);
+
+        private static void RunShader(string shaderPath, string shaderName, bool overlay,
+            bool rivalSubject = false, bool wardrobeSubject = false)
         {
             Require(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode,
                 "Dedicated batch Editor outside Play Mode is required.");
@@ -464,6 +507,12 @@ namespace Aaris.MapReview.Editor
                 "consuming subject pass, with distinct ordinary/instanced payloads required. Only pass-declared keywords are sent to " +
                 "the native compiler. This is selected material/pass coverage, not all shader " +
                 "combinations, player stripping, driver pipeline-state warmup, device pixels, or handset performance.";
+            if (wardrobeSubject) evidence.scope = "Native Android GLES3x and Vulkan compilation of the actual serialized Vanguard coat source " +
+                "material and its exact hero-gear, normal and metallic-map keywords. The wardrobe colourways inherit this shader and " +
+                "keyword profile while replacing textures. Covers SubjectForward base, main-light shadow and cascade/soft-low/linear-fog, " +
+                "plus directional ShadowCaster, DepthOnly and DepthNormals, with ordinary instancing disabled and enabled. " +
+                "UsePass ownership, native diagnostics and distinct ordinary/instanced payload checks are unchanged. " +
+                "This does not verify portrait UI pixels, texture appearance, player stripping or handset frame timing.";
             bool oldAsync = ShaderUtil.allowAsyncCompilation;
             int exit = 1;
             try
@@ -477,6 +526,7 @@ namespace Aaris.MapReview.Editor
                 evidence.dependencyHash = AssetDatabase.GetAssetDependencyHash(shaderPath).ToString();
                 ShaderUtil.allowAsyncCompilation = false;
                 if (rivalSubject) CompileRivalSubject(shader);
+                else if (wardrobeSubject) CompileWardrobeSubject(shader);
                 else Compile(shader, overlay);
                 evidence.result = "PASS";
                 exit = 0;
