@@ -262,8 +262,26 @@ namespace Aaris.MapReview.Editor
             phase = 7;
         }
 
+        // A staging lane and an actor's final contact point have separate
+        // contracts. A flat 58 m minimum rejects short approaches and admits
+        // points the actor cannot reach from its arrival tolerance.
+        private static bool InPressureBand(bool approach, float distance, float range, bool armed)
+        {
+            const float tolerance = .05f;
+            if (!approach) return distance >= 80f - tolerance && distance <= 160f + tolerance;
+            if (!armed) return Mathf.Abs(distance - 9f) <= tolerance;
+            return distance >= 8f && distance <= 64f + tolerance && distance + 3f < range &&
+                Mathf.Abs(distance - Mathf.Min(.8f * range, 64f)) <= tolerance;
+        }
+
         private static void VerifyAuthoredMapPressureAdmission(Vector3[] actorPositions)
         {
+            Require(InPressureBand(false, 80f, 22f, true) && InPressureBand(false, 160f, 22f, true) &&
+                !InPressureBand(false, 79f, 22f, true) && !InPressureBand(false, 161f, 22f, true) &&
+                InPressureBand(true, 17.6f, 22f, true) && !InPressureBand(true, 58f, 22f, true) &&
+                InPressureBand(true, 64f, 80f, true) && !InPressureBand(true, 9f, 80f, true) &&
+                InPressureBand(true, 9f, 2.25f, false) && !InPressureBand(true, 7f, 2.25f, false) &&
+                !InPressureBand(true, 58f, 2.25f, false), "PRESSURE_BAND_CONTROL_FAILED");
             // Placement integration only: no actor, camera, circle or order is
             // relocated. Run before the measured warmup, not inside Sample().
             var plan = Object.FindFirstObjectByType<AarisWeaponLootWorld>().CompoundPlan;
@@ -343,12 +361,15 @@ namespace Aaris.MapReview.Editor
                                 Require(grounded, "PRESSURE_GOAL_HAS_NO_SUPPORTED_NATIVE_TERRAIN");
                                 Vector3 offset = goal - here; offset.y = 0f;
                                 Vector3 zoneOffset = goal - director.SafeZoneCenter; zoneOffset.y = 0f;
+                                object rival = rivals.GetValue(slot);
+                                float range = (float)Read(rival, "FireRange");
+                                bool armed = Read(rival, "carriedGun") != null;
                                 Require(Mathf.Abs(goal.y - height - .08f) < .035f &&
                                     zoneOffset.magnitude <= safeRadius + .05f &&
-                                    offset.magnitude >= (stage == 0 ? 80f : 58f) - .05f &&
-                                    offset.magnitude <= 180f + .05f &&
+                                    InPressureBand(stage == 1, offset.magnitude, range, armed) &&
                                     Mathf.Abs(goal.x) <= 950.05f && Mathf.Abs(goal.z) <= 950.05f,
-                                    "PRESSURE_GOAL_VIOLATES_NATIVE_HEIGHT_CIRCLE_OR_PLAYER_BAND");
+                                    "PRESSURE_GOAL_VIOLATES_NATIVE_HEIGHT_CIRCLE_OR_PLAYER_BAND slot=" +
+                                    slot + " stage=" + stage + " distance=" + offset.magnitude + " range=" + range);
                                 if (stage == 0) staging++; else approach++;
                             }
                         }
