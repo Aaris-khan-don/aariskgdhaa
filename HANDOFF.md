@@ -1,5 +1,9 @@
 # Unity-Game-Aris handoff
 
+## PR #194 — complete asset verification, 12 December 2026
+
+On the newly selected host, the isolated /tmp source export of `0e8c4433e968d212d8f39d695c96de3b9a5a146a` passed the nine-file Git blob comparison and all 2,020 LFS path checks (1,904 unique objects, 4,503,726,352 bytes across the paths). The historical endpoint lacked 1,249 objects. The complete cache supplied exact SHA-256 and length matches. The 54 selected validation modules passed 247/247 with real assets. This resolves the pointer-only failure below. The native Editor checks, full input recording and review, Android compilation and device performance still need verification. Keep the source checkout and concurrent work intact. Do not merge or sync until acceptance. Recheck the selected machine and the commit before reusing any temporary evidence.
+
 ## Rival size and movement — 12 December 2026, follow-up
 
 [Draft PR #194](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/194) on `fix/rival-scale-lod-20261212` now points to `0e8c4433e968d212d8f39d695c96de3b9a5a146a` over `55dc8342a7b77ac68a8a74ef1c35f3e0e01ab5c8`. This supersedes the preceding checkpoint. The latest correction retains the current renderer until the first proxy is available, retries on the visual clock and keeps grounded boots at the capsule skin offset on a missing foot sample. Existing Play Mode tests now cover both deferrals.
