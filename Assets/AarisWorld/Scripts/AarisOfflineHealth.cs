@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Aaris.MapReview
 {
-    public enum AarisDamageKind : byte { Bullet, Explosion, Zone, Impact }
+    public enum AarisDamageKind : byte { Bullet, Explosion, Environment, Impact }
 
     // A value snapshot belongs to this exact accepted hit, even if another
     // listener heals or applies nested damage while callbacks are running.
@@ -160,12 +160,12 @@ namespace Aaris.MapReview
                 vehicle.ApplyControllerImpact(this, hit.controller.velocity, hit.normal, hit.point);
         }
 
-        // Generic explosions, zone damage and body hits do not consume helmets.
+        // Generic explosions, environmental damage and body hits do not consume helmets.
         public void ApplyDamage(float amount, GameObject attacker)
         {
             ResolveDamage(amount, attacker, false, false,
                 attacker != null ? attacker.transform.position : transform.position,
-                attacker != null ? AarisDamageKind.Impact : AarisDamageKind.Zone);
+                attacker != null ? AarisDamageKind.Impact : AarisDamageKind.Environment);
         }
 
         // The thrower's current position is not the blast's origin. In
@@ -215,7 +215,7 @@ namespace Aaris.MapReview
             }
             Vector3 incoming = origin - transform.position;
             incoming.y = 0f;
-            bool hasDirection = kind != AarisDamageKind.Zone &&
+            bool hasDirection = kind != AarisDamageKind.Environment &&
                 !float.IsNaN(origin.x) && !float.IsInfinity(origin.x) &&
                 !float.IsNaN(origin.y) && !float.IsInfinity(origin.y) &&
                 !float.IsNaN(origin.z) && !float.IsInfinity(origin.z) &&

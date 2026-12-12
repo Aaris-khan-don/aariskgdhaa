@@ -4,14 +4,14 @@ import random
 import unittest
 from pathlib import Path
 S=(Path(__file__).resolve().parents[2]/"Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
-C=S.split("private void OnDamaged(",1)[1].split("internal void TakeZoneDamage(",1)[0]
+C=S.split("private void OnDamaged(",1)[1].split("private void OnDied(",1)[0]
 
 class CoverNativePose(unittest.TestCase):
     def test_single_live_pose_per_real_cover_query(self):
         for x in ("if (virtualBody || Time.time < nextCoverQuery) return;",
                   "Transform selfTransform = transform;",
                   "Vector3 selfPosition = selfTransform.position;",
-                  "TrySeekTacticalCover(attacker.transform.position, Time.time);",
+                  "TrySeekTacticalCover(damageOrigin, Time.time);",
                   "Vector3 away = selfPosition - attackerPosition;",
                   "Vector3 coverSearchCenter = selfPosition + Vector3.up;",
                   "obstacle.transform.IsChildOf(selfTransform)",

@@ -77,7 +77,7 @@ class FarRivalBudget(unittest.TestCase):
         self.assertIn("private const float FarSimulationDistance = 90f;", bot)
         self.assertIn("private const float FarSimulationInterval = 0.35f;", bot)
         guard = update.index("if (farSimulation && !frameMotion && now < nextFarSimulation && !justEnteredCamera &&")
-        self.assertLess(guard, update.index("owner.TryZoneRetreatDirection"))
+        self.assertLess(guard, update.index("bool holdingCover = now < coverUntil"))
         self.assertLess(guard, update.index("capsule.Move("))
         self.assertIn("float dt = ConsumeMovementDelta(now);", update)
         self.assertIn("now - previous", bot)
@@ -85,7 +85,7 @@ class FarRivalBudget(unittest.TestCase):
         self.assertIn("Mathf.Clamp(frameDelta, 0f, 0.12f)", bot)
         self.assertIn("if (simulationDue && now >= nextThink)", update)
         self.assertIn("if (simulationDue && !healing && hasTarget && canSee &&", update)
-        self.assertIn("(target.position - transform.position).sqrMagnitude < SightRange * SightRange && HasSight()", update)
+        self.assertIn("(target.position - selfPosition).sqrMagnitude < SightRange * SightRange && HasSight()", update)
         self.assertIn("IsPostMoveShotInRangeAndFacing(afterMove, transform.forward,", update)
         self.assertIn("owner.WouldCrossInactiveCover", update)
 

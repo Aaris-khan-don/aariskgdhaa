@@ -43,26 +43,37 @@ namespace Aaris.MapReview
         private GraphicRaycaster awarenessRaycaster, radarRaycaster;
         private RectTransform safeRoot, compassRoot, radarRoot;
         private AarisTacticalMinimap minimap;
-        private Image zoneMarker, airdropMarker, radarZone, radarAirdrop;
-        private Text zoneMarkerLabel, airdropMarkerLabel;
+        private Image bountyMarker, airdropMarker, radarBounty, radarAirdrop;
+        private Text bountyMarkerLabel, airdropMarkerLabel;
         private Text headingLabel, headshotLabel, eliminationLabel, eliminationCount;
         private RectTransform eliminationBadge;
         private Image eliminationIcon;
         private CanvasGroup eliminationGroup;
         private Sprite eliminationSymbol, headshotSymbol;
         private float eliminationStartedAt;
-        private AarisTacticalArcGraphic zoneDamage, zoneBoundaryDamage;
-        private Vector3 zonePosition, airdropPosition, zoneDamageCenter;
-        private bool hasZone, hasAirdrop, hasSafeArea;
+        private AarisTacticalArcGraphic environmentDamage;
+        private Vector3 bountyPosition, airdropPosition;
+        private bool hasBounty, hasAirdrop, hasSafeArea;
         private bool compassMarkersSeparated;
-        private bool zoneLabelRight, airdropLabelRight;
+        private bool bountyLabelRight, airdropLabelRight;
         private Rect previousSafeArea;
         private Vector2 previousScreen;
         private float nextHudAt, nextSoundAt, nextSafeAreaAt, nextComponentRefreshAt;
         private float compassSafeWidth = -1f, compassPixelsPerDegree = 1.9f;
         private float compassLabelSideDeadband;
-        private float headshotUntil, eliminationUntil, zoneDamageUntil, zoneRadius;
-        private bool directionalZoneDamage;
+        private float headshotUntil, eliminationUntil, environmentDamageUntil;
+        private int shownMetres = -1;
+        private static readonly Color HuntInk = new Color(1f, .32f, .11f);
+        private static readonly string[] HuntMetres = BuildHuntMetres();
+
+        private static string[] BuildHuntMetres()
+        {
+            // Entire 2 km square including the diagonal and terrain relief.
+            var labels = new string[3001];
+            for (int i = 0; i < labels.Length; i++) labels[i] = i.ToString() + "m";
+            return labels;
+        }
+
         private int damageCursor, feedCursor, playerEliminations, visibleSoundCount;
 
         public static bool IsVisible => instance != null && instance.isActiveAndEnabled &&
@@ -76,7 +87,7 @@ namespace Aaris.MapReview
             get
             {
                 if (instance == null) return 0;
-                int count = instance.zoneDamageUntil > Time.time ? 1 : 0;
+                int count = instance.environmentDamageUntil > Time.time ? 1 : 0;
                 for (int i = 0; i < DamageDisplayCount; i++)
                     if (instance.damageUntil[i] > Time.time) count++;
                 return count;
@@ -127,17 +138,24 @@ namespace Aaris.MapReview
                     local || sourceId == hud.gameObject.GetInstanceID(), Time.time);
         }
 
-        public static void PublishSafeZone(Vector3 center, float radius)
+        internal static void WakeBountyDisplay()
         {
-            if (instance == null) return;
-            instance.hasZone = AarisTacticalSoundQueue.Finite(center) &&
-                AarisTacticalSoundQueue.Finite(radius) && radius > 0f;
-            if (instance.hasZone)
-            {
-                instance.zonePosition = center;
-                instance.zoneRadius = radius;
-            }
+            if (instance != null) instance.nextHudAt = 0f;
         }
+
+#if UNITY_EDITOR
+        // Existing compass layout QA injects edge bearings on a synthetic HUD.
+        private bool fixtureBounty = false;
+#endif
+        private void ReadBounty()
+        {
+#if UNITY_EDITOR
+            if (fixtureBounty) return;
+#endif
+            var director = AarisOfflineBRDirector.ForPlayer(transform);
+            hasBounty = director != null && director.TryGetBounty(out bountyPosition, out _);
+        }
+
 
         public static void PublishAirdrop(Vector3 position, bool active)
         {
@@ -194,7 +212,7 @@ namespace Aaris.MapReview
 
         private string ActorLabel(GameObject actor)
         {
-            if (actor == null) return "ZONE";
+            if (actor == null) return "WORLD";
             if (actor == gameObject || actor.transform.IsChildOf(transform)) return "YOU";
             if (actor.TryGetComponent<AarisOfflineRival>(out var rival))
                 return RivalLabels[Mathf.Clamp(rival.SpatialSlot, 0, RivalLabels.Length - 1)];
@@ -212,13 +230,7 @@ namespace Aaris.MapReview
             }
             else
             {
-                zoneDamageUntil = Time.time + DamageFlashSeconds;
-                Vector3 toZone = zonePosition - transform.position;
-                toZone.y = 0f;
-                float safe = Mathf.Max(1f, zoneRadius - 2f);
-                directionalZoneDamage = notice.Kind == AarisDamageKind.Zone && hasZone &&
-                    toZone.sqrMagnitude > safe * safe;
-                if (directionalZoneDamage) zoneDamageCenter = zonePosition;
+                environmentDamageUntil = Time.time + DamageFlashSeconds;
             }
             nextHudAt = 0f;
         }
@@ -229,9 +241,9 @@ namespace Aaris.MapReview
             instance.ClearTransient();
             instance.ClearMapState();
             instance.playerEliminations = 0;
-            instance.hasZone = instance.hasAirdrop = false;
-            instance.zoneRadius = 0f;
-            instance.zonePosition = instance.airdropPosition = Vector3.zero;
+            instance.hasBounty = instance.hasAirdrop = false;
+            instance.shownMetres = -1;
+            instance.bountyPosition = instance.airdropPosition = Vector3.zero;
             instance.nextHudAt = instance.nextComponentRefreshAt = 0f;
         }
 
@@ -244,22 +256,19 @@ namespace Aaris.MapReview
             Array.Clear(feedUntil, 0, feedUntil.Length);
             damageCursor = feedCursor = visibleSoundCount = 0;
             nextSoundAt = 0f;
-            headshotUntil = eliminationUntil = zoneDamageUntil = 0f;
-            directionalZoneDamage = false;
-            zoneDamageCenter = Vector3.zero;
+            headshotUntil = eliminationUntil = environmentDamageUntil = 0f;
             compassMarkersSeparated = false;
-            zoneLabelRight = airdropLabelRight = false;
+            bountyLabelRight = airdropLabelRight = false;
             if (canvas == null) return;
             for (int i = 0; i < SoundDisplayCount; i++) SetActive(radarSounds[i].gameObject, false);
             for (int i = 0; i < EdgeDisplayCount; i++) SetActive(edgeSounds[i].gameObject, false);
             for (int i = 0; i < DamageDisplayCount; i++) SetActive(damageArcs[i].gameObject, false);
             for (int i = 0; i < feedRows.Length; i++) SetActive(feedRows[i].gameObject, false);
-            SetActive(zoneDamage.gameObject, false);
-            SetActive(zoneBoundaryDamage.gameObject, false);
+            SetActive(environmentDamage.gameObject, false);
             SetActive(headshotLabel.gameObject, false);
             SetActive(eliminationBadge.gameObject, false);
-            SetActive(zoneMarker.gameObject, false); SetActive(airdropMarker.gameObject, false);
-            SetActive(radarZone.gameObject, false); SetActive(radarAirdrop.gameObject, false);
+            SetActive(bountyMarker.gameObject, false); SetActive(airdropMarker.gameObject, false);
+            SetActive(radarBounty.gameObject, false); SetActive(radarAirdrop.gameObject, false);
         }
 
         private void LateUpdate()
@@ -268,6 +277,13 @@ namespace Aaris.MapReview
             // The small combat canvas animates at display cadence. Confirmed
             // hits no longer wake compass/map/sound scans on every bullet.
             AnimateEliminationBadge();
+            // Follow the actor at render cadence without waking the vehicle,
+            // sound, compass tick or inventory paths between HUD samples.
+            if (Time.unscaledTime < nextHudAt && canvas.enabled && Time.timeScale > 0f)
+            {
+                ReadBounty();
+                if (hasBounty) DrawMarkers(CameraHeading());
+            }
             if (Time.unscaledTime < nextHudAt) return;
             nextHudAt = Time.unscaledTime + HudInterval;
             using (TickMarker.Auto())
@@ -286,11 +302,8 @@ namespace Aaris.MapReview
                 if (!show) { SetPanel(Panel.None); return; }
                 RefreshSafeArea();
                 RefreshCompassLayout();
-                    Camera camera = motor != null ? motor.AimCamera : null;
-                Vector3 forward = camera != null ? camera.transform.forward : transform.forward;
-                forward.y = 0f;
-                if (forward.sqrMagnitude < .0001f) forward = transform.forward;
-                float heading = Mathf.Repeat(Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg, 360f);
+                float heading = CameraHeading();
+                ReadBounty();
                 float now = Time.time;
                 DrawCompass(heading);
                 minimap.SetView(transform.position, heading);
@@ -301,8 +314,10 @@ namespace Aaris.MapReview
                     nextSoundAt = Time.unscaledTime + HudInterval;
                     DrawSounds(heading, now);
                 }
-                DrawMarkers(heading);
+                // Resolve the live overview size before projecting a pin on
+                // the first frame after opening or rotating the map.
                 DrawMaps(heading);
+                DrawMarkers(heading);
                 for (int i = 0; i < DamageDisplayCount; i++)
                 {
                     bool visible = damageUntil[i] > now;
@@ -312,20 +327,11 @@ namespace Aaris.MapReview
                         -RelativeBearing(transform.position, damageOrigins[i], heading));
                     damageArcs[i].canvasRenderer.SetAlpha(Mathf.Clamp01((damageUntil[i] - now) / .65f));
                 }
-                bool zoneVisible = zoneDamageUntil > now;
-                bool boundaryVisible = zoneVisible && directionalZoneDamage;
-                SetActive(zoneDamage.gameObject, zoneVisible && !boundaryVisible);
-                SetActive(zoneBoundaryDamage.gameObject, boundaryVisible);
-                if (zoneVisible)
-                {
-                    // The hazard is outside the boundary. The cyan zone
-                    // marker points in the opposite, escape direction.
-                    if (boundaryVisible)
-                        zoneBoundaryDamage.rectTransform.localRotation = Quaternion.Euler(0f, 0f,
-                            180f - RelativeBearing(transform.position, zoneDamageCenter, heading));
-                    (boundaryVisible ? zoneBoundaryDamage : zoneDamage).canvasRenderer.SetAlpha(
-                        Mathf.Clamp01((zoneDamageUntil - now) / DamageFlashSeconds) * .85f);
-                }
+                bool environmentVisible = environmentDamageUntil > now;
+                SetActive(environmentDamage.gameObject, environmentVisible);
+                if (environmentVisible)
+                    environmentDamage.canvasRenderer.SetAlpha(
+                        Mathf.Clamp01((environmentDamageUntil - now) / DamageFlashSeconds) * .85f);
                 SetActive(headshotLabel.gameObject, headshotUntil > now && eliminationUntil <= now);
                 SetActive(eliminationBadge.gameObject, eliminationUntil > now);
                 for (int i = 0; i < feedRows.Length; i++)
@@ -412,25 +418,46 @@ namespace Aaris.MapReview
             }
         }
 
+        private float CameraHeading()
+        {
+            Camera camera = motor != null ? motor.AimCamera : null;
+            Vector3 forward = camera != null ? camera.transform.forward : transform.forward;
+            forward.y = 0f;
+            if (forward.sqrMagnitude < .0001f) forward = transform.forward;
+            return Mathf.Repeat(Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg, 360f);
+        }
+
         private void DrawMarkers(float heading)
         {
             bool wasSeparated = compassMarkersSeparated;
-            float zoneBearing = hasZone ? RelativeBearing(transform.position, zonePosition, heading) : 0f;
+            float bountyBearing = hasBounty ? RelativeBearing(transform.position, bountyPosition, heading) : 0f;
             float dropBearing = hasAirdrop ? RelativeBearing(transform.position, airdropPosition, heading) : 0f;
-            float separation = Mathf.Abs(Mathf.Clamp(zoneBearing, -89f, 89f) -
+            float separation = Mathf.Abs(Mathf.Clamp(bountyBearing, -89f, 89f) -
                 Mathf.Clamp(dropBearing, -89f, 89f)) * compassPixelsPerDegree;
             // Compare displayed positions: two different rear bearings may
             // clamp to the same edge. Hysteresis prevents label-row flicker.
-            compassMarkersSeparated = hasZone && hasAirdrop &&
+            compassMarkersSeparated = hasBounty && hasAirdrop &&
                 separation < (compassMarkersSeparated ? 62f : 54f);
-            if (!compassMarkersSeparated) zoneLabelRight = airdropLabelRight = false;
+            if (!compassMarkersSeparated) bountyLabelRight = airdropLabelRight = false;
             else if (!wasSeparated)
             {
-                zoneLabelRight = zoneBearing < 0f;
+                bountyLabelRight = bountyBearing < 0f;
                 airdropLabelRight = dropBearing < 0f;
             }
-            DrawMarker(zoneMarker, radarZone, zoneMarkerLabel, zonePosition, hasZone, zoneBearing, false, ref zoneLabelRight);
+            DrawMarker(bountyMarker, radarBounty, bountyMarkerLabel, bountyPosition, hasBounty, bountyBearing, false, ref bountyLabelRight);
             DrawMarker(airdropMarker, radarAirdrop, airdropMarkerLabel, airdropPosition, hasAirdrop, dropBearing, true, ref airdropLabelRight);
+            bool full = openPanel == Panel.Map && minimap.HasTerrain;
+            PlaceOverview(overviewBounty, full && hasBounty, bountyPosition);
+            if (!hasBounty) return;
+            int metres = Mathf.Clamp(Mathf.RoundToInt(Vector3.Distance(transform.position, bountyPosition)), 0, HuntMetres.Length - 1);
+            if (metres != shownMetres)
+            {
+                shownMetres = metres;
+                bountyMarkerLabel.text = HuntMetres[metres];
+            }
+            float pulse = 1f + .18f * Mathf.Sin(Time.unscaledTime * 6.28f);
+            radarBounty.rectTransform.localScale = Vector3.one * pulse;
+            if (full) overviewBounty.rectTransform.localScale = Vector3.one * pulse;
         }
 
         private void DrawMarker(Image compass, Image radar, Text label, Vector3 position,
@@ -479,7 +506,11 @@ namespace Aaris.MapReview
             headingLabel.fontStyle = FontStyle.Bold;
             for (int i = 0; i < compassTicks.Length; i++)
                 compassTicks[i] = Label(compassRoot, "Compass bearing", new Vector2(.5f, .5f), new Vector2(40f, 20f), Vector2.zero, 13);
-            zoneMarker = Marker(compassRoot, "ZONE", new Color(.25f, .88f, 1f), true, out zoneMarkerLabel);
+            bountyMarker = Marker(compassRoot, "TARGET", HuntInk, true, out bountyMarkerLabel);
+            bountyMarker.gameObject.AddComponent<Canvas>();
+            bountyMarkerLabel.color = new Color(1f, .78f, .51f);
+            bountyMarkerLabel.fontStyle = FontStyle.Bold;
+            bountyMarkerLabel.fontSize = 12;
             airdropMarker = Marker(compassRoot, "DROP", new Color(1f, .77f, .20f), true, out airdropMarkerLabel);
 
             radarRoot = Rect(safeRoot, "Sound radar 180 metres", new Vector2(0f, 1f), new Vector2(128f, 128f), new Vector2(77f, -76f));
@@ -494,7 +525,7 @@ namespace Aaris.MapReview
             minimap.raycastTarget = false;
             var radarBorder = Arc(radarRoot, "Radar ring", 360f, (RadarRadius + 4f) * 2f);
             radarBorder.color = new Color(.82f, .93f, .99f, .95f);
-            radarZone = Marker(radarRoot, "Zone point", new Color(.25f, .88f, 1f), false, out _);
+            radarBounty = HuntPin(radarRoot, 11f);
             radarAirdrop = Marker(radarRoot, "Drop point", new Color(1f, .77f, .20f), false, out _);
             for (int i = 0; i < SoundDisplayCount; i++) radarSounds[i] = Icon(radarRoot, "Heard sound", new Vector2(16f, 16f), SoundSprite(AarisTacticalSoundKind.Footstep));
             for (int i = 0; i < EdgeDisplayCount; i++)
@@ -506,8 +537,7 @@ namespace Aaris.MapReview
                 edgeLabels[i] = Label(edgeSounds[i].transform, "Sound kind and distance", new Vector2(.5f, .5f), new Vector2(56f, 14f), new Vector2(0f, -18f), 10);
             }
             for (int i = 0; i < DamageDisplayCount; i++) damageArcs[i] = Arc(safeRoot, "Incoming damage arc", 46f, 194f);
-            zoneDamage = Arc(safeRoot, "Environmental damage ring", 360f, 202f);
-            zoneBoundaryDamage = Arc(safeRoot, "Zone boundary damage arc", 46f, 202f);
+            environmentDamage = Arc(safeRoot, "Environmental damage ring", 360f, 202f);
             headshotLabel = Label(safeRoot, "Headshot confirmation", new Vector2(.5f, .5f), new Vector2(180f, 25f), new Vector2(0f, 76f), 16);
             headshotLabel.text = "HEADSHOT"; headshotLabel.color = new Color(1f, .08f, .065f);
             eliminationBadge = Rect(safeRoot, "Elimination badge", new Vector2(0f, 1f), new Vector2(164f, 40f), new Vector2(255f, -188f));
@@ -538,12 +568,13 @@ namespace Aaris.MapReview
             RefreshSafeArea();
             // Warm every cached confirmation/feed string's glyph repertoire
             // and longest mesh while loading, before Reset hides the pool.
+            WarmCombatText(bountyMarkerLabel, "0123456789m");
             WarmCombatText(headshotLabel, "HEADSHOT");
             WarmCombatText(eliminationLabel, "HEADSHOT ELIMINATED");
             WarmCombatText(eliminationCount, "ELIMINATIONS  0123456789");
             for (int i = 0; i < feedRows.Length; i++)
             {
-                WarmCombatText(feedKillers[i], "RIVAL 0123456789 YOU ZONE");
+                WarmCombatText(feedKillers[i], "RIVAL 0123456789 YOU WORLD");
                 WarmCombatText(feedVictims[i], "RIVAL 0123456789 YOU");
                 WarmCombatText(feedKinds[i], "HS>");
             }

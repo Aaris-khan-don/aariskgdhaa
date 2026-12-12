@@ -23,7 +23,7 @@ def segment_hits_ridge(length, ridge_start, ridge_end, height, eye_height=1.28):
 class VirtualTerrainCoverContracts(unittest.TestCase):
     def test_virtual_shots_check_sculpted_terrain_as_well_as_streamed_buildings(self):
         shot = DIRECTOR.split("internal bool IsVirtualShotBlocked(", 1)[1].split(
-            "private void EvaluateZone(", 1)[0]
+            "public bool TryGetBounty(", 1)[0]
         self.assertIn("nearbyColliders.HasStreamedShotCover(", shot)
         self.assertIn("return HasTerrainCoverOnVirtualShot(origin, path, length);", shot)
         self.assertIn("if (length <= 0.001f) return true;", shot)

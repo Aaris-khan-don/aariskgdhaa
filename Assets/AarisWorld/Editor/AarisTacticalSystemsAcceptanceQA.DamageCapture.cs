@@ -16,12 +16,12 @@ namespace Aaris.MapReview.Editor
         private sealed class DamageCaptureEvidence
         {
             public string result = "RUNNING", unity, sourceCommit;
-            public string scope = "Presentation-only native frame fixture: actual accepted bullet, explosion and zone damage in Update; " +
+            public string scope = "Presentation-only native frame fixture: actual accepted bullet, explosion and environmental damage in Update; " +
                 "actual pooled HUD observed after its ordinary LateUpdate; ScreenCapture PNG checked in the central damage annulus. " +
                 "No production expiry, color, geometry or rendering method is modified.";
             public int damageFrame, captureFrame, inspectedFrame, activeDirectionalArcs, centralRedPixels;
-            public float damageTime, captureTime, captureUnscaledTime, healthAfterDamage, zoneArcAlpha;
-            public bool ringActive, zoneArcActive, zoneBearingVerified, combatBearingsVerified, realPngReadbackVerified;
+            public float damageTime, captureTime, captureUnscaledTime, healthAfterDamage, ringAlpha;
+            public bool ringActive, combatBearingsVerified, realPngReadbackVerified;
             public bool nativeRenderersVerified;
             public int nativeDirectionalMeshes;
             public bool captureAnythingCompiling, completeObservedAnythingCompiling, editorAsyncShaderCompilation;
@@ -327,17 +327,16 @@ namespace Aaris.MapReview.Editor
         private static DamageRendererSnapshot[] ObserveDamageRenderers()
         {
             var arcs = (Array)Read(awareness, "damageArcs");
-            var states = new DamageRendererSnapshot[arcs.Length + 2];
+            var states = new DamageRendererSnapshot[arcs.Length + 1];
             for (int i = 0; i < arcs.Length; i++) states[i] = ObserveDamageRenderer((MaskableGraphic)arcs.GetValue(i));
-            states[arcs.Length] = ObserveDamageRenderer((MaskableGraphic)Read(awareness, "zoneBoundaryDamage"));
-            states[arcs.Length + 1] = ObserveDamageRenderer((MaskableGraphic)Read(awareness, "zoneDamage"));
+            states[arcs.Length] = ObserveDamageRenderer((MaskableGraphic)Read(awareness, "environmentDamage"));
             return states;
         }
 
         private static bool FreshDamageMeshesValid()
         {
             DamageRendererSnapshot[] states = presentationDamageEvidence.captureRenderers;
-            if (states == null || states.Length != 6) return false;
+            if (states == null || states.Length != 5) return false;
             int directional = 0;
             for (int i = 0; i < states.Length; i++)
             {
@@ -345,22 +344,15 @@ namespace Aaris.MapReview.Editor
                 // Even an inactive pooled graphic must own the required native
                 // renderer from construction, without a QA getter adding it.
                 if (!state.componentPresentBeforeGetter) return false;
-                // This fixture applies damage outside a known safe circle.
-                // Confirm the directional zone strip and the inactive fallback.
-                if (i == states.Length - 1)
-                {
-                    if (state.activeInHierarchy) return false;
-                    continue;
-                }
-                bool zone = i == states.Length - 2;
+                bool ring = i == states.Length - 1;
                 float opacity = state.minimumVertexAlpha * state.rendererAlpha * state.inheritedAlpha;
-                bool fresh = state.activeInHierarchy && opacity > (zone ? .4f : .6f);
-                if (!fresh) { if (zone) return false; else continue; }
+                bool fresh = state.activeInHierarchy && opacity > (ring ? .4f : .6f);
+                if (!fresh) { if (ring) return false; else continue; }
                 if (!state.graphicEnabled || !state.canvasEnabled || state.cull ||
                     !state.meshPresent || !state.meshReadable || !state.shaderSupported || state.materialCount < 1 ||
-                    state.vertices != 26 || state.indices != 72 || state.colorCount != state.vertices ||
+                    state.vertices != (ring ? 130 : 26) || state.indices != (ring ? 384 : 72) || state.colorCount != state.vertices ||
                     state.minimumVertexColor.r < .95f) return false;
-                if (!zone) directional++;
+                if (!ring) directional++;
             }
             presentationDamageEvidence.nativeDirectionalMeshes = directional;
             return directional >= 2;
@@ -473,8 +465,7 @@ namespace Aaris.MapReview.Editor
             Canvas.ForceUpdateCanvases();
             InspectLiveHudRectangles();
             var arcs = (Array)Read(awareness, "damageArcs");
-            var ring = (MaskableGraphic)Read(awareness, "zoneDamage");
-            var zone = (MaskableGraphic)Read(awareness, "zoneBoundaryDamage");
+            var ring = (MaskableGraphic)Read(awareness, "environmentDamage");
             for (int i = 0; i < arcs.Length; i++)
             {
                 var arc = (MaskableGraphic)arcs.GetValue(i);
@@ -485,21 +476,15 @@ namespace Aaris.MapReview.Editor
                     presentationDamageEvidence.activeDirectionalArcs++;
             }
             presentationDamageEvidence.ringActive = ring.gameObject.activeInHierarchy;
-            presentationDamageEvidence.zoneArcActive = zone.gameObject.activeInHierarchy;
-            presentationDamageEvidence.zoneArcAlpha = zone.color.a * zone.canvasRenderer.GetAlpha() *
-                zone.canvasRenderer.GetInheritedAlpha();
-            Vector3 safeSide = presentationCompassZonePosition - motor.transform.position;
+            presentationDamageEvidence.ringAlpha = ring.color.a * ring.canvasRenderer.GetAlpha() *
+                ring.canvasRenderer.GetInheritedAlpha();
             Vector3 look = motor.AimCamera.transform.forward;
             float heading = Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg;
-            float safeBearing = Mathf.Atan2(safeSide.x, safeSide.z) * Mathf.Rad2Deg;
-            float expected = 180f - Mathf.DeltaAngle(heading, safeBearing);
-            presentationDamageEvidence.zoneBearingVerified =
-                Mathf.Abs(Mathf.DeltaAngle(expected, zone.rectTransform.localEulerAngles.z)) < 2f;
             presentationDamageEvidence.combatBearingsVerified =
                 CaptureCombatBearingMatches(captureBulletOrigin, captureBulletSlot, heading) &&
                 CaptureCombatBearingMatches(captureBlastOrigin, captureBlastSlot, heading);
             var corners = new Vector3[4];
-            zone.rectTransform.GetWorldCorners(corners);
+            ring.rectTransform.GetWorldCorners(corners);
             // Measure adjacent edges, so rotating a square around the reticle
             // cannot shrink or inflate the pixel annulus for its red arc.
             float radius = .5f * Mathf.Min(Vector2.Distance(corners[0], corners[1]),
@@ -567,8 +552,7 @@ namespace Aaris.MapReview.Editor
                 presentationDamageEvidence.nativeRenderersVerified = FreshDamageMeshesValid();
                 bool valid = red >= 120 && presentationDamageEvidence.nativeRenderersVerified &&
                     presentationDamageEvidence.activeDirectionalArcs >= 2 &&
-                    !presentationDamageEvidence.ringActive && presentationDamageEvidence.zoneArcActive &&
-                    presentationDamageEvidence.zoneArcAlpha > .4f && presentationDamageEvidence.zoneBearingVerified &&
+                    presentationDamageEvidence.ringActive && presentationDamageEvidence.ringAlpha > .4f &&
                     presentationDamageEvidence.combatBearingsVerified &&
                     presentationDamageEvidence.captureFrame == presentationDamageEvidence.damageFrame;
                 presentationDamageEvidence.realPngReadbackVerified = valid;
@@ -584,11 +568,11 @@ namespace Aaris.MapReview.Editor
                     presentationDamageEvidence.playerEliminationsBefore + 3,
                     "Native tactical image includes three real authoritative elimination confirmations");
                 Check(presentationDamageEvidence.nativeRenderersVerified,
-                    "Fresh combat and zone arcs have their real native CanvasRenderer meshes",
+                    "Combat arcs and environmental feedback have valid CanvasRenderer meshes",
                     "combat=" + presentationDamageEvidence.nativeDirectionalMeshes +
-                    "; zone alpha=" + presentationDamageEvidence.zoneArcAlpha + "; expected 26 vertices and 72 indices each");
-                Check(presentationDamageEvidence.combatBearingsVerified && presentationDamageEvidence.zoneBearingVerified,
-                    "Fresh bullet, explosion and zone arcs match their bearings on the actual capture frame");
+                    "; ring alpha=" + presentationDamageEvidence.ringAlpha);
+                Check(presentationDamageEvidence.combatBearingsVerified,
+                    "Fresh bullet and explosion arcs match their bearings on the actual capture frame");
                 Check(valid, "Native tactical PNG contains fresh real damage state and red pixels in the central annulus",
                     "pixels=" + red + "; damage/capture frame=" + presentationDamageEvidence.captureFrame);
             }
@@ -751,8 +735,8 @@ namespace Aaris.MapReview.Editor
             if (!prompt.isActiveAndEnabled || !preview.enabled || preview.sprite == null)
                 presentationHudRectangles.failures.Add("The actual contextual loot pictogram was not visible");
             if (!status.enabled || !status.gameObject.activeInHierarchy || string.IsNullOrEmpty(status.text) || status.text.Contains("\n"))
-                presentationHudRectangles.failures.Add("Actual alive/zone status was not a visible single line");
-            Rect statusRect = RecordHudRect("Alive and zone status", status.rectTransform);
+                presentationHudRectangles.failures.Add("Actual alive/bounty status was not a visible single line");
+            Rect statusRect = RecordHudRect("Alive and bounty status", status.rectTransform);
 
             var protectedRects = new List<HudRectangle>();
             foreach (var control in (List<RectTransform>)Read(weaponHud, "hitRects"))
@@ -760,7 +744,7 @@ namespace Aaris.MapReview.Editor
                 if (!control.gameObject.activeInHierarchy) continue;
                 Rect rectangle = RecordHudRect("Weapon " + control.name, control);
                 protectedRects.Add(new HudRectangle { name = "weapon " + control.name, pixels = rectangle });
-                VerifySeparated("Alive/zone status overlaps " + control.name, statusRect, rectangle);
+                VerifySeparated("Alive/bounty status overlaps " + control.name, statusRect, rectangle);
                 presentationHudRectangles.weaponControlCount++;
             }
             foreach (var control in battleHud.GetComponentsInChildren<RectTransform>(false))
@@ -790,7 +774,7 @@ namespace Aaris.MapReview.Editor
                     foundHp = true;
                 }
             if (!foundHp) presentationHudRectangles.failures.Add("HP background was not visible");
-            Rect central = RecordHudRect("Central reticle/damage exclusion", ((MaskableGraphic)Read(awareness, "zoneDamage")).rectTransform);
+            Rect central = RecordHudRect("Central reticle/damage exclusion", ((MaskableGraphic)Read(awareness, "environmentDamage")).rectTransform);
             protectedRects.Add(new HudRectangle { name = "central reticle/damage exclusion", pixels = central });
             var rows = (RectTransform[])Read(awareness, "feedRows");
             for (int i = 0; i < rows.Length; i++)
@@ -802,7 +786,7 @@ namespace Aaris.MapReview.Editor
                     VerifySeparated("Elimination row " + i + " overlaps " + obstacle.name, row, obstacle.pixels);
                 protectedRects.Add(new HudRectangle { name = "elimination feed row " + i, pixels = row });
             }
-            protectedRects.Add(new HudRectangle { name = "alive/zone status", pixels = statusRect });
+            protectedRects.Add(new HudRectangle { name = "alive/bounty status", pixels = statusRect });
             InspectCompassCaptureGeometry(protectedRects);
             InspectBadgeAndSoundCueGeometry(protectedRects);
             if (presentationHudRectangles.weaponControlCount != 7 || presentationHudRectangles.battleControlCount != 6 ||
@@ -902,14 +886,14 @@ namespace Aaris.MapReview.Editor
         {
             public string scope = "Explicit synthetic UI-marker fixture: natural post-LateUpdate observations first verify " +
                 "stable label sides across heading epsilon and one deadband crossing, then public HUD markers are published " +
-                "at camera-relative +135/+160 degrees for the existing final image. The real safe-zone and airdrop world state, " +
+                "at camera-relative +135/+160 degrees for the existing final image. The real target and airdrop world state, " +
                 "timing, actors and camera are unchanged. Production LateUpdate computes every observed layout.";
             public int setupFrame, observedFrame, activeTicks;
             public Vector3 listenerPosition, cameraForward;
             public float heading, pixelsPerDegree, labelSideDeadband;
             public bool split, positionsRetained, bearingMappingVerified, allGraphicsSeparated, restored, preparationComplete;
-            public bool savedHasZone, savedHasAirdrop;
-            public Vector3 savedZonePosition, savedAirdropPosition;
+            public bool savedHasBounty, savedHasAirdrop;
+            public Vector3 savedBountyPosition, savedAirdropPosition;
             public Rect reservedBand;
             public List<CompassMarkerGeometryEvidence> markers = new List<CompassMarkerGeometryEvidence>();
             public List<CompassPreparationObservation> preparation;
@@ -919,15 +903,15 @@ namespace Aaris.MapReview.Editor
         {
             public int phase, publishedFrame, observedFrame;
             public string stage;
-            public float heading, labelSideDeadband, zoneBearing, dropBearing, zoneX, dropX;
-            public bool split, zoneRight, dropRight;
-            public Vector2 zoneLabelOffset, dropLabelOffset;
+            public float heading, labelSideDeadband, bountyBearing, dropBearing, bountyX, dropX;
+            public bool split, bountyRight, dropRight;
+            public Vector2 bountyLabelOffset, dropLabelOffset;
         }
 
-        private static bool presentationCompassFixtureActive, presentationCompassSavedZone, presentationCompassSavedDrop;
+        private static bool presentationCompassFixtureActive, presentationCompassSavedBounty, presentationCompassSavedDrop;
         private static AarisTacticalAwareness presentationCompassOwner;
-        private static Vector3 presentationCompassSavedZonePosition, presentationCompassSavedDropPosition;
-        private static Vector3 presentationCompassZonePosition, presentationCompassDropPosition;
+        private static Vector3 presentationCompassSavedBountyPosition, presentationCompassSavedDropPosition;
+        private static Vector3 presentationCompassBountyPosition, presentationCompassDropPosition;
         private static int presentationCompassSetupFrame;
         private static int presentationCompassPreparationPhase, presentationCompassPublishedPhase, presentationCompassPublishedFrame;
         private static float presentationCompassPreparationStarted;
@@ -939,9 +923,9 @@ namespace Aaris.MapReview.Editor
             Require(PresentationOnly && awareness != null && !presentationCompassFixtureActive,
                 "SYNTHETIC_COMPASS_FIXTURE_REQUIRES_ONE_ISOLATED_OWNER");
             presentationCompassOwner = awareness;
-            presentationCompassSavedZone = (bool)Read(awareness, "hasZone");
+            presentationCompassSavedBounty = (bool)Read(awareness, "hasBounty");
             presentationCompassSavedDrop = (bool)Read(awareness, "hasAirdrop");
-            presentationCompassSavedZonePosition = (Vector3)Read(awareness, "zonePosition");
+            presentationCompassSavedBountyPosition = (Vector3)Read(awareness, "bountyPosition");
             presentationCompassSavedDropPosition = (Vector3)Read(awareness, "airdropPosition");
             presentationCompassFixtureActive = true;
             presentationCompassPreparationPhase = 1;
@@ -951,7 +935,7 @@ namespace Aaris.MapReview.Editor
             presentationCompassNegative = null;
         }
 
-        private static void PublishPresentationCompassBearings(float zoneBearing, float dropBearing, bool showDrop)
+        private static void PublishPresentationCompassBearings(float bountyBearing, float dropBearing, bool showDrop)
         {
             Camera camera = motor.AimCamera;
             Vector3 forward = camera != null ? camera.transform.forward : motor.transform.forward;
@@ -960,11 +944,13 @@ namespace Aaris.MapReview.Editor
             forward.Normalize();
             Vector3 right = Vector3.Cross(Vector3.up, forward);
             Vector3 here = motor.transform.position;
-            presentationCompassZonePosition = here + (forward * Mathf.Cos(zoneBearing * Mathf.Deg2Rad) +
-                right * Mathf.Sin(zoneBearing * Mathf.Deg2Rad)) * 90f;
+            presentationCompassBountyPosition = here + (forward * Mathf.Cos(bountyBearing * Mathf.Deg2Rad) +
+                right * Mathf.Sin(bountyBearing * Mathf.Deg2Rad)) * 90f;
             presentationCompassDropPosition = here + (forward * Mathf.Cos(dropBearing * Mathf.Deg2Rad) +
                 right * Mathf.Sin(dropBearing * Mathf.Deg2Rad)) * 110f;
-            AarisTacticalAwareness.PublishSafeZone(presentationCompassZonePosition, 1f);
+            Set(awareness, "fixtureBounty", true);
+            Set(awareness, "hasBounty", true);
+            Set(awareness, "bountyPosition", presentationCompassBountyPosition);
             AarisTacticalAwareness.PublishAirdrop(presentationCompassDropPosition, showDrop);
             presentationCompassPublishedPhase = presentationCompassPreparationPhase;
             presentationCompassPublishedFrame = Time.frameCount;
@@ -1005,7 +991,7 @@ namespace Aaris.MapReview.Editor
             // production LateUpdate. No private HUD method or timer is invoked.
             if (!presentationCompassFixtureActive || presentationCompassPreparationPhase >= 5 ||
                 presentationCompassPublishedPhase != presentationCompassPreparationPhase) return;
-            var zoneIcon = (Image)Read(awareness, "zoneMarker");
+            var bountyIcon = (Image)Read(awareness, "bountyMarker");
             var dropIcon = (Image)Read(awareness, "airdropMarker");
             bool split = (bool)Read(awareness, "compassMarkersSeparated");
             if (presentationCompassPreparationPhase == 1)
@@ -1018,55 +1004,55 @@ namespace Aaris.MapReview.Editor
                 presentationCompassPreparationPhase = 2;
                 return;
             }
-            if (!zoneIcon.gameObject.activeInHierarchy || !dropIcon.gameObject.activeInHierarchy) return;
-            if (!(bool)Read(awareness, "hasZone") || !(bool)Read(awareness, "hasAirdrop") ||
-                ((Vector3)Read(awareness, "zonePosition") - presentationCompassZonePosition).sqrMagnitude >= .000001f ||
+            if (!bountyIcon.gameObject.activeInHierarchy || !dropIcon.gameObject.activeInHierarchy) return;
+            if (!(bool)Read(awareness, "hasBounty") || !(bool)Read(awareness, "hasAirdrop") ||
+                ((Vector3)Read(awareness, "bountyPosition") - presentationCompassBountyPosition).sqrMagnitude >= .000001f ||
                 ((Vector3)Read(awareness, "airdropPosition") - presentationCompassDropPosition).sqrMagnitude >= .000001f) return;
             Camera camera = motor.AimCamera;
             Vector3 forward = camera != null ? camera.transform.forward : motor.transform.forward;
             float heading = Mathf.Repeat(Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg, 360f);
-            Vector3 zoneDelta = presentationCompassZonePosition - motor.transform.position;
+            Vector3 bountyDelta = presentationCompassBountyPosition - motor.transform.position;
             Vector3 dropDelta = presentationCompassDropPosition - motor.transform.position;
-            float zoneBearing = Mathf.DeltaAngle(heading, Mathf.Atan2(zoneDelta.x, zoneDelta.z) * Mathf.Rad2Deg);
+            float bountyBearing = Mathf.DeltaAngle(heading, Mathf.Atan2(bountyDelta.x, bountyDelta.z) * Mathf.Rad2Deg);
             float dropBearing = Mathf.DeltaAngle(heading, Mathf.Atan2(dropDelta.x, dropDelta.z) * Mathf.Rad2Deg);
             float scale = (float)Read(awareness, "compassPixelsPerDegree");
             float deadband = (float)Read(awareness, "compassLabelSideDeadband");
-            float zoneX = zoneIcon.rectTransform.anchoredPosition.x;
+            float bountyX = bountyIcon.rectTransform.anchoredPosition.x;
             float dropX = dropIcon.rectTransform.anchoredPosition.x;
-            if (Mathf.Abs(zoneX - Mathf.Clamp(zoneBearing, -89f, 89f) * scale) > .025f ||
+            if (Mathf.Abs(bountyX - Mathf.Clamp(bountyBearing, -89f, 89f) * scale) > .025f ||
                 Mathf.Abs(dropX - Mathf.Clamp(dropBearing, -89f, 89f) * scale) > .025f) return;
             var observation = new CompassPreparationObservation {
                 phase = presentationCompassPreparationPhase, publishedFrame = presentationCompassPublishedFrame,
                 observedFrame = Time.frameCount, heading = heading, labelSideDeadband = deadband,
-                zoneBearing = zoneBearing, dropBearing = dropBearing, zoneX = zoneX, dropX = dropX,
-                split = split, zoneRight = (bool)Read(awareness, "zoneLabelRight"),
+                bountyBearing = bountyBearing, dropBearing = dropBearing, bountyX = bountyX, dropX = dropX,
+                split = split, bountyRight = (bool)Read(awareness, "bountyLabelRight"),
                 dropRight = (bool)Read(awareness, "airdropLabelRight"),
-                zoneLabelOffset = ((Text)Read(awareness, "zoneMarkerLabel")).rectTransform.anchoredPosition,
+                bountyLabelOffset = ((Text)Read(awareness, "bountyMarkerLabel")).rectTransform.anchoredPosition,
                 dropLabelOffset = ((Text)Read(awareness, "airdropMarkerLabel")).rectTransform.anchoredPosition
             };
             Require(split, "NATIVE_NEAR_HEADING_MARKERS_DID_NOT_USE_SEPARATE_ROWS");
             if (observation.phase == 2)
             {
-                if (zoneX >= -.025f || dropX >= -.025f || Mathf.Abs(zoneX) >= deadband || Mathf.Abs(dropX) >= deadband) return;
-                Require(observation.zoneRight && observation.dropRight && observation.zoneLabelOffset.x > 0f &&
+                if (bountyX >= -.025f || dropX >= -.025f || Mathf.Abs(bountyX) >= deadband || Mathf.Abs(dropX) >= deadband) return;
+                Require(observation.bountyRight && observation.dropRight && observation.bountyLabelOffset.x > 0f &&
                     observation.dropLabelOffset.x > 0f, "NATIVE_SPLIT_ENTRY_DID_NOT_INITIALIZE_INWARD_LABEL_SIDES");
                 observation.stage = "Both markers just left of heading; split-entry side initialized";
                 presentationCompassNegative = observation;
             }
             else if (observation.phase == 3)
             {
-                if (zoneX <= .025f || dropX <= .025f || zoneX >= deadband || dropX >= deadband) return;
-                Require(presentationCompassNegative != null && observation.zoneRight == presentationCompassNegative.zoneRight &&
+                if (bountyX <= .025f || dropX <= .025f || bountyX >= deadband || dropX >= deadband) return;
+                Require(presentationCompassNegative != null && observation.bountyRight == presentationCompassNegative.bountyRight &&
                     observation.dropRight == presentationCompassNegative.dropRight &&
-                    (observation.zoneLabelOffset - presentationCompassNegative.zoneLabelOffset).sqrMagnitude < .000001f &&
+                    (observation.bountyLabelOffset - presentationCompassNegative.bountyLabelOffset).sqrMagnitude < .000001f &&
                     (observation.dropLabelOffset - presentationCompassNegative.dropLabelOffset).sqrMagnitude < .000001f,
                     "NATIVE_COMPASS_LABEL_JUMPED_ACROSS_HEADING_INSIDE_DEADBAND");
                 observation.stage = "Both markers just right of heading; cached sides and offsets unchanged";
             }
             else
             {
-                if (zoneX <= deadband || dropX <= deadband) return;
-                Require(!observation.zoneRight && !observation.dropRight && observation.zoneLabelOffset.x < 0f &&
+                if (bountyX <= deadband || dropX <= deadband) return;
+                Require(!observation.bountyRight && !observation.dropRight && observation.bountyLabelOffset.x < 0f &&
                     observation.dropLabelOffset.x < 0f, "NATIVE_COMPASS_LABEL_DID_NOT_SWITCH_INWARD_BEYOND_DEADBAND");
                 observation.stage = "Both markers crossed positive deadband; labels switched inward";
             }
@@ -1089,10 +1075,10 @@ namespace Aaris.MapReview.Editor
                 listenerPosition = motor.transform.position, cameraForward = forward, heading = heading,
                 pixelsPerDegree = scale, labelSideDeadband = (float)Read(awareness, "compassLabelSideDeadband"),
                 split = (bool)Read(awareness, "compassMarkersSeparated"), reservedBand = ScreenBounds(compass),
-                savedHasZone = presentationCompassSavedZone, savedHasAirdrop = presentationCompassSavedDrop,
-                savedZonePosition = presentationCompassSavedZonePosition, savedAirdropPosition = presentationCompassSavedDropPosition,
-                positionsRetained = (bool)Read(awareness, "hasZone") && (bool)Read(awareness, "hasAirdrop") &&
-                    ((Vector3)Read(awareness, "zonePosition") - presentationCompassZonePosition).sqrMagnitude < .000001f &&
+                savedHasBounty = presentationCompassSavedBounty, savedHasAirdrop = presentationCompassSavedDrop,
+                savedBountyPosition = presentationCompassSavedBountyPosition, savedAirdropPosition = presentationCompassSavedDropPosition,
+                positionsRetained = (bool)Read(awareness, "hasBounty") && (bool)Read(awareness, "hasAirdrop") &&
+                    ((Vector3)Read(awareness, "bountyPosition") - presentationCompassBountyPosition).sqrMagnitude < .000001f &&
                     ((Vector3)Read(awareness, "airdropPosition") - presentationCompassDropPosition).sqrMagnitude < .000001f,
                 bearingMappingVerified = scale > 0f && !float.IsNaN(scale) && !float.IsInfinity(scale),
                 preparation = presentationCompassPreparation,
@@ -1127,17 +1113,17 @@ namespace Aaris.MapReview.Editor
             }
             for (int i = 0; i < 2; i++)
             {
-                bool zone = i == 0;
-                string identity = zone ? "ZONE" : "DROP";
-                var icon = (Image)Read(awareness, zone ? "zoneMarker" : "airdropMarker");
-                var label = (Text)Read(awareness, zone ? "zoneMarkerLabel" : "airdropMarkerLabel");
-                Vector3 position = zone ? presentationCompassZonePosition : presentationCompassDropPosition;
+                bool bounty = i == 0;
+                string identity = bounty ? "TARGET" : "DROP";
+                var icon = (Image)Read(awareness, bounty ? "bountyMarker" : "airdropMarker");
+                var label = (Text)Read(awareness, bounty ? "bountyMarkerLabel" : "airdropMarkerLabel");
+                Vector3 position = bounty ? presentationCompassBountyPosition : presentationCompassDropPosition;
                 Vector3 delta = position - motor.transform.position;
                 float bearing = Mathf.DeltaAngle(heading, Mathf.Atan2(delta.x, delta.z) * Mathf.Rad2Deg);
                 float expected = Mathf.Clamp(bearing, -89f, 89f) * scale;
                 float actual = icon.rectTransform.anchoredPosition.x;
                 if (!icon.enabled || !label.enabled || !icon.gameObject.activeInHierarchy ||
-                    !label.gameObject.activeInHierarchy || label.text != identity || bearing <= 89f ||
+                    !label.gameObject.activeInHierarchy || label.text != (bounty ? "90m" : identity) || bearing <= 89f ||
                     Mathf.Abs(expected - actual) > .05f)
                     proof.bearingMappingVerified = false;
                 Rect iconRect = RecordHudRect(identity + " compass icon", icon.rectTransform);
@@ -1147,13 +1133,13 @@ namespace Aaris.MapReview.Editor
                 proof.markers.Add(new CompassMarkerGeometryEvidence {
                     identity = identity, position = position, cameraRelativeBearing = bearing,
                     expectedClampedX = expected, actualClampedX = actual,
-                    cachedLabelRight = (bool)Read(awareness, zone ? "zoneLabelRight" : "airdropLabelRight"),
+                    cachedLabelRight = (bool)Read(awareness, bounty ? "bountyLabelRight" : "airdropLabelRight"),
                     labelOffset = label.rectTransform.anchoredPosition, icon = iconRect, label = labelRect
                 });
             }
             if (proof.activeTicks < 6 || proof.activeTicks > 7 || !proof.bearingMappingVerified ||
                 Mathf.Abs(proof.markers[0].actualClampedX - proof.markers[1].actualClampedX) > .05f)
-                presentationHudRectangles.failures.Add("Actual compass tick/marker bearings or explicit ZONE/DROP identity changed");
+                presentationHudRectangles.failures.Add("Actual compass tick/marker bearings or explicit TARGET/DROP identity changed");
             for (int i = 0; i < graphics.Count; i++)
             {
                 HudRectangle graphic = graphics[i];
@@ -1177,13 +1163,14 @@ namespace Aaris.MapReview.Editor
                 "SYNTHETIC_COMPASS_OWNER_CHANGED_BEFORE_RESTORE");
             // Inactive publications preserve the last stored position, so first
             // restore each saved position, then restore its saved visibility.
-            AarisTacticalAwareness.PublishSafeZone(presentationCompassSavedZonePosition, 1f);
-            AarisTacticalAwareness.PublishSafeZone(presentationCompassSavedZonePosition, presentationCompassSavedZone ? 1f : 0f);
+            Set(presentationCompassOwner, "fixtureBounty", false);
+            Set(presentationCompassOwner, "bountyPosition", presentationCompassSavedBountyPosition);
+            Set(presentationCompassOwner, "hasBounty", presentationCompassSavedBounty);
             AarisTacticalAwareness.PublishAirdrop(presentationCompassSavedDropPosition, true);
             AarisTacticalAwareness.PublishAirdrop(presentationCompassSavedDropPosition, presentationCompassSavedDrop);
-            bool restored = (bool)Read(presentationCompassOwner, "hasZone") == presentationCompassSavedZone &&
+            bool restored = (bool)Read(presentationCompassOwner, "hasBounty") == presentationCompassSavedBounty &&
                 (bool)Read(presentationCompassOwner, "hasAirdrop") == presentationCompassSavedDrop &&
-                (Vector3)Read(presentationCompassOwner, "zonePosition") == presentationCompassSavedZonePosition &&
+                (Vector3)Read(presentationCompassOwner, "bountyPosition") == presentationCompassSavedBountyPosition &&
                 (Vector3)Read(presentationCompassOwner, "airdropPosition") == presentationCompassSavedDropPosition;
             presentationCompassFixtureActive = false;
             presentationCompassOwner = null;

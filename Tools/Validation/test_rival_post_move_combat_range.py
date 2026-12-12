@@ -72,7 +72,7 @@ class PostMovementBotShot(unittest.TestCase):
         self.assertIn("if (gun == null) return 2.25f;", FIRE_RANGE)
         self.assertIn("Mathf.Min(tactical, Mathf.Max(2.25f, gun.rangeMetres))", FIRE_RANGE)
         self.assertIn("(carriedGun == null || settledForShot)", shot)
-        self.assertIn("(target != playerTarget || owner.MayAttackPlayer(this))", shot)
+        self.assertIn("(target == playerTarget ? owner.MayAttackPlayer(this) : owner.AllowRivalDuel)", shot)
         self.assertIn("Time.time >= nextAttack", shot)
         self.assertIn("TryGetSightHitAndOrigin(target, out RaycastHit shotHit, out Vector3 shotOrigin)", shot)
         self.assertIn("MuzzlePathClear(target)", shot)
@@ -95,7 +95,7 @@ class PostMovementBotShot(unittest.TestCase):
         self.assertIn("Mathf.Sqrt(shotDistanceSqr) / Mathf.Max(1f, shotReach)", VIRTUAL)
         post_move_shot = VIRTUAL.split("float shotDistanceSqr =", 1)[1]
         self.assertNotRegex(post_move_shot, r"\bdistance(?:Sqr)?\s*(?:<=|>=|<|>)")
-        self.assertRegex(VIRTUAL, r"healing \|\| retreat \|\| !hasTarget \|\| now < nextAttack \|\|\s*"
+        self.assertRegex(VIRTUAL, r"healing \|\| !owner\.AllowRivalDuel \|\| !hasTarget \|\| now < nextAttack \|\|\s*"
                          r"\(carriedGun != null && !settledForShot\)")
         for unchanged in ("targetHealth.ApplyDamage(damage, gameObject);",
                           "if (!cachedVirtualDamageRival.virtualBody)",

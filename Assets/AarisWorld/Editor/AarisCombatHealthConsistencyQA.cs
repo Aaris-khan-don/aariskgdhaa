@@ -464,9 +464,9 @@ namespace Aaris.MapReview.Editor
                     Read<int>(director, "playerEliminations") == 1,
                     "Fallback preserves both cached rival identities without local kill credit");
                 publish(null, victim);
-                Check(killer.text == "ZONE" && target.text == "RIVAL 08" &&
+                Check(killer.text == "WORLD" && target.text == "RIVAL 08" &&
                     Read<int>(director, "playerEliminations") == 1,
-                    "Fallback preserves the zone attribution without local kill credit");
+                    "Fallback preserves the environmental attribution without local kill credit");
                 before = GC.GetAllocatedBytesForCurrentThread();
                 for (int i = 0; i < 256; i++)
                     publish(i % 3 == 0 ? player : i % 3 == 1 ? opponent : null, victim);

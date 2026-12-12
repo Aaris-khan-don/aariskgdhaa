@@ -18,24 +18,110 @@ namespace Aaris.MapReview.Editor
             MapHudRequested && Environment.GetEnvironmentVariable("AARIS_MAP_HUD_WIDE") == "1" ? 1600 : 1280;
         private static int mapHudStep;
         private static int firstMapReliefId;
-        private static float savedMatchStart;
         private static RawImage mapAtlas;
         private static Button mapClose, bagClose;
         private static AarisVehicleSession hudDriver;
         private static AarisVehicleMotor hudCar;
         private static bool capturedRestartHud;
 
+        private static readonly bool HuntRequested =
+            Environment.GetEnvironmentVariable("AARIS_HUNT_QA") == "1";
+        private static int huntStep;
+        private static bool advanceHunt;
+        private static Vector3 firstHuntPoint;
+        private static Component firstHuntActor;
+
+        // Full scene, ordinary spawn waves and live renderers. Only the
+        // damage events are injected, through the normal health component.
+        private static void HuntRound()
+        {
+            if (advanceHunt)
+            {
+                advanceHunt = false;
+                var actor = (Component)Read(director, "bounty");
+                actor.GetComponent<AarisOfflineHealth>().ApplyHitDamage(10000f, motor.gameObject, false);
+                Require(director.TryGetBounty(out _, out int locked) && locked == huntStep - 1, "RELOCK_NOT_SYNCHRONOUS");
+                return;
+            }
+            Require(Time.time - phaseStarted < 125f, "HUNT_POPULATION_OR_MOVEMENT_TIMEOUT");
+            if (huntStep == 0)
+            {
+                Require(!matchEnd.IsFinished, "EARLY_RESULT");
+                if (!(bool)Read(director, "spawnComplete")) return;
+                Check((int)Read(director, "spawnedRivals") == 100 && (int)Read(director, "activeRivals") == 100 &&
+                    director.TryGetBounty(out firstHuntPoint, out int initial) && initial == 1,
+                    "Full live roster and first target on landing " + report.matchesObserved);
+                firstHuntActor = (Component)Read(director, "bounty");
+                Require(firstHuntActor != null, "NO_FIRST_TARGET");
+                huntStep++;
+                RequestScreenshot("map-hud-hunt-" + report.matchesObserved + "-first");
+                return;
+            }
+            if (huntStep == 1)
+            {
+                if ((firstHuntActor.transform.position - firstHuntPoint).sqrMagnitude < .04f) return;
+                Require(director.TryGetBounty(out Vector3 live, out int index) && index == 1 &&
+                    live == firstHuntActor.transform.position, "LOCK_DID_NOT_FOLLOW_PATROL");
+                var pin = (Image)Read(awareness, "radarBounty");
+                var marker = (Image)Read(awareness, "bountyMarker");
+                var label = (Text)Read(awareness, "bountyMarkerLabel");
+                Check(pin.isActiveAndEnabled && marker.isActiveAndEnabled && label.text ==
+                    Mathf.RoundToInt(Vector3.Distance(live, motor.transform.position)) + "m",
+                    "Moving target, minimap and live distance agree");
+                ((RectTransform)Read(awareness, "mapButton")).GetComponent<Button>().onClick.Invoke();
+                Require(MapBlocksInput(), "MAP_NOT_OPEN");
+                huntStep++;
+                return;
+            }
+            if (huntStep < 5)
+            {
+                int expected = huntStep - 1;
+                Require(director.TryGetBounty(out Vector3 at, out int number) && number == expected, "WRONG_LOCK_" + expected);
+                var pin = (Image)Read(awareness, "overviewBounty");
+                if (!pin.isActiveAndEnabled) return;
+                Vector2 projected = (Vector2)Call(awareness, "OverviewPosition", at);
+                Check(Vector2.Distance(pin.rectTransform.anchoredPosition, projected) < 1f,
+                    "Full map marker matches actor " + expected, $"pin={pin.rectTransform.anchoredPosition} actor={projected}");
+                if (expected == 1)
+                {
+                    var roster = (Array)Read(director, "rivals");
+                    var other = (Component)roster.GetValue(0);
+                    if (other == firstHuntActor) other = (Component)roster.GetValue(1);
+                    other.GetComponent<AarisOfflineHealth>().ApplyHitDamage(10000f, motor.gameObject, false);
+                    Check((Component)Read(director, "bounty") == firstHuntActor &&
+                        (int)Read(director, "playerEliminations") == 1, "Off-target score preserves the lock");
+                }
+                advanceHunt = expected < 3;
+                RequestScreenshot("map-hud-hunt-" + report.matchesObserved + "-target-" + expected);
+                huntStep++;
+                return;
+            }
+            if (huntStep == 5)
+            {
+                firstHuntActor = null;
+                ((RectTransform)Read(awareness, "mapPage")).Find("CLOSE").GetComponent<Button>().onClick.Invoke();
+                if (report.matchesObserved == 3)
+                {
+                    Check(report.completedRestarts == 2 && launchLoads >= 2 && worldLoads >= 3 && worldUnloads >= 2,
+                        "Three real rosters through two Play Again round trips");
+                    Finish(true, "");
+                }
+                else phase = 13;
+            }
+        }
+
         private static void MapHud()
         {
+            if (HuntRequested) { HuntRound(); return; }
             if (mapHudStep == 0 && MobileHudRequested && !RunMobileHudActions()) return;
             var relief = (MaskableGraphic)Read(awareness, "minimap");
             if (mapHudStep == 0)
             {
-                bool mapReady = (bool)Read(relief, "HasTerrain"), zoneReady = (bool)Read(director, "zonePlanReady");
-                if (!mapReady || !zoneReady)
+                bool mapReady = (bool)Read(relief, "HasTerrain"), targetReady = director.TryGetBounty(out _, out _);
+                if (!mapReady || !targetReady)
                 {
                     if (Time.time - phaseStarted >= 55f)
-                        Require(false, "MAP_HUD_NOT_READY_AFTER_TOUCHDOWN terrain=" + mapReady + " zone=" + zoneReady);
+                        Require(false, "MAP_HUD_NOT_READY_AFTER_TOUCHDOWN terrain=" + mapReady + " target=" + targetReady);
                     return;
                 }
                 Rect world = (Rect)Read(relief, "WorldBounds");
@@ -87,8 +173,6 @@ namespace Aaris.MapReview.Editor
                 inventory.ToggleAim();
                 Check(inventory.Current.Magazine == magazine && !battle.FireHeld && !inventory.Aiming,
                     "Gameplay callbacks cannot fire or scope while the map is open");
-                savedMatchStart = (float)Read(director, "startedAt");
-                Set(director, "startedAt", Time.time - 195f);
                 mapHudStep = 4;
                 return;
             }
@@ -100,13 +184,12 @@ namespace Aaris.MapReview.Editor
                 mapClose = mapPage.Find("CLOSE").GetComponent<Button>();
                 Check(mapAtlas.rectTransform.rect.width == mapAtlas.rectTransform.rect.height,
                     "Overview uses the minimap texture with one metre scale on both axes");
-                var zones = Read(awareness, "overviewZones");
-                var blue = (Vector3)Read(zones, "current");
-                var white = (Vector3)Read(zones, "forecast");
-                float metresToUnits = mapAtlas.rectTransform.rect.width / 2000f;
-                Check(Mathf.Abs(blue.z - director.SafeZoneRadius * metresToUnits) < .5f &&
-                    Mathf.Abs(white.z - 360f * metresToUnits) < .01f && blue.z > white.z,
-                    "Shrinking blue and forecast white rings agree with live director radii");
+                var marker = (Image)Read(awareness, "overviewBounty");
+                Require(director.TryGetBounty(out Vector3 tracked, out int number), "MISSING_LIVE_TARGET");
+                Vector2 expectedPin = (Vector2)Call(awareness, "OverviewPosition", tracked);
+                Check(number > 0 && marker.gameObject.activeInHierarchy &&
+                    (marker.rectTransform.anchoredPosition - expectedPin).sqrMagnitude < 1f,
+                    "Live bounty agrees with the real actor on both overview axes");
                 if (!HeadlessSimulation)
                 {
                     Canvas.ForceUpdateCanvases();
@@ -120,13 +203,12 @@ namespace Aaris.MapReview.Editor
                     Check((bool)Read(awareness, "hasWaypoint") && Mathf.Abs(point.x) < 1f && Mathf.Abs(point.z) < 1f,
                         "Touching the map centre pins the real world origin");
                 }
-                RequestScreenshot("map-hud-full-zone");
+                RequestScreenshot("map-hud-full-target");
                 mapHudStep = 5;
                 return;
             }
             if (mapHudStep == 5)
             {
-                Set(director, "startedAt", savedMatchStart);
                 mapClose.onClick.Invoke();
                 Check(!MapBlocksInput(), "Close Map restores the normal input owner");
                 inventory.ToggleAim();

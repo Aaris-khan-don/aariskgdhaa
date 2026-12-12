@@ -14,7 +14,7 @@ namespace Aaris.MapReview.Editor
 {
     /// <summary>
     /// Real Play Mode CharacterController stepping at the physical/AI LOD
-    /// boundary, plus the real survival-channel and zone decision methods.
+    /// boundary, plus the real survival-channel and investigation decision methods.
     /// The temporary flat/ramp fixture is never saved as an authored asset.
     /// This is correctness evidence, not a Snapdragon GPU/FPS benchmark.
     /// </summary>
@@ -84,9 +84,9 @@ namespace Aaris.MapReview.Editor
         [Serializable] private sealed class Report
         {
             public string status = "running", reason, unity;
-            public string scope = "Native Editor Play Mode actual rival Update and CharacterController; synthetic flat/uphill/downhill fixtures. Separate deterministic calls exercise production healing/zone decisions. Not on-device performance or full-map visual certification.";
+            public string scope = "Native Editor Play Mode actual rival Update and CharacterController; synthetic flat/uphill/downhill fixtures. Separate deterministic calls exercise production healing/investigation decisions. Not on-device performance or full-map visual certification.";
             public bool medkitWaits, interruptedWithoutConsumption, resumesAfterQuiet,
-                quietOnly, positionCancellation, currentZoneWins, nextZoneForecast,
+                quietOnly, positionCancellation,
                 presentationDoesNotSpendBrainTick, duplicateMovementTimeRejected,
                 duplicateNativeStepRejected, enabledMeshRay, disabledMeshRay,
                 farReceiverAligned = true, farPromotedWithoutPoseJump,
@@ -210,8 +210,6 @@ namespace Aaris.MapReview.Editor
             Set(director, "playerHealth", player.GetComponent<AarisOfflineHealth>());
             Set(director, "matchEnd", player.GetComponent<AarisOfflineMatchEnd>());
             Set(director, "started", true);
-            Set(director, "radius", 100000f);
-            Set(director, "center", Vector2.zero);
             terrainData = new TerrainData { heightmapResolution = 257, size = new Vector3(500f, 6f, 500f) };
             // Exact triangular ridge at z=295 exercises the intermediate
             // cached support samples when one 350ms plan crosses a crest.
@@ -1221,7 +1219,7 @@ namespace Aaris.MapReview.Editor
             report.medkitWaits = health.CurrentHealth == 70f && Get<int>(bot, "medkits") == 1;
             Check(report.medkitWaits, "Medkit completed before four seconds");
             // Real health event must cancel, even when no attacker is supplied
-            // (zone damage); inventory remains available for a later attempt.
+            // (environmental damage); inventory remains available for a later attempt.
             health.ApplyDamage(5f, null);
             report.interruptedWithoutConsumption = Get<float>(bot, "healingUntil") == 0f && Get<int>(bot, "medkits") == 1;
             Check(report.interruptedWithoutConsumption, "Damage failed to cancel heal");
@@ -1240,19 +1238,8 @@ namespace Aaris.MapReview.Editor
             report.positionCancellation = !moved && health.CurrentHealth == 70f && Get<int>(bot, "medkits") == 1;
             Check(report.positionCancellation, "Movement completed a stale heal");
             Call(bot, "UpdateSurvivalHealing", start + 10f, actor.transform.position, true, false, false);
-            Check(Get<float>(bot, "healingUntil") == 0f, "Zone retreat kept a heal active");
+            Check(Get<float>(bot, "healingUntil") == 0f, "Investigation kept a heal active");
 
-            Set(director, "radius", 100f);
-            object[] retreat = { new Vector3(110f, 0f, 0f), Vector3.zero };
-            report.currentZoneWins = (bool)Call(director, "TryZoneRetreatDirection", retreat) && ((Vector3)retreat[1]).x < -.99f;
-            Check(report.currentZoneWins, "Current ring retreat missing");
-            Set(director, "radius", 1080f);
-            Set(director, "zonePlanReady", true);
-            Set(director, "startedAt", Time.time - 90f);
-            retreat = new object[] { new Vector3(1000f, 0f, 0f), Vector3.zero };
-            report.nextZoneForecast = (bool)Call(director, "TryZoneRetreatDirection", retreat) && ((Vector3)retreat[1]).x < -.99f;
-            Check(report.nextZoneForecast, "Next ring travel forecast missing");
-            Set(director, "zonePlanReady", false); Set(director, "radius", 100000f);
             float due = Get<float>(bot, "nextFarSimulation");
             Call(bot, "SetSimulationBody", false);
             report.presentationDoesNotSpendBrainTick = Get<float>(bot, "nextFarSimulation") == due;

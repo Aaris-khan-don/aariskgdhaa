@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression contracts for zero-allocation bot cover and safe-zone steering.
+"""Regression contracts for zero-allocation bot cover and last-known-position steering.
 
 These source/geometry tests complement, not replace, Unity PhysX PlayMode QA.
 """
@@ -12,10 +12,10 @@ AI = (Path(__file__).resolve().parents[2] /
           encoding="utf-8")
 
 
-class CoverZoneSteeringTests(unittest.TestCase):
+class CoverMemorySteeringTests(unittest.TestCase):
     def test_navigation_goals_take_priority_over_random_offset(self):
         self.assertIn(
-            "Vector3 steering = seekingCover || retreat ? travelDirection :",
+            "Vector3 steering = seekingCover || searching ? travelDirection :",
             AI)
         self.assertIn(
             "Quaternion.Euler(0f, turnOffset, 0f) * travelDirection;", AI)
@@ -34,14 +34,12 @@ class CoverZoneSteeringTests(unittest.TestCase):
             self.assertGreaterEqual(after, before)
             self.assertAlmostEqual(after, 1.0)
 
-    def test_zone_escape_stays_pointed_inside_ring(self):
-        # For an outside-zone bot, retreat direction points toward the
-        # center; wandering perturbation should never rotate it outward.
-        for degrees in (-160, -110, -65, 0, 65, 110, 160):
-            old_radial_progress = math.cos(math.radians(degrees))
-            new_radial_progress = 1.0
-            self.assertGreaterEqual(new_radial_progress, old_radial_progress)
-        self.assertLess(math.cos(math.radians(130)), 0.0)
+    def test_a_hidden_players_position_is_not_a_live_navigation_goal(self):
+        self.assertIn("bool searching = !canSee && now < investigateUntil;", AI)
+        self.assertIn("searching ? lastKnownPosition - selfPosition", AI)
+        self.assertIn("if (target != null && canSee)", AI)
+        self.assertNotIn("TryGetPressureLookDirection", AI)
+        self.assertNotIn("TryZoneRetreatDirection", AI)
 
     def test_collision_and_two_attacker_cap_are_unchanged(self):
         self.assertIn(

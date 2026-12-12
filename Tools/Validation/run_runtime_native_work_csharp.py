@@ -42,9 +42,10 @@ def fixture_source():
     cover = ('internal sealed class AarisArchitecturalCover\n{' +
              braced(cover_template, 'internal sealed class AarisArchitecturalCover') + '\n}')
     director = (SRC / 'AarisOfflineBRDirector.cs').read_text()
-    draw = 'private void DrawBoundary()\n{' + braced(director, 'private void DrawBoundary()') + '\n}'
-    draw += '\nprivate void SampleBoundarySlice()\n{' + braced(director, 'private void SampleBoundarySlice()') + '\n}'
-    draw += '\nprivate float BoundaryHeightAt(float x, float z)\n{' + braced(director, 'private float BoundaryHeightAt(') + '\n}'
+    hunt = []
+    for signature in ('public bool TryGetBounty(out Vector3 position, out int number)',
+                      'private void AcquireBounty()', 'internal void RemoveRival(AarisOfflineRival rival)'):
+        hunt.append(signature + '\n{' + braced(director, signature) + '\n}')
     template = (ROOT / 'Tools/Validation/RuntimeNativeWorkTests.cs').read_text()
     for marker, text in {
         '/* GRID_BODY */': braced(refresh, 'foreach (int i in entries)'),
@@ -52,7 +53,7 @@ def fixture_source():
         '/* PROBE_EXPRESSION */ false': expressions[0],
         '/* ARCHITECTURAL_BOUNDS_BODY */': architecture,
         '/* CONTROLLED_ARCHITECTURAL_COVER */': cover,
-        '/* DRAW_METHOD */': draw,
+        '/* HUNT_METHODS */': '\n'.join(hunt),
     }.items():
         assert template.count(marker) == 1, marker
         template = template.replace(marker, text)

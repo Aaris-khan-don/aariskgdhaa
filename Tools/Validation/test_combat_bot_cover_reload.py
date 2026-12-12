@@ -53,7 +53,7 @@ class BotCoverReloadTests(unittest.TestCase):
         self.assertIn("MuzzlePathClear(target)", RIVAL_UPDATE)
         self.assertIn("owner.MayAttackPlayer(this)", RIVAL_UPDATE)
         self.assertIn("AarisEquippedGun.ApplyDamage(", RIVAL_UPDATE)
-        self.assertIn("if (canSee && !retreat && !seekingCover",
+        self.assertIn("if (canSee && !seekingCover",
                       RIVAL_UPDATE)
 
     def test_ammo_math_under_cover_matches_finite_magazine_contract(self):

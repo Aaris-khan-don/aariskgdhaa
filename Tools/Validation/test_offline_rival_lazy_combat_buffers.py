@@ -67,6 +67,6 @@ class DistantCombatMemory(unittest.TestCase):
    segment=RIVAL.split(signature,1)[1].split('private ',1)[0]
    self.assertIn('EnsurePhysicalCombatBuffers();',segment)
   self.assertIn('if (virtualBody || Time.time < nextCoverQuery) return;',RIVAL)
-  self.assertIn('TrySeekTacticalCover(attacker.transform.position, Time.time);',RIVAL)
+  self.assertIn('TrySeekTacticalCover(damageOrigin, Time.time);',RIVAL)
 
 if __name__=='__main__':unittest.main()

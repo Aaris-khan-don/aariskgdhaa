@@ -40,8 +40,8 @@ class PlayerAttackerThreatBudget(unittest.TestCase):
         self.assertIn("return bot == attackerOne || bot == attackerTwo;", SOURCE)
         self.assertIn("private const float UnarmedPlayerInterestRadius = 12f;", rival_source)
         self.assertIn("carriedGun == null || (carriedMagazine <= 0 && carriedReserve <= 0)", sight)
-        self.assertIn("UnarmedPlayerInterestRadius * UnarmedPlayerInterestRadius", sight)
-        self.assertIn("return HasSightTo(playerTarget);", sight)
+        self.assertIn("? UnarmedPlayerInterestRadius : SightRange", sight)
+        self.assertIn("&& HasSightTo(playerTarget);", sight)
 
     def test_distant_unarmed_cannot_block_two_armed_attackers(self):
         bots = [rival("empty-18m", 18, False),

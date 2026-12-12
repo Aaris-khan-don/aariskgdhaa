@@ -97,43 +97,17 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         ):
             self.assertEqual(physically_held(pointer, mouse, touches), expected)
 
-    def test_offline_zone_is_walkable_and_rivals_react_to_it(self):
+    def test_hunt_uses_grounded_patrol_and_physical_cover(self):
         br = (SCRIPTS / "AarisOfflineBRDirector.cs").read_text("utf-8")
         begin = br.split("private void Begin()", 1)[1].split(
             "private void TrySpawnSlot(", 1)[0]
         rival = re.split(r"internal sealed (?:partial )?class AarisOfflineRival\b", br, maxsplit=1)[1]
-        self.assertIn("centers[i] = centers[i - 1];", begin)
-        self.assertIn("for (int probe = 0; probe < 8; probe++)", begin)
-        self.assertIn("float fraction = 1f - probe * 0.125f;", begin)
-        self.assertIn("TryGetGround(proposed.x, proposed.y, out float ground)", begin)
-        self.assertIn("centers[i] = proposed;", begin)
-        self.assertIn("internal bool TryZoneRetreatDirection(", br)
-        self.assertIn("float safe = Mathf.Max(6f, radius - 12f);", br)
-        self.assertIn("owner.TryZoneRetreatDirection(transform.position,", rival)
-        # A nearby visible opponent cannot cancel mandatory zone migration.
-        # Cover also yields before the retreat direction reaches locomotion.
-        self.assertIn("bool retreat = outsideSafeArea;", rival)
-        self.assertIn("bool holdingCover = !retreat && now < coverUntil;", rival)
-        zone = br.split("internal bool TryZoneRetreatDirection(", 1)[1].split(
-            "private bool Outside(", 1)[0]
-        current_zone, forecast = zone.split("if (started && zonePlanReady)", 1)
-        self.assertIn("if (inward.sqrMagnitude > safe * safe)", current_zone)
-        self.assertIn("direction = new Vector3(inward.x, 0f, inward.y).normalized;", current_zone)
-        self.assertIn("return true;", current_zone)
-        self.assertIn("zonePlanReady = true;", begin)
-        # Forecast only initialized, uncompleted circles, using ordinary
-        # travel speed with a finite detour margin and a bounded stage loop.
-        self.assertIn("for (int stage = 0; stage < CloseEnds.Length; stage++)", forecast)
-        self.assertIn("if (elapsed >= CloseEnds[stage]) continue;", forecast)
-        self.assertIn("centers[stage + 1]", forecast)
-        self.assertIn("float nextSafe = Mathf.Max(6f, ZoneRadii[stage + 1] - 18f);", forecast)
-        self.assertIn("float travel = Mathf.Max(0f, nextInward.magnitude - nextSafe);", forecast)
-        self.assertIn("float needed = travel / Mathf.Max(1f, RivalJogSpeed) + 12f;", forecast)
-        self.assertIn("if (travel > .1f && CloseEnds[stage] - elapsed <= needed)", forecast)
-        self.assertIn("break;", forecast)
+        self.assertIn("ResetTacticalForNewMatch();", begin)
+        for old in ("EvaluateZone(", "ApplyZoneDamage(", "TryZoneRetreatDirection(", "CreateBoundary("):
+            self.assertNotIn(old, br)
+        self.assertIn("bool holdingCover = now < coverUntil;", rival)
         self.assertIn("Vector3 travelDirection = seekingCover ? coverHeading.normalized :", rival)
-        self.assertIn("retreat ? retreatDirection : toward;", rival)
-        self.assertIn("if (canSee && !retreat && !seekingCover && carriedGun != null)", rival)
+        self.assertIn("if (canSee && !seekingCover && carriedGun != null)", rival)
         self.assertIn("desired = Vector3.ClampMagnitude(desired, owner.RivalCombatSpeed);", rival)
         self.assertIn("Vector3 beforeMove = transform.position;", rival)
         self.assertIn("Vector3 realTravel = afterMove - beforeMove;", rival)
@@ -171,7 +145,7 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         grid = (SCRIPTS / "AarisNearbyColliders.cs").read_text("utf-8")
         # When every first-attempt site is a blocked house or steep cliff,
         # the match continues to search, rather than permanently claiming
-        the_match_is_over = "spawnComplete = true;"
+        the_match_is_over = "spawnComplete = spawnedRivals == RivalCount;"
         self.assertIn("if (spawnedRivals < RivalCount &&", br)
         self.assertIn("spawnPasses < MaximumSpawnPasses", br)
         self.assertIn("private const int MaximumSpawnPasses = 4;", br)
@@ -253,12 +227,12 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         br = (SCRIPTS / "AarisOfflineBRDirector.cs").read_text("utf-8")
         end = (SCRIPTS / "AarisOfflineMatchEnd.cs").read_text("utf-8")
         self.assertIn("spawnPasses < MaximumSpawnPasses)", br)
-        self.assertIn("if (spawnedRivals == 0)", br)
+        self.assertIn("if (!spawnComplete)", br)
         self.assertIn("matchEnd.FailMatchSetup();", br)
         finish = br.split("private void LateUpdate()", 1)[1].split(
             "internal struct RivalPerfSample", 1)[0]
         self.assertIn("if (!CanEngage) return;", finish)
-        self.assertIn("if (spawnComplete && spawnedRivals > 0 && activeRivals == 0)", finish)
+        self.assertIn("if (spawnComplete && spawnedRivals == RivalCount && activeRivals == 0)", finish)
         self.assertIn("matchEnd.WinMatch();", finish)
         self.assertEqual(br.count("matchEnd.WinMatch();"), 1)
         self.assertNotIn("if (spawnedRivals == 0 ||", br)
@@ -266,12 +240,12 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn('FinishMatch(false, "MATCH UNAVAILABLE");', end)
         self.assertIn('titleOverride ?? (winner ? "VICTORY" : "DEFEATED")', end)
         # Model zero-spawn, partial-spawn and full-spawn exit gates.
-        for spawned in (0, 1, 3, 6):
+        for spawned in (0, 1, 99, 100):
             passes = 1
-            while spawned < 6 and passes < 4:
+            while spawned < 100 and passes < 4:
                 passes += 1
             self.assertLessEqual(passes, 4)
-            if spawned == 0:
+            if spawned < 100:
                 self.assertEqual(passes, 4)
 
     def test_play_again_bootstraps_match_director_on_scene_reload(self):
@@ -320,10 +294,9 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("HasPotentialInactiveObstacle(", br)
         self.assertIn("Physics.OverlapCapsuleNonAlloc", br)
         self.assertIn("Physics.OverlapCapsule(low, high, 0.34f,", br)
-        self.assertIn("Mathf.Clamp01((elapsed - CloseStarts[stage])", br)
-        self.assertIn("Mathf.Lerp(ZoneRadii[stage], ZoneRadii[stage + 1], blend)", br)
-        self.assertIn("Outside(player.position)", br)
-        self.assertIn("playerHealth.ApplyDamage(7f, null)", br)
+        self.assertIn("if (bounty == null && activeRivals > 0) AcquireBounty();", br)
+        self.assertIn("if (ReferenceEquals(bounty, rival))", br)
+        self.assertNotIn("playerHealth.ApplyDamage(7f, null)", br)
         self.assertIn("Physics.RaycastNonAlloc(ray, sightHits, distance,", br)
         self.assertIn("Physics.Raycast(ray, out RaycastHit nearestHit, distance,", br)
         self.assertIn("private bool HasSightTo(Transform victim)", br)
@@ -331,7 +304,7 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("HasPlayerSightForSelection()", br)
         self.assertIn("AarisEquippedGun.ApplyDamage(shotHit.collider, damage,", br)
         self.assertIn("private void OnDied(AarisOfflineHealth defeated)", br)
-        self.assertIn("spawnComplete && spawnedRivals > 0 && activeRivals == 0", br)
+        self.assertIn("spawnComplete && spawnedRivals == RivalCount && activeRivals == 0", br)
         self.assertIn("matchEnd.WinMatch();", br)
         self.assertIn("Resources.Load<GameObject>(", br)
         self.assertIn("AarisCharacters/Kenney/characterMedium", br)
@@ -340,22 +313,11 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn('winner ? "VICTORY" : "DEFEATED"', end)
         self.assertIn("public bool IsFinished => pausedForDefeat;", end)
         self.assertIn("public sealed class AarisOfflineHealth", health)
-        # All intermediate shrink targets must remain nested; the final
-        # safe area may move but can never jump outside the previous one.
-        radii = (1080., 660., 360., 175., 65.)
-        begins = (45., 165., 285., 400.)
-        ends = (140., 245., 360., 465.)
-        for i in range(4):
-            self.assertGreater(radii[i], radii[i+1])
-            self.assertLess(begins[i], ends[i])
-            if i:
-                self.assertGreater(begins[i], ends[i-1])
-            shift = (radii[i]-radii[i+1])*.54
-            self.assertLessEqual(shift+radii[i+1], radii[i])
-            for f in (0., .05, .2, .5, .8, 1.):
-                mid = radii[i] + (radii[i+1]-radii[i])*f
-                self.assertLessEqual(mid, radii[i])
-                self.assertGreaterEqual(mid, radii[i+1])
+        # A sighting can be updated only after the cone and occlusion test.
+        self.assertIn("if (canSee && target == playerTarget)", br)
+        self.assertIn("lastKnownPosition = target.position;", br)
+        self.assertIn("searching ? lastKnownPosition - selfPosition", br)
+        self.assertNotIn("TryGetPressureLookDirection(", br)
 
     def test_offline_rivals_reuse_bundled_realistic_humanoid_and_animation(self):
         br = (SCRIPTS / "AarisOfflineBRDirector.cs").read_text("utf-8")

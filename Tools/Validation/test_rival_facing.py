@@ -11,9 +11,11 @@ UPDATE = RIVAL.split("private void Update()", 1)[1].split(
     "private bool HasSight()", 1)[0]
 
 
-def facing_2d(toward, displacement, can_see, retreat, has_target=True, forward=(0, 1)):
+def facing_2d(toward, displacement, can_see, searching, has_target=True, forward=(0, 1)):
     dx, dz = displacement
-    if (not can_see or retreat) and dx*dx + dz*dz > .000001:
+    if searching:
+        return toward
+    if not can_see and dx*dx + dz*dz > .000001:
         length = math.hypot(dx, dz)
         return (dx / length, dz / length)
     return toward if has_target else forward
@@ -22,10 +24,10 @@ def facing_2d(toward, displacement, can_see, retreat, has_target=True, forward=(
 class RivalFacingRegression(unittest.TestCase):
     def test_source_uses_post_avoidance_movement(self):
         facing = UPDATE.split(
-            "// Follow the direction of actual planned movement", 1)[1].split(
+            "// A sound rotates the guard", 1)[1].split(
                 "capsule.Move(", 1)[0]
         self.assertIn(
-            "if ((!canSee || retreat) && displacement.sqrMagnitude > 0.000001f)",
+            "if (!canSee && !searching && displacement.sqrMagnitude > 0.000001f)",
             facing)
         self.assertIn("facing = displacement.normalized;", facing)
         self.assertLess(UPDATE.index("owner.WouldCrossInactiveCover"),
@@ -33,7 +35,7 @@ class RivalFacingRegression(unittest.TestCase):
         self.assertLess(UPDATE.index("facing = displacement.normalized;"),
                         UPDATE.index("capsule.Move("))
         self.assertIn(
-            "Vector3 facing = hasTarget && distance > .05f ? toward : selfForward;", facing)
+            "Vector3 facing = canSee && distance > .05f ? toward : selfForward;", facing)
         self.assertNotIn("Physics.", facing)
         self.assertNotIn("GetComponent", facing)
 
@@ -46,8 +48,8 @@ class RivalFacingRegression(unittest.TestCase):
     def test_visible_engagement_preserves_target_facing(self):
         self.assertEqual(facing_2d((0, 1), (1, 0), True, False), (0, 1))
 
-    def test_zone_retreat_faces_path_even_with_target_visible(self):
-        self.assertEqual(facing_2d((0, 1), (1, 0), True, True), (1, 0))
+    def test_sound_faces_the_remembered_point(self):
+        self.assertEqual(facing_2d((0, 1), (1, 0), False, True), (0, 1))
 
     def test_occluded_house_avoidance_follows_corridor(self):
         self.assertEqual(facing_2d((0, 1), (-3, 0), False, False), (-1, 0))
