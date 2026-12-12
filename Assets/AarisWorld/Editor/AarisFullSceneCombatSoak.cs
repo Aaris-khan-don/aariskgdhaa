@@ -595,7 +595,7 @@ namespace Aaris.MapReview.Editor
             {
                 // Only damage inside the measured Loaded window qualifies.
                 // Airborne setup, accelerated spawning and warmup cannot
-                // supply a combat pass through falling, zone or earlier hits.
+                // supply a combat pass through falling, environmental damage or earlier hits.
                 damageEvents = ignoredLoadedDamageEvents = 0;
                 incomingDamageFrame = -1; incomingDamageSource = null;
                 sampleStarted = Time.time;
@@ -1466,12 +1466,12 @@ namespace Aaris.MapReview.Editor
             float priorEnemyDeadline = damageUntil[incomingSlot];
             health.ApplyDamage(1f, player.gameObject);
             awareness.GetType().GetMethod("LateUpdate", Private).Invoke(awareness, null);
-            var selfRing = (MaskableGraphic)Read(awareness, "zoneDamage");
+            var selfRing = (MaskableGraphic)Read(awareness, "environmentDamage");
             if (health.CurrentHealth != 174f || healthLabel.text != "HP 174 / 200" ||
                 (int)Read(awareness, "damageCursor") != directionalCursor ||
                 damageOrigins[incomingSlot] != incomingOrigin || damageUntil[incomingSlot] != priorEnemyDeadline ||
                 !selfRing.gameObject.activeInHierarchy ||
-                Mathf.Abs((float)Read(awareness, "zoneDamageUntil") - Time.time - .8f) > .002f ||
+                Mathf.Abs((float)Read(awareness, "environmentDamageUntil") - Time.time - .8f) > .002f ||
                 legacyFlash.gameObject.activeSelf || directionLabel.gameObject.activeSelf)
                 throw new InvalidOperationException("SELF_DAMAGE_CREATED_ENEMY_BEARING hp=" + health.CurrentHealth +
                     " label=" + healthLabel.text + " cursor=" + Read(awareness, "damageCursor") +
@@ -1773,7 +1773,7 @@ namespace Aaris.MapReview.Editor
                 IsMeasuredRivalDamage(CapturePhase.Spawn, AarisDamageKind.Bullet, original) ||
                 IsMeasuredRivalDamage(CapturePhase.Fixture, AarisDamageKind.Bullet, original) ||
                 IsMeasuredRivalDamage(CapturePhase.Drain, AarisDamageKind.Bullet, original) ||
-                IsMeasuredRivalDamage(CapturePhase.Loaded, AarisDamageKind.Zone, original) ||
+                IsMeasuredRivalDamage(CapturePhase.Loaded, AarisDamageKind.Environment, original) ||
                 IsMeasuredRivalDamage(CapturePhase.Loaded, AarisDamageKind.Impact, original) ||
                 IsMeasuredRivalDamage(CapturePhase.Loaded, AarisDamageKind.Bullet, null) ||
                 IsMeasuredRivalDamage(CapturePhase.Loaded, AarisDamageKind.Bullet, player.gameObject) ||

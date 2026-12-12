@@ -24,9 +24,7 @@ namespace Aaris.MapReview.Editor
         private static void GroundFeatures()
         {
             if (Time.time - phaseStarted < .35f || !AarisTacticalAwareness.IsVisible ||
-                !(bool)Read(director, "zonePlanReady")) return;
-            VerifyZoneDamageAtVisibleBoundary();
-            VerifyZoneLineAtTerrainSeam();
+                !director.TryGetBounty(out _, out _)) return;
             AarisTacticalAwareness.ResetForNewMatch();
             Vector3 here = motor.transform.position;
             Check(!AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep, here + Vector3.right * 3f, -100, true) &&
@@ -75,11 +73,9 @@ namespace Aaris.MapReview.Editor
             Check(lastNotice.Kind == AarisDamageKind.Explosion && lastNotice.HasDirection && lastNotice.Origin == blast,
                 "Explosion bearing uses blast origin rather than thrower position");
             health.ApplyDamage(1f, null);
-            Check(lastNotice.Kind == AarisDamageKind.Zone && !lastNotice.HasDirection &&
+            Check(lastNotice.Kind == AarisDamageKind.Environment && !lastNotice.HasDirection &&
                 AarisTacticalAwareness.ActiveDamageArcs >= 3,
-                "Zone damage uses an environmental ring without a false shooter direction");
-            AarisTacticalAwareness.PublishSafeZone(here + Vector3.forward * 300f, 220f);
-            health.ApplyDamage(1f, null);
+                "A source-free hit uses an environmental ring without a false shooter direction");
             Vector3 headingVector = motor.AimCamera.transform.forward;
             float markerBearing = Mathf.Atan2(headingVector.x, headingVector.z) - 70f * Mathf.Deg2Rad;
             AarisTacticalAwareness.PublishAirdrop(here +
@@ -87,64 +83,6 @@ namespace Aaris.MapReview.Editor
             phaseStarted = Time.time;
             initialFrame = Time.frameCount;
             phase = 5;
-        }
-
-        private static void VerifyZoneDamageAtVisibleBoundary()
-        {
-            var originalCenter = (Vector2)Read(director, "center");
-            var originalRadius = (float)Read(director, "radius");
-            var originalStart = (float)Read(director, "startedAt");
-            var originalSpawnComplete = (bool)Read(director, "spawnComplete");
-            Vector3 feet = motor.transform.position;
-            float before = health.CurrentHealth;
-            const float radius = 65f;
-            try
-            {
-                Set(director, "radius", radius);
-                Set(director, "spawnComplete", false);
-                float firstClose = ((float[])Read(director, "CloseStarts"))[0];
-                Set(director, "startedAt", Time.time - firstClose - 1f);
-                Set(director, "center", new Vector2(feet.x - radius + 1f, feet.z));
-                Check(!(bool)Call(director, "Outside", feet),
-                    "The visible metre inside the blue ring is safe");
-                Call(director, "ApplyZoneDamage");
-                Check(health.CurrentHealth == before, "Inside the blue ring no zone damage is applied");
-                Set(director, "center", new Vector2(feet.x - radius - 1f, feet.z));
-                Call(director, "ApplyZoneDamage");
-                Check(health.CurrentHealth < before,
-                    "A closing zone damages exposed players during pending rival spawns");
-            }
-            finally
-            {
-                Set(director, "center", originalCenter);
-                Set(director, "radius", originalRadius);
-                Set(director, "startedAt", originalStart);
-                Set(director, "spawnComplete", originalSpawnComplete);
-                health.RestoreHealth(before - health.CurrentHealth);
-            }
-        }
-
-        private static void VerifyZoneLineAtTerrainSeam()
-        {
-            foreach (var tile in (Terrain[])Read(director, "terrains"))
-            {
-                var origin = tile.transform.position;
-                var size = tile.terrainData.size;
-                if (origin.x != 0f) continue;
-                for (int i = 1; i < 8; i++)
-                {
-                    float z = origin.z + size.z * (i / 8f);
-                    var point = new Vector3(0f, 0f, z);
-                    float ground = origin.y + tile.SampleHeight(point);
-                    if (ground <= -32f) continue;
-                    object[] support = { 0f, z, 0f, 2f };
-                    Check(!(bool)Call(director, "TryGetGround", support) &&
-                        Mathf.Abs((float)Call(director, "BoundaryHeightAt", 0f, z) - ground) < .1f,
-                        "The zone line follows real terrain across a seam where bot spawn probes reject it");
-                    return;
-                }
-            }
-            Require(false, "ZONE_LINE_TEST_NEEDS_DRY_NATIVE_SEAM");
         }
 
         private static void ExpireSounds()
@@ -191,22 +129,11 @@ namespace Aaris.MapReview.Editor
             Check(arc.gameObject.activeInHierarchy &&
                 Mathf.Abs(Mathf.DeltaAngle(expectedZ, arc.rectTransform.localEulerAngles.z)) < 2f,
                 "Damage arc renders the camera-relative incoming bearing");
-            var boundaryArc = (MaskableGraphic)Read(awareness, "zoneBoundaryDamage");
-            var zonePosition = (Vector3)Read(awareness, "zoneDamageCenter");
-            Vector3 safeSide = zonePosition - motor.transform.position;
-            float safeBearing = Mathf.Atan2(safeSide.x, safeSide.z) * Mathf.Rad2Deg;
-            float expectedBoundary = 180f - Mathf.DeltaAngle(heading, safeBearing);
-            float actualBoundary = boundaryArc.rectTransform.localEulerAngles.z;
-            float remaining = (float)Read(awareness, "zoneDamageUntil") - Time.time;
-            Check(boundaryArc.gameObject.activeInHierarchy &&
-                Vector3.Dot(safeSide, Vector3.forward) > 290f &&
-                Mathf.Abs(Mathf.DeltaAngle(expectedBoundary, actualBoundary)) < 2f,
-                "Actual zone HP loss places a red arc on the unsafe side",
-                $"active={boundaryArc.gameObject.activeInHierarchy}, expected={expectedBoundary:F1}, " +
-                $"observed={actualBoundary:F1}, remaining={remaining:F3}, safe offset={safeSide}");
-            Check(((Image)Read(awareness, "zoneMarker")).gameObject.activeInHierarchy &&
+            Check(((MaskableGraphic)Read(awareness, "environmentDamage")).gameObject.activeInHierarchy,
+                "Unattributed damage has no false bearing");
+            Check(((Image)Read(awareness, "bountyMarker")).gameObject.activeInHierarchy &&
                 ((Image)Read(awareness, "airdropMarker")).gameObject.activeInHierarchy,
-                "Safe zone and supply markers appear on the compass");
+                "Target and supply markers appear on the compass");
         }
 
         private static void AwaitPopulation()
@@ -257,142 +184,11 @@ namespace Aaris.MapReview.Editor
             VerifyMinimapCoordinates();
             VerifyCompoundCrowdCapacity();
             VerifyLootPlan();
-            VerifyAuthoredMapPressureAdmission(positions);
+            var kinds = (byte[])Read(director, "strategicKinds");
+            for (int slot = 0; slot < kinds.Length; slot++)
+                Check(kinds[slot] != 1, "Hidden player is never a patrol destination");
             phaseStarted = Time.time;
             phase = 7;
-        }
-
-        private static void VerifyAuthoredMapPressureAdmission(Vector3[] actorPositions)
-        {
-            // Placement integration only: no actor, camera, circle or order is
-            // relocated. Run before the measured warmup, not inside Sample().
-            var plan = Object.FindFirstObjectByType<AarisWeaponLootWorld>().CompoundPlan;
-            var tiles = (Terrain[])Read(director, "terrains");
-            Vector3 savedHeading = (Vector3)Read(director, "pacingTravelDirection");
-            float savedSpeed = (float)Read(director, "pacingTravelSpeed");
-            int savedCursor = (int)Read(director, "pressureHomeCursor");
-            Vector3 playerPosition = motor.transform.position;
-            int spawned = (int)Read(director, "spawnedRivals");
-            int orders = director.StrategicOrderCount;
-            var observers = new Vector3[3];
-            observers[0] = playerPosition;
-            float safeRadius = Mathf.Max(4f, director.SafeZoneRadius - 30f);
-            try
-            {
-                // Select two separated residential samples by map position,
-                // before asking whether any waypoint succeeds. This prevents
-                // selecting an observer merely because its route passed.
-                for (int sample = 1; sample < observers.Length; sample++)
-                {
-                    Vector3 aim = director.SafeZoneCenter + Vector3.right *
-                        ((sample == 1 ? -1f : 1f) * Mathf.Min(300f, safeRadius * .35f));
-                    float best = float.PositiveInfinity;
-                    bool found = false;
-                    for (int home = 0; home < plan.AuthoredHomeCount; home++)
-                    {
-                        Vector3 center = plan.GetHome(home).Center;
-                        Vector3 inward = director.SafeZoneCenter - center; inward.y = 0f;
-                        if (inward.sqrMagnitude < 1f) inward = Vector3.forward;
-                        Vector3 candidate = center + inward.normalized * 28f;
-                        Vector3 zoneOffset = candidate - director.SafeZoneCenter; zoneOffset.y = 0f;
-                        if (zoneOffset.magnitude > safeRadius - 180f) continue;
-                        bool separated = true;
-                        for (int previous = 0; previous < sample; previous++)
-                        {
-                            Vector3 delta = candidate - observers[previous]; delta.y = 0f;
-                            if (delta.sqrMagnitude < 150f * 150f) separated = false;
-                        }
-                        Vector3 fromAim = candidate - aim; fromAim.y = 0f;
-                        if (!separated || fromAim.sqrMagnitude >= best ||
-                            !TryPressureProbeGround(tiles, candidate, out float height)) continue;
-                        candidate.y = height + .08f;
-                        if (!(bool)Call(director, "SpawnClear", candidate)) continue;
-                        best = fromAim.sqrMagnitude;
-                        observers[sample] = candidate;
-                        found = true;
-                    }
-                    Require(found, "NO_SEPARATED_AUTHORED_PRESSURE_OBSERVER_" + sample);
-                }
-                Set(director, "pacingTravelSpeed", 4.2f);
-                for (int sample = 0; sample < observers.Length; sample++)
-                {
-                    Vector3 here = observers[sample];
-                    int staging = 0, approach = 0, attempts = 0;
-                    for (int bearing = 0; bearing < 4; bearing++)
-                    {
-                        Set(director, "pacingTravelDirection", Quaternion.Euler(0f, bearing * 90f, 0f) * Vector3.forward);
-                        int considered = 0;
-                        for (int n = 0; n < rivals.Length && considered < 4; n++)
-                        {
-                            int slot = (n + bearing * 25) % rivals.Length;
-                            if (rivalHealth[slot] == null || rivalHealth[slot].IsDead) continue;
-                            Vector3 delta = actorPositions[slot] - here; delta.y = 0f;
-                            if (delta.sqrMagnitude < 70f * 70f || delta.sqrMagnitude > 650f * 650f) continue;
-                            considered++;
-                            for (int stage = 0; stage < 2; stage++)
-                            {
-                                object[] arguments = { slot, actorPositions[slot], here, stage == 1, Vector3.zero };
-                                attempts++;
-                                if (!(bool)Call(director, "TryPressureWaypoint", arguments)) continue;
-                                Vector3 goal = (Vector3)arguments[4];
-                                bool finite = !float.IsNaN(goal.x) && !float.IsInfinity(goal.x) &&
-                                    !float.IsNaN(goal.y) && !float.IsInfinity(goal.y) &&
-                                    !float.IsNaN(goal.z) && !float.IsInfinity(goal.z);
-                                Require(finite, "PRESSURE_GOAL_IS_NOT_FINITE");
-                                bool grounded = TryPressureProbeGround(tiles, goal, out float height);
-                                Require(grounded, "PRESSURE_GOAL_HAS_NO_SUPPORTED_NATIVE_TERRAIN");
-                                Vector3 offset = goal - here; offset.y = 0f;
-                                Vector3 zoneOffset = goal - director.SafeZoneCenter; zoneOffset.y = 0f;
-                                Require(Mathf.Abs(goal.y - height - .08f) < .035f &&
-                                    zoneOffset.magnitude <= safeRadius + .05f &&
-                                    offset.magnitude >= (stage == 0 ? 80f : 58f) - .05f &&
-                                    offset.magnitude <= 180f + .05f &&
-                                    Mathf.Abs(goal.x) <= 950.05f && Mathf.Abs(goal.z) <= 950.05f,
-                                    "PRESSURE_GOAL_VIOLATES_NATIVE_HEIGHT_CIRCLE_OR_PLAYER_BAND");
-                                if (stage == 0) staging++; else approach++;
-                            }
-                        }
-                    }
-                    Check(staging > 0 && approach > 0 && attempts <= 32,
-                        "Actual-map staging and approach admission at observer " + sample,
-                        "observer=" + here + "; calls=" + attempts + "; staging=" + staging +
-                        "; approach=" + approach + "; four headings, actual live rival feet; placement only");
-                }
-            }
-            finally
-            {
-                Set(director, "pacingTravelDirection", savedHeading);
-                Set(director, "pacingTravelSpeed", savedSpeed);
-                Set(director, "pressureHomeCursor", savedCursor);
-            }
-            for (int i = 0; i < rivals.Length; i++)
-            {
-                var actor = rivals.GetValue(i) as Component;
-                Require(actor == null || actor.transform.position == actorPositions[i], "PRESSURE_PROBE_MOVED_RIVAL_" + i);
-            }
-            Check(motor.transform.position == playerPosition && (int)Read(director, "spawnedRivals") == spawned &&
-                director.StrategicOrderCount == orders && (Vector3)Read(director, "pacingTravelDirection") == savedHeading &&
-                (float)Read(director, "pacingTravelSpeed") == savedSpeed && (int)Read(director, "pressureHomeCursor") == savedCursor,
-                "Actual-map pressure probes preserve actors, roster, orders and query state");
-        }
-
-        private static bool TryPressureProbeGround(Terrain[] tiles, Vector3 point, out float height)
-        {
-            // Read native TerrainData independently of the director's cached
-            // tile metadata and SampleHeight path, including coast and slope.
-            for (int i = 0; i < tiles.Length; i++)
-            {
-                Terrain tile = tiles[i];
-                if (tile == null || tile.terrainData == null) continue;
-                TerrainData data = tile.terrainData;
-                Vector3 local = point - tile.transform.position;
-                if (local.x < 0f || local.z < 0f || local.x > data.size.x || local.z > data.size.z) continue;
-                float u = local.x / data.size.x, v = local.z / data.size.z;
-                height = tile.transform.position.y + data.GetInterpolatedHeight(u, v);
-                if (height > -37.35f && data.GetInterpolatedNormal(u, v).y >= .78f) return true;
-            }
-            height = 0f;
-            return false;
         }
 
         private static void VerifyMinimapCoordinates()
@@ -548,7 +344,7 @@ namespace Aaris.MapReview.Editor
                 }
                 Require(living == 100, "NATIVE_STRESS_WINDOW_LOST_A_LIVING_RIVAL");
                 peakPressureReservations = Mathf.Max(peakPressureReservations, pressure);
-                Require(pressure <= 3, "SUSTAINED_DIRECTOR_PRESSURE_RESERVATION_CAP_EXCEEDED");
+                Require(pressure == 0, "SUSTAINED_DIRECTOR_PRESSURE_RESERVATION_CAP_EXCEEDED");
             }
             Require(report.measuredDeaths == 0, "NATIVE_STRESS_WINDOW_OBSERVED_A_RIVAL_FATALITY");
             if (Time.time >= nextSound)
@@ -589,7 +385,7 @@ namespace Aaris.MapReview.Editor
                 "All 100 genuinely spawned logical rivals remain alive throughout the controlled native stress window");
             report.strategicOrders = director.StrategicOrderCount;
             report.peakPressureReservations = peakPressureReservations;
-            Check(peakPressureReservations <= 3, "Live player-pressure reservations stay capped across native pacing turns",
+            Check(peakPressureReservations == 0, "Live player-pressure reservations stay absent across native pacing turns",
                 "raw live reservation peak=" + peakPressureReservations);
             Check(report.directorTickMs.samples >= 10 && report.soundTickMs.samples >= 30 &&
                 report.mainThreadMs.maximum > 0d, "Native profiler captured active director/HUD work and real frame timings");
@@ -620,11 +416,9 @@ namespace Aaris.MapReview.Editor
             Check(!supply.TryScheduleDrop(due - .1f), "Supply cannot launch before its production schedule deadline");
             Check(supply.TryScheduleDrop(due) && supply.Phase == AarisTacticalAirdrop.AirdropPhase.Flyover && supply.HasMarker,
                 "Scheduled supply launches a visible aircraft and compass marker");
-            Vector3 center = director.SafeZoneCenter;
             Vector3 landing = supply.LandingPosition;
-            float dx = landing.x - center.x, dz = landing.z - center.z;
-            Check(dx * dx + dz * dz < director.SafeZoneRadius * director.SafeZoneRadius,
-                "Supply landing point lies inside the current safe circle");
+            Check(Mathf.Abs(landing.x) < 950f && Mathf.Abs(landing.z) < 950f && (landing - motor.transform.position).sqrMagnitude >= 6400f,
+                "Supply lands on the map away from the player");
             BeginSupplyAudioObservation();
             phaseStarted = Time.time;
             previousDropHeight = float.PositiveInfinity;
@@ -1039,7 +833,6 @@ namespace Aaris.MapReview.Editor
                     {
                         battle.SetFireHeld(false);
                         int sequence = battle.AttackSequence;
-                        Set(director, "lastPlayerCombatAt", Time.time - 20f);
                         battle.SetFireHeld(true);
                         battle.SetFireHeld(false);
                         if (path == 0)
@@ -1050,11 +843,9 @@ namespace Aaris.MapReview.Editor
                             var before = (float[])deadlines.Clone();
                             Set(director, "nextMatchPacingAt", 0f);
                             director.TickMatchPacing(Time.time);
-                            Require(Mathf.Abs((float)Read(director, "lastPlayerCombatAt") - Time.time) < .001f,
-                                "ACCEPTED_OUTGOING_FIRE_DID_NOT_RESET_QUIET_TIMER");
                             for (int i = 0; i < kinds.Length; i++)
                                 Require(kinds[i] != 1 || deadlines[i] <= before[i], "PRESSURE_ORDER_ADDED_DURING_ACCEPTED_OUTGOING_FIRE");
-                            Check(true, "Accepted outgoing fire resets quiet pacing and suppresses fresh player-pressure orders");
+                            Check(true, "Firing never creates a global pursuit order");
                         }
                     }
                     else if (action == 1) Require(inventory.SwapWeapons(), "CANCELED_GRENADE_SWAP_NOT_ACCEPTED");

@@ -27,9 +27,9 @@ class TestBrLateComponentRefresh(unittest.TestCase):
                         update.index("if (drop != null && !drop.HasLanded) return;"))
         self.assertLess(update.index("if (!rivalVisualPrewarmComplete) return;"),
                         update.index("Begin();"))
-        self.assertIn("if (Time.time >= nextZoneTick)", update)
-        self.assertIn("if (Time.time >= nextDamageTick)", update)
-        self.assertIn("if (boundary != null && Time.time >= nextRingDraw)", update)
+        self.assertIn("if (Time.time >= nextStatusTick)", update)
+        self.assertLess(update.index("Begin();"), update.index("AcquireBounty();"))
+        self.assertIn("nextSpawn = Time.time + 0.17f;", update)
 
 
 if __name__ == "__main__":

@@ -175,7 +175,7 @@ class CombatJuiceVfxContract(unittest.TestCase):
         spent_round = virtual.index("if (carriedGun != null) carriedMagazine--;")
         for guard in (
             "!targetHealth.IsDead && target != playerTarget",
-            "if (healing || retreat || !hasTarget || now < nextAttack ||",
+            "if (healing || !owner.AllowRivalDuel || !hasTarget || now < nextAttack ||",
             "shotDistanceSqr > shotReach * shotReach",
             "(targetPosition - playerPosition).sqrMagnitude <",
             "if (!cachedVirtualDamageRival.virtualBody)",

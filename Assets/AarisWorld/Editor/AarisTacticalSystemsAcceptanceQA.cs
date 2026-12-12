@@ -126,10 +126,10 @@ namespace Aaris.MapReview.Editor
             public int spawnedRivals, aliveAtSampleStart, aliveAtSampleEnd, strategicOrders, peakPressureReservations;
             public int measuredFrames, actualPacingTicks, actualSoundTicks, supplyDescentFrames, fixtureHealthRestores;
             public int screenWidth, screenHeight;
-            public float matchElapsedAtSampleStart, matchElapsedAtSampleEnd, zoneRadiusAtSampleStart, zoneRadiusAtSampleEnd;
+            public float matchElapsedAtSampleStart, matchElapsedAtSampleEnd;
             public float timeScaleDuringSample;
-            public Vector3 zoneCenterAtSampleStart, zoneCenterAtSampleEnd, observerAtSampleStart, observerAtSampleEnd;
-            public int measuredObserverHealthRestores, measuredDeaths, measuredBulletDeaths, measuredZoneDeaths;
+            public Vector3 observerAtSampleStart, observerAtSampleEnd;
+            public int measuredObserverHealthRestores, measuredDeaths, measuredBulletDeaths, measuredEnvironmentDeaths;
             public int measuredExplosionDeaths, measuredImpactDeaths, measuredUnclassifiedDeaths, measuredRivalAttributedDeaths;
             public int supplyAudioDispatches, supplyAudioTrackedPositions, supplyAudioVoiceSlot;
             public int stressRivalHealthFixtures, stressRivalHealthRestored;
@@ -403,7 +403,7 @@ namespace Aaris.MapReview.Editor
                     health.RestoreHealth(health.MaximumHealth);
                     report.fixtureHealthRestores++;
                 }
-                if (!PresentationOnly) PreserveNativeStressPopulation();
+                if (!PresentationOnly && !HuntRequested) PreserveNativeStressPopulation();
                 switch (phase)
                 {
                     case 0: AwaitWorld(); break;
@@ -626,6 +626,13 @@ namespace Aaris.MapReview.Editor
             Object.Destroy(landingSupport);
             landingSupport = null;
             PlacePlayer(naturalGroundPosition + Vector3.up * .1f);
+            if (HuntRequested)
+            {
+                phaseStarted = Time.time;
+                phase = 22;
+                huntStep = 0;
+                return;
+            }
             if (report.matchesObserved >= 3)
             {
                 Check(report.completedRestarts == 2 && launchLoads >= 2 && worldLoads >= 3 && worldUnloads >= 2,
@@ -694,7 +701,7 @@ namespace Aaris.MapReview.Editor
                 RequestScreenshot(report.matchesObserved == 1 ? "victory-result" : "elimination-result");
                 return;
             }
-            if (!MapHudOnly && PresentationResultComplete()) return;
+            if (!HuntRequested && !MapHudOnly && PresentationResultComplete()) return;
             var button = (Button)Read(matchEnd, "restartButton");
             Check(button != null && button.gameObject.activeInHierarchy && button.interactable,
                 "Production result exposes an enabled Play Again button");

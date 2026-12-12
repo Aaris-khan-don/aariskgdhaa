@@ -49,7 +49,7 @@ class DormantPoseBudget(unittest.TestCase):
                   "Vector3 selfForward = transform.forward;",
                   "Vector3 targetPosition = hasTarget ? target.position : Vector3.zero;",
                   "targetPosition - selfPosition : selfForward * 18f",
-                  "owner.TryZoneRetreatDirection(selfPosition,",
+                  "Vector3 direction = toward;",
                   "owner.TryVirtualSupportedMove(selfPosition, step, out next)",
                   "owner.TrackRivalPosition(spatialSlot, this, next);",
                   "selfPosition = next;",

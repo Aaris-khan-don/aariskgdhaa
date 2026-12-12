@@ -1091,6 +1091,9 @@ namespace Aaris.MapReview
             bool muzzleBlocked = FirstExternalHit(
                 new Ray(muzzleAnchor, owner.transform.forward), 0.24f,
                 owner.transform, out RaycastHit closeCover);
+            // Sensory events follow actual discharge, even when game audio is muted.
+            var hunt = AarisOfflineBRDirector.ForPlayer(owner.transform);
+            if (hunt != null) hunt.ReportPlayerNoise(muzzle, 65f);
             AarisAudioDirector.GunShot(spec.category, spec.id, muzzle);
 
             // Bounded sight-assist is shared with the red HUD reticle; never

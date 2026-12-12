@@ -35,7 +35,7 @@ class RivalNonAllocOverflow(unittest.TestCase):
         self.assertIn("private RaycastHit[] sightHits;", RIVAL)
         self.assertIn("private RaycastHit[] crowdedSightHits;", RIVAL)
         routine = RIVAL.split("private bool HasSight()", 1)[1].split(
-            "internal void TakeZoneDamage", 1
+            "private void OnDied", 1
         )[0]
         # Normal matches bind these prewarmed per-slot arrays. The guarded
         # standalone-fixture fallback is covered by the admission contract.

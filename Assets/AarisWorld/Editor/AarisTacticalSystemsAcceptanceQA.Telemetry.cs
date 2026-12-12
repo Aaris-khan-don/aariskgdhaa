@@ -137,8 +137,6 @@ namespace Aaris.MapReview.Editor
             Require(report.stressRivalHealthFixtures == 100, "STRESS_WINDOW_REQUIRES_100_GENUINELY_SPAWNED_RIVALS");
             CaptureRivalSimulationModes(true);
             report.matchElapsedAtSampleStart = director.MatchElapsed;
-            report.zoneRadiusAtSampleStart = director.SafeZoneRadius;
-            report.zoneCenterAtSampleStart = director.SafeZoneCenter;
             report.observerAtSampleStart = motor.transform.position;
             report.timeScaleDuringSample = Time.timeScale;
             measuredHealsBefore = report.fixtureHealthRestores;
@@ -169,7 +167,7 @@ namespace Aaris.MapReview.Editor
                 switch (measuredFatalKinds[i])
                 {
                     case (byte)AarisDamageKind.Bullet: report.measuredBulletDeaths++; break;
-                    case (byte)AarisDamageKind.Zone: report.measuredZoneDeaths++; break;
+                    case (byte)AarisDamageKind.Environment: report.measuredEnvironmentDeaths++; break;
                     case (byte)AarisDamageKind.Explosion: report.measuredExplosionDeaths++; break;
                     case (byte)AarisDamageKind.Impact: report.measuredImpactDeaths++; break;
                     default: report.measuredUnclassifiedDeaths++; break;
@@ -185,8 +183,6 @@ namespace Aaris.MapReview.Editor
         {
             CaptureRivalSimulationModes(false);
             report.matchElapsedAtSampleEnd = director.MatchElapsed;
-            report.zoneRadiusAtSampleEnd = director.SafeZoneRadius;
-            report.zoneCenterAtSampleEnd = director.SafeZoneCenter;
             report.observerAtSampleEnd = motor.transform.position;
             report.measuredObserverHealthRestores = report.fixtureHealthRestores - measuredHealsBefore;
             UnbindMeasuredRivalDeaths();

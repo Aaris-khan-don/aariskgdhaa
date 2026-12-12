@@ -94,7 +94,7 @@ class StreamedRivalTargetGates(unittest.TestCase):
         self.assertIn("bot.HasPlayerSightForSelection()", selection)
         self.assertIn("if (!HasVisibleBody || playerTarget == null || playerTargetHealth == null ||", los)
         self.assertIn("playerTargetHealth.IsDead) return false;", los)
-        self.assertIn("return HasSightTo(playerTarget);", los)
+        self.assertIn("&& HasSightTo(playerTarget);", los)
         self.assertIn("return bot == attackerOne || bot == attackerTwo;", SOURCE)
         rivals = [(4, False, True), (6, True, False), (12, True, True), (18, True, True)]
         visible_in_sight = [d for d, visible, clear in rivals if d < 42 and visible and clear]

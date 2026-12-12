@@ -1427,7 +1427,7 @@ namespace Aaris.MapReview.Editor
             director = root.AddComponent<AarisOfflineBRDirector>(); director.enabled = false;
             Set(director, "player", player.transform); Set(director, "playerHealth", player.GetComponent<AarisOfflineHealth>());
             Set(director, "matchEnd", player.GetComponent<AarisOfflineMatchEnd>());
-            Set(director, "started", true); Set(director, "radius", 100000f); Set(director, "center", Vector2.zero);
+            Set(director, "started", true);
             Set(director, "cachedRivalCamera", camera);
             Require(AarisWeaponCatalog.TryLoad(), "WEAPON_CATALOG_UNAVAILABLE");
             ProfileArt("AarisCharacters/Primary/RealisticSoldier/RealisticSoldier");

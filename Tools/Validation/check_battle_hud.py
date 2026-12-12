@@ -189,23 +189,26 @@ def read_compass_geometry(source):
     model['side_right'], model['side_left'], model['side_y'], _, model['label_y'] = values(
         r'new Vector2\(labelRight \? ' + number + r' : ' + number + r', ' + number + r'\) : ' + pair, markers)
     model['clamp'] = values(r'float x = Mathf.Clamp\(bearing, -' + number + r', ' + number + r'\) \* compassPixelsPerDegree', markers)[1]
-    assert 'Mathf.Clamp(zoneBearing, -89f, 89f) -' in markers and 'Mathf.Clamp(dropBearing, -89f, 89f)) * compassPixelsPerDegree' in markers
-    assert re.search(r'compassMarkersSeparated = hasZone && hasAirdrop &&\s*'
+    assert 'Mathf.Clamp(bountyBearing, -89f, 89f) -' in markers and 'Mathf.Clamp(dropBearing, -89f, 89f)) * compassPixelsPerDegree' in markers
+    assert re.search(r'compassMarkersSeparated = hasBounty && hasAirdrop &&\s*'
                      r'separation < \(compassMarkersSeparated \? 62f : 54f\);', markers), (
         'Compass split must use actual visibility and stable displayed-distance thresholds')
     assert 'new Vector2(x, y)' in markers and 'SetPosition(label.rectTransform' in markers
-    assert 'DrawMarker(zoneMarker, radarZone, zoneMarkerLabel, zonePosition, hasZone, zoneBearing, false, ref zoneLabelRight);' in markers
+    assert 'DrawMarker(bountyMarker, radarBounty, bountyMarkerLabel, bountyPosition, hasBounty, bountyBearing, false, ref bountyLabelRight);' in markers
     assert 'DrawMarker(airdropMarker, radarAirdrop, airdropMarkerLabel, airdropPosition, hasAirdrop, dropBearing, true, ref airdropLabelRight);' in markers
     assert 'compassMarkersSeparated = false;' in source.split('private void ClearTransient()', 1)[1].split('private void LateUpdate()', 1)[0]
-    assert 'zoneLabelRight = airdropLabelRight = false;' in source.split('private void ClearTransient()', 1)[1].split('private void LateUpdate()', 1)[0]
+    assert 'bountyLabelRight = airdropLabelRight = false;' in source.split('private void ClearTransient()', 1)[1].split('private void LateUpdate()', 1)[0]
     assert 'bool wasSeparated = compassMarkersSeparated;' in markers
-    assert 'if (!compassMarkersSeparated) zoneLabelRight = airdropLabelRight = false;' in markers
-    assert re.search(r'else if \(!wasSeparated\)\s*\{\s*zoneLabelRight = zoneBearing < 0f;\s*'
+    assert 'if (!compassMarkersSeparated) bountyLabelRight = airdropLabelRight = false;' in markers
+    assert re.search(r'else if \(!wasSeparated\)\s*\{\s*bountyLabelRight = bountyBearing < 0f;\s*'
                      r'airdropLabelRight = dropBearing < 0f;', markers)
     assert 'if (x < -compassLabelSideDeadband) labelRight = true;' in markers
     assert 'else if (x > compassLabelSideDeadband) labelRight = false;' in markers
-    assert 'out zoneMarkerLabel' in source and 'out airdropMarkerLabel' in source
-    assert 'GetComponent' not in markers and 'ToString(' not in markers and '.text =' not in markers
+    assert 'out bountyMarkerLabel' in source and 'out airdropMarkerLabel' in source
+    assert 'GetComponent' not in markers and 'ToString(' not in markers
+    assert markers.count('.text =') == 1
+    assert 'if (metres != shownMetres)' in markers
+    assert 'bountyMarkerLabel.text = HuntMetres[metres];' in markers
     assert model['enter'] >= model['label_size'][0] + 4 and model['exit'] > model['enter']
     assert model['label_allowance'] >= model['label_size'][0] / 2
     assert model['side_deadband_margin'] >= max(abs(model['side_left']),abs(model['side_right'])) + model['label_size'][0]/2 + 1
@@ -222,8 +225,8 @@ def compass_band(model, width):
     return center, half, (half-model['label_allowance']) / model['scale_denominator']
 
 
-def compass_split_state(model, separated, distance, zone=True, drop=True):
-    return model['adaptive'] and zone and drop and distance < (model['exit'] if separated else model['enter'])
+def compass_split_state(model, separated, distance, bounty=True, drop=True):
+    return model['adaptive'] and bounty and drop and distance < (model['exit'] if separated else model['enter'])
 
 
 def compass_label_side(model, previously_right, x, half_span):
@@ -257,8 +260,8 @@ def check_compass_side_hysteresis(model, half_span):
             'threshold_positions':list(sequence),'threshold_states':states,'complete_label_bounds_inside_band':True}
 
 
-def compass_graphic_rectangles(model, width, height, heading, zone_bearing, drop_bearing,
-                               zone=True, drop=True, previously_split=False, previous_label_sides=(False,False)):
+def compass_graphic_rectangles(model, width, height, heading, bounty_bearing, drop_bearing,
+                               bounty=True, drop=True, previously_split=False, previous_label_sides=(False,False)):
     center, half, scale = compass_band(model, width)
     cy = height + model['root_y']
     def box(x, y, size):
@@ -270,10 +273,10 @@ def compass_graphic_rectangles(model, width, height, heading, zone_bearing, drop
         offset = (bearing-heading+180) % 360 - 180
         if abs(offset) <= model['tick_limit']:
             result.append(('Compass tick '+str(i), box(center+offset*scale, cy+model['tick_y'], model['tick_size'])))
-    zone_x = max(-model['clamp'], min(model['clamp'], zone_bearing))*scale
+    bounty_x = max(-model['clamp'], min(model['clamp'], bounty_bearing))*scale
     drop_x = max(-model['clamp'], min(model['clamp'], drop_bearing))*scale
-    split = compass_split_state(model, previously_split, abs(zone_x-drop_x), zone, drop)
-    for index,(name, x, active, lower) in enumerate([('ZONE',zone_x,zone,False),('DROP',drop_x,drop,True)]):
+    split = compass_split_state(model, previously_split, abs(bounty_x-drop_x), bounty, drop)
+    for index,(name, x, active, lower) in enumerate([('TARGET',bounty_x,bounty,False),('DROP',drop_x,drop,True)]):
         if not active:continue
         y = (model['lower_y'] if lower else model['upper_y']) if split else model['marker_y']
         side_right = compass_label_side(model, previous_label_sides[index] if previously_split else x < 0, x, half) if split else False
@@ -299,14 +302,14 @@ def check_compass_viewport(model, width, height, blockers):
               (37,49,True,True),(0,0,True,False),(0,0,False,True)]
     center, half, _ = compass_band(model, width)
     for heading in range(0,360,30):
-        for zone, drop, has_zone, has_drop in cases:
-            rectangles, _ = compass_graphic_rectangles(model,width,height,heading,zone,drop,has_zone,has_drop)
+        for bounty, drop, has_bounty, has_drop in cases:
+            rectangles, _ = compass_graphic_rectangles(model,width,height,heading,bounty,drop,has_bounty,has_drop)
             for i,(name,area) in enumerate(rectangles):
                 assert 0 <= area[0] < area[2] <= width and 0 <= area[1] < area[3] <= height, ('Compass outside safe area',name,area)
                 if model['adaptive']:
                     assert center-half <= area[0] <= area[2] <= center+half, ('Compass graphic escapes reserved band',name,area)
                 for other,occupied in blockers + rectangles[i+1:]:
-                    assert not overlaps(area,occupied), ('Compass collision',heading,zone,drop,name,other,area,occupied)
+                    assert not overlaps(area,occupied), ('Compass collision',heading,bounty,drop,name,other,area,occupied)
     if model['adaptive']:
         check_compass_side_hysteresis(model,half)
         check_compass_side_hysteresis(model,model['minimum_width']*.5)
@@ -339,11 +342,11 @@ def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud
                 assigned(fragment, 'rect.anchoredPosition'), assigned(fragment, 'rect.sizeDelta'),
                 assigned(fragment, 'rect.pivot', (.5, .5)))
 
-    status_source = director.split('private void CreateStatus()', 1)[1].split('private void CreateBoundary()', 1)[0]
+    status_source = director.split('private void CreateStatus()', 1)[1].split('internal Material CompatibleRivalMaterial(', 1)[0]
     status = assigned_rect(status_source)
     assert 'labelRoot.transform.SetParent(statusSafeRoot, false);' in status_source
     assert 'scaler.matchWidthOrHeight = .5f;' in status_source
-    refresh = director.split('private void RefreshStatus(float elapsed)', 1)[1].split('private static bool TryAcquireAimFallback', 1)[0]
+    refresh = director.split('private void RefreshStatus()', 1)[1].split('private static bool TryAcquireAimFallback', 1)[0]
     assert refresh.index('RefreshStatusSafeArea();') < refresh.index('shownStatus.HasValue')
     assert not re.search(r'Append\("[^"\n]*\\n', refresh), 'Match state must remain one compact row'
     assert 'AarisMobileHudStyle.SafeArea' in director.split('private void RefreshStatusSafeArea()', 1)[1].split('private void CreateStatus()', 1)[0]
@@ -472,7 +475,6 @@ def check() -> None:
         "AarisHudGlyphs.cs",
         "AarisCharacterVisual.cs",
         "AarisTacticalAwareness.Map.cs",
-        "AarisMapZoneGraphic.cs",
     )
     parser = Parser(Language(tree_sitter_c_sharp.language()))
     guids = set()

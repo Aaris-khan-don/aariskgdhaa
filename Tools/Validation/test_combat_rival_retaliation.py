@@ -16,7 +16,7 @@ THINK = RIVAL.split("if (simulationDue && now >= nextThink)", 1)[1].split(
 DAMAGE = RIVAL.split("private void OnDamaged(", 1)[1].split(
     "internal bool ReservesCoverNear(", 1)[0]
 COVER = RIVAL.split("private void TrySeekTacticalCover(", 1)[1].split(
-    "internal void TakeZoneDamage(", 1)[0]
+    "private void OnDied(", 1)[0]
 
 
 class RivalRetaliationTests(unittest.TestCase):
@@ -55,7 +55,7 @@ class RivalRetaliationTests(unittest.TestCase):
     def test_reactive_target_still_needs_real_line_of_sight(self):
         update = RIVAL.split("private void Update()", 1)[1].split(
             "private void UpdateAnimationBlend", 1)[0]
-        self.assertIn("canSee = target != null && targetHealth != null", update)
+        self.assertIn("target != null && targetHealth != null && !targetHealth.IsDead", update)
         self.assertIn("HasSight();", update)
         self.assertIn("TryGetSightHitAndOrigin(target, out RaycastHit shotHit, out Vector3 shotOrigin)", update)
         self.assertIn("MuzzlePathClear(target)", update)
@@ -67,7 +67,7 @@ class RivalRetaliationTests(unittest.TestCase):
         # Cover work moved into a shared helper; the damage callback must
         # still pass its live clock only after the virtual/cooldown gate.
         gate = "if (virtualBody || Time.time < nextCoverQuery) return;"
-        dispatch = "TrySeekTacticalCover(attacker.transform.position, Time.time);"
+        dispatch = "TrySeekTacticalCover(damageOrigin, Time.time);"
         self.assertLess(DAMAGE.index(gate), DAMAGE.index(dispatch))
         self.assertIn("nextCoverQuery = now + 1.5f;", COVER)
         self.assertLess(COVER.index("nextCoverQuery = now + 1.5f;"),

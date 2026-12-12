@@ -8,7 +8,7 @@ namespace Aaris.MapReview
     {
         private enum Panel { None, Map, Bag }
 
-        private const int VehicleMarkerCount = 10, ThreatMarkerCount = 2;
+        private const int VehicleMarkerCount = 10;
         private static readonly Color MapInk = new Color(.91f, .95f, .98f);
         private static readonly Color VehicleInk = new Color(.38f, .92f, .73f);
         private static readonly Color DropInk = new Color(1f, .77f, .20f);
@@ -16,8 +16,7 @@ namespace Aaris.MapReview
         private readonly Vector3[] mapVehicles = new Vector3[VehicleMarkerCount];
         private readonly Image[] miniVehicles = new Image[VehicleMarkerCount];
         private readonly Image[] overviewVehicles = new Image[VehicleMarkerCount];
-        private readonly Image[] miniThreats = new Image[ThreatMarkerCount];
-        private readonly Image[] overviewThreats = new Image[ThreatMarkerCount];
+        private Image overviewBounty;
         private readonly Image[] overviewSounds = new Image[SoundDisplayCount];
         private readonly BagWeapon[] bagWeapons = new BagWeapon[2];
         private readonly Text[] bagValues = new Text[7];
@@ -35,7 +34,6 @@ namespace Aaris.MapReview
             internal Button drop, dropAmmo;
         }
 
-        private AarisMapZoneGraphic miniZones, overviewZones;
         private Image miniPlayer, overviewPlayer, miniPin, overviewPin, overviewDrop;
         private Text miniNorth;
         private RectTransform mapButton, bagButton, overlaySafe, mapPage, bagPage, overview;
@@ -69,11 +67,8 @@ namespace Aaris.MapReview
 
         private void BuildMapsAndBag()
         {
-            miniZones = CreateZones(minimap.transform, true);
             for (int i = 0; i < VehicleMarkerCount; i++)
                 miniVehicles[i] = MapMarker(radarRoot, "Nearby vehicle", 7f, VehicleInk);
-            for (int i = 0; i < ThreatMarkerCount; i++)
-                miniThreats[i] = MapMarker(radarRoot, "Nearby rival", 7f, new Color(1f, .34f, .3f));
             miniPin = MapMarker(radarRoot, "Waypoint", 9f, PinInk);
             miniPlayer = Icon(radarRoot, "You", new Vector2(22f, 22f),
                 AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Compass));
@@ -136,16 +131,14 @@ namespace Aaris.MapReview
             overviewTerrain.color = new Color(.13f, .22f, .30f);
             var input = overview.gameObject.AddComponent<AarisMapWaypointInput>();
             input.Bind(this);
-            overviewZones = CreateZones(overview, false);
             for (int i = 0; i < VehicleMarkerCount; i++)
                 overviewVehicles[i] = MapMarker(overview, "Nearby vehicle", 8f, VehicleInk);
-            for (int i = 0; i < ThreatMarkerCount; i++)
-                overviewThreats[i] = MapMarker(overview, "Nearby rival", 8f, new Color(1f, .34f, .3f));
             for (int i = 0; i < SoundDisplayCount; i++)
                 overviewSounds[i] = Icon(overview, "Recent sound", new Vector2(13f, 13f), null);
             overviewDrop = MapMarker(overview, "Airdrop", 11f, DropInk);
             overviewPin = MapMarker(overview, "Waypoint", 12f, PinInk);
             overviewPlayer = Icon(overview, "Player pointer", new Vector2(17f, 17f), AarisHudGlyphs.VehicleChevrons);
+            overviewBounty = HuntPin(overview, 14f);
 
             AddCardinal(page, "N", new Vector2(.5f, 1f), new Vector2(0f, -52f));
             AddCardinal(page, "S", new Vector2(.5f, 0f), new Vector2(0f, 50f));
@@ -154,7 +147,7 @@ namespace Aaris.MapReview
             var legend = Label(page, "Map legend", new Vector2(.5f, 0f), new Vector2(570f, 24f),
                 new Vector2(0f, 24f), 14);
             legend.supportRichText = true;
-            legend.text = "<color=#44BFFF>Blue boundary</color>   <color=#FFFAE7>Safe zone</color>   " +
+            legend.text = "<color=#FF521C>Live target</color>   " +
                 "<color=#FFC433>Airdrop</color>   <color=#61EBBA>Vehicle</color>   <color=#EB8CFF>Waypoint</color>";
             PanelButton(page, "CLEAR PIN", Vector2.zero, new Vector2(56f, 56f),
                 new Vector2(47f, 46f), AarisMobileHudStyle.Icon.ClearPin, () => hasWaypoint = false);
@@ -255,14 +248,13 @@ namespace Aaris.MapReview
             return AarisMobileHudStyle.BindButton(fill, action);
         }
 
-        private static AarisMapZoneGraphic CreateZones(Transform parent, bool circular)
+        private static Image HuntPin(Transform parent, float diameter)
         {
-            var rect = Rect(parent, "Blue boundary and safe zone", Vector2.zero, Vector2.zero, Vector2.zero);
-            Stretch(rect);
-            var zones = rect.gameObject.AddComponent<AarisMapZoneGraphic>();
-            zones.CircularViewport = circular;
-            zones.raycastTarget = false;
-            return zones;
+            var marker = MapMarker(parent, "Live target", diameter, HuntInk);
+            marker.gameObject.AddComponent<Canvas>();
+            var core = Icon(marker.transform, "Pin centre", Vector2.one * (diameter * .42f), AarisHudGlyphs.Knob);
+            core.color = new Color(1f, .93f, .77f);
+            return marker;
         }
 
         private static Image MapMarker(Transform parent, string name, float side, Color color)
@@ -392,14 +384,6 @@ namespace Aaris.MapReview
             Vector2 north = minimap.WorldToView(playerPosition + Vector3.forward * AarisTacticalMinimap.ViewMetres);
             SetPosition(miniNorth.rectTransform, north.normalized * 45f);
 
-            AarisOfflineBRDirector director = AarisOfflineBRDirector.ForPlayer(transform);
-            Vector3 current = Vector3.zero, forecast = Vector3.zero;
-            float currentRadius = 0f, forecastRadius = 0f;
-            bool zones = director != null &&
-                director.TryGetMapZones(out current, out currentRadius, out forecast, out forecastRadius);
-            miniZones.SetZones(zones ? MiniZone(current, currentRadius) : Vector3.zero,
-                zones ? MiniZone(forecast, forecastRadius) : Vector3.zero);
-
             if (Time.unscaledTime >= nextMapVehiclePoll)
             {
                 nextMapVehiclePoll = Time.unscaledTime + .2f;
@@ -408,17 +392,10 @@ namespace Aaris.MapReview
                     ? world.CopyMapVehicles(playerPosition, AarisTacticalMinimap.ViewMetres, mapVehicles) : 0;
             }
             bool full = openPanel == Panel.Map && minimap.HasTerrain;
-            if (full) DrawOverview(playerPosition, facing, current, currentRadius, forecast, forecastRadius);
+            if (full) DrawOverview(playerPosition, facing);
             if (openPanel == Panel.Bag) DrawBag();
 
             PlaceMini(miniPin, hasWaypoint, waypoint, true);
-            for (int i = 0; i < ThreatMarkerCount; i++)
-            {
-                Vector3 p = Vector3.zero;
-                bool live = director != null && director.TryGetMapThreat(i, out p);
-                PlaceMini(miniThreats[i], live, p);
-                if (full) PlaceOverview(overviewThreats[i], live, p);
-            }
             for (int i = 0; i < VehicleMarkerCount; i++)
             {
                 bool live = i < mapVehicleCount;
@@ -427,14 +404,7 @@ namespace Aaris.MapReview
             }
         }
 
-        private Vector3 MiniZone(Vector3 center, float radius)
-        {
-            Vector2 point = minimap.WorldToView(center) * RadarRadius;
-            return new Vector3(point.x, point.y, radius * (RadarRadius / AarisTacticalMinimap.ViewMetres));
-        }
-
-        private void DrawOverview(Vector3 playerPosition, float facing, Vector3 current,
-            float currentRadius, Vector3 forecast, float forecastRadius)
+        private void DrawOverview(Vector3 playerPosition, float facing)
         {
             Rect world = minimap.WorldBounds;
             Vector2 safeSize = overlaySafe.rect.size;
@@ -448,9 +418,6 @@ namespace Aaris.MapReview
                 overviewTerrain.uvRect = minimap.OverviewUv;
                 overviewTerrain.color = Color.white;
             }
-            Vector2 a = OverviewPosition(current), b = OverviewPosition(forecast);
-            overviewZones.SetZones(new Vector3(a.x, a.y, scale * currentRadius),
-                new Vector3(b.x, b.y, scale * forecastRadius));
             PlaceOverview(overviewPlayer, true, playerPosition);
             SetHeading(overviewPlayer, facing);
             PlaceOverview(overviewPin, hasWaypoint, waypoint);
@@ -513,15 +480,12 @@ namespace Aaris.MapReview
             hasWaypoint = false;
             mapVehicleCount = 0;
             nextMapVehiclePoll = 0f;
-            if (miniZones != null) miniZones.SetZones(Vector3.zero, Vector3.zero);
-            if (overviewZones != null) overviewZones.SetZones(Vector3.zero, Vector3.zero);
+            if (overviewBounty != null) SetActive(overviewBounty.gameObject, false);
             if (miniPin != null) SetActive(miniPin.gameObject, false);
             if (overviewPin != null) SetActive(overviewPin.gameObject, false);
             if (overviewDrop != null) SetActive(overviewDrop.gameObject, false);
             foreach (Image marker in miniVehicles) if (marker != null) SetActive(marker.gameObject, false);
-            foreach (Image marker in miniThreats) if (marker != null) SetActive(marker.gameObject, false);
             foreach (Image marker in overviewVehicles) if (marker != null) SetActive(marker.gameObject, false);
-            foreach (Image marker in overviewThreats) if (marker != null) SetActive(marker.gameObject, false);
             foreach (Image marker in overviewSounds) if (marker != null) SetActive(marker.gameObject, false);
         }
     }

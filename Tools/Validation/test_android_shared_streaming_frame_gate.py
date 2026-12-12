@@ -174,11 +174,11 @@ class SharedStreamingAdmission(unittest.TestCase):
                         policy.index("nextSpawn = Time.time + 0.12f;"))
         self.assertIn("return false;", policy)
         self.assertIn("return true;", policy)
-        # Zone, elimination and ring ticks must never wait for a cosmetic gate.
+        # An unavailable model budget must never block the active hunt.
         self.assertLess(update.index("int slot = attemptedSlots++;"),
-                        update.index("if (Time.time >= nextZoneTick)"))
-        self.assertIn("ApplyZoneDamage();", update)
-        self.assertIn("DrawBoundary();", update)
+                        update.index("if (bounty == null && activeRivals > 0) AcquireBounty();"))
+        self.assertIn("if (Time.time >= nextStatusTick)", update)
+        self.assertIn("RefreshStatus();", update)
         self.assertIn("private const int RivalCount = 100;", RIVALS)
 
     def test_deferred_spawn_retries_same_slot_without_spawning_burst(self):

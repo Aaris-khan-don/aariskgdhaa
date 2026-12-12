@@ -20,7 +20,7 @@ class NativeNearPose(unittest.TestCase):
             "owner.WouldCrossInactiveCover(transform.position, displacement)",
             "owner.WouldCrossInactiveCover(selfPosition, first)",
             "owner.WouldCrossInactiveCover(selfPosition, second)",
-            "Quaternion.Euler(0f, turnOffset, 0f) * selfForward"):
+            "Quaternion.Euler(0f, turnOffset, 0f) * travelDirection"):
             self.assertIn(needle,NEAR)
         self.assertLessEqual(NEAR.count("transform.position"),11)
         self.assertLessEqual(NEAR.count("transform.forward"),2)
@@ -38,7 +38,7 @@ class NativeNearPose(unittest.TestCase):
             "MuzzlePathClear(target)",
             "targetCapsule = target == playerTarget ? playerTargetCapsule",
             "canSee = HasSight();",
-            "owner.TryZoneRetreatDirection(transform.position,",
+            "bool holdingCover = now < coverUntil;",
             "UpdateAnimationBlend(wanted, dt)"):
             self.assertIn(needle,NEAR)
         self.assertLess(NEAR.index("Vector3 selfPosition = transform.position;"),

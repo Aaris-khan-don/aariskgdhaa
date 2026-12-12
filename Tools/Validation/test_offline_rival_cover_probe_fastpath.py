@@ -11,7 +11,7 @@ AI=(R/"Assets/AarisWorld/Scripts/AarisOfflineBRDirector.cs").read_text()
 G=GRID.split("internal bool HasPotentialInactiveObstacle(",1)[1].split(
     "private void OnEnable()",1)[0]
 A=AI.split("internal bool WouldCrossInactiveCover(",1)[1].split(
-    "private void EvaluateZone(",1)[0]
+    "public bool TryGetBounty(",1)[0]
 
 class CoverProbe(unittest.TestCase):
     def test_exact_identity_not_near_identity(self):

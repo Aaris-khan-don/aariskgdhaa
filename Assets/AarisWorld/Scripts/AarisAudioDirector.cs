@@ -1034,7 +1034,7 @@ namespace Aaris.MapReview
 
         /// <summary>
         /// Local-only confirmation for an authoritative player elimination.
-        /// Bot-vs-bot and zone deaths never call this path.
+        /// Bot-vs-bot and environmental deaths never call this path.
         /// </summary>
         public static void PlayerElimination(bool firstKill, Vector3 position)
         {
@@ -1044,6 +1044,12 @@ namespace Aaris.MapReview
             instance.OneShot("kill_confirm", position, .62f);
             instance.OneShot(firstKill ? "first_kill" : "one_more_kill",
                 position, 1f);
+        }
+
+        internal static void TargetAcquired(Vector3 listener)
+        {
+            if (instance != null && instance.isActiveAndEnabled)
+                instance.OneShot("hit_tick", listener, .42f, 1.32f);
         }
 
         /// <summary>Called only after the actual weapon accepts a reload.</summary>

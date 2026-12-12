@@ -202,8 +202,6 @@ namespace Aaris.MapReview.Editor
                 director.enabled = false;
                 Set(director, "terrains", new[] { tile.GetComponent<Terrain>() });
                 Call(director, "CacheTerrainProbeMetadata");
-                Set(director, "center", new Vector2(Origin.x, Origin.z));
-                Set(director, "radius", 100000f);
 
                 var actor = new GameObject("Math-only movement actor");
                 actor.transform.SetParent(root.transform, false);
@@ -988,8 +986,6 @@ namespace Aaris.MapReview.Editor
                 director.enabled = false;
                 Set(director, "player", player.transform);
                 Set(director, "playerHealth", playerHP);
-                Set(director, "center", new Vector2(Origin.x, Origin.z));
-                Set(director, "radius", 100000f);
                 var alpha = new GameObject("Remote Alpha");
                 alpha.transform.SetParent(root.transform, false);
                 alpha.transform.position = Origin + Vector3.right * 1000f;
@@ -1520,8 +1516,6 @@ namespace Aaris.MapReview.Editor
                 camera.enabled = true;
                 Set(director, "cachedRivalCamera", camera);
                 Set(hunter, "nextCameraProbe", -1f);
-                Set(director, "center", new Vector2(arena.x, arena.z));
-                Set(director, "radius", 1080f);
                 Call(hunter, "Update");
                 Check((Transform)Get(hunter, "target") == visibleRival.transform &&
                     (bool)Get(hunter, "canSee"),

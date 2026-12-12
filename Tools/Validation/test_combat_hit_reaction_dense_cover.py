@@ -13,7 +13,7 @@ SOURCE = (Path(__file__).resolve().parents[2] /
 ON_DAMAGED = SOURCE.split("private void OnDamaged(", 1)[1].split(
     "internal bool ReservesCoverNear(", 1)[0]
 COVER = SOURCE.split("private void TrySeekTacticalCover(", 1)[1].split(
-    "internal void TakeZoneDamage(", 1)[0]
+    "private void OnDied(", 1)[0]
 
 
 def react_to_hits(times, hold_seconds=0.22):
@@ -46,7 +46,7 @@ class RivalDamageReactionTests(unittest.TestCase):
         for token in ("nextHitReaction = Time.time + 0.22f;",
                       "turnOffset += avoidanceHandedness * 65f;", "nextThink = 0f;"):
             self.assertIn(token, react)
-        call = "TrySeekTacticalCover(attacker.transform.position, Time.time);"
+        call = "TrySeekTacticalCover(damageOrigin, Time.time);"
         self.assertEqual(body.count(call), 1)
         self.assertLess(cover, body.index(call))
         self.assertNotIn("Physics.OverlapSphere", body)

@@ -155,7 +155,7 @@ namespace Aaris.MapReview
             if (useSavedIslandRelief && savedIslandRelief == null)
             {
                 // Keep only the immutable 576 KiB texture across the launcher.
-                // Zone, marker and input state still belong to the new scene.
+                // Target, marker and input state still belong to the new scene.
                 finished.hideFlags = HideFlags.DontSave;
                 savedIslandRelief = finished;
                 savedIslandBounds = WorldBounds;

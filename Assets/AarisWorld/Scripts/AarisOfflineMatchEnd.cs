@@ -34,7 +34,7 @@ namespace Aaris.MapReview
         public void FailMatchSetup()
         {
             if (pausedForDefeat) return;
-            Debug.LogWarning("Aaris BR: no valid rival spawn after all bounded passes.");
+            Debug.LogWarning("Aaris BR: incomplete rival roster after all bounded passes.");
             FinishMatch(false, "MATCH UNAVAILABLE");
         }
 

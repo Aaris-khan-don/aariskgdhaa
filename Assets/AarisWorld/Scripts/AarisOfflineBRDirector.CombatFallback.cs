@@ -25,7 +25,7 @@ namespace Aaris.MapReview
 
         private string FallbackActorLabel(GameObject actor)
         {
-            if (actor == null) return "ZONE";
+            if (actor == null) return "WORLD";
             if (player != null && (actor.transform == player || actor.transform.IsChildOf(player))) return "YOU";
             if (actor.TryGetComponent(out AarisOfflineRival rival))
                 return FallbackRivalLabels[Mathf.Clamp(rival.SpatialSlot, 0, RivalCount - 1)];
@@ -78,8 +78,8 @@ namespace Aaris.MapReview
             fallbackKillKiller = CreateFallbackKillActor(true);
             fallbackKillVictim = CreateFallbackKillActor(false);
             WarmFallbackKillText(recentKillFeed, "HS>");
-            WarmFallbackKillText(fallbackKillKiller, "RIVAL 0123456789 YOU ZONE");
-            WarmFallbackKillText(fallbackKillVictim, "RIVAL 0123456789 YOU ZONE");
+            WarmFallbackKillText(fallbackKillKiller, "RIVAL 0123456789 YOU WORLD");
+            WarmFallbackKillText(fallbackKillVictim, "RIVAL 0123456789 YOU WORLD");
             Canvas.ForceUpdateCanvases();
             recentKillFeed.text = ">";
             fallbackKillKiller.text = fallbackKillVictim.text = FallbackRivalLabels[0];

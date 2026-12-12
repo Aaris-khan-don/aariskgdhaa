@@ -195,30 +195,17 @@ class CombatEndToEndContract(unittest.TestCase):
         self.assertTrue(is_head(False, True, .90))
         self.assertFalse(is_head(False, True, .60))
 
-    def test_rival_sight_cone_and_local_radar_gate(self):
-        selection = BOTS.split("internal bool HasPlayerSightForSelection()", 1)[1].split(
+    def test_rival_sight_requires_a_forward_cone_at_every_distance(self):
+        selection = BOTS.split("internal static bool InPlayerView(", 1)[1].split(
             "private bool HasSight()", 1)[0]
-        self.assertIn("float playerRangeSqr = towardPlayer.sqrMagnitude;", selection)
-        self.assertIn("towardPlayer.y = 0f;", selection)
-        self.assertIn("Vector3.Dot(transform.forward, towardPlayer)", selection)
-        self.assertIn("facing <= 0f || facing * facing < planarSqr * 0.25f", selection)
-        self.assertLess(selection.index("facing * facing"), selection.index(
-            "return HasSightTo(playerTarget);"))
-        # 120 degree total cone outside a 12m omnidirectional radar radius.
-        def perceived(distance, angle):
-            if distance <= 12.:
-                return True
-            dot = math.cos(math.radians(angle))
-            return dot > 0 and dot * dot >= .25
-        for angle in (0, 30, 60, 120, 180):
-            self.assertTrue(perceived(8., angle))
-        self.assertTrue(perceived(30., 0))
-        self.assertTrue(perceived(30., 59))
-        self.assertFalse(perceived(30., 61))
-        self.assertFalse(perceived(30., 180))
-        # This prefilter is not combat authority: physical LOS and the
-        # director's two-attacker cap still control the actual attack.
-        self.assertIn("return HasSightTo(playerTarget);", selection)
+        self.assertIn("facing > 0f && facing * facing >= delta.sqrMagnitude * .329f", selection)
+        self.assertIn("InPlayerView(transform.forward, towardPlayer, reach, stance) && HasSightTo(playerTarget)", selection)
+        self.assertIn("PlayerStance.Prone ? .38f", selection)
+        self.assertIn("PlayerStance.Crouching ? .64f", selection)
+        for metres in (1, 5, 11, 12, 30):
+            for angle in (0, 54, 56, 90, 125, 180):
+                facing = math.cos(math.radians(angle)) * metres
+                self.assertEqual(facing > 0 and facing ** 2 >= metres ** 2 * .329, angle <= 55)
         self.assertIn("return bot == attackerOne || bot == attackerTwo;", BOTS)
 
     def test_camera_only_impact_must_not_damage_without_muzzle_contact(self):
@@ -324,7 +311,7 @@ class CombatEndToEndContract(unittest.TestCase):
                         director_update.index("if (!spawnComplete"))
         self.assertEqual((100 + 12 - 1) // 12, 9)
         self.assertIn("return bot == attackerOne || bot == attackerTwo;", BOTS)
-        self.assertIn("(target != playerTarget || owner.MayAttackPlayer(this))", BOTS)
+        self.assertIn("(target == playerTarget ? owner.MayAttackPlayer(this) : owner.AllowRivalDuel)", BOTS)
         self.assertIn("owner.FindRivalOpponent(this, out target, out targetHealth)", BOTS)
         self.assertIn("FarSimulationInterval = 0.35f;", BOTS)
         self.assertIn("FarSimulationInterval / 100f", BOTS)
@@ -339,7 +326,7 @@ class CombatEndToEndContract(unittest.TestCase):
         # Hunting range is separate from real sight and firing authority.
         self.assertIn("private const float RivalHuntRadius = 110f;", BOTS)
         self.assertIn("float nearest = RivalHuntRadius * RivalHuntRadius;", BOTS)
-        self.assertIn("(target.position - transform.position).sqrMagnitude < SightRange * SightRange && HasSight()", BOTS)
+        self.assertIn("(target.position - selfPosition).sqrMagnitude < SightRange * SightRange && HasSight()", BOTS)
         self.assertIn("IsPostMoveShotInRangeAndFacing(afterMove, transform.forward,", BOTS)
         # Far and near/visual gates use squared distances, no per-frame sqrt.
         self.assertIn("float playerDistanceSqr =", BOTS)
@@ -403,7 +390,7 @@ class CombatEndToEndContract(unittest.TestCase):
         self.assertNotIn('carriedGun.category : "SMG"', attack)
         self.assertIn("return distance > 1.7f ? owner.RivalJogSpeed : 0f;", BOTS)
         self.assertIn("&& carriedGun != null)", BOTS)
-        self.assertIn("(target != playerTarget || owner.MayAttackPlayer(this))", attack)
+        self.assertIn("(target == playerTarget ? owner.MayAttackPlayer(this) : owner.AllowRivalDuel)", attack)
         self.assertLess(2.25, 38.0)
         self.assertLess(1.7, 2.25)
 
@@ -440,11 +427,11 @@ class CombatEndToEndContract(unittest.TestCase):
 
     def test_wounded_bot_does_not_confuse_nearby_box_with_cover(self):
         reaction = BOTS.split("private void OnDamaged(", 1)[1].split(
-            "internal void TakeZoneDamage", 1)[0]
+            "private void OnDied", 1)[0]
         # The shooter pose is captured once before inspecting many cover
         # candidates; the candidate direction still points away from that
         # exact shooter position and the PhysX cover-ray remains required.
-        self.assertIn("TrySeekTacticalCover(attacker.transform.position, Time.time);", reaction)
+        self.assertIn("TrySeekTacticalCover(damageOrigin, Time.time);", reaction)
         self.assertEqual(reaction.count("attacker.transform.position"), 1)
         for part in ("Vector3 coverAxis = bounds.center - attackerPosition;",
                      "Vector3 candidate = bounds.center + coverAxis.normalized *",
