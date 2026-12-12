@@ -992,8 +992,13 @@ namespace Aaris.MapReview
                 // A lost/saturated or outdated floor sample cannot preserve
                 // world-space plants. The next valid plane must admit fresh
                 // goals instead of pulling the ankles toward an old ledge.
-                rivalLeftPlantLocked = rivalRightPlantLocked = false;
+                rivalSupportValid = rivalLeftPlantLocked = rivalRightPlantLocked = false;
                 rivalSlowSupportDrop = 0f;
+                // The capsule is grounded even if this frame's shared foot
+                // probe budget is spent. Match the proxy's sole offset until
+                // a fresh plane is available, without reusing stale IK goals.
+                rivalGroundVisualOffset = capsule.skinWidth;
+                visualRoot.transform.position -= Vector3.up * rivalGroundVisualOffset;
                 return;
             }
             // CharacterController skinWidth leaves the actor origin above its

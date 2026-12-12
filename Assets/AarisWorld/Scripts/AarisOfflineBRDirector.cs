@@ -4405,7 +4405,8 @@ namespace Aaris.MapReview
             // The independent simulationDue gate below still owns all AI.
             bool presentationRetryDue = cameraRelevant &&
                 now >= nextVisualCheck && now >= staggeredVisualDelay &&
-                (!HasVisibleBody || capsule == null || !capsule.enabled);
+                (!HasVisibleBody || capsule == null || !capsule.enabled ||
+                 (!withinDetailedDistance && farVisualRoot == null));
             if (farSimulation && !frameMotion && now < nextFarSimulation && !justEnteredCamera &&
                 !crossedDetailedBand && !presentationRetryDue) return;
             // Near the player use the actual shared floor pickup record.
@@ -4512,28 +4513,13 @@ namespace Aaris.MapReview
                         }
                     }
                 }
-                if (visualRoot != null)
-                {
-                    // Near threats remain fully detailed; unseen 55-155m
-                    // rivals have no mesh, shadow pass or active animation graph.
-                    // Camera entry forces an immediate visual check above.
-                    bool visible = withinDetailedDistance &&
-                        (playerDistanceSqr < 55f * 55f || cameraRelevant);
-                    if (visualRoot.activeSelf != visible)
-                    {
-                        if (!visible && hitReceiver != null) hitReceiver.ClearHeadPose();
-                        visualRoot.SetActive(visible);
-                        if (!visible && hasAnimations && graph.IsValid()) graph.Stop();
-                    }
-                    if (visible) SetDetailedRenderVisibility(cameraRelevant);
-                }
-                // The real rig is never replaced inside its current 155 m
-                // quality band. Beyond it, a single shared unskinned mesh
-                // remains visible within the longest 480 m 4x rifle range.
-                // Keep this check on the existing 0.55 s staggered visual tick.
+                // Request the replacement before retiring the current renderer.
+                // On Android the shared build budget can defer the first proxy.
+                bool visible = withinDetailedDistance &&
+                    (playerDistanceSqr < 55f * 55f || cameraRelevant);
                 bool farBand = cameraRelevant &&
                     playerDistanceSqr < FarVisualDistance * FarVisualDistance &&
-                    (visualRoot == null || !visualRoot.activeSelf);
+                    (visualRoot == null || !visible);
                 if (farBand && farVisualRoot == null)
                 {
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -4552,18 +4538,7 @@ namespace Aaris.MapReview
                     BuildDistantVisual();
 #endif
                 }
-                if (farVisualRoot != null && farVisualRoot.activeSelf != farBand)
-                {
-                    if (hitReceiver != null) hitReceiver.ClearHeadPose();
-                    farVisualRoot.SetActive(farBand);
-                }
-                // First construction is already active; centrally sleeping
-                // far actors cannot rely on a later MonoBehaviour.LateUpdate.
-                if (farBand) PublishRivalFarHeadQuery();
-                // Retry a denied optional model on the next camera probe;
-                // no additional AI, physics sight or loot tick is admitted.
-                if (cameraRelevant && !HasVisibleBody)
-                    nextVisualCheck = now + 0.12f;
+                ApplyRivalVisualBand(visible, farBand, cameraRelevant, now);
                 RetireHiddenRig(now, playerDistanceSqr);
             }
             // Simulation LOD must be independent of camera visibility.
@@ -4951,6 +4926,38 @@ namespace Aaris.MapReview
                             gameObject);
                 }
             }
+        }
+
+        private void ApplyRivalVisualBand(bool visible, bool farBand, bool cameraRelevant, float now)
+        {
+            if (farBand && farVisualRoot == null)
+            {
+                // Keep only an already visible rig during a deferred handoff.
+                // Never awaken an off-screen rig to cover a missing proxy.
+                if (visualRoot != null && visualRoot.activeSelf && !detailedRenderingSuppressed)
+                    visible = true;
+                farBand = false;
+                nextVisualCheck = now + 0.12f;
+            }
+            if (visualRoot != null)
+            {
+                if (visualRoot.activeSelf != visible)
+                {
+                    if (!visible && hitReceiver != null) hitReceiver.ClearHeadPose();
+                    visualRoot.SetActive(visible);
+                    if (!visible && hasAnimations && graph.IsValid()) graph.Stop();
+                }
+                if (visible) SetDetailedRenderVisibility(cameraRelevant);
+            }
+            if (farVisualRoot != null && farVisualRoot.activeSelf != farBand)
+            {
+                if (hitReceiver != null) hitReceiver.ClearHeadPose();
+                farVisualRoot.SetActive(farBand);
+            }
+            // Sleeping actors cannot rely on a subsequent LateUpdate.
+            if (farBand) PublishRivalFarHeadQuery();
+            if (cameraRelevant && !HasVisibleBody)
+                nextVisualCheck = now + 0.12f;
         }
 
         private void OnControllerColliderHit(ControllerColliderHit hit) =>

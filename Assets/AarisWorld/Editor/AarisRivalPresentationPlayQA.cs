@@ -345,10 +345,11 @@ namespace Aaris.MapReview.Editor
                     CapturePose("side-held", new Vector3(3.4f, 1.05f, .1f), .95f);
                     CapturePose("close-held", new Vector3(1.45f, 1.48f, 2.05f), 1.18f);
                     if (ExpectUpgrade)
-                {
-                    VerifyVisibleHeadRay("standing-front", actor.transform.forward);
-                    VerifyVisibleHeadRay("standing-side", actor.transform.right);
-                }
+                    {
+                        VerifyDeferredFootProbe();
+                        VerifyVisibleHeadRay("standing-front", actor.transform.forward);
+                        VerifyVisibleHeadRay("standing-side", actor.transform.right);
+                    }
                     Set(bot, "roamPoint", actor.transform.position + Vector3.forward * 60f);
                     Set(bot, "roamPauseUntil", 0f);
                     Set(bot, "roamPace", 4.2f);
@@ -1806,6 +1807,24 @@ namespace Aaris.MapReview.Editor
             bool detailedActive = model.activeSelf, cameraRelevant = Get<bool>(bot, "lastCameraRelevant");
             GameObject existingFar = Get<GameObject>(bot, "farVisualRoot");
             bool farActive = existingFar != null && existingFar.activeSelf;
+            // Exercise a denied proxy request before the normal successful
+            // handoff. The real renderer, graph and actor remain in the scene.
+            float savedCheck = Get<float>(bot, "nextVisualCheck");
+            try
+            {
+                Require(detailedActive && !farActive, "DEFERRED_HANDOFF_REQUIRES_VISIBLE_RIG");
+                Set(bot, "farVisualRoot", null);
+                Call(bot, "ApplyRivalVisualBand", false, true, true, Time.time);
+                Require(model.activeInHierarchy && !Get<bool>(bot, "detailedRenderingSuppressed") &&
+                    Get<PlayableGraph>(bot, "graph").IsPlaying() && head.enabled &&
+                    Mathf.Abs(Get<float>(bot, "nextVisualCheck") - Time.time - .12f) < .001f,
+                    "DEFERRED_PROXY_MUST_KEEP_RIG_VISIBLE_AND_RETRY");
+            }
+            finally
+            {
+                Set(bot, "farVisualRoot", existingFar);
+                Set(bot, "nextVisualCheck", savedCheck);
+            }
             Call(bot, "BuildDistantVisual");
             GameObject far = Get<GameObject>(bot, "farVisualRoot");
             PlayableGraph currentGraph = Get<PlayableGraph>(bot, "graph");
@@ -1813,9 +1832,10 @@ namespace Aaris.MapReview.Editor
             Vector3 old = head.bounds.center;
             try
             {
-                Call(actor.GetComponent<AarisRivalHitReceiver>(), "ClearHeadPose");
-                currentGraph.Stop();
-                model.SetActive(false); far.SetActive(true); Set(bot, "lastCameraRelevant", true);
+                Set(bot, "lastCameraRelevant", true);
+                Call(bot, "ApplyRivalVisualBand", false, true, true, Time.time);
+                Require(!model.activeSelf && far.activeInHierarchy && !currentGraph.IsPlaying(),
+                    "READY_PROXY_MUST_REPLACE_THE_RIG_IN_ONE_TICK");
                 Require((bool)Call(bot, "PublishRivalFarHeadQuery"), "VISIBLE_FAR_LOD_MUST_PUBLISH_AUTHORED_HEAD");
                 MeshRenderer proxy = far.GetComponent<MeshRenderer>();
                 Mesh geometry = far.GetComponent<MeshFilter>().sharedMesh;
@@ -2190,6 +2210,43 @@ namespace Aaris.MapReview.Editor
                 pose.actualHeadCrown = matrix.MultiplyPoint3x4(crown);
             }
             finally { Object.DestroyImmediate(baked); }
+        }
+
+        private static void VerifyDeferredFootProbe()
+        {
+            var controller = actor.GetComponent<CharacterController>();
+            Require(controller.isGrounded, "SOLE_OFFSET_REQUIRES_GROUNDED_CAPSULE");
+            Transform rig = Get<GameObject>(bot, "visualRoot").transform;
+            Vector3 completed = rig.localPosition;
+            float probe = Get<float>(bot, "rivalNextFootProbe");
+            float offset = Get<float>(bot, "rivalGroundVisualOffset");
+            float drop = Get<float>(bot, "rivalSlowSupportDrop");
+            bool valid = Get<bool>(bot, "rivalSupportValid");
+            bool left = Get<bool>(bot, "rivalLeftPlantLocked");
+            bool right = Get<bool>(bot, "rivalRightPlantLocked");
+            try
+            {
+                // As in LateUpdate, start from the fitted rest transform.
+                // A missing support sample may not lift the body by skinWidth.
+                rig.localPosition = Get<Vector3>(bot, "rivalVisualRestPosition");
+                Vector3 before = rig.position;
+                Set(bot, "rivalNextFootProbe", Time.time + 1f);
+                Set(bot, "rivalSupportValid", false);
+                Call(bot, "UpdateRivalFootContacts");
+                Require(Vector3.Distance(rig.position, before - Vector3.up * controller.skinWidth) < .001f &&
+                    !Get<bool>(bot, "rivalLeftPlantLocked") && !Get<bool>(bot, "rivalRightPlantLocked"),
+                    "DEFERRED_FOOT_PROBE_MUST_RETAIN_SOLE_OFFSET_WITHOUT_STALE_PLANTS");
+            }
+            finally
+            {
+                rig.localPosition = completed;
+                Set(bot, "rivalNextFootProbe", probe);
+                Set(bot, "rivalGroundVisualOffset", offset);
+                Set(bot, "rivalSlowSupportDrop", drop);
+                Set(bot, "rivalSupportValid", valid);
+                Set(bot, "rivalLeftPlantLocked", left);
+                Set(bot, "rivalRightPlantLocked", right);
+            }
         }
 
         private static void CheckLegLengths()
