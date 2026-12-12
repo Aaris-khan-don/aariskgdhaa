@@ -35,7 +35,11 @@ namespace Aaris.MapReview
             "AarisCharacters/Primary/ALS/als_crouch_idle";
         private const string AlsCrouchForwardPath =
             "AarisCharacters/Primary/ALS/als_crouch_forward";
-        private const float TargetHeightMetres = 1.78f;
+        internal const float TargetHeightMetres = 1.78f;
+        // On TacticalSoldier the dressed boot and crown extend a combined
+        // 21 cm beyond the standing ankle-to-head bone span. The generic
+        // 14 cm allowance makes this specific outfit about 1.86 m tall.
+        private const float TacticalEndAllowance = .21f;
 #if UNITY_ANDROID && !UNITY_EDITOR
         // One imported FBX clip group per frame, never all 14 on the same
         // rig-integration frame. Preserve every original AnimationClip.
@@ -618,7 +622,7 @@ namespace Aaris.MapReview
             helper.gameObject.SetActive(false);
         }
 
-        private bool TryFitHumanoidBonesToController()
+        private bool TryFitHumanoidBonesToController(float endAllowance = .14f)
         {
             // Some valid skinned GLB/FBX rigs carry extreme bind-space vertex
             // coordinates even though their Humanoid skeleton is normal metric
@@ -641,7 +645,7 @@ namespace Aaris.MapReview
                 boneSpan < 0.80f || boneSpan > 2.50f)
                 return false;
 
-            float targetBoneSpan = TargetHeightMetres - 0.14f;
+            float targetBoneSpan = TargetHeightMetres - endAllowance;
             float scale = Mathf.Clamp(targetBoneSpan / boneSpan, 0.50f, 2.00f);
             visual.transform.localScale *= scale;
 
@@ -663,7 +667,7 @@ namespace Aaris.MapReview
             // source even after its root helper is hidden (one skin still spans
             // roughly 113 bind-space units). A valid Human skeleton is the
             // authoritative metric source for this known primary asset.
-            if (resourcePath == PrimaryModel && TryFitHumanoidBonesToController())
+            if (resourcePath == PrimaryModel && TryFitHumanoidBonesToController(TacticalEndAllowance))
                 return true;
 
             var renderers = visual.GetComponentsInChildren<Renderer>(true);

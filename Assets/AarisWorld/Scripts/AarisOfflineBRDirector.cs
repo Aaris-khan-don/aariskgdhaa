@@ -3975,7 +3975,7 @@ namespace Aaris.MapReview
                 }
                 if (found && bounds.size.y > .01f && bounds.size.y < 1000f)
                 {
-                    float scale = Mathf.Clamp(1.74f / bounds.size.y, .02f, 25f);
+                    float scale = Mathf.Clamp(RivalBodyHeight / bounds.size.y, .02f, 25f);
                     visual.transform.localScale *= scale;
                     float low = float.PositiveInfinity;
                     foreach (var render in detailedRenderers)
@@ -4102,52 +4102,71 @@ namespace Aaris.MapReview
 #endif
         }
 
-        // Built only once per domain. Seven small cuboids yield one shared
-        // humanoid silhouette mesh: no skinning, Animator, extra physics,
-        // texture import, material clones or per-frame managed allocations.
-        private static void AppendFarBox(List<Vector3> vertices, List<int> indices,
-            Vector3 center, Vector3 half)
-        {
-            int start = vertices.Count;
-            vertices.Add(center + new Vector3(-half.x, -half.y, -half.z));
-            vertices.Add(center + new Vector3( half.x, -half.y, -half.z));
-            vertices.Add(center + new Vector3( half.x,  half.y, -half.z));
-            vertices.Add(center + new Vector3(-half.x,  half.y, -half.z));
-            vertices.Add(center + new Vector3(-half.x, -half.y,  half.z));
-            vertices.Add(center + new Vector3( half.x, -half.y,  half.z));
-            vertices.Add(center + new Vector3( half.x,  half.y,  half.z));
-            vertices.Add(center + new Vector3(-half.x,  half.y,  half.z));
-            // All six faces wound outward. No collider is added to the LOD.
-            int[] cube = {
-                4,5,6, 4,6,7, 1,0,3, 1,3,2,
-                0,4,7, 0,7,3, 5,1,2, 5,2,6,
-                3,7,6, 3,6,2, 0,1,5, 0,5,4
-            };
-            for (int i = 0; i < cube.Length; i++)
-                indices.Add(start + cube[i]);
-        }
-
+        // Built only once per domain and shared across all roster slots.
+        // Elliptical sections are in actor metres, from the sole up. A small
+        // stagger keeps the boot gap readable in both front and side views.
+        internal const float RivalBodyHeight = AarisCharacterVisual.TargetHeightMetres;
         private static Mesh DistantRivalMesh()
         {
             if (sharedFarVisualMesh != null) return sharedFarVisualMesh;
-            var vertices = new List<Vector3>(56);
-            var indices = new List<int>(252);
-            AppendFarBox(vertices, indices, new Vector3(0f, 1.13f, 0f),
-                new Vector3(.27f, .38f, .16f)); // chest
-            AppendFarBox(vertices, indices, new Vector3(0f, 1.65f, 0f),
-                new Vector3(.155f, .17f, .15f)); // head
-            AppendFarBox(vertices, indices, new Vector3(0f, 1.81f, 0f),
-                new Vector3(.20f, .075f, .18f)); // helmet
-            AppendFarBox(vertices, indices, new Vector3(-.375f, 1.13f, 0f),
-                new Vector3(.105f, .34f, .13f)); // left arm
-            AppendFarBox(vertices, indices, new Vector3(.375f, 1.13f, 0f),
-                new Vector3(.105f, .34f, .13f)); // right arm
-            AppendFarBox(vertices, indices, new Vector3(-.145f, .40f, 0f),
-                new Vector3(.12f, .40f, .13f)); // left leg
-            AppendFarBox(vertices, indices, new Vector3(.145f, .40f, 0f),
-                new Vector3(.12f, .40f, .13f)); // right leg
-            var mesh = new Mesh { name = "Aaris shared 4x distant rival LOD" };
+            var vertices = new List<Vector3>(150);
+            var indices = new List<int>(828);
+            var colors = new List<Color32>(150);
+            var cloth = new Color32(105, 143, 201, 255);
+            var gear = new Color32(78, 90, 101, 255);
+            var leather = new Color32(58, 63, 66, 255);
+            var skin = new Color32(243, 181, 148, 255);
+            var cap = new Color32(142, 161, 88, 255);
+
+            void Ring(float x, float y, float z, float width, float depth, Color32 tint,
+                bool first = false, bool last = false)
+            {
+                const int sides = 6;
+                int start = vertices.Count;
+                for (int i = 0; i < sides; ++i)
+                {
+                    float theta = i * (2f * Mathf.PI / sides);
+                    vertices.Add(new Vector3(x + width * Mathf.Cos(theta), y, z + depth * Mathf.Sin(theta)));
+                    colors.Add(tint);
+                    if (first) continue;
+                    int a = start + i, b = start + (i + 1) % sides;
+                    indices.Add(a - sides); indices.Add(a); indices.Add(b - sides);
+                    indices.Add(b - sides); indices.Add(a); indices.Add(b);
+                }
+                if (!first && !last) return;
+                for (int i = 1; i < sides - 1; ++i)
+                {
+                    indices.Add(start);
+                    indices.Add(start + (first ? i : i + 1));
+                    indices.Add(start + (first ? i + 1 : i));
+                }
+            }
+
+            Ring(0, .85f, 0, .175f, .14f, cloth, first: true);
+            Ring(0, 1.02f, 0, .20f, .16f, leather);
+            Ring(0, 1.32f, 0, .235f, .18f, gear);
+            Ring(0, 1.45f, -.02f, .21f, .14f, cloth);
+            Ring(0, 1.54f, -.025f, .076f, .085f, cloth, last: true);
+            Ring(0, 1.51f, -.015f, .066f, .09f, skin, first: true);
+            Ring(0, 1.61f, -.025f, .103f, .14f, skin);
+            Ring(0, 1.705f, -.03f, .115f, .15f, cap);
+            Ring(0, RivalBodyHeight, -.035f, .077f, .105f, cap, last: true);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float step = -.095f * side;
+                Ring(side * .18f, 0, step + .045f, .075f, .166f, leather, first: true);
+                Ring(side * .18f, .15f, step, .073f, .098f, leather);
+                Ring(side * .15f, .45f, step * .6f + .045f, .085f, .108f, cloth);
+                Ring(side * .10f, .93f, 0, .112f, .137f, cloth, last: true);
+                // Hands held in front, bent elbows clear of the waist.
+                Ring(side * .092f, 1.135f, .225f, .064f, .095f, leather, first: true);
+                Ring(side * .248f, 1.18f, .042f, .071f, .112f, cloth);
+                Ring(side * .212f, 1.402f, -.025f, .079f, .096f, cloth);
+                Ring(side * .18f, 1.46f, -.025f, .047f, .07f, cloth, last: true);
+            }
+            var mesh = new Mesh { name = "Aaris shared distant humanoid" };
             mesh.SetVertices(vertices);
+            mesh.SetColors(colors);
             mesh.SetTriangles(indices, 0);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
@@ -4192,6 +4211,8 @@ namespace Aaris.MapReview
             distant.layer = hitReceiver != null && hitReceiver.IsActive
                 ? hitReceiver.QueryCollider.gameObject.layer : gameObject.layer;
             distant.transform.SetParent(transform, false);
+            // The capsule's origin hovers by its skin width above the floor.
+            distant.transform.localPosition = Vector3.down * (capsule != null ? capsule.skinWidth : .05f);
             distant.GetComponent<MeshFilter>().sharedMesh = DistantRivalMesh();
             var renderer = distant.GetComponent<MeshRenderer>();
             renderer.sharedMaterial = material;
@@ -4202,16 +4223,13 @@ namespace Aaris.MapReview
 
         private void BuildFallbackSilhouette()
         {
-            // This is a visible last resort, not a replacement for the
-            // bundled realistic models. It adds no secondary physics collider.
-            var fallback = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            fallback.name = "Rival fallback silhouette";
-            visualRoot = fallback;
-            fallback.transform.SetParent(transform, false);
-            fallback.transform.localPosition = Vector3.up * .90f;
-            fallback.transform.localScale = new Vector3(.62f, .9f, .62f);
-            Collider collider = fallback.GetComponent<Collider>();
-            if (collider != null) { collider.enabled = false; Destroy(collider); }
+            // A missing import must retain the humanoid silhouette and
+            // renderer budget. Reuse an already admitted proxy if present.
+            BuildDistantVisual();
+            if (farVisualRoot == null) { visualBuilt = false; return; }
+            visualRoot = farVisualRoot;
+            farVisualRoot = null;
+            visualRoot.SetActive(true);
             CacheDetailedRenderers();
         }
 

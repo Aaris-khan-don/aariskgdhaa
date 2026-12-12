@@ -77,6 +77,7 @@ namespace Aaris.MapReview.Editor
             public Vector3 leftGripPosition, rightGripPosition;
             public Vector3 preStanceLeftFoot, preStanceRightFoot;
             public float humanScale, skinHeight, skinLowestY;
+            public float rendererHeight, leftLegRatio, rightLegRatio;
             public float skinBoundsHeight, skinBoundsLowestY;
             public Vector3 lowestSkinVertex, lowestSkinVertexPixel;
             public Vector3 leftSupportPixel, rightSupportPixel;
@@ -126,6 +127,7 @@ namespace Aaris.MapReview.Editor
             public float maximumPlantedFootDrift;
             public float maximumLockedPlantOverreach, maximumLockedPlantResidual;
             public int completedProductionPoseFrames, fullCyclePhaseBins;
+            public float leftLegMetres, rightLegMetres;
             public float completedRunCycles, maximumTurnRate, reversalTravel, strafeTravel;
             public float stoppedStrideDrift, crouchedHeadHeight, crouchedCapsuleHeight, crouchedQueryHeight, crouchedNativeQueryError;
             public float maximumCrouchQuerySizeError, minimumHeldCrouchHeadHeight = 999f, maximumHeldCrouchHeadHeight = -999f;
@@ -265,8 +267,13 @@ namespace Aaris.MapReview.Editor
             SessionState.SetBool(Key, true); SessionState.SetBool(Key + "Finish", false);
             SessionState.SetInt(Key + "Exit", 1);
             SessionState.SetFloat(Key + "Deadline", (float)EditorApplication.timeSinceStartup + 900f);
-            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            EditorApplication.isPlaying = true;
+            // Allow the Editor's pending startup/search callbacks to finish
+            // before triggering the Play Mode domain reload in batch mode.
+            EditorApplication.delayCall += () => EditorApplication.delayCall += () =>
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                EditorApplication.isPlaying = true;
+            };
         }
         private static FieldInfo Field(object value, string name) => value.GetType().GetField(name, Hidden) ?? throw new MissingFieldException(value.GetType().Name, name);
         private static void Set(object value, string name, object data) => Field(value, name).SetValue(value, data);
@@ -318,6 +325,10 @@ namespace Aaris.MapReview.Editor
                 {
                     Require(Get<int>(bot, "rivalPoseAppliedFrame") == Time.frameCount,
                         "POSE_SAMPLE_MUST_FOLLOW_THIS_FRAMES_PRODUCTION_LATEUPDATE");
+                    // A flexed knee reduces the standing projection of the leg.
+                    // The lengths of the two segments must stay constant even
+                    // during a turn, crouch, suspension or LOD re-entry.
+                    CheckLegLengths();
                     report.completedProductionPoseFrames++;
                 }
                 // Keep the actual production actor camera-visible while its real
@@ -480,14 +491,26 @@ namespace Aaris.MapReview.Editor
                     Vector3.Dot(actor.transform.forward, desired.normalized) > .94f;
                 Require(report.smoothReversal, "REAL_REVERSAL_MUST_TURN_SMOOTHLY_AND_TRAVEL");
                 player.transform.position = actor.transform.position + actor.transform.forward * 40f;
-                Set(bot, "target", player.transform); Set(bot, "targetHealth", player.GetComponent<AarisOfflineHealth>());
-                Set(bot, "targetCapsule", player.GetComponent<CharacterController>());
-                Set(bot, "cachedTargetCapsuleOwner", player.transform);
-                Set(bot, "canSee", true); Set(bot, "holdingEngagementRange", true);
                 Set(bot, "nextAimHoldAt", float.MaxValue); Set(bot, "aimHoldUntil", 0f);
                 Set(bot, "nextAttack", float.MaxValue);
                 Set(bot, "roamPauseUntil", float.MaxValue);
                 Physics.SyncTransforms();
+                // The director is disabled in this isolated scene. Drive its
+                // normal budgeted selection until the visible player is acquired.
+                // Injecting target/canSee cannot satisfy per-frame revalidation.
+                motionBegan = Time.time; phase = 16; return;
+            }
+            if (phase == 16)
+            {
+                Require(elapsed < 3f, "NATIVE_PLAYER_SELECTION_TIMEOUT");
+                if (!(bool)Call(director, "MayAttackPlayer", bot)) return;
+                if (!Get<bool>(bot, "canSee"))
+                {
+                    Set(bot, "nextThink", Time.time);
+                    return;
+                }
+                Require(Get<Transform>(bot, "target") == player.transform, "REAL_PLAYER_SELECTION_REQUIRED");
+                Set(bot, "nextThink", float.MaxValue);
                 motionOrigin = actor.transform.position; lastMotionPosition = motionOrigin;
                 previousSlowSupportDrop = Get<float>(bot, "rivalSlowSupportDrop");
                 leftWasPlanted = rightWasPlanted = false;
@@ -618,6 +641,9 @@ namespace Aaris.MapReview.Editor
                 VerifyVisibleHeadRay("crouched-side", actor.transform.right);
                 lowCeiling.transform.position = actor.transform.position + Vector3.up * 1.58f;
                 lowCeiling.SetActive(true); Physics.SyncTransforms();
+                // End the investigation too. A moving capsule gives an off-axis
+                // ray against the fixed-step CCT during the standstill check.
+                Set(bot, "investigateUntil", 0f);
                 Set(bot, "canSee", false); Set(bot, "target", null); Set(bot, "targetHealth", null);
                 Set(bot, "rivalCrouchUntil", 0f); Set(bot, "aimHoldUntil", 0f);
                 Set(bot, "nextAimHoldAt", float.MaxValue);
@@ -636,6 +662,7 @@ namespace Aaris.MapReview.Editor
             if (phase == 10)
             {
                 if (elapsed < .8f) return;
+                Require(Get<float>(bot, "rivalActualSpeed") < .05f, "NATIVE_RESTORED_STANCE_MUST_BE_STATIONARY");
                 VerifyRestoredStandingQueries();
                 VerifyHeadQueryControls();
                 BeginDetailedReentryCheck();
@@ -1790,6 +1817,18 @@ namespace Aaris.MapReview.Editor
                 currentGraph.Stop();
                 model.SetActive(false); far.SetActive(true); Set(bot, "lastCameraRelevant", true);
                 Require((bool)Call(bot, "PublishRivalFarHeadQuery"), "VISIBLE_FAR_LOD_MUST_PUBLISH_AUTHORED_HEAD");
+                MeshRenderer proxy = far.GetComponent<MeshRenderer>();
+                Mesh geometry = far.GetComponent<MeshFilter>().sharedMesh;
+                Require(geometry != null && Mathf.Abs(geometry.bounds.min.y) < .001f &&
+                    geometry.vertexCount <= 160 && geometry.GetIndexCount(0) <= 900 &&
+                    geometry.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color) &&
+                    proxy != null && proxy.sharedMaterial != null && proxy.sharedMaterial.enableInstancing,
+                    "FAR_SOLE_OR_INSTANCED_GEOMETRY_BUDGET");
+                Require(proxy != null && proxy.enabled && !proxy.forceRenderingOff &&
+                    Mathf.Abs(proxy.bounds.size.y - 1.78f) < .005f &&
+                    proxy.bounds.size.x < .80f && proxy.bounds.size.z < .80f &&
+                    geometry.subMeshCount == 1,
+                    "FAR_HUMAN_HEIGHT_WIDTH_AND_SINGLE_SUBMESH_REQUIRED");
                 Vector3 expected = far.transform.TransformPoint(new Vector3(0f, 1.65f, 0f));
                 report.farHeadRadius = head.radius;
                 report.headFarPoseFresh = head.enabled && Mathf.Abs(head.radius - .15f) < .0001f &&
@@ -1923,7 +1962,17 @@ namespace Aaris.MapReview.Editor
                     report.poseFailures.Add(name + ": TWO_HAND_GRIP_MISALIGNED");
                 if (name == "front-held" || name == "side-held" || name == "three-quarter-held")
                 {
-                    if (!(pose.skinHeight > 1.65f && pose.skinHeight < 1.92f))
+                    pose.leftLegRatio = MeasureLeg(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg,
+                        HumanBodyBones.LeftFoot, pose.skinHeight);
+                    pose.rightLegRatio = MeasureLeg(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg,
+                        HumanBodyBones.RightFoot, pose.skinHeight);
+                    foreach (SkinnedMeshRenderer skin in model.GetComponentsInChildren<SkinnedMeshRenderer>())
+                    {
+                        if (!skin.enabled || skin.forceRenderingOff) continue;
+                        pose.rendererHeight = Mathf.Max(pose.rendererHeight, skin.bounds.size.y);
+                        Require(Mathf.Abs(skin.bounds.size.y - 1.78f) <= .08f, "STANDING_SKIN_WORLD_BOUNDS");
+                    }
+                    if (!(Mathf.Abs(pose.skinHeight - 1.78f) <= .025f))
                         report.poseFailures.Add(name + ": ACTUAL_IDLE_SKIN_HEIGHT_NOT_HUMAN_SCALE");
                     if (!(Mathf.Min(pose.leftFoot.y, pose.rightFoot.y) - origin.y < .19f))
                         report.poseFailures.Add(name + ": IDLE_BOOTS_FLOATING");
@@ -2141,6 +2190,40 @@ namespace Aaris.MapReview.Editor
                 pose.actualHeadCrown = matrix.MultiplyPoint3x4(crown);
             }
             finally { Object.DestroyImmediate(baked); }
+        }
+
+        private static void CheckLegLengths()
+        {
+            float left = MeasureLeg(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg,
+                HumanBodyBones.LeftFoot, 1.78f);
+            float right = MeasureLeg(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg,
+                HumanBodyBones.RightFoot, 1.78f);
+            if (report.completedProductionPoseFrames == 0)
+            {
+                report.leftLegMetres = left * 1.78f;
+                report.rightLegMetres = right * 1.78f;
+            }
+            Require(Mathf.Abs(left * 1.78f - report.leftLegMetres) < .002f &&
+                Mathf.Abs(right * 1.78f - report.rightLegMetres) < .002f, "LEG_LENGTH_CHANGED_IN_MOTION");
+        }
+
+        private static float MeasureLeg(HumanBodyBones thigh, HumanBodyBones shin, HumanBodyBones foot, float height)
+        {
+            Transform a = animator.GetBoneTransform(thigh), b = animator.GetBoneTransform(shin);
+            Transform c = animator.GetBoneTransform(foot);
+            Require(a != null && b != null && c != null, "LEG_CHAIN_REQUIRED");
+            for (Transform node = c; node != null; node = node.parent)
+            {
+                Vector3 scale = node.localScale;
+                if (!(scale.x > 0f && Mathf.Abs(scale.x - scale.y) < .001f && Mathf.Abs(scale.x - scale.z) < .001f))
+                    throw new InvalidOperationException("NON_UNIFORM_LEG_ANCESTOR_" + node.name);
+                if ((node == a || node == b || node == c) && (scale - Vector3.one).sqrMagnitude >= .000001f)
+                    throw new InvalidOperationException("NON_UNIT_LEG_SCALE_" + node.name);
+                if (node == actor.transform) break;
+            }
+            float ratio = (Vector3.Distance(a.position, b.position) + Vector3.Distance(b.position, c.position)) / height;
+            Require(ratio >= .45f && ratio <= .52f, "LEG_TO_HEIGHT_RATIO_OUTSIDE_HUMAN_RANGE");
+            return ratio;
         }
 
         private static void MeasureSkin(GameObject model, Pose pose)

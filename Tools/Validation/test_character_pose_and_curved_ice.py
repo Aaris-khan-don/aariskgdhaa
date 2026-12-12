@@ -911,20 +911,22 @@ assert 'visual.transform.localScale *= scale;' in visual
 # A valid Human rig with pathological bind-space render bounds must be able
 # to fit from its measured Head/Foot skeleton, without accepting arbitrary
 # malformed renderer data.
-assert 'private bool TryFitHumanoidBonesToController()' in visual
+assert 'private bool TryFitHumanoidBonesToController(float endAllowance = .14f)' in visual
 assert '!animator.avatar.isValid || !animator.avatar.isHuman' in visual
 assert 'animator.GetBoneTransform(HumanBodyBones.Head)' in visual
 assert 'animator.GetBoneTransform(HumanBodyBones.LeftFoot)' in visual
 assert 'animator.GetBoneTransform(HumanBodyBones.RightFoot)' in visual
 assert 'boneSpan < 0.80f || boneSpan > 2.50f' in visual
-assert 'float targetBoneSpan = TargetHeightMetres - 0.14f;' in visual
+assert 'float targetBoneSpan = TargetHeightMetres - endAllowance;' in visual
+assert 'const float TacticalEndAllowance = .21f;' in visual
+assert 'const float TargetHeightMetres = 1.78f;' in visual
 assert 'Mathf.Clamp(targetBoneSpan / boneSpan, 0.50f, 2.00f)' in visual
 assert 'DisablePrimaryImportHelpers(resourcePath);' in visual
 assert 'visual.transform.Find("Icosphere")' in visual
 assert 'helperRenderer.enabled = false;' in visual
 assert 'helper.gameObject.SetActive(false);' in visual
 assert 'FitVisualToController(resourcePath)' in visual
-assert 'if (resourcePath == PrimaryModel && TryFitHumanoidBonesToController())' in visual
+assert 'if (resourcePath == PrimaryModel && TryFitHumanoidBonesToController(TacticalEndAllowance))' in visual
 assert 'Vector3 footAnchor = (leftFoot.position + rightFoot.position) * 0.5f;' in visual
 assert 'footAnchor.y = Mathf.Min(leftFoot.position.y, rightFoot.position.y);' in visual
 assert 'Vector3 targetFootAnchor = transform.position +' in visual

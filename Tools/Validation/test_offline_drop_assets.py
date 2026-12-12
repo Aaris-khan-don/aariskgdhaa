@@ -119,7 +119,13 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         stride = presentation.split("private void TickRivalLocomotion(Vector3 actualTravel, float dt)", 1)[1].split(
             "private void LateUpdate()", 1)[0]
         self.assertIn("actualTravel.y = 0f;", stride)
-        self.assertIn("actualTravel.magnitude / rivalStrideMetres", stride)
+        self.assertIn("float distance = actualTravel.magnitude;", stride)
+        self.assertIn("rivalBackpedalling ? -distance : distance", stride)
+        self.assertIn("Mathf.Lerp(1.25f, rivalStrideMetres", stride)
+        self.assertIn("rivalTravelPhase = Mathf.Repeat(", stride)
+        self.assertIn("/ stride, 1f)", stride)
+        self.assertIn("forward < -.65f * rivalActualSpeed", stride)
+        self.assertIn("forward > -.42f * rivalActualSpeed", stride)
         self.assertIn("runPlayable.SetTime(rivalTravelPhase * rivalRunSeconds);", stride)
         self.assertNotIn("Mathf.Abs(moveSpeed) / 2.9f", rival)
 
