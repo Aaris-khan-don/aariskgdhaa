@@ -1628,10 +1628,13 @@ namespace Aaris.MapReview
                     if (unloaded >= MaximumUnloadsPerRefresh) continue;
 #if UNITY_ANDROID && !UNITY_EDITOR
                     if (budgetAndroidLootStreaming)
+                    {
                         farPickups[farCount++] = pickup;
-                    else
+                        unloaded++;
+                        continue;
+                    }
 #endif
-                        RetireFarPickupAt(i, pickup, now, unloaded);
+                    RetireFarPickupAt(i, pickup, now, unloaded);
                     unloaded++;
                     continue;
                 }
