@@ -22,7 +22,7 @@ class LootGridRegression(unittest.TestCase):
         stream = SOURCE.split("private bool StreamNearby(", 1)[1].split("private void EnsureStarterLoot", 1)[0]
         self.assertIn("active.Add(pickup);\n                candidateVisuals[i] = pickup;", stream)
         self.assertEqual(SOURCE.count("candidateVisuals[id] = null;"), 2)  # Player and bot pickup.
-        poll = SOURCE.split("if (unloadFar && d2 > releaseSquared)", 1)[1].split("unloaded++;", 1)[0]
+        poll = SOURCE.split("if (unloadFar && d2 > releaseSquared)", 1)[1].split("bool nearest = mayPickup", 1)[0]
         self.assertIn("farPickups[farCount++] = pickup;", poll)
         self.assertIn("RetireFarPickupAt(i, pickup, now, unloaded);", poll)
         deferred = SOURCE.split("private bool RetireDeferredPickup(", 1)[1].split("private void RetireFarPickupAt(", 1)[0]
