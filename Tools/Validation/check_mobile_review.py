@@ -111,7 +111,11 @@ def check(native=False):
     terrain_mat=(ROOT/'Assets/TerrainDemoScene_URP/Terrain/Materials/TerrainLit.mat').read_text()
     assert 'm_Shader: {fileID: 4800000, guid: 69c1f799e772cb6438f56c23efccb782, type: 3}' in terrain_mat
     assert 'GetTotalMemory(false)'in source and 'Application.lowMemory +='in source
-    assert 'GC.Collect'not in source and 'GC.Collect'not in (ROOT/'Assets/AarisWorld/Scripts/AarisNearbyColliders.cs').read_text()
+    # Match the method itself, including spaced calls and method groups.
+    # GC.CollectionCount(0) only reads a counter. GetTotalMemory(true) forces GC.
+    force_gc = re.compile(r'\bGC\s*\.\s*(?:Collect\b|GetTotalMemory\s*\(\s*true\b)')
+    assert not force_gc.search(source)
+    assert not force_gc.search((ROOT/'Assets/AarisWorld/Scripts/AarisNearbyColliders.cs').read_text())
     player=(ROOT/'Assets/AarisWorld/Scripts/AarisThirdPersonPlayer.cs').read_text();assert 'nearbyColliders.RefreshNow()'in player and 'GUIUtility.systemCopyBuffer'in player
     assert 'horizontalVelocity.sqrMagnitude > 0.000001f' in player
     assert 'SafeFooting(candidate)' in player and 'CanAdvanceProne(candidate, horizontalVelocity)' in player
