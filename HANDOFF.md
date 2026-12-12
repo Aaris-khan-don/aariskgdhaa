@@ -1,5 +1,53 @@
 # Unity-Game-Aris handoff
 
+## Lobby, wardrobe and flight transition — 12 December 2026 checkpoint (in progress)
+
+The existing checkout is on `fix/lobby-flight-wardrobe-20261212`, with HEAD still at `e2ce41042beb90c323a8d1534933fedc2ca702a9` (the merged PR #189 base). The current candidate consists of the 13 uncommitted paths identified below. This checkpoint records progress; the candidate is not yet accepted for merge. No APK, Android player build, new PR merge or main synchronization has been performed for this follow-up.
+
+### Verified in this resumed session
+
+- All 1,281 source/contract tests passed after the recovered loading contract update, before the two final Editor-only QA additions; those additions still require fresh native validation.
+- The native vehicle physics/residency fixture passed all 20 checks.
+- Unity 6000.3.26f1 native import completed and Android Build Support was restored. A fresh Android managed compilation of the final isolated candidate is still required; installation readiness is not a compilation pass.
+- The 13 intended source hashes remained unchanged during the concurrent activity described below. Unrelated dirty assets/settings, animation metadata, cache links and Git hooks remain protected. The preservation manifest identifies seven excluded material/settings files and four excluded animation metadata files; the earlier handoff's six-file material/settings count should not be reused for this checkout.
+
+### Candidate export and concurrent test boundary
+
+A new independent project export under `/tmp` checked all 13 intended source hashes and copied 7,639 project inputs. It restores excluded tracked inputs from the exact base Git blobs, resolving LFS payloads against their recorded object identity and size. It uses neither a worktree nor hard links to mutable source.
+
+The exporter refused final acceptance when another Unity job appeared, leaving the export explicitly **INCOMPLETE**. It did not modify the original checkout. Keep this refusal as evidence and retry into a fresh destination after the relevant Unity processes exit; do not weaken the idle or preservation checks to obtain a passing result.
+
+The observed concurrent job runs `AarisRivalPresentationPlayQA.Capture` in a separate temporary project with its own Library directory and different source hashes. Its provenance is unconfirmed. It was not launched by this continuation, has not been interrupted, and its captures or eventual results must not be attributed to this candidate without verifying their source and execution evidence.
+
+### Remaining acceptance work
+
+1. Finish a fresh canonical export and verify its exact manifest and preservation checks before running final native validation.
+2. Complete the actual lobby/wardrobe visual and input loop, including the portrait, outfit changes and Start-to-flight/freefall/landing transition. Inspect the captured images and verify that the player does not flash at an unrelated position before the aircraft sequence.
+3. Run the exact wardrobe material's GLES3x and Vulkan shader gate, retain the existing strict rival/fleet/combat gates, and complete Android managed compilation without producing an APK.
+4. Finish the candidate's player-fire/hit/kill/loot checks, natural rival motion and regular encounter checks in real Play Mode. Retain frame-spike/allocation evidence with its actual measurement scope; source tests and native software rendering do not certify Snapdragon 680/Adreno 610 performance.
+5. Review only the intended change set, pass the applicable PR/CI gates, then merge and synchronize the existing Codespace while preserving unrelated working files. No new interactive house doors or windows are in scope.
+
+### Exact intended source manifest
+
+Manifest SHA-256: `67116e698594d6bf0b4eee24e90c55380f77082bf0f252cfbf201320acabfaec` (13 paths). These are source-content hashes, not a committed PR head or an APK identity. Any subsequent edit requires a new manifest and appropriately repeated candidate validation.
+
+| Path | SHA-256 |
+| --- | --- |
+| `Assets/AarisWorld/Editor/AarisMobileSubjectVisualQA.cs` | `51cadc1f1afef3529b73bf997049806f92becec9576349671dd089274ddb0228` |
+| `Assets/AarisWorld/Editor/AarisTacticalSystemsShaderQA.cs` | `6316fe5318bacd4b02d69a6bb2b9295d1062447f0fb31bf5012abdcc0155eb5e` |
+| `Assets/AarisWorld/Editor/AarisVehiclePhysicsResidencyQA.cs` | `d723a859333eb2accdffcfbf6d67bb32c443b08416ee4fe9f94b25db418e6762` |
+| `Assets/AarisWorld/Scripts/AarisCharacterVisual.cs` | `ec8a7b506b14d95cbee47440beab7e7d338d596dc9bbd7ac497210b73a5e7e27` |
+| `Assets/AarisWorld/Scripts/AarisLobbyView.cs` | `9ad724f8d20274a3668c67789b4eef290b34e9b8b43224b474fca7cf2cc282a4` |
+| `Assets/AarisWorld/Scripts/AarisLobbyView.cs.meta` | `f0538610222514c2c03ac10cccff23d9ec1726112b02aeaf08a463e6993feddf` |
+| `Assets/AarisWorld/Scripts/AarisMatchLoading.cs` | `a1c2b14682721c27a675df3743e1cb853e70c21c340998c2374d714914be2e18` |
+| `Assets/AarisWorld/Scripts/AarisNearbyColliders.cs` | `9807d613310622c33ffcbb40ddacba1c69fc8d7eba26891c4771db01e6e6fb2d` |
+| `Assets/AarisWorld/Scripts/AarisOfflineDrop.cs` | `fa9b39a6f64fe301f02fd5f97770fb6500e6a9fcb967a279d04415b0567a7c5d` |
+| `Assets/AarisWorld/Scripts/AarisVanguardCoat.cs` | `8a55af5304b0dd82af06d337a8679273a7df4c31b0be5f662de19b6215a36a33` |
+| `Assets/AarisWorld/Scripts/AarisWardrobe.cs` | `0f737a341db05fb48eaa11df3ad9b9c5dc9caf86996c8cb8a35f0bee7941e841` |
+| `Assets/AarisWorld/Scripts/AarisWardrobe.cs.meta` | `b7e7fd5be4b77563a508eec1cb4597c6eec8a01b969a7af5e6bdf74e62760be5` |
+| `Tools/Validation/test_android_native_chunk_build_manifest.py` | `7d556bbc10a445b0417a1819b11b24af9b4bd24659f971e4333b4f7a08ac8b95` |
+
+
 ## Mobile stutter, grounded rivals and encounter pacing — 11 December 2026, completed
 
 [PR #189](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/189) merged into main as `e2ce41042beb90c323a8d1534933fedc2ca702a9`. Its tested head was `e55bffd1c2a5be7f12f78f67cb0a2c12442e46c4`, with 54 source/validation paths and tree `4c1538d89eb2d29856ae87a5644e4919391451d6`. The same existing Codespace is on main at that merge; local main, origin/main and the canonical tracking ref agree.
