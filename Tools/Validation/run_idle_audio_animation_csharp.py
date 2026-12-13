@@ -19,6 +19,8 @@ def fixture_source():
     presentation = (SRC / 'AarisOfflineRival.Presentation.cs').read_text()
     drop = braced(audio, 'private void TickDrop(')
     engine = braced(audio, 'private void TickVehicle(')
+    forest = braced(audio, 'private void TickForestAmbience(')
+    check = 'if (!paused && Time.unscaledTime >= nextForestVoiceCheck)'
     # Every real active phase must clear its retired-silence state, even when
     # the same clip/source is reused. These are exact production statements.
     drop_reset = re.findall(r'^            dropLoopsSettled = false;$', drop, re.M)
@@ -36,6 +38,9 @@ def fixture_source():
     assert 'UpdateAnimationBlend(wanted, dt);' in rival
     template = (ROOT / 'Tools/Validation/IdleAudioAnimationTests.cs').read_text()
     items = {
+        '/* FOREST_VOLUME */': 'private static void SetForestVolume(AudioSource source, ref float volume, ' +
+            'ref bool playing, float target, float dt) {' + braced(audio, 'private static void SetForestVolume(') + '}',
+        '/* FOREST_VOICE_CHECK */': check + ' {' + braced(forest, check) + '}',
         '/* ANIMATION_METHOD */': 'private void UpdateAnimationBlend(float wanted, float dt) {' +
             braced(rival, 'private void UpdateAnimationBlend(') + '}',
         '/* GAIT_METHOD */': 'private void ApplyRivalGait(float speed, float dt, bool snap) {' +

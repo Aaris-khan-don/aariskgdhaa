@@ -5,6 +5,7 @@ using UnityEngine;
 namespace UnityEngine
 {
     public struct Vector3 { }
+    public static class Time { public static float unscaledTime; }
     public sealed class AudioClip { }
     public sealed class AudioSource
     {
@@ -65,6 +66,18 @@ internal sealed class AnimationFixture
 }
 internal sealed class AudioFixture
 {
+    internal AudioSource forestAir = new AudioSource(), forestRustle = new AudioSource();
+    private float nextForestVoiceCheck, airGain, rustleGain;
+    private bool forestAirPlaying, forestRustlePlaying;
+    /* FOREST_VOLUME */
+    internal void Forest(float now, float target)
+    {
+        Time.unscaledTime = now;
+        bool paused = false;
+        /* FOREST_VOICE_CHECK */
+        SetForestVolume(forestAir, ref airGain, ref forestAirPlaying, target, .1f);
+        SetForestVolume(forestRustle, ref rustleGain, ref forestRustlePlaying, target, .1f);
+    }
     internal AudioSource planeLoop=new AudioSource(), windLoop=new AudioSource(), engineLoop=new AudioSource();
     internal bool dropLoopsSettled=true, engineLoopSettled=true;
     internal bool hasDropPhase, wasDriving;
@@ -108,6 +121,32 @@ internal static class IdleAudioAnimationTests
         Check(actual.rawClip==expected.rawClip && actual.rawVolume==expected.rawVolume &&
             actual.rawPitch==expected.rawPitch && actual.rawPlaying==expected.rawPlaying,
             "Silent caching changed fade, pitch or playback");
+    }
+    private static void ForestRecovery()
+    {
+        var f = new AudioFixture();
+        f.Forest(0f, .12f);
+        f.Forest(.1f, .12f);
+        var air = f.forestAir;
+        var leaves = f.forestRustle;
+        Check(air.rawVolume == .12f && leaves.rawVolume == .12f, "No initial wind");
+        air.rawPlaying = false;
+        f.Forest(.49f, .12f);
+        Check(air.reads == 0 && leaves.reads == 0, "Polling voices every frame");
+        f.Forest(.50f, .12f);
+        Check(air.plays == 2 && air.rawVolume == 0 && leaves.plays == 1,
+            "Lost air loop did not restart silently or disturbed rustle");
+        f.Forest(.60f, .12f);
+        Check(air.rawVolume == .12f, "Stale volume kept restarted air silent");
+        leaves.rawPlaying = false;
+        f.Forest(1f, .12f);
+        f.Forest(1.1f, .12f);
+        Check(leaves.plays == 2 && leaves.rawVolume == .12f && air.plays == 2,
+            "Independent rustle recovery failed");
+        f.Forest(1.2f, 0f);
+        f.Forest(2f, 0f);
+        Check(!air.rawPlaying && !leaves.rawPlaying && air.plays == 2 && leaves.plays == 2,
+            "Silent weather restarted ambience");
     }
     private static void Audio()
     {
@@ -249,7 +288,7 @@ internal static class IdleAudioAnimationTests
     }
     public static void Main()
     {
-        Audio(); Animation();
+        Audio(); Animation(); ForestRecovery();
         Console.WriteLine("IDLE_AUDIO_ANIMATION_UNIT_PASS checks="+checks);
         Console.WriteLine("SILENT_FRAMES=216000 LOOP_SOURCE_READS=0 LOOP_SOURCE_WRITES=0 after settling");
         Console.WriteLine("STEADY_MIXER_TICKS=8000 EXTRA_WEIGHT_WRITES=0");

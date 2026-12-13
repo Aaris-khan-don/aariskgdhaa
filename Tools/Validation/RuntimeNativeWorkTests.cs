@@ -137,6 +137,9 @@ internal sealed class ColliderFixture
 internal sealed class AarisOfflineRival
 {
     internal int SpatialSlot, reads;
+    internal bool virtualBody, canSee, HasVisibleBody;
+    internal AarisOfflineRival target, playerTarget;
+    /* LIVE_ENCOUNTER */
     internal bool alive = true;
     internal bool IsAlive { get { reads++; return alive; } }
     internal AarisOfflineRival transform => this;
@@ -164,6 +167,7 @@ internal sealed class HuntFixture
     internal readonly AarisOfflineRival[] rivals = new AarisOfflineRival[RivalCount];
     internal readonly AarisOfflineRival player = new AarisOfflineRival();
     internal AarisOfflineRival bounty;
+    internal AarisOfflineRival attackerOne, attackerTwo;
     internal int activeRivals = RivalCount, bountyNumber, wakes, sounds, removals;
     internal float nextStatusTick = 1f;
     internal bool CanEngage = true;
@@ -583,8 +587,37 @@ internal static class RuntimeNativeWorkTests
         }
     }
 
+    private static void AttackerPins()
+    {
+        var f = new HuntFixture();
+        var bot = new AarisOfflineRival { canSee = true, HasVisibleBody = true, position = new Vector3(6,1,7) };
+        f.attackerTwo = bot;
+        Vector3 where;
+        Check(!f.TryGetEngagedRival(1, out where), "An unassigned target leaked onto the map");
+        bot.playerTarget = bot.target = f.player;
+        Check(f.TryGetEngagedRival(1, out where) && (where - bot.position).sqrMagnitude == 0,
+            "Missing active second attacker");
+        Check(!f.TryGetEngagedRival(0, out where) && !f.TryGetEngagedRival(2, out where), "Extra attacker pin");
+        bot.canSee = false;
+        Check(!f.TryGetEngagedRival(1, out where), "Occluded target stayed pinned");
+        bot.canSee = true;
+        bot.target = bot;
+        Check(!f.TryGetEngagedRival(1, out where), "Unrelated fight gave away a position");
+        bot.target = f.player;
+        bot.virtualBody = true;
+        Check(!f.TryGetEngagedRival(1, out where), "Virtual rival stayed pinned");
+        bot.virtualBody = false;
+        bot.alive = false;
+        Check(!f.TryGetEngagedRival(1, out where) && where.sqrMagnitude == 0, "Dead rival stayed pinned");
+        f.attackerOne = bot;
+        bot.alive = true;
+        f.CanEngage = false;
+        Check(!f.TryGetEngagedRival(0, out where), "Disabled match showed attackers");
+    }
+
     public static void Main()
     {
+        AttackerPins();
         DropSteps();
         PlayerSteps();
         Colliders(); ArchitecturalProbe(); Hunt(); HuntRedirects(); Reticle(); Guide(); Gait();
