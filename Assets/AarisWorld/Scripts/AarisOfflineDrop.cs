@@ -53,7 +53,8 @@ namespace Aaris.MapReview
         private Quaternion cachedPlayerRotation;
         private Quaternion planeHeadingRotation = Quaternion.identity;
         private float planeMotionPhase;
-        private float flightBaseFov, canopyOpenedAt = -10f, canopyBank;
+        private float flightBaseFov, canopyOpenedAt = -10f;
+        private Vector3 cameraTravel;
         private float flightProgress, pathDuration, downwardSpeed, yaw, pitch, openingProgress, airborneSince;
         private readonly Plane[] aircraftFrustum = new Plane[6];
         private float nextAircraftVisibilityCheck;
@@ -277,6 +278,7 @@ namespace Aaris.MapReview
 
         private void Update()
         {
+            cameraTravel = Vector3.zero;
             if (!planeReady || view == null) return;
             if (phase == DropPhase.Landed && plane == null) return;
             // Keep up to 200 ms of elapsed flight time on slower mobile frames.
@@ -293,8 +295,10 @@ namespace Aaris.MapReview
             ReadLookInput();
             if (phase == DropPhase.InPlane)
             {
+                Vector3 previousAircraftPosition = FlightPosition;
                 flightProgress = Mathf.Clamp01(flightProgress + dt / pathDuration);
                 Vector3 aircraftPosition = FlightPosition;
+                cameraTravel = aircraftPosition - previousAircraftPosition;
                 transform.position = aircraftPosition + Vector3.down * 6f;
                 if (plane != null)
                 {
@@ -337,7 +341,13 @@ namespace Aaris.MapReview
                 }
                 if (phase == DropPhase.Freefall || phase == DropPhase.Opening ||
                     phase == DropPhase.Gliding)
+                {
+                    Vector3 before = transform.position;
                     SimulateAirborne(dt);
+                    // Use the actual displacement after all collision sweeps.
+                    // Touchdown and shore recovery already handed off to the motor.
+                    if (!HasLanded) cameraTravel = transform.position - before;
+                }
                 if (sampleHeight && reliableHeight && hud != null)
                     hud.SetTelemetry(height, Mathf.Abs(downwardSpeed) * 3.6f, phase);
             }
@@ -554,15 +564,6 @@ namespace Aaris.MapReview
             }
             float steering = input.x;
             yaw += steering * 48f * dt;
-            if (canopy != null)
-            {
-                // Show steering in the canopy cloth without tilting the
-                // touch camera, capsule, or its forward travel.
-                float bank = Mathf.MoveTowards(canopyBank, -steering * 11f, 42f * dt);
-                if (!Mathf.Approximately(bank, canopyBank))
-                    canopy.transform.localRotation = Quaternion.Euler(0f, 0f, bank);
-                canopyBank = bank;
-            }
             float speed = glideForwardSpeed * Mathf.Lerp(0.68f, 1.15f, (input.y + 1f) * 0.5f);
             Vector3 forward = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
             horizontalVelocity = Vector3.MoveTowards(horizontalVelocity,
@@ -572,6 +573,8 @@ namespace Aaris.MapReview
                 1f - Mathf.Exp(-8f * dt));
             if (canopy != null)
             {
+                // Filter pitch and bank together. Resetting pitch to zero
+                // before each steering step made the cloth snap on reversals.
                 Quaternion bank = Quaternion.Euler(input.y * 5f, 0f, -steering * 17f);
                 canopy.transform.localRotation = Quaternion.Slerp(
                     canopy.transform.localRotation, bank, 1f - Mathf.Exp(-5f * dt));
@@ -847,7 +850,6 @@ namespace Aaris.MapReview
             canopyRequested = false;
             phase = DropPhase.Opening;
             openingProgress = 0f;
-            canopyBank = 0f;
             canopyOpenedAt = Time.time;
             canopy = AarisOfflineDropVisuals.CreateElongatedCanopy(transform);
             SetCanopyOpeningScale(InitialCanopyScale);
@@ -1013,8 +1015,12 @@ namespace Aaris.MapReview
             // terrain point; its own collider is excluded from this sweep.
             // Skip the two unnecessary per-frame physics casts in plane mode.
             if (phase != DropPhase.InPlane) pos = CameraSafePosition(focus, pos);
-            Vector3 next = Vector3.Lerp(view.transform.position,
+            // Carry the current camera with its subject before easing the
+            // orbit. Damping world-space travel made the framing pump when
+            // long frames alternated with short ones, even in a steady glide.
+            Vector3 next = Vector3.Lerp(view.transform.position + cameraTravel,
                 pos, 1f - Mathf.Exp(-7f * Time.deltaTime));
+            cameraTravel = Vector3.zero;
             // The camera can cross a wall during the interpolated step even
             // when the final target is safe. Sweep that actual step too.
             if (phase != DropPhase.InPlane &&
