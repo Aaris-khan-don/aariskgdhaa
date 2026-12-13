@@ -1,3 +1,7 @@
+## Match pacing, nearby rivals and wind in progress · 13 December 2026
+
+Candidate `6b3a5b12d94c64c90b9de7c07f57751b3b2e2f7a` on `fix/match-flow-bots-and-wind` starts from `168f4916ed6d11bf157b7a1e6ac6fb6ab443300f`. All 1,402 Python tests passed with the full assets, along with eight standalone C# fixtures, the foliage math suite and a conditional Android C# compile against Editor references. The old build in the Editor showed a forest audio loop remaining stopped after simulated voice loss. A software graphics capture stalled before the final check. A 620-second post-landing baseline with variable delta during flight finished. Further Play Mode runs, visual review, final checks, merge and sync remain pending. No APK or handset run.
+
 ## PR #212 merged on 13 December 2026
 
 [PR #212](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/212) merged at `168f4916ed6d11bf157b7a1e6ac6fb6ab443300f` on `main`. Parents were `a30157200f526f4d051bfdad1ca0ba8c18ab863d` and `266e55ed10deaf7d00be855a935e938d0d294b2c`. The merged tree `8a077ab493c97d6d53e904874093f852ef9a9d52` matches the tested changes. The selected Codespace fast-forwarded cleanly to the same revision as GitHub and origin/main. Verified all 272 C# source files against the isolated Editor project and all 2,020 hydrated LFS paths by SHA-256.
