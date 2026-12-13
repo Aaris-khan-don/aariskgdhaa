@@ -1,3 +1,17 @@
+## PR #212 merged on 13 December 2026
+
+[PR #212](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/212) merged at `168f4916ed6d11bf157b7a1e6ac6fb6ab443300f` on `main`. Parents were `a30157200f526f4d051bfdad1ca0ba8c18ab863d` and `266e55ed10deaf7d00be855a935e938d0d294b2c`. The merged tree `8a077ab493c97d6d53e904874093f852ef9a9d52` matches the tested changes. The selected Codespace fast-forwarded cleanly to the same revision as GitHub and origin/main. Verified all 272 C# source files against the isolated Editor project and all 2,020 hydrated LFS paths by SHA-256.
+
+The flight camera now carries aircraft and collision-resolved player travel before damping its offset. Canopy steering uses one blend, with early preparation and immediate deploy fallback. Hidden rival probes avoid repeat native teardown. Body and head calibration get separate loading frames, the shared distant model is prepared early, and denied close rigs can retry sooner. No map or population reduction. The existing attribution test now checks the shared player-kill predicate and its caller.
+
+Unity 6000.3.26f1 Play Mode used the same repeating uneven flight steps before and after. Peak relative camera step error in the steady glide window dropped from 146.917 mm to 0.002 mm. Both runs continued for 610 simulated seconds after landing with replenished player health. The second covered 2,455 m with 100 bots. Receiver state calls were 316,341 and 113,556 on different random routes. In the separate 25 s headless combat run 61 accepted shots yielded 60 damage events and 6 kills. The 1,501 paced frames measured p99 16.752 ms and max 17.802 ms.
+
+The stock drop video had blank frames and timed out. A second software capture produced 58 nonblank images but also timed out. A separate phase-by-phase graphics run passed all five stages, handoff and close combat using scoped offscreen URP settings. The player approached from 112.76 m to 6.326 m. Scale was unchanged in 176 close samples. The player's back partly occluded the target in the centered combat stills. The separate native pose test passed with 690 rendered frames, 73/73 visible and grounded re-entry frames and matching standing height of 1.7835 m after reuse. The reported giant bot was not reproduced.
+
+All 1,402 Python tests and ten C# fixtures passed. The Android-conditional compilation succeeded. Five applicable PR workflows passed. The legacy allowlisted native job skipped this branch. All seven main push workflows passed.
+
+Remaining verification requires a sustained Snapdragon 680 Android session with frame timings, temperature, streaming and memory-pressure data. The software-rendered and headless Editor results do not certify phone performance. No APK built. Raw evidence stayed private.
+
 ## PR #211 merged on 13 December 2026
 
 [PR #211](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/211) merged into `main` at `a30157200f526f4d051bfdad1ca0ba8c18ab863d`. Verified parents `272b6ef52b774a638267ce4ba14dac7d223b640d` and `d7f32fdc20c63075274c775c6374c6324a68b46b`. The merge matches tested tree `8ce4b50a5c60b9ab6d6ddb037862b23671793453` with eleven changed files. The selected Codespace fast-forwarded cleanly. Local main, origin/main and GitHub matched. All 2,020 LFS paths were hydrated. All 271 Aaris C# files checked against the isolated Editor project matched the synchronized checkout.
