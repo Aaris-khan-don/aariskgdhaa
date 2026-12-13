@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Execute the production culling-box transform against independent corner geometry."""
+"""Check production culling math and the complete Editor skin-bound observer.
+
+The original --emit contract emits only the corner-geometry fixture. Ordinary
+execution additionally compiles the actual Editor helper with UNITY_EDITOR
+against controlled engine services to check finite-value rejection and cleanup.
+All generated files remain in /tmp; native imported-rig tests are separate.
+"""
 import argparse
 import os
 from pathlib import Path
@@ -41,6 +47,16 @@ def main():
         subprocess.run(compiler + ['-nologo', '-langversion:latest', '-optimize+',
                                   '-out:' + str(executable), str(generated)], check=True, timeout=60)
         subprocess.run([str(mono), str(executable)], check=True, timeout=60)
+        # Separate executable: preserve the original geometry oracle and its
+        # --emit output, then compile the full actual Editor helper unchanged.
+        # Controlled services do not claim native skinning/render validation.
+        qa_source = ROOT / 'Assets/AarisWorld/Editor/AarisSkinBoundsQA.cs'
+        qa_fixture = ROOT / 'Tools/Validation/SkinBoundsQaTests.cs'
+        qa_executable = path / 'qa-regressions.exe'
+        subprocess.run(compiler + ['-nologo', '-langversion:latest', '-optimize+',
+                                  '-define:UNITY_EDITOR', '-out:' + str(qa_executable),
+                                  str(qa_source), str(qa_fixture)], check=True, timeout=60)
+        subprocess.run([str(mono), str(qa_executable)], check=True, timeout=60)
 
 
 if __name__ == '__main__':

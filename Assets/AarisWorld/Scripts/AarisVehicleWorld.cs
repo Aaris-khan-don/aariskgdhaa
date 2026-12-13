@@ -233,6 +233,7 @@ namespace Aaris.MapReview
         // the player approaches a planned car. This preserves the exact same
         // visuals while avoiding five multi-megabyte FBX loads during boot.
         private ResourceRequest[] authoredBodyRequests;
+        private Coroutine[] authoredBodyMaterialPrewarms;
 #if UNITY_ANDROID && !UNITY_EDITOR
         // Keep the completed body request while its authored wheel is loading.
         // This prevents duplicate body prewarms without increasing parked cars.
@@ -512,6 +513,7 @@ namespace Aaris.MapReview
         {
             if (ActiveWorld == this) ActiveWorld = null;
             Application.lowMemory -= OnLowMemory;
+            CancelBodyMaterialPrewarms();
             // A disabled world cannot pump an operation deliberately waiting
             // for main-thread integration. Cancel it rather than retaining
             // hidden native work or a global integration-budget override.
@@ -669,6 +671,7 @@ namespace Aaris.MapReview
             safeBodyPrefabs = new GameObject[vehicleTypes.Length];
             safeWheelPrefabs = new GameObject[vehicleTypes.Length];
             authoredBodyRequests = new ResourceRequest[vehicleTypes.Length];
+            authoredBodyMaterialPrewarms = new Coroutine[vehicleTypes.Length];
 #if UNITY_ANDROID && !UNITY_EDITOR
             authoredWheelRequests = new ResourceRequest[vehicleTypes.Length];
             authoredBodiesAwaitingWheels = new GameObject[vehicleTypes.Length];
@@ -1726,41 +1729,94 @@ namespace Aaris.MapReview
         // Each admission handles at most one previously unseen material.
         private IEnumerator PrewarmBodyMaterials(int typeIndex, GameObject source)
         {
-            yield return null;
-            while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
-            if (source == null || prefabs[typeIndex] != source ||
-                Time.unscaledTime < parkedCacheAllowedAt) yield break;
-            var renderers = source.GetComponentsInChildren<Renderer>(true);
-            var slots = new List<Material>(8);
-            var seen = new HashSet<Material>();
-            const int MaxSlotReadsPerSlice = 4;
-            int remainingSlotReads = MaxSlotReadsPerSlice;
-            foreach (Renderer renderer in renderers)
+            ResourceRequest owner = authoredBodyRequests[typeIndex];
+            // Optional admission must not indefinitely withhold a required car.
+            // After two real seconds retain the existing cold required-build
+            // path; completed conversions stay cached and no art is dropped.
+            double deadline = Time.realtimeSinceStartupAsDouble + 2.0;
+            try
             {
-                if (renderer == null) continue;
-                // Reading the slots can integrate imported textures even when all
-                // materials are already cached. Bound those reads independently.
-                if (remainingSlotReads == 0)
+                yield return null;
+                while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
                 {
+                    if (Time.realtimeSinceStartupAsDouble >= deadline) yield break;
                     yield return null;
-                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
-                    if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt)
-                        yield break;
-                    remainingSlotReads = MaxSlotReadsPerSlice;
                 }
-                remainingSlotReads--;
-                renderer.GetSharedMaterials(slots);
-                foreach (Material material in slots)
+                if (source == null || prefabs[typeIndex] != source ||
+                    Time.unscaledTime < parkedCacheAllowedAt ||
+                    Time.realtimeSinceStartupAsDouble >= deadline) yield break;
+                var renderers = source.GetComponentsInChildren<Renderer>(true);
+                var slots = new List<Material>(8);
+                var seen = new HashSet<Material>();
+                const int MaxSlotReadsPerSlice = 4;
+                int remainingSlotReads = MaxSlotReadsPerSlice;
+                foreach (Renderer renderer in renderers)
                 {
-                    if (material == null || !seen.Add(material) ||
-                        authoredMaterialCache.ContainsKey(material)) continue;
-                    yield return null;
-                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
-                    if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt)
-                        yield break;
-                    AuthoredUrpMaterial(material);
-                    remainingSlotReads = 0; // start the next renderer on another frame
+                    if (renderer == null) continue;
+                    // Reading the slots can integrate imported textures even when all
+                    // materials are already cached. Bound those reads independently.
+                    if (remainingSlotReads == 0)
+                    {
+                        yield return null;
+                        while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                        {
+                            if (Time.realtimeSinceStartupAsDouble >= deadline) yield break;
+                            yield return null;
+                        }
+                        if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt ||
+                            Time.realtimeSinceStartupAsDouble >= deadline)
+                            yield break;
+                        remainingSlotReads = MaxSlotReadsPerSlice;
+                    }
+                    remainingSlotReads--;
+                    renderer.GetSharedMaterials(slots);
+                    foreach (Material material in slots)
+                    {
+                        if (material == null || !seen.Add(material) ||
+                            authoredMaterialCache.ContainsKey(material)) continue;
+                        yield return null;
+                        while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                        {
+                            if (Time.realtimeSinceStartupAsDouble >= deadline) yield break;
+                            yield return null;
+                        }
+                        if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt ||
+                            Time.realtimeSinceStartupAsDouble >= deadline)
+                            yield break;
+                        AuthoredUrpMaterial(material);
+                        remainingSlotReads = 0; // start the next renderer on another frame
+                    }
                 }
+            }
+            finally
+            {
+                CompleteBodyMaterialPrewarm(typeIndex, owner);
+            }
+        }
+
+        private void CompleteBodyMaterialPrewarm(int typeIndex, ResourceRequest owner)
+        {
+            // A newer load owns its own completion. Normal completion and an
+            // explicit pressure/disable cancellation release only this request.
+            if (owner == null || authoredBodyRequests[typeIndex] != owner) return;
+            authoredBodyMaterialPrewarms[typeIndex] = null;
+            authoredBodyRequests[typeIndex] = null;
+            authoredBodyResolved[typeIndex] = true;
+        }
+
+        private void CancelBodyMaterialPrewarms()
+        {
+            if (authoredBodyMaterialPrewarms == null) return;
+            for (int i = 0; i < authoredBodyMaterialPrewarms.Length; i++)
+            {
+                Coroutine operation = authoredBodyMaterialPrewarms[i];
+                if (operation == null) continue;
+                ResourceRequest owner = authoredBodyRequests[i];
+                StopCoroutine(operation);
+                // Unity may stop the iterator without invoking its finally.
+                // A required visible car must keep the existing cold-build
+                // path after pressure/disable, rather than wait for lost work.
+                CompleteBodyMaterialPrewarm(i, owner);
             }
         }
 
@@ -1769,6 +1825,9 @@ namespace Aaris.MapReview
             if (authoredBodyRequests == null) return;
             for (int i = 0; i < authoredBodyRequests.Length; i++)
             {
+                // Keep the completed ResourceRequest as the existing prefetch
+                // sentinel until its sliced material work has really finished.
+                if (authoredBodyMaterialPrewarms[i] != null) continue;
 #if UNITY_ANDROID && !UNITY_EDITOR
                 // An authored sedan wheel must never synchronously import on
                 // the exact frame that binds its multi-mesh body. Retain the
@@ -1818,12 +1877,21 @@ namespace Aaris.MapReview
                         continue;
                     }
 #endif
-                    authoredBodyRequests[i] = null;
                     CommitAuthoredBody(i, body);
-                    authoredBodyResolved[i] = true;
-                    if (Application.isPlaying && prefabs[i] == body &&
+                    if (Application.isPlaying && Time.unscaledTime >= parkedCacheAllowedAt &&
+                        prefabs[i] == body &&
                         (vehicleTypes[i].useEmbeddedAuthoredWheels || vehicleTypes[i].convertAuthoredBodyMaterials))
-                        StartCoroutine(PrewarmBodyMaterials(i, body));
+                    {
+                        // Build uses authoredBodyResolved as its readiness gate.
+                        // Publishing it here lets the same poll perform every
+                        // cold conversion before this coroutine's first yield.
+                        authoredBodyMaterialPrewarms[i] = StartCoroutine(PrewarmBodyMaterials(i, body));
+                    }
+                    else
+                    {
+                        authoredBodyRequests[i] = null;
+                        authoredBodyResolved[i] = true;
+                    }
                     continue;
                 }
                 var item = vehicleTypes[i];
@@ -2832,6 +2900,7 @@ namespace Aaris.MapReview
             {
                 parkedCacheAllowedAt = now + 60f;
                 lowMemoryPending = false;
+                CancelBodyMaterialPrewarms();
                 // Critical memory beats speculative smoothness. Remove/cancel
                 // only the one hidden prepared body; visible cars and original
                 // source assets are untouched.
@@ -3135,6 +3204,7 @@ namespace Aaris.MapReview
 
         private void OnDestroy()
         {
+            CancelBodyMaterialPrewarms();
             ReleasePreparedBodyPreparation(false);
             if (paletteMaterial != null) Destroy(paletteMaterial);
             if (wheelPaletteMaterial != null) Destroy(wheelPaletteMaterial);
