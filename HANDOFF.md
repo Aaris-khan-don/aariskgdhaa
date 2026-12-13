@@ -1,3 +1,9 @@
+## Unity PR 217 runtime validation in progress
+
+Current task: verify drop, scopes, rival motion, forest audio and mobile performance in the Unity Editor. PR #217 head bb11fe985d39ccba9831652c7a2958e55f952c1d prepared from 687bae24af7983c11e2a78e3a398444bc66b4002. The matched source passed 1,402 tests, ten C# fixtures, source contracts and Unity 6000.3.26f1 Android player compilation (19 assemblies). The first fresh full-world headless Play Mode run recorded a maximum roster of 100 and 625.77 simulated seconds on foot over three matches with two Play Again restarts. No runtime errors. A single 780 ms outlier requires follow-up. Pending work: graphical checks, evaluate remaining issues, verify latest changes, merge the PR and sync main. No handset claim or APK.
+
+---
+
 ## PR #217 ready for visual review on 13 December 2026
 
 The selected host returned after a provider shutdown. The original main stayed clean at 687bae24. Verified all 2,020 hydrated paths again. The local commit 84b73e8f and [PR #217](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/217) head bb11fe98 share the verified tree 54afa1c9a06f1df97ceda7c14087480ffdfd18ee. Changes cover scoped visibility scheduling, per-update flight controls and the local wind mix. All 1,402 Python tests, ten standalone C# fixtures, the hot path, remote combat and foliage checks passed. A Roslyn Android-symbol compile passed against Editor references. Full Unity import, interactive game view, longer simulation and merge verification remain pending. No device or APK result.
