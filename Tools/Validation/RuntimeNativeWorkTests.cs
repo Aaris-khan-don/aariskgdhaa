@@ -15,6 +15,15 @@ internal static class AarisMobileStreamingFrameGate
 
 namespace UnityEngine
 {
+    public struct Matrix4x4
+    {
+        public float m00, m11, m02;
+        public static bool operator ==(Matrix4x4 a, Matrix4x4 b) =>
+            a.m00 == b.m00 && a.m11 == b.m11 && a.m02 == b.m02;
+        public static bool operator !=(Matrix4x4 a, Matrix4x4 b) => !(a == b);
+        public override bool Equals(object other) => other is Matrix4x4 && this == (Matrix4x4)other;
+        public override int GetHashCode() => m11.GetHashCode();
+    }
     public struct Vector2
     {
         public float x,y;
@@ -615,8 +624,46 @@ internal static class RuntimeNativeWorkTests
         Check(!f.TryGetEngagedRival(0, out where), "Disabled match showed attackers");
     }
 
+    private static void ScopeSweep()
+    {
+        var original = new Matrix4x4 { m00=1f, m11=1.73f };
+        var view = original;
+        view.m11 *= 1.15f;
+        Check(HuntFixture.SameWakeProjection(view, original, .016f), "Lens ease repeated a scan");
+        Check(!HuntFixture.SameWakeProjection(view, original, .05f), "Settled zoom never woke");
+        view.m02 = .08f;
+        Check(!HuntFixture.SameWakeProjection(view, original, .01f), "Ignored asymmetric projection");
+        view = original;
+        view.m11 *= 3f;
+        Check(!HuntFixture.SameWakeProjection(view, original, .01f), "Ignored abrupt cut");
+        Check(HuntFixture.WakeRotationDot(1.73f) < Math.Cos(3*Math.PI/180), "Wide view over-sensitive");
+        Check(HuntFixture.WakeRotationDot(3.46f) > Math.Cos(3*Math.PI/180), "2x missed six-degree pan");
+        Check(HuntFixture.WakeRotationDot(10.39f) > Math.Cos(1.5*Math.PI/180), "6x missed three-degree pan");
+        foreach (int hz in new[] { 30, 60, 120 })
+        {
+            int scans=0, baseline=0;
+            float previous=0, fov=60f;
+            var last = original;
+            var old = original;
+            for (int i=1;i<=hz*2;i++)
+            {
+                float target = i<=hz ? 11f : 60f;
+                fov += (target-fov)*(1f-(float)Math.Exp(-(i<=hz?14f:10f)/hz));
+                float scale=1f/(float)Math.Tan(fov*Math.PI/360);
+                view = new Matrix4x4 { m00=scale/1.73f, m11=scale };
+                float now=(float)i/hz;
+                if (!HuntFixture.SameWakeProjection(view,old,1f)) { old=view; baseline++; }
+                if (!HuntFixture.SameWakeProjection(view,last,now-previous))
+                { scans++; last=view; previous=now; }
+            }
+            Check(scans < baseline && Math.Abs(last.m11-view.m11)<.02f,"Lens scan budget or convergence");
+            Console.WriteLine("Scope sweep at "+hz+" Hz, scans "+baseline+" -> "+scans);
+        }
+    }
+
     public static void Main()
     {
+        ScopeSweep();
         AttackerPins();
         DropSteps();
         PlayerSteps();

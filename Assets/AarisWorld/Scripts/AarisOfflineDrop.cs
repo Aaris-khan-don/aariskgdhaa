@@ -450,11 +450,14 @@ namespace Aaris.MapReview
             const float MaxSweepSeconds = 0.05f;
             int steps = Mathf.Clamp(Mathf.CeilToInt(elapsed / MaxSweepSeconds), 1, 4);
             float stepDt = elapsed / steps;
+            // Input is fixed for this Update. On a slow frame keep every
+            // collision sweep without polling eight native keys per sweep.
+            Vector2 input = MovementIntent();
             for (int i = 0; i < steps; i++)
             {
-                if (phase == DropPhase.Freefall) UpdateFreefall(stepDt);
+                if (phase == DropPhase.Freefall) UpdateFreefall(stepDt, input);
                 else if (phase == DropPhase.Opening || phase == DropPhase.Gliding)
-                    UpdateGlide(stepDt);
+                    UpdateGlide(stepDt, input);
                 else break; // Once the player lands, stop airborne movement.
             }
         }
@@ -547,9 +550,8 @@ namespace Aaris.MapReview
             return hud != null ? hud.MoveInput : Vector2.zero;
         }
 
-        private void UpdateFreefall(float dt)
+        private void UpdateFreefall(float dt, Vector2 input)
         {
-            Vector2 input = MovementIntent();
             // Camera pitch is a VIEW preference, not a dive command.
             // Previously looking up/down during freefall changed the
             // player's fall rate and forward motion, making touch look feel
@@ -568,9 +570,8 @@ namespace Aaris.MapReview
             MoveAirborne(dt);
         }
 
-        private void UpdateGlide(float dt)
+        private void UpdateGlide(float dt, Vector2 input)
         {
-            Vector2 input = MovementIntent();
             if (phase == DropPhase.Opening)
             {
                 openingProgress = Mathf.Min(1f, openingProgress + dt / 0.52f);

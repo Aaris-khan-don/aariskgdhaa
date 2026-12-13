@@ -46,7 +46,9 @@ def fixture_source():
     feedback = (SRC / 'AarisCombatFeedbackHUD.cs').read_text()
     tactical = (SRC / 'AarisTacticalAwareness.cs').read_text()
     hunt = []
-    for signature in ('public bool TryGetBounty(out Vector3 position, out int number)',
+    for signature in ('internal static float WakeRotationDot(float verticalScale)',
+                      'internal static bool SameWakeProjection(Matrix4x4 view, Matrix4x4 scheduled, float elapsed)',
+                      'public bool TryGetBounty(out Vector3 position, out int number)',
                       'internal bool TryGetEngagedRival(int slot, out Vector3 position)',
                       'private void AcquireBounty()', 'private void SelectNearestBounty()',
                       'private bool IsPlayerKill(GameObject killer)',

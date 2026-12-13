@@ -38,6 +38,8 @@ def fixture_source():
     assert 'UpdateAnimationBlend(wanted, dt);' in rival
     template = (ROOT / 'Tools/Validation/IdleAudioAnimationTests.cs').read_text()
     items = {
+        '/* FOREST_BED */': 'internal float SampleForestBed(AarisLandscapeWind wind, Vector3 ear, out Vector3 tree) {' +
+            braced(audio, 'private float SampleForestBed(') + '}',
         '/* FOREST_VOLUME */': 'private static void SetForestVolume(AudioSource source, ref float volume, ' +
             'ref bool playing, float target, float dt) {' + braced(audio, 'private static void SetForestVolume(') + '}',
         '/* FOREST_VOICE_CHECK */': check + ' {' + braced(forest, check) + '}',
