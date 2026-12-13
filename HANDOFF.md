@@ -1,3 +1,18 @@
+## PR #206 merged on 13 December 2026
+
+This supersedes the blocked checkpoint below. The nine commits through `361cdc97931f143f189721ae91e82b86ba847c08` were merged into `main` in [PR #206](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/206) at `2526889d893dea53eec1df83483cd5f8ae49b950`. Both parents and tree `956754c896acef2b2afb3ffd7c41ecf8d6aa8863` were verified. The selected Codespace was fast-forwarded to the same commit on clean main, with all 2,020 LFS paths hydrated. The preserved local rival branch at `e38301bc5dd439a3500cbd316c36b13a8380ab4e` and existing hooks were unchanged. All 24 push workflows succeeded.
+
+### Scope and evidence
+
+- Bounded diagnostic writes, Android low-memory cleanup across matches, fair ground probes, rig and pose corrections, one-pass wheel resolution and sliced material preparation are now in main. The roster remains at 100.
+- The previous interrupted run expired with no completion. Its temporary workspace was gone. The task-owned diagnostics link was identified from its original operation and the regular directory was reinstated. The former temporary backup could not be recovered.
+- A fresh isolated Unity 6000.3.26f1 run verified all 2,020 LFS payload hashes before import. All 272 C# files and shader sources matched. Import reserialized two settings files and upgraded a bush material only in the temporary project. No Editor-generated changes were published.
+- Rival30 passed with 536 production pose frames, 45 recycled-rig frames, zero bounds reset error, standing height 1.783466 m, no pose or head-query failures and 11 captured views. The fresh actor equipped its helmet through the production API. Six views were visually inspected.
+- 42 native rival shader checks passed across OpenGL Core, GLES3 and Vulkan. A further 136 Android tactical shader programs passed, with verified payload sizes and hashes. Android managed compilation passed with 19 assemblies. The earlier foot30 result remains attributed to 75ea.
+- 71 source and integration scripts and eight C# test suites passed. On the controlled 1,500-construction wheel test, hierarchy queries fell from 13,500 to 1,500. No handset was attached. The timing of intermittent stutter on a Snapdragon 680 remains unverified. Use device frame, GC, memory, thermal and streaming traces for follow-up. No additional full-match restart series, APK, AAB or release was run.
+
+---
+
 ## Unity Game Mission — BLOCKED checkpoint, 13 December 2026
 
 Publication and native source installation completed, but interrupted access prevents confirmation of final native validation or mission completion.
