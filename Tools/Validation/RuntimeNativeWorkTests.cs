@@ -548,6 +548,26 @@ internal static class RuntimeNativeWorkTests
             }
         }
     }
+    private static void UpwardCamera()
+    {
+        foreach (float arm in new[] { 4.2f, 3.2f, 2.2f })
+        {
+            float previous = arm;
+            for (int step = -700; step <= 700; step++)
+            {
+                float rise = (float)Math.Sin(step * Math.PI / 1800);
+                float d = PlayerStepFixture.UpwardOrbitDistance(arm, rise);
+                Check(d > 0f && d <= previous + .00001f, "Orbit extended on upward pan");
+                Check(arm * rise > .4f || d == arm, "Level or downward view changed");
+                Check(rise * d <= .55f && previous - d < .08f, "Orbit dipped or jumped");
+                previous = d;
+            }
+        }
+        float up = (float)Math.Sin(14 * Math.PI / 180);
+        float height = 1.45f - up * PlayerStepFixture.UpwardOrbitDistance(4.2f, up);
+        Check(height >= .9f && height < 1.1f, "Forest view lost standing eye clearance");
+    }
+
     private static void PlayerSteps()
     {
         // Each leg lasts exactly one second, including the irregular case.
@@ -666,6 +686,7 @@ internal static class RuntimeNativeWorkTests
         ScopeSweep();
         AttackerPins();
         DropSteps();
+        UpwardCamera();
         PlayerSteps();
         Colliders(); ArchitecturalProbe(); Hunt(); HuntRedirects(); Reticle(); Guide(); Gait();
         Console.WriteLine("GUIDE_SAMPLES=59049 BOB_FRAMES=2160 SWIPE_CHECKS=PASS SPRINT_HZ=15,30,60,120");

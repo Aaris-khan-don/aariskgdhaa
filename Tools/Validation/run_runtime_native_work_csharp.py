@@ -73,7 +73,10 @@ def fixture_source():
         gait.append(signature + '\n{' + braced(source, signature) + '\n}')
     player = (SRC / 'AarisThirdPersonPlayer.cs').read_text()
     motor = []
+    assert 'distance = UpwardOrbitDistance(distance, sightLine.y);' in player
+    assert 'Vector3 wanted = shoulder - sightLine * distance;' in player
     for signature in (
+        'internal static float UpwardOrbitDistance(float distance, float forwardY)',
         'private Vector3 IntegratePlanarStep(Vector3 desiredVelocity, bool airborneIntent, float dt)',
         'private Vector3 AdvanceVelocity(Vector3 target, float response, float dt)',
         'internal static Vector3 IntegrateVelocity(ref Vector3 horizontalVelocity,\n            Vector3 target, float response, float dt)',

@@ -1103,6 +1103,18 @@ namespace Aaris.MapReview
             aerialCameraHandoffUntil = -10f;
         }
 
+        // Looking up by 14 degrees on the full 4.2 m orbit put a standing
+        // camera just 43 cm above level ground, inside the grass. Move along
+        // the same sight line so the reticle and shoulder share their origin.
+        // Ease into the limit with a continuous slope before the wall sweep.
+        internal static float UpwardOrbitDistance(float distance, float forwardY)
+        {
+            const float onset = .40f, band = .15f;
+            float excess = forwardY * distance - onset;
+            if (excess <= 0f) return distance;
+            return (onset + band * excess / (band + excess)) / forwardY;
+        }
+
         private void PlaceCamera(bool instant)
         {
             Vector3 travel = cameraTravel;
@@ -1196,14 +1208,16 @@ namespace Aaris.MapReview
             float shoulderOffset = Mathf.Lerp(HipShoulderOffset,
                 AdsShoulderOffset, weaponCameraBlend);
             Vector3 shoulder = pivot + orbit * Vector3.right * shoulderOffset;
-            Vector3 wanted = shoulder - orbit * Vector3.forward * distance;
+            Vector3 sightLine = orbit * Vector3.forward;
+            distance = UpwardOrbitDistance(distance, sightLine.y);
+            Vector3 wanted = shoulder - sightLine * distance;
             // The old half-metre look target converged through the player's
             // back. Share one shoulder origin for position and distant focus
             // in both hip-fire and ADS, leaving the centre reticle forward.
             // This remains the sole third-person aim camera; no extra render
             // target, FPP mode or change to camera/muzzle hit checks is added.
             Vector3 aimReference = shoulder +
-                orbit * Vector3.forward * CameraAimReferenceDistance;
+                sightLine * CameraAimReferenceDistance;
             // The follow spring must not integrate a whole multi-second Android
             // app hitch in one rendered frame. Use the same bounded delta as
             // stance/character presentation; instant camera handoffs still
