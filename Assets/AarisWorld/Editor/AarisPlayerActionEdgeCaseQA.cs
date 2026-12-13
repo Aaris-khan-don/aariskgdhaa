@@ -248,6 +248,8 @@ namespace Aaris.MapReview.Editor
         };
         private static bool pacingActive;
         private static float previousCaptureStep, requestedStep, strafeOrigin, maxCameraError;
+        private static float minimumLag, maximumLag;
+        private static int strafeFailures;
         private static Vector3 shoulderAtRest;
         private static int strafeLeg;
         private static bool playMotion, motionSawAir;
@@ -292,6 +294,7 @@ namespace Aaris.MapReview.Editor
             playCase = playPhase = 0;
             playMotion = false;
             pacingActive = false;
+            strafeFailures = 0;
             motionCase = motionPhase = 0;
             motionHeldHeight = 0f;
             motionCeiling = null;
@@ -605,6 +608,8 @@ namespace Aaris.MapReview.Editor
                     strafeOrigin = position.x;
                     shoulderAtRest = playMotor.AimCamera.transform.position - position;
                     maxCameraError = 0f;
+                    minimumLag = float.PositiveInfinity;
+                    maximumLag = float.NegativeInfinity;
                     strafeLeg = 0;
                     motionPhase = 6;
                     ResetMotionSample();
@@ -755,6 +760,13 @@ namespace Aaris.MapReview.Editor
             Vector3 error = playMotor.AimCamera.transform.position - position - shoulderAtRest;
             error.y = 0f;
             maxCameraError = Mathf.Max(maxCameraError, error.magnitude);
+            // Isolate oscillation during constant-speed travel from lag at
+            // start, reversal and release. All three share the same yaw.
+            if (strafeLeg == 0 && motionElapsed >= .5f)
+            {
+                minimumLag = Mathf.Min(minimumLag, error.x);
+                maximumLag = Mathf.Max(maximumLag, error.x);
+            }
             if (motionElapsed >= .9999f)
             {
                 float speed = playMotor.JogSpeedMetresPerSecond;
@@ -764,16 +776,20 @@ namespace Aaris.MapReview.Editor
                     strafeLeg == 1 ? speed * (1.5f * brakeTime + .5f * rampTime - 1f) :
                     -.5f * speed * brakeTime;
                 float actual = position.x - strafeOrigin;
+                float spread = maximumLag - minimumLag;
+                bool passed = Mathf.Abs(motionElapsed - 1f) < .0002f &&
+                    Mathf.Abs(actual - expected) < .006f && maxCameraError < .006f &&
+                    spread >= 0f && spread < .003f;
                 PlayNote(name + " leg=" + strafeLeg + " travel-m=" + actual.ToString("F4") +
                     " expected-m=" + expected.ToString("F4") + " shoulder-error-m=" +
-                    maxCameraError.ToString("F4") + " " + MotionTiming());
-                Require(Mathf.Abs(motionElapsed - 1f) < .0002f &&
-                    Mathf.Abs(actual - expected) < .006f && maxCameraError < .006f,
-                    "STRAFE_TRAVEL_OR_CAMERA_DRIFT " + name + " leg=" + strafeLeg);
+                    maxCameraError.ToString("F4") + " steady-spread-m=" + spread.ToString("F4") +
+                    (passed ? " PASS " : " FAIL ") + MotionTiming());
+                // Preserve every timing sample for A/B comparison, then fail
+                // the entire run if even a single leg missed its tolerance.
+                if (!passed) strafeFailures++;
                 if (++strafeLeg == 3)
                 {
                     RestoreStrafeClock();
-                    PlayNote("PASS " + name);
                     NextMotionCase();
                     return;
                 }
@@ -809,7 +825,11 @@ namespace Aaris.MapReview.Editor
         private static void NextMotionCase()
         {
             if (++motionCase < MotionCases.Length) BeginMotionCase();
-            else BeginFragCases();
+            else
+            {
+                Require(strafeFailures == 0, "STRAFE_TRAVEL_OR_CAMERA_DRIFT legs=" + strafeFailures);
+                BeginFragCases();
+            }
         }
 
         private static void BeginFragCases()
