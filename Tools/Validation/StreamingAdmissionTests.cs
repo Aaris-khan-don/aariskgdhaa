@@ -722,13 +722,21 @@ internal static class StreamingAdmissionTests
         {
             Configure(8192, gpu);
             var cleanup = new AsyncOperation();
+            Check(!AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress,
+                "Idle Android cleanup reported an active native operation");
             AarisMobileStreamingFrameGate.DeferOptionalWorkDuringAssetCleanup(cleanup);
+            Check(AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress,
+                "Active Android cleanup handle was not observable");
             Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() && Load() == null,
                 "Cleanup allowed optional work");
             cleanup.isDone = true;
+            Check(!AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress,
+                "Completed Android cleanup was still reported active");
             Frame(2);
             Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() && Load() == null,
                 "Cleanup completion frame reused for optional integration");
+            Check(!AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress,
+                "Completion-frame fence was mistaken for an active native operation");
             Frame(3);
             if (gpu == "Adreno 610")
             {
@@ -747,6 +755,8 @@ internal static class StreamingAdmissionTests
             Frame(12);
             var immediate = new AsyncOperation { isDone = true };
             AarisMobileStreamingFrameGate.DeferOptionalWorkDuringAssetCleanup(immediate);
+            Check(!AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress,
+                "Already-complete Android cleanup was reported active");
             Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() && Load() == null,
                 "Already-complete cleanup frame admitted optional native work");
             Check(Resources.requests == 0, "Cleanup frame dispatched a native import");
@@ -943,14 +953,20 @@ internal static class StreamingAdmissionTests
 
     public static void Main()
     {
+        // Call this public-to-runtime API in every full-source preprocessor
+        // variant so an Android-only declaration cannot break Editor callers.
+        Configure();
+        Check(!AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress,
+            "Fresh runtime reported an active shared native cleanup");
 #if UNITY_ANDROID && !UNITY_EDITOR
         Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
 #else
-        Configure();
         for (int f = 1; f <= 100; f++)
         {
             Frame(f, 0.5f);
+            Check(!AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress,
+                "Non-Android runtime exposed an Android cleanup handle");
             Check(!AarisMobileStreamingFrameGate.IsConstrainedDevice(), "Non-Android policy changed");
             Check(!AarisMobileStreamingFrameGate.ReserveNextFrameForEssentialRig(), "Non-Android rig delayed");
             Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() &&

@@ -49,8 +49,7 @@ def fixture_source():
         state.append(declaration.replace("private static", "internal static", 1))
     notification = "bool receivedLowMemory = lowMemoryPending;"
     assert notification in source
-    gate_start = gate.index("internal static bool UnusedAssetCleanupInProgress =>")
-    gate_predicate = gate[gate_start:gate.index(";", gate_start) + 1]
+    gate_predicate = source_block(gate, "internal static bool UnusedAssetCleanupInProgress")
     diagnostic_marker = "assetUnloadInProgress ="
     assert source.count(diagnostic_marker) == 1
     diagnostic_start = source.index(diagnostic_marker) + len(diagnostic_marker)
