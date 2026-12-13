@@ -3,6 +3,7 @@ using System.IO;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 namespace Aaris.MapReview.Editor {
@@ -983,7 +984,6 @@ groundMaterial.color=new Color(0.21f,0.24f,0.25f,1f);
 portraitGround.GetComponent<Renderer>().sharedMaterial=groundMaterial;
 }
 }
-cam.targetTexture=rt;
 if(portrait&&AarisNativePresentationIsolation.Requested){
  // Use the actual single-sample, RGB readback format for the isolated
  // portrait. Desktop URP otherwise returned a clear-only image on Linux.
@@ -993,13 +993,23 @@ if(portrait&&AarisNativePresentationIsolation.Requested){
  bool savedHdr=cam.allowHDR,savedMsaa=cam.allowMSAA;
  try{
   cam.allowHDR=false;cam.allowMSAA=false;
+  cam.targetTexture=rt;
   renderer.depthPrimingMode=DepthPrimingMode.Disabled;
+  // The first offscreen submission after entering Play can contain
+  // only the clear color. Warm this target once, then capture the same
+  // pose without stepping the simulation. Validate every final image.
+  if(n==0&&count==0){
+   var warmup=new UniversalRenderPipeline.SingleCameraRequest {destination=rt};
+   if(!RenderPipeline.SupportsRenderRequest(cam,warmup))
+    throw new InvalidOperationException("POSE_RENDER_REQUEST_UNSUPPORTED");
+   RenderPipeline.SubmitRenderRequest(cam,warmup);
+  }
   cam.Render();
  }finally{
   renderer.depthPrimingMode=savedPriming;
   cam.allowHDR=savedHdr;cam.allowMSAA=savedMsaa;
  }
-}else cam.Render();
+}else{cam.targetTexture=rt;cam.Render();}
 RenderTexture.active=rt;
 image.ReadPixels(new Rect(0,0,imageWidth,imageHeight),0,0,false);image.Apply(false);
 if(portrait){
