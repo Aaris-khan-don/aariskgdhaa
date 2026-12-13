@@ -1,3 +1,11 @@
+## Unity visual inspection in progress on 687bae24
+
+The current task is a manual Play Mode review of parachuting, movement, close opponents, aiming, wind and stutter, followed by merging verified fixes. The checkout matched main 687bae24af7983c11e2a78e3a398444bc66b4002, clean, with 2,020 hydrated LFS paths verified by content. Temporary test projects are isolated from tracked files. No code changes published yet.
+
+A Unity 6000.3.26f1 non-rendering run in the four-tile scene exercised variable drop steps, walking with a 2x optic, 100 rivals and 301 m of travel. The player took damage and the match stopped after 137.73 simulated seconds. No health replenishment. The second route reached 38 s on foot before the terminal disconnected. A cached graphical project reported missing references. A clean import, graphical inspection, profiling, fixes and merge remain pending. No phone or package test.
+
+---
+
 ## PR #213 merged on 13 December 2026
 
 [PR #213](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/213) merged into `main` at `687bae24af7983c11e2a78e3a398444bc66b4002`. Verified parents `168f4916ed6d11bf157b7a1e6ac6fb6ab443300f` and `874583efedce7cead56038991b34610485795259` and the tested tree `164e16b902b550eed4dc365d3c4001335acb109a`. The selected Codespace and origin/main fast-forwarded to the merge and the checkout is clean. Verified all 22 changed files, 272 tracked C# files against the isolated Editor project and 2,020 hydrated LFS files by SHA-256.
