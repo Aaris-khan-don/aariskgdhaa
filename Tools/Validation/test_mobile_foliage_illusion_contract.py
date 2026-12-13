@@ -656,7 +656,9 @@ def check_mobile_leaf_wind():
     assert "inverseHeight <= 0.00001" in sway
     assert "(height01 - 0.15) * (1.0 / 0.85)" in sway and "h <= 0.0" in sway
     assert "h2 * h * (4.0 - 3.0 * h) / inverseHeight" in sway
-    assert "0.0035 + 0.022 * gust + 0.003 * localWave" in sway
+    assert "0.0035 + 0.017 * gust + 0.008 * localWave" in sway
+    assert "0.36 + 0.64 * gust" in source
+    assert "clamp(abs(rippleAmplitude) * 5.0, 0.12, 0.18)" in wind
     assert "AarisSmoothWindWave(phase - h * 0.16)" in sway
     assert "h2 * (1.0 - h)" in sway
     assert "(h2 * h2 * h) * (0.2 - h / 3.0 + h2 / 7.0) / inverseHeight" in sway
@@ -767,8 +769,8 @@ def check_continuous_wind_math():
                 ang = []
                 for i in range(fps * 3):
                     t = elapsed + i / fps
-                    gust_gain = 0.10 + 0.90 * gust(x, z, .371 + t * .06, t * .08, .6)
-                    leaf_phase = fp32(frac(t * .72)) + .173 + (x * .011 + z * .035) * 1.618 - .24 * .75
+                    gust_gain = 0.36 + 0.64 * gust(x, z, .371 + t * .06, t * .08, .6)
+                    leaf_phase = fp32(frac(t * 1.04)) + .173 + (x * .011 + z * .035) * 1.618 - .24 * .75
                     flutter = 2.0 * wave(fp32(leaf_phase)) - 1.0
                     shoulder = flutter * (1.0 - abs(flutter))
                     ang.append(0.18 * gust_gain * (0.23 + 0.77 * flutter + 0.05 * shoulder))
@@ -779,13 +781,14 @@ def check_continuous_wind_math():
                 assert max(abs(a - b) for a, b in zip(ang, ang[1:])) < 1.0 / fps + 0.0005
 
     # Quiet leaves retain a small flutter and follow a bounded rotation.
-    assert .18 * .10 * (0.23 + 0.77) <= .01800001
+    assert .043 <= .12 * .36 * (0.23 + 0.77) <= .044
+    assert .18 * .36 * (0.23 + 0.77) <= .065
     assert .18 * (0.23 + 0.77) <= .18000001
 
     def neutral_axis(height01, gust_gain, phase, strength):
         h = clamp01((height01 - .15) / .85)
         local_wave = wave(phase - h * .16)
-        sway = strength * (.0035 + .022 * gust_gain + .003 * local_wave)
+        sway = strength * (.0035 + .017 * gust_gain + .008 * local_wave)
         side = .18 * (2.0 * local_wave - 1.0)
         bend = sway * h ** 3 * (4.0 - 3.0 * h)
         shortening = (1.0 + side * side) * (72.0 / .85) * sway * sway * h ** 5 * (

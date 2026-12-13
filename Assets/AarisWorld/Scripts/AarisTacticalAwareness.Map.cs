@@ -16,6 +16,9 @@ namespace Aaris.MapReview
         private readonly Vector3[] mapVehicles = new Vector3[VehicleMarkerCount];
         private readonly Image[] miniVehicles = new Image[VehicleMarkerCount];
         private readonly Image[] overviewVehicles = new Image[VehicleMarkerCount];
+        private static readonly Color AttackerInk = new Color(1f, .13f, .20f);
+        private readonly Image[] miniAttackers = new Image[2];
+        private readonly Image[] overviewAttackers = new Image[2];
         private Image overviewBounty;
         private readonly Image[] overviewSounds = new Image[SoundDisplayCount];
         private readonly BagWeapon[] bagWeapons = new BagWeapon[2];
@@ -72,6 +75,8 @@ namespace Aaris.MapReview
             miniPin = MapMarker(radarRoot, "Waypoint", 9f, PinInk);
             miniPlayer = Icon(radarRoot, "You", new Vector2(22f, 22f),
                 AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Compass));
+            for (int i = 0; i < miniAttackers.Length; i++)
+                miniAttackers[i] = MapMarker(radarRoot, "Engaged rival", 8f, AttackerInk);
             miniNorth = Label(radarRoot, "North", new Vector2(.5f, .5f), new Vector2(14f, 14f),
                 new Vector2(0f, 46f), 12);
             miniNorth.text = "N";
@@ -139,6 +144,8 @@ namespace Aaris.MapReview
             overviewPin = MapMarker(overview, "Waypoint", 12f, PinInk);
             overviewPlayer = Icon(overview, "Player pointer", new Vector2(17f, 17f), AarisHudGlyphs.VehicleChevrons);
             overviewBounty = HuntPin(overview, 14f);
+            for (int i = 0; i < overviewAttackers.Length; i++)
+                overviewAttackers[i] = MapMarker(overview, "Engaged rival", 8f, AttackerInk);
 
             AddCardinal(page, "N", new Vector2(.5f, 1f), new Vector2(0f, -52f));
             AddCardinal(page, "S", new Vector2(.5f, 0f), new Vector2(0f, 50f));
@@ -147,7 +154,7 @@ namespace Aaris.MapReview
             var legend = Label(page, "Map legend", new Vector2(.5f, 0f), new Vector2(570f, 24f),
                 new Vector2(0f, 24f), 14);
             legend.supportRichText = true;
-            legend.text = "<color=#FF521C>Live target</color>   " +
+            legend.text = "<color=#FF2133>Attacker</color>   <color=#FF521C>Live target</color>   " +
                 "<color=#FFC433>Airdrop</color>   <color=#61EBBA>Vehicle</color>   <color=#EB8CFF>Waypoint</color>";
             PanelButton(page, "CLEAR PIN", Vector2.zero, new Vector2(56f, 56f),
                 new Vector2(47f, 46f), AarisMobileHudStyle.Icon.ClearPin, () => hasWaypoint = false);
@@ -396,6 +403,16 @@ namespace Aaris.MapReview
             if (openPanel == Panel.Bag) DrawBag();
 
             PlaceMini(miniPin, hasWaypoint, waypoint, true);
+            // Reuse the confirmed attack slots. No roster scans, extra sight
+            // rays, guessed locations or lingering pins after a defeat.
+            var director = AarisOfflineBRDirector.ForPlayer(transform);
+            for (int i = 0; i < miniAttackers.Length; i++)
+            {
+                Vector3 enemy = default;
+                bool live = director != null && director.TryGetEngagedRival(i, out enemy);
+                PlaceMini(miniAttackers[i], live, enemy);
+                if (full) PlaceOverview(overviewAttackers[i], live, enemy);
+            }
             for (int i = 0; i < VehicleMarkerCount; i++)
             {
                 bool live = i < mapVehicleCount;
@@ -486,6 +503,8 @@ namespace Aaris.MapReview
             if (overviewDrop != null) SetActive(overviewDrop.gameObject, false);
             foreach (Image marker in miniVehicles) if (marker != null) SetActive(marker.gameObject, false);
             foreach (Image marker in overviewVehicles) if (marker != null) SetActive(marker.gameObject, false);
+            foreach (Image marker in miniAttackers) if (marker != null) SetActive(marker.gameObject, false);
+            foreach (Image marker in overviewAttackers) if (marker != null) SetActive(marker.gameObject, false);
             foreach (Image marker in overviewSounds) if (marker != null) SetActive(marker.gameObject, false);
         }
     }

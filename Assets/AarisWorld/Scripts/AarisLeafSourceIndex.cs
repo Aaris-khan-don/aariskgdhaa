@@ -59,6 +59,13 @@ namespace Aaris.MapReview
 
         private static AarisLeafSourceIndex Parse(byte[] data)
         {
+            var reader = new Reader(data);
+            while (!reader.Step()) { }
+            return reader.Result;
+        }
+
+        private static AarisLeafSourceIndex ReadHeader(byte[] data)
+        {
             if (data == null || !BitConverter.IsLittleEndian) return null;
             if (data.Length < HeaderSize || BitConverter.ToInt32(data, 0) != Signature ||
                 BitConverter.ToUInt16(data, 4) != Version ||
@@ -80,24 +87,50 @@ namespace Aaris.MapReview
                 return null;
 
             var index = new AarisLeafSourceIndex(data, x, z, w, d, count, trees);
-            int begin = index.Offset(0);
-            if (begin != 0) return null;
-            for (int cell = 0; cell < cells; cell++)
+            return index.Offset(0) == 0 ? index : null;
+        }
+
+        // The entire spatial table has to be valid before any query is safe.
+        // Count both empty cells and records, including a single very dense cell.
+        internal sealed class Reader
+        {
+            private AarisLeafSourceIndex pending;
+            private int cell, record;
+            internal AarisLeafSourceIndex Result { get; private set; }
+
+            internal Reader(byte[] data) => pending = ReadHeader(data);
+
+            internal bool Step()
             {
-                int end = index.Offset(cell + 1);
-                if (end < begin || end > count) return null;
-                for (int i = begin; i < end; i++)
+                var index = pending;
+                if (index == null) return true;
+                int cells = index.width * index.depth;
+                int cellsLeft = 768, recordsLeft = 256;
+                while (cell < cells && cellsLeft-- > 0)
                 {
-                    Source source = index.Decode(i);
-                    if (!Valid(source, trees) ||
-                        Cell(source.root.x) - x != cell % w ||
-                        Cell(source.root.z) - z != cell / w ||
-                        BitConverter.ToInt32(data, index.records + i * RecordSize + 60) != 0)
-                        return null;
+                    int end = index.Offset(cell + 1);
+                    if (end < record || end > index.Count) { pending = null; return true; }
+                    while (record < end)
+                    {
+                        if (recordsLeft-- == 0) return false;
+                        Source source = index.Decode(record);
+                        if (!Valid(source, index.TreeCount) ||
+                            Cell(source.root.x) - index.originX != cell % index.width ||
+                            Cell(source.root.z) - index.originZ != cell / index.width ||
+                            BitConverter.ToInt32(index.bytes, index.records + record * RecordSize + 60) != 0)
+                        {
+                            pending = null;
+                            return true;
+                        }
+                        record++;
+                    }
+                    cell++;
                 }
-                begin = end;
+                if (cell != cells) return false;
+                if (record == index.Count) Result = index;
+                pending = null;
+                return true;
             }
-            return begin == count ? index : null;
         }
 
         private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);

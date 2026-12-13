@@ -1099,6 +1099,20 @@ namespace Aaris.MapReview
         private AarisRivalVisibilityJob cameraVisibilityJob;
 #endif
 
+        // A sprint or scope ease changes the projection every frame. Ignoring
+        // sub-percent zoom alone lets an in-flight visibility result finish
+        // and avoids scheduling another 100-slot job for a tiny lens change.
+        // Always compare with the last scheduled view so small deltas add up.
+        internal static bool SameWakeProjection(Matrix4x4 view, Matrix4x4 scheduled)
+        {
+            if (Mathf.Abs(view.m00 - scheduled.m00) > .01f * Mathf.Abs(scheduled.m00) ||
+                Mathf.Abs(view.m11 - scheduled.m11) > .01f * Mathf.Abs(scheduled.m11))
+                return false;
+            view.m00 = scheduled.m00;
+            view.m11 = scheduled.m11;
+            return view == scheduled;
+        }
+
         private void WakeRivalsOnCameraChange(Vector3 playerPosition, float now)
         {
             if (activeRivals == 0) return;
@@ -1107,7 +1121,7 @@ namespace Aaris.MapReview
             Quaternion rotation = hasCamera ? camera.transform.rotation : Quaternion.identity;
             Matrix4x4 projection = hasCamera ? camera.projectionMatrix : default;
             bool sameView = ReferenceEquals(camera, lastRivalWakeCamera) &&
-                (!hasCamera || (projection == lastRivalWakeProjection &&
+                (!hasCamera || (SameWakeProjection(projection, lastRivalWakeProjection) &&
                  Mathf.Abs(Quaternion.Dot(rotation, lastRivalWakeRotation)) >= 0.997564f));
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (cameraVisibilityJob != null && cameraVisibilityJob.TryComplete() && sameView && hasCamera)
@@ -1843,12 +1857,28 @@ namespace Aaris.MapReview
             if (attackerScanCursor != rivals.Length) return;
             // Commit both slots atomically; no partially-scanned rival can
             // become a third player attacker while the scan is underway.
+            AarisOfflineRival priorOne = attackerOne, priorTwo = attackerTwo;
             attackerOne = scanAttackerOne != null && scanAttackerOne.IsAlive
                 ? scanAttackerOne : null;
             attackerTwo = scanAttackerTwo != null && scanAttackerTwo.IsAlive
                 ? scanAttackerTwo : null;
             attackerScanCursor = -1;
             nextAttackerSelection = Time.time + .3f;
+            // An actor may have just missed its ordinary patrol think. Bring
+            // forward only its next sight check, never its attack deadline.
+            if (attackerOne != null && attackerOne != priorOne && attackerOne != priorTwo)
+                attackerOne.RecheckPlayerSoon(Time.time);
+            if (attackerTwo != null && attackerTwo != priorOne && attackerTwo != priorTwo)
+                attackerTwo.RecheckPlayerSoon(Time.time);
+        }
+
+        internal bool TryGetEngagedRival(int slot, out Vector3 position)
+        {
+            position = default;
+            AarisOfflineRival bot = slot == 0 ? attackerOne : slot == 1 ? attackerTwo : null;
+            if (bot == null || !CanEngage || !bot.HasLivePlayerEncounter) return false;
+            position = bot.transform.position;
+            return true;
         }
 
         internal bool MayAttackPlayer(AarisOfflineRival bot)
@@ -2840,6 +2870,16 @@ namespace Aaris.MapReview
             float speedLimit = Mathf.Max(owner.RivalCombatSpeed, maximumSpeed);
             if (rivalCrouchAmount > .05f) speedLimit = Mathf.Min(speedLimit, 1.1f);
             desired = Vector3.ClampMagnitude(desired + spacing, speedLimit);
+            // The distant brain stores speed for a checked future path. For
+            // a live capsule integrate the actual acceleration interval, so a
+            // long frame can't start or stop a stride at the final speed.
+            if (!virtualBody)
+            {
+                bool slowing = desired.sqrMagnitude < horizontalVelocity.sqrMagnitude ||
+                    Vector3.Dot(horizontalVelocity, desired) < 0f;
+                return AarisThirdPersonPlayer.IntegrateVelocity(ref horizontalVelocity, desired,
+                    slowing ? owner.RivalBraking : owner.RivalAcceleration, dt) * dt;
+            }
             horizontalVelocity = StepLocomotionVelocity(horizontalVelocity, desired,
                 dt, owner.RivalAcceleration, owner.RivalBraking);
             return horizontalVelocity * dt;
@@ -2858,7 +2898,13 @@ namespace Aaris.MapReview
             healingUntil <= 0f && now >= recentRivalAttackerUntil && !groundWindowVaultActive;
 
         internal bool HasLivePlayerEncounter => IsAlive && !virtualBody &&
-            canSee && target == playerTarget && HasVisibleBody;
+            canSee && playerTarget != null && target == playerTarget && HasVisibleBody;
+
+        internal void RecheckPlayerSoon(float now)
+        {
+            if (!virtualBody && target != playerTarget)
+                nextThink = Mathf.Min(nextThink, now + .08f);
+        }
 
         private void Patrol(float now, Vector3 feet, ref Vector3 desired, ref float speed)
         {
@@ -4831,6 +4877,11 @@ namespace Aaris.MapReview
             // Unarmed rivals close to contact range; no imaginary SMG shots.
             ObserveOpponent(hasTarget && canSee ? target : null, now);
             bool aimingHold = HoldToAim(now, distance, canSee, searching, seekingCover);
+            // Repeated hit reactions and time spent roaming can accumulate
+            // well over 90 degrees of turn. Keep a brief dodge, then turn
+            // back toward the intended approach or retreat direction.
+            if (canSee && !seekingCover)
+                turnOffset = Mathf.MoveTowards(Mathf.Clamp(turnOffset, -55f, 55f), 0f, dt * 85f);
             float moveSpeed = (holdingCover && !seekingCover) || aimingHold ? 0f :
                 searching && !seekingCover ? (distance > 2f && now >= reactionAt ? owner.RivalJogSpeed : 0f) :
                 TacticalAdvanceSpeed(distance, canSee, false, seekingCover);

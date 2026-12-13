@@ -887,7 +887,15 @@ namespace Aaris.MapReview
         // cruising (or resting) for the remaining fraction of the step.
         private Vector3 AdvanceVelocity(Vector3 target, float response, float dt)
         {
+            return IntegrateVelocity(ref horizontalVelocity, target, response, dt);
+        }
+
+        // Share the same start/ramp/cruise integral with canopy steering.
+        internal static Vector3 IntegrateVelocity(ref Vector3 horizontalVelocity,
+            Vector3 target, float response, float dt)
+        {
             Vector3 start = horizontalVelocity;
+            if (dt <= 0f || response <= 0f) return start;
             float changeSquared = (target - start).sqrMagnitude;
             if (changeSquared == 0f) return start;
             float maxChange = response * dt;

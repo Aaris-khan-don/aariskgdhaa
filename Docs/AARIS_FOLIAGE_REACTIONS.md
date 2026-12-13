@@ -11,12 +11,12 @@ Unity client; this change does not move rendering or physics to a server.
 
 | Event | Behavior |
 | --- | --- |
-| Ordinary wind | Local gust hysteresis, tree cooldowns and a replenishing loose-leaf allowance admit a few staggered releases. Quiet intervals can release an occasional leaf. |
+| Ordinary wind | Gusts stagger releases from real tree anchors. Trees within 14 m can shed on all sides of the camera. The search extends to 28 m in front. Up to 10 pool slots can belong to wind. Calm intervals between gusts can release a single leaf while wind is active. |
 | Explosion | Two bounded shared shock events rotate nearby tree geometry. Weighted nearby anchors reserve both an outward-kick stage and a delayed recoil stage. Wave arrival uses the same distance convention for tree motion and shedding. |
 | Bullet | Only the final physical weapon hit is considered. Tree ancestry or a restricted native Terrain-tree hit test is required; nearby walls do not become trees. A shotgun round admits at most one foliage hit event. |
-| Flight | Heavy, broad and curled motion profiles combine captured wind carry, a decaying initial impulse, horizontal flutter and bounded tumble. Later weather changes cannot rewrite an existing trajectory. |
+| Flight | Heavy, broad and curled motion profiles combine a decaying impulse, horizontal flutter and bounded tumble. A change in wind retargets drift while preserving the current position and velocity. |
 | Contact | A bounded release-time planner accepts supported native terrain, rejects holes and obstructions, and stores the contact point and normal. Landed leaves stop translating and settle onto that stored plane before fading. |
-| Audio | Actual combat releases can borrow a low-priority idle world voice for a brief rustle, with cooldown and fade. They do not allocate a new AudioSource or alter the ambient loop pitch. |
+| Audio | Successful releases add a brief local rustle. The air and rustle loops fade independently and check for interrupted playback twice a second during active play. |
 
 An airborne or reserved leaf is never replaced to make room for another effect.
 Expired, safely faded or unseen resting leaves can be reused. Saturation reduces
@@ -25,25 +25,28 @@ cosmetic density instead of interrupting an existing flight.
 ## Runtime budget
 
 - One pool of **32 quads / 64 triangles**, shared by wind, bullets and explosions.
-- Eight fixed `float4[32]` shader arrays: **4,096 bytes of array payload**. This is
-  not a claim about total Unity material, mesh or driver memory.
+- Ten fixed `float4[32]` shader arrays hold **5,120 bytes of shader parameters**.
+- Setup validates at most 768 cells and 256 anchors per step, then builds up to four renderers per frame.
 - At most **two release-planning attempts per frame**, including failed attempts.
 - At most **40 total physics queries per frame**, shared by exposure, obstacle and
   contact refinement. Budget exhaustion defers a reservation within a short
   deadline; it never expands the query limit.
-- At most three source queries per frame. Each query examines at most 256 baked
+- At most two source queries per frame. Each query examines at most 256 baked
   records and returns at most 64 candidates.
 - Two concurrent tree-shock records. A full shock pool declines another cosmetic
   event rather than replacing an active response.
-- CPU flight positions are not integrated every frame. The shader evaluates a
-  stored analytic trajectory; the CPU tracks a fixed number of states and times.
-- Shader arrays upload only after a slot changes or the local clock is rebased.
-  The active pool clock is a single material float.
+- The CPU advances live wind carry and moves the renderer bounds with the leaf.
+  The carry array includes age and updates while leaves move. The other arrays
+  update when a slot changes, including when the contact planner finds ground.
 
 The existing renderer uses depth priming. The leaf shader therefore has matching
 forward and depth passes, with identical motion and alpha clipping. One mesh is
 not a promise of one draw across every camera and render pass. Small falling
-leaves do not cast their own shadows.
+leaves do not cast their own shadows. The two passes use the same single atlas
+sample. Filtering stops at mip 2.5 and the cutout threshold falls as a pixel
+covers more of a needle spray. To check visibility, render the same frame with
+one airborne leaf enabled and hidden, then compare the pixels at its projection.
+A nonzero release count alone cannot confirm visibility.
 
 These are hard work limits, not handset timing measurements. There is no claim
 of zero GPU/CPU cost, a guaranteed FPS gain, or a fixed percentage reduction in

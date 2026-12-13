@@ -102,6 +102,7 @@ namespace Aaris.MapReview
         private bool stagedAudioComplete;
 #endif
         private bool forestMayLoad, forestLoaded, forestAirPlaying, forestRustlePlaying;
+        private float nextForestVoiceCheck, nextForestLoad;
         private float forestAirPan, forestAirPitch = 1f, forestAirCutoff = 3300f;
         private AarisWindTreeIndex forestTrees;
         private AudioListener forestListener;
@@ -280,6 +281,13 @@ namespace Aaris.MapReview
             }
             // All base sounds are now ready; load extra Foley variants last.
             forestMayLoad = true;
+            // Serialize the two ambience loops ahead of optional footstep
+            // variants. All three assets still use the shared import gate.
+            if (AarisLandscapeWind.Active != null && !forestLoaded && forestLoad == null)
+            {
+                forestLoad = StartCoroutine(LoadForestAmbience());
+                yield return forestLoad;
+            }
             yield return LoadOptionalFoleyAcrossFrames();
             stagedAudioComplete = true;
             stagedAudioLoad = null;
@@ -1177,7 +1185,8 @@ namespace Aaris.MapReview
             if (forestRustle == null)
                 yield return LoadForestAsset<AudioClip>(ForestRustleKey,
                     clip => forestRustle = MakeForestLoop("Forest Leaf Rustle", clip, 0.85f, 96));
-            forestLoaded = true;
+            forestLoaded = forestAir != null && forestTrees != null && forestRustle != null;
+            nextForestLoad = Time.unscaledTime + 15f;
             forestLoad = null;
         }
 
@@ -1232,7 +1241,7 @@ namespace Aaris.MapReview
             {
                 // A loop may begin at a nonzero sample. Give the DSP a silent
                 // frame before the attack and let it run until the full fade.
-                source.volume = 0f;
+                source.volume = volume = 0f;
                 source.Play();
                 playing = true;
                 return;
@@ -1250,12 +1259,23 @@ namespace Aaris.MapReview
         private void TickForestAmbience(bool airborneDrop, float dt)
         {
             AarisLandscapeWind wind = AarisLandscapeWind.Active;
-            if (forestMayLoad && !forestLoaded && forestLoad == null && wind != null)
+            if (forestMayLoad && !forestLoaded && forestLoad == null && wind != null &&
+                Time.unscaledTime >= nextForestLoad)
                 forestLoad = StartCoroutine(LoadForestAmbience());
             if (forestAir == null && forestRustle == null || AudioListener.pause) return;
 
             dt = AarisLandscapeWind.SafeStep(dt);
             bool paused = Time.timeScale <= 0f;
+            // Android can stop a voice when the output device changes. A
+            // cached "playing" flag alone then keeps the loop silent forever.
+            if (!paused && Time.unscaledTime >= nextForestVoiceCheck)
+            {
+                nextForestVoiceCheck = Time.unscaledTime + .5f;
+                if (forestAirPlaying && (forestAir == null || !forestAir.isPlaying))
+                    forestAirPlaying = false;
+                if (forestRustlePlaying && (forestRustle == null || !forestRustle.isPlaying))
+                    forestRustlePlaying = false;
+            }
             bool blowing = wind != null && wind.IsBlowing;
             float releaseAge = (float)(AarisFoliageReactions.Now - foliageReleaseStartedAt);
             bool releasing = foliageReleaseGain > 0f && AarisFoliageReactions.IsActive &&
@@ -1272,13 +1292,13 @@ namespace Aaris.MapReview
                     float gust = wind.Sample(ear);
                     float elevation = Mathf.SmoothStep(0f, 1f, (ear.y - 20f) / 140f);
                     float strength = Mathf.Min(1.35f, wind.Strength);
-                    air = strength * (0.022f + 0.15f * gust) * (1f + 0.26f * elevation);
+                    air = Mathf.Min(.34f, strength * (.105f + .155f * gust) * (1f + .20f * elevation));
                     UpdateAirTone(ears, wind.Direction, gust, elevation, dt);
                 }
                 if (forestRustle != null)
                 {
                     Vector3 tree = ear;
-                    if (blowing && forestTrees != null) rustle = forestTrees.Sample(wind, ear, out tree) * 0.27f;
+                    if (blowing && forestTrees != null) rustle = forestTrees.Sample(wind, ear, out tree) * .36f;
                     if (releasing)
                     {
                         float distanceGain = Mathf.Clamp01(1f -

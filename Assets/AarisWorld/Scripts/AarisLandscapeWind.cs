@@ -95,8 +95,8 @@ namespace Aaris.MapReview
                 double step = dt * SlotsPerSecond * speedScale;
                 xSlots = Wrap(xSlots + average.x * step, SlotCount);
                 zSlots = Wrap(zSlots + average.z * step, SlotCount);
-                canopyCycles = Wrap(canopyCycles + dt * (0.12d + 0.09d * strength), 1d);
-                leafCycles = Wrap(leafCycles + dt * (0.48d + 0.24d * strength), 1d);
+                canopyCycles = Wrap(canopyCycles + dt * (.15d + .15d * strength), 1d);
+                leafCycles = Wrap(leafCycles + dt * (.56d + .48d * strength), 1d);
             }
             Direction = direction;
             travel = SplitTravel(xSlots, zSlots);
@@ -136,7 +136,7 @@ namespace Aaris.MapReview
             if (h <= 0f) return Vector3.zero;
             float field = root.x * 0.011f + root.z * 0.035f;
             float wave = 0.5f + 0.5f * AarisLeafMotion.Wave(clock.x + field * 0.23f - h * 0.16f);
-            float sway = Mathf.Min(Strength, 1.35f) * (0.0035f + 0.022f * Sample(root) + 0.003f * wave);
+            float sway = Mathf.Min(Strength, 1.35f) * (0.0035f + 0.017f * Sample(root) + 0.008f * wave);
             Vector3 crosswind = new Vector3(-Direction.z, 0f, Direction.x);
             Vector3 heading = Direction + crosswind * (0.18f * (2f * wave - 1f));
             float h2 = h * h;

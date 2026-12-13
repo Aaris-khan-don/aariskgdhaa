@@ -47,6 +47,7 @@ def fixture_source():
     tactical = (SRC / 'AarisTacticalAwareness.cs').read_text()
     hunt = []
     for signature in ('public bool TryGetBounty(out Vector3 position, out int number)',
+                      'internal bool TryGetEngagedRival(int slot, out Vector3 position)',
                       'private void AcquireBounty()', 'private void SelectNearestBounty()',
                       'private bool IsPlayerKill(GameObject killer)',
                       'internal void RemoveRival(AarisOfflineRival rival)',
@@ -58,6 +59,8 @@ def fixture_source():
         (tactical, 'internal static Vector2 PlaceHuntGuide(Vector2 head, Vector2 centre, Vector2 limit, ref bool below)'),
     ):
         hunt.append(signature + '\n{' + braced(source, signature) + '\n}')
+    live_start = director.index("internal bool HasLivePlayerEncounter =>")
+    live = director[live_start:director.index(';', live_start) + 1]
     gait = []
     for source, signature in (
         (director, 'private void UpdateAnimationBlend(float wanted, float dt)'),
@@ -71,8 +74,12 @@ def fixture_source():
     for signature in (
         'private Vector3 IntegratePlanarStep(Vector3 desiredVelocity, bool airborneIntent, float dt)',
         'private Vector3 AdvanceVelocity(Vector3 target, float response, float dt)',
+        'internal static Vector3 IntegrateVelocity(ref Vector3 horizontalVelocity,\n            Vector3 target, float response, float dt)',
     ):
         motor.append(signature + '\n{' + braced(player, signature) + '\n}')
+    drop = (SRC / 'AarisOfflineDrop.cs').read_text()
+    sink = 'internal static float IntegrateSink(ref float speed, float target, float rate, float dt)'
+    motor.append(sink + '\n{' + braced(drop, sink) + '\n}')
     template = (ROOT / 'Tools/Validation/RuntimeNativeWorkTests.cs').read_text()
     for marker, text in {
         '/* GRID_BODY */': braced(refresh, 'foreach (int i in entries)'),
@@ -81,6 +88,7 @@ def fixture_source():
         '/* ARCHITECTURAL_BOUNDS_BODY */': architecture,
         '/* CONTROLLED_ARCHITECTURAL_COVER */': cover,
         '/* HUNT_METHODS */': '\n'.join(hunt),
+        '/* LIVE_ENCOUNTER */': live,
         '/* GAIT_METHODS */': '\n'.join(gait),
         '/* PLAYER_STEP_METHODS */': '\n'.join(motor),
     }.items():

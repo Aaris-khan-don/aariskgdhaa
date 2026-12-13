@@ -197,10 +197,17 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
 
 half4 AarisLeafTexture(AarisLeafVaryings input)
 {
-    // Keep thin authored blades visible when a tumbling or landed card is
-    // viewed at a shallow angle and the wide mip footprint would erase them.
-    half4 texel = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, input.uv, -0.75);
-    clip(texel.a - _Cutoff);
+    // The 512px atlas contains separate 64px tiles. A sparse needle spray
+    // covers as little as 4% of its tile. Once the card is only a few pixels
+    // across, the usual 0.20 cutout can discard the entire visible leaf.
+    // Limit filtering to the tile, keep the authored gaps and compensate for
+    // lost coverage as the projected footprint grows. One read in each pass.
+    float2 footprint = fwidth(input.uv) * 512.0;
+    float span = max(footprint.x, footprint.y);
+    float mip = min(2.5, log2(max(1.0, span)));
+    half4 texel = SAMPLE_TEXTURE2D_LOD(_BaseMap, sampler_BaseMap, input.uv, mip);
+    half cutoff = _Cutoff * lerp(0.48h, 0.07h, saturate((span - 1.0) * 0.2));
+    clip(texel.a - cutoff);
     float threshold = frac(dot(floor(input.uv * 384.0), float2(0.75487767, 0.56984029)));
     clip((float)input.fade - threshold - 0.0001);
     return texel;

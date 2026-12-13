@@ -137,6 +137,9 @@ internal sealed class ColliderFixture
 internal sealed class AarisOfflineRival
 {
     internal int SpatialSlot, reads;
+    internal bool virtualBody, canSee, HasVisibleBody;
+    internal AarisOfflineRival target, playerTarget;
+    /* LIVE_ENCOUNTER */
     internal bool alive = true;
     internal bool IsAlive { get { reads++; return alive; } }
     internal AarisOfflineRival transform => this;
@@ -164,6 +167,7 @@ internal sealed class HuntFixture
     internal readonly AarisOfflineRival[] rivals = new AarisOfflineRival[RivalCount];
     internal readonly AarisOfflineRival player = new AarisOfflineRival();
     internal AarisOfflineRival bounty;
+    internal AarisOfflineRival attackerOne, attackerTwo;
     internal int activeRivals = RivalCount, bountyNumber, wakes, sounds, removals;
     internal float nextStatusTick = 1f;
     internal bool CanEngage = true;
@@ -564,8 +568,57 @@ internal static class RuntimeNativeWorkTests
         Check(Math.Abs(travel - (.65f - .005f*19f*.18f)) < .0001f, "Airborne braking changed");
     }
 
+    private static void DropSteps()
+    {
+        foreach (float hz in new[] { 20f, 30f, 45f, 60f, 90f, 120f })
+        {
+            float sink = -54f, dy = 0f, dt = 1f/hz;
+            Vector3 horizontal = new Vector3(34f,0f,0f);
+            float dx = 0f;
+            for(int i=0;i<(int)hz;i++)
+            {
+                dy += PlayerStepFixture.IntegrateSink(ref sink, -9.5f, 65f, dt) * dt;
+                dx += PlayerStepFixture.IntegrateVelocity(ref horizontal, new Vector3(17f,0f,0f), 28f, dt).x * dt;
+            }
+            Check(Math.Abs(dy + 9.5f + 44.5f*44.5f/130f)<.0001f && sink == -9.5f,
+                "Canopy lost braking distance at "+hz);
+            Check(Math.Abs(dx - 17f - 17f*17f/56f)<.0001f && horizontal.x == 17f,
+                "Canopy lost forward distance at "+hz);
+        }
+    }
+
+    private static void AttackerPins()
+    {
+        var f = new HuntFixture();
+        var bot = new AarisOfflineRival { canSee = true, HasVisibleBody = true, position = new Vector3(6,1,7) };
+        f.attackerTwo = bot;
+        Vector3 where;
+        Check(!f.TryGetEngagedRival(1, out where), "An unassigned target leaked onto the map");
+        bot.playerTarget = bot.target = f.player;
+        Check(f.TryGetEngagedRival(1, out where) && (where - bot.position).sqrMagnitude == 0,
+            "Missing active second attacker");
+        Check(!f.TryGetEngagedRival(0, out where) && !f.TryGetEngagedRival(2, out where), "Extra attacker pin");
+        bot.canSee = false;
+        Check(!f.TryGetEngagedRival(1, out where), "Occluded target stayed pinned");
+        bot.canSee = true;
+        bot.target = bot;
+        Check(!f.TryGetEngagedRival(1, out where), "Unrelated fight gave away a position");
+        bot.target = f.player;
+        bot.virtualBody = true;
+        Check(!f.TryGetEngagedRival(1, out where), "Virtual rival stayed pinned");
+        bot.virtualBody = false;
+        bot.alive = false;
+        Check(!f.TryGetEngagedRival(1, out where) && where.sqrMagnitude == 0, "Dead rival stayed pinned");
+        f.attackerOne = bot;
+        bot.alive = true;
+        f.CanEngage = false;
+        Check(!f.TryGetEngagedRival(0, out where), "Disabled match showed attackers");
+    }
+
     public static void Main()
     {
+        AttackerPins();
+        DropSteps();
         PlayerSteps();
         Colliders(); ArchitecturalProbe(); Hunt(); HuntRedirects(); Reticle(); Guide(); Gait();
         Console.WriteLine("GUIDE_SAMPLES=59049 BOB_FRAMES=2160 SWIPE_CHECKS=PASS SPRINT_HZ=15,30,60,120");
