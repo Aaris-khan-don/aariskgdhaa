@@ -72,6 +72,8 @@ sealed class RuntimeFixture
     internal int assetUnloadCompletionObservedFrame;
     private int lastDiagnosticFrame = -1;
     internal int LowMemoryRecords;
+    internal bool ReportedAssetUnloadInProgress =>
+        /* PRODUCTION_CLEANUP_DIAGNOSTIC_PREDICATE */;
     internal void Record(string reason)
     {
         if (reason != "low-memory") throw new Exception("unexpected report branch: " + reason);
@@ -295,10 +297,37 @@ static class ReclaimTests
         Check(Resources.Calls == 2, "new scene reset cooldown set by old proactive cleanup");
         At(160f); thirdRuntime.Step(); Check(Resources.Calls == 3, "post-restart proactive retry was lost");
     }
+    static void CrossMatchCleanupDiagnostics()
+    {
+        var oldRuntime = Reset();
+        Check(!oldRuntime.ReportedAssetUnloadInProgress, "idle manager reported native cleanup");
+        At(100f); oldRuntime.OnLowMemory(); oldRuntime.Step();
+        var previousOperation = Resources.Last;
+        Check(oldRuntime.ReportedAssetUnloadInProgress, "originating manager lost active cleanup evidence");
+        oldRuntime = null;
+        var newRuntime = new RuntimeFixture();
+        Check(newRuntime.unloading == null && newRuntime.ReportedAssetUnloadInProgress,
+            "new scene reported idle while previous scene's native cleanup remained active");
+        Check(newRuntime.assetUnloadStartedCount == 0 && newRuntime.assetUnloadCompletedCount == 0,
+            "shared progress incorrectly changed scene-local counter meanings");
+        previousOperation.isDone = true;
+        Check(!newRuntime.ReportedAssetUnloadInProgress,
+            "completed shared operation remained reported as active");
+        Check(newRuntime.assetUnloadStartedCount == 0 && newRuntime.assetUnloadCompletedCount == 0,
+            "observing shared completion fabricated local counter events");
+        // Preserve the local-operation evidence on non-Android/editor paths
+        // where the shared gate is not attached to the native request.
+        var localOnly = Reset(); localOnly.unloading = new AsyncOperation();
+        Check(AarisMobileStreamingFrameGate.unusedAssetCleanup == null && localOnly.ReportedAssetUnloadInProgress,
+            "local native operation disappeared from diagnostics");
+        localOnly.unloading.isDone = true;
+        Check(!localOnly.ReportedAssetUnloadInProgress, "completed local operation reported active");
+    }
     static void Main()
     {
         OrdinaryAdmission(); CriticalPriorityAndCooldown(); StalePressureAndCriticalDuringProactive();
         CoalescedCriticalCallbacks(); CrossMatchActiveOperation(); CrossMatchPendingIntent(); CrossMatchProactiveCooldown();
+        CrossMatchCleanupDiagnostics();
         Console.WriteLine("ANDROID_RECLAIM_STATE_CSHARP_PASS assertions=" + assertions);
     }
 }

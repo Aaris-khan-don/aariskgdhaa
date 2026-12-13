@@ -51,6 +51,10 @@ def fixture_source():
     assert notification in source
     gate_start = gate.index("internal static bool UnusedAssetCleanupInProgress =>")
     gate_predicate = gate[gate_start:gate.index(";", gate_start) + 1]
+    diagnostic_marker = "assetUnloadInProgress ="
+    assert source.count(diagnostic_marker) == 1
+    diagnostic_start = source.index(diagnostic_marker) + len(diagnostic_marker)
+    diagnostic_predicate = source[diagnostic_start:source.index(",", diagnostic_start)].strip()
     for label, text in (
         ("PRODUCTION_CONSTANTS", constants),
         ("PRODUCTION_CRITICAL_STATE", "\n".join(state)),
@@ -67,6 +71,7 @@ def fixture_source():
         ("PRODUCTION_DIAGNOSTIC_GATE", source_block(source, "private bool CanRecordPeriodicDiagnostics()")),
         ("PRODUCTION_LOW_MEMORY_REPORT", source_block(source, "if (lowMemoryReportPending &&")),
         ("PRODUCTION_GLOBAL_CLEANUP_PREDICATE", gate_predicate),
+        ("PRODUCTION_CLEANUP_DIAGNOSTIC_PREDICATE", diagnostic_predicate),
     ):
         marker = "/* " + label + " */"
         assert fixture.count(marker) == 1

@@ -1687,7 +1687,9 @@ namespace Aaris.MapReview
                 assetUnloadCompletedCount = assetUnloadCompletedCount,
                 assetUnloadSuppressedCount = assetUnloadSuppressedCount,
                 lastAssetUnloadElapsedMs = lastAssetUnloadElapsedMs,
-                assetUnloadInProgress = unloading != null && !unloading.isDone,
+                // A previous scene can still own the process-wide native request.
+                assetUnloadInProgress = AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress ||
+                    (unloading != null && !unloading.isDone),
                 criticalAssetCleanupPending = criticalAssetCleanupPending,
                 planeModelResolveMs = AarisOfflineDropVisuals.PlaneModelResolveMs,
                 planeInstantiateMs = AarisOfflineDropVisuals.PlaneInstantiateMs,
