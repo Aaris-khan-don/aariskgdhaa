@@ -22,6 +22,19 @@ namespace UnityEngine
         public static Vector3 operator -(Vector3 a, Vector3 b) =>
             new Vector3(a.x-b.x, a.y-b.y, a.z-b.z);
         public float sqrMagnitude => x*x + y*y + z*z;
+        public float magnitude => (float)Math.Sqrt(sqrMagnitude);
+        public static float Dot(Vector3 a, Vector3 b) => a.x*b.x + a.y*b.y + a.z*b.z;
+        public static Vector3 operator *(Vector3 a, float s) => new Vector3(a.x*s,a.y*s,a.z*s);
+    }
+    public struct Ray { public Vector3 origin, direction; }
+    public static class Mathf
+    {
+        public static float Clamp01(float v) => Math.Max(0f, Math.Min(1f,v));
+        public static float Lerp(float a, float b, float t) => a + (b-a)*Clamp01(t);
+        public static float InverseLerp(float a, float b, float v) => Clamp01((v-a)/(b-a));
+        public static float Repeat(float v, float length) => v - (float)Math.Floor(v/length)*length;
+        public static float MoveTowards(float v, float target, float amount) =>
+            Math.Abs(target-v)<=amount ? target : v + Math.Sign(target-v)*amount;
     }
     public struct Bounds
     {
@@ -36,7 +49,11 @@ namespace UnityEngine
             Math.Abs(center.y-b.center.y) <= extents.y+b.extents.y &&
             Math.Abs(center.z-b.center.z) <= extents.z+b.extents.z;
     }
-    public sealed class GameObject { public bool activeInHierarchy = true; }
+    public sealed class GameObject
+    {
+        public bool activeInHierarchy = true;
+        internal AarisOfflineRival transform;
+    }
     public sealed class Collider
     {
         public bool isTrigger;
@@ -100,12 +117,27 @@ internal sealed class AarisOfflineRival
     internal bool alive = true;
     internal bool IsAlive { get { reads++; return alive; } }
     internal AarisOfflineRival transform => this;
+    internal AarisOfflineRival parent;
+    internal GameObject KillingAttacker;
+    internal bool IsChildOf(AarisOfflineRival actor)
+    {
+        for (var node = this; node != null; node = node.parent)
+            if (node == actor) return true;
+        return false;
+    }
     internal Vector3 position;
 }
 
 internal sealed class HuntFixture
 {
     private const int RivalCount = 100;
+    private const int OpeningEncounterRivals = 3;
+    internal bool spawnComplete = true;
+    internal int spawnPasses = 1, attemptedSlots;
+    internal static HuntFixture activeDirector;
+    internal int indexedRivals;
+    internal readonly bool[] rivalSpatialRegistered = new bool[RivalCount];
+    internal readonly Vector3[] rivalSpatialPositions = new Vector3[RivalCount];
     internal readonly AarisOfflineRival[] rivals = new AarisOfflineRival[RivalCount];
     internal readonly AarisOfflineRival player = new AarisOfflineRival();
     internal AarisOfflineRival bounty;
@@ -123,6 +155,43 @@ internal sealed class HuntFixture
     private void ClearRivalContact(int slot) { removals++; }
     internal void Tick() { AcquireBounty(); }
     /* HUNT_METHODS */
+}
+
+// Record mixer writes and clip times while executing the production gait code.
+internal sealed class GaitFixture
+{
+    internal sealed class Clip
+    {
+        internal float time;
+        internal bool IsValid() => true;
+        internal void SetTime(float value) { time=value; }
+    }
+    private GaitFixture animations => this;
+    private GaitFixture owner => this;
+    private GaitFixture transform => this;
+    private Vector3 forward => new Vector3(0,0,1);
+    private float RivalJogSpeed => 4.2f;
+    private float RivalWalkPhaseOffset => .25f;
+    private bool hasAnimations=true, canSee=true, rivalBackpedalling, rivalMotionSampled;
+    private float rivalJogStrideMetres=2.55f, rivalRunSeconds=.8f, rivalWalkSeconds;
+    private float rivalActualSpeed, visualBlend, rivalWalkShare, appliedMoveBlend;
+    private Vector3 rivalActualVelocity;
+    internal float rivalStrideMetres, rivalTravelPhase;
+    internal readonly float[] weights;
+    internal readonly Clip walkPlayable=new Clip(), runPlayable=new Clip();
+    internal GaitFixture(bool walk)
+    {
+        weights=new float[walk ? 3 : 2];
+        rivalWalkSeconds=walk ? 1f : 0f;
+        ApplyRivalGait(0f,0f,true);
+    }
+    private void SetInputWeight(int i, float weight) { weights[i]=weight; }
+    internal void Step(float speed,float dt)
+    {
+        UpdateAnimationBlend(Mathf.Clamp01(Math.Abs(speed)/1.4f),dt);
+        TickRivalLocomotion(new Vector3(0,.03f,speed*dt),dt);
+    }
+    /* GAIT_METHODS */
 }
 
 internal static class RuntimeNativeWorkTests
@@ -280,9 +349,80 @@ internal static class RuntimeNativeWorkTests
         Check(f.activeRivals==0 && f.bounty==null && f.sounds==99 && f.removals==400 &&
             !f.TryGetBounty(out Vector3 last,out int end) && end==0, "Phantom final target");
     }
+    private static void HuntRedirects()
+    {
+        var f = new HuntFixture { spawnComplete=false, attemptedSlots=1, activeRivals=6 };
+        for (int i=0; i<6; i++)
+            f.rivals[i] = new AarisOfflineRival { SpatialSlot=i, position=new Vector3(6-i,0,0) };
+        f.Tick();
+        Check(f.bounty==null && f.sounds==0, "Opening pick happened before the three landing attempts");
+        f.attemptedSlots=3;
+        f.Tick();
+        var first=f.bounty;
+        Check(first==f.rivals[5] && f.bountyNumber==1, "Missing nearest opening pick");
+        var local = new GameObject { transform=f.player };
+        f.rivals[0].KillingAttacker=local;
+        f.RemoveRival(f.rivals[0]);
+        Check(f.bounty==first && f.sounds==1 && f.wakes==1, "Announced the same nearest actor twice");
+        f.player.position=new Vector3(4,0,0);
+        f.rivals[1].KillingAttacker=new GameObject { transform=f.rivals[2] };
+        f.RemoveRival(f.rivals[1]);
+        Check(f.bounty==first, "Unrelated remote kill redirected a live target");
+        var other=f.rivals[4];
+        other.KillingAttacker=local;
+        f.RemoveRival(other);
+        f.RemoveRival(other);
+        Check(f.bounty==f.rivals[2] && f.bountyNumber==2 && f.sounds==2 && f.activeRivals==3,
+            "Player kill must select the nearest survivor exactly once from the current position");
+        f.player.position=new Vector3(1,0,0);
+        f.rivals[3].KillingAttacker=new GameObject { transform=new AarisOfflineRival { parent=f.player } };
+        f.RemoveRival(f.rivals[3]);
+        Check(f.bounty==first && f.bountyNumber==3 && f.sounds==3, "Child attacker lost player credit");
+    }
+    private static void Reticle()
+    {
+        var f = new HuntFixture { indexedRivals=1, activeRivals=1 };
+        HuntFixture.activeDirector=f;
+        var ray = new Ray { origin=new Vector3(0,1.85f,0), direction=new Vector3(0,0,1) };
+        f.rivalSpatialRegistered[99]=true;
+        f.rivalSpatialPositions[99]=new Vector3(.31f,0,45);
+        Check(HuntFixture.MayCrossReticle(ray,45), "Head crossing at range was skipped");
+        Check(!HuntFixture.MayCrossReticle(ray,20), "Out-of-range body spent a fast probe");
+        f.rivalSpatialPositions[99]=new Vector3(4,0,20);
+        Check(!HuntFixture.MayCrossReticle(ray,45), "Empty centre spent a fast probe");
+        f.rivalSpatialPositions[99]=new Vector3(0,0,-5);
+        Check(!HuntFixture.MayCrossReticle(ray,45), "Rear body spent a fast probe");
+        HuntFixture.activeDirector=null;
+    }
+    private static void Gait()
+    {
+        foreach(int hz in new[]{15,30,60,120})
+        {
+            float dt=1f/hz;
+            var f=new GaitFixture(true);
+            foreach(float speed in new[]{2f,4.2f,1.1f,-1.1f,0f})
+            {
+                for(int i=0;i<hz;i++)
+                {
+                    float before=f.rivalTravelPhase;
+                    f.Step(speed,dt);
+                    float delta=Mathf.Repeat(f.rivalTravelPhase-before+.5f,1f)-.5f;
+                    Check(Math.Abs(delta*f.rivalStrideMetres-speed*dt)<.00001f,"Incorrect planar stride or sign");
+                    Check(Math.Abs(f.weights[0]+f.weights[1]+f.weights[2]-1f)<.0001f,"Gait weights lost normalization");
+                }
+                if (speed==0) Check(f.weights[0]==1,"Blocked bot did not settle");
+                else if (speed>3) Check(f.weights[1]==1,"Jog did not reach full weight");
+                else Check(f.weights[2]>.7f && Math.Abs(f.walkPlayable.time-
+                    Mathf.Repeat(f.rivalTravelPhase+.25f,1f))<.0001f,"Walk lost its measured foot phase");
+            }
+            var fallback=new GaitFixture(false);
+            for(int i=0;i<hz;i++) fallback.Step(2f,dt);
+            Check(fallback.weights[1]==1 && fallback.walkPlayable.time==0,"Missing walk must preserve two clips");
+        }
+    }
     public static void Main()
     {
-        Colliders(); ArchitecturalProbe(); Hunt();
+        Colliders(); ArchitecturalProbe(); Hunt(); HuntRedirects(); Reticle(); Gait();
         Console.WriteLine("RUNTIME_NATIVE_WORK_UNIT_PASS checks="+checks);
         Console.WriteLine("FAR_CANDIDATES_WITH_ZERO_STATE_READS="+skippedStateReads);
         Console.WriteLine("LIVE_HUNT_READS=1000 EXTRA_ROSTER_SCANS=0 REMOVED_RIVALS=100");

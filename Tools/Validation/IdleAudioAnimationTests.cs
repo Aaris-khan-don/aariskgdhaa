@@ -23,22 +23,39 @@ namespace UnityEngine
     {
         public static float MoveTowards(float current,float target,float maxDelta)
         { return Math.Abs(target-current)<=maxDelta ? target : current+Math.Sign(target-current)*maxDelta; }
+        public static float InverseLerp(float a,float b,float t) => Math.Min(1f,Math.Max(0f,(t-a)/(b-a)));
+        public static float Lerp(float a,float b,float t) => a+(b-a)*t;
     }
 }
 
 internal sealed class Mixer
 {
-    internal readonly float[] weights={1f,0f};
+    internal readonly float[] weights;
+    internal Mixer(bool walk) { weights=new float[walk ? 3 : 2]; }
     internal int writes;
     internal void SetInputWeight(int i,float weight) { weights[i]=weight; writes++; }
 }
 internal sealed class AnimationFixture
 {
-    private float visualBlend;
-    internal Mixer animations=new Mixer();
-    internal void Tick(float wanted,float dt) { UpdateAnimationBlend(wanted,dt); }
-    internal void Rebuild() { animations=new Mixer(); visualBlend=0f; }
+    private float visualBlend, appliedMoveBlend, rivalWalkSeconds, rivalWalkShare;
+    private float rivalStrideMetres, rivalJogStrideMetres=2.55f;
+    internal Mixer animations;
+    internal AnimationFixture(bool walk=false) { Rebuild(walk); }
+    internal void Tick(float wanted,float dt)
+    {
+        UpdateAnimationBlend(wanted,dt);
+        ApplyRivalGait(wanted*1.4f,dt,false);
+    }
+    internal void Rebuild(bool walk=false)
+    {
+        animations=new Mixer(walk);
+        rivalWalkSeconds=walk ? 1f : 0f;
+        visualBlend=0f;
+        ApplyRivalGait(0f,0f,true);
+        animations.writes=0; // Count only recurring work after initial setup.
+    }
     /* ANIMATION_METHOD */
+    /* GAIT_METHOD */
 }
 internal sealed class AudioFixture
 {
@@ -166,6 +183,17 @@ internal static class IdleAudioAnimationTests
         for(int i=0;i<2000;i++) f.Tick(1,1f/60);
         Check(f.animations.writes==old,"Steady run mixer was rewritten");
 
+        var patrol=new AnimationFixture(true);
+        for(int i=0;i<2000;i++) patrol.Tick(0,1f/60);
+        Check(patrol.animations.writes==0 && patrol.animations.weights[0]==1f,
+            "Three-input idle mixer was rewritten or lost its idle pose");
+        for(int i=0;i<120;i++) patrol.Tick(1f,1f/60);
+        Check(patrol.animations.weights[0]==0f && patrol.animations.weights[1]==0f &&
+            patrol.animations.weights[2]==1f,"Patrol did not reach the walk pose");
+        int patrolWrites=patrol.animations.writes;
+        for(int i=0;i<2000;i++) patrol.Tick(1f,1f/60);
+        Check(patrol.animations.writes==patrolWrites,"Steady walk mixer was rewritten");
+
         // Response requirements replace equality to the obsolete 4/s ramp.
         // Starts take at most 200ms; stopped feet settle within 100ms plus
         // one rendered frame, with visible interpolation at ordinary rates.
@@ -218,7 +246,7 @@ internal static class IdleAudioAnimationTests
         Audio(); Animation();
         Console.WriteLine("IDLE_AUDIO_ANIMATION_UNIT_PASS checks="+checks);
         Console.WriteLine("SILENT_FRAMES=216000 LOOP_SOURCE_READS=0 LOOP_SOURCE_WRITES=0 after settling");
-        Console.WriteLine("STEADY_MIXER_TICKS=4000 EXTRA_WEIGHT_WRITES=0");
+        Console.WriteLine("STEADY_MIXER_TICKS=8000 EXTRA_WEIGHT_WRITES=0");
         Console.WriteLine("Controlled API fixtures only; no Unity audio output or device FPS proof.");
     }
 }

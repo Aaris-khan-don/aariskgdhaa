@@ -8,7 +8,9 @@ namespace Aaris.MapReview
     /// Read-only combat overlay. Health follows the authoritative damage receiver;
     /// aiming uses the same visibility query as gunfire. No per-hit GameObjects.
     /// </summary>
-    [DisallowMultipleComponent]
+    // Sample after the motor has placed the camera and the visible rival
+    // has published this frame's head pose.
+    [DisallowMultipleComponent, DefaultExecutionOrder(400)]
     public sealed class AarisCombatFeedbackHUD : MonoBehaviour
     {
         private static AarisCombatFeedbackHUD instance;
@@ -36,6 +38,7 @@ namespace Aaris.MapReview
         private Vector2 lastHealthScreen;
         private float nextHealthSafeCheck;
         private Image healthFill, hitFlash, opticalRing;
+        private Image lockDot;
         private Text healthText, scopeText, hitDirection;
         private float displayedHealthFillWidth = -1f, targetHealthFillWidth;
         private float nextAimCheck, nextLockedSightCheck, hitFadeUntil;
@@ -299,6 +302,10 @@ namespace Aaris.MapReview
                     positions[i], Color.white);
                 crosshairRects[i] = crosshair[i].rectTransform;
             }
+            lockDot = Block(reticleRoot, "Confirmed aim", Vector2.one * .5f,
+                Vector2.one * 4f, Vector2.zero, new Color(1f, .07f, .04f, 1f));
+            lockDot.sprite = AarisHudGlyphs.Knob;
+            lockDot.gameObject.SetActive(false);
             scopeText = Label(root.transform, "Scope tier", new Vector2(.5f, .5f),
                 new Vector2(156f, 26f), new Vector2(0f, -48f),
                 15, TextAnchor.MiddleCenter);
@@ -548,18 +555,35 @@ namespace Aaris.MapReview
                 lastAimCamera = aimCamera;
                 lastAimScope = activeScope;
             }
+            if (lastLock && (lockedRival == null || !lockedRival.IsAlive || !lockedRival.HasVisibleBody))
+                nextAimCheck = now;
             if (!armed || aimCamera == null || !aimCamera.isActiveAndEnabled)
+            {
                 lockedRival = null;
+                nextAimCheck = now;
+            }
             else if (now >= nextAimCheck)
             {
-                nextAimCheck = now + .09f;
-                nextLockedSightCheck = now + LockedSightCheckInterval;
                 AarisOfflineBRDirector.TryAcquireAimLock(aimCamera, transform,
                     gun.Spec.rangeMetres, AarisEquippedGun.AimAssistCone(activeScope),
                     out _, out lockedRival);
+                nextAimCheck = now + (lockedRival != null ? .09f : LockedSightCheckInterval);
+                nextLockedSightCheck = now + LockedSightCheckInterval;
             }
-            else if (lockedRival != null &&
-                ScheduleLockedSightCheck(now, ref nextLockedSightCheck) &&
+            else if (lockedRival == null)
+            {
+                // A moving rival can cross the centre in less than one scan
+                // interval. Skip physics unless a body could touch this ray.
+                Transform view = aimCamera.transform;
+                var ray = new Ray(view.position, view.forward);
+                if (AarisOfflineBRDirector.MayCrossReticle(ray, gun.Spec.rangeMetres) &&
+                    AarisOfflineBRDirector.TryDirectAimLock(ray, transform, gun.Spec.rangeMetres, out lockedRival))
+                {
+                    nextAimCheck = now + .09f;
+                    nextLockedSightCheck = now + LockedSightCheckInterval;
+                }
+            }
+            else if (ScheduleLockedSightCheck(now, ref nextLockedSightCheck) &&
                 !AarisOfflineBRDirector.CanKeepAimLock(aimCamera, transform, lockedRival,
                     gun.Spec.rangeMetres, AarisEquippedGun.AimAssistCone(activeScope)))
             {
@@ -569,6 +593,7 @@ namespace Aaris.MapReview
                 nextAimCheck = now;
             }
             bool lockOn = lockedRival != null;
+            if (lockDot.gameObject.activeSelf != lockOn) lockDot.gameObject.SetActive(lockOn);
             string labelText = armed
                 ? ScopeHudText(scope, inventory.Aiming) : "";
             if (scopeText.text != labelText) scopeText.text = labelText;
@@ -608,6 +633,8 @@ namespace Aaris.MapReview
 
         private void OnDisable()
         {
+            lockedRival = null;
+            nextAimCheck = 0f;
             shotBloom = 0f;
             bloomGun = null;
             if (canvas != null) canvas.enabled = false;

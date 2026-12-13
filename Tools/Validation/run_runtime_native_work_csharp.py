@@ -42,10 +42,22 @@ def fixture_source():
     cover = ('internal sealed class AarisArchitecturalCover\n{' +
              braced(cover_template, 'internal sealed class AarisArchitecturalCover') + '\n}')
     director = (SRC / 'AarisOfflineBRDirector.cs').read_text()
+    presentation = (SRC / 'AarisOfflineRival.Presentation.cs').read_text()
     hunt = []
     for signature in ('public bool TryGetBounty(out Vector3 position, out int number)',
-                      'private void AcquireBounty()', 'internal void RemoveRival(AarisOfflineRival rival)'):
+                      'private void AcquireBounty()', 'private void SelectNearestBounty()',
+                      'private bool IsPlayerKill(GameObject killer)',
+                      'internal void RemoveRival(AarisOfflineRival rival)',
+                      'internal static bool MayCrossReticle(Ray ray, float range)'):
         hunt.append(signature + '\n{' + braced(director, signature) + '\n}')
+    gait = []
+    for source, signature in (
+        (director, 'private void UpdateAnimationBlend(float wanted, float dt)'),
+        (presentation, 'private void ApplyRivalGait(float speed, float dt, bool snap)'),
+        (presentation, 'private void TickRivalLocomotion(Vector3 actualTravel, float dt)'),
+        (presentation, 'private void SampleRivalGait()'),
+    ):
+        gait.append(signature + '\n{' + braced(source, signature) + '\n}')
     template = (ROOT / 'Tools/Validation/RuntimeNativeWorkTests.cs').read_text()
     for marker, text in {
         '/* GRID_BODY */': braced(refresh, 'foreach (int i in entries)'),
@@ -54,6 +66,7 @@ def fixture_source():
         '/* ARCHITECTURAL_BOUNDS_BODY */': architecture,
         '/* CONTROLLED_ARCHITECTURAL_COVER */': cover,
         '/* HUNT_METHODS */': '\n'.join(hunt),
+        '/* GAIT_METHODS */': '\n'.join(gait),
     }.items():
         assert template.count(marker) == 1, marker
         template = template.replace(marker, text)

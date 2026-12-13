@@ -46,6 +46,9 @@ namespace Aaris.MapReview
         private AarisTacticalMinimap minimap;
         private Image bountyMarker, airdropMarker, radarBounty, radarAirdrop;
         private Text bountyMarkerLabel, airdropMarkerLabel;
+        private RectTransform huntGuide;
+        private Image huntArrow;
+        private Text huntDistance;
         private Text headingLabel, headshotLabel, eliminationLabel, eliminationCount;
         private RectTransform eliminationBadge;
         private Image eliminationIcon;
@@ -268,6 +271,7 @@ namespace Aaris.MapReview
             SetActive(environmentDamage.gameObject, false);
             SetActive(headshotLabel.gameObject, false);
             SetActive(eliminationBadge.gameObject, false);
+            SetActive(huntGuide.gameObject, false);
             SetActive(bountyMarker.gameObject, false); SetActive(airdropMarker.gameObject, false);
             SetActive(radarBounty.gameObject, false); SetActive(radarAirdrop.gameObject, false);
         }
@@ -282,8 +286,9 @@ namespace Aaris.MapReview
             // sound, compass tick or inventory paths between HUD samples.
             if (Time.unscaledTime < nextHudAt && canvas.enabled && Time.timeScale > 0f)
             {
+                bool hadBounty = hasBounty;
                 ReadBounty();
-                if (hasBounty) DrawMarkers(CameraHeading());
+                if (hasBounty || hadBounty) DrawMarkers(CameraHeading());
             }
             if (Time.unscaledTime < nextHudAt) return;
             nextHudAt = Time.unscaledTime + HudInterval;
@@ -449,16 +454,57 @@ namespace Aaris.MapReview
             DrawMarker(airdropMarker, radarAirdrop, airdropMarkerLabel, airdropPosition, hasAirdrop, dropBearing, true, ref airdropLabelRight);
             bool full = openPanel == Panel.Map && minimap.HasTerrain;
             PlaceOverview(overviewBounty, full && hasBounty, bountyPosition);
+            DrawHuntGuide(bountyBearing);
             if (!hasBounty) return;
             int metres = Mathf.Clamp(Mathf.RoundToInt(Vector3.Distance(transform.position, bountyPosition)), 0, HuntMetres.Length - 1);
             if (metres != shownMetres)
             {
                 shownMetres = metres;
                 bountyMarkerLabel.text = HuntMetres[metres];
+                SetText(huntDistance, HuntMetres[metres]);
             }
             float pulse = 1f + .18f * Mathf.Sin(Time.unscaledTime * 6.28f);
             radarBounty.rectTransform.localScale = Vector3.one * pulse;
             if (full) overviewBounty.rectTransform.localScale = Vector3.one * pulse;
+        }
+
+        // This orange guide follows one live map position, even behind cover.
+        // It has no role in deciding whether the combat reticle can turn red.
+        private void DrawHuntGuide(float bearing)
+        {
+            Camera view = motor != null ? motor.AimCamera : null;
+            bool show = hasBounty && openPanel == Panel.None && view != null && view.isActiveAndEnabled;
+            SetActive(huntGuide.gameObject, show);
+            if (!show) return;
+
+            Rect area = safeRoot.rect;
+            Vector2 limit = new Vector2(Mathf.Max(1f, area.width * .5f - 62f),
+                Mathf.Max(1f, area.height * .5f - 114f));
+            Vector3 screen = view.WorldToScreenPoint(bountyPosition + Vector3.up * 2f);
+            Vector2 position;
+            float angle;
+            if (screen.z <= view.nearClipPlane)
+            {
+                // Behind the camera a projected world point is mirrored.
+                // Use the horizontal bearing instead, including straight back.
+                float radians = bearing * Mathf.Deg2Rad;
+                Vector2 direction = new Vector2(Mathf.Sin(radians), Mathf.Cos(radians));
+                position = direction / Mathf.Max(Mathf.Abs(direction.x) / limit.x,
+                    Mathf.Abs(direction.y) / limit.y);
+                angle = bearing;
+            }
+            else
+            {
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(safeRoot, screen, null, out Vector2 head);
+                Vector2 above = head + Vector2.up * 22f;
+                position = new Vector2(Mathf.Clamp(above.x, -limit.x, limit.x),
+                    Mathf.Clamp(above.y, -limit.y, limit.y));
+                Vector2 toward = head - position;
+                angle = toward.sqrMagnitude < .01f ? 180f :
+                    Mathf.Atan2(toward.x, toward.y) * Mathf.Rad2Deg;
+            }
+            SetPosition(huntGuide, position);
+            SetHeading(huntArrow, angle);
         }
 
         private void DrawMarker(Image compass, Image radar, Text label, Vector3 position,
@@ -520,6 +566,17 @@ namespace Aaris.MapReview
             bountyMarkerLabel.fontSize = 12;
             airdropMarker = Marker(bearings, "DROP", new Color(1f, .77f, .20f), true, out airdropMarkerLabel);
 
+            huntGuide = Rect(safeRoot, "Live target direction", Vector2.one * .5f,
+                new Vector2(52f, 42f), Vector2.zero);
+            huntGuide.gameObject.AddComponent<Canvas>();
+            huntArrow = Icon(huntGuide, "Target chevrons", Vector2.one * 32f, AarisHudGlyphs.VehicleChevrons);
+            huntArrow.color = HuntInk;
+            huntArrow.gameObject.AddComponent<Outline>().effectColor = new Color(.06f, .03f, .01f, .9f);
+            huntDistance = Label(huntGuide, "Target distance", Vector2.one * .5f,
+                new Vector2(52f, 18f), new Vector2(0f, 19f), 13);
+            huntDistance.fontStyle = FontStyle.Bold;
+            huntDistance.gameObject.AddComponent<Outline>().effectColor = new Color(.06f, .03f, .01f, .95f);
+
             radarRoot = Rect(safeRoot, "Sound radar 180 metres", new Vector2(0f, 1f), new Vector2(128f, 128f), new Vector2(77f, -76f));
             radarCanvas = radarRoot.gameObject.AddComponent<Canvas>();
             radarRaycaster = radarRoot.gameObject.AddComponent<GraphicRaycaster>();
@@ -576,6 +633,7 @@ namespace Aaris.MapReview
             // Warm every cached confirmation/feed string's glyph repertoire
             // and longest mesh while loading, before Reset hides the pool.
             WarmCombatText(bountyMarkerLabel, "0123456789m");
+            WarmCombatText(huntDistance, "0123456789m");
             WarmCombatText(headshotLabel, "HEADSHOT");
             WarmCombatText(eliminationLabel, "HEADSHOT ELIMINATED");
             WarmCombatText(eliminationCount, "ELIMINATIONS  0123456789");
@@ -675,6 +733,7 @@ namespace Aaris.MapReview
             awarenessRaycaster.enabled = visible;
             radarCanvas.enabled = visible;
             bearingCanvas.enabled = visible;
+            if (!visible) SetActive(huntGuide.gameObject, false);
             radarRaycaster.enabled = visible;
         }
         private static string[] BuildHeadings() { var values = new string[360]; for (int i = 0; i < values.Length; i++) values[i] = i.ToString("000") + "°"; return values; }

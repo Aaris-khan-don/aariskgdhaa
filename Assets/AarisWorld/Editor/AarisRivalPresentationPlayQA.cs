@@ -178,6 +178,7 @@ namespace Aaris.MapReview.Editor
             public int weaponLayoutCount, weaponPartCapacity;
             public string runClip;
             public float runSeconds, strideMetres;
+            public float peakWalkWeight;
             public List<ArtProfile> art = new List<ArtProfile>();
             public List<Pose> poses = new List<Pose>();
             public List<string> poseFailures = new List<string>();
@@ -580,6 +581,14 @@ namespace Aaris.MapReview.Editor
                 previousSlowSupportDrop = supportDrop;
                 if (elapsed > .4f)
                 {
+                    var gait = Get<AnimationMixerPlayable>(bot, "animations");
+                    if (gait.GetInputCount() == 3)
+                    {
+                        float walk = gait.GetInputWeight(2);
+                        report.peakWalkWeight = Mathf.Max(report.peakWalkWeight, walk);
+                        Require(Mathf.Abs(gait.GetInputWeight(0) + gait.GetInputWeight(1) + walk - 1f) < .001f,
+                            "IDLE_JOG_WALK_MIXER_NORMALIZATION");
+                    }
                     report.maximumSlowNativeVerticalStep = Mathf.Max(report.maximumSlowNativeVerticalStep, Mathf.Abs(nativeTravel.y));
                     nativeTravel.y = 0f;
                     report.maximumSlowNativeStepExcess = Mathf.Max(report.maximumSlowNativeStepExcess,
@@ -618,6 +627,7 @@ namespace Aaris.MapReview.Editor
                 report.actualCombatStrafe = report.strafeTravel > .45f &&
                     Get<float>(bot, "rivalActualSpeed") < 1.5f && Get<bool>(bot, "canSee");
                 Require(report.actualCombatStrafe, "COMBAT_REPOSITION_MUST_USE_REAL_SLOW_SIDE_TRAVEL");
+                Require(report.peakWalkWeight > .45f, "SLOW_STEPS_MUST_USE_THE_WALK_CLIP");
                 CapturePose("combat-strafe", actor.transform.right * 3.4f + actor.transform.forward * 2.2f + Vector3.up * 1.4f, 1f);
                 // Set up an eligible aim deadline, then let the production
                 // HoldToAim/stance path choose and animate its real crouch.

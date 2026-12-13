@@ -231,6 +231,7 @@ namespace Aaris.MapReview.Editor
             second.GetComponent<AarisOfflineHealth>().ApplyDamage(10000f, null);
             Check(director.TryGetBounty(out _, out number) && number == 3 &&
                 Get<int>(director, "playerEliminations") == 2, "UNATTRIBUTED_THIRD_LOCK");
+            VerifyNearbyRedirect(roster);
             if (report.rounds == 1)
             {
                 player.GetComponent<AarisOfflineHealth>().ApplyDamage(10000f, null);
@@ -242,6 +243,28 @@ namespace Aaris.MapReview.Editor
             Call(director, "LateUpdate");
             Check(Get<int>(director, "activeRivals") == 0 && player.GetComponent<AarisOfflineMatchEnd>().IsFinished &&
                 !director.TryGetBounty(out _, out _), "LAST_RIVAL_WIN");
+        }
+
+        private static void VerifyNearbyRedirect(Array roster)
+        {
+            Component current = Get<Component>(director, "bounty");
+            Component nearer = null, unrelated = null, victim = null;
+            foreach (Component rival in roster)
+            {
+                if (rival == null || rival == current) continue;
+                if (nearer == null) nearer = rival;
+                else if (unrelated == null) unrelated = rival;
+                else { victim = rival; break; }
+            }
+            nearer.transform.position = player.transform.position + Vector3.right * 4f;
+            Call(director, "TrackRivalPosition", Get<int>(nearer, "spatialSlot"), nearer, nearer.transform.position);
+            unrelated.GetComponent<AarisOfflineHealth>().ApplyDamage(10000f, null);
+            Check(Get<Component>(director, "bounty") == current && Get<int>(director, "bountyNumber") == 3,
+                "UNRELATED_DEATH_CHANGED_GUIDE");
+            victim.GetComponent<AarisOfflineHealth>().ApplyHitDamage(10000f, player, false);
+            Check(director.TryGetBounty(out Vector3 position, out int number) && number == 4 &&
+                Get<Component>(director, "bounty") == nearer && position == nearer.transform.position &&
+                Get<int>(director, "playerEliminations") == 3, "OFF_TARGET_KILL_NEAREST_SURVIVOR");
         }
 
         private static void VerifyBlockedTravel()

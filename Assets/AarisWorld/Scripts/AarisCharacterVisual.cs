@@ -1010,7 +1010,7 @@ namespace Aaris.MapReview
                     exactName.Length, StringComparison.OrdinalIgnoreCase) == 0;
         }
 
-        private static AnimationClip FindMocapClip(AnimationClip[] clips,
+        internal static AnimationClip FindMocapClip(AnimationClip[] clips,
             string exactName)
         {
             if (clips == null || clips.Length == 0) return null;
