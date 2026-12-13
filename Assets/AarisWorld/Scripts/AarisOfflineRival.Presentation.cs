@@ -534,13 +534,18 @@ namespace Aaris.MapReview
             // Root-space bounds must stay with the actor when the retargeted
             // jog moves the model origin down by ~25 cm. Keep the mesh's
             // actual skinning palette. Only the bounds reference changes.
-            // Span both boots, the full arm swing and the same sole-to-crown
-            // height as the proxy. Local bounds follow yaw automatically.
+            // Span both boots and the full arm swing. Allow pose motion up to
+            // 4 cm below the fitted sole and 2 cm above the fitted crown.
+            // These culling margins do not change the rig's fitted scale.
+            // Local bounds follow yaw automatically.
             Transform actor = model.parent;
             float height = AarisOfflineRival.RivalBodyHeight;
+            const float bootPoseMargin = .04f;
+            const float crownPoseMargin = .02f;
             float soleOffset = actor.TryGetComponent(out CharacterController controller) ? controller.skinWidth : .05f;
-            Bounds envelope = new Bounds(Vector3.up * (height * .5f - soleOffset),
-                new Vector3(1.65f, height, 1.9f));
+            Bounds envelope = new Bounds(Vector3.up * (height * .5f - soleOffset +
+                (crownPoseMargin - bootPoseMargin) * .5f),
+                new Vector3(1.65f, height + bootPoseMargin + crownPoseMargin, 1.9f));
             foreach (Renderer renderer in renderers)
             {
                 if (!(renderer is SkinnedMeshRenderer skin)) continue;
