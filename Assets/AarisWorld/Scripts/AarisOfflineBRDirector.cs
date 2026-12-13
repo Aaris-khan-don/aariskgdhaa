@@ -1511,10 +1511,16 @@ namespace Aaris.MapReview
 
         private void AcquireBounty()
         {
-            if (!CanEngage || player == null) return;
+            if (bounty != null) return;
             // Give all three landing flanks a chance before the first pick.
             if (!spawnComplete && bountyNumber == 0 && spawnPasses == 1 &&
                 attemptedSlots < OpeningEncounterRivals) return;
+            SelectNearestBounty();
+        }
+
+        private void SelectNearestBounty()
+        {
+            if (!CanEngage || player == null) return;
             // Only reconsider a living target on a player kill. A crossing
             // patrol must not pull the marker away between eliminations.
             Vector3 here = player.position;
@@ -1561,9 +1567,11 @@ namespace Aaris.MapReview
                 }
         }
 
-        private bool IsPlayerKill(GameObject killer) =>
-            killer != null && player != null &&
-            (killer.transform == player || killer.transform.IsChildOf(player));
+        private bool IsPlayerKill(GameObject killer)
+        {
+            return killer != null && player != null &&
+                (killer.transform == player || killer.transform.IsChildOf(player));
+        }
 
         internal void ReportRivalElimination(GameObject killer, GameObject victim)
         {
@@ -1725,7 +1733,7 @@ namespace Aaris.MapReview
             // Removal also runs during teardown. Only a registered death
             // credited to the player can redirect a still-live target.
             else if (!IsPlayerKill(rival.KillingAttacker)) return;
-            AcquireBounty();
+            SelectNearestBounty();
         }
 
         internal bool CanEngage => Time.timeScale > 0f && started && playerHealth != null &&

@@ -545,7 +545,7 @@ class RivalHuntContract(unittest.TestCase):
     def test_redirect_only_on_vacancy_or_credited_kill(self):
         removal = BOTS.split("internal void RemoveRival(", 1)[1].split("internal bool CanEngage", 1)[0]
         sequence = ["rivals[slot] = null;", "if (ReferenceEquals(bounty, rival))",
-                    "else if (!IsPlayerKill(rival.KillingAttacker)) return;", "AcquireBounty();"]
+                    "else if (!IsPlayerKill(rival.KillingAttacker)) return;", "SelectNearestBounty();"]
         offsets = [removal.index(step) for step in sequence]
         self.assertEqual(offsets, sorted(offsets))
         choose = BOTS.split("private void AcquireBounty()", 1)[1].split("internal void ReportPlayerNoise", 1)[0]
