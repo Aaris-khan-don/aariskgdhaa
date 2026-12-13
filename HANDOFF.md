@@ -1,3 +1,51 @@
+## Unity Game Mission — BLOCKED checkpoint, 13 December 2026
+
+Publication and native source installation completed, but interrupted access prevents confirmation of final native validation or mission completion.
+
+### Connection blocker, current result and latest user scope
+
+Repository `sundamunda299-rok/Unity-Game-Aris`, PR206, feature `fix/match-time-recovery-20261213`. Published candidate `361cdc97931f143f189721ae91e82b86ba847c08`. Actual merge commit: **NOT MERGED at this checkpoint**. Existing canonical checkout synchronization: **NOT COMPLETED; main remains 2f6abe80b1456094b4476a845090342590f83466 at the approximately 05:34 UTC snapshot**. Diagnostic-path restoration and evidence retention: **FINAL RESTORATION UNVERIFIED because the connection is offline; preserve the ownership journal and existing evidence**.
+
+The exact existing Codespace connection is OFFLINE. Last heartbeat: **05:27:59 UTC**, 13 December 2026; last final-job output: **05:27:51 UTC**. Original job `job_bfb941c2b359e2d02185fd9a161a0b1f` was last recorded as `RUNNING_WITNESSED`; that is historical execution evidence, not proof of its current process state or completion. Final 361 publication and native installation/identity were witnessed successful at **05:26:29 UTC**. The installation receipt `/tmp/aaris-marathon/native-helmet-fixture-install-361cdc97/receipt.json` has status `INSTALLED_FINAL_NATIVE_SOURCES_REQUIRES_NATIVE_QA`. Only the final Rival30/shader outcomes and current host/process state remain unknown; completed installation is not a native QA pass. PR206 is still open/draft and mergeable at published head 361cdc; mergeability and green CI do not supply the missing native result.
+
+Do not submit a duplicate job, restart the run or act on another host. If the same connection returns, first inspect the existing job and its preserved receipts. Preserve all current files and ownership journals.
+
+The user asked to finish and merge with only necessary live checks. No further full-scene graphics, V4, GC, marathon/restart loop or repeated cadence sweep. No APK/AAB, release, build dispatch or deployment. Older next-action lists below are historical for their named revisions/tasks; they do not reinstate the declined work.
+
+### Exact revisions, failures and final evidence
+
+The chain is f527 → 04d3 (original 20 paths) → 75ea (one production Presentation path) → 361cdc (one Editor QA path). All production sources at 361cdc are identical to 75ea. The final manifest preserves 320 source/config guards, 36 cases, 16 watched requests and observers; it changes only candidate plus QA459e→e125.
+
+The actual 04d3 Rival30 failed on four boot vertices with up to 8.78531 mm bounds escape. The 75ea correction adds 40 mm sole and 20 mm crown travel to the existing envelope, with the center shift; rig/palette/collider/proxy/width/depth/offscreen policy and 5 mm QA tolerance remain unchanged. The original failed receipt remains intact.
+
+The actual 75ea Rival30 reached 536 poses, death checks and 45 pooled frames, maximum bounds-reset error 0 and height 1.7834659 m, but its final receipt remains FAIL. The new actor had never equipped the helmet the fixture required: fresh Health durability 0, no drawn helmet and zero helmet landmarks. 361cdc adds only seven QA setup lines: assert fresh bare Health and call the actual public TryEquipHelmet before unchanged observation. No production or numeric-gate change; do not relabel the 75ea failed run.
+
+| Final check | Actual recorded outcome |
+|---|---|
+| Native Rival30 on 361 | UNKNOWN: final receipt unavailable after the connection went offline; no PASS/FAIL conclusion. |
+| Selected rival/tactical shaders on 361 | UNKNOWN: no confirmed completion or individual case receipts; do not claim the cases ran. |
+| One foot30 on 75ea | PASS in 180.2 s; temporary policy/QA overlay restored. |
+| One Android managed-only compile on 75ea | PASS in 39.729 s; existing managed-output validator PASS. No APK/AAB. |
+| 75ea terminal CI | 22 success, 3 conditional skips, 0 failures at 05:23:48 UTC. |
+| Actual final 361 CI | Terminal snapshot at approximately 05:34 UTC on 13 December 2026: 24 check runs, 21 success, 3 conditional skips, 0 pending and 0 failures. |
+| Temporary foot QA restoration / final source identity | 75ea temporary foot overlay RESTORED to baseline QA459e. Final 361 installation/source identity succeeded at 05:26:29 UTC, with status INSTALLED_FINAL_NATIVE_SOURCES_REQUIRES_NATIVE_QA. The current disconnected host state remains unverified. |
+
+The 75ea foot and Android backend job closed and drained successfully. Android validation receipt SHA256: `98bbdee3911645d2fa70553bbbc2eafe874945e144f0fcdc21ca7ed101247867` (3627 bytes). The foot and Android evidence stays labeled 75ea. The later Editor-only pooled fixture amendment does not change production bytes; the intended final 361 Rival execution must validate that QA source, but its final receipt is currently unknown. No foot rebase, Android repin or repeated run was added. The foot label is **Editor fairness under production Adreno610 render settings**, retaining 100/180/3, all fairness/support gates, 182 policy observations and 900/1080 bounds. Its original DesktopHigh failure remains intact. No Android bootstrap/device-FPS or physical-handset claim follows.
+
+### Earlier proofs retained without relabeling
+
+04d3 scoped controls: 73 decoder, 37 integrity, 39 vehicle and 39 complete skin-helper checks passed. Native materials: 21 null slots removed across 11 assets with retained raw Editor JSON and native property semantics equal. Strict hydrated mesh/GUID validation: 1492 assets passed in 72.589 s with unchanged inputs; the original missing-yaml and failed sequence receipts remain separate. Native vehicle pair: four baseline early-ready failures reproduced; candidate four normal types, two cancellations and six teardown checks passed, native ledgers zero. Actual 04d3 and 75ea source promotions preserved all 320 guards, material/meta/settings inputs; mode-only staging failures remain historical.
+
+Historical f527 Editor/Android and V3 aggregate PASS retain their revision labels and first-round driving/traversal limitation. No new full-scene, V4 or GC gameplay outcome is asserted.
+
+### Preservation and handoff CAS
+
+Preserve unpublished branch `preserve/rival-live-motion-20261212-201` at `e38301bc5dd439a3500cbd316c36b13a8380ab4e` and its thirteen unrelated files. Keep PR191 lobby/wardrobe work, PR185/186/192 histories and the 04121 forefoot alternative distinct; this checkpoint neither accepts nor discards them. Preserve hooks, cache, SSH transport and foreign work. No reset, clean, stash or force push. Restore task-owned diagnostic redirection only through its real ownership journal and retain outputs.
+
+On later completion, freshly re-read state/cd-handoff HEAD and HANDOFF.md at that immutable revision and reconcile the actual merge/native receipts while preserving the full exact current history and concurrent notes. Use the fresh 40-character Git blob SHA for contents CAS; on conflict re-read/reconcile rather than overwrite. When the same selected host is reachable, fetch AGENTS/HANDOFF at immutable main/state revisions and deliver AGENTS.md, HANDOFF.md and checkpoint.json through the unchanged reviewed atomic receiver. Delivery and its receiver acknowledgement are currently unverified; do not claim them while disconnected. Optional portable checkpoint fields may remain absent if the genuine private operation journal is unavailable; do not invent/retarget operations or PROJECT_READY and do not query an earlier host. Exclude credentials, licensing material and private terminal logs from public notes.
+
+---
+
 # Unity-Game-Aris handoff
 
 ## 2026-12-13 IST · Active match-time recovery marathon
