@@ -1808,6 +1808,13 @@ namespace Aaris.MapReview.Editor
             animator = Get<Animator>(bot, "detailedAnimator");
             Require(animator != null && animator.isHuman && Get<bool>(bot, "rivalPoseReady"),
                 "POOLED_CORPSE_RETURN_REQUIRES_A_NEW_LIVE_PRODUCTION_GRAPH");
+            // The pool transfers a passive rig, not the old actor's armor.
+            // Equip the new actor through real health authority before the
+            // pooled standing photo applies its unchanged helmet-fit checks.
+            AarisOfflineHealth pooledHealth = actor.GetComponent<AarisOfflineHealth>();
+            Require(pooledHealth.HelmetDurability <= .01f,
+                "POOLED_NEW_ACTOR_MUST_START_WITHOUT_HELMET");
+            Require(pooledHealth.TryEquipHelmet(), "POOLED_ACTOR_HELMET_EQUIP_REQUIRED");
             Physics.SyncTransforms(); stageFrames = 0; phase = 91;
         }
 
