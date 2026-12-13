@@ -303,10 +303,18 @@ namespace Aaris.MapReview.Editor
             fragBody = null;
             fragVictim = null;
             playProbe = null;
-            SessionState.SetString(PlayKey, "load");
+            SessionState.SetString(PlayKey, "startup");
             SessionState.SetInt(PlayKey + ".errors", 0);
             SessionState.SetInt(PlayKey + ".exit", 1);
             SessionState.SetFloat(PlayKey + ".deadline", (float)EditorApplication.timeSinceStartup + 240f);
+            // A fresh Unity 6000.3 project creates the Search database from
+            // delayed Editor callbacks. A Play transition before those run
+            // leaves SearchDatabase.EnumerateAll with an empty collection.
+            EditorApplication.delayCall += () => EditorApplication.delayCall += () =>
+            {
+                if (SessionState.GetString(PlayKey, "") == "startup")
+                    SessionState.SetString(PlayKey, "load");
+            };
         }
 
         private static void PlayNote(string line) =>
@@ -315,7 +323,7 @@ namespace Aaris.MapReview.Editor
         private static void PlayLog(string message, string stack, LogType type)
         {
             string state = SessionState.GetString(PlayKey, "");
-            if ((state != "starting" && state != "running") ||
+            if ((state != "startup" && state != "load" && state != "starting" && state != "running") ||
                 (type != LogType.Error && type != LogType.Exception && type != LogType.Assert)) return;
             SessionState.SetInt(PlayKey + ".errors", SessionState.GetInt(PlayKey + ".errors", 0) + 1);
             PlayNote("UNITY_ERROR=" + type + " " + message.Replace('\n', ' ').Replace('\r', ' '));
@@ -336,9 +344,11 @@ namespace Aaris.MapReview.Editor
             { FinishPlay(false, "PLAY_DEADLINE"); return; }
             try
             {
+                if (state == "startup") return;
                 if (state == "load")
                 {
                     if (EditorApplication.isUpdating || EditorApplication.isCompiling) return;
+                    Require(SessionState.GetInt(PlayKey + ".errors", 0) == 0, "EDITOR_STARTUP_ERROR");
                     EditorSceneManager.OpenScene(NativeScene, OpenSceneMode.Single);
                     SessionState.SetString(PlayKey, "starting");
                     EditorApplication.isPlaying = true;
