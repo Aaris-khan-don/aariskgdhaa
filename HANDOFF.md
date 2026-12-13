@@ -1,3 +1,9 @@
+## PR #217 independent Play Mode check
+
+The original task continues on the same selected host. The two feature commits share tree 1ee2b2c9b78c2411c29a8219b5d90e39f25810a0. A fresh run of fourteen focused checks passed, including the C# wind and leaf motion fixtures, zoom scheduling, UI bounds and camera tests. The baseline checkout was clean. A separate four-tile Editor copy is testing actual leaf visibility, canopy wind and a player approach to a live rival. Preserve the existing local branch and check the PR state before merging or syncing, as the previous session is also active. No package build.
+
+---
+
 ## PR 217 resumed from saved checkpoint; final forest validation running
 
 Recovered the interrupted Play Mode task and reconnected to the same selected Codespace. Its clean local feature commit 66a60d7a083d955e76e630e09a9b8888bf41b0ab and published PR head be4d57df82773a45ba4c54ce0d08cc4e20781f57 share tree 1ee2b2c9b78c2411c29a8219b5d90e39f25810a0. All 272 production C# files match the final isolated test project. The completed final run recorded 620 simulated ground seconds, a longest match of 481.10 seconds, three natural-death Play Again restarts, 100 bots and zero runtime errors. Editor paced p99 was 21.934 ms with a 285.237 ms maximum; this is not a handset result. The failed backup-sync network fetch passed its targeted rerun. The unfinished forest harness had an undefined screenshot counter; repaired only the temporary harness and started a fresh graphical batch run with explicit error handling and graceful teardown. Pending native visual/forest evidence, final PR description, merge and same-checkout main sync. Preserve the local parallel feature history. No APK build.
