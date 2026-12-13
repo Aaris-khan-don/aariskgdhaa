@@ -28,13 +28,8 @@ namespace Aaris.MapReview
         private readonly Dictionary<int, Material[]> wheelPrefabSlotLayouts =
             new Dictionary<int, Material[]>(4);
         private Material wheelPrefabLayoutPalette;
-        // Authored full-body vehicle meshes can contain dozens of Transform
-        // nodes. Reuse lookup buffers and original four-slot axle validation
-        // storage instead of allocating one hierarchy array per car.
-        private static readonly string[] EmbeddedWheelTokens =
-            { "wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr" };
-        private readonly List<Transform> embeddedWheelTransforms =
-            new List<Transform>(64);
+        // World construction resolves authored wheel identities once. Keep
+        // only the original four-slot validation/collider scratch here.
         private readonly List<Collider> embeddedWheelColliders =
             new List<Collider>(8);
         private readonly Transform[] embeddedWheelFound = new Transform[4];
@@ -726,26 +721,25 @@ namespace Aaris.MapReview
         public bool AttachEmbeddedWheelModels(Transform bodyRoot)
         {
             if (bodyRoot == null || body == null) return false;
-            string[] tokens = EmbeddedWheelTokens;
+            return AttachEmbeddedWheelModels(bodyRoot,
+                AarisVehicleWorld.ResolveEmbeddedWheels(bodyRoot));
+        }
+
+        internal bool AttachEmbeddedWheelModels(Transform bodyRoot,
+            AarisResolvedVehicleWheels resolved)
+        {
+            if (bodyRoot == null || body == null || !resolved.IsFor(bodyRoot)) return false;
             Transform[] found = embeddedWheelFound;
             Bounds[] bounds = embeddedWheelBounds;
             Array.Clear(found, 0, found.Length);
             try
             {
-                embeddedWheelTransforms.Clear();
-                bodyRoot.GetComponentsInChildren<Transform>(true, embeddedWheelTransforms);
-                for (int i = 0; i < embeddedWheelTransforms.Count; i++)
+                for (int i = 0; i < found.Length; i++)
                 {
-                    Transform candidate = embeddedWheelTransforms[i];
-                    if (candidate == null) continue;
-                    // Every actual wheel token is ASCII. Case-insensitive
-                    // comparison avoids allocating lowercase strings for
-                    // every bone, including irrelevant hierarchy nodes.
-                    string label = candidate.name;
-                    for (int w = 0; w < tokens.Length; w++)
-                        if (found[w] == null &&
-                            label.IndexOf(tokens[w], StringComparison.OrdinalIgnoreCase) >= 0)
-                            found[w] = candidate;
+                    found[i] = resolved[i];
+                    // Reject accidental cross-body or already-detached reuse
+                    // before changing any visible or physical wheel state.
+                    if (found[i] != null && !found[i].IsChildOf(bodyRoot)) return false;
                 }
                 // Validate all four tyres before mutating any physics or art.
                 // Direct chassis-space mesh bounds cancel spawn yaw and slope;
@@ -821,7 +815,6 @@ namespace Aaris.MapReview
                 // Clear source-hierarchy references even on a rejected axle.
                 // Unity destroys/moves these when the vehicle streams away.
                 embeddedWheelColliders.Clear();
-                embeddedWheelTransforms.Clear();
                 Array.Clear(found, 0, found.Length);
             }
         }

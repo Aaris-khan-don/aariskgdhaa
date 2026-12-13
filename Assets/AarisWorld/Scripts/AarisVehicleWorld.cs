@@ -7,6 +7,39 @@ using Unity.Profiling;
 
 namespace Aaris.MapReview
 {
+    // A single construction owns these four authored identities. This value
+    // never survives in a static cache or retains a streamed-out hierarchy.
+    // Bounds stay live: facing, uniform fit and tyre grounding still measure
+    // the geometry after each transform change, exactly as before.
+    internal readonly struct AarisResolvedVehicleWheels
+    {
+        internal readonly Transform Root, FrontLeft, FrontRight, RearLeft, RearRight;
+
+        internal AarisResolvedVehicleWheels(Transform root, Transform fl,
+            Transform fr, Transform rl, Transform rr)
+        {
+            Root = root; FrontLeft = fl; FrontRight = fr;
+            RearLeft = rl; RearRight = rr;
+        }
+
+        internal bool IsFor(Transform root) => root != null && Root == root;
+
+        internal Transform this[int index]
+        {
+            get
+            {
+                switch (index)
+                {
+                    case 0: return FrontLeft;
+                    case 1: return FrontRight;
+                    case 2: return RearLeft;
+                    case 3: return RearRight;
+                    default: return null;
+                }
+            }
+        }
+    }
+
     [Serializable]
     internal sealed class AarisVehiclePoint
     {
@@ -200,6 +233,7 @@ namespace Aaris.MapReview
         // the player approaches a planned car. This preserves the exact same
         // visuals while avoiding five multi-megabyte FBX loads during boot.
         private ResourceRequest[] authoredBodyRequests;
+        private Coroutine[] authoredBodyMaterialPrewarms;
 #if UNITY_ANDROID && !UNITY_EDITOR
         // Keep the completed body request while its authored wheel is loading.
         // This prevents duplicate body prewarms without increasing parked cars.
@@ -479,6 +513,7 @@ namespace Aaris.MapReview
         {
             if (ActiveWorld == this) ActiveWorld = null;
             Application.lowMemory -= OnLowMemory;
+            CancelBodyMaterialPrewarms();
             // A disabled world cannot pump an operation deliberately waiting
             // for main-thread integration. Cancel it rather than retaining
             // hidden native work or a global integration-budget override.
@@ -636,6 +671,7 @@ namespace Aaris.MapReview
             safeBodyPrefabs = new GameObject[vehicleTypes.Length];
             safeWheelPrefabs = new GameObject[vehicleTypes.Length];
             authoredBodyRequests = new ResourceRequest[vehicleTypes.Length];
+            authoredBodyMaterialPrewarms = new Coroutine[vehicleTypes.Length];
 #if UNITY_ANDROID && !UNITY_EDITOR
             authoredWheelRequests = new ResourceRequest[vehicleTypes.Length];
             authoredBodiesAwaitingWheels = new GameObject[vehicleTypes.Length];
@@ -1003,14 +1039,15 @@ namespace Aaris.MapReview
             }
         }
 
-        // Imported high-detail vehicles resolve four semantic wheel names
-        // when facing the model and again when fitting tyre ground contact.
-        // Reuse the same Transform list instead of allocating eight arrays.
+        // Resolve the four first-match authored wheel names in ONE hierarchy
+        // traversal. Build passes this value through facing, road alignment
+        // and physical attachment; standalone callers resolve their own body.
+        // The reused list releases every child reference before returning.
         [ThreadStatic] private static List<Transform> namedWheelQueryScratch;
 
-        private static Transform FindNamedWheel(Transform root, string token)
+        internal static AarisResolvedVehicleWheels ResolveEmbeddedWheels(Transform root)
         {
-            if (root == null) return null;
+            if (root == null) return default;
             List<Transform> all = namedWheelQueryScratch;
             if (all == null)
                 namedWheelQueryScratch = all = new List<Transform>(64);
@@ -1018,11 +1055,19 @@ namespace Aaris.MapReview
             {
                 all.Clear();
                 root.GetComponentsInChildren<Transform>(true, all);
+                Transform fl = null, fr = null, rl = null, rr = null;
                 for (int i = 0; i < all.Count; i++)
-                    if (all[i] != null &&
-                        all[i].name.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0)
-                        return all[i];
-                return null;
+                {
+                    Transform candidate = all[i];
+                    if (candidate == null) continue;
+                    string label = candidate.name;
+                    if (fl == null && label.IndexOf("wheel_fl", StringComparison.OrdinalIgnoreCase) >= 0) fl = candidate;
+                    if (fr == null && label.IndexOf("wheel_fr", StringComparison.OrdinalIgnoreCase) >= 0) fr = candidate;
+                    if (rl == null && label.IndexOf("wheel_rl", StringComparison.OrdinalIgnoreCase) >= 0) rl = candidate;
+                    if (rr == null && label.IndexOf("wheel_rr", StringComparison.OrdinalIgnoreCase) >= 0) rr = candidate;
+                    if (fl != null && fr != null && rl != null && rr != null) break;
+                }
+                return new AarisResolvedVehicleWheels(root, fl, fr, rl, rr);
             }
             finally
             {
@@ -1058,13 +1103,13 @@ namespace Aaris.MapReview
         // front-vs-rear axle centers after the broad X/Z bounds correction.
         // This is one spawn-time hierarchy pass and never touches physics.
         private static void FaceEmbeddedVehicleForward(Transform chassis,
-            Transform model)
+            Transform model, AarisResolvedVehicleWheels wheels)
         {
-            if (chassis == null || model == null) return;
-            Transform fl = FindNamedWheel(model, "wheel_fl");
-            Transform fr = FindNamedWheel(model, "wheel_fr");
-            Transform rl = FindNamedWheel(model, "wheel_rl");
-            Transform rr = FindNamedWheel(model, "wheel_rr");
+            if (chassis == null || model == null || !wheels.IsFor(model)) return;
+            Transform fl = wheels.FrontLeft;
+            Transform fr = wheels.FrontRight;
+            Transform rl = wheels.RearLeft;
+            Transform rr = wheels.RearRight;
             if (fl == null || fr == null || rl == null || rr == null) return;
             float frontZ = (chassis.InverseTransformPoint(fl.position).z +
                             chassis.InverseTransformPoint(fr.position).z) * .5f;
@@ -1081,16 +1126,15 @@ namespace Aaris.MapReview
         // Static prefab/spawn-time only: no raycasts, frame allocations or
         // runtime correction of vehicle Rigidbody velocity.
         private static bool AlignEmbeddedTyresToRoad(Transform chassis,
-            Transform model)
+            Transform model, AarisResolvedVehicleWheels wheels)
         {
-            if (chassis == null || model == null) return false;
-            string[] names = { "wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr" };
+            if (chassis == null || model == null || !wheels.IsFor(model)) return false;
             float totalBottom = 0f;
             float minimumBottom = float.PositiveInfinity;
             float maximumBottom = float.NegativeInfinity;
-            for (int i = 0; i < names.Length; i++)
+            for (int i = 0; i < 4; i++)
             {
-                Transform tyre = FindNamedWheel(model, names[i]);
+                Transform tyre = wheels[i];
                 if (tyre == null || !TryGetVisualBoundsLocal(
                     chassis, tyre, out Bounds tyreBounds)) return false;
                 float diameter = Mathf.Max(tyreBounds.size.y, tyreBounds.size.z);
@@ -1685,41 +1729,94 @@ namespace Aaris.MapReview
         // Each admission handles at most one previously unseen material.
         private IEnumerator PrewarmBodyMaterials(int typeIndex, GameObject source)
         {
-            yield return null;
-            while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
-            if (source == null || prefabs[typeIndex] != source ||
-                Time.unscaledTime < parkedCacheAllowedAt) yield break;
-            var renderers = source.GetComponentsInChildren<Renderer>(true);
-            var slots = new List<Material>(8);
-            var seen = new HashSet<Material>();
-            const int MaxSlotReadsPerSlice = 4;
-            int remainingSlotReads = MaxSlotReadsPerSlice;
-            foreach (Renderer renderer in renderers)
+            ResourceRequest owner = authoredBodyRequests[typeIndex];
+            // Optional admission must not indefinitely withhold a required car.
+            // After two real seconds retain the existing cold required-build
+            // path; completed conversions stay cached and no art is dropped.
+            double deadline = Time.realtimeSinceStartupAsDouble + 2.0;
+            try
             {
-                if (renderer == null) continue;
-                // Reading the slots can integrate imported textures even when all
-                // materials are already cached. Bound those reads independently.
-                if (remainingSlotReads == 0)
+                yield return null;
+                while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
                 {
+                    if (Time.realtimeSinceStartupAsDouble >= deadline) yield break;
                     yield return null;
-                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
-                    if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt)
-                        yield break;
-                    remainingSlotReads = MaxSlotReadsPerSlice;
                 }
-                remainingSlotReads--;
-                renderer.GetSharedMaterials(slots);
-                foreach (Material material in slots)
+                if (source == null || prefabs[typeIndex] != source ||
+                    Time.unscaledTime < parkedCacheAllowedAt ||
+                    Time.realtimeSinceStartupAsDouble >= deadline) yield break;
+                var renderers = source.GetComponentsInChildren<Renderer>(true);
+                var slots = new List<Material>(8);
+                var seen = new HashSet<Material>();
+                const int MaxSlotReadsPerSlice = 4;
+                int remainingSlotReads = MaxSlotReadsPerSlice;
+                foreach (Renderer renderer in renderers)
                 {
-                    if (material == null || !seen.Add(material) ||
-                        authoredMaterialCache.ContainsKey(material)) continue;
-                    yield return null;
-                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
-                    if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt)
-                        yield break;
-                    AuthoredUrpMaterial(material);
-                    remainingSlotReads = 0; // start the next renderer on another frame
+                    if (renderer == null) continue;
+                    // Reading the slots can integrate imported textures even when all
+                    // materials are already cached. Bound those reads independently.
+                    if (remainingSlotReads == 0)
+                    {
+                        yield return null;
+                        while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                        {
+                            if (Time.realtimeSinceStartupAsDouble >= deadline) yield break;
+                            yield return null;
+                        }
+                        if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt ||
+                            Time.realtimeSinceStartupAsDouble >= deadline)
+                            yield break;
+                        remainingSlotReads = MaxSlotReadsPerSlice;
+                    }
+                    remainingSlotReads--;
+                    renderer.GetSharedMaterials(slots);
+                    foreach (Material material in slots)
+                    {
+                        if (material == null || !seen.Add(material) ||
+                            authoredMaterialCache.ContainsKey(material)) continue;
+                        yield return null;
+                        while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                        {
+                            if (Time.realtimeSinceStartupAsDouble >= deadline) yield break;
+                            yield return null;
+                        }
+                        if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt ||
+                            Time.realtimeSinceStartupAsDouble >= deadline)
+                            yield break;
+                        AuthoredUrpMaterial(material);
+                        remainingSlotReads = 0; // start the next renderer on another frame
+                    }
                 }
+            }
+            finally
+            {
+                CompleteBodyMaterialPrewarm(typeIndex, owner);
+            }
+        }
+
+        private void CompleteBodyMaterialPrewarm(int typeIndex, ResourceRequest owner)
+        {
+            // A newer load owns its own completion. Normal completion and an
+            // explicit pressure/disable cancellation release only this request.
+            if (owner == null || authoredBodyRequests[typeIndex] != owner) return;
+            authoredBodyMaterialPrewarms[typeIndex] = null;
+            authoredBodyRequests[typeIndex] = null;
+            authoredBodyResolved[typeIndex] = true;
+        }
+
+        private void CancelBodyMaterialPrewarms()
+        {
+            if (authoredBodyMaterialPrewarms == null) return;
+            for (int i = 0; i < authoredBodyMaterialPrewarms.Length; i++)
+            {
+                Coroutine operation = authoredBodyMaterialPrewarms[i];
+                if (operation == null) continue;
+                ResourceRequest owner = authoredBodyRequests[i];
+                StopCoroutine(operation);
+                // Unity may stop the iterator without invoking its finally.
+                // A required visible car must keep the existing cold-build
+                // path after pressure/disable, rather than wait for lost work.
+                CompleteBodyMaterialPrewarm(i, owner);
             }
         }
 
@@ -1728,6 +1825,9 @@ namespace Aaris.MapReview
             if (authoredBodyRequests == null) return;
             for (int i = 0; i < authoredBodyRequests.Length; i++)
             {
+                // Keep the completed ResourceRequest as the existing prefetch
+                // sentinel until its sliced material work has really finished.
+                if (authoredBodyMaterialPrewarms[i] != null) continue;
 #if UNITY_ANDROID && !UNITY_EDITOR
                 // An authored sedan wheel must never synchronously import on
                 // the exact frame that binds its multi-mesh body. Retain the
@@ -1777,12 +1877,21 @@ namespace Aaris.MapReview
                         continue;
                     }
 #endif
-                    authoredBodyRequests[i] = null;
                     CommitAuthoredBody(i, body);
-                    authoredBodyResolved[i] = true;
-                    if (Application.isPlaying && prefabs[i] == body &&
+                    if (Application.isPlaying && Time.unscaledTime >= parkedCacheAllowedAt &&
+                        prefabs[i] == body &&
                         (vehicleTypes[i].useEmbeddedAuthoredWheels || vehicleTypes[i].convertAuthoredBodyMaterials))
-                        StartCoroutine(PrewarmBodyMaterials(i, body));
+                    {
+                        // Build uses authoredBodyResolved as its readiness gate.
+                        // Publishing it here lets the same poll perform every
+                        // cold conversion before this coroutine's first yield.
+                        authoredBodyMaterialPrewarms[i] = StartCoroutine(PrewarmBodyMaterials(i, body));
+                    }
+                    else
+                    {
+                        authoredBodyRequests[i] = null;
+                        authoredBodyResolved[i] = true;
+                    }
                     continue;
                 }
                 var item = vehicleTypes[i];
@@ -2521,12 +2630,14 @@ namespace Aaris.MapReview
                     return false;
                 }
             }
+            AarisResolvedVehicleWheels embeddedWheels = record.type.useEmbeddedAuthoredWheels
+                ? ResolveEmbeddedWheels(mesh.transform) : default;
             Quaternion measuredRotation = mesh.transform.localRotation;
             if (bounds.size.x > bounds.size.z * 1.1f)
                 mesh.transform.localRotation =
                     Quaternion.Euler(0f, 90f, 0f) * mesh.transform.localRotation;
             if (record.type.useEmbeddedAuthoredWheels)
-                FaceEmbeddedVehicleForward(root.transform, mesh.transform);
+                FaceEmbeddedVehicleForward(root.transform, mesh.transform, embeddedWheels);
             bool rotated = !mesh.transform.localRotation.Equals(measuredRotation);
             if ((rotated && !TryGetVisualBoundsLocal(root.transform, out bounds)) ||
                 bounds.size.z < .1f || bounds.size.x < .1f)
@@ -2593,7 +2704,7 @@ namespace Aaris.MapReview
             // Degrade the art to the existing verified local prefab on the
             // next spawn rather than destroying any saved vehicle state.
             if (record.type.useEmbeddedAuthoredWheels &&
-                !AlignEmbeddedTyresToRoad(root.transform, mesh.transform))
+                !AlignEmbeddedTyresToRoad(root.transform, mesh.transform, embeddedWheels))
             {
                 FallBackToVerifiedModel(typeIndex, "tyre ground alignment");
                 Destroy(root);
@@ -2628,7 +2739,7 @@ namespace Aaris.MapReview
             // and wheels to the visible type instead of a generic sedan.
             motor.FitShellAndWheelbase(bounds);
             bool wheelsAttached = record.type.useEmbeddedAuthoredWheels
-                ? motor.AttachEmbeddedWheelModels(mesh.transform)
+                ? motor.AttachEmbeddedWheelModels(mesh.transform, embeddedWheels)
                 : motor.AttachWheelModels(wheelSource, wheelPaletteMaterial,
                     record.type.preserveAuthoredUrpMaterials);
             if (!wheelsAttached)
@@ -2789,6 +2900,7 @@ namespace Aaris.MapReview
             {
                 parkedCacheAllowedAt = now + 60f;
                 lowMemoryPending = false;
+                CancelBodyMaterialPrewarms();
                 // Critical memory beats speculative smoothness. Remove/cancel
                 // only the one hidden prepared body; visible cars and original
                 // source assets are untouched.
@@ -3092,6 +3204,7 @@ namespace Aaris.MapReview
 
         private void OnDestroy()
         {
+            CancelBodyMaterialPrewarms();
             ReleasePreparedBodyPreparation(false);
             if (paletteMaterial != null) Destroy(paletteMaterial);
             if (wheelPaletteMaterial != null) Destroy(wheelPaletteMaterial);

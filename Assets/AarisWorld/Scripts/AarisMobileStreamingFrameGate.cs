@@ -267,6 +267,23 @@ namespace Aaris.MapReview
         {
             return TryClaimOptionalModelBuild(false, work, due);
         }
+
+        // Runtime managers are scene-owned, but a native reclamation request
+        // can outlive its scene. Critical admission must observe this process
+        // handle as well as its local one. Unlike the optional-work gate, this
+        // does not defer critical recovery for completion/aftershock frames.
+        internal static bool UnusedAssetCleanupInProgress
+        {
+            get
+            {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                return unusedAssetCleanup != null && !unusedAssetCleanup.isDone;
+#else
+                return false;
+#endif
+            }
+        }
+
 #if UNITY_ANDROID && !UNITY_EDITOR
         private static int claimedFrame = -1;
         // Native model/import admission is spaced during actual OS thermal

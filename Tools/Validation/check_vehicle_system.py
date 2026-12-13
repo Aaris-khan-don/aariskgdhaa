@@ -412,7 +412,7 @@ def test():
 
     # Do not give every model a sedan-size physical shell and wheelbase.
     assert "motor.FitShellAndWheelbase(bounds);" in build
-    assert "!AlignEmbeddedTyresToRoad(root.transform, mesh.transform)" in build
+    assert "!AlignEmbeddedTyresToRoad(root.transform, mesh.transform, embeddedWheels)" in build
     assert 'FallBackToVerifiedModel(typeIndex, "tyre ground alignment")' in build
     assert build.index("AlignEmbeddedTyresToRoad(") < build.index("motor.FitShellAndWheelbase(bounds)")
     assert "public void FitShellAndWheelbase(Bounds visualBounds)" in motor
@@ -488,13 +488,14 @@ def test():
         assert math.isclose(max(diameter, (c*c+s*s)*diameter), diameter)
     assert max(old_diameters) > diameter + .05
     for token in ("wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"):
-        assert token in motor and token in world
+        assert token in world
+    assert "AarisVehicleWorld.ResolveEmbeddedWheels(bodyRoot)" in motor
     assert "HasEmbeddedWheelSet(authoredBody)" in world
     assert "item.useEmbeddedAuthoredWheels = true;" in world
-    assert "FaceEmbeddedVehicleForward(root.transform, mesh.transform);" in build
+    assert "FaceEmbeddedVehicleForward(root.transform, mesh.transform, embeddedWheels);" in build
     assert "frontZ < rearZ" in world
     assert "model.localRotation *= Quaternion.Euler(0f, 180f, 0f);" in world
-    assert "motor.AttachEmbeddedWheelModels(mesh.transform)" in build
+    assert "motor.AttachEmbeddedWheelModels(mesh.transform, embeddedWheels)" in build
     assert "authoredMaterialCache" in world and "AuthoredUrpMaterial(" in world
     assert 'label.Contains("glass") || label.Contains("window")' in world
     conversion = world.split("private void ApplyAuthoredMaterials(", 1)[1].split(

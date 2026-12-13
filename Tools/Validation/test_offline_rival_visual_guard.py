@@ -31,7 +31,16 @@ class RivalVisualGuard(unittest.TestCase):
                         body.index("TryFitHumanoidModel("))
         fallback=SOURCE.split("private void BuildFallbackSilhouette()",1)[1].split(
             "private static bool TryFitHumanoidModel(",1)[0]
-        self.assertIn("collider.enabled = false;",fallback)
+        self.assertIn("BuildDistantVisual();", fallback)
+        self.assertIn("visualRoot = farVisualRoot;", fallback)
+        self.assertIn("farVisualRoot = null;", fallback)
+        distant = SOURCE.split("private void BuildDistantVisual()",1)[1].split(
+            "private void BuildFallbackSilhouette()",1)[0]
+        self.assertIn("typeof(MeshFilter), typeof(MeshRenderer)", distant)
+        self.assertIn("DistantRivalMesh()", distant)
+        self.assertNotIn("CreatePrimitive", distant + fallback)
+        self.assertNotIn("AddComponent<", distant + fallback)
+        self.assertNotIn("typeof(Collider)", distant + fallback)
 
 if __name__ == "__main__":
     unittest.main()

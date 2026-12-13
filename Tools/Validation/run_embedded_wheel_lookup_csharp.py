@@ -14,17 +14,28 @@ from run_runtime_native_work_csharp import braced
 
 ROOT = Path(__file__).resolve().parents[2]
 MOTOR = ROOT / "Assets/AarisWorld/Scripts/AarisVehicleMotor.cs"
+WORLD = ROOT / "Assets/AarisWorld/Scripts/AarisVehicleWorld.cs"
 HARNESS = ROOT / "Tools/Validation/EmbeddedWheelLookupTests.cs"
 
 
 def fixture_source():
     code = MOTOR.read_text(encoding="utf8")
+    world = WORLD.read_text(encoding="utf8")
     fixture = HARNESS.read_text(encoding="utf8")
     embedded = "public bool AttachEmbeddedWheelModels(Transform bodyRoot)"
     axles = "private static bool AreAuthoredWheelAxlesPlausible(Bounds[] tyres)"
+    prepared = "internal bool AttachEmbeddedWheelModels(Transform bodyRoot,\n            AarisResolvedVehicleWheels resolved)"
+    resolved_type = "internal readonly struct AarisResolvedVehicleWheels"
+    resolver = "internal static AarisResolvedVehicleWheels ResolveEmbeddedWheels(Transform root)"
     blocks = {
+        "/* PRODUCTION_WHEEL_VALUE */":
+            resolved_type + "\n    {" + braced(world, resolved_type) + "}",
+        "/* PRODUCTION_WHEEL_RESOLVER */":
+            "[ThreadStatic] private static List<Transform> namedWheelQueryScratch;\n" +
+            resolver + "\n        {" + braced(world, resolver) + "}",
         "/* PRODUCTION_EMBEDDED_WHEELS */":
-            embedded + "\n        {" + braced(code, embedded) + "}",
+            embedded + "\n        {" + braced(code, embedded) + "}\n" +
+            prepared + "\n        {" + braced(code, prepared) + "}",
         "/* PRODUCTION_AXLE_CHECK */":
             axles + "\n        {" + braced(code, axles) + "}",
     }

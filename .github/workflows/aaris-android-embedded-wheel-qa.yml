@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'Assets/AarisWorld/Scripts/AarisVehicleMotor.cs'
+      - 'Assets/AarisWorld/Scripts/AarisVehicleWorld.cs'
       - 'Tools/Validation/test_android_embedded_wheel_lookup_allocations.py'
       - 'Tools/Validation/EmbeddedWheelLookupTests.cs'
       - 'Tools/Validation/run_embedded_wheel_lookup_csharp.py'
@@ -12,6 +13,7 @@ on:
     branches: [main]
     paths:
       - 'Assets/AarisWorld/Scripts/AarisVehicleMotor.cs'
+      - 'Assets/AarisWorld/Scripts/AarisVehicleWorld.cs'
       - 'Tools/Validation/test_android_embedded_wheel_lookup_allocations.py'
       - 'Tools/Validation/EmbeddedWheelLookupTests.cs'
       - 'Tools/Validation/run_embedded_wheel_lookup_csharp.py'
@@ -53,10 +55,11 @@ jobs:
           from tree_sitter import Language,Parser
           import tree_sitter_c_sharp
           parser=Parser(Language(tree_sitter_c_sharp.language()))
-          p=Path('Assets/AarisWorld/Scripts/AarisVehicleMotor.cs')
-          data=p.read_bytes()
-          assert not parser.parse(data).root_node.has_error,p
-          assert all(line==line.rstrip() for line in data.decode('utf8').splitlines()),p
+          for name in ('AarisVehicleMotor.cs','AarisVehicleWorld.cs'):
+              p=Path('Assets/AarisWorld/Scripts')/name
+              data=p.read_bytes()
+              assert not parser.parse(data).root_node.has_error,p
+              assert all(line==line.rstrip() for line in data.decode('utf8').splitlines()),p
           print('EMBEDDED_WHEEL_PRODUCTION_CSHARP_PARSE_PASS')
           PY
           python3 -m py_compile Tools/Validation/test_android_embedded_wheel_lookup_allocations.py \

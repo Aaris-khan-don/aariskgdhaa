@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Compile and execute the production authored wheel name lookup in Mono stubs."""
+"""Compare source-extracted wheel resolution/facing/grounding to main 2f6abe80.
+
+The frozen original helper bodies are symbol-renamed only. Managed hierarchy
+stubs measure traversal counts, allocation and transform equivalence; this is
+not a native Unity/PhysX/Adreno performance result.
+"""
 import argparse
 from pathlib import Path
 import shutil
@@ -16,16 +21,21 @@ FIXTURE = ROOT / 'Tools/Validation/AuthoredWheelNameBufferTests.cs'
 def fixture_source():
     source = WORLD.read_text(encoding='utf8')
     template = FIXTURE.read_text(encoding='utf8')
-    scratch = '[ThreadStatic] private static List<Transform> namedWheelQueryScratch;'
-    signature = 'private static Transform FindNamedWheel(Transform root, string token)'
-    assert source.count(scratch) == 1
-    assert source.count(signature) == 1
-    assert template.count('/* PRODUCTION_SCRATCH_FIELD */') == 1
-    assert template.count('/* PRODUCTION_WHEEL_NAME_LOOKUP */') == 1
-    return template.replace('/* PRODUCTION_SCRATCH_FIELD */', scratch).replace(
-        '/* PRODUCTION_WHEEL_NAME_LOOKUP */',
-        signature + '\n        {' + braced(source, signature) + '}'
-    )
+    def method(signature):
+        assert source.count(signature) == 1, signature
+        return signature + '\n        {' + braced(source, signature) + '}'
+    blocks = {
+        '/* PRODUCTION_WHEEL_VALUE */': method('internal readonly struct AarisResolvedVehicleWheels'),
+        '/* PRODUCTION_WHEEL_RESOLVER */': method(
+            'internal static AarisResolvedVehicleWheels ResolveEmbeddedWheels(Transform root)'),
+        '/* PRODUCTION_FACE_AND_GROUND */': '\n'.join(method(signature) for signature in (
+            'private static void FaceEmbeddedVehicleForward(Transform chassis,\n            Transform model, AarisResolvedVehicleWheels wheels)',
+            'private static bool AlignEmbeddedTyresToRoad(Transform chassis,\n            Transform model, AarisResolvedVehicleWheels wheels)')),
+    }
+    for marker, block in blocks.items():
+        assert template.count(marker) == 1, marker
+        template = template.replace(marker, block)
+    return template
 
 
 def main():

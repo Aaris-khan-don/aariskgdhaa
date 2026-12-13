@@ -47,11 +47,18 @@ namespace UnityEngine
         public Quaternion rotation;
         public Bounds bounds;
         public bool renderable=true,validBounds=true;
+        public bool throwOnQuery;
         public int reparentCalls;
         public readonly List<Transform> children=new List<Transform>();
         public readonly List<Collider> colliders=new List<Collider>();
         public static int transformQueries,colliderQueries;
         public Vector3 TransformPoint(Vector3 value)=>value;
+        public bool IsChildOf(Transform ancestor)
+        {
+            for (Transform item=this;item!=null;item=item.parent)
+                if (Object.ReferenceEquals(item,ancestor)) return true;
+            return false;
+        }
         public void SetParent(Transform target,bool worldPositionStays)
         {
             reparentCalls++;
@@ -65,6 +72,7 @@ namespace UnityEngine
             if(typeof(T)==typeof(Transform))
             {
                 transformQueries++;
+                if(throwOnQuery)throw new InvalidOperationException("failed native hierarchy query");
                 target.Add((T)(object)this);
                 foreach(var child in children)target.Add((T)(object)child);
             }
@@ -88,8 +96,11 @@ namespace UnityEngine
 }
 namespace Aaris.MapReview
 {
+    /* PRODUCTION_WHEEL_VALUE */
     internal static class AarisVehicleWorld
     {
+        /* PRODUCTION_WHEEL_RESOLVER */
+        public static int RetainedScratchCount => namedWheelQueryScratch==null?0:namedWheelQueryScratch.Count;
         public static bool HasRenderableWheelGeometry(Transform wheel)=>wheel.renderable;
         public static bool TryGetVisualBoundsLocal(Transform chassis,Transform wheel,out Bounds bounds)
         { bounds=wheel.bounds;return wheel.validBounds; }
@@ -101,10 +112,6 @@ namespace Aaris.MapReview
         private readonly WheelCollider[] wheels={
             new WheelCollider(),new WheelCollider(),
             new WheelCollider(),new WheelCollider() };
-        private static readonly string[] EmbeddedWheelTokens =
-            { "wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr" };
-        private readonly List<Transform> embeddedWheelTransforms =
-            new List<Transform>(64);
         private readonly List<Collider> embeddedWheelColliders =
             new List<Collider>(8);
         private readonly Transform[] embeddedWheelFound=new Transform[4];
@@ -119,7 +126,7 @@ namespace Aaris.MapReview
         /* PRODUCTION_EMBEDDED_WHEELS */
         /* PRODUCTION_AXLE_CHECK */
 
-        public int CurrentTransformCount=>embeddedWheelTransforms.Count;
+        public int CurrentTransformCount=>AarisVehicleWorld.RetainedScratchCount;
         public int CurrentColliderCount=>embeddedWheelColliders.Count;
         public bool ClearedReferences()
         {
@@ -215,6 +222,34 @@ internal static class EmbeddedWheelProductionTests
               "retry after invalid source stranded cached axle lookup");
         Check(reject.SyncCalls==1 && reject.ClearedReferences(),
               "retry omitted pose update or retained source references");
+
+        var cachedBody=Make(true);
+        var cachedMotor=new Aaris.MapReview.EmbeddedFixture();
+        int beforeQueries=Transform.transformQueries;
+        var resolved=Aaris.MapReview.AarisVehicleWorld.ResolveEmbeddedWheels(cachedBody);
+        Check(Transform.transformQueries==beforeQueries+1,"resolver did not perform exactly one hierarchy pass");
+        Check(cachedMotor.AttachEmbeddedWheelModels(cachedBody,resolved),"prepared wheel identities rejected");
+        Check(Transform.transformQueries==beforeQueries+1,"prepared motor attachment traversed hierarchy again");
+        Check(cachedMotor.SyncCalls==1 && cachedMotor.ClearedReferences(),"prepared attachment retained scratch");
+        for(int i=0;i<4;i++)
+        {
+            Check(Object.ReferenceEquals(cachedMotor.Attached[i],resolved[i]),"prepared attachment changed authored wheel identity");
+            Check(Math.Abs(cachedMotor.Wheels[i].radius-.37f)<.00001,"prepared tyre radius changed");
+        }
+        var otherBody=Make(true);
+        var otherMotor=new Aaris.MapReview.EmbeddedFixture();
+        Check(!otherMotor.AttachEmbeddedWheelModels(otherBody,resolved),"cross-body cache was accepted");
+        Check(otherMotor.SyncCalls==0,"cross-body cache changed wheel state");
+        var staleBody=Make(true);
+        var stale=Aaris.MapReview.AarisVehicleWorld.ResolveEmbeddedWheels(staleBody);
+        stale.FrontLeft.SetParent(otherBody,true);
+        Check(!otherMotor.AttachEmbeddedWheelModels(staleBody,stale),"detached wheel cache was accepted");
+        Check(otherMotor.SyncCalls==0 && otherMotor.ClearedReferences(),"stale cache mutated rig or retained source");
+        var broken=Make(true);broken.throwOnQuery=true;bool queryFailed=false;
+        try{Aaris.MapReview.AarisVehicleWorld.ResolveEmbeddedWheels(broken);}
+        catch(InvalidOperationException){queryFailed=true;}
+        Check(queryFailed && Aaris.MapReview.AarisVehicleWorld.RetainedScratchCount==0,
+              "failed resolution suppressed native error or retained hierarchy");
         Console.WriteLine("EMBEDDED_WHEEL_PRODUCTION_BODY_PASS checks="+checks);
         Console.WriteLine("Controlled Mono test; no native Unity/Android FPS claim.");
     }

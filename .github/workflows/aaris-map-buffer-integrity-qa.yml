@@ -1,0 +1,53 @@
+name: Aaris map buffer and asset integrity regression
+
+on:
+  pull_request:
+    paths:
+      - 'Tools/MapBuild/mesh_buffers.py'
+      - 'Tools/MapBuild/validate_map.py'
+      - 'Tools/MapBuild/verify_lfs.py'
+      - 'Tools/Validation/test_map_mesh_buffers.py'
+      - 'Tools/Validation/test_map_asset_integrity.py'
+      - '.github/workflows/aaris-map-buffer-integrity-qa.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/MapBuild/mesh_buffers.py'
+      - 'Tools/MapBuild/validate_map.py'
+      - 'Tools/MapBuild/verify_lfs.py'
+      - 'Tools/Validation/test_map_mesh_buffers.py'
+      - 'Tools/Validation/test_map_asset_integrity.py'
+      - '.github/workflows/aaris-map-buffer-integrity-qa.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aaris-map-buffer-integrity-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  map-buffer-and-git-integrity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TMPDIR: /tmp
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONOPTIMIZE: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install mesh decoder dependencies
+        run: python -m pip install --disable-pip-version-check numpy==2.3.5 PyYAML==6.0.3
+      - name: Exercise real decoder and Git integrity logic with temporary corruption fixtures
+        run: |
+          set -euo pipefail
+          python -B Tools/Validation/test_map_mesh_buffers.py
+          python -B Tools/Validation/test_map_asset_integrity.py
+      - name: Describe fixture scope
+        run: echo 'Portable corruption and format regression; full hydrated assets and native Unity import/render remain separate gates.'
