@@ -294,6 +294,13 @@ if(!ok)Finish("MOTION_STAGE_REJECTED_"+MotionNames[n]);
 }
 // Read-only diagnostic: compare the real capsule foot, local terrain and
 // animated mesh bounds; the preview camera alone cannot prove floating.
+// Legacy geometry/motor modes run outside the photo path's exception handler.
+// Stop their asynchronous session on a failed measurement, preserving the
+// actual assertion reason instead of throwing again on every Editor update.
+static bool TryLogPhysicalHeight(AarisThirdPersonPlayer p,AarisBattleActions b){
+try{LogPhysicalHeight(p,b);return true;}
+catch(Exception ex){Finish("ERROR_"+ex.GetType().Name+"_"+ex.Message);return false;}
+}
 static void LogPhysicalHeight(AarisThirdPersonPlayer p,AarisBattleActions b){
 AarisSkinBoundsQA.MeasureAndRequire(p.gameObject,"player-"+b.Stance+
  "-stage-"+SessionState.GetInt("pose.step",-1)+"-sample-"+SessionState.GetInt("pose.count",0));
@@ -864,7 +871,7 @@ if(n==2&&b.Stance!=AarisBattleActions.PlayerStance.Prone){
 Finish("PRONE_NOT_ACTIVE");return;}
 if(n==3&&b.Stance!=AarisBattleActions.PlayerStance.Standing){
 Finish("STAND_NOT_ACTIVE");return;}
-LogPhysicalHeight(p,b);
+if(!TryLogPhysicalHeight(p,b))return;
 Stage(n==3?5:n+1,p,b);
 return;
 }
@@ -895,7 +902,7 @@ if(n==2 && SessionState.GetBool("pose.geometryOnly",false) && age>0.8){
 if(b.Stance != AarisBattleActions.PlayerStance.Prone){
 Finish("PRONE_NOT_ACTIVE");return;
 }
-LogPhysicalHeight(p,b);
+if(!TryLogPhysicalHeight(p,b))return;
 Finish("SUCCESS_PRONE_GEOMETRY_ONLY");
 return;
 }
