@@ -1,3 +1,9 @@
+## PR 217 visual fixes verified in part, final Play Mode run in progress
+
+PR #217 now points to be4d57df82773a45ba4c54ce0d08cc4e20781f57, tree 1ee2b2c9b78c2411c29a8219b5d90e39f25810a0 shared with the published Codespace changes. Hands-on Unity 6000.3.26f1 Game View covered ejection, canopy deployment, 2x/4x/6x scopes, an approach down to 4.92 m, two incoming hits, the attacker pin and an elimination. The canopy pivot was detached during opening, the raised hand partially covered a target, a nearby loot beam crossed the scope and the loot button obscured the 4x label. The PR includes fixes for these plus the scheduling and audio changes. Unity Android compilation, 1,405 tests, HUD geometry, combat/loot and foliage checks passed. Auxiliary forest captures had native Linux Editor failures during teardown. Keep these distinct from handset testing. Pending final gameplay measurements, merge and main sync.
+
+---
+
 ## Unity PR 217 runtime validation in progress
 
 Current task: verify drop, scopes, rival motion, forest audio and mobile performance in the Unity Editor. PR #217 head bb11fe985d39ccba9831652c7a2958e55f952c1d prepared from 687bae24af7983c11e2a78e3a398444bc66b4002. The matched source passed 1,402 tests, ten C# fixtures, source contracts and Unity 6000.3.26f1 Android player compilation (19 assemblies). The first fresh full-world headless Play Mode run recorded a maximum roster of 100 and 625.77 simulated seconds on foot over three matches with two Play Again restarts. No runtime errors. A single 780 ms outlier requires follow-up. Pending work: graphical checks, evaluate remaining issues, verify latest changes, merge the PR and sync main. No handset claim or APK.
