@@ -16,6 +16,7 @@ SRC = ROOT / 'Assets/AarisWorld/Scripts'
 def fixture_source():
     audio = (SRC / 'AarisAudioDirector.cs').read_text()
     rival = (SRC / 'AarisOfflineBRDirector.cs').read_text()
+    presentation = (SRC / 'AarisOfflineRival.Presentation.cs').read_text()
     drop = braced(audio, 'private void TickDrop(')
     engine = braced(audio, 'private void TickVehicle(')
     # Every real active phase must clear its retired-silence state, even when
@@ -25,13 +26,20 @@ def fixture_source():
     assert len(drop_reset) == len(engine_reset) == 1
     assert drop.index(drop_reset[0]) > drop.index('if (!activeDrop)')
     assert engine.index(engine_reset[0]) > engine.index('if (car == null)')
-    assert 'visualBlend = 0f;\n            animations.SetInputWeight(0, 1f);' in rival
+    # A rebuilt rig now initializes the mixer from its current travel speed.
+    # Check both initialization and the per-tick handoff to the real mixer.
+    sync = braced(rival, 'private void SynchronizeAnimationPose(')
+    assert sync.index('visualBlend = Mathf.Clamp01(speed / 1.4f);') < sync.index('ApplyRivalGait(speed, 0f, true);')
+    assert sync.index('ApplyRivalGait(speed, 0f, true);') < sync.index('graph.Evaluate(0f);')
+    assert 'ApplyRivalGait(rivalActualSpeed, dt, false);' in braced(presentation, 'private void TickRivalLocomotion(')
     assert 'graph.SetTimeUpdateMode(DirectorUpdateMode.GameTime);' in rival
     assert 'UpdateAnimationBlend(wanted, dt);' in rival
     template = (ROOT / 'Tools/Validation/IdleAudioAnimationTests.cs').read_text()
     items = {
         '/* ANIMATION_METHOD */': 'private void UpdateAnimationBlend(float wanted, float dt) {' +
             braced(rival, 'private void UpdateAnimationBlend(') + '}',
+        '/* GAIT_METHOD */': 'private void ApplyRivalGait(float speed, float dt, bool snap) {' +
+            braced(presentation, 'private void ApplyRivalGait(') + '}',
         '/* ADJUST_METHOD */': 'private static bool AdjustLoop(AudioSource source, float volume, float pitch, float dt) {' +
             braced(audio, 'private static bool AdjustLoop(') + '}',
         '/* BEGIN_METHOD */': 'private static void BeginLoop(AudioSource source, AudioClip clip) {' +
