@@ -5,6 +5,7 @@ using UnityEngine;
 using Unity.Profiling;
 using UnityEngine.Profiling;
 #if UNITY_ANDROID && !UNITY_EDITOR
+using System.Threading.Tasks;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 #endif
