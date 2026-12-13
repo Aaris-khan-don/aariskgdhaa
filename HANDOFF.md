@@ -1,3 +1,15 @@
+## PR #211 merged on 13 December 2026
+
+[PR #211](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/211) merged into `main` at `a30157200f526f4d051bfdad1ca0ba8c18ab863d`. Verified parents `272b6ef52b774a638267ce4ba14dac7d223b640d` and `d7f32fdc20c63075274c775c6374c6324a68b46b`. The merge matches tested tree `8ce4b50a5c60b9ab6d6ddb037862b23671793453` with eleven changed files. The selected Codespace fast-forwarded cleanly. Local main, origin/main and GitHub matched. All 2,020 LFS paths were hydrated. All 271 Aaris C# files checked against the isolated Editor project matched the synchronized checkout.
+
+Motion now integrates acceleration, braking and direction reversal within each frame. The camera follows resolved horizontal travel. The player reuses fixed terrain extents and Android schedules optional work around thumb input. Prone support, coat alignment and the skin bounds cover the measured low and airborne poses. No saved scene, mesh, gameplay quality setting or collider changed.
+
+Unity 6000.3.26f1 Play Mode reproduced all nine failing travel and camera comparisons on the previous runtime. The final run passed all nine, including reversals and releases. At simulated 15 Hz, 60 Hz and alternating steps the first second of strafe measured 3.5215 m in all three runs. Alternating-step steady shoulder spread fell from 11.1 mm to zero at report precision. The 25 s, 100-bot headless Editor test passed with 1,500 measured frames, no missing frame records, p99 16.749 ms and maximum 20.574 ms. These timings include frame pacing.
+
+The isolated graphics session returned 30 distinct player portraits across ten movement stages. The pose audit recorded zero escapes in 529,620 vertex checks. Settled prone hips changed from 99 mm below terrain to 131 mm above. Reviewed the three lateral knee flags. Two crouch-walk samples and one jump sample still show a wide bend. The Linux session had one depth-only attachment warning. Blank captures now fail validation. Continuous foot contact and full-world GPU performance remain unverified.
+
+All eight PR and ten main push workflows passed, including the [movement regression](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/49112593014) and [mobile gameplay regression](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/49112592970). Five C# fixture suites, 98 local validation scripts and the Android-conditional compile passed. Pending device validation covers sustained frame timing, thermal load and physical thumb response. No APK build or release was started.
+
 ## PR #209 merged on 13 December 2026
 
 [PR #209](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/209) merged into `main` at `272b6ef52b774a638267ce4ba14dac7d223b640d`. Verified parents `712604dab5dd18913d92613f97f40b25869731d2` and `b5cd1bb91a1de5d5e2cdd1ded58d4fdeac327b64`. The merge matches tested tree `061db3d1ce708447e03f13cc93285033e5588844` with nine changed files.
