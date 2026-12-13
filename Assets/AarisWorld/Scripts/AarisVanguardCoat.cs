@@ -793,6 +793,14 @@ namespace Aaris.MapReview
             Vector3 actorUp = actor.up;
             Vector3 actorRight = actor.right;
             Vector3 actorForward = actor.forward;
+            // In prone the chest rises above the hips. Extending that
+            // pitch backwards drives the hem through the ground. Follow
+            // the cached support plane while retaining the torso heading.
+            if(proneBlend>.001f && actions!=null)
+            {
+                Vector3 alongGround=Vector3.ProjectOnPlane(torsoUp,actions.ProneGroundNormal);
+                if(alongGround.sqrMagnitude>.01f) torsoUp=alongGround.normalized;
+            }
             Vector3 up = Vector3.Slerp(actorUp, torsoUp, proneBlend);
             Vector3 forward = Vector3.Cross(actorRight, up).normalized;
             if (forward.sqrMagnitude < .5f) forward = actorForward;

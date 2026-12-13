@@ -574,11 +574,10 @@ namespace Aaris.MapReview
 
         internal static Bounds PlayerPoseBounds(CharacterController motor)
         {
-            // The fitted height is an idle measurement. Walking raised head
-            // vertices 44 mm above it in the native pose sweep. Allow for
-            // stride and foot planting on slopes without changing the rig,
-            // capsule or the horizontal prone and coat footprint.
-            const float headMargin = .10f, footMargin = .06f;
+            // Walking raised the head 44 mm above idle. A tucked boot
+            // extended 165 mm below the airborne capsule in the native
+            // sweep. Include both excursions without widening the rig.
+            const float headMargin = .10f, footMargin = .20f;
             float sole = motor != null ? motor.skinWidth : .035f;
             float height = TargetHeightMetres + headMargin + footMargin;
             return new Bounds(Vector3.up * (height * .5f - footMargin - sole),
@@ -2726,8 +2725,8 @@ namespace Aaris.MapReview
             // Use the authoritative capsule bottom as a conservative visual
             // support proxy. Limit lift by helmet headroom and replant shoes
             // using the existing low-stance IK; no extra physics queries.
-            if (!cc0SettledProne && !visuallyAirborne && graphReady &&
-                groundedNow && effectiveProneBlend > 0.02f &&
+            if (!visuallyAirborne && graphReady && groundedNow &&
+                effectiveProneBlend > 0.02f &&
                 locomotionHipsBone != null && proneHeadBone != null)
             {
                 float capsuleFloor = transform.TransformPoint(controller.center -
@@ -2741,7 +2740,11 @@ namespace Aaris.MapReview
                     capsuleCeiling += actions.ProneGroundHeightOffset(proneHeadBone.position) *
                         effectiveProneBlend;
                 }
-                float pelvisShortfall = capsuleFloor + 0.16f -
+                // The settled clip can sink below support after stopping
+                // from a crouch. Its boot solve below only moves the legs.
+                // Keep the hips above the floor while leaving enough room
+                // for the final cached support-plane correction.
+                float pelvisShortfall = capsuleFloor + (cc0SettledProne ? 0.10f : 0.16f) -
                     locomotionHipsBone.position.y;
                 float helmetRoom = capsuleCeiling - 0.20f -
                     proneHeadBone.position.y - 0.03f;

@@ -3,6 +3,7 @@ using System.IO;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 namespace Aaris.MapReview.Editor {
 [InitializeOnLoad] public static class AarisPoseFrames {
@@ -345,6 +346,12 @@ if(SessionState.GetBool("pose.portrait",false)&&
  b.Stance==AarisBattleActions.PlayerStance.Prone)){
 var head=animator.GetBoneTransform(HumanBodyBones.Head);
 if(head==null)throw new InvalidOperationException("ACTOR_HEAD_BONE_MISSING");
+if(SessionState.GetBool("pose.motionMatrix",false)&&
+ SessionState.GetInt("pose.step",-1)==6&&SessionState.GetInt("pose.count",0)>=2){
+ var hips=animator.GetBoneTransform(HumanBodyBones.Hips);
+ if(hips==null||!terrainFound)throw new InvalidOperationException("PRONE_SURVEY_SUPPORT_MISSING");
+ if(hips.position.y<terrainY)throw new InvalidOperationException("PRONE_HIPS_BELOW_TERRAIN");
+}
 float capTop=p.transform.TransformPoint(capsule.center+
  Vector3.up*(capsule.height*.5f)).y;
 float excess=head.position.y-capTop;
@@ -976,8 +983,39 @@ groundMaterial.color=new Color(0.21f,0.24f,0.25f,1f);
 portraitGround.GetComponent<Renderer>().sharedMaterial=groundMaterial;
 }
 }
-cam.targetTexture=rt;cam.Render();RenderTexture.active=rt;
+cam.targetTexture=rt;
+if(portrait&&AarisNativePresentationIsolation.Requested){
+ // Use the actual single-sample, RGB readback format for the isolated
+ // portrait. Desktop URP otherwise returned a clear-only image on Linux.
+ var renderer=cam.GetUniversalAdditionalCameraData().scriptableRenderer as UniversalRenderer;
+ if(renderer==null)throw new InvalidOperationException("POSE_RENDERER_UNAVAILABLE");
+ var savedPriming=renderer.depthPrimingMode;
+ bool savedHdr=cam.allowHDR,savedMsaa=cam.allowMSAA;
+ try{
+  cam.allowHDR=false;cam.allowMSAA=false;
+  renderer.depthPrimingMode=DepthPrimingMode.Disabled;
+  cam.Render();
+ }finally{
+  renderer.depthPrimingMode=savedPriming;
+  cam.allowHDR=savedHdr;cam.allowMSAA=savedMsaa;
+ }
+}else cam.Render();
+RenderTexture.active=rt;
 image.ReadPixels(new Rect(0,0,imageWidth,imageHeight),0,0,false);image.Apply(false);
+if(portrait){
+ // A solid 640x720 background encodes to more than 7 KB. Check samples
+ // in the actor region before accepting the JPEG as visual evidence.
+ var rgb=image.GetPixelData<byte>(0);
+ int corner=3*imageWidth*(imageHeight-1);
+ int visible=0;
+ for(int y=imageHeight/3;y<imageHeight*3/4;y+=4)
+  for(int x=imageWidth/3;x<imageWidth*2/3;x+=4){
+   int i=3*(y*imageWidth+x);
+   if(Mathf.Abs(rgb[i]-rgb[corner])+Mathf.Abs(rgb[i+1]-rgb[corner+1])+
+      Mathf.Abs(rgb[i+2]-rgb[corner+2])>16)visible++;
+  }
+ if(visible<24)throw new InvalidOperationException("BLANK_PORTRAIT");
+}
 var bytes=image.EncodeToJPG(82);
 if(bytes.Length<4000)throw new InvalidOperationException("EMPTY_FRAME");
 File.WriteAllBytes(Dir+"/"+(motionMatrix?MotionNames[n]:Names[n])+"_f"+count+".jpg",bytes);
