@@ -1,5 +1,15 @@
 # Unity-Game-Aris handoff
 
+## 2026-12-13 IST · Active match-time recovery marathon
+
+Candidate `eeaec856eff2a15c795486eafb79ab7ffc2facba` on `fix/match-time-recovery-20261213` is published over main `2f6abe80b1456094b4476a845090342590f83466`. It bounds asynchronous diagnostic backlog, retains/revalidates Android reclaim intent across scenes, reports memory-query failure, schedules fair foot probes, corrects corpse skin bounds, reuses resolved vehicle-wheel references, and integrates the reviewed nine-file #194 correction. No worktree, APK, bot-count reduction or world/feature removal.
+
+Fresh inspection verified all 2,020 tracked LFS paths by size and SHA-256. The complete baseline passed 305 validation scripts (three initial NumPy dependency failures passed after installing the missing dependency). The thin local candidate passed all 23 C# drivers and 300/310 validation scripts; ten asset-dependent failures await rerun with the full Codespace assets. Fresh Unity 6000.3.26f1 baseline import/compilation succeeded.
+
+Native baseline testing is in progress with 100 rivals, continuous native ProfilerRecorder samples and real result-button restarts. First two rounds ended naturally after about 145 and 168 active seconds; the second recorded 58 shots and 6 kills. They do not pass the required five-minute gate. The temporary input driver is being corrected to prioritize real self-defense and reach actual selected vehicle plans. No production health or difficulty is altered. Preserve the failed-duration evidence.
+
+Pending: complete full-asset candidate suite, native/Android compilation, GLES3/Vulkan shader checks, long baseline/candidate/restart and rendered gameplay/pose/pool verification, applicable CI, ready PR merge and same-checkout main synchronization. Physical Snapdragon 680/Adreno 610 measurements remain unavailable; CPU-only Editor traces are not device/thermal acceptance. Temporary artifacts remain under /tmp. Main is not yet updated by this task.
+
 ## 2026-12-13 IST · #201 verification on the merged tree
 
 The final PR head 2d8c00f1 and merge 2f6abe80 have identical trees. All 13 main push workflows succeeded. The isolated export passed 1,284 Python unit tests, 18 C# runners, 20 source checks, 52 DXC compilations, Android script compilation (19 assemblies), and 116 GLES3x plus 116 Vulkan shader program compilations. Terrain seams and 7,508 placements were checked separately. Legacy vendor reconstruction and pose image evidence were not validated on this tree.
