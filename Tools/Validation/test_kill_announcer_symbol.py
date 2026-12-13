@@ -31,8 +31,14 @@ class KillAnnouncerTests(unittest.TestCase):
         report = body(DIRECTOR,
             "internal void ReportRivalElimination(GameObject killer, GameObject victim)")
         self.assertIn("if (victim == null) return;", report)
-        self.assertIn("killer.transform == player || killer.transform.IsChildOf(player)", report)
-        self.assertIn("bool localKill = killer != null && player != null &&", report)
+        # The hunt and the announcement share the same attribution rule.
+        # Check the whole predicate as well as the argument at the call site.
+        predicate = body(DIRECTOR, "private bool IsPlayerKill(GameObject killer)")
+        self.assertEqual(" ".join(predicate.split()),
+                         "return killer != null && player != null && "
+                         "(killer.transform == player || killer.transform.IsChildOf(player));")
+        self.assertEqual(report.count("localKill ="), 1)
+        self.assertIn("bool localKill = IsPlayerKill(killer);", report)
         self.assertNotIn("killer == null", report)
         awareness_gate = "if (AarisTacticalAwareness.NotifyElimination(killer, victim, headshot))"
         handled = body(report, awareness_gate)

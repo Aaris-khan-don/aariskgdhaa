@@ -241,6 +241,14 @@ namespace Aaris.MapReview
                 foreach (Rigidbody body in rig.GetComponentsInChildren<Rigidbody>(true))
                 { body.isKinematic = true; body.detectCollisions = false; }
                 Renderer[] renderers = rig.GetComponentsInChildren<Renderer>(true);
+                // Keep the calibration rig invisible throughout all loading
+                // frames, including the first native bake and the head fit.
+                bool[] authoredVisibility = new bool[renderers.Length];
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    authoredVisibility[i] = renderers[i].forceRenderingOff;
+                    renderers[i].forceRenderingOff = true;
+                }
                 foreach (Renderer renderer in renderers)
                 {
                     Material[] materials = renderer.sharedMaterials;
@@ -252,6 +260,11 @@ namespace Aaris.MapReview
                 animator.avatar = avatar; animator.applyRootMotion = false; animator.stabilizeFeet = false;
                 animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
                 AarisOfflineRival.FitRivalTemplate(rig.transform, animator);
+                // Do not stack full-body mesh baking on the instantiate frame.
+                yield return null;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+#endif
                 warmup = PlayableGraph.Create("Aaris loading rival body calibration");
                 warmup.SetTimeUpdateMode(DirectorUpdateMode.Manual);
                 AnimationClipPlayable idlePose = AnimationClipPlayable.Create(warmup, idle);
@@ -273,9 +286,6 @@ namespace Aaris.MapReview
                         Transform right = animator.GetBoneTransform(HumanBodyBones.RightFoot);
                         if (left != null && right != null)
                         {
-                            bool[] authoredVisibility = new bool[renderers.Length];
-                            for (int i = 0; i < renderers.Length; i++)
-                            { authoredVisibility[i] = renderers[i].forceRenderingOff; renderers[i].forceRenderingOff = true; }
                             // Match a real passive-rig admission: Rebind at
                             // the fitted scale, evaluate the same locomotion
                             // mixer, then restore the cached visual root just
@@ -408,13 +418,15 @@ namespace Aaris.MapReview
                                 rig.transform.localPosition = rivalBodyPosition;
                                 rig.transform.localRotation = rivalBodyRotation;
                                 rig.transform.localScale = rivalBodyScale;
-                                for (int i = 0; i < renderers.Length; i++)
-                                    if (renderers[i] != null) renderers[i].forceRenderingOff = authoredVisibility[i];
                             }
                         }
                     }
                     // Fit existing equipped headgear to the restored native idle
                     // pose once, before this rig joins the passive pool.
+                    yield return null;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+#endif
                     FitRivalHeadgear(animator, renderers);
                 }
                 finally
@@ -423,6 +435,8 @@ namespace Aaris.MapReview
                 }
                 animator.cullingMode = AnimatorCullingMode.CullCompletely;
                 rig.SetActive(false);
+                for (int i = 0; i < renderers.Length; i++)
+                    if (renderers[i] != null) renderers[i].forceRenderingOff = authoredVisibility[i];
                 // Allow disabled import colliders to finish their loading-time
                 // teardown before applying the passive-rig reuse contract.
                 yield return null;
@@ -537,12 +551,16 @@ namespace Aaris.MapReview
                     low = Mathf.Min(low, y); high = Mathf.Max(high, y);
                     if (measureLegs && y <= legTop)
                     {
-                        float distance = Mathf.Min(
-                            PointSegmentDistanceSquared(point, leftHipPoint, leftKneePoint),
-                            PointSegmentDistanceSquared(point, leftKneePoint, leftBootPoint));
-                        distance = Mathf.Min(distance, Mathf.Min(
-                            PointSegmentDistanceSquared(point, rightHipPoint, rightKneePoint),
-                            PointSegmentDistanceSquared(point, rightKneePoint, rightBootPoint)));
+                        // Only the largest nearest-segment distance matters.
+                        // Once one segment covers this vertex, no remaining
+                        // segment can increase its minimum distance.
+                        float distance = PointSegmentDistanceSquared(point, leftHipPoint, leftKneePoint);
+                        if (distance <= legSurfaceRadiusSquared) continue;
+                        distance = Mathf.Min(distance, PointSegmentDistanceSquared(point, leftKneePoint, leftBootPoint));
+                        if (distance <= legSurfaceRadiusSquared) continue;
+                        distance = Mathf.Min(distance, PointSegmentDistanceSquared(point, rightHipPoint, rightKneePoint));
+                        if (distance <= legSurfaceRadiusSquared) continue;
+                        distance = Mathf.Min(distance, PointSegmentDistanceSquared(point, rightKneePoint, rightBootPoint));
                         legSurfaceRadiusSquared = Mathf.Max(legSurfaceRadiusSquared, distance);
                     }
                 }
