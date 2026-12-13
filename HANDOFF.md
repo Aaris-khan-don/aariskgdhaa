@@ -1,3 +1,9 @@
+## PR #217 ready for visual review on 13 December 2026
+
+The selected host returned after a provider shutdown. The original main stayed clean at 687bae24. Verified all 2,020 hydrated paths again. The local commit 84b73e8f and [PR #217](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/217) head bb11fe98 share the verified tree 54afa1c9a06f1df97ceda7c14087480ffdfd18ee. Changes cover scoped visibility scheduling, per-update flight controls and the local wind mix. All 1,402 Python tests, ten standalone C# fixtures, the hot path, remote combat and foliage checks passed. A Roslyn Android-symbol compile passed against Editor references. Full Unity import, interactive game view, longer simulation and merge verification remain pending. No device or APK result.
+
+---
+
 ## Unity visual inspection in progress on 687bae24
 
 The current task is a manual Play Mode review of parachuting, movement, close opponents, aiming, wind and stutter, followed by merging verified fixes. The checkout matched main 687bae24af7983c11e2a78e3a398444bc66b4002, clean, with 2,020 hydrated LFS paths verified by content. Temporary test projects are isolated from tracked files. No code changes published yet.
