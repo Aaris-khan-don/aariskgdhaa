@@ -21,6 +21,7 @@ namespace UnityEngine
     }
     public static class Mathf
     {
+        public static float Min(float a,float b) => Math.Min(a,b);
         public static float MoveTowards(float current,float target,float maxDelta)
         { return Math.Abs(target-current)<=maxDelta ? target : current+Math.Sign(target-current)*maxDelta; }
         public static float InverseLerp(float a,float b,float t) => Math.Min(1f,Math.Max(0f,(t-a)/(b-a)));
@@ -38,6 +39,10 @@ internal sealed class Mixer
 internal sealed class AnimationFixture
 {
     private float visualBlend, appliedMoveBlend, rivalWalkSeconds, rivalWalkShare;
+    private float rivalSprintSeconds, rivalSprintShare;
+    private AnimationFixture owner => this;
+    private float RivalJogSpeed => 4.2f;
+    private float RivalArmedSprintSpeed => 5.7f;
     private float rivalStrideMetres, rivalJogStrideMetres=2.55f;
     internal Mixer animations;
     internal AnimationFixture(bool walk=false) { Rebuild(walk); }
@@ -50,6 +55,7 @@ internal sealed class AnimationFixture
     {
         animations=new Mixer(walk);
         rivalWalkSeconds=walk ? 1f : 0f;
+        rivalSprintSeconds=0f; // Exercise both legacy graph shapes without the optional sprint.
         visualBlend=0f;
         ApplyRivalGait(0f,0f,true);
         animations.writes=0; // Count only recurring work after initial setup.

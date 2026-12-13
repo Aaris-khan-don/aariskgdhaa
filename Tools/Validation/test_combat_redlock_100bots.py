@@ -521,6 +521,32 @@ class CombatEndToEndContract(unittest.TestCase):
 
 
 class RivalHuntContract(unittest.TestCase):
+    def test_flick_rechecks_before_render_and_preserves_los_budget(self):
+        late = HUD.split("private void LateUpdate()", 1)[1].split("private void OnDestroy()", 1)[0]
+        order = ["if (lastLock && now < nextAimCheck)", "!MayRetainAim(",
+                 "ScheduleLockedSightCheck(now,", "!AarisOfflineBRDirector.CanKeepAimLock(",
+                 "nextAimCheck = now;", "if (now >= nextAimCheck)",
+                 "AarisOfflineBRDirector.TryAcquireAimLock(", "bool lockOn = lockedRival != null;"]
+        cursor = 0
+        for step in order:
+            cursor = late.index(step, cursor) + len(step)
+        window = HUD.split("internal static bool MayRetainAim(", 1)[1].split(
+            "private static string[] CreateDamageLabels()", 1)[0]
+        self.assertNotIn("Physics.", window)
+        self.assertNotIn("lockedRival =", window)
+        self.assertNotIn("TryAcquire", window)
+
+    def test_hunt_marker_accent_only_restarts_for_new_target(self):
+        ui = read("AarisTacticalAwareness.cs")
+        read_target = ui.split("private void ReadBounty()", 1)[1].split(
+            "public static void PublishAirdrop(", 1)[0]
+        self.assertIn("if (hasBounty && number != guidedNumber) guideStartedAt = Time.time;", read_target)
+        self.assertIn("guidedNumber = hasBounty ? number : 0;", read_target)
+        self.assertIn("instance.guidedNumber = 0;", ui)
+        self.assertIn("position = PlaceHuntGuide(head, huntReticle, limit);", ui)
+        self.assertIn("screen * .5f - area.center", ui)
+        self.assertIn("direction = head - position;", ui)
+
     def test_fast_centre_check_requires_the_same_physical_target_as_a_shot(self):
         check = BOTS.split("internal static bool TryDirectAimLock(", 1)[1].split(
             "internal static bool TryAcquireAimTarget(", 1)[0]
@@ -577,19 +603,25 @@ class RivalHuntContract(unittest.TestCase):
     def test_walk_and_jog_share_normalized_weights_and_distance_phase(self):
         motion = read("AarisOfflineRival.Presentation.cs")
         self.assertIn('FindMocapClip(clips, "mocap_walk")', motion)
+        self.assertIn('FindMocapClip(clips, "mocap_run")', motion)
         self.assertIn("ApplyRivalGait(rivalActualSpeed, dt, false)", motion)
         self.assertIn("rivalTravelPhase + owner.RivalWalkPhaseOffset", motion)
-        self.assertIn("animations.SetInputWeight(1, visualBlend * (1f - walk))", motion)
+        self.assertIn("rivalTravelPhase + owner.RivalSprintPhaseOffset", motion)
+        self.assertIn("float jog = 1f - walk - sprint;", motion)
+        self.assertIn("animations.SetInputWeight(1, visualBlend * jog)", motion)
         self.assertIn("animations.SetInputWeight(2, visualBlend * walk)", motion)
-        self.assertIn("Mathf.Lerp(rivalJogStrideMetres, 1.25f, walk)", motion)
+        self.assertIn("animations.SetInputWeight(3, visualBlend * sprint)", motion)
+        self.assertIn("rivalJogStrideMetres * jog + 1.25f * walk + 3.65f * sprint", motion)
         for fps in (15, 30, 60, 120):
-            for speed in (0, 1.1, 2, 2.9, 4.2):
+            for speed in (0, 1.1, 2, 2.9, 4.2, 4.95, 5.7, 5.8):
                 move = min(1, speed / 1.4)
                 walk = 1 - max(0, min(1, (speed - 2) / 1.8))
-                weights = (1 - move, move * (1 - walk), move * walk)
+                sprint = max(0, min(1, (speed - 4.2) / 1.5))
+                jog = 1 - walk - sprint
+                weights = (1 - move, move * jog, move * walk, move * sprint)
                 self.assertAlmostEqual(sum(weights), 1)
                 self.assertGreaterEqual(min(weights), 0)
-                stride = 2.55 * (1 - walk) + 1.25 * walk
+                stride = 2.55 * jog + 1.25 * walk + 3.65 * sprint
                 cycles = sum((speed / fps) / stride for _ in range(fps * 3))
                 self.assertAlmostEqual(cycles * stride, speed * 3)
 

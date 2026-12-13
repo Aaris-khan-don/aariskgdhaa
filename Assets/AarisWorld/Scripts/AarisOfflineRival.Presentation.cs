@@ -96,7 +96,11 @@ namespace Aaris.MapReview
         internal float RivalWalkGroundOffset { get; private set; }
         internal float RivalWalkPhaseOffset { get; private set; }
         internal AnimationClip RivalWalk { get; private set; }
-        private AnimationClip pendingWalk;
+        internal float RivalSprintSpinePitch { get; private set; }
+        internal float RivalSprintGroundOffset { get; private set; }
+        internal float RivalSprintPhaseOffset { get; private set; }
+        internal AnimationClip RivalSprint { get; private set; }
+        private AnimationClip pendingWalk, pendingSprint;
         internal bool RivalUsesNaturalJog => rivalNaturalJog;
         private Vector3 rivalBodyScale, rivalBodyPosition;
         private Quaternion rivalBodyRotation;
@@ -201,7 +205,7 @@ namespace Aaris.MapReview
             while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
 #endif
             // The player and rivals share the same native 100STYLE clips.
-            // Only admit the walk once its ground offset has been measured.
+            // Only admit additional gaits once their offsets have been measured.
             AnimationClip[] clips = Resources.LoadAll<AnimationClip>("AarisMocap/mocap_locomotion");
             AnimationClip jog = AarisCharacterVisual.FindMocapClip(clips, "mocap_jog");
             if (IsUsableRivalClip(jog))
@@ -209,6 +213,7 @@ namespace Aaris.MapReview
                 rivalRun = jog;
                 rivalNaturalJog = true;
                 pendingWalk = AarisCharacterVisual.FindMocapClip(clips, "mocap_walk");
+                pendingSprint = AarisCharacterVisual.FindMocapClip(clips, "mocap_run");
             }
             // Keep native clip import and actual rig construction on separate
             // loading frames, never on a camera-entry or combat callback.
@@ -279,18 +284,19 @@ namespace Aaris.MapReview
                             // different Humanoid root/body-space solution.
                             animator.Rebind();
                             bool hasWalk = IsUsableRivalClip(pendingWalk);
-                            AnimationMixerPlayable fitMixer = AnimationMixerPlayable.Create(warmup, hasWalk ? 3 : 2);
+                            bool hasSprint = hasWalk && IsUsableRivalClip(pendingSprint);
+                            int inputs = hasSprint ? 4 : hasWalk ? 3 : 2;
+                            AnimationMixerPlayable fitMixer = AnimationMixerPlayable.Create(warmup, inputs);
                             AnimationClipPlayable runPose = AnimationClipPlayable.Create(warmup, rivalRun);
                             runPose.SetSpeed(0d); runPose.SetApplyFootIK(false);
                             warmup.Connect(idlePose, 0, fitMixer, 0);
                             warmup.Connect(runPose, 0, fitMixer, 1);
-                            AnimationClipPlayable walkPose = default;
-                            if (hasWalk)
+                            for (int port = 2; port < inputs; port++)
                             {
-                                walkPose = AnimationClipPlayable.Create(warmup, pendingWalk);
-                                walkPose.SetSpeed(0d); walkPose.SetApplyFootIK(false);
-                                warmup.Connect(walkPose, 0, fitMixer, 2);
-                                fitMixer.SetInputWeight(2, 0f);
+                                var extra = AnimationClipPlayable.Create(warmup, port == 2 ? pendingWalk : pendingSprint);
+                                extra.SetSpeed(0d); extra.SetApplyFootIK(false);
+                                warmup.Connect(extra, 0, fitMixer, port);
+                                fitMixer.SetInputWeight(port, 0f);
                             }
                             fitMixer.SetInputWeight(0, 1f); fitMixer.SetInputWeight(1, 0f);
                             output.SetSourcePlayable(fitMixer); warmup.Evaluate(0f);
@@ -313,20 +319,20 @@ namespace Aaris.MapReview
                                 Transform spine = animator.GetBoneTransform(HumanBodyBones.Spine);
                                 Transform head = animator.GetBoneTransform(HumanBodyBones.Head);
                                 bool sampleSpine = hips != null && spine != null && head != null;
-                                // Align the two cycles by the left boot's maximum
+                                // Align all cycles by the left boot's maximum
                                 // lead so a crossfade never swaps the planted leg.
                                 float jogLeadPhase = 0f;
-                                for (int gait = 0; gait < (hasWalk ? 2 : 1); gait++)
+                                for (int port = 1; port < inputs; port++)
                                 {
-                                    bool walking = gait == 1;
-                                    if (walking)
+                                    bool jogging = port == 1;
+                                    if (!jogging)
                                     {
-                                        fitMixer.SetInputWeight(1, 0f);
-                                        fitMixer.SetInputWeight(2, 1f);
+                                        fitMixer.SetInputWeight(port - 1, 0f);
+                                        fitMixer.SetInputWeight(port, 1f);
                                     }
-                                    var pose = walking ? walkPose : runPose;
-                                    float length = walking ? pendingWalk.length : rivalRun.length;
-                                    int samples = walking ? 16 : 32;
+                                    var pose = (AnimationClipPlayable)fitMixer.GetInput(port);
+                                    float length = pose.GetAnimationClip().length;
+                                    int samples = jogging ? 32 : 16;
                                     float minGap = float.PositiveInfinity, maxLead = float.NegativeInfinity, leadPhase = 0f;
                                     Vector3 lower = Vector3.zero, upper = Vector3.zero;
                                     for (int sample = 0; sample < samples; sample++)
@@ -338,7 +344,7 @@ namespace Aaris.MapReview
                                         float phase = sample / (float)samples;
                                         pose.SetTime(length * phase);
                                         warmup.Evaluate(.001f);
-                                        if (!walking)
+                                        if (jogging)
                                         {
                                             float rawGap = Mathf.Min(left.position.y - transform.position.y - rivalIdleLeftAnkle,
                                                 right.position.y - transform.position.y - rivalIdleRightAnkle);
@@ -353,7 +359,7 @@ namespace Aaris.MapReview
                                         minGap = Mathf.Min(minGap, gap);
                                         float lead = Vector3.Dot(left.position - right.position, transform.forward);
                                         if (lead > maxLead) { maxLead = lead; leadPhase = phase; }
-                                        if (!walking)
+                                        if (jogging)
                                         {
                                             rivalRunCycleMinimumGap = minGap;
                                             rivalRunCycleMaximumGap = Mathf.Max(rivalRunCycleMaximumGap, gap);
@@ -371,7 +377,14 @@ namespace Aaris.MapReview
                                     if (float.IsNaN(minGap) || float.IsInfinity(minGap)) break;
                                     float pitch = sampleSpine ? SpinePitch(lower / samples, upper / samples, transform.forward)
                                         : RivalIdleSpinePitch;
-                                    if (walking)
+                                    if (port == 3)
+                                    {
+                                        RivalSprintSpinePitch = pitch;
+                                        RivalSprintGroundOffset = Mathf.Clamp(minGap, -.15f, .45f);
+                                        RivalSprintPhaseOffset = leadPhase - jogLeadPhase;
+                                        RivalSprint = pendingSprint;
+                                    }
+                                    else if (port == 2)
                                     {
                                         RivalWalkSpinePitch = pitch;
                                         RivalWalkGroundOffset = Mathf.Clamp(minGap, -.15f, .45f);
@@ -388,7 +401,7 @@ namespace Aaris.MapReview
                             }
                             finally
                             {
-                                if (hasWalk) fitMixer.SetInputWeight(2, 0f);
+                                for (int port = 2; port < inputs; port++) fitMixer.SetInputWeight(port, 0f);
                                 fitMixer.SetInputWeight(0, 1f); fitMixer.SetInputWeight(1, 0f);
                                 idlePose.SetTime(.01d);
                                 warmup.Evaluate(.001f);
@@ -431,7 +444,7 @@ namespace Aaris.MapReview
                 }
                 if (!prepared)
                 {
-                    RivalWalk = null;
+                    RivalWalk = RivalSprint = null;
                     rivalBodyFitReady = false; rivalRunGroundOffset = 0f;
                     rivalRunCalibrationSamples = 0;
                     rivalRunCycleMinimumGap = rivalRunCycleMaximumGap = 0f;
@@ -629,8 +642,9 @@ namespace Aaris.MapReview
         private Vector3 rivalVisualRestPosition, rivalVisualRestScale;
         private Quaternion rivalVisualRestRotation;
         private float rivalStrideMetres = 2.15f, rivalRunSeconds = 1f, rivalTravelPhase;
-        private AnimationClipPlayable walkPlayable;
+        private AnimationClipPlayable walkPlayable, sprintPlayable;
         private float rivalWalkSeconds, rivalWalkShare, rivalJogStrideMetres, appliedMoveBlend;
+        private float rivalSprintSeconds, rivalSprintShare;
         private float rivalActualSpeed, rivalPoseWarp, rivalPoseWarpVelocity, rivalLean, rivalGroundVisualOffset;
         private float rivalSlowSupportDrop;
         private Vector3 rivalActualVelocity;
@@ -851,8 +865,8 @@ namespace Aaris.MapReview
             runPlaybackSpeed = 0f;
         }
 
-        // Keep a single distance clock. Crossfade between real footfalls at
-        // patrol speed and a full jog without restarting either clip.
+        // The same distance clock drives all clips. Match the player's
+        // 1.25 m walk, 2.55 m jog and 3.65 m sprint cycles at their endpoints.
         private void ApplyRivalGait(float speed, float dt, bool snap)
         {
             float walk = 0f;
@@ -861,13 +875,24 @@ namespace Aaris.MapReview
                 float target = 1f - Mathf.InverseLerp(2f, 3.8f, speed);
                 walk = snap ? target : Mathf.MoveTowards(rivalWalkShare, target, dt * 7f);
             }
-            if (!snap && appliedMoveBlend == visualBlend && rivalWalkShare == walk) return;
+            float sprint = 0f;
+            if (rivalSprintSeconds > 0f)
+            {
+                float target = Mathf.InverseLerp(owner.RivalJogSpeed, owner.RivalArmedSprintSpeed, speed);
+                sprint = snap ? target : Mathf.MoveTowards(rivalSprintShare, target, dt * 7f);
+                sprint = Mathf.Min(sprint, 1f - walk);
+            }
+            if (!snap && appliedMoveBlend == visualBlend && rivalWalkShare == walk &&
+                rivalSprintShare == sprint) return;
             appliedMoveBlend = visualBlend;
             rivalWalkShare = walk;
-            rivalStrideMetres = Mathf.Lerp(rivalJogStrideMetres, 1.25f, walk);
+            rivalSprintShare = sprint;
+            float jog = 1f - walk - sprint;
+            rivalStrideMetres = rivalJogStrideMetres * jog + 1.25f * walk + 3.65f * sprint;
             animations.SetInputWeight(0, 1f - visualBlend);
-            animations.SetInputWeight(1, visualBlend * (1f - walk));
+            animations.SetInputWeight(1, visualBlend * jog);
             if (rivalWalkSeconds > 0f) animations.SetInputWeight(2, visualBlend * walk);
+            if (rivalSprintSeconds > 0f) animations.SetInputWeight(3, visualBlend * sprint);
         }
 
         private void TickRivalLocomotion(Vector3 actualTravel, float dt)
@@ -908,6 +933,8 @@ namespace Aaris.MapReview
             runPlayable.SetTime(rivalTravelPhase * rivalRunSeconds);
             if (rivalWalkSeconds > 0f && rivalWalkShare > 0f && visualBlend > 0f)
                 walkPlayable.SetTime(Mathf.Repeat(rivalTravelPhase + owner.RivalWalkPhaseOffset, 1f) * rivalWalkSeconds);
+            if (rivalSprintSeconds > 0f && rivalSprintShare > 0f && visualBlend > 0f)
+                sprintPlayable.SetTime(Mathf.Repeat(rivalTravelPhase + owner.RivalSprintPhaseOffset, 1f) * rivalSprintSeconds);
         }
 
         internal static float RivalCombatStrafeSign(float now, int slot) =>
@@ -1037,7 +1064,8 @@ namespace Aaris.MapReview
             visualRoot.transform.localRotation = travelRotation * rivalVisualRestRotation;
             if (rivalSpine != null && owner != null)
             {
-                float movingPitch = Mathf.Lerp(owner.RivalJogSpinePitch, owner.RivalWalkSpinePitch, rivalWalkShare);
+                float movingPitch = Mathf.Lerp(owner.RivalJogSpinePitch, owner.RivalWalkSpinePitch, rivalWalkShare) +
+                    (owner.RivalSprintSpinePitch - owner.RivalJogSpinePitch) * rivalSprintShare;
                 float pitch = Mathf.Lerp(owner.RivalIdleSpinePitch, movingPitch, visualBlend);
                 Vector3 axis = transform.rotation * (travelRotation * Vector3.right);
                 rivalSpine.rotation = Quaternion.AngleAxis(pitch, axis) * rivalSpine.rotation;
@@ -1051,7 +1079,8 @@ namespace Aaris.MapReview
             // a cached clip-origin fit, not a per-frame floor snap.
             if (owner != null)
             {
-                float offset = Mathf.Lerp(owner.RivalRunGroundOffset, owner.RivalWalkGroundOffset, rivalWalkShare);
+                float offset = Mathf.Lerp(owner.RivalRunGroundOffset, owner.RivalWalkGroundOffset, rivalWalkShare) +
+                    (owner.RivalSprintGroundOffset - owner.RivalRunGroundOffset) * rivalSprintShare;
                 visualRoot.transform.position -= Vector3.up * (offset * visualBlend);
             }
             ApplyRivalCombatStancePose(dt);
@@ -1578,8 +1607,9 @@ namespace Aaris.MapReview
             rivalDeathBoundsReady = false;
             rivalActualVelocity = Vector3.zero; rivalActualSpeed = 0f; rivalBackpedalling = false;
             rivalMotionSampled = false;
-            walkPlayable = default;
+            walkPlayable = sprintPlayable = default;
             rivalWalkSeconds = rivalWalkShare = 0f;
+            rivalSprintSeconds = rivalSprintShare = 0f;
             if (rivalHeldWeapon != null) rivalHeldWeapon.gameObject.SetActive(false);
             if (owner != null) owner.BindRivalContactFeet(spatialSlot, null, null);
             PublishRivalFarHeadQuery();

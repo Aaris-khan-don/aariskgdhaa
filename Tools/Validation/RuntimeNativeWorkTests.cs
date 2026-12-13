@@ -15,6 +15,14 @@ internal static class AarisMobileStreamingFrameGate
 
 namespace UnityEngine
 {
+    public struct Vector2
+    {
+        public float x,y;
+        public Vector2(float x,float y) { this.x=x; this.y=y; }
+        public static Vector2 operator -(Vector2 a,Vector2 b) => new Vector2(a.x-b.x,a.y-b.y);
+        public static Vector2 operator +(Vector2 a,Vector2 b) => new Vector2(a.x+b.x,a.y+b.y);
+        public static Vector2 operator *(Vector2 a,float k) => new Vector2(a.x*k,a.y*k);
+    }
     public struct Vector3
     {
         public float x, y, z;
@@ -29,6 +37,12 @@ namespace UnityEngine
     public struct Ray { public Vector3 origin, direction; }
     public static class Mathf
     {
+        public const float Deg2Rad=(float)(Math.PI/180);
+        public static float Cos(float radians) => (float)Math.Cos(radians);
+        public static float Abs(float a) => Math.Abs(a);
+        public static float Min(float a,float b) => Math.Min(a,b);
+        public static float Max(float a,float b) => Math.Max(a,b);
+        public static float Clamp(float v,float a,float b) => Math.Min(b,Math.Max(a,v));
         public static float Clamp01(float v) => Math.Max(0f, Math.Min(1f,v));
         public static float Lerp(float a, float b, float t) => a + (b-a)*Clamp01(t);
         public static float InverseLerp(float a, float b, float v) => Clamp01((v-a)/(b-a));
@@ -171,18 +185,22 @@ internal sealed class GaitFixture
     private GaitFixture transform => this;
     private Vector3 forward => new Vector3(0,0,1);
     private float RivalJogSpeed => 4.2f;
+    private float RivalArmedSprintSpeed => 5.7f;
+    private float RivalSprintPhaseOffset => -.125f;
     private float RivalWalkPhaseOffset => .25f;
     private bool hasAnimations=true, canSee=true, rivalBackpedalling, rivalMotionSampled;
     private float rivalJogStrideMetres=2.55f, rivalRunSeconds=.8f, rivalWalkSeconds;
     private float rivalActualSpeed, visualBlend, rivalWalkShare, appliedMoveBlend;
+    private float rivalSprintSeconds, rivalSprintShare;
     private Vector3 rivalActualVelocity;
     internal float rivalStrideMetres, rivalTravelPhase;
     internal readonly float[] weights;
-    internal readonly Clip walkPlayable=new Clip(), runPlayable=new Clip();
-    internal GaitFixture(bool walk)
+    internal readonly Clip walkPlayable=new Clip(), runPlayable=new Clip(), sprintPlayable=new Clip();
+    internal GaitFixture(bool walk,bool sprint=false)
     {
-        weights=new float[walk ? 3 : 2];
+        weights=new float[sprint ? 4 : walk ? 3 : 2];
         rivalWalkSeconds=walk ? 1f : 0f;
+        rivalSprintSeconds=sprint ? .65f : 0f;
         ApplyRivalGait(0f,0f,true);
     }
     private void SetInputWeight(int i, float weight) { weights[i]=weight; }
@@ -393,6 +411,47 @@ internal static class RuntimeNativeWorkTests
         f.rivalSpatialPositions[99]=new Vector3(0,0,-5);
         Check(!HuntFixture.MayCrossReticle(ray,45), "Rear body spent a fast probe");
         HuntFixture.activeDirector=null;
+        // Geometry only invalidates a stale lock. It cannot authorize one.
+        ray.origin=new Vector3(0,1.12f,0);
+        foreach(float distance in new[]{8f,24f,70f})
+        {
+            var inside=new Vector3(distance*.078f,0,distance);
+            var outside=new Vector3(distance*.115f,0,distance);
+            Check(HuntFixture.MayRetainAim(ray,inside,90,5),"Hip cone lost a valid target");
+            Check(!HuntFixture.MayRetainAim(ray,inside,90,1.5f),"Scope retained old hip cone");
+            Check(!HuntFixture.MayRetainAim(ray,outside,90,5),"Swipe left a stale target");
+        }
+        Check(!HuntFixture.MayRetainAim(ray,new Vector3(0,0,-8),80,5),"Turn retained rear target");
+        Check(!HuntFixture.MayRetainAim(ray,new Vector3(0,0,60),40,5),"Lock beyond range");
+        foreach(float height in new[]{0f,.9f,1.75f})
+        {
+            ray.origin=new Vector3(0,height,0);
+            Check(HuntFixture.MayRetainAim(ray,new Vector3(.3f,0,2),20,1.5f),"Close body contact was lost");
+        }
+    }
+    private static void Guide()
+    {
+        foreach(var limit in new[]{new Vector2(418,156),new Vector2(524,111),new Vector2(250,192)})
+        foreach(var centre in new[]{new Vector2(0,0),new Vector2(-34,8),new Vector2(43,-10)})
+        {
+            for(int x=-2400;x<=2400;x+=60)
+            for(int y=-1200;y<=1200;y+=30)
+            {
+                var head=new Vector2(x,y);
+                var pin=HuntFixture.PlaceHuntGuide(head,centre,limit);
+                Check(Math.Abs(pin.x)<=limit.x+.001f && Math.Abs(pin.y)<=limit.y+.001f,"Marker left safe bounds");
+                if(Math.Abs(x)>limit.x || Math.Abs(y)>limit.y)
+                {
+                    var a=head-centre;
+                    var b=pin-centre;
+                    Check(Math.Abs(a.x*b.y-a.y*b.x)<.25f && a.x*b.x+a.y*b.y>0,"Off-screen arrow drift");
+                    Check(Math.Abs(Math.Abs(pin.x)-limit.x)<.001f ||
+                          Math.Abs(Math.Abs(pin.y)-limit.y)<.001f,"Arrow missed first safe edge");
+                }
+                else Check(Math.Abs(pin.x-centre.x)>=62 || Math.Abs(pin.y-centre.y)>=67.99f,
+                    "Marker covered central aim");
+            }
+        }
     }
     private static void Gait()
     {
@@ -418,11 +477,34 @@ internal static class RuntimeNativeWorkTests
             var fallback=new GaitFixture(false);
             for(int i=0;i<hz;i++) fallback.Step(2f,dt);
             Check(fallback.weights[1]==1 && fallback.walkPlayable.time==0,"Missing walk must preserve two clips");
+            for(int i=0;i<hz;i++) f.Step(5.8f,dt);
+            Check(f.weights[1]==1 && f.sprintPlayable.time==0,"Missing sprint must preserve the jog");
+            var runner=new GaitFixture(true,true);
+            foreach(float speed in new[]{1.2f,4.2f,5.8f,0f,5.8f,1.2f,4.95f,0f})
+            {
+                for(int i=0;i<hz;i++)
+                {
+                    float phase=runner.rivalTravelPhase;
+                    runner.Step(speed,dt);
+                    float sum=0f;
+                    foreach(float w in runner.weights) { Check(w>=0f && w<=1f,"Gait weight out of bounds"); sum+=w; }
+                    Check(Math.Abs(sum-1f)<.00001f,"Four-way mixer lost normalization");
+                    float delta=Mathf.Repeat(runner.rivalTravelPhase-phase,1f);
+                    Check(Math.Abs(delta*runner.rivalStrideMetres-speed*dt)<.00001f,"Sprint drift or phase reset");
+                    if(runner.weights[3]>0f)
+                        Check(Math.Abs(runner.sprintPlayable.time-
+                            Mathf.Repeat(runner.rivalTravelPhase-.125f,1f)*.65f)<.00001f,"Sprint foot phase mismatch");
+                }
+                if(speed==0f) Check(runner.weights[0]==1f,"Stopped sprint failed to settle");
+                if(speed==5.8f) Check(runner.weights[3]==1f && runner.rivalStrideMetres==3.65f,"Fast jog instead of sprint");
+                if(speed==4.95f) Check(Math.Abs(runner.weights[3]-.5f)<.00001f,"Sprint crossfade snapped");
+            }
         }
     }
     public static void Main()
     {
-        Colliders(); ArchitecturalProbe(); Hunt(); HuntRedirects(); Reticle(); Gait();
+        Colliders(); ArchitecturalProbe(); Hunt(); HuntRedirects(); Reticle(); Guide(); Gait();
+        Console.WriteLine("GUIDE_SAMPLES=59049 SWIPE_CHECKS=PASS SPRINT_HZ=15,30,60,120");
         Console.WriteLine("RUNTIME_NATIVE_WORK_UNIT_PASS checks="+checks);
         Console.WriteLine("FAR_CANDIDATES_WITH_ZERO_STATE_READS="+skippedStateReads);
         Console.WriteLine("LIVE_HUNT_READS=1000 EXTRA_ROSTER_SCANS=0 REMOVED_RIVALS=100");

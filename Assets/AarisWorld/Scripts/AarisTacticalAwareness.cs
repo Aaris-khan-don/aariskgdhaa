@@ -49,6 +49,9 @@ namespace Aaris.MapReview
         private RectTransform huntGuide;
         private Image huntArrow;
         private Text huntDistance;
+        private Vector2 huntReticle;
+        private int guidedNumber;
+        private float guideStartedAt;
         private Text headingLabel, headshotLabel, eliminationLabel, eliminationCount;
         private RectTransform eliminationBadge;
         private Image eliminationIcon;
@@ -157,7 +160,10 @@ namespace Aaris.MapReview
             if (fixtureBounty) return;
 #endif
             var director = AarisOfflineBRDirector.ForPlayer(transform);
-            hasBounty = director != null && director.TryGetBounty(out bountyPosition, out _);
+            int number = 0;
+            hasBounty = director != null && director.TryGetBounty(out bountyPosition, out number);
+            if (hasBounty && number != guidedNumber) guideStartedAt = Time.time;
+            guidedNumber = hasBounty ? number : 0;
         }
 
 
@@ -247,6 +253,7 @@ namespace Aaris.MapReview
             instance.playerEliminations = 0;
             instance.hasBounty = instance.hasAirdrop = false;
             instance.shownMetres = -1;
+            instance.guidedNumber = 0;
             instance.bountyPosition = instance.airdropPosition = Vector3.zero;
             instance.nextHudAt = instance.nextComponentRefreshAt = 0f;
         }
@@ -482,29 +489,56 @@ namespace Aaris.MapReview
                 Mathf.Max(1f, area.height * .5f - 114f));
             Vector3 screen = view.WorldToScreenPoint(bountyPosition + Vector3.up * 2f);
             Vector2 position;
-            float angle;
+            Vector2 direction;
             if (screen.z <= view.nearClipPlane)
             {
                 // Behind the camera a projected world point is mirrored.
                 // Use the horizontal bearing instead, including straight back.
                 float radians = bearing * Mathf.Deg2Rad;
-                Vector2 direction = new Vector2(Mathf.Sin(radians), Mathf.Cos(radians));
+                direction = new Vector2(Mathf.Sin(radians), Mathf.Cos(radians));
                 position = direction / Mathf.Max(Mathf.Abs(direction.x) / limit.x,
                     Mathf.Abs(direction.y) / limit.y);
-                angle = bearing;
             }
             else
             {
                 RectTransformUtility.ScreenPointToLocalPointInRectangle(safeRoot, screen, null, out Vector2 head);
-                Vector2 above = head + Vector2.up * 22f;
-                position = new Vector2(Mathf.Clamp(above.x, -limit.x, limit.x),
-                    Mathf.Clamp(above.y, -limit.y, limit.y));
-                Vector2 toward = head - position;
-                angle = toward.sqrMagnitude < .01f ? 180f :
-                    Mathf.Atan2(toward.x, toward.y) * Mathf.Rad2Deg;
+                position = PlaceHuntGuide(head, huntReticle, limit);
+                direction = head - position;
             }
             SetPosition(huntGuide, position);
-            SetHeading(huntArrow, angle);
+            SetHeading(huntArrow, direction.sqrMagnitude < .0001f ? 180f :
+                Mathf.Atan2(direction.x, direction.y) * Mathf.Rad2Deg);
+            // Put the metres behind the arrowhead, including at the top edge.
+            SetPosition(huntDistance.rectTransform, new Vector2(0f, direction.y > 0f ? -21f : 21f));
+            // One brief accent when a different target is assigned. A moving
+            // target or an unrelated kill must not continually restart it.
+            float remaining = Mathf.Clamp01(1f - (Time.time - guideStartedAt) / .45f);
+            Vector3 scale = Vector3.one * (1f + .4f * remaining * remaining);
+            if (huntArrow.rectTransform.localScale != scale) huntArrow.rectTransform.localScale = scale;
+        }
+
+        internal static Vector2 PlaceHuntGuide(Vector2 head, Vector2 centre, Vector2 limit)
+        {
+            if (Mathf.Abs(head.x) > limit.x || Mathf.Abs(head.y) > limit.y)
+            {
+                // Intersect the line of sight with the first safe edge. Two
+                // independent clamps bunch off-screen targets into corners.
+                Vector2 delta = head - centre;
+                float t = 1f;
+                if (head.x > limit.x) t = (limit.x - centre.x) / delta.x;
+                else if (head.x < -limit.x) t = (-limit.x - centre.x) / delta.x;
+                if (head.y > limit.y) t = Mathf.Min(t, (limit.y - centre.y) / delta.y);
+                else if (head.y < -limit.y) t = Mathf.Min(t, (-limit.y - centre.y) / delta.y);
+                return centre + delta * t;
+            }
+
+            // Leave the central crosshair and the bot's head unobstructed.
+            // The reticle is centred on the display, even with a side notch.
+            float y = head.y + 24f;
+            float clearance = 68f * (1f - Mathf.InverseLerp(62f, 104f, Mathf.Abs(head.x - centre.x)));
+            if (head.y >= centre.y - 42f) y = Mathf.Max(y, centre.y + clearance);
+            else if (y > centre.y - clearance) y = Mathf.Min(head.y - 24f, centre.y - clearance);
+            return new Vector2(head.x, Mathf.Clamp(y, -limit.y, limit.y));
         }
 
         private void DrawMarker(Image compass, Image radar, Text label, Vector3 position,
@@ -682,6 +716,7 @@ namespace Aaris.MapReview
             Rect area = AarisMobileHudStyle.SafeArea; Vector2 screen = new Vector2(Screen.width, Screen.height);
             if (hasSafeArea && area == previousSafeArea && screen == previousScreen) return;
             hasSafeArea = true; previousSafeArea = area; previousScreen = screen;
+            huntReticle = (screen * .5f - area.center) / Mathf.Max(.01f, canvas.scaleFactor);
             safeRoot.anchorMin = new Vector2(area.xMin / screen.x, area.yMin / screen.y);
             safeRoot.anchorMax = new Vector2(area.xMax / screen.x, area.yMax / screen.y);
             safeRoot.offsetMin = safeRoot.offsetMax = Vector2.zero;

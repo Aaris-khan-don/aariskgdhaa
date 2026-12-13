@@ -582,12 +582,14 @@ namespace Aaris.MapReview.Editor
                 if (elapsed > .4f)
                 {
                     var gait = Get<AnimationMixerPlayable>(bot, "animations");
-                    if (gait.GetInputCount() == 3)
+                    if (gait.GetInputCount() >= 3)
                     {
                         float walk = gait.GetInputWeight(2);
+                        float sprint = gait.GetInputCount() == 4 ? gait.GetInputWeight(3) : 0f;
                         report.peakWalkWeight = Mathf.Max(report.peakWalkWeight, walk);
-                        Require(Mathf.Abs(gait.GetInputWeight(0) + gait.GetInputWeight(1) + walk - 1f) < .001f,
-                            "IDLE_JOG_WALK_MIXER_NORMALIZATION");
+                        Require(Mathf.Abs(gait.GetInputWeight(0) + gait.GetInputWeight(1) + walk + sprint - 1f) < .001f,
+                            "IDLE_JOG_WALK_SPRINT_MIXER_NORMALIZATION");
+                        Require(sprint < .001f, "NO_SPRINT_DURING_SLOW_STRAFE");
                     }
                     report.maximumSlowNativeVerticalStep = Mathf.Max(report.maximumSlowNativeVerticalStep, Mathf.Abs(nativeTravel.y));
                     nativeTravel.y = 0f;
