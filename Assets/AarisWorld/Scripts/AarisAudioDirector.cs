@@ -103,6 +103,8 @@ namespace Aaris.MapReview
 #endif
         private bool forestMayLoad, forestLoaded, forestAirPlaying, forestRustlePlaying;
         private float nextForestVoiceCheck, nextForestLoad;
+        private Vector3 sampledForestEar, sampledTree;
+        private float nextTreeSample, sampledRustle;
         private float forestAirPan, forestAirPitch = 1f, forestAirCutoff = 3300f;
         private AarisWindTreeIndex forestTrees;
         private AudioListener forestListener;
@@ -1256,13 +1258,34 @@ namespace Aaris.MapReview
             volume = next;
         }
 
+        // The tree grid supplies a slowly changing background bed. Resample
+        // after a short walk or a quick camera turn, even at a low frame rate.
+        // Only the grid scan is throttled. Wind tone, release accents, panning
+        // and the two voice envelopes still follow each rendered frame.
+        private float SampleForestBed(AarisLandscapeWind wind, Vector3 ear, out Vector3 tree)
+        {
+            float now = Time.unscaledTime;
+            if (now >= nextTreeSample || (ear - sampledForestEar).sqrMagnitude >= .75f * .75f)
+            {
+                sampledForestEar = ear;
+                sampledRustle = forestTrees.Sample(wind, ear, out sampledTree) * .36f;
+                nextTreeSample = now + 1f / 12f;
+            }
+            tree = sampledTree;
+            return sampledRustle;
+        }
+
         private void TickForestAmbience(bool airborneDrop, float dt)
         {
             AarisLandscapeWind wind = AarisLandscapeWind.Active;
             if (forestMayLoad && !forestLoaded && forestLoad == null && wind != null &&
                 Time.unscaledTime >= nextForestLoad)
                 forestLoad = StartCoroutine(LoadForestAmbience());
-            if (forestAir == null && forestRustle == null || AudioListener.pause) return;
+            if (forestAir == null && forestRustle == null || AudioListener.pause)
+            {
+                nextTreeSample = 0f;
+                return;
+            }
 
             dt = AarisLandscapeWind.SafeStep(dt);
             bool paused = Time.timeScale <= 0f;
@@ -1282,6 +1305,7 @@ namespace Aaris.MapReview
                 releaseAge >= 0f && releaseAge < FoliageReleaseSeconds;
             AudioListener listener = !paused && !airborneDrop && (blowing || releasing)
                 ? FindActiveListener() : null;
+            if (listener == null || !blowing) nextTreeSample = 0f;
             float air = 0f, rustle = 0f;
             if (listener != null)
             {
@@ -1298,7 +1322,7 @@ namespace Aaris.MapReview
                 if (forestRustle != null)
                 {
                     Vector3 tree = ear;
-                    if (blowing && forestTrees != null) rustle = forestTrees.Sample(wind, ear, out tree) * .36f;
+                    if (blowing && forestTrees != null) rustle = SampleForestBed(wind, ear, out tree);
                     if (releasing)
                     {
                         float distanceGain = Mathf.Clamp01(1f -
@@ -1339,6 +1363,7 @@ namespace Aaris.MapReview
         {
             if (forestAir != null) { forestAir.Stop(); forestAir.volume = 0f; }
             if (forestRustle != null) { forestRustle.Stop(); forestRustle.volume = 0f; }
+            nextTreeSample = 0f;
             forestAirVolume = forestRustleVolume = 0f;
             forestAirPlaying = forestRustlePlaying = false;
         }

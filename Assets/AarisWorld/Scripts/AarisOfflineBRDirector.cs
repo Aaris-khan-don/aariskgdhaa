@@ -390,6 +390,7 @@ namespace Aaris.MapReview
         private int rivalCameraFrame = -1, rivalFrustumFrame = -1;
         private Quaternion lastRivalWakeRotation;
         private Matrix4x4 lastRivalWakeProjection;
+        private float lastRivalWakeTime;
         private AarisOfflineHealth playerHealth;
         private AarisOfflineDrop drop;
         // Flight component may be attached after this director starts. Limit
@@ -1099,14 +1100,26 @@ namespace Aaris.MapReview
         private AarisRivalVisibilityJob cameraVisibilityJob;
 #endif
 
-        // A sprint or scope ease changes the projection every frame. Ignoring
-        // sub-percent zoom alone lets an in-flight visibility result finish
-        // and avoids scheduling another 100-slot job for a tiny lens change.
-        // Always compare with the last scheduled view so small deltas add up.
-        internal static bool SameWakeProjection(Matrix4x4 view, Matrix4x4 scheduled)
+        // The normal eight-degree pan threshold covers most of a 6x lens.
+        // Wake sooner in a narrow view, including when the opponent was just
+        // off screen. Use the projection already fetched for this frame.
+        internal static float WakeRotationDot(float verticalScale)
         {
-            if (Mathf.Abs(view.m00 - scheduled.m00) > .01f * Mathf.Abs(scheduled.m00) ||
-                Mathf.Abs(view.m11 - scheduled.m11) > .01f * Mathf.Abs(scheduled.m11))
+            if (verticalScale >= 6f) return .9998477f; // two degrees
+            if (verticalScale >= 3f) return .9993908f; // four degrees
+            return .997564f;
+        }
+
+        // During a continuous zoom, submitting a new 100-slot job on every
+        // frame discards the previous hints before they can wake any actors.
+        // Limit only lens changes for 50 ms after a scan. A turn, a camera
+        // swap, a projection cut or a change to another matrix entry still
+        // invalidates it. Every requested actor tests the live frustum.
+        internal static bool SameWakeProjection(Matrix4x4 view, Matrix4x4 scheduled, float elapsed)
+        {
+            float tolerance = elapsed >= 0f && elapsed < .05f ? .4f : .01f;
+            if (Mathf.Abs(view.m00 - scheduled.m00) > tolerance * Mathf.Abs(scheduled.m00) ||
+                Mathf.Abs(view.m11 - scheduled.m11) > tolerance * Mathf.Abs(scheduled.m11))
                 return false;
             view.m00 = scheduled.m00;
             view.m11 = scheduled.m11;
@@ -1121,8 +1134,8 @@ namespace Aaris.MapReview
             Quaternion rotation = hasCamera ? camera.transform.rotation : Quaternion.identity;
             Matrix4x4 projection = hasCamera ? camera.projectionMatrix : default;
             bool sameView = ReferenceEquals(camera, lastRivalWakeCamera) &&
-                (!hasCamera || (SameWakeProjection(projection, lastRivalWakeProjection) &&
-                 Mathf.Abs(Quaternion.Dot(rotation, lastRivalWakeRotation)) >= 0.997564f));
+                (!hasCamera || (SameWakeProjection(projection, lastRivalWakeProjection, now - lastRivalWakeTime) &&
+                 Mathf.Abs(Quaternion.Dot(rotation, lastRivalWakeRotation)) >= WakeRotationDot(projection.m11)));
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (cameraVisibilityJob != null && cameraVisibilityJob.TryComplete() && sameView && hasCamera)
             {
@@ -1140,8 +1153,8 @@ namespace Aaris.MapReview
 #endif
             if (sameView) return;
 
-            // Camera cuts, scope changes and accumulated pans of eight degrees
-            // can change which bodies matter before their normal 120ms probe.
+            // Compare with the last scan so small lens changes and pans accumulate.
+            lastRivalWakeTime = now;
             lastRivalWakeCamera = camera;
             lastRivalWakeRotation = rotation;
             lastRivalWakeProjection = projection;

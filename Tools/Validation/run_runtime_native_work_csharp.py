@@ -46,7 +46,9 @@ def fixture_source():
     feedback = (SRC / 'AarisCombatFeedbackHUD.cs').read_text()
     tactical = (SRC / 'AarisTacticalAwareness.cs').read_text()
     hunt = []
-    for signature in ('public bool TryGetBounty(out Vector3 position, out int number)',
+    for signature in ('internal static float WakeRotationDot(float verticalScale)',
+                      'internal static bool SameWakeProjection(Matrix4x4 view, Matrix4x4 scheduled, float elapsed)',
+                      'public bool TryGetBounty(out Vector3 position, out int number)',
                       'internal bool TryGetEngagedRival(int slot, out Vector3 position)',
                       'private void AcquireBounty()', 'private void SelectNearestBounty()',
                       'private bool IsPlayerKill(GameObject killer)',
@@ -71,7 +73,10 @@ def fixture_source():
         gait.append(signature + '\n{' + braced(source, signature) + '\n}')
     player = (SRC / 'AarisThirdPersonPlayer.cs').read_text()
     motor = []
+    assert 'distance = UpwardOrbitDistance(distance, sightLine.y);' in player
+    assert 'Vector3 wanted = shoulder - sightLine * distance;' in player
     for signature in (
+        'internal static float UpwardOrbitDistance(float distance, float forwardY)',
         'private Vector3 IntegratePlanarStep(Vector3 desiredVelocity, bool airborneIntent, float dt)',
         'private Vector3 AdvanceVelocity(Vector3 target, float response, float dt)',
         'internal static Vector3 IntegrateVelocity(ref Vector3 horizontalVelocity,\n            Vector3 target, float response, float dt)',

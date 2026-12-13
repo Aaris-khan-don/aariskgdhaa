@@ -4,7 +4,23 @@ using UnityEngine;
 
 namespace UnityEngine
 {
-    public struct Vector3 { }
+    public struct Vector3
+    {
+        public float x;
+        public static Vector3 operator -(Vector3 a, Vector3 b) => new Vector3 { x = a.x - b.x };
+        public float sqrMagnitude => x * x;
+    }
+    internal sealed class AarisLandscapeWind { }
+    internal sealed class TestForest
+    {
+        internal int scans;
+        internal float Sample(AarisLandscapeWind wind, Vector3 ear, out Vector3 tree)
+        {
+            scans++;
+            tree = ear;
+            return .5f;
+        }
+    }
     public static class Time { public static float unscaledTime; }
     public sealed class AudioClip { }
     public sealed class AudioSource
@@ -69,6 +85,10 @@ internal sealed class AudioFixture
     internal AudioSource forestAir = new AudioSource(), forestRustle = new AudioSource();
     private float nextForestVoiceCheck, airGain, rustleGain;
     private bool forestAirPlaying, forestRustlePlaying;
+    internal readonly TestForest forestTrees = new TestForest();
+    private Vector3 sampledForestEar, sampledTree;
+    private float nextTreeSample, sampledRustle;
+    /* FOREST_BED */
     /* FOREST_VOLUME */
     internal void Forest(float now, float target)
     {
@@ -122,6 +142,31 @@ internal static class IdleAudioAnimationTests
             actual.rawPitch==expected.rawPitch && actual.rawPlaying==expected.rawPlaying,
             "Silent caching changed fade, pitch or playback");
     }
+    private static void ForestMotion()
+    {
+        var f = new AudioFixture();
+        var wind = new AarisLandscapeWind();
+        var ear = new Vector3();
+        Vector3 tree;
+        for (int i=0; i<600; i++)
+        {
+            Time.unscaledTime = i / 60f;
+            float level = f.SampleForestBed(wind, ear, out tree);
+            Check(level == .18f && tree.x == 0f, "Cached rustle changed while still");
+        }
+        int scans = f.forestTrees.scans;
+        Check(scans >= 99 && scans <= 120, "Background scan cadence");
+        ear.x = .8f;
+        f.SampleForestBed(wind, ear, out tree);
+        Check(tree.x == .8f && f.forestTrees.scans == scans + 1, "Travel must refresh the source");
+        ear.x = 1f;
+        f.SampleForestBed(wind, ear, out tree);
+        Check(tree.x == .8f, "Tiny movements should share a sample");
+        Time.unscaledTime += .09f;
+        f.SampleForestBed(wind, ear, out tree);
+        Check(tree.x == 1f, "Small moves must become audible by the deadline");
+    }
+
     private static void ForestRecovery()
     {
         var f = new AudioFixture();
@@ -288,7 +333,7 @@ internal static class IdleAudioAnimationTests
     }
     public static void Main()
     {
-        Audio(); Animation(); ForestRecovery();
+        Audio(); Animation(); ForestRecovery(); ForestMotion();
         Console.WriteLine("IDLE_AUDIO_ANIMATION_UNIT_PASS checks="+checks);
         Console.WriteLine("SILENT_FRAMES=216000 LOOP_SOURCE_READS=0 LOOP_SOURCE_WRITES=0 after settling");
         Console.WriteLine("STEADY_MIXER_TICKS=8000 EXTRA_WEIGHT_WRITES=0");

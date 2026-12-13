@@ -1,3 +1,4 @@
+import re
 import unittest
 from pathlib import Path
 SRC=(Path(__file__).resolve().parents[2]/"Assets/AarisWorld/Scripts/AarisThirdPersonPlayer.cs").read_text()
@@ -7,6 +8,17 @@ def safe(length, hit):
         return length
     return max(0, min(length, hit - wall_gap))
 class CameraCollision(unittest.TestCase):
+ def test_hip_reticle_clears_the_raised_hand_at_25_metres(self):
+  def number(key):
+   return float(re.search(r"\b"+key+r" = ([.0-9]+)f[,;]",SRC).group(1))
+  distance=number("followDistance")
+  hip=number("HipShoulderOffset")
+  # The visible raised hand reaches about 0.40 m from the player centre.
+  # Allow a 0.30 m half-width for the rival at the 25 m approach mark.
+  self.assertGreater((hip-.40)/distance, .30/(distance+25))
+  self.assertLessEqual(hip,number("AdsShoulderOffset"))
+  self.assertIn("Vector3 aimReference = shoulder +",SRC)
+  self.assertIn("Vector3 wanted = shoulder -",SRC)
  def test_close_wall_no_overshoot(self):
   for hit in [0,.02,.06,.08,.1,.2,.5,1.5,2.5]:
    d=safe(2.5,hit);self.assertTrue(0<=d<=hit)

@@ -111,7 +111,7 @@ namespace Aaris.MapReview
             reloadProgress.enabled = false;
 
             var pickup = AarisMobileHudStyle.Backing(safeRoot, "Ground loot", new Vector2(.5f, 0f),
-                new Vector2(-57f, 121f), new Vector2(108f, 61f), true, AarisMobileHudStyle.Mint);
+                new Vector2(-156f, 99f), new Vector2(108f, 61f), true, AarisMobileHudStyle.Mint);
             pickupGlyph = AarisMobileHudStyle.Symbol(pickup.transform,
                 AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Pick),
                 new Vector2(-26f, 0f), new Vector2(40f, 40f), Color.white);

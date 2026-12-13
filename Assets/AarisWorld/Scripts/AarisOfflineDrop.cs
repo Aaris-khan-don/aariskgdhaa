@@ -450,11 +450,14 @@ namespace Aaris.MapReview
             const float MaxSweepSeconds = 0.05f;
             int steps = Mathf.Clamp(Mathf.CeilToInt(elapsed / MaxSweepSeconds), 1, 4);
             float stepDt = elapsed / steps;
+            // Input is fixed for this Update. On a slow frame keep every
+            // collision sweep without polling eight native keys per sweep.
+            Vector2 input = MovementIntent();
             for (int i = 0; i < steps; i++)
             {
-                if (phase == DropPhase.Freefall) UpdateFreefall(stepDt);
+                if (phase == DropPhase.Freefall) UpdateFreefall(stepDt, input);
                 else if (phase == DropPhase.Opening || phase == DropPhase.Gliding)
-                    UpdateGlide(stepDt);
+                    UpdateGlide(stepDt, input);
                 else break; // Once the player lands, stop airborne movement.
             }
         }
@@ -547,9 +550,8 @@ namespace Aaris.MapReview
             return hud != null ? hud.MoveInput : Vector2.zero;
         }
 
-        private void UpdateFreefall(float dt)
+        private void UpdateFreefall(float dt, Vector2 input)
         {
-            Vector2 input = MovementIntent();
             // Camera pitch is a VIEW preference, not a dive command.
             // Previously looking up/down during freefall changed the
             // player's fall rate and forward motion, making touch look feel
@@ -568,9 +570,8 @@ namespace Aaris.MapReview
             MoveAirborne(dt);
         }
 
-        private void UpdateGlide(float dt)
+        private void UpdateGlide(float dt, Vector2 input)
         {
-            Vector2 input = MovementIntent();
             if (phase == DropPhase.Opening)
             {
                 openingProgress = Mathf.Min(1f, openingProgress + dt / 0.52f);
@@ -903,14 +904,12 @@ namespace Aaris.MapReview
         private void SetCanopyOpeningScale(float scale)
         {
             if (canopy == null) return;
-            // The suspension rig has a 4.35m canopy centre and a 1.55m
-            // base offset at full size. Scale the art while maintaining the
-            // wing ABOVE the head throughout its half-second deployment.
-            // Otherwise a just-opened 30%-scale canopy visually intersects
-            // the character, who appears to stand on the wing.
+            // CreateElongatedCanopy pivots at the harness. Inflate across
+            // the span and chord while preserving the vertical line length.
+            // Lifting the pivot to compensate for uniform scaling detached
+            // the cords by up to 1.96 m at the start of deployment.
             float s = Mathf.Clamp(scale, InitialCanopyScale, 1f);
-            canopy.transform.localScale = Vector3.one * s;
-            canopy.transform.localPosition = Vector3.up * (4.35f - 2.8f * s);
+            canopy.transform.localScale = new Vector3(s, 1f, s);
         }
 
         private void Land()

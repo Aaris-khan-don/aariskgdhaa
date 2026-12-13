@@ -53,6 +53,17 @@ def read_obj(path):
 
 
 class OfflineCombatAssetChecks(unittest.TestCase):
+    def test_canopy_inflation_keeps_the_harness_pivot_and_vertical_clearance(self):
+        drop = (SCRIPTS / "AarisOfflineDrop.cs").read_text("utf-8")
+        visuals = (SCRIPTS / "AarisOfflineDropVisuals.cs").read_text("utf-8")
+        scale = drop.split("private void SetCanopyOpeningScale(float scale)", 1)[1].split(
+            "private void Land()", 1)[0]
+        self.assertIn("root.transform.localPosition = Vector3.up * harnessHeight;", visuals)
+        self.assertIn("rig.localPosition = Vector3.down * harnessHeight;", visuals)
+        self.assertNotIn("localPosition =", scale)
+        self.assertIn("Mathf.Clamp(scale, InitialCanopyScale, 1f)", scale)
+        self.assertIn("canopy.transform.localScale = new Vector3(s, 1f, s);", scale)
+
     def test_parachute_touch_does_not_stick_after_android_input_loss(self):
         # The real-player steering stick must recover if Android loses
         # PointerUp, including without an app background/focus transition.
@@ -538,8 +549,8 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         # sink/forward multipliers read pitch directly and changed the
         # skydiver's physical descent whenever the player looked around.
         source = (SCRIPTS / "AarisOfflineDrop.cs").read_text("utf-8")
-        freefall = source.split("private void UpdateFreefall(float dt)", 1)[1].split(
-            "private void UpdateGlide(float dt)", 1)[0]
+        freefall = source.split("private void UpdateFreefall(float dt, Vector2 input)", 1)[1].split(
+            "private void UpdateGlide(float dt, Vector2 input)", 1)[0]
         self.assertIn("bool fastDive = input.y > 0.75f;", freefall)
         self.assertIn("float targetSink = fastDive ? -freefallFastSink : -freefallSlowSink;", freefall)
         self.assertIn("* (fastDive ? 0.62f : 1f);", freefall)
@@ -547,9 +558,14 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         # contributes to any executable freefall physics expression.
         executable = "\n".join(line.split("//", 1)[0] for line in freefall.splitlines())
         self.assertNotIn("pitch", executable)
-        self.assertIn("Vector2 input = MovementIntent();", executable)
-        self.assertLess(executable.index("Vector2 input = MovementIntent();"),
-                        executable.index("bool fastDive = input.y > 0.75f;"))
+        sweep = source.split("private void SimulateAirborne(float elapsed)", 1)[1].split(
+            "private void ApplyLookDrag(", 1)[0]
+        self.assertEqual(source.count("MovementIntent();"), 1)
+        self.assertLess(sweep.index("Vector2 input = MovementIntent();"),
+                        sweep.index("for (int i = 0; i < steps; i++)"))
+        self.assertNotIn("pitch", sweep)
+        self.assertIn("UpdateFreefall(stepDt, input);", sweep)
+        self.assertIn("UpdateGlide(stepDt, input);", sweep)
         self.assertIn("IntegrateFlight(desired, 40f, targetSink, 35f, dt);", executable)
         integration = source.split("internal static float IntegrateSink(", 1)[1].split(
             "private void MoveAirborne(", 1)[0]
@@ -922,7 +938,7 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("plane.transform.position += planeFlightDirection * planeSpeed * dt;", source)
         self.assertIn("ApplyPlaneVisualInertia();", source)
         self.assertIn("Mathf.Min(freefallForwardSpeed, planeSpeed * 0.55f)", source)
-        self.assertIn("if (phase == DropPhase.Freefall) UpdateFreefall(stepDt);", source)
+        self.assertIn("if (phase == DropPhase.Freefall) UpdateFreefall(stepDt, input);", source)
         self.assertIn("else if (phase == DropPhase.Opening || phase == DropPhase.Gliding)", source)
         self.assertIn("else break; // Once the player lands, stop airborne movement.", source)
         eject = source.split("private void Eject()", 1)[1].split("private void OpenCanopy()", 1)[0]

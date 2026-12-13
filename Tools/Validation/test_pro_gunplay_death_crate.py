@@ -147,6 +147,16 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
         self.assertIn('gun.id == "BattleRifle"', bot)
         self.assertNotIn("new GameObject(", bot)
 
+    def test_nearby_loot_glow_stays_below_the_scope_from_initial_admission(self):
+        body = CRATE.split("private static float LootBeamHeight(", 1)[1].split(
+            "private void Update()", 1)[0]
+        self.assertIn("Mathf.InverseLerp(10f * 10f, 30f * 30f, distanceSquared)", body)
+        self.assertIn("Mathf.Lerp(.06f, 1f, t) * (hasContent ? 1f : .48f)", body)
+        scan = CRATE.split("private void Update()", 1)[1].split(
+            "private void Release(", 1)[0]
+        self.assertIn("LootBeamHeight(distance, drop.HasContent)", scan)
+        self.assertIn("LootBeamHeight(distanceSquared, chosen.HasContent)", scan)
+
     def test_streamed_crate_beam_pulses_without_frame_allocations(self):
         scan = CRATE.split("private void Update()", 1)[1].split(
             "private void Release(", 1)[0]
