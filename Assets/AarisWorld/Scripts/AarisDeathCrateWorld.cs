@@ -501,6 +501,16 @@ namespace Aaris.MapReview
             return selected;
         }
 
+        // A full 4.1 m beam on a nearby kill crossed the centre of the
+        // scope. Keep a small glow above the crate inside 10 m and bring
+        // back the distant marker by 30 m. Use the same height on the first
+        // pooled frame and subsequent polls, including for empty markers.
+        private static float LootBeamHeight(float distanceSquared, bool hasContent)
+        {
+            float t = Mathf.InverseLerp(10f * 10f, 30f * 30f, distanceSquared);
+            return Mathf.Lerp(.06f, 1f, t) * (hasContent ? 1f : .48f);
+        }
+
         private void Update()
         {
             if (player == null || Time.timeScale <= 0f ||
@@ -551,7 +561,7 @@ namespace Aaris.MapReview
                         float pulse = drop.HasContent
                             ? 1f + .06f * Mathf.Sin(Time.time * 2.8f) : .48f;
                         drop.beamPose.localScale = new Vector3(pulse,
-                            drop.HasContent ? 1f : .48f, pulse);
+                            LootBeamHeight(distance, drop.HasContent), pulse);
                     }
                     if (distance > VisualRadius * VisualRadius || !showMarker)
                     {
@@ -613,8 +623,12 @@ namespace Aaris.MapReview
             chosen.visual = view;
             chosen.beamPose = view.transform.Find("Vertical loot marker");
             if (chosen.beamPose != null)
-                chosen.beamPose.localScale = chosen.HasContent
-                    ? Vector3.one : new Vector3(.48f, .48f, .48f);
+            {
+                float width = chosen.HasContent ? 1f : .48f;
+                float distanceSquared = (chosen.position - player.position).sqrMagnitude;
+                chosen.beamPose.localScale = new Vector3(width,
+                    LootBeamHeight(distanceSquared, chosen.HasContent), width);
+            }
             view.transform.position = chosen.position;
             view.SetActive(true);
             liveVisuals++;

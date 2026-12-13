@@ -421,7 +421,7 @@ namespace Aaris.MapReview
         {
             if (driveBounds == null) return;
             driveBounds.anchorMin = driveBounds.anchorMax = driving ? Vector2.one : new Vector2(.5f, 0f);
-            driveBounds.anchoredPosition = driving ? new Vector2(-65f, -147f) : new Vector2(59f, 121f);
+            driveBounds.anchoredPosition = driving ? new Vector2(-65f, -147f) : new Vector2(138f, 99f);
         }
 
         private void OnApplicationPause(bool paused)

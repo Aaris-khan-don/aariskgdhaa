@@ -447,6 +447,16 @@ def check_tactical_overlay_clearance(motor, hud, tactical, awareness, weapon_hud
             for other, bounds_b in blockers[i+1:]:
                 assert not overlaps(area, bounds_b), (width, height, name, other, area, bounds_b)
             assert not overlaps(area, stick), (width, height, name, "joystick", area, stick)
+            if name in ("Ground loot", "Drive"):
+                # The 6x optic uses a 256-unit ring. The 156x26 caption sits
+                # below it at y = -101, -127 or -143 for 2x, 4x and 6x.
+                cx, cy = sw * .5, height / scale * .5
+                dx = max(area[0] - cx, 0., cx - area[2])
+                dy = max(area[1] - cy, 0., cy - area[3])
+                assert dx*dx + dy*dy >= 128**2, (width, height, name, "optic", area)
+                for offset in (101, 127, 143):
+                    tier = (cx-78, cy-offset-13, cx+78, cy-offset+13)
+                    assert not overlaps(area, tier), (width, height, name, "scope tier", area)
         blockers += [('HP', bounds(hp_rect, sw, sh)), ('Radar', bounds(radar_rect, sw, sh)),
                      ('Joystick', stick), ('Aim/damage', (sw*.5-102, sh*.5-102, sw*.5+102, sh*.5+102))]
         compass = [('Compass graphics', compass_graphic_envelope(compass_model,sw,sh))]
