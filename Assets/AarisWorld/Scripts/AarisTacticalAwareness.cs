@@ -461,7 +461,7 @@ namespace Aaris.MapReview
             {
                 shownMetres = metres;
                 bountyMarkerLabel.text = HuntMetres[metres];
-                huntDistance.text = HuntMetres[metres];
+                SetText(huntDistance, HuntMetres[metres]);
             }
             float pulse = 1f + .18f * Mathf.Sin(Time.unscaledTime * 6.28f);
             radarBounty.rectTransform.localScale = Vector3.one * pulse;

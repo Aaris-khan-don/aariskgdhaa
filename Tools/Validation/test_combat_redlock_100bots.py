@@ -544,8 +544,10 @@ class RivalHuntContract(unittest.TestCase):
 
     def test_redirect_only_on_vacancy_or_credited_kill(self):
         removal = BOTS.split("internal void RemoveRival(", 1)[1].split("internal bool CanEngage", 1)[0]
-        self.assertLess(removal.index("rivals[slot] = null;"),
-                        removal.index("if (lostTarget || IsPlayerKill(rival.KillingAttacker)) AcquireBounty();"))
+        sequence = ["rivals[slot] = null;", "if (ReferenceEquals(bounty, rival))",
+                    "else if (!IsPlayerKill(rival.KillingAttacker)) return;", "AcquireBounty();"]
+        offsets = [removal.index(step) for step in sequence]
+        self.assertEqual(offsets, sorted(offsets))
         choose = BOTS.split("private void AcquireBounty()", 1)[1].split("internal void ReportPlayerNoise", 1)[0]
         self.assertIn("candidate == null || !candidate.IsAlive", choose)
         self.assertIn("(candidate.transform.position - here).sqrMagnitude", choose)
@@ -559,7 +561,7 @@ class RivalHuntContract(unittest.TestCase):
         guide = ui.split("private void DrawHuntGuide(", 1)[1].split("private void DrawMarker(", 1)[0]
         self.assertIn("openPanel == Panel.None", guide)
         self.assertIn("new Vector2(Mathf.Sin(radians), Mathf.Cos(radians))", guide)
-        self.assertIn("huntDistance.text = HuntMetres[metres]", ui)
+        self.assertIn("SetText(huntDistance, HuntMetres[metres]);", ui)
         self.assertNotIn("new GameObject", guide)
         self.assertNotIn("TryAcquireAim", guide)
         for half_width, half_height in ((418, 156), (524, 111), (250, 192)):

@@ -870,13 +870,6 @@ namespace Aaris.MapReview
             if (rivalWalkSeconds > 0f) animations.SetInputWeight(2, visualBlend * walk);
         }
 
-        private void SampleRivalGait()
-        {
-            runPlayable.SetTime(rivalTravelPhase * rivalRunSeconds);
-            if (rivalWalkSeconds > 0f && rivalWalkShare > 0f)
-                walkPlayable.SetTime(Mathf.Repeat(rivalTravelPhase + owner.RivalWalkPhaseOffset, 1f) * rivalWalkSeconds);
-        }
-
         private void TickRivalLocomotion(Vector3 actualTravel, float dt)
         {
             actualTravel.y = 0f;
@@ -908,6 +901,13 @@ namespace Aaris.MapReview
                     (rivalBackpedalling ? -distance : distance) / stride, 1f);
             }
             SampleRivalGait();
+        }
+
+        private void SampleRivalGait()
+        {
+            runPlayable.SetTime(rivalTravelPhase * rivalRunSeconds);
+            if (rivalWalkSeconds > 0f && rivalWalkShare > 0f && visualBlend > 0f)
+                walkPlayable.SetTime(Mathf.Repeat(rivalTravelPhase + owner.RivalWalkPhaseOffset, 1f) * rivalWalkSeconds);
         }
 
         internal static float RivalCombatStrafeSign(float now, int slot) =>

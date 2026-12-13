@@ -862,11 +862,7 @@ namespace Aaris.MapReview
                 }
             }
 
-            // Let the three opening slots try their landing flanks before
-            // picking the first target. The rest of the roster streams in.
-            if (bounty == null && activeRivals > 0 &&
-                (attemptedSlots >= OpeningEncounterRivals || spawnPasses > 1))
-                AcquireBounty();
+            if (bounty == null && activeRivals > 0) AcquireBounty();
             if (Time.time >= nextStatusTick)
             {
                 nextStatusTick = Time.time + .25f;
@@ -1516,6 +1512,9 @@ namespace Aaris.MapReview
         private void AcquireBounty()
         {
             if (!CanEngage || player == null) return;
+            // Give all three landing flanks a chance before the first pick.
+            if (!spawnComplete && bountyNumber == 0 && spawnPasses == 1 &&
+                attemptedSlots < OpeningEncounterRivals) return;
             // Only reconsider a living target on a player kill. A crossing
             // patrol must not pull the marker away between eliminations.
             Vector3 here = player.position;
@@ -1717,8 +1716,7 @@ namespace Aaris.MapReview
             ClearRivalContact(slot);
             rivals[slot] = null;
             activeRivals--;
-            bool lostTarget = ReferenceEquals(bounty, rival);
-            if (lostTarget)
+            if (ReferenceEquals(bounty, rival))
             {
                 bounty = null;
                 nextStatusTick = 0f;
@@ -1726,7 +1724,8 @@ namespace Aaris.MapReview
             }
             // Removal also runs during teardown. Only a registered death
             // credited to the player can redirect a still-live target.
-            if (lostTarget || IsPlayerKill(rival.KillingAttacker)) AcquireBounty();
+            else if (!IsPlayerKill(rival.KillingAttacker)) return;
+            AcquireBounty();
         }
 
         internal bool CanEngage => Time.timeScale > 0f && started && playerHealth != null &&
@@ -4049,7 +4048,8 @@ namespace Aaris.MapReview
             graph = PlayableGraph.Create("Aaris Offline Rival");
             graph.SetTimeUpdateMode(DirectorUpdateMode.GameTime);
             AnimationClip walk = owner.RivalWalk;
-            animations = AnimationMixerPlayable.Create(graph, walk != null ? 3 : 2);
+            animations = walk != null ? AnimationMixerPlayable.Create(graph, 3)
+                : AnimationMixerPlayable.Create(graph, 2);
             graph.Connect(AnimationClipPlayable.Create(graph, idle), 0, animations, 0);
             runPlayable = AnimationClipPlayable.Create(graph, run);
             graph.Connect(runPlayable, 0, animations, 1);
