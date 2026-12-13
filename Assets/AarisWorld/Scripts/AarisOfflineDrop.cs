@@ -43,7 +43,7 @@ namespace Aaris.MapReview
         private float nextHeightSample, nextContactSample;
         private float sampledGroundClearance = float.PositiveInfinity;
         private float noGroundContactSince = -1f;
-        private GameObject plane, canopy;
+        private GameObject plane, canopy, preparedCanopy;
         private bool planeReady;
         private Transform[] propellers;
         private Renderer[] initialPlayerRenderers;
@@ -208,11 +208,7 @@ namespace Aaris.MapReview
             hud = AarisOfflineDropHud.Create(this);
             hud.SetAction("EJECT", true);
             phase = DropPhase.InPlane;
-#if UNITY_ANDROID && !UNITY_EDITOR
-            // Keep the authored canopy asset ready before the OPEN transition,
-            // without importing it in the initial aircraft render frame.
-            StartCoroutine(AarisOfflineDropVisuals.PrewarmCanopyPrefab());
-#endif
+            StartCoroutine(PrepareCanopyForFlight());
             // Before the first flight frame, the saved walking camera is
             // still positioned at the ground spawn. Snap it to the real
             // aircraft once instead of lerping through terrain for seconds.
@@ -226,6 +222,28 @@ namespace Aaris.MapReview
             }
             previousMouse = Input.mousePosition;
             planeReady = true;
+        }
+
+        private IEnumerator PrepareCanopyForFlight()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            yield return StartCoroutine(AarisOfflineDropVisuals.PrewarmCanopyPrefab());
+#endif
+            // Prefetch alone leaves hierarchy creation, material assignment,
+            // wing fitting and cord attachment on the deployment frame.
+            // Build one inactive instance in a separate available slot.
+            yield return null;
+            while (isActiveAndEnabled && controlsSuspended &&
+                (phase == DropPhase.InPlane || phase == DropPhase.Freefall))
+            {
+                if (AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                {
+                    preparedCanopy = AarisOfflineDropVisuals.CreateElongatedCanopy(transform);
+                    preparedCanopy.SetActive(false);
+                    yield break;
+                }
+                yield return null;
+            }
         }
 
         private void BuildFlightPath()
@@ -851,8 +869,12 @@ namespace Aaris.MapReview
             phase = DropPhase.Opening;
             openingProgress = 0f;
             canopyOpenedAt = Time.time;
-            canopy = AarisOfflineDropVisuals.CreateElongatedCanopy(transform);
+            // Early manual deployment must never wait for an optional slot.
+            canopy = preparedCanopy;
+            preparedCanopy = null;
+            if (canopy == null) canopy = AarisOfflineDropVisuals.CreateElongatedCanopy(transform);
             SetCanopyOpeningScale(InitialCanopyScale);
+            if (!canopy.activeSelf) canopy.SetActive(true);
             ApplyLegacyFallbackPose(true);
             if (hud != null) hud.SetAction("OPEN", false);
         }
@@ -1040,6 +1062,8 @@ namespace Aaris.MapReview
 
         private void RestoreFootControls()
         {
+            // An aborted flight or a freefall landing may never have opened it.
+            if (preparedCanopy != null) { Destroy(preparedCanopy); preparedCanopy = null; }
             controlsSuspended = false;
             canopyOpenedAt = -10f;
             // The foot motor resumes its own FOV authority at touchdown.
