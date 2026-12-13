@@ -1,3 +1,9 @@
+## PR #217 updated after the forest camera review
+
+Head d449988ad26b78c6abad18b11be560c303984a80 adds a smooth limit on the drop of the upward orbit. The standing camera was about 43 cm above the player’s feet in the 14-degree forest view. A comparison on the same sight line near 95 cm cleared the view. The change retains the existing collision sweep and leaves horizontal and downward orbits unchanged. The test copy passed 1,405 Python tests and the C# runtime fixture including the new angle sweep. The pre-change Play Mode approach reached 4.55 m with 100 close frames and no scale change. A same-frame comparison at the forest viewpoint showed leaf pixels near multiple projected positions. The native view test uses temporary rendering overrides. The primary checkout and local parallel branch remain untouched. Final graphical checks, CI, merge and sync are in progress. No handset test or APK.
+
+---
+
 ## PR #217 independent Play Mode check
 
 The original task continues on the same selected host. The two feature commits share tree 1ee2b2c9b78c2411c29a8219b5d90e39f25810a0. A fresh run of fourteen focused checks passed, including the C# wind and leaf motion fixtures, zoom scheduling, UI bounds and camera tests. The baseline checkout was clean. A separate four-tile Editor copy is testing actual leaf visibility, canopy wind and a player approach to a live rival. Preserve the existing local branch and check the PR state before merging or syncing, as the previous session is also active. No package build.
