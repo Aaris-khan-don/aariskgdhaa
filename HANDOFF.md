@@ -1,3 +1,13 @@
+## PR #209 merged on 13 December 2026
+
+[PR #209](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/209) merged into `main` at `272b6ef52b774a638267ce4ba14dac7d223b640d`. Verified parents `712604dab5dd18913d92613f97f40b25869731d2` and `b5cd1bb91a1de5d5e2cdd1ded58d4fdeac327b64`. The merge matches tested tree `061db3d1ce708447e03f13cc93285033e5588844` with nine changed files.
+
+A swipe outside the previous target's cone and body now requests a new visibility check in the same HUD frame. The orange guide follows the first screen edge, leaves the reticle clear and briefly highlights a newly assigned rival. The label and guide hold their sides through small movements. Detailed rivals use the existing calibrated sprint clip above jogging pace, with shared stride timing and fallback for missing optional clips.
+
+Six applicable PR workflows and all nine main push workflows passed. The [mobile gameplay run](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/49094275738/job/151017559990) checked 104 gameplay scripts. Controlled C# fixtures exercised 59,049 guide positions, 2,160 frames of small oscillations, 100 rival removals, fast swipes and sprint transitions at simulated 15, 30, 60 and 120 Hz.
+
+Pending verification includes the selected Codespace checkout, native Play Mode checks for sprint foot contact and rapid aim changes, and Android play on a phone. No APK build or release was started.
+
 ## PR #208 merged on 13 December 2026
 
 [PR #208](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/208) merged into `main` at `712604dab5dd18913d92613f97f40b25869731d2`. Verified both parents `2526889d893dea53eec1df83483cd5f8ae49b950` and `c983f9ad3b7b6e073b74472cd9225b07323d4aed` and the tested tree `81efd6a7837faf11a35b6fc60809414327733018`. The 14 changes are confined to gameplay, Editor scenarios and regression fixtures.
