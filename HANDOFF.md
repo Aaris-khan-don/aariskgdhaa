@@ -1,3 +1,17 @@
+## PR #217 merged and verified on 13 December 2026
+
+[PR #217](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/217) merged into `main` at ce4e7a160211b913ce0e5df38a3910176bb21631. The merge and tested head d449988ad26b78c6abad18b11be560c303984a80 share tree 265de86581f680e966c1f8b53f820e0064d30081. The selected checkout and origin/main match the merge and are clean. The parallel branch remains at 66a60d7a083d955e76e630e09a9b8888bf41b0ab. Of 7,653 tracked files, 7,650 match its baseline. The three intentional differences cover the upward camera orbit, its regression test and the test runner. Verified all 15 PR files, 272 production C# files, 2,020 hydrated LFS objects and 17 existing hooks.
+
+The merged work covers parachute alignment, flight input, scope visibility and UI, local forest sound and camera height in grass. Six applicable PR checks passed, one conditional check skipped. The test copy passed 1,405 Python tests, focused C# checks and compilation of 19 Android assemblies in Unity 6000.3.26f1.
+
+Play Mode showed canopy movement and falling leaves. One run recorded 26 releases and 25 leaves reaching rest within the observation window. The camera rose from 0.43 to 0.93 m above the standing player's feet at 14 degrees up. The graphical approach reached 1.75 m with stable rival scale over 300 close samples. A separate controlled frontal encounter reduced player health from 200 to 180. Temporary graphics overrides were confined to test copies.
+
+A Vulkan run reached 3.03 m with zero gameplay errors but failed its roster assertion at 91. That counter only sampled live rivals when selecting a target. A separate run measured the director every frame and confirmed 100 spawned and 100 active at 3.58 m, with zero gameplay errors. This does not establish the final count of the Vulkan run. Earlier auxiliary graphics captures encountered native Linux Editor failures on shutdown. Later OpenGL and headless checks exited cleanly.
+
+Merge and synchronization are complete. Remaining validation is handset performance, including frame-time spikes seen in earlier Editor runs, and device rendering and audio. No APK was built or tested on a phone.
+
+---
+
 ## PR #217 updated after the forest camera review
 
 Head d449988ad26b78c6abad18b11be560c303984a80 adds a smooth limit on the drop of the upward orbit. The standing camera was about 43 cm above the player’s feet in the 14-degree forest view. A comparison on the same sight line near 95 cm cleared the view. The change retains the existing collision sweep and leaves horizontal and downward orbits unchanged. The test copy passed 1,405 Python tests and the C# runtime fixture including the new angle sweep. The pre-change Play Mode approach reached 4.55 m with 100 close frames and no scale change. A same-frame comparison at the forest viewpoint showed leaf pixels near multiple projected positions. The native view test uses temporary rendering overrides. The primary checkout and local parallel branch remain untouched. Final graphical checks, CI, merge and sync are in progress. No handset test or APK.
