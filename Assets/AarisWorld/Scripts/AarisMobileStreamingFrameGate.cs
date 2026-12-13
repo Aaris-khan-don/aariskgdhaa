@@ -21,7 +21,7 @@ namespace Aaris.MapReview
         {
             None = 0, Turn = 1, Shot = 2, Scope = 4, Physics = 8,
             AssetCleanup = 16, SceneIntegration = 32, Input = 64,
-            Hit = 128, Kill = 256, Loot = 512, BotWake = 1024
+            Hit = 128, Kill = 256, Loot = 512, BotWake = 1024, Drop = 2048
         }
 
         private static long frameStartTicks;
@@ -71,6 +71,24 @@ namespace Aaris.MapReview
             priorWorkMask = currentWorkMask;
             activity = FrameActivity.None;
             currentWorkMask = 0;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Repeated late presents can be interleaved with a few good
+            // frames even when a driver supplies no CPU/GPU timing. Leave
+            // breathing room between optional builds until pacing settles.
+            if (IsConstrainedDevice())
+            {
+                float budget = CurrentFrameBudgetSeconds(frame);
+                float elapsed = Time.unscaledDeltaTime;
+                if (budget != observedBudget || elapsed >= LongHitchThresholdSeconds)
+                {
+                    observedBudget = budget;
+                    missedFrameDebt = 0;
+                }
+                else if (elapsed > 1.25f * budget)
+                    missedFrameDebt = System.Math.Min(48, missedFrameDebt + 3);
+                else if (missedFrameDebt > 0) missedFrameDebt--;
+            }
+#endif
         }
 
         internal static long Timestamp() => System.Diagnostics.Stopwatch.GetTimestamp();
@@ -116,6 +134,10 @@ namespace Aaris.MapReview
 
         private static void ResetMeasuredBudgetProgress()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            missedFrameDebt = 0;
+            observedBudget = 0f;
+#endif
             System.Array.Clear(measuredBudgetWaitFramePlusOne, 0, measuredBudgetWaitFramePlusOne.Length);
             System.Array.Clear(measuredBudgetRequestFramePlusOne, 0, measuredBudgetRequestFramePlusOne.Length);
             nextMeasuredProgressIndex = 0;
@@ -290,6 +312,8 @@ namespace Aaris.MapReview
         // throttling. The frame gap is bounded; every optional job retries.
         // Gameplay-critical spawn/physics paths never enter this gate.
         private static int lastThermalModelAdmissionFrame = -1;
+        private static float observedBudget;
+        private static int missedFrameDebt;
         internal static int ThermalSpacingDeferredAttempts { get; private set; }
         // One frame of native retirement after a streamed hierarchy is destroyed.
         private static int nativeTeardownSettleFrame = -1;
@@ -1102,6 +1126,9 @@ namespace Aaris.MapReview
                     ThermalSpacingDeferredAttempts++;
                     return false;
                 }
+                if (!urgentScene && !due && missedFrameDebt >= 16 &&
+                    lastThermalModelAdmissionFrame >= 0 && frame - lastThermalModelAdmissionFrame == 1)
+                    return false;
                 // The measured-pressure fallback is last: it cannot consume
                 // a progress slot while an earlier native/thermal fence owns
                 // this frame, and cannot bypass any of those fences.

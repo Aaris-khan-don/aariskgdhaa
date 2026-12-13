@@ -586,8 +586,41 @@ internal static class StreamingAdmissionTests
             "High-end Android diagnostic incorrectly throttled");
     }
 
+    private static void RepeatedMisses()
+    {
+        Configure();
+        for (int frame = 1; frame <= 60; frame++)
+        {
+            Frame(frame, frame % 2 == 0 ? .05f : .033f);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        }
+        Check(Screen.reads == 1, "Pacing history polled display per frame");
+        Frame(61);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "No progress after jitter");
+        Frame(62);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Back-to-back builds after jitter");
+        Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+            AarisMobileStreamingFrameGate.Work.VisualIn, true), "Jitter starved a due transition");
+        Frame(63);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Lost accumulated pressure");
+        Frame(64);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Optional work starved");
+        for (int frame = 65; frame <= 115; frame++)
+        {
+            Frame(frame);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            bool admitted = AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild();
+            if (frame >= 112) Check(admitted, "Healthy pacing retained stale pressure");
+        }
+    }
+
     private static void Pressure()
     {
+        RepeatedMisses();
         Configure();
         int admitted = 0;
         for (int frame = 1; frame <= 300; frame++)

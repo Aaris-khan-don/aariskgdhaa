@@ -564,8 +564,28 @@ internal static class RuntimeNativeWorkTests
         Check(Math.Abs(travel - (.65f - .005f*19f*.18f)) < .0001f, "Airborne braking changed");
     }
 
+    private static void DropSteps()
+    {
+        foreach (float hz in new[] { 20f, 30f, 45f, 60f, 90f, 120f })
+        {
+            float sink = -54f, dy = 0f, dt = 1f/hz;
+            Vector3 horizontal = new Vector3(34f,0f,0f);
+            float dx = 0f;
+            for(int i=0;i<(int)hz;i++)
+            {
+                dy += PlayerStepFixture.IntegrateSink(ref sink, -9.5f, 65f, dt) * dt;
+                dx += PlayerStepFixture.IntegrateVelocity(ref horizontal, new Vector3(17f,0f,0f), 28f, dt).x * dt;
+            }
+            Check(Math.Abs(dy + 9.5f + 44.5f*44.5f/130f)<.0001f && sink == -9.5f,
+                "Canopy lost braking distance at "+hz);
+            Check(Math.Abs(dx - 17f - 17f*17f/56f)<.0001f && horizontal.x == 17f,
+                "Canopy lost forward distance at "+hz);
+        }
+    }
+
     public static void Main()
     {
+        DropSteps();
         PlayerSteps();
         Colliders(); ArchitecturalProbe(); Hunt(); HuntRedirects(); Reticle(); Guide(); Gait();
         Console.WriteLine("GUIDE_SAMPLES=59049 BOB_FRAMES=2160 SWIPE_CHECKS=PASS SPRINT_HZ=15,30,60,120");

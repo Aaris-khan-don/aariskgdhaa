@@ -49,6 +49,7 @@ namespace Aaris.MapReview
         private Renderer[] initialPlayerRenderers;
         private bool[] previousRendererStates;
         private Vector3 pathStart, pathEnd, horizontalVelocity, preFlightGroundPosition;
+        private Vector3 sweepVelocity;
         private Vector3 planeFlightDirection = Vector3.forward;
         private Quaternion cachedPlayerRotation;
         private Quaternion planeHeadingRotation = Quaternion.identity;
@@ -556,14 +557,14 @@ namespace Aaris.MapReview
             // input accelerates the dive; free-look remains independent.
             bool fastDive = input.y > 0.75f;
             float targetSink = fastDive ? -freefallFastSink : -freefallSlowSink;
-            downwardSpeed = Mathf.MoveTowards(downwardSpeed, targetSink, 35f * dt);
-            Vector3 forward = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
-            Vector3 right = Quaternion.Euler(0f, yaw, 0f) * Vector3.right;
+            Quaternion heading = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 forward = heading * Vector3.forward;
+            Vector3 right = heading * Vector3.right;
             Vector3 desired = (forward * Mathf.Max(0.28f, input.y) * freefallForwardSpeed
                 + right * input.x * 15f) * (fastDive ? 0.62f : 1f);
-            horizontalVelocity = Vector3.MoveTowards(horizontalVelocity, desired, 40f * dt);
+            IntegrateFlight(desired, 40f, targetSink, 35f, dt);
             transform.rotation = Quaternion.Slerp(transform.rotation,
-                Quaternion.Euler(0f, yaw, 0f), 1f - Mathf.Exp(-4f * dt));
+                heading, 1f - Mathf.Exp(-4f * dt));
             MoveAirborne(dt);
         }
 
@@ -583,11 +584,10 @@ namespace Aaris.MapReview
             float steering = input.x;
             yaw += steering * 48f * dt;
             float speed = glideForwardSpeed * Mathf.Lerp(0.68f, 1.15f, (input.y + 1f) * 0.5f);
-            Vector3 forward = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
-            horizontalVelocity = Vector3.MoveTowards(horizontalVelocity,
-                forward * speed, 28f * dt);
-            downwardSpeed = Mathf.MoveTowards(downwardSpeed, -glideSinkSpeed, 65f * dt);
-            transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.Euler(0f, yaw, 0f),
+            Quaternion heading = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 forward = heading * Vector3.forward;
+            IntegrateFlight(forward * speed, 28f, -glideSinkSpeed, 65f, dt);
+            transform.rotation = Quaternion.Slerp(transform.rotation, heading,
                 1f - Mathf.Exp(-8f * dt));
             if (canopy != null)
             {
@@ -600,15 +600,34 @@ namespace Aaris.MapReview
             MoveAirborne(dt);
         }
 
+        // Keep the terminal speed for the next tick and the HUD. Sweeping
+        // at that speed for the whole frame used to brake too early when an
+        // opening spanned a long frame, especially after a fast dive.
+        internal static float IntegrateSink(ref float speed, float target, float rate, float dt)
+        {
+            float limit = rate * dt;
+            if (limit <= 0f || speed == target) return speed;
+            float before = speed;
+            speed = Mathf.MoveTowards(before, target, limit);
+            return speed + (before - speed) * (.5f * Mathf.Min(1f, Mathf.Abs(target - before) / limit));
+        }
+
+        private void IntegrateFlight(Vector3 target, float acceleration, float sink, float rate, float dt)
+        {
+            sweepVelocity = AarisThirdPersonPlayer.IntegrateVelocity(ref horizontalVelocity,
+                target, acceleration, dt);
+            sweepVelocity.y = IntegrateSink(ref downwardSpeed, sink, rate, dt);
+        }
+
         private void MoveAirborne(float dt)
         {
             if (capsule == null || !capsule.enabled) return;
             Vector3 beforeMove = transform.position;
-            Vector3 movement = (horizontalVelocity + Vector3.up * downwardSpeed) * dt;
-            Vector3 candidate = transform.position + movement;
-            if (Mathf.Abs(candidate.x) > 975f && Mathf.Abs(candidate.x) > Mathf.Abs(transform.position.x))
+            Vector3 movement = sweepVelocity * dt;
+            Vector3 candidate = beforeMove + movement;
+            if (Mathf.Abs(candidate.x) > 975f && Mathf.Abs(candidate.x) > Mathf.Abs(beforeMove.x))
                 movement.x = 0f;
-            if (Mathf.Abs(candidate.z) > 975f && Mathf.Abs(candidate.z) > Mathf.Abs(transform.position.z))
+            if (Mathf.Abs(candidate.z) > 975f && Mathf.Abs(candidate.z) > Mathf.Abs(beforeMove.z))
                 movement.z = 0f;
             CollisionFlags flags = capsule.Move(movement);
             if ((flags & CollisionFlags.Below) != 0 && downwardSpeed < -0.1f)
@@ -842,6 +861,7 @@ namespace Aaris.MapReview
         private void Eject()
         {
             if (phase != DropPhase.InPlane || !planeReady) return;
+            AarisMobileStreamingFrameGate.ProtectInteraction(AarisMobileStreamingFrameGate.FrameActivity.Drop, 2);
             phase = DropPhase.Freefall;
             transform.position = FlightPosition - Vector3.up * 7f;
             transform.rotation = Quaternion.Euler(0f, yaw, 0f);
@@ -865,6 +885,7 @@ namespace Aaris.MapReview
         private void OpenCanopy()
         {
             if (phase != DropPhase.Freefall || Time.time - airborneSince < 0.35f) return;
+            AarisMobileStreamingFrameGate.ProtectInteraction(AarisMobileStreamingFrameGate.FrameActivity.Drop, 3);
             canopyRequested = false;
             phase = DropPhase.Opening;
             openingProgress = 0f;
@@ -895,6 +916,7 @@ namespace Aaris.MapReview
         private void Land()
         {
             if (phase == DropPhase.Landing || phase == DropPhase.Landed) return;
+            AarisMobileStreamingFrameGate.ProtectInteraction(AarisMobileStreamingFrameGate.FrameActivity.Drop, 2);
             phase = DropPhase.Landing;
             if (canopy != null)
             {

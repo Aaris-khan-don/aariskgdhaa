@@ -550,7 +550,13 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("Vector2 input = MovementIntent();", executable)
         self.assertLess(executable.index("Vector2 input = MovementIntent();"),
                         executable.index("bool fastDive = input.y > 0.75f;"))
-        self.assertIn("Mathf.MoveTowards(downwardSpeed, targetSink, 35f * dt)", executable)
+        self.assertIn("IntegrateFlight(desired, 40f, targetSink, 35f, dt);", executable)
+        integration = source.split("internal static float IntegrateSink(", 1)[1].split(
+            "private void MoveAirborne(", 1)[0]
+        self.assertNotIn("pitch", integration)
+        self.assertIn("sweepVelocity.y = IntegrateSink(ref downwardSpeed, sink, rate, dt);", integration)
+        self.assertIn("float limit = rate * dt;", integration)
+        self.assertIn("speed = Mathf.MoveTowards(before, target, limit);", integration)
 
     def test_dense_colliders_do_not_permanently_lock_stance_transitions(self):
         # A full non-alloc collider buffer is an incomplete answer. On rare

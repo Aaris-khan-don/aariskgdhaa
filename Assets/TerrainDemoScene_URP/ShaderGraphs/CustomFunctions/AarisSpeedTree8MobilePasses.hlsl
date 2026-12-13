@@ -128,7 +128,8 @@ void AarisCoherentTreeSway(inout SpeedTreeVertexInput input, inout float3 positi
 
     float h2 = h * h;
     float localWave = AarisSmoothWindWave(phase - h * 0.16);
-    float sway = strength * (0.0035 + 0.022 * gust + 0.003 * localWave);
+    // More travel between fronts, with the same maximum bending at the crown.
+    float sway = strength * (0.0035 + 0.017 * gust + 0.008 * localWave);
     float2 heading = windOS.xz;
     heading += float2(-heading.y, heading.x) * (0.18 * (2.0 * localWave - 1.0));
     float2 slope = heading * (sway * (12.0 / 0.85) * h2 * (1.0 - h));
@@ -159,15 +160,16 @@ void AarisFastLeafWind(inout SpeedTreeVertexInput input, inout float3 positionOS
     float rippleAmplitude = leafTwo ? _ST_WindLeaf2Ripple.y : _ST_WindLeaf1Ripple.y;
     // Reuse the already-computed landscape phase for stable per-tree
     // variation. Identical cloned meshes no longer flutter in lockstep.
-    // Use the existing gust to gently vary the flutter speed, without another
-    // wave, texture read or time state. The derivative stays bounded even at 30fps.
+    // A single phase drives the tip, its normal and the shadow silhouette.
     float leafPhase = leafCycle + dot(anchorOS, float3(0.31, 0.57, 0.41))
         + fieldPhase * 1.618 + (leafTwo ? 0.37 : 0.0) - 0.24 * saturate(anchorOS.y * _ST_WindGlobal.z);
     float flutter = 2.0 * AarisSmoothWindWave(leafPhase) - 1.0;
     // A signed mid-slope shoulder comes from the same wave. It is zero at
     // extrema and centre, adding organic acceleration without another wave.
     float shoulder = flutter * (1.0 - abs(flutter));
-    float bend = min(abs(rippleAmplitude) * 5.0, 0.18) * saturate(input.texcoord3.x) * fade;
+    // Some mobile variants have zero native ripple even while the shared
+    // wind is active. Keep tip motion independent of that native minimum.
+    float bend = clamp(abs(rippleAmplitude) * 5.0, 0.12, 0.18) * saturate(input.texcoord3.x) * fade;
     float angle = bend * gust * (0.23 + 0.77 * flutter + 0.05 * shoulder);
     float3 rotation = float3(windOS.z, 0.0, -windOS.x) * angle;
     // Opposite authored leaf groups reuse the same single-wave shoulder.
@@ -295,16 +297,16 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
                         float gust = AarisLandscapeGust(treePos.xz, _Time.y);
                         float fieldPhase = AarisLandscapePhase(treePos.xz);
                         float cycle = _AarisLandscapeWindClock.w > 0.0 ?
-                            _AarisLandscapeWindClock.x : frac(_Time.y * 0.21);
+                            _AarisLandscapeWindClock.x : frac(_Time.y * 0.30);
                         float swayFade = AarisWindDistanceFade(distanceSq, fullSwayDistanceSq, endSwayDistanceSq);
                         #if defined(_WINDQUALITY_FAST) && !defined(EFFECT_BILLBOARD)
                             if (geometryType > GEOM_TYPE_FROND)
                             {
                                 float3 anchor = float3(input.texcoord1.zw, input.texcoord2.w);
                                 float leafCycle = _AarisLandscapeWindClock.w > 0.0 ?
-                                    _AarisLandscapeWindClock.y : frac(_Time.y * 0.72);
+                                    _AarisLandscapeWindClock.y : frac(_Time.y * 1.04);
                                 AarisFastLeafWind(input, windyPosition, anchor, rotatedWindVector, leafTwo,
-                                    distanceSq, (0.10 + 0.90 * gust) * min(windStrength, 1.0),
+                                    distanceSq, (0.36 + 0.64 * gust) * min(windStrength, 1.0),
                                     leafCycle, fieldPhase);
                             }
                         #endif

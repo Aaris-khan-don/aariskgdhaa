@@ -111,7 +111,20 @@ internal static class LeafSourceIndexTests
 
             var roots = new Vector3[4096];
             for (int i = 0; i < roots.Length; i++) roots[i] = new Vector3((i % 64) * 0.24f, 0f, (i / 64) * 0.24f);
-            index = AarisLeafSourceIndex.Read(new TextAsset(Fixture(roots)));
+            byte[] dense = Fixture(roots);
+            var reader = new AarisLeafSourceIndex.Reader(dense);
+            int slices = 1;
+            while (!reader.Step())
+            {
+                Require(reader.Result == null && ++slices <= 16, "partial index exposed or stalled");
+            }
+            Require(slices == 16 && reader.Result.Count == roots.Length, "dense cell must span 16 frames");
+            byte[] corrupt = (byte[])dense.Clone();
+            corrupt[corrupt.Length - 1] = 1;
+            reader = new AarisLeafSourceIndex.Reader(corrupt);
+            while (!reader.Step()) Require(reader.Result == null, "corrupt index exposed early");
+            Require(reader.Result == null, "late corruption ignored");
+            index = AarisLeafSourceIndex.Read(new TextAsset(dense));
             Require(index != null, "dense cell accepted");
             var repeat = new AarisLeafSourceIndex.Source[64];
             Vector3 center = new Vector3(8f, 1f, 8f);

@@ -71,8 +71,12 @@ def fixture_source():
     for signature in (
         'private Vector3 IntegratePlanarStep(Vector3 desiredVelocity, bool airborneIntent, float dt)',
         'private Vector3 AdvanceVelocity(Vector3 target, float response, float dt)',
+        'internal static Vector3 IntegrateVelocity(ref Vector3 horizontalVelocity,\n            Vector3 target, float response, float dt)',
     ):
         motor.append(signature + '\n{' + braced(player, signature) + '\n}')
+    drop = (SRC / 'AarisOfflineDrop.cs').read_text()
+    sink = 'internal static float IntegrateSink(ref float speed, float target, float rate, float dt)'
+    motor.append(sink + '\n{' + braced(drop, sink) + '\n}')
     template = (ROOT / 'Tools/Validation/RuntimeNativeWorkTests.cs').read_text()
     for marker, text in {
         '/* GRID_BODY */': braced(refresh, 'foreach (int i in entries)'),
