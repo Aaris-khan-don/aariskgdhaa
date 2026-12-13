@@ -66,6 +66,13 @@ def fixture_source():
         (presentation, 'private void SampleRivalGait()'),
     ):
         gait.append(signature + '\n{' + braced(source, signature) + '\n}')
+    player = (SRC / 'AarisThirdPersonPlayer.cs').read_text()
+    motor = []
+    for signature in (
+        'private Vector3 IntegratePlanarStep(Vector3 desiredVelocity, bool airborneIntent, float dt)',
+        'private Vector3 AdvanceVelocity(Vector3 target, float response, float dt)',
+    ):
+        motor.append(signature + '\n{' + braced(player, signature) + '\n}')
     template = (ROOT / 'Tools/Validation/RuntimeNativeWorkTests.cs').read_text()
     for marker, text in {
         '/* GRID_BODY */': braced(refresh, 'foreach (int i in entries)'),
@@ -75,6 +82,7 @@ def fixture_source():
         '/* CONTROLLED_ARCHITECTURAL_COVER */': cover,
         '/* HUNT_METHODS */': '\n'.join(hunt),
         '/* GAIT_METHODS */': '\n'.join(gait),
+        '/* PLAYER_STEP_METHODS */': '\n'.join(motor),
     }.items():
         assert template.count(marker) == 1, marker
         template = template.replace(marker, text)

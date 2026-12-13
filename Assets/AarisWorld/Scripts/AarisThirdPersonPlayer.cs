@@ -33,11 +33,16 @@ namespace Aaris.MapReview
         [SerializeField] private float seaLevel = -38.07552f;
         [SerializeField] private AarisNearbyColliders nearbyColliders;
         private CharacterController controller;
-        private Terrain[] terrains;
+        private struct TerrainTile
+        {
+            public Terrain terrain;
+            public Vector3 origin, size;
+        }
+        private TerrainTile[] terrainTiles;
         // Layer 8 is reserved for the saved review player in TagManager and its prefab.
         private const int PlayerVisualLayer = 1 << 8;
         private const int WorldMask = Physics.DefaultRaycastLayers & ~PlayerVisualLayer;
-        private Vector3 spawn, cameraVelocity;
+        private Vector3 spawn, cameraVelocity, cameraTravel;
         private Quaternion spawnRotation;
         private Quaternion leftArmRest, rightArmRest, leftLegRest, rightLegRest;
         private float yaw, pitch = 12f, verticalVelocity, gait, lastGrounded = -10f, jumpUntil = -10f;
@@ -300,7 +305,21 @@ namespace Aaris.MapReview
             battle = GetComponent<AarisBattleActions>();
             weaponInventory = GetComponent<AarisWeaponInventory>();
             savedGroundStepOffset = controller.stepOffset;
-            terrains = Terrain.activeTerrains;
+            // The saved island has fixed tile bounds. Keep the native height
+            // sample live, but avoid reading every tile's Transform and data
+            // on every step and every alternative prone slide.
+            Terrain[] terrains = Terrain.activeTerrains;
+            terrainTiles = new TerrainTile[terrains.Length];
+            for (int i = 0; i < terrains.Length; i++)
+            {
+                Terrain tile = terrains[i];
+                TerrainData data = tile != null ? tile.terrainData : null;
+                if (data == null) continue;
+                terrainTiles[i] = new TerrainTile
+                {
+                    terrain = tile, origin = tile.transform.position, size = data.size
+                };
+            }
             if (followCamera == null) followCamera = Camera.main;
             if (followCamera == null) { enabled = false; Debug.LogError("Saved player camera is missing."); return; }
             normalCameraFov = followCamera.fieldOfView;
@@ -676,54 +695,27 @@ namespace Aaris.MapReview
                 speed *= Mathf.Lerp(1f, 0.78f, Mathf.Clamp01(-intent.y));
 
             Vector3 desiredVelocity = wish * speed;
-            float response = desiredVelocity.sqrMagnitude < 0.001f
-                ? horizontalBraking : horizontalAcceleration;
-            // A grounded 180-degree direction change is a braking pivot,
-            // not a full-speed run through the opposite gait. Decelerate
-            // before accelerating back; preserve existing air steering.
-            if (!airborneIntent && desiredVelocity.sqrMagnitude > 0.001f &&
-                Vector3.Dot(horizontalVelocity, desiredVelocity) < -0.05f)
-                response = Mathf.Max(response, horizontalBraking);
-            // Takeoff already uses airborne intent even when the previous
-            // CharacterController.Move was grounded. Preserve launch momentum
-            // from the very first jump frame, including low-FPS touch release.
-            if (airborneIntent)
-            {
-                // Ground braking is intentionally strong for precise mobile
-                // controls, but applying it in mid-air erases a sprint-jump's
-                // momentum as soon as the joystick is released. Air steering
-                // remains responsive without allowing a mid-air instant stop.
-                float airResponseScale = desiredVelocity.sqrMagnitude < 0.001f
-                    ? Mathf.Min(airborneSteering, 0.18f)
-                    : Mathf.Min(airborneSteering, 0.45f);
-                response *= airResponseScale;
-            }
-            horizontalVelocity = Vector3.MoveTowards(horizontalVelocity,
-                desiredVelocity, response * dt);
+            Vector3 stepVelocity = IntegratePlanarStep(desiredVelocity, airborneIntent, dt);
             // On a stance change, do not let sprint inertia carry a prone or
             // crouched capsule faster than its authored movement ceiling.
             if (battle != null && battle.MovementStance != AarisBattleActions.PlayerStance.Standing)
+            {
                 horizontalVelocity = Vector3.ClampMagnitude(horizontalVelocity, speed);
+                stepVelocity = Vector3.ClampMagnitude(stepVelocity, speed);
+            }
             // Reuse an actual native side contact, with no speculative cast or
             // second Move. Remove only intent into a tall wall; the remaining
             // tangent keeps open corners responsive. Low stair risers never
             // enter this path and keep the normal stepOffset behavior.
-            if (wasGrounded && !launchJump && wallContact.TryNormal(horizontalVelocity, out Vector3 wallNormal))
-                horizontalVelocity = Vector3.ProjectOnPlane(horizontalVelocity, wallNormal);
-            Vector3 candidate = transform.position + horizontalVelocity * dt;
-            // Original 2km map bounds and shoreline/bridge checks survive.
-            // No horizontal displacement: let CharacterController handle vertical
-            // grounding without repeating terrain samples and shoreline/prone
-            // obstacle raycasts. Full checks still run whenever the player moves.
-            if (horizontalVelocity.sqrMagnitude > 0.000001f)
+            if (wasGrounded && !launchJump && wallContact.TryNormal(stepVelocity, out Vector3 wallNormal))
             {
-                if (Mathf.Abs(candidate.x) > 975f || Mathf.Abs(candidate.z) > 975f ||
-                    !SafeFooting(candidate))
-                    horizontalVelocity = Vector3.zero; // shoreline / map boundary
-                else if (battle != null &&
-                         !battle.CanAdvanceProne(candidate, horizontalVelocity))
-                    horizontalVelocity = ProneWallSlide(horizontalVelocity, dt);
+                stepVelocity = Vector3.ProjectOnPlane(stepVelocity, wallNormal);
+                if (Vector3.Dot(horizontalVelocity, wallNormal) < 0f)
+                    horizontalVelocity = Vector3.ProjectOnPlane(horizontalVelocity, wallNormal);
             }
+            Vector3 moveStart = transform.position;
+            Vector3 allowed = CheckFooting(moveStart, stepVelocity, dt);
+            if (!allowed.Equals(stepVelocity)) horizontalVelocity = allowed;
 
             // Resolve the intended facing now, but do not apply it until
             // CharacterController.Move has settled the actual position.
@@ -779,7 +771,9 @@ namespace Aaris.MapReview
             // unlike end-velocity Euler which lost ~1/3 jump height at 10 FPS.
             float verticalStepSpeed = (previousVerticalVelocity + verticalVelocity) * 0.5f;
             CollisionFlags flags = controller.Move(
-                (horizontalVelocity + Vector3.up * verticalStepSpeed) * dt);
+                (allowed + Vector3.up * verticalStepSpeed) * dt);
+            cameraTravel = transform.position - moveStart;
+            cameraTravel.y = 0f;
             if ((flags & CollisionFlags.Above) != 0 && verticalVelocity > 0f)
                 verticalVelocity = 0f;
             if ((flags & CollisionFlags.Below) != 0)
@@ -843,6 +837,83 @@ namespace Aaris.MapReview
                         : Mathf.Lerp(currentFov, targetFov,
                             1f - Mathf.Exp(-(weaponAimFov > 0f ? 14f : 10f) * dt));
             }
+        }
+
+        private Vector3 IntegratePlanarStep(Vector3 desiredVelocity, bool airborneIntent, float dt)
+        {
+            float response = desiredVelocity.sqrMagnitude < 0.001f
+                ? horizontalBraking : horizontalAcceleration;
+            float brakingSeconds = 0f;
+            // A grounded 180-degree direction change is a braking pivot,
+            // not a full-speed run through the opposite gait. Decelerate
+            // before accelerating back; preserve existing air steering.
+            if (!airborneIntent && desiredVelocity.sqrMagnitude > 0.001f &&
+                Vector3.Dot(horizontalVelocity, desiredVelocity) < -0.05f)
+            {
+                response = Mathf.Max(response, horizontalBraking);
+                // Split the step where motion stops opposing the new input.
+                // A long reversal frame must not use braking strength to
+                // accelerate in the new direction for the rest of the frame.
+                Vector3 change = desiredVelocity - horizontalVelocity;
+                float fraction = -Vector3.Dot(horizontalVelocity, desiredVelocity) /
+                    Vector3.Dot(change, desiredVelocity);
+                brakingSeconds = change.magnitude * fraction / response;
+            }
+            // Takeoff already uses airborne intent even when the previous
+            // CharacterController.Move was grounded. Preserve launch momentum
+            // from the very first jump frame, including low-FPS touch release.
+            if (airborneIntent)
+            {
+                // Ground braking is intentionally strong for precise mobile
+                // controls, but applying it in mid-air erases a sprint-jump's
+                // momentum as soon as the joystick is released. Air steering
+                // remains responsive without allowing a mid-air instant stop.
+                float airResponseScale = desiredVelocity.sqrMagnitude < 0.001f
+                    ? Mathf.Min(airborneSteering, 0.18f)
+                    : Mathf.Min(airborneSteering, 0.45f);
+                response *= airResponseScale;
+            }
+            if (brakingSeconds > 0f && brakingSeconds < dt)
+            {
+                Vector3 braking = AdvanceVelocity(desiredVelocity, response, brakingSeconds);
+                Vector3 accelerating = AdvanceVelocity(desiredVelocity, horizontalAcceleration, dt - brakingSeconds);
+                return Vector3.Lerp(accelerating, braking, brakingSeconds / dt);
+            }
+            return AdvanceVelocity(desiredVelocity, response, dt);
+        }
+
+        // Store the end velocity for the next frame. Move the capsule at the
+        // mean velocity, integrating only the ramp up to the target and then
+        // cruising (or resting) for the remaining fraction of the step.
+        private Vector3 AdvanceVelocity(Vector3 target, float response, float dt)
+        {
+            Vector3 start = horizontalVelocity;
+            float changeSquared = (target - start).sqrMagnitude;
+            if (changeSquared == 0f) return start;
+            float maxChange = response * dt;
+            if (changeSquared < maxChange * maxChange)
+            {
+                horizontalVelocity = target;
+                float rampFraction = Mathf.Sqrt(changeSquared) / maxChange;
+                return target + (start - target) * (.5f * rampFraction);
+            }
+            horizontalVelocity = Vector3.MoveTowards(start, target, maxChange);
+            return (start + horizontalVelocity) * .5f;
+        }
+
+        // Test the exact displacement sent to Move, including the last
+        // fraction of a braking step when the terminal velocity is zero.
+        private Vector3 CheckFooting(Vector3 start, Vector3 horizontalVelocity, float dt)
+        {
+            if (horizontalVelocity.sqrMagnitude > 0.000001f)
+            {
+                Vector3 candidate = start + horizontalVelocity * dt;
+                if (Mathf.Abs(candidate.x) > 975f || Mathf.Abs(candidate.z) > 975f ||
+                    !SafeFooting(candidate)) return Vector3.zero;
+                if (battle != null && !battle.CanAdvanceProne(candidate, horizontalVelocity))
+                    return ProneWallSlide(horizontalVelocity, dt);
+            }
+            return horizontalVelocity;
         }
 
         private void AnimateWalk(float dt)
@@ -926,11 +997,13 @@ namespace Aaris.MapReview
         private float GroundHeight(Vector3 position)
         {
             float ground = seaLevel - 10f;
-            foreach (Terrain t in terrains)
+            foreach (TerrainTile tile in terrainTiles)
             {
-                if (t == null || t.terrainData == null) continue;
-                Vector3 origin = t.transform.position, size = t.terrainData.size;
-                if (position.x >= origin.x && position.x <= origin.x + size.x && position.z >= origin.z && position.z <= origin.z + size.z)
+                Vector3 origin = tile.origin, size = tile.size;
+                if (position.x < origin.x || position.x > origin.x + size.x ||
+                    position.z < origin.z || position.z > origin.z + size.z) continue;
+                Terrain t = tile.terrain;
+                if (t != null && t.terrainData != null)
                     // Terrain.SampleHeight returns the sampled height relative to
                     // the tile's transform. All native tiles start at Y=-120;
                     // use absolute world Y for ocean and safe-footing tests.
@@ -1014,6 +1087,7 @@ namespace Aaris.MapReview
             // Update is disabled and reactivate after control returns.
             ClearInput();
             RestorePlayerCameraVisibility();
+            cameraTravel = Vector3.zero;
             weaponCameraBlend = 0f;
             wallContact = default;
             aerialCameraHandoffUntil = -10f;
@@ -1021,6 +1095,8 @@ namespace Aaris.MapReview
 
         private void PlaceCamera(bool instant)
         {
+            Vector3 travel = cameraTravel;
+            cameraTravel = Vector3.zero;
             if (followCamera == null) return;
             float recoilDt = Mathf.Clamp(Time.deltaTime, 0f, 0.15f);
             // SmoothDamp with zero delta can poison its velocity with NaN.
@@ -1124,8 +1200,11 @@ namespace Aaris.MapReview
             // bypass smoothing and snap to their verified location.
             bool landingHandoff = !instant && Time.unscaledTime < aerialCameraHandoffUntil &&
                 weaponAimFov <= 0f && (battle == null || !battle.FireHeld);
+            // Follow only the planar distance actually resolved by Move.
+            // This keeps the shoulder steady when frame times alternate
+            // while the spring still blends turns, stairs, ADS and landing.
             Vector3 next = instant ? wanted : Vector3.SmoothDamp(
-                followCamera.transform.position, wanted, ref cameraVelocity,
+                followCamera.transform.position + travel, wanted, ref cameraVelocity,
                 landingHandoff ? .14f : 0.07f, Mathf.Infinity, recoilDt);
             // Sweep the position this frame will actually render. A clear
             // orbit target can still leave the smoothed camera behind a wall

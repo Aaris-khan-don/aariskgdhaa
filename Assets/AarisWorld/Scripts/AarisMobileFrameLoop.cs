@@ -52,11 +52,15 @@ namespace Aaris.MapReview
             for (int i = 0; i < count; i++)
             {
                 Touch touch = Input.GetTouch(i);
-                if (touch.position.x < lookSide) continue;
-                if (touch.phase == TouchPhase.Began)
+                // Reserve the input frame before optional scene/model work
+                // on both thumbs. Holding or dragging the stick must leave
+                // subsequent frames available for nearby tile preparation.
+                bool left = touch.position.x < lookSide;
+                if (touch.phase == TouchPhase.Began || (left &&
+                    (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)))
                     AarisMobileStreamingFrameGate.ProtectInteraction(
                         AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
-                if (touch.phase == TouchPhase.Moved && touch.deltaPosition.sqrMagnitude >= threshold)
+                if (!left && touch.phase == TouchPhase.Moved && touch.deltaPosition.sqrMagnitude >= threshold)
                     AarisMobileStreamingFrameGate.ProtectInteraction(
                         AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
             }

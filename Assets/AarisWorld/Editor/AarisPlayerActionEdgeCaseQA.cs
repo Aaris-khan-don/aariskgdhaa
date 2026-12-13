@@ -243,8 +243,13 @@ namespace Aaris.MapReview.Editor
         private static bool playSetup;
         private static readonly string[] MotionCases = {
             "walk", "sprint-unarmed", "sprint-armed", "crouch", "prone", "ads",
-            "sprint-jump-held-release", "sprint-jump-tap-release", "blocked-crouch-jump"
+            "sprint-jump-held-release", "sprint-jump-tap-release", "blocked-crouch-jump",
+            "strafe-15", "strafe-60", "strafe-alternating"
         };
+        private static bool pacingActive;
+        private static float previousCaptureStep, requestedStep, strafeOrigin, maxCameraError;
+        private static Vector3 shoulderAtRest;
+        private static int strafeLeg;
         private static bool playMotion, motionSawAir;
         private static int motionCase, motionPhase, motionFrames, motionCappedFrames;
         private static float motionElapsed, motionRawElapsed, motionDistance, motionPeakSpeed;
@@ -286,6 +291,7 @@ namespace Aaris.MapReview.Editor
             playLastEditorFrame = -1;
             playCase = playPhase = 0;
             playMotion = false;
+            pacingActive = false;
             motionCase = motionPhase = 0;
             motionHeldHeight = 0f;
             motionCeiling = null;
@@ -592,6 +598,20 @@ namespace Aaris.MapReview.Editor
             {
                 Require(motionElapsed < 2f, "MOTION_RESET_DID_NOT_SETTLE " + name);
                 if (motionFrames < 3 || !playCapsule.isGrounded || playBattle.IsStanceTransitioning) return;
+                if (name.StartsWith("strafe-", StringComparison.Ordinal))
+                {
+                    previousCaptureStep = Time.captureDeltaTime;
+                    pacingActive = true;
+                    strafeOrigin = position.x;
+                    shoulderAtRest = playMotor.AimCamera.transform.position - position;
+                    maxCameraError = 0f;
+                    strafeLeg = 0;
+                    motionPhase = 6;
+                    ResetMotionSample();
+                    playMotor.SetEditorLocomotionQAInput(Vector2.right);
+                    SetStrafeStep(name);
+                    return;
+                }
                 if (name.StartsWith("sprint-", StringComparison.Ordinal) || name == "ads" ||
                     name == "crouch" || name == "prone")
                     playMotor.ToggleAutoSprint();
@@ -666,8 +686,7 @@ namespace Aaris.MapReview.Editor
                 Require(playCapsule.isGrounded, "RELEASE_LEFT_GROUND " + name);
                 Require(speed <= motionExpectedSpeed + .25f, "RELEASE_ACCELERATED " + name);
                 if (motionElapsed < .8f || motionFrames < 4) return;
-                // Continuous v^2/2a is a conservative stopping-distance budget;
-                // the motor brakes before its discrete Move and should stop sooner.
+                // Allow for contact resolution around the continuous stopping distance.
                 float budget = motionExpectedSpeed * motionExpectedSpeed / (2f * 19f) + .15f;
                 Require(travel < .005f && motionDistance <= budget,
                     "RELEASE_KEPT_SLIDING " + name + " drift=" + motionDistance);
@@ -704,6 +723,11 @@ namespace Aaris.MapReview.Editor
                 return;
             }
 
+            if (motionPhase == 6)
+            {
+                SampleStrafe(name, position, rawDt);
+                return;
+            }
             Require(motionPhase == 5, "UNKNOWN_MOTION_PHASE");
             Require(playBattle.Stance == AarisBattleActions.PlayerStance.Crouching &&
                 playCapsule.isGrounded && Mathf.Abs(position.y - motionStartY) < .05f &&
@@ -712,6 +736,59 @@ namespace Aaris.MapReview.Editor
             PlayNote("PASS motion-blocked-crouch-jump " + MotionTiming());
             playMotor.SetJumpHeld(false);
             NextMotionCase();
+        }
+
+        // Drive the real motor and camera with identical one-second inputs.
+        // A 15 Hz step and a 60 Hz step together divide one second exactly.
+        private static void SetStrafeStep(string name)
+        {
+            bool slow = name == "strafe-15" ||
+                (name == "strafe-alternating" && motionFrames % 2 == 0);
+            requestedStep = slow ? 1f / 15f : 1f / 60f;
+            Time.captureDeltaTime = requestedStep;
+        }
+
+        private static void SampleStrafe(string name, Vector3 position, float rawDt)
+        {
+            Require(playCapsule.isGrounded && Mathf.Abs(rawDt - requestedStep) < .0001f,
+                "STRAFE_SUPPORT_OR_CLOCK " + name);
+            Vector3 error = playMotor.AimCamera.transform.position - position - shoulderAtRest;
+            error.y = 0f;
+            maxCameraError = Mathf.Max(maxCameraError, error.magnitude);
+            if (motionElapsed >= .9999f)
+            {
+                float speed = playMotor.JogSpeedMetresPerSecond;
+                float brakeTime = speed / playMotor.HorizontalBrakingMetresPerSecondSquared;
+                float rampTime = speed / playMotor.HorizontalAccelerationMetresPerSecondSquared;
+                float expected = strafeLeg == 0 ? speed * (1f - .5f * rampTime) :
+                    strafeLeg == 1 ? speed * (1.5f * brakeTime + .5f * rampTime - 1f) :
+                    -.5f * speed * brakeTime;
+                float actual = position.x - strafeOrigin;
+                PlayNote(name + " leg=" + strafeLeg + " travel-m=" + actual.ToString("F4") +
+                    " expected-m=" + expected.ToString("F4") + " shoulder-error-m=" +
+                    maxCameraError.ToString("F4") + " " + MotionTiming());
+                Require(Mathf.Abs(motionElapsed - 1f) < .0002f &&
+                    Mathf.Abs(actual - expected) < .006f && maxCameraError < .006f,
+                    "STRAFE_TRAVEL_OR_CAMERA_DRIFT " + name + " leg=" + strafeLeg);
+                if (++strafeLeg == 3)
+                {
+                    RestoreStrafeClock();
+                    PlayNote("PASS " + name);
+                    NextMotionCase();
+                    return;
+                }
+                strafeOrigin = position.x;
+                playMotor.SetEditorLocomotionQAInput(strafeLeg == 1 ? Vector2.left : Vector2.zero);
+                ResetMotionSample();
+            }
+            SetStrafeStep(name);
+        }
+
+        private static void RestoreStrafeClock()
+        {
+            if (!pacingActive) return;
+            Time.captureDeltaTime = previousCaptureStep;
+            pacingActive = false;
         }
 
         private static string MotionTiming() => "frames=" + motionFrames +
@@ -913,6 +990,7 @@ namespace Aaris.MapReview.Editor
         private static void FinishPlay(bool passed, string reason)
         {
             if (SessionState.GetString(PlayKey, "") == "stopping") return;
+            RestoreStrafeClock();
             bool errors = SessionState.GetInt(PlayKey + ".errors", 0) != 0;
             passed &= !errors;
             AarisPlayerActionEdgeProbe.FrameUpdate = null;
