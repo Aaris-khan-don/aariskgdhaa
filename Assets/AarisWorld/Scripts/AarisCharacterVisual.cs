@@ -574,11 +574,15 @@ namespace Aaris.MapReview
 
         internal static Bounds PlayerPoseBounds(CharacterController motor)
         {
-            // Include the prone footprint, reaching arms and coat tails.
-            // A small vertical margin covers motion around the fitted stance.
+            // The fitted height is an idle measurement. Walking raised head
+            // vertices 44 mm above it in the native pose sweep. Allow for
+            // stride and foot planting on slopes without changing the rig,
+            // capsule or the horizontal prone and coat footprint.
+            const float headMargin = .10f, footMargin = .06f;
             float sole = motor != null ? motor.skinWidth : .035f;
-            return new Bounds(Vector3.up * (TargetHeightMetres * .5f - sole),
-                new Vector3(2.9f, TargetHeightMetres + .04f, 2.9f));
+            float height = TargetHeightMetres + headMargin + footMargin;
+            return new Bounds(Vector3.up * (height * .5f - footMargin - sole),
+                new Vector3(2.9f, height, 2.9f));
         }
 
         internal static Bounds TransformPoseBounds(Bounds source, Matrix4x4 transform)
