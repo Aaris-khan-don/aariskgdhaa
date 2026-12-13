@@ -53,6 +53,17 @@ def read_obj(path):
 
 
 class OfflineCombatAssetChecks(unittest.TestCase):
+    def test_canopy_inflation_keeps_the_harness_pivot_and_vertical_clearance(self):
+        drop = (SCRIPTS / "AarisOfflineDrop.cs").read_text("utf-8")
+        visuals = (SCRIPTS / "AarisOfflineDropVisuals.cs").read_text("utf-8")
+        scale = drop.split("private void SetCanopyOpeningScale(float scale)", 1)[1].split(
+            "private void Land()", 1)[0]
+        self.assertIn("root.transform.localPosition = Vector3.up * harnessHeight;", visuals)
+        self.assertIn("rig.localPosition = Vector3.down * harnessHeight;", visuals)
+        self.assertNotIn("localPosition =", scale)
+        self.assertIn("Mathf.Clamp(scale, InitialCanopyScale, 1f)", scale)
+        self.assertIn("canopy.transform.localScale = new Vector3(s, 1f, s);", scale)
+
     def test_parachute_touch_does_not_stick_after_android_input_loss(self):
         # The real-player steering stick must recover if Android loses
         # PointerUp, including without an app background/focus transition.

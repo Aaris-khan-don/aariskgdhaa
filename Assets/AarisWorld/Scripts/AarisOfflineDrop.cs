@@ -904,14 +904,12 @@ namespace Aaris.MapReview
         private void SetCanopyOpeningScale(float scale)
         {
             if (canopy == null) return;
-            // The suspension rig has a 4.35m canopy centre and a 1.55m
-            // base offset at full size. Scale the art while maintaining the
-            // wing ABOVE the head throughout its half-second deployment.
-            // Otherwise a just-opened 30%-scale canopy visually intersects
-            // the character, who appears to stand on the wing.
+            // CreateElongatedCanopy pivots at the harness. Inflate across
+            // the span and chord while preserving the vertical line length.
+            // Lifting the pivot to compensate for uniform scaling detached
+            // the cords by up to 1.96 m at the start of deployment.
             float s = Mathf.Clamp(scale, InitialCanopyScale, 1f);
-            canopy.transform.localScale = Vector3.one * s;
-            canopy.transform.localPosition = Vector3.up * (4.35f - 2.8f * s);
+            canopy.transform.localScale = new Vector3(s, 1f, s);
         }
 
         private void Land()

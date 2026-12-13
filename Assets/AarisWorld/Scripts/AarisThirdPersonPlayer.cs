@@ -90,7 +90,9 @@ namespace Aaris.MapReview
         private bool playerVisualsHiddenForCamera;
         private float weaponAimFov = -1f;
         private float weaponCameraBlend;
-        private const float HipShoulderOffset = 0.30f;
+        // At 30 cm the raised hand covers a centred rival around 25 m.
+        // Leave the reticle clear while retaining the same wall sweep.
+        private const float HipShoulderOffset = 0.55f;
         private const float AdsShoulderOffset = 0.60f;
         private const float AdsFollowDistance = 2.2f;
         private const float CameraAimReferenceDistance = 40f;
