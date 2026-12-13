@@ -606,6 +606,14 @@ namespace Aaris.MapReview
 #endif
             yield return PrewarmRivalCombatQueries();
             yield return PrewarmRivalHeldWeapons();
+            // The first distant contact otherwise pays for both the shared
+            // mesh/material and its own renderer during a camera turn.
+            yield return null;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                yield return null;
+#endif
+            AarisOfflineRival.PrewarmDistantVisual();
             rivalVisualPrewarmComplete = true;
         }
 
@@ -4272,6 +4280,11 @@ namespace Aaris.MapReview
             return material;
         }
 
+        internal static void PrewarmDistantVisual()
+        {
+            if (DistantRivalMaterial() != null) DistantRivalMesh();
+        }
+
         private void BuildDistantVisual()
         {
             if (farVisualRoot != null) return;
@@ -4355,8 +4368,15 @@ namespace Aaris.MapReview
             if (!IsAlive) return;
             // Avoid 100 square roots each rendered frame on mobile. All
             // thresholds below are distances squared; the 90m policy is unchanged.
-            float playerDistanceSqr =
-                (playerPosition - transform.position).sqrMagnitude;
+            Vector3 probePosition = transform.position;
+            float playerDistanceSqr = (playerPosition - probePosition).sqrMagnitude;
+            // A scheduled visibility probe can find the very same hidden
+            // body. Only skip redundant native teardown after confirming
+            // distance and visibility. Simulation and moving actors still
+            // follow the full path, including every representation change.
+            bool hiddenProbe = centrallyDormant && now < nextFarSimulation &&
+                virtualBody && !lastCameraRelevant && !virtualMotionActive && !groundWindowVaultActive;
+            bool wasOutOfRange = dormantOutOfVisualRange;
             dormantOutOfVisualRange =
                 playerDistanceSqr >= FarVisualDistance * FarVisualDistance;
             if (dormantOutOfVisualRange)
@@ -4368,6 +4388,7 @@ namespace Aaris.MapReview
                 nextDormantProximityProbe = now +
                     (playerDistanceSqr >= 650f * 650f
                         ? FarSimulationInterval : 0.16f);
+                if (hiddenProbe && wasOutOfRange) return;
             }
             bool wasCameraRelevant = lastCameraRelevant;
             bool cameraRelevant = wasCameraRelevant;
@@ -4376,7 +4397,14 @@ namespace Aaris.MapReview
                 if (now >= nextCameraProbe)
                 {
                     nextCameraProbe = now + 0.12f;
-                    cameraRelevant = owner.IsDistantRivalOnScreen(transform.position);
+                    cameraRelevant = owner.IsDistantRivalOnScreen(probePosition);
+                    if (hiddenProbe && dormantOffscreenVirtual && !cameraRelevant &&
+                        playerDistanceSqr >= FarSimulationDistance * FarSimulationDistance &&
+                        wasWithinDetailedDistance == (playerDistanceSqr < DetailedDistance * DetailedDistance))
+                    {
+                        nextDormantProximityProbe = nextCameraProbe;
+                        return;
+                    }
                     // Entering OR leaving the viewport changes expensive visual/receiver
                     // admission immediately rather than waiting for a second 0.55s tick.
                     if (cameraRelevant != lastCameraRelevant) nextVisualCheck = now;
@@ -4576,6 +4604,9 @@ namespace Aaris.MapReview
                             AarisMobileStreamingFrameGate.Work.RivalRig,
                             playerDistanceSqr < 55f * 55f || now >= rigAdmissionDeadline);
                         if (permitted) rigAdmissionDeadline = -1f;
+                        // A visible proxy must not postpone a close model's
+                        // retry for a full 550 ms after one busy frame.
+                        else nextVisualCheck = now + 0.12f;
 #endif
                         if (permitted)
                         {
