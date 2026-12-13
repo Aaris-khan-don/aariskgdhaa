@@ -815,6 +815,7 @@ namespace Aaris.MapReview
             initial += new Vector3((Next(ref seed) - 0.5f) * 0.16f, -0.03f,
                 (Next(ref seed) - 0.5f) * 0.16f);
             slot.flight = AarisLeafMotion.Create(origin, initial, terminal, source.normal, source.uvRect, seed,
+                size: slot.cause == Cause.Wind ? .18f : .14f,
                 releaseDirection: wind != null && wind.IsBlowing ? wind.Direction : initial);
             if (!AarisLeafMotion.Valid(in slot.flight) || !Ground(origin, out float ground, out _, out _) ||
                 origin.y <= ground + 0.35f) return false;

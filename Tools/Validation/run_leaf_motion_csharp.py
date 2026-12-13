@@ -132,6 +132,20 @@ def shader_math(directory):
     assert '"LightMode"="UniversalForwardOnly"' in shader
     assert 'float4(2.0, 2.0, 0.0, 1.0)' in source
     assert '_Time.' not in source and '_WindEnergy' not in source
+    # One atlas read for both cutouts. A 64px tile at the coarsest
+    # permitted mip must still span at least eight texels.
+    sample = source.split('half4 AarisLeafTexture(', 1)[1].split('return texel;', 1)[0]
+    assert sample.count('SAMPLE_TEXTURE2D') == 1
+    assert 'SAMPLE_TEXTURE2D_LOD(_BaseMap, sampler_BaseMap, input.uv, mip)' in sample
+    assert 'fwidth(input.uv) * 512.0' in sample and 'clip(texel.a - cutoff)' in sample
+    cap = float(re.search(r'float mip = min\(([\d.]+), log2', sample)[1])
+    assert 64 / (2 ** math.ceil(cap)) >= 8
+    curve = re.search(r'_Cutoff \* lerp\(([\d.]+)h, ([\d.]+)h, saturate\(\(span - 1.0\) \* ([\d.]+)\)', sample)
+    near, far, rate = map(float, curve.groups())
+    # The sparse needle cards average around 6/255 alpha. Preserve
+    # transparent gaps while retaining these filtered fragments at distance.
+    assert 0 < 0.20 * far < 6 / 255 < 0.20 * near < 0.20
+    assert 0 < rate <= 1 and (8 - 1) * rate >= 1
     print('AARIS_LEAF_SHARED_PASS_CONTRACT_PASS', flush=True)
     return executable
 
