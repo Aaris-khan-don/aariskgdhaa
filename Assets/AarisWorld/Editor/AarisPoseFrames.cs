@@ -295,6 +295,8 @@ if(!ok)Finish("MOTION_STAGE_REJECTED_"+MotionNames[n]);
 // Read-only diagnostic: compare the real capsule foot, local terrain and
 // animated mesh bounds; the preview camera alone cannot prove floating.
 static void LogPhysicalHeight(AarisThirdPersonPlayer p,AarisBattleActions b){
+AarisSkinBoundsQA.MeasureAndRequire(p.gameObject,"player-"+b.Stance+
+ "-stage-"+SessionState.GetInt("pose.step",-1)+"-sample-"+SessionState.GetInt("pose.count",0));
 var capsule=p.GetComponent<CharacterController>();
 Vector3 foot=p.transform.TransformPoint(capsule.center+Vector3.down*(capsule.height*0.5f));
 float terrainY=float.NaN;bool terrainFound=false;

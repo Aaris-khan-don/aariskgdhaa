@@ -11,17 +11,16 @@ class EmbeddedWheelLookupSourceTests(unittest.TestCase):
     def test_cached_exact_axle_data_and_no_per_car_labels(self):
         body = SOURCE.split('public bool AttachEmbeddedWheelModels(', 1)[1].split(
             'private static bool AreAuthoredWheelAxlesPlausible(', 1)[0]
-        for token in ('private static readonly string[] EmbeddedWheelTokens',
-                      'private readonly List<Transform> embeddedWheelTransforms',
-                      'private readonly List<Collider> embeddedWheelColliders',
+        for token in ('private readonly List<Collider> embeddedWheelColliders',
                       'private readonly Transform[] embeddedWheelFound',
                       'private readonly Bounds[] embeddedWheelBounds'):
             self.assertIn(token, SOURCE)
-        for token in ('string[] tokens = EmbeddedWheelTokens;',
-                      'Transform[] found = embeddedWheelFound;',
+        for token in ('Transform[] found = embeddedWheelFound;',
                       'Bounds[] bounds = embeddedWheelBounds;',
-                      'bodyRoot.GetComponentsInChildren<Transform>(true, embeddedWheelTransforms);',
-                      'label.IndexOf(tokens[w], StringComparison.OrdinalIgnoreCase) >= 0',
+                      'AarisVehicleWorld.ResolveEmbeddedWheels(bodyRoot)',
+                      '!resolved.IsFor(bodyRoot)',
+                      'found[i] = resolved[i];',
+                      '!found[i].IsChildOf(bodyRoot)',
                       'wheelVisual.GetComponentsInChildren<Collider>(',
                       'true, embeddedWheelColliders);',
                       'Array.Clear(found, 0, found.Length);',
@@ -33,7 +32,8 @@ class EmbeddedWheelLookupSourceTests(unittest.TestCase):
         self.assertNotIn('GetComponentsInChildren<Collider>(true)', body)
         self.assertNotIn('ToLowerInvariant()', body)
         self.assertGreaterEqual(body.count('embeddedWheelColliders.Clear();'),2)
-        self.assertEqual(body.count('embeddedWheelTransforms.Clear();'),2)
+        self.assertNotIn('GetComponentsInChildren<Transform>', body)
+        self.assertNotIn('embeddedWheelTransforms', SOURCE)
         self.assertEqual(body.count('Array.Clear(found, 0, found.Length);'),2)
 
     def test_original_visual_and_contact_validation_still_authoritative(self):

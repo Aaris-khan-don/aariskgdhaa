@@ -35,7 +35,11 @@ namespace Aaris.MapReview
             "AarisCharacters/Primary/ALS/als_crouch_idle";
         private const string AlsCrouchForwardPath =
             "AarisCharacters/Primary/ALS/als_crouch_forward";
-        private const float TargetHeightMetres = 1.78f;
+        internal const float TargetHeightMetres = 1.78f;
+        // On TacticalSoldier the dressed boot and crown extend a combined
+        // 21 cm beyond the standing ankle-to-head bone span. The generic
+        // 14 cm allowance makes this specific outfit about 1.86 m tall.
+        private const float TacticalEndAllowance = .21f;
 #if UNITY_ANDROID && !UNITY_EDITOR
         // One imported FBX clip group per frame, never all 14 on the same
         // rig-integration frame. Preserve every original AnimationClip.
@@ -568,6 +572,28 @@ namespace Aaris.MapReview
             }
         }
 
+        internal static Bounds PlayerPoseBounds(CharacterController motor)
+        {
+            // Include the prone footprint, reaching arms and coat tails.
+            // A small vertical margin covers motion around the fitted stance.
+            float sole = motor != null ? motor.skinWidth : .035f;
+            return new Bounds(Vector3.up * (TargetHeightMetres * .5f - sole),
+                new Vector3(2.9f, TargetHeightMetres + .04f, 2.9f));
+        }
+
+        internal static Bounds TransformPoseBounds(Bounds source, Matrix4x4 transform)
+        {
+            // The absolute linear matrix maps AABB extents exactly, including
+            // yaw, corpse roll and imported model scale. No corner array or
+            // renderer/mesh read is needed on a presentation frame.
+            Vector3 extent = source.extents;
+            Vector3 mapped = new Vector3(
+                Mathf.Abs(transform.m00) * extent.x + Mathf.Abs(transform.m01) * extent.y + Mathf.Abs(transform.m02) * extent.z,
+                Mathf.Abs(transform.m10) * extent.x + Mathf.Abs(transform.m11) * extent.y + Mathf.Abs(transform.m12) * extent.z,
+                Mathf.Abs(transform.m20) * extent.x + Mathf.Abs(transform.m21) * extent.y + Mathf.Abs(transform.m22) * extent.z);
+            return new Bounds(transform.MultiplyPoint3x4(source.center), mapped * 2f);
+        }
+
         private bool ConfigureDrawableSkin(string resourcePath)
         {
             bodySkin = null;
@@ -581,21 +607,11 @@ namespace Aaris.MapReview
                     bodySkin = skin;
                 if (resourcePath != PrimaryModel) continue;
 
-                // TacticalSoldier imports with bounds expressed around its original
-                // bind-space origin. Use the fitted player's envelope in the skin's
-                // root-bone space so culling follows the actor through every pose.
-                Transform boundsRoot = skin.rootBone != null ? skin.rootBone : skin.transform;
-                Vector3 centre = transform.position + Vector3.up * (TargetHeightMetres * 0.5f);
-                const float poseExtent = 2f;
-                Bounds poseBounds = new Bounds(boundsRoot.InverseTransformPoint(centre), Vector3.zero);
-                for (int corner = 0; corner < 8; corner++)
-                {
-                    Vector3 offset = new Vector3(
-                        (corner & 1) == 0 ? -poseExtent : poseExtent,
-                        (corner & 2) == 0 ? -poseExtent : poseExtent,
-                        (corner & 4) == 0 ? -poseExtent : poseExtent);
-                    poseBounds.Encapsulate(boundsRoot.InverseTransformPoint(centre + offset));
-                }
+                // The skeleton and its bind poses still drive skinning. Use
+                // the upright actor as the culling reference so a leaning
+                // hip cannot rotate a wide local envelope into the vertical.
+                Bounds poseBounds = PlayerPoseBounds(controller);
+                skin.rootBone = transform;
                 skin.updateWhenOffscreen = false;
                 skin.localBounds = poseBounds;
             }
@@ -618,7 +634,7 @@ namespace Aaris.MapReview
             helper.gameObject.SetActive(false);
         }
 
-        private bool TryFitHumanoidBonesToController()
+        private bool TryFitHumanoidBonesToController(float endAllowance = .14f)
         {
             // Some valid skinned GLB/FBX rigs carry extreme bind-space vertex
             // coordinates even though their Humanoid skeleton is normal metric
@@ -641,7 +657,7 @@ namespace Aaris.MapReview
                 boneSpan < 0.80f || boneSpan > 2.50f)
                 return false;
 
-            float targetBoneSpan = TargetHeightMetres - 0.14f;
+            float targetBoneSpan = TargetHeightMetres - endAllowance;
             float scale = Mathf.Clamp(targetBoneSpan / boneSpan, 0.50f, 2.00f);
             visual.transform.localScale *= scale;
 
@@ -663,7 +679,7 @@ namespace Aaris.MapReview
             // source even after its root helper is hidden (one skin still spans
             // roughly 113 bind-space units). A valid Human skeleton is the
             // authoritative metric source for this known primary asset.
-            if (resourcePath == PrimaryModel && TryFitHumanoidBonesToController())
+            if (resourcePath == PrimaryModel && TryFitHumanoidBonesToController(TacticalEndAllowance))
                 return true;
 
             var renderers = visual.GetComponentsInChildren<Renderer>(true);

@@ -50,7 +50,7 @@ class AxleRoadFailClosed(unittest.TestCase):
         helper = WORLD.split("private static bool AlignEmbeddedTyresToRoad(", 1)[1].split(
             "private static bool HasEmbeddedWheelSet(", 1)[0]
         for required in (
-            '"wheel_fl"', '"wheel_fr"', '"wheel_rl"', '"wheel_rr"',
+            "for (int i = 0; i < 4; i++)", "Transform tyre = wheels[i];",
             "TryGetVisualBoundsLocal(", "tyreBounds.min.y",
             "maximumBottom - minimumBottom > .22f",
             "diameter < .40f || diameter > 1.06f",

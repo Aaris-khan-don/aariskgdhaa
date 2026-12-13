@@ -7,8 +7,69 @@ using UnityEngine.Rendering;
 
 namespace Aaris.MapReview
 {
+    // Due contacts keep FIFO ownership until serviced. A fixed LateUpdate
+    // order must not let the first visible rigs repeatedly consume every
+    // probe while the remaining actors never observe their support floor.
+    // Queue entries are roster indices, so a retired actor is not retained.
+    internal sealed class AarisRivalFootProbeQueue
+    {
+        private const int ProbesPerFrame = 3, InspectionsPerFrame = 12;
+        private readonly int[] slots;
+        private readonly bool[] queued;
+        private int head, count, inspectedFrame = -1, inspected;
+        private static int probeFrame = -1, probes;
+
+        internal AarisRivalFootProbeQueue(int capacity)
+        {
+            slots = new int[capacity];
+            queued = new bool[capacity];
+        }
+
+        internal void Enqueue(int slot)
+        {
+            if ((uint)slot >= slots.Length || queued[slot]) return;
+            slots[(head + count) % slots.Length] = slot;
+            queued[slot] = true;
+            count++;
+        }
+
+        internal bool TryTake(int frame, out int slot)
+        {
+            slot = -1;
+            if (probeFrame != frame) { probeFrame = frame; probes = 0; }
+            if (inspectedFrame != frame) { inspectedFrame = frame; inspected = 0; }
+            if (count == 0 || probes >= ProbesPerFrame || inspected >= InspectionsPerFrame) return false;
+            slot = slots[head];
+            head = (head + 1) % slots.Length;
+            count--;
+            queued[slot] = false;
+            inspected++;
+            return true;
+        }
+
+        // A discarded hidden/dead/airborne request spends no physics budget.
+        // Actual queries share the original global three-per-frame ceiling,
+        // including a same-frame handover between two scene directors.
+        internal void RecordProbe() { probes++; }
+    }
+
     public sealed partial class AarisOfflineBRDirector
     {
+        private readonly AarisRivalFootProbeQueue rivalFootProbeQueue = new AarisRivalFootProbeQueue(RivalCount);
+
+        internal void RequestRivalFootProbe(int slot, AarisOfflineRival rival, float now)
+        {
+            if ((uint)slot >= RivalCount || !ReferenceEquals(rivals[slot], rival)) return;
+            rivalFootProbeQueue.Enqueue(slot);
+            int frame = Time.frameCount;
+            while (rivalFootProbeQueue.TryTake(frame, out int next))
+            {
+                AarisOfflineRival candidate = rivals[next];
+                if (candidate != null && candidate.TryRefreshRivalFootSupport(now))
+                    rivalFootProbeQueue.RecordProbe();
+            }
+        }
+
         // Native weapon art is resolved once during match loading. A bot owns
         // only three prewarmed Transform handles. Visible rigs submit shared
         // meshes directly; no hundreds of dormant native Renderers or equip-time
@@ -28,6 +89,9 @@ namespace Aaris.MapReview
         private int rivalWeaponPartCapacity;
         private bool rivalWeaponLayoutsReady;
         private bool rivalBodyFitReady, rivalNaturalJog;
+        internal float RivalIdleSpinePitch { get; private set; }
+        internal float RivalLegSurfaceRadius { get; private set; }
+        internal float RivalJogSpinePitch { get; private set; }
         internal bool RivalUsesNaturalJog => rivalNaturalJog;
         private Vector3 rivalBodyScale, rivalBodyPosition;
         private Quaternion rivalBodyRotation;
@@ -236,6 +300,11 @@ namespace Aaris.MapReview
                             try
                             {
                                 yield return null;
+                                Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+                                Transform spine = animator.GetBoneTransform(HumanBodyBones.Spine);
+                                Transform head = animator.GetBoneTransform(HumanBodyBones.Head);
+                                bool sampleSpine = hips != null && spine != null && head != null;
+                                Vector3 lower = Vector3.zero, upper = Vector3.zero;
                                 const int samples = 32;
                                 for (int sample = 0; sample < samples; sample++)
                                 {
@@ -256,11 +325,21 @@ namespace Aaris.MapReview
                                         right.position.y - transform.position.y - rivalIdleRightAnkle);
                                     rivalRunCycleMinimumGap = Mathf.Min(rivalRunCycleMinimumGap, gap);
                                     rivalRunCycleMaximumGap = Mathf.Max(rivalRunCycleMaximumGap, gap);
+                                    if (sampleSpine)
+                                    {
+                                        Vector3 pivot = spine.position;
+                                        lower += pivot - hips.position;
+                                        upper += head.position - pivot;
+                                    }
                                     rivalRunCalibrationSamples++;
                                     // Four native pose samples per loading frame;
                                     // none run when a rival enters the combat camera.
                                     if ((sample & 3) == 3) yield return null;
                                 }
+                                // Keep the clip's natural oscillation. Only its mean
+                                // retargeting bias is removed, once per shared clip.
+                                if (sampleSpine)
+                                    RivalJogSpinePitch = SpinePitch(lower / samples, upper / samples, transform.forward);
                                 if (!float.IsNaN(rivalRunCycleMinimumGap) && !float.IsInfinity(rivalRunCycleMinimumGap))
                                     rivalRunGroundOffset = Mathf.Clamp(rivalRunCycleMinimumGap, -.15f, .45f);
                             }
@@ -323,6 +402,21 @@ namespace Aaris.MapReview
         }
         internal int RivalWeaponPartCapacity => rivalWeaponLayoutsReady ? rivalWeaponPartCapacity : 0;
 
+        // The avatar can put the head behind the pelvis even in a forward jog.
+        // Rotate about the lumbar joint, leaving the hips and both leg chains
+        // untouched. Solve for a modest forward pitch of the hip-to-head line.
+        // The existing speed-dependent lean is still added by the visual root.
+        private static float SpinePitch(Vector3 lower, Vector3 upper, Vector3 forward)
+        {
+            const float target = 5f * Mathf.Deg2Rad;
+            float z = Vector3.Dot(upper, forward);
+            float reach = Mathf.Sqrt(z * z + upper.y * upper.y);
+            if (reach < .1f || upper.y <= 0f) return 0f;
+            float offset = lower.y * Mathf.Sin(target) - Vector3.Dot(lower, forward) * Mathf.Cos(target);
+            float pitch = target - Mathf.Atan2(z, upper.y) + Mathf.Asin(Mathf.Clamp(offset / reach, -1f, 1f));
+            return Mathf.Clamp(pitch * Mathf.Rad2Deg, 0f, 30f);
+        }
+
         internal void FitAnimatedRivalBody(Transform model, Animator animator, Renderer[] renderers)
         {
             if (model == null || animator == null || !animator.isHuman) return;
@@ -338,8 +432,37 @@ namespace Aaris.MapReview
             // evaluated local AABB can have empty corners below the real sole
             // after a skin's transform rotates it into world space. Fit the
             // actual idle vertices once while loading; later rigs reuse it.
+            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            Transform spine = animator.GetBoneTransform(HumanBodyBones.Spine);
+            Transform head = animator.GetBoneTransform(HumanBodyBones.Head);
+            Quaternion nativeSpine = Quaternion.identity;
+            bool fitSpine = hips != null && spine != null && head != null;
+            if (fitSpine)
+            {
+                Transform actor = model.parent;
+                RivalIdleSpinePitch = SpinePitch(spine.position - hips.position, head.position - spine.position, actor.forward);
+                RivalJogSpinePitch = RivalIdleSpinePitch;
+                nativeSpine = spine.localRotation;
+                spine.rotation = Quaternion.AngleAxis(RivalIdleSpinePitch, actor.right) * spine.rotation;
+            }
             var baked = new Mesh();
             var vertices = new List<Vector3>(16384);
+            Transform leftThigh = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+            Transform leftShin = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+            Transform leftBoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rightThigh = animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+            Transform rightShin = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+            Transform rightBoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+            bool measureLegs = leftThigh != null && leftShin != null && leftBoot != null &&
+                rightThigh != null && rightShin != null && rightBoot != null;
+            Vector3 leftHipPoint = measureLegs ? leftThigh.position : default;
+            Vector3 leftKneePoint = measureLegs ? leftShin.position : default;
+            Vector3 leftBootPoint = measureLegs ? leftBoot.position : default;
+            Vector3 rightHipPoint = measureLegs ? rightThigh.position : default;
+            Vector3 rightKneePoint = measureLegs ? rightShin.position : default;
+            Vector3 rightBootPoint = measureLegs ? rightBoot.position : default;
+            float legTop = Mathf.Max(leftHipPoint.y, rightHipPoint.y);
+            float legSurfaceRadiusSquared = 0f;
             float low = float.PositiveInfinity, high = float.NegativeInfinity;
             foreach (Renderer renderer in renderers)
             {
@@ -351,20 +474,36 @@ namespace Aaris.MapReview
                 Matrix4x4 toWorld = skin.transform.localToWorldMatrix;
                 for (int vertex = 0; vertex < vertices.Count; vertex++)
                 {
-                    float y = toWorld.MultiplyPoint3x4(vertices[vertex]).y;
+                    Vector3 point = toWorld.MultiplyPoint3x4(vertices[vertex]);
+                    float y = point.y;
                     low = Mathf.Min(low, y); high = Mathf.Max(high, y);
+                    if (measureLegs && y <= legTop)
+                    {
+                        float distance = Mathf.Min(
+                            PointSegmentDistanceSquared(point, leftHipPoint, leftKneePoint),
+                            PointSegmentDistanceSquared(point, leftKneePoint, leftBootPoint));
+                        distance = Mathf.Min(distance, Mathf.Min(
+                            PointSegmentDistanceSquared(point, rightHipPoint, rightKneePoint),
+                            PointSegmentDistanceSquared(point, rightKneePoint, rightBootPoint)));
+                        legSurfaceRadiusSquared = Mathf.Max(legSurfaceRadiusSquared, distance);
+                    }
                 }
             }
+            if (fitSpine) spine.localRotation = nativeSpine;
             if (Application.isPlaying) Destroy(baked); else DestroyImmediate(baked);
             float height = high - low;
             // Imported Humanoid roots may be metres, centimetres, or already
             // incorrectly bind-fitted. Reject corrupt bounds, not the very
             // oversized rig this evaluated-pose calibration is meant to fix.
             if (float.IsNaN(height) || float.IsInfinity(height) || height < .05f || height > 100f) return;
-            float scaleFactor = 1.78f / height;
+            float scaleFactor = AarisOfflineRival.RivalBodyHeight / height;
+            // Reuse this loading-time bake to measure cloth/boot thickness
+            // around the two leg chains. A corpse's later IK changes those
+            // chains, so its culling envelope needs their actual surface reach.
+            RivalLegSurfaceRadius = measureLegs ? Mathf.Sqrt(legSurfaceRadiusSquared) * scaleFactor + .005f : 0f;
             float relativeLow = low - model.position.y;
             model.localScale *= scaleFactor;
-            model.position += Vector3.up * (model.parent.position.y + .015f - model.position.y - relativeLow * scaleFactor);
+            model.position += Vector3.up * (model.parent.position.y - model.position.y - relativeLow * scaleFactor);
             Transform left = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
             Transform right = animator.GetBoneTransform(HumanBodyBones.RightFoot);
             if (left != null && right != null)
@@ -382,22 +521,32 @@ namespace Aaris.MapReview
             FitRivalSkinCulling(model, renderers);
         }
 
+        private static float PointSegmentDistanceSquared(Vector3 point, Vector3 a, Vector3 b)
+        {
+            Vector3 segment = b - a;
+            float length = segment.sqrMagnitude;
+            float t = length > .000001f ? Mathf.Clamp01(Vector3.Dot(point - a, segment) / length) : 0f;
+            return (point - (a + segment * t)).sqrMagnitude;
+        }
+
         private static void FitRivalSkinCulling(Transform model, Renderer[] renderers)
         {
-            // The normalized tactical FBX retains large bind-space bounds.
-            // Cache a metre-based envelope in each native root-bone space;
-            // ordinary Unity culling remains enabled at every distance.
-            Vector3 centre = model.parent.position + model.parent.up * .9f;
+            // Root-space bounds must stay with the actor when the retargeted
+            // jog moves the model origin down by ~25 cm. Keep the mesh's
+            // actual skinning palette. Only the bounds reference changes.
+            // Span both boots, the full arm swing and the same sole-to-crown
+            // height as the proxy. Local bounds follow yaw automatically.
+            Transform actor = model.parent;
+            float height = AarisOfflineRival.RivalBodyHeight;
+            float soleOffset = actor.TryGetComponent(out CharacterController controller) ? controller.skinWidth : .05f;
+            Bounds envelope = new Bounds(Vector3.up * (height * .5f - soleOffset),
+                new Vector3(1.65f, height, 1.9f));
             foreach (Renderer renderer in renderers)
             {
                 if (!(renderer is SkinnedMeshRenderer skin)) continue;
-                Transform boundsRoot = skin.rootBone != null ? skin.rootBone : skin.transform;
-                Bounds bounds = new Bounds(boundsRoot.InverseTransformPoint(centre), Vector3.zero);
-                for (int corner = 0; corner < 8; corner++)
-                    bounds.Encapsulate(boundsRoot.InverseTransformPoint(centre + new Vector3(
-                        (corner & 1) == 0 ? -1.35f : 1.35f, (corner & 2) == 0 ? -1.35f : 1.35f,
-                        (corner & 4) == 0 ? -1.35f : 1.35f)));
-                skin.localBounds = bounds; skin.updateWhenOffscreen = false;
+                skin.rootBone = actor;
+                skin.localBounds = envelope;
+                skin.updateWhenOffscreen = false;
             }
         }
 
@@ -423,7 +572,7 @@ namespace Aaris.MapReview
         private AarisOfflineBRDirector.RivalWeaponLayout rivalWeaponLayout;
         private AarisWeaponSpec rivalShownWeapon;
         private Vector3 rivalMuzzleLocal;
-        private Transform rivalHips, rivalChest;
+        private Transform rivalHips, rivalSpine, rivalChest;
         private Transform rivalLeftArm, rivalLeftForearm, rivalLeftHand, rivalLeftMiddle, rivalLeftThumb;
         private Transform rivalRightArm, rivalRightForearm, rivalRightHand;
         private Transform rivalLeftThigh, rivalLeftShin, rivalLeftFoot, rivalRightThigh, rivalRightShin, rivalRightFoot;
@@ -433,16 +582,16 @@ namespace Aaris.MapReview
         private float rivalActualSpeed, rivalPoseWarp, rivalPoseWarpVelocity, rivalLean, rivalGroundVisualOffset;
         private float rivalSlowSupportDrop;
         private Vector3 rivalActualVelocity;
-        private bool rivalMotionSampled, rivalPoseReady;
+        private bool rivalMotionSampled, rivalPoseReady, rivalBackpedalling;
         private struct RivalProceduralBone
         {
             internal Transform bone;
             internal Quaternion nativeRotation, completedRotation;
         }
-        // Allocated with the roster slot. Only thirteen transforms are touched:
-        // chest, six arm/hand bones, and six leg/foot bones. Native animation
+        // Allocated with the roster slot. At most fifteen transforms are touched:
+        // spine, chest, head, six arm/hand bones and six leg/foot bones. Native animation
         // need not key every idle channel, so it cannot undo our pose for us.
-        private readonly RivalProceduralBone[] rivalProceduralBones = new RivalProceduralBone[13];
+        private readonly RivalProceduralBone[] rivalProceduralBones = new RivalProceduralBone[15];
         private int rivalProceduralBoneCount;
         private bool rivalProceduralApplied, rivalCompletedPoseAvailable;
         private Vector3 rivalCompletedRootPosition;
@@ -468,7 +617,6 @@ namespace Aaris.MapReview
         private Vector3 rivalLeftPlant, rivalRightPlant;
         private bool rivalLeftPlantLocked, rivalRightPlantLocked;
         private readonly RaycastHit[] rivalFootHits = new RaycastHit[12];
-        private static int rivalFootProbeFrame = -1, rivalFootProbesThisFrame;
         private bool rivalDeathFalling, rivalDeathPoseVisible, rivalDeathPoseSettled;
         private AarisRivalCorpsePresentation rivalCorpsePresentation;
         private float rivalDeathAt;
@@ -478,6 +626,9 @@ namespace Aaris.MapReview
         private Quaternion rivalDeathLeftThigh, rivalDeathLeftShin, rivalDeathLeftFoot;
         private Quaternion rivalDeathRightThigh, rivalDeathRightShin, rivalDeathRightFoot;
         private float rivalDeathLeftReach, rivalDeathRightReach;
+        private Bounds rivalDeathInitialBounds;
+        private Matrix4x4 rivalDeathActorToVisual;
+        private bool rivalDeathBoundsReady;
 
         private void PrepareRivalHeldWeaponSlot()
         {
@@ -503,8 +654,9 @@ namespace Aaris.MapReview
             rivalHead = detailedAnimator.GetBoneTransform(HumanBodyBones.Head);
             rivalHelmetRenderLayer = hitReceiver != null && hitReceiver.QueryCollider != null
                 ? hitReceiver.QueryCollider.gameObject.layer : gameObject.layer;
+            rivalSpine = detailedAnimator.GetBoneTransform(HumanBodyBones.Spine);
             rivalChest = detailedAnimator.GetBoneTransform(HumanBodyBones.Chest);
-            if (rivalChest == null) rivalChest = detailedAnimator.GetBoneTransform(HumanBodyBones.Spine);
+            if (rivalChest == null) rivalChest = rivalSpine;
             rivalLeftArm = detailedAnimator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
             rivalLeftForearm = detailedAnimator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
             rivalLeftHand = detailedAnimator.GetBoneTransform(HumanBodyBones.LeftHand);
@@ -524,7 +676,8 @@ namespace Aaris.MapReview
             rivalVisualRestPosition = visualRoot.transform.localPosition;
             rivalVisualRestScale = visualRoot.transform.localScale;
             rivalVisualRestRotation = visualRoot.transform.localRotation;
-            rivalGroundVisualOffset = rivalSlowSupportDrop = 0f;
+            rivalGroundVisualOffset = capsule != null ? capsule.skinWidth : 0f;
+            rivalSlowSupportDrop = 0f;
             CacheRivalProceduralBones();
             // Admission may happen mid-stride. Always take contact anatomy
             // from the one idle-pose calibration, never from a lifted run foot.
@@ -545,7 +698,9 @@ namespace Aaris.MapReview
         {
             rivalProceduralBoneCount = 0;
             rivalProceduralApplied = rivalCompletedPoseAvailable = false;
+            if (rivalSpine != null && rivalSpine != rivalChest) CacheRivalProceduralBone(rivalSpine);
             CacheRivalProceduralBone(rivalChest);
+            if (rivalHead != null) CacheRivalProceduralBone(rivalHead);
             CacheRivalProceduralBone(rivalLeftArm); CacheRivalProceduralBone(rivalLeftForearm); CacheRivalProceduralBone(rivalLeftHand);
             CacheRivalProceduralBone(rivalRightArm); CacheRivalProceduralBone(rivalRightForearm); CacheRivalProceduralBone(rivalRightHand);
             CacheRivalProceduralBone(rivalLeftThigh); CacheRivalProceduralBone(rivalLeftShin); CacheRivalProceduralBone(rivalLeftFoot);
@@ -648,12 +803,31 @@ namespace Aaris.MapReview
         {
             actualTravel.y = 0f;
             rivalMotionSampled = true;
-            rivalActualVelocity = dt > .00001f ? actualTravel / dt : Vector3.zero;
-            rivalActualSpeed = rivalActualVelocity.magnitude;
+            float distance = actualTravel.magnitude;
+            float inverseTime = dt > .00001f ? 1f / dt : 0f;
+            rivalActualVelocity = actualTravel * inverseTime;
+            rivalActualSpeed = distance * inverseTime;
             if (!hasAnimations || !runPlayable.IsValid()) return;
-            float sign = Vector3.Dot(actualTravel, transform.forward) < -actualTravel.magnitude * .55f ? -1f : 1f;
+            // A fast pivot should not reverse the clip for one frame. Only
+            // slower steps need a facing query. Use separate entry and exit
+            // angles so an oblique backstep cannot alternate every frame.
+            if (rivalActualSpeed < .06f || rivalActualSpeed >= owner.RivalJogSpeed * .9f)
+                rivalBackpedalling = false;
+            else
+            {
+                float forward = Vector3.Dot(rivalActualVelocity, transform.forward);
+                if (forward > -.42f * rivalActualSpeed) rivalBackpedalling = false;
+                else if (forward < -.65f * rivalActualSpeed) rivalBackpedalling = true;
+            }
             if (actualTravel.sqrMagnitude > .0000001f)
-                rivalTravelPhase = Mathf.Repeat(rivalTravelPhase + sign * actualTravel.magnitude / rivalStrideMetres, 1f);
+            {
+                // A blended jog covers less ground than the full clip.
+                float stride = canSee && rivalActualSpeed < 1.4f
+                    ? Mathf.Lerp(1.25f, rivalStrideMetres, rivalActualSpeed / 1.4f)
+                    : rivalStrideMetres;
+                rivalTravelPhase = Mathf.Repeat(rivalTravelPhase +
+                    (rivalBackpedalling ? -distance : distance) / stride, 1f);
+            }
             runPlayable.SetTime(rivalTravelPhase * rivalRunSeconds);
         }
 
@@ -770,6 +944,7 @@ namespace Aaris.MapReview
             CaptureRivalNativePose();
             float dt = Mathf.Min(Time.deltaTime, .1f);
             Vector3 localTravel = transform.InverseTransformDirection(rivalActualVelocity);
+            if (rivalBackpedalling) localTravel = -localTravel;
             float yaw = rivalActualSpeed > .2f ? Mathf.Atan2(localTravel.x, Mathf.Abs(localTravel.z)) * Mathf.Rad2Deg : 0f;
             yaw = Mathf.Clamp(yaw, -55f, 55f);
             rivalPoseWarp = Mathf.SmoothDampAngle(rivalPoseWarp, yaw, ref rivalPoseWarpVelocity, .13f, 280f, dt);
@@ -779,7 +954,18 @@ namespace Aaris.MapReview
             rivalPoseRawFootGap = ReadRivalPoseFootGap();
 #endif
             visualRoot.transform.localPosition = rivalVisualRestPosition;
-            visualRoot.transform.localRotation = Quaternion.Euler(rivalLean, rivalPoseWarp, 0f) * rivalVisualRestRotation;
+            Quaternion travelRotation = Quaternion.Euler(rivalLean, rivalPoseWarp, 0f);
+            visualRoot.transform.localRotation = travelRotation * rivalVisualRestRotation;
+            if (rivalSpine != null && owner != null)
+            {
+                float pitch = Mathf.Lerp(owner.RivalIdleSpinePitch, owner.RivalJogSpinePitch, visualBlend);
+                Vector3 axis = transform.rotation * (travelRotation * Vector3.right);
+                rivalSpine.rotation = Quaternion.AngleAxis(pitch, axis) * rivalSpine.rotation;
+                // The jog already keys a lowered gaze. Counter most of the
+                // added lumbar pitch at the head without overriding its yaw.
+                if (rivalHead != null && visualBlend > 0f)
+                    rivalHead.rotation = Quaternion.AngleAxis(-.7f * pitch * visualBlend, axis) * rivalHead.rotation;
+            }
             // The correction follows the actual mixer weight, so starting,
             // braking and cull/resume retain the same continuous pose. It is
             // a cached clip-origin fit, not a per-frame floor snap.
@@ -948,29 +1134,20 @@ namespace Aaris.MapReview
         {
             if (rivalLeftFoot == null || rivalRightFoot == null || groundWindowVaultActive || capsule == null || !capsule.isGrounded)
             { rivalSupportValid = false; rivalLeftPlantLocked = rivalRightPlantLocked = false; rivalSlowSupportDrop = 0f; return; }
-            if (rivalFootProbeFrame != Time.frameCount) { rivalFootProbeFrame = Time.frameCount; rivalFootProbesThisFrame = 0; }
-            if (Time.time >= rivalNextFootProbe && rivalFootProbesThisFrame < 3)
-            {
-                rivalFootProbesThisFrame++; rivalNextFootProbe = Time.time + .12f;
-                int count = Physics.RaycastNonAlloc(transform.position + Vector3.up * .45f, Vector3.down,
-                    rivalFootHits, .85f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                rivalSupportValid = false; float nearest = float.PositiveInfinity;
-                if (count < rivalFootHits.Length)
-                    for (int i = 0; i < count; i++)
-                    {
-                        RaycastHit hit = rivalFootHits[i]; Collider collider = hit.collider;
-                        if (collider == null || collider is CharacterController || collider.transform.IsChildOf(transform) ||
-                            AarisRivalHitReceiver.IsQueryReceiver(collider) || hit.normal.y < .65f || hit.distance >= nearest) continue;
-                        nearest = hit.distance; rivalSupportPoint = hit.point; rivalSupportNormal = hit.normal; rivalSupportValid = true;
-                    }
-            }
+            if (Time.time >= rivalNextFootProbe && owner != null)
+                owner.RequestRivalFootProbe(spatialSlot, this, Time.time);
             if (!rivalSupportValid || (transform.position - rivalSupportPoint).sqrMagnitude > 1.4f * 1.4f)
             {
                 // A lost/saturated or outdated floor sample cannot preserve
                 // world-space plants. The next valid plane must admit fresh
                 // goals instead of pulling the ankles toward an old ledge.
-                rivalLeftPlantLocked = rivalRightPlantLocked = false;
+                rivalSupportValid = rivalLeftPlantLocked = rivalRightPlantLocked = false;
                 rivalSlowSupportDrop = 0f;
+                // The capsule is grounded even if this frame's shared foot
+                // probe budget is spent. Match the proxy's sole offset until
+                // a fresh plane is available, without reusing stale IK goals.
+                rivalGroundVisualOffset = capsule.skinWidth;
+                visualRoot.transform.position -= Vector3.up * rivalGroundVisualOffset;
                 return;
             }
             // CharacterController skinWidth leaves the actor origin above its
@@ -1011,6 +1188,31 @@ namespace Aaris.MapReview
                 slowSupport && leftSupports, ref rivalLeftPlantLocked, ref rivalLeftPlant);
             PlantRivalFoot(rivalRightThigh, rivalRightShin, rivalRightFoot, rivalRightAnkleClearance, rivalRightSoleUp,
                 slowSupport && !leftSupports, ref rivalRightPlantLocked, ref rivalRightPlant);
+        }
+
+        internal bool TryRefreshRivalFootSupport(float now)
+        {
+            // A queued actor can leave the camera, die, lose its rig or become
+            // airborne before its turn. Inspect at most twelve stale slots in
+            // one frame; never scan the full roster to find three valid feet.
+            if (!isActiveAndEnabled || !IsAlive || owner == null || !owner.CanEngage ||
+                now < rivalNextFootProbe || !rivalPoseReady || detailedRenderingSuppressed ||
+                visualRoot == null || !visualRoot.activeInHierarchy || rivalLeftFoot == null || rivalRightFoot == null ||
+                groundWindowVaultActive || capsule == null || !capsule.enabled || !capsule.isGrounded) return false;
+            rivalNextFootProbe = now + .12f;
+            int count = Physics.RaycastNonAlloc(transform.position + Vector3.up * .45f, Vector3.down,
+                rivalFootHits, .85f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            rivalSupportValid = false;
+            float nearest = float.PositiveInfinity;
+            if (count < rivalFootHits.Length)
+                for (int i = 0; i < count; i++)
+                {
+                    RaycastHit hit = rivalFootHits[i]; Collider collider = hit.collider;
+                    if (collider == null || collider is CharacterController || collider.transform.IsChildOf(transform) ||
+                        AarisRivalHitReceiver.IsQueryReceiver(collider) || hit.normal.y < .65f || hit.distance >= nearest) continue;
+                    nearest = hit.distance; rivalSupportPoint = hit.point; rivalSupportNormal = hit.normal; rivalSupportValid = true;
+                }
+            return true; // A saturated or empty ray still spent one query.
         }
 
         private float RequiredRivalSupportDrop(Transform thigh, Transform shin, Transform foot,
@@ -1060,7 +1262,10 @@ namespace Aaris.MapReview
             // stance goal instead of silently stretching/sliding the leg.
             if (requestedReach > upper + lower - .009f || requestedReach < Mathf.Abs(upper - lower) + .005f)
             { locked = false; return; }
-            SolveRivalLimb(thigh, shin, foot, plant, transform.forward);
+            // Keep the knee in the plane of the turned lower body. The
+            // capsule may face the camera target during a sideways step.
+            Vector3 kneeAxis = Quaternion.AngleAxis(rivalPoseWarp, Vector3.up) * transform.forward;
+            SolveRivalLimb(thigh, shin, foot, plant, kneeAxis);
             if ((foot.position - plant).sqrMagnitude > .0001f) { locked = false; return; }
             // Humanoid ankle bone axes vary by importer. The fitted idle
             // sole basis, rather than Transform.up, identifies the boot sole.
@@ -1097,6 +1302,7 @@ namespace Aaris.MapReview
                     rivalDeathGround.y -= Vector3.Dot(rivalDeathGround - rivalSupportPoint, rivalSupportNormal) / rivalSupportNormal.y;
                 rivalDeathPivotInVisual = visualRoot.transform.InverseTransformPoint(rivalDeathPivot);
                 rivalDeathVisualRotation = visualRoot.transform.rotation;
+                CacheRivalDeathBounds();
                 CacheRivalDeathLeg(rivalLeftThigh, rivalLeftShin, rivalLeftFoot,
                     out rivalDeathLeftThigh, out rivalDeathLeftShin, out rivalDeathLeftFoot, out rivalDeathLeftReach);
                 CacheRivalDeathLeg(rivalRightThigh, rivalRightShin, rivalRightFoot,
@@ -1145,6 +1351,7 @@ namespace Aaris.MapReview
                     pivot, rivalDeathRightReach, .81f, -.035f, .185f, settle);
                 if (rivalHeldWeapon != null && rivalHeldWeapon.gameObject.activeSelf)
                     rivalHeldWeapon.SetPositionAndRotation(pivot + tumble * rivalDeathWeaponOffset, tumble * rivalDeathWeaponRotation);
+                RefreshRivalDeathBounds();
                 // The animation graph is stopped. Keep this final pose until
                 // retirement without repeating native bone/root mutations.
                 rivalDeathPoseSettled = settle >= 1f;
@@ -1192,6 +1399,52 @@ namespace Aaris.MapReview
             gameObject.SetActive(false);
         }
 
+        private void CacheRivalDeathBounds()
+        {
+            rivalDeathBoundsReady = false;
+            if (detailedRenderers == null || visualRoot == null) return;
+            Matrix4x4 worldToActor = transform.worldToLocalMatrix;
+            for (int i = 0; i < detailedRenderers.Length; i++)
+            {
+                if (!(detailedRenderers[i] is SkinnedMeshRenderer skin) || skin.sharedMesh == null) continue;
+                Transform reference = skin.rootBone != null ? skin.rootBone : skin.transform;
+                Bounds bound = AarisCharacterVisual.TransformPoseBounds(skin.localBounds,
+                    worldToActor * reference.localToWorldMatrix);
+                if (rivalDeathBoundsReady) rivalDeathInitialBounds.Encapsulate(bound);
+                else { rivalDeathInitialBounds = bound; rivalDeathBoundsReady = true; }
+            }
+            rivalDeathActorToVisual = visualRoot.transform.worldToLocalMatrix * transform.localToWorldMatrix;
+        }
+
+        private void RefreshRivalDeathBounds()
+        {
+            if (!rivalDeathBoundsReady || detailedRenderers == null || visualRoot == null) return;
+            Matrix4x4 worldToActor = transform.worldToLocalMatrix;
+            // The root bone stays at the actor. Transform the original live
+            // envelope by the real corpse tumble instead of leaving its head
+            // outside the old upright box after the 87-degree shoulder roll.
+            Bounds pose = AarisCharacterVisual.TransformPoseBounds(rivalDeathInitialBounds,
+                worldToActor * visualRoot.transform.localToWorldMatrix * rivalDeathActorToVisual);
+            float radius = owner != null ? owner.RivalLegSurfaceRadius : 0f;
+            if (radius <= 0f && capsule != null) radius = capsule.radius;
+            Vector3 scale = transform.lossyScale;
+            radius /= Mathf.Max(.0001f, Mathf.Min(Mathf.Abs(scale.x), Mathf.Min(Mathf.Abs(scale.y), Mathf.Abs(scale.z))));
+            EncapsulateRivalDeathJoint(ref pose, rivalLeftThigh, worldToActor, radius);
+            EncapsulateRivalDeathJoint(ref pose, rivalLeftShin, worldToActor, radius);
+            EncapsulateRivalDeathJoint(ref pose, rivalLeftFoot, worldToActor, radius);
+            EncapsulateRivalDeathJoint(ref pose, rivalRightThigh, worldToActor, radius);
+            EncapsulateRivalDeathJoint(ref pose, rivalRightShin, worldToActor, radius);
+            EncapsulateRivalDeathJoint(ref pose, rivalRightFoot, worldToActor, radius);
+            for (int i = 0; i < detailedRenderers.Length; i++)
+                if (detailedRenderers[i] is SkinnedMeshRenderer skin) skin.localBounds = pose;
+        }
+
+        private static void EncapsulateRivalDeathJoint(ref Bounds pose, Transform joint, Matrix4x4 worldToActor, float radius)
+        {
+            if (joint == null) return;
+            pose.Encapsulate(new Bounds(worldToActor.MultiplyPoint3x4(joint.position), Vector3.one * (radius * 2f)));
+        }
+
         private static void CacheRivalDeathLeg(Transform thigh, Transform shin, Transform foot,
             out Quaternion thighRotation, out Quaternion shinRotation, out Quaternion footRotation, out float reach)
         {
@@ -1231,14 +1484,15 @@ namespace Aaris.MapReview
             for (int i = 0; i < rivalProceduralBoneCount; i++) rivalProceduralBones[i] = default;
             rivalProceduralBoneCount = 0;
             rivalProceduralApplied = rivalCompletedPoseAvailable = false;
-            rivalHips = rivalChest = rivalHead = null;
+            rivalHips = rivalSpine = rivalChest = rivalHead = null;
             rivalHelmetVisible = false;
             rivalFittedHelmetMesh = null; rivalFittedHelmetMaterial = null;
             rivalLeftArm = rivalLeftForearm = rivalLeftHand = rivalLeftMiddle = rivalLeftThumb = null;
             rivalRightArm = rivalRightForearm = rivalRightHand = null;
             rivalLeftThigh = rivalLeftShin = rivalLeftFoot = rivalRightThigh = rivalRightShin = rivalRightFoot = null;
             rivalSupportValid = rivalLeftPlantLocked = rivalRightPlantLocked = false;
-            rivalActualVelocity = Vector3.zero; rivalActualSpeed = 0f;
+            rivalDeathBoundsReady = false;
+            rivalActualVelocity = Vector3.zero; rivalActualSpeed = 0f; rivalBackpedalling = false;
             if (rivalHeldWeapon != null) rivalHeldWeapon.gameObject.SetActive(false);
             if (owner != null) owner.BindRivalContactFeet(spatialSlot, null, null);
             PublishRivalFarHeadQuery();

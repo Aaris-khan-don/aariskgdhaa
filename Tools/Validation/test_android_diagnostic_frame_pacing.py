@@ -86,7 +86,7 @@ class AndroidDiagnosticFramePacing(unittest.TestCase):
                         startup.index('Record("startup");'))
         self.assertNotIn("TryClaimNonessentialDiagnosticFrame()", startup)
 
-    def test_low_memory_report_waits_until_after_native_cleanup_start(self):
+    def test_low_memory_report_waits_until_after_native_cleanup_admission_frame(self):
         update = SRC.split("private void Update()", 1)[1].split(
             "private bool CanRecordPeriodicDiagnostics()", 1)[0]
         cleanup = update.split("if (lowMemoryPending)", 1)[1].split(
@@ -95,8 +95,11 @@ class AndroidDiagnosticFramePacing(unittest.TestCase):
         self.assertIn("unloading = Resources.UnloadUnusedAssets();", cleanup)
         self.assertIn("lowMemoryReportPending = true;", cleanup)
         self.assertIn("lowMemoryReportObservedFrame = Time.frameCount;", cleanup)
-        self.assertLess(cleanup.index("unloading = Resources.UnloadUnusedAssets();"),
-                        cleanup.index("lowMemoryReportPending = true;"))
+        # Capturing the notification flag is allocation-free and precedes
+        # admission so a denied/failed native request retains its evidence.
+        # The actual profiler/JSON report still happens only in a later frame.
+        self.assertLess(cleanup.index("lowMemoryReportPending = true;"),
+                        cleanup.index("if (criticalAssetCleanupPending)"))
         report = update.split("if (lowMemoryReportPending &&", 1)[1].split(
             "// The regular 15-second ring", 1)[0]
         self.assertIn("Time.frameCount != lowMemoryReportObservedFrame", report)
@@ -104,7 +107,7 @@ class AndroidDiagnosticFramePacing(unittest.TestCase):
         self.assertIn("lowMemoryReportPending = false;", report)
         self.assertIn('Record("low-memory");', report)
         # Android reports later; Editor retains the original immediate log.
-        self.assertIn("#else", cleanup)
+        self.assertIn("#if !UNITY_ANDROID || UNITY_EDITOR", cleanup)
         self.assertIn('Record("low-memory");', cleanup)
         self.assertIn("#endif", cleanup)
         self.assertNotIn("GC.Collect()", cleanup)

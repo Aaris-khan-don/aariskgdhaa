@@ -110,7 +110,7 @@ class VehicleVisualFidelity(unittest.TestCase):
 
     def test_suv_spare_wheel_does_not_move_rear_lamps_into_air(self):
         helper = WORLD.split("private static bool TryGetAuthoredLampBodyBounds(", 1)[1].split(
-            "private static Transform FindNamedWheel(", 1)[0]
+            "internal static AarisResolvedVehicleWheels ResolveEmbeddedWheels(", 1)[0]
         self.assertIn('child.name.EndsWith("_body",', helper)
         self.assertIn("child.GetComponent<MeshFilter>() == null", helper)
         self.assertIn("TryGetVisualBoundsLocal(chassis, child, out Bounds candidate)", helper)

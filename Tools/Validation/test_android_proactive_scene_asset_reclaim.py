@@ -20,7 +20,7 @@ class AndroidProactiveSceneAssetReclaimTests(unittest.TestCase):
         self.assertNotIn("Update()", PRESSURE)
 
     def test_memory_service_is_sampled_on_a_single_attached_worker(self):
-        sample, worker = PRESSURE.split("private static bool? ReadPressure(")
+        sample, worker = PRESSURE.split("private static PressureSample ReadPressure(")
         self.assertIn("if (!pending.IsCompleted) return false;", sample)
         self.assertIn("pending = Task.Run(() => ReadPressure(activity));", sample)
         self.assertIn("now - sampleStartedAt <= PollSeconds", sample)
@@ -29,6 +29,16 @@ class AndroidProactiveSceneAssetReclaimTests(unittest.TestCase):
                         worker.index('Call("getMemoryInfo"'))
         self.assertIn("if (attached) AndroidJNI.DetachCurrentThread();", worker)
         self.assertIn("deferSpeculative |= AarisAndroidMemoryPressure.RecentPressure;", STREAMER)
+
+    def test_failed_queries_remain_visible_without_retry_or_warning_storms(self):
+        self.assertIn("internal static int FailureCount", PRESSURE)
+        self.assertIn("internal static string LastFailureCode", PRESSURE)
+        self.assertIn("if (!sample.available) RecordFailure(sample.failure, now);", PRESSURE)
+        self.assertIn("now + RetryAfterFailureSeconds", PRESSURE)
+        self.assertIn("if (now < nextFailureWarningAt) return;", PRESSURE)
+        self.assertIn("nextFailureWarningAt = now + 60f;", PRESSURE)
+        self.assertIn("Debug.LogWarning", PRESSURE)
+        self.assertNotIn("catch (Exception) { }", PRESSURE)
 
     def test_only_real_owned_scene_retirement_creates_reclaim_work(self):
         block = STREAMER[STREAMER.index("if (inFlight != null)"):

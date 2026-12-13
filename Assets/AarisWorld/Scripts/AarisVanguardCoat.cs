@@ -172,13 +172,10 @@ namespace Aaris.MapReview
             mesh.RibbonLocal(badge+new Vector3(-.040f,.015f,0),badge+new Vector3(0,-.018f,-.002f),.004f,Weight(Chest),Weight(Chest),Silver);
             mesh.RibbonLocal(badge+new Vector3(.040f,.015f,0),badge+new Vector3(0,-.018f,-.002f),.004f,Weight(Chest),Weight(Chest),Silver);
             garmentMesh=mesh.Finish(bones); ownedMeshes.Add(garmentMesh);
-            skin=gameObject.AddComponent<SkinnedMeshRenderer>(); skin.sharedMesh=garmentMesh; skin.bones=bones; skin.rootBone=hips;
+            skin=gameObject.AddComponent<SkinnedMeshRenderer>(); skin.sharedMesh=garmentMesh; skin.bones=bones; skin.rootBone=actor;
             skin.sharedMaterial=FinishMaterial(); skin.quality=SkinQuality.Bone2; skin.updateWhenOffscreen=false;
             skin.shadowCastingMode=ShadowCastingMode.On; skin.receiveShadows=true; skin.lightProbeUsage=LightProbeUsage.BlendProbes;
-            Vector3 centre=actor.position+actor.up*.93f;
-            Bounds bound=new Bounds(hips.InverseTransformPoint(centre),Vector3.zero);
-            for(int i=0;i<8;i++) bound.Encapsulate(hips.InverseTransformPoint(centre+new Vector3((i&1)==0?-1.45f:1.45f,(i&2)==0?-1.45f:1.45f,(i&4)==0?-1.45f:1.45f)));
-            skin.localBounds=bound;
+            skin.localBounds=AarisCharacterVisual.PlayerPoseBounds(controller);
             var inventory=actor.GetComponent<AarisWeaponInventory>();
             if(inventory!=null)
             {

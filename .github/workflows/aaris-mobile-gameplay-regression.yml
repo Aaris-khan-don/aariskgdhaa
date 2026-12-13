@@ -24,6 +24,16 @@ on:
       - 'Tools/Validation/StreamingAdmissionTests.cs'
       - 'Tools/Validation/*idle_audio_animation*'
       - 'Tools/Validation/IdleAudioAnimationTests.cs'
+      - 'Tools/Validation/*diagnostic_writer*'
+      - 'Tools/Validation/DiagnosticWriterTests.cs'
+      - 'Tools/Validation/*android_memory_pressure*'
+      - 'Tools/Validation/AndroidMemoryPressureTests.cs'
+      - 'Tools/Validation/*rival_foot_probe*'
+      - 'Tools/Validation/RivalFootProbeTests.cs'
+      - 'Tools/Validation/*rival_skin_bounds*'
+      - 'Tools/Validation/RivalSkinBoundsTests.cs'
+      - 'Tools/Validation/*android_reclaim_state*'
+      - 'Tools/Validation/AndroidReclaimStateTests.cs'
       - 'Tools/Validation/check_android_hotloop_blocking_calls.py'
       - 'Tools/Validation/test_android_hotloop_blocking_calls.py'
       - 'Tools/Validation/test_android_shared_streaming_frame_gate.py'
@@ -88,6 +98,16 @@ on:
       - 'Tools/Validation/StreamingAdmissionTests.cs'
       - 'Tools/Validation/*idle_audio_animation*'
       - 'Tools/Validation/IdleAudioAnimationTests.cs'
+      - 'Tools/Validation/*diagnostic_writer*'
+      - 'Tools/Validation/DiagnosticWriterTests.cs'
+      - 'Tools/Validation/*android_memory_pressure*'
+      - 'Tools/Validation/AndroidMemoryPressureTests.cs'
+      - 'Tools/Validation/*rival_foot_probe*'
+      - 'Tools/Validation/RivalFootProbeTests.cs'
+      - 'Tools/Validation/*rival_skin_bounds*'
+      - 'Tools/Validation/RivalSkinBoundsTests.cs'
+      - 'Tools/Validation/*android_reclaim_state*'
+      - 'Tools/Validation/AndroidReclaimStateTests.cs'
       - 'Tools/Validation/check_android_hotloop_blocking_calls.py'
       - 'Tools/Validation/test_android_hotloop_blocking_calls.py'
       - 'Tools/Validation/test_android_shared_streaming_frame_gate.py'
@@ -221,6 +241,11 @@ jobs:
           python Tools/Validation/test_physics_hit_buffer_integration.py
           python Tools/Validation/run_runtime_native_work_csharp.py
           python Tools/Validation/run_idle_audio_animation_csharp.py
+          python Tools/Validation/run_diagnostic_writer_csharp.py
+          python Tools/Validation/run_android_memory_pressure_csharp.py
+          python Tools/Validation/run_rival_foot_probe_csharp.py
+          python Tools/Validation/run_rival_skin_bounds_csharp.py
+          python Tools/Validation/run_android_reclaim_state_csharp.py
           python Tools/Validation/run_streaming_admission_csharp.py
           python Tools/Validation/test_android_loot_visual_rebind_csharp.py
           python Tools/Validation/test_mobile_asset_lifecycle_budget.py

@@ -46,7 +46,7 @@ class AndroidTimeSlicedAnimations(unittest.TestCase):
 
     def test_peak_clip_import_ms_is_observed_without_changing_visuals(self):
         runtime = (ROOT / "Assets/AarisWorld/Scripts/AarisMobileRuntime.cs").read_text()
-        fields = SRC.split("private const float TargetHeightMetres = 1.78f;", 1)[1].split(
+        fields = SRC.split("const float TargetHeightMetres = 1.78f;", 1)[1].split(
             "[SerializeField", 1)[0]
         self.assertIn("internal static float AndroidMocapGroupLoadMs { get; private set; } = -1f;", fields)
         self.assertIn("internal static float AndroidMaxClipGroupLoadMs { get; private set; } = -1f;", fields)
@@ -101,7 +101,7 @@ class AndroidTimeSlicedAnimations(unittest.TestCase):
         self.assertIn("graph = PlayableGraph.Create(\"AarisHumanoidLocomotion\");", SRC)
 
     def test_android_only_and_memory_cleanup(self):
-        fields = SRC.split('private const float TargetHeightMetres = 1.78f;', 1)[1].split(
+        fields = SRC.split('const float TargetHeightMetres = 1.78f;', 1)[1].split(
             '[SerializeField', 1
         )[0]
         self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", fields)

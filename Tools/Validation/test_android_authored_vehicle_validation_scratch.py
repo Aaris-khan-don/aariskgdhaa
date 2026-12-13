@@ -26,7 +26,7 @@ class AuthoredVehicleValidationScratch(unittest.TestCase):
 
     def test_lamp_mesh_uses_same_existing_wheel_lookup_scratch(self):
         body=SRC.split("private static bool TryGetAuthoredLampBodyBounds(",1)[1].split(
-            "private static Transform FindNamedWheel(",1)[0]
+            "internal static AarisResolvedVehicleWheels ResolveEmbeddedWheels(",1)[0]
         self.assertIn("List<Transform> all = namedWheelQueryScratch;",body)
         self.assertIn("visual.GetComponentsInChildren<Transform>(true, all);",body)
         self.assertIn("finally",body)

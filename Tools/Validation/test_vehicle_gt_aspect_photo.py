@@ -43,7 +43,7 @@ class BalancedGtAndFleet(unittest.TestCase):
         self.assertIn("widthMetres / bounds.size.x", build)
         self.assertIn("lengthMetres / bounds.size.z", build)
         self.assertIn("mesh.transform.localScale *= Mathf.Clamp(scale, .01f, 50f)", build)
-        self.assertIn("AlignEmbeddedTyresToRoad(root.transform, mesh.transform)", build)
+        self.assertIn("AlignEmbeddedTyresToRoad(root.transform, mesh.transform, embeddedWheels)", build)
         self.assertIn("motor.FitShellAndWheelbase(bounds)", build)
         gt = next(i for i in CATALOG["vehicles"] if i["id"] == "GT")
         self.assertEqual(gt["authoredModelResource"],

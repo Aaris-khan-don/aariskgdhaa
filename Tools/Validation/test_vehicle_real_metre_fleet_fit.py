@@ -82,7 +82,7 @@ class RealMetreVehicleFit(unittest.TestCase):
                  '                record.type.authoredModelResource == '
                  '"AarisVehicles/PremiumRoadGT/AarisRoadGT" &&')
         self.assertEqual(post_physics.count(guard), 1)
-        self.assertLess(post_physics.index("motor.AttachEmbeddedWheelModels(mesh.transform)"),
+        self.assertLess(post_physics.index("motor.AttachEmbeddedWheelModels(mesh.transform, embeddedWheels)"),
                         post_physics.index("if (!wheelsAttached)"))
         self.assertLess(post_physics.index("if (!wheelsAttached)"),
                         post_physics.index(guard))
@@ -120,7 +120,7 @@ class RealMetreVehicleFit(unittest.TestCase):
         helper = WORLD.split("private static bool AlignEmbeddedTyresToRoad(", 1)[1].split(
             "private static bool HasEmbeddedWheelSet(", 1)[0]
         for token in (
-            '"wheel_fl"', '"wheel_fr"', '"wheel_rl"', '"wheel_rr"',
+            "for (int i = 0; i < 4; i++)", "Transform tyre = wheels[i];",
             "TryGetVisualBoundsLocal(", "tyreBounds.min.y",
             "maximumBottom - minimumBottom > .22f",
             "const float TyreBottomInChassis = -.71f + .10f",

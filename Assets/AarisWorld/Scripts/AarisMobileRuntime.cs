@@ -5,7 +5,6 @@ using UnityEngine;
 using Unity.Profiling;
 using UnityEngine.Profiling;
 #if UNITY_ANDROID && !UNITY_EDITOR
-using System.Threading.Tasks;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 #endif
@@ -119,8 +118,16 @@ namespace Aaris.MapReview
         private readonly float[] frameTimes = new float[180];
         private readonly float[] sortedTimes = new float[180];
         private int frameIndex, frameCount;
-        private float sampleAt, unloadAfter;
-        private bool lowMemoryPending;
+        private float sampleAt;
+        private static float unloadAfter;
+        private static bool lowMemoryPending;
+        // Notification handling and reclaim admission have different lifetimes.
+        // A signal received during another scan/cooldown must retain one
+        // coalesced request without releasing pools or logging every frame.
+        // Android pressure belongs to the process, not one match. Keep only
+        // primitive intent/cooldown state across scene destruction; native
+        // operations are owned by the shared streaming gate, never an actor.
+        private static bool criticalAssetCleanupPending;
         private AsyncOperation unloading;
         // Distinguish Unity asset cleanup cost from unrelated stalls or LMKs.
         // Wall-clock duration includes frames spent waiting for completion;
@@ -159,15 +166,19 @@ namespace Aaris.MapReview
         // The low-memory callback can destroy pools and launch native asset
         // reclamation. Defer the full profiler/JSON snapshot rather than adding
         // that nonessential work to the same overloaded Android frame.
-        private bool lowMemoryReportPending;
-        private int lowMemoryReportObservedFrame = -1;
+        private static bool lowMemoryReportPending;
+        private static int lowMemoryReportObservedFrame = -1;
         // Heavy profiler/JSON snapshots must not extend the very frame that
         // already stalled or the opening scene's first frame. Keep each event
         // pending and let the shared Android streaming budget admit it later.
         private bool startupReportPending;
         private bool frameStallReportPending;
         private int frameStallObservedFrame = -1;
-        private Task<string> pendingLogWrite;
+        // One process-wide pump also serializes old-match writes against the
+        // next match's rotation. Its bounded queue owns strings, never scenes.
+        private static readonly AarisDiagnosticWriter diagnosticWriter =
+            new AarisDiagnosticWriter(InitializeLogFile, AppendReport);
+        private long diagnosticSession;
         // One prior-process OS report only, never queried during a hot frame.
         private AarisAndroidExitHistory.Snapshot previousExitSnapshot;
         private bool previousExitReady;
@@ -226,7 +237,9 @@ namespace Aaris.MapReview
         private int slowIntervals, steadyIntervals, lastTargetFps;
         private float lastEffectiveTargetFps;
         private bool proactiveAssetCleanupPending;
-        private float proactiveAssetCleanupAfter;
+        // A scene reload must not reset the cooldown imposed by a previous
+        // critical/proactive pass over the same process-wide asset registry.
+        private static float proactiveAssetCleanupAfter;
         // A CPU-bound stutter must not be "fixed" by blurring the GPU output.
         // This scratch array is reused; sampling runs at most once per 15 frames.
         private readonly FrameTiming[] mobileFrameTimings = new FrameTiming[1];
@@ -290,6 +303,19 @@ namespace Aaris.MapReview
 #endif
         }
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetCriticalAssetCleanupState()
+        {
+            unloadAfter = 0f;
+            lowMemoryPending = false;
+            criticalAssetCleanupPending = false;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            lowMemoryReportPending = false;
+            lowMemoryReportObservedFrame = -1;
+            proactiveAssetCleanupAfter = 0f;
+#endif
+        }
+
         private void Awake()
         {
             if (foliageWindZone != null)
@@ -335,8 +361,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
                 // Avoid synchronous flash I/O before the first rendered frame.
                 // The initial report queues behind file rotation.
-                string initialPath = logPath;
-                pendingLogWrite = Task.Run(() => InitializeLogFile(initialPath));
+                diagnosticSession = diagnosticWriter.BeginSession(logPath);
 #else
                 string startupError = InitializeLogFile(logPath);
                 if (startupError != null) StopLogging(startupError);
@@ -1181,18 +1206,30 @@ namespace Aaris.MapReview
                 Record("asset-unload-complete");
 #endif
             }
+            bool receivedLowMemory = lowMemoryPending;
             if (lowMemoryPending)
             {
                 lowMemoryPending = false;
+                criticalAssetCleanupPending = true;
 #if UNITY_ANDROID && !UNITY_EDITOR
                 // Reclaim inactive pooled 3D/physics roots before requesting
                 // Unity's unused-asset pass. Active grenades keep their
                 // original lifetime/appearance and gameplay behavior.
                 AarisOfflineFragGrenade.ReleaseInactivePooledGrenades();
 #endif
+#if UNITY_ANDROID && !UNITY_EDITOR
+                lowMemoryReportPending = true;
+                lowMemoryReportObservedFrame = Time.frameCount;
+#endif
+            }
+            if (criticalAssetCleanupPending)
+            {
                 // Keep Unity's critical-memory cleanup. Never force GC or
-                // block for completion; repeated signals honor cooldown.
-                if (Time.unscaledTime >= unloadAfter && (unloading == null || unloading.isDone))
+                // block for completion; repeated signals honor cooldown. An
+                // earlier proactive pass may predate this signal's pool trim,
+                // so genuine critical escalation keeps its separate priority.
+                if (Time.unscaledTime >= unloadAfter && (unloading == null || unloading.isDone) &&
+                    !AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress)
                 {
                     assetUnloadStartedRealtime = Time.realtimeSinceStartup;
                     unloading = Resources.UnloadUnusedAssets();
@@ -1210,16 +1247,15 @@ namespace Aaris.MapReview
 #endif
                     assetUnloadStartedCount++;
                     unloadAfter = Time.unscaledTime + 30;
+                    criticalAssetCleanupPending = false;
                 }
-                else
+                else if (receivedLowMemory)
+                    // Count deferred notification cohorts, not every retry frame.
                     assetUnloadSuppressedCount++;
-#if UNITY_ANDROID && !UNITY_EDITOR
-                lowMemoryReportPending = true;
-                lowMemoryReportObservedFrame = Time.frameCount;
-#else
-                Record("low-memory");
-#endif
             }
+#if !UNITY_ANDROID || UNITY_EDITOR
+            if (receivedLowMemory) Record("low-memory");
+#endif
 #if UNITY_ANDROID && !UNITY_EDITOR
             // SceneManager.UnloadSceneAsync destroys scene objects but Unity 6
             // explicitly retains regular assets. Only sample Android memory
@@ -1238,6 +1274,10 @@ namespace Aaris.MapReview
             }
 
             if (proactiveAssetCleanupPending &&
+                // A pending JNI worker or app pause can outlive the last
+                // positive sample while an earlier frame gate denied work.
+                // Retained intent alone is not current memory-pressure proof.
+                AarisAndroidMemoryPressure.RecentPressure &&
                 AarisMobileStreamingFrameGate.RetiredAdditiveSceneCount > 0 &&
                 AarisMobileStreamingFrameGate.LastAdditiveSceneRetirementAt >= 0f &&
                 Time.unscaledTime - AarisMobileStreamingFrameGate.LastAdditiveSceneRetirementAt >=
@@ -1405,6 +1445,7 @@ namespace Aaris.MapReview
             Application.lowMemory -= OnLowMemory;
             Application.logMessageReceived -= OnLog;
 #if UNITY_ANDROID && !UNITY_EDITOR
+            diagnosticWriter.EndSession(diagnosticSession);
             DisposeCpuOnlyFrameRecorder(ref cpuOnlyFrameRecorder);
 #endif
             // Restore only properties still holding the values that we set.
@@ -1546,6 +1587,15 @@ namespace Aaris.MapReview
             public int assetUnloadStartedCount, assetUnloadCompletedCount, assetUnloadSuppressedCount;
             public float lastAssetUnloadElapsedMs = -1f;
             public bool assetUnloadInProgress;
+            public bool criticalAssetCleanupPending;
+            // Cumulative process counters expose bounded diagnostics loss;
+            // overload must never silently masquerade as complete evidence.
+            public int diagnosticWriterPendingOperations, diagnosticWriterPendingCharacters;
+            public long diagnosticWriterDiscardedReports, diagnosticWriterDiscardedUrgentReports;
+            public long diagnosticWriterOversizedReports, diagnosticWriterCanceledReports;
+            public long diagnosticWriterCanceledRotations, diagnosticWriterWriteFailures;
+            public int androidMemoryPressureFailureCount;
+            public string androidMemoryPressureLastFailureCode;
             public string dropPhase;
             public bool weaponCatalogReady;
             public float processSeconds, maxFrameMs;
@@ -1594,6 +1644,10 @@ namespace Aaris.MapReview
             // Track early-boot and pause/quit snapshots. Periodic reports
             // yield to any urgent event already emitted this frame.
             lastDiagnosticFrame = Time.frameCount;
+            AarisDiagnosticWriter.Snapshot writerState = diagnosticWriter.ReadSnapshot(diagnosticSession);
+            if (diagnosticWriter.TryTakeError(out string writerError))
+                Debug.LogWarning("Aaris diagnostics write stopped: " + writerError);
+            if (writerState.sessionFailed) logPath = null;
 #endif
             if (reason == "low-memory") warningCount++;
             float total = 0;
@@ -1634,6 +1688,7 @@ namespace Aaris.MapReview
                 assetUnloadSuppressedCount = assetUnloadSuppressedCount,
                 lastAssetUnloadElapsedMs = lastAssetUnloadElapsedMs,
                 assetUnloadInProgress = unloading != null && !unloading.isDone,
+                criticalAssetCleanupPending = criticalAssetCleanupPending,
                 planeModelResolveMs = AarisOfflineDropVisuals.PlaneModelResolveMs,
                 planeInstantiateMs = AarisOfflineDropVisuals.PlaneInstantiateMs,
                 planeTotalCreationMs = AarisOfflineDropVisuals.PlaneTotalCreationMs,
@@ -1643,6 +1698,16 @@ namespace Aaris.MapReview
                 weaponDefinitionParseMs = AarisWeaponCatalog.AndroidDefinitionParseMs
             };
 #if UNITY_ANDROID && !UNITY_EDITOR
+            s.diagnosticWriterPendingOperations = writerState.pendingOperations;
+            s.diagnosticWriterPendingCharacters = writerState.pendingReportCharacters;
+            s.diagnosticWriterDiscardedReports = writerState.discardedReports;
+            s.diagnosticWriterDiscardedUrgentReports = writerState.discardedUrgentReports;
+            s.diagnosticWriterOversizedReports = writerState.oversizedReports;
+            s.diagnosticWriterCanceledReports = writerState.canceledReports;
+            s.diagnosticWriterCanceledRotations = writerState.canceledRotations;
+            s.diagnosticWriterWriteFailures = writerState.writeFailures;
+            s.androidMemoryPressureFailureCount = AarisAndroidMemoryPressure.FailureCount;
+            s.androidMemoryPressureLastFailureCode = AarisAndroidMemoryPressure.LastFailureCode;
             // Android Debug.getPss() synchronously walks process memory and
             // can stall the foreground game, especially on low-memory events.
             // Do not query it on Unity's main thread. The external Android
@@ -1738,47 +1803,10 @@ namespace Aaris.MapReview
             LatestReport = JsonUtility.ToJson(s);
             if (logPath == null) return;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (pendingLogWrite != null)
-            {
-                // Never wait for storage from Unity's main thread. A blocked
-                // diagnostics writer during Android pause/quit can otherwise
-                // turn a temporary I/O delay into an application freeze/ANR.
-                if (!pendingLogWrite.IsCompleted)
-                {
-                    if (reason != "pause" && reason != "quit" &&
-                        reason != "low-memory" && reason != "frame-stall" &&
-                        reason != "start")
-                        return;
-                }
-                else
-                {
-                    string previousError;
-                    try { previousError = pendingLogWrite.GetAwaiter().GetResult(); }
-                    catch (Exception e) { previousError = e.GetType().Name; }
-                    pendingLogWrite = null;
-                    if (previousError != null)
-                    {
-                        StopLogging(previousError);
-                        return;
-                    }
-                }
-            }
-            // Also enqueue the first start report after background rotation.
-            // Keep the already-merged #679 urgent-event ordering.
-            string path = logPath, report = LatestReport;
-            Task<string> previous = pendingLogWrite;
-            pendingLogWrite = previous == null
-                ? Task.Run(() => AppendReport(path, report))
-                : previous.ContinueWith(completed =>
-                {
-                    if (completed.IsFaulted)
-                        return "Previous diagnostics write failed: " +
-                            completed.Exception.GetBaseException().GetType().Name;
-                    if (completed.IsCanceled)
-                        return "Previous diagnostics write canceled";
-                    if (completed.Result != null) return completed.Result;
-                    return AppendReport(path, report);
-                }, TaskScheduler.Default);
+            // Enqueue is constant-space even if flash I/O never completes.
+            // The shared pump preserves retained urgent-event order and emits
+            // explicit overflow/cancellation counts rather than chaining tasks.
+            diagnosticWriter.Enqueue(diagnosticSession, reason, LatestReport);
             return;
 #else
             string error = AppendReport(logPath, LatestReport);

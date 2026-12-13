@@ -16,7 +16,7 @@ Shader "Aaris/Rival Distant Readability"
         CBUFFER_END
 
         // All passes must use identical positions for URP depth priming's
-        // equality test. Keep the original unmodified 84-triangle silhouette.
+        // equality test. Keep the silhouette identical in all three passes.
         float4 RivalPositionCS(float3 positionOS)
         {
             return TransformWorldToHClip(TransformObjectToWorld(positionOS));
@@ -33,7 +33,7 @@ Shader "Aaris/Rival Distant Readability"
             #pragma multi_compile_instancing
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
-            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; half4 tint : COLOR; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings { float4 positionCS : SV_POSITION; half3 light : TEXCOORD0; half fog : TEXCOORD1; UNITY_VERTEX_OUTPUT_STEREO };
             Varyings Vert(Attributes input)
             {
@@ -47,10 +47,10 @@ Shader "Aaris/Rival Distant Readability"
                 half diffuse = saturate(dot(normalWS, sun.direction));
                 half rim = 1.0h - saturate(dot(normalWS, view));
                 rim *= rim;
-                // Lighting is evaluated once per vertex on the original shared
-                // 84-triangle LOD; no textures, shadow sampling or extra colour pass.
-                output.light = max(SampleSH(normalWS), half3(.22h,.22h,.22h)) +
-                    sun.color * sun.distanceAttenuation * (diffuse * .58h + rim * _RimStrength);
+                // Lighting is evaluated once per vertex on the shared humanoid
+                // with a baked clothing palette, no textures, shadow sampling or extra colour pass.
+                output.light = input.tint.rgb * (max(SampleSH(normalWS), half3(.22h,.22h,.22h)) +
+                    sun.color * sun.distanceAttenuation * (diffuse * .58h + rim * _RimStrength));
                 output.positionCS = RivalPositionCS(input.positionOS.xyz);
                 output.fog = ComputeFogFactor(output.positionCS.z);
                 return output;

@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 runtime = (ROOT / "Assets/AarisWorld/Scripts/AarisMobileRuntime.cs").read_text(encoding="utf-8")
+writer = (ROOT / "Assets/AarisWorld/Scripts/AarisDiagnosticWriter.cs").read_text(encoding="utf-8")
 record = runtime.split("private void Record(string reason)", 1)[1].split(
     "private static string InitializeLogFile(", 1
 )[0]
@@ -17,12 +18,19 @@ assert "s.androidPssKB = -1;" in record
 assert "unityAllocatedBytes = Profiler.GetTotalAllocatedMemoryLong()" in record
 assert "unityReservedBytes = Profiler.GetTotalReservedMemoryLong()" in record
 
-# Preserve the latest merged background diagnostic queue and ordered launch log.
-assert "Task.Run(() => InitializeLogFile(initialPath))" in runtime
-assert "Task<string> previous = pendingLogWrite;" in record
-assert "previous.ContinueWith(completed =>" in record
-assert "if (!pendingLogWrite.IsCompleted)" in record
-assert "TaskScheduler.Default" in record
+# Preserve background rotation and ordered launch logs with a bounded queue.
+# Blocked-I/O behavior is exercised by the standalone production-helper driver;
+# these guards verify that the Android runtime actually wires that helper in.
+assert "new AarisDiagnosticWriter(InitializeLogFile, AppendReport)" in runtime
+assert "diagnosticWriter.BeginSession(logPath)" in runtime
+assert "diagnosticWriter.Enqueue(diagnosticSession, reason, LatestReport)" in record
+assert "diagnosticWriter.EndSession(diagnosticSession)" in runtime
+assert "ThreadPool.QueueUserWorkItem(worker)" in writer
+assert "new Work[Capacity]" in writer
+assert "MaximumReportCharacters" in writer
+assert "ContinueWith" not in runtime
+assert "GetAwaiter().GetResult()" not in record
+assert "diagnosticWriterDiscardedUrgentReports" in record
 
 # No change to terrain quality, scene/foliage density or dynamic render policy.
 assert "ConfigureTerrainInstanceRenderer();" in runtime

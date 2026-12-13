@@ -7,6 +7,39 @@ using Unity.Profiling;
 
 namespace Aaris.MapReview
 {
+    // A single construction owns these four authored identities. This value
+    // never survives in a static cache or retains a streamed-out hierarchy.
+    // Bounds stay live: facing, uniform fit and tyre grounding still measure
+    // the geometry after each transform change, exactly as before.
+    internal readonly struct AarisResolvedVehicleWheels
+    {
+        internal readonly Transform Root, FrontLeft, FrontRight, RearLeft, RearRight;
+
+        internal AarisResolvedVehicleWheels(Transform root, Transform fl,
+            Transform fr, Transform rl, Transform rr)
+        {
+            Root = root; FrontLeft = fl; FrontRight = fr;
+            RearLeft = rl; RearRight = rr;
+        }
+
+        internal bool IsFor(Transform root) => root != null && Root == root;
+
+        internal Transform this[int index]
+        {
+            get
+            {
+                switch (index)
+                {
+                    case 0: return FrontLeft;
+                    case 1: return FrontRight;
+                    case 2: return RearLeft;
+                    case 3: return RearRight;
+                    default: return null;
+                }
+            }
+        }
+    }
+
     [Serializable]
     internal sealed class AarisVehiclePoint
     {
@@ -1003,14 +1036,15 @@ namespace Aaris.MapReview
             }
         }
 
-        // Imported high-detail vehicles resolve four semantic wheel names
-        // when facing the model and again when fitting tyre ground contact.
-        // Reuse the same Transform list instead of allocating eight arrays.
+        // Resolve the four first-match authored wheel names in ONE hierarchy
+        // traversal. Build passes this value through facing, road alignment
+        // and physical attachment; standalone callers resolve their own body.
+        // The reused list releases every child reference before returning.
         [ThreadStatic] private static List<Transform> namedWheelQueryScratch;
 
-        private static Transform FindNamedWheel(Transform root, string token)
+        internal static AarisResolvedVehicleWheels ResolveEmbeddedWheels(Transform root)
         {
-            if (root == null) return null;
+            if (root == null) return default;
             List<Transform> all = namedWheelQueryScratch;
             if (all == null)
                 namedWheelQueryScratch = all = new List<Transform>(64);
@@ -1018,11 +1052,19 @@ namespace Aaris.MapReview
             {
                 all.Clear();
                 root.GetComponentsInChildren<Transform>(true, all);
+                Transform fl = null, fr = null, rl = null, rr = null;
                 for (int i = 0; i < all.Count; i++)
-                    if (all[i] != null &&
-                        all[i].name.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0)
-                        return all[i];
-                return null;
+                {
+                    Transform candidate = all[i];
+                    if (candidate == null) continue;
+                    string label = candidate.name;
+                    if (fl == null && label.IndexOf("wheel_fl", StringComparison.OrdinalIgnoreCase) >= 0) fl = candidate;
+                    if (fr == null && label.IndexOf("wheel_fr", StringComparison.OrdinalIgnoreCase) >= 0) fr = candidate;
+                    if (rl == null && label.IndexOf("wheel_rl", StringComparison.OrdinalIgnoreCase) >= 0) rl = candidate;
+                    if (rr == null && label.IndexOf("wheel_rr", StringComparison.OrdinalIgnoreCase) >= 0) rr = candidate;
+                    if (fl != null && fr != null && rl != null && rr != null) break;
+                }
+                return new AarisResolvedVehicleWheels(root, fl, fr, rl, rr);
             }
             finally
             {
@@ -1058,13 +1100,13 @@ namespace Aaris.MapReview
         // front-vs-rear axle centers after the broad X/Z bounds correction.
         // This is one spawn-time hierarchy pass and never touches physics.
         private static void FaceEmbeddedVehicleForward(Transform chassis,
-            Transform model)
+            Transform model, AarisResolvedVehicleWheels wheels)
         {
-            if (chassis == null || model == null) return;
-            Transform fl = FindNamedWheel(model, "wheel_fl");
-            Transform fr = FindNamedWheel(model, "wheel_fr");
-            Transform rl = FindNamedWheel(model, "wheel_rl");
-            Transform rr = FindNamedWheel(model, "wheel_rr");
+            if (chassis == null || model == null || !wheels.IsFor(model)) return;
+            Transform fl = wheels.FrontLeft;
+            Transform fr = wheels.FrontRight;
+            Transform rl = wheels.RearLeft;
+            Transform rr = wheels.RearRight;
             if (fl == null || fr == null || rl == null || rr == null) return;
             float frontZ = (chassis.InverseTransformPoint(fl.position).z +
                             chassis.InverseTransformPoint(fr.position).z) * .5f;
@@ -1081,16 +1123,15 @@ namespace Aaris.MapReview
         // Static prefab/spawn-time only: no raycasts, frame allocations or
         // runtime correction of vehicle Rigidbody velocity.
         private static bool AlignEmbeddedTyresToRoad(Transform chassis,
-            Transform model)
+            Transform model, AarisResolvedVehicleWheels wheels)
         {
-            if (chassis == null || model == null) return false;
-            string[] names = { "wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr" };
+            if (chassis == null || model == null || !wheels.IsFor(model)) return false;
             float totalBottom = 0f;
             float minimumBottom = float.PositiveInfinity;
             float maximumBottom = float.NegativeInfinity;
-            for (int i = 0; i < names.Length; i++)
+            for (int i = 0; i < 4; i++)
             {
-                Transform tyre = FindNamedWheel(model, names[i]);
+                Transform tyre = wheels[i];
                 if (tyre == null || !TryGetVisualBoundsLocal(
                     chassis, tyre, out Bounds tyreBounds)) return false;
                 float diameter = Mathf.Max(tyreBounds.size.y, tyreBounds.size.z);
@@ -2521,12 +2562,14 @@ namespace Aaris.MapReview
                     return false;
                 }
             }
+            AarisResolvedVehicleWheels embeddedWheels = record.type.useEmbeddedAuthoredWheels
+                ? ResolveEmbeddedWheels(mesh.transform) : default;
             Quaternion measuredRotation = mesh.transform.localRotation;
             if (bounds.size.x > bounds.size.z * 1.1f)
                 mesh.transform.localRotation =
                     Quaternion.Euler(0f, 90f, 0f) * mesh.transform.localRotation;
             if (record.type.useEmbeddedAuthoredWheels)
-                FaceEmbeddedVehicleForward(root.transform, mesh.transform);
+                FaceEmbeddedVehicleForward(root.transform, mesh.transform, embeddedWheels);
             bool rotated = !mesh.transform.localRotation.Equals(measuredRotation);
             if ((rotated && !TryGetVisualBoundsLocal(root.transform, out bounds)) ||
                 bounds.size.z < .1f || bounds.size.x < .1f)
@@ -2593,7 +2636,7 @@ namespace Aaris.MapReview
             // Degrade the art to the existing verified local prefab on the
             // next spawn rather than destroying any saved vehicle state.
             if (record.type.useEmbeddedAuthoredWheels &&
-                !AlignEmbeddedTyresToRoad(root.transform, mesh.transform))
+                !AlignEmbeddedTyresToRoad(root.transform, mesh.transform, embeddedWheels))
             {
                 FallBackToVerifiedModel(typeIndex, "tyre ground alignment");
                 Destroy(root);
@@ -2628,7 +2671,7 @@ namespace Aaris.MapReview
             // and wheels to the visible type instead of a generic sedan.
             motor.FitShellAndWheelbase(bounds);
             bool wheelsAttached = record.type.useEmbeddedAuthoredWheels
-                ? motor.AttachEmbeddedWheelModels(mesh.transform)
+                ? motor.AttachEmbeddedWheelModels(mesh.transform, embeddedWheels)
                 : motor.AttachWheelModels(wheelSource, wheelPaletteMaterial,
                     record.type.preserveAuthoredUrpMaterials);
             if (!wheelsAttached)

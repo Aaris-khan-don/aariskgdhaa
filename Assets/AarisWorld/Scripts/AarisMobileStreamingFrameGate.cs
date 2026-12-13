@@ -382,6 +382,13 @@ namespace Aaris.MapReview
         internal static int SameFrameDeferredAttempts { get; private set; }
         internal static int ImportDeferredAttempts { get; private set; }
 
+        // Runtime managers are scene-owned, but a native reclamation request
+        // can outlive its scene. Critical admission must observe this process
+        // handle as well as its local one. Unlike the optional-work gate, this
+        // does not defer critical recovery for completion/aftershock frames.
+        internal static bool UnusedAssetCleanupInProgress =>
+            unusedAssetCleanup != null && !unusedAssetCleanup.isDone;
+
         internal static void DeferOptionalWorkDuringAssetCleanup(AsyncOperation cleanup)
         {
             if (cleanup == null) return;
