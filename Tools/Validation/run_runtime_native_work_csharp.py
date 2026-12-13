@@ -43,6 +43,8 @@ def fixture_source():
              braced(cover_template, 'internal sealed class AarisArchitecturalCover') + '\n}')
     director = (SRC / 'AarisOfflineBRDirector.cs').read_text()
     presentation = (SRC / 'AarisOfflineRival.Presentation.cs').read_text()
+    feedback = (SRC / 'AarisCombatFeedbackHUD.cs').read_text()
+    tactical = (SRC / 'AarisTacticalAwareness.cs').read_text()
     hunt = []
     for signature in ('public bool TryGetBounty(out Vector3 position, out int number)',
                       'private void AcquireBounty()', 'private void SelectNearestBounty()',
@@ -50,6 +52,12 @@ def fixture_source():
                       'internal void RemoveRival(AarisOfflineRival rival)',
                       'internal static bool MayCrossReticle(Ray ray, float range)'):
         hunt.append(signature + '\n{' + braced(director, signature) + '\n}')
+    for source, signature in (
+        (feedback, 'internal static bool MayRetainAim(Ray ray, Vector3 feet, float range, float coneDegrees)'),
+        (tactical, 'internal static bool PlaceDistanceBelow(Vector2 direction, bool wasBelow)'),
+        (tactical, 'internal static Vector2 PlaceHuntGuide(Vector2 head, Vector2 centre, Vector2 limit, ref bool below)'),
+    ):
+        hunt.append(signature + '\n{' + braced(source, signature) + '\n}')
     gait = []
     for source, signature in (
         (director, 'private void UpdateAnimationBlend(float wanted, float dt)'),

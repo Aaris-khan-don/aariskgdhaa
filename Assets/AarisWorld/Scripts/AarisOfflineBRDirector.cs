@@ -4056,7 +4056,8 @@ namespace Aaris.MapReview
             graph = PlayableGraph.Create("Aaris Offline Rival");
             graph.SetTimeUpdateMode(DirectorUpdateMode.GameTime);
             AnimationClip walk = owner.RivalWalk;
-            animations = walk != null ? AnimationMixerPlayable.Create(graph, 3)
+            AnimationClip sprint = walk != null ? owner.RivalSprint : null;
+            animations = walk != null ? AnimationMixerPlayable.Create(graph, sprint != null ? 4 : 3)
                 : AnimationMixerPlayable.Create(graph, 2);
             graph.Connect(AnimationClipPlayable.Create(graph, idle), 0, animations, 0);
             runPlayable = AnimationClipPlayable.Create(graph, run);
@@ -4069,6 +4070,14 @@ namespace Aaris.MapReview
                 graph.Connect(walkPlayable, 0, animations, 2);
             }
             rivalWalkSeconds = walk != null ? walk.length : 0f;
+            if (sprint != null)
+            {
+                sprintPlayable = AnimationClipPlayable.Create(graph, sprint);
+                sprintPlayable.SetSpeed(0d);
+                sprintPlayable.SetApplyFootIK(false);
+                graph.Connect(sprintPlayable, 0, animations, 3);
+            }
+            rivalSprintSeconds = sprint != null ? sprint.length : 0f;
             runPlaybackSpeed = -1f;
             AnimationPlayableOutput.Create(graph, "Local rival animation", animator)
                 .SetSourcePlayable(animations);

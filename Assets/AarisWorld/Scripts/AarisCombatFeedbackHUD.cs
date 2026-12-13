@@ -68,6 +68,30 @@ namespace Aaris.MapReview
         private float shotBloom, baseReticleGap = 21f, reticleGap = 21f;
         private float displayedReticleGap = -1f;
 
+        // A swipe can leave a confirmed target well before the next cover
+        // check. This cheap test can only request a fresh query, never turn
+        // the reticle red. Keep both the assist cone and direct body hits.
+        internal static bool MayRetainAim(Ray ray, Vector3 feet, float range, float coneDegrees)
+        {
+            Vector3 to = feet - ray.origin;
+            to.y += 1.12f;
+            float along = Vector3.Dot(ray.direction, to);
+            float minimum = Mathf.Cos(coneDegrees * Mathf.Deg2Rad);
+            float squared = to.sqrMagnitude;
+            if (along > 0f && squared <= range * range &&
+                along * along > minimum * minimum * squared) return true;
+
+            // Close head or ankle hits can lie outside the torso cone. Use
+            // a standing envelope plus a horizontal bound for sideways flicks.
+            to.y -= .22f;
+            along = Vector3.Dot(ray.direction, to);
+            if (along < -1.25f || along > range + 1.25f ||
+                to.sqrMagnitude - along * along > 1.25f * 1.25f) return false;
+            float x = ray.direction.x, z = ray.direction.z;
+            float across = x * to.z - z * to.x;
+            return across * across <= .55f * .55f * (x * x + z * z);
+        }
+
         private static string[] CreateDamageLabels()
         {
             var labels = new string[501];
@@ -555,42 +579,48 @@ namespace Aaris.MapReview
                 lastAimCamera = aimCamera;
                 lastAimScope = activeScope;
             }
-            if (lastLock && (lockedRival == null || !lockedRival.IsAlive || !lockedRival.HasVisibleBody))
-                nextAimCheck = now;
             if (!armed || aimCamera == null || !aimCamera.isActiveAndEnabled)
             {
                 lockedRival = null;
                 nextAimCheck = now;
             }
-            else if (now >= nextAimCheck)
+            else
             {
-                AarisOfflineBRDirector.TryAcquireAimLock(aimCamera, transform,
-                    gun.Spec.rangeMetres, AarisEquippedGun.AimAssistCone(activeScope),
-                    out _, out lockedRival);
-                nextAimCheck = now + (lockedRival != null ? .09f : LockedSightCheckInterval);
-                nextLockedSightCheck = now + LockedSightCheckInterval;
-            }
-            else if (lockedRival == null)
-            {
-                // A moving rival can cross the centre in less than one scan
-                // interval. Skip physics unless a body could touch this ray.
-                Transform view = aimCamera.transform;
-                var ray = new Ray(view.position, view.forward);
-                if (AarisOfflineBRDirector.MayCrossReticle(ray, gun.Spec.rangeMetres) &&
-                    AarisOfflineBRDirector.TryDirectAimLock(ray, transform, gun.Spec.rangeMetres, out lockedRival))
+                float range = gun.Spec.rangeMetres;
+                float cone = AarisEquippedGun.AimAssistCone(activeScope);
+                if (lastLock && now < nextAimCheck)
                 {
-                    nextAimCheck = now + .09f;
+                    Transform view = aimCamera.transform;
+                    if (lockedRival == null || !lockedRival.IsAlive || !lockedRival.HasVisibleBody ||
+                        !MayRetainAim(new Ray(view.position, view.forward), lockedRival.transform.position, range, cone) ||
+                        (ScheduleLockedSightCheck(now, ref nextLockedSightCheck) &&
+                         !AarisOfflineBRDirector.CanKeepAimLock(aimCamera, transform, lockedRival, range, cone)))
+                    {
+                        // Resolve a new rival on this frame. Do not flash a
+                        // white reticle between two exposed bodies.
+                        nextAimCheck = now;
+                    }
+                }
+                if (now >= nextAimCheck)
+                {
+                    AarisOfflineBRDirector.TryAcquireAimLock(aimCamera, transform,
+                        range, cone, out _, out lockedRival);
+                    nextAimCheck = now + (lockedRival != null ? .09f : LockedSightCheckInterval);
                     nextLockedSightCheck = now + LockedSightCheckInterval;
                 }
-            }
-            else if (ScheduleLockedSightCheck(now, ref nextLockedSightCheck) &&
-                !AarisOfflineBRDirector.CanKeepAimLock(aimCamera, transform, lockedRival,
-                    gun.Spec.rangeMetres, AarisEquippedGun.AimAssistCone(activeScope)))
-            {
-                // Force immediate reacquisition on the next visual tick rather
-                // than retaining a red marker for a now-occluded opponent.
-                lockedRival = null;
-                nextAimCheck = now;
+                else if (lockedRival == null)
+                {
+                    // A moving rival can cross the centre in less than one scan
+                    // interval. Skip physics unless a body could touch this ray.
+                    Transform view = aimCamera.transform;
+                    var ray = new Ray(view.position, view.forward);
+                    if (AarisOfflineBRDirector.MayCrossReticle(ray, range) &&
+                        AarisOfflineBRDirector.TryDirectAimLock(ray, transform, range, out lockedRival))
+                    {
+                        nextAimCheck = now + .09f;
+                        nextLockedSightCheck = now + LockedSightCheckInterval;
+                    }
+                }
             }
             bool lockOn = lockedRival != null;
             if (lockDot.gameObject.activeSelf != lockOn) lockDot.gameObject.SetActive(lockOn);
