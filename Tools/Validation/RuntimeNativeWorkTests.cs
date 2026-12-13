@@ -434,11 +434,12 @@ internal static class RuntimeNativeWorkTests
         foreach(var limit in new[]{new Vector2(418,156),new Vector2(524,111),new Vector2(250,192)})
         foreach(var centre in new[]{new Vector2(0,0),new Vector2(-34,8),new Vector2(43,-10)})
         {
+            bool below=false;
             for(int x=-2400;x<=2400;x+=60)
             for(int y=-1200;y<=1200;y+=30)
             {
                 var head=new Vector2(x,y);
-                var pin=HuntFixture.PlaceHuntGuide(head,centre,limit);
+                var pin=HuntFixture.PlaceHuntGuide(head,centre,limit,ref below);
                 Check(Math.Abs(pin.x)<=limit.x+.001f && Math.Abs(pin.y)<=limit.y+.001f,"Marker left safe bounds");
                 if(Math.Abs(x)>limit.x || Math.Abs(y)>limit.y)
                 {
@@ -450,6 +451,21 @@ internal static class RuntimeNativeWorkTests
                 }
                 else Check(Math.Abs(pin.x-centre.x)>=62 || Math.Abs(pin.y-centre.y)>=67.99f,
                     "Marker covered central aim");
+            }
+            foreach(bool down in new[]{false,true})
+            {
+                var start=centre+new Vector2(0,down ? -58f : -24f);
+                HuntFixture.PlaceHuntGuide(start,centre,limit,ref below);
+                bool label=HuntFixture.PlaceDistanceBelow(new Vector2(1,down ? .5f : -.5f),!down);
+                for(int i=0;i<120;i++)
+                {
+                    float bob=(i%2==0 ? 1 : -1)*6f;
+                    Vector2 head=centre+new Vector2(0,-42f+bob);
+                    var pin=HuntFixture.PlaceHuntGuide(head,centre,limit,ref below);
+                    label=HuntFixture.PlaceDistanceBelow(new Vector2(100,bob),label);
+                    Check(below==down && (pin.y<centre.y)==down,"Walking bob reversed the guide");
+                    Check(label==down,"Horizontal marker flipped its distance");
+                }
             }
         }
     }
@@ -504,7 +520,7 @@ internal static class RuntimeNativeWorkTests
     public static void Main()
     {
         Colliders(); ArchitecturalProbe(); Hunt(); HuntRedirects(); Reticle(); Guide(); Gait();
-        Console.WriteLine("GUIDE_SAMPLES=59049 SWIPE_CHECKS=PASS SPRINT_HZ=15,30,60,120");
+        Console.WriteLine("GUIDE_SAMPLES=59049 BOB_FRAMES=2160 SWIPE_CHECKS=PASS SPRINT_HZ=15,30,60,120");
         Console.WriteLine("RUNTIME_NATIVE_WORK_UNIT_PASS checks="+checks);
         Console.WriteLine("FAR_CANDIDATES_WITH_ZERO_STATE_READS="+skippedStateReads);
         Console.WriteLine("LIVE_HUNT_READS=1000 EXTRA_ROSTER_SCANS=0 REMOVED_RIVALS=100");

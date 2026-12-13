@@ -54,7 +54,8 @@ def fixture_source():
         hunt.append(signature + '\n{' + braced(director, signature) + '\n}')
     for source, signature in (
         (feedback, 'internal static bool MayRetainAim(Ray ray, Vector3 feet, float range, float coneDegrees)'),
-        (tactical, 'internal static Vector2 PlaceHuntGuide(Vector2 head, Vector2 centre, Vector2 limit)'),
+        (tactical, 'internal static bool PlaceDistanceBelow(Vector2 direction, bool wasBelow)'),
+        (tactical, 'internal static Vector2 PlaceHuntGuide(Vector2 head, Vector2 centre, Vector2 limit, ref bool below)'),
     ):
         hunt.append(signature + '\n{' + braced(source, signature) + '\n}')
     gait = []

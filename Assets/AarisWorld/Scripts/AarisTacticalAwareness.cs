@@ -50,6 +50,7 @@ namespace Aaris.MapReview
         private Image huntArrow;
         private Text huntDistance;
         private Vector2 huntReticle;
+        private bool guideBelow, distanceBelow;
         private int guidedNumber;
         private float guideStartedAt;
         private Text headingLabel, headshotLabel, eliminationLabel, eliminationCount;
@@ -162,7 +163,11 @@ namespace Aaris.MapReview
             var director = AarisOfflineBRDirector.ForPlayer(transform);
             int number = 0;
             hasBounty = director != null && director.TryGetBounty(out bountyPosition, out number);
-            if (hasBounty && number != guidedNumber) guideStartedAt = Time.time;
+            if (hasBounty && number != guidedNumber)
+            {
+                guideStartedAt = Time.time;
+                guideBelow = distanceBelow = false;
+            }
             guidedNumber = hasBounty ? number : 0;
         }
 
@@ -502,14 +507,15 @@ namespace Aaris.MapReview
             else
             {
                 RectTransformUtility.ScreenPointToLocalPointInRectangle(safeRoot, screen, null, out Vector2 head);
-                position = PlaceHuntGuide(head, huntReticle, limit);
+                position = PlaceHuntGuide(head, huntReticle, limit, ref guideBelow);
                 direction = head - position;
             }
             SetPosition(huntGuide, position);
             SetHeading(huntArrow, direction.sqrMagnitude < .0001f ? 180f :
                 Mathf.Atan2(direction.x, direction.y) * Mathf.Rad2Deg);
             // Put the metres behind the arrowhead, including at the top edge.
-            SetPosition(huntDistance.rectTransform, new Vector2(0f, direction.y > 0f ? -21f : 21f));
+            distanceBelow = PlaceDistanceBelow(direction, distanceBelow);
+            SetPosition(huntDistance.rectTransform, new Vector2(0f, distanceBelow ? -21f : 21f));
             // One brief accent when a different target is assigned. A moving
             // target or an unrelated kill must not continually restart it.
             float remaining = Mathf.Clamp01(1f - (Time.time - guideStartedAt) / .45f);
@@ -517,8 +523,20 @@ namespace Aaris.MapReview
             if (huntArrow.rectTransform.localScale != scale) huntArrow.rectTransform.localScale = scale;
         }
 
-        internal static Vector2 PlaceHuntGuide(Vector2 head, Vector2 centre, Vector2 limit)
+        internal static bool PlaceDistanceBelow(Vector2 direction, bool wasBelow)
         {
+            // Hold the last side while the arrow is nearly horizontal.
+            float threshold = .2f * Mathf.Abs(direction.x);
+            if (direction.y > threshold) return true;
+            if (direction.y < -threshold) return false;
+            return wasBelow;
+        }
+
+        internal static Vector2 PlaceHuntGuide(Vector2 head, Vector2 centre, Vector2 limit, ref bool below)
+        {
+            // Walking bob must not bounce a marker across the sight line.
+            if (head.y < centre.y - 54f) below = true;
+            else if (head.y > centre.y - 30f) below = false;
             if (Mathf.Abs(head.x) > limit.x || Mathf.Abs(head.y) > limit.y)
             {
                 // Intersect the line of sight with the first safe edge. Two
@@ -534,10 +552,11 @@ namespace Aaris.MapReview
 
             // Leave the central crosshair and the bot's head unobstructed.
             // The reticle is centred on the display, even with a side notch.
-            float y = head.y + 24f;
-            float clearance = 68f * (1f - Mathf.InverseLerp(62f, 104f, Mathf.Abs(head.x - centre.x)));
-            if (head.y >= centre.y - 42f) y = Mathf.Max(y, centre.y + clearance);
-            else if (y > centre.y - clearance) y = Mathf.Min(head.y - 24f, centre.y - clearance);
+            float weight = 1f - Mathf.InverseLerp(62f, 104f, Mathf.Abs(head.x - centre.x));
+            float above = head.y + 24f;
+            float clear = below ? Mathf.Min(head.y - 24f, centre.y - 68f) :
+                Mathf.Max(above, centre.y + 68f);
+            float y = Mathf.Lerp(above, clear, weight);
             return new Vector2(head.x, Mathf.Clamp(y, -limit.y, limit.y));
         }
 

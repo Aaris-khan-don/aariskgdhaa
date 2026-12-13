@@ -540,10 +540,13 @@ class RivalHuntContract(unittest.TestCase):
         ui = read("AarisTacticalAwareness.cs")
         read_target = ui.split("private void ReadBounty()", 1)[1].split(
             "public static void PublishAirdrop(", 1)[0]
-        self.assertIn("if (hasBounty && number != guidedNumber) guideStartedAt = Time.time;", read_target)
+        change = read_target.split("if (hasBounty && number != guidedNumber)", 1)[1].split("}", 1)[0]
+        self.assertIn("guideStartedAt = Time.time;", change)
+        self.assertIn("guideBelow = distanceBelow = false;", change)
         self.assertIn("guidedNumber = hasBounty ? number : 0;", read_target)
         self.assertIn("instance.guidedNumber = 0;", ui)
-        self.assertIn("position = PlaceHuntGuide(head, huntReticle, limit);", ui)
+        self.assertIn("position = PlaceHuntGuide(head, huntReticle, limit, ref guideBelow);", ui)
+        self.assertIn("distanceBelow = PlaceDistanceBelow(direction, distanceBelow);", ui)
         self.assertIn("screen * .5f - area.center", ui)
         self.assertIn("direction = head - position;", ui)
 
