@@ -520,6 +520,78 @@ class CombatEndToEndContract(unittest.TestCase):
 
 
 
+class RivalHuntContract(unittest.TestCase):
+    def test_fast_centre_check_requires_the_same_physical_target_as_a_shot(self):
+        check = BOTS.split("internal static bool TryDirectAimLock(", 1)[1].split(
+            "internal static bool TryAcquireAimTarget(", 1)[0]
+        for gate in ("FirstMuzzleExternalHit(", "GetComponentInParent<AarisOfflineRival>",
+                     "!direct.IsAlive", "!direct.HasVisibleBody", "StreamedCoverBlocks(",
+                     "!MuzzlePathOpenTo("):
+            self.assertLess(check.index(gate), check.index("rival = direct;"))
+        self.assertIn("TryDirectAimLock(centerRay, shooter, range, out lockedRival)", BOTS)
+        self.assertLess(HUD.index("MayCrossReticle(ray"), HUD.index("TryDirectAimLock(ray"))
+        self.assertIn("lockDot.gameObject.SetActive(lockOn)", HUD)
+        self.assertIn("AimAssistCone(activeScope)", HUD)
+        self.assertIn("AimAssistCone(activeScope)", GUN)
+        # The centre gate must include the full projected body at point-blank
+        # and distant ranges. A positive hint alone can never grant a lock.
+        hint = BOTS.split("internal static bool MayCrossReticle(", 1)[1].split(
+            "internal static bool TryDirectAimLock(", 1)[0]
+        radius = float(re.search(r"const float radius = ([.0-9]+)f", hint)[1])
+        self.assertNotIn("Physics.", hint)
+        for height in (0, .25, .9, 1.57, 1.9):
+            self.assertLess(.31**2 + (height - .9)**2, radius**2)
+
+    def test_redirect_only_on_vacancy_or_credited_kill(self):
+        removal = BOTS.split("internal void RemoveRival(", 1)[1].split("internal bool CanEngage", 1)[0]
+        self.assertLess(removal.index("rivals[slot] = null;"),
+                        removal.index("if (lostTarget || IsPlayerKill(rival.KillingAttacker)) AcquireBounty();"))
+        choose = BOTS.split("private void AcquireBounty()", 1)[1].split("internal void ReportPlayerNoise", 1)[0]
+        self.assertIn("candidate == null || !candidate.IsAlive", choose)
+        self.assertIn("(candidate.transform.position - here).sqrMagnitude", choose)
+        self.assertLess(choose.index("nearest == bounty"), choose.index("bountyNumber++;"))
+        self.assertIn("position = bounty.transform.position;", BOTS)
+        self.assertIn("OFF_TARGET_KILL_NEAREST_SURVIVOR",
+                      (S.parent / "Editor/AarisEncounterPacingPlayQA.cs").read_text())
+
+    def test_guide_rear_bearings_reach_the_correct_edge_without_mirroring(self):
+        ui = read("AarisTacticalAwareness.cs")
+        guide = ui.split("private void DrawHuntGuide(", 1)[1].split("private void DrawMarker(", 1)[0]
+        self.assertIn("openPanel == Panel.None", guide)
+        self.assertIn("new Vector2(Mathf.Sin(radians), Mathf.Cos(radians))", guide)
+        self.assertIn("huntDistance.text = HuntMetres[metres]", ui)
+        self.assertNotIn("new GameObject", guide)
+        self.assertNotIn("TryAcquireAim", guide)
+        for half_width, half_height in ((418, 156), (524, 111), (250, 192)):
+            for angle in (-179, -135, -90, 90, 135, 179, 180):
+                x, y = math.sin(math.radians(angle)), math.cos(math.radians(angle))
+                divisor = max(abs(x)/half_width, abs(y)/half_height)
+                x, y = x/divisor, y/divisor
+                self.assertAlmostEqual(max(abs(x)/half_width, abs(y)/half_height), 1)
+                self.assertLessEqual(y, 1e-6)
+                if abs(angle) < 180:
+                    self.assertGreater(x * angle, 0)
+
+    def test_walk_and_jog_share_normalized_weights_and_distance_phase(self):
+        motion = read("AarisOfflineRival.Presentation.cs")
+        self.assertIn('FindMocapClip(clips, "mocap_walk")', motion)
+        self.assertIn("ApplyRivalGait(rivalActualSpeed, dt, false)", motion)
+        self.assertIn("rivalTravelPhase + owner.RivalWalkPhaseOffset", motion)
+        self.assertIn("animations.SetInputWeight(1, visualBlend * (1f - walk))", motion)
+        self.assertIn("animations.SetInputWeight(2, visualBlend * walk)", motion)
+        self.assertIn("Mathf.Lerp(rivalJogStrideMetres, 1.25f, walk)", motion)
+        for fps in (15, 30, 60, 120):
+            for speed in (0, 1.1, 2, 2.9, 4.2):
+                move = min(1, speed / 1.4)
+                walk = 1 - max(0, min(1, (speed - 2) / 1.8))
+                weights = (1 - move, move * (1 - walk), move * walk)
+                self.assertAlmostEqual(sum(weights), 1)
+                self.assertGreaterEqual(min(weights), 0)
+                stride = 2.55 * (1 - walk) + 1.25 * walk
+                cycles = sum((speed / fps) / stride for _ in range(fps * 3))
+                self.assertAlmostEqual(cycles * stride, speed * 3)
+
+
 class PositionlessMeleeFeedbackContract(unittest.TestCase):
     def test_melee_damage_routes_to_pooled_popup_without_headshot(self):
         actions = read("AarisBattleActions.cs")

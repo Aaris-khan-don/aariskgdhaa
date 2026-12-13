@@ -862,7 +862,11 @@ namespace Aaris.MapReview
                 }
             }
 
-            if (bounty == null && activeRivals > 0) AcquireBounty();
+            // Let the three opening slots try their landing flanks before
+            // picking the first target. The rest of the roster streams in.
+            if (bounty == null && activeRivals > 0 &&
+                (attemptedSlots >= OpeningEncounterRivals || spawnPasses > 1))
+                AcquireBounty();
             if (Time.time >= nextStatusTick)
             {
                 nextStatusTick = Time.time + .25f;
@@ -1511,11 +1515,12 @@ namespace Aaris.MapReview
 
         private void AcquireBounty()
         {
-            if (!CanEngage || player == null || bounty != null) return;
-            // One scan on a vacancy. Slot order breaks ties, and later
-            // spawns or nearer patrols cannot steal a living lock.
+            if (!CanEngage || player == null) return;
+            // Only reconsider a living target on a player kill. A crossing
+            // patrol must not pull the marker away between eliminations.
             Vector3 here = player.position;
             float best = float.PositiveInfinity;
+            AarisOfflineRival nearest = null;
             for (int i = 0; i < rivals.Length; i++)
             {
                 var candidate = rivals[i];
@@ -1523,9 +1528,10 @@ namespace Aaris.MapReview
                 float score = (candidate.transform.position - here).sqrMagnitude;
                 if (score >= best) continue;
                 best = score;
-                bounty = candidate;
+                nearest = candidate;
             }
-            if (bounty == null) return;
+            if (nearest == null || nearest == bounty) return;
+            bounty = nearest;
             bountyNumber++;
             nextStatusTick = 0f;
             AarisTacticalAwareness.WakeBountyDisplay();
@@ -1556,11 +1562,14 @@ namespace Aaris.MapReview
                 }
         }
 
+        private bool IsPlayerKill(GameObject killer) =>
+            killer != null && player != null &&
+            (killer.transform == player || killer.transform.IsChildOf(player));
+
         internal void ReportRivalElimination(GameObject killer, GameObject victim)
         {
             if (victim == null) return;
-            bool localKill = killer != null && player != null &&
-                (killer.transform == player || killer.transform.IsChildOf(player));
+            bool localKill = IsPlayerKill(killer);
             bool headshot = victim.TryGetComponent(out AarisOfflineHealth killedHealth) &&
                 killedHealth.KillingHeadshot;
             if (AarisTacticalAwareness.NotifyElimination(killer, victim, headshot))
@@ -1708,12 +1717,16 @@ namespace Aaris.MapReview
             ClearRivalContact(slot);
             rivals[slot] = null;
             activeRivals--;
-            if (ReferenceEquals(bounty, rival))
+            bool lostTarget = ReferenceEquals(bounty, rival);
+            if (lostTarget)
             {
                 bounty = null;
+                nextStatusTick = 0f;
                 AarisTacticalAwareness.WakeBountyDisplay();
-                AcquireBounty();
             }
+            // Removal also runs during teardown. Only a registered death
+            // credited to the player can redirect a still-live target.
+            if (lostTarget || IsPlayerKill(rival.KillingAttacker)) AcquireBounty();
         }
 
         internal bool CanEngage => Time.timeScale > 0f && started && playerHealth != null &&
@@ -2319,6 +2332,43 @@ namespace Aaris.MapReview
             return nearest < float.PositiveInfinity;
         }
 
+        // Only the extra between-scan HUD probe uses these cached positions.
+        // Empty sky and distant scenery should not add a PhysX query every
+        // frame. A generous sphere encloses the capsule and moving head.
+        internal static bool MayCrossReticle(Ray ray, float range)
+        {
+            var world = activeDirector;
+            if (world == null) return false;
+            if (world.indexedRivals != world.activeRivals) return true;
+            const float radius = 1.25f;
+            for (int i = 0; i < RivalCount; i++)
+            {
+                if (!world.rivalSpatialRegistered[i]) continue;
+                Vector3 delta = world.rivalSpatialPositions[i] - ray.origin;
+                delta.y += .9f;
+                float along = Vector3.Dot(ray.direction, delta);
+                if (along < -radius || along > range + radius) continue;
+                if (delta.sqrMagnitude - along * along <= radius * radius) return true;
+            }
+            return false;
+        }
+
+        // The HUD can check a direct crossing between scheduled cone scans.
+        // Reuse the exact same first-contact and cover rules as a real shot.
+        internal static bool TryDirectAimLock(Ray ray, Transform shooter, float range,
+            out AarisOfflineRival rival)
+        {
+            rival = null;
+            if (activeDirector == null || shooter == null ||
+                !FirstMuzzleExternalHit(ray, range, shooter, out RaycastHit hit)) return false;
+            var direct = hit.collider.GetComponentInParent<AarisOfflineRival>();
+            if (direct == null || !direct.IsAlive || !direct.HasVisibleBody ||
+                StreamedCoverBlocks(ray, hit.distance) ||
+                !MuzzlePathOpenTo(shooter, direct.transform, hit.point)) return false;
+            rival = direct;
+            return true;
+        }
+
         internal static bool TryAcquireAimTarget(Camera camera, Transform shooter,
             float range, float coneDegrees, out Vector3 aimedDirection) =>
             TryAcquireAimLock(camera, shooter, range, coneDegrees,
@@ -2339,24 +2389,15 @@ namespace Aaris.MapReview
             var centerRay = new Ray(origin, cameraForward);
             // A physical hit under the crosshair takes priority over snapping
             // to a rival's torso. This also handles intentionally aimed headshots.
-            if (FirstMuzzleExternalHit(centerRay, range, shooter, out RaycastHit direct))
+            if (TryDirectAimLock(centerRay, shooter, range, out lockedRival))
             {
-                // Optional authored child hitboxes belong to the same rival.
-                AarisOfflineRival directRival =
-                    direct.collider.GetComponentInParent<AarisOfflineRival>();
-                if (directRival != null && directRival.IsAlive && directRival.HasVisibleBody &&
-                    !StreamedCoverBlocks(centerRay, direct.distance) &&
-                    MuzzlePathOpenTo(shooter, directRival.transform, direct.point))
-                {
-                    lockedRival = directRival;
-                    aimedDirection = cameraForward;
-                    return true;
-                }
+                aimedDirection = cameraForward;
+                return true;
             }
             float maximumRangeSqr = range * range;
             float minimumDot = Mathf.Cos(coneDegrees * Mathf.Deg2Rad);
             // Find the three most centered visible bodies in ONE scan, not
-            // three full 100-rival scans on every 90ms HUD update/shot.
+            // three full 100-rival scans per HUD update/shot.
             AarisOfflineRival first = null, second = null, third = null;
             Vector3 d1 = Vector3.zero, d2 = Vector3.zero, d3 = Vector3.zero;
             float r1 = 0f, r2 = 0f, r3 = 0f;
@@ -3671,6 +3712,7 @@ namespace Aaris.MapReview
         private AnimationMixerPlayable animations;
         private bool hasAnimations;
         public bool IsAlive => health != null && !health.IsDead;
+        internal GameObject KillingAttacker => health != null && health.IsDead ? health.KillingAttacker : null;
         // The physical collider may spawn before its streamed visual. Do not
         // permit invisible opponents to claim player attack slots or Red-Lock.
         internal bool HasVisibleBody =>
@@ -4006,14 +4048,20 @@ namespace Aaris.MapReview
                 !animator.avatar.isHuman || idle == null || run == null) return;
             graph = PlayableGraph.Create("Aaris Offline Rival");
             graph.SetTimeUpdateMode(DirectorUpdateMode.GameTime);
-            animations = AnimationMixerPlayable.Create(graph, 2);
+            AnimationClip walk = owner.RivalWalk;
+            animations = AnimationMixerPlayable.Create(graph, walk != null ? 3 : 2);
             graph.Connect(AnimationClipPlayable.Create(graph, idle), 0, animations, 0);
             runPlayable = AnimationClipPlayable.Create(graph, run);
             graph.Connect(runPlayable, 0, animations, 1);
+            if (walk != null)
+            {
+                walkPlayable = AnimationClipPlayable.Create(graph, walk);
+                walkPlayable.SetSpeed(0d);
+                walkPlayable.SetApplyFootIK(false);
+                graph.Connect(walkPlayable, 0, animations, 2);
+            }
+            rivalWalkSeconds = walk != null ? walk.length : 0f;
             runPlaybackSpeed = -1f;
-            visualBlend = 0f;
-            animations.SetInputWeight(0, 1f);
-            animations.SetInputWeight(1, 0f);
             AnimationPlayableOutput.Create(graph, "Local rival animation", animator)
                 .SetSourcePlayable(animations);
             hasAnimations = true;
@@ -4032,15 +4080,14 @@ namespace Aaris.MapReview
             float speed = rivalMotionSampled ? rivalActualSpeed : horizontalVelocity.magnitude;
             rivalCrouchPose = rivalCrouchAmount;
             visualBlend = Mathf.Clamp01(speed / 1.4f);
-            animations.SetInputWeight(0, 1f - visualBlend);
-            animations.SetInputWeight(1, visualBlend);
+            ApplyRivalGait(speed, 0f, true);
             // The pose clock is actual travelled distance. Reappearing after
             // culling restores the current phase without running in place.
             runPlaybackSpeed = 0f;
             if (runPlayable.IsValid())
             {
                 runPlayable.SetSpeed(0d);
-                runPlayable.SetTime(rivalTravelPhase * rivalRunSeconds);
+                SampleRivalGait();
             }
             // A pooled off-screen rig may still be marked culled. Evaluate
             // its initial pose once before restoring ordinary native culling.
@@ -5293,13 +5340,9 @@ namespace Aaris.MapReview
 
         private void UpdateAnimationBlend(float wanted, float dt)
         {
-            float next = Mathf.MoveTowards(visualBlend, wanted, dt * (wanted < .025f ? 12f : 6f));
             // Actual travel owns the run phase; a blocked bot's feet stop
             // immediately and its pose settles quickly into a quiet idle.
-            if (next == visualBlend) return;
-            visualBlend = next;
-            animations.SetInputWeight(0, 1f - visualBlend);
-            animations.SetInputWeight(1, visualBlend);
+            visualBlend = Mathf.MoveTowards(visualBlend, wanted, dt * (wanted < .025f ? 12f : 6f));
         }
 
         private Vector3 lastKnownPosition;

@@ -1419,6 +1419,21 @@ namespace Aaris.MapReview.Editor
                 object[] args = { camera, player.transform, 50f, 2.3f, Vector3.zero };
                 Check((bool)acquire.Invoke(null, args),
                     "Red-Lock finds physical visible rival in range", report);
+                var directQuery = typeof(AarisOfflineBRDirector).GetMethod("TryDirectAimLock", Static);
+                object[] directArgs = { new Ray(camera.transform.position, camera.transform.forward),
+                    player.transform, 50f, null };
+                Check((bool)directQuery.Invoke(null, directArgs) && (Component)directArgs[3] == bots[1],
+                    "Between scans a direct crossing immediately finds the same rival", report);
+                float hipCone = (float)typeof(AarisEquippedGun).GetMethod("AimAssistCone", Static)
+                    .Invoke(null, new object[] { 0 });
+                Vector3 bodyDirection = camera.transform.forward;
+                camera.transform.Rotate(0f, 4.5f, 0f, Space.World);
+                object[] hipArgs = { camera, player.transform, 50f, hipCone, Vector3.zero };
+                Check((bool)acquire.Invoke(null, hipArgs) &&
+                    Vector3.Dot(bodyDirection, (Vector3)hipArgs[4]) > .99999f,
+                    "A thumb drag 4.5 degrees off the exposed body gets hip assist", report);
+                camera.transform.Rotate(0f, 2f, 0f, Space.World);
+                Check(!(bool)acquire.Invoke(null, hipArgs), "A wider swipe releases hip assist", report);
                 camera.transform.LookAt(bots[1].transform.position + Vector3.up * 1.57f);
                 Physics.SyncTransforms();
                 Check((bool)acquire.Invoke(null, args) &&
@@ -1432,6 +1447,8 @@ namespace Aaris.MapReview.Editor
                 Physics.SyncTransforms();
                 Check(!(bool)acquire.Invoke(null, args),
                     "Red-Lock turns off behind solid wall", report);
+                Check(!(bool)directQuery.Invoke(null, directArgs) && directArgs[3] == null,
+                    "The immediate centre check rejects cover and clears its previous rival", report);
                 Object.DestroyImmediate(sightWall);
                 Physics.SyncTransforms();
                 // Regression: at contact range the actual rival capsule may

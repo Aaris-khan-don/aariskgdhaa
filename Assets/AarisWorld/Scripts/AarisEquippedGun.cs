@@ -153,8 +153,11 @@ namespace Aaris.MapReview
             recoilShotIndex = 0;
             previousRecoilShotAt = -10f;
         }
+        // Shared by the HUD and each shot. Give a thumb drag more room near
+        // a body, with progressively finer control as magnification increases.
         internal static float AimAssistCone(int activeScope) =>
-            activeScope >= 4 ? 1.4f : activeScope == 2 ? 2.3f : 3.7f;
+            activeScope >= 6 ? 1.5f : activeScope >= 4 ? 1.8f :
+            activeScope >= 2 ? 3f : activeScope == 1 ? 4.3f : 5f;
         public int Magazine { get { RefreshReload(); return magazine; } }
         public int Reserve { get { RefreshReload(); return reserve; } }
         public bool Reloading { get { RefreshReload(); return reloading; } }
