@@ -1503,10 +1503,11 @@ namespace Aaris.MapReview.Editor
                 Component bot = fixture.AddComponent(type);
                 type.GetField("owner", Private).SetValue(bot, director);
                 type.GetField("avoidanceHandedness", Private).SetValue(bot, 1f);
-                // Place the fixture inside the current circle, then hold its feet still
-                // across a complete progress window as a solid obstacle would.
-                Vector2 center = (Vector2)Read(director, "center");
-                Vector3 feet = new Vector3(center.x, 0f, center.y);
+                // Patrol now chooses a landmark relative to the rival's feet.
+                // Use the open-ground locomotion survey point and hold it
+                // still for the whole progress window to simulate a blocker.
+                Vector3 feet = OnTestTerrain(new Vector3(-765.31f, 0f, 80.87f));
+                fixture.transform.position = feet;
                 object[] patrol = { 10f, feet, Vector3.zero, 0f };
                 var choose = type.GetMethod("Patrol", Private);
                 choose.Invoke(bot, patrol);

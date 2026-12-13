@@ -28,10 +28,21 @@ namespace UnityEngine
     public struct Resolution { public RefreshRate refreshRateRatio; }
     public static class Screen
     {
+        public const int width = 1280, height = 720;
         public static int reads;
         public static Resolution resolution;
         public static Resolution currentResolution { get { reads++; return resolution; } }
     }
+    public enum TouchPhase { Began, Moved, Stationary, Ended, Canceled }
+    public struct Vector2 { public float x, sqrMagnitude; }
+    public struct Touch { public TouchPhase phase; public Vector2 position, deltaPosition; }
+    public static class Input
+    {
+        public static Touch[] touches;
+        public static int touchCount => touches.Length;
+        public static Touch GetTouch(int i) => touches[i];
+    }
+    public static class Mathf { public static float Max(float a, float b) => Math.Max(a, b); }
     public static class SystemInfo
     {
         public static int ram, memoryReads, gpuReads;
@@ -96,6 +107,40 @@ internal static class StreamingAdmissionTests
     { return AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path); }
 
 #if UNITY_ANDROID && !UNITY_EDITOR
+    private static void ReadGesture() { /* READ_GESTURE */ }
+
+    private static void StickTiming()
+    {
+        Configure();
+        int frame = 10;
+        foreach (var phase in new[] { TouchPhase.Began, TouchPhase.Stationary,
+            TouchPhase.Moved, TouchPhase.Ended, TouchPhase.Began, TouchPhase.Canceled })
+        {
+            Frame(frame++);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Input.touches = new[] { new Touch { phase = phase, position = new Vector2 { x = 120 },
+                deltaPosition = new Vector2 { sqrMagnitude = 1600 } } };
+            ReadGesture();
+            bool edge = phase != TouchPhase.Moved && phase != TouchPhase.Stationary;
+            Check(AarisMobileStreamingFrameGate.IsInteractionFrame == edge, "Left stick " + phase);
+            if (edge) Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+                "Optional hierarchy admitted during stick input");
+        }
+        Frame(frame++);
+        Input.touches = new Touch[0];
+        ReadGesture();
+        Check(!AarisMobileStreamingFrameGate.IsInteractionFrame, "Stick release blocked another frame");
+        Frame(frame);
+        Input.touches = new[] { new Touch { phase = TouchPhase.Began },
+            new Touch { phase = TouchPhase.Moved, position = new Vector2 { x = 900 },
+                deltaPosition = new Vector2 { sqrMagnitude = 1600 } } };
+        ReadGesture();
+        Frame(frame + 2);
+        Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Stick hid simultaneous fast turn");
+        Frame(frame + 3);
+        Check(!AarisMobileStreamingFrameGate.IsInteractionFrame, "Turn protection did not expire");
+    }
+
     private static void InteractionBudget()
     {
         var shot = AarisMobileStreamingFrameGate.FrameActivity.Shot;
@@ -959,6 +1004,7 @@ internal static class StreamingAdmissionTests
         Check(!AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress,
             "Fresh runtime reported an active shared native cleanup");
 #if UNITY_ANDROID && !UNITY_EDITOR
+        StickTiming();
         Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
 #else

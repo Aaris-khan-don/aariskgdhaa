@@ -29,6 +29,14 @@ namespace UnityEngine
         public Vector3(float a, float b, float c) { x=a; y=b; z=c; }
         public static Vector3 operator -(Vector3 a, Vector3 b) =>
             new Vector3(a.x-b.x, a.y-b.y, a.z-b.z);
+        public static Vector3 operator +(Vector3 a, Vector3 b) =>
+            new Vector3(a.x+b.x, a.y+b.y, a.z+b.z);
+        public static Vector3 Lerp(Vector3 a, Vector3 b, float t) => a + (b-a)*Mathf.Clamp01(t);
+        public static Vector3 MoveTowards(Vector3 a, Vector3 b, float step)
+        {
+            float distance = (b-a).magnitude;
+            return distance <= step ? b : a + (b-a)*(step/distance);
+        }
         public float sqrMagnitude => x*x + y*y + z*z;
         public float magnitude => (float)Math.Sqrt(sqrMagnitude);
         public static float Dot(Vector3 a, Vector3 b) => a.x*b.x + a.y*b.y + a.z*b.z;
@@ -39,6 +47,7 @@ namespace UnityEngine
     {
         public const float Deg2Rad=(float)(Math.PI/180);
         public static float Cos(float radians) => (float)Math.Cos(radians);
+        public static float Sqrt(float value) => (float)Math.Sqrt(value);
         public static float Abs(float a) => Math.Abs(a);
         public static float Min(float a,float b) => Math.Min(a,b);
         public static float Max(float a,float b) => Math.Max(a,b);
@@ -210,6 +219,15 @@ internal sealed class GaitFixture
         TickRivalLocomotion(new Vector3(0,.03f,speed*dt),dt);
     }
     /* GAIT_METHODS */
+}
+
+internal sealed class PlayerStepFixture
+{
+    internal Vector3 horizontalVelocity;
+    private const float horizontalBraking = 19f, horizontalAcceleration = 13f, airborneSteering = .78f;
+    /* PLAYER_STEP_METHODS */
+    internal Vector3 Travel(Vector3 target, bool air, float dt) =>
+        IntegratePlanarStep(target, air, dt) * dt;
 }
 
 internal static class RuntimeNativeWorkTests
@@ -517,8 +535,38 @@ internal static class RuntimeNativeWorkTests
             }
         }
     }
+    private static void PlayerSteps()
+    {
+        // Each leg lasts exactly one second, including the irregular case.
+        var direction = new Vector3(.6f, 0f, .8f);
+        foreach (int hz in new[] { 10, 15, 30, 60, 120, 0 })
+        foreach (float speed in new[] { 1.1f, 2.4f, 4.2f, 5.7f, 6.5f })
+        {
+            var player = new PlayerStepFixture();
+            float ramp = speed / 13f, brake = speed / 19f;
+            float[] expected = { speed*(1f-.5f*ramp), speed*(1.5f*brake+.5f*ramp-1f), -.5f*speed*brake };
+            for (int leg = 0; leg < 3; leg++)
+            {
+                Vector3 target = direction * (leg == 0 ? speed : leg == 1 ? -speed : 0f);
+                Vector3 distance = default(Vector3);
+                for (int i = 0; i < (hz == 0 ? 24 : hz); i++)
+                {
+                    float dt = hz == 0 ? (i%2 == 0 ? 1f/15f : 1f/60f) : 1f/hz;
+                    distance += player.Travel(target, false, dt);
+                }
+                Check((distance-direction*expected[leg]).magnitude < .002f,
+                    "Player travel drift at Hz=" + hz + " speed=" + speed + " leg=" + leg);
+                Check((player.horizontalVelocity-target).magnitude < .0001f, "End velocity lost");
+            }
+        }
+        var jump = new PlayerStepFixture { horizontalVelocity = direction * 6.5f };
+        float travel = jump.Travel(default(Vector3), true, .1f).magnitude;
+        Check(Math.Abs(travel - (.65f - .005f*19f*.18f)) < .0001f, "Airborne braking changed");
+    }
+
     public static void Main()
     {
+        PlayerSteps();
         Colliders(); ArchitecturalProbe(); Hunt(); HuntRedirects(); Reticle(); Guide(); Gait();
         Console.WriteLine("GUIDE_SAMPLES=59049 BOB_FRAMES=2160 SWIPE_CHECKS=PASS SPRINT_HZ=15,30,60,120");
         Console.WriteLine("RUNTIME_NATIVE_WORK_UNIT_PASS checks="+checks);

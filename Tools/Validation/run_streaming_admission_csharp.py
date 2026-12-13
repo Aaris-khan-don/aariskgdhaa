@@ -30,6 +30,9 @@ def fixture_source():
     production = '\n'.join(signature + ' {' + braced(runtime, signature) + '}'
                            for signature in methods)
     assert fixture.count('/* GPU_POLICY */') == 1
+    frame_loop = (SRC / 'AarisMobileFrameLoop.cs').read_text()
+    assert fixture.count('/* READ_GESTURE */') == 1
+    fixture = fixture.replace('/* READ_GESTURE */', braced(frame_loop, 'private static void ReadGesture()'))
     return fixture.replace('/* GPU_POLICY */', production)
 
 

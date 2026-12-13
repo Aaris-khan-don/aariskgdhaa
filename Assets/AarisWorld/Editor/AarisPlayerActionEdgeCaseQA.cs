@@ -243,8 +243,15 @@ namespace Aaris.MapReview.Editor
         private static bool playSetup;
         private static readonly string[] MotionCases = {
             "walk", "sprint-unarmed", "sprint-armed", "crouch", "prone", "ads",
-            "sprint-jump-held-release", "sprint-jump-tap-release", "blocked-crouch-jump"
+            "sprint-jump-held-release", "sprint-jump-tap-release", "blocked-crouch-jump",
+            "strafe-15", "strafe-60", "strafe-alternating"
         };
+        private static bool pacingActive;
+        private static float previousCaptureStep, requestedStep, strafeOrigin, maxCameraError;
+        private static float minimumLag, maximumLag;
+        private static int strafeFailures;
+        private static Vector3 shoulderAtRest;
+        private static int strafeLeg;
         private static bool playMotion, motionSawAir;
         private static int motionCase, motionPhase, motionFrames, motionCappedFrames;
         private static float motionElapsed, motionRawElapsed, motionDistance, motionPeakSpeed;
@@ -286,6 +293,8 @@ namespace Aaris.MapReview.Editor
             playLastEditorFrame = -1;
             playCase = playPhase = 0;
             playMotion = false;
+            pacingActive = false;
+            strafeFailures = 0;
             motionCase = motionPhase = 0;
             motionHeldHeight = 0f;
             motionCeiling = null;
@@ -294,10 +303,18 @@ namespace Aaris.MapReview.Editor
             fragBody = null;
             fragVictim = null;
             playProbe = null;
-            SessionState.SetString(PlayKey, "load");
+            SessionState.SetString(PlayKey, "startup");
             SessionState.SetInt(PlayKey + ".errors", 0);
             SessionState.SetInt(PlayKey + ".exit", 1);
             SessionState.SetFloat(PlayKey + ".deadline", (float)EditorApplication.timeSinceStartup + 240f);
+            // A fresh Unity 6000.3 project creates the Search database from
+            // delayed Editor callbacks. A Play transition before those run
+            // leaves SearchDatabase.EnumerateAll with an empty collection.
+            EditorApplication.delayCall += () => EditorApplication.delayCall += () =>
+            {
+                if (SessionState.GetString(PlayKey, "") == "startup")
+                    SessionState.SetString(PlayKey, "load");
+            };
         }
 
         private static void PlayNote(string line) =>
@@ -306,7 +323,7 @@ namespace Aaris.MapReview.Editor
         private static void PlayLog(string message, string stack, LogType type)
         {
             string state = SessionState.GetString(PlayKey, "");
-            if ((state != "starting" && state != "running") ||
+            if ((state != "startup" && state != "load" && state != "starting" && state != "running") ||
                 (type != LogType.Error && type != LogType.Exception && type != LogType.Assert)) return;
             SessionState.SetInt(PlayKey + ".errors", SessionState.GetInt(PlayKey + ".errors", 0) + 1);
             PlayNote("UNITY_ERROR=" + type + " " + message.Replace('\n', ' ').Replace('\r', ' '));
@@ -327,9 +344,11 @@ namespace Aaris.MapReview.Editor
             { FinishPlay(false, "PLAY_DEADLINE"); return; }
             try
             {
+                if (state == "startup") return;
                 if (state == "load")
                 {
                     if (EditorApplication.isUpdating || EditorApplication.isCompiling) return;
+                    Require(SessionState.GetInt(PlayKey + ".errors", 0) == 0, "EDITOR_STARTUP_ERROR");
                     EditorSceneManager.OpenScene(NativeScene, OpenSceneMode.Single);
                     SessionState.SetString(PlayKey, "starting");
                     EditorApplication.isPlaying = true;
@@ -592,6 +611,22 @@ namespace Aaris.MapReview.Editor
             {
                 Require(motionElapsed < 2f, "MOTION_RESET_DID_NOT_SETTLE " + name);
                 if (motionFrames < 3 || !playCapsule.isGrounded || playBattle.IsStanceTransitioning) return;
+                if (name.StartsWith("strafe-", StringComparison.Ordinal))
+                {
+                    previousCaptureStep = Time.captureDeltaTime;
+                    pacingActive = true;
+                    strafeOrigin = position.x;
+                    shoulderAtRest = playMotor.AimCamera.transform.position - position;
+                    maxCameraError = 0f;
+                    minimumLag = float.PositiveInfinity;
+                    maximumLag = float.NegativeInfinity;
+                    strafeLeg = 0;
+                    motionPhase = 6;
+                    ResetMotionSample();
+                    playMotor.SetEditorLocomotionQAInput(Vector2.right);
+                    SetStrafeStep(name);
+                    return;
+                }
                 if (name.StartsWith("sprint-", StringComparison.Ordinal) || name == "ads" ||
                     name == "crouch" || name == "prone")
                     playMotor.ToggleAutoSprint();
@@ -666,8 +701,7 @@ namespace Aaris.MapReview.Editor
                 Require(playCapsule.isGrounded, "RELEASE_LEFT_GROUND " + name);
                 Require(speed <= motionExpectedSpeed + .25f, "RELEASE_ACCELERATED " + name);
                 if (motionElapsed < .8f || motionFrames < 4) return;
-                // Continuous v^2/2a is a conservative stopping-distance budget;
-                // the motor brakes before its discrete Move and should stop sooner.
+                // Allow for contact resolution around the continuous stopping distance.
                 float budget = motionExpectedSpeed * motionExpectedSpeed / (2f * 19f) + .15f;
                 Require(travel < .005f && motionDistance <= budget,
                     "RELEASE_KEPT_SLIDING " + name + " drift=" + motionDistance);
@@ -704,6 +738,11 @@ namespace Aaris.MapReview.Editor
                 return;
             }
 
+            if (motionPhase == 6)
+            {
+                SampleStrafe(name, position, rawDt);
+                return;
+            }
             Require(motionPhase == 5, "UNKNOWN_MOTION_PHASE");
             Require(playBattle.Stance == AarisBattleActions.PlayerStance.Crouching &&
                 playCapsule.isGrounded && Mathf.Abs(position.y - motionStartY) < .05f &&
@@ -712,6 +751,70 @@ namespace Aaris.MapReview.Editor
             PlayNote("PASS motion-blocked-crouch-jump " + MotionTiming());
             playMotor.SetJumpHeld(false);
             NextMotionCase();
+        }
+
+        // Drive the real motor and camera with identical one-second inputs.
+        // A 15 Hz step and a 60 Hz step together divide one second exactly.
+        private static void SetStrafeStep(string name)
+        {
+            bool slow = name == "strafe-15" ||
+                (name == "strafe-alternating" && motionFrames % 2 == 0);
+            requestedStep = slow ? 1f / 15f : 1f / 60f;
+            Time.captureDeltaTime = requestedStep;
+        }
+
+        private static void SampleStrafe(string name, Vector3 position, float rawDt)
+        {
+            Require(playCapsule.isGrounded && Mathf.Abs(rawDt - requestedStep) < .0001f,
+                "STRAFE_SUPPORT_OR_CLOCK " + name);
+            Vector3 error = playMotor.AimCamera.transform.position - position - shoulderAtRest;
+            error.y = 0f;
+            maxCameraError = Mathf.Max(maxCameraError, error.magnitude);
+            // Isolate oscillation during constant-speed travel from lag at
+            // start, reversal and release. All three share the same yaw.
+            if (strafeLeg == 0 && motionElapsed >= .5f)
+            {
+                minimumLag = Mathf.Min(minimumLag, error.x);
+                maximumLag = Mathf.Max(maximumLag, error.x);
+            }
+            if (motionElapsed >= .9999f)
+            {
+                float speed = playMotor.JogSpeedMetresPerSecond;
+                float brakeTime = speed / playMotor.HorizontalBrakingMetresPerSecondSquared;
+                float rampTime = speed / playMotor.HorizontalAccelerationMetresPerSecondSquared;
+                float expected = strafeLeg == 0 ? speed * (1f - .5f * rampTime) :
+                    strafeLeg == 1 ? speed * (1.5f * brakeTime + .5f * rampTime - 1f) :
+                    -.5f * speed * brakeTime;
+                float actual = position.x - strafeOrigin;
+                float spread = maximumLag - minimumLag;
+                bool passed = Mathf.Abs(motionElapsed - 1f) < .0002f &&
+                    Mathf.Abs(actual - expected) < .006f && maxCameraError < .006f &&
+                    spread >= 0f && spread < .003f;
+                PlayNote(name + " leg=" + strafeLeg + " travel-m=" + actual.ToString("F4") +
+                    " expected-m=" + expected.ToString("F4") + " shoulder-error-m=" +
+                    maxCameraError.ToString("F4") + " steady-spread-m=" + spread.ToString("F4") +
+                    (passed ? " PASS " : " FAIL ") + MotionTiming());
+                // Preserve every timing sample for A/B comparison, then fail
+                // the entire run if even a single leg missed its tolerance.
+                if (!passed) strafeFailures++;
+                if (++strafeLeg == 3)
+                {
+                    RestoreStrafeClock();
+                    NextMotionCase();
+                    return;
+                }
+                strafeOrigin = position.x;
+                playMotor.SetEditorLocomotionQAInput(strafeLeg == 1 ? Vector2.left : Vector2.zero);
+                ResetMotionSample();
+            }
+            SetStrafeStep(name);
+        }
+
+        private static void RestoreStrafeClock()
+        {
+            if (!pacingActive) return;
+            Time.captureDeltaTime = previousCaptureStep;
+            pacingActive = false;
         }
 
         private static string MotionTiming() => "frames=" + motionFrames +
@@ -732,7 +835,11 @@ namespace Aaris.MapReview.Editor
         private static void NextMotionCase()
         {
             if (++motionCase < MotionCases.Length) BeginMotionCase();
-            else BeginFragCases();
+            else
+            {
+                Require(strafeFailures == 0, "STRAFE_TRAVEL_OR_CAMERA_DRIFT legs=" + strafeFailures);
+                BeginFragCases();
+            }
         }
 
         private static void BeginFragCases()
@@ -913,6 +1020,7 @@ namespace Aaris.MapReview.Editor
         private static void FinishPlay(bool passed, string reason)
         {
             if (SessionState.GetString(PlayKey, "") == "stopping") return;
+            RestoreStrafeClock();
             bool errors = SessionState.GetInt(PlayKey + ".errors", 0) != 0;
             passed &= !errors;
             AarisPlayerActionEdgeProbe.FrameUpdate = null;
