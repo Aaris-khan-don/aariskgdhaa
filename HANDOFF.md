@@ -1,3 +1,13 @@
+## PR #208 merged on 13 December 2026
+
+[PR #208](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/208) merged into `main` at `712604dab5dd18913d92613f97f40b25869731d2`. Verified both parents `2526889d893dea53eec1df83483cd5f8ae49b950` and `c983f9ad3b7b6e073b74472cd9225b07323d4aed` and the tested tree `81efd6a7837faf11a35b6fc60809414327733018`. The 14 changes are confined to gameplay, Editor scenarios and regression fixtures.
+
+The HUD checks direct reticle crossings between cone scans with the shared visibility and cover rules. One orange guide and live distance follow the tracked bot. A player elimination reselects the closest living rival from the current player position. A passing rival cannot steal a live marker. Detailed rivals now blend the existing walk, jog and idle clips using measured travel, with a two-clip fallback.
+
+Seven applicable PR workflows and all ten main push workflows passed. The [mobile gameplay job](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/49090680689/job/151006233972) parsed 104 gameplay scripts. Controlled C# tests covered 100 removals, 1,000 reads with no extra roster scans, off-target kills, simulated gait timing at 15/30/60/120 Hz and 8,000 steady ticks without redundant mixer writes.
+
+Pending verification includes the selected Codespace checkout, Unity Play Mode scenarios for aim, encounter pacing and foot placement, and physical Android play. No APK build or release was requested or started.
+
 ## PR #206 merged on 13 December 2026
 
 This supersedes the blocked checkpoint below. The nine commits through `361cdc97931f143f189721ae91e82b86ba847c08` were merged into `main` in [PR #206](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/206) at `2526889d893dea53eec1df83483cd5f8ae49b950`. Both parents and tree `956754c896acef2b2afb3ffd7c41ecf8d6aa8863` were verified. The selected Codespace was fast-forwarded to the same commit on clean main, with all 2,020 LFS paths hydrated. The preserved local rival branch at `e38301bc5dd439a3500cbd316c36b13a8380ab4e` and existing hooks were unchanged. All 24 push workflows succeeded.
