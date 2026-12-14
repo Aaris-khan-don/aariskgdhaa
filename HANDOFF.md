@@ -1,3 +1,9 @@
+## 14 December 2026 | Mobile island rendering and enemy directions | PR #230
+
+[PR #230](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/230) at 158055bb32b48ceff73dd5d9ea81dad7bb97e734 is based on 06d05d0b. The owner reports 9–10 FPS on a 4 GB Android phone, worse on initial jump, and difficulty locating bots by sound. Requested merge to main after validation. No APK requested.
+
+All 10 applicable GitHub workflows passed. One conditional workflow skipped. Mobile and HUD gates and the C# pressure, enemy, movement and streaming fixtures passed. The earlier isolated revision passed 1,409 tests and 19 Android assemblies. The last UI change avoids a per-frame visibility toggle when the bounty is also a live enemy. Final Editor checks, rendered comparisons, merge and safe checkout sync are pending. Do not claim handset FPS from the Linux Editor.
+
 ## 14 December 2026 | 0.3.4 install compatibility | #228 merged
 
 The owner reported an invalid-package message on a physical Android device for apk-test-49229971675-1 and explicitly requested another Codespace build. The public download matched the previous published SHA-256 and all ZIP CRCs. Its v2 signature is valid. No device package-manager code or model was available, so the exact handset cause is unknown.
