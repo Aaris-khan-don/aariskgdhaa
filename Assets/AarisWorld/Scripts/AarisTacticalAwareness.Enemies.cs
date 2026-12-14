@@ -60,7 +60,14 @@ namespace Aaris.MapReview
             if (point.x < 0f && point.y < 225f - area.height * .5f)
                 point.x = Mathf.Max(point.x, Mathf.Min(-72f, 345f - half));
             if (point.x > 0f && point.y < 119f && point.y > -105f)
-                point.x = Mathf.Min(point.x, Mathf.Max(68f, half - 438f));
+            {
+                // Include the 62-unit half-width of the plate and the
+                // full left edge of the grenade pad, even at 16:9.
+                point.x = Mathf.Min(point.x, Mathf.Max(24f, half - 442f));
+                if (half < 456f) point.y = -118f;
+                else if (point.x < 90f && Mathf.Abs(point.y) < 74f)
+                    point.y = point.y < 0f ? -74f : 74f;
+            }
             return point;
         }
 

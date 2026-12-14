@@ -57,6 +57,7 @@ namespace Aaris.MapReview
             Disable(GetComponent<AarisOfflineTacticalHUD>());
             Disable(GetComponent<AarisVehicleSession>());
             Disable(GetComponent<AarisTacticalAwareness>());
+            Disable(GetComponent<AarisCombatFeedbackHUD>());
             Disable(FindFirstObjectByType<AarisWeaponLootWorld>());
             var hud = FindFirstObjectByType<AarisBattleHUD>();
             if (hud != null) hud.gameObject.SetActive(false);
@@ -109,6 +110,7 @@ namespace Aaris.MapReview
             var director = AarisOfflineBRDirector.ForPlayer(transform);
             int place = winner ? 1 : director != null ? director.CurrentPlacement : 0;
             float survived = director != null ? director.MatchElapsed : 0f;
+            if (director != null) director.HideMatchStatus();
             overlay.AddComponent<AarisMatchResultPolish>().Initialize(winner, titleOverride == null, place, survived);
             AarisHudGlyphs.ApplyCanvasShader(overlay.transform);
         }

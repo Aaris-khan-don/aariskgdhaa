@@ -29,7 +29,11 @@ class StreamedRivalTargetGates(unittest.TestCase):
         self.assertIn("enableInstancing = true", SOURCE)
         self.assertIn("mesh.UploadMeshData(true);", SOURCE)
         self.assertIn("renderer.shadowCastingMode = ShadowCastingMode.Off;", SOURCE)
-        self.assertIn("AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()", SOURCE)
+        # The far proxy has its own measured admission and deadline.
+        gate = SOURCE.split("if (farBand && farVisualRoot == null)", 1)[1].split("#else", 1)[0]
+        self.assertIn("Work.RivalProxy, now >= proxyAdmissionDeadline", gate)
+        self.assertLess(gate.index("TryClaimMeasuredWork("), gate.index("BuildDistantVisual();"))
+        self.assertLess(gate.index("BuildDistantVisual();"), gate.index("RecordMeasuredWork("))
         far = SOURCE.split("private void BuildDistantVisual()", 1)[1].split(
             "private void BuildFallbackSilhouette()", 1)[0]
         self.assertNotIn("AddComponent<Animator>", far)

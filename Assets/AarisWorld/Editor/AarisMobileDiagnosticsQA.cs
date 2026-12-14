@@ -211,6 +211,64 @@ namespace Aaris.MapReview.Editor
             }
         }
 
+        // Batch-only, in a disposable project. Use the real authored island
+        // and the production floor test, not a synthetic horizontal plane.
+        public static void VerifyLandingResources()
+        {
+            Require(Application.isBatchMode && !EditorApplication.isPlayingOrWillChangePlaymode,
+                "Use an idle batch editor");
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
+            var scene = EditorSceneManager.OpenScene("Assets/TerrainDemoScene_URP/Scenes/TerrainDemoScene.unity",
+                OpenSceneMode.Additive);
+            var host = new GameObject("Leaf pool validation");
+            host.SetActive(false);
+            Mesh mesh = null;
+            Material material = null;
+            try
+            {
+                Physics.SyncTransforms();
+                var type = typeof(AarisArchitecturalTraversal);
+                var prepare = type.GetMethod("PrepareCachedGeometry", hidden);
+                var find = type.GetMethod("TryRoofLanding", hidden);
+                var support = typeof(AarisOfflineTacticalHUD).GetMethod("TryRoofFloor",
+                    BindingFlags.Static | BindingFlags.NonPublic);
+                int count = 0;
+                foreach (var root in scene.GetRootGameObjects())
+                foreach (var house in root.GetComponentsInChildren<AarisArchitecturalTraversal>())
+                {
+                    if (!(bool)prepare.Invoke(house, new object[] { house.transform.localToWorldMatrix })) continue;
+                    object[] point = { null };
+                    if (!(bool)find.Invoke(house, point)) continue;
+                    var check = new object[] { house, point[0], null, null };
+                    Require((bool)support.Invoke(null, check), "Unsupported roof " + house.name);
+                    Vector3 centre = (Vector3)check[2] + Vector3.up * .34f;
+                    Require(!Physics.CheckBox(centre, new Vector3(.31f, .16f, .24f), Quaternion.identity,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore), "Blocked roof " + house.name);
+                    count++;
+                }
+                Require(count >= 12, "Expected the twelve authored roof stairs");
+                var materialAsset = Resources.Load<Material>("Foliage/falling_leaf_instanced");
+                var leaves = host.AddComponent<AarisFallingLeaves>();
+                typeof(AarisFallingLeaves).GetMethod("CreateLeafMesh", hidden).Invoke(leaves, new object[] { materialAsset });
+                var renderers = host.GetComponentsInChildren<MeshRenderer>(true);
+                Require(renderers.Length == 1, "Expected one pooled renderer");
+                mesh = renderers[0].GetComponent<MeshFilter>().sharedMesh;
+                material = renderers[0].sharedMaterial;
+                Require(mesh.vertexCount == 128 && mesh.GetIndexCount(0) == 192 &&
+                    mesh.HasVertexAttribute(VertexAttribute.TexCoord1), "Missing leaf slot geometry");
+                Require(material != materialAsset && !material.enableInstancing &&
+                    !ShaderUtil.ShaderHasError(material.shader), "Invalid batch material");
+                Debug.Log("AARIS_LANDING_RESOURCES_PASS roofs=" + count + " leafRenderers=1 cards=32");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+                if (mesh != null && !EditorUtility.IsPersistent(mesh)) UnityEngine.Object.DestroyImmediate(mesh);
+                if (material != null && !EditorUtility.IsPersistent(material)) UnityEngine.Object.DestroyImmediate(material);
+                EditorSceneManager.CloseScene(scene, true);
+            }
+        }
+
         private static void Require(bool passed, string requirement)
         {
             if (!passed) throw new InvalidOperationException(requirement);

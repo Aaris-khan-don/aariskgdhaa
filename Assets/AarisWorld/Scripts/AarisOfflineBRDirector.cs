@@ -2770,6 +2770,11 @@ namespace Aaris.MapReview
             statusSafeRoot.offsetMin = statusSafeRoot.offsetMax = Vector2.zero;
         }
 
+        internal void HideMatchStatus()
+        {
+            if (statusCanvas != null) statusCanvas.enabled = false;
+        }
+
         private void CreateStatus()
         {
             var canvasRoot = new GameObject("Aaris BR Status", typeof(RectTransform),
