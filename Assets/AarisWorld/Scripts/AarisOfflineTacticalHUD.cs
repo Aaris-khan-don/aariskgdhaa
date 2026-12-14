@@ -1469,7 +1469,8 @@ namespace Aaris.MapReview
 
     /// <summary>Press-and-hold preview; release to deploy. Pointer cancel never consumes inventory.</summary>
     public sealed class AarisGlooTouchButton : MonoBehaviour,
-        IPointerDownHandler, IPointerUpHandler, ICancelHandler
+        IPointerDownHandler, IPointerUpHandler, ICancelHandler,
+        IInitializePotentialDragHandler, IDragHandler
     {
         private AarisOfflineGlooWall wall;
         private int holding = int.MinValue;
@@ -1483,6 +1484,19 @@ namespace Aaris.MapReview
             holding = data.pointerId;
             wall.BeginAim();
         }
+
+        public void OnInitializePotentialDrag(PointerEventData data)
+        {
+            if (data != null && data.pointerId == holding)
+                data.useDragThreshold = false;
+        }
+
+        public void OnDrag(PointerEventData data)
+        {
+            if (data != null && data.pointerId == holding && wall != null)
+                wall.DragAim(data.delta);
+        }
+
         public void OnPointerUp(PointerEventData data)
         {
             if (data == null || holding != data.pointerId) return;

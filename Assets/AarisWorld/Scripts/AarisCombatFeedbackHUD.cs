@@ -65,6 +65,7 @@ namespace Aaris.MapReview
         private string lastScope;
         private bool lastLock;
         private AarisEquippedGun bloomGun;
+        private int bloomStepFrame = -1;
         private float shotBloom, baseReticleGap = 21f, reticleGap = 21f;
         private float displayedReticleGap = -1f;
 
@@ -148,6 +149,7 @@ namespace Aaris.MapReview
                 instance.bloomGun = gun;
                 instance.shotBloom = 0f;
             }
+            instance.AdvanceBloom(Mathf.Clamp(Time.deltaTime, 0f, .15f));
             instance.shotBloom = Mathf.Min(20f, instance.shotBloom + gun.CombatFeel.crosshairKick);
         }
 
@@ -158,6 +160,16 @@ namespace Aaris.MapReview
             instance.bloomGun = null;
         }
 
+        private void AdvanceBloom(float dt)
+        {
+            int frame = Time.frameCount;
+            if (bloomStepFrame == frame || dt <= 0f) return;
+            bloomStepFrame = frame;
+            if (shotBloom <= 0f) return;
+            shotBloom *= Mathf.Exp(-14f * dt);
+            if (shotBloom < .01f) shotBloom = 0f;
+        }
+
         private void UpdateReticleSpread(AarisEquippedGun gun, int tier, bool armed)
         {
             if (bloomGun != gun || !armed)
@@ -166,11 +178,7 @@ namespace Aaris.MapReview
                 bloomGun = gun;
             }
             float dt = Mathf.Clamp(Time.deltaTime, 0f, .15f);
-            if (dt > 0f)
-            {
-                shotBloom *= Mathf.Exp(-14f * dt);
-                if (shotBloom < .01f) shotBloom = 0f;
-            }
+            AdvanceBloom(dt);
             // Precision optics retain a thin fixed center. Hip/iron strokes
             // read actual motion and the existing stance stability authority.
             float target = tier >= 2 || !armed ? baseReticleGap : AarisCombatFeel.HipGap(

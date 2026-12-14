@@ -44,6 +44,12 @@ namespace Aaris.MapReview
 
         private static void ReadGesture()
         {
+            // A held finger has no Began edge. Reserve only its due frames
+            // before early streamers run, even for a released buffered tap.
+            // TryFire still owns the actual shot event and its recovery tail.
+            if (AarisBattleHUD.HasDueFireInput)
+                AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
             int count = Input.touchCount;
             if (count == 0) return;
             float minimum = Mathf.Max(20f, Screen.height * 0.032f);

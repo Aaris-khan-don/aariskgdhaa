@@ -12,6 +12,8 @@ namespace Aaris.MapReview
         internal enum Action { Fire, Jump, Crouch, Prone, Sprint }
 
         private static AarisBattleHUD instance;
+        internal static bool HasDueFireInput => instance != null &&
+            instance.actions != null && instance.actions.HasDueFireInput;
         public static bool IsVisible => instance != null && instance.isActiveAndEnabled &&
             instance.canvas != null && instance.canvas.isActiveAndEnabled;
         private Canvas canvas;

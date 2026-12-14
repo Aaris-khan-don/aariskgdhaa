@@ -147,6 +147,10 @@ namespace Aaris.MapReview
         public bool Automatic => spec != null && spec.automatic;
         public float SecondsBetweenShots => spec != null ? spec.ShotInterval : 1f;
         internal float NextFireTime => nextFire;
+        // PreUpdate only reads the deadline. Magazine/Reloading getters can
+        // complete a reload and must remain on the normal gameplay path.
+        internal bool CanFireThisFrame(float now) =>
+            now >= nextFire && (magazine > 0 || (reloading && reserve > 0 && now >= reloadUntil));
         internal void BreakAutomaticCadence()
         {
             automaticCadence = false;

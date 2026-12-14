@@ -238,6 +238,18 @@ namespace Aaris.MapReview.Editor
             Check(kick > 0f && bloom > 0f && cameraKick > 0f &&
                 gun.Magazine == ammo - 1 && health.CurrentHealth < healthBefore,
                 "Accepted shot consumes ammo, damages collider and supplies all feedback");
+            // A long preceding interval must not erase a brand new impulse
+            // between the input callback and this frame's presentation.
+            Call(motor, "AdvanceCameraRecovery", .12f);
+            Call(inventory, "AdvanceViewRecovery", .12f, 36f);
+            Call(hud, "AdvanceBloom", .12f);
+            Check((float)Read(motor, "recoilPitchOffset") == cameraKick &&
+                (float)Read(inventory, "visualRecoilDegrees") == kick &&
+                (float)Read(hud, "shotBloom") == bloom,
+                "First render preserves all three impulses even after a 120 ms interval");
+            var due = typeof(AarisBattleActions).GetProperty("HasDueFireInput", Private);
+            Set(actions, "fireHeld", true);
+            Check(!(bool)due.GetValue(actions), "Held cooldown leaves time for streaming");
             VerifyConfirmedDamageNumbers(hud, actor, box);
             uint seedAfter = (uint)Read(gun, "spreadSeed");
             Check(seedAfter != seedBefore && !gun.TryFire(camera, actor) &&
@@ -246,12 +258,29 @@ namespace Aaris.MapReview.Editor
                 (float)Read(hud, "shotBloom") == bloom,
                 "Rejected cooldown shot changes neither RNG nor feedback");
             Set(gun, "nextFire", Time.time - .01f);
+            Check((bool)due.GetValue(actions) && gun.Magazine == ammo - 1 &&
+                (uint)Read(gun, "spreadSeed") == seedAfter, "PreUpdate sees a due held shot without firing");
+            Set(actions, "fireHeld", false);
+            Check(!(bool)due.GetValue(actions), "Released automatic input makes no reservation");
             Check(gun.TryFire(camera, actor) && Time.time == shotTime &&
                 gun.Magazine == ammo - 2 && (int)Read(gun, "recoilShotIndex") == 2 &&
                 (float)Read(inventory, "visualRecoilDegrees") > kick &&
                 (float)Read(hud, "shotBloom") > bloom &&
                 (float)Read(motor, "recoilPitchOffset") > cameraKick,
                 "Two accepted same-frame rounds produce two distinct feedback impulses");
+            kick = (float)Read(inventory, "visualRecoilDegrees");
+            bloom = (float)Read(hud, "shotBloom");
+            // Simulate the next frame without altering the real Unity clock.
+            Set(motor, "recoilStepFrame", -1);
+            Set(inventory, "viewStepFrame", -1);
+            Set(hud, "bloomStepFrame", -1);
+            float beforeRecovery = (float)Read(motor, "recoilPitchOffset");
+            Call(motor, "AdvanceCameraRecovery", .033f);
+            Call(inventory, "AdvanceViewRecovery", .033f, 36f);
+            Call(hud, "AdvanceBloom", .033f);
+            Check((float)Read(motor, "recoilPitchOffset") < beforeRecovery &&
+                (float)Read(inventory, "visualRecoilDegrees") < kick &&
+                (float)Read(hud, "shotBloom") < bloom, "All three effects recover on the following frame");
             kick = (float)Read(inventory, "visualRecoilDegrees");
             bloom = (float)Read(hud, "shotBloom");
             Check(gun.BeginReload() && !gun.TryFire(camera, actor) &&
@@ -290,6 +319,7 @@ namespace Aaris.MapReview.Editor
             Check(camera.cullingMask == originalMask && !inventory.Aiming &&
                 (float)Read(motor, "sniperBreathBlend") == 0f,
                 "Scope exit restores the player bit while preserving unrelated mask changes");
+            VerifyWall(root, motor, camera);
             motor.ApplyWeaponRecoil(2f, .2f);
             Time.timeScale = 0f;
             Vector3 pausedCameraPosition = camera.transform.position;
@@ -314,6 +344,68 @@ namespace Aaris.MapReview.Editor
                 (float)Read(inventory, "visualRecoilDegrees") == 0f &&
                 camera.cullingMask == originalMask,
                 "Suspended or defeated motor relinquishes recoil and optical visibility");
+        }
+
+        private static void VerifyWall(GameObject root, AarisThirdPersonPlayer motor, Camera camera)
+        {
+            var wall = motor.gameObject.AddComponent<AarisOfflineGlooWall>();
+            Transform view = camera.transform;
+            // Face away from the physical target and sweep through both old
+            // cutoff distances, down to the player's feet on the native floor.
+            float previous = float.PositiveInfinity;
+            int count = wall.Count;
+            var button = Child(root, "Wall control").AddComponent<AarisGlooTouchButton>();
+            button.Bind(wall);
+            var pointer = new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current)
+                { pointerId = 17, delta = new Vector2(18f, 4f) };
+            button.OnPointerDown(pointer);
+            button.OnInitializePotentialDrag(pointer);
+            float yaw = (float)Read(motor, "yaw");
+            pointer.pointerId = 18;
+            button.OnDrag(pointer);
+            button.OnPointerUp(pointer);
+            Check(wall.Aiming && (float)Read(motor, "yaw") == yaw, "Another finger cannot steer or release cover");
+            pointer.pointerId = 17;
+            button.OnDrag(pointer);
+            Check(!pointer.useDragThreshold && (float)Read(motor, "yaw") != yaw,
+                "Holding finger can steer the preview through the motor");
+            button.OnCancel(pointer);
+            button.OnPointerUp(pointer);
+            Check(!wall.Aiming && wall.Count == count, "Cancel followed by release spends nothing");
+            for (int pitch = -24; pitch <= 60; pitch++)
+            {
+                view.rotation = Quaternion.Euler(pitch, 180f, 0f);
+                view.position = motor.transform.position + Vector3.up * 1.45f +
+                    view.right * .55f - view.forward * 4.2f;
+                if (!wall.Aiming) wall.BeginAim();
+                else Call(wall, "UpdatePlacement");
+                Vector3 offset = wall.PlacementPoint - motor.transform.position;
+                offset.y = 0f;
+                float distance = offset.magnitude;
+                if (!wall.PlacementValid || distance < 2.299f || distance > 10.001f ||
+                    distance > previous + .001f || (pitch > -24 && previous - distance > .4f) ||
+                    Mathf.Abs(Vector3.Dot(offset, view.right) - .55f) > .005f)
+                    throw new InvalidOperationException("Unstable wall at pitch " + pitch + ", distance " + distance);
+                previous = distance;
+            }
+            Check(previous < 2.31f, "85 shoulder poses stay centered, monotone and within placement limits");
+            var blocker = Child(root, "Late deployment blocker");
+            blocker.transform.position = wall.PlacementPoint + Vector3.up;
+            blocker.AddComponent<BoxCollider>();
+            Physics.SyncTransforms();
+            wall.ReleaseAndDeploy();
+            Check(wall.Count == count && !wall.Aiming, "Late obstacle vetoes release without spending a wall");
+            blocker.SetActive(false);
+            Physics.SyncTransforms();
+            wall.BeginAim();
+            Vector3 expected = wall.PlacementPoint;
+            wall.ReleaseAndDeploy();
+            var cover = Object.FindFirstObjectByType<AarisGlooWallHealth>();
+            Check(cover != null && wall.Count == count - 1 && cover.transform.position == expected &&
+                cover.transform.Find("VisualRoot").localScale.y >= .89f &&
+                cover.GetComponent<BoxCollider>().size.y >= 2.29f,
+                "Cover is visible and solid at the preview location on its first frame");
+            cover.transform.SetParent(root.transform, true);
         }
 
         private static void VerifyConfirmedDamageNumbers(AarisCombatFeedbackHUD hud,

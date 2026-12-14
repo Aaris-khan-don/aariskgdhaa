@@ -50,6 +50,35 @@ namespace Aaris.MapReview
         internal float RivalAcceleration { get; private set; } = 13f;
         internal float RivalBraking { get; private set; } = 19f;
         private float nextProactiveCoverAt;
+        // Hearing and damage can request several 128-collider searches from
+        // inside one player input callback. Keep at most one roster's worth
+        // of requests, with no allocations while the match is running.
+        private readonly Queue<(AarisOfflineRival actor, Vector3 origin, float at, int frame)>
+            coverSearches = new Queue<(AarisOfflineRival, Vector3, float, int)>(RivalCount);
+
+        internal void QueueCoverSearch(AarisOfflineRival actor, Vector3 origin, float now)
+        {
+            if (coverSearches.Count < RivalCount)
+                coverSearches.Enqueue((actor, origin, now, Time.frameCount));
+        }
+
+        private void ProcessCoverSearch(float now, int frame, bool interacting)
+        {
+            while (coverSearches.Count > 0)
+            {
+                var request = coverSearches.Peek();
+                if (request.frame == frame) return;
+                float age = now - request.at;
+                // Prefer a quiet frame. Continuous firing must still allow
+                // a reaction, even when every frame has an interaction.
+                if (interacting && age < .12f) return;
+                coverSearches.Dequeue();
+                if (age > .5f || request.actor == null || !request.actor.CanSearchCover) continue;
+                request.actor.ResolveTacticalCover(request.origin, now);
+                break;
+            }
+        }
+
         private int vaultAdmissionFrame = -1, vaultAdmissionsThisFrame;
         private readonly Collider[] vaultLandingHits = new Collider[24];
 
@@ -826,6 +855,8 @@ namespace Aaris.MapReview
             WakeRivalsOnCameraChange(playerPosition, now);
             // Combat cadence is independent from presentation wake-ups.
             TickDormantRivals(now, playerPosition);
+            if (coverSearches.Count != 0)
+                ProcessCoverSearch(now, Time.frameCount, AarisMobileStreamingFrameGate.IsInteractionFrame);
             // Drive staged player-attacker selection once per rendered frame.
             // Do not rely on individual bots' staggered 0.35s think ticks.
             RefreshPlayerAttackers();
@@ -5672,6 +5703,18 @@ namespace Aaris.MapReview
         {
             EnsurePhysicalCombatBuffers();
             nextCoverQuery = now + 1.5f;
+            if (AarisMobileStreamingFrameGate.IsConstrainedDevice())
+            {
+                owner.QueueCoverSearch(this, attackerPosition, now);
+                return;
+            }
+            ResolveTacticalCover(attackerPosition, now);
+        }
+
+        internal bool CanSearchCover => !virtualBody && IsAlive && gameObject.activeInHierarchy;
+
+        internal void ResolveTacticalCover(Vector3 attackerPosition, float now)
+        {
             // Cover candidates are evaluated in one synchronous physics
             // callback. Snapshot both live poses before the overlap; retain
             // the same collider filtering, costs and native cover raycasts.
