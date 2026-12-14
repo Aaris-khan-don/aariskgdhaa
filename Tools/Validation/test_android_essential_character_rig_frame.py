@@ -58,13 +58,14 @@ class EssentialCharacterRigFrame(unittest.TestCase):
         # the cached request frame. The actual native admission and import
         # must still be after the fence's early return on every Android path.
         rig_fence = imports.index("if (IsEssentialRigFrame())")
-        admission = imports.index("if (!TryClaimOptionalModelBuild()) return null;")
+        admission = imports.index("if (!TryClaimMeasuredWork(work, due)) return null;")
         native_load = imports.index("Resources.LoadAsync<T>(path)")
         self.assertLess(rig_fence, admission)
         self.assertLess(admission, native_load)
         self.assertLess(imports.index("RigReservedDeferredAttempts++;"), admission)
         self.assertNotIn("Resources.Load", imports[:rig_fence])
         self.assertNotIn("TryClaimOptionalModelBuild(", imports[:rig_fence])
+        self.assertNotIn("TryClaimMeasuredWork(", imports[:rig_fence])
         bookkeeping = GATE.split("private static void NoteMeasuredBudgetRequest(", 1)[1].split(
             "private static bool IsOldestMeasuredBudgetWaiter(", 1)[0]
         self.assertIn("measuredBudgetRequestFramePlusOne", bookkeeping)

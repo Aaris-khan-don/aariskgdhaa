@@ -58,7 +58,8 @@ namespace Aaris.MapReview
         private int liveVisuals;
         private bool cachedPickupNear, prewarmStarted;
         private int prewarmedVisuals;
-        internal bool Prewarmed => prewarmedVisuals == MaxVisuals;
+        private int initialVisuals = MaxVisuals;
+        internal bool Prewarmed => prewarmedVisuals >= initialVisuals;
         internal int PoolExhaustions { get; private set; }
         internal int GroundQuerySaturations { get; private set; }
         private readonly RaycastHit[] pickupHits = new RaycastHit[256];
@@ -99,6 +100,9 @@ namespace Aaris.MapReview
             if (!prewarmStarted && target != null)
             {
                 prewarmStarted = true;
+                // The existing nearest-crate recycling works at any nonzero
+                // capacity. Finish the remaining shells in admitted slices.
+                initialVisuals = AarisMobileStreamingFrameGate.IsConstrainedDevice() ? 4 : MaxVisuals;
                 StartCoroutine(PrewarmVisuals());
             }
         }
@@ -116,7 +120,7 @@ namespace Aaris.MapReview
                 // and other streamers. One local shell per frame alone did
                 // not prevent those native integrations from stacking up.
                 while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
-                    AarisMobileStreamingFrameGate.Work.VisualIn, true)) yield return null;
+                    AarisMobileStreamingFrameGate.Work.VisualIn, !Prewarmed)) yield return null;
                 long startedAt = AarisMobileStreamingFrameGate.Timestamp();
 #endif
                 GameObject visual = CreateVisual();

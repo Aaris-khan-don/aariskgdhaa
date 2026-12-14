@@ -35,7 +35,7 @@ class BudgetAndroidVehicleWarmup(unittest.TestCase):
         # Optional vehicle models now share the one low-RAM prewarm
         # admission. The gate owns LoadAsync and low-priority scheduling.
         self.assertIn(
-            "AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path)",
+            "AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path, AarisMobileStreamingFrameGate.Work.RoadVehicle, due: true)",
             warmup)
         self.assertIn("while ((request =", warmup)
         gate = (ROOT / "Assets/AarisWorld/Scripts/AarisMobileStreamingFrameGate.cs").read_text()

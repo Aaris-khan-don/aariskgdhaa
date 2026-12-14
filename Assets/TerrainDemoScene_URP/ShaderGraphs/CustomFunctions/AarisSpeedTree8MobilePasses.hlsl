@@ -121,6 +121,12 @@ float _AarisInverseTreeHeight;
 // Silhouette only. A single low-frequency wave follows the same clock,
 // heading and anchored trunk as the close mesh. No STWind buffer is
 // available for the six static billboard variants.
+// The same flex multiplier on both sides of the mesh/impostor blend.
+float AarisCrownFlex(float inverseHeight)
+{
+    return 1.04 + 0.15 * saturate((0.07 - inverseHeight) * 30.0);
+}
+
 float2 AarisFarCrown(float y, float inverseHeight, float2 heading, float2 pivot,
     float distanceSq, float strength)
 {
@@ -132,7 +138,8 @@ float2 AarisFarCrown(float y, float inverseHeight, float2 heading, float2 pivot,
     float wave = AarisSmoothWindWave(phase - h * 0.16);
     float side = 2.0 * wave - 1.0;
     heading += float2(-heading.y, heading.x) * (0.18 * side);
-    float fade = AarisWindDistanceFade(distanceSq, 115.0 * 115.0, endCrownSq);
+    float fade = AarisWindDistanceFade(distanceSq, 132.0 * 132.0, endCrownSq);
+    strength *= AarisCrownFlex(inverseHeight);
     return heading * ((0.002 + 0.013 * wave + 0.006 * side) * strength * fade *
         (h * h * h * (4.0 - 3.0 * h)) / max(inverseHeight, 0.00001));
 }
@@ -161,6 +168,7 @@ void AarisCoherentTreeSway(inout SpeedTreeVertexInput input, inout float3 positi
     // Travel scales with height, so tall tips move farther than low branches.
     float sway = strength * (0.002 + 0.0135 * gust + 0.013 * localWave);
     sway += strength * (0.006 * (2.0 * localWave - 1.0) * (1.0 - gust));
+    sway *= AarisCrownFlex(inverseHeight);
     float2 heading = windOS.xz;
     heading += float2(-heading.y, heading.x) * (0.18 * (2.0 * localWave - 1.0));
     float2 slope = heading * (sway * (12.0 / 0.85) * h2 * (1.0 - h));

@@ -139,6 +139,8 @@ namespace Aaris.MapReview
             float gust = Sample(root);
             float sway = Mathf.Min(Strength, 1.35f) * (0.002f + 0.0135f * gust + 0.013f * wave +
                 0.006f * (2f * wave - 1f) * (1f - gust));
+            // Keep the release point on the same moving branch as the vertex shader.
+            sway *= 1.04f + 0.15f * Mathf.Clamp01((0.07f - 1f / height) * 30f);
             Vector3 crosswind = new Vector3(-Direction.z, 0f, Direction.x);
             Vector3 heading = Direction + crosswind * (0.18f * (2f * wave - 1f));
             float h2 = h * h;

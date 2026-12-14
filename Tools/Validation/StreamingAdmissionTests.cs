@@ -23,6 +23,7 @@ namespace UnityEngine
         public static int frameCount;
         public static float unscaledDeltaTime;
         public static float unscaledTime;
+        public static float time => unscaledTime;
     }
     public static class Application { public static int targetFrameRate = 30; }
     public struct RefreshRate { public double value; }
@@ -143,6 +144,105 @@ internal static class StreamingAdmissionTests
 
 #if UNITY_ANDROID && !UNITY_EDITOR
     private static void ReadGesture() { /* READ_GESTURE */ }
+
+    private sealed class Roster
+    {
+        internal const int RivalCount = 100, OpeningEncounterRivals = 3;
+        internal int attemptedSlots, created;
+        internal float nextSpawn;
+        internal bool rivalHeadQueriesReady;
+        internal readonly bool[] populatedSlots = new bool[RivalCount];
+        internal readonly object[] rivalHeadQueries = new object[RivalCount];
+        private bool PrepareRivalQuery(int slot) { /* PREPARE_QUERY */ }
+        public System.Collections.IEnumerator Open() { /* OPENING_QUERIES */ }
+        public bool Admit() { /* ADMIT_ROSTER */ }
+    }
+
+    private static void RosterProgress()
+    {
+        foreach (bool compact in new[] { true, false })
+        {
+            if (compact) Configure();
+            else Configure(8192, "Adreno 740");
+            var r = new Roster();
+            var loading = r.Open();
+            int frame = 0;
+            while (++frame < 4000)
+            {
+                Frame(frame, .1f);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                AarisMobileStreamingFrameGate.ObserveFrameTiming(94d, 97d);
+                if (!loading.MoveNext()) break;
+            }
+            Check(r.rivalHeadQueriesReady && r.created == (compact ? 3 : 100),
+                "Initial physics readiness must match the device budget");
+            while (++frame < 6500 && r.attemptedSlots < 100)
+            {
+                Frame(frame, .1f);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                AarisMobileStreamingFrameGate.ObserveFrameTiming(94d, 97d);
+                if (Time.time < r.nextSpawn) continue;
+                if (frame % 17 == 0)
+                    AarisMobileStreamingFrameGate.ProtectInteraction(AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
+                int n = r.attemptedSlots, before = r.created;
+                bool approved = r.Admit();
+                Check(n == r.attemptedSlots && r.created - before <= 1, "Retry consumed a roster slot");
+                if (compact && frame % 17 == 0)
+                    Check(!approved && before == r.created, "Roster overlapped a protected input");
+                if (!approved) continue;
+                Check(r.created == before && r.rivalHeadQueries[n] != null, "Actor admitted before or with its query");
+                r.populatedSlots[n] = true;
+                r.attemptedSlots++;
+            }
+            Check(r.attemptedSlots == 100 && r.created == 100, "Missing or duplicated rival physics");
+            r.attemptedSlots = 0;
+            Check(r.Admit() && r.created == 100, "Populated retry did extra native work");
+        }
+    }
+
+    private static void GroundStreamProgress()
+    {
+        // With a 100 ms frame history, no step fits discretionary headroom.
+        // General scenery must not consume the wait of a nearby game object.
+        Configure();
+        var kinds = new[] { AarisMobileStreamingFrameGate.Work.General,
+            AarisMobileStreamingFrameGate.Work.GroundLoot,
+            AarisMobileStreamingFrameGate.Work.GroundSupply,
+            AarisMobileStreamingFrameGate.Work.RoadVehicle,
+            AarisMobileStreamingFrameGate.Work.LeafPool };
+        var counts = new int[kinds.Length];
+        for (int f = 1; f <= 300; f++)
+        {
+            Frame(f, .1f);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            AarisMobileStreamingFrameGate.ObserveFrameTiming(95d, 96d);
+            if (f % 29 == 0) AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
+            int accepted = 0;
+            if (f % 29 == 0)
+                Check(!AarisMobileStreamingFrameGate.CanProbePlacement(AarisMobileStreamingFrameGate.Work.GroundLoot),
+                    "Interaction frame repeated a floor probe");
+            for (int k = 0; k < kinds.Length; k++)
+            {
+                if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(kinds[k], k >= 1 && k <= 3)) continue;
+                counts[k]++;
+                accepted++;
+                Check(!AarisMobileStreamingFrameGate.CanProbePlacement(AarisMobileStreamingFrameGate.Work.GroundSupply),
+                    "Repeated ground probe after shared admission");
+            }
+            Check(accepted <= 1 && (f % 29 != 0 || accepted == 0), "Shared slot or input bypass");
+        }
+        for (int k = 0; k < kinds.Length; k++)
+            Check(counts[k] >= 2, "No progress under 10 FPS pressure for " + kinds[k]);
+        Configure();
+        Frame(1);
+        Check(AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(
+            "body", AarisMobileStreamingFrameGate.Work.RoadVehicle, true) != null, "Vehicle import missing");
+        Frame(2);
+        Check(AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(
+            "medkit", AarisMobileStreamingFrameGate.Work.GroundSupply, true) == null,
+            "Supply import overlapped a vehicle request");
+    }
 
     private static void IntermittentPacing()
     {
@@ -1265,6 +1365,8 @@ internal static class StreamingAdmissionTests
             "Fresh runtime reported an active shared native cleanup");
 #if UNITY_ANDROID && !UNITY_EDITOR
         StickTiming();
+        GroundStreamProgress();
+        RosterProgress();
         IntermittentPacing();
         ReceiverRetirementAdmission();
         Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing();

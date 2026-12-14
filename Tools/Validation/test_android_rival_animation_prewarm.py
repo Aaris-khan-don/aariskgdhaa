@@ -18,13 +18,13 @@ class RivalAnimationPrewarm(unittest.TestCase):
         )[0]
 
     def test_async_idle_then_run_sequential(self):
-        self.assertIn("TryStartOptionalLoadAsync<AnimationClip>(idlePath)", self.boot)
-        self.assertIn("TryStartOptionalLoadAsync<AnimationClip>(runPath)", self.boot)
+        self.assertIn("TryStartOptionalLoadAsync<AnimationClip>(idlePath, AarisMobileStreamingFrameGate.Work.RivalRig, due: true)", self.boot)
+        self.assertIn("TryStartOptionalLoadAsync<AnimationClip>(runPath, AarisMobileStreamingFrameGate.Work.RivalRig, due: true)", self.boot)
         gate = (ROOT / "Assets/AarisWorld/Scripts/AarisMobileStreamingFrameGate.cs").read_text()
         self.assertIn("Resources.LoadAsync<T>(path)", gate)
         self.assertIn("request.priority = -1;", gate)
         self.assertLess(self.boot.index("yield return idleRequest;"),
-                        self.boot.index("TryStartOptionalLoadAsync<AnimationClip>(runPath)"))
+                        self.boot.index("TryStartOptionalLoadAsync<AnimationClip>(runPath, AarisMobileStreamingFrameGate.Work.RivalRig, due: true)"))
         self.assertLess(self.boot.index("yield return runRequest;"),
                         self.boot.index("rivalVisualPrewarmComplete = true;"))
         self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", self.boot)
@@ -66,7 +66,7 @@ class RivalAnimationPrewarm(unittest.TestCase):
         self.assertIn("CanAttemptRivalSpawn()", SRC)
         self.assertIn("if (!populatedSlots[slot]) TrySpawnSlot(slot);", SRC)
         self.assertIn("nextSpawn = Time.time + 0.17f;", SRC)
-        self.assertIn("AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()", SRC)
+        self.assertIn("AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, due: true)", SRC)
         self.assertIn("nextSpawn = Time.time + 0.12f;", SRC)
 
     def test_sanity_predicate_shared_by_runtime_clip_paths(self):

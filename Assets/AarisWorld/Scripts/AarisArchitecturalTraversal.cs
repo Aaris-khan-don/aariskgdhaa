@@ -91,6 +91,25 @@ namespace Aaris.MapReview
             return false;
         }
 
+        // Only an authored roof stair is proof of access. A ceiling hit
+        // alone can also be a sloping cabin roof or a sealed attic.
+        internal bool TryRoofLanding(out Vector3 landing)
+        {
+            landing = default;
+            if (worldPoints == null || routes == null) return false;
+            for (int i = 0; i < routes.Length; i++)
+            {
+                if (routes[i].kind != "roof_stairs" || routes[i].clearWidth < .8f) continue;
+                var points = worldPoints[i];
+                int end = points.Length - 1;
+                if (end < 2 || points[end].y - points[0].y < 1.8f ||
+                    Mathf.Abs(points[end].y - points[end - 1].y) > .15f) continue;
+                landing = points[end];
+                return Finite(landing);
+            }
+            return false;
+        }
+
         public void SetRoutes(Route[] authored)
         {
             if (authored == null || authored.Length == 0 || authored.Length > 12)

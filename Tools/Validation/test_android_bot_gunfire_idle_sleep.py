@@ -44,8 +44,8 @@ class IdleBotGunfireTests(unittest.TestCase):
         self.assertIn("SharedCasingWarmupMaterial(true)", bind)
         # Every tracer/flash and both casing materials already exist before
         # the first shot. Saturation only wraps bounded shared ring slots.
-        self.assertIn("int index = nextSlot++ % MaximumSlots;", EMIT)
-        self.assertIn("int casingIndex = nextCasingSlot++ % MaximumCasingSlots;", EMIT)
+        self.assertIn("int index = nextSlot++ % slots.Length;", EMIT)
+        self.assertIn("int casingIndex = nextCasingSlot++ % casings.Length;", EMIT)
         for allocation in ("Instantiate(", "new GameObject(", "new Slot(",
                            "new CasingSlot(", "CreateSlot(", "CreateCasingSlot("):
             self.assertNotIn(allocation, EMIT)

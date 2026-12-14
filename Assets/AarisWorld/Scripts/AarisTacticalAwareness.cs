@@ -49,6 +49,7 @@ namespace Aaris.MapReview
         private RectTransform huntGuide;
         private Image huntArrow;
         private Text huntDistance;
+        private RectTransform huntCaption;
         private Vector2 huntReticle;
         private bool guideBelow, distanceBelow;
         private int guidedNumber;
@@ -490,12 +491,14 @@ namespace Aaris.MapReview
         {
             Camera view = motor != null ? motor.AimCamera : null;
             bool show = hasBounty && !bountyInEnemyCues && openPanel == Panel.None && view != null && view.isActiveAndEnabled;
-            SetActive(huntGuide.gameObject, show);
-            if (!show) return;
+            if (!show)
+            {
+                SetActive(huntGuide.gameObject, false);
+                return;
+            }
 
             Rect area = safeRoot.rect;
-            Vector2 limit = new Vector2(Mathf.Max(1f, area.width * .5f - 62f),
-                Mathf.Max(1f, area.height * .5f - 114f));
+            Vector2 limit = EnemyLimits(area);
             Vector3 screen = view.WorldToScreenPoint(bountyPosition + Vector3.up * 2f);
             Vector2 position;
             Vector2 direction;
@@ -514,12 +517,30 @@ namespace Aaris.MapReview
                 position = PlaceHuntGuide(head, huntReticle, limit, ref guideBelow);
                 direction = head - position;
             }
+            Vector2 unclamped = position;
+            position = ClearActionButtons(position, area);
+            if (screen.z > view.nearClipPlane) direction += unclamped - position;
+            // Keep the persistent guide behind higher priority combat cues.
+            // The orange map/compass pin remains available in a crowded fight.
+            if (enemyLayer != null && enemyLayer.gameObject.activeSelf)
+                for (int i = 0; i < enemyCues.Length; i++)
+                {
+                    var live = enemyCues[i];
+                    if (live == null || !live.gameObject.activeSelf) continue;
+                    Vector2 gap = live.anchoredPosition - position;
+                    if (Mathf.Abs(gap.x) < 124f && Mathf.Abs(gap.y) < 56f)
+                    {
+                        SetActive(huntGuide.gameObject, false);
+                        return;
+                    }
+                }
+            SetActive(huntGuide.gameObject, true);
             SetPosition(huntGuide, position);
             SetHeading(huntArrow, direction.sqrMagnitude < .0001f ? 180f :
                 Mathf.Atan2(direction.x, direction.y) * Mathf.Rad2Deg);
             // Put the metres behind the arrowhead, including at the top edge.
             distanceBelow = PlaceDistanceBelow(direction, distanceBelow);
-            SetPosition(huntDistance.rectTransform, new Vector2(0f, distanceBelow ? -21f : 21f));
+            SetPosition(huntCaption, new Vector2(0f, distanceBelow ? -27f : 27f));
             // One brief accent when a different target is assigned. A moving
             // target or an unrelated kill must not continually restart it.
             float remaining = Mathf.Clamp01(1f - (Time.time - guideStartedAt) / .45f);
@@ -627,12 +648,24 @@ namespace Aaris.MapReview
                 new Vector2(52f, 42f), Vector2.zero);
             huntGuide.gameObject.AddComponent<Canvas>();
             huntArrow = Icon(huntGuide, "Target chevrons", Vector2.one * 32f, AarisHudGlyphs.VehicleChevrons);
-            huntArrow.color = HuntInk;
+            huntArrow.color = AttackerInk;
             huntArrow.gameObject.AddComponent<Outline>().effectColor = new Color(.06f, .03f, .01f, .9f);
-            huntDistance = Label(huntGuide, "Target distance", Vector2.one * .5f,
-                new Vector2(52f, 18f), new Vector2(0f, 19f), 13);
+            // A single assigned rival stays locatable even between shots.
+            // The map pin remains orange. A confirmed combat label takes
+            // precedence over this caption when it is the same actor.
+            huntCaption = Rect(huntGuide, "Enemy distance", Vector2.one * .5f,
+                new Vector2(110f, 23f), new Vector2(0f, 27f));
+            var plate = huntCaption.gameObject.AddComponent<Image>();
+            plate.color = new Color(.24f, .015f, .032f, .92f);
+            plate.raycastTarget = false;
+            Text enemy = Label(huntCaption, "Tracked rival", Vector2.one * .5f,
+                new Vector2(61f, 22f), new Vector2(-21f, 0f), 15);
+            enemy.fontStyle = FontStyle.Bold;
+            enemy.color = new Color(1f, .40f, .36f);
+            enemy.text = "ENEMY";
+            huntDistance = Label(huntCaption, "Target distance", Vector2.one * .5f,
+                new Vector2(45f, 22f), new Vector2(31f, 0f), 13);
             huntDistance.fontStyle = FontStyle.Bold;
-            huntDistance.gameObject.AddComponent<Outline>().effectColor = new Color(.06f, .03f, .01f, .95f);
 
             radarRoot = Rect(safeRoot, "Sound radar 180 metres", new Vector2(0f, 1f), new Vector2(128f, 128f), new Vector2(77f, -76f));
             radarCanvas = radarRoot.gameObject.AddComponent<Canvas>();

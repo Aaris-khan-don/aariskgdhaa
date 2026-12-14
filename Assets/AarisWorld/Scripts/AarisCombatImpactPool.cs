@@ -26,7 +26,7 @@ namespace Aaris.MapReview
         }
 
         private static AarisCombatImpactPool instance;
-        private readonly Slot[] slots = new Slot[LocalSlots + WorldSlots];
+        private Slot[] slots = System.Array.Empty<Slot>();
         private Material dustMaterial, sparkMaterial;
         private Texture2D softParticle;
         private Transform observer;
@@ -60,6 +60,9 @@ namespace Aaris.MapReview
         private void Awake()
         {
             instance = this;
+            // All four player slots stay reserved even on a small device.
+            bool compact = AarisMobileStreamingFrameGate.IsConstrainedDevice();
+            slots = new Slot[LocalSlots + (compact ? 4 : WorldSlots)];
             enabled = false;
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Do not stack twelve native particle allocations/simulations on
@@ -261,12 +264,13 @@ namespace Aaris.MapReview
             }
             else
             {
-                for (int offset = 0; offset < WorldSlots; offset++)
+                int worldCount = slots.Length - LocalSlots;
+                for (int offset = 0; offset < worldCount; offset++)
                 {
-                    int candidate = LocalSlots + (nextWorldSlot + offset) % WorldSlots;
+                    int candidate = LocalSlots + (nextWorldSlot + offset) % worldCount;
                     if (slots[candidate].until > now) continue;
                     index = candidate;
-                    nextWorldSlot = (candidate - LocalSlots + 1) % WorldSlots;
+                    nextWorldSlot = (candidate - LocalSlots + 1) % worldCount;
                     break;
                 }
                 if (index < 0) { DroppedWorldImpacts++; return; }

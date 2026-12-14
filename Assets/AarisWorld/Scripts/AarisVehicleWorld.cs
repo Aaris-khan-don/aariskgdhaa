@@ -607,7 +607,7 @@ namespace Aaris.MapReview
                             if (string.IsNullOrEmpty(path) || !visited.Add(path))
                                 continue;
                             ResourceRequest request;
-                            while ((request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path)) == null)
+                            while ((request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path, AarisMobileStreamingFrameGate.Work.RoadVehicle, due: true)) == null)
                                 yield return null;
                             yield return request;
                             // Space out Unity main-thread integration and URP
@@ -622,7 +622,7 @@ namespace Aaris.MapReview
             // Setup() performs synchronous reference/material validation even
             // after async prewarm. Reserve a separate optional integration
             // frame so it cannot overlap house and pickup construction.
-            while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+            while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RoadVehicle, due: true))
                 yield return null;
             // All original validation, authored-asset fallback, car placement,
             // material quality and gameplay rules are still performed here.
@@ -2993,6 +2993,34 @@ namespace Aaris.MapReview
             }
             if (unloaded > 0 && paceVehicleTransitions) return;
 #endif
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // At sustained low frame rates the cosmetic body can take many
+            // seconds to import. A real, verified body and wheel pair is
+            // already resident. Adopt it for this type for this match only,
+            // before starting any authored request or material conversion.
+            bool deferCosmetics = paceVehicleTransitions && Time.smoothDeltaTime > .065f;
+            if (deferCosmetics)
+            {
+                foreach (var plan in plans)
+                {
+                    if (plan.visible != null ||
+                        (plan.position - playerPosition).sqrMagnitude > LoadRadius * LoadRadius) continue;
+                    int i = TypeIndex(plan.type);
+                    if (i < 0 || authoredBodyResolved[i] || authoredBodyMaterialPrewarms[i] != null ||
+                        safeBodyPrefabs[i] == null || safeWheelPrefabs[i] == null ||
+                        prefabs[i] != safeBodyPrefabs[i] || wheelPrefabs[i] != safeWheelPrefabs[i]) continue;
+                    // A prefetch may have started on a faster frame. Never
+                    // orphan live IO or replace a committed model. Drop only
+                    // completed, unbound cosmetic references before the pump.
+                    if ((authoredBodyRequests[i] != null && !authoredBodyRequests[i].isDone) ||
+                        (authoredWheelRequests[i] != null && !authoredWheelRequests[i].isDone)) continue;
+                    authoredBodyRequests[i] = null;
+                    authoredWheelRequests[i] = null;
+                    authoredBodiesAwaitingWheels[i] = null;
+                    authoredBodyResolved[i] = true;
+                }
+            }
+#endif
             PumpAuthoredBodyLoads();
             // Compete for a single new preload slot per poll by actual
             // distance, not the randomized order of the match's garage plans.
@@ -3036,6 +3064,8 @@ namespace Aaris.MapReview
                 }
                 }
             }
+            // No speculative imports on sustained slow frames.
+            if (deferCosmetics) closestType = -1;
 #endif
             if (closestType >= 0) StartAuthoredBodyPrewarm(closestType);
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -3135,7 +3165,7 @@ namespace Aaris.MapReview
                 // Claim before five ground rays and the overlap checks.
                 // A denied frame used to pay for those even though the
                 // placement would be discarded and repeated on retry.
-                if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RoadVehicle, due: true))
                 {
                     record.nextProbe = now + .15f;
                     break;

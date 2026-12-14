@@ -1043,6 +1043,16 @@ namespace Aaris.MapReview
                     tile.treeDistance = trees;
                     appliedTreeDistances[i] = trees;
                 }
+                // Count only near geometry. Preserve distant silhouettes,
+                // wind, native colliders and the existing scoped view.
+                float billboards = Mathf.Min(originalBillboardDistances[i],
+                    desired == 0 && (busy || highView) ? 55f : 85f);
+                if (!Mathf.Approximately(billboards, appliedBillboardDistances[i]) &&
+                    Mathf.Approximately(tile.treeBillboardDistance, appliedBillboardDistances[i]))
+                {
+                    tile.treeBillboardDistance = billboards;
+                    appliedBillboardDistances[i] = billboards;
+                }
                 float details = ScopedVegetationDistance(AarisMobileWorldBudget.WideDetails, originalDetailDistances[i], desired);
                 if (desired == 0 && (busy || highView))
                     details = Mathf.Min(details, highView ? AarisMobileWorldBudget.HighDetails : AarisMobileWorldBudget.BusyDetails);

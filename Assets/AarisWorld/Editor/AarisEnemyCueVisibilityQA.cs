@@ -201,6 +201,17 @@ namespace Aaris.MapReview.Editor
         private static void VerifyPlacement(AarisTacticalAwareness hud, Camera camera,
             RectTransform safe, RectTransform[] cues, Vector3 listener)
         {
+            var clear = typeof(AarisTacticalAwareness).GetMethod("ClearActionButtons", Static);
+            foreach (float width in new[] { 832f, 920f, 960f, 1040f, 1120f, 1200f })
+            {
+                var area = new Rect(0, 0, width, 540f);
+                Vector2 left = (Vector2)clear.Invoke(null, new object[] { new Vector2(240f - width * .5f, 4f), area });
+                Check(left.x - 62f > 166f - width * .5f, "Left label clears sprint and fire " + width);
+                Vector2 right = (Vector2)clear.Invoke(null, new object[] { new Vector2(width * .5f - 240f, -77f), area });
+                Check(right.x + 62f < width * .5f - 369f || right.y + 42f < -72f,
+                    "Right range text clears grenade control " + width);
+                Check(right.x > 0f && left.x < 0f, "Clamped cues retain bearing " + width);
+            }
             Vector2 limit = new Vector2(safe.rect.width * .5f - 152f, safe.rect.height * .5f - 148f);
             foreach (Vector3 offset in new[] { new Vector3(0f, 0f, 20f), new Vector3(300f, 0f, 20f),
                 new Vector3(-300f, 0f, 20f), new Vector3(10f, 0f, -30f), new Vector3(-10f, 0f, -30f) })

@@ -34,11 +34,21 @@ def fixture_source():
     assert fixture.count('/* READ_GESTURE */') == 1
     fixture = fixture.replace('/* READ_GESTURE */', braced(frame_loop, 'private static void ReadGesture()'))
     director = (SRC / 'AarisOfflineBRDirector.cs').read_text()
+    queries = (SRC / 'AarisOfflineRival.HeadQueries.cs').read_text()
+    query_body = braced(queries, 'private bool PrepareRivalQuery(int slot)')
+    # Replace only native GameObject/PhysX construction. Keep Android
+    # admission, per-slot reuse and timing feedback from the production body.
+    start = query_body.index('var node = new GameObject(')
+    end = query_body.index('#if UNITY_ANDROID', start)
+    query_body = query_body[:start] + 'rivalHeadQueries[slot] = new object(); created++;\n' + query_body[end:]
     constants = []
     for name in ('ReceiverRetireDistance', 'ReceiverRetireAfterSeconds'):
         start = director.index('private const float ' + name + ' =')
         constants.append(director[start:director.index(';', start) + 1])
     for marker, content in {
+        '/* PREPARE_QUERY */': query_body,
+        '/* OPENING_QUERIES */': braced(queries, 'private IEnumerator PrewarmRivalHeadQueries()'),
+        '/* ADMIT_ROSTER */': braced(director, 'private bool CanAttemptRivalSpawn()'),
         '/* RECEIVER_RETIREMENT_POLICY */': '\n'.join(constants),
         '/* RECEIVER_RETIREMENT_BODY */': braced(director, 'private void RetireUnusedPhysicalReceiver('),
     }.items():

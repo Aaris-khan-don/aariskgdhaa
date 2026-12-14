@@ -15,7 +15,7 @@ namespace Aaris.MapReview
         private AarisBattleHUD owner;
         private AarisBattleHUD.Action kind;
         private Image background, symbol;
-        private bool dragAim;
+        private bool dragAim, iconPressed;
         private RectTransform bounds;
         // Fire and Jump are hold actions: multiple fingers may overlap.
         // The action remains held until the LAST finger releases, unlike
@@ -53,6 +53,14 @@ namespace Aaris.MapReview
             Color tint = selected || HasPointers ? Selected :
                 kind == AarisBattleHUD.Action.Fire ? AarisMobileHudStyle.Warm : Normal;
             if (background != null && background.color != tint) background.color = tint;
+            // Leave the hit rectangle fixed for drag and multi-touch ownership.
+            if (symbol == null) return;
+            Color ink = HasPointers ? AarisMobileHudStyle.Warm :
+                selected ? AarisMobileHudStyle.Mint : Normal;
+            if (symbol.color != ink) symbol.color = ink;
+            if (iconPressed == HasPointers) return;
+            iconPressed = HasPointers;
+            symbol.rectTransform.localScale = iconPressed ? Vector3.one * .87f : Vector3.one;
         }
 
         internal void ShowFireSymbol(bool armed)

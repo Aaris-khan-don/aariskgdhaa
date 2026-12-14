@@ -32,18 +32,43 @@ namespace Aaris.MapReview
                     new Vector2(124f, 28f), Vector2.zero);
                 Image backing = cue.gameObject.AddComponent<Image>();
                 backing.raycastTarget = false;
-                backing.color = new Color(.20f, .012f, .025f, .94f);
+                backing.color = new Color(.30f, .012f, .025f, .96f);
                 Image arrow = enemyArrows[i] = Icon(cue, "Direction", Vector2.one * 22f, AarisHudGlyphs.VehicleChevrons);
                 arrow.color = AttackerInk;
                 SetPosition(arrow.rectTransform, new Vector2(-47f, 0f));
                 Text name = Label(cue, "Enemy", Vector2.one * .5f, new Vector2(62f, 25f), new Vector2(-4f, 0f), 16);
-                name.color = new Color(1f, .32f, .32f);
+                name.color = new Color(1f, .44f, .40f);
                 name.fontStyle = FontStyle.Bold;
                 name.text = "ENEMY";
                 enemyRanges[i] = Label(cue, "Range or gunfire", Vector2.one * .5f,
                     new Vector2(36f, 22f), new Vector2(43f, 0f), 13);
                 enemyRanges[i].text = "FIRE";
             }
+        }
+
+        // Keep both kinds of enemy label in the play area between the
+        // thumb controls. The compass and minimap keep their full spans.
+        private static Vector2 EnemyLimits(Rect area) =>
+            new Vector2(Mathf.Max(76f, area.width * .5f - 240f),
+                Mathf.Max(68f, area.height * .5f - 148f));
+
+        private static Vector2 ClearActionButtons(Vector2 point, Rect area)
+        {
+            float half = area.width * .5f;
+            // The left healing pad and right utility column reach farther
+            // into the play area than the primary fire buttons.
+            if (point.x < 0f && point.y < 225f - area.height * .5f)
+                point.x = Mathf.Max(point.x, Mathf.Min(-72f, 345f - half));
+            if (point.x > 0f && point.y < 119f && point.y > -105f)
+            {
+                // Include the 62-unit half-width of the plate and the
+                // full left edge of the grenade pad, even at 16:9.
+                point.x = Mathf.Min(point.x, Mathf.Max(24f, half - 442f));
+                if (half < 456f) point.y = -118f;
+                else if (point.x < 90f && Mathf.Abs(point.y) < 74f)
+                    point.y = point.y < 0f ? -74f : 74f;
+            }
+            return point;
         }
 
         private void HideEnemyCues()
@@ -161,8 +186,7 @@ namespace Aaris.MapReview
             float radians = bearing * Mathf.Deg2Rad;
             Vector2 direction = new Vector2(Mathf.Sin(radians), Mathf.Cos(radians));
             Rect area = safeRoot.rect;
-            Vector2 limit = new Vector2(Mathf.Max(1f, area.width * .5f - 152f),
-                Mathf.Max(1f, area.height * .5f - 148f));
+            Vector2 limit = EnemyLimits(area);
             Vector2 at = direction * limit;
             Vector2 target = default;
             bool projected = false;
@@ -193,7 +217,7 @@ namespace Aaris.MapReview
                 if (hasBounty && (source - bountyPosition).sqrMagnitude < .01f)
                     bountyInEnemyCues = true;
             }
-            at += huntReticle;
+            at = ClearActionButtons(at + huntReticle, area);
             if (index > 0) at = SeparateEnemyCues(at, enemyCues[0].anchoredPosition, huntReticle);
             // Recompute after separation so overlapping labels still point
             // at their own actor. Rear bearings never use mirrored projection.

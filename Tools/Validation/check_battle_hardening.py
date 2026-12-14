@@ -130,7 +130,7 @@ def audit() -> None:
     pooled = medical_spawn.split("IdleSupply idle =", 1)[1].split("#if UNITY_ANDROID", 1)[0]
     assert pooled.index("SuspendMedicalReplacement(replacementIndex)") < pooled.index("idle.root.SetActive(true);")
     assert pooled.index("site.visual = idle.root;") < pooled.index("RecycleMedicalCase(retained);")
-    fresh = medical_spawn.split("if (!immediateDrop && !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())", 1)[1]
+    fresh = medical_spawn.split("if (!immediateDrop && !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.GroundSupply, due: true))", 1)[1]
     assert fresh.index("deferredByBudget = true;") < fresh.index("SuspendMedicalReplacement(replacementIndex)")
     assert fresh.index("SuspendMedicalReplacement(replacementIndex)") < fresh.index("AarisSupplyGeometry.Create(site.kind)")
     assert re.search(r"if \(root == null\)\s*\{\s*RestoreMedicalReplacement\(displaced, replacementIndex\);\s*return false;", fresh)

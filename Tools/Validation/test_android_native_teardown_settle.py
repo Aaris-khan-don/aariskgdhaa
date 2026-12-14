@@ -27,7 +27,7 @@ class NativeTeardownSettleTests(unittest.TestCase):
     def test_optional_load_and_diagnostics_admission(self):
         self.assertIn("if (IsNativeTeardownSettleFrame()) return false;", self.gate)
         self.assertIn("IsNativeTeardownSettleFrame()) return false;", self.gate)
-        self.assertIn("if (!TryClaimOptionalModelBuild()) return null;", self.gate)
+        self.assertIn("if (!TryClaimMeasuredWork(work, due)) return null;", self.gate)
 
     def test_streamers_reserve_native_teardown_fence(self):
         self.assertGreaterEqual(self.vehicles.count("ReserveNativeTeardownFrame();"), 2)

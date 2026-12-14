@@ -19,7 +19,7 @@ class RivalVisualPrewarm(unittest.TestCase):
         self.assertIn(
             "AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(",
             body)
-        self.assertIn("RivalVisualResourcePaths[i])) == null)", body)
+        self.assertIn("RivalVisualResourcePaths[i], AarisMobileStreamingFrameGate.Work.RivalRig, due: true)) == null)", body)
         gate = (ROOT / "Assets/AarisWorld/Scripts/AarisMobileStreamingFrameGate.cs").read_text()
         self.assertIn("Resources.LoadAsync<T>(path)", gate)
         self.assertIn("yield return request;", body)
@@ -40,7 +40,7 @@ class RivalVisualPrewarm(unittest.TestCase):
     def test_character_quality_and_gameplay_rules_unchanged(self):
         self.assertIn("private const int RivalCount = 100;", SOURCE)
         self.assertIn("if (!visualBuilt && playerDistanceSqr < 105f * 105f)", SOURCE)
-        self.assertIn("AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()", SOURCE)
+        self.assertIn("AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, due: true)", SOURCE)
         self.assertIn("private const int MaximumSpawnPasses = 4;", SOURCE)
         self.assertIn("Resources.LoadAll<Avatar>(path)", SOURCE)
         self.assertIn("HasRenderableRivalPrefab(candidate)", SOURCE)

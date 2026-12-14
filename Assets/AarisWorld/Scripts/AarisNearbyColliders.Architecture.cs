@@ -14,6 +14,12 @@ namespace Aaris.MapReview
         private static AarisNearbyColliders architecturalRegistrationOwner;
         private readonly List<MeshCollider> pendingRuntimeArchitecture = new List<MeshCollider>(16);
         private int runtimeArchitectureCursor = -1;
+        // Collected during the existing paced collider index build. No
+        // FindObjects or scene traversal when the player lands.
+        private readonly List<AarisArchitecturalTraversal> roofLandings =
+            new List<AarisArchitecturalTraversal>(16);
+        internal int RoofLandingCount => indexReady ? roofLandings.Count : 0;
+        internal AarisArchitecturalTraversal RoofLandingAt(int i) => roofLandings[i];
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetArchitecturalRegistration() => architecturalRegistrationOwner = null;
@@ -90,6 +96,8 @@ namespace Aaris.MapReview
             AarisArchitecturalTraversal traversal = collider.GetComponent<AarisArchitecturalTraversal>();
             architecturalTraversal[index] = traversal != null &&
                 traversal.PrepareCachedGeometry(collider.transform.localToWorldMatrix) ? traversal : null;
+            if (architecturalTraversal[index] != null && traversal.TryRoofLanding(out _) &&
+                !roofLandings.Contains(traversal)) roofLandings.Add(traversal);
         }
 
         private bool ArchitecturalBoundsBlocked(int index, Bounds probe)
