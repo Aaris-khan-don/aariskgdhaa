@@ -1,3 +1,12 @@
+## 14 December 2026 | Landing performance and combat visibility | PR #233
+
+- Merged https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/233 from `207995b72196e538d46fe0fd96a1c0d24d1a3496` into main `3a219f8972700e09076759fe9815ac64778091f6`. Verified the merge tree matches the tested candidate `6884d0aae0d649bbe9a9674397f22d51cf73c9b1`.
+- Updated the same Codespace from `a3e8f5d68e947587a6171881770d701ca911a4f3` by clean fast-forward. HEAD, origin/main and canonical main matched. All 2,020 LFS objects remained hydrated, the native terrain scene hash matched and hooks remained unchanged.
+- Prioritized landing work and bounded the first patrol and effects setup. Added reversible terrain detail under pressure and fair scheduling for vehicles, ground loot, medical supplies and leaves. Kept all 100 rivals. Improved enemy guidance, pickup feedback, accessible rooftop supplies, leaf batching, tall canopy motion, touch controls and match-end presentation.
+- Passed the 1,409-test hydrated validation suite, the 17 executed PR workflows (one skipped), all 22 main push workflows and the targeted native Editor tests including 38 cue checks and 12 authored accessible roofs.
+- On the merged source, compared all 277 tracked C# files and compiled the Android player scripts with Unity 6000.3.26f1 (19 assemblies). The separate full-project Play Mode check staged a landing, saw seven ground weapon pickups and two vehicles, collected a roof medkit, tracked the assigned rival at 136 m, and rendered the isolated victory HUD. The cold Editor launch logged a Quick Search indexing exception outside gameplay before completing the run.
+- Remaining verification requires a phone. Measure frame times, peak memory, thermal behavior and visual detail during first descent, landing and sustained play on the 4 GB Android target. No APK was built or released, and no on-device FPS improvement is claimed.
+
 ## 14 December 2026 | Runtime flight budget and visible cues | PR #232 complete
 
 - Owner request completed and merged: https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/232
