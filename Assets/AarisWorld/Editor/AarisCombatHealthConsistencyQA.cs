@@ -646,6 +646,14 @@ namespace Aaris.MapReview.Editor
             Physics.SyncTransforms();
             Check((bool)Call(hud, "CanCollectMedical", site, true),
                 "Removing wall restores medical reach while own capsule is ignored");
+            var drop = actor.GetComponent<AarisOfflineDrop>();
+            if (drop == null) drop = actor.AddComponent<AarisOfflineDrop>();
+            Set(hud, "drop", drop);
+            Set(drop, "phase", AarisOfflineDrop.DropPhase.Gliding);
+            Call(hud, "StreamMedicalSites");
+            Check(visual.activeSelf && Read<int>(hud, "medkits") == 0 && !Read<bool>(site, "taken"),
+                "A visible medkit can stream before touchdown without being collected");
+            Set(drop, "phase", AarisOfflineDrop.DropPhase.Landed);
             Set(hud, "nextMedicalPickup", Time.unscaledTime - 1f);
             Call(hud, "StreamMedicalSites");
             Check(Read<int>(hud, "medkits") == 1 && Read<bool>(site, "taken"),

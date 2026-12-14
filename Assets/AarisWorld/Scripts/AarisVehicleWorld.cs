@@ -3077,7 +3077,8 @@ namespace Aaris.MapReview
                 if ((playerPosition - lastPreparationPosition).sqrMagnitude >=
                     PreparationRearmDistance * PreparationRearmDistance)
                     preparedNearObserver = false;
-                if (!preparedNearObserver && now >= parkedCacheAllowedAt && now >= retryBodyPreparationAt &&
+                if (!deferCosmetics && !preparedNearObserver &&
+                    now >= parkedCacheAllowedAt && now >= retryBodyPreparationAt &&
                     !AarisAndroidThermalGovernor.SuspendSpeculativePrefetch)
                 {
                     int preparedType = FindPreparedBodyType(
@@ -3192,7 +3193,15 @@ namespace Aaris.MapReview
                 // fail here, even after five-ray placement succeeded.
                 // Evicting the old car first would leave the player with
                 // zero visible vehicles in a formerly full 10-car stream.
-                if (!Build(record, pos))
+#if UNITY_ANDROID && !UNITY_EDITOR
+                long integrationStarted = AarisMobileStreamingFrameGate.Timestamp();
+#endif
+                bool vehicleBuilt = Build(record, pos);
+#if UNITY_ANDROID && !UNITY_EDITOR
+                AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.RoadVehicle, integrationStarted);
+#endif
+                if (!vehicleBuilt)
                 {
                     record.nextProbe = now + 3.0f;
                     continue;

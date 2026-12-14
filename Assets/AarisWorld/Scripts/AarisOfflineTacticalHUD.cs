@@ -300,15 +300,13 @@ namespace Aaris.MapReview
             }
             if (!onFoot || !AcceptsTacticalInput)
             {
-#if UNITY_ANDROID && !UNITY_EDITOR
-                // Resolve the shared finish and medical mesh on final approach.
-                // A warm cache costs no physics queries or UI work in the air.
-                if (Time.timeScale > 0f && drop != null && drop.isActiveAndEnabled &&
-                    drop.IsUnderCanopy && !drop.ShouldDeferGroundLoot)
-                    AarisSupplyGeometry.Prepare(AarisSupplyKind.Medkit);
-#endif
                 StopHealing();
                 SetSupplyCue(null);
+                // Floor and roof cases can appear on the final glide. The
+                // same spatial scan and native-work budget apply on approach.
+                if (Time.timeScale > 0f && drop != null && drop.isActiveAndEnabled &&
+                    drop.IsUnderCanopy && !drop.ShouldDeferGroundLoot)
+                    StreamMedicalSites();
                 // Canvas.enabled=false does not invoke the touch button's OnDisable.
                 // Clear its pointer ID so re-entering on-foot mode never locks WALL.
                 if (wallTouch != null) wallTouch.CancelHold();
@@ -1120,7 +1118,8 @@ namespace Aaris.MapReview
             float now = Time.unscaledTime;
             if (medicalSiteIndex == null && ownerDrops.Count == 0) return;
             bool refresh = medicalSpawnCursor < 0 && now >= nextMedicalScan;
-            bool checkPickup = activeMedicalSites.Count > 0 && now >= nextMedicalPickup;
+            bool canCollect = drop == null || drop.HasLanded;
+            bool checkPickup = canCollect && activeMedicalSites.Count > 0 && now >= nextMedicalPickup;
             if (!refresh && !checkPickup && medicalSpawnCursor < 0) return;
             Vector3 playerPosition = transform.position;
             if (refresh)
@@ -1172,7 +1171,7 @@ namespace Aaris.MapReview
                     }
                     else i++;
                 }
-                RefreshSupplyCue(playerPosition);
+                if (canCollect) RefreshSupplyCue(playerPosition);
             }
 
             if (medicalSiteIndex == null || medicalSpawnCursor < 0) return;
@@ -1467,9 +1466,15 @@ namespace Aaris.MapReview
                 deferredByBudget = true;
                 return false;
             }
+            long integrationStarted = AarisMobileStreamingFrameGate.Timestamp();
 #endif
             MedicalSite displaced = SuspendMedicalReplacement(replacementIndex);
             GameObject root = AarisSupplyGeometry.Create(site.kind);
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!immediateDrop)
+                AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.GroundSupply, integrationStarted);
+#endif
             if (root == null)
             {
                 RestoreMedicalReplacement(displaced, replacementIndex);

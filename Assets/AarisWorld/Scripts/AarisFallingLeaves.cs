@@ -341,7 +341,8 @@ namespace Aaris.MapReview
             return now - behindSince >= 1.2d;
         }
 
-        private int WindCandidates(Vector3 eye, Vector3 ahead, float tangent)
+        private int WindCandidates(Vector3 eye, Vector3 ahead, Vector3 look,
+            Vector3 right, Vector3 up, float verticalTangent, float tangent)
         {
             int found = sources.Query(eye, NaturalRadius, candidates);
             int count = 0;
@@ -351,7 +352,8 @@ namespace Aaris.MapReview
                 if (!InRange(in source, eye)) continue;
                 Vector3 offset = source.position - eye;
                 // Allow a little drift into frame and overhead releases.
-                if (!InFallCorridor(offset, ahead, tangent)) continue;
+                if (!InFallCorridor(offset, ahead, tangent) &&
+                    !InCameraFrustum(offset, look, right, up, verticalTangent, tangent)) continue;
                 candidates[count++] = source;
             }
             return count;
@@ -425,7 +427,6 @@ namespace Aaris.MapReview
 
         private void DrawLeaves()
         {
-            gpu.Upload(material);
             if (leafBatch == null) return;
             bool visible = false;
             Bounds bounds = default;
@@ -441,6 +442,7 @@ namespace Aaris.MapReview
             }
             if (visible)
             {
+                gpu.Upload(material);
                 // Shader motion is in world coordinates. Include contact
                 // lift and a fully tilted card at the edge of the frustum.
                 bounds.Expand(.8f);
@@ -516,7 +518,7 @@ namespace Aaris.MapReview
             }
             if (remaining <= 0) return;
             queryCount++;
-            int found = WindCandidates(eye, ahead, tangent);
+            int found = WindCandidates(eye, ahead, look, right, up, verticalTangent, tangent);
             if (found == 0) return;
             uint scan = ++naturalScan;
             int budget = Mathf.Min(4, remaining);

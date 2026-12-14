@@ -125,9 +125,10 @@ namespace Aaris.MapReview
             }
         }
 
-        internal void SetResolutionPressure(bool severe)
+        internal void SetResolutionPressure(bool severe, bool flight)
         {
-            float target = severe ? Mathf.Min(savedScale, .65f) : savedScale;
+            float target = severe ? Mathf.Min(savedScale, .65f) :
+                flight ? Mathf.Min(savedScale, .80f) : savedScale;
             if (target == appliedScale || pipeline == null ||
                 !Mathf.Approximately(pipeline.renderScale, appliedScale)) return;
             pipeline.renderScale = appliedScale = target;
@@ -135,7 +136,7 @@ namespace Aaris.MapReview
 
         internal void Restore()
         {
-            SetResolutionPressure(false);
+            SetResolutionPressure(false, false);
             if (Mathf.Approximately(QualitySettings.lodBias, appliedLod)) QualitySettings.lodBias = savedLod;
             if (pipeline != null && Mathf.Approximately(pipeline.shadowDistance, appliedShadows))
                 pipeline.shadowDistance = savedShadows;

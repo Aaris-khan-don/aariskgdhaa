@@ -162,7 +162,7 @@ namespace Aaris.MapReview.Editor
                 tile.basemapDistance = 500f;
                 tile.heightmapPixelError = 3f;
                 pipeline.shadowDistance = 120f;
-                pipeline.renderScale = .8f;
+                pipeline.renderScale = 1f;
                 var type = typeof(AarisMobileRuntime).Assembly.GetType("Aaris.MapReview.AarisMobileWorldBudget", true);
                 object Create(bool preview) => Activator.CreateInstance(type, hidden, null,
                     new object[] { pipeline, new Terrain[] { tile, null }, preview }, null);
@@ -170,28 +170,36 @@ namespace Aaris.MapReview.Editor
                     type.GetMethod(name, hidden).Invoke(policy, args);
                 object flight = Create(true);
                 Call(flight, "SetPressure", true);
+                Call(flight, "SetResolutionPressure", false, true);
                 Require(tile.treeDistance == 280f && tile.detailObjectDistance == 12f &&
                     pipeline.shadowDistance == 0f && Mathf.Approximately(pipeline.renderScale, .8f),
                     "Aerial preview did not bound the terrain and shadows");
                 Require(tile.basemapDistance == 72f && tile.heightmapPixelError == 12f,
                     "Overflight terrain was not simplified");
                 Call(flight, "SetPressure", false);
-                Require(tile.basemapDistance == 150f && tile.heightmapPixelError == 7f,
-                    "Approach did not restore the ground terrain profile");
+                Require(tile.basemapDistance == 150f && tile.heightmapPixelError == 7f &&
+                    Mathf.Approximately(pipeline.renderScale, .8f),
+                    "Approach must restore terrain detail while keeping the flight target");
+                Call(flight, "SetResolutionPressure", false, false);
+                Require(Mathf.Approximately(pipeline.renderScale, 1f),
+                    "After landing the preview must restore the authored resolution");
                 Call(flight, "SetPressure", true);
+                Call(flight, "SetResolutionPressure", false, true);
                 Call(flight, "Restore");
                 Require(tile.treeDistance == 850f && tile.detailObjectDistance == 145f &&
                     tile.basemapDistance == 500f && tile.heightmapPixelError == 3f &&
-                    pipeline.shadowDistance == 120f && Mathf.Approximately(QualitySettings.lodBias, lod),
+                    pipeline.shadowDistance == 120f && Mathf.Approximately(QualitySettings.lodBias, lod) &&
+                    Mathf.Approximately(pipeline.renderScale, 1f),
                     "Flight preview left stale settings");
+                pipeline.renderScale = .8f;
                 object ground = Create(false);
                 Call(ground, "SetPressure", true);
-                Call(ground, "SetResolutionPressure", true);
+                Call(ground, "SetResolutionPressure", true, true);
                 Require(Mathf.Approximately(pipeline.renderScale, .65f), "Severe tier missing");
-                Call(ground, "SetResolutionPressure", false);
+                Call(ground, "SetResolutionPressure", false, false);
                 Require(Mathf.Approximately(pipeline.renderScale, .8f) && pipeline.shadowDistance == 0f,
                     "Restoring clarity must not also restore shadows");
-                Call(ground, "SetResolutionPressure", true);
+                Call(ground, "SetResolutionPressure", true, false);
                 pipeline.renderScale = .72f;
                 tile.basemapDistance = 110f;
                 tile.heightmapPixelError = 9f;
