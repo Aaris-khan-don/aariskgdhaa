@@ -1,3 +1,7 @@
+## 14 December 2026 | Mobile pacing, touch and foliage | PR #226
+
+The owner requested a Codespace APK after this change is verified and merged. PR [#226](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/226) is at 19782e85847fc6da05a1c2ed2969b39f02df72c2. The 1,406 local tests and 104 gameplay script parses passed on this revision. The preceding revision 74bc9f6 passed a 60-second Unity headless scene soak and 31 of 32 sampled native leaf paths were accepted, matching the baseline. One Android retirement limit was moved to initialization to keep the source parsers working. Unity licensing and Android modules passed preflight. Final visual evidence, Android script compilation, merge, checkout sync and the signed Codespace APK are pending. No phone FPS or physical installation claim.
+
 ## 14 December 2026 | PR #225 merged and synchronized | Android frame pacing and touch controls
 
 [PR #225](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/225) merged from `f7c67e857770c0dd1b1f3ef6101a399d22e85824` into main at `3d3d17d6c4a8614963231f04d553f621b3c06c3c`, tree `c736bb914cae2caf2dcb74fc7e7f795bd5b41012`. The selected existing checkout fast-forwarded from `214ea1afdf7a70c578fca5b24d5dc33f53fc1c71`. Verified clean HEAD, origin/main and live main, all 7,653 tracked file digests and modes including 2,020 LFS sizes and SHA-256 values, 17 unchanged hook files and only the eight reviewed files changed. This supersedes the previous sync blocker for this revision.
