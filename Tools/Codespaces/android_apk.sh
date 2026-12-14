@@ -416,6 +416,21 @@ grep -qxF APK_INSTALL_DIAG_ZIPALIGN_PASS "$CHECK" || {
 grep -qxF apk_signature_v2=true "$CHECK" || {
   echo APK_V2_SIGNATURE_MISSING; exit 35;
 }
+grep -qxF apk_signature_v3=true "$CHECK" || {
+  echo APK_V3_SIGNATURE_MISSING; exit 35;
+}
+# apksigner skips JAR verification at our actual minimum API (26).
+# Limit this second signature inspection to a v1-only verifier. This
+# does not reduce minSdk or claim the game can run on Android 6.
+jar_check="$BASE/private-jar-signature.log"
+timeout 180 "$ANDROID/SDK/build-tools/36.0.0/apksigner" verify --verbose --print-certs \
+  --min-sdk-version 23 --max-sdk-version 23 "$BASE/Build/AarisGame.apk" >"$jar_check" 2>&1 &&
+  grep -q '^Verified using v1 scheme .*: true$' "$jar_check" &&
+  grep -qxF 'Number of signers: 1' "$jar_check" &&
+  grep -qxF "Signer #1 certificate SHA-256 digest: $expected_cert" "$jar_check" || {
+    echo APK_JAR_SIGNATURE_OR_SIGNER_INVALID; exit 35;
+  }
+echo APK_V1_V2_V3_SIGNATURES_VERIFIED
 grep -qxF apk_signer_count=1 "$CHECK" || {
   echo APK_SIGNER_COUNT_INVALID; exit 36;
 }
@@ -466,6 +481,12 @@ if grep -Eq 'A: android:(testOnly|isSplitRequired)\([^)]*\)=\(type 0x12\)0x[fF]+
   echo APK_SPLIT_OR_TEST_ONLY_MANIFEST
   exit 41
 fi
+grep -qE 'android:extractNativeLibs\([^)]*\)=\(type 0x12\)0x0+$' "$BASE/private-manifest-tree.log" &&
+  grep -qE 'android:installLocation\([^)]*\)=\(type 0x10\)0x0*1$' "$BASE/private-manifest-tree.log" || {
+    echo APK_DIRECT_LOAD_MANIFEST_INVALID; exit 42;
+  }
+python3 Tools/Codespaces/verify_android_packaging.py "$BASE/Build/AarisGame.apk" \
+  2>"$BASE/private-apk-layout.log" || { echo APK_DIRECT_NATIVE_LOAD_INVALID; exit 43; }
 echo APK_INSTALLABILITY_SIGNATURE_MANIFEST_API33_VERIFIED
 echo "apk_commit=$SHA"
 echo APK_UPLOAD_READY

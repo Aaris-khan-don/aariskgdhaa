@@ -95,13 +95,31 @@ using the same exact repository, owner and selected-machine guards as the
 existing build operation. `AARIS APK BUILD` retains existing mode.
 There is no APK build trigger on a source push or pull request.
 
+For Codespace APKs, the Unity Gradle callback turns off legacy native
+library packaging in both modules. Android loads the shared libraries directly
+from the archive on internal storage. The build checks the merged manifest,
+ZIP alignment, uncompressed entries and each ELF load segment, including
+16 KB alignment for ARM64. The single APK contains both ARM64 and ARMv7.
+Direct loading increases the download size and avoids an extra copy of the
+native libraries when installing. See [Android page sizes](https://developer.android.com/guide/practices/page-sizes).
+
+Gradle signs with the same selected key using v1, v2 and v3. The standard
+[apksigner verification](https://developer.android.com/tools/apksigner)
+uses the manifest minimum of API 26. A separate API 23 signature check forces
+verification of the JAR signature and its certificate. The game still requires
+API 26 or later.
+
 Before publishing, the workflow verifies transferred APK bytes and runs a
 fresh Android API 33 emulator with ARM64 translation. It installs the exact
 candidate, reinstalls that same package, pulls its installed APK and compares
 SHA-256. Isolated-test mode also installs the hash-pinned previous Game and
 Install Fix releases and checks that all three coexist. Test failures prevent
-publication. A reused identical APK tests reinstall compatibility, not an
-upgrade between different future game versions.
+publication. For the test identity used by release `apk-test-49229971675-1`,
+the disposable emulator also resets its freshly created test fixture, installs
+that exact hash-pinned 0.3.3 APK, then streams the new version as an update.
+Both installed files must match their published or candidate hashes. Consult
+`previous_release_upgrade` in the report for the result. This test never
+modifies an installation on a physical phone.
 
 The release includes an APK checksum, public identity JSON and sanitized
 installation report. These report emulator installation separately from

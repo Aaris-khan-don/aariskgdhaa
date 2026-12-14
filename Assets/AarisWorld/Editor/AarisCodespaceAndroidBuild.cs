@@ -14,7 +14,7 @@ using UnityEditor.Android;
 namespace Aaris.MapReview.Editor
 {
     /// <summary>
-    /// One-time production Unity Editor Android test APK builder.
+    /// Unity Editor Android test APK builder.
     /// Operates on an isolated, verified snapshot of the Codespace project.
     /// Never edits the user's dirty GUI project or creates runtime helpers.
     /// </summary>
@@ -173,6 +173,8 @@ namespace Aaris.MapReview.Editor
                     throw new InvalidOperationException("ANDROID_RELEASE_SETTINGS_NOT_APPLIED");
                 PlayerSettings.Android.targetArchitectures = AarisExplorerBuild.AndroidArchitectures;
                 PlayerSettings.Android.buildApkPerCpuArchitecture = false;
+                PlayerSettings.Android.splitApplicationBinary = false;
+                PlayerSettings.Android.preferredInstallLocation = AndroidPreferredInstallLocation.ForceInternal;
                 PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android,
                                                    ScriptingImplementation.IL2CPP);
                 evidence.scriptingBackend = "IL2CPP";
@@ -220,7 +222,9 @@ namespace Aaris.MapReview.Editor
                     throw new InvalidOperationException("ANDROID_GAME_IDENTITY_POSTBUILD_MISMATCH");
                 AarisExplorerBuild.AssertAndroidBuildIdentity(identity);
                 if (PlayerSettings.Android.targetArchitectures != AarisExplorerBuild.AndroidArchitectures ||
-                    PlayerSettings.Android.buildApkPerCpuArchitecture)
+                    PlayerSettings.Android.buildApkPerCpuArchitecture ||
+                    PlayerSettings.Android.splitApplicationBinary ||
+                    PlayerSettings.Android.preferredInstallLocation != AndroidPreferredInstallLocation.ForceInternal)
                     throw new InvalidOperationException("ANDROID_UNIVERSAL_APK_SETTINGS_CHANGED");
                 FileInfo apk = new FileInfo(apkPath);
                 if (!apk.Exists || apk.Length < 100000)
@@ -254,6 +258,8 @@ namespace Aaris.MapReview.Editor
 
         public void OnPostGenerateGradleAndroidProject(string path)
         {
+            if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("AARIS_APK_BASE")))
+                ConfigureApkPackaging(path);
             if (Environment.GetEnvironmentVariable("AARIS_ANDROID_COMPILE_SDK") != "34") return;
             string launcher = Path.Combine(Path.GetDirectoryName(path), "launcher", "build.gradle");
             string library = Path.Combine(path, "build.gradle");
@@ -269,6 +275,35 @@ namespace Aaris.MapReview.Editor
                 if (updated != text) File.WriteAllText(gradle, updated);
             }
             Debug.Log("AARIS_ANDROID_COMPILE_SDK_34_TARGET_SDK_33");
+        }
+
+        // Generated Gradle files can be reused by Unity. Require one known
+        // setting, accept the final form on a second pass, and never log
+        // the signing block or replace Unity's selected key.
+        private static void SetOnce(string file, string pattern, string replacement)
+        {
+            string text = File.ReadAllText(file);
+            if (Regex.Matches(text, pattern).Count != 1)
+                throw new BuildFailedException("AARIS_ANDROID_UNEXPECTED_TEMPLATE_" + Path.GetFileName(file));
+            string updated = Regex.Replace(text, pattern, replacement);
+            if (updated != text) File.WriteAllText(file, updated);
+        }
+
+        internal static void ConfigureApkPackaging(string unityLibrary)
+        {
+            string launcher = Path.Combine(Path.GetDirectoryName(unityLibrary), "launcher", "build.gradle");
+            // AGP 9 stores page-aligned libraries in the APK for direct loading.
+            foreach (string file in new[] { launcher, Path.Combine(unityLibrary, "build.gradle") })
+                SetOnce(file, @"(?m)^([ \t]*useLegacyPackaging[ \t]+)(?:true|false)([ \t]*\r?)$", "$1false$2");
+            SetOnce(Path.Combine(unityLibrary, "src", "main", "AndroidManifest.xml"),
+                @"android:extractNativeLibs=""(?:true|false)""", @"android:extractNativeLibs=""false""");
+
+            // Sign once in Gradle. Include the JAR signature for older
+            // package readers as well as Android's whole-APK signatures.
+            SetOnce(launcher, @"(signingConfigs\s*\{\s*release\s*\{)(?:\s+enableV[1-4]Signing\s*=\s*(?:true|false))*",
+                "$1\n            enableV1Signing = true\n            enableV2Signing = true" +
+                "\n            enableV3Signing = true\n            enableV4Signing = false");
+            Debug.Log("AARIS_ANDROID_DIRECT_NATIVE_LIBS_SIGNING_CONFIGURED");
         }
     }
 #endif
