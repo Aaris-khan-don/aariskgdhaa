@@ -69,7 +69,7 @@ class AndroidVehicleAsyncBodyPrepareTests(unittest.TestCase):
         update = SOURCE.split("private void Update()", 1)[1].split(
             "private AarisVehicleRecord FarthestReplaceableParkedCar", 1)[0]
         self.assertIn("memoryMB > 0 && memoryMB <= 6144", SOURCE)
-        self.assertIn("!paceVehicleTransitions || unloaded == 0", update)
+        self.assertIn("if (paceVehicleTransitions) unloadBudgetPerPoll = 1;", SOURCE)
         self.assertIn("if (unloaded > 0 && paceVehicleTransitions) return;", update)
         self.assertLess(update.index("DestroyOldestParkedVehicle();"), update.index("PumpPreparedBodyClone(now);"))
         self.assertIn("now >= retryBodyPreparationAt", update)

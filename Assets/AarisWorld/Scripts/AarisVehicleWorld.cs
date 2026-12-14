@@ -492,14 +492,12 @@ namespace Aaris.MapReview
             int memoryMB = SystemInfo.systemMemorySize;
             paceVehicleTransitions = (memoryMB > 0 && memoryMB <= 6144) ||
                 AarisMobileStreamingFrameGate.IsConstrainedDevice();
+            // Keep nearby vehicle count and the unload distance unchanged.
+            if (paceVehicleTransitions) unloadBudgetPerPoll = 1;
             if ((memoryMB > 0 && memoryMB <= 3072) ||
                 AarisMobileRuntime.UseConstrainedGpuStreamingBudget())
             {
                 spawnBudgetPerPoll = 1;
-                // Native Destroy finalizes after Update; limit low-end GPU/PhysX
-                // teardown to one distant parked car per 300 ms poll.
-                // No car count, visibility radius or authored asset is reduced.
-                unloadBudgetPerPoll = 1;
                 spawnProbeBudgetPerPoll = 3;
                 maxConcurrentAuthoredLoads = 1;
             }
@@ -2975,9 +2973,6 @@ namespace Aaris.MapReview
                 float dist2 = (record.visible.transform.position - playerPosition).sqrMagnitude;
                 // Never despawn a driven, rolling or collided vehicle.
                 if (unloaded < unloadBudgetPerPoll &&
-#if UNITY_ANDROID && !UNITY_EDITOR
-                    (!paceVehicleTransitions || unloaded == 0) &&
-#endif
                     dist2 > UnloadRadius * UnloadRadius && record.visible.CanPark)
                 {
                     record.position = record.visible.transform.position;
