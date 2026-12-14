@@ -65,9 +65,9 @@ class RivalAnimationPrewarm(unittest.TestCase):
         self.assertIn("if (!rivalVisualPrewarmComplete) return;", SRC)
         self.assertIn("CanAttemptRivalSpawn()", SRC)
         self.assertIn("if (!populatedSlots[slot]) TrySpawnSlot(slot);", SRC)
-        self.assertIn("nextSpawn = Time.time + 0.17f;", SRC)
+        self.assertIn("Time.time >= nextSpawn && touchdownDue &&", SRC)
         self.assertIn("AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, due: true)", SRC)
-        self.assertIn("nextSpawn = Time.time + 0.12f;", SRC)
+        self.assertIn("nextSpawn = Time.time + .04f;", SRC)
 
     def test_sanity_predicate_shared_by_runtime_clip_paths(self):
         predicate = SRC.split("private static bool IsUsableRivalClip(AnimationClip clip)", 1)[1].split(

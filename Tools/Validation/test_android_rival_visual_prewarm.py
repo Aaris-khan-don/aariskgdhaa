@@ -32,7 +32,7 @@ class RivalVisualPrewarm(unittest.TestCase):
         update = SOURCE.split("private void Update()", 1)[1].split(
             "private void Begin()", 1
         )[0]
-        self.assertLess(update.index("if (drop != null && !drop.HasLanded) return;"),
+        self.assertLess(update.index("if (drop == null || !drop.RouteReady) return;"),
                         update.index("if (!rivalVisualPrewarmComplete) return;"))
         self.assertLess(update.index("if (!rivalVisualPrewarmComplete) return;"),
                         update.index("Begin();"))
@@ -41,7 +41,8 @@ class RivalVisualPrewarm(unittest.TestCase):
         self.assertIn("private const int RivalCount = 100;", SOURCE)
         self.assertIn("if (!visualBuilt && playerDistanceSqr < 105f * 105f)", SOURCE)
         self.assertIn("AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, due: true)", SOURCE)
-        self.assertIn("private const int MaximumSpawnPasses = 4;", SOURCE)
+        self.assertIn("if (!touchdownDue) return;", SOURCE)
+        self.assertIn("spawnComplete = spawnedRivals == RivalCount;", SOURCE)
         self.assertIn("Resources.LoadAll<Avatar>(path)", SOURCE)
         self.assertIn("HasRenderableRivalPrefab(candidate)", SOURCE)
         self.assertIn("prewarmedRivalPrefab != null", SOURCE)

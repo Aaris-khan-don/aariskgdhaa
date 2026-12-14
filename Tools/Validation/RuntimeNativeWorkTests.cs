@@ -179,7 +179,7 @@ internal sealed class HuntFixture
     private const int RivalCount = 100;
     private const int OpeningEncounterRivals = 3;
     internal bool spawnComplete = true;
-    internal int spawnPasses = 1, attemptedSlots;
+    internal int spawnedRivals;
     internal static HuntFixture activeDirector;
     internal int indexedRivals;
     internal readonly bool[] rivalSpatialRegistered = new bool[RivalCount];
@@ -411,12 +411,12 @@ internal static class RuntimeNativeWorkTests
     }
     private static void HuntRedirects()
     {
-        var f = new HuntFixture { spawnComplete=false, attemptedSlots=1, activeRivals=6 };
+        var f = new HuntFixture { spawnComplete=false, spawnedRivals=1, activeRivals=6 };
         for (int i=0; i<6; i++)
             f.rivals[i] = new AarisOfflineRival { SpatialSlot=i, position=new Vector3(6-i,0,0) };
         f.Tick();
-        Check(f.bounty==null && f.sounds==0, "Opening pick happened before the three landing attempts");
-        f.attemptedSlots=3;
+        Check(f.bounty==null && f.sounds==0, "Opening pick happened before the three landings");
+        f.spawnedRivals=3;
         f.Tick();
         var first=f.bounty;
         Check(first==f.rivals[5] && f.bountyNumber==1, "Missing nearest opening pick");

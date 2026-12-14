@@ -715,7 +715,8 @@ namespace Aaris.MapReview
             if (rivalHeldWeapon != null || owner == null || owner.RivalWeaponPartCapacity <= 0) return;
             var root = new GameObject("Rival held weapon"); root.transform.SetParent(transform, false);
             rivalHeldWeapon = root.transform;
-            root.layer = gameObject.layer;
+            root.layer = hitReceiver != null && hitReceiver.QueryCollider != null
+                ? hitReceiver.QueryCollider.gameObject.layer : gameObject.layer;
             rivalTriggerGrip = new GameObject("Trigger grip").transform; rivalTriggerGrip.SetParent(root.transform, false);
             rivalSupportGrip = new GameObject("Support grip").transform; rivalSupportGrip.SetParent(root.transform, false);
             root.SetActive(false);
@@ -1635,7 +1636,7 @@ namespace Aaris.MapReview
         }
     }
 
-    // Created with the roster slot, never on damage or death. The AI remains
+    // Created with the detailed rig, never on damage or death. The AI remains
     // disabled immediately after elimination while this tiny existing component
     // finishes the visible fall. No ragdoll bodies or collider creation spikes.
     [DefaultExecutionOrder(360)]

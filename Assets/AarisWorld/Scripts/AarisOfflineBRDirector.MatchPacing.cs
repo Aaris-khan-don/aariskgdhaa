@@ -29,7 +29,6 @@ namespace Aaris.MapReview
         private readonly bool[] compoundRallyHasHome = new bool[CompoundSectorCount];
         private readonly int[] compoundHomeCursors = new int[CompoundSectorCount];
         private float nextMatchPacingAt, lastPlayerEncounterAt;
-        private Vector3 openingEncounterCenter, openingEncounterHeading;
         private uint pacingRandom = 0x41617269u;
         private int pacingCursor, compoundSectorCursor, supplyResponderCount, strategicSupplyRevision;
         private AarisTacticalAirdrop tacticalAirdrop;
@@ -44,7 +43,8 @@ namespace Aaris.MapReview
         public float MatchElapsed => started ? Mathf.Max(0f, Time.time - startedAt) : 0f;
         public AarisTacticalAirdrop SupplyDrop => tacticalAirdrop;
         internal bool HasLandedSupply => tacticalAirdrop != null && tacticalAirdrop.HasLoot;
-        internal int CurrentPlacement => spawnComplete ? activeRivals + 1 : 0;
+        // At defeat the player has already lost HP; include their finishing place.
+        internal int CurrentPlacement => RivalCount - spawnedRivals + activeRivals + 1;
 
         internal static AarisOfflineBRDirector ForPlayer(Transform actor) =>
             activeDirector != null && activeDirector.player == actor ? activeDirector : null;
@@ -79,10 +79,6 @@ namespace Aaris.MapReview
             LongestEncounterGap = 0f;
             nextMatchPacingAt = 0f;
             lastPlayerEncounterAt = Time.time;
-            openingEncounterCenter = player != null ? player.position : Vector3.zero;
-            Vector3 heading = player != null ? player.forward : Vector3.forward;
-            heading.y = 0f;
-            openingEncounterHeading = heading.sqrMagnitude > .01f ? heading.normalized : Vector3.forward;
             pacingRandom = 0x41617269u;
             if (tacticalAirdrop != null) tacticalAirdrop.ResetForNewMatch();
         }
@@ -190,18 +186,6 @@ namespace Aaris.MapReview
         {
             if ((uint)slot >= RivalCount || strategicKinds[slot] == 3) return;
             strategicUntil[slot] = 0f;
-        }
-
-        private Vector3 OpeningEncounterPoint(int slot, int attempt)
-        {
-            // Probe forward flanks just outside the real viewport first;
-            // wider retries remain on the same flank rather than rotating the
-            // two leading contenders all the way behind the landing route.
-            float angle = slot == 0 ? -56f : slot == 1 ? 56f : 145f;
-            angle += (slot == 0 ? -1f : 1f) * attempt * (slot < 2 ? 4f : 13f) +
-                ((float)random.NextDouble() - .5f) * 6f;
-            float band = 135f + (float)random.NextDouble() * 50f;
-            return openingEncounterCenter + Quaternion.Euler(0f, angle, 0f) * openingEncounterHeading * band;
         }
 
         internal float RemoteCombatIntervalScale(Vector3 shooter, Vector3 victim)

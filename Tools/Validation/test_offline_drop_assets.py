@@ -160,20 +160,19 @@ class OfflineCombatAssetChecks(unittest.TestCase):
     def test_offline_rivals_recover_spawns_and_avoid_unloaded_walls(self):
         br = (SCRIPTS / "AarisOfflineBRDirector.cs").read_text("utf-8")
         grid = (SCRIPTS / "AarisNearbyColliders.cs").read_text("utf-8")
-        # When every first-attempt site is a blocked house or steep cliff,
-        # the match continues to search, rather than permanently claiming
-        the_match_is_over = "spawnComplete = spawnedRivals == RivalCount;"
-        self.assertIn("if (spawnedRivals < RivalCount &&", br)
-        self.assertIn("spawnPasses < MaximumSpawnPasses", br)
-        self.assertIn("private const int MaximumSpawnPasses = 4;", br)
+        flights = (SCRIPTS / "AarisOfflineBRDirector.Flights.cs").read_text("utf-8")
+        # Each seat keeps its plane exit and checks its own pad, even
+        # when earlier arrivals are waiting for a budget admission.
+        self.assertIn("int budget = 4;", flights)
+        self.assertIn("++siteAttempts >= 96", flights)
         self.assertIn("private readonly bool[] populatedSlots = new bool[RivalCount];", br)
         self.assertIn("if (!populatedSlots[slot]) TrySpawnSlot(slot);", br)
         self.assertIn("populatedSlots[index] = true;", br)
         self.assertIn("index >= RivalCount || populatedSlots[index]", br)
-        self.assertIn("attemptedSlots = 0;", br)
-        self.assertIn("nextSpawn = Time.time + 2.5f;", br)
-        self.assertIn("if (!populatedSlots[slot]) TrySpawnSlot(slot);", br)
-        self.assertIn(the_match_is_over, br)
+        self.assertIn("transportClock < flights[index].landAt", br)
+        self.assertIn("!CheckLanding(index)", br)
+        self.assertIn("flight.Divert(transportClock, other);", flights)
+        self.assertIn("spawnComplete = spawnedRivals == RivalCount;", br)
 
         # Remote obstacles are disabled by the original 55m collision
         # streamer. Bots must consult its cached bounds, not trigger an
@@ -190,9 +189,12 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("HasPotentialInactiveObstacle(", grid)
         self.assertNotIn("Physics.SyncTransforms()", br)
         self.assertNotIn("nearbyColliders.RefreshNow()", br)
-        self.assertIn('int count = spawnComplete ? activeRivals + 1 : spawnedRivals;', br)
-        self.assertIn('if (spawnComplete) statusText.Append("ALIVE ").Append(count);', br)
-        self.assertIn("""statusText.Append("RIVALS ").Append(count).Append('/').Append(RivalCount)""", br)
+        hud = (SCRIPTS / "AarisTacticalAwareness.cs").read_text("utf-8")
+        self.assertIn("RivalCount - spawnedRivals + activeRivals", flights)
+        self.assertIn('ScoreCell(row, "ALIVE"', hud)
+        self.assertIn('ScoreCell(row, "KILLS"', hud)
+        self.assertIn('ScoreDigits[director.LivingContestants]', hud)
+        self.assertIn('ScoreDigits[director.LocalKills]', hud)
         self.assertLess(br.index("shownStatus.Value.Equals(snapshot)"), br.index("statusText.Clear()"))
 
         # Movement consumes its own clock, independently of staggered AI.
@@ -243,9 +245,10 @@ class OfflineCombatAssetChecks(unittest.TestCase):
     def test_zero_rival_spawn_retry_is_bounded_and_recoverable(self):
         br = (SCRIPTS / "AarisOfflineBRDirector.cs").read_text("utf-8")
         end = (SCRIPTS / "AarisOfflineMatchEnd.cs").read_text("utf-8")
-        self.assertIn("spawnPasses < MaximumSpawnPasses)", br)
-        self.assertIn("if (!spawnComplete)", br)
-        self.assertIn("matchEnd.FailMatchSetup();", br)
+        flights = (SCRIPTS / "AarisOfflineBRDirector.Flights.cs").read_text("utf-8")
+        self.assertIn("else if (++siteAttempts >= 96)", flights)
+        self.assertIn("matchEnd.FailMatchSetup();", flights)
+        self.assertIn("!spawnComplete && AdvanceFlights(", br)
         finish = br.split("private void LateUpdate()", 1)[1].split(
             "internal struct RivalPerfSample", 1)[0]
         self.assertIn("if (!CanEngage) return;", finish)
@@ -304,9 +307,11 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         end = (SCRIPTS / "AarisOfflineMatchEnd.cs").read_text("utf-8")
         health = (SCRIPTS / "AarisOfflineHealth.cs").read_text("utf-8")
         self.assertIn("private const int RivalCount = 100;", br)
-        self.assertIn("if (drop != null && !drop.HasLanded) return;", br)
-        self.assertIn("nextSpawn = Time.time + 0.17f;", br)
-        self.assertIn("TryGetGround(x, z, out float ground)", br)
+        flights = (SCRIPTS / "AarisOfflineBRDirector.Flights.cs").read_text("utf-8")
+        self.assertIn("if (drop == null || !drop.RouteReady) return;", br)
+        self.assertLess(br.index("AdvanceFlights("), br.index("if (!drop.HasLanded) return;"))
+        self.assertIn("Time.time >= nextSpawn && touchdownDue &&", br)
+        self.assertIn("TryGetGround(site.x, site.z, out float ground)", flights)
         self.assertIn("origin.y + tile.SampleHeight(", br)
         self.assertIn("HasPotentialInactiveObstacle(", br)
         self.assertIn("Physics.OverlapCapsuleNonAlloc", br)

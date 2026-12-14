@@ -421,6 +421,15 @@ namespace Aaris.MapReview.Editor
                 Physics.SyncTransforms();
                 Check((bool)Call(rival, "HasSightTo", player.transform),
                     "Bot reacquires player after wall removal", report);
+                Check((bool)Call(rival, "TryGetSightHit", ray),
+                    "The exposed player is the bot's first hit", report);
+                var hit = (RaycastHit)ray[1];
+                var apply = typeof(AarisEquippedGun).GetMethod("ApplyDamage", Static, null,
+                    new[] { typeof(Collider), typeof(float), typeof(GameObject), typeof(Vector3?), typeof(float) }, null);
+                Check(apply != null && (bool)apply.Invoke(null,
+                        new object[] { hit.collider, 15f, shooter, hit.point, 1.75f }) &&
+                    playerHealth.CurrentHealth < 200f && playerHealth.DamageRevision == 1,
+                    "One unobstructed bot shot reduces player HP exactly once", report);
             }
             finally
             {
@@ -971,16 +980,15 @@ namespace Aaris.MapReview.Editor
             }
         }
 
-        // The live match protects the opening roster and grants one rival
-        // duel after fifteen player eliminations. Model the counters for
-        // that phase only, leaving every actor in the selection fixture.
+        // Real grounded encounters must work even before the player's
+        // first elimination, with the same two-slot cap against the player.
         private static void SetDuelProgress(AarisOfflineBRDirector director, int kills, StringBuilder report)
         {
             Set(director, "spawnedRivals", 100);
             Set(director, "activeRivals", 100 - kills);
             Set(director, "playerEliminations", kills);
             bool allowed = (bool)typeof(AarisOfflineBRDirector).GetProperty("AllowRivalDuel", Instance).GetValue(director);
-            Check(allowed == (kills >= 15), "Rival duel policy at player kills=" + kills, report);
+            Check(allowed == (100 - kills >= 2), "Rival duel policy at player kills=" + kills, report);
         }
 
         private static void VerifyVirtualCombat(StringBuilder report)
@@ -998,7 +1006,7 @@ namespace Aaris.MapReview.Editor
                 director.enabled = false;
                 Set(director, "player", player.transform);
                 Set(director, "playerHealth", playerHP);
-                SetDuelProgress(director, 15, report);
+                SetDuelProgress(director, 0, report);
                 var alpha = new GameObject("Remote Alpha");
                 alpha.transform.SetParent(root.transform, false);
                 alpha.transform.position = Origin + Vector3.right * 1000f;
