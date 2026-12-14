@@ -35,9 +35,12 @@ def fixture_source():
     assert "frameInterval.Add(dt);" in braced(runtime, "private void Update()")
     assert "frameInterval.Reset(" in braced(runtime, "private void OnApplicationPause(")
     assert "frameInterval.Finish(" in braced(runtime, "private void Record(string reason)")
+    budget = (SCRIPTS / "AarisMobileWorldBudget.cs").read_text()
+    pressure = "internal struct Pressure {" + braced(budget, "internal struct Pressure") + "}"
     fixture = (ROOT / "Tools/Validation/MobileDiagnosticsTests.cs").read_text()
     for marker, production in (("/* MEMORY_GUARD */", memory_guard),
                                ("/* INTERVAL */", interval),
+                               ("/* PRESSURE */", pressure),
                                ("/* BYTE_READER */", reader)):
         assert fixture.count(marker) == 1
         fixture = fixture.replace(marker, production)

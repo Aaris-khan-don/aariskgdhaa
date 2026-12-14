@@ -579,7 +579,18 @@ def audit():
     assert "foliageWindZone: {fileID: 201706}" in map_scene.read_text(encoding="utf-8")
     assert "zone.windMain = 0f;" in quality_setup
     assert "data.wavingGrassStrength = 0f;" in quality_setup
-    assert "Mathf.Min(originalDetailDistances[i], 80f)" in quality_setup
+    world = (SRC / "AarisMobileWorldBudget.cs").read_text(encoding="utf-8")
+    assert "Mathf.Min(originalDetailDistances[i], AarisMobileWorldBudget.WideDetails)" in quality_setup
+    assert "internal const float WideDetails = 48f;" in world
+    assert "internal const float WideTrees = 360f;" in world
+    assert "if (constrainedGraphics) ApplyWorldBudget();" in quality_setup
+    assert "watchWorldFrames = constrainedGraphics || memoryMB <= 4096;" in quality_setup
+    assert "worldPressure.ResetWindow();" in resume
+    assert "if (priorWorldTarget > 30) Application.targetFrameRate = 30;" in quality_setup
+    assert "appliedShadows = heavy ? 0f : Mathf.Min(savedShadows, 48f);" in world
+    assert "Mathf.Approximately(QualitySettings.lodBias, appliedLod)" in world
+    assert "Mathf.Approximately(pipeline.shadowDistance, appliedShadows)" in world
+    assert teardown.index("worldBudget?.Restore();") < teardown.index("fixedAndroidRenderSettings.Restore();")
     assert "Mathf.Min(originalBillboardDistances[i], 85f)" in quality_setup
     assert "private const int LowMemoryFullLodTreeLimit = 50;" in quality
     assert "tile.treeMaximumFullLODCount = LowMemoryFullLodTreeLimit;" in quality_setup

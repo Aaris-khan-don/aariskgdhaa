@@ -45,11 +45,13 @@ def fixture_source():
     presentation = (SRC / 'AarisOfflineRival.Presentation.cs').read_text()
     feedback = (SRC / 'AarisCombatFeedbackHUD.cs').read_text()
     tactical = (SRC / 'AarisTacticalAwareness.cs').read_text()
+    enemies = (SRC / 'AarisTacticalAwareness.Enemies.cs').read_text()
     hunt = []
     for signature in ('internal static float WakeRotationDot(float verticalScale)',
                       'internal static bool SameWakeProjection(Matrix4x4 view, Matrix4x4 scheduled, float elapsed)',
                       'public bool TryGetBounty(out Vector3 position, out int number)',
                       'internal bool TryGetEngagedRival(int slot, out Vector3 position)',
+                      'internal bool IsSeparateGunfireSource(int sourceId)',
                       'private void AcquireBounty()', 'private void SelectNearestBounty()',
                       'private bool IsPlayerKill(GameObject killer)',
                       'internal void RemoveRival(AarisOfflineRival rival)',
@@ -57,6 +59,7 @@ def fixture_source():
         hunt.append(signature + '\n{' + braced(director, signature) + '\n}')
     for source, signature in (
         (feedback, 'internal static bool MayRetainAim(Ray ray, Vector3 feet, float range, float coneDegrees)'),
+        (enemies, 'internal static Vector2 SeparateEnemyCues(Vector2 at, Vector2 first, Vector2 centre)'),
         (tactical, 'internal static bool PlaceDistanceBelow(Vector2 direction, bool wasBelow)'),
         (tactical, 'internal static Vector2 PlaceHuntGuide(Vector2 head, Vector2 centre, Vector2 limit, ref bool below)'),
     ):

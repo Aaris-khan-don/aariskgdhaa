@@ -1961,6 +1961,16 @@ namespace Aaris.MapReview
             return true;
         }
 
+        // Audio uses slot + 1. Never turn a remembered gunshot into a query
+        // for the current location of an unobserved rival.
+        internal bool IsSeparateGunfireSource(int sourceId)
+        {
+            if (!CanEngage || sourceId < 1 || sourceId > rivals.Length) return false;
+            AarisOfflineRival source = rivals[sourceId - 1];
+            return source != null && source.IsAlive &&
+                ((source != attackerOne && source != attackerTwo) || !source.HasLivePlayerEncounter);
+        }
+
         internal bool MayAttackPlayer(AarisOfflineRival bot)
         {
             // The staged selection is intentionally reused for up to a few
