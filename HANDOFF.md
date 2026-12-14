@@ -1,3 +1,9 @@
+## PR #222 approaching rivals and minimap bearings · testing on 14 December 2026
+
+[PR #222](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/222) is open at 3e3a93c35ebb2534060e2192d92fa04021a39ee8 from 62482a05de41f6308d1e03e7d8b8549d26ce451e. The reviewed Git tree is d4df51a1e08bc18b5ce24bac4c44bf3912319718. All five applicable GitHub jobs passed. Two conditional jobs were skipped. The 373 focused local regression cases passed. A combined-tree dry run against the separate #221 draft at 55ce0258b234be4b2192a305985255026ecc16ea has no content conflicts. Each PR remains independent.
+
+The patch distributes distant camera checks, reuses rig setup buffers, restores fitted visual scale after animation and adds directional cues for confirmed attackers. A sighted armed rival can interrupt its aim and take a short diagonal run within seven metres. Roster size, map, health and damage are unchanged. The initial cached full-scene baseline reported a missing expansion catalog at runtime despite matching asset hashes. A clean import, native gameplay and Android script checks remain pending. No handset measurements or APK build.
+
 ## PR #221 natural rival movement and cue retention · validation checkpoint · 14 December 2026
 
 [PR #221](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/221) is a temporary draft at `55ce0258b234be4b2192a305985255026ecc16ea`, based on main `62482a05de41f6308d1e03e7d8b8549d26ce451e`. The published tree `646ef2ba62e68b5c82af9e06b918f3cf1f14a6f1` matches the reviewed six-file test copy. No merge or source-checkout synchronization is claimed yet.
