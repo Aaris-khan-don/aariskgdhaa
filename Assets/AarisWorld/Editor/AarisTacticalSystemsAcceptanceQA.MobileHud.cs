@@ -37,8 +37,11 @@ namespace Aaris.MapReview.Editor
             var mini = (RectTransform)Read(awareness, "radarRoot");
             var relief = Read(awareness, "minimap");
             bool terrainReady = (bool)Read(relief, "HasTerrain");
-            Require(Time.time - phaseStarted < 12f,
-                "COMPACT_HUD_FIXTURE_TIMEOUT step=" + compactHudStep + " terrain=" + terrainReady);
+            if (Time.time - phaseStarted >= (compactHudStep == 0 ? 55f : 4f))
+                throw new InvalidOperationException("COMPACT_HUD_FIXTURE_TIMEOUT step=" + compactHudStep +
+                    " terrain=" + terrainReady + " director=" + Read(director, "started") +
+                    " prewarmed=" + Read(director, "rivalVisualPrewarmComplete") +
+                    " spawned=" + Read(director, "spawnedRivals"));
             if (!terrainReady) return;
 
             if (compactHudStep == 0)
@@ -55,7 +58,8 @@ namespace Aaris.MapReview.Editor
                 style.GetField("SafeAreaOverride", Members).SetValue(null,
                     new Rect(66f, 12f, Screen.width - 97f, Screen.height - 36f));
                 Vector3 source = motor.transform.position + Vector3.right * 20f;
-                AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire, source, rivalSlot + 1);
+                Require(AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire, source, rivalSlot + 1),
+                    "COMPACT_HUD_FIXTURE_GUNSHOT_REJECTED");
                 health.ApplyExplosionDamage(40f, motor.gameObject, source);
                 AarisTacticalAwareness.NotifyHit(motor.gameObject, true);
                 phaseStarted = Time.time;
