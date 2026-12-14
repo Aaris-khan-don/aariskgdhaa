@@ -1,3 +1,10 @@
+## 14 December 2026 | Plane drops, live duels, jump and score | PR #241
+
+- Merged [PR #241](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/241) from `527836e93c76aab8f9f0b5c2094aac4730e4fa61` to `main` at `5fc94735cb9f61e9f40a7e8fe81c05d52fa0132a`. The tested tree `2d8ff96f936b1b07eaa252cdb617871d9f9790c6` matches the merge. The cloud checkout was fast-forwarded and clean.
+- All 100 seats share the aircraft route and clock. Terrain-checked glides feed one grounded fighter per admission. Duels are independent of player kills. The compact minimap score counts passengers and survivors, with separate player credit. Jump gravity now integrates short taps across frame boundaries.
+- Verified 133 existing local validation scripts, the new controlled flight and jump fixture (120 headings, 12,000 exits on saved island heights, 14 jump cases), a controlled hit and HP test, and the Android and Editor C# compile checks using Unity references with package stand-ins for URP and Burst. The PR checks completed with nine successes and two skips.
+- Still to verify in Unity and on a phone are early and late ejection, actual canopy and HUD rendering, collision and damage in Play Mode, and Android frame times during takeoff, landing and combat. No APK build was requested or started.
+
 ## 14 December 2026 | Compact match HUD and coastal water | PR #240 complete
 
 - Merged [PR #240](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/240) to `main` at `25dc987c9c462acca7906baed1c8498c1030dba5`. The existing Codespace was fast-forwarded to the identical commit with an empty Git status.
