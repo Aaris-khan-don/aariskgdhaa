@@ -713,6 +713,8 @@ internal static class StreamingAdmissionTests
             AarisMobileStreamingFrameGate.BeginBudgetFrame();
         }
         Check(Screen.reads == 1, "Pacing history polled display per frame");
+        Check(AarisMobileStreamingFrameGate.LimitViewPrefetch,
+            "Repeated misses kept camera-only speculative work enabled");
         Frame(61);
         AarisMobileStreamingFrameGate.BeginBudgetFrame();
         Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "No progress after jitter");
@@ -734,6 +736,10 @@ internal static class StreamingAdmissionTests
             bool admitted = AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild();
             if (frame >= 112) Check(admitted, "Healthy pacing retained stale pressure");
         }
+        Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch, "Healthy view prefetch failed to recover");
+        Frame(116, .11f);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch, "One hitch blocked camera prefetch");
     }
 
     private static void Pressure()

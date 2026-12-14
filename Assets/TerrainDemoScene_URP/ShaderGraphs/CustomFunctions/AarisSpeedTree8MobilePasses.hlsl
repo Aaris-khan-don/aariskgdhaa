@@ -124,9 +124,9 @@ float _AarisInverseTreeHeight;
 float2 AarisFarCrown(float y, float inverseHeight, float2 heading, float2 pivot,
     float distanceSq, float strength)
 {
+    // Both call sites already reject out-of-range vertices and roots.
+    // Keep the divide well-defined on backends that flatten those branches.
     const float endCrownSq = 190.0 * 190.0;
-    UNITY_BRANCH if (distanceSq >= endCrownSq || inverseHeight <= 0.00001 || strength <= 0.0)
-        return 0.0;
     float h = saturate((y * inverseHeight - 0.15) * (1.0 / 0.85));
     float phase = _AarisLandscapeWindClock.x + AarisLandscapePhase(pivot) * 0.23;
     float wave = AarisSmoothWindWave(phase - h * 0.16);
@@ -134,7 +134,7 @@ float2 AarisFarCrown(float y, float inverseHeight, float2 heading, float2 pivot,
     heading += float2(-heading.y, heading.x) * (0.18 * side);
     float fade = AarisWindDistanceFade(distanceSq, 115.0 * 115.0, endCrownSq);
     return heading * ((0.002 + 0.013 * wave + 0.006 * side) * strength * fade *
-        (h * h * h * (4.0 - 3.0 * h)) / inverseHeight);
+        (h * h * h * (4.0 - 3.0 * h)) / max(inverseHeight, 0.00001));
 }
 #endif
 

@@ -89,8 +89,12 @@ namespace Aaris.MapReview
         // known. Keep their always-resident silhouettes. At 200 m the fastest
         // normal dive still has over two seconds before auto deployment, plus
         // the glide. Missing altitude data must never delay a canopy landing.
-        internal bool ShouldDeferDistrictDetail => controlsSuspended &&
-            (IsRidingAircraft || (phase == DropPhase.Freefall && sampledGroundClearance > 200f));
+        // Opening the canopy manually at altitude still crosses multiple
+        // districts. The first freefall sample arrives after the eject input.
+        internal bool ShouldDeferDistrictDetail => controlsSuspended && !HasLanded &&
+            (IsRidingAircraft || (IsFreefall && Time.time - airborneSince < .2f) ||
+             ((IsFreefall || IsUnderCanopy) && sampledGroundClearance > 200f &&
+              !float.IsInfinity(sampledGroundClearance)));
         // Existing altitude telemetry doubles as the ground-loot prestream signal.
         // Start early enough to fill the nearby area during the final glide.
         internal bool ShouldDeferGroundLoot => controlsSuspended &&
