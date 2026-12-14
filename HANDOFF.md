@@ -1,3 +1,11 @@
+## 14 December 2026 | First drop, red bearings, trees | PR #231
+
+[PR #231](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/231) at 70279af50b2d8a6e03839d03c8da45a174014620 is based on 3d1562e5eba79a24b3d177aa96660c10a4f062f5. The owner requested a main merge after improving a reported 9–10 FPS on 4 GB Android, especially the first jump, plus visible bot directions, leaves and distant crown motion.
+
+All 13 applicable GitHub workflows passed. Two conditional workflows skipped. Isolated Unity 6000.3.26f1 validation on the selected Codespace passed 192 shader variants across GLES3, Vulkan and GLCore with zero warnings on the final tree. The Android-conditional C# compilation and targeted map, pacing, queue, foliage, wind and streaming suites passed. Unity verified terrain, shadow and render scale restoration. In a headless Play Mode run the actual island advanced through aircraft, freefall, opening, gliding and landing. The player controller returned with all four tiles active and zero gameplay errors across 256 simulated frames at fixed 0.1 s steps.
+
+The earlier video probe produced blank samples and timed out before landing. Separate rendering checks, the requested merge and safe synchronization remain pending. No handset timing data or APK.
+
 ## 14 December 2026 | Android island rendering and enemy directions | #230 merged
 
 [PR #230](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/230) merged head `158055bb32b48ceff73dd5d9ea81dad7bb97e734` into main at `3d1562e5eba79a24b3d177aa96660c10a4f062f5`. The same clean Codespace checkout fast-forwarded from `06d05d0b7cadc530e5eda98aa089bbcece3a9c19`. HEAD, origin/main and the remote main matched. All 15 changed files matched the tested candidate. Verified the 2,020 LFS payload hashes and unchanged Git hooks. Removed the two temporary project copies after validation.
