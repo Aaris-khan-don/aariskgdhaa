@@ -33,6 +33,65 @@ namespace Aaris.MapReview.Editor
             Validate();
         }
 
+        // This small regression can also run independently of scene/LFS
+        // hydration. Invoke the production selection and retirement helpers.
+        public static void ValidateWindViewBudget()
+        {
+            MethodInfo corridor = NeedMethod(typeof(AarisFallingLeaves), "InFallCorridor", StaticMembers);
+            MethodInfo frustum = NeedMethod(typeof(AarisFallingLeaves), "InCameraFrustum", StaticMembers);
+            MethodInfo retire = NeedMethod(typeof(AarisFallingLeaves), "RetireBehindView", StaticMembers);
+            bool InView(Vector3 offset, Vector3 ahead) =>
+                (bool)corridor.Invoke(null, new object[] { offset, ahead, 1f });
+            bool InCamera(Vector3 offset, Quaternion rotation) =>
+                (bool)frustum.Invoke(null, new object[] { offset, rotation * Vector3.forward,
+                    rotation * Vector3.right, rotation * Vector3.up,
+                    Mathf.Tan(35f * Mathf.Deg2Rad), Mathf.Tan(35f * Mathf.Deg2Rad) * (16f / 9f) });
+            bool Retired(Vector3 offset, Vector3 ahead, double now, ref double since, bool inView = false)
+            {
+                object[] arguments = { offset, ahead, now, inView, since };
+                bool result = (bool)retire.Invoke(null, arguments);
+                since = (double)arguments[4];
+                return result;
+            }
+
+            Vector3 front = new Vector3(0f, 10f, 12f);
+            Vector3 rear = new Vector3(0f, 10f, -12f);
+            Require(InView(front, Vector3.forward) && !InView(rear, Vector3.forward),
+                "rear leaves consumed the quiet visible-flight target");
+            Require(!InView(front, Vector3.back) && InView(rear, Vector3.back),
+                "stationary half-turn retained the previous leaf corridor");
+            Require(InView(new Vector3(0f, 25f, 0f), Vector3.forward),
+                "overhead fall source was excluded by its height");
+            Require(!InView(new Vector3(15f, 10f, 4f), Vector3.forward),
+                "offscreen side leaves consumed the visible-flight target");
+
+            double since = -1d;
+            Require(!Retired(rear, Vector3.forward, 10d, ref since) &&
+                !Retired(rear, Vector3.forward, 11.19d, ref since) &&
+                Retired(rear, Vector3.forward, 11.21d, ref since),
+                "rear leaf grace period did not protect a brief turn or reclaim a sustained one");
+            Require(!Retired(front, Vector3.forward, 11.3d, ref since) && since < 0d &&
+                !Retired(rear, Vector3.forward, 12d, ref since) &&
+                !Retired(rear, Vector3.forward, 13d, ref since),
+                "returning to the leaf failed to reset retirement hysteresis");
+            Require(!Retired(new Vector3(0f, 25f, -3.9f), Vector3.forward, 20d, ref since) && since < 0d,
+                "nearby overhead leaf was recycled before the player could look up");
+            since = 10d;
+            Require(!Retired(rear, Vector3.zero, 20d, ref since) && since < 0d,
+                "vertical camera view used an arbitrary rear direction");
+            Require(InCamera(new Vector3(0f, 2f, 12f), Quaternion.identity) && !InCamera(rear, Quaternion.identity),
+                "camera frustum failed to distinguish a front and rear leaf");
+            foreach (float pitch in new[] { -70f, 70f })
+            {
+                Vector3 steepLeaf = new Vector3(0f, pitch < 0f ? 25f : -25f, -5f);
+                bool visible = InCamera(steepLeaf, Quaternion.Euler(pitch, 0f, 0f));
+                since = 10d;
+                Require(visible && !Retired(steepLeaf, Vector3.forward, 20d, ref since, visible) && since < 0d,
+                    "visible rear leaf disappeared during a steep camera pitch " + pitch);
+            }
+            Debug.Log("AARIS_LEAF_VIEW_BUDGET_PASS half_turn=1 rear_grace=1 reentry_reset=1 overhead=1 vertical_view=1 steep_views=2");
+        }
+
         private static void ValidateAudioAssets()
         {
             foreach (string name in new[] { "forest_air_loop", "forest_rustle_loop", "wind_rush_loop", "grenade_boom" })
@@ -199,6 +258,7 @@ namespace Aaris.MapReview.Editor
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 throw new InvalidOperationException("Validate leaf contacts outside Play Mode.");
+            ValidateWindViewBudget();
 
             Scene previousScene = SceneManager.GetActiveScene();
             PropertyInfo activeOwner = typeof(AarisFallingLeaves).GetProperty("Active", StaticMembers);
