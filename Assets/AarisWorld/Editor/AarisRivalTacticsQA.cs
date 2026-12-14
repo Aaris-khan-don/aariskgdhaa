@@ -69,6 +69,7 @@ namespace Aaris.MapReview.Editor
                     throw new InvalidOperationException("EDITOR_BUSY");
                 VerifyLocomotion();
                 VerifyTacticalRanges();
+                VerifyTacticalRetreat();
                 VerifySpacingAndGc();
                 VerifyCoverReservations();
                 VerifyNativeRangedSight();
@@ -468,6 +469,124 @@ namespace Aaris.MapReview.Editor
             Check(!settled(4f, 1f) && !settled(0f, .119f) && settled(.45f * .45f, .12f),
                 "Ranged fire requires actual speed<=0.45m/s for at least120ms");
             Check(!settled(.451f * .451f, 2f), "Ranged settle boundary rejects moving gunfire");
+        }
+
+        private delegate float TacticalMove(float now, float distance, bool sight,
+            bool seekingCover, out bool aimingHold);
+
+        private static void VerifyTacticalRetreat()
+        {
+            var root = new GameObject("Approached rival retreat arbitration QA");
+            var active = Field(typeof(AarisOfflineBRDirector), "activeDirector");
+            object previous = active.GetValue(null);
+            try
+            {
+                var director = root.AddComponent<AarisOfflineBRDirector>(); director.enabled = false;
+                var actor = new GameObject("Rival leaving a firing hold");
+                actor.transform.SetParent(root.transform, false);
+                var bot = actor.AddComponent(Bot); ((Behaviour)bot).enabled = false;
+                Set(bot, "owner", director);
+                var resolve = Bound<TacticalMove>(bot, "ResolveTacticalMoveSpeed");
+                var reset = Bound<Action>(bot, "ResetTacticalRetreat");
+                var locomotion = Bound<Func<Vector3, Vector3, float, float, float, Vector3>>(bot, "ApplyLocomotion");
+                var settled = Bound<Func<float, Vector3, float, bool, bool>>(bot, "UpdateFireSettling");
+                var range = Unbound<Func<AarisWeaponSpec, float>>("TacticalFireRange");
+                string[] categories = { "Shotgun", "Pistol", "SMG", "AR", "DMR", "Sniper" };
+                for (int mode = 0; mode < 2; mode++)
+                    for (int weapon = 0; weapon < categories.Length; weapon++)
+                    {
+                        Set(bot, "virtualBody", mode == 1);
+                        var gun = new AarisWeaponSpec { category = categories[weapon], rangeMetres = 240f };
+                        Set(bot, "carriedGun", gun); Set(bot, "carriedMagazine", 30);
+                        reset();
+                        float near = Mathf.Max(5f, range(gun) * .62f - 4f);
+                        // A target crosses the near edge while this rival is
+                        // already holding/crouching and still owns the range
+                        // hysteresis band. The active hold must yield now.
+                        Set(bot, "holdingEngagementRange", true);
+                        Set(bot, "aimHoldUntil", 102f); Set(bot, "rivalCrouchUntil", 102f);
+                        Set(bot, "nextAimHoldAt", 100f); Set(bot, "nextAttack", 100f);
+                        float speed = resolve(100f, near - .5f, true, false, out bool hold);
+                        Check(speed < 0f && !hold &&
+                            (float)Field(Bot, "aimHoldUntil").GetValue(bot) == 0f &&
+                            (float)Field(Bot, "rivalCrouchUntil").GetValue(bot) == 0f &&
+                            (bool)Field(Bot, "holdingEngagementRange").GetValue(bot),
+                            categories[weapon] + " mode=" + mode + " approach cancels active aim/crouch inside range hysteresis");
+                        bool evasive = true;
+                        for (int tick = 1; tick <= 6; tick++)
+                        {
+                            speed = resolve(100f + tick * .1f, near - .5f, true, false, out hold);
+                            evasive &= speed < 0f && !hold;
+                        }
+                        Check(evasive, categories[weapon] + " mode=" + mode +
+                            " immediate evasive step retains movement priority");
+                        speed = resolve(100.65f, near - .5f, true, false, out hold);
+                        Check(speed == 0f && hold,
+                            categories[weapon] + " mode=" + mode + " retreat ends at 0.65s under continuing close pressure");
+                        // Execute the production acceleration/braking and shot
+                        // settling gates, not a running-fire shortcut. The
+                        // virtual brain receives its ordinary 350ms cadence.
+                        Set(bot, "horizontalVelocity", Vector3.back * 2f);
+                        Set(bot, "nextSeparationAt", float.MaxValue);
+                        Set(bot, "aimSettledSince", -1f);
+                        bool firingOpportunity = false, stationaryWindow = true;
+                        float dt = mode == 0 ? 1f / 60f : .35f;
+                        for (float elapsed = dt; elapsed < 1.25f; elapsed += dt)
+                        {
+                            float now = 100.65f + elapsed;
+                            speed = resolve(now, near - .5f, true, false, out hold);
+                            stationaryWindow &= speed == 0f && hold;
+                            Vector3 step = locomotion(Vector3.forward * speed, Origin, Mathf.Abs(speed), now, dt);
+                            firingOpportunity |= settled(now, step, dt, true);
+                        }
+                        Check(stationaryWindow && firingOpportunity,
+                            categories[weapon] + " mode=" + mode + " close rival brakes and satisfies the real settled-fire gate");
+                        bool repeatedRetreat = false;
+                        for (int tick = 0; tick < 30; tick++)
+                            repeatedRetreat |= resolve(102f + tick * .25f, near - .5f, true, false, out _) < 0f;
+                        Check(!repeatedRetreat, categories[weapon] + " mode=" + mode +
+                            " persistent close pressure cannot rearm endless retreat");
+                        resolve(110f, near + .5f, true, false, out _);
+                        Check(resolve(110.1f, near - .5f, true, false, out _) >= 0f,
+                            categories[weapon] + " mode=" + mode + " small near-edge crossing preserves retreat hysteresis");
+                        resolve(111f, near + 2f, true, false, out _);
+                        Check(resolve(111.1f, near - .5f, true, false, out _) < 0f,
+                            categories[weapon] + " mode=" + mode + " a new approach after real separation rearms evasion");
+                        float deadline = (float)Field(Bot, "tacticalRetreatUntil").GetValue(bot);
+                        Set(bot, "virtualBody", mode == 0);
+                        resolve(111.2f, near - .5f, true, false, out _);
+                        Check((float)Field(Bot, "tacticalRetreatUntil").GetValue(bot) == deadline,
+                            categories[weapon] + " simulation LOD change cannot restart the same retreat");
+                    }
+                var opponent = new GameObject("New visible opponent"); opponent.transform.SetParent(root.transform, false);
+                var observe = Bound<Action<Transform, float>>(bot, "ObserveOpponent");
+                resolve(120f, 4f, true, false, out _);
+                observe(opponent.transform, 120f);
+                Check(resolve(120f, 4f, true, false, out _) < 0f,
+                    "A different visible opponent rearms the bounded reaction");
+                Set(bot, "carriedGun", null);
+                Check(resolve(121f, 4f, true, false, out bool meleeHold) > 0f && !meleeHold,
+                    "Unarmed rival still approaches real melee reach");
+                Set(bot, "carriedGun", new AarisWeaponSpec { category = "AR", rangeMetres = 240f });
+                Set(bot, "nextAimHoldAt", 0f);
+                Check(resolve(122f, 4f, false, false, out bool hiddenHold) > 0f && !hiddenHold &&
+                    !(bool)Field(Bot, "tacticalRetreatSpent").GetValue(bot),
+                    "Losing sight does not make a rival retreat from a hidden location");
+                Check(resolve(123f, 4f, true, true, out bool coverHold) > 0f && !coverHold,
+                    "Existing cover travel retains priority over firing holds");
+                reset();
+                // The real arbitration runs on every near combat frame. Its
+                // range/hold state must not add GC pressure while retreating.
+                for (int i = 0; i < 128; i++) resolve(200f, 4f, true, false, out _);
+                float checksum = 0f;
+                long start = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 10000; i++) checksum += resolve(200.1f, 4f, true, false, out _);
+                for (int i = 0; i < 10000; i++) checksum += resolve(201f, 4f, true, false, out _);
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+                Check(checksum < 0f && allocated == 0,
+                    "Warmed production retreat and return-fire arbitration allocate zero managed bytes");
+            }
+            finally { Object.DestroyImmediate(root); active.SetValue(null, previous); }
         }
 
         private static void VerifySpacingAndGc()

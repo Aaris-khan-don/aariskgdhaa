@@ -69,9 +69,15 @@ namespace Aaris.MapReview
             }
             // Under a burst, preserve near threats even when far engines or
             // sustained gunfire would have overwritten them in FIFO order.
+            // A full ring must also compare the incoming cue. Replacing its
+            // weakest entry unconditionally can erase a close footstep when
+            // all remembered sources are more salient than this new sound.
+            AarisTacticalSoundEvent incoming = Make(kind, position, sourceId, now, range);
+            if (free < 0 && Score(incoming, (position - listener).sqrMagnitude) +
+                .15f * (incoming.ExpiresAt - now) / Lifetime(kind) < weakestScore) return false;
             int slot = free >= 0 ? free : weakestSlot;
             if (entries[slot].ExpiresAt == 0f) count++;
-            entries[slot] = Make(kind, position, sourceId, now, range);
+            entries[slot] = incoming;
             cursor = (slot + 1) % Capacity;
             return true;
         }

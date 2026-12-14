@@ -2870,6 +2870,10 @@ namespace Aaris.MapReview
         internal bool GroundWindowVaultAborted => groundWindowVaultAborted;
         private bool holdingEngagementRange;
         private float aimHoldUntil, nextAimHoldAt, aimSettledSince = -1f;
+        private const float TacticalRetreatSeconds = .65f, TacticalReturnFireSeconds = 1.25f;
+        private bool tacticalRetreatSpent;
+        private float tacticalRetreatUntil, tacticalReturnFireUntil;
+        private AarisWeaponSpec tacticalRetreatWeapon;
         private AnimationClipPlayable runPlayable;
         private float runPlaybackSpeed = -1f;
         internal const float MaximumFireRange = 80f;
@@ -3066,6 +3070,7 @@ namespace Aaris.MapReview
         {
             if (engagedOpponent == visibleOpponent) return;
             engagedOpponent = visibleOpponent;
+            ResetTacticalRetreat();
             aimSettledSince = -1f;
             burstRemaining = 0;
             if (visibleOpponent != null && carriedGun != null)
@@ -3101,6 +3106,64 @@ namespace Aaris.MapReview
                 nextAimHoldAt = aimHoldUntil + (crouchHold ? .45f : .30f);
             }
             return now < aimHoldUntil;
+        }
+
+        private float ResolveTacticalMoveSpeed(float now, float distance,
+            bool sight, bool seekingCover, out bool aimingHold)
+        {
+            // React to an approach before accepting a firing hold, but do not
+            // make a rifle rival backpedal forever while the player pursues it.
+            // One short evasion yields to braking and a settled return shot.
+            // The same opponent must leave the near band before rearming it;
+            // a simulation-LOD transition alone does not restart this clock.
+            float speed = TacticalAdvanceSpeed(distance, sight, false, seekingCover);
+            if (!sight || carriedGun == null || seekingCover)
+                ResetTacticalRetreat();
+            else
+            {
+                if (tacticalRetreatWeapon != carriedGun)
+                {
+                    ResetTacticalRetreat();
+                    tacticalRetreatWeapon = carriedGun;
+                }
+                float near = Mathf.Max(5f, FireRange * .62f - 4f);
+                // Keep the existing 2m range hysteresis: small footsteps or a
+                // brief crossing of the near edge cannot trigger another dodge.
+                if (distance >= near + 2f)
+                {
+                    tacticalRetreatSpent = false;
+                    tacticalRetreatUntil = tacticalReturnFireUntil = 0f;
+                }
+                if (speed < 0f)
+                {
+                    if (!tacticalRetreatSpent)
+                    {
+                        tacticalRetreatSpent = true;
+                        tacticalRetreatUntil = now + TacticalRetreatSeconds;
+                        tacticalReturnFireUntil = tacticalRetreatUntil + TacticalReturnFireSeconds;
+                    }
+                    if (now >= tacticalRetreatUntil) speed = 0f;
+                }
+                else if (tacticalRetreatSpent && now < tacticalRetreatUntil)
+                {
+                    // Enough space was made early. Stop there and preserve a
+                    // complete firing opportunity instead of finishing the step.
+                    tacticalRetreatUntil = now;
+                    tacticalReturnFireUntil = now + TacticalReturnFireSeconds;
+                }
+            }
+            bool returningFire = tacticalRetreatSpent && speed >= 0f &&
+                now < tacticalReturnFireUntil && sight && !seekingCover &&
+                carriedGun != null && carriedMagazine > 0 && distance <= FireRange;
+            aimingHold = HoldToAim(now, distance, sight, speed < 0f, seekingCover) || returningFire;
+            return aimingHold ? 0f : speed;
+        }
+
+        private void ResetTacticalRetreat()
+        {
+            tacticalRetreatSpent = false;
+            tacticalRetreatUntil = tacticalReturnFireUntil = 0f;
+            tacticalRetreatWeapon = null;
         }
 
         internal static bool IsRangedShotSettled(float actualSpeedSquared, float stableSeconds)
@@ -3984,6 +4047,14 @@ namespace Aaris.MapReview
             if (receiverUnusedSince < 0f) receiverUnusedSince = now;
             if (now - receiverUnusedSince < ReceiverRetireAfterSeconds ||
                 lastReceiverRetireFrame == Time.frameCount) return;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Disposal releases the query Rigidbody/collider hierarchy as well
+            // as the movement capsule. Admit it before changing retry state so
+            // an earlier model/scene import cannot share this teardown frame.
+            if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.RivalReceiver, true)) return;
+            long retirementStarted = AarisMobileStreamingFrameGate.Timestamp();
+#endif
             lastReceiverRetireFrame = Time.frameCount;
             CharacterController retired = capsule;
             if (hitReceiver != null) { hitReceiver.Dispose(); hitReceiver = null; }
@@ -3993,6 +4064,10 @@ namespace Aaris.MapReview
             AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
 #endif
             Destroy(retired);
+#if UNITY_ANDROID && !UNITY_EDITOR
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.RivalReceiver, retirementStarted);
+#endif
         }
 
         private void EnsurePhysicalCombatBuffers()
@@ -4920,7 +4995,8 @@ namespace Aaris.MapReview
             Vector3 travelDirection = seekingCover ? coverHeading.normalized : toward;
             // Unarmed rivals close to contact range; no imaginary SMG shots.
             ObserveOpponent(hasTarget && canSee ? target : null, now);
-            bool aimingHold = HoldToAim(now, distance, canSee, searching, seekingCover);
+            float tacticalSpeed = ResolveTacticalMoveSpeed(now, distance, canSee,
+                seekingCover, out bool aimingHold);
             // Repeated hit reactions and time spent roaming can accumulate
             // well over 90 degrees of turn. Keep a brief dodge, then turn
             // back toward the intended approach or retreat direction.
@@ -4928,15 +5004,17 @@ namespace Aaris.MapReview
                 turnOffset = Mathf.MoveTowards(Mathf.Clamp(turnOffset, -55f, 55f), 0f, dt * 85f);
             float moveSpeed = (holdingCover && !seekingCover) || aimingHold ? 0f :
                 searching && !seekingCover ? (distance > 2f && now >= reactionAt ? owner.RivalJogSpeed : 0f) :
-                TacticalAdvanceSpeed(distance, canSee, false, seekingCover);
+                tacticalSpeed;
             Vector3 steering = seekingCover || searching ? travelDirection :
                 Quaternion.Euler(0f, turnOffset, 0f) * travelDirection;
             Vector3 desired = steering * moveSpeed;
             // Reposition between short firing holds without tracking the
             // opponent sideways at sprint speed. The existing settled-fire
-            // gate still requires a real stop before a ranged shot.
+            // gate still requires a real stop before a ranged shot. The
+            // range's 2m hysteresis can remain set during a required backstep;
+            // that retreat must not be replaced by a sideways shuffle.
             if (!healing && !holdingCover && !aimingHold &&
-                canSee && carriedGun != null && holdingEngagementRange)
+                canSee && carriedGun != null && holdingEngagementRange && moveSpeed >= 0f)
             {
                 moveSpeed = Mathf.Min(1.1f, owner.RivalCombatSpeed);
                 desired = Vector3.Cross(Vector3.up, toward) *
@@ -5257,8 +5335,8 @@ namespace Aaris.MapReview
             bool healing = UpdateSurvivalHealing(now, selfPosition,
                 false, hasTarget && distance <= SightRange, false);
             ObserveOpponent(clearEngagement ? target : null, now);
-            bool aimingHold = HoldToAim(now, distance, clearEngagement, false, false);
-            float speed = aimingHold ? 0f : TacticalAdvanceSpeed(distance, clearEngagement, false, false);
+            float speed = ResolveTacticalMoveSpeed(now, distance, clearEngagement,
+                false, out _);
             Vector3 beforeVirtualMove = selfPosition;
             Vector3 measuredTravel = virtualTravelSinceThink;
             virtualTravelSinceThink = Vector3.zero;
