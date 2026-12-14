@@ -704,6 +704,7 @@ namespace Aaris.MapReview
             worldPressure.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds(),
                 AarisAndroidThermalGovernor.ModerateThermalPressure ||
                 AarisAndroidThermalGovernor.SuspendSpeculativePrefetch);
+            if (worldPressure.PeriodicStalls) AarisMobileStreamingFrameGate.MarkPeriodicStalls();
             highView = airborne && startupDrop.HighAltitudeView;
             float now = Time.unscaledTime;
             // Keep the same target through touchdown and the first burst of
@@ -1125,6 +1126,15 @@ namespace Aaris.MapReview
             // The generic 0.84 floor / native-resolution recovery would undo
             // the fixed 0.80 Adreno budget and cause avoidable target resizing.
             if (fixedAndroidRenderSettings.Applied) return;
+            // A flight/severe cap or another controller currently owns the
+            // target. Measurements at that scale cannot justify a resize of
+            // the normal ground view. Resume with fresh consecutive windows.
+            if (!Mathf.Approximately(androidPipeline.renderScale, lastAppliedRenderScale))
+            {
+                slowIntervals = steadyIntervals = 0;
+                sample.renderScale = androidPipeline.renderScale;
+                return;
+            }
             int targetFps = Application.targetFrameRate;
             if (targetFps <= 0) return;
             float effectiveFps = EffectiveAndroidTargetFps(targetFps);
@@ -1197,24 +1207,23 @@ namespace Aaris.MapReview
                     floor = Mathf.Max(floor, originalRenderScale * 0.92f);
                 }
                 float reduced = Mathf.Max(floor, current - 0.05f);
-                if (reduced < current - 0.001f)
-                {
-                    androidPipeline.renderScale = reduced;
-                    lastAppliedRenderScale = reduced;
-                }
+                if (reduced < current - 0.001f) ApplyAdaptiveScale(reduced);
                 slowIntervals = 0;
             }
             else if (steadyIntervals >= 4)
             {
                 float recovered = Mathf.Min(originalRenderScale, current + 0.025f);
-                if (recovered > current + 0.001f)
-                {
-                    androidPipeline.renderScale = recovered;
-                    lastAppliedRenderScale = recovered;
-                }
+                if (recovered > current + 0.001f) ApplyAdaptiveScale(recovered);
                 steadyIntervals = 0;
             }
             sample.renderScale = androidPipeline.renderScale;
+        }
+
+        private void ApplyAdaptiveScale(float scale)
+        {
+            if (temporaryWorldBudget == null) androidPipeline.renderScale = scale;
+            else if (!temporaryWorldBudget.TrySetAdaptiveScale(scale)) return;
+            lastAppliedRenderScale = scale;
         }
 #endif
 

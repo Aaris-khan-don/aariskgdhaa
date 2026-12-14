@@ -1,4 +1,5 @@
 using System;
+using Pressure = AarisMobileWorldBudget.Pressure;
 
 // API doubles deliberately count/guard native access. Production guards are
 // inserted by run_mobile_diagnostics_csharp.py before compilation.
@@ -48,6 +49,24 @@ sealed class RuntimeFixture
     /* BYTE_READER */
 }
 
+// Real pressure, tier and adaptive scale code against controlled pipeline
+// properties. No renderer, GPU or device timings are simulated by these types.
+static class Mathf
+{
+    public static float Min(float x, float y) => Math.Min(x, y);
+    public static float Max(float x, float y) => Math.Max(x, y);
+    public static float Clamp(float value, float low, float high) => Min(high, Max(low, value));
+    public static float Abs(float value) => Math.Abs(value);
+    public static bool Approximately(float x, float y) => Abs(x - y) < .000001f;
+}
+sealed class Terrain
+{
+    public float treeDistance, detailObjectDistance, basemapDistance, heightmapPixelError;
+}
+sealed class UniversalRenderPipelineAsset { public float renderScale = 1f, shadowDistance = 70f; }
+static class QualitySettings { public static float lodBias = 1f; }
+internal sealed class AarisMobileWorldBudget { /* WORLD_BUDGET */ }
+
 static class MobileDiagnosticsTests
 {
     private static int assertions;
@@ -57,7 +76,123 @@ static class MobileDiagnosticsTests
         if (!passed) throw new Exception(message);
     }
 
-    /* PRESSURE */
+    private sealed class ResolutionFixture
+    {
+        private static class Application { internal const int targetFrameRate = 30; }
+        private static class AarisAndroidThermalGovernor
+        {
+            internal static bool ModerateThermalPressure => false;
+            internal static bool SuspendSpeculativePrefetch => false;
+        }
+        private sealed class Sample
+        {
+            internal int gpuTimingSamples = 8, cpuLimitedSamples = 1, gpuLimitedSamples = 7;
+            internal float p75FrameMs = 44f, p95FrameMs = 50f, p99FrameMs = 55f, meanGpuFrameMs = 42f;
+            internal float renderScale;
+        }
+        private struct FixedSettings { internal bool Applied; }
+        private FixedSettings fixedAndroidRenderSettings;
+        private readonly UniversalRenderPipelineAsset androidPipeline = new UniversalRenderPipelineAsset();
+        private AarisMobileWorldBudget temporaryWorldBudget;
+        private bool adaptiveAndroidResolution = true;
+        private float lastAppliedRenderScale = 1f, originalRenderScale = 1f, minimumAndroidRenderScale = .84f;
+        private int lastTargetFps = 30, slowIntervals, steadyIntervals, frameIndex, frameCount;
+        private float lastEffectiveTargetFps = 30f;
+        private float EffectiveAndroidTargetFps(int requested) => requested;
+        /* TUNING */
+
+        private ResolutionFixture()
+        {
+            temporaryWorldBudget = new AarisMobileWorldBudget(androidPipeline, null);
+        }
+        private void Expect(float scale, string reason) =>
+            Require(Mathf.Approximately(androidPipeline.renderScale, scale), reason);
+
+        internal static void Test()
+        {
+            var slow = new Sample();
+            var healthy = new Sample { p75FrameMs = 33f, p95FrameMs = 33f, p99FrameMs = 33f, meanGpuFrameMs = 15f };
+            var f = new ResolutionFixture();
+            f.TuneAndroidResolution(slow);
+            f.TuneAndroidResolution(slow);
+            f.Expect(.95f, "GPU tuning lost while temporary detail relief active");
+            f.temporaryWorldBudget.SetResolutionPressure(true, false);
+            f.Expect(.65f, "Stale baseline prevented severe relief");
+            f.temporaryWorldBudget.SetResolutionPressure(false, false);
+            f.Expect(.95f, "Recovery lost adapted scale");
+            for (int i = 0; i < 4; i++) f.TuneAndroidResolution(healthy);
+            f.temporaryWorldBudget.Restore();
+            f.Expect(.975f, "Releasing detail relief reverted adaptive recovery");
+
+            f = new ResolutionFixture();
+            f.TuneAndroidResolution(slow);
+            f.temporaryWorldBudget.SetResolutionPressure(false, true);
+            for (int i = 0; i < 4; i++) f.TuneAndroidResolution(healthy);
+            f.Expect(.8f, "Normal tuning overwrote flight cap");
+            f.temporaryWorldBudget.Restore();
+            f.Expect(1f, "Landing did not restore scale");
+            f.TuneAndroidResolution(slow);
+            f.Expect(1f, "Pre-flight slow window survived cap");
+            f.androidPipeline.renderScale = .89f;
+            f.TuneAndroidResolution(slow);
+            f.TuneAndroidResolution(slow);
+            f.temporaryWorldBudget.SetResolutionPressure(true, false);
+            f.temporaryWorldBudget.Restore();
+            f.Expect(.89f, "External settings overwritten");
+
+            f = new ResolutionFixture();
+            f.fixedAndroidRenderSettings.Applied = true;
+            f.TuneAndroidResolution(slow);
+            f.TuneAndroidResolution(slow);
+            f.Expect(1f, "Adaptive settings took over a fixed profile");
+            f.fixedAndroidRenderSettings.Applied = false;
+            f.lastTargetFps = 60;
+            f.TuneAndroidResolution(slow);
+            Require(f.frameIndex == 0 && f.frameCount == 0, "Refresh change retained samples");
+        }
+    }
+
+    private static void TestPeriodicHitches()
+    {
+        foreach (int hz in new[] { 25, 30, 45, 60 })
+        {
+            float step = 1f / hz;
+            foreach (float spacing in new[] { .5f, 1f, 2f, 5f })
+            {
+                var p = new Pressure();
+                int transitions = 0;
+                bool resized = false;
+                float next = spacing;
+                for (float t = 0f; t < 120f;)
+                {
+                    float dt = step;
+                    if (t >= next) { dt = .1f; next += spacing; }
+                    bool before = p.Heavy;
+                    p.Observe(dt, step);
+                    t += dt;
+                    if (p.Heavy != before) transitions++;
+                    resized |= p.Severe || p.Sustained;
+                }
+                string profile = hz + " Hz, " + spacing + " s";
+                Require(!resized, "Isolated slow frames switched resolution/profile at " + profile);
+                Require(spacing <= 1f ? p.Heavy && transitions == 1 : !p.Heavy && transitions == 0,
+                    "Unexpected periodic relief transitions at " + profile + " count " + transitions);
+                for (int i = 0; i < hz * 14; i++) p.Observe(step, step);
+                Require(!p.Heavy, "Detail did not return at " + profile);
+            }
+        }
+        // Windows that straddle a pause or a refresh change cannot qualify together.
+        foreach (bool pause in new[] { false, true })
+        {
+            var p = new Pressure();
+            for (int i = 0; i < 60; i++) p.Observe(i % 15 == 0 ? .1f : 1f / 30f);
+            if (pause) p.ResetWindow();
+            float step = pause ? 1f / 30f : 1f / 60f;
+            for (int i = 0; i < (pause ? 60 : 120); i++) p.Observe(i % (pause ? 15 : 30) == 0 ? .1f : step, step);
+            Require(!p.Heavy, "Hitch history survived a timing reset");
+        }
+    }
+
     private static void TestWarmMatch()
     {
         var p = new Pressure();
@@ -181,6 +316,8 @@ static class MobileDiagnosticsTests
     {
         TestWorldPressure();
         TestWarmMatch();
+        TestPeriodicHitches();
+        ResolutionFixture.Test();
         TestWholeInterval();
         var runtime = new RuntimeFixture();
         AarisMobileStreamingFrameGate.Constrained = true;

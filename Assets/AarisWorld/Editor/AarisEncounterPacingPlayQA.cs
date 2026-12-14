@@ -38,6 +38,7 @@ namespace Aaris.MapReview.Editor
             public int checks, rounds, wallBlockedContacts, cornerBlockedContacts;
             public bool yawRateBounded, yawWrapShortestArc, zeroTimeYawUnchanged, physicalWallRecovered, physicalCornerRecovered;
             public float cornerRecoverySeconds, wallRecoverySeconds;
+            public bool virtualWallRecovered, scavengeFallback;
         }
 
         private delegate float YawStep(float current, float target, ref float velocity, float dt);
@@ -150,7 +151,13 @@ namespace Aaris.MapReview.Editor
             terrain.drawHeightmap = terrain.drawTreesAndFoliage = false;
             Set(director, "terrains", new[] { terrain }); Call(director, "CacheTerrainProbeMetadata");
             director.ResetTacticalForNewMatch();
-            if (report.rounds == 0) { VerifyYaw(); VerifyBlockedTravel(); }
+            if (report.rounds == 0)
+            {
+                VerifyYaw();
+                VerifyBlockedTravel();
+                VerifyVirtualPatrol();
+                VerifyScavenging();
+            }
             Physics.SyncTransforms();
             var roster = Get<Array>(director, "rivals");
             // Advance the actual passenger scheduler without waiting a
@@ -347,6 +354,163 @@ namespace Aaris.MapReview.Editor
                     report.wallRecoverySeconds = escapedAt; report.wallBlockedContacts = contacts;
                 }
                 fixture.SetActive(false); Object.Destroy(fixture);
+            }
+        }
+
+        private static Component PatrolActor(Transform parent, Vector3 origin)
+        {
+            var actor = new GameObject("QA patrol", typeof(AarisOfflineHealth));
+            actor.transform.SetParent(parent, false);
+            actor.transform.position = origin;
+            Component bot = actor.AddComponent(Bot);
+            Call(bot, "Initialize", director, actor.GetComponent<AarisOfflineHealth>(),
+                player.transform, player.GetComponent<AarisOfflineHealth>(), 99);
+            ((Behaviour)bot).enabled = false;
+            return bot;
+        }
+
+        private static void VerifyVirtualPatrol()
+        {
+            // Run the real far turn against a wall outside the player's
+            // streaming circle. A turn that moves sideways but just keeps
+            // reversing used to pass short movement-only checks.
+            var fixture = new GameObject("QA virtual patrol");
+            fixture.transform.SetParent(root.transform, false);
+            var original = Get<AarisNearbyColliders>(director, "nearbyColliders");
+            var random = UnityEngine.Random.state;
+            try
+            {
+                Vector3 centre = new Vector3(620f, .08f, 0f);
+                var wall = new GameObject("Streamed wall", typeof(BoxCollider)).GetComponent<BoxCollider>();
+                wall.transform.SetParent(fixture.transform, false);
+                wall.transform.position = centre + Vector3.up * 1.42f;
+                wall.size = new Vector3(24f, 3f, .18f);
+                Physics.SyncTransforms();
+                var grid = new GameObject("Patrol index");
+                grid.transform.SetParent(fixture.transform, false);
+                grid.SetActive(false);
+                var index = grid.AddComponent<AarisNearbyColliders>();
+                Set(index, "target", player.transform);
+                Set(index, "obstacles", new Collider[] { wall });
+                grid.SetActive(true);
+                Set(director, "nearbyColliders", index);
+                Check(Get<bool>(index, "indexReady"), "PATROL_INDEX_NOT_READY");
+
+                Vector3 goal = centre + Vector3.forward * 15f;
+                foreach (float side in new[] { -1f, 1f })
+                foreach (float offset in new[] { -3f, 0f, 3f })
+                {
+                    Vector3 last = centre + new Vector3(offset, 0f, -3.6f);
+                    Component bot = PatrolActor(fixture.transform, last);
+                    Set(bot, "avoidanceHandedness", side);
+                    Set(bot, "roamPoint", goal);
+                    Set(bot, "roamUntil", Time.time + 50f);
+                    Set(bot, "roamPace", 4.2f);
+                    Set(bot, "nextArchitecturalRouteAt", Time.time + 50f);
+                    var tick = (Action<float, float, Vector3>)Delegate.CreateDelegate(
+                        typeof(Action<float, float, Vector3>), bot, Bot.GetMethod("TickVirtualCombat", Hidden));
+                    bool reached = false;
+                    for (int turn = 0; turn < 38; turn++)
+                    {
+                        tick(Time.time + 1f + turn * .35f, .35f, player.transform.position);
+                        Vector3 next = bot.transform.position;
+                        Check((last - next).magnitude <= 1.475f, "PATROL_EXCEEDED_SPEED");
+                        if (last.z * next.z <= 0f && last.z != next.z)
+                        {
+                            float crossX = Mathf.Lerp(last.x, next.x, -last.z / (next.z - last.z));
+                            Check(Mathf.Abs(crossX - centre.x) >= 12f, "PATROL_CROSSED_WALL");
+                        }
+                        last = next;
+                        if ((next - goal).sqrMagnitude <= 2.25f) { reached = true; break; }
+                    }
+                    Check(reached, "PATROL_DID_NOT_CLEAR_WALL_" + side + "_" + offset);
+                    bot.gameObject.SetActive(false);
+                }
+                report.virtualWallRecovered = true;
+            }
+            finally
+            {
+                Set(director, "nearbyColliders", original);
+                fixture.SetActive(false);
+                Object.Destroy(fixture);
+                UnityEngine.Random.state = random;
+            }
+        }
+
+        private static void VerifyScavenging()
+        {
+            var fixture = new GameObject("QA local scavenging");
+            fixture.transform.SetParent(root.transform, false);
+            var random = UnityEngine.Random.state;
+            var kinds = Get<byte[]>(director, "strategicKinds");
+            var until = Get<float[]>(director, "strategicUntil");
+            var orders = Get<Vector3[]>(director, "strategicWaypoints");
+            const int slot = 99;
+            var saved = (kinds[slot], until[slot], orders[slot]);
+            try
+            {
+                Vector3 feet = new Vector3(640f, .08f, 90f);
+                Component bot = PatrolActor(fixture.transform, feet);
+                var world = new GameObject("Floor records");
+                world.transform.SetParent(fixture.transform, false);
+                world.SetActive(false);
+                var loot = world.AddComponent<AarisWeaponLootWorld>();
+                var active = Get<List<AarisWeaponPickup>>(loot, "active");
+                var spec = new AarisWeaponSpec();
+                AarisWeaponPickup Item(Vector3 offset)
+                {
+                    var item = new GameObject("QA pickup").AddComponent<AarisWeaponPickup>();
+                    item.transform.SetParent(fixture.transform, false);
+                    item.transform.position = feet + offset;
+                    Set(item, "state", new AarisWeaponState(spec, 1u));
+                    active.Add(item);
+                    return item;
+                }
+
+                var wall = new GameObject("Solid wall", typeof(BoxCollider)).GetComponent<BoxCollider>();
+                wall.transform.SetParent(fixture.transform, false);
+                wall.transform.position = feet + new Vector3(0f, 1f, 2f);
+                wall.size = new Vector3(4f, 3f, .25f);
+                AarisWeaponPickup open = Item(Vector3.right * 7f);
+                AarisWeaponPickup blocked = Item(Vector3.forward * 4f);
+                Item(Vector3.up * 3f);
+                Item(Vector3.left * 26f);
+                Physics.SyncTransforms();
+                AarisWeaponPickup Find() => (AarisWeaponPickup)Call(loot, "FindScavengeTarget", bot.transform);
+                Check(Find() == open, "MISSED_OPEN_PICKUP");
+                active.Reverse();
+                Check(Find() == open, "PICKUP_DEPENDS_ON_SCAN_ORDER");
+                wall.enabled = false;
+                Check(Find() == blocked, "IGNORED_CLOSEST_OPEN_PICKUP");
+                wall.enabled = true;
+                Check(Find() == open, "PICKUP_THROUGH_WALL");
+
+                float now = Time.time;
+                Vector3 waypoint = feet - Vector3.forward * 30f;
+                orders[slot] = waypoint;
+                until[slot] = now + 10f;
+                kinds[slot] = 2;
+                Set(bot, "nextLootAt", now + 3.5f);
+                Call(bot, "SetScavengeTarget", open);
+                Vector3 Goal(float at) => (Vector3)Call(bot, "Patrol", at, feet, Vector3.zero, 0f);
+                Check(Goal(now) == open.transform.position, "PATROL_IGNORED_LOCAL_PICKUP");
+                kinds[slot] = 3;
+                Check(Goal(now) == waypoint, "PICKUP_OVERRIDES_SUPPLY");
+                kinds[slot] = 2;
+                Check(Goal(now + 4f) == waypoint, "PICKUP_ORDER_EXPIRED");
+                Set(open, "state", new AarisWeaponState(spec, 2u));
+                Check(Goal(now) == waypoint, "FOLLOWED_RECYCLED_PICKUP");
+                Call(bot, "SetScavengeTarget", open);
+                open.CommitConsumed();
+                Check(Goal(now) == waypoint && Find() == null, "FOLLOWED_CONSUMED_OR_BLOCKED_PICKUP");
+                report.scavengeFallback = true;
+            }
+            finally
+            {
+                (kinds[slot], until[slot], orders[slot]) = saved;
+                fixture.SetActive(false);
+                Object.Destroy(fixture);
+                UnityEngine.Random.state = random;
             }
         }
 

@@ -244,6 +244,52 @@ internal static class StreamingAdmissionTests
             "Supply import overlapped a vehicle request");
     }
 
+    private struct WorldPressure { /* WORLD_PRESSURE */ }
+
+    private static void SparseHitchPacing()
+    {
+        // Replay one 100ms hitch per second. At both rates successive
+        // hitches lie outside the streamer's 24-frame history.
+        foreach (int hz in new[] { 30, 60 })
+        {
+            Configure(4096, "Adreno 610", hz, hz);
+            var pressure = new WorldPressure();
+            float step = 1f / hz, next = 1f;
+            int frame = 0, spaced = 0, admitted = 0, last = -1;
+            for (float t = 0; t < 40f;)
+            {
+                float dt = step;
+                if (t >= next) { dt = .1f; next += 1f; }
+                t += dt;
+                Frame(++frame, dt);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                pressure.Observe(dt, step);
+                if (pressure.PeriodicStalls) AarisMobileStreamingFrameGate.MarkPeriodicStalls();
+                bool accepted = AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild();
+                if (t < 3f && dt == step) Check(accepted, "Brief hiccup suppressed steady progress");
+                if (t < 8f) { if (accepted) last = frame; continue; }
+                Check(AarisMobileStreamingFrameGate.LimitViewPrefetch, "Missed time-based pressure");
+                spaced++;
+                if (!accepted) continue;
+                Check(frame - last >= 2 && dt == step, "Optional integrations bunched up");
+                admitted++;
+                last = frame;
+            }
+            Check(admitted * 3 > spaced, "Sparse stalls stranded optional work");
+            Frame(++frame, step);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(AarisMobileStreamingFrameGate.LimitViewPrefetch, "Early-frame pressure lost");
+            Check(AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(), "Required terrain delayed");
+            Frame(++frame, step);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch, "Disabled monitor latched pressure");
+            Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Normal progress did not resume");
+        }
+        Configure(8192, "Adreno 740");
+        AarisMobileStreamingFrameGate.MarkPeriodicStalls();
+        Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch, "Fast device gained a prefetch limit");
+    }
+
     private static void IntermittentPacing()
     {
         foreach (int fps in new[] { 30, 45, 60, 90, 120 })
@@ -1425,6 +1471,7 @@ internal static class StreamingAdmissionTests
         GroundStreamProgress();
         RosterProgress();
         IntermittentPacing();
+        SparseHitchPacing();
         ReceiverRetirementAdmission();
         Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);

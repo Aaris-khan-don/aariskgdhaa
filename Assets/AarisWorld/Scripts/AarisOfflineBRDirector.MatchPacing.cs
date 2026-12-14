@@ -212,8 +212,7 @@ namespace Aaris.MapReview
         }
 
         internal float StrategicTravelSpeed(int slot) =>
-            slot >= 0 && slot < RivalCount && strategicKinds[slot] == 3
-                ? RivalArmedSprintSpeed : RivalJogSpeed;
+            HasSupplyOrder(slot) ? RivalArmedSprintSpeed : RivalJogSpeed;
 
         private void RefreshCompoundRallyPoint()
         {
@@ -396,8 +395,10 @@ namespace Aaris.MapReview
             patrol.resumeAt = 0f;
         }
 
-        internal float StrategicArrivalDistance(int slot) =>
-            slot >= 0 && slot < RivalCount && strategicKinds[slot] == 3 ? 1.75f : 3f;
+        internal bool HasSupplyOrder(int slot) =>
+            slot >= 0 && slot < RivalCount && strategicKinds[slot] == 3;
+
+        internal float StrategicArrivalDistance(int slot) => HasSupplyOrder(slot) ? 1.75f : 3f;
 
         internal bool TryTakeSupplyForRival(Transform rival, out AarisWeaponState weapon,
             out int medkits, out bool helmet, out bool vest)

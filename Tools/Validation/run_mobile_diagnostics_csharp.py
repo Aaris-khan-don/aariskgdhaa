@@ -36,11 +36,13 @@ def fixture_source():
     assert "frameInterval.Reset(" in braced(runtime, "private void OnApplicationPause(")
     assert "frameInterval.Finish(" in braced(runtime, "private void Record(string reason)")
     budget = (SCRIPTS / "AarisMobileWorldBudget.cs").read_text()
-    pressure = "internal struct Pressure {" + braced(budget, "internal struct Pressure") + "}"
+    tuning = runtime[runtime.index("private void TuneAndroidResolution("):]
+    tuning = tuning[:tuning.index("#endif")]
     fixture = (ROOT / "Tools/Validation/MobileDiagnosticsTests.cs").read_text()
     for marker, production in (("/* MEMORY_GUARD */", memory_guard),
                                ("/* INTERVAL */", interval),
-                               ("/* PRESSURE */", pressure),
+                               ("/* WORLD_BUDGET */", braced(budget, "internal sealed class AarisMobileWorldBudget")),
+                               ("/* TUNING */", tuning),
                                ("/* BYTE_READER */", reader)):
         assert fixture.count(marker) == 1
         fixture = fixture.replace(marker, production)

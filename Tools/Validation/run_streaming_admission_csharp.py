@@ -84,6 +84,8 @@ def fixture_source():
         start = director.index('private const float ' + name + ' =')
         constants.append(director[start:director.index(';', start) + 1])
     for marker, content in {
+        '/* WORLD_PRESSURE */': braced((SRC / 'AarisMobileWorldBudget.cs').read_text(),
+                                      'internal struct Pressure'),
         '/* PREPARE_QUERY */': query_body,
         '/* OPENING_QUERIES */': braced(queries, 'private IEnumerator PrewarmRivalHeadQueries()'),
         '/* ADMIT_ROSTER */': braced(director, 'private bool CanAttemptRivalSpawn()'),

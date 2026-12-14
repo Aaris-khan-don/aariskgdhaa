@@ -151,6 +151,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             missedFrameDebt = 0;
             recentMisses = 0;
+            periodicStallsThroughFrame = -1;
             observedBudget = 0f;
 #endif
             System.Array.Clear(measuredBudgetWaitFramePlusOne, 0, measuredBudgetWaitFramePlusOne.Length);
@@ -349,9 +350,20 @@ namespace Aaris.MapReview
         private static float observedBudget;
         private static int missedFrameDebt;
         private static uint recentMisses;
+        // The runtime's time-based windows see hitches which are farther
+        // apart than our 24-frame history. Carry that signal through early
+        // work on the next frame only, so a disabled monitor cannot latch it.
+        private static int periodicStallsThroughFrame = -1;
+
+        internal static void MarkPeriodicStalls()
+        {
+            if (IsConstrainedDevice()) periodicStallsThroughFrame = Time.frameCount + 1;
+        }
+
         // Accumulates three units per missed present. A single hitch cannot
         // suppress the camera prefetch path. On-time frames repay one each.
-        internal static bool LimitViewPrefetch => missedFrameDebt >= 16;
+        internal static bool LimitViewPrefetch => missedFrameDebt >= 16 ||
+            (periodicStallsThroughFrame >= 0 && Time.frameCount <= periodicStallsThroughFrame);
         private static int lastSpeculativeFrame = -1;
         internal static int ThermalSpacingDeferredAttempts { get; private set; }
         // One frame of native retirement after a streamed hierarchy is destroyed.
@@ -1173,7 +1185,7 @@ namespace Aaris.MapReview
                     // without stopping progress during continuous movement.
                     bool recurring = recentMisses != 0 && (recentMisses & (recentMisses - 1u)) != 0;
                     bool turning = (activity & FrameActivity.Turn) != 0;
-                    if ((recurring || turning || missedFrameDebt >= 16) &&
+                    if ((recurring || turning || missedFrameDebt >= 16 || frame <= periodicStallsThroughFrame) &&
                         lastThermalModelAdmissionFrame >= 0 && frame - lastThermalModelAdmissionFrame == 1)
                         return false;
                     // Alternating late/healthy presents can otherwise admit

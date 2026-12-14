@@ -1446,20 +1446,35 @@ namespace Aaris.MapReview
 
         internal AarisWeaponPickup FindScavengeTarget(Transform rival)
         {
+            if (rival == null) return null;
             Vector3 feet = rival.position;
-            float best = 25f * 25f;
-            AarisWeaponPickup nearest = null;
+            // Keep one alternative during the existing scan. An item on
+            // the other side of a wall shouldn't hide one in the open.
+            // Fall back at most once, regardless of how dense the loot is.
+            float best = 25f * 25f, second = best;
+            AarisWeaponPickup nearest = null, alternate = null;
             foreach (var pickup in active)
             {
                 if (pickup == null || pickup.IsConsumed || pickup.State == null ||
                     !pickup.gameObject.activeInHierarchy) continue;
                 Vector3 delta = pickup.transform.position - feet;
                 float square = delta.sqrMagnitude;
-                if (square >= best || Mathf.Abs(delta.y) > 2.5f) continue;
-                best = square;
-                nearest = pickup;
+                if (square >= second || Mathf.Abs(delta.y) > 2.5f) continue;
+                if (square < best)
+                {
+                    second = best;
+                    alternate = nearest;
+                    best = square;
+                    nearest = pickup;
+                }
+                else
+                {
+                    second = square;
+                    alternate = pickup;
+                }
             }
-            return nearest != null && HasClearPickupPath(rival, nearest.transform.position) ? nearest : null;
+            if (nearest != null && HasClearPickupPath(rival, nearest.transform.position)) return nearest;
+            return alternate != null && HasClearPickupPath(rival, alternate.transform.position) ? alternate : null;
         }
 
         // Bot pickup uses the exact same floor weapon record as player pickup.
