@@ -641,7 +641,8 @@ def check_mobile_leaf_wind():
     assert wind.index("distanceSq >= endFlutterDistanceSq") < wind.index("AarisSmoothWindWave")
     assert "float3 windOS" in wind and "dot(anchorOS," in wind
     assert "leafCycle + dot(anchorOS" in wind and "fieldPhase * 1.618" in wind
-    assert "- 0.24 * saturate(anchorOS.y * _ST_WindGlobal.z)" in wind
+    assert "- 0.24 * saturate(anchorOS.y * AarisWindInverseHeight())" in wind
+    assert "weight += 0.65 * fade * weight * (1.0 - weight)" in wind
     assert "float shoulder = flutter * (1.0 - abs(flutter));" in wind
     assert "0.23 + 0.77 * flutter + 0.05 * shoulder" in wind
     assert "float twist = (leafTwo ? -1.0 : 1.0) *" in wind
@@ -654,10 +655,14 @@ def check_mobile_leaf_wind():
     start = source.index("void AarisCoherentTreeSway(")
     sway = source[start:source.index("\n}\n", start)]
     assert "inverseHeight <= 0.00001" in sway
+    assert "float inverseHeight = AarisWindInverseHeight();" in sway
+    assert "float height01 = input.vertex.y * AarisWindInverseHeight();" in source
+    assert "_ST_WindGlobal.z > 0.00001 ? _ST_WindGlobal.z : _AarisInverseTreeHeight" in source
+    assert shader.count("shader_feature_local_vertex _WINDQUALITY_NONE _ _WINDQUALITY_FAST ") == 6
     assert "(height01 - 0.15) * (1.0 / 0.85)" in sway and "h <= 0.0" in sway
     assert "h2 * h * (4.0 - 3.0 * h) / inverseHeight" in sway
-    assert "0.0035 + 0.017 * gust + 0.008 * localWave" in sway
-    assert "0.36 + 0.64 * gust" in source
+    assert "0.002 + 0.0135 * gust + 0.013 * localWave" in sway
+    assert "0.62 + 0.38 * gust" in source
     assert "clamp(abs(rippleAmplitude) * 5.0, 0.12, 0.18)" in wind
     assert "AarisSmoothWindWave(phase - h * 0.16)" in sway
     assert "h2 * (1.0 - h)" in sway
@@ -685,6 +690,11 @@ def check_mobile_leaf_wind():
             assert "d353c971ad804ad385b5e3a933e53721" in text
             assert not re.search(r"_WINDQUALITY_(BETTER|BEST|PALM|NONE)\b", keywords)
             assert re.search(r"(?m)^    - _WindQuality: [12]$", text)
+            prefab, = [p for folder in (material.parent, material.parent.parent)
+                       for p in folder.glob("*.prefab")]
+            height = float(re.search(r"(?m)^  m_Size: ([0-9.]+)$", prefab.read_text())[1])
+            inverse, = re.findall(r"(?m)^    - _AarisInverseTreeHeight: ([0-9.]+)$", text)
+            assert abs(height * float(inverse) - 1.0) < 1e-6, material
             assert "m_EnableInstancingVariants: 1" in text
 
 
@@ -769,7 +779,7 @@ def check_continuous_wind_math():
                 ang = []
                 for i in range(fps * 3):
                     t = elapsed + i / fps
-                    gust_gain = 0.36 + 0.64 * gust(x, z, .371 + t * .06, t * .08, .6)
+                    gust_gain = 0.62 + 0.38 * gust(x, z, .371 + t * .06, t * .08, .6)
                     leaf_phase = fp32(frac(t * 1.04)) + .173 + (x * .011 + z * .035) * 1.618 - .24 * .75
                     flutter = 2.0 * wave(fp32(leaf_phase)) - 1.0
                     shoulder = flutter * (1.0 - abs(flutter))
@@ -781,14 +791,22 @@ def check_continuous_wind_math():
                 assert max(abs(a - b) for a, b in zip(ang, ang[1:])) < 1.0 / fps + 0.0005
 
     # Quiet leaves retain a small flutter and follow a bounded rotation.
-    assert .043 <= .12 * .36 * (0.23 + 0.77) <= .044
-    assert .18 * .36 * (0.23 + 0.77) <= .065
+    assert .074 <= .12 * .62 * (0.23 + 0.77) <= .075
+    assert .18 * .62 * (0.23 + 0.77) <= .112
+    for fade_gain in (0., .25, .5, .75, 1.):
+        tips = [(w + .65 * fade_gain * w * (1 - w)) * fade_gain
+                for w in (i / 100 for i in range(101))]
+        assert tips[0] == 0 and tips[-1] == fade_gain
+        assert all(a <= b for a, b in zip(tips, tips[1:]))
+    assert tips[50] > .65
+    cpu = (ROOT / "Assets/AarisWorld/Scripts/AarisLandscapeWind.cs").read_text()
+    assert "0.002f + 0.0135f * Sample(root) + 0.013f * wave" in cpu
     assert .18 * (0.23 + 0.77) <= .18000001
 
     def neutral_axis(height01, gust_gain, phase, strength):
         h = clamp01((height01 - .15) / .85)
         local_wave = wave(phase - h * .16)
-        sway = strength * (.0035 + .017 * gust_gain + .008 * local_wave)
+        sway = strength * (.002 + .0135 * gust_gain + .013 * local_wave)
         side = .18 * (2.0 * local_wave - 1.0)
         bend = sway * h ** 3 * (4.0 - 3.0 * h)
         shortening = (1.0 + side * side) * (72.0 / .85) * sway * sway * h ** 5 * (

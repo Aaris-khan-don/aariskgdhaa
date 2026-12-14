@@ -27,6 +27,7 @@ Shader "Aaris/Nature/SpeedTree8Mobile"
         _BillboardShadowFade ("Billboard Shadow Fade", Range(0.0, 1.0)) = 0.5
 
         [Enum(No,2,Yes,0)] _TwoSided ("Two Sided", Int) = 2 // enum matches cull mode
+        [HideInInspector] _AarisInverseTreeHeight ("Inverse local tree height", Float) = 0
         [KeywordEnum(None,Fastest,Fast,Better,Best,Palm)] _WindQuality ("Wind Quality", Range(0,5)) = 0
     }
 
@@ -79,7 +80,7 @@ Shader "Aaris/Nature/SpeedTree8Mobile"
             #pragma multi_compile_instancing
             #pragma instancing_options renderinglayer assumeuniformscaling maxcount:50
 
-            #pragma shader_feature_local_vertex _WINDQUALITY_NONE _WINDQUALITY_FAST _WINDQUALITY_BETTER _WINDQUALITY_BEST _WINDQUALITY_PALM
+            #pragma shader_feature_local_vertex _WINDQUALITY_NONE _ _WINDQUALITY_FAST _WINDQUALITY_BETTER _WINDQUALITY_BEST _WINDQUALITY_PALM
             #pragma shader_feature_local EFFECT_BILLBOARD
             #pragma shader_feature_local EFFECT_BUMP
             #pragma shader_feature_local EFFECT_HUE_VARIATION
@@ -114,7 +115,7 @@ Shader "Aaris/Nature/SpeedTree8Mobile"
             #pragma multi_compile_instancing
             #pragma instancing_options assumeuniformscaling maxcount:50
 
-            #pragma shader_feature_local_vertex _WINDQUALITY_NONE _WINDQUALITY_FAST _WINDQUALITY_BETTER _WINDQUALITY_BEST _WINDQUALITY_PALM
+            #pragma shader_feature_local_vertex _WINDQUALITY_NONE _ _WINDQUALITY_FAST _WINDQUALITY_BETTER _WINDQUALITY_BEST _WINDQUALITY_PALM
             #pragma shader_feature_local EFFECT_BILLBOARD
 
             #define ENABLE_WIND
@@ -160,7 +161,7 @@ Shader "Aaris/Nature/SpeedTree8Mobile"
             #pragma multi_compile_instancing
             #pragma instancing_options renderinglayer assumeuniformscaling maxcount:50
 
-            #pragma shader_feature_local_vertex _WINDQUALITY_NONE _WINDQUALITY_FAST _WINDQUALITY_BETTER _WINDQUALITY_BEST _WINDQUALITY_PALM
+            #pragma shader_feature_local_vertex _WINDQUALITY_NONE _ _WINDQUALITY_FAST _WINDQUALITY_BETTER _WINDQUALITY_BEST _WINDQUALITY_PALM
             #pragma shader_feature_local EFFECT_BILLBOARD
             #pragma shader_feature_local EFFECT_BUMP
             #pragma shader_feature_local EFFECT_HUE_VARIATION
@@ -194,7 +195,7 @@ Shader "Aaris/Nature/SpeedTree8Mobile"
             #pragma multi_compile_instancing
             #pragma instancing_options assumeuniformscaling maxcount:50
 
-            #pragma shader_feature_local_vertex _WINDQUALITY_NONE _WINDQUALITY_FAST _WINDQUALITY_BETTER _WINDQUALITY_BEST _WINDQUALITY_PALM
+            #pragma shader_feature_local_vertex _WINDQUALITY_NONE _ _WINDQUALITY_FAST _WINDQUALITY_BETTER _WINDQUALITY_BEST _WINDQUALITY_PALM
             #pragma shader_feature_local EFFECT_BILLBOARD
 
             #define ENABLE_WIND
@@ -230,7 +231,7 @@ Shader "Aaris/Nature/SpeedTree8Mobile"
             #pragma multi_compile_instancing
             #pragma instancing_options assumeuniformscaling maxcount:50
 
-            #pragma shader_feature_local_vertex _WINDQUALITY_NONE _WINDQUALITY_FAST _WINDQUALITY_BETTER _WINDQUALITY_BEST _WINDQUALITY_PALM
+            #pragma shader_feature_local_vertex _WINDQUALITY_NONE _ _WINDQUALITY_FAST _WINDQUALITY_BETTER _WINDQUALITY_BEST _WINDQUALITY_PALM
             #pragma shader_feature_local EFFECT_BILLBOARD
 
             #define ENABLE_WIND
@@ -254,7 +255,7 @@ Shader "Aaris/Nature/SpeedTree8Mobile"
             #pragma vertex SpeedTree8VertDepthNormal
             #pragma fragment SpeedTree8FragDepthNormal
 
-            #pragma shader_feature_local_vertex _WINDQUALITY_NONE _WINDQUALITY_FAST _WINDQUALITY_BETTER _WINDQUALITY_BEST _WINDQUALITY_PALM
+            #pragma shader_feature_local_vertex _WINDQUALITY_NONE _ _WINDQUALITY_FAST _WINDQUALITY_BETTER _WINDQUALITY_BEST _WINDQUALITY_PALM
             #pragma shader_feature_local EFFECT_BUMP
             #pragma shader_feature_local EFFECT_BILLBOARD
             #pragma shader_feature_local EFFECT_SUBSURFACE

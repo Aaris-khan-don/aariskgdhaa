@@ -204,6 +204,11 @@ namespace Aaris.MapReview
             int checksPerCell = Mathf.Max(1, MaximumQueryRecords / populated);
             int capacity = Mathf.Min(output.Length, MaximumQueryResults);
             float radiusSq = radius * radius;
+            // Rank compact keys first. Only the retained anchors need normals,
+            // UV rectangles and full positions. Scratch is local even if a
+            // second reader queries the same immutable index.
+            Span<int> ids = stackalloc int[MaximumQueryResults];
+            Span<float> scores = stackalloc float[MaximumQueryResults];
             int found = 0;
             for (int z = bottom; z <= top; z++)
                 for (int x = left; x <= right; x++)
@@ -217,26 +222,31 @@ namespace Aaris.MapReview
                     for (int n = 0; n < checks; n++)
                     {
                         int relative = checks == length ? n : (int)(((long)n * length / checks + phase % (uint)length) % length);
-                        Source candidate = Decode(first + relative);
-                        float dx = candidate.root.x - center.x, dz = candidate.root.z - center.z;
+                        int id = first + relative;
+                        int root = records + id * RecordSize + 16;
+                        float dx = Float(root) - center.x, dz = Float(root + 8) - center.z;
                         float score = dx * dx + dz * dz;
-                        if (score > radiusSq) continue;
-                        int insert = found;
-                        while (insert > 0)
+                        if (score > radiusSq || (found == capacity && score > scores[found - 1])) continue;
+                        int insert = 0, end = found;
+                        while (insert < end)
                         {
-                            Source prior = output[insert - 1];
-                            float px = prior.root.x - center.x, pz = prior.root.z - center.z;
-                            float priorScore = px * px + pz * pz;
-                            if (priorScore < score || (priorScore == score && prior.id < candidate.id)) break;
-                            insert--;
+                            int mid = (insert + end) >> 1;
+                            if (scores[mid] < score || (scores[mid] == score && ids[mid] < id))
+                                insert = mid + 1;
+                            else end = mid;
                         }
                         if (insert >= capacity) continue;
-                        int last = Mathf.Min(found, capacity - 1);
-                        for (int i = last; i > insert; i--) output[i] = output[i - 1];
-                        output[insert] = candidate;
+                        for (int i = Mathf.Min(found, capacity - 1); i > insert; i--)
+                        {
+                            ids[i] = ids[i - 1];
+                            scores[i] = scores[i - 1];
+                        }
+                        ids[insert] = id;
+                        scores[insert] = score;
                         if (found < capacity) found++;
                     }
                 }
+            for (int i = 0; i < found; i++) output[i] = Decode(ids[i]);
             return found;
         }
     }

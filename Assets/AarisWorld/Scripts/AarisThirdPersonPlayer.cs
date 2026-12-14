@@ -73,7 +73,8 @@ namespace Aaris.MapReview
         private bool showDiagnostics;
         private bool ShowDiagnostics => Debug.isDebugBuild && (showDiagnostics || !AarisBattleHUD.IsVisible);
         private float reportCopiedUntil;
-        private Vector2 stickCenter;
+        private Vector2 stickCenter, stickOrigin;
+        private Rect stickZone;
         private GUIStyle buttonStyle, labelStyle;
         private Texture2D disc;
         private AarisBattleActions battle;
@@ -427,14 +428,26 @@ namespace Aaris.MapReview
             float bottom = (Screen.height - safe.yMin) / uiScale - 12f;
             float top = (Screen.height - safe.yMax) / uiScale + 12f;
             stickCenter = new Vector2(left + 88f, bottom - 90f);
+            stickZone = new Rect(left - 12f, bottom - 184f, 200f, 196f);
             jumpButton = new Rect(right - 76f, bottom - 78f, 76f, 72f);
             runButton = new Rect(right - 162f, bottom - 78f, 76f, 72f);
             homeButton = new Rect(left, top, 92f, 36f);
             reportButton = new Rect(right - 100f, top, 100f, 36f);
             fpsButton = new Rect(right - 212f, top, 100f, 36f);
         }
-        internal Vector2 MoveStickScreenCenter =>
-            new Vector2(stickCenter.x * uiScale, Screen.height - stickCenter.y * uiScale);
+        // Keep the ring clear of the safe edges and nearby buttons even
+        // when the real finger travels outside the original touch region.
+        private Vector2 StickDisplayCenter => moveFinger < 0 ? stickCenter :
+            new Vector2(Mathf.Clamp(stickOrigin.x, stickCenter.x - 20f, stickCenter.x + 24f),
+                Mathf.Clamp(stickOrigin.y, stickCenter.y - 18f, stickCenter.y + 22f));
+        internal Vector2 MoveStickScreenCenter
+        {
+            get
+            {
+                Vector2 center = StickDisplayCenter;
+                return new Vector2(center.x * uiScale, Screen.height - center.y * uiScale);
+            }
+        }
         internal float MoveStickScreenScale => uiScale;
         internal Vector2 MoveStickInput => moveInput;
 
@@ -455,6 +468,20 @@ namespace Aaris.MapReview
             }
             else if (fpsButton.Contains(p)) Application.targetFrameRate = Application.targetFrameRate == 60 ? 30 : 60;
         }
+        // Rebase only the excess travel. After a long drag the first
+        // reverse sample already slows the player. No frame-based filtering.
+        internal static Vector2 FloatingStick(Vector2 point, ref Vector2 origin)
+        {
+            const float reach = 60f;
+            Vector2 displacement = point - origin;
+            if (displacement.sqrMagnitude > reach * reach)
+            {
+                displacement = Vector2.ClampMagnitude(displacement, reach);
+                origin = point - displacement;
+            }
+            return StickIntent(displacement * (1f / reach));
+        }
+
         // Suppress small thumb drift without filtering time or reducing the
         // usable range of the outer stick. Rejoin the original curve at 25%.
         internal static Vector2 StickIntent(Vector2 raw)
@@ -554,19 +581,22 @@ namespace Aaris.MapReview
                 Vector2 p = ToGUI(t.position);
                 if (t.phase == TouchPhase.Began)
                 {
-                    // The joystick takes ownership BEFORE HUD capture rejects
-                    // touches in its visual ring. A second finger in the ring
-                    // cannot become a camera swipe or steal the first finger.
-                    if (moveFinger == -1 && (p - stickCenter).sqrMagnitude < 110f * 110f)
+                    // Test real buttons before the floating activation area.
+                    // The decorative ring itself never owns a pointer.
+                    if (AarisBattleHUD.CapturesScreenPosition(t.position, includeStick: false) ||
+                        AarisWeaponHUD.CapturesScreenPosition(t.position) ||
+                        AarisTacticalAwareness.CapturesScreenPosition(t.position) ||
+                        AarisOfflineTacticalHUD.CapturesScreenPosition(t.position) ||
+                        AarisVehicleHUD.CapturesEnter(t.position)) continue;
+                    if (OverButton(p)) { PressButton(p); continue; }
+                    if (stickZone.Contains(p) || (p - stickCenter).sqrMagnitude < 110f * 110f)
+                    {
+                        if (moveFinger != -1) continue;
                         moveFinger = t.fingerId;
+                        stickOrigin = p;
+                    }
                     else
                     {
-                        if (AarisBattleHUD.CapturesScreenPosition(t.position) ||
-                            AarisWeaponHUD.CapturesScreenPosition(t.position) ||
-                            AarisTacticalAwareness.CapturesScreenPosition(t.position) ||
-                            AarisOfflineTacticalHUD.CapturesScreenPosition(t.position) ||
-                            AarisVehicleHUD.CapturesEnter(t.position)) continue;
-                        if (OverButton(p)) { PressButton(p); continue; }
                         if (lookFinger == -1 && p.x > Screen.width / uiScale * 0.4f)
                         {
                             lookFinger = t.fingerId;
@@ -576,8 +606,8 @@ namespace Aaris.MapReview
                 }
                 if (moveFinger == t.fingerId)
                 {
-                    Vector2 delta = (p - stickCenter) / 68f;
-                    moveInput = StickIntent(new Vector2(delta.x, -delta.y));
+                    Vector2 intent = FloatingStick(p, ref stickOrigin);
+                    moveInput = new Vector2(intent.x, -intent.y);
                 }
                 else if (lookFinger == t.fingerId && t.phase == TouchPhase.Moved)
                 {
@@ -1431,9 +1461,10 @@ namespace Aaris.MapReview
             if (fallback)
             {
                 GUI.color = new Color(0.13f, 0.13f, 0.13f, 0.48f);
-                GUI.DrawTexture(new Rect(stickCenter.x - 76f, stickCenter.y - 76f, 152f, 152f), disc);
+                Vector2 center = StickDisplayCenter;
+                GUI.DrawTexture(new Rect(center.x - 76f, center.y - 76f, 152f, 152f), disc);
                 GUI.color = new Color(0.94f, 0.94f, 0.94f, 0.88f);
-                Vector2 knob = stickCenter + new Vector2(moveInput.x, -moveInput.y) * 44f;
+                Vector2 knob = center + new Vector2(moveInput.x, -moveInput.y) * 44f;
                 GUI.DrawTexture(new Rect(knob.x - 28f, knob.y - 28f, 56f, 56f), disc);
                 GUI.color = Color.white;
                 GUI.Box(jumpButton, "JUMP", buttonStyle);

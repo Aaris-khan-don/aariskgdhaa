@@ -1228,8 +1228,9 @@ namespace Aaris.MapReview
             baseStick.transform.SetParent(safe, false);
             var rect = baseStick.GetComponent<RectTransform>();
             stickHitRect = rect;
-            rect.anchorMin = rect.anchorMax = new Vector2(0.12f, 0.20f);
-            rect.sizeDelta = new Vector2(142f, 142f);
+            rect.anchorMin = rect.anchorMax = Vector2.zero;
+            rect.anchoredPosition = new Vector2(100f, 102f);
+            rect.sizeDelta = new Vector2(152f, 152f);
             baseStick.GetComponent<Image>().sprite = AarisHudGlyphs.Ring;
             stick = baseStick.GetComponent<AarisOfflineDropStick>();
             stick.Build();
@@ -1317,6 +1318,7 @@ namespace Aaris.MapReview
         IPointerDownHandler, IDragHandler, IPointerUpHandler, ICancelHandler
     {
         private RectTransform area, knob;
+        private Vector2 stickOrigin;
         private int finger = int.MinValue;
         public Vector2 Value { get; private set; }
 
@@ -1336,16 +1338,19 @@ namespace Aaris.MapReview
             // Only one actual left-button/touch pointer may steer the canopy.
             if (data == null || data.button != PointerEventData.InputButton.Left ||
                 finger != int.MinValue) return;
+            if (area == null || !RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                area, data.position, data.pressEventCamera, out stickOrigin)) return;
             finger = data.pointerId;
-            OnDrag(data);
+            Value = Vector2.zero;
+            if (knob != null) knob.anchoredPosition = Vector2.zero;
         }
         public void OnDrag(PointerEventData data)
         {
             if (data == null || finger != data.pointerId || area == null) return;
             if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(
                 area, data.position, data.pressEventCamera, out Vector2 local)) return;
-            Value = AarisThirdPersonPlayer.StickIntent(local / 60f);
-            if (knob != null) knob.anchoredPosition = Value * 51f;
+            Value = AarisThirdPersonPlayer.FloatingStick(local, ref stickOrigin);
+            if (knob != null) knob.anchoredPosition = Value * 44f;
         }
         public void OnPointerUp(PointerEventData data)
         {

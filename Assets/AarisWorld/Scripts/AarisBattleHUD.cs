@@ -90,8 +90,8 @@ namespace Aaris.MapReview
             Add(Action.Fire, new Vector2(1f, .5f), new Vector2(-185f, -5f), 94f);
             Add(Action.Fire, new Vector2(0f, .5f), new Vector2(54f, 12f), 64f, false);
             Add(Action.Jump, new Vector2(1f, .5f), new Vector2(-68f, -48f), 74f);
-            Add(Action.Crouch, new Vector2(1f, 0f), new Vector2(-63f, 86f), 70f);
-            Add(Action.Prone, new Vector2(1f, 0f), new Vector2(-158f, 66f), 70f);
+            Add(Action.Crouch, new Vector2(1f, 0f), new Vector2(-68f, 76f), 70f);
+            Add(Action.Prone, new Vector2(1f, 0f), new Vector2(-158f, 76f), 70f);
 
             // Stick movement should rebuild only its two graphics.
             var stickLayer = new GameObject("Joystick Canvas", typeof(RectTransform), typeof(Canvas));
@@ -235,15 +235,17 @@ namespace Aaris.MapReview
             if (action == Action.Jump && player != null) player.SetJumpHeld(false);
         }
 
-        /// <summary>Use on touch BEGAN to keep HUD fingers out of the camera joystick.</summary>
-        public static bool CapturesScreenPosition(Vector2 screenPosition)
+        public static bool CapturesScreenPosition(Vector2 screenPosition) =>
+            CapturesScreenPosition(screenPosition, includeStick: true);
+
+        internal static bool CapturesScreenPosition(Vector2 screenPosition, bool includeStick)
         {
             if (!IsVisible) return false;
             foreach (var b in instance.buttons)
                 if (b != null && b.IsWithin(screenPosition)) return true;
+            if (!includeStick) return false;
             // The decorative stick is not a raycast target. Capture its
             // screen-space area so a second thumb never becomes lookFinger.
-            // The player motor claims the FIRST stick finger before this test.
             if (instance.player != null)
             {
                 Vector2 delta = screenPosition - instance.player.MoveStickScreenCenter;
