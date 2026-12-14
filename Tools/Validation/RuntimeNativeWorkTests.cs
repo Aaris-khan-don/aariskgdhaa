@@ -3,6 +3,9 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Aaris.MapReview;
+
+/* SOUND_QUEUE */
 
 // The runner inserts production collider loop bodies. Record their calls to
 // the shared frame gate without pretending to execute Unity/Android native work.
@@ -65,6 +68,7 @@ namespace UnityEngine
         public static float Cos(float radians) => (float)Math.Cos(radians);
         public static float Sqrt(float value) => (float)Math.Sqrt(value);
         public static float Abs(float a) => Math.Abs(a);
+        public static int Min(int a,int b) => Math.Min(a,b);
         public static float Min(float a,float b) => Math.Min(a,b);
         public static float Max(float a,float b) => Math.Max(a,b);
         public static float Clamp(float v,float a,float b) => Math.Min(b,Math.Max(a,v));
@@ -675,21 +679,46 @@ internal static class RuntimeNativeWorkTests
         }
     }
 
+    private static void GunfireUnderLoad()
+    {
+        var q = new AarisTacticalSoundQueue();
+        var zero = new Vector3();
+        var far = new Vector3(179,0,0);
+        var fire = AarisTacticalSoundKind.Gunfire;
+        for (int i = 1; i <= AarisTacticalSoundQueue.Capacity; i++)
+            q.TryPush(AarisTacticalSoundKind.Footstep, zero, zero, i, false, 0f);
+        Check(!q.TryPush(fire, far, zero, 99, false, .1f), "Distant shot evicted close steps");
+        Check(q.ShotAt(0).SourceId == 99, "Busy radar lost enemy direction");
+        var visible = new AarisTacticalSoundEvent[6];
+        Check(q.CopyVisible(zero,.2f,visible) == 6 && visible[5].Kind == AarisTacticalSoundKind.Footstep,
+            "Direction label changed radar priority");
+        q.TryPush(fire, far, zero, 88, false, .2f);
+        q.TryPush(fire, far, zero, 99, false, .3f);
+        q.TryPush(fire, far, zero, 99, false, .4f);
+        q.TryPush(fire, far, zero, 42, true, .5f);
+        q.TryPush(fire, new Vector3(181,0,0), zero, 43, false, .6f);
+        Check(q.ShotAt(0).SourceId == 99 && q.ShotAt(1).SourceId == 88 && q.ShotAt(2).SourceId == 0,
+            "Source deduplication or local/range rejection failed");
+        Check(Math.Abs(q.ShotAt(0).ExpiresAt - 1.75f) < .0001f, "Burst expiry failed");
+        q.ResetForNewMatch();
+        for (int i = 0; i < q.ShotSlots; i++) Check(q.ShotAt(i).ExpiresAt == 0, "Shot leaked across restart");
+    }
+
     private static void AttackerPins()
     {
         var f = new HuntFixture();
         var bot = new AarisOfflineRival { canSee = true, HasVisibleBody = true, position = new Vector3(6,1,7) };
         f.attackerTwo = bot;
         f.rivals[99] = bot;
-        Check(!f.IsSeparateGunfireSource(0) && !f.IsSeparateGunfireSource(101) &&
-            !f.IsSeparateGunfireSource(1), "Invalid or empty source accepted");
-        Check(f.IsSeparateGunfireSource(100), "Unengaged shooter lost the hearing cue");
+        Check(!f.TryGetSeparateShooter(0, out _) && !f.TryGetSeparateShooter(101, out _) &&
+            !f.TryGetSeparateShooter(1, out _), "Invalid or empty source accepted");
+        Check(f.TryGetSeparateShooter(100, out var heard) && heard == bot, "Unengaged shooter lost the hearing cue");
         Vector3 where;
         Check(!f.TryGetEngagedRival(1, out where), "An unassigned target leaked onto the map");
         bot.playerTarget = bot.target = f.player;
         Check(f.TryGetEngagedRival(1, out where) && (where - bot.position).sqrMagnitude == 0,
             "Missing active second attacker");
-        Check(!f.IsSeparateGunfireSource(100), "Duplicated a live attacker as FIRE");
+        Check(!f.TryGetSeparateShooter(100, out _), "Duplicated a live attacker as FIRE");
         Check(!f.TryGetEngagedRival(0, out where) && !f.TryGetEngagedRival(2, out where), "Extra attacker pin");
         bot.canSee = false;
         Check(!f.TryGetEngagedRival(1, out where), "Occluded target stayed pinned");
@@ -702,18 +731,18 @@ internal static class RuntimeNativeWorkTests
         bot.virtualBody = false;
         bot.alive = false;
         Check(!f.TryGetEngagedRival(1, out where) && where.sqrMagnitude == 0, "Dead rival stayed pinned");
-        Check(!f.IsSeparateGunfireSource(100), "Dead shooter retained a FIRE cue");
+        Check(!f.TryGetSeparateShooter(100, out _), "Dead shooter retained a FIRE cue");
         f.attackerOne = bot;
         bot.alive = true;
         f.CanEngage = false;
         Check(!f.TryGetEngagedRival(0, out where), "Disabled match showed attackers");
         bot.canSee = false;
-        Check(!f.IsSeparateGunfireSource(100), "Disabled match showed a FIRE cue");
+        Check(!f.TryGetSeparateShooter(100, out _), "Disabled match showed a FIRE cue");
         foreach (float y in new[] { -120f, 0f, 68f, 120f })
         {
             var first = new Vector2(20f, y);
             var second = HuntFixture.SeparateEnemyCues(first, first, Vector2.zero);
-            Check(Math.Abs(second.y - y) >= 28f && second.x == first.x, "Enemy labels overlap");
+            Check(Math.Abs(second.y - y) >= 32f && second.x == first.x, "Enemy labels overlap");
             var other = new Vector2(-130f, y);
             Check(HuntFixture.SeparateEnemyCues(other, first, Vector2.zero).y == y,
                 "Separated labels were shifted");
@@ -761,6 +790,7 @@ internal static class RuntimeNativeWorkTests
     {
         ScopeSweep();
         AttackerPins();
+        GunfireUnderLoad();
         DropSteps();
         UpwardCamera();
         TouchControls();

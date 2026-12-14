@@ -67,6 +67,8 @@ namespace Aaris.MapReview.Editor
                 evidence.AppendLine("PREVIOUS_GC_ALLOC_MARKER_UNIT=" +
                     (oldMarker.Valid ? oldMarker.UnitType.ToString() : "unavailable"));
                 VerifyAdreno610Profile(evidence);
+                VerifyWorldBudget();
+                evidence.AppendLine("FLIGHT_TERRAIN_AND_SEVERE_RECOVERY=PASS");
                 evidence.AppendLine("RESULT=PASS");
                 Debug.Log("AARIS_MOBILE_DIAGNOSTICS_QA_PASS native GC bytes unit verified");
             }
@@ -139,6 +141,62 @@ namespace Aaris.MapReview.Editor
             {
                 RenderSettings.sun = originalSun;
                 UnityEngine.Object.DestroyImmediate(fixture);
+                UnityEngine.Object.DestroyImmediate(pipeline);
+            }
+        }
+
+        public static void VerifyWorldBudget()
+        {
+            const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            var source = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            Require(source != null, "URP settings unavailable");
+            var pipeline = UnityEngine.Object.Instantiate(source);
+            var data = new TerrainData { heightmapResolution = 33 };
+            var host = Terrain.CreateTerrainGameObject(data);
+            float lod = QualitySettings.lodBias;
+            try
+            {
+                var tile = host.GetComponent<Terrain>();
+                tile.treeDistance = 850f;
+                tile.detailObjectDistance = 145f;
+                tile.basemapDistance = 500f;
+                tile.heightmapPixelError = 3f;
+                pipeline.shadowDistance = 120f;
+                pipeline.renderScale = .8f;
+                var type = typeof(AarisMobileRuntime).Assembly.GetType("Aaris.MapReview.AarisMobileWorldBudget", true);
+                object Create(bool preview) => Activator.CreateInstance(type, hidden, null,
+                    new object[] { pipeline, new Terrain[] { tile, null }, preview }, null);
+                void Call(object policy, string name, params object[] args) =>
+                    type.GetMethod(name, hidden).Invoke(policy, args);
+                object flight = Create(true);
+                Call(flight, "SetPressure", true);
+                Require(tile.treeDistance == 280f && tile.detailObjectDistance == 12f &&
+                    pipeline.shadowDistance == 0f && Mathf.Approximately(pipeline.renderScale, .8f),
+                    "Aerial preview did not bound the terrain and shadows");
+                Call(flight, "Restore");
+                Require(tile.treeDistance == 850f && tile.detailObjectDistance == 145f &&
+                    tile.basemapDistance == 500f && tile.heightmapPixelError == 3f &&
+                    pipeline.shadowDistance == 120f && Mathf.Approximately(QualitySettings.lodBias, lod),
+                    "Flight preview left stale settings");
+                object ground = Create(false);
+                Call(ground, "SetPressure", true);
+                Call(ground, "SetResolutionPressure", true);
+                Require(Mathf.Approximately(pipeline.renderScale, .65f), "Severe tier missing");
+                Call(ground, "SetResolutionPressure", false);
+                Require(Mathf.Approximately(pipeline.renderScale, .8f) && pipeline.shadowDistance == 0f,
+                    "Restoring clarity must not also restore shadows");
+                Call(ground, "SetResolutionPressure", true);
+                pipeline.renderScale = .72f;
+                Call(ground, "Restore");
+                Require(Mathf.Approximately(pipeline.renderScale, .72f) && pipeline.shadowDistance == 120f,
+                    "Budget teardown overwrote an external change");
+                Debug.Log("AARIS_WORLD_BUDGET_RESTORE_PASS");
+            }
+            finally
+            {
+                QualitySettings.lodBias = lod;
+                UnityEngine.Object.DestroyImmediate(host);
+                UnityEngine.Object.DestroyImmediate(data);
                 UnityEngine.Object.DestroyImmediate(pipeline);
             }
         }

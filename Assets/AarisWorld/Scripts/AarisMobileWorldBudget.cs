@@ -3,23 +3,29 @@ using UnityEngine.Rendering.Universal;
 
 namespace Aaris.MapReview
 {
-    // A fixed world target for the match avoids repeated render-target allocations.
-    // The pressure step only touches caster range and LOD. UI stays at display size.
+    // The aircraft, ordinary ground view and sustained misses use distinct
+    // budgets. Change the world target only for prolonged severe pressure.
     internal sealed class AarisMobileWorldBudget
     {
         internal const float WideTrees = 360f;
         internal const float WideDetails = 48f;
 
+        internal const float BusyTrees = 240f;
+        internal const float BusyDetails = 28f;
+        internal const float HighTrees = 280f;
+        internal const float HighDetails = 12f;
+
         internal struct Pressure
         {
             private float elapsed;
-            private int frames, misses, slowWindows, healthyWindows;
+            private int frames, misses, severeMisses, slowWindows, severeWindows, healthyWindows;
+            internal bool Severe { get; private set; }
             internal bool Heavy { get; private set; }
 
             internal void ResetWindow()
             {
                 elapsed = 0f;
-                frames = misses = slowWindows = healthyWindows = 0;
+                frames = misses = severeMisses = slowWindows = severeWindows = healthyWindows = 0;
             }
 
             // Count missed frames rather than averaging duration. One loading
@@ -30,44 +36,58 @@ namespace Aaris.MapReview
                 elapsed += dt;
                 frames++;
                 if (dt > .045f) misses++;
+                if (dt > .065f) severeMisses++;
                 if (elapsed < 1f || frames < 6) return;
                 slowWindows = misses * 2 >= frames ? slowWindows + 1 : 0;
                 healthyWindows = misses * 20 <= frames ? healthyWindows + 1 : 0;
+                severeWindows = severeMisses * 2 >= frames ? severeWindows + 1 : 0;
+                // At 9-10 FPS, first remove overdraw and the caster pass.
+                // Only resize once if the lighter scene still misses badly.
+                if (severeWindows >= 4) Severe = true;
+                else if (healthyWindows >= 7) Severe = false;
                 if (slowWindows >= 2) Heavy = true;
                 else if (healthyWindows >= 10) Heavy = false;
                 elapsed = 0f;
-                frames = misses = 0;
+                frames = misses = severeMisses = 0;
             }
         }
 
         private struct Tile
         {
             internal Terrain terrain;
-            internal float baseDistance, pixelError;
+            internal float baseDistance, pixelError, previewTrees, previewDetails;
         }
 
         private readonly UniversalRenderPipelineAsset pipeline;
         private readonly Tile[] tiles;
-        private readonly float savedLod, savedShadows;
-        private float appliedLod, appliedShadows;
+        private readonly float savedLod, savedShadows, savedScale;
+        private float appliedLod, appliedShadows, appliedScale;
         private bool heavy;
 
-        internal AarisMobileWorldBudget(UniversalRenderPipelineAsset asset, Terrain[] terrain)
+        internal AarisMobileWorldBudget(UniversalRenderPipelineAsset asset, Terrain[] terrain, bool preview = false)
         {
             pipeline = asset;
             savedLod = QualitySettings.lodBias;
             savedShadows = pipeline.shadowDistance;
+            savedScale = appliedScale = pipeline.renderScale;
             appliedLod = Mathf.Min(savedLod, .68f);
             appliedShadows = Mathf.Min(savedShadows, 48f);
             QualitySettings.lodBias = appliedLod;
             pipeline.shadowDistance = appliedShadows;
 
-            tiles = new Tile[terrain.Length];
+            tiles = new Tile[terrain == null ? 0 : terrain.Length];
             for (int i = 0; i < tiles.Length; i++)
             {
                 Terrain t = terrain[i];
                 if (t == null) continue;
                 tiles[i] = new Tile { terrain = t, baseDistance = t.basemapDistance, pixelError = t.heightmapPixelError };
+                if (preview)
+                {
+                    tiles[i].previewTrees = t.treeDistance;
+                    tiles[i].previewDetails = t.detailObjectDistance;
+                    t.treeDistance = Mathf.Min(tiles[i].previewTrees, HighTrees);
+                    t.detailObjectDistance = Mathf.Min(tiles[i].previewDetails, HighDetails);
+                }
                 // Far terrain uses the pre-composited basemap. This is a
                 // renderer setting and cannot change the sampled collision surface.
                 t.basemapDistance = Mathf.Min(tiles[i].baseDistance, 150f);
@@ -91,8 +111,17 @@ namespace Aaris.MapReview
             }
         }
 
+        internal void SetResolutionPressure(bool severe)
+        {
+            float target = severe ? Mathf.Min(savedScale, .65f) : savedScale;
+            if (target == appliedScale || pipeline == null ||
+                !Mathf.Approximately(pipeline.renderScale, appliedScale)) return;
+            pipeline.renderScale = appliedScale = target;
+        }
+
         internal void Restore()
         {
+            SetResolutionPressure(false);
             if (Mathf.Approximately(QualitySettings.lodBias, appliedLod)) QualitySettings.lodBias = savedLod;
             if (pipeline != null && Mathf.Approximately(pipeline.shadowDistance, appliedShadows))
                 pipeline.shadowDistance = savedShadows;
@@ -100,6 +129,10 @@ namespace Aaris.MapReview
             {
                 Terrain t = tile.terrain;
                 if (t == null) continue;
+                if (tile.previewTrees > HighTrees && Mathf.Approximately(t.treeDistance, HighTrees))
+                    t.treeDistance = tile.previewTrees;
+                if (tile.previewDetails > HighDetails && Mathf.Approximately(t.detailObjectDistance, HighDetails))
+                    t.detailObjectDistance = tile.previewDetails;
                 if (Mathf.Approximately(t.basemapDistance, Mathf.Min(tile.baseDistance, 150f)))
                     t.basemapDistance = tile.baseDistance;
                 if (Mathf.Approximately(t.heightmapPixelError, Mathf.Max(tile.pixelError, 7f)))

@@ -328,6 +328,9 @@ namespace Aaris.MapReview
         private static float observedBudget;
         private static int missedFrameDebt;
         private static uint recentMisses;
+        // Accumulates three units per missed present. A single hitch cannot
+        // suppress the camera prefetch path. On-time frames repay one each.
+        internal static bool LimitViewPrefetch => missedFrameDebt >= 16;
         private static int lastSpeculativeFrame = -1;
         internal static int ThermalSpacingDeferredAttempts { get; private set; }
         // One frame of native retirement after a streamed hierarchy is destroyed.

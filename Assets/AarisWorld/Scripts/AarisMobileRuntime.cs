@@ -194,7 +194,8 @@ namespace Aaris.MapReview
         // 4 GB phones need sustained misses before switching for this match.
         private UniversalRenderPipelineAsset androidPipeline;
         private AarisAdreno610RenderSettings fixedAndroidRenderSettings;
-        private AarisMobileWorldBudget worldBudget;
+        private AarisMobileWorldBudget worldBudget, flightPreview;
+        private bool highView, appliedHighView, appliedBusyView;
         private AarisMobileWorldBudget.Pressure worldPressure;
         private bool watchWorldFrames;
         private int priorWorldTarget;
@@ -420,7 +421,22 @@ namespace Aaris.MapReview
             ConfigureOceanShadowBudget();
             ConfigureTerrainInstanceRenderer();
 #if UNITY_ANDROID && !UNITY_EDITOR
+            startupDrop = FindFirstObjectByType<AarisOfflineDrop>();
             ConfigureAndroidQuality();
+            // Before the first terrain draw, bound the expensive far splat
+            // and shadow passes even on a 4 GB GPU with an unknown driver ID.
+            // This preview owns no texture, MSAA or resolution changes.
+            if (watchWorldFrames && androidPipeline != null && startupDrop != null &&
+                startupDrop.isActiveAndEnabled && startupDrop.Phase == AarisOfflineDrop.DropPhase.InPlane)
+            {
+                highView = true;
+                if (worldBudget == null)
+                {
+                    flightPreview = new AarisMobileWorldBudget(androidPipeline, terrains, preview: true);
+                    flightPreview.SetPressure(true);
+                }
+                else worldBudget.SetPressure(true);
+            }
 #endif
             yield return null; // Keep the opening terrain draw clear of optional audits.
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -428,7 +444,7 @@ namespace Aaris.MapReview
             // It never touches visual fidelity or authoritative gameplay.
             if (GetComponent<AarisAndroidThermalGovernor>() == null)
                 gameObject.AddComponent<AarisAndroidThermalGovernor>();
-            startupDrop = FindFirstObjectByType<AarisOfflineDrop>();
+            if (startupDrop == null) startupDrop = FindFirstObjectByType<AarisOfflineDrop>();
             AarisMobileShaderResidency.StartForMatch();
             if (scopedVegetationRangeAvailable)
                 scopedViewPlayer = FindFirstObjectByType<AarisThirdPersonPlayer>();
@@ -678,16 +694,28 @@ namespace Aaris.MapReview
             if (!watchWorldFrames || androidPipeline == null) return;
             if (Time.timeScale <= 0f) { worldPressure.ResetWindow(); return; }
             worldPressure.Observe(dt);
+            highView = startupDrop != null && startupDrop.isActiveAndEnabled && startupDrop.HighAltitudeView;
+            if (flightPreview != null && !highView && !worldPressure.Heavy)
+            {
+                flightPreview.Restore();
+                flightPreview = null;
+            }
             if (worldBudget == null)
             {
                 // A fast 4 GB GPU keeps its native settings. Use one admitted
                 // frame for a persistent change, never resize every few frames.
-                if (!worldPressure.Heavy || !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;
+                if (!worldPressure.Heavy || !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.General, due: true)) return;
+                flightPreview?.Restore();
+                flightPreview = null;
                 ApplyWorldBudget();
                 if (scopedVegetationRangeAvailable && startupDrop != null)
                     scopedViewPlayer = startupDrop.GetComponent<AarisThirdPersonPlayer>();
             }
-            worldBudget.SetPressure(worldPressure.Heavy);
+            worldBudget.SetPressure(highView || worldPressure.Heavy);
+            // The saved scene disables the separate continuous resolution
+            // tuner. This is the fixed profile's emergency step only.
+            worldBudget.SetResolutionPressure(worldPressure.Severe);
         }
 
         // No texture mip limits, render scale, tree counts or source assets change.
@@ -971,16 +999,18 @@ namespace Aaris.MapReview
 
         private void LateUpdate()
         {
-            if (!scopedVegetationRangeAvailable) return;
+            if (worldBudget == null || Time.timeScale <= 0f) return;
+            bool busy = worldPressure.Heavy;
+            bool changed = busy != appliedBusyView || highView != appliedHighView;
             float now = Time.unscaledTime;
             // Poll cheaply in normal view. During zoom, contract the range
             // on the frame the lens widens so the view never keeps a wide
             // field and the expanded tree radius together for several frames.
-            if (scopedVegetationTier == 0 && now < nextScopedViewCheck) return;
+            if (!changed && scopedVegetationTier == 0 && now < nextScopedViewCheck) return;
             nextScopedViewCheck = now + 0.16f;
             int desired = 0;
             Camera camera = scopedViewPlayer != null ? scopedViewPlayer.AimCamera : null;
-            if (camera != null && camera.isActiveAndEnabled && !camera.orthographic &&
+            if (scopedVegetationRangeAvailable && !highView && camera != null && camera.isActiveAndEnabled && !camera.orthographic &&
                 !AarisAndroidThermalGovernor.SuspendSpeculativePrefetch)
             {
                 float zoom = scopedViewPlayer.AimLookScale;
@@ -988,17 +1018,25 @@ namespace Aaris.MapReview
                     desired = ScopedVegetationTier(zoom, camera.fieldOfView, camera.aspect,
                         scopedVegetationTier);
             }
-            if (desired == scopedVegetationTier) return;
+            if (!changed && desired == scopedVegetationTier) return;
             // Growing the native view is optional work. Shrink immediately
             // when the scope closes, the frustum widens or the phone heats up.
+            // Finish a pressure transition before admitting a zoom expansion.
+            if (changed && desired > scopedVegetationTier) desired = scopedVegetationTier;
             if (desired > scopedVegetationTier &&
                 !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;
             scopedVegetationTier = desired;
+            appliedHighView = highView;
+            appliedBusyView = busy;
             for (int i = 0; i < mobileFoliageTiles.Length; i++)
             {
                 Terrain tile = mobileFoliageTiles[i];
                 if (tile == null) continue;
                 float trees = ScopedVegetationDistance(AarisMobileWorldBudget.WideTrees, originalTreeDistances[i], desired);
+                // Preserve the narrow view's visibility. Only trim the wide
+                // view, leaving collision data and baked trees untouched.
+                if (desired == 0 && (busy || highView))
+                    trees = Mathf.Min(trees, busy ? AarisMobileWorldBudget.BusyTrees : AarisMobileWorldBudget.HighTrees);
                 if (!Mathf.Approximately(trees, appliedTreeDistances[i]) &&
                     Mathf.Approximately(tile.treeDistance, appliedTreeDistances[i]))
                 {
@@ -1006,6 +1044,8 @@ namespace Aaris.MapReview
                     appliedTreeDistances[i] = trees;
                 }
                 float details = ScopedVegetationDistance(AarisMobileWorldBudget.WideDetails, originalDetailDistances[i], desired);
+                if (desired == 0 && (busy || highView))
+                    details = Mathf.Min(details, highView ? AarisMobileWorldBudget.HighDetails : AarisMobileWorldBudget.BusyDetails);
                 if (!Mathf.Approximately(details, appliedDetailDistances[i]) &&
                     Mathf.Approximately(tile.detailObjectDistance, appliedDetailDistances[i]))
                 {
@@ -1499,6 +1539,7 @@ namespace Aaris.MapReview
             // URP pipeline assets and QualitySettings survive scene reloads.
             // Restore only values still owned by this instance; avoid undoing
             // a deliberate change made by another quality controller.
+            flightPreview?.Restore();
             worldBudget?.Restore();
             if (priorWorldTarget > 30 && Application.targetFrameRate == 30)
                 Application.targetFrameRate = priorWorldTarget;
@@ -1645,6 +1686,8 @@ namespace Aaris.MapReview
             public bool terrainLitSupported;
             public int lowMemoryWindZonesDisabled, lowMemoryGrassTilesDisabled;
             public float lowMemoryShadowDistance;
+            public bool highAltitudeView, worldHeavy, worldSevere;
+            public float treeDrawMetres, detailDrawMetres;
             // Read-only URP snapshot: distinguish real GPU state on the phone
             // from serialized high/low assets. No render setting is changed.
             public int urpMsaaSamples = -1, urpShadowCascades = -1;
@@ -1760,7 +1803,15 @@ namespace Aaris.MapReview
             if (startupDrop != null) s.dropPhase = startupDrop.Phase.ToString();
             s.lowMemoryWindZonesDisabled = suppressedWindZones;
             s.lowMemoryGrassTilesDisabled = suppressedGrassTiles;
-            s.lowMemoryShadowDistance = worldBudget != null && androidPipeline != null ? androidPipeline.shadowDistance : appliedShadowDistance;
+            s.highAltitudeView = highView;
+            s.worldHeavy = worldPressure.Heavy;
+            s.worldSevere = worldPressure.Severe;
+            if (terrains != null && terrains.Length > 0 && terrains[0] != null)
+            {
+                s.treeDrawMetres = terrains[0].treeDistance;
+                s.detailDrawMetres = terrains[0].detailObjectDistance;
+            }
+            s.lowMemoryShadowDistance = (worldBudget != null || flightPreview != null) && androidPipeline != null ? androidPipeline.shadowDistance : appliedShadowDistance;
             s.effectiveTargetFps = EffectiveAndroidTargetFps(s.targetFps);
             s.cpuOnlyTimingSamples = cpuOnlyTimingSamples;
             s.latestCpuOnlyFrameMs = latestCpuOnlyFrameMs;

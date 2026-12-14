@@ -385,8 +385,10 @@ namespace Aaris.MapReview
                                 speculativeResidentCount == 0;
             float prefetchSlope = Mathf.Min(0.60f, viewSlope);
 #if UNITY_ANDROID && !UNITY_EDITOR
+            // On slow frames reserve the remaining speculative slot for
+            // travel. Camera pans alone must not queue a new district.
             considerView &= !AarisAndroidThermalGovernor.ModerateThermalPressure &&
-                            !deferSpeculative;
+                            !AarisMobileStreamingFrameGate.LimitViewPrefetch && !deferSpeculative;
 #endif
             // The original load condition ALWAYS required the *actual* player
             // to be inside exitMargin, even when prefetch projected farther.
@@ -449,7 +451,8 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             int speculativeLimit = AarisMobileStreamingFrameGate.IsConstrainedDevice()
                 ? maxSpeculativeResidentCells : int.MaxValue;
-            if (AarisAndroidThermalGovernor.ModerateThermalPressure)
+            if (AarisAndroidThermalGovernor.ModerateThermalPressure ||
+                AarisMobileStreamingFrameGate.LimitViewPrefetch)
                 speculativeLimit = Math.Min(speculativeLimit, 1);
             bool speculativeLoadBlocked = !loadIsUrgent &&
                 (deferSpeculative || speculativeResidentCount >= speculativeLimit);

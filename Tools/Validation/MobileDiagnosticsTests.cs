@@ -71,11 +71,18 @@ static class MobileDiagnosticsTests
         Require(!p.Heavy, "Resume must discard pre-pause history");
         for (int i = 0; i < 13; i++) p.Observe(1f / 9f);
         Require(p.Heavy, "Sustained 9-10 FPS must release the shadow pass");
+        Require(!p.Severe, "Do not resize with the first shadow change");
+        for (int i = 0; i < 24; i++) p.Observe(.1f);
+        Require(p.Severe && p.Heavy, "Sustained 10 FPS did not reduce pixel load");
         p.Observe(float.NaN);
+        Require(p.Severe, "Bad timing must not reset the active tier");
         for (int i = 0; i < 240; i++) p.Observe(1f / 30f);
+        Require(!p.Severe, "Restore clarity before extending the draw range");
         Require(p.Heavy, "Brief recovery should not cause quality oscillation");
         for (int i = 0; i < 100; i++) p.Observe(1f / 30f);
         Require(!p.Heavy, "Stable 30 FPS should restore nearby shadows");
+        for (int i = 0; i < 120; i++) p.Observe(.05f);
+        Require(p.Heavy && !p.Severe, "20 FPS must trim clutter without resizing the world");
         long start = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 100000; i++) p.Observe(i % 10 == 0 ? .05f : .033f);
         Require(GC.GetAllocatedBytesForCurrentThread() == start, "Pressure sampling allocated");

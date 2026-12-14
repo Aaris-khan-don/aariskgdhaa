@@ -22,6 +22,20 @@ namespace Aaris.MapReview
     {
         internal const int Capacity = 24;
         private readonly AarisTacticalSoundEvent[] entries = new AarisTacticalSoundEvent[Capacity];
+        // Independent, newest-first shortlist for the two direction labels.
+        // Nearby footsteps can fill every radar slot during a firefight.
+        private readonly AarisTacticalSoundEvent[] shots = new AarisTacticalSoundEvent[4];
+        internal int ShotSlots => shots.Length;
+        internal AarisTacticalSoundEvent ShotAt(int index) => shots[index];
+
+        private void RememberShot(AarisTacticalSoundEvent shot)
+        {
+            int index = 0;
+            while (index < shots.Length - 1 && shots[index].SourceId != shot.SourceId) index++;
+            for (; index > 0; index--) shots[index] = shots[index - 1];
+            shots[0] = shot;
+        }
+
         private int cursor, count;
         internal int Count => count;
 
@@ -40,6 +54,8 @@ namespace Aaris.MapReview
                 !Finite(position) || !Finite(listener) || !Finite(now) || now < 0f) return false;
             float range = AudibleRange(kind);
             if ((position - listener).sqrMagnitude > range * range) return false;
+            if (kind == AarisTacticalSoundKind.Gunfire && sourceId > 0)
+                RememberShot(Make(kind, position, sourceId, now, range));
             int free = -1, weakestSlot = cursor;
             float weakestScore = float.PositiveInfinity;
             for (int offset = 0; offset < Capacity; offset++)
@@ -120,7 +136,11 @@ namespace Aaris.MapReview
             distanceSquared / (item.Range * item.Range);
 
         internal void ResetForNewMatch()
-        { Array.Clear(entries, 0, entries.Length); cursor = count = 0; }
+        {
+            Array.Clear(entries, 0, entries.Length);
+            Array.Clear(shots, 0, shots.Length);
+            cursor = count = 0;
+        }
 
         internal static bool Finite(Vector3 p) => Finite(p.x) && Finite(p.y) && Finite(p.z);
         internal static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
