@@ -1961,12 +1961,13 @@ namespace Aaris.MapReview
             return true;
         }
 
-        // Audio uses slot + 1. Never turn a remembered gunshot into a query
-        // for the current location of an unobserved rival.
-        internal bool IsSeparateGunfireSource(int sourceId)
+        // Audio uses slot + 1. Only the HUD visibility test may promote a
+        // recent gunshot to a moving label. Never duplicate an engaged actor.
+        internal bool TryGetSeparateShooter(int sourceId, out AarisOfflineRival source)
         {
+            source = null;
             if (!CanEngage || sourceId < 1 || sourceId > rivals.Length) return false;
-            AarisOfflineRival source = rivals[sourceId - 1];
+            source = rivals[sourceId - 1];
             return source != null && source.IsAlive &&
                 ((source != attackerOne && source != attackerTwo) || !source.HasLivePlayerEncounter);
         }

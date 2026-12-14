@@ -112,12 +112,33 @@ struct SpeedTreeFragmentInput
 #endif
 };
 
-#if defined(ENABLE_WIND) && !defined(_WINDQUALITY_NONE)
+#if defined(ENABLE_WIND) && (!defined(_WINDQUALITY_NONE) || defined(EFFECT_BILLBOARD))
 #include "AarisGrassPhase.hlsl"
 
 // Terrain draws can omit SpeedTree's native wind buffer. Mesh heights are
 // in object space, so all LODs and both bark and leaves share the same scale.
 float _AarisInverseTreeHeight;
+// Silhouette only. A single low-frequency wave follows the same clock,
+// heading and anchored trunk as the close mesh. No STWind buffer is
+// available for the six static billboard variants.
+float2 AarisFarCrown(float y, float inverseHeight, float2 heading, float2 pivot,
+    float distanceSq, float strength)
+{
+    const float endCrownSq = 190.0 * 190.0;
+    UNITY_BRANCH if (distanceSq >= endCrownSq || inverseHeight <= 0.00001 || strength <= 0.0)
+        return 0.0;
+    float h = saturate((y * inverseHeight - 0.15) * (1.0 / 0.85));
+    float phase = _AarisLandscapeWindClock.x + AarisLandscapePhase(pivot) * 0.23;
+    float wave = AarisSmoothWindWave(phase - h * 0.16);
+    float side = 2.0 * wave - 1.0;
+    heading += float2(-heading.y, heading.x) * (0.18 * side);
+    float fade = AarisWindDistanceFade(distanceSq, 115.0 * 115.0, endCrownSq);
+    return heading * ((0.002 + 0.013 * wave + 0.006 * side) * strength * fade *
+        (h * h * h * (4.0 - 3.0 * h)) / inverseHeight);
+}
+#endif
+
+#if defined(ENABLE_WIND) && !defined(_WINDQUALITY_NONE)
 float AarisWindInverseHeight()
 {
     return _ST_WindGlobal.z > 0.00001 ? _ST_WindGlobal.z : _AarisInverseTreeHeight;
@@ -136,8 +157,10 @@ void AarisCoherentTreeSway(inout SpeedTreeVertexInput input, inout float3 positi
 
     float h2 = h * h;
     float localWave = AarisSmoothWindWave(phase - h * 0.16);
-    // More travel between fronts, with the same maximum bending at the crown.
+    // Let long, sparsely branched trunks spring slightly past neutral.
+    // Travel scales with height, so tall tips move farther than low branches.
     float sway = strength * (0.002 + 0.0135 * gust + 0.013 * localWave);
+    sway += strength * (0.006 * (2.0 * localWave - 1.0) * (1.0 - gust));
     float2 heading = windOS.xz;
     heading += float2(-heading.y, heading.x) * (0.18 * (2.0 * localWave - 1.0));
     float2 slope = heading * (sway * (12.0 / 0.85) * h2 * (1.0 - h));
@@ -304,6 +327,15 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
                         const float fullSwayDistanceSq = 85.0 * 85.0;
                         const float endSwayDistanceSq = 150.0 * 150.0;
                     #endif
+                    // The full gust/normal pass still ends at 85 m on mobile.
+                    // Cross-fade just the horizontal offset to a cheap crown.
+                    UNITY_BRANCH if (distanceSq > fullSwayDistanceSq && distanceSq < 190.0 * 190.0 &&
+                        _AarisLandscapeWindClock.w > 0.0)
+                    {
+                        float farWeight = 1.0 - AarisWindDistanceFade(distanceSq, fullSwayDistanceSq, endSwayDistanceSq);
+                        windyPosition.xz += AarisFarCrown(input.vertex.y, AarisWindInverseHeight(),
+                            rotatedWindVector.xz, treePos.xz, distanceSq, windStrength * farWeight);
+                    }
                     if (distanceSq < endSwayDistanceSq)
                     {
                         float gust = AarisLandscapeGust(treePos.xz, _Time.y);
@@ -367,6 +399,20 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
 
     #if defined(EFFECT_BILLBOARD)
         float3 treePos = float3(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[1].w, UNITY_MATRIX_M[2].w);
+        #if defined(ENABLE_WIND) && defined(_WINDQUALITY_NONE)
+            // Reuse the existing faces in every pass. The top-down cap
+            // follows the side faces, so the crown cannot open at a seam.
+            float3 offsetWS = treePos - GetCameraPositionWS();
+            float crownDistanceSq = dot(offsetWS, offsetWS);
+            UNITY_BRANCH if (_AarisLandscapeWindClock.w > 0.0 && crownDistanceSq < 190.0 * 190.0 &&
+                input.vertex.y * _AarisInverseTreeHeight > 0.15)
+            {
+                float2 direction = mul(_WindDir.xyz, (float3x3)UNITY_MATRIX_M).xz;
+                direction *= rsqrt(max(0.0000001, dot(direction, direction)));
+                input.vertex.xz += AarisFarCrown(input.vertex.y, _AarisInverseTreeHeight, direction,
+                    treePos.xz, crownDistanceSq, min(_AarisLandscapeWindClock.z, 1.35));
+            }
+        #endif
         // crossfade faces
         bool topDown = (input.texcoord.z > 0.5);
         float3 viewDir = UNITY_MATRIX_IT_MV[2].xyz;

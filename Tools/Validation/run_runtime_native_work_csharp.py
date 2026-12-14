@@ -51,7 +51,7 @@ def fixture_source():
                       'internal static bool SameWakeProjection(Matrix4x4 view, Matrix4x4 scheduled, float elapsed)',
                       'public bool TryGetBounty(out Vector3 position, out int number)',
                       'internal bool TryGetEngagedRival(int slot, out Vector3 position)',
-                      'internal bool IsSeparateGunfireSource(int sourceId)',
+                      'internal bool TryGetSeparateShooter(int sourceId, out AarisOfflineRival source)',
                       'private void AcquireBounty()', 'private void SelectNearestBounty()',
                       'private bool IsPlayerKill(GameObject killer)',
                       'internal void RemoveRival(AarisOfflineRival rival)',
@@ -92,7 +92,9 @@ def fixture_source():
     sink = 'internal static float IntegrateSink(ref float speed, float target, float rate, float dt)'
     motor.append(sink + '\n{' + braced(drop, sink) + '\n}')
     template = (ROOT / 'Tools/Validation/RuntimeNativeWorkTests.cs').read_text()
+    queue = (SRC / 'AarisTacticalSoundQueue.cs').read_text()
     for marker, text in {
+        '/* SOUND_QUEUE */': queue[queue.index('namespace Aaris.MapReview'):],
         '/* GRID_BODY */': braced(refresh, 'foreach (int i in entries)'),
         '/* OVERSIZED_BODY */': braced(refresh, 'foreach (int i in oversizedIndices)'),
         '/* PROBE_EXPRESSION */ false': expressions[0],

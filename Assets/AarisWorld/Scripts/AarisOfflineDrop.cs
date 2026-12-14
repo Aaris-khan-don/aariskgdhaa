@@ -78,6 +78,12 @@ namespace Aaris.MapReview
         public bool HasLanded => phase == DropPhase.Landed;
         public bool IsFreefall => phase == DropPhase.Freefall;
         internal bool IsRidingAircraft => controlsSuspended && phase == DropPhase.InPlane;
+        // Reuse telemetry. A lost support sample must not keep the cheap
+        // aerial view active during a low canopy approach.
+        internal bool HighAltitudeView => IsRidingAircraft ||
+            (controlsSuspended && !HasLanded &&
+                ((IsFreefall && Time.time - airborneSince < .2f) ||
+                 (sampledGroundClearance > 115f && !float.IsInfinity(sampledGroundClearance))));
         internal bool WaitingForAircraftVisual => IsRidingAircraft && !planeReady;
         // The aircraft crosses several districts before the landing site is
         // known. Keep their always-resident silhouettes. At 200 m the fastest

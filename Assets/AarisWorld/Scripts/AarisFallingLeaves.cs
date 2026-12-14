@@ -22,6 +22,7 @@ namespace Aaris.MapReview
         private const float FlightLookahead = 0.20f;
         private const int CombatReserve = 8;
         private const int MaxWindLeaves = 10;
+        private const int QuietFlightTarget = 4;
         private const int WorldMask = Physics.DefaultRaycastLayers & ~(1 << 8);
         private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
         private static readonly int LeafSlotId = Shader.PropertyToID("_LeafSlot");
@@ -426,8 +427,8 @@ namespace Aaris.MapReview
 
         private void ScheduleWeather(double now)
         {
-            naturalCheckAt = now + 0.5d;
-            calmAt = now + 1.5d;
+            naturalCheckAt = now + 0.35d;
+            calmAt = naturalCheckAt;
             bulletAfter = bulletScanAfter = now;
         }
 
@@ -439,7 +440,7 @@ namespace Aaris.MapReview
                 ref TreeHistory entry = ref histories[i];
                 if (entry.occupied && entry.treeId == treeId)
                 {
-                    entry.reserve = Mathf.Min(8f, entry.reserve + (float)(now - entry.refilledAt) * 0.14f);
+                    entry.reserve = Mathf.Min(8f, entry.reserve + (float)(now - entry.refilledAt) * 0.32f);
                     entry.refilledAt = entry.touchedAt = now;
                     return i;
                 }
@@ -458,8 +459,23 @@ namespace Aaris.MapReview
             AarisLandscapeWind wind = AarisLandscapeWind.Active;
             if (wind == null || !wind.IsBlowing || wind.Strength < .1f) return;
             int remaining = MaxWindLeaves;
+            int flying = 0;
+            Vector3 eye = view.transform.position;
             for (int i = 0; i < Capacity; i++)
-                if (slots[i].state != State.Free && slots[i].cause == Cause.Wind) remaining--;
+            {
+                ref Slot leaf = ref slots[i];
+                if (leaf.state == State.Free || leaf.cause != Cause.Wind) continue;
+                // Recycle leaves left behind by a moving camera. Resting
+                // cards still count towards the hard cap, not airborne density.
+                if (leaf.state != State.Reserved &&
+                    (leaf.position - eye).sqrMagnitude > VisibleDistance * VisibleDistance)
+                {
+                    Free(i, false);
+                    continue;
+                }
+                if (leaf.state != State.Resting) flying++;
+                remaining--;
+            }
             if (remaining <= 0) return;
             queryCount++;
             int found = WindCandidates();
@@ -490,25 +506,46 @@ namespace Aaris.MapReview
                 if (admitted == 0) continue;
                 history.gustArmed = false;
                 budget -= admitted;
-                calmAt = now + 2.5d;
-                history.naturalAfter = now + 4d + Next(ref seed) * 3d;
+                flying += admitted;
+                calmAt = now + 1.6d;
+                history.naturalAfter = now + 2.5d + Next(ref seed) * 1.5d;
             }
-            if (budget <= 0 || now < calmAt) return;
+            if (budget <= 0 || now < calmAt || flying >= QuietFlightTarget) return;
             uint calmSeed = Hash(++sequence, scan, 0x02e5be93u);
-            calmAt = now + 1.6d + Next(ref calmSeed) * 1.9d;
-            // Prefer the nearest few native anchors for isolated, quiet drops.
-            int nearCount = Mathf.Min(12, found);
-            int start = Mathf.Min(nearCount - 1, (int)(Next(ref calmSeed) * nearCount));
-            for (int n = 0; n < found; n++)
+            // Quiet wind releases a staggered pair into the view, then waits.
+            // Low branches reach eye level first while walking under a tree.
+            int wantedCalm = Mathf.Min(2, Mathf.Min(budget, QuietFlightTarget - flying));
+            int first = -1, second = -1;
+            float best = float.PositiveInfinity, runnerUp = float.PositiveInfinity;
+            for (int i = 0; i < found; i++)
             {
-                AarisLeafSourceIndex.Source source = candidates[(start + n) % found];
-                int h = History(source.treeId, now);
-                if (histories[h].naturalAfter > now || histories[h].reserve < 1f) continue;
-                if (!Reserve(in source, Cause.Wind, now + Next(ref calmSeed) * .5d,
-                    calmSeed, Vector3.zero, 0f, 0d, Vector3.zero, 0.25f, now)) continue;
-                histories[h].naturalAfter = now + 2d;
-                break;
+                ref AarisLeafSourceIndex.Source candidate = ref candidates[i];
+                Vector3 offset = candidate.position - eye;
+                float score = offset.x * offset.x + offset.z * offset.z +
+                    1.5f * offset.y * offset.y + Next(ref calmSeed) * 16f;
+                if (score >= runnerUp) continue;
+                int h = History(candidate.treeId, now);
+                if (histories[h].naturalAfter > now || histories[h].reserve < 1f ||
+                    AnchorBusy(candidate.id)) continue;
+                if (score < best)
+                {
+                    second = first; runnerUp = best;
+                    first = i; best = score;
+                }
+                else { second = i; runnerUp = score; }
             }
+            int added = 0;
+            for (int n = 0; n < wantedCalm; n++)
+            {
+                int choice = n == 0 ? first : second;
+                if (choice < 0) break;
+                ref AarisLeafSourceIndex.Source source = ref candidates[choice];
+                if (!Reserve(in source, Cause.Wind, now + n * .38d + Next(ref calmSeed) * .18d,
+                    calmSeed, Vector3.zero, 0f, 0d, Vector3.zero, 0.25f, now)) break;
+                added++;
+                histories[History(source.treeId, now)].naturalAfter = now + 1.6d;
+            }
+            calmAt = now + (added == 0 ? .6d : 1.2d + Next(ref calmSeed) * .9d);
         }
 
         private int PickAnchor(int count, int treeId, ref uint seed)

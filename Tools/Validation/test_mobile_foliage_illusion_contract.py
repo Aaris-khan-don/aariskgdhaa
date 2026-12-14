@@ -662,6 +662,7 @@ def check_mobile_leaf_wind():
     assert "(height01 - 0.15) * (1.0 / 0.85)" in sway and "h <= 0.0" in sway
     assert "h2 * h * (4.0 - 3.0 * h) / inverseHeight" in sway
     assert "0.002 + 0.0135 * gust + 0.013 * localWave" in sway
+    assert "0.006 * (2.0 * localWave - 1.0) * (1.0 - gust)" in sway
     assert "0.62 + 0.38 * gust" in source
     assert "clamp(abs(rippleAmplitude) * 5.0, 0.12, 0.18)" in wind
     assert "AarisSmoothWindWave(phase - h * 0.16)" in sway
@@ -686,6 +687,10 @@ def check_mobile_leaf_wind():
         if material.stem.endswith("Billboard"):
             assert "d353c971ad804ad385b5e3a933e53721" in text
             assert "_WINDQUALITY_NONE" in keywords
+            prefab, = material.parent.parent.glob("*.prefab")
+            height = float(re.search(r"(?m)^  m_Size: ([0-9.]+)$", prefab.read_text())[1])
+            inverse, = re.findall(r"(?m)^    - _AarisInverseTreeHeight: ([0-9.]+)$", text)
+            assert abs(height * float(inverse) - 1.0) < 1e-6, material
         else:
             assert "d353c971ad804ad385b5e3a933e53721" in text
             assert not re.search(r"_WINDQUALITY_(BETTER|BEST|PALM|NONE)\b", keywords)
@@ -800,13 +805,16 @@ def check_continuous_wind_math():
         assert all(a <= b for a, b in zip(tips, tips[1:]))
     assert tips[50] > .65
     cpu = (ROOT / "Assets/AarisWorld/Scripts/AarisLandscapeWind.cs").read_text()
-    assert "0.002f + 0.0135f * Sample(root) + 0.013f * wave" in cpu
+    assert "float gust = Sample(root);" in cpu
+    assert "0.002f + 0.0135f * gust + 0.013f * wave" in cpu
+    assert "0.006f * (2f * wave - 1f) * (1f - gust)" in cpu
     assert .18 * (0.23 + 0.77) <= .18000001
 
     def neutral_axis(height01, gust_gain, phase, strength):
         h = clamp01((height01 - .15) / .85)
         local_wave = wave(phase - h * .16)
-        sway = strength * (.002 + .0135 * gust_gain + .013 * local_wave)
+        sway = strength * (.002 + .0135 * gust_gain + .013 * local_wave +
+                           .006 * (2 * local_wave - 1) * (1 - gust_gain))
         side = .18 * (2.0 * local_wave - 1.0)
         bend = sway * h ** 3 * (4.0 - 3.0 * h)
         shortening = (1.0 + side * side) * (72.0 / .85) * sway * sway * h ** 5 * (
