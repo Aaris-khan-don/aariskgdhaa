@@ -1,0 +1,178 @@
+#if UNITY_ANDROID && !UNITY_EDITOR
+// Production heap, warp handling, turn deadlines and waypoint selection.
+// Cost and positions are explicit fixture inputs, independent of host speed.
+internal sealed class RivalPacingTests
+{
+    const int RivalCount = 100;
+    const float VirtualGroundClearance = .08f;
+    static int firstSlot, turns, probes;
+    static float turnMs;
+    static class Time { internal static int frameCount; internal static float smoothDeltaTime; }
+    static class AarisMobileStreamingFrameGate
+    {
+        internal static bool constrained;
+        internal static bool IsConstrainedDevice() => constrained;
+        internal static long Timestamp() => 0;
+        internal static float ElapsedMs(long start) => turns * turnMs;
+    }
+    static class Mathf
+    {
+        internal static int CeilToInt(float n) => (int)Math.Ceiling(n);
+        internal static float Clamp(float n, float a, float b) => Math.Max(a, Math.Min(n, b));
+        internal static float Floor(float n) => (float)Math.Floor(n);
+        internal static float Abs(float n) => Math.Abs(n);
+        internal static float Cos(float n) => (float)Math.Cos(n);
+        internal static float Sin(float n) => (float)Math.Sin(n);
+    }
+    struct Quaternion { internal static readonly Quaternion identity = default; }
+    struct Vector3
+    {
+        internal float x, y, z;
+        internal Vector3(float x, float y, float z) { this.x=x; this.y=y; this.z=z; }
+        internal static readonly Vector3 zero = default, up = new Vector3(0,1,0);
+        internal float sqrMagnitude => x*x+y*y+z*z;
+        public static Vector3 operator +(Vector3 a, Vector3 b) => new Vector3(a.x+b.x,a.y+b.y,a.z+b.z);
+        public static Vector3 operator -(Vector3 a, Vector3 b) => new Vector3(a.x-b.x,a.y-b.y,a.z-b.z);
+        public static Vector3 operator *(Vector3 a, float b) => new Vector3(a.x*b,a.y*b,a.z*b);
+    }
+
+    sealed class AarisOfflineRival
+    {
+        const float FarSimulationDistance = 90f, FarSimulationInterval = .35f;
+        internal int slot, count;
+        internal bool IsAlive = true;
+        internal float farSimulationPhase, nextFarSimulation, probeAt = float.PositiveInfinity;
+        internal float NextDormantWakeTime => Math.Min(probeAt, nextFarSimulation);
+        internal void ForceDormantProximityProbe() { probeAt = 0; }
+        /* BUDGET */
+        internal void TickDormantFromDirector(float now, Vector3 playerPosition)
+        {
+            if (turns + probes == 0) firstSlot = slot;
+            probeAt = float.PositiveInfinity;
+            if (!DormantSimulationDue(now)) { probes++; return; }
+            turns++;
+            count++;
+            /* NEXT_TURN */
+        }
+    }
+    readonly AarisOfflineRival[] rivals = new AarisOfflineRival[RivalCount];
+    readonly Vector3[] rivalSpatialPositions = new Vector3[RivalCount];
+    readonly bool[] rivalSpatialRegistered = new bool[RivalCount];
+    /* HEAP */
+    void TickDormantRivals(float now, Vector3 playerPosition) { /* SWEEP */ }
+
+    RivalPacingTests(bool wave)
+    {
+        nearbyColliders = this;
+        for (int i = 0; i < RivalCount; i++)
+        {
+            float phase = i * (.35f / RivalCount);
+            rivals[i] = new AarisOfflineRival {
+                slot = i, farSimulationPhase = phase, nextFarSimulation = wave ? 0f : phase
+            };
+            RegisterDormantRival(i, rivals[i], true);
+            rivalSpatialRegistered[i] = true;
+            rivalSpatialPositions[i] = new Vector3(200, 0, 0);
+        }
+    }
+    void Step(float now, int fps)
+    {
+        Time.smoothDeltaTime = 1f / fps;
+        Time.frameCount++;
+        turns = probes = 0;
+        TickDormantRivals(now, default);
+        Check(dormantRivalHeapCount == RivalCount, "lost or duplicated sleeper");
+    }
+    static void Check(bool pass, string why) { if (!pass) throw new Exception(why); }
+
+    static void Replay(int fps, int limit)
+    {
+        var r = new RivalPacingTests(false);
+        float now = 0;
+        int peak = 0;
+        for (int f = 1; f <= fps * 20; f++)
+        {
+            now += 1f / fps;
+            if (f == fps * 5) now += .1f;
+            r.Step(now, fps);
+            peak = Math.Max(peak, turns);
+            Check(turns <= limit, "catch-up spike at " + fps);
+        }
+        foreach (var bot in r.rivals)
+            Check(bot.count >= 57 && bot.count <= 58, "missed steady turn at " + fps);
+        Console.WriteLine("RIVAL_PACING hz=" + fps + " peak=" + peak + " actors=100");
+    }
+
+    readonly RivalPacingTests nearbyColliders;
+    readonly RivalPacingTests tacticalAirdrop = null;
+    bool AttractsRivals => false;
+    bool HasLoot => false;
+    Vector3 LandingPosition => default;
+    bool blocked;
+    int grounds;
+    bool TryVirtualGround(float x, float z, out float y) { grounds++; y = 0; return true; }
+    bool IsRivalSpaceClear(Vector3 p, int i, float radius) => true;
+    bool HasPotentialInactiveObstacle(Vector3 p, Vector3 h, Quaternion q, bool includeActive) =>
+        !includeActive || blocked;
+    static float HorizontalDistanceSquared(Vector3 a, Vector3 b) { /* DISTANCE */ }
+    /* PATROL_STATE */
+    /* PATROL */
+
+    void TestPatrol()
+    {
+        var home = new Vector3(100, .08f, 200);
+        for (int i = 0; i < 3; i++)
+        {
+            strategicUntil[i] = 45;
+            strategicKinds[i] = (byte)(i == 2 ? 3 : 2);
+            compoundPatrols[i] = new CompoundPatrol { anchor = home };
+            strategicWaypoints[i] = rivalSpatialPositions[i] = home;
+            Check(TryGetStrategicWaypoint(i, 1, out var start) &&
+                HorizontalDistanceSquared(start, home) == 0, "arrival pause");
+        }
+        Check(grounds == 0, "arrival queried terrain");
+        blocked = true;
+        TryGetStrategicWaypoint(0, 4, out var rejected);
+        Check(grounds == 1 && HorizontalDistanceSquared(home, rejected) == 0, "blocked goal");
+        TryGetStrategicWaypoint(1, 4, out _);
+        Check(grounds == 1, "two patrol probes in a frame");
+        Time.frameCount++;
+        blocked = false;
+        TryGetStrategicWaypoint(0, 4.1f, out _);
+        Check(grounds == 1, "busy retry");
+        TryGetStrategicWaypoint(1, 4.1f, out var leg);
+        Check(grounds == 2 && Math.Abs(HorizontalDistanceSquared(leg, home)-100) < .01f, "stationary patrol");
+        Time.frameCount++;
+        TryGetStrategicWaypoint(2, 8, out var supply);
+        Check(grounds == 2 && HorizontalDistanceSquared(supply, home) == 0, "redirected supply");
+        Check(!TryGetStrategicWaypoint(1, 45, out _), "extended order");
+    }
+
+    internal static void Run()
+    {
+        foreach (bool constrained in new[] { false, true })
+        {
+            AarisMobileStreamingFrameGate.constrained = constrained;
+            Replay(60, 7); Replay(30, 12); Replay(15, 22); Replay(10, 31);
+        }
+        var r = new RivalPacingTests(true);
+        turnMs = .6f;
+        r.Step(.01f, 30);
+        Check(turns == 2, "expensive turn burst");
+        r.Step(.16f, 30);
+        Check(turns == 8, "overdue service floor");
+        turnMs = 0;
+        r.rivalSpatialPositions[99] = Vector3.zero;
+        r.WakeDormantRivalsNearPlayer(Vector3.zero, .2f);
+        Check(r.dormantRivalWakeTimes[50] == 0, "warp delayed an overdue turn");
+        r.Step(.2f, 30);
+        Check(firstSlot == 99, "new close rival behind backlog");
+        r = new RivalPacingTests(false);
+        r.WakeDormantRivalsNearPlayer(Vector3.zero, .001f);
+        r.Step(.001f, 60);
+        Check(turns == 1 && probes == 31, "probes spent full turn allowance");
+        r.TestPatrol();
+        Console.WriteLine("RIVAL_PACING_PASS");
+    }
+}
+#endif

@@ -1420,6 +1420,7 @@ internal static class StreamingAdmissionTests
         Check(!AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress,
             "Fresh runtime reported an active shared native cleanup");
 #if UNITY_ANDROID && !UNITY_EDITOR
+        RivalPacingTests.Run();
         StickTiming();
         GroundStreamProgress();
         RosterProgress();

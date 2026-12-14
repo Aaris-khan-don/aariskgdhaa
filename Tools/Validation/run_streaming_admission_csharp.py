@@ -16,6 +16,35 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / 'Assets/AarisWorld/Scripts'
 
 
+def rival_pacing_fixture(director):
+    """Inject the actual heap, Android turn clock and patrol into the replay."""
+    pacing = (SRC / 'AarisOfflineBRDirector.MatchPacing.cs').read_text()
+    fixture = (ROOT / 'Tools/Validation/RivalPacingTests.cs').read_text()
+
+    def section(source, first, after):
+        start = source.index(first)
+        return source[start:source.index(after, start)]
+
+    parts = {
+        '/* HEAP */': section(director, 'private readonly bool[] dormantRivalSlots',
+                              'public void TickDormantRivals(float now)'),
+        '/* SWEEP */': braced(director, 'private void TickDormantRivals(float now,'),
+        '/* BUDGET */': section(director, 'internal static bool RequiresFrameMotion(',
+                                'internal void TickDormantFromDirector('),
+        '/* NEXT_TURN */': section(director, 'float nextTick = (Mathf.Floor((now - farSimulationPhase)',
+                                   '#else'),
+        '/* PATROL_STATE */': section(pacing, 'private readonly Vector3[] strategicWaypoints',
+                                      'private readonly int[] supplyResponders'),
+        '/* PATROL */': section(pacing, 'public bool TryGetStrategicWaypoint(',
+                                'internal bool TryTakeSupplyForRival('),
+        '/* DISTANCE */': braced(pacing, 'private static float HorizontalDistanceSquared('),
+    }
+    for marker, source in parts.items():
+        assert fixture.count(marker) == 1, marker
+        fixture = fixture.replace(marker, source)
+    return fixture
+
+
 def fixture_source():
     runtime = (SRC / 'AarisMobileRuntime.cs').read_text()
     fixture = (ROOT / 'Tools/Validation/StreamingAdmissionTests.cs').read_text()
@@ -63,7 +92,7 @@ def fixture_source():
     }.items():
         assert fixture.count(marker) == 1, marker
         fixture = fixture.replace(marker, content)
-    return fixture.replace('/* GPU_POLICY */', production)
+    return fixture.replace('/* GPU_POLICY */', production) + '\n' + rival_pacing_fixture(director)
 
 
 def main():
