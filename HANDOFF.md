@@ -1,3 +1,13 @@
+## 14 December 2026 | First drop, red bearings, trees | #231 merged
+
+[PR #231](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/231) merged head 70279af50b2d8a6e03839d03c8da45a174014620 at main 41c84653f2e2f1d511d9b7715a14a7e39e0ba1a2. The clean selected checkout advanced by fast-forward from 3d1562e5eba79a24b3d177aa96660c10a4f062f5. Local HEAD, origin/main and GitHub main matched. Final tree f56ebc29c0a51d3cb17ec66c388e9b87a508c1c4 matched the candidate. All 2,020 LFS hashes verified, hooks unchanged. The temporary 7.6 GB test project and the blank video trial were removed.
+
+Monitored Android devices use a lighter flight view and defer district detail above 200 m even on early canopy opening. Sustained frame misses reduce wide vegetation range and limit speculative loading. Persistent severe misses can lower the 3D scale from 0.80 to 0.65 with separate recovery. HUD size stays unchanged. Recent bot shots have an independent queue, with two red direction cues and last-heard fallback. Nearby leaves release in staggered pairs from existing anchors. Tree tops sway into the billboard range and fade by 190 m.
+
+All 13 applicable PR checks and 16 main workflows passed. Native Unity compiled 192 tree shader variants with no errors or warnings. Nine visibility checks passed. Headless and rendered Play Mode reached landing on the actual map with player control restored, four terrains and zero gameplay errors. All five stage images from the second capture were nonblank and visually inspected. The original video attempt timed out with blank samples. A fixed-air-view Editor A/B/A measured 108 → 90 → 102 draws and around 452k → 286k → 451k triangles. The saved ground pose stayed at 374 draws. The extra Play Mode comparison produced useful images but zero profiler counters, which were excluded. See PR notes for software renderer warnings and capture limitations.
+
+Physical 4 GB Android profiling of first drop, sustained frame rate, thermal behaviour, render sharpness and canopy visibility remains outstanding. No APK requested or built.
+
 ## 14 December 2026 | First drop, red bearings, trees | PR #231
 
 [PR #231](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/231) at 70279af50b2d8a6e03839d03c8da45a174014620 is based on 3d1562e5eba79a24b3d177aa96660c10a4f062f5. The owner requested a main merge after improving a reported 9–10 FPS on 4 GB Android, especially the first jump, plus visible bot directions, leaves and distant crown motion.
