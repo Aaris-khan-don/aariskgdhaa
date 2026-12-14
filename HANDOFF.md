@@ -1,3 +1,11 @@
+## 14 December 2026 | 0.3.4 install compatibility | #228 merged
+
+The owner reported an invalid-package message on a physical Android device for apk-test-49229971675-1 and explicitly requested another Codespace build. The public download matched the previous published SHA-256 and all ZIP CRCs. Its v2 signature is valid. No device package-manager code or model was available, so the exact handset cause is unknown.
+
+[PR #228](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/228) merged as 06d05d0b7cadc530e5eda98aa089bbcece3a9c19 from 3444be4. The verified checkout was fast-forwarded. The eight changes match Git, all 2,020 LFS files match, and the original hook files are unchanged. Same test identity, higher version code, internal standalone APK, direct native loading and three signature schemes. An isolated Gradle trial passed apksigner, 16 KB zipalign and the layout check for 12 libraries. Local validation passed 1,409 tests and 22 signing tests. The Editor scripts compiled using Unity's Android response file. All applicable PR checks passed.
+
+[Build 49243241751](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/49243241751) from [issue #229](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/229) started the full Unity Android build on the selected Codespace at the merged revision. Packaging, emulator checks, upgrade and public download verification are pending. Do not publish a trial file or assume device acceptance.
+
 ## 14 December 2026 | PR #226 merged and Android test build started
 
 [PR #226](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/226) merged as 43c3146b5f0fdf75c746efe27bdee58a8380b509. Its tree matches the tested 24a18d5 head. The same Codespace checkout fast-forwarded cleanly. The 36 changed files matched Git, all 2,020 LFS objects matched their content IDs and the 17 original hook files matched. All 16 applicable GitHub checks and 1,406 local tests passed.
