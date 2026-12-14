@@ -3148,7 +3148,7 @@ namespace Aaris.MapReview
             bool retreat, bool seekingCover)
         {
             if (carriedGun == null || carriedMagazine <= 0 || !sight ||
-                retreat || seekingCover || distance > FireRange)
+                retreat || seekingCover || now < breakawayUntil || distance > FireRange)
             {
                 aimHoldUntil = 0f;
                 rivalCrouchUntil = 0f;
@@ -4975,15 +4975,17 @@ namespace Aaris.MapReview
                 (coverDestination - selfPosition).sqrMagnitude > 0.36f;
             bool healing = UpdateSurvivalHealing(now, selfPosition,
                 searching, hasTarget && canSee, seekingCover);
+            // Cover and healing have priority. Resolve this committed turn
+            // before choosing the usual strafe, backstep or firing hold.
+            bool breakingContact = TryBreakContact(now, toward, distance,
+                canSee && target == playerTarget, healing || holdingCover ||
+                (canSee && target != playerTarget) || groundWindowVaultActive);
             Vector3 coverHeading = coverDestination - selfPosition;
             coverHeading.y = 0f;
             Vector3 travelDirection = seekingCover ? coverHeading.normalized : toward;
             // Unarmed rivals close to contact range; no imaginary SMG shots.
             ObserveOpponent(hasTarget && canSee ? target : null, now);
-            bool breakingContact = TryBreakContact(now, toward, distance,
-                canSee && target == playerTarget, healing || holdingCover ||
-                (canSee && target != playerTarget) || groundWindowVaultActive);
-            bool aimingHold = HoldToAim(now, distance, canSee, searching || breakingContact, seekingCover);
+            bool aimingHold = HoldToAim(now, distance, canSee, searching, seekingCover);
             // Repeated hit reactions and time spent roaming can accumulate
             // well over 90 degrees of turn. Keep a brief dodge, then turn
             // back toward the intended approach or retreat direction.
