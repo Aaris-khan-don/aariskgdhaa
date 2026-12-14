@@ -129,7 +129,7 @@ namespace Aaris.MapReview
                 AarisWeaponSpec spec = specs[index];
                 if (spec == null || rivalWeaponLayouts.ContainsKey(spec.id)) continue;
 #if UNITY_ANDROID && !UNITY_EDITOR
-                while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+                while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, due: true)) yield return null;
 #endif
                 GameObject prefab = AarisWeaponCatalog.ModelFor(spec);
                 if (prefab == null) continue;
@@ -202,7 +202,7 @@ namespace Aaris.MapReview
         {
             ResolveRivalAssets(out _, out _, out _, out _);
 #if UNITY_ANDROID && !UNITY_EDITOR
-            while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+            while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, due: true)) yield return null;
 #endif
             // The player and rivals share the same native 100STYLE clips.
             // Only admit additional gaits once their offsets have been measured.
@@ -224,7 +224,7 @@ namespace Aaris.MapReview
         {
             if (rivalBodyFitReady) yield break;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+            while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, due: true)) yield return null;
 #endif
             ResolveRivalAssets(out GameObject prefab, out Avatar avatar, out AnimationClip idle, out _);
             if (prefab == null || avatar == null || !avatar.isHuman || idle == null) yield break;
@@ -254,7 +254,7 @@ namespace Aaris.MapReview
                 // Do not stack full-body mesh baking on the instantiate frame.
                 yield return null;
 #if UNITY_ANDROID && !UNITY_EDITOR
-                while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+                while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, due: true)) yield return null;
 #endif
                 warmup = PlayableGraph.Create("Aaris loading rival body calibration");
                 warmup.SetTimeUpdateMode(DirectorUpdateMode.Manual);
@@ -340,7 +340,7 @@ namespace Aaris.MapReview
                                     {
 #if UNITY_ANDROID && !UNITY_EDITOR
                                         if ((sample & 3) == 0)
-                                            while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+                                            while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, due: true)) yield return null;
 #endif
                                         float phase = sample / (float)samples;
                                         pose.SetTime(length * phase);
@@ -416,7 +416,7 @@ namespace Aaris.MapReview
                     // pose once, before this rig joins the passive pool.
                     yield return null;
 #if UNITY_ANDROID && !UNITY_EDITOR
-                    while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+                    while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, due: true)) yield return null;
 #endif
                     FitRivalHeadgear(animator, renderers);
                 }

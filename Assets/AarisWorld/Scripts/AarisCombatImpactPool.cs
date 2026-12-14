@@ -264,13 +264,13 @@ namespace Aaris.MapReview
             }
             else
             {
-                int count = slots.Length - LocalSlots;
-                for (int offset = 0; offset < count; offset++)
+                int worldCount = slots.Length - LocalSlots;
+                for (int offset = 0; offset < worldCount; offset++)
                 {
-                    int candidate = LocalSlots + (nextWorldSlot + offset) % count;
+                    int candidate = LocalSlots + (nextWorldSlot + offset) % worldCount;
                     if (slots[candidate].until > now) continue;
                     index = candidate;
-                    nextWorldSlot = (candidate - LocalSlots + 1) % count;
+                    nextWorldSlot = (candidate - LocalSlots + 1) % worldCount;
                     break;
                 }
                 if (index < 0) { DroppedWorldImpacts++; return; }

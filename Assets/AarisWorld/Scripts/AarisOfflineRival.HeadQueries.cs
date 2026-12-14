@@ -30,33 +30,47 @@ namespace Aaris.MapReview
         private IEnumerator PrewarmRivalHeadQueries()
         {
             if (rivalHeadQueriesReady) yield break;
-            for (int slot = 0; slot < RivalCount; slot++)
+            // On a small phone only the opening patrol must be ready before
+            // the clock starts. The rest are prepared ahead of their own
+            // roster slot, never on first aim, contact or animation wake.
+            int count = AarisMobileStreamingFrameGate.IsConstrainedDevice()
+                ? OpeningEncounterRivals : RivalCount;
+            for (int slot = 0; slot < count; slot++)
             {
-#if UNITY_ANDROID && !UNITY_EDITOR
-                while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
-#endif
-                if (rivalHeadQueries[slot] == null)
-                {
-                    var node = new GameObject("Prewarmed rival anatomical head query");
-                    node.SetActive(false);
-                    node.transform.SetParent(transform, false);
-                    var body = node.AddComponent<Rigidbody>();
-                    body.isKinematic = true; body.useGravity = false;
-                    body.interpolation = RigidbodyInterpolation.None;
-                    var shape = node.AddComponent<SphereCollider>();
-                    shape.enabled = false; shape.isTrigger = false;
-                    shape.radius = rivalHeadAnatomyReady ? rivalHeadQueryRadius : .10f;
-                    shape.excludeLayers = -1; shape.layerOverridePriority = 1;
-                    // Keep the tiny kinematic actor resident. Only its query
-                    // shape is admitted later; no new hierarchy or component
-                    // is created when this roster slot approaches the camera.
-                    node.SetActive(true);
-                    rivalHeadQueries[slot] = new RivalHeadQuery { body = body, shape = shape };
-                }
-                // One native pair per loading frame, before match admission.
+                while (!PrepareRivalQuery(slot)) yield return null;
                 yield return null;
             }
             rivalHeadQueriesReady = true;
+        }
+
+        private bool PrepareRivalQuery(int slot)
+        {
+            if (rivalHeadQueries[slot] != null) return true;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.RivalReceiver, due: true)) return false;
+            long startedAt = AarisMobileStreamingFrameGate.Timestamp();
+#endif
+            var node = new GameObject("Prewarmed rival anatomical head query");
+            node.SetActive(false);
+            node.transform.SetParent(transform, false);
+            var body = node.AddComponent<Rigidbody>();
+            body.isKinematic = true; body.useGravity = false;
+            body.interpolation = RigidbodyInterpolation.None;
+            var shape = node.AddComponent<SphereCollider>();
+            shape.enabled = false; shape.isTrigger = false;
+            shape.radius = rivalHeadAnatomyReady ? rivalHeadQueryRadius : .10f;
+            shape.excludeLayers = -1; shape.layerOverridePriority = 1;
+            // Keep the tiny kinematic actor resident. Only its query
+            // shape is admitted later; no new hierarchy or component
+            // is created when this roster slot approaches the camera.
+            node.SetActive(true);
+            rivalHeadQueries[slot] = new RivalHeadQuery { body = body, shape = shape };
+#if UNITY_ANDROID && !UNITY_EDITOR
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.RivalReceiver, startedAt);
+#endif
+            return true;
         }
 
         internal bool TryRivalHeadQuery(int slot, out RivalHeadQuery query)

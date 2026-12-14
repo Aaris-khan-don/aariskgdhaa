@@ -26,7 +26,7 @@ namespace Aaris.MapReview
             yield return request;
             rivalHelmetMaterial = request.asset as Material;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
+            while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, due: true)) yield return null;
 #endif
             // The existing loot mesh and material are shared. No prefab,
             // renderer, material clone or GPU upload is created on equip/hit.

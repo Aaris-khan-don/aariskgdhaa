@@ -173,7 +173,10 @@ class SharedStreamingAdmission(unittest.TestCase):
         self.assertIn("!populatedSlots[attemptedSlots] &&", policy)
         self.assertIn(
             "!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(", policy)
-        self.assertIn("Work.RivalProxy, due: activeRivals < OpeningEncounterRivals", policy)
+        self.assertIn("Work.RivalProxy, due: true", policy)
+        self.assertIn("rivalHeadQueries[attemptedSlots] == null", policy)
+        self.assertLess(policy.index("PrepareRivalQuery(attemptedSlots);"), policy.index("return false;"))
+        self.assertLess(policy.index("return false;"), policy.index("TryClaimMeasuredWork("))
         self.assertLess(policy.index("TryClaimMeasuredWork("),
                         policy.index("nextSpawn = Time.time + 0.12f;"))
         self.assertIn("return false;", policy)

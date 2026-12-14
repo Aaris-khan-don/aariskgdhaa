@@ -67,9 +67,9 @@ class OptionalAssetAdmission(unittest.TestCase):
             "bikePrewarm = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(ModelResource);",
             BIKES)
         self.assertIn("if (bikePrewarm == null) return;", BIKES)
-        self.assertIn("RivalVisualResourcePaths[i])) == null)", RIVALS)
-        self.assertIn("TryStartOptionalLoadAsync<AnimationClip>(idlePath)", RIVALS)
-        self.assertIn("TryStartOptionalLoadAsync<AnimationClip>(runPath)", RIVALS)
+        self.assertIn("RivalVisualResourcePaths[i], AarisMobileStreamingFrameGate.Work.RivalRig, due: true)) == null)", RIVALS)
+        self.assertIn("TryStartOptionalLoadAsync<AnimationClip>(idlePath, AarisMobileStreamingFrameGate.Work.RivalRig, due: true)", RIVALS)
+        self.assertIn("TryStartOptionalLoadAsync<AnimationClip>(runPath, AarisMobileStreamingFrameGate.Work.RivalRig, due: true)", RIVALS)
         self.assertIn("yield return request;", RIVALS)
 
     def test_vehicle_setup_is_budgeted_after_fallback_prewarm(self):
@@ -85,8 +85,8 @@ class OptionalAssetAdmission(unittest.TestCase):
         prewarm = RIVALS.split("private IEnumerator PrewarmRivalVisuals()", 1)[1].split(
             "private static bool IsUsableRivalClip(", 1)[0]
         self.assertLess(prewarm.index("GameObject candidate = request.asset as GameObject;"),
-                        prewarm.index("while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())"))
-        self.assertLess(prewarm.index("while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())"),
+                        prewarm.index("while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, due: true))"))
+        self.assertLess(prewarm.index("while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, due: true))"),
                         prewarm.index("if (HasRenderableRivalPrefab(candidate))"))
         self.assertIn("if (candidate != null)", prewarm)
 
