@@ -62,13 +62,20 @@ namespace Aaris.MapReview
                 // on both thumbs. Holding or dragging the stick must leave
                 // subsequent frames available for nearby tile preparation.
                 bool left = touch.position.x < lookSide;
-                if (touch.phase == TouchPhase.Began || (left &&
-                    (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)))
+                if (touch.phase == TouchPhase.Began || touch.phase == TouchPhase.Ended ||
+                    touch.phase == TouchPhase.Canceled)
                     AarisMobileStreamingFrameGate.ProtectInteraction(
                         AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
-                if (!left && touch.phase == TouchPhase.Moved && touch.deltaPosition.sqrMagnitude >= threshold)
-                    AarisMobileStreamingFrameGate.ProtectInteraction(
-                        AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
+                if (!left && touch.phase == TouchPhase.Moved)
+                {
+                    float motion = touch.deltaPosition.sqrMagnitude;
+                    if (motion >= threshold)
+                        AarisMobileStreamingFrameGate.ProtectInteraction(
+                            AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
+                    else if (motion >= 4f)
+                        AarisMobileStreamingFrameGate.MarkActivity(
+                            AarisMobileStreamingFrameGate.FrameActivity.Turn);
+                }
             }
         }
     }

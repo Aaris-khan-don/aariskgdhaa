@@ -76,6 +76,8 @@ def fixture_source():
     assert 'distance = UpwardOrbitDistance(distance, sightLine.y);' in player
     assert 'Vector3 wanted = shoulder - sightLine * distance;' in player
     for signature in (
+        'internal static Vector2 StickIntent(Vector2 raw)',
+        'internal static bool TryFinishLook(Touch sample, Vector2 previous, out Vector2 delta)',
         'internal static float UpwardOrbitDistance(float distance, float forwardY)',
         'private Vector3 IntegratePlanarStep(Vector3 desiredVelocity, bool airborneIntent, float dt)',
         'private Vector3 AdvanceVelocity(Vector3 target, float response, float dt)',

@@ -144,6 +144,76 @@ internal static class StreamingAdmissionTests
 #if UNITY_ANDROID && !UNITY_EDITOR
     private static void ReadGesture() { /* READ_GESTURE */ }
 
+    private static void IntermittentPacing()
+    {
+        foreach (int fps in new[] { 30, 45, 60, 90, 120 })
+        foreach (int period in new[] { 4, 6, 10, 12 })
+        {
+            Configure(4096, "Adreno 610", fps, fps);
+            int last = -1, admitted = 0;
+            for (int f = 1; f <= 240; f++)
+            {
+                bool late = f % period == 0;
+                Frame(f, (late ? 1.7f : 1f) / fps);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                // Multiple streamers cannot advance the observation window.
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) continue;
+                Check(!late, "A periodic miss admitted another model");
+                if (f > 2 * period)
+                    Check(f - last >= 2, "Models stacked on adjacent recovery frames");
+                last = f;
+                admitted++;
+            }
+            Check(admitted >= 60, "Intermittent pressure stranded the queue");
+            for (int f = 241; f <= 266; f++)
+            {
+                Frame(f, 1f / fps);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                bool accepted = AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild();
+                if (f >= 265) Check(accepted, "Healthy cadence stayed throttled");
+            }
+        }
+
+        Configure();
+        Input.touches = new[] { new Touch { phase = TouchPhase.Moved,
+            position = new Vector2 { x = 980 }, deltaPosition = new Vector2 { sqrMagnitude = 36 } } };
+        int pans = 0;
+        for (int f = 10; f < 70; f++)
+        {
+            Frame(f);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            ReadGesture();
+            Check(!AarisMobileStreamingFrameGate.IsInteractionFrame, "Slow pan blocked due work");
+            if (AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) pans++;
+            else Check(AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(),
+                "Near scene blocked by pan spacing");
+        }
+        Check(pans == 1, "Admitted optional models directly after a required load during pan");
+        Configure();
+        pans = 0;
+        for (int f = 10; f < 70; f++)
+        {
+            Frame(f);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            ReadGesture();
+            if (AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) pans++;
+        }
+        Check(pans == 30, "A continuous slow pan should leave every other frame available");
+        foreach (TouchPhase phase in new[] { TouchPhase.Ended, TouchPhase.Canceled })
+        {
+            Frame(Time.frameCount + 1);
+            Input.touches = new[] { new Touch { phase = phase, position = new Vector2 { x = 980 } } };
+            ReadGesture();
+            Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Right lift lost its frame");
+        }
+        Input.touches = new Touch[0];
+        Frame(Time.frameCount + 1);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        ReadGesture();
+        Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Right lift left a stale fence");
+    }
+
     private static void StickTiming()
     {
         Configure();
@@ -1189,6 +1259,7 @@ internal static class StreamingAdmissionTests
             "Fresh runtime reported an active shared native cleanup");
 #if UNITY_ANDROID && !UNITY_EDITOR
         StickTiming();
+        IntermittentPacing();
         ReceiverRetirementAdmission();
         Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
