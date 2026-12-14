@@ -1,3 +1,19 @@
+## PR #220 mobile frame pacing and Gloo Wall · 14 December 2026
+
+[PR #220](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/220) merged into `main` at 62482a05de41f6308d1e03e7d8b8549d26ce451e. The merge and tested head c5f96cb2feafcb81270ef34e6e3d23f480b78e90 share tree a1216cb8bd1d20773a8b3dae10eb560eae07d9c1. The selected checkout and origin/main are clean and synchronized. Compared with ce4e7a160211b913ce0e5df38a3910176bb21631, 7,639 file hashes are unchanged and the 14 updated files match the reviewed copy. All 17 existing hooks match.
+
+On constrained Android devices, the scheduler now protects held-fire deadlines before optional loads start and spaces speculative work under recurring frame pressure. Bots defer expensive cover searches. The camera, hand pose and reticle retain fresh feedback after a slow frame. The Gloo Wall follows one-finger drag, stays centered near the player and starts at 90% visual height with full collision. Deployment still checks for a newly blocked placement.
+
+All 13 applicable GitHub check runs passed. Two conditional jobs were skipped. The test copy passed 1,405 Python tests and the focused source checks. The C# admission suite passed 5,167 Android checks and 502 checks each for Editor and desktop. A controlled simulation across 9,000 frames with five frame rate targets found 1,253 optional model admissions on 2,360 scheduled shot frames before the change and zero afterward. Between those frames, the optional admission count changed from 2,476 to 2,157. These numbers measure scheduler decisions only.
+
+Unity 6000.3.26f1 compiled 19 Android player assemblies. Combat feel, rival tactics, input, buffer, visual effects, CPU timing and hitch capture tests passed. Inspected the first placement, settled wall and preview in a separate Editor render. Two earlier minimal imports failed while compressing a package thumbnail. A fresh Android import and the full project import completed successfully.
+
+Both full-scene Linux headless Editor runs spawned 100 active rivals and passed. The 9-second combat window accepted 31 of 31 shot attempts. In the 25-second window, 69 of 69 attempts were accepted, with 50 registered hits. The 1,501 combat frames had a 16.77 ms P99 and a 17.13 ms maximum. No combat frame exceeded 20 ms. Six prewarm, spawn and setup frames did exceed that threshold, reaching 36.50 ms. A separate QA fixture frame after combat took 52.82 ms. The Editor reported SearchDatabase indexing exceptions outside gameplay. No gameplay errors were reported. These measurements exclude device graphics and cannot predict Android frame times.
+
+Remaining work is to measure real frame times and touch feel on the target Android phone. No APK was built or deployed.
+
+---
+
 ## PR #217 merged and verified on 13 December 2026
 
 [PR #217](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/217) merged into `main` at ce4e7a160211b913ce0e5df38a3910176bb21631. The merge and tested head d449988ad26b78c6abad18b11be560c303984a80 share tree 265de86581f680e966c1f8b53f820e0064d30081. The selected checkout and origin/main match the merge and are clean. The parallel branch remains at 66a60d7a083d955e76e630e09a9b8888bf41b0ab. Of 7,653 tracked files, 7,650 match its baseline. The three intentional differences cover the upward camera orbit, its regression test and the test runner. Verified all 15 PR files, 272 production C# files, 2,020 hydrated LFS objects and 17 existing hooks.
