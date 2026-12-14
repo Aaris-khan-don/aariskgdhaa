@@ -507,8 +507,16 @@ def audit():
     # Adaptive URP is temporary: its globally shared render scale and mipmap
     # residency must not become the starting quality after death/scene reload.
     assert "lastAppliedRenderScale = originalRenderScale;" in quality_setup
-    assert "lastAppliedRenderScale = reduced;" in governor
-    assert "lastAppliedRenderScale = recovered;" in governor
+    # Both tuning directions must record only successful writes. A flight
+    # cap or a different quality owner must leave the restore target intact.
+    tune, scale_writer = governor.split("private void ApplyAdaptiveScale(float scale)", 1)
+    assert "if (reduced < current - 0.001f) ApplyAdaptiveScale(reduced);" in tune
+    assert "if (recovered > current + 0.001f) ApplyAdaptiveScale(recovered);" in tune
+    assert "if (!Mathf.Approximately(androidPipeline.renderScale, lastAppliedRenderScale))" in tune
+    assert "lastAppliedRenderScale =" not in tune
+    assert "if (temporaryWorldBudget == null) androidPipeline.renderScale = scale;" in scale_writer
+    assert scale_writer.index("else if (!temporaryWorldBudget.TrySetAdaptiveScale(scale)) return;") < \
+        scale_writer.index("lastAppliedRenderScale = scale;")
     assert "originalMipBudgetMB = QualitySettings.streamingMipmapsMemoryBudget;" in quality_setup
     assert "appliedMipBudgetMB = Mathf.Min(originalMipBudgetMB, mipBudgetMB);" in quality_setup
     assert "if (appliedMipBudgetMB < originalMipBudgetMB)" in quality_setup
@@ -580,6 +588,12 @@ def audit():
     assert "zone.windMain = 0f;" in quality_setup
     assert "data.wavingGrassStrength = 0f;" in quality_setup
     world = (SRC / "AarisMobileWorldBudget.cs").read_text(encoding="utf-8")
+    adaptive = world[world.index("internal bool TrySetAdaptiveScale("):
+                     world.index("internal void SetResolutionPressure(")]
+    assert "appliedScale != baseScale" in adaptive
+    assert adaptive.index("!Mathf.Approximately(pipeline.renderScale, appliedScale)) return false;") < \
+        adaptive.index("pipeline.renderScale = appliedScale = baseScale = scale;") < adaptive.index("return true;")
+    assert "if (worldPressure.PeriodicStalls) AarisMobileStreamingFrameGate.MarkPeriodicStalls();" in quality_setup
     assert "Mathf.Min(originalDetailDistances[i], AarisMobileWorldBudget.WideDetails)" in quality_setup
     assert "internal const float WideDetails = 48f;" in world
     assert "internal const float WideTrees = 360f;" in world
