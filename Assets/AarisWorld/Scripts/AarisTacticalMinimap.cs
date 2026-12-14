@@ -19,6 +19,7 @@ namespace Aaris.MapReview
         private static Texture2D savedIslandRelief;
         private static Rect savedIslandBounds;
         private Texture2D terrainMap;
+        private bool usesBakedRelief;
         private Vector2 origin, extent, viewCenter;
         private Vector2 viewRight = Vector2.right * ViewMetres;
         private Vector2 viewUp = Vector2.up * ViewMetres;
@@ -83,6 +84,17 @@ namespace Aaris.MapReview
             origin = min - Vector2.one * ViewMetres;
             extent = max - min + Vector2.one * (ViewMetres * 2f);
             bool useSavedIslandRelief = gameObject.scene.path == AarisMatchLoading.WorldScenePath;
+            if (useSavedIslandRelief && WorldBounds == Rect.MinMaxRect(-1000f, -1000f, 1000f, 1000f))
+            {
+                var request = Resources.LoadAsync<Texture2D>("AarisIslandMinimap");
+                yield return request;
+                if (request.asset is Texture2D relief && relief.width == TextureSide && relief.height == TextureSide)
+                {
+                    usesBakedRelief = true;
+                    UseTerrain(relief);
+                    yield break;
+                }
+            }
             if (useSavedIslandRelief && savedIslandRelief != null && savedIslandBounds == WorldBounds)
             {
                 UseTerrain(savedIslandRelief);
@@ -268,7 +280,7 @@ namespace Aaris.MapReview
 
         protected override void OnDestroy()
         {
-            if (terrainMap != null && terrainMap != savedIslandRelief) Destroy(terrainMap);
+            if (!usesBakedRelief && terrainMap != null && terrainMap != savedIslandRelief) Destroy(terrainMap);
             base.OnDestroy();
         }
     }

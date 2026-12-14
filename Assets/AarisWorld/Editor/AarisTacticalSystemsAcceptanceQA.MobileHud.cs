@@ -34,10 +34,12 @@ namespace Aaris.MapReview.Editor
         {
             if (compactHudStep == 2) { Finish(true, ""); return; }
             if (Time.time - phaseStarted < .55f || !AarisTacticalAwareness.IsVisible) return;
-            Require(Time.time - phaseStarted < 12f, "COMPACT_HUD_FIXTURE_TIMEOUT");
             var mini = (RectTransform)Read(awareness, "radarRoot");
             var relief = Read(awareness, "minimap");
-            if (!(bool)Read(relief, "HasTerrain")) return;
+            bool terrainReady = (bool)Read(relief, "HasTerrain");
+            Require(Time.time - phaseStarted < 12f,
+                "COMPACT_HUD_FIXTURE_TIMEOUT step=" + compactHudStep + " terrain=" + terrainReady);
+            if (!terrainReady) return;
 
             if (compactHudStep == 0)
             {
@@ -65,6 +67,8 @@ namespace Aaris.MapReview.Editor
             if (!Array.Exists(arrows, arrow => arrow.gameObject.activeInHierarchy)) return;
             Check(mini.anchorMin == Vector2.up && mini.gameObject.activeInHierarchy,
                 "The minimap stays in the upper left safe corner");
+            Check((bool)Read(relief, "usesBakedRelief"),
+                "The island map shows its authored relief without sampling terrain during the match");
             Check(Array.TrueForAll(arrows, arrow => arrow.transform.IsChildOf(mini)),
                 "Recent hostile fire indicates its direction inside the minimap");
             foreach (string name in new[] { "compassRoot", "enemyLayer", "huntGuide", "eliminationBadge" })
