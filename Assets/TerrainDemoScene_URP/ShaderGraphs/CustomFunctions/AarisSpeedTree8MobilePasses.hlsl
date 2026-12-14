@@ -115,13 +115,21 @@ struct SpeedTreeFragmentInput
 #if defined(ENABLE_WIND) && !defined(_WINDQUALITY_NONE)
 #include "AarisGrassPhase.hlsl"
 
+// Terrain draws can omit SpeedTree's native wind buffer. Mesh heights are
+// in object space, so all LODs and both bark and leaves share the same scale.
+float _AarisInverseTreeHeight;
+float AarisWindInverseHeight()
+{
+    return _ST_WindGlobal.z > 0.00001 ? _ST_WindGlobal.z : _AarisInverseTreeHeight;
+}
+
 // All normal-quality LODs deform the same neutral axis. Shorten its
 // vertical projection by the integral of half the squared slope so the
 // curve keeps its length to second order. Cross-sections tilt with the axis.
 void AarisCoherentTreeSway(inout SpeedTreeVertexInput input, inout float3 positionOS,
     float3 windOS, float height01, float gust, float phase, float strength)
 {
-    float inverseHeight = _ST_WindGlobal.z;
+    float inverseHeight = AarisWindInverseHeight();
     float h = saturate((height01 - 0.15) * (1.0 / 0.85));
     UNITY_BRANCH if (inverseHeight <= 0.00001 || strength <= 0.0 || h <= 0.0)
         return;
@@ -162,7 +170,7 @@ void AarisFastLeafWind(inout SpeedTreeVertexInput input, inout float3 positionOS
     // variation. Identical cloned meshes no longer flutter in lockstep.
     // A single phase drives the tip, its normal and the shadow silhouette.
     float leafPhase = leafCycle + dot(anchorOS, float3(0.31, 0.57, 0.41))
-        + fieldPhase * 1.618 + (leafTwo ? 0.37 : 0.0) - 0.24 * saturate(anchorOS.y * _ST_WindGlobal.z);
+        + fieldPhase * 1.618 + (leafTwo ? 0.37 : 0.0) - 0.24 * saturate(anchorOS.y * AarisWindInverseHeight());
     float flutter = 2.0 * AarisSmoothWindWave(leafPhase) - 1.0;
     // A signed mid-slope shoulder comes from the same wave. It is zero at
     // extrema and centre, adding organic acceleration without another wave.
@@ -271,7 +279,7 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
 #endif
 
     #if defined(ENABLE_WIND) && !defined(_WINDQUALITY_NONE)
-        float height01 = input.vertex.y * _ST_WindGlobal.z;
+        float height01 = input.vertex.y * AarisWindInverseHeight();
         AarisApplyFoliageShock(input, height01);
 
         float3 windWS = _AarisLandscapeWindClock.w > 0.0 ? _WindDir.xyz : _ST_WindVector.xyz;

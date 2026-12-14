@@ -641,7 +641,7 @@ def check_mobile_leaf_wind():
     assert wind.index("distanceSq >= endFlutterDistanceSq") < wind.index("AarisSmoothWindWave")
     assert "float3 windOS" in wind and "dot(anchorOS," in wind
     assert "leafCycle + dot(anchorOS" in wind and "fieldPhase * 1.618" in wind
-    assert "- 0.24 * saturate(anchorOS.y * _ST_WindGlobal.z)" in wind
+    assert "- 0.24 * saturate(anchorOS.y * AarisWindInverseHeight())" in wind
     assert "weight += 0.65 * fade * weight * (1.0 - weight)" in wind
     assert "float shoulder = flutter * (1.0 - abs(flutter));" in wind
     assert "0.23 + 0.77 * flutter + 0.05 * shoulder" in wind
@@ -655,6 +655,10 @@ def check_mobile_leaf_wind():
     start = source.index("void AarisCoherentTreeSway(")
     sway = source[start:source.index("\n}\n", start)]
     assert "inverseHeight <= 0.00001" in sway
+    assert "float inverseHeight = AarisWindInverseHeight();" in sway
+    assert "float height01 = input.vertex.y * AarisWindInverseHeight();" in source
+    assert "_ST_WindGlobal.z > 0.00001 ? _ST_WindGlobal.z : _AarisInverseTreeHeight" in source
+    assert shader.count("shader_feature_local_vertex _WINDQUALITY_NONE _ _WINDQUALITY_FAST ") == 6
     assert "(height01 - 0.15) * (1.0 / 0.85)" in sway and "h <= 0.0" in sway
     assert "h2 * h * (4.0 - 3.0 * h) / inverseHeight" in sway
     assert "0.002 + 0.0135 * gust + 0.013 * localWave" in sway
@@ -686,6 +690,11 @@ def check_mobile_leaf_wind():
             assert "d353c971ad804ad385b5e3a933e53721" in text
             assert not re.search(r"_WINDQUALITY_(BETTER|BEST|PALM|NONE)\b", keywords)
             assert re.search(r"(?m)^    - _WindQuality: [12]$", text)
+            prefab, = [p for folder in (material.parent, material.parent.parent)
+                       for p in folder.glob("*.prefab")]
+            height = float(re.search(r"(?m)^  m_Size: ([0-9.]+)$", prefab.read_text())[1])
+            inverse, = re.findall(r"(?m)^    - _AarisInverseTreeHeight: ([0-9.]+)$", text)
+            assert abs(height * float(inverse) - 1.0) < 1e-6, material
             assert "m_EnableInstancingVariants: 1" in text
 
 

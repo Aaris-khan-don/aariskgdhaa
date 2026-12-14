@@ -91,6 +91,7 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _AarisInverseTreeHeight: 0.050995202
     - _BillboardKwToggle: 0
     - _TwoSided: 2
     - BACKFACE_NORMAL_MODE: 2

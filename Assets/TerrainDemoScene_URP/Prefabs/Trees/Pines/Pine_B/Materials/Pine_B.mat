@@ -77,6 +77,7 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _AarisInverseTreeHeight: 0.0355914951
     - BACKFACE_NORMAL_MODE: 1
     - Diffusion_Profile: 3.5648174
     - EFFECT_BILLBOARD: 0
