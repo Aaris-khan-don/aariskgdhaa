@@ -130,6 +130,7 @@ namespace Aaris.MapReview
     {
         internal static int physicsClaims, teardownClaims, trackedSceneLoads;
         internal static int retiredSceneNotifications;
+        internal static bool LimitViewPrefetch;
         internal static bool allowOptionalBuild = true;
         internal static bool allowRequiredLoad = true, allowRetirement = true;
         internal static void TrackAdditiveSceneOperation(AsyncOperation operation)
@@ -202,6 +203,7 @@ internal static class AdditiveChunkStreamingTests
         AarisMobileStreamingFrameGate.teardownClaims = 0;
         AarisMobileStreamingFrameGate.trackedSceneLoads = 0;
         AarisMobileStreamingFrameGate.retiredSceneNotifications = 0;
+        AarisMobileStreamingFrameGate.LimitViewPrefetch = false;
         AarisMobileStreamingFrameGate.allowOptionalBuild = true;
         AarisMobileStreamingFrameGate.allowRequiredLoad = true;
         AarisMobileStreamingFrameGate.allowRetirement = true;
@@ -294,6 +296,23 @@ internal static class AdditiveChunkStreamingTests
         Check(SceneManager.loadCount == 0, "moderate heat keeps the spare slot for movement");
         Frame(manager, target, 4.6f, 9f);
         Check(SceneManager.loadCount == 1, "moderate heat still admits projected movement");
+
+        ResetScene();
+        manager = MakeMultiple(target, east);
+        AarisMobileStreamingFrameGate.LimitViewPrefetch = true;
+        Frame(manager, target, 1f, 0f);
+        Frame(manager, target, 1.3f, 0f);
+        Check(SceneManager.loadCount == 0, "slow frames should defer camera-only loads");
+        Frame(manager, target, 1.6f, 9f);
+        Check(SceneManager.loadCount == 1 && SceneManager.pendingPath == eastPath,
+            "the remaining warm slot must admit movement during repeated misses");
+
+        ResetScene();
+        manager = MakeMultiple(target, east);
+        AarisMobileStreamingFrameGate.LimitViewPrefetch = true;
+        Frame(manager, target, 1f, 0f);
+        Frame(manager, target, 1.3f, 50f);
+        Check(SceneManager.loadCount == 1, "frame misses delayed required nearby detail");
 #endif
         Check(AarisChunkStreamingPolicy.IntersectsViewCone(0f, 0f, 1f, 0f, .6f, 120f, 90f, 20f, 25f),
             "a chunk edge can meet the view even when its centre is outside");
