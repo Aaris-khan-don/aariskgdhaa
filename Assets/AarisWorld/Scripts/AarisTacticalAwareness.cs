@@ -276,6 +276,7 @@ namespace Aaris.MapReview
             compassMarkersSeparated = false;
             bountyLabelRight = airdropLabelRight = false;
             if (canvas == null) return;
+            HideEnemyCues();
             for (int i = 0; i < SoundDisplayCount; i++) SetActive(radarSounds[i].gameObject, false);
             for (int i = 0; i < EdgeDisplayCount; i++) SetActive(edgeSounds[i].gameObject, false);
             for (int i = 0; i < DamageDisplayCount; i++) SetActive(damageArcs[i].gameObject, false);
@@ -300,7 +301,9 @@ namespace Aaris.MapReview
             {
                 bool hadBounty = hasBounty;
                 ReadBounty();
-                if (hasBounty || hadBounty) DrawMarkers(CameraHeading());
+                float heading = CameraHeading();
+                DrawEnemyCues(heading);
+                if (hasBounty || hadBounty) DrawMarkers(heading);
             }
             if (Time.unscaledTime < nextHudAt) return;
             nextHudAt = Time.unscaledTime + HudInterval;
@@ -335,6 +338,7 @@ namespace Aaris.MapReview
                 // Resolve the live overview size before projecting a pin on
                 // the first frame after opening or rotating the map.
                 DrawMaps(heading);
+                DrawEnemyCues(heading);
                 DrawMarkers(heading);
                 for (int i = 0; i < DamageDisplayCount; i++)
                 {
@@ -485,7 +489,7 @@ namespace Aaris.MapReview
         private void DrawHuntGuide(float bearing)
         {
             Camera view = motor != null ? motor.AimCamera : null;
-            bool show = hasBounty && openPanel == Panel.None && view != null && view.isActiveAndEnabled;
+            bool show = hasBounty && !bountyInEnemyCues && openPanel == Panel.None && view != null && view.isActiveAndEnabled;
             SetActive(huntGuide.gameObject, show);
             if (!show) return;
 
@@ -680,6 +684,7 @@ namespace Aaris.MapReview
                 feedKinds[i] = Label(feedRows[i], "Confirmed cause", new Vector2(.5f, .5f), new Vector2(26f, 22f), Vector2.zero, 12);
                 feedVictims[i] = Label(feedRows[i], "Victim", new Vector2(.5f, .5f), new Vector2(85f, 22f), new Vector2(60f, 0f), 12);
             }
+            BuildEnemyCues();
             BuildMapsAndBag();
             AarisHudGlyphs.ApplyCanvasShader(root.transform);
             RefreshSafeArea();
@@ -787,7 +792,11 @@ namespace Aaris.MapReview
             awarenessRaycaster.enabled = visible;
             radarCanvas.enabled = visible;
             bearingCanvas.enabled = visible;
-            if (!visible) SetActive(huntGuide.gameObject, false);
+            if (!visible)
+            {
+                SetActive(huntGuide.gameObject, false);
+                HideEnemyCues();
+            }
             radarRaycaster.enabled = visible;
         }
         private static string[] BuildHeadings() { var values = new string[360]; for (int i = 0; i < values.Length; i++) values[i] = i.ToString("000") + "°"; return values; }

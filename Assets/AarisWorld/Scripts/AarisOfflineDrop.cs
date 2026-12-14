@@ -79,6 +79,12 @@ namespace Aaris.MapReview
         public bool IsFreefall => phase == DropPhase.Freefall;
         internal bool IsRidingAircraft => controlsSuspended && phase == DropPhase.InPlane;
         internal bool WaitingForAircraftVisual => IsRidingAircraft && !planeReady;
+        // The aircraft crosses several districts before the landing site is
+        // known. Keep their always-resident silhouettes. At 200 m the fastest
+        // normal dive still has over two seconds before auto deployment, plus
+        // the glide. Missing altitude data must never delay a canopy landing.
+        internal bool ShouldDeferDistrictDetail => controlsSuspended &&
+            (IsRidingAircraft || (phase == DropPhase.Freefall && sampledGroundClearance > 200f));
         // Existing altitude telemetry doubles as the ground-loot prestream signal.
         // Start early enough to fill the nearby area during the final glide.
         internal bool ShouldDeferGroundLoot => controlsSuspended &&

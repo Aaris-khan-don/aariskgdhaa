@@ -680,11 +680,16 @@ internal static class RuntimeNativeWorkTests
         var f = new HuntFixture();
         var bot = new AarisOfflineRival { canSee = true, HasVisibleBody = true, position = new Vector3(6,1,7) };
         f.attackerTwo = bot;
+        f.rivals[99] = bot;
+        Check(!f.IsSeparateGunfireSource(0) && !f.IsSeparateGunfireSource(101) &&
+            !f.IsSeparateGunfireSource(1), "Invalid or empty source accepted");
+        Check(f.IsSeparateGunfireSource(100), "Unengaged shooter lost the hearing cue");
         Vector3 where;
         Check(!f.TryGetEngagedRival(1, out where), "An unassigned target leaked onto the map");
         bot.playerTarget = bot.target = f.player;
         Check(f.TryGetEngagedRival(1, out where) && (where - bot.position).sqrMagnitude == 0,
             "Missing active second attacker");
+        Check(!f.IsSeparateGunfireSource(100), "Duplicated a live attacker as FIRE");
         Check(!f.TryGetEngagedRival(0, out where) && !f.TryGetEngagedRival(2, out where), "Extra attacker pin");
         bot.canSee = false;
         Check(!f.TryGetEngagedRival(1, out where), "Occluded target stayed pinned");
@@ -697,10 +702,22 @@ internal static class RuntimeNativeWorkTests
         bot.virtualBody = false;
         bot.alive = false;
         Check(!f.TryGetEngagedRival(1, out where) && where.sqrMagnitude == 0, "Dead rival stayed pinned");
+        Check(!f.IsSeparateGunfireSource(100), "Dead shooter retained a FIRE cue");
         f.attackerOne = bot;
         bot.alive = true;
         f.CanEngage = false;
         Check(!f.TryGetEngagedRival(0, out where), "Disabled match showed attackers");
+        bot.canSee = false;
+        Check(!f.IsSeparateGunfireSource(100), "Disabled match showed a FIRE cue");
+        foreach (float y in new[] { -120f, 0f, 68f, 120f })
+        {
+            var first = new Vector2(20f, y);
+            var second = HuntFixture.SeparateEnemyCues(first, first, Vector2.zero);
+            Check(Math.Abs(second.y - y) >= 28f && second.x == first.x, "Enemy labels overlap");
+            var other = new Vector2(-130f, y);
+            Check(HuntFixture.SeparateEnemyCues(other, first, Vector2.zero).y == y,
+                "Separated labels were shifted");
+        }
     }
 
     private static void ScopeSweep()

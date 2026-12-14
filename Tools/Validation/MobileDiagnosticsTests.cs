@@ -57,6 +57,30 @@ static class MobileDiagnosticsTests
         if (!passed) throw new Exception(message);
     }
 
+    /* PRESSURE */
+    private static void TestWorldPressure()
+    {
+        var p = new Pressure();
+        for (int i = 0; i < 300; i++) p.Observe(i % 60 == 0 ? .75f : 1f / 30f);
+        Require(!p.Heavy, "Isolated loading stalls should not remove shadows");
+        p.ResetWindow();
+        for (int i = 0; i < 11; i++) p.Observe(.1f);
+        Require(!p.Heavy, "One bad window should not change the world");
+        p.ResetWindow();
+        for (int i = 0; i < 10; i++) p.Observe(.1f);
+        Require(!p.Heavy, "Resume must discard pre-pause history");
+        for (int i = 0; i < 13; i++) p.Observe(1f / 9f);
+        Require(p.Heavy, "Sustained 9-10 FPS must release the shadow pass");
+        p.Observe(float.NaN);
+        for (int i = 0; i < 240; i++) p.Observe(1f / 30f);
+        Require(p.Heavy, "Brief recovery should not cause quality oscillation");
+        for (int i = 0; i < 100; i++) p.Observe(1f / 30f);
+        Require(!p.Heavy, "Stable 30 FPS should restore nearby shadows");
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100000; i++) p.Observe(i % 10 == 0 ? .05f : .033f);
+        Require(GC.GetAllocatedBytesForCurrentThread() == start, "Pressure sampling allocated");
+    }
+
     /* INTERVAL */
     private static void TestWholeInterval()
     {
@@ -96,6 +120,7 @@ static class MobileDiagnosticsTests
 
     public static void Main()
     {
+        TestWorldPressure();
         TestWholeInterval();
         var runtime = new RuntimeFixture();
         AarisMobileStreamingFrameGate.Constrained = true;

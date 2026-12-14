@@ -190,10 +190,14 @@ namespace Aaris.MapReview
         private float nextLongFrameReportAt;
         // Two counters only: no allocations or hierarchy queries per physics tick.
         private int physicsStepsBeforeRender, peakFixedStepsInWindow, fixedStepsInWindow;
-        // Adreno 610 starts with its measured budget profile; other GPUs
-        // retain their native starting scale and sustained-frame governor.
+        // Known constrained GPUs start with the mobile world profile. Other
+        // 4 GB phones need sustained misses before switching for this match.
         private UniversalRenderPipelineAsset androidPipeline;
-        private AarisAdreno610RenderSettings adreno610RenderSettings;
+        private AarisAdreno610RenderSettings fixedAndroidRenderSettings;
+        private AarisMobileWorldBudget worldBudget;
+        private AarisMobileWorldBudget.Pressure worldPressure;
+        private bool watchWorldFrames;
+        private int priorWorldTarget;
         private float originalRenderScale = 1f;
         private float lastAppliedRenderScale = 1f;
         private int originalMsaaSamples, appliedMsaaSamples;
@@ -324,8 +328,6 @@ namespace Aaris.MapReview
             AarisMatchLoading.ReportWorldAwake();
             Application.targetFrameRate = targetFrameRate;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (IsAdreno610(SystemInfo.graphicsDeviceName ?? "") && targetFrameRate > 30)
-                Application.targetFrameRate = 30;
             startupTime = Time.unscaledTime;
             // At the authored 20 ms fixed step, the default 333 ms cap can
             // schedule about 16 physics updates after one stalled frame.
@@ -551,9 +553,6 @@ namespace Aaris.MapReview
         // materials stay untouched; only this Android player's runtime quality changes.
         private void ConfigureAndroidQuality()
         {
-            // Non-resolution low-RAM controls (mip residency, shadow range,
-            // foliage distance and wind) remain valuable even when dynamic
-            // render-scale adaptation is disabled by the native-quality policy.
             // RAM is not a GPU score: inexpensive Mali-G52 phones can have
             // 4 GB and still struggle with thousands of windy SpeedTrees.
             // Enable the constrained-GPU path without blurring stronger GPUs.
@@ -576,14 +575,14 @@ namespace Aaris.MapReview
                     AarisMobileStreamingFrameGate.ImportDeferredAttempts +
                     AarisMobileStreamingFrameGate.ImportSettleDeferredAttempts;
             }
-            // Only budget phones need extra foliage/shadow restrictions.
-            // All Android phones can use the sustained-frame GPU governor.
+            watchWorldFrames = constrainedGraphics || memoryMB <= 4096;
+            // Unlisted GPUs start with the existing authored quality. Monitor
+            // a 4 GB device even when this setup returns before the GPU caps.
             if (memoryMB > 3072 && !constrainedGraphics) return;
-            // Apply the Adreno 610 limits before it renders its first frame.
-            // The other budget GPUs retain their original adaptive policy.
+            // Preserve the original Adreno pre-render setup and restoration.
             if (adreno610)
             {
-                adreno610RenderSettings = new AarisAdreno610RenderSettings(androidPipeline);
+                fixedAndroidRenderSettings = new AarisAdreno610RenderSettings(androidPipeline);
                 lastAppliedRenderScale = androidPipeline.renderScale;
                 appliedMsaaSamples = androidPipeline.msaaSampleCount;
                 appliedShadowCascades = androidPipeline.shadowCascadeCount;
@@ -658,7 +657,37 @@ namespace Aaris.MapReview
                     modifiedShadowCascades = true;
                 }
             }
-            if (constrainedGraphics) ConfigureLowMemoryVegetation();
+            if (constrainedGraphics) ApplyWorldBudget();
+        }
+
+        private void ApplyWorldBudget()
+        {
+            // Reuse the tested single-sample, SDR, 0.8x world target and
+            // one 1024 shadow atlas. The overlay canvas remains full size.
+            if (!fixedAndroidRenderSettings.Applied)
+                fixedAndroidRenderSettings = new AarisAdreno610RenderSettings(androidPipeline);
+            lastAppliedRenderScale = androidPipeline.renderScale;
+            priorWorldTarget = Application.targetFrameRate;
+            if (priorWorldTarget > 30) Application.targetFrameRate = 30;
+            ConfigureLowMemoryVegetation();
+            worldBudget = new AarisMobileWorldBudget(androidPipeline, mobileFoliageTiles);
+        }
+
+        private void ObserveWorldFrame(float dt)
+        {
+            if (!watchWorldFrames || androidPipeline == null) return;
+            if (Time.timeScale <= 0f) { worldPressure.ResetWindow(); return; }
+            worldPressure.Observe(dt);
+            if (worldBudget == null)
+            {
+                // A fast 4 GB GPU keeps its native settings. Use one admitted
+                // frame for a persistent change, never resize every few frames.
+                if (!worldPressure.Heavy || !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;
+                ApplyWorldBudget();
+                if (scopedVegetationRangeAvailable && startupDrop != null)
+                    scopedViewPlayer = startupDrop.GetComponent<AarisThirdPersonPlayer>();
+            }
+            worldBudget.SetPressure(worldPressure.Heavy);
         }
 
         // No texture mip limits, render scale, tree counts or source assets change.
@@ -870,18 +899,11 @@ namespace Aaris.MapReview
                 originalBillboardDistances[i] = tile.treeBillboardDistance;
                 originalTreeDistances[i] = tile.treeDistance;
                 originalFullLodTreeCounts[i] = tile.treeMaximumFullLODCount;
-                // Keep all grass within 80 m, but avoid processing small
-                // vegetation on the outer 80-100 m ring of each camera view.
-                appliedDetailDistances[i] = Mathf.Min(originalDetailDistances[i], 80f);
+                appliedDetailDistances[i] = Mathf.Min(originalDetailDistances[i], AarisMobileWorldBudget.WideDetails);
                 appliedBillboardDistances[i] = Mathf.Min(originalBillboardDistances[i], 85f);
-                // 850m draw reach means far tree billboards are still submitted
-                // across most of the 2km world. Bound only weak Android GPUs,
-                // keep the full authored forest close to the player and all
-                // existing terrain/tree collision data unchanged.
-                float treeDistanceLimit = SystemInfo.systemMemorySize <= 2304
-                    ? 450f : 600f;
-                appliedTreeDistances[i] = Mathf.Min(originalTreeDistances[i],
-                    treeDistanceLimit);
+                // Live cover and collisions are untouched. Scope extensions
+                // start from the same wide-view radius on entry and exit.
+                appliedTreeDistances[i] = Mathf.Min(originalTreeDistances[i], AarisMobileWorldBudget.WideTrees);
                 if (appliedDetailDistances[i] < originalDetailDistances[i])
                     tile.detailObjectDistance = appliedDetailDistances[i];
                 if (appliedBillboardDistances[i] < originalBillboardDistances[i])
@@ -939,10 +961,12 @@ namespace Aaris.MapReview
                       SystemInfo.graphicsDeviceName + " tiles=" + count +
                       " grass_wind_disabled=" + suppressedGrassTiles +
                       " wind_zones_disabled=" + suppressedWindZones +
-                      " details_max_m=80 tree_billboards_m=85 tree_full_lod_cap=" +
+                      " details_max_m=" + AarisMobileWorldBudget.WideDetails +
+                      " trees_max_m=" + AarisMobileWorldBudget.WideTrees +
+                      " tree_billboards_m=85 tree_full_lod_cap=" +
                       LowMemoryFullLodTreeLimit +
-                      " shadow_max_m=" + appliedShadowDistance +
-                      " cascades=" + appliedShadowCascades);
+                      " render_scale=" + androidPipeline.renderScale +
+                      " cascades=" + androidPipeline.shadowCascadeCount);
         }
 
         private void LateUpdate()
@@ -974,14 +998,14 @@ namespace Aaris.MapReview
             {
                 Terrain tile = mobileFoliageTiles[i];
                 if (tile == null) continue;
-                float trees = ScopedVegetationDistance(600f, originalTreeDistances[i], desired);
+                float trees = ScopedVegetationDistance(AarisMobileWorldBudget.WideTrees, originalTreeDistances[i], desired);
                 if (!Mathf.Approximately(trees, appliedTreeDistances[i]) &&
                     Mathf.Approximately(tile.treeDistance, appliedTreeDistances[i]))
                 {
                     tile.treeDistance = trees;
                     appliedTreeDistances[i] = trees;
                 }
-                float details = ScopedVegetationDistance(80f, originalDetailDistances[i], desired);
+                float details = ScopedVegetationDistance(AarisMobileWorldBudget.WideDetails, originalDetailDistances[i], desired);
                 if (!Mathf.Approximately(details, appliedDetailDistances[i]) &&
                     Mathf.Approximately(tile.detailObjectDistance, appliedDetailDistances[i]))
                 {
@@ -1024,7 +1048,7 @@ namespace Aaris.MapReview
             if (androidPipeline == null || !adaptiveAndroidResolution) return;
             // The generic 0.84 floor / native-resolution recovery would undo
             // the fixed 0.80 Adreno budget and cause avoidable target resizing.
-            if (adreno610RenderSettings.Applied) return;
+            if (fixedAndroidRenderSettings.Applied) return;
             int targetFps = Application.targetFrameRate;
             if (targetFps <= 0) return;
             float effectiveFps = EffectiveAndroidTargetFps(targetFps);
@@ -1177,6 +1201,7 @@ namespace Aaris.MapReview
                 frameCount = Mathf.Min(frameCount + 1, frameTimes.Length);
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
+            ObserveWorldFrame(dt);
             frameInterval.Add(dt);
             // Record real multi-second frames for field triage without doing disk
             // I/O on the game thread. Rate-limit bursts after app resume.
@@ -1424,6 +1449,7 @@ namespace Aaris.MapReview
                 sampleAt = Time.unscaledTime + ReportInterval;
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
+            worldPressure.ResetWindow();
             SetCpuOnlyFrameTimingPaused(ref cpuOnlyFrameRecorder, paused);
             AarisMobileStreamingFrameGate.ResetObservedFrameTiming();
             latestCpuOnlyFrameMs = -1f;
@@ -1473,7 +1499,10 @@ namespace Aaris.MapReview
             // URP pipeline assets and QualitySettings survive scene reloads.
             // Restore only values still owned by this instance; avoid undoing
             // a deliberate change made by another quality controller.
-            adreno610RenderSettings.Restore();
+            worldBudget?.Restore();
+            if (priorWorldTarget > 30 && Application.targetFrameRate == 30)
+                Application.targetFrameRate = priorWorldTarget;
+            fixedAndroidRenderSettings.Restore();
             if (androidPipeline != null &&
                 Mathf.Approximately(androidPipeline.renderScale, lastAppliedRenderScale))
                 androidPipeline.renderScale = originalRenderScale;
@@ -1731,7 +1760,7 @@ namespace Aaris.MapReview
             if (startupDrop != null) s.dropPhase = startupDrop.Phase.ToString();
             s.lowMemoryWindZonesDisabled = suppressedWindZones;
             s.lowMemoryGrassTilesDisabled = suppressedGrassTiles;
-            s.lowMemoryShadowDistance = appliedShadowDistance;
+            s.lowMemoryShadowDistance = worldBudget != null && androidPipeline != null ? androidPipeline.shadowDistance : appliedShadowDistance;
             s.effectiveTargetFps = EffectiveAndroidTargetFps(s.targetFps);
             s.cpuOnlyTimingSamples = cpuOnlyTimingSamples;
             s.latestCpuOnlyFrameMs = latestCpuOnlyFrameMs;

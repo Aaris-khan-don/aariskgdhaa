@@ -27,7 +27,11 @@ class TerrainDrawRangeBudget(unittest.TestCase):
         setup = code.split("private void ConfigureLowMemoryVegetation()", 1)[1]
         setup = setup.split("private static float EffectiveAndroidTargetFps(", 1)[0]
         self.assertIn("originalTreeDistances[i] = tile.treeDistance;", setup)
-        self.assertIn("? 450f : 600f;", setup)
+        budget = (RUNTIME.parent / "AarisMobileWorldBudget.cs").read_text()
+        self.assertIn("const float WideTrees = 360f;", budget)
+        self.assertIn("const float WideDetails = 48f;", budget)
+        self.assertIn("Mathf.Min(originalTreeDistances[i], AarisMobileWorldBudget.WideTrees)", setup)
+        self.assertIn("Mathf.Min(originalDetailDistances[i], AarisMobileWorldBudget.WideDetails)", setup)
         self.assertIn("Mathf.Min(originalTreeDistances[i],", setup)
         self.assertIn("tile.treeDistance = appliedTreeDistances[i];", setup)
         self.assertIn("if (constrainedGraphics)", code)
@@ -39,8 +43,8 @@ class TerrainDrawRangeBudget(unittest.TestCase):
         self.assertIn("SystemInfo.systemMemorySize > 3072 && count > 0;", code)
         self.assertIn("!AarisAndroidThermalGovernor.SuspendSpeculativePrefetch", code)
         self.assertIn("!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;", code)
-        self.assertIn("ScopedVegetationDistance(600f, originalTreeDistances[i], desired)", code)
-        self.assertIn("ScopedVegetationDistance(80f, originalDetailDistances[i], desired)", code)
+        self.assertIn("ScopedVegetationDistance(AarisMobileWorldBudget.WideTrees, originalTreeDistances[i], desired)", code)
+        self.assertIn("ScopedVegetationDistance(AarisMobileWorldBudget.WideDetails, originalDetailDistances[i], desired)", code)
         for previous in (0, 1, 2):
             for percent in range(1, 101):
                 fraction = percent / 100
