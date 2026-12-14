@@ -1,3 +1,13 @@
+## 14 December 2026 | PR #222 merged on main, live checkout pending
+
+Merged PR #222 from e9bd3905a86e1066cd8b6884d058ee95b5fe75e4 into main at f1d4b3c579c098e2d628e9be6fbeb9868b817f76. Verified the merged Git tree fde94b815465e6719ef3b0177eecd59c8615bc0f exactly matches the reviewed PR. A separate local clone fast-forwarded cleanly. No APK or scene changes. All 100 rivals remain.
+
+Armed bots can interrupt aim for a short diagonal turn and jog within 7 m of a confirmed player. Fitted scale is restored on rig transitions and before visible pose work. Two confirmed attackers get separate direction arrows on the minimap. Distant post-pan camera checks are staggered, with reusable rig setup lists.
+
+All five applicable PR jobs and eight main workflows passed. Local 1,405 tests, 107 C# parses, HUD and mobile checks, nine compiled C# suites and controlled movement, scale and hearing tests passed. Unity 6000.3.26f1 passed 91 tactics and UI checks, 8 damage cases and rig pooling on 3e3a93c, identical runtime sources. A combat fixture omitted the bot owner and slot. The editor-only follow-up binds both and models the existing duel threshold. A controlled replay reproduced and cleared the missing-owner exception.
+
+The selected Codespace shut down during rendered QA. The official start result on #224 reports a quota or billing block. Last verified live checkout was clean at 62482a05de41f6308d1e03e7d8b8549d26ce451e. Do not assume outstanding terminal commands completed or replay them. Once hosting is available, verify the selected machine, reconcile pending jobs, inspect local changes and safely fast-forward the live checkout. Verify its hashes, hooks and status. Remaining checks include the full Unity combat fixture, rendered rival approach and re-entry, post-change full-scene soak, Android player compilation and actual handset profiling. The completed 30 s scene soak was baseline only.
+
 ## PR #221 execution blocked by provider quota · 14 December 2026
 
 The selected Codespace shut down during native validation. [Power STATUS #223](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/223) independently reported `Shutdown`. One [Power START #224](https://github.com/sundamunda299-rok/Unity-Game-Aris/issues/224) reported `AARIS_POWER_QUOTA_OR_BILLING_BLOCKED`, remaining `Shutdown`. Do not blindly repeat START/RESUME, replay uncertain jobs, change credentials, alter job receipts or switch machines without a newly selected connection. The owner has been asked to restore quota/billing or select available hosting through the normal CD flow.
