@@ -519,12 +519,12 @@ namespace Aaris.MapReview.Editor
             {
                 nextSetupProgressAt = EditorApplication.timeSinceStartup + 5d;
                 Note("SPAWN_PROGRESS " + SetupState() +
-                    " passes=" + Read(director, "spawnPasses"));
+                    " planned_flights=" + Read(director, "plannedFlights"));
             }
             if (!(bool)Read(director, "spawnComplete")) return;
             rivals = (Array)Read(director, "rivals");
             Note("SPAWNED_REAL_SCENE=" + spawned + "/100" +
-                " ACTIVE=" + active + " ATTEMPTED_PASSES=" + Read(director, "spawnPasses"));
+                " ACTIVE=" + active + " PLANNED_FLIGHTS=" + Read(director, "plannedFlights"));
             RestoreSpawnHealth(true);
             Time.timeScale = 1f;
             Time.fixedDeltaTime = previousFixedDelta;

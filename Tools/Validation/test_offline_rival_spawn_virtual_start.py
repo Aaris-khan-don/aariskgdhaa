@@ -14,6 +14,9 @@ class SpawnVirtualStart(unittest.TestCase):
         self.assertIn("SetNativeReceiverEnabled(false);",init)
         self.assertLess(init.index("SetNativeReceiverEnabled(false);"),init.index("BuildVisual();"))
         self.assertNotIn("AddComponent<CharacterController>()",init)
+        self.assertNotIn("PrepareRivalHeldWeaponSlot();",init)
+        build=SOURCE.split("private void BuildVisual()",1)[1].split("owner.ResolveRivalAssets",1)[0]
+        self.assertIn("PrepareRivalHeldWeaponSlot();",build)
         disable=SOURCE.split("private void SetNativeReceiverEnabled(bool value)",1)[1].split(
             "private void RetireUnusedPhysicalReceiver(",1)[0].split(
             "if (capsule == null) return;",1)[0]

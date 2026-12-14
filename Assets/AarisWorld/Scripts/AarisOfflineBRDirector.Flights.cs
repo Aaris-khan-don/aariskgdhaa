@@ -1,0 +1,246 @@
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Aaris.MapReview
+{
+    public sealed partial class AarisOfflineBRDirector
+    {
+        private readonly AarisRivalFlight[] flights = new AarisRivalFlight[RivalCount];
+        private readonly bool[] finalApproachChecked = new bool[RivalCount];
+        private readonly float[] nextLandingProbe = new float[RivalCount];
+        private readonly Matrix4x4[] airborneBodies = new Matrix4x4[RivalCount];
+        private readonly Matrix4x4[] airborneWings = new Matrix4x4[RivalCount];
+        private int plannedFlights, siteAttempts, landingSlot = -1;
+        private float transportClock;
+        private Mesh wingMesh;
+        private Material flightPaint;
+
+        // A passenger is alive before ejection and throughout freefall. A
+        // successful handoff changes neither placement nor the remaining count.
+        internal const int ContestantCapacity = RivalCount + 1;
+        internal int LivingContestants => RivalCount - spawnedRivals + activeRivals +
+            (playerHealth != null && !playerHealth.IsDead ? 1 : 0);
+        internal int LocalKills => playerEliminations;
+
+        private bool AdvanceFlights(Vector3 start, Vector3 end, float duration, float clock)
+        {
+            transportClock = clock;
+            // Even at 10 Hz the normal route has > 200 frames. Bound terrain
+            // and overlap work independently of the number already in flight.
+            int budget = 4;
+            while (plannedFlights < RivalCount && budget-- > 0)
+            {
+                if (TryPlanFlight(plannedFlights, start, end, duration, out var plan))
+                {
+                    flights[plannedFlights++] = plan;
+                    siteAttempts = 0;
+                    if (plannedFlights > 1 && flights[plannedFlights - 1].exitAt > clock + 2f) break;
+                }
+                else if (++siteAttempts >= 96)
+                {
+                    // Never silently drop a passenger or award a short match.
+                    matchEnd.FailMatchSetup();
+                    return false;
+                }
+            }
+
+            // Flight lengths vary. Select the earliest actual touchdown, not
+            // the next seat number. A denied native slot stays pending.
+            float earliest = float.PositiveInfinity;
+            int approach = -1;
+            for (int i = 0; i < plannedFlights; i++)
+            {
+                if (populatedSlots[i] || clock < nextLandingProbe[i]) continue;
+                float at = flights[i].landAt;
+                if (at <= clock && at < earliest)
+                {
+                    landingSlot = i;
+                    earliest = at;
+                }
+                else if (at > clock && at - clock < 1.6f && !finalApproachChecked[i])
+                    approach = i;
+            }
+            if (approach >= 0)
+                finalApproachChecked[approach] = CheckLanding(approach);
+            if (earliest <= clock) return true;
+            landingSlot = -1;
+            return false;
+        }
+
+        private bool TryPlanFlight(int slot, Vector3 start, Vector3 end, float duration,
+            out AarisRivalFlight result)
+        {
+            result = default;
+            float fraction = AarisRivalFlight.ExitFraction(slot, RivalCount, (float)random.NextDouble());
+            Vector3 along = (end - start).normalized;
+            Vector3 across = Vector3.Cross(Vector3.up, along);
+            Vector3 origin = Vector3.Lerp(start, end, fraction);
+            // Stratify both sides of the route. Some fighters take short
+            // dives near the path, others open early for the outer districts.
+            float lane = (slot * 7 + siteAttempts * 5) % 13;
+            float drift = (lane - 6f + (float)random.NextDouble() - .5f) * 108f;
+            float forward = (float)random.NextDouble() * 470f - 150f;
+            if (slot < RivalCount / 5) forward += 155f;
+            if (slot >= RivalCount * 4 / 5) forward -= 260f;
+            Vector3 site = origin + along * forward + across * drift;
+            if (!TryLandingPad(site, slot, 38f, out Vector3 pad)) return false;
+            var plan = AarisRivalFlight.Plan(start, end, duration, fraction, pad, (float)random.NextDouble());
+            // Reject a final glide through a ridge, even if the pad is flat.
+            for (int i = 0; i < 20; i++)
+            {
+                Vector3 p = plan.Position(Mathf.Lerp(plan.openAt, plan.landAt, .9f * i / 20f));
+                if (!TrySampleIsland(p.x, p.z, out float y, 0f, false) || y > p.y - 10f) return false;
+            }
+            result = plan;
+            return true;
+        }
+
+        private bool TryLandingPad(Vector3 site, int slot, float spacing, out Vector3 pad)
+        {
+            pad = default;
+            if (Mathf.Abs(site.x) > 950f || Mathf.Abs(site.z) > 950f ||
+                !TryGetGround(site.x, site.z, out float ground)) return false;
+            pad = new Vector3(site.x, ground + .08f, site.z);
+            for (int i = 0; i < plannedFlights; i++)
+                if (i != slot && HorizontalDistanceSquared(pad, flights[i].destination) < spacing * spacing)
+                    return false;
+            // Use the same loaded + streamed obstacle checks as ground AI.
+            // Check above head height as well, to reject landings under roofs.
+            Vector3 middle = pad + Vector3.up * 16f;
+            Vector3 half = new Vector3(.65f, 15.7f, .65f);
+            if (nearbyColliders != null &&
+                nearbyColliders.HasPotentialInactiveObstacle(middle, half, Quaternion.identity)) return false;
+            int count = Physics.OverlapBoxNonAlloc(middle, half, spawnHits, Quaternion.identity,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            return count < spawnHits.Length && !AarisPhysicsHitBuffer.ContainsNonTerrain(spawnHits, count) &&
+                IsRivalSpaceClear(pad, slot, 3f) && SpawnClear(pad);
+        }
+
+        private bool CheckLanding(int slot)
+        {
+            ref AarisRivalFlight flight = ref flights[slot];
+            Vector3 pad = flight.destination;
+            if (IsRivalSpaceClear(pad, slot, 2f) && SpawnClear(pad)) return true;
+            // A blocked touchdown must yield to other arrivals while it retries.
+            nextLandingProbe[slot] = transportClock + .35f;
+            // Do not teleport to another district or occupy a player capsule.
+            for (int n = 0; n < 2; n++)
+            {
+                float angle = (float)random.NextDouble() * 2f * Mathf.PI;
+                Vector3 near = pad + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * (9f + 8f * n);
+                if (!TryLandingPad(near, slot, 18f, out Vector3 other) ||
+                    Mathf.Abs(other.y - pad.y) > 2f) continue;
+                flight.Divert(transportClock, other);
+                break;
+            }
+            return false;
+        }
+
+        private IEnumerator PrewarmPassengerModels()
+        {
+            ResourceRequest request;
+            while ((request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<Material>(
+                "AarisRivalReadabilityMaterial", AarisMobileStreamingFrameGate.Work.RivalProxy, due: true)) == null)
+                yield return null;
+            yield return request;
+            Material source = AarisOfflineRival.DistantRivalMaterial(request.asset as Material);
+            if (source == null) yield break;
+            flightPaint = new Material(source) { name = "Aaris flight colours", enableInstancing = true };
+            if (flightPaint.HasProperty("_BaseColor")) flightPaint.SetColor("_BaseColor", Color.white);
+            AarisOfflineRival.DistantRivalMesh();
+            yield return null;
+            wingMesh = BuildRivalWing();
+        }
+
+        private void DrawFlights()
+        {
+            if (plannedFlights == 0 || spawnComplete || flightPaint == null) return;
+            Camera camera = RivalCameraForFrame();
+            if (camera == null) return;
+            if (rivalFrustumFrame != rivalCameraFrame)
+            {
+                GeometryUtility.CalculateFrustumPlanes(camera, rivalFrustum);
+                rivalFrustumFrame = rivalCameraFrame;
+            }
+            int bodies = 0, wings = 0;
+            Vector3 eye = camera.transform.position;
+            for (int i = 0; i < plannedFlights; i++)
+            {
+                ref AarisRivalFlight f = ref flights[i];
+                if (populatedSlots[i] || transportClock < f.exitAt) continue;
+                Vector3 feet = f.Position(transportClock);
+                if ((eye - feet).sqrMagnitude > 850f * 850f ||
+                    !GeometryUtility.TestPlanesAABB(rivalFrustum, new Bounds(feet + Vector3.up * 3f,
+                        new Vector3(10f, 8f, 10f)))) continue;
+                float open = f.openAt == f.exitAt ? 1f : Mathf.Clamp01((transportClock - f.openAt) / .6f);
+                Quaternion pose = f.heading * Quaternion.Euler(72f * (1f - open), 0f, 0f);
+                airborneBodies[bodies++] = Matrix4x4.TRS(feet, pose, Vector3.one);
+                if (open > 0f && transportClock < f.landAt)
+                    airborneWings[wings++] = Matrix4x4.TRS(feet + Vector3.up * 1.3f,
+                        f.heading, Vector3.one * open);
+            }
+            if (bodies == 0) return;
+            var render = new RenderParams(flightPaint) {
+                camera = camera, shadowCastingMode = ShadowCastingMode.Off,
+                receiveShadows = false, lightProbeUsage = LightProbeUsage.Off
+            };
+            DrawBatch(render, AarisOfflineRival.DistantRivalMesh(), airborneBodies, bodies);
+            if (wings == 0 || wingMesh == null) return;
+            DrawBatch(render, wingMesh, airborneWings, wings);
+        }
+
+        private static void DrawBatch(RenderParams render, Mesh mesh, Matrix4x4[] poses, int count)
+        {
+            if (SystemInfo.supportsInstancing)
+                Graphics.RenderMeshInstanced(render, mesh, 0, poses, count);
+            else
+                for (int i = 0; i < count; i++) Graphics.RenderMesh(render, mesh, 0, poses[i]);
+        }
+
+        // One shared, two-sided curved parafoil with four suspension lines.
+        // No per-passenger Renderers, rope hierarchies or physics callbacks.
+        private static Mesh BuildRivalWing()
+        {
+            var vertices = new List<Vector3>(96);
+            var colors = new List<Color32>(96);
+            var triangles = new List<int>(144);
+            void Panel(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color32 color)
+            {
+                int first = vertices.Count;
+                vertices.Add(a); vertices.Add(b); vertices.Add(c); vertices.Add(d);
+                for (int i = 0; i < 4; i++) colors.Add(color);
+                triangles.Add(first); triangles.Add(first + 1); triangles.Add(first + 2);
+                triangles.Add(first); triangles.Add(first + 2); triangles.Add(first + 3);
+            }
+            Vector3 Edge(float x, float z) => new Vector3(x, 4.6f - .0875f * x * x + z * .11f, z);
+            var orange = new Color32(242, 108, 40, 255);
+            var cream = new Color32(245, 226, 184, 255);
+            var ink = new Color32(38, 54, 74, 255);
+            for (int i = -4; i < 4; i++)
+            {
+                Color32 color = i == -4 || i == 3 ? ink : i == -2 || i == 1 ? cream : orange;
+                Vector3 a = Edge(i, -1.35f), b = Edge(i, 1.35f);
+                Vector3 c = Edge(i + 1, 1.35f), d = Edge(i + 1, -1.35f);
+                Panel(a, b, c, d, color);
+                Panel(d, c, b, a, color);
+            }
+            for (int i = 0; i < 4; i++)
+            {
+                float sign = i < 2 ? -1f : 1f;
+                Vector3 a = Vector3.right * (.2f * sign), b = Edge(3.8f * sign, i % 2 == 0 ? -1.3f : 1.3f);
+                Vector3 width = Vector3.right * .035f;
+                Panel(a, b, b + width, a + width, ink);
+                Panel(a + width, b + width, b, a, ink);
+            }
+            var mesh = new Mesh { name = "Aaris passenger parafoil" };
+            mesh.SetVertices(vertices);
+            mesh.SetColors(colors);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals();
+            mesh.UploadMeshData(true);
+            return mesh;
+        }
+    }
+}

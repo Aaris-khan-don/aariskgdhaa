@@ -24,12 +24,12 @@ class TestBrLateComponentRefresh(unittest.TestCase):
             "private bool CanAttemptRivalSpawn()", 1
         )[0]
         self.assertLess(update.index("drop = player.GetComponent<AarisOfflineDrop>();"),
-                        update.index("if (drop != null && !drop.HasLanded) return;"))
+                        update.index("if (drop == null || !drop.RouteReady) return;"))
         self.assertLess(update.index("if (!rivalVisualPrewarmComplete) return;"),
                         update.index("Begin();"))
         self.assertIn("if (Time.time >= nextStatusTick)", update)
         self.assertLess(update.index("Begin();"), update.index("AcquireBounty();"))
-        self.assertIn("nextSpawn = Time.time + 0.17f;", update)
+        self.assertIn("Time.time >= nextSpawn && touchdownDue &&", update)
 
 
 if __name__ == "__main__":

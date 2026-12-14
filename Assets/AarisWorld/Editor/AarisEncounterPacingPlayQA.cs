@@ -153,11 +153,17 @@ namespace Aaris.MapReview.Editor
             if (report.rounds == 0) { VerifyYaw(); VerifyBlockedTravel(); }
             Physics.SyncTransforms();
             var roster = Get<Array>(director, "rivals");
-            for (int pass = 1; pass <= 4; pass++)
+            // Advance the actual passenger scheduler without waiting a
+            // minute for every Editor fixture. Ground AI stays paused here.
+            Vector3 start = new Vector3(-920f, 420f, 0f);
+            Vector3 end = new Vector3(920f, 420f, 0f);
+            for (int frame = 0; frame < 900 && Get<int>(director, "spawnedRivals") < 100; frame++)
             {
-                Set(director, "spawnPasses", pass);
-                for (int i = 0; i < 100; i++)
-                    if (roster.GetValue(i) == null) Call(director, "TrySpawnSlot", i);
+                bool due = (bool)Call(director, "AdvanceFlights", start, end, 24f, frame * .1f);
+                if (frame < 100) Check(!due, "EARLY_TOUCHDOWN");
+                if (due) Call(director, "TrySpawnSlot", Get<int>(director, "landingSlot"));
+                int living = (int)director.GetType().GetProperty("LivingContestants", Hidden).GetValue(director);
+                Check(living == 101, "PASSENGER_COUNT_CHANGED_ON_TOUCHDOWN");
             }
             Check(Get<int>(director, "spawnedRivals") == 100 && Get<int>(director, "activeRivals") == 100,
                 "INCOMPLETE_ROSTER");
@@ -169,7 +175,7 @@ namespace Aaris.MapReview.Editor
             foreach (Component rival in roster)
                 Check((first - player.transform.position).sqrMagnitude <=
                     (rival.transform.position - player.transform.position).sqrMagnitude + .01f, "NEAREST_LOCK");
-            Check(!(bool)director.GetType().GetProperty("AllowRivalDuel", Hidden).GetValue(director), "OPENING_ATTRITION");
+            Check((bool)director.GetType().GetProperty("AllowRivalDuel", Hidden).GetValue(director), "OPENING_DUELS_DISABLED");
         }
 
         private static void VerifyHunt()

@@ -59,7 +59,10 @@ class AndroidPlaneStartupRegression(unittest.TestCase):
         update = section(DROP, "private void Update()", "private void ApplyPlaneVisualInertia()")
         retired = "if (phase == DropPhase.Landed && plane == null) return;"
         self.assertIn(retired, update)
-        self.assertLess(update.index(retired), update.index("Time.deltaTime"))
+        # The passenger route clock must survive the optional flyaway visual.
+        self.assertLess(update.index("Time.deltaTime"), update.index("TransportSeconds += dt;"))
+        self.assertLess(update.index("TransportSeconds += dt;"), update.index(retired))
+        self.assertLess(update.index(retired), update.index("ReadLookInput();"))
         landed = update.split("if (phase == DropPhase.Landed)", 1)[1].split("ReadLookInput();", 1)[0]
         self.assertIn("AdvanceDepartingAircraft(dt);", landed)
         self.assertIn("return;", landed)

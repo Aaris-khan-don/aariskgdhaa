@@ -75,6 +75,14 @@ namespace Aaris.MapReview
         public DropPhase Phase => phase;
         private Vector3 FlightPosition => Vector3.Lerp(pathStart, pathEnd, flightProgress);
 
+        // The transport timeline outlives the local player's ride and the
+        // optional flyaway visual. The director uses the same clamped step.
+        internal float TransportSeconds { get; private set; }
+        internal bool RouteReady => planeReady && pathDuration > 0f;
+        internal Vector3 RouteStart => pathStart;
+        internal Vector3 RouteEnd => pathEnd;
+        internal float RouteSeconds => pathDuration;
+
         public bool HasLanded => phase == DropPhase.Landed;
         public bool IsFreefall => phase == DropPhase.Freefall;
         internal bool IsRidingAircraft => controlsSuspended && phase == DropPhase.InPlane;
@@ -316,11 +324,12 @@ namespace Aaris.MapReview
         {
             cameraTravel = Vector3.zero;
             if (!planeReady || view == null) return;
-            if (phase == DropPhase.Landed && plane == null) return;
             // Keep up to 200 ms of elapsed flight time on slower mobile frames.
             // MoveAirborne below uses bounded capsule sweeps rather than one long step.
             float dt = Mathf.Clamp(Time.deltaTime, 0f, 0.20f);
             if (dt <= 0f) return;
+            TransportSeconds += dt;
+            if (phase == DropPhase.Landed && plane == null) return;
             // A visible departing aircraft keeps flying even after touchdown.
             // Camera/input authority still belongs exclusively to the foot motor.
             if (phase == DropPhase.Landed)

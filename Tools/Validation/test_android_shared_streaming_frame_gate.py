@@ -165,24 +165,24 @@ class SharedStreamingAdmission(unittest.TestCase):
         self.assertIn("if (!spawnComplete && Time.time >= nextSpawn &&", update)
         self.assertIn("CanAttemptRivalSpawn())", update)
         self.assertLess(update.index("CanAttemptRivalSpawn()"),
-                        update.index("int slot = attemptedSlots++;"))
+                        update.index("int slot = landingSlot;"))
         self.assertIn(
             "if (!populatedSlots[slot]) TrySpawnSlot(slot);", update)
         self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", policy)
-        self.assertIn("attemptedSlots < RivalCount", policy)
-        self.assertIn("!populatedSlots[attemptedSlots] &&", policy)
+        self.assertIn("(uint)landingSlot >= RivalCount", policy)
+        self.assertIn("populatedSlots[landingSlot]) return false;", policy)
         self.assertIn(
             "!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(", policy)
         self.assertIn("Work.RivalProxy, due: true", policy)
-        self.assertIn("rivalHeadQueries[attemptedSlots] == null", policy)
-        self.assertLess(policy.index("PrepareRivalQuery(attemptedSlots);"), policy.index("return false;"))
-        self.assertLess(policy.index("return false;"), policy.index("TryClaimMeasuredWork("))
+        self.assertIn("rivalHeadQueries[landingSlot] == null", policy)
+        self.assertLess(policy.index("PrepareRivalQuery(landingSlot);"), policy.index("return false;", policy.index("PrepareRivalQuery(")))
+        self.assertLess(policy.index("return false;", policy.index("PrepareRivalQuery(")), policy.index("TryClaimMeasuredWork("))
         self.assertLess(policy.index("TryClaimMeasuredWork("),
-                        policy.index("nextSpawn = Time.time + 0.12f;"))
+                        policy.index("nextSpawn = Time.time + .04f;"))
         self.assertIn("return false;", policy)
         self.assertIn("return true;", policy)
         # An unavailable model budget must never block the active hunt.
-        self.assertLess(update.index("int slot = attemptedSlots++;"),
+        self.assertLess(update.index("int slot = landingSlot;"),
                         update.index("if (bounty == null && activeRivals > 0) AcquireBounty();"))
         self.assertIn("if (Time.time >= nextStatusTick)", update)
         self.assertIn("RefreshStatus();", update)

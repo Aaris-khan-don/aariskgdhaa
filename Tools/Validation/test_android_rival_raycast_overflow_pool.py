@@ -117,7 +117,7 @@ class RivalNonAllocOverflow(unittest.TestCase):
 
     def test_existing_live_frame_budget_and_native_collision_are_untouched(self):
         for token in ("FarSimulationDistance = 90f;", "FarSimulationInterval = 0.35f;",
-                      "nextSpawn = Time.time + 0.17f;", "owner.WouldCrossInactiveCover(",
+                      "Time.time >= nextSpawn && touchdownDue &&", "owner.WouldCrossInactiveCover(",
                       "capsule.Move(displacement +"):
             self.assertIn(token, SRC)
         self.assertNotIn("RaycastCommand.ScheduleBatch", SRC)

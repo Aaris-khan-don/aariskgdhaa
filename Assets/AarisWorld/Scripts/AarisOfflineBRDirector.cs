@@ -121,6 +121,9 @@ namespace Aaris.MapReview
 
         private void LateUpdate()
         {
+            // Flight visuals follow the drop camera's LateUpdate, including
+            // the part of the flight before the first ground encounter.
+            if (matchEnd != null && !matchEnd.IsFinished) DrawFlights();
             if (!CanEngage) return;
 
             // A single explosion can defeat multiple actors.
@@ -178,8 +181,7 @@ namespace Aaris.MapReview
         private int attackerScanCursor = -1, attackerScanFrame = -1;
         private float attackerScanFirst, attackerScanSecond;
         private float nextAttackerSelection;
-        // Successfully populated slots stay claimed even if their rival
-        // loses later: retry waves must never resurrect defeated opponents.
+        // A seat is consumed permanently on touchdown, even after elimination.
         private readonly bool[] populatedSlots = new bool[RivalCount];
         // One central queue replaces per-frame native Update dispatch for
         // far/unseen agents, without changing their AI combat deadlines.
@@ -403,8 +405,6 @@ namespace Aaris.MapReview
             }
             RefreshDormantHeapDeadline();
         }
-        private const int MaximumSpawnPasses = 4;
-        private int spawnPasses = 1;
         private readonly Collider[] spawnHits = new Collider[24];
         // Only used when dense authored cover saturates the normal overlap
         // query; an exhaustive allocating fallback remains for >96 hits.
@@ -438,7 +438,7 @@ namespace Aaris.MapReview
             internal Vector3 origin, size;
         }
         private TerrainProbeMeta[] terrainProbeMeta;
-        private int attemptedSlots, activeRivals, spawnedRivals;
+        private int activeRivals, spawnedRivals;
         private float startedAt, nextSpawn, nextStatusTick;
         private bool started, spawnComplete;
         private Canvas statusCanvas;
@@ -457,9 +457,9 @@ namespace Aaris.MapReview
         private AarisOfflineRival bounty;
         private int bountyNumber;
         private float nextSprintSound, nextShotSound;
-        // Reserve at least 15 of every 16 eliminations for the player. No
-        // distant attrition at all while the player scouts the opening map.
-        internal bool AllowRivalDuel => spawnedRivals - activeRivals - playerEliminations < playerEliminations / 15;
+        // Only registered, grounded opponents can duel. Damage still goes
+        // through the physical or distance-budgeted combat path and real HP.
+        internal bool AllowRivalDuel => activeRivals >= 2;
         // One bounded resource lookup per match, not per opponent.
         private bool rivalAssetsResolved;
         private GameObject rivalPrefab;
@@ -854,6 +854,7 @@ namespace Aaris.MapReview
             InitializeTacticalDirector();
             AarisCombatSurfaceResolver.Prewarm(refresh: true);
             AarisCombatImpactPool.Prewarm(player);
+            StartCoroutine(PrewarmPassengerModels());
             StartCoroutine(PrewarmRivalVisuals());
         }
 
@@ -861,16 +862,17 @@ namespace Aaris.MapReview
         {
             if (Time.timeScale <= 0f || player == null || playerHealth == null || playerHealth.IsDead ||
                 matchEnd == null || matchEnd.IsFinished) return;
+            if (drop == null && Time.unscaledTime >= nextDropComponentRefresh)
+            {
+                nextDropComponentRefresh = Time.unscaledTime + 1f;
+                drop = player.GetComponent<AarisOfflineDrop>();
+            }
+            if (drop == null || !drop.RouteReady) return;
+            bool touchdownDue = !spawnComplete && AdvanceFlights(drop.RouteStart, drop.RouteEnd,
+                drop.RouteSeconds, drop.TransportSeconds);
             if (!started)
             {
-                // Runtime boot order is unspecified. Do not start an unseen
-                // ground battle while the real player is still parachuting.
-                if (drop == null && Time.unscaledTime >= nextDropComponentRefresh)
-                {
-                    nextDropComponentRefresh = Time.unscaledTime + 1f;
-                    drop = player.GetComponent<AarisOfflineDrop>();
-                }
-                if (drop != null && !drop.HasLanded) return;
+                if (!touchdownDue) return;
                 // Don't start the match clock while the first character
                 // resource is integrating into Unity on constrained phones.
                 if (!rivalVisualPrewarmComplete) return;
@@ -895,49 +897,24 @@ namespace Aaris.MapReview
                 ProcessCoverSearch(now, Time.frameCount, AarisMobileStreamingFrameGate.IsInteractionFrame);
             // Drive staged player-attacker selection once per rendered frame.
             // Do not rely on individual bots' staggered 0.35s think ticks.
-            RefreshPlayerAttackers();
+            if (drop.HasLanded) RefreshPlayerAttackers();
             TickMatchPacing(now);
-            if (now >= nextSprintSound && playerMotor != null && !playerMotor.IsInAir &&
+            if (drop.HasLanded && now >= nextSprintSound && playerMotor != null && !playerMotor.IsInAir &&
                 playerMotor.PlanarSpeed > playerMotor.JogSpeedMetresPerSecond + .25f &&
                 (pacingPlayerCombat == null || pacingPlayerCombat.MovementStance == AarisBattleActions.PlayerStance.Standing))
             {
                 nextSprintSound = now + .34f;
                 ReportPlayerNoise(playerPosition, 5.5f);
             }
-            if (!spawnComplete && Time.time >= nextSpawn &&
+            if (!spawnComplete && Time.time >= nextSpawn && touchdownDue &&
                 CanAttemptRivalSpawn())
             {
-                // Admit one original roster slot at a time.
-                // Avoid a burst of costly Humanoid imports on 2GB phones.
-                int slot = attemptedSlots++;
+                int slot = landingSlot;
                 if (!populatedSlots[slot]) TrySpawnSlot(slot);
-                nextSpawn = Time.time + 0.17f;
-                if (attemptedSlots >= RivalCount)
-                {
-                    if (spawnedRivals < RivalCount &&
-                        spawnPasses < MaximumSpawnPasses)
-                    {
-                        // Retry each still-empty slot from the player's CURRENT
-                        // position, with a cooldown between waves. A dense
-                        // landing settlement must not produce a one-rival BR.
-                        // When every site fails, never declare fake victory.
-                        attemptedSlots = 0;
-                        spawnPasses++;
-                        nextSpawn = Time.time + 2.5f;
-                    }
-                    else
-                    {
-                        // Never turn a partially populated map into a shorter match.
-                        spawnComplete = spawnedRivals == RivalCount;
-                        if (!spawnComplete)
-                        {
-                            matchEnd.FailMatchSetup();
-                            return;
-                        }
-                    }
-                }
+                spawnComplete = spawnedRivals == RivalCount;
             }
 
+            if (!drop.HasLanded) return;
             if (bounty == null && activeRivals > 0) AcquireBounty();
             if (Time.time >= nextStatusTick)
             {
@@ -952,30 +929,24 @@ namespace Aaris.MapReview
             }
         }
 
-        // A rival's first Humanoid Instantiate, collider and PlayableGraph
-        // setup are optional work after the player has landed. Do not start
-        // them in the same frame as vehicle/loot/settlement native integration.
-        // Budget rejection must NOT consume a spawn slot or retry pass: all
-        // original rivals and their authored spawn checks remain eligible.
+        // Admit at most one touchdown per frame. Keep the displayed pilot
+        // at the same pad until its native resources have a budget slot.
         private bool CanAttemptRivalSpawn()
         {
+            if ((uint)landingSlot >= RivalCount || populatedSlots[landingSlot]) return false;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            // Retry-only waves also visit already-populated slots. Those
-            // require no native build and must not monopolize the shared gate.
-            if (attemptedSlots < RivalCount && !populatedSlots[attemptedSlots] &&
-                rivalHeadQueries[attemptedSlots] == null)
+            if (rivalHeadQueries[landingSlot] == null)
             {
                 // Reserve a separate frame for the query. A denial retries
                 // the same index. Even a successful allocation must yield
                 // before the actor and its receiver can be constructed.
-                PrepareRivalQuery(attemptedSlots);
+                PrepareRivalQuery(landingSlot);
                 return false;
             }
-            if (attemptedSlots < RivalCount && !populatedSlots[attemptedSlots] &&
-                !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+            if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
                     AarisMobileStreamingFrameGate.Work.RivalProxy, due: true))
             {
-                nextSpawn = Time.time + 0.12f;
+                nextSpawn = Time.time + .04f;
                 return false;
             }
 #endif
@@ -997,43 +968,26 @@ namespace Aaris.MapReview
         private void TrySpawnSlot(int index)
         {
             if (index < 0 || index >= RivalCount || populatedSlots[index]) return;
-            // The first three slots patrol the landing district. Later slots
-            // use independent world positions, including fallback spawn waves.
-            for (int attempt = 0; attempt < 9; attempt++)
-            {
-                float x = -910f + (float)random.NextDouble() * 1820f;
-                float z = -910f + (float)random.NextDouble() * 1820f;
-                if (index < OpeningEncounterRivals && spawnPasses == 1)
-                {
-                    Vector3 opening = OpeningEncounterPoint(index, attempt);
-                    x = Mathf.Clamp(opening.x, -910f, 910f);
-                    z = Mathf.Clamp(opening.z, -910f, 910f);
-                }
-                float dx = x - player.position.x, dz = z - player.position.z;
-                // Never introduce an unseen actor inside the player's 60m bubble.
-                if (dx * dx + dz * dz <= 60f * 60f) continue;
-                if (!TryGetGround(x, z, out float ground)) continue;
-                Vector3 point = new Vector3(x, ground + 0.08f, z);
-                // Frustum rejection is conservative even behind distant cover:
-                // a retry later must never pop a newly created rival into view.
-                if (IsDistantRivalOnScreen(point)) continue;
-                if (!IsRivalSpaceClear(point, -1, 8f) || !SpawnClear(point)) continue;
-
-                var actor = new GameObject("Aaris Offline Rival " + (index + 1));
-                actor.transform.SetPositionAndRotation(point,
-                    Quaternion.Euler(0f, (float)random.NextDouble() * 360f, 0f));
-                // Far-away logical opponents need no native capsule at spawn.
-                // Initialize materializes it only for actual nearby combat.
-                var health = actor.AddComponent<AarisOfflineHealth>();
-                var rival = actor.AddComponent<AarisOfflineRival>();
-                rival.Initialize(this, health, player, playerHealth, index);
-                rivals[index] = rival;
-                TrackRivalPosition(index, rival, point);
-                populatedSlots[index] = true;
-                activeRivals++;
-                spawnedRivals++;
-                return;
-            }
+            if (index >= plannedFlights || transportClock < flights[index].landAt ||
+                !CheckLanding(index)) return;
+            Vector3 point = flights[index].destination;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            long admissionStarted = AarisMobileStreamingFrameGate.Timestamp();
+#endif
+            var actor = new GameObject("Aaris Offline Rival " + (index + 1));
+            actor.transform.SetPositionAndRotation(point, flights[index].heading);
+            var health = actor.AddComponent<AarisOfflineHealth>();
+            var rival = actor.AddComponent<AarisOfflineRival>();
+            rival.Initialize(this, health, player, playerHealth, index);
+            rivals[index] = rival;
+            TrackRivalPosition(index, rival, point);
+            populatedSlots[index] = true;
+            activeRivals++;
+            spawnedRivals++;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.RivalProxy, admissionStarted);
+#endif
         }
 
         private void CacheTerrainProbeMetadata()
@@ -1058,7 +1012,10 @@ namespace Aaris.MapReview
             }
         }
 
-        private bool TryGetGround(float x, float z, out float height, float margin = 2f)
+        private bool TryGetGround(float x, float z, out float height, float margin = 2f) =>
+            TrySampleIsland(x, z, out height, margin, true);
+
+        private bool TrySampleIsland(float x, float z, out float height, float margin, bool walkable)
         {
             height = 0f;
             if (terrainProbeMeta == null || terrainProbeMeta.Length == 0)
@@ -1075,9 +1032,9 @@ namespace Aaris.MapReview
                 float u = (x - origin.x) / size.x;
                 float v = (z - origin.z) / size.z;
                 // Slope, ocean and native height sampling stay authoritative.
-                if (data.GetInterpolatedNormal(u, v).y < 0.78f) continue;
+                if (walkable && data.GetInterpolatedNormal(u, v).y < 0.78f) continue;
                 height = origin.y + tile.SampleHeight(new Vector3(x, 0f, z));
-                if (height > OceanCutoff) return true;
+                if (!walkable || height > OceanCutoff) return true;
             }
             return false;
         }
@@ -1624,9 +1581,8 @@ namespace Aaris.MapReview
         private void AcquireBounty()
         {
             if (bounty != null) return;
-            // Give all three landing flanks a chance before the first pick.
-            if (!spawnComplete && bountyNumber == 0 && spawnPasses == 1 &&
-                attemptedSlots < OpeningEncounterRivals) return;
+            // Compare real arrivals, even when they land out of seat order.
+            if (!spawnComplete && bountyNumber == 0 && spawnedRivals < OpeningEncounterRivals) return;
             SelectNearestBounty();
         }
 
@@ -1987,7 +1943,7 @@ namespace Aaris.MapReview
             // The staged selection is intentionally reused for up to a few
             // frames; it must not grant a now-dead or streamed-out rival
             // permission to deal invisible damage in that interval.
-            if (!CanEngage || bot == null || !bot.IsAlive || !bot.HasVisibleBody)
+            if ((drop != null && !drop.HasLanded) || !CanEngage || bot == null || !bot.IsAlive || !bot.HasVisibleBody)
                 return false;
             RefreshPlayerAttackers();
             return bot == attackerOne || bot == attackerTwo;
@@ -2659,16 +2615,15 @@ namespace Aaris.MapReview
         {
             if (status == null) return;
             RefreshStatusSafeArea();
-            int count = spawnComplete ? activeRivals + 1 : spawnedRivals;
+            int count = LivingContestants;
             int targetNumber = bounty != null ? bountyNumber : 0;
             var snapshot = (spawnComplete, count, playerEliminations, targetNumber);
             if (shownStatus.HasValue && shownStatus.Value.Equals(snapshot)) return;
             shownStatus = snapshot;
             statusText.Clear();
-            if (spawnComplete) statusText.Append("ALIVE ").Append(count);
-            else statusText.Append("RIVALS ").Append(count).Append('/').Append(RivalCount);
-            statusText.Append("  KILLS ").Append(playerEliminations);
-            if (targetNumber > 0) statusText.Append("  TARGET #").Append(targetNumber);
+            // The minimap owns the score. This optional diagnostic canvas
+            // carries only the hunt identifier and the fallback feedback pool.
+            if (targetNumber > 0) statusText.Append("TARGET #").Append(targetNumber);
             status.text = statusText.ToString();
         }
 
@@ -2872,6 +2827,8 @@ namespace Aaris.MapReview
             foreach (Material converted in rivalMaterialCache.Values)
                 if (converted != null) Destroy(converted);
             rivalMaterialCache.Clear();
+            if (wingMesh != null) Destroy(wingMesh);
+            if (flightPaint != null) Destroy(flightPaint);
             DisposeRivalHeadQueries();
             if (rivalPresentation != null) rivalPresentation.Dispose();
             rivalPresentation = null;
@@ -3725,7 +3682,7 @@ namespace Aaris.MapReview
             horizontalVelocity = Vector3.zero;
             return true;
         }
-        private float nextLootAt, nextSupplyLootAt;
+        private float nextLootAt, nextSupplyLootAt, landingKitAt;
         private AarisWeaponPickup scavengeTarget;
         private AarisWeaponSpec carriedGun;
         private int carriedMagazine, carriedReserve;
@@ -3946,7 +3903,6 @@ namespace Aaris.MapReview
         {
             owner = director;
             spatialSlot = encounterSlot;
-            PrepareRivalHeldWeaponSlot();
             rivalNextCrouchAt = Time.time + .8f + (encounterSlot % 7) * .19f;
             rivalLastStanceShapeAt = Time.time;
             health = self;
@@ -3975,9 +3931,12 @@ namespace Aaris.MapReview
             // No additional physics ticks, bots, timers or per-frame allocations.
             farSimulationPhase = encounterSlot * (FarSimulationInterval / 100f);
 #endif
-            staggeredVisualDelay = Time.time + encounterSlot * 0.015f;
-            nextCameraProbe = Time.time + encounterSlot * 0.0012f;
+            // Touchdowns already arrive on separate frames. A high seat
+            // number must not hide a visible fighter for another 1.5 seconds.
+            staggeredVisualDelay = Time.time + (encounterSlot % 5) * .015f;
+            nextCameraProbe = Time.time;
             nextLootAt = Time.time + encounterSlot * 0.035f + 1f;
+            landingKitAt = Time.time + 6f + (encounterSlot % 5) * .55f;
             remoteLootSeed = 0x9E3779B9u ^ ((uint)encounterSlot + 1u);
             // Register distant rivals as logical fighters from the first frame.
             // Do not register 100 expensive PhysX character capsules briefly
@@ -4003,17 +3962,20 @@ namespace Aaris.MapReview
                 EnsurePhysicalReceiver();
                 EnsurePhysicalCombatBuffers();
             }
-            // A 55-100m unseen spawn must not instantiate a skinned Humanoid
-            // just because it was nearby when the slot was created. The
-            // staggered visibility admission in Update builds it on entry.
+            // Keep an on-screen silhouette at touchdown. The regular rig
+            // budget admits the animator on a separate frame on Android.
+            bool visibleOnLanding = spawnDistanceSqr < FarVisualDistance * FarVisualDistance &&
+                owner.IsDistantRivalOnScreen(transform.position);
+#if !UNITY_ANDROID || UNITY_EDITOR
             if (spawnDistanceSqr < 55f * 55f ||
-                (spawnDistanceSqr < 100f * 100f &&
-                 owner.IsDistantRivalOnScreen(transform.position)))
+                (spawnDistanceSqr < 100f * 100f && visibleOnLanding))
                 BuildVisual();
+#endif
+            if (visibleOnLanding && visualRoot == null) BuildDistantVisual();
             // A close rival can physically fight behind the player, but its
             // newly instantiated renderer must not emit hidden shadow draws.
             if (visualRoot != null)
-                SetDetailedRenderVisibility(owner.IsDistantRivalOnScreen(transform.position));
+                SetDetailedRenderVisibility(visibleOnLanding);
         }
 
         // Retain a native collision body only once an actor is physically
@@ -4177,6 +4139,7 @@ namespace Aaris.MapReview
             // distance/camera culling and bounded rig reuse stay unchanged.
             if (owner == null || visualBuilt) return;
             visualBuilt = true;
+            PrepareRivalHeldWeaponSlot();
             owner.ResolveRivalAssets(out GameObject prefab, out Avatar cachedAvatar,
                 out AnimationClip idle, out AnimationClip run);
             if (prefab == null)
@@ -4371,7 +4334,7 @@ namespace Aaris.MapReview
         // Elliptical sections are in actor metres, from the sole up. A small
         // stagger keeps the boot gap readable in both front and side views.
         internal const float RivalBodyHeight = AarisCharacterVisual.TargetHeightMetres;
-        private static Mesh DistantRivalMesh()
+        internal static Mesh DistantRivalMesh()
         {
             if (sharedFarVisualMesh != null) return sharedFarVisualMesh;
             var vertices = new List<Vector3>(150);
@@ -4440,12 +4403,12 @@ namespace Aaris.MapReview
             return mesh;
         }
 
-        private static Material DistantRivalMaterial()
+        internal static Material DistantRivalMaterial(Material template = null)
         {
             if (sharedFarVisualMaterial != null) return sharedFarVisualMaterial;
             // Keep instancing variants in player builds without broadening the
             // project's global shader stripping policy or editing authored art.
-            Material template = Resources.Load<Material>("AarisRivalReadabilityMaterial");
+            if (template == null) template = Resources.Load<Material>("AarisRivalReadabilityMaterial");
             Shader shader = template != null ? template.shader : Resources.Load<Shader>("AarisRivalReadability");
             if (shader == null) shader = AarisShaderCache.Find("Universal Render Pipeline/Unlit");
             if (shader == null) shader = AarisShaderCache.Find("Unlit/Color");
@@ -4728,29 +4691,38 @@ namespace Aaris.MapReview
                 nextLootAt = now + 3.5f;
                 AarisWeaponSpec found = null;
                 AarisWeaponState scavenged = null;
+                bool waitingForLoot = false;
                 if (playerDistanceSqr < 76f * 76f)
                 {
                     owner.TryLootForRival(transform, out scavenged);
                     scavengeTarget = scavenged == null ? owner.FindScavengeTarget(transform) : null;
-                }
-                else if (!remoteLoadoutGiven && AarisWeaponCatalog.Ready)
-                {
-                    remoteLoadoutGiven = true;
-                    found = AarisWeaponCatalog.Select(ref remoteLootSeed, false);
+                    waitingForLoot = now < landingKitAt + (scavengeTarget != null ? 6f : 0f);
                 }
                 if (scavenged != null && scavenged.Spec != null)
                 {
                     // Nearby bots inherit the actual physical pickup's rounds.
                     // OnDied will therefore return only genuinely unspent ammo
                     // to the player's death crate, never a free full reload.
+                    remoteLoadoutGiven = true;
                     carriedGun = scavenged.Spec;
                     carriedMagazine = Mathf.Clamp(scavenged.Magazine, 0,
                         carriedGun.magazineSize);
                     carriedReserve = Mathf.Max(0, scavenged.Reserve);
                 }
-                else if (found != null)
+                else if (!remoteLoadoutGiven && AarisWeaponCatalog.Ready)
                 {
-                    // Distant virtual encounter gets its one seeded loadout;
+                    // Allow nearby fighters to loot first, with a longer
+                    // grace period for a pickup they may be unable to reach.
+                    if (!waitingForLoot)
+                    {
+                        found = AarisWeaponCatalog.Select(ref remoteLootSeed, false);
+                        remoteLoadoutGiven = found != null;
+                        if (found != null) scavengeTarget = null;
+                    }
+                }
+                if (found != null)
+                {
+                    // Each fighter gets at most one seeded loadout;
                     // unlike an existing physical floor pickup, it has no
                     // previously authored magazine state to preserve.
                     carriedGun = found;

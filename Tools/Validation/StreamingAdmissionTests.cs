@@ -148,7 +148,7 @@ internal static class StreamingAdmissionTests
     private sealed class Roster
     {
         internal const int RivalCount = 100, OpeningEncounterRivals = 3;
-        internal int attemptedSlots, created;
+        internal int landingSlot, created;
         internal float nextSpawn;
         internal bool rivalHeadQueriesReady;
         internal readonly bool[] populatedSlots = new bool[RivalCount];
@@ -176,7 +176,7 @@ internal static class StreamingAdmissionTests
             }
             Check(r.rivalHeadQueriesReady && r.created == (compact ? 3 : 100),
                 "Initial physics readiness must match the device budget");
-            while (++frame < 6500 && r.attemptedSlots < 100)
+            while (++frame < 6500 && r.landingSlot < 100)
             {
                 Frame(frame, .1f);
                 AarisMobileStreamingFrameGate.BeginBudgetFrame();
@@ -184,19 +184,19 @@ internal static class StreamingAdmissionTests
                 if (Time.time < r.nextSpawn) continue;
                 if (frame % 17 == 0)
                     AarisMobileStreamingFrameGate.ProtectInteraction(AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
-                int n = r.attemptedSlots, before = r.created;
+                int n = r.landingSlot, before = r.created;
                 bool approved = r.Admit();
-                Check(n == r.attemptedSlots && r.created - before <= 1, "Retry consumed a roster slot");
+                Check(n == r.landingSlot && r.created - before <= 1, "Retry consumed a roster slot");
                 if (compact && frame % 17 == 0)
                     Check(!approved && before == r.created, "Roster overlapped a protected input");
                 if (!approved) continue;
                 Check(r.created == before && r.rivalHeadQueries[n] != null, "Actor admitted before or with its query");
                 r.populatedSlots[n] = true;
-                r.attemptedSlots++;
+                r.landingSlot++;
             }
-            Check(r.attemptedSlots == 100 && r.created == 100, "Missing or duplicated rival physics");
-            r.attemptedSlots = 0;
-            Check(r.Admit() && r.created == 100, "Populated retry did extra native work");
+            Check(r.landingSlot == 100 && r.created == 100, "Missing or duplicated rival physics");
+            r.landingSlot = 0;
+            Check(!r.Admit() && r.created == 100, "Populated seat admitted twice");
         }
     }
 

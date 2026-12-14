@@ -68,7 +68,7 @@ class CentralDormantSchedulerTests(unittest.TestCase):
             self.assertIn(token, DIRECTOR)
         self.assertIn("if (now >= bot.NextDormantWakeTime)", DIRECTOR)
         sweep = DIRECTOR.split("private void TickDormantRivals(float now,", 1)[1].split(
-            "private const int MaximumSpawnPasses", 1)[0]
+            "private readonly Collider[] spawnHits", 1)[0]
         self.assertIn("while (dormantRivalHeapCount != 0", sweep)
         self.assertNotIn("for (int i = 0; i < RivalCount; i++)", sweep)
 
@@ -132,7 +132,7 @@ class CentralDormantSchedulerTests(unittest.TestCase):
 
     def test_sleeping_slots_defer_native_liveness_to_existing_deadline(self):
         sweep = DIRECTOR.split("public void TickDormantRivals(float now)", 1)[1].split(
-            "private const int MaximumSpawnPasses", 1)[0]
+            "private readonly Collider[] spawnHits", 1)[0]
         self.assertIn("ReferenceEquals(bot, null)", sweep)
         due = sweep.index("if (now >= bot.NextDormantWakeTime)")
         alive = sweep.index("if (bot == null || !bot.IsAlive)")

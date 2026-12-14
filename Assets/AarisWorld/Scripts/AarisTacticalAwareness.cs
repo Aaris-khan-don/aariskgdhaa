@@ -44,6 +44,8 @@ namespace Aaris.MapReview
         private GraphicRaycaster awarenessRaycaster, radarRaycaster;
         private RectTransform safeRoot, compassRoot, radarRoot;
         private AarisTacticalMinimap minimap;
+        private Text aliveValue, killsValue;
+        private static readonly string[] ScoreDigits = BuildScoreDigits();
         private Image bountyMarker, airdropMarker, radarBounty, radarAirdrop;
         private Text bountyMarkerLabel, airdropMarkerLabel;
         private RectTransform huntGuide;
@@ -333,6 +335,7 @@ namespace Aaris.MapReview
                 ReadBounty();
                 float now = Time.time;
                 if (detailed) DrawCompass(heading);
+                RefreshScore();
                 minimap.SetView(transform.position, heading);
                 if (Time.unscaledTime >= nextSoundAt)
                 {
@@ -738,6 +741,7 @@ namespace Aaris.MapReview
             }
             BuildEnemyCues();
             BuildMapsAndBag();
+            BuildScore();
             SetActive(compassRoot.gameObject, AarisMobileHudStyle.DetailedHud);
             AarisHudGlyphs.ApplyCanvasShader(root.transform);
             RefreshSafeArea();
@@ -785,6 +789,55 @@ namespace Aaris.MapReview
             // A side label extends 55 units from its marker. Even the narrowest
             // reserved band retains one unit of clearance inside this deadband.
             compassLabelSideDeadband = Mathf.Min(12f, Mathf.Max(0f, halfSpan - 56f));
+        }
+
+        private static string[] BuildScoreDigits()
+        {
+            var digits = new string[AarisOfflineBRDirector.ContestantCapacity + 1];
+            for (int i = 0; i < digits.Length; i++) digits[i] = i.ToString();
+            return digits;
+        }
+
+        // The child anchor follows the map bezel through safe-area changes.
+        // Its left edge is 6 units beyond the map's touch target.
+        private void BuildScore()
+        {
+            var row = Rect(radarRoot, "Match score", Vector2.one, new Vector2(146f, 25f),
+                new Vector2(79f, AarisMobileHudStyle.DetailedHud ? -66f : -13f));
+            var plate = row.gameObject.AddComponent<Image>();
+            plate.raycastTarget = false;
+            plate.color = new Color(.035f, .065f, .088f, .83f);
+            var divider = Rect(row, "Divider", Vector2.one * .5f, new Vector2(1f, 14f),
+                Vector2.zero).gameObject.AddComponent<Image>();
+            divider.color = new Color(1f, 1f, 1f, .32f);
+            divider.raycastTarget = false;
+            aliveValue = ScoreCell(row, "ALIVE", -36.5f, AarisMobileHudStyle.Mint);
+            killsValue = ScoreCell(row, "KILLS", 36.5f, AarisMobileHudStyle.Warm);
+        }
+
+        private static Text ScoreCell(RectTransform row, string name, float x, Color tint)
+        {
+            Text caption = Label(row, name, Vector2.one * .5f, new Vector2(35f, 21f),
+                new Vector2(x - 13f, 0f), 11);
+            caption.text = name;
+            caption.color = tint;
+            caption.fontStyle = FontStyle.Bold;
+            Text value = Label(row, name + " count", Vector2.one * .5f, new Vector2(30f, 23f),
+                new Vector2(x + 17f, 0f), 15);
+            value.fontStyle = FontStyle.Bold;
+            value.text = "–";
+            return value;
+        }
+
+        private void RefreshScore()
+        {
+            var director = AarisOfflineBRDirector.ForPlayer(transform);
+            if (director == null) return;
+            // No formatting or rebuilding of static labels on map updates.
+            string alive = ScoreDigits[director.LivingContestants];
+            string kills = ScoreDigits[director.LocalKills];
+            if (aliveValue.text != alive) aliveValue.text = alive;
+            if (killsValue.text != kills) killsValue.text = kills;
         }
 
         private void RefreshSafeArea()

@@ -3,7 +3,9 @@ using UnityEngine;
 namespace Aaris.MapReview
 {
     /// <summary>Grounded map inspection: saved human, terrain collisions and a shoulder view.</summary>
-    [DisallowMultipleComponent, RequireComponent(typeof(CharacterController))]
+    // The default-order EventSystem delivers Jump before the motor consumes
+    // it. Character presentation and the aerial camera still run afterwards.
+    [DefaultExecutionOrder(20), DisallowMultipleComponent, RequireComponent(typeof(CharacterController))]
     public sealed class AarisThirdPersonPlayer : MonoBehaviour
     {
         [SerializeField] private Camera followCamera;
@@ -184,7 +186,7 @@ namespace Aaris.MapReview
         private float savedGroundStepOffset;
         private float smoothedEyeHeight, eyeHeightVelocity;
         private bool jumpButtonHeld;
-        private float lastJumpStarted = -10f;
+        private float lastJumpStarted = -10f, protectedAscent;
         private float lastLanding = -10f;
         private float lastLandingImpactSpeed;
         // Only actual motor contact defines a meaningful landing.
@@ -280,6 +282,8 @@ namespace Aaris.MapReview
             }
             // Buffered jump survives a short resize/landing transition.
             jumpUntil = Time.unscaledTime + 0.20f;
+            AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Input, 1);
         }
 
         public void SetJumpHeld(bool held)
@@ -389,6 +393,7 @@ namespace Aaris.MapReview
             characterVisual = GetComponent<AarisCharacterVisual>();
             AarisOfflineDrop.EnsureForPlayer(this);
             AarisOfflineBRDirector.EnsureForPlayer(this);
+            AarisTacticalAwareness.EnsureForPlayer(this);
             AarisOfflineTacticalHUD.EnsureForPlayer(this);
         }
 
@@ -644,6 +649,22 @@ namespace Aaris.MapReview
             if (Input.GetKeyDown(KeyCode.H)) ResetPlayer();
         }
 
+        // Integrate extra release gravity over only the part of this frame
+        // between minimum take-off time and apex. The rest of the frame has
+        // ordinary gravity, including on a slow phone. Return mean speed
+        // correction so the controller still performs just one Move.
+        internal static float ShortJumpCorrection(float speed, float gravity, float multiplier,
+            float remaining, float dt, ref float endSpeed)
+        {
+            bool minimumAscentElapsed = remaining < dt;
+            if (!minimumAscentElapsed || speed <= gravity * remaining) return 0f;
+            float duration = Mathf.Min(dt - remaining,
+                (speed - gravity * remaining) / (gravity * multiplier));
+            float extraLoss = gravity * (multiplier - 1f) * duration;
+            endSpeed -= extraLoss;
+            return -extraLoss * (dt - remaining - .5f * duration) / dt;
+        }
+
         private void Update()
         {
             // Avoid native component searches on every Android frame when
@@ -672,6 +693,9 @@ namespace Aaris.MapReview
             // downhill support probe. A near-ground probe can assist walking,
             // but it must not suppress the first actual landing event.
             bool previousMoveGrounded = controller.isGrounded;
+            // Sliding off a step can report Below and upward travel together.
+            // Only real support on the way down can re-arm a launch.
+            if (verticalVelocity > 0f) previousMoveGrounded = false;
             if (previousMoveGrounded) lastPhysicalGroundContact = now;
             // A downhill support prediction can reduce the motor's falling speed
             // before Move reports actual contact. Keep the pre-probe descent
@@ -709,6 +733,9 @@ namespace Aaris.MapReview
             {
                 verticalVelocity = Mathf.Sqrt(2f * gravity * jumpHeight);
                 lastJumpStarted = now;
+                protectedAscent = minimumJumpAscentSeconds;
+                AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Input, 1);
                 jumpUntil = lastGrounded = -10f;
             }
 
@@ -817,16 +844,8 @@ namespace Aaris.MapReview
             // Releasing Jump early shortens the arc; holding it gives the
             // designed full height without any second gravity controller.
             bool jumpingHeld = jumpButtonHeld || Input.GetKey(KeyCode.Space);
-            // Guarantee the take-off impulse survives at least one real
-            // input sampling window. An extremely quick tap otherwise loses
-            // most of its height before the first Android physics frame,
-            // especially at 10-20 FPS or when jumping from a stair tread.
-            bool minimumAscentElapsed = now - lastJumpStarted >= minimumJumpAscentSeconds;
-            float gravityMultiplier = verticalVelocity > 0f &&
-                !jumpingHeld && minimumAscentElapsed
-                ? earlyJumpReleaseGravity : 1f;
             float previousVerticalVelocity = verticalVelocity;
-            verticalVelocity = Mathf.Max(verticalVelocity - gravity * gravityMultiplier * dt, -40f);
+            verticalVelocity = Mathf.Max(verticalVelocity - gravity * dt, -40f);
 
             // A short support sweep reduces floating when downhill terrain
             // drops away between frames. Skip while ascending from a jump.
@@ -851,12 +870,17 @@ namespace Aaris.MapReview
             // apex at 10, 30 and 120 FPS under constant acceleration,
             // unlike end-velocity Euler which lost ~1/3 jump height at 10 FPS.
             float verticalStepSpeed = (previousVerticalVelocity + verticalVelocity) * 0.5f;
+            if (previousVerticalVelocity > 0f && !jumpingHeld)
+                verticalStepSpeed += ShortJumpCorrection(previousVerticalVelocity, gravity,
+                    earlyJumpReleaseGravity, protectedAscent, dt, ref verticalVelocity);
+            protectedAscent = Mathf.Max(0f, protectedAscent - dt);
             CollisionFlags flags = controller.Move(
                 (allowed + Vector3.up * verticalStepSpeed) * dt);
             cameraTravel = transform.position - moveStart;
             cameraTravel.y = 0f;
             if ((flags & CollisionFlags.Above) != 0 && verticalVelocity > 0f)
                 verticalVelocity = 0f;
+            if (verticalVelocity > 0f) flags &= ~CollisionFlags.Below;
             if ((flags & CollisionFlags.Below) != 0)
             {
                 // Record touchdown only when Move really contacts ground.
