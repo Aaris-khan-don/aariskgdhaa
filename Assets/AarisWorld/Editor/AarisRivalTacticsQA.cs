@@ -69,6 +69,8 @@ namespace Aaris.MapReview.Editor
                     throw new InvalidOperationException("EDITOR_BUSY");
                 VerifyLocomotion();
                 VerifyTacticalRanges();
+                VerifyCameraRecovery();
+                VerifyAttackerBearings();
                 VerifySpacingAndGc();
                 VerifyCoverReservations();
                 VerifyNativeRangedSight();
@@ -470,6 +472,51 @@ namespace Aaris.MapReview.Editor
             Check(!settled(.451f * .451f, 2f), "Ranged settle boundary rejects moving gunfire");
         }
 
+        private static void VerifyCameraRecovery()
+        {
+            var delay = Unbound<Func<int, float>>("CameraProbeRecoveryDelay");
+            foreach (int hz in new[] { 15, 30, 60, 90, 120 })
+            {
+                int[] due = new int[16];
+                int peak = 0;
+                for (int i = 0; i < 100; i++)
+                {
+                    float seconds = delay(i);
+                    if (seconds <= 0f || seconds > .12001f) throw new InvalidOperationException("CAMERA_DEADLINE");
+                    peak = Mathf.Max(peak, ++due[Mathf.CeilToInt(seconds * hz)]);
+                }
+                Check(peak <= Mathf.CeilToInt(1000f / hz) + 1,
+                    "100 simultaneous camera wakes at " + hz + " Hz, peak follow-up count " + peak);
+            }
+        }
+
+        private static void VerifyAttackerBearings()
+        {
+            var root = new GameObject("Attacker marker fixture", typeof(RectTransform));
+            try
+            {
+                var image = root.AddComponent<UnityEngine.UI.Image>();
+                var draw = (Action<UnityEngine.UI.Image, Vector2, Vector2>)Delegate.CreateDelegate(
+                    typeof(Action<UnityEngine.UI.Image, Vector2, Vector2>),
+                    typeof(AarisTacticalAwareness).GetMethod("DrawAttackerBearing", Static));
+                foreach (Vector2 bearing in new[] { Vector2.up, Vector2.down, Vector2.left, Vector2.right })
+                {
+                    draw(image, bearing, Vector2.zero);
+                    Vector2 first = image.rectTransform.anchoredPosition;
+                    Check(image.gameObject.activeSelf && first.magnitude > 50f &&
+                        Vector2.Dot(first.normalized, bearing) > .999f &&
+                        Vector2.Dot(image.rectTransform.up, bearing) > .999f,
+                        "Rim cue points along the minimap bearing " + bearing);
+                    draw(image, bearing, bearing);
+                    Check(Vector2.Distance(first, image.rectTransform.anchoredPosition) >= 14f,
+                        "Collinear attackers have separate cues");
+                }
+                draw(image, Vector2.zero, Vector2.up);
+                Check(!image.gameObject.activeSelf, "Removed attacker leaves no direction cue");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
         private static void VerifySpacingAndGc()
         {
             var root = new GameObject("Isolated rival tactical spacing QA");
@@ -679,6 +726,23 @@ namespace Aaris.MapReview.Editor
                 box.enabled = false; Physics.SyncTransforms();
                 Set(bot, "carriedGun", null);
                 Check(!selection(), "Unarmed actor cannot reserve distant player threat slot");
+                var retreat = Bound<Func<float, Vector3, float, bool, bool, bool>>(bot, "TryBreakContact");
+                Check(!retreat(1f, Vector3.forward, 4f, true, false), "Unarmed contact keeps melee movement");
+                Set(bot, "carriedGun", new AarisWeaponSpec { category="AR",rangeMetres=240f });
+                Set(bot, "avoidanceHandedness", -1f);
+                Check(!retreat(1f, Vector3.forward, 4f, false, false) &&
+                    !retreat(1f, Vector3.forward, 8f, true, false), "Requires confirmed nearby sight");
+                Check(retreat(1f, Vector3.forward, 5f, true, false), "Visible close player interrupts aim");
+                Vector3 heading = (Vector3)Field(Bot, "breakawayHeading").GetValue(bot);
+                Check(heading.x < -.5f && heading.z < -.7f && Mathf.Abs(heading.magnitude - 1f) < .0001f,
+                    "Diagonal retreat retains normal movement speed");
+                Check(retreat(1.5f, Vector3.right, 5f, false, false) &&
+                    heading == (Vector3)Field(Bot, "breakawayHeading").GetValue(bot),
+                    "An unseen change of direction cannot steer the retreat");
+                Check(!retreat(1.6f, Vector3.forward, 5f, true, true) &&
+                    !retreat(1.7f, Vector3.forward, 5f, true, false), "Cover takes priority and cooldown prevents jitter");
+                Check(retreat(6f, Vector3.forward, 5f, true, false) &&
+                    !retreat(7.5f, Vector3.forward, 5f, true, false), "Retreat ends in time to reacquire");
             }
             finally { Object.DestroyImmediate(root); }
         }

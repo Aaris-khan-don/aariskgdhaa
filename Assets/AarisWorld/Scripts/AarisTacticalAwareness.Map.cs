@@ -18,6 +18,7 @@ namespace Aaris.MapReview
         private readonly Image[] overviewVehicles = new Image[VehicleMarkerCount];
         private static readonly Color AttackerInk = new Color(1f, .13f, .20f);
         private readonly Image[] miniAttackers = new Image[2];
+        private readonly Image[] attackerBearings = new Image[2];
         private readonly Image[] overviewAttackers = new Image[2];
         private Image overviewBounty;
         private readonly Image[] overviewSounds = new Image[SoundDisplayCount];
@@ -76,7 +77,15 @@ namespace Aaris.MapReview
             miniPlayer = Icon(radarRoot, "You", new Vector2(22f, 22f),
                 AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Compass));
             for (int i = 0; i < miniAttackers.Length; i++)
+            {
                 miniAttackers[i] = MapMarker(radarRoot, "Engaged rival", 8f, AttackerInk);
+                Image arrow = Icon(radarRoot, "Attacker direction", Vector2.one * 14f,
+                    AarisHudGlyphs.VehicleChevrons);
+                arrow.color = AttackerInk;
+                arrow.gameObject.AddComponent<Outline>().effectColor = new Color(.12f, .02f, .03f, .9f);
+                arrow.gameObject.SetActive(false);
+                attackerBearings[i] = arrow;
+            }
             miniNorth = Label(radarRoot, "North", new Vector2(.5f, .5f), new Vector2(14f, 14f),
                 new Vector2(0f, 46f), 12);
             miniNorth.text = "N";
@@ -406,11 +415,18 @@ namespace Aaris.MapReview
             // Reuse the confirmed attack slots. No roster scans, extra sight
             // rays, guessed locations or lingering pins after a defeat.
             var director = AarisOfflineBRDirector.ForPlayer(transform);
+            Vector2 firstBearing = default;
             for (int i = 0; i < miniAttackers.Length; i++)
             {
                 Vector3 enemy = default;
                 bool live = director != null && director.TryGetEngagedRival(i, out enemy);
                 PlaceMini(miniAttackers[i], live, enemy);
+                // At ten metres the exact dot is only 4.4 UI units from the
+                // centre of the 22-unit player icon. Keep the dot in place
+                // and show the attacker's camera-relative bearing on the rim.
+                Vector2 direction = live ? minimap.WorldToView(enemy).normalized : Vector2.zero;
+                DrawAttackerBearing(attackerBearings[i], direction, firstBearing);
+                if (i == 0) firstBearing = direction;
                 if (full) PlaceOverview(overviewAttackers[i], live, enemy);
             }
             for (int i = 0; i < VehicleMarkerCount; i++)
@@ -419,6 +435,18 @@ namespace Aaris.MapReview
                 PlaceMini(miniVehicles[i], live, mapVehicles[i]);
                 if (full) PlaceOverview(overviewVehicles[i], live, mapVehicles[i]);
             }
+        }
+
+        private static void DrawAttackerBearing(Image arrow, Vector2 direction, Vector2 first)
+        {
+            bool visible = direction.sqrMagnitude > .5f;
+            SetActive(arrow.gameObject, visible);
+            if (!visible) return;
+            // Keep collinear attackers distinct without rotating either cue
+            // away from its real bearing. The angular gap is about 16 degrees.
+            float radius = Vector2.Dot(first, direction) > .96f ? 41f : 57f;
+            SetPosition(arrow.rectTransform, direction * radius);
+            SetHeading(arrow, Mathf.Atan2(direction.x, direction.y) * Mathf.Rad2Deg);
         }
 
         private void DrawOverview(Vector3 playerPosition, float facing)
@@ -504,6 +532,7 @@ namespace Aaris.MapReview
             foreach (Image marker in miniVehicles) if (marker != null) SetActive(marker.gameObject, false);
             foreach (Image marker in overviewVehicles) if (marker != null) SetActive(marker.gameObject, false);
             foreach (Image marker in miniAttackers) if (marker != null) SetActive(marker.gameObject, false);
+            foreach (Image marker in attackerBearings) if (marker != null) SetActive(marker.gameObject, false);
             foreach (Image marker in overviewAttackers) if (marker != null) SetActive(marker.gameObject, false);
             foreach (Image marker in overviewSounds) if (marker != null) SetActive(marker.gameObject, false);
         }
