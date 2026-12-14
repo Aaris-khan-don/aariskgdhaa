@@ -87,10 +87,18 @@ namespace Aaris.MapReview
                 {
                     observedBudget = budget;
                     missedFrameDebt = 0;
+                    recentMisses = 0;
                 }
-                else if (elapsed > 1.25f * budget)
-                    missedFrameDebt = System.Math.Min(48, missedFrameDebt + 3);
-                else if (missedFrameDebt > 0) missedFrameDebt--;
+                else
+                {
+                    // Three on-time frames pay off one miss. Keep a short
+                    // history too, so a hitch every 4-12 frames is observable
+                    // even when debt is zero. Advance once per rendered frame.
+                    bool late = elapsed > 1.25f * budget;
+                    recentMisses = ((recentMisses << 1) | (late ? 1u : 0u)) & 0x00FFFFFFu;
+                    if (late) missedFrameDebt = System.Math.Min(48, missedFrameDebt + 3);
+                    else if (missedFrameDebt > 0) missedFrameDebt--;
+                }
             }
 #endif
         }
@@ -140,6 +148,7 @@ namespace Aaris.MapReview
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             missedFrameDebt = 0;
+            recentMisses = 0;
             observedBudget = 0f;
 #endif
             System.Array.Clear(measuredBudgetWaitFramePlusOne, 0, measuredBudgetWaitFramePlusOne.Length);
@@ -318,6 +327,7 @@ namespace Aaris.MapReview
         private static int lastThermalModelAdmissionFrame = -1;
         private static float observedBudget;
         private static int missedFrameDebt;
+        private static uint recentMisses;
         private static int lastSpeculativeFrame = -1;
         internal static int ThermalSpacingDeferredAttempts { get; private set; }
         // One frame of native retirement after a streamed hierarchy is destroyed.
@@ -1132,13 +1142,19 @@ namespace Aaris.MapReview
                     ThermalSpacingDeferredAttempts++;
                     return false;
                 }
-                if (!urgentScene && !due && missedFrameDebt >= 16)
+                if (!urgentScene && !due)
                 {
-                    if (lastThermalModelAdmissionFrame >= 0 && frame - lastThermalModelAdmissionFrame == 1)
+                    // Two or more late presents in the last 24 frames, or a
+                    // steady camera drag. Leave room between model builds
+                    // without stopping progress during continuous movement.
+                    bool recurring = recentMisses != 0 && (recentMisses & (recentMisses - 1u)) != 0;
+                    bool turning = (activity & FrameActivity.Turn) != 0;
+                    if ((recurring || turning || missedFrameDebt >= 16) &&
+                        lastThermalModelAdmissionFrame >= 0 && frame - lastThermalModelAdmissionFrame == 1)
                         return false;
                     // Alternating late/healthy presents can otherwise admit
                     // a new speculative hierarchy on every recovery frame.
-                    if (lastSpeculativeFrame >= 0 && frame - lastSpeculativeFrame < 3)
+                    if (missedFrameDebt >= 16 && lastSpeculativeFrame >= 0 && frame - lastSpeculativeFrame < 3)
                         return false;
                 }
                 // The measured-pressure fallback is last: it cannot consume

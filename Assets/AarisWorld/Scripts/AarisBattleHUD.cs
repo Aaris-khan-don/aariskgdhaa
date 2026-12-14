@@ -27,6 +27,9 @@ namespace Aaris.MapReview
         private Vector2 previousScreen;
         private Rect previousSafeArea;
         private float nextSafeAreaPollAt;
+        private bool stickLayoutValid;
+        private Vector2 stickScreenCenter;
+        private float stickScale;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Boot()
@@ -138,6 +141,7 @@ namespace Aaris.MapReview
             if (!force && previousScreen == resolution && previousSafeArea == safe) return;
             previousScreen = resolution;
             previousSafeArea = safe;
+            stickLayoutValid = false;
             if (Screen.width <= 0 || Screen.height <= 0) return;
             safeRoot.anchorMin = new Vector2(safe.xMin / Screen.width, safe.yMin / Screen.height);
             safeRoot.anchorMax = new Vector2(safe.xMax / Screen.width, safe.yMax / Screen.height);
@@ -157,24 +161,7 @@ namespace Aaris.MapReview
             }
             if (!visible) return;
             if (inventory == null && player != null) inventory = player.GetComponent<AarisWeaponInventory>();
-            if (player != null && RectTransformUtility.ScreenPointToLocalPointInRectangle(
-                safeRoot, player.MoveStickScreenCenter, null, out Vector2 stickPosition))
-            {
-                float scale = player.MoveStickScreenScale / canvas.scaleFactor;
-                // Writing unchanged RectTransforms dirties the mobile Canvas.
-                // Idle frames must not rebuild the joystick UI.
-                Vector2 ringSize = Vector2.one * (152f * scale);
-                Vector2 knobPosition = player.MoveStickInput * (44f * scale);
-                Vector2 knobSize = Vector2.one * (56f * scale);
-                if (moveRing.anchoredPosition != stickPosition)
-                    moveRing.anchoredPosition = stickPosition;
-                if (moveRing.sizeDelta != ringSize)
-                    moveRing.sizeDelta = ringSize;
-                if (moveKnob.anchoredPosition != knobPosition)
-                    moveKnob.anchoredPosition = knobPosition;
-                if (moveKnob.sizeDelta != knobSize)
-                    moveKnob.sizeDelta = knobSize;
-            }
+            if (player != null) UpdateStick();
             foreach (var button in buttons)
             {
                 bool selected = button.Kind == Action.Sprint && player != null && player.IsAutoSprinting ||
@@ -187,6 +174,33 @@ namespace Aaris.MapReview
                 if (button.Kind == Action.Fire)
                     button.ShowFireSymbol(inventory != null && inventory.HasGun);
             }
+        }
+
+        private void UpdateStick()
+        {
+            // Screen-to-plane conversion only depends on the overlay layout.
+            // The thumb still updates every rendered frame, including reversals.
+            Vector2 center = player.MoveStickScreenCenter;
+            float scale = player.MoveStickScreenScale / canvas.scaleFactor;
+            if (!stickLayoutValid || stickScreenCenter != center || stickScale != scale)
+            {
+                if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                        safeRoot, center, null, out Vector2 stickPosition)) return;
+                Vector2 ringSize = Vector2.one * (152f * scale);
+                Vector2 knobSize = Vector2.one * (56f * scale);
+                if (moveRing.anchoredPosition != stickPosition)
+                    moveRing.anchoredPosition = stickPosition;
+                if (moveRing.sizeDelta != ringSize)
+                    moveRing.sizeDelta = ringSize;
+                if (moveKnob.sizeDelta != knobSize)
+                    moveKnob.sizeDelta = knobSize;
+                stickScreenCenter = center;
+                stickScale = scale;
+                stickLayoutValid = true;
+            }
+            Vector2 knobPosition = player.MoveStickInput * (44f * scale);
+            if (moveKnob.anchoredPosition != knobPosition)
+                moveKnob.anchoredPosition = knobPosition;
         }
 
         internal void Down(Action action)

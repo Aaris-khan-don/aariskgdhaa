@@ -24,10 +24,17 @@ namespace UnityEngine
         public override bool Equals(object other) => other is Matrix4x4 && this == (Matrix4x4)other;
         public override int GetHashCode() => m11.GetHashCode();
     }
+    public enum TouchPhase { Began, Moved, Stationary, Ended, Canceled }
+    public struct Touch { public TouchPhase phase; public Vector2 position, deltaPosition; }
     public struct Vector2
     {
         public float x,y;
         public Vector2(float x,float y) { this.x=x; this.y=y; }
+        public static Vector2 zero => default(Vector2);
+        public float sqrMagnitude => x*x + y*y;
+        public static float Dot(Vector2 a,Vector2 b) => a.x*b.x + a.y*b.y;
+        public static Vector2 ClampMagnitude(Vector2 v,float max) =>
+            v.sqrMagnitude <= max*max ? v : v * (max/Mathf.Sqrt(v.sqrMagnitude));
         public static Vector2 operator -(Vector2 a,Vector2 b) => new Vector2(a.x-b.x,a.y-b.y);
         public static Vector2 operator +(Vector2 a,Vector2 b) => new Vector2(a.x+b.x,a.y+b.y);
         public static Vector2 operator *(Vector2 a,float k) => new Vector2(a.x*k,a.y*k);
@@ -568,6 +575,42 @@ internal static class RuntimeNativeWorkTests
         Check(height >= .9f && height < 1.1f, "Forest view lost standing eye clearance");
     }
 
+    private static void TouchControls()
+    {
+        foreach (float sign in new[] { 1f, -1f })
+        {
+            var axis = new Vector2(.6f * sign, -.8f);
+            float last = 0f;
+            for (int i = 0; i <= 150; i++)
+            {
+                float r = i / 100f;
+                Vector2 v = PlayerStepFixture.StickIntent(axis * r);
+                float along = Vector2.Dot(v, axis);
+                Check(along >= last - 1e-6f && along <= 1.00001f, "Stick response reversed or exceeded full travel");
+                Check(Math.Abs(v.x*axis.y - v.y*axis.x) < 1e-6f, "Stick direction changed");
+                if (r <= .06f) Check(v.sqrMagnitude < 1e-12f, "Resting thumb drifted");
+                if (r >= .25f) Check(Math.Abs(along - Math.Min(r, 1f)) < 1e-6f, "Outer range changed");
+                last = along;
+            }
+        }
+        var start = new Vector2(950, 480);
+        var full = new Vector2(-120, 42);
+        foreach (int count in new[] { 1, 2, 3, 6, 12 })
+        {
+            Vector2 step = full * (1f/count);
+            Vector2 moved = step * (count - 1);
+            var sample = new Touch { position = start + full, deltaPosition = step, phase = TouchPhase.Ended };
+            Check(PlayerStepFixture.TryFinishLook(sample, start + moved, out Vector2 tail) &&
+                (moved + tail - full).sqrMagnitude < .00001f, "Release dropped the final camera step");
+            Check(!PlayerStepFixture.TryFinishLook(sample, sample.position, out _), "Repeated lift delta doubled the turn");
+            foreach (var phase in new[] { TouchPhase.Canceled, TouchPhase.Began, TouchPhase.Stationary, TouchPhase.Moved })
+            {
+                sample.phase = phase;
+                Check(!PlayerStepFixture.TryFinishLook(sample, start, out _), "Non-release moved camera on lift");
+            }
+        }
+    }
+
     private static void PlayerSteps()
     {
         // Each leg lasts exactly one second, including the irregular case.
@@ -687,6 +730,7 @@ internal static class RuntimeNativeWorkTests
         AttackerPins();
         DropSteps();
         UpwardCamera();
+        TouchControls();
         PlayerSteps();
         Colliders(); ArchitecturalProbe(); Hunt(); HuntRedirects(); Reticle(); Guide(); Gait();
         Console.WriteLine("GUIDE_SAMPLES=59049 BOB_FRAMES=2160 SWIPE_CHECKS=PASS SPRINT_HZ=15,30,60,120");

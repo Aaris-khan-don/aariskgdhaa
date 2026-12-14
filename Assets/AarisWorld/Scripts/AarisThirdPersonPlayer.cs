@@ -51,7 +51,7 @@ namespace Aaris.MapReview
         private float uiScale = 1f, travelSpeed;
         private bool running, previousSimulateMouse, inputConfigured;
         private int moveFinger = -1, lookFinger = -1;
-        private Vector2 moveInput;
+        private Vector2 moveInput, lastLookPosition;
 #if UNITY_EDITOR
         // An Editor-only override drives the REAL CharacterController for
         // screenshot QA; it is absent from Android builds and normal input.
@@ -455,6 +455,28 @@ namespace Aaris.MapReview
             }
             else if (fpsButton.Contains(p)) Application.targetFrameRate = Application.targetFrameRate == 60 ? 30 : 60;
         }
+        // Suppress small thumb drift without filtering time or reducing the
+        // usable range of the outer stick. Rejoin the original curve at 25%.
+        internal static Vector2 StickIntent(Vector2 raw)
+        {
+            const float dead = 0.06f, inner = 0.25f;
+            float squared = raw.sqrMagnitude;
+            if (squared <= dead * dead) return Vector2.zero;
+            if (squared >= inner * inner) return Vector2.ClampMagnitude(raw, 1f);
+            float radius = Mathf.Sqrt(squared);
+            return raw * ((radius - dead) * inner / ((inner - dead) * radius));
+        }
+
+        // A short swipe may go straight from Began to Ended on a slow frame.
+        // Only the previous owner may consume its final displacement. Some
+        // devices repeat the last delta on lift at an unchanged position.
+        internal static bool TryFinishLook(Touch sample, Vector2 previous, out Vector2 delta)
+        {
+            delta = sample.position - previous;
+            return sample.phase == TouchPhase.Ended && delta.sqrMagnitude > 0f &&
+                Vector2.Dot(delta, sample.deltaPosition) > 0f;
+        }
+
         private void Look(Vector2 delta)
         {
             // Match the airborne camera's device-independent drag response.
@@ -502,14 +524,20 @@ namespace Aaris.MapReview
             // app interruption, multi-finger cancel). Recover each authority
             // independently; an absent joystick must not keep the player
             // moving and an absent look finger must not freeze camera swipes.
-            if (Input.touchCount > 0 && (moveFinger >= 0 || lookFinger >= 0))
+            int touchCount = Input.touchCount;
+            if (touchCount > 0 && (moveFinger >= 0 || lookFinger >= 0))
             {
                 bool movePresent = moveFinger < 0;
                 bool lookPresent = lookFinger < 0;
-                for (int i = 0; i < Input.touchCount; i++)
+                for (int i = 0; i < touchCount; i++)
                 {
                     Touch finger = Input.GetTouch(i);
-                    if (finger.phase == TouchPhase.Ended ||
+                    if (lookFinger >= 0 && finger.fingerId == lookFinger &&
+                        TryFinishLook(finger, lastLookPosition, out Vector2 finalDelta))
+                        Look(finalDelta);
+                    // A new contact reusing a lost finger ID must pass HUD
+                    // capture again instead of inheriting the old gesture.
+                    if (finger.phase == TouchPhase.Began || finger.phase == TouchPhase.Ended ||
                         finger.phase == TouchPhase.Canceled) continue;
                     if (finger.fingerId == moveFinger) movePresent = true;
                     if (finger.fingerId == lookFinger) lookPresent = true;
@@ -517,16 +545,13 @@ namespace Aaris.MapReview
                 if (!movePresent) { moveFinger = -1; moveInput = Vector2.zero; }
                 if (!lookPresent) lookFinger = -1;
             }
-            for (int i = 0; i < Input.touchCount; i++)
+            for (int i = 0; i < touchCount; i++)
             {
                 Touch t = Input.GetTouch(i);
+                // Ended contacts were reconciled above, before this frame's
+                // acquisitions, regardless of the order of the touch array.
+                if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled) continue;
                 Vector2 p = ToGUI(t.position);
-                if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled)
-                {
-                    if (moveFinger == t.fingerId) { moveFinger = -1; moveInput = Vector2.zero; }
-                    if (lookFinger == t.fingerId) lookFinger = -1;
-                    continue;
-                }
                 if (t.phase == TouchPhase.Began)
                 {
                     // The joystick takes ownership BEFORE HUD capture rejects
@@ -543,17 +568,24 @@ namespace Aaris.MapReview
                             AarisVehicleHUD.CapturesEnter(t.position)) continue;
                         if (OverButton(p)) { PressButton(p); continue; }
                         if (lookFinger == -1 && p.x > Screen.width / uiScale * 0.4f)
+                        {
                             lookFinger = t.fingerId;
+                            lastLookPosition = t.position;
+                        }
                     }
                 }
                 if (moveFinger == t.fingerId)
                 {
                     Vector2 delta = (p - stickCenter) / 68f;
-                    moveInput = Vector2.ClampMagnitude(new Vector2(delta.x, -delta.y), 1f);
+                    moveInput = StickIntent(new Vector2(delta.x, -delta.y));
                 }
-                else if (lookFinger == t.fingerId && t.phase == TouchPhase.Moved) Look(t.deltaPosition);
+                else if (lookFinger == t.fingerId && t.phase == TouchPhase.Moved)
+                {
+                    lastLookPosition = t.position;
+                    Look(t.deltaPosition);
+                }
             }
-            if (Input.touchCount == 0)
+            if (touchCount == 0)
             {
                 moveFinger = lookFinger = -1;
                 moveInput = new Vector2((Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1f : 0f)

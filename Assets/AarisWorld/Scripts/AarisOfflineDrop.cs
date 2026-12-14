@@ -63,6 +63,7 @@ namespace Aaris.MapReview
         private const float AircraftCullDistance = 850f;
         private const float AircraftVisualRadius = 50f;
         private int lookFinger = -1;
+        private Vector2 lastLookPosition;
         private Vector3 previousMouse;
         private DropPhase phase = DropPhase.InPlane;
         private RaycastHit[] groundHits = new RaycastHit[72];
@@ -486,33 +487,32 @@ namespace Aaris.MapReview
 
         private void ReadLookInput()
         {
-            if (Input.touchCount > 0)
+            int touchCount = Input.touchCount;
+            if (touchCount > 0)
             {
                 if (lookFinger >= 0)
                 {
                     bool stillTouching = false;
-                    for (int i = 0; i < Input.touchCount; i++)
+                    for (int i = 0; i < touchCount; i++)
                     {
                         Touch touch = Input.GetTouch(i);
-                        if (touch.fingerId == lookFinger &&
-                            touch.phase != TouchPhase.Ended &&
-                            touch.phase != TouchPhase.Canceled)
-                        {
-                            stillTouching = true;
-                            break;
-                        }
+                        if (touch.fingerId != lookFinger) continue;
+                        if (AarisThirdPersonPlayer.TryFinishLook(touch, lastLookPosition, out Vector2 finalDelta))
+                            ApplyLookDrag(finalDelta);
+                        stillTouching = touch.phase == TouchPhase.Moved ||
+                            touch.phase == TouchPhase.Stationary;
+                        break;
                     }
                     if (!stillTouching) lookFinger = -1;
                 }
-                for (int i = 0; i < Input.touchCount; i++)
+                for (int i = 0; i < touchCount; i++)
                 {
                     Touch t = Input.GetTouch(i);
                     if (t.fingerId == lookFinger)
                     {
-                        if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled)
-                            lookFinger = -1;
-                        else if (t.phase == TouchPhase.Moved)
+                        if (t.phase == TouchPhase.Moved)
                         {
+                            lastLookPosition = t.position;
                             ApplyLookDrag(t.deltaPosition);
                         }
                     }
@@ -524,7 +524,10 @@ namespace Aaris.MapReview
                         (hud == null || !hud.CapturesScreenPosition(t.position)) &&
                         (EventSystem.current == null ||
                          !EventSystem.current.IsPointerOverGameObject(t.fingerId)))
+                    {
                         lookFinger = t.fingerId;
+                        lastLookPosition = t.position;
+                    }
                 }
             }
             else
@@ -1341,7 +1344,7 @@ namespace Aaris.MapReview
             if (data == null || finger != data.pointerId || area == null) return;
             if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(
                 area, data.position, data.pressEventCamera, out Vector2 local)) return;
-            Value = Vector2.ClampMagnitude(local / 60f, 1f);
+            Value = AarisThirdPersonPlayer.StickIntent(local / 60f);
             if (knob != null) knob.anchoredPosition = Value * 51f;
         }
         public void OnPointerUp(PointerEventData data)
