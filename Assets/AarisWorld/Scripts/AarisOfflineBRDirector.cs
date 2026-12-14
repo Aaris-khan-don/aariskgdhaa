@@ -759,6 +759,42 @@ namespace Aaris.MapReview
             return false;
         }
 
+        // Reuse the same main-thread scratch storage for loading and later
+        // camera admissions. Only each rig's persistent renderer cache escapes.
+        private readonly List<Collider> rigColliders = new List<Collider>(8);
+        private readonly List<Rigidbody> rigBodies = new List<Rigidbody>(8);
+        private readonly List<Material> rigMaterials = new List<Material>(8);
+
+        internal void PrepareImportedRival(GameObject rig, Renderer[] renderers)
+        {
+            rig.GetComponentsInChildren(true, rigColliders);
+            foreach (Collider collider in rigColliders)
+            { collider.enabled = false; Destroy(collider); }
+            rigColliders.Clear();
+            rig.GetComponentsInChildren(true, rigBodies);
+            foreach (Rigidbody body in rigBodies)
+            { body.isKinematic = true; body.detectCollisions = false; }
+            rigBodies.Clear();
+            foreach (Renderer renderer in renderers)
+                ApplyRivalMaterials(this, renderer, rigMaterials);
+            rigMaterials.Clear();
+        }
+
+        private static void ApplyRivalMaterials(AarisOfflineBRDirector owner, Renderer renderer,
+            List<Material> materials)
+        {
+            renderer.GetSharedMaterials(materials);
+            bool changed = false;
+            for (int i = 0; i < materials.Count; i++)
+            {
+                Material replacement = owner.CompatibleRivalMaterial(materials[i]);
+                if (replacement == materials[i]) continue;
+                materials[i] = replacement;
+                changed = true;
+            }
+            if (changed) renderer.SetSharedMaterials(materials);
+        }
+
         private static AnimationClip LoadRivalClip(string path)
         {
             foreach (AnimationClip clip in Resources.LoadAll<AnimationClip>(path))
@@ -2870,10 +2906,6 @@ namespace Aaris.MapReview
         internal bool GroundWindowVaultAborted => groundWindowVaultAborted;
         private bool holdingEngagementRange;
         private float aimHoldUntil, nextAimHoldAt, aimSettledSince = -1f;
-        private const float TacticalRetreatSeconds = .65f, TacticalReturnFireSeconds = 1.25f;
-        private bool tacticalRetreatSpent;
-        private float tacticalRetreatUntil, tacticalReturnFireUntil;
-        private AarisWeaponSpec tacticalRetreatWeapon;
         private AnimationClipPlayable runPlayable;
         private float runPlaybackSpeed = -1f;
         internal const float MaximumFireRange = 80f;
@@ -3070,7 +3102,6 @@ namespace Aaris.MapReview
         {
             if (engagedOpponent == visibleOpponent) return;
             engagedOpponent = visibleOpponent;
-            ResetTacticalRetreat();
             aimSettledSince = -1f;
             burstRemaining = 0;
             if (visibleOpponent != null && carriedGun != null)
@@ -3087,11 +3118,37 @@ namespace Aaris.MapReview
                 Mathf.Max(interval, .55f + NextVirtualRandom() * .5f);
         }
 
+        private Vector3 breakawayHeading;
+        private float breakawayUntil, nextBreakaway;
+
+        // Commit to one short diagonal run from a confirmed close encounter.
+        // After the turn breaks sight, keep the sampled heading. Do not read
+        // the player's new position to steer a bot with its back turned.
+        private bool TryBreakContact(float now, Vector3 toward, float distance,
+            bool seesPlayer, bool interrupted)
+        {
+            if (interrupted || carriedGun == null)
+            {
+                breakawayUntil = 0f;
+                return false;
+            }
+            if (now < breakawayUntil) return true;
+            if (!seesPlayer || now < nextBreakaway || distance > 7f || distance < .05f)
+                return false;
+            breakawayHeading = -.8f * toward +
+                (.6f * avoidanceHandedness) * Vector3.Cross(Vector3.up, toward);
+            breakawayUntil = now + 1.35f;
+            nextBreakaway = now + 4.5f;
+            holdingEngagementRange = false;
+            escapeUntil = measureProgressAt = 0f;
+            return true;
+        }
+
         private bool HoldToAim(float now, float distance, bool sight,
             bool retreat, bool seekingCover)
         {
             if (carriedGun == null || carriedMagazine <= 0 || !sight ||
-                retreat || seekingCover || distance > FireRange)
+                retreat || seekingCover || now < breakawayUntil || distance > FireRange)
             {
                 aimHoldUntil = 0f;
                 rivalCrouchUntil = 0f;
@@ -3106,64 +3163,6 @@ namespace Aaris.MapReview
                 nextAimHoldAt = aimHoldUntil + (crouchHold ? .45f : .30f);
             }
             return now < aimHoldUntil;
-        }
-
-        private float ResolveTacticalMoveSpeed(float now, float distance,
-            bool sight, bool seekingCover, out bool aimingHold)
-        {
-            // React to an approach before accepting a firing hold, but do not
-            // make a rifle rival backpedal forever while the player pursues it.
-            // One short evasion yields to braking and a settled return shot.
-            // The same opponent must leave the near band before rearming it;
-            // a simulation-LOD transition alone does not restart this clock.
-            float speed = TacticalAdvanceSpeed(distance, sight, false, seekingCover);
-            if (!sight || carriedGun == null || seekingCover)
-                ResetTacticalRetreat();
-            else
-            {
-                if (tacticalRetreatWeapon != carriedGun)
-                {
-                    ResetTacticalRetreat();
-                    tacticalRetreatWeapon = carriedGun;
-                }
-                float near = Mathf.Max(5f, FireRange * .62f - 4f);
-                // Keep the existing 2m range hysteresis: small footsteps or a
-                // brief crossing of the near edge cannot trigger another dodge.
-                if (distance >= near + 2f)
-                {
-                    tacticalRetreatSpent = false;
-                    tacticalRetreatUntil = tacticalReturnFireUntil = 0f;
-                }
-                if (speed < 0f)
-                {
-                    if (!tacticalRetreatSpent)
-                    {
-                        tacticalRetreatSpent = true;
-                        tacticalRetreatUntil = now + TacticalRetreatSeconds;
-                        tacticalReturnFireUntil = tacticalRetreatUntil + TacticalReturnFireSeconds;
-                    }
-                    if (now >= tacticalRetreatUntil) speed = 0f;
-                }
-                else if (tacticalRetreatSpent && now < tacticalRetreatUntil)
-                {
-                    // Enough space was made early. Stop there and preserve a
-                    // complete firing opportunity instead of finishing the step.
-                    tacticalRetreatUntil = now;
-                    tacticalReturnFireUntil = now + TacticalReturnFireSeconds;
-                }
-            }
-            bool returningFire = tacticalRetreatSpent && speed >= 0f &&
-                now < tacticalReturnFireUntil && sight && !seekingCover &&
-                carriedGun != null && carriedMagazine > 0 && distance <= FireRange;
-            aimingHold = HoldToAim(now, distance, sight, speed < 0f, seekingCover) || returningFire;
-            return aimingHold ? 0f : speed;
-        }
-
-        private void ResetTacticalRetreat()
-        {
-            tacticalRetreatSpent = false;
-            tacticalRetreatUntil = tacticalReturnFireUntil = 0f;
-            tacticalRetreatWeapon = null;
         }
 
         internal static bool IsRangedShotSettled(float actualSpeedSquared, float stableSeconds)
@@ -3576,6 +3575,15 @@ namespace Aaris.MapReview
         private bool lastCameraRelevant;
         private bool wasWithinDetailedDistance;
         private float nextCameraProbe;
+        private bool spreadNextCameraProbe;
+
+        // A pan or a slow frame can wake a whole group together. Distribute
+        // just their next distance/visibility checks across the next 120 ms.
+        // Adjacent spawn slots use different phases. No change to AI clocks.
+        internal static float CameraProbeRecoveryDelay(int slot)
+        {
+            return .021f + (Mathf.Max(0, slot) * 37 % 100) * .001f;
+        }
         // Beyond 485m the bot has no render/receiver. Check proximity at
         // 10Hz rather than fetching two Transforms on every rendered frame.
         // Simulation ticks still take priority; no AI/kill-feed tick is lost.
@@ -3599,12 +3607,14 @@ namespace Aaris.MapReview
         {
             // Teleports wake presentation only; never advance combat clocks.
             nextDormantProximityProbe = 0f;
+            spreadNextCameraProbe = true;
             nextCameraProbe = 0f;
         }
 
         internal bool RequestCameraProbe(bool relevant, float now)
         {
             if (lastCameraRelevant == relevant) return false;
+            spreadNextCameraProbe = true;
             nextCameraProbe = now;
             if (dormantOutOfVisualRange) nextDormantProximityProbe = now;
             return centrallyDormant;
@@ -3920,6 +3930,7 @@ namespace Aaris.MapReview
             cachedVirtualDamageHealth = null;
             cachedVirtualDamageRival = null;
             investigateUntil = reactionAt = 0f;
+            breakawayUntil = nextBreakaway = 0f;
             lastKnownPosition = default;
             playerTarget = victim;
             playerTargetHealth = victimHealth;
@@ -4158,28 +4169,7 @@ namespace Aaris.MapReview
             visual.name = "Rival humanoid visual";
             visualRoot = visual;
             CacheDetailedRenderers();
-            if (!reusedRig)
-            {
-                foreach (var c in visual.GetComponentsInChildren<Collider>(true))
-                { c.enabled = false; Destroy(c); }
-                foreach (var body in visual.GetComponentsInChildren<Rigidbody>(true))
-                { body.isKinematic = true; body.detectCollisions = false; }
-                // The conversion cache is on the match director; one rig is
-                // imported once and six opponents reuse the same URP materials.
-                foreach (var renderer in detailedRenderers)
-                {
-                    Material[] materials = renderer.sharedMaterials;
-                    bool changed = false;
-                    for (int i = 0; i < materials.Length; i++)
-                    {
-                        Material compatible = owner.CompatibleRivalMaterial(materials[i]);
-                        if (compatible == materials[i]) continue;
-                        materials[i] = compatible;
-                        changed = true;
-                    }
-                    if (changed) renderer.sharedMaterials = materials;
-                }
-            }
+            if (!reusedRig) owner.PrepareImportedRival(visual, detailedRenderers);
             var animator = visual.GetComponentInChildren<Animator>(true);
             if (animator == null) animator = visual.AddComponent<Animator>();
             detailedAnimator = animator;
@@ -4267,6 +4257,7 @@ namespace Aaris.MapReview
             if (!hasAnimations || !graph.IsValid() || !animations.IsValid() ||
                 detailedAnimator == null || owner == null) return;
             RestoreRivalNativePose();
+            if (rivalPoseReady) RestoreRivalBodyScale(visualRoot.transform);
             float speed = rivalMotionSampled ? rivalActualSpeed : horizontalVelocity.magnitude;
             rivalCrouchPose = rivalCrouchAmount;
             visualBlend = Mathf.Clamp01(speed / 1.4f);
@@ -4561,7 +4552,13 @@ namespace Aaris.MapReview
             {
                 if (now >= nextCameraProbe)
                 {
-                    nextCameraProbe = now + 0.12f;
+                    // Keep camera entry immediate, including the existing
+                    // close-range path. Avoid a recurring wave on every probe.
+                    bool reschedule = spreadNextCameraProbe || now - nextCameraProbe > .08f;
+                    spreadNextCameraProbe = false;
+                    if (reschedule && playerDistanceSqr >= FarSimulationDistance * FarSimulationDistance)
+                        nextCameraProbe = now + CameraProbeRecoveryDelay(spatialSlot);
+                    else nextCameraProbe = now + 0.12f;
                     cameraRelevant = owner.IsDistantRivalOnScreen(probePosition);
                     if (hiddenProbe && dormantOffscreenVirtual && !cameraRelevant &&
                         playerDistanceSqr >= FarSimulationDistance * FarSimulationDistance &&
@@ -4990,13 +4987,17 @@ namespace Aaris.MapReview
                 (coverDestination - selfPosition).sqrMagnitude > 0.36f;
             bool healing = UpdateSurvivalHealing(now, selfPosition,
                 searching, hasTarget && canSee, seekingCover);
+            // Cover and healing have priority. Resolve this committed turn
+            // before choosing the usual strafe, backstep or firing hold.
+            bool breakingContact = TryBreakContact(now, toward, distance,
+                canSee && target == playerTarget, healing || holdingCover ||
+                (canSee && target != playerTarget) || groundWindowVaultActive);
             Vector3 coverHeading = coverDestination - selfPosition;
             coverHeading.y = 0f;
             Vector3 travelDirection = seekingCover ? coverHeading.normalized : toward;
             // Unarmed rivals close to contact range; no imaginary SMG shots.
             ObserveOpponent(hasTarget && canSee ? target : null, now);
-            float tacticalSpeed = ResolveTacticalMoveSpeed(now, distance, canSee,
-                seekingCover, out bool aimingHold);
+            bool aimingHold = HoldToAim(now, distance, canSee, searching, seekingCover);
             // Repeated hit reactions and time spent roaming can accumulate
             // well over 90 degrees of turn. Keep a brief dodge, then turn
             // back toward the intended approach or retreat direction.
@@ -5004,17 +5005,15 @@ namespace Aaris.MapReview
                 turnOffset = Mathf.MoveTowards(Mathf.Clamp(turnOffset, -55f, 55f), 0f, dt * 85f);
             float moveSpeed = (holdingCover && !seekingCover) || aimingHold ? 0f :
                 searching && !seekingCover ? (distance > 2f && now >= reactionAt ? owner.RivalJogSpeed : 0f) :
-                tacticalSpeed;
+                TacticalAdvanceSpeed(distance, canSee, false, seekingCover);
             Vector3 steering = seekingCover || searching ? travelDirection :
                 Quaternion.Euler(0f, turnOffset, 0f) * travelDirection;
             Vector3 desired = steering * moveSpeed;
             // Reposition between short firing holds without tracking the
             // opponent sideways at sprint speed. The existing settled-fire
-            // gate still requires a real stop before a ranged shot. The
-            // range's 2m hysteresis can remain set during a required backstep;
-            // that retreat must not be replaced by a sideways shuffle.
+            // gate still requires a real stop before a ranged shot.
             if (!healing && !holdingCover && !aimingHold &&
-                canSee && carriedGun != null && holdingEngagementRange && moveSpeed >= 0f)
+                canSee && carriedGun != null && holdingEngagementRange)
             {
                 moveSpeed = Mathf.Min(1.1f, owner.RivalCombatSpeed);
                 desired = Vector3.Cross(Vector3.up, toward) *
@@ -5022,14 +5021,22 @@ namespace Aaris.MapReview
             }
             if (canSee && !seekingCover && carriedGun != null)
                 desired = Vector3.ClampMagnitude(desired, owner.RivalCombatSpeed);
-            if (!healing && !searching && !holdingCover && !canSee &&
+            if (breakingContact)
+            {
+                // Take a short step during the pivot, then accelerate into
+                // the jog. Collision, slope and spacing still own the step.
+                float aligned = Vector3.Dot(selfForward, breakawayHeading);
+                moveSpeed = Mathf.Lerp(1.05f, owner.RivalJogSpeed, Mathf.InverseLerp(-.3f, .8f, aligned));
+                desired = breakawayHeading * moveSpeed;
+            }
+            else if (!healing && !searching && !holdingCover && !canSee &&
                 (target == null || target != recentRivalAttacker || now >= recentRivalAttackerUntil))
                 Patrol(now, selfPosition, ref desired, ref moveSpeed);
             bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
-                healing || searching || holdingCover || canSee && distance < FireRange * 1.2f,
+                healing || searching || holdingCover || breakingContact || canSee && distance < FireRange * 1.2f,
                 ref desired, ref moveSpeed, out float routeRemaining);
             if (AdvanceGroundWindowVault(now, dt, playerDistanceSqr)) return;
-            if (!healing && (!canSee || seekingCover) && (!searching || now >= reactionAt && distance > 2f))
+            if (!healing && !breakingContact && (!canSee || seekingCover) && (!searching || now >= reactionAt && distance > 2f))
                 RecoverBlockedTravel(now, selfPosition, ref desired);
             if (now < escapeUntil) followingArchitecture = false;
             UpdateRivalCombatStance(now, dt, aimingHold && now < rivalCrouchUntil &&
@@ -5046,7 +5053,7 @@ namespace Aaris.MapReview
                 // Defer to the authored passage when following one. For open
                 // roaming, step around a head-on wall immediately instead of
                 // waiting for the blocked-travel timeout.
-                if (!canSee && slide.sqrMagnitude < displacement.sqrMagnitude * .12f)
+                if ((!canSee || breakingContact || seekingCover) && slide.sqrMagnitude < displacement.sqrMagnitude * .12f)
                     slide = Vector3.Cross(Vector3.up, wallNormal) *
                         (avoidanceHandedness * displacement.magnitude * .80f);
                 displacement = slide;
@@ -5076,7 +5083,10 @@ namespace Aaris.MapReview
             // A sound rotates the guard toward the sampled location once.
             // Subsequent silent motion cannot update the search heading.
             Vector3 facing = canSee && distance > .05f ? toward : selfForward;
-            if (searching && now >= reactionAt && distance > .2f)
+            if (breakingContact || seekingCover)
+                facing = displacement.sqrMagnitude > .000001f ? displacement.normalized :
+                    (breakingContact ? breakawayHeading : travelDirection);
+            else if (searching && now >= reactionAt && distance > .2f)
                 facing = toward;
             else if (!canSee && !searching && displacement.sqrMagnitude > 0.000001f)
                 facing = displacement.normalized;
@@ -5117,7 +5127,7 @@ namespace Aaris.MapReview
             Vector3 realTravel = afterMove - beforeMove;
             realTravel.y = 0f;
             bool settledForShot = UpdateFireSettling(now, realTravel, dt,
-                hasTarget && canSee && !seekingCover);
+                hasTarget && canSee && !seekingCover && !breakingContact);
             if (hasAnimations && visualRoot != null && visualRoot.activeSelf &&
                 !detailedRenderingSuppressed)
             {
@@ -5335,8 +5345,8 @@ namespace Aaris.MapReview
             bool healing = UpdateSurvivalHealing(now, selfPosition,
                 false, hasTarget && distance <= SightRange, false);
             ObserveOpponent(clearEngagement ? target : null, now);
-            float speed = ResolveTacticalMoveSpeed(now, distance, clearEngagement,
-                false, out _);
+            bool aimingHold = HoldToAim(now, distance, clearEngagement, false, false);
+            float speed = aimingHold ? 0f : TacticalAdvanceSpeed(distance, clearEngagement, false, false);
             Vector3 beforeVirtualMove = selfPosition;
             Vector3 measuredTravel = virtualTravelSinceThink;
             virtualTravelSinceThink = Vector3.zero;
