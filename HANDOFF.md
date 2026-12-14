@@ -1,3 +1,15 @@
+## PR #221 natural rival movement and cue retention · validation checkpoint · 14 December 2026
+
+[PR #221](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/221) is a temporary draft at `55ce0258b234be4b2192a305985255026ecc16ea`, based on main `62482a05de41f6308d1e03e7d8b8549d26ce451e`. The published tree `646ef2ba62e68b5c82af9e06b918f3cf1f14a6f1` matches the reviewed six-file test copy. No merge or source-checkout synchronization is claimed yet.
+
+The candidate gives close rivals one short evasive step followed by a stationary return-fire opportunity; actual physical retreat reaches the aim gate, and persistent close pressure cannot cause endless retreat. It preserves strong nearby sound direction cues when the bounded queue is full. Android distant receiver teardown now claims the existing frame work budget before destroying collider/controller resources. Bot count remains 100 and gameplay, map, hit/damage rules and size settings are preserved.
+
+Verified current candidate: 1,405 Python tests; 171 real Unity 6000.3.26f1 rival tactics checks; production C# admission checks 5,197 Android and 502 each for Editor/desktop; 353 production sound queue checks with zero warmed allocations. The original sound queue fails the new near-cue retention regression. All nine currently applicable GitHub checks passed; two conditional native CI jobs were skipped. Native rendered body/animation/hitbox validation is running. Android player C# compilation and a natural full-world long-match/restart observer remain pending. Editor testing is not handset FPS/thermal evidence.
+
+Continue using the selected private terminal and preserve other active tasks. The original source checkout was clean main at the base revision; all test modifications and logs are in temporary copies. Reconcile outstanding private jobs before re-enqueueing anything. After native validation, update PR evidence, mark ready, merge the validated head and safely fast-forward the same original checkout under the standing autonomous-completion policy. No APK build is authorized or performed.
+
+---
+
 ## PR #220 mobile frame pacing and Gloo Wall · 14 December 2026
 
 [PR #220](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/220) merged into `main` at 62482a05de41f6308d1e03e7d8b8549d26ce451e. The merge and tested head c5f96cb2feafcb81270ef34e6e3d23f480b78e90 share tree a1216cb8bd1d20773a8b3dae10eb560eae07d9c1. The selected checkout and origin/main are clean and synchronized. Compared with ce4e7a160211b913ce0e5df38a3910176bb21631, 7,639 file hashes are unchanged and the 14 updated files match the reviewed copy. All 17 existing hooks match.
