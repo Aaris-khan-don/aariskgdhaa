@@ -4058,6 +4058,14 @@ namespace Aaris.MapReview
             if (receiverUnusedSince < 0f) receiverUnusedSince = now;
             if (now - receiverUnusedSince < ReceiverRetireAfterSeconds ||
                 lastReceiverRetireFrame == Time.frameCount) return;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Disposal releases the query Rigidbody/collider hierarchy as well
+            // as the movement capsule. Admit it before changing retry state so
+            // an earlier model/scene import cannot share this teardown frame.
+            if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.RivalReceiver, true)) return;
+            long retirementStarted = AarisMobileStreamingFrameGate.Timestamp();
+#endif
             lastReceiverRetireFrame = Time.frameCount;
             CharacterController retired = capsule;
             if (hitReceiver != null) { hitReceiver.Dispose(); hitReceiver = null; }
@@ -4067,6 +4075,10 @@ namespace Aaris.MapReview
             AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
 #endif
             Destroy(retired);
+#if UNITY_ANDROID && !UNITY_EDITOR
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.RivalReceiver, retirementStarted);
+#endif
         }
 
         private void EnsurePhysicalCombatBuffers()

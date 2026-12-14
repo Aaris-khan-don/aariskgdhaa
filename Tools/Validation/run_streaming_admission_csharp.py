@@ -33,6 +33,17 @@ def fixture_source():
     frame_loop = (SRC / 'AarisMobileFrameLoop.cs').read_text()
     assert fixture.count('/* READ_GESTURE */') == 1
     fixture = fixture.replace('/* READ_GESTURE */', braced(frame_loop, 'private static void ReadGesture()'))
+    director = (SRC / 'AarisOfflineBRDirector.cs').read_text()
+    constants = []
+    for name in ('ReceiverRetireDistance', 'ReceiverRetireAfterSeconds'):
+        start = director.index('private const float ' + name + ' =')
+        constants.append(director[start:director.index(';', start) + 1])
+    for marker, content in {
+        '/* RECEIVER_RETIREMENT_POLICY */': '\n'.join(constants),
+        '/* RECEIVER_RETIREMENT_BODY */': braced(director, 'private void RetireUnusedPhysicalReceiver('),
+    }.items():
+        assert fixture.count(marker) == 1, marker
+        fixture = fixture.replace(marker, content)
     return fixture.replace('/* GPU_POLICY */', production)
 
 

@@ -10,6 +10,7 @@ namespace UnityEngine
     public class GameObject : Object { }
     public class AudioClip : Object { }
     public class TextAsset : Object { }
+    public sealed class CharacterController : Object { public bool enabled, destroyed; }
     public class AsyncOperation { public bool isDone; public int priority; }
     public sealed class ResourceRequest : AsyncOperation { }
     public enum RuntimeInitializeLoadType { SubsystemRegistration }
@@ -61,6 +62,39 @@ namespace UnityEngine
 
 namespace Aaris.MapReview
 {
+    // Only native handles/disposal are controlled here. The runner inserts the
+    // production retirement method, and it calls the complete production gate.
+    // This is a scheduling regression, not a Unity destruction-time benchmark.
+    internal sealed class RivalReceiverRetirementFixture
+    {
+        internal sealed class Receiver
+        {
+            internal int disposals;
+            internal void Dispose() { disposals++; }
+        }
+        private CharacterController capsule = new CharacterController();
+        private Receiver hitReceiver = new Receiver();
+        private bool virtualBody = true;
+        /* RECEIVER_RETIREMENT_POLICY */
+        private float receiverUnusedSince;
+        private static int lastReceiverRetireFrame = -1;
+        internal CharacterController Capsule => capsule;
+        internal Receiver Query => hitReceiver;
+        internal float PendingSince => receiverUnusedSince;
+        internal static int LastRetiredFrame => lastReceiverRetireFrame;
+        internal static float DistantSquared => (ReceiverRetireDistance + 10f) * (ReceiverRetireDistance + 10f);
+        internal static float NearSquared => (ReceiverRetireDistance - 1f) * (ReceiverRetireDistance - 1f);
+        internal float DueAt => receiverUnusedSince + ReceiverRetireAfterSeconds;
+        internal bool Virtual { set { virtualBody = value; } }
+        internal int destroyedCount;
+        internal RivalReceiverRetirementFixture(float since = 1f) { receiverUnusedSince = since; }
+        internal static void Reset() { lastReceiverRetireFrame = -1; }
+        private void Destroy(CharacterController retired) { retired.destroyed = true; destroyedCount++; }
+        internal void Retire(float now, float distanceSquared, bool needed = false) =>
+            RetireUnusedPhysicalReceiver(now, distanceSquared, needed);
+        private void RetireUnusedPhysicalReceiver(float now, float playerDistanceSqr, bool needsPhysicalReceiver)
+        { /* RECEIVER_RETIREMENT_BODY */ }
+    }
     // Production governor polls Android on a coroutine. This fixture exposes
     // only its cached decisions to compile/test the actual admission gate.
     internal static class AarisAndroidThermalGovernor
@@ -974,6 +1008,87 @@ internal static class StreamingAdmissionTests
             "Subsystem reset leaked state");
         Check(Load() != null, "Reset retained old in-flight request");
     }
+    private static void ReceiverRetirementAdmission()
+    {
+        Configure();
+        RivalReceiverRetirementFixture.Reset();
+        var first = new RivalReceiverRetirementFixture();
+        var second = new RivalReceiverRetirementFixture();
+        var capsule = first.Capsule;
+        var query = first.Query;
+        float due = first.DueAt;
+        float distant = RivalReceiverRetirementFixture.DistantSquared;
+        Frame(100);
+        Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RivalRig, true),
+            "Existing rig did not claim the test frame");
+        first.Retire(due, distant);
+        Check(first.Capsule == capsule && first.Query == query && !capsule.destroyed && query.disposals == 0,
+            "Distant receiver teardown overlapped an earlier native rig admission");
+        Check(first.PendingSince == 1f && RivalReceiverRetirementFixture.LastRetiredFrame == -1,
+            "Denied receiver retirement consumed its dwell or per-frame retry state");
+        Frame(101);
+        first.Retire(due + .1f, distant);
+        Check(first.Capsule == null && first.Query == null && capsule.destroyed && query.disposals == 1 &&
+              first.destroyedCount == 1 && first.PendingSince == -1f,
+            "Admitted receiver failed to dispose both native bodies exactly once");
+        Check(RivalReceiverRetirementFixture.LastRetiredFrame == 101,
+            "Successful receiver teardown did not retain the original one-per-frame cap");
+        second.Retire(due + .1f, distant);
+        Check(second.Capsule != null && second.Query != null && second.destroyedCount == 0 && second.PendingSince == 1f,
+            "A second rival retired in the same frame or lost its retry");
+        Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.VisualIn, true),
+            "Later native model ignored an admitted receiver teardown");
+        Frame(102);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check((AarisMobileStreamingFrameGate.PreviousFrameWorkMask & (1 << (int)AarisMobileStreamingFrameGate.Work.RivalReceiver)) != 0,
+            "Receiver teardown work was not attributed to its measured budget");
+        second.Retire(due + .2f, distant);
+        Check(second.Capsule != null && second.PendingSince == 1f && second.destroyedCount == 0,
+            "Receiver teardown ignored the preceding native destruction settle frame");
+        Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+            "Receiver destruction lost its next-frame settle fence");
+        Frame(103);
+        second.Retire(due + .3f, distant);
+        Check(second.Capsule == null && second.destroyedCount == 1,
+            "Preserved receiver retry did not progress after the shared fence cleared");
+        second.Retire(due + .3f, distant);
+        Check(second.destroyedCount == 1, "Retired receiver disposed twice");
+
+        // Required/near/native bodies and an unexpired dwell must consume no
+        // optional slot. The first four guards also clear a stale dwell.
+        for (int guard = 0; guard < 5; guard++)
+        {
+            Configure();
+            RivalReceiverRetirementFixture.Reset();
+            var rival = new RivalReceiverRetirementFixture();
+            if (guard == 1) rival.Virtual = false;
+            if (guard == 2) rival.Capsule.enabled = true;
+            rival.Retire(guard == 4 ? rival.DueAt - .1f : rival.DueAt,
+                guard == 3 ? RivalReceiverRetirementFixture.NearSquared : distant, guard == 0);
+            Check(rival.Capsule != null && rival.Query != null && rival.destroyedCount == 0,
+                "Ineligible receiver retired, guard " + guard);
+            Check(rival.PendingSince == (guard == 4 ? 1f : -1f),
+                "Receiver eligibility/dwell behavior changed, guard " + guard);
+            Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.General, true),
+                "Ineligible receiver consumed optional admission, guard " + guard);
+        }
+
+        // A denied distant actor can approach before admission. Its current
+        // gameplay eligibility wins over the old retirement intent.
+        Configure();
+        RivalReceiverRetirementFixture.Reset();
+        var returning = new RivalReceiverRetirementFixture();
+        Frame(200);
+        Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Return fixture frame claim failed");
+        returning.Retire(returning.DueAt, distant);
+        Frame(201);
+        returning.Retire(10f, RivalReceiverRetirementFixture.NearSquared, true);
+        Check(returning.Capsule != null && returning.Query != null && returning.PendingSince == -1f &&
+              returning.destroyedCount == 0, "Returning rival lost its gameplay collision receiver");
+        Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+            "Cancelled receiver retirement kept the shared native frame reserved");
+    }
+
     private static void ThermalAdmissionSpacing()
     {
         Configure(6144, "Adreno 610");
@@ -1074,6 +1189,7 @@ internal static class StreamingAdmissionTests
             "Fresh runtime reported an active shared native cleanup");
 #if UNITY_ANDROID && !UNITY_EDITOR
         StickTiming();
+        ReceiverRetirementAdmission();
         Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
 #else

@@ -45,9 +45,31 @@ namespace Aaris.MapReview.Editor
             Check(Array.Exists(ring, entry => entry.SourceId == -200),
                 "A nearby footstep survives a burst of distant moving vehicles");
             AarisTacticalAwareness.ResetForNewMatch();
+            for (int i = 0; i < 24; i++)
+                Require(AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep,
+                    here + Vector3.forward * (1f + i % 4), SyntheticSoundSource - i),
+                    "CLOSE_FOOTSTEP_RING_NOT_FILLED");
             for (int i = 0; i < 40; i++)
-                Require(AarisTacticalAwareness.PublishSound((AarisTacticalSoundKind)(i % 3),
-                    here + new Vector3(i % 7 - 3f, 0f, 8f), SyntheticSoundSource - i), "AUDIBLE_EVENT_REJECTED");
+                Require(!AarisTacticalAwareness.PublishSound(i % 2 == 0 ?
+                    AarisTacticalSoundKind.Gunfire : AarisTacticalSoundKind.Vehicle,
+                    here + Vector3.right * (i % 2 == 0 ? 179f : 89f), SyntheticSoundSource - 100 - i),
+                    "DISTANT_SOUND_EVICTED_CLOSE_FOOTSTEP");
+            Check(AarisTacticalAwareness.LiveSoundCount == 24 &&
+                Array.TrueForAll(ring, entry => entry.Kind == AarisTacticalSoundKind.Footstep),
+                "A full ring of close footsteps survives distant gunfire and vehicle bursts");
+            Check(AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Footstep,
+                here + Vector3.right * 5f, SyntheticSoundSource) &&
+                AarisTacticalAwareness.LiveSoundCount == 24 &&
+                Array.Exists(ring, entry => entry.SourceId == SyntheticSoundSource &&
+                    entry.Position == here + Vector3.right * 5f),
+                "A remembered moving source still refreshes its location in a full ring");
+            AarisTacticalAwareness.ResetForNewMatch();
+            for (int i = 0; i < 40; i++)
+            {
+                bool accepted = AarisTacticalAwareness.PublishSound((AarisTacticalSoundKind)(i % 3),
+                    here + new Vector3(i % 7 - 3f, 0f, 8f), SyntheticSoundSource - i);
+                if (i < 24) Require(accepted, "AUDIBLE_EVENT_REJECTED_WITH_FREE_CAPACITY");
+            }
             Check(AarisTacticalAwareness.LiveSoundCount == 24, "Sound ring stays bounded after forty distinct events");
             if (!PresentationOnly)
             {
