@@ -141,7 +141,7 @@ assert {s.lower() for s in signers} == {sys.argv[4]}, "Signing certificate misma
 badging = (work / "badging-private.log").read_text()
 identity = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']*)'", badging, re.M)
 assert identity and identity.groups() == (sys.argv[3], "20261214", "0.3.4"), "Package or version mismatch"
-assert re.search(r"^sdkVersion:'26'$", badging, re.M), "Unexpected minimum API"
+assert re.search(r"^minSdkVersion:'26'$", badging, re.M), "Unexpected minimum API"
 assert re.search(r"^targetSdkVersion:'33'$", badging, re.M), "Unexpected target API"
 with zipfile.ZipFile(work / "release.apk") as archive, (work / "release.apk").open("rb") as stream:
     entry = archive.getinfo("resources.arsc")
