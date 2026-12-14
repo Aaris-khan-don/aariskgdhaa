@@ -176,11 +176,11 @@ namespace Aaris.MapReview
             if (!HasPreparedShapes || !Finite(probe.center) || !Finite(probe.extents))
                 return true;
             for (int i = 0; i < prepared.Length; i++)
-                if (BoxOverlaps(prepared[i], probe)) return true;
+                if (BoxOverlaps(in prepared[i], probe)) return true;
             return false;
         }
 
-        private static bool BoxOverlaps(PreparedBox box, Bounds probe)
+        private static bool BoxOverlaps(in PreparedBox box, Bounds probe)
         {
             if (!box.worldBounds.Intersects(probe)) return false;
             Vector3 center = box.worldToShape.MultiplyPoint3x4(probe.center);
@@ -227,13 +227,13 @@ namespace Aaris.MapReview
                 new Vector3(radius * 2f, height, radius * 2f));
             for (int i = 0; i < prepared.Length; i++)
             {
-                PreparedBox box = prepared[i];
-                if (!box.worldBounds.Intersects(capsuleBounds)) continue;
+                if (!prepared[i].worldBounds.Intersects(capsuleBounds)) continue;
+                ref PreparedBox box = ref prepared[i];
                 if (box.uniformInverseScale <= 0f)
                 {
                     // Baked houses require uniform scale. Unexpected sheared
                     // imports remain conservatively solid, never transparent.
-                    if (BoxOverlaps(box, capsuleBounds)) return true;
+                    if (BoxOverlaps(in box, capsuleBounds)) return true;
                     continue;
                 }
                 Vector3 a = box.worldToShape.MultiplyPoint3x4(bottom);
@@ -298,8 +298,8 @@ namespace Aaris.MapReview
                 new Vector3(.002f, maximumRise + maximumDrop, .002f));
             for (int i = 0; i < prepared.Length; i++)
             {
-                PreparedBox box = prepared[i];
-                if (!box.worldBounds.Intersects(supportProbe)) continue;
+                if (!prepared[i].worldBounds.Intersects(supportProbe)) continue;
+                ref PreparedBox box = ref prepared[i];
                 Vector3 localOrigin = box.worldToShape.MultiplyPoint3x4(origin);
                 Vector3 direction = box.worldToShape.MultiplyVector(Vector3.down);
                 float enter = 0f, exit = maximumRise + maximumDrop;

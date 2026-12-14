@@ -315,15 +315,24 @@ namespace Aaris.MapReview
         {
             for (int i = 0; i < RivalCount; i++)
             {
-                if (!dormantRivalSlots[i] || !rivalSpatialRegistered[i] ||
-                    (rivalSpatialPositions[i] - position).sqrMagnitude >=
-                        530f * 530f) continue;
+                if (!dormantRivalSlots[i] || !rivalSpatialRegistered[i]) continue;
+                float square = (rivalSpatialPositions[i] - position).sqrMagnitude;
+                if (square >= 530f * 530f) continue;
                 AarisOfflineRival bot = rivals[i];
                 if (bot == null || !bot.IsAlive) continue;
                 bot.ForceDormantProximityProbe();
-                ScheduleDormantRival(i, now);
+                // After a warp, resolve new close contacts ahead of any
+                // overdue distant work. The actual tick still uses now.
+                if (AarisOfflineRival.RequiresFrameMotion(square))
+                    ScheduleDormantRival(i, float.NegativeInfinity);
+                else if (NeedsEarlierWake(i, now)) ScheduleDormantRival(i, now);
             }
         }
+
+        // A new pan or warp can promote a sleeper, but must never move an
+        // overdue turn to the back of a busy queue on every rendered frame.
+        private bool NeedsEarlierWake(int slot, float now) =>
+            dormantRivalHeapPositions[slot] == 0 || now < dormantRivalWakeTimes[slot];
 
         internal void RegisterDormantRival(int slot, AarisOfflineRival bot, bool dormant)
         {
@@ -358,18 +367,33 @@ namespace Aaris.MapReview
             // Pop only due actors. Every rival keeps its original deadline;
             // the heap replaces a full 100-slot roster scan with O(log 100)
             // rescheduling and performs no allocation or Unity search.
-            int processed = 0;
+            int processed = 0, turns = 0;
             bool budgeted = AarisMobileStreamingFrameGate.IsConstrainedDevice();
+            int turnLimit = RivalCount;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // A single late present should not be followed by a burst of
+            // 30 full AI turns, even on phones outside the low-memory profile.
+            turnLimit = AarisOfflineRival.DormantTurnLimit(RivalCount, Time.smoothDeltaTime);
+#endif
             long start = budgeted ? AarisMobileStreamingFrameGate.Timestamp() : 0;
             while (dormantRivalHeapCount != 0 && processed < RivalCount)
             {
                 // Camera cuts and late frames can make all sleepers due together.
                 // Leave overdue entries in deadline order. Active combatants run separately.
-                if (budgeted && processed >= 8 &&
-                    (processed >= 32 || AarisMobileStreamingFrameGate.ElapsedMs(start) >= 1f))
-                    break;
                 int slot = dormantRivalHeap[0];
-                if (dormantRivalWakeTimes[slot] > now) break;
+                float wakeAt = dormantRivalWakeTimes[slot];
+                if (wakeAt > now) break;
+                if (turns >= turnLimit && !ReferenceEquals(rivals[slot], null) &&
+                    rivals[slot].DormantSimulationDue(now)) break;
+                // An indoor turn can cost many times a proximity check. Check
+                // the clock after two turns, retaining the old eight-slot
+                // minimum if the oldest deadline falls a camera period behind.
+                if (budgeted)
+                {
+                    if (processed >= 32) break;
+                    bool checkTime = processed >= 8 || (turns >= 2 && now - wakeAt < .12f);
+                    if (checkTime && AarisMobileStreamingFrameGate.ElapsedMs(start) >= 1f) break;
+                }
                 RemoveDormantHeapAt(0);
                 processed++;
                 if (!dormantRivalSlots[slot]) continue;
@@ -399,6 +423,7 @@ namespace Aaris.MapReview
                         continue;
                     }
                 }
+                if (bot.DormantSimulationDue(now)) turns++;
                 bot.TickDormantFromDirector(now, playerPosition);
                 if (dormantRivalSlots[slot])
                     ScheduleDormantRival(slot, bot.NextDormantWakeTime);
@@ -1177,7 +1202,7 @@ namespace Aaris.MapReview
                 {
                     byte visibility = cameraVisibilityJob.At(i);
                     if (visibility == 0 || !rivalSpatialRegistered[i]) continue;
-                    if (rivals[i].RequestCameraProbe(visibility == 2, now))
+                    if (rivals[i].RequestCameraProbe(visibility == 2, now) && NeedsEarlierWake(i, now))
                         ScheduleDormantRival(i, now);
                 }
             }
@@ -1214,7 +1239,7 @@ namespace Aaris.MapReview
                 Vector3 position = rivalSpatialPositions[i];
                 if ((position - playerPosition).sqrMagnitude >= rangeSqr) continue;
                 bool relevant = hasCamera && RivalIntersectsFrustum(position);
-                if (rivals[i].RequestCameraProbe(relevant, now))
+                if (rivals[i].RequestCameraProbe(relevant, now) && NeedsEarlierWake(i, now))
                     ScheduleDormantRival(i, now);
             }
         }
@@ -1413,6 +1438,11 @@ namespace Aaris.MapReview
             }
             int steps = Mathf.Max(1, Mathf.CeilToInt(distance / .24f));
             if (steps > 26 || points != null && points.Length < steps + 1) return false;
+            // A visible runner can visit the same grid cell twice per sample.
+            // Prove the whole outdoor corridor empty once. Any possible hit
+            // retains the exact per-step sweeps, including padded steering.
+            bool openCorridor = !architecture && !pier && steps >= 3 &&
+                VirtualCorridorEmpty(from, displacement, steps);
             if (points != null) points[pointCount++] = from;
             Vector3 step = displacement / steps;
             Vector3 current = from;
@@ -1437,13 +1467,29 @@ namespace Aaris.MapReview
                     {
                         if (!nearbyColliders.IsRivalPierStepClear(current, desired)) return false;
                     }
-                    else if (WouldCrossInactiveCover(current, desired - current, includeActive: true)) return false;
+                    else if (!openCorridor &&
+                        WouldCrossInactiveCover(current, desired - current, includeActive: true)) return false;
                     current = desired;
                 }
                 if (points != null) points[pointCount++] = current;
             }
             result = current;
             return true;
+        }
+
+        private bool VirtualCorridorEmpty(Vector3 from, Vector3 travel, int steps)
+        {
+            if (nearbyColliders == null) return true;
+            // Each accepted outdoor sample rises <= .28 m or drops <= .42 m.
+            // Enclose every possible chest, .72 m look-ahead in any direction,
+            // and the larger .36 x .90 x .36 steering half-box. Add 2 cm for
+            // accumulated coordinate rounding at the island boundary.
+            const float padding = .72f + .02f;
+            Vector3 halfTravel = travel * .5f;
+            Vector3 extent = new Vector3(Mathf.Abs(halfTravel.x) + padding + .36f,
+                .42f * steps + padding + .90f, Mathf.Abs(halfTravel.z) + padding + .36f);
+            return !nearbyColliders.HasPotentialInactiveObstacle(
+                from + halfTravel + Vector3.up * .9f, extent, Quaternion.identity, includeActive: true);
         }
 
         internal bool WouldCrossInactiveCover(Vector3 from, Vector3 displacement,
@@ -3580,6 +3626,20 @@ namespace Aaris.MapReview
             : Mathf.Min(nextFarSimulation,
                 Mathf.Min(nextDormantProximityProbe, nextCameraProbe));
 
+        internal static bool RequiresFrameMotion(float square) =>
+            square < FarSimulationDistance * FarSimulationDistance;
+
+        internal bool DormantSimulationDue(float now) => now >= nextFarSimulation;
+
+        // Distribute a full roster over its existing 350 ms phases, with two
+        // extra turns for rounding and backlog recovery. Cheap visibility-only
+        // wakes do not spend this quota. At a steady 60/30/10 Hz allow 7/12/31.
+        internal static int DormantTurnLimit(int population, float frameSeconds)
+        {
+            float interval = Mathf.Clamp(frameSeconds, 1f / 120f, .1f);
+            return Mathf.CeilToInt(population * interval / FarSimulationInterval) + 2;
+        }
+
         internal void TickDormantFromDirector(float now, Vector3 playerPosition)
         {
             // The director already verified the match and this rival's HP.
@@ -3927,8 +3987,7 @@ namespace Aaris.MapReview
             lastMovementTime = lastSimulationTime = Time.time;
             nextFarSimulation = Time.time; // First distant update remains immediate.
 #if UNITY_ANDROID && !UNITY_EDITOR
-            // Six authored rival slots at distinct phases of the same 100ms cycle.
-            // No additional physics ticks, bots, timers or per-frame allocations.
+            // Each of the 100 seats owns a phase of the same 350 ms cycle.
             farSimulationPhase = encounterSlot * (FarSimulationInterval / 100f);
 #endif
             // Touchdowns already arrive on separate frames. A high seat

@@ -23,6 +23,14 @@ namespace Aaris.MapReview
         private readonly Vector3[] strategicWaypoints = new Vector3[RivalCount];
         private readonly float[] strategicUntil = new float[RivalCount];
         private readonly byte[] strategicKinds = new byte[RivalCount];
+        private struct CompoundPatrol
+        {
+            internal Vector3 anchor;
+            internal float resumeAt;
+            internal int leg;
+        }
+        private readonly CompoundPatrol[] compoundPatrols = new CompoundPatrol[RivalCount];
+        private int lastPatrolProbeFrame = -1;
         private readonly int[] supplyResponders = new int[MaximumSupplyResponders];
         private readonly Vector3[] compoundRallyPoints = new Vector3[CompoundSectorCount];
         private readonly bool[] compoundRallyReady = new bool[CompoundSectorCount];
@@ -67,6 +75,8 @@ namespace Aaris.MapReview
             Array.Clear(strategicWaypoints, 0, strategicWaypoints.Length);
             Array.Clear(strategicUntil, 0, strategicUntil.Length);
             Array.Clear(strategicKinds, 0, strategicKinds.Length);
+            Array.Clear(compoundPatrols, 0, compoundPatrols.Length);
+            lastPatrolProbeFrame = -1;
             bounty = null;
             bountyNumber = 0;
             nextSprintSound = nextShotSound = 0f;
@@ -171,6 +181,7 @@ namespace Aaris.MapReview
                 strategicWaypoints[slot] = goal;
                 strategicKinds[slot] = kind;
                 strategicUntil[slot] = now + (kind == 3 ? 95f : 45f);
+                if (kind == 2) compoundPatrols[slot] = new CompoundPatrol { anchor = goal };
                 if (kind == 3) supplyResponders[supplyResponderCount++] = slot;
                 StrategicOrderCount++;
                 if (++assigned == 2) break;
@@ -329,6 +340,8 @@ namespace Aaris.MapReview
             waypoint = Vector3.zero;
             if (slot < 0 || slot >= RivalCount || now >= strategicUntil[slot]) return false;
             waypoint = strategicWaypoints[slot];
+            if (strategicKinds[slot] == 2 && rivalSpatialRegistered[slot])
+                AdvanceCompoundPatrol(slot, now, ref waypoint);
             if (strategicKinds[slot] == 3 && tacticalAirdrop != null)
             {
                 if (!tacticalAirdrop.AttractsRivals) return false;
@@ -344,6 +357,43 @@ namespace Aaris.MapReview
                 }
             }
             return true;
+        }
+
+        // Reaching a compound used to leave a rival standing at the first
+        // waypoint for the rest of a 45 s order. Pause, then explore a short
+        // leg around the original approach. No player position or pursuit.
+        private void AdvanceCompoundPatrol(int slot, float now, ref Vector3 waypoint)
+        {
+            ref CompoundPatrol patrol = ref compoundPatrols[slot];
+            Vector3 feet = rivalSpatialPositions[slot];
+            float arrival = StrategicArrivalDistance(slot);
+            if (HorizontalDistanceSquared(feet, waypoint) > arrival * arrival)
+            {
+                patrol.resumeAt = 0f;
+                return;
+            }
+            float pause = 1.1f + (slot + patrol.leg) % 5 * .23f;
+            if (patrol.resumeAt == 0f) patrol.resumeAt = now + pause;
+            if (now < patrol.resumeAt || lastPatrolProbeFrame == Time.frameCount) return;
+
+            // One candidate across the roster per frame. Even a rejected
+            // destination waits before trying another bearing. Keep the
+            // original expiry, crowd limit and normal movement checks.
+            lastPatrolProbeFrame = Time.frameCount;
+            patrol.resumeAt = now + pause;
+            patrol.leg++;
+            float angle = (slot + patrol.leg) * 2.399963f;
+            Vector3 next = patrol.anchor +
+                new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * (9f + slot % 4);
+            if (Mathf.Abs(next.x) > 950f || Mathf.Abs(next.z) > 950f ||
+                !TryVirtualGround(next.x, next.z, out float ground)) return;
+            next.y = ground + VirtualGroundClearance;
+            if (!IsRivalSpaceClear(next, slot, 2f)) return;
+            if (nearbyColliders != null && nearbyColliders.HasPotentialInactiveObstacle(
+                next + Vector3.up * .9f, new Vector3(.31f, .9f, .31f),
+                Quaternion.identity, includeActive: true)) return;
+            strategicWaypoints[slot] = waypoint = next;
+            patrol.resumeAt = 0f;
         }
 
         internal float StrategicArrivalDistance(int slot) =>
