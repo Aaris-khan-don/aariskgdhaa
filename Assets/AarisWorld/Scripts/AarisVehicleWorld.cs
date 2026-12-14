@@ -284,6 +284,10 @@ namespace Aaris.MapReview
             new Dictionary<int, Material[]>();
         // Instantiate/Destroy of a complete car can spike a 2 GB Android frame.
         // Bound structural changes per 300 ms poll; retain all 44 authored plans.
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private bool paceVehicleTransitions;
+        private float retryBodyPreparationAt;
+#endif
         private int spawnBudgetPerPoll = 2;
         private int unloadBudgetPerPoll = 4;
         // Even a failed spawn has up to five ground rays + one box overlap.
@@ -486,6 +490,8 @@ namespace Aaris.MapReview
             if (AarisMobileStreamingFrameGate.IsConstrainedDevice())
                 parkedCacheLimit = 2;
             int memoryMB = SystemInfo.systemMemorySize;
+            paceVehicleTransitions = (memoryMB > 0 && memoryMB <= 6144) ||
+                AarisMobileStreamingFrameGate.IsConstrainedDevice();
             if ((memoryMB > 0 && memoryMB <= 3072) ||
                 AarisMobileRuntime.UseConstrainedGpuStreamingBudget())
             {
@@ -2397,20 +2403,8 @@ namespace Aaris.MapReview
 
         private void PumpPreparedBodyClone(float now)
         {
-            if (preparedBodyClone != null)
-            {
-                if (now >= preparedBodyExpiresAt)
-                    ReleasePreparedBodyPreparation(true);
-                return;
-            }
-
             AsyncInstantiateOperation<GameObject> operation = preparedBodyOperation;
             if (operation == null) return;
-            if (now >= preparedBodyExpiresAt)
-            {
-                ReleasePreparedBodyPreparation(true);
-                return;
-            }
 
             if (!operation.isDone)
             {
@@ -2907,17 +2901,28 @@ namespace Aaris.MapReview
                 ReleasePreparedBodyPreparation(true);
                 return;
             }
-            // Constant-time operation-state check: final clone integration can
-            // use the first clean rendered frame instead of waiting 300 ms.
-            PumpPreparedBodyClone(now);
+            // A cached car and a hidden clone can expire together. Retire
+            // one hierarchy at a time, before allowing native integration.
             if (parkedCache.Count > 0 && (now < parkedCacheAllowedAt ||
                 parkedCache[0].expiresAt <= now))
             {
-                // Bound native destruction to one expired/cached car per
-                // rendered frame. Active cars and their saved state stay live.
+#if UNITY_ANDROID && !UNITY_EDITOR
+                // Give interaction/import frames up to half a second of
+                // grace. Low memory always drains immediately, one per frame.
+                if (paceVehicleTransitions && now >= parkedCacheAllowedAt &&
+                    now - parkedCache[0].expiresAt < .5f &&
+                    !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;
+#endif
                 DestroyOldestParkedVehicle();
                 return;
             }
+            if ((preparedBodyClone != null || preparedBodyOperation != null) &&
+                now >= preparedBodyExpiresAt)
+            {
+                ReleasePreparedBodyPreparation(true);
+                return;
+            }
+            PumpPreparedBodyClone(now);
             if (now < nextPoll) return;
             nextPoll = now + .3f;
             // One native Transform read per poll, not one per vehicle record.
@@ -2970,6 +2975,9 @@ namespace Aaris.MapReview
                 float dist2 = (record.visible.transform.position - playerPosition).sqrMagnitude;
                 // Never despawn a driven, rolling or collided vehicle.
                 if (unloaded < unloadBudgetPerPoll &&
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    (!paceVehicleTransitions || unloaded == 0) &&
+#endif
                     dist2 > UnloadRadius * UnloadRadius && record.visible.CanPark)
                 {
                     record.position = record.visible.transform.position;
@@ -2988,6 +2996,7 @@ namespace Aaris.MapReview
                 AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
                 return;
             }
+            if (unloaded > 0 && paceVehicleTransitions) return;
 #endif
             PumpAuthoredBodyLoads();
             // Compete for a single new preload slot per poll by actual
@@ -3043,7 +3052,7 @@ namespace Aaris.MapReview
                 if ((playerPosition - lastPreparationPosition).sqrMagnitude >=
                     PreparationRearmDistance * PreparationRearmDistance)
                     preparedNearObserver = false;
-                if (!preparedNearObserver && now >= parkedCacheAllowedAt &&
+                if (!preparedNearObserver && now >= parkedCacheAllowedAt && now >= retryBodyPreparationAt &&
                     !AarisAndroidThermalGovernor.SuspendSpeculativePrefetch)
                 {
                     int preparedType = FindPreparedBodyType(
@@ -3108,14 +3117,35 @@ namespace Aaris.MapReview
                     if (parkedVictim == null) break;
                 }
 
-                // If this exact body is being cloned, give the result one poll to arrive
-                // before paying for a second synchronous clone of the same asset.
-                if (preparedBodyOperation != null && now - preparedBodyStartedAt < .45f &&
-                    selectedType >= 0 && preparedBodySource == prefabs[selectedType] &&
+#if UNITY_ANDROID && !UNITY_EDITOR
+                // Never race a synchronous second copy of the same model
+                // against async activation. A stuck clone gets a bounded
+                // wait, then cancellation on its own frame. The next poll
+                // can still fall back to the verified synchronous path.
+                if (preparedBodyOperation != null && selectedType >= 0 &&
+                    preparedBodySource == prefabs[selectedType] &&
                     !HasReusableParkedVehicle(record.type, preparedBodySource,
                         wheelPrefabs[selectedType], now))
-                    break;
+                {
+                    if (now - preparedBodyStartedAt >= 1.2f)
+                    {
+                        // Travel can rearm prefetch while the old request
+                        // waits. Let placement win the next polls first.
+                        retryBodyPreparationAt = now + 2f;
+                        ReleasePreparedBodyPreparation(true);
+                    }
+                    return;
+                }
 
+                // Claim before five ground rays and the overlap checks.
+                // A denied frame used to pay for those even though the
+                // placement would be discarded and repeated on retry.
+                if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                {
+                    record.nextProbe = now + .15f;
+                    break;
+                }
+#endif
                 spawnProbes++;
                 if (!TryResolvePlanned(record, out Vector3 pos))
                 {
@@ -3137,14 +3167,6 @@ namespace Aaris.MapReview
                 // fail here, even after five-ray placement succeeded.
                 // Evicting the old car first would leave the player with
                 // zero visible vehicles in a formerly full 10-car stream.
-#if UNITY_ANDROID && !UNITY_EDITOR
-                // Avoid overlapping heavy builds across independent streamers.
-                if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
-                {
-                    record.nextProbe = now + .15f;
-                    break;
-                }
-#endif
                 if (!Build(record, pos))
                 {
                     record.nextProbe = now + 3.0f;
@@ -3176,6 +3198,9 @@ namespace Aaris.MapReview
                 built++;
                 record.position = pos;
                 record.previouslySpawned = true;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                if (paceVehicleTransitions) break;
+#endif
             }
         }
 

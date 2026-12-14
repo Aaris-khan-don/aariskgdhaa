@@ -65,6 +65,25 @@ class AndroidVehicleAsyncBodyPrepareTests(unittest.TestCase):
         self.assertNotIn("preparedNearObserver = false;", release)
         self.assertIn("preparedNearObserver = false;", consume)
 
+    def test_paced_poll_does_not_repeat_rejected_physics_or_race_a_clone(self):
+        update = SOURCE.split("private void Update()", 1)[1].split(
+            "private AarisVehicleRecord FarthestReplaceableParkedCar", 1)[0]
+        self.assertIn("memoryMB > 0 && memoryMB <= 6144", SOURCE)
+        self.assertIn("!paceVehicleTransitions || unloaded == 0", update)
+        self.assertIn("if (unloaded > 0 && paceVehicleTransitions) return;", update)
+        self.assertLess(update.index("DestroyOldestParkedVehicle();"), update.index("PumpPreparedBodyClone(now);"))
+        self.assertIn("now >= retryBodyPreparationAt", update)
+        poll = update.split("while (built < spawnBudgetPerPoll", 1)[1]
+        order = ["preparedBodyOperation != null", "now - preparedBodyStartedAt >= 1.2f",
+                 "retryBodyPreparationAt = now + 2f;", "ReleasePreparedBodyPreparation(true);",
+                 "return;", "if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())",
+                 "record.nextProbe = now + .15f;", "break;", "spawnProbes++;",
+                 "TryResolvePlanned(record,", "if (!Build(record, pos))", "built++;",
+                 "if (paceVehicleTransitions) break;"]
+        offset = 0
+        for step in order:
+            offset = poll.index(step, offset) + len(step)
+
     def test_visual_and_gameplay_streaming_contracts_are_unchanged(self):
         self.assertIn("private const float LoadRadius = 105f;", SOURCE)
         self.assertIn("private const float AuthoredPrewarmRadius = 150f;", SOURCE)

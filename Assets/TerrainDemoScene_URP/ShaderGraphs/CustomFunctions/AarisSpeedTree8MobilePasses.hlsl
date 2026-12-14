@@ -129,7 +129,7 @@ void AarisCoherentTreeSway(inout SpeedTreeVertexInput input, inout float3 positi
     float h2 = h * h;
     float localWave = AarisSmoothWindWave(phase - h * 0.16);
     // More travel between fronts, with the same maximum bending at the crown.
-    float sway = strength * (0.0035 + 0.017 * gust + 0.008 * localWave);
+    float sway = strength * (0.002 + 0.0135 * gust + 0.013 * localWave);
     float2 heading = windOS.xz;
     heading += float2(-heading.y, heading.x) * (0.18 * (2.0 * localWave - 1.0));
     float2 slope = heading * (sway * (12.0 / 0.85) * h2 * (1.0 - h));
@@ -169,7 +169,11 @@ void AarisFastLeafWind(inout SpeedTreeVertexInput input, inout float3 positionOS
     float shoulder = flutter * (1.0 - abs(flutter));
     // Some mobile variants have zero native ripple even while the shared
     // wind is active. Keep tip motion independent of that native minimum.
-    float bend = clamp(abs(rippleAmplitude) * 5.0, 0.12, 0.18) * saturate(input.texcoord3.x) * fade;
+    // Lift partially weighted tips without moving a zero-weight hinge.
+    // The gain fades with distance and leaves the maximum angle unchanged.
+    float weight = saturate(input.texcoord3.x);
+    weight += 0.65 * fade * weight * (1.0 - weight);
+    float bend = clamp(abs(rippleAmplitude) * 5.0, 0.12, 0.18) * weight * fade;
     float angle = bend * gust * (0.23 + 0.77 * flutter + 0.05 * shoulder);
     float3 rotation = float3(windOS.z, 0.0, -windOS.x) * angle;
     // Opposite authored leaf groups reuse the same single-wave shoulder.
@@ -306,7 +310,7 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
                                 float leafCycle = _AarisLandscapeWindClock.w > 0.0 ?
                                     _AarisLandscapeWindClock.y : frac(_Time.y * 1.04);
                                 AarisFastLeafWind(input, windyPosition, anchor, rotatedWindVector, leafTwo,
-                                    distanceSq, (0.36 + 0.64 * gust) * min(windStrength, 1.0),
+                                    distanceSq, (0.62 + 0.38 * gust) * min(windStrength, 1.0),
                                     leafCycle, fieldPhase);
                             }
                         #endif

@@ -580,6 +580,22 @@ internal static class RuntimeNativeWorkTests
         foreach (float sign in new[] { 1f, -1f })
         {
             var axis = new Vector2(.6f * sign, -.8f);
+            foreach (int steps in new[] {1, 3, 9, 30, 60, 120})
+            {
+                Vector2 down = new Vector2(147f, 92f), origin = down;
+                Check(PlayerStepFixture.FloatingStick(down, ref origin).sqrMagnitude == 0f,
+                    "Touch down outside the old centre must be neutral");
+                Vector2 intent = Vector2.zero;
+                for (int n = 1; n <= steps; n++)
+                    intent = PlayerStepFixture.FloatingStick(down + axis * (240f*n/steps), ref origin);
+                Check((intent-axis).sqrMagnitude < 1e-8f, "Lost full travel");
+                intent = PlayerStepFixture.FloatingStick(down + axis * 210f, ref origin);
+                Check((intent-axis*.5f).sqrMagnitude < 1e-8f, "Reverse must slow immediately");
+                Check(PlayerStepFixture.FloatingStick(down + axis * 180f, ref origin).sqrMagnitude == 0,
+                    "Excess travel trapped a held thumb");
+                intent = PlayerStepFixture.FloatingStick(down + axis * 120f, ref origin);
+                Check((intent+axis).sqrMagnitude < 1e-8f, "Lost opposite direction");
+            }
             float last = 0f;
             for (int i = 0; i <= 150; i++)
             {

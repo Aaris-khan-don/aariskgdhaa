@@ -109,6 +109,20 @@ internal static class LeafSourceIndexTests
             Require(!AarisLeafSourceIndex.ValidateBytes(valid.Take(valid.Length - 1).ToArray()), "truncated record");
             Require(!AarisLeafSourceIndex.ValidateBytes(valid.Concat(new byte[1]).ToArray()), "trailing bytes");
 
+            // Equal-distance anchors from different trees must remain in
+            // stable ID order even when they straddle the capacity boundary.
+            var ties = Enumerable.Range(0, 128).Select(i =>
+                new Vector3((i % 4) + 1f, i, 1f)).ToArray();
+            var tied = AarisLeafSourceIndex.Read(new TextAsset(Fixture(ties)));
+            int[] expected = Enumerable.Range(0, ties.Length).OrderBy(i => ties[i].x).ToArray();
+            foreach (int cap in new[] {1, 7, 32, 47, 64})
+            {
+                var limited = new AarisLeafSourceIndex.Source[cap];
+                Require(tied.Query(new Vector3(0f, 0f, 0f), 12f, limited) == cap, "tie capacity");
+                for (int i = 0; i < cap; i++)
+                    Require(limited[i].id == expected[i], "truncated key order");
+            }
+
             var roots = new Vector3[4096];
             for (int i = 0; i < roots.Length; i++) roots[i] = new Vector3((i % 64) * 0.24f, 0f, (i / 64) * 0.24f);
             byte[] dense = Fixture(roots);

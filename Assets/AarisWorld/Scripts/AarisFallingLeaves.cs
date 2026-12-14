@@ -302,20 +302,42 @@ namespace Aaris.MapReview
             return hasView;
         }
 
-        private bool Relevant(in AarisLeafSourceIndex.Source source, bool frontOnly)
+        private static bool InRange(in AarisLeafSourceIndex.Source source, Vector3 eye)
         {
-            if (view == null) return false;
-            Vector3 offset = source.position - view.transform.position;
-            if (offset.sqrMagnitude > VisibleDistance * VisibleDistance) return false;
-            Vector3 rootOffset = source.root - view.transform.position;
-            // The shared shock shader is unfaded only within 50 m in 3D.
-            // Keep airborne-camera releases inside that same region.
-            if (rootOffset.sqrMagnitude > 48f * 48f) return false;
-            if (!frontOnly || rootOffset.sqrMagnitude <= 14f * 14f) return true;
-            offset.y = 0f;
-            Vector3 forward = view.transform.forward;
-            forward.y = 0f;
-            return Vector3.Dot(offset, forward) > -0.2f * Mathf.Sqrt(offset.sqrMagnitude);
+            // Inside the fully weighted portion of the shared canopy motion.
+            return (source.position - eye).sqrMagnitude <= VisibleDistance * VisibleDistance &&
+                (source.root - eye).sqrMagnitude <= 48f * 48f;
+        }
+
+        private bool Relevant(in AarisLeafSourceIndex.Source source) =>
+            view != null && InRange(in source, view.transform.position);
+
+        // Select a fall corridor, not just an on-screen point. A high branch
+        // above the frame can still drop a leaf into view. Compact once per
+        // weather scan instead of reading native transforms per tree/card.
+        private int WindCandidates()
+        {
+            Transform cameraPose = view.transform;
+            Vector3 eye = cameraPose.position;
+            Vector3 ahead = cameraPose.forward;
+            ahead.y = 0f;
+            ahead.Normalize();
+            float halfAngle = view.fieldOfView * .5f * Mathf.Deg2Rad;
+            float tangent = Mathf.Tan(halfAngle) * view.aspect;
+            int found = sources.Query(eye, NaturalRadius, candidates);
+            int count = 0;
+            for (int i = 0; i < found; i++)
+            {
+                AarisLeafSourceIndex.Source source = candidates[i];
+                if (!InRange(in source, eye)) continue;
+                Vector3 offset = source.position - eye;
+                float depth = Vector3.Dot(offset, ahead);
+                float across = Mathf.Abs(offset.x * ahead.z - offset.z * ahead.x);
+                // Allow a little drift into frame and overhead releases.
+                if (depth < -1.5f || across > 2f + Mathf.Max(0f, depth) * tangent) continue;
+                candidates[count++] = source;
+            }
+            return count;
         }
 
         private void Update()
@@ -440,14 +462,13 @@ namespace Aaris.MapReview
                 if (slots[i].state != State.Free && slots[i].cause == Cause.Wind) remaining--;
             if (remaining <= 0) return;
             queryCount++;
-            int found = sources.Query(view.transform.position, NaturalRadius, candidates);
+            int found = WindCandidates();
             if (found == 0) return;
             uint scan = ++naturalScan;
             int budget = Mathf.Min(4, remaining);
             for (int i = 0; i < found && budget > 0; i++)
             {
                 AarisLeafSourceIndex.Source source = candidates[i];
-                if (!Relevant(in source, true)) continue;
                 int h = History(source.treeId, now);
                 ref TreeHistory history = ref histories[h];
                 if (history.sampledIn == scan) continue;
@@ -474,12 +495,13 @@ namespace Aaris.MapReview
             }
             if (budget <= 0 || now < calmAt) return;
             uint calmSeed = Hash(++sequence, scan, 0x02e5be93u);
-            calmAt = now + 2.4d + Next(ref calmSeed) * 2.6d;
-            int start = Mathf.Min(found - 1, (int)(Next(ref calmSeed) * found));
+            calmAt = now + 1.6d + Next(ref calmSeed) * 1.9d;
+            // Prefer the nearest few native anchors for isolated, quiet drops.
+            int nearCount = Mathf.Min(12, found);
+            int start = Mathf.Min(nearCount - 1, (int)(Next(ref calmSeed) * nearCount));
             for (int n = 0; n < found; n++)
             {
                 AarisLeafSourceIndex.Source source = candidates[(start + n) % found];
-                if (!Relevant(in source, true)) continue;
                 int h = History(source.treeId, now);
                 if (histories[h].naturalAfter > now || histories[h].reserve < 1f) continue;
                 if (!Reserve(in source, Cause.Wind, now + Next(ref calmSeed) * .5d,
@@ -494,7 +516,7 @@ namespace Aaris.MapReview
             int selected = -1, matches = 0;
             for (int i = 0; i < count; i++)
             {
-                if (candidates[i].treeId != treeId || !Relevant(in candidates[i], true)) continue;
+                if (candidates[i].treeId != treeId) continue;
                 if (AnchorBusy(candidates[i].id)) continue;
                 if (Next(ref seed) * ++matches < 1f) selected = i;
             }
@@ -527,7 +549,7 @@ namespace Aaris.MapReview
                 Vector3 delta = source.root - position;
                 float proximity = Mathf.Clamp01(1f - delta.magnitude / radius);
                 int h = History(source.treeId, now);
-                weights[i] = Relevant(in source, false) && !AnchorBusy(source.id) && histories[h].reserve >= 1f
+                weights[i] = Relevant(in source) && !AnchorBusy(source.id) && histories[h].reserve >= 1f
                     ? proximity * proximity * histories[h].reserve : 0f;
                 total += weights[i];
             }
@@ -609,7 +631,7 @@ namespace Aaris.MapReview
             for (int i = 0; i < count; i++)
             {
                 AarisLeafSourceIndex.Source source = candidates[i];
-                if (!Relevant(in source, false) || AnchorBusy(source.id)) continue;
+                if (!Relevant(in source) || AnchorBusy(source.id)) continue;
                 Vector3 trunk = hitPoint - source.root;
                 float trunkDistance = trunk.x * trunk.x + trunk.z * trunk.z;
                 float trunkRadius = Mathf.Clamp(source.height * 0.045f, 0.3f, 1.1f);
@@ -692,7 +714,7 @@ namespace Aaris.MapReview
             for (int i = 0; i < found; i++)
             {
                 AarisLeafSourceIndex.Source source = candidates[i];
-                if (!Relevant(in source, false) || AnchorBusy(source.id)) continue;
+                if (!Relevant(in source) || AnchorBusy(source.id)) continue;
                 Vector3 delta = source.position - start;
                 float along = Vector3.Dot(delta, direction);
                 if (along < 0.5f || along >= distance) continue;
@@ -728,7 +750,7 @@ namespace Aaris.MapReview
                     {
                         AarisLeafSourceIndex.Source candidate = candidates[j];
                         if (candidate.treeId != selected.treeId || AnchorBusy(candidate.id) ||
-                            !Relevant(in candidate, false)) continue;
+                            !Relevant(in candidate)) continue;
                         float distance = (candidate.position - hitPoint).sqrMagnitude;
                         if (distance < nearestDistance && distance <= 25f)
                         { nearestDistance = distance; next = j; }
@@ -795,7 +817,7 @@ namespace Aaris.MapReview
             exhaustedPhysicsBudget = false;
             ref Slot slot = ref slots[index];
             if (!sources.TryGet(slot.anchorId, out AarisLeafSourceIndex.Source source) ||
-                source.treeId != slot.treeId || !Relevant(in source, false)) return false;
+                source.treeId != slot.treeId || !Relevant(in source)) return false;
             AarisFoliageReactions.CurrentMotion(source.position, source.root, source.height,
                 out Vector3 origin, out Vector3 branchVelocity);
             uint seed = slot.seed;
@@ -815,7 +837,7 @@ namespace Aaris.MapReview
             initial += new Vector3((Next(ref seed) - 0.5f) * 0.16f, -0.03f,
                 (Next(ref seed) - 0.5f) * 0.16f);
             slot.flight = AarisLeafMotion.Create(origin, initial, terminal, source.normal, source.uvRect, seed,
-                size: slot.cause == Cause.Wind ? .18f : .14f,
+                size: slot.cause == Cause.Wind ? .195f : .14f,
                 releaseDirection: wind != null && wind.IsBlowing ? wind.Direction : initial);
             if (!AarisLeafMotion.Valid(in slot.flight) || !Ground(origin, out float ground, out _, out _) ||
                 origin.y <= ground + 0.35f) return false;
