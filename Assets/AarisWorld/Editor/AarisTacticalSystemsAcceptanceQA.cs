@@ -548,8 +548,11 @@ namespace Aaris.MapReview.Editor
             if (report.matchesObserved == 1)
             {
                 var telemetry = (Text)Read(dropHud, "altitude");
+                var flightStatus = (Text)Read(dropHud, "flightStatus");
                 var background = telemetry.transform.parent.GetComponent<Image>();
-                Check(telemetry.text.EndsWith("ON BOARD", StringComparison.Ordinal) &&
+                Check(flightStatus.text == "ON BOARD" && !flightStatus.raycastTarget &&
+                    telemetry.text.StartsWith("ALT", StringComparison.Ordinal) &&
+                    telemetry.text.Contains("\nSPD") && !telemetry.text.Contains("--") &&
                     background != null && !background.raycastTarget && !flightStick.gameObject.activeInHierarchy,
                     "Boarding displays readable telemetry without an inactive movement control");
             }
