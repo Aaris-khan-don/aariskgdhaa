@@ -258,11 +258,14 @@ class ProGunplayAndDeathCrate(unittest.TestCase):
     def test_rival_casing_survives_tracer_slot_reuse(self):
         self.assertIn("private const int MaximumSlots = 32;", FX)
         self.assertIn("private const int MaximumCasingSlots = 12;", FX)
-        self.assertIn("new CasingSlot[MaximumCasingSlots]", FX)
+        self.assertIn("slots = new Slot[compact ? 8 : MaximumSlots]", FX)
+        self.assertIn("casings = new CasingSlot[compact ? 4 : MaximumCasingSlots]", FX)
+        self.assertIn("slots[(nextSlot - 1) % slots.Length]", FX)
+        self.assertIn("casings[(nextCasingSlot - 1) % casings.Length]", FX)
         emit = FX.split("internal void Emit(Transform shooter", 1)[1].split(
             "private void Update()", 1)[0]
-        self.assertIn("nextSlot++ % MaximumSlots", emit)
-        self.assertIn("nextCasingSlot++ % MaximumCasingSlots", emit)
+        self.assertIn("nextSlot++ % slots.Length", emit)
+        self.assertIn("nextCasingSlot++ % casings.Length", emit)
         self.assertNotIn("CreateCasingSlot()", emit)
         bind = FX.split("internal void Bind(", 1)[1].split("private bool ShotCompletelyOffscreen", 1)[0]
         self.assertIn("casings[i] = CreateCasingSlot()", bind)

@@ -1789,6 +1789,8 @@ namespace Aaris.MapReview
                 if (buildAttempts >= modelBuildBudget ||
                     probes == MaximumCandidateProbesPerFrame) return true;
 
+                if (!AarisMobileStreamingFrameGate.CanProbePlacement(
+                    AarisMobileStreamingFrameGate.Work.GroundLoot)) return true;
                 probes++;
                 if (terrains == null || terrains.Length == 0)
                 {

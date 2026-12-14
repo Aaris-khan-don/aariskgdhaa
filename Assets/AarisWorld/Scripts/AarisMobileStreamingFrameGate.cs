@@ -300,6 +300,25 @@ namespace Aaris.MapReview
             return true;
         }
 
+        // Skip optional physics placement probes when admission is already
+        // impossible. This does not reserve a slot. A valid floor still
+        // needs the normal admission check immediately before integration.
+        internal static bool CanProbePlacement(Work work)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (IsConstrainedDevice())
+            {
+                NoteMeasuredBudgetRequest(work, true);
+                if (claimedFrame == Time.frameCount || IsInteractionFrame ||
+                    (timingFrame == Time.frameCount && currentWorkMask != 0) ||
+                    IsNativeTeardownSettleFrame() || IsAssetCleanupPending() ||
+                    IsEssentialRigFrame() || IsEssentialJsonParseFrame() || IsAdditiveSceneBusy())
+                    return false;
+            }
+#endif
+            return true;
+        }
+
         internal static bool TryClaimMeasuredWork(Work work, bool due = false)
         {
             return TryClaimOptionalModelBuild(false, work, due);

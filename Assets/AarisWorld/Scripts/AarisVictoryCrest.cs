@@ -4,8 +4,12 @@ using UnityEngine.UI;
 namespace Aaris.MapReview
 {
     // One static UI mesh. The opening motion scales its RectTransform only.
+    [RequireComponent(typeof(CanvasRenderer))]
     public sealed class AarisVictoryCrest : MaskableGraphic
     {
+        // Graphic otherwise selects its legacy Mesh overload on Unity 6.
+        private AarisVictoryCrest() { useLegacyMeshGeneration = false; }
+
         protected override void OnPopulateMesh(VertexHelper mesh)
         {
             mesh.Clear();

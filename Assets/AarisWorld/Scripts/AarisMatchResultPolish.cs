@@ -83,6 +83,7 @@ namespace Aaris.MapReview
             }
             group = card.GetComponent<CanvasGroup>();
             if (group == null) group = card.gameObject.AddComponent<CanvasGroup>();
+            PresentationComplete = false;
             group.alpha = 0f;
             started = Time.unscaledTime;
             ApplySafeArea(0f);

@@ -963,7 +963,8 @@ namespace Aaris.MapReview
             // Retry-only waves also visit already-populated slots. Those
             // require no native build and must not monopolize the shared gate.
             if (attemptedSlots < RivalCount && !populatedSlots[attemptedSlots] &&
-                !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.RivalProxy, due: activeRivals < OpeningEncounterRivals))
             {
                 nextSpawn = Time.time + 0.12f;
                 return false;

@@ -491,12 +491,14 @@ namespace Aaris.MapReview
         {
             Camera view = motor != null ? motor.AimCamera : null;
             bool show = hasBounty && !bountyInEnemyCues && openPanel == Panel.None && view != null && view.isActiveAndEnabled;
-            SetActive(huntGuide.gameObject, show);
-            if (!show) return;
+            if (!show)
+            {
+                SetActive(huntGuide.gameObject, false);
+                return;
+            }
 
             Rect area = safeRoot.rect;
-            Vector2 limit = new Vector2(Mathf.Max(1f, area.width * .5f - 62f),
-                Mathf.Max(1f, area.height * .5f - 114f));
+            Vector2 limit = EnemyLimits(area);
             Vector3 screen = view.WorldToScreenPoint(bountyPosition + Vector3.up * 2f);
             Vector2 position;
             Vector2 direction;
@@ -515,6 +517,24 @@ namespace Aaris.MapReview
                 position = PlaceHuntGuide(head, huntReticle, limit, ref guideBelow);
                 direction = head - position;
             }
+            Vector2 unclamped = position;
+            position = ClearActionButtons(position, area);
+            if (screen.z > view.nearClipPlane) direction += unclamped - position;
+            // Keep the persistent guide behind higher priority combat cues.
+            // The orange map/compass pin remains available in a crowded fight.
+            if (enemyLayer != null && enemyLayer.gameObject.activeSelf)
+                for (int i = 0; i < enemyCues.Length; i++)
+                {
+                    var live = enemyCues[i];
+                    if (live == null || !live.gameObject.activeSelf) continue;
+                    Vector2 gap = live.anchoredPosition - position;
+                    if (Mathf.Abs(gap.x) < 124f && Mathf.Abs(gap.y) < 56f)
+                    {
+                        SetActive(huntGuide.gameObject, false);
+                        return;
+                    }
+                }
+            SetActive(huntGuide.gameObject, true);
             SetPosition(huntGuide, position);
             SetHeading(huntArrow, direction.sqrMagnitude < .0001f ? 180f :
                 Mathf.Atan2(direction.x, direction.y) * Mathf.Rad2Deg);

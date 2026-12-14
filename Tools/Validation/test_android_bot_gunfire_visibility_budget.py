@@ -21,9 +21,9 @@ class OffscreenBotGunfireBudget(unittest.TestCase):
         emit = SRC.split("private void EmitWithBarrel(", 1)[1].split(
             "internal void EmitForGun(", 1)[0]
         self.assertLess(emit.index("ShotCompletelyOffscreen(from, target)"),
-                        emit.index("nextSlot++ % MaximumSlots"))
+                        emit.index("nextSlot++ % slots.Length"))
         self.assertLess(emit.index("ShotCompletelyOffscreen(from, target)"),
-                        emit.index("nextCasingSlot++ % MaximumCasingSlots"))
+                        emit.index("nextCasingSlot++ % casings.Length"))
         self.assertNotIn("CreateSlot()", emit)
         self.assertNotIn("CreateCasingSlot()", emit)
         bind = SRC.split("internal void Bind(", 1)[1].split(

@@ -46,6 +46,24 @@ namespace Aaris.MapReview
             }
         }
 
+        // Keep both kinds of enemy label in the play area between the
+        // thumb controls. The compass and minimap keep their full spans.
+        private static Vector2 EnemyLimits(Rect area) =>
+            new Vector2(Mathf.Max(76f, area.width * .5f - 240f),
+                Mathf.Max(68f, area.height * .5f - 148f));
+
+        private static Vector2 ClearActionButtons(Vector2 point, Rect area)
+        {
+            float half = area.width * .5f;
+            // The left healing pad and right utility column reach farther
+            // into the play area than the primary fire buttons.
+            if (point.x < 0f && point.y < 225f - area.height * .5f)
+                point.x = Mathf.Max(point.x, Mathf.Min(-72f, 345f - half));
+            if (point.x > 0f && point.y < 119f && point.y > -105f)
+                point.x = Mathf.Min(point.x, Mathf.Max(68f, half - 438f));
+            return point;
+        }
+
         private void HideEnemyCues()
         {
             if (enemyLayer != null) SetActive(enemyLayer.gameObject, false);
@@ -161,8 +179,7 @@ namespace Aaris.MapReview
             float radians = bearing * Mathf.Deg2Rad;
             Vector2 direction = new Vector2(Mathf.Sin(radians), Mathf.Cos(radians));
             Rect area = safeRoot.rect;
-            Vector2 limit = new Vector2(Mathf.Max(1f, area.width * .5f - 152f),
-                Mathf.Max(1f, area.height * .5f - 148f));
+            Vector2 limit = EnemyLimits(area);
             Vector2 at = direction * limit;
             Vector2 target = default;
             bool projected = false;
@@ -193,7 +210,7 @@ namespace Aaris.MapReview
                 if (hasBounty && (source - bountyPosition).sqrMagnitude < .01f)
                     bountyInEnemyCues = true;
             }
-            at += huntReticle;
+            at = ClearActionButtons(at + huntReticle, area);
             if (index > 0) at = SeparateEnemyCues(at, enemyCues[0].anchoredPosition, huntReticle);
             // Recompute after separation so overlapping labels still point
             // at their own actor. Rear bearings never use mirrored projection.

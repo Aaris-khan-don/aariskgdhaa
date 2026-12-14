@@ -1214,6 +1214,13 @@ namespace Aaris.MapReview
                 // Request cold art before terrain and overlap probes. Other ready
                 // kinds remain eligible and this site returns on the next scan.
                 if (!AarisSupplyGeometry.Prepare(site.kind)) continue;
+                // A reusable case does not require a fresh construction slot.
+                if (medicalVisualPool.Count == 0 &&
+                    !AarisMobileStreamingFrameGate.CanProbePlacement(AarisMobileStreamingFrameGate.Work.GroundSupply))
+                {
+                    medicalSpawnCursor--;
+                    return;
+                }
 #endif
                 if (TrySpawnMedicalCase(site, out bool deferredByBudget))
                     activeMedicalSites.Add(site);

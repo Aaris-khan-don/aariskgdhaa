@@ -2993,26 +2993,35 @@ namespace Aaris.MapReview
             }
             if (unloaded > 0 && paceVehicleTransitions) return;
 #endif
-            PumpAuthoredBodyLoads();
 #if UNITY_ANDROID && !UNITY_EDITOR
             // At sustained low frame rates the cosmetic body can take many
             // seconds to import. A real, verified body and wheel pair is
             // already resident. Adopt it for this type for this match only,
             // before starting any authored request or material conversion.
-            if (paceVehicleTransitions && Time.smoothDeltaTime > .065f)
+            bool deferCosmetics = paceVehicleTransitions && Time.smoothDeltaTime > .065f;
+            if (deferCosmetics)
             {
                 foreach (var plan in plans)
                 {
                     if (plan.visible != null ||
                         (plan.position - playerPosition).sqrMagnitude > LoadRadius * LoadRadius) continue;
                     int i = TypeIndex(plan.type);
-                    if (i < 0 || authoredBodyResolved[i] || authoredBodyRequests[i] != null ||
+                    if (i < 0 || authoredBodyResolved[i] || authoredBodyMaterialPrewarms[i] != null ||
                         safeBodyPrefabs[i] == null || safeWheelPrefabs[i] == null ||
                         prefabs[i] != safeBodyPrefabs[i] || wheelPrefabs[i] != safeWheelPrefabs[i]) continue;
+                    // A prefetch may have started on a faster frame. Never
+                    // orphan live IO or replace a committed model. Drop only
+                    // completed, unbound cosmetic references before the pump.
+                    if ((authoredBodyRequests[i] != null && !authoredBodyRequests[i].isDone) ||
+                        (authoredWheelRequests[i] != null && !authoredWheelRequests[i].isDone)) continue;
+                    authoredBodyRequests[i] = null;
+                    authoredWheelRequests[i] = null;
+                    authoredBodiesAwaitingWheels[i] = null;
                     authoredBodyResolved[i] = true;
                 }
             }
 #endif
+            PumpAuthoredBodyLoads();
             // Compete for a single new preload slot per poll by actual
             // distance, not the randomized order of the match's garage plans.
             int closestType = -1;
@@ -3055,16 +3064,10 @@ namespace Aaris.MapReview
                 }
                 }
             }
+            // No speculative imports on sustained slow frames.
+            if (deferCosmetics) closestType = -1;
 #endif
-            // Under severe pressure don't begin distant cosmetic IO that
-            // could hold the nearby spawn behind an unresolved body.
-#if UNITY_ANDROID && !UNITY_EDITOR
-            bool deferCosmetics = paceVehicleTransitions && Time.smoothDeltaTime > .065f;
-            if (!deferCosmetics)
-#endif
-            {
-                if (closestType >= 0) StartAuthoredBodyPrewarm(closestType);
-            }
+            if (closestType >= 0) StartAuthoredBodyPrewarm(closestType);
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (AarisMobileStreamingFrameGate.IsConstrainedDevice())
             {

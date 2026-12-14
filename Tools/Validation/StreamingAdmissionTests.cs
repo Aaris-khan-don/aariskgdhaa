@@ -163,11 +163,16 @@ internal static class StreamingAdmissionTests
             if (f % 29 == 0) AarisMobileStreamingFrameGate.ProtectInteraction(
                 AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
             int accepted = 0;
+            if (f % 29 == 0)
+                Check(!AarisMobileStreamingFrameGate.CanProbePlacement(AarisMobileStreamingFrameGate.Work.GroundLoot),
+                    "Interaction frame repeated a floor probe");
             for (int k = 0; k < kinds.Length; k++)
             {
                 if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(kinds[k], k >= 1 && k <= 3)) continue;
                 counts[k]++;
                 accepted++;
+                Check(!AarisMobileStreamingFrameGate.CanProbePlacement(AarisMobileStreamingFrameGate.Work.GroundSupply),
+                    "Repeated ground probe after shared admission");
             }
             Check(accepted <= 1 && (f % 29 != 0 || accepted == 0), "Shared slot or input bypass");
         }

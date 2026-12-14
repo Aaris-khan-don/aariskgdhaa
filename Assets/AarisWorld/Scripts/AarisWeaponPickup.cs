@@ -186,9 +186,9 @@ namespace Aaris.MapReview
                 beacon.sharedMaterial = beaconPaint;
                 beacon.positionCount = 2;
                 beacon.SetPosition(0, new Vector3(0f, 0.05f, 0f));
-                beacon.SetPosition(1, new Vector3(0f, 0.57f, 0f));
-                beacon.startWidth = 0.062f;
-                beacon.endWidth = 0.015f;
+                beacon.SetPosition(1, new Vector3(0f, 0.32f, 0f));
+                beacon.startWidth = 0.04f;
+                beacon.endWidth = 0.010f;
                 beacon.startColor = new Color(0.46f, 0.89f, 1f, 0.92f);
                 beacon.endColor = new Color(0.38f, 0.76f, 0.90f, 0f);
                 beacon.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;

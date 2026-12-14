@@ -7,7 +7,7 @@ namespace Aaris.MapReview
     /// <summary>
     /// Shared bot gunfire presentation. Actual spent rounds can emit inside
     /// the encounter band; remote offscreen combat stays math-only.
-    /// Thirty-two prewarmed muzzle/tracer slots and twelve independent ballistic
+    /// Up to thirty-two prewarmed muzzle/tracer slots and twelve independent ballistic
     /// casing slots shared by the match; no per-bot renderer or Update.
     /// </summary>
     [DisallowMultipleComponent]
@@ -41,8 +41,8 @@ namespace Aaris.MapReview
             internal float portReach, sideSpeed, upSpeed, backSpeed;
         }
 
-        private readonly Slot[] slots = new Slot[MaximumSlots];
-        private readonly CasingSlot[] casings = new CasingSlot[MaximumCasingSlots];
+        private Slot[] slots = System.Array.Empty<Slot>();
+        private CasingSlot[] casings = System.Array.Empty<CasingSlot>();
         private Material glowMaterial, brassMaterial, shotgunMaterial;
         private Transform observer;
         private AarisThirdPersonPlayer observerMotor;
@@ -106,6 +106,11 @@ namespace Aaris.MapReview
             if (prewarmed || player == null) return;
             if (prewarmStarted) return;
             prewarmStarted = true;
+            // Allocate once on the main thread. These are visual rings only.
+            // Slow devices reuse the oldest effect sooner at saturation.
+            bool compact = AarisMobileStreamingFrameGate.IsConstrainedDevice();
+            slots = new Slot[compact ? 8 : MaximumSlots];
+            casings = new CasingSlot[compact ? 4 : MaximumCasingSlots];
 #if UNITY_ANDROID && !UNITY_EDITOR
             StartCoroutine(PrewarmAcrossFrames());
 #else
@@ -293,7 +298,7 @@ namespace Aaris.MapReview
             float length = (target - from).magnitude;
             if (length < .18f || !PathNearObserver(from, target, observer.position) ||
                 ShotCompletelyOffscreen(from, target)) return;
-            int index = nextSlot++ % MaximumSlots;
+            int index = nextSlot++ % slots.Length;
             Slot slot = slots[index];
             // Saturation reuses the oldest ring slot. Rendering never waits,
             // expands the pool, or changes the authoritative hit/damage.
@@ -332,7 +337,7 @@ namespace Aaris.MapReview
 
             // The next short muzzle/tracer slot must never erase an earlier
             // falling shell. Casings own a separately bounded ring pool.
-            int casingIndex = nextCasingSlot++ % MaximumCasingSlots;
+            int casingIndex = nextCasingSlot++ % casings.Length;
             CasingSlot casing = casings[casingIndex];
             casing.renderer.sharedMaterial = shotgun ? shotgunMaterial : brassMaterial;
             casing.shooter = shooter;
@@ -368,7 +373,7 @@ namespace Aaris.MapReview
 
         // Weapon-specific bot presentation, while retaining the legacy Emit
         // entry point used by existing PlayMode fixtures. All six combat
-        // classes share the same 32 tracer and twelve casing slots; the
+        // classes share the two prewarmed visual rings; the
         // source of damage still remains the director's authoritative ray.
         internal void EmitForGun(Transform shooter, Vector3 target,
             AarisWeaponSpec gun)
@@ -388,8 +393,8 @@ namespace Aaris.MapReview
                 barrelReach, portReach, delay > 0f);
             if (nextSlot == before) return; // Out of range, paused or invalid.
 
-            Slot flash = slots[(nextSlot - 1) % MaximumSlots];
-            CasingSlot casing = casings[(nextCasingSlot - 1) % MaximumCasingSlots];
+            Slot flash = slots[(nextSlot - 1) % slots.Length];
+            CasingSlot casing = casings[(nextCasingSlot - 1) % casings.Length];
             if (flash == null || casing == null) return;
             float scale = gun.category == "Pistol" ? .63f :
                 gun.category == "SMG" ? .79f :
