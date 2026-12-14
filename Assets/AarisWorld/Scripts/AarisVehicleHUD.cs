@@ -207,6 +207,26 @@ namespace Aaris.MapReview
                 session.TryEnterOrExit();
             });
 
+            if (AarisMobileHudStyle.DetailedHud) BuildSpeedPanel();
+            else
+            {
+                Transform accelerator = arrows[0].transform;
+                var symbol = (RectTransform)accelerator.Find("Symbol");
+                symbol.anchoredPosition = new Vector2(0f, 7f);
+                symbol.sizeDelta = Vector2.one * 47f;
+                speedCaption = AarisMobileHudStyle.Number(accelerator, "Speed",
+                    new Vector2(-10f, -21f), new Vector2(38f, 17f), 13);
+                directionCaption = AarisMobileHudStyle.Number(accelerator, "Direction",
+                    new Vector2(17f, -21f), new Vector2(16f, 17f), 11);
+            }
+            arrowPanel.SetActive(false);
+            driveButton.SetActive(false);
+            AarisHudGlyphs.ApplyCanvasShader(obj.transform);
+            UpdateSafe(true);
+        }
+
+        private void BuildSpeedPanel()
+        {
             // Real physics speed + forward/reverse direction, not a fake
             // animated speedometer. Anchored to the notch-safe viewport.
             // No world-space gauges, physics queries or per-frame materials.
@@ -248,10 +268,6 @@ namespace Aaris.MapReview
             conditionCaption.color = AarisMobileHudStyle.Danger;
             conditionCaption.enabled = false;
             speedPanel.SetActive(false);
-            arrowPanel.SetActive(false);
-            driveButton.SetActive(false);
-            AarisHudGlyphs.ApplyCanvasShader(obj.transform);
-            UpdateSafe(true);
         }
 
         private void AddArrow(int direction, Vector2 anchor, Vector2 offset,

@@ -23,6 +23,7 @@ namespace Aaris.MapReview.Editor
         private static readonly float[] rivalSupplyDeadlines = new float[100];
         private static void GroundFeatures()
         {
+            if (CompactHudRequested) { VerifyCompactMatchHud(); return; }
             if (Time.time - phaseStarted < .35f || !AarisTacticalAwareness.IsVisible ||
                 !director.TryGetBounty(out _, out _)) return;
             AarisTacticalAwareness.ResetForNewMatch();

@@ -13,6 +13,9 @@ namespace Aaris.MapReview.Editor
     {
         private static readonly bool MobileHudRequested =
             Environment.GetEnvironmentVariable("AARIS_MOBILE_HUD_QA") == "1";
+        private static readonly bool CompactHudRequested =
+            Environment.GetEnvironmentVariable("AARIS_COMPACT_HUD_QA") == "1";
+        private static int compactHudStep;
         private static int mobileStep, mobileVehicleStep;
         private static float mobileDeadline, mobileDroppedAt, earliestLayoutCheck;
         private static AarisEquippedGun firstHudGun;
@@ -26,6 +29,75 @@ namespace Aaris.MapReview.Editor
         private static int mobileCarTypeIndex;
         private static Vector3 mobileCarOrigin;
         private static AarisVehicleHUD mobileVehicleHud;
+
+        private static void VerifyCompactMatchHud()
+        {
+            if (compactHudStep == 2) { Finish(true, ""); return; }
+            if (Time.time - phaseStarted < .55f || !AarisTacticalAwareness.IsVisible) return;
+            var mini = (RectTransform)Read(awareness, "radarRoot");
+            var relief = Read(awareness, "minimap");
+            bool terrainReady = (bool)Read(relief, "HasTerrain");
+            if (Time.time - phaseStarted >= (compactHudStep == 0 ? 55f : 4f))
+                throw new InvalidOperationException("COMPACT_HUD_FIXTURE_TIMEOUT step=" + compactHudStep +
+                    " terrain=" + terrainReady + " director=" + Read(director, "started") +
+                    " prewarmed=" + Read(director, "rivalVisualPrewarmComplete") +
+                    " spawned=" + Read(director, "spawnedRivals"));
+            if (!terrainReady) return;
+
+            if (compactHudStep == 0)
+            {
+                var roster = (Array)Read(director, "rivals");
+                int rivalSlot = 0;
+                for (; rivalSlot < roster.Length; rivalSlot++)
+                    if (roster.GetValue(rivalSlot) is Component actor &&
+                        actor != null && actor.gameObject.activeInHierarchy &&
+                        actor.GetComponent<AarisOfflineHealth>() is AarisOfflineHealth rivalHealth &&
+                        !rivalHealth.IsDead) break;
+                if (rivalSlot == roster.Length) return;
+                var style = typeof(AarisWeaponHUD).Assembly.GetType("Aaris.MapReview.AarisMobileHudStyle", true);
+                style.GetField("SafeAreaOverride", Members).SetValue(null,
+                    new Rect(66f, 12f, Screen.width - 97f, Screen.height - 36f));
+                Vector3 source = motor.transform.position + Vector3.right * 20f;
+                Require(AarisTacticalAwareness.PublishSound(AarisTacticalSoundKind.Gunfire, source, rivalSlot + 1),
+                    "COMPACT_HUD_FIXTURE_GUNSHOT_REJECTED");
+                health.ApplyExplosionDamage(40f, motor.gameObject, source);
+                AarisTacticalAwareness.NotifyHit(motor.gameObject, true);
+                phaseStarted = Time.time;
+                compactHudStep++;
+                return;
+            }
+
+            var arrows = (Image[])Read(awareness, "attackerBearings");
+            if (!Array.Exists(arrows, arrow => arrow.gameObject.activeInHierarchy)) return;
+            Check(mini.anchorMin == Vector2.up && mini.gameObject.activeInHierarchy,
+                "The minimap stays in the upper left safe corner");
+            Check((bool)Read(relief, "usesBakedRelief"),
+                "The island map shows its authored relief without sampling terrain during the match");
+            Check(Array.TrueForAll(arrows, arrow => arrow.transform.IsChildOf(mini)),
+                "Recent hostile fire indicates its direction inside the minimap");
+            foreach (string name in new[] { "compassRoot", "enemyLayer", "huntGuide", "eliminationBadge" })
+                Check(!((RectTransform)Read(awareness, name)).gameObject.activeInHierarchy,
+                    "Compact play leaves the centre and the top of the screen clear", name);
+            Check(Array.TrueForAll((RectTransform[])Read(awareness, "feedRows"), row => !row.gameObject.activeInHierarchy) &&
+                Array.TrueForAll((Component[])Read(awareness, "damageArcs"), arc => !arc.gameObject.activeInHierarchy) &&
+                !((Component)Read(awareness, "environmentDamage")).gameObject.activeInHierarchy,
+                "Combat events leave the feed and the damage ring hidden");
+            var healthRing = (Image)Read(tactical, "healthRing");
+            Check(healthRing.gameObject.activeInHierarchy && healthRing.fillAmount < 1f &&
+                healthRing.transform.IsChildOf((RectTransform)Read(tactical, "medkitButton")) && !healthRing.raycastTarget,
+                "Recent damage updates health inside the non-blocking medkit control");
+            Check(Read(director, "statusCanvas") == null, "Compact play has no standalone match banner");
+            VerifyTouchLayout("compact match", false);
+            var map = ((RectTransform)Read(awareness, "mapButton")).GetComponent<Button>();
+            var mapPage = (RectTransform)Read(awareness, "mapPage");
+            Tap(map);
+            Check(MapBlocksInput() && mapPage.gameObject.activeInHierarchy,
+                "The minimap still opens the full map");
+            Tap(mapPage.Find("CLOSE").GetComponent<Button>());
+            Check(!MapBlocksInput(), "Closing the map restores controls");
+            RequestScreenshot("compact-match-hud");
+            compactHudStep++;
+        }
 
         private static bool RunMobileHudActions()
         {

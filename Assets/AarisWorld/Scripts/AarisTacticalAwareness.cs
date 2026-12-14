@@ -183,7 +183,7 @@ namespace Aaris.MapReview
         public static void NotifyHit(GameObject owner, bool headshot)
         {
             if (!headshot || instance == null || owner != instance.gameObject ||
-                !instance.isActiveAndEnabled) return;
+                !instance.isActiveAndEnabled || !AarisMobileHudStyle.DetailedHud) return;
             instance.headshotUntil = Time.time + .65f;
             if (instance.eliminationUntil <= Time.time)
                 SetActive(instance.headshotLabel.gameObject, true);
@@ -199,6 +199,12 @@ namespace Aaris.MapReview
             AarisMobileStreamingFrameGate.MarkActivity(AarisMobileStreamingFrameGate.FrameActivity.Kill);
             bool localKill = killer != null &&
                 (killer == hud.gameObject || killer.transform.IsChildOf(hud.transform));
+            if (localKill)
+            {
+                hud.playerEliminations = Mathf.Min(100, hud.playerEliminations + 1);
+                AarisAudioDirector.PlayerElimination(hud.playerEliminations == 1, hud.transform.position);
+            }
+            if (!AarisMobileHudStyle.DetailedHud) return true;
             int row = hud.feedCursor++ % hud.feedRows.Length;
             hud.feedKillers[row].text = hud.ActorLabel(killer);
             hud.feedVictims[row].text = hud.ActorLabel(victim);
@@ -209,7 +215,6 @@ namespace Aaris.MapReview
             SetActive(hud.feedRows[row].gameObject, true);
             if (localKill)
             {
-                hud.playerEliminations = Mathf.Min(100, hud.playerEliminations + 1);
                 hud.eliminationLabel.text = headshot ? "HEADSHOT" : "ELIMINATED";
                 Color accent = headshot ? new Color(1f, .08f, .065f) : new Color(1f, .86f, .38f);
                 hud.eliminationLabel.color = hud.eliminationIcon.color = accent;
@@ -221,7 +226,6 @@ namespace Aaris.MapReview
                 hud.eliminationBadge.localScale = Vector3.one * .86f;
                 SetActive(hud.headshotLabel.gameObject, false);
                 SetActive(hud.eliminationBadge.gameObject, true);
-                AarisAudioDirector.PlayerElimination(hud.playerEliminations == 1, hud.transform.position);
             }
             return true;
         }
@@ -295,10 +299,11 @@ namespace Aaris.MapReview
             if (canvas == null) return;
             // The small combat canvas animates at display cadence. Confirmed
             // hits no longer wake compass/map/sound scans on every bullet.
-            AnimateEliminationBadge();
+            bool detailed = AarisMobileHudStyle.DetailedHud;
+            if (detailed) AnimateEliminationBadge();
             // Follow the actor at render cadence without waking the vehicle,
             // sound, compass tick or inventory paths between HUD samples.
-            if (Time.unscaledTime < nextHudAt && canvas.enabled && Time.timeScale > 0f)
+            if (detailed && Time.unscaledTime < nextHudAt && canvas.enabled && Time.timeScale > 0f)
             {
                 bool hadBounty = hasBounty;
                 ReadBounty();
@@ -323,11 +328,11 @@ namespace Aaris.MapReview
                 SetBaseVisibility(show);
                 if (!show) { SetPanel(Panel.None); return; }
                 RefreshSafeArea();
-                RefreshCompassLayout();
+                if (detailed) RefreshCompassLayout();
                 float heading = CameraHeading();
                 ReadBounty();
                 float now = Time.time;
-                DrawCompass(heading);
+                if (detailed) DrawCompass(heading);
                 minimap.SetView(transform.position, heading);
                 if (Time.unscaledTime >= nextSoundAt)
                 {
@@ -339,6 +344,13 @@ namespace Aaris.MapReview
                 // Resolve the live overview size before projecting a pin on
                 // the first frame after opening or rotating the map.
                 DrawMaps(heading);
+                if (!detailed)
+                {
+                    PlaceMini(radarBounty, hasBounty, bountyPosition, true);
+                    PlaceMini(radarAirdrop, hasAirdrop, airdropPosition, true);
+                    PlaceOverview(overviewBounty, openPanel == Panel.Map && minimap.HasTerrain && hasBounty, bountyPosition);
+                    return;
+                }
                 DrawEnemyCues(heading);
                 DrawMarkers(heading);
                 for (int i = 0; i < DamageDisplayCount; i++)
@@ -402,15 +414,21 @@ namespace Aaris.MapReview
         {
             Vector3 listener = transform.position;
             visibleSoundCount = sounds.CopyVisible(listener, now, visibleSounds);
-            Vector2 safeSize = safeRoot.rect.size;
+            bool detailed = AarisMobileHudStyle.DetailedHud;
+            Vector2 safeSize = detailed ? safeRoot.rect.size : Vector2.zero;
             for (int i = 0; i < SoundDisplayCount; i++)
             {
                 bool visible = i < visibleSoundCount;
                 if (!visible) SetActive(radarSounds[i].gameObject, false);
-                if (i < EdgeDisplayCount) SetActive(edgeSounds[i].gameObject, visible);
+                if (detailed && i < EdgeDisplayCount) SetActive(edgeSounds[i].gameObject, visible);
                 if (!visible) continue;
                 AarisTacticalSoundEvent sound = visibleSounds[i];
-                float angle = RelativeBearing(listener, sound.Position, heading) * Mathf.Deg2Rad;
+                if (!detailed && sound.Kind == AarisTacticalSoundKind.Gunfire)
+                {
+                    // Compact gunfire cues use the two threat arrows on the map rim.
+                    SetActive(radarSounds[i].gameObject, false);
+                    continue;
+                }
                 Vector3 delta = sound.Position - listener;
                 delta.y = 0f;
                 float distance = delta.magnitude;
@@ -424,7 +442,8 @@ namespace Aaris.MapReview
                 Vector2 dimensions = new Vector2(size, size);
                 if (radar.rectTransform.sizeDelta != dimensions) radar.rectTransform.sizeDelta = dimensions;
                 PlaceMini(radar, true, sound.Position);
-                if (i >= EdgeDisplayCount) continue;
+                if (!detailed || i >= EdgeDisplayCount) continue;
+                float angle = RelativeBearing(listener, sound.Position, heading) * Mathf.Deg2Rad;
                 Image edge = edgeSounds[i];
                 if (edge.sprite != sprite) edge.sprite = sprite;
                 edge.color = color;
@@ -719,8 +738,10 @@ namespace Aaris.MapReview
             }
             BuildEnemyCues();
             BuildMapsAndBag();
+            SetActive(compassRoot.gameObject, AarisMobileHudStyle.DetailedHud);
             AarisHudGlyphs.ApplyCanvasShader(root.transform);
             RefreshSafeArea();
+            if (!AarisMobileHudStyle.DetailedHud) return;
             // Warm every cached confirmation/feed string's glyph repertoire
             // and longest mesh while loading, before Reset hides the pool.
             WarmCombatText(bountyMarkerLabel, "0123456789m");

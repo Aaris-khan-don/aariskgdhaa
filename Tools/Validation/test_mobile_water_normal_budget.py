@@ -32,11 +32,13 @@ class MobileWaterNormalBudgetTests(unittest.TestCase):
             source.index("WaterVaryings WaterVertex("),
         )
 
-    def test_original_wave_displacement_and_pbr_are_preserved(self):
+    def test_crossing_wave_displacement_and_normals_share_parameters(self):
         source = self.source
         for token in (
-            "0.10 * sin(p.x * 0.045 + _Time.y * 0.6)",
-            "0.06 * sin(p.z * 0.063 - _Time.y * 0.45)",
+            "0.10 * sin(dot(p.xz, WaveAlong) + _Time.y * 0.6)",
+            "0.06 * sin(dot(p.xz, WaveAcross) - _Time.y * 0.45)",
+            "0.10 * WaveAlong * cos(dot(p.xz, WaveAlong) + _Time.y * 0.6)",
+            "0.06 * WaveAcross * cos(dot(p.xz, WaveAcross) - _Time.y * 0.45)",
             "UniversalFragmentPBR(lighting, water)",
             "MixFog(result.rgb, input.fogFactor)",
             'Name "DepthOnly"',

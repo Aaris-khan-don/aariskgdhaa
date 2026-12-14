@@ -357,7 +357,8 @@ namespace Aaris.MapReview.Editor
 
         private static bool IsMapHudCapture(string path) =>
             Path.GetFileName(path).StartsWith("map-hud-", StringComparison.Ordinal) ||
-            Path.GetFileName(path).StartsWith("mobile-hud-", StringComparison.Ordinal);
+            Path.GetFileName(path).StartsWith("mobile-hud-", StringComparison.Ordinal) ||
+            Path.GetFileName(path) == "compact-match-hud.png";
 
         private static void VerifyMapHudPixels(string path)
         {

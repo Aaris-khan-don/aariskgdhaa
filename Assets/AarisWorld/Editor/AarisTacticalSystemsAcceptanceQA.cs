@@ -550,9 +550,14 @@ namespace Aaris.MapReview.Editor
                 var telemetry = (Text)Read(dropHud, "altitude");
                 var flightStatus = (Text)Read(dropHud, "flightStatus");
                 var background = telemetry.transform.parent.GetComponent<Image>();
-                Check(flightStatus.text == "ON BOARD" && !flightStatus.raycastTarget &&
-                    telemetry.text.StartsWith("ALT", StringComparison.Ordinal) &&
-                    telemetry.text.Contains("\nSPD") && !telemetry.text.Contains("--") &&
+                var compactAltitude = (Text)Read(dropHud, "actionAltitude");
+                bool readable = CompactHudRequested
+                    ? compactAltitude != null && compactAltitude.text.EndsWith(" m", StringComparison.Ordinal) &&
+                        !telemetry.gameObject.activeInHierarchy
+                    : flightStatus.text == "ON BOARD" && !flightStatus.raycastTarget &&
+                        telemetry.text.StartsWith("ALT", StringComparison.Ordinal) &&
+                        telemetry.text.Contains("\nSPD") && !telemetry.text.Contains("--");
+                Check(readable &&
                     background != null && !background.raycastTarget && !flightStick.gameObject.activeInHierarchy,
                     "Boarding displays readable telemetry without an inactive movement control");
             }

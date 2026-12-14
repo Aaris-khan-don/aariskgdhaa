@@ -22,18 +22,21 @@ Shader "Aaris/URP Coastal Water"
             half fogFactor : TEXCOORD1;
             half3 normalWS : TEXCOORD2;
         };
+        static const float2 WaveAlong = float2(0.039, 0.023);
+        static const float2 WaveAcross = float2(-0.034, 0.053);
         // Shared displacement keeps the depth and color passes in exactly the same place.
         float3 WaterPositionWS(float3 positionOS)
         {
             float3 p = TransformObjectToWorld(positionOS);
-            p.y += 0.10 * sin(p.x * 0.045 + _Time.y * 0.6)
-                 + 0.06 * sin(p.z * 0.063 - _Time.y * 0.45);
+            p.y += 0.10 * sin(dot(p.xz, WaveAlong) + _Time.y * 0.6)
+                 + 0.06 * sin(dot(p.xz, WaveAcross) - _Time.y * 0.45);
             return p;
         }
         half3 WaterNormalWS(float3 p)
         {
-            return normalize(float3(-0.0045 * cos(p.x * 0.045 + _Time.y * 0.6), 1,
-                -0.00378 * cos(p.z * 0.063 - _Time.y * 0.45)));
+            float2 slope = 0.10 * WaveAlong * cos(dot(p.xz, WaveAlong) + _Time.y * 0.6)
+                         + 0.06 * WaveAcross * cos(dot(p.xz, WaveAcross) - _Time.y * 0.45);
+            return normalize(float3(-slope.x, 1, -slope.y));
         }
         WaterVaryings WaterVertex(WaterAttributes input)
         {
@@ -87,7 +90,10 @@ Shader "Aaris/URP Coastal Water"
                 SurfaceData water = (SurfaceData)0;
                 water.albedo = _BaseColor.rgb;
                 water.specular = half3(0.02, 0.02, 0.02);
-                water.smoothness = saturate(_Smoothness);
+                // Break up mirror-like bands where the waves cross. The
+                // interpolated normal already carries both ripple slopes.
+                half roughRipples = saturate(110.0h * (abs(input.normalWS.x) + abs(input.normalWS.z)));
+                water.smoothness = saturate(_Smoothness - .10h * roughRipples);
                 water.normalTS = half3(0, 0, 1);
                 water.occlusion = 1;
                 water.alpha = 1;

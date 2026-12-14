@@ -1157,7 +1157,7 @@ namespace Aaris.MapReview
         private RectTransform safe;
         private Button action;
         private RectTransform actionHitRect, stickHitRect;
-        private Text actionLabel, altitude, flightStatus;
+        private Text actionLabel, altitude, flightStatus, actionAltitude;
         private Rect previousSafeArea;
         private Vector2Int previousScreen;
         private float nextTelemetry;
@@ -1252,6 +1252,15 @@ namespace Aaris.MapReview
             Stretch(altitude.rectTransform);
             altitude.rectTransform.offsetMin = new Vector2(16f, 6f);
             altitude.rectTransform.offsetMax = new Vector2(-8f, -29f);
+            if (!AarisMobileHudStyle.DetailedHud)
+            {
+                altitudeRoot.SetActive(false);
+                direction.rectTransform.sizeDelta = Vector2.one * 22f;
+                direction.rectTransform.anchoredPosition = new Vector2(0f, -9f);
+                actionAltitude = AarisMobileHudStyle.Number(buttonRoot.transform, "Altitude",
+                    new Vector2(0f, -30f), new Vector2(64f, 15f), 11);
+                actionAltitude.color = amber;
+            }
 
             var baseStick = new GameObject("Skydiving Stick", typeof(RectTransform),
                 typeof(Image), typeof(AarisOfflineDropStick));
@@ -1313,6 +1322,12 @@ namespace Aaris.MapReview
             lastAltitudeMetres = altitudeMetres;
             lastSpeedKmh = speedKmh;
             lastTelemetryPhase = phase;
+            if (actionAltitude != null)
+            {
+                if (action.gameObject.activeSelf)
+                    actionAltitude.text = altitudeMetres + " m";
+                return;
+            }
             string phaseLabel = phase switch
             {
                 AarisOfflineDrop.DropPhase.InPlane => "ON BOARD",
