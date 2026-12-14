@@ -158,7 +158,7 @@ if [[ "$coexist" == true ]]; then
 fi
 
 verify_installed() {
-  local phase="$1" installed
+  local phase="$1" expected_hash="${2:-$apk_sha256}" installed
   "$adb" -s "$device" shell pm path "$package" | tr -d '\r' >"$work/$phase-path.txt"
   installed="$(python3 - "$work/$phase-path.txt" <<'PY'
 import pathlib, re, sys
@@ -169,7 +169,7 @@ print(paths[0].removeprefix("package:"))
 PY
 )"
   timeout 180 "$adb" -s "$device" pull "$installed" "$work/installed.apk" >"$work/$phase-pull.log" 2>&1
-  [[ "$(sha256sum "$work/installed.apk" | cut -d' ' -f1)" == "$apk_sha256" ]] || fail INSTALLED_BYTES_MISMATCH 16
+  [[ "$(sha256sum "$work/installed.apk" | cut -d' ' -f1)" == "$expected_hash" ]] || fail INSTALLED_BYTES_MISMATCH 16
   rm -- "$work/installed.apk"
   "$adb" -s "$device" shell dumpsys package "$package" >"$work/$phase-package.txt"
   grep -q 'primaryCpuAbi=arm64-v8a' "$work/$phase-package.txt" || fail INSTALLED_ABI_MISMATCH 16
@@ -214,9 +214,30 @@ if [[ "$coexist" == true ]]; then
   done
   echo AARIS_APK_INSTALL_SMOKE_LEGACY_COEXISTENCE_PASSED
 fi
+# Reinstalling one file cannot exercise an upgrade. Only test the previous
+# public release against the same test app and a strictly newer version.
+# This emulator was created by this job and had no such app before the test.
+previous_hash=
+previous_code=20261116
+if [[ "$coexist" == true &&
+      "$certificate" == 1e61e3a9b68e3dd458c17e488ecea104986daf9cca5692140c9b4276f0c42c9b ]]; then
+  [[ "$(cat "$work/version-code.txt")" -gt "$previous_code" ]] || fail VERSION_NOT_NEWER 20
+  previous_hash=230f3c2bd745fd9abc1eb7fbdf44354114b80d03ea0c86b3363eda733c702c93
+  fetch_legacy "$work/previous.apk" "$previous_hash" \
+    https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-49229971675-1/AarisGame.apk
+  timeout 60 "$adb" -s "$device" uninstall "$package" >"$work/remove-fixture.log" 2>&1 || fail EMULATOR_RESET_FAILED 20
+  timeout 300 "$adb" -s "$device" install --no-streaming "$work/previous.apk" \
+    >"$work/previous-install.log" 2>&1 || fail PREVIOUS_INSTALL_FAILED 20
+  verify_installed previous "$previous_hash"
+  # Exercise a streamed update too, in addition to the two file installs.
+  timeout 300 "$adb" -s "$device" install --streaming -r "$apk" \
+    >"$work/upgrade-install.log" 2>&1 || fail UPGRADE_FAILED 20
+  verify_installed upgrade
+  echo AARIS_APK_INSTALL_SMOKE_PREVIOUS_RELEASE_UPGRADE_PASSED
+fi
 echo AARIS_APK_INSTALL_SMOKE_INSTALLED_BYTES_VERIFIED
 [[ "$(sha256sum -- "$apk" | cut -d' ' -f1)" == "$apk_sha256" ]] || fail CANDIDATE_CHANGED 17
-python3 - "$work" "$package" "$certificate" "$apk_sha256" "$apk_bytes" "$coexist" <<'PY'
+python3 - "$work" "$package" "$certificate" "$apk_sha256" "$apk_bytes" "$coexist" "$previous_hash" "$previous_code" <<'PY'
 import json, pathlib, sys
 work = pathlib.Path(sys.argv[1])
 report = {"schema": 1, "status": "passed", "api": 33, "primary_abi": "arm64-v8a",
@@ -227,6 +248,9 @@ report = {"schema": 1, "status": "passed", "api": 33, "primary_abi": "arm64-v8a"
           "legacy_coexistence": ["com.aaris.game", "com.aaris.game.installfix"] if sys.argv[6] == "true" else [],
           "installed_bytes_match": True, "unity_launcher_resolved": True,
           "game_runtime_tested": False, "physical_device_tested": False}
+if sys.argv[7]:
+    report.update(upgrade_from_version_code=int(sys.argv[8]), upgrade_from_sha256=sys.argv[7],
+                  previous_release_upgrade=True)
 (work / "report.json").write_text(json.dumps(report, indent=2) + "\n")
 print("AARIS_APK_INSTALL_SMOKE_REPORT " + json.dumps(report, sort_keys=True))
 PY
