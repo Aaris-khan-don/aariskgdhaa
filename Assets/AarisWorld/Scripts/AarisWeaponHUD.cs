@@ -21,6 +21,7 @@ namespace Aaris.MapReview
         private int shownCandidateIndex;
         private bool shownCrate, shownSwap;
         private Button aimButton, reloadButton, dropButton, fistButton, pickupButton;
+        private Text pickupAction;
         private Image aimBacking, reloadProgress, pickupGlyph, lootPreview;
         private RectTransform hitMarker;
         private float hitMarkerUntil, criticalHitMarkerUntil;
@@ -114,9 +115,11 @@ namespace Aaris.MapReview
                 new Vector2(-156f, 99f), new Vector2(108f, 61f), true, AarisMobileHudStyle.Mint);
             pickupGlyph = AarisMobileHudStyle.Symbol(pickup.transform,
                 AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Pick),
-                new Vector2(-26f, 0f), new Vector2(40f, 40f), Color.white);
+                new Vector2(-26f, 8f), new Vector2(32f, 32f), Color.white);
             lootPreview = AarisMobileHudStyle.Symbol(pickup.transform,
-                AarisMobileHudStyle.Weapon(null), new Vector2(25f, 0f), new Vector2(53f, 53f), Color.white);
+                AarisMobileHudStyle.Weapon(null), new Vector2(24f, 8f), new Vector2(40f, 40f), Color.white);
+            pickupAction = AarisMobileHudStyle.Number(pickup.transform, "Action",
+                new Vector2(0f, -17f), new Vector2(102f, 20f), 14);
             pickupButton = AarisMobileHudStyle.BindButton(pickup, TakeShownPickup);
             hitRects.Add(pickup.rectTransform);
             pickup.gameObject.SetActive(false);
@@ -277,6 +280,9 @@ namespace Aaris.MapReview
                 Sprite preview = shownCrate ? AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Crate) :
                     shownSupply.HasValue ? AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Supply(shownSupply.Value)) :
                         AarisMobileHudStyle.Weapon(shownWeapon.Spec);
+                string action = shownSwap ? "SWAP" : shownCrate ? "OPEN" :
+                    shownSupply == AarisSupplyKind.Medkit ? "MEDKIT" : "PICK UP";
+                if (pickupAction.text != action) pickupAction.text = action;
                 if (pickupGlyph.sprite != symbol) pickupGlyph.sprite = symbol;
                 if (lootPreview.sprite != preview) lootPreview.sprite = preview;
                 Color tint = shownSwap ? AarisMobileHudStyle.Warm : AarisMobileHudStyle.Mint;

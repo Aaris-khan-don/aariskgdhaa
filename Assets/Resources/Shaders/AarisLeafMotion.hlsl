@@ -26,14 +26,11 @@ CBUFFER_START(UnityPerMaterial)
     float4 _LeafCarry[AARIS_LEAF_CAPACITY];
 CBUFFER_END
 
-UNITY_INSTANCING_BUFFER_START(AarisLeafInstances)
-    UNITY_DEFINE_INSTANCED_PROP(float, _LeafSlot)
-UNITY_INSTANCING_BUFFER_END(AarisLeafInstances)
-
 struct AarisLeafAttributes
 {
     float3 positionOS : POSITION;
     float2 uv : TEXCOORD0;
+    float slot : TEXCOORD1;
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -130,7 +127,7 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
     AarisLeafVaryings output = (AarisLeafVaryings)0;
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
-    int slot = clamp((int)(UNITY_ACCESS_INSTANCED_PROP(AarisLeafInstances, _LeafSlot) + 0.5),
+    int slot = clamp((int)(input.slot + 0.5),
         0, AARIS_LEAF_CAPACITY - 1);
     float4 origin = _LeafOrigin[slot];
     float4 contact = _LeafContact[slot];
@@ -148,12 +145,8 @@ AarisLeafVaryings AarisLeafVert(AarisLeafAttributes input)
     float4 ground = _LeafNormal[slot];
     float4 motion = _LeafMotion[slot];
     float t = min(age, terminal.w);
-    #if defined(UNITY_INSTANCING_ENABLED)
-        float3 center = TransformObjectToWorld(float3(0.0, 0.0, 0.0));
-    #else
-        float3 center = age >= terminal.w ? contact.xyz :
-            AarisLeafPosition(origin.xyz, initial.xyz, terminal.xyz, initial.w, motion, _LeafHeading[slot].xyz, t) + carry.xyz;
-    #endif
+    float3 center = age >= terminal.w ? contact.xyz :
+        AarisLeafPosition(origin.xyz, initial.xyz, terminal.xyz, initial.w, motion, _LeafHeading[slot].xyz, t) + carry.xyz;
     float4 launch = _LeafLaunch[slot];
     float flattenedAt = max(terminal.w, origin.w + 0.23);
     float settle = saturate(launch.w) * smoothstep(origin.w, flattenedAt, age);

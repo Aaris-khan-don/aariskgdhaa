@@ -13,7 +13,8 @@ namespace Aaris.MapReview
         internal enum Work
         {
             General, SceneLoad, SceneUnload, VisualIn, VisualOut,
-            ShaderDraw, RivalRig, RivalProxy, RivalReceiver, Index, Count
+            ShaderDraw, RivalRig, RivalProxy, RivalReceiver, Index,
+            RoadVehicle, GroundLoot, GroundSupply, LeafPool, Count
         }
 
         [System.Flags]
@@ -37,7 +38,8 @@ namespace Aaris.MapReview
         private static int lastCpuTimingFrame, lastGpuTimingFrame;
         private static ulong lastFrameStartTimestamp;
         private static readonly float[] initialCostMs =
-            { 1.0f, 1.35f, 1.35f, 0.55f, 0.50f, 1.20f, 1.8f, 0.55f, 0.65f, 0.50f };
+            { 1.0f, 1.35f, 1.35f, 0.55f, 0.50f, 1.20f, 1.8f, 0.55f, 0.65f, 0.50f,
+              1.8f, 1.2f, 0.65f, 0.50f };
         private static readonly float[] typicalCostMs = new float[(int)Work.Count];
         private static readonly float[] tailCostMs = new float[(int)Work.Count];
         // Historical CPU/GPU pressure may remain above the target for an
@@ -1176,13 +1178,16 @@ namespace Aaris.MapReview
         // Native terrain, tree collision, essential loot and first-use sound
         // cues are never delayed. Optional 3D models, clips and Foley variants
         // share the same admission budget on constrained Android hardware.
-        internal static ResourceRequest TryStartOptionalLoadAsync<T>(string path)
+        // A near-player request owns its wait independently of speculative
+        // imports. Both routes use the same native fences and one global slot.
+        internal static ResourceRequest TryStartOptionalLoadAsync<T>(string path,
+            Work work = Work.General, bool due = false)
             where T : UnityEngine.Object
         {
             if (string.IsNullOrEmpty(path)) return null;
 #if UNITY_ANDROID && !UNITY_EDITOR
             bool constrained = IsConstrainedDevice();
-            if (constrained) NoteMeasuredBudgetRequest(Work.General, false);
+            if (constrained) NoteMeasuredBudgetRequest(work, due);
             if (IsAssetCleanupPending())
             {
                 CleanupDeferredAttempts++;
@@ -1197,7 +1202,7 @@ namespace Aaris.MapReview
             {
                 // Model imports and optional hierarchy/material integration
                 // share in-flight, completion-frame and pressure admission.
-                if (!TryClaimOptionalModelBuild()) return null;
+                if (!TryClaimMeasuredWork(work, due)) return null;
             }
 #endif
             ResourceRequest request = Resources.LoadAsync<T>(path);

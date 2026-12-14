@@ -21,7 +21,7 @@ class OptionalAssetAdmission(unittest.TestCase):
         self.assertIn("bool constrained = IsConstrainedDevice();", GATE)
         self.assertIn("if (IsOptionalImportBusy()) return false;", GATE)
         self.assertIn("if (!optionalLoadInFlight.isDone)", GATE)
-        self.assertIn("if (!TryClaimOptionalModelBuild()) return null;", GATE)
+        self.assertIn("if (!TryClaimMeasuredWork(work, due)) return null;", GATE)
         self.assertIn("optionalLoadInFlight = request;", GATE)
         self.assertIn("optionalLoadInFlight = null;", GATE)
 
@@ -35,7 +35,7 @@ class OptionalAssetAdmission(unittest.TestCase):
 
     def test_vehicle_startup_and_proximity_imports_share_admission(self):
         self.assertIn(
-            "while ((request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path)) == null)",
+            "while ((request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path, AarisMobileStreamingFrameGate.Work.RoadVehicle, due: true)) == null)",
             CARS)
         self.assertIn("TryStartOptionalLoadAsync<GameObject>(\n                item.authoredModelResource)", CARS)
         self.assertIn("if (request == null) return false;", CARS)
@@ -76,7 +76,7 @@ class OptionalAssetAdmission(unittest.TestCase):
         boot = CARS.split("private IEnumerator SetupAfterBudgetAndroidPrewarm(", 1)[1].split(
             "private bool Setup()", 1)[0]
         self.assertLess(
-            boot.index("while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())"),
+            boot.index("while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RoadVehicle, due: true))"),
             boot.index("if (!Setup(preloadedPoints, text))"))
         self.assertIn("yield return null;", boot)
         self.assertIn("AttachSessionAndHud(motor, this);", boot)

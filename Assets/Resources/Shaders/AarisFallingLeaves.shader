@@ -5,7 +5,6 @@ Shader "Aaris/Nature/FallingLeaves"
         _BaseMap ("Authored leaf atlas", 2D) = "white" {}
         _Color ("Leaf tint", Color) = (1,1,1,1)
         _Cutoff ("Alpha cutoff", Range(0.1,0.9)) = 0.20
-        [HideInInspector] _LeafSlot ("Leaf slot", Float) = 0
     }
     SubShader
     {

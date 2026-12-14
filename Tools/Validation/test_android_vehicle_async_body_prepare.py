@@ -76,7 +76,7 @@ class AndroidVehicleAsyncBodyPrepareTests(unittest.TestCase):
         poll = update.split("while (built < spawnBudgetPerPoll", 1)[1]
         order = ["preparedBodyOperation != null", "now - preparedBodyStartedAt >= 1.2f",
                  "retryBodyPreparationAt = now + 2f;", "ReleasePreparedBodyPreparation(true);",
-                 "return;", "if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())",
+                 "return;", "if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RoadVehicle, due: true))",
                  "record.nextProbe = now + .15f;", "break;", "spawnProbes++;",
                  "TryResolvePlanned(record,", "if (!Build(record, pos))", "built++;",
                  "if (paceVehicleTransitions) break;"]

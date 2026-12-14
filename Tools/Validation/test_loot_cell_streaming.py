@@ -63,7 +63,11 @@ class LootGridRegression(unittest.TestCase):
         self.assertIn("controlsSuspended && phase == DropPhase.InPlane", drop)
         self.assertIn("(IsRidingAircraft || sampledGroundClearance > 70f) && !HasLanded", drop)
         self.assertIn("sampledGroundClearance = reliableHeight ? height : float.PositiveInfinity;", drop)
-        self.assertIn("drop != null && drop.IsRidingAircraft", colliders)
+        self.assertIn("drop != null && (drop.IsRidingAircraft ||", colliders)
+        self.assertIn("drop.ShouldDeferDistrictDetail", colliders)
+        self.assertIn("!HasLandingAuthority && drop.IsUnderCanopy", update)
+        self.assertIn("(!approach && !inventory.ShowWeaponControls)", update)
+        self.assertIn("bool mayPickup = HasLandingAuthority && Time.timeScale > 0f", SOURCE)
         self.assertNotIn("ShouldDeferGroundLoot", colliders)
 
     def test_far_resolved_floor_is_rejected_before_prefab_instantiation(self):

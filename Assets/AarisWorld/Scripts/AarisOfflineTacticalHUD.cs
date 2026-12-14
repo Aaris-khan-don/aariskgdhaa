@@ -23,7 +23,7 @@ namespace Aaris.MapReview
         private const int MaxMedicalVisuals = 8;
         private const float MedicalActivationMetres = 42f;
         private const float MedicalScanMovementMetres = 8f;
-        private const float SupplyCueRange = 6.5f;
+        private const float SupplyCueRange = 11f;
         private const float SupplyCueInterval = 0.24f;
         // Release only inactive cached medical/helmet models on Android
         // memory pressure. Keep the original active pickups untouched.
@@ -41,6 +41,8 @@ namespace Aaris.MapReview
             public AarisSupplyKind kind;
             public int compoundCandidate = -1;
             public bool premiumArmor;
+            public bool rooftop;
+            public AarisArchitecturalTraversal roof;
             public bool ownerDropped;
             public int level = 1;
             public float recoveredDurability;
@@ -57,6 +59,8 @@ namespace Aaris.MapReview
         public int RuntimeMedicalCompoundCount => runtimeMedicalSlotsUsed / 2;
         private readonly List<MedicalSite> activeMedicalSites = new List<MedicalSite>(MaxMedicalVisuals);
         private bool medicalSitesLoaded, medicalCandidatesCached;
+        private int indexedRoofs;
+        private const int RoofCapacity = 32;
         private int medicalSpawnCursor = -1, medicalCandidateCount;
         private AarisChunkSpatialIndex medicalSiteIndex;
         private Vector2 medicalScanOrigin;
@@ -296,6 +300,13 @@ namespace Aaris.MapReview
             }
             if (!onFoot || !AcceptsTacticalInput)
             {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                // Resolve the shared finish and medical mesh on final approach.
+                // A warm cache costs no physics queries or UI work in the air.
+                if (Time.timeScale > 0f && drop != null && drop.isActiveAndEnabled &&
+                    drop.IsUnderCanopy && !drop.ShouldDeferGroundLoot)
+                    AarisSupplyGeometry.Prepare(AarisSupplyKind.Medkit);
+#endif
                 StopHealing();
                 SetSupplyCue(null);
                 // Canvas.enabled=false does not invoke the touch button's OnDisable.
@@ -990,13 +1001,13 @@ namespace Aaris.MapReview
             // Check the second candidate only when the closer one is blocked.
             // Both checks reuse the same buffer and the HUD draws one marker.
             if (nearest != null && CanCollectMedical(nearest, recheckOverflow: false))
-                SetSupplyCue(nearest.visual.transform);
+                SetSupplyCue(nearest.visual.transform, nearest.kind);
             else
                 SetSupplyCue(alternate != null && CanCollectMedical(alternate, recheckOverflow: false)
-                    ? alternate.visual.transform : null);
+                    ? alternate.visual.transform : null, alternate?.kind ?? default);
         }
 
-        private void SetSupplyCue(Transform target)
+        private void SetSupplyCue(Transform target, AarisSupplyKind kind = default)
         {
             if (target == null)
             {
@@ -1015,10 +1026,8 @@ namespace Aaris.MapReview
                 supplyCue.useWorldSpace = true;
                 supplyCue.alignment = LineAlignment.View;
                 supplyCue.positionCount = 2;
-                supplyCue.startWidth = .033f;
-                supplyCue.endWidth = .009f;
-                supplyCue.startColor = new Color(.93f, .83f, .64f, .77f);
-                supplyCue.endColor = new Color(.93f, .83f, .64f, 0f);
+                supplyCue.startWidth = .06f;
+                supplyCue.endWidth = .016f;
                 supplyCue.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 supplyCue.receiveShadows = false;
             }
@@ -1026,7 +1035,12 @@ namespace Aaris.MapReview
             {
                 Vector3 origin = target.position;
                 supplyCue.SetPosition(0, origin + Vector3.up * .27f);
-                supplyCue.SetPosition(1, origin + Vector3.up * .62f);
+                supplyCue.SetPosition(1, origin + Vector3.up * .88f);
+                Color tint = kind == AarisSupplyKind.Medkit
+                    ? new Color(.31f, 1f, .72f, .97f) : new Color(1f, .78f, .32f, .94f);
+                supplyCue.startColor = tint;
+                tint.a = 0f;
+                supplyCue.endColor = tint;
                 supplyCueTarget = target;
             }
             supplyCue.enabled = true;
@@ -1044,6 +1058,41 @@ namespace Aaris.MapReview
             medicalCandidatesCached = true;
         }
 
+        private void AppendRoofSupplies()
+        {
+            if (medicalNearbyColliders == null || medicalSiteIndex == null) return;
+            int count = Mathf.Min(RoofCapacity, medicalNearbyColliders.RoofLandingCount);
+            if (indexedRoofs >= count) return;
+            while (indexedRoofs < count)
+            {
+                var house = medicalNearbyColliders.RoofLandingAt(indexedRoofs++);
+                if (house == null || !house.TryRoofLanding(out Vector3 p)) continue;
+                medicalSiteIndex.Add(medicalSites.Count, p.x, p.z, 0f, 0f);
+                medicalSites.Add(new MedicalSite { position = p, rooftop = true,
+                    roof = house, kind = AarisSupplyKind.Medkit });
+            }
+            medicalCandidatesCached = false;
+            medicalSpawnCursor = -1;
+            nextMedicalScan = 0f;
+        }
+
+        internal static bool TryRoofFloor(AarisArchitecturalTraversal house, Vector3 landing,
+            out Vector3 point, out Vector3 normal)
+        {
+            point = default;
+            normal = Vector3.up;
+            if (house == null || !house.isActiveAndEnabled ||
+                !Physics.Raycast(landing + Vector3.up * .55f, Vector3.down,
+                    out var hit, .9f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
+                hit.transform != house.transform || hit.normal.y < .96f ||
+                Mathf.Abs(hit.point.y - landing.y) > .25f) return false;
+            if (Physics.Raycast(hit.point + Vector3.up * .1f, Vector3.up, 2f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) return false;
+            point = hit.point;
+            normal = hit.normal;
+            return true;
+        }
+
         private void StreamMedicalSites()
         {
             if (!medicalSitesLoaded)
@@ -1058,7 +1107,7 @@ namespace Aaris.MapReview
                 medicalSitesLoaded = true;
                 LoadMedicalSites();
                 if (medicalSites.Count == 0 && ownerDrops.Count == 0) return;
-                int reservedCount = medicalSites.Count + RuntimeMedicalCapacity - runtimeMedicalSlotsUsed;
+                int reservedCount = medicalSites.Count + RuntimeMedicalCapacity - runtimeMedicalSlotsUsed + RoofCapacity;
                 if (medicalSites.Capacity < reservedCount) medicalSites.Capacity = reservedCount;
                 medicalSiteIndex = new AarisChunkSpatialIndex(reservedCount, 64d);
                 for (int i = 0; i < medicalSites.Count; i++)
@@ -1067,6 +1116,7 @@ namespace Aaris.MapReview
                     medicalSiteIndex.Add(i, position.x, position.z, 0f, 0f);
                 }
             }
+            AppendRoofSupplies();
             float now = Time.unscaledTime;
             if (medicalSiteIndex == null && ownerDrops.Count == 0) return;
             bool refresh = medicalSpawnCursor < 0 && now >= nextMedicalScan;
@@ -1307,7 +1357,14 @@ namespace Aaris.MapReview
             float ground = site.ownerDropped ? p.y : float.NegativeInfinity;
             bool supported = site.ownerDropped;
             Vector3 normal = site.ownerDropped ? site.dropRotation * Vector3.up : Vector3.up;
-            if (compoundSupply)
+            if (site.rooftop)
+            {
+                if (!TryRoofFloor(site.roof, p, out Vector3 roofPoint, out normal)) return false;
+                p = roofPoint;
+                ground = p.y;
+                supported = true;
+            }
+            else if (compoundSupply)
             {
                 if (compoundLootWorld == null || !compoundLootWorld.TryResolveCompoundSupply(
                     site.compoundCandidate, site.compoundOffset, out Vector3 floor, out normal)) return false;
@@ -1315,7 +1372,7 @@ namespace Aaris.MapReview
                 ground = floor.y;
                 supported = true;
             }
-            for (int i = 0; !compoundSupply && !site.ownerDropped && i < medicalTerrains.Length; i++)
+            for (int i = 0; !supported && i < medicalTerrains.Length; i++)
             {
                 Terrain tile = medicalTerrains[i];
                 if (tile == null || tile.terrainData == null) continue;
@@ -1335,7 +1392,7 @@ namespace Aaris.MapReview
             Vector3 spot = new Vector3(p.x, ground, p.z) + normal * .008f;
             Quaternion rotation = Quaternion.FromToRotation(Vector3.up, normal);
             // Reject loot hidden under sealed houses, including high ceilings.
-            if (!compoundSupply && !site.ownerDropped && Physics.Raycast(spot + Vector3.up * 0.65f, Vector3.up,
+            if (!site.rooftop && !compoundSupply && !site.ownerDropped && Physics.Raycast(spot + Vector3.up * 0.65f, Vector3.up,
                 out RaycastHit overhead, 7f, Physics.DefaultRaycastLayers,
                 QueryTriggerInteraction.Ignore) &&
                 !(overhead.collider is TerrainCollider) && overhead.normal.y < -0.65f)
@@ -1398,7 +1455,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Reused roots bypass admission. Defer a fresh hierarchy at this
             // same candidate when the shared optional-visual slot is busy.
-            if (!immediateDrop && !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+            if (!immediateDrop && !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.GroundSupply, due: true))
             {
                 deferredByBudget = true;
                 return false;

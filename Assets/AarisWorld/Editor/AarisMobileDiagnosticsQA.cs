@@ -173,6 +173,12 @@ namespace Aaris.MapReview.Editor
                 Require(tile.treeDistance == 280f && tile.detailObjectDistance == 12f &&
                     pipeline.shadowDistance == 0f && Mathf.Approximately(pipeline.renderScale, .8f),
                     "Aerial preview did not bound the terrain and shadows");
+                Require(tile.basemapDistance == 72f && tile.heightmapPixelError == 12f,
+                    "Overflight terrain was not simplified");
+                Call(flight, "SetPressure", false);
+                Require(tile.basemapDistance == 150f && tile.heightmapPixelError == 7f,
+                    "Approach did not restore the ground terrain profile");
+                Call(flight, "SetPressure", true);
                 Call(flight, "Restore");
                 Require(tile.treeDistance == 850f && tile.detailObjectDistance == 145f &&
                     tile.basemapDistance == 500f && tile.heightmapPixelError == 3f &&
@@ -187,7 +193,11 @@ namespace Aaris.MapReview.Editor
                     "Restoring clarity must not also restore shadows");
                 Call(ground, "SetResolutionPressure", true);
                 pipeline.renderScale = .72f;
+                tile.basemapDistance = 110f;
+                tile.heightmapPixelError = 9f;
                 Call(ground, "Restore");
+                Require(tile.basemapDistance == 110f && tile.heightmapPixelError == 9f,
+                    "Budget teardown overwrote external terrain changes");
                 Require(Mathf.Approximately(pipeline.renderScale, .72f) && pipeline.shadowDistance == 120f,
                     "Budget teardown overwrote an external change");
                 Debug.Log("AARIS_WORLD_BUDGET_RESTORE_PASS");

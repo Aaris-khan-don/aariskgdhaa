@@ -144,6 +144,45 @@ internal static class StreamingAdmissionTests
 #if UNITY_ANDROID && !UNITY_EDITOR
     private static void ReadGesture() { /* READ_GESTURE */ }
 
+    private static void GroundStreamProgress()
+    {
+        // With a 100 ms frame history, no step fits discretionary headroom.
+        // General scenery must not consume the wait of a nearby game object.
+        Configure();
+        var kinds = new[] { AarisMobileStreamingFrameGate.Work.General,
+            AarisMobileStreamingFrameGate.Work.GroundLoot,
+            AarisMobileStreamingFrameGate.Work.GroundSupply,
+            AarisMobileStreamingFrameGate.Work.RoadVehicle,
+            AarisMobileStreamingFrameGate.Work.LeafPool };
+        var counts = new int[kinds.Length];
+        for (int f = 1; f <= 300; f++)
+        {
+            Frame(f, .1f);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            AarisMobileStreamingFrameGate.ObserveFrameTiming(95d, 96d);
+            if (f % 29 == 0) AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
+            int accepted = 0;
+            for (int k = 0; k < kinds.Length; k++)
+            {
+                if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(kinds[k], k >= 1 && k <= 3)) continue;
+                counts[k]++;
+                accepted++;
+            }
+            Check(accepted <= 1 && (f % 29 != 0 || accepted == 0), "Shared slot or input bypass");
+        }
+        for (int k = 0; k < kinds.Length; k++)
+            Check(counts[k] >= 2, "No progress under 10 FPS pressure for " + kinds[k]);
+        Configure();
+        Frame(1);
+        Check(AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(
+            "body", AarisMobileStreamingFrameGate.Work.RoadVehicle, true) != null, "Vehicle import missing");
+        Frame(2);
+        Check(AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(
+            "medkit", AarisMobileStreamingFrameGate.Work.GroundSupply, true) == null,
+            "Supply import overlapped a vehicle request");
+    }
+
     private static void IntermittentPacing()
     {
         foreach (int fps in new[] { 30, 45, 60, 90, 120 })
@@ -1265,6 +1304,7 @@ internal static class StreamingAdmissionTests
             "Fresh runtime reported an active shared native cleanup");
 #if UNITY_ANDROID && !UNITY_EDITOR
         StickTiming();
+        GroundStreamProgress();
         IntermittentPacing();
         ReceiverRetirementAdmission();
         Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing();

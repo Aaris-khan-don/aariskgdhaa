@@ -53,22 +53,24 @@ class SharedStreamingAdmission(unittest.TestCase):
         self.assertTrue((SRC / "AarisMobileStreamingFrameGate.cs.meta").is_file())
 
     def test_vehicle_slot_is_claimed_before_build_and_before_eviction(self):
+        claim = "AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.RoadVehicle, due: true)"
         body = CARS.split("private void Update()", 1)[1].split(
             "private AarisVehicleRecord FarthestReplaceableParkedCar(", 1)[0]
-        self.assertIn("if (!" + CLAIM + ")", body)
+        self.assertIn("if (!" + claim + ")", body)
         self.assertIn("record.nextProbe = now + .15f;", body)
-        self.assertLess(body.index(CLAIM), body.index("if (!Build(record, pos))"))
-        self.assertLess(body.index(CLAIM), body.index("RetireVehicle(parkedVictim, now);"))
+        self.assertLess(body.index(claim), body.index("if (!Build(record, pos))"))
+        self.assertLess(body.index(claim), body.index("RetireVehicle(parkedVictim, now);"))
         self.assertIn("(parkedVictim.visible == null || !parkedVictim.visible.CanPark)", body)
         self.assertIn("if (parkedVictim != null)", body)
 
     def test_loot_consults_shared_slot_before_both_optional_models(self):
+        claim = "AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.GroundLoot, due: true)"
         body = LOOT.split("private bool StreamNearby(", 1)[1].split(
             "private void EnsureStarterLoot(", 1)[0]
-        self.assertEqual(body.count(CLAIM), 2)
-        self.assertLess(body.index(CLAIM), body.index("TryReuseLootVisual(record.state,"))
-        self.assertLess(body.rindex(CLAIM), body.index("TryReuseLootVisual(state, i,"))
-        self.assertEqual(body.count("if (!" + CLAIM + ") return true;"), 2)
+        self.assertEqual(body.count(claim), 2)
+        self.assertLess(body.index(claim), body.index("TryReuseLootVisual(record.state,"))
+        self.assertLess(body.rindex(claim), body.index("TryReuseLootVisual(state, i,"))
+        self.assertEqual(body.count("if (!" + claim + ") return true;"), 2)
         self.assertIn("if (buildAttempts >= modelBuildBudget)", body)
 
     def test_retired_ground_loot_uses_native_teardown_admission(self):
@@ -100,6 +102,7 @@ class SharedStreamingAdmission(unittest.TestCase):
     def test_starter_loot_not_delayed_by_optional_slot(self):
         starter = LOOT.split("private void EnsureStarterLoot(", 1)[1]
         self.assertNotIn(CLAIM, starter.split("private ", 1)[0])
+        self.assertNotIn("TryClaimMeasuredWork", starter.split("private ", 1)[0])
         self.assertIn("starterLootSettled", starter)
         self.assertIn("TryFindDropSpot", starter)
 

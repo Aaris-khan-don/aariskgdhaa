@@ -39,7 +39,8 @@ namespace Aaris.MapReview
         {
             if (!pending.TryGetValue(resource, out ResourceRequest request))
             {
-                request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<T>(resource);
+                request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<T>(resource,
+                    AarisMobileStreamingFrameGate.Work.GroundSupply, due: true);
                 if (request != null) pending.Add(resource, request);
                 return null;
             }

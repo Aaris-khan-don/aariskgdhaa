@@ -32,12 +32,12 @@ namespace Aaris.MapReview
                     new Vector2(124f, 28f), Vector2.zero);
                 Image backing = cue.gameObject.AddComponent<Image>();
                 backing.raycastTarget = false;
-                backing.color = new Color(.20f, .012f, .025f, .94f);
+                backing.color = new Color(.30f, .012f, .025f, .96f);
                 Image arrow = enemyArrows[i] = Icon(cue, "Direction", Vector2.one * 22f, AarisHudGlyphs.VehicleChevrons);
                 arrow.color = AttackerInk;
                 SetPosition(arrow.rectTransform, new Vector2(-47f, 0f));
                 Text name = Label(cue, "Enemy", Vector2.one * .5f, new Vector2(62f, 25f), new Vector2(-4f, 0f), 16);
-                name.color = new Color(1f, .32f, .32f);
+                name.color = new Color(1f, .44f, .40f);
                 name.fontStyle = FontStyle.Bold;
                 name.text = "ENEMY";
                 enemyRanges[i] = Label(cue, "Range or gunfire", Vector2.one * .5f,

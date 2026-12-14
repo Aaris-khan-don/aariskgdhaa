@@ -1157,7 +1157,7 @@ namespace Aaris.MapReview
         private RectTransform safe;
         private Button action;
         private RectTransform actionHitRect, stickHitRect;
-        private Text actionLabel, altitude;
+        private Text actionLabel, altitude, flightStatus;
         private Rect previousSafeArea;
         private Vector2Int previousScreen;
         private float nextTelemetry;
@@ -1218,26 +1218,40 @@ namespace Aaris.MapReview
             buttonRect.anchorMin = buttonRect.anchorMax = new Vector2(0.84f, 0.55f);
             buttonRect.sizeDelta = new Vector2(110f, 110f);
             var actionImage = buttonRoot.GetComponent<Image>();
-            actionImage.sprite = AarisHudGlyphs.Ring;
-            actionImage.color = new Color(1f, 0.87f, 0.68f, 1f);
+            actionImage.sprite = AarisMobileHudStyle.SpriteFor(AarisMobileHudStyle.Icon.Control);
+            actionImage.color = AarisMobileHudStyle.Warm;
+            var direction = AarisMobileHudStyle.Symbol(buttonRoot.transform, AarisHudGlyphs.VehicleChevrons,
+                new Vector2(0f, -17f), Vector2.one * 30f, new Color(1f, .76f, .28f));
+            direction.rectTransform.localRotation = Quaternion.Euler(0f, 0f, 180f);
             action = buttonRoot.GetComponent<Button>();
             action.targetGraphic = actionImage;
             action.onClick.AddListener(() => { if (owner != null) owner.OnAction(); });
-            actionLabel = Label(buttonRoot.transform, "EJECT", 23, TextAnchor.MiddleCenter);
-            Stretch(actionLabel.rectTransform);
+            actionLabel = Label(buttonRoot.transform, "EJECT", 20, TextAnchor.MiddleCenter);
+            actionLabel.fontStyle = FontStyle.Bold;
+            actionLabel.rectTransform.sizeDelta = new Vector2(96f, 30f);
+            actionLabel.rectTransform.anchoredPosition = new Vector2(0f, 11f);
 
             var altitudeRoot = new GameObject("Flight Telemetry", typeof(RectTransform), typeof(Image));
             altitudeRoot.transform.SetParent(safe, false);
             var altRect = altitudeRoot.GetComponent<RectTransform>();
-            altRect.anchorMin = altRect.anchorMax = new Vector2(0.80f, 0.89f);
-            altRect.sizeDelta = new Vector2(170f, 88f);
+            altRect.anchorMin = altRect.anchorMax = Vector2.one;
+            altRect.anchoredPosition = new Vector2(-108f, -60f);
+            altRect.sizeDelta = new Vector2(180f, 88f);
             var altitudeBackground = altitudeRoot.GetComponent<Image>();
-            altitudeBackground.color = new Color(.04f, .07f, .10f, .67f);
+            altitudeBackground.color = new Color(.025f, .055f, .09f, .87f);
             altitudeBackground.raycastTarget = false;
-            altitude = Label(altitudeRoot.transform, "ALT  -- m\nSPD  -- km/h", 20, TextAnchor.MiddleRight);
+            var amber = new Color(1f, .76f, .30f);
+            AarisMobileHudStyle.Graphic(altRect, "Flight stripe", Vector2.one * .5f,
+                new Vector2(-88f, 0f), new Vector2(4f, 88f), null, amber);
+            flightStatus = Label(altRect, "ON BOARD", 15, TextAnchor.MiddleLeft);
+            flightStatus.fontStyle = FontStyle.Bold;
+            flightStatus.color = amber;
+            flightStatus.rectTransform.sizeDelta = new Vector2(148f, 24f);
+            flightStatus.rectTransform.anchoredPosition = new Vector2(0f, 24f);
+            altitude = Label(altRect, "ALT  -- m\nSPD  -- km/h", 17, TextAnchor.MiddleLeft);
             Stretch(altitude.rectTransform);
-            altitude.rectTransform.offsetMin = new Vector2(9f, 4f);
-            altitude.rectTransform.offsetMax = new Vector2(-9f, -4f);
+            altitude.rectTransform.offsetMin = new Vector2(16f, 6f);
+            altitude.rectTransform.offsetMax = new Vector2(-8f, -29f);
 
             var baseStick = new GameObject("Skydiving Stick", typeof(RectTransform),
                 typeof(Image), typeof(AarisOfflineDropStick));
@@ -1308,7 +1322,8 @@ namespace Aaris.MapReview
                 AarisOfflineDrop.DropPhase.Landing => "LANDING",
                 _ => "LANDED"
             };
-            altitude.text = "ALT " + altitudeMetres + " m\nSPD " + speedKmh + " km/h\n" + phaseLabel;
+            if (flightStatus.text != phaseLabel) flightStatus.text = phaseLabel;
+            altitude.text = "ALT   " + altitudeMetres + " m\nSPD   " + speedKmh + " km/h";
         }
         private static Text Label(Transform parent, string value, int fontSize, TextAnchor align)
         {

@@ -1533,7 +1533,11 @@ namespace Aaris.MapReview
             // Streamed loot uses unscaled time, so a game pause otherwise still
             // completes pickup/drop transactions while the character is frozen.
             // Clear latched taps and force one fresh range/LOS poll on resume.
-            if (Time.timeScale <= 0f || !inventory.ShowWeaponControls)
+            // The foot motor and combat HUD are deliberately disabled in
+            // flight. Let the final glide prepare visuals, never transactions.
+            bool approach = !HasLandingAuthority && drop.IsUnderCanopy &&
+                !drop.ShouldDeferGroundLoot;
+            if (Time.timeScale <= 0f || (!approach && !inventory.ShowWeaponControls))
             {
                 requestPickupUntil = 0f;
                 manualPickup = null;
@@ -1745,7 +1749,7 @@ namespace Aaris.MapReview
                 if (active.Count >= streamLimit) return false;
                 if (buildAttempts >= modelBuildBudget) return true;
 #if UNITY_ANDROID && !UNITY_EDITOR
-                if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return true;
+                if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.GroundLoot, due: true)) return true;
 #endif
                 buildAttempts++;
                 string visualName = "Dropped " + record.state.Spec.displayName;
@@ -1807,7 +1811,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
                 // Preserve planned pickup and starter state if admission
                 // is deferred to a later render frame.
-                if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return true;
+                if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.GroundLoot, due: true)) return true;
 #endif
                 buildAttempts++;
                 var state = new AarisWeaponState(choices[i],

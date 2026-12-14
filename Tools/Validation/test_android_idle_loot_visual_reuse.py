@@ -81,7 +81,7 @@ class AndroidIdleLootVisualReuse(unittest.TestCase):
         self.assertEqual(stream.count("TryReuseLootVisual("), 2)
         self.assertEqual(stream.count("root.AddComponent<AarisWeaponPickup>();"), 2)
         self.assertEqual(stream.count("pickup.Initialize("), 2)
-        self.assertEqual(stream.count("TryClaimOptionalModelBuild()"), 2)
+        self.assertEqual(stream.count("TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.GroundLoot, due: true)"), 2)
         self.assertIn("var state = new AarisWeaponState(choices[i],", stream)
         self.assertIn("matchSeed ^ (uint)(i + 1)", stream)
         self.assertIn("record.state, record.id", stream)

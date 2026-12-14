@@ -56,6 +56,7 @@ namespace Aaris.MapReview
         {
             internal Terrain terrain;
             internal float baseDistance, pixelError, previewTrees, previewDetails;
+            internal float appliedBase, appliedError;
         }
 
         private readonly UniversalRenderPipelineAsset pipeline;
@@ -90,8 +91,8 @@ namespace Aaris.MapReview
                 }
                 // Far terrain uses the pre-composited basemap. This is a
                 // renderer setting and cannot change the sampled collision surface.
-                t.basemapDistance = Mathf.Min(tiles[i].baseDistance, 150f);
-                t.heightmapPixelError = Mathf.Max(tiles[i].pixelError, 7f);
+                tiles[i].appliedBase = t.basemapDistance = Mathf.Min(tiles[i].baseDistance, 150f);
+                tiles[i].appliedError = t.heightmapPixelError = Mathf.Max(tiles[i].pixelError, 7f);
             }
         }
 
@@ -99,6 +100,19 @@ namespace Aaris.MapReview
         {
             if (heavy == value) return;
             heavy = value;
+            // The first descent sees all four terrain tiles. Switch distant
+            // patches to the baked colour and reduce tessellation only at
+            // tier boundaries, without modifying the height/collision data.
+            for (int i = 0; i < tiles.Length; i++)
+            {
+                ref Tile tile = ref tiles[i];
+                Terrain terrain = tile.terrain;
+                if (terrain == null) continue;
+                if (Mathf.Approximately(terrain.basemapDistance, tile.appliedBase))
+                    tile.appliedBase = terrain.basemapDistance = Mathf.Min(tile.baseDistance, heavy ? 72f : 150f);
+                if (Mathf.Approximately(terrain.heightmapPixelError, tile.appliedError))
+                    tile.appliedError = terrain.heightmapPixelError = Mathf.Max(tile.pixelError, heavy ? 12f : 7f);
+            }
             if (Mathf.Approximately(QualitySettings.lodBias, appliedLod))
             {
                 appliedLod = Mathf.Min(savedLod, heavy ? .50f : .68f);
@@ -133,9 +147,9 @@ namespace Aaris.MapReview
                     t.treeDistance = tile.previewTrees;
                 if (tile.previewDetails > HighDetails && Mathf.Approximately(t.detailObjectDistance, HighDetails))
                     t.detailObjectDistance = tile.previewDetails;
-                if (Mathf.Approximately(t.basemapDistance, Mathf.Min(tile.baseDistance, 150f)))
+                if (Mathf.Approximately(t.basemapDistance, tile.appliedBase))
                     t.basemapDistance = tile.baseDistance;
-                if (Mathf.Approximately(t.heightmapPixelError, Mathf.Max(tile.pixelError, 7f)))
+                if (Mathf.Approximately(t.heightmapPixelError, tile.appliedError))
                     t.heightmapPixelError = tile.pixelError;
             }
         }
