@@ -88,6 +88,10 @@ namespace Aaris.MapReview.Editor
                     Require(Time.unscaledTime < mobileDeadline, "SWAP_PICTOGRAM_NOT_SHOWN");
                     if (!mobilePickup.gameObject.activeInHierarchy) return false;
                     Check(inventory.Current == firstHudGun && inventory.HasStowedGun, "Full slots require a deliberate tap to swap");
+                    var suggested = (AarisWeaponPickup)Read(mobileLoot, "manualPickup");
+                    Check(suggested != null && ((Text)Read(weaponHud, "pickupName")).text == suggested.Spec.displayName &&
+                        ((Text)Read(weaponHud, "pickupAction")).text == "SWAP",
+                        "The floor button names the weapon the swap will install");
                     VerifyTouchLayout("loot", false);
                     RequestScreenshot("mobile-hud-loot");
                     mobileStep++;

@@ -194,8 +194,10 @@ namespace Aaris.MapReview
         // 4 GB phones need sustained misses before switching for this match.
         private UniversalRenderPipelineAsset androidPipeline;
         private AarisAdreno610RenderSettings fixedAndroidRenderSettings;
+        private const float LandingRenderGraceSeconds = 1.5f;
         private AarisMobileWorldBudget worldBudget, flightPreview;
         private bool highView, appliedHighView, appliedBusyView;
+        private float flightResolutionUntil;
         private AarisMobileWorldBudget.Pressure worldPressure;
         private bool watchWorldFrames;
         private int priorWorldTarget;
@@ -423,9 +425,9 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             startupDrop = FindFirstObjectByType<AarisOfflineDrop>();
             ConfigureAndroidQuality();
-            // Before the first terrain draw, bound the expensive far splat
-            // and shadow passes even on a 4 GB GPU with an unknown driver ID.
-            // This preview owns no texture, MSAA or resolution changes.
+            // Use a smaller world target before the first terrain draw even
+            // on a monitored GPU with an unknown driver ID. The HUD is an
+            // overlay and continues to render at display resolution.
             if (watchWorldFrames && androidPipeline != null && startupDrop != null &&
                 startupDrop.isActiveAndEnabled && startupDrop.Phase == AarisOfflineDrop.DropPhase.InPlane)
             {
@@ -434,8 +436,10 @@ namespace Aaris.MapReview
                 {
                     flightPreview = new AarisMobileWorldBudget(androidPipeline, terrains, preview: true);
                     flightPreview.SetPressure(true);
+                    flightPreview.SetResolutionPressure(false, true);
                 }
                 else worldBudget.SetPressure(true);
+                flightResolutionUntil = Time.unscaledTime + LandingRenderGraceSeconds;
             }
 #endif
             yield return null; // Keep the opening terrain draw clear of optional audits.
@@ -694,11 +698,25 @@ namespace Aaris.MapReview
             if (!watchWorldFrames || androidPipeline == null) return;
             if (Time.timeScale <= 0f) { worldPressure.ResetWindow(); return; }
             worldPressure.Observe(dt);
-            highView = startupDrop != null && startupDrop.isActiveAndEnabled && startupDrop.HighAltitudeView;
-            if (flightPreview != null && !highView && !worldPressure.Heavy)
+            bool airborne = startupDrop != null && startupDrop.isActiveAndEnabled && !startupDrop.HasLanded;
+            highView = airborne && startupDrop.HighAltitudeView;
+            float now = Time.unscaledTime;
+            // Keep the same target through touchdown and the first burst of
+            // nearby colliders, supplies and vehicle work.
+            if (airborne) flightResolutionUntil = now + LandingRenderGraceSeconds;
+            bool flightResolution = now < flightResolutionUntil;
+            if (flightPreview != null)
             {
-                flightPreview.Restore();
-                flightPreview = null;
+                if (flightResolution || worldPressure.Heavy)
+                {
+                    flightPreview.SetPressure(highView || worldPressure.Heavy);
+                    flightPreview.SetResolutionPressure(worldPressure.Severe, flightResolution);
+                }
+                else
+                {
+                    flightPreview.Restore();
+                    flightPreview = null;
+                }
             }
             if (worldBudget == null)
             {
@@ -715,7 +733,7 @@ namespace Aaris.MapReview
             worldBudget.SetPressure(highView || worldPressure.Heavy);
             // The saved scene disables the separate continuous resolution
             // tuner. This is the fixed profile's emergency step only.
-            worldBudget.SetResolutionPressure(worldPressure.Severe);
+            worldBudget.SetResolutionPressure(worldPressure.Severe, flightResolution);
         }
 
         // No texture mip limits, render scale, tree counts or source assets change.

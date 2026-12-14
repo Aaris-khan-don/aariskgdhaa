@@ -398,8 +398,11 @@ namespace Aaris.MapReview.Editor
             }
             var floor = weaponHud.GetComponentInChildren<Canvas>().transform.Find("Safe Area/Ground loot");
             Check(floor != null && floor.GetComponent<Button>() != null &&
-                floor.GetComponentsInChildren<Image>(true).Length == 3 &&
-                floor.GetComponentInChildren<Text>(true) == null, "A pictogram and preview identify reachable loot");
+                floor.GetComponentsInChildren<Image>(true).Length == 3, "A pictogram and preview identify reachable loot");
+            var labels = floor.GetComponentsInChildren<Text>(true);
+            Check(labels.Length == 2 && Array.TrueForAll(labels, label => !label.raycastTarget) &&
+                floor.Find("Item") != null && floor.Find("Action") != null,
+                "The loot button labels the item and the action while the button owns touch input");
         }
     }
 }

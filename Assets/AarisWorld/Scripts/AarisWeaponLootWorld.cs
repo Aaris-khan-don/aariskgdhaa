@@ -1566,6 +1566,14 @@ namespace Aaris.MapReview
                 nextPickupScan = now + .10f;
                 if (RefreshPickups(playerPosition, now, refresh)) streamFramesRemaining = 0;
             }
+
+            // Give ordinary nearby pickups the first chance. After that, a
+            // busy stream or teardown batch cannot starve the landing fallback.
+            if (!starterLootSettled && HasLandingAuthority && now >= nextStarterRetryAt)
+            {
+                nextStarterRetryAt = now + 0.5f;
+                EnsureStarterLoot(playerPosition);
+            }
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (farCount > 0 && RetireDeferredPickup(playerPosition, now))
             {
@@ -1580,15 +1588,6 @@ namespace Aaris.MapReview
                 streamFramesRemaining--;
                 if (StreamNearby(playerPosition, now)) return;
                 streamFramesRemaining = 0;
-            }
-
-            // Both an empty stream window and the end of a streaming batch
-            // share one retry clock. Blocked landing spots can require many
-            // floor probes, so never retry immediately on the following frame.
-            if (!starterLootSettled && HasLandingAuthority && now >= nextStarterRetryAt)
-            {
-                nextStarterRetryAt = now + 0.5f;
-                EnsureStarterLoot(playerPosition);
             }
         }
 
@@ -1761,7 +1760,7 @@ namespace Aaris.MapReview
                     root.transform.SetParent(transform, false);
                     root.transform.SetPositionAndRotation(record.position, record.rotation);
                     pickup = root.AddComponent<AarisWeaponPickup>();
-                    if (!pickup.Initialize(record.state, record.id))
+                    if (!InitializeStreamedPickup(pickup, record.state, record.id))
                     {
                         record.nextVisualAttemptAt = now + RetryDelaySeconds;
                         Destroy(root);
@@ -1832,7 +1831,7 @@ namespace Aaris.MapReview
                     root.transform.SetParent(transform, false);
                     root.transform.SetPositionAndRotation(spot, rotation);
                     pickup = root.AddComponent<AarisWeaponPickup>();
-                    if (!pickup.Initialize(state, i))
+                    if (!InitializeStreamedPickup(pickup, state, i))
                     {
                         nextCandidateProbeAt[i] = now + RetryDelaySeconds;
                         Destroy(root);
@@ -1849,6 +1848,18 @@ namespace Aaris.MapReview
 
             // Leave a starter fallback for a frame with a construction slot.
             return buildAttempts >= modelBuildBudget;
+        }
+
+        private static bool InitializeStreamedPickup(AarisWeaponPickup pickup, AarisWeaponState state, int index)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            long started = AarisMobileStreamingFrameGate.Timestamp();
+#endif
+            bool initialized = pickup.Initialize(state, index);
+#if UNITY_ANDROID && !UNITY_EDITOR
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(AarisMobileStreamingFrameGate.Work.GroundLoot, started);
+#endif
+            return initialized;
         }
 
         private void EnsureStarterLoot(Vector3 playerPosition)
@@ -1868,7 +1879,12 @@ namespace Aaris.MapReview
             // The real floor ray, obstruction capsule and pickup line-of-sight
             // checks in TryFindDropSpot provide the ground truth here.
             if (!player.TryGetComponent(out CharacterController controller) || !controller.enabled) return;
-            if (starterUnarmedSince < 0f) starterUnarmedSince = Time.unscaledTime;
+            if (starterUnarmedSince < 0f)
+            {
+                starterUnarmedSince = Time.unscaledTime;
+                // Allow one normal stream window before constructing a fallback.
+                return;
+            }
 
             // A visible gun within range is not the same as an equipped gun.
             // If the character moves away before the next 330ms pickup poll,
@@ -1908,6 +1924,8 @@ namespace Aaris.MapReview
             var spec = AarisWeaponCatalog.Select(ref rng, false);
             if (spec == null) return;
             var state = new AarisWeaponState(spec, matchSeed ^ 0x4F67A2C1u);
+            AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Loot, tailFrames: 0);
             var starter = CreateDropped(state, point, rotation, protectOwner: false);
             if (starter == null)
             {

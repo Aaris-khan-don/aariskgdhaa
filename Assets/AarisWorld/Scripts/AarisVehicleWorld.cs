@@ -3077,8 +3077,10 @@ namespace Aaris.MapReview
                 if ((playerPosition - lastPreparationPosition).sqrMagnitude >=
                     PreparationRearmDistance * PreparationRearmDistance)
                     preparedNearObserver = false;
+                // Let required placements take the native slots while frames
+                // are consistently slow. An already running clone can finish.
                 if (!preparedNearObserver && now >= parkedCacheAllowedAt && now >= retryBodyPreparationAt &&
-                    !AarisAndroidThermalGovernor.SuspendSpeculativePrefetch)
+                    !AarisAndroidThermalGovernor.SuspendSpeculativePrefetch && !deferCosmetics)
                 {
                     int preparedType = FindPreparedBodyType(
                         playerPosition, predictedPrewarmPosition, now);

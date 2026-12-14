@@ -210,6 +210,8 @@ namespace Aaris.MapReview.Editor
                 () => CheckFinalResult(root, false, false, false));
             passed &= CheckCase("Destroyed live rival leaves no phantom roster or kill credit",
                 () => CheckFinalResult(root, true, false, false));
+            passed &= CheckCase("An incomplete initial roster cannot award victory",
+                () => CheckFinalResult(root, false, false, false, completeRoster: false));
             passed &= CheckCase("Manual ejection uses the route after aircraft destruction",
                 () => CheckFlightWithoutVisual(root, false));
             passed &= CheckCase("Automatic ejection uses the route after aircraft destruction",
@@ -235,7 +237,7 @@ namespace Aaris.MapReview.Editor
         }
 
         private static void CheckFinalResult(Transform root, bool destroyRival,
-            bool killPlayer, bool playerFirst)
+            bool killPlayer, bool playerFirst, bool completeRoster = true)
         {
             var scenario = Child(root, "Match boundary fixture");
             try
@@ -251,7 +253,10 @@ namespace Aaris.MapReview.Editor
                 Set(director, "matchEnd", end);
                 Set(director, "started", true);
                 Set(director, "spawnComplete", true);
-                Set(director, "spawnedRivals", 1);
+                // This fixture starts at the last survivor of an already
+                // admitted roster. The other slots have finished their match.
+                var roster = Read<Array>(director, "rivals");
+                Set(director, "spawnedRivals", completeRoster ? roster.Length : 1);
                 Set(director, "activeRivals", 1);
 
                 var actor = Child(scenario.transform, "Final rival");
@@ -261,7 +266,7 @@ namespace Aaris.MapReview.Editor
                     "Aaris.MapReview.AarisOfflineRival", true);
                 Component rival = actor.AddComponent(rivalType);
                 Call(rival, "Initialize", director, rivalHealth, player.transform, playerHealth, 0);
-                Read<Array>(director, "rivals").SetValue(rival, 0);
+                roster.SetValue(rival, 0);
                 Call(director, "TrackRivalPosition", 0, rival, actor.transform.position);
                 Call(rival, "SetCentralDormancy", true);
 
@@ -274,7 +279,7 @@ namespace Aaris.MapReview.Editor
                 bool victory = player.transform.Find("Victory Screen") != null;
                 bool defeat = player.transform.Find("Defeat Screen") != null;
                 int alive = Read<int>(director, "activeRivals");
-                if (victory == killPlayer || defeat != killPlayer)
+                if (victory != (!killPlayer && completeRoster) || defeat != killPlayer)
                     throw new InvalidOperationException(
                         $"Victory={victory}, defeat={defeat}, live rivals={alive}");
                 if (actor != null) Object.DestroyImmediate(actor);
@@ -646,6 +651,14 @@ namespace Aaris.MapReview.Editor
             Physics.SyncTransforms();
             Check((bool)Call(hud, "CanCollectMedical", site, true),
                 "Removing wall restores medical reach while own capsule is ignored");
+            var drop = actor.GetComponent<AarisOfflineDrop>();
+            if (drop == null) drop = actor.AddComponent<AarisOfflineDrop>();
+            Set(hud, "drop", drop);
+            Set(drop, "phase", AarisOfflineDrop.DropPhase.Gliding);
+            Call(hud, "StreamMedicalSites");
+            Check(visual.activeSelf && Read<int>(hud, "medkits") == 0 && !Read<bool>(site, "taken"),
+                "A visible medkit can stream before touchdown without being collected");
+            Set(drop, "phase", AarisOfflineDrop.DropPhase.Landed);
             Set(hud, "nextMedicalPickup", Time.unscaledTime - 1f);
             Call(hud, "StreamMedicalSites");
             Check(Read<int>(hud, "medkits") == 1 && Read<bool>(site, "taken"),
