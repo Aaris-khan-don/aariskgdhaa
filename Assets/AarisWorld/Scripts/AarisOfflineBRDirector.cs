@@ -4667,10 +4667,14 @@ namespace Aaris.MapReview
             // Off-screen guns are not streamed: simulate ONE bounded scavenge
             // from the ready catalog without creating any distant gun meshes.
             // Camera-only presentation must not advance scavenging state.
-            if (simulationDue && owner.HasLandedSupply && now >= nextSupplyLootAt)
+            if (simulationDue && now >= nextSupplyLootAt && owner.HasLandedSupply)
             {
                 nextSupplyLootAt = now + .65f + (spatialSlot % 5) * .07f;
-                if (owner.TryTakeSupplyForRival(transform, out AarisWeaponState supply,
+                // The floor snap can only change Y. Reuse this turn's position
+                // to reject distant actors before any native component lookup.
+                // Keep the real 3D range and reachability checks at pickup.
+                if (owner.WithinSupplyRadius(probePosition) &&
+                    owner.TryTakeSupplyForRival(transform, out AarisWeaponState supply,
                     out int supplyMedkits, out bool supplyHelmet, out bool supplyVest))
                 {
                     if (supply != null)

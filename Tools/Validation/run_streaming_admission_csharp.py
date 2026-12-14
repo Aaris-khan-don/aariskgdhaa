@@ -33,6 +33,15 @@ def fixture_source():
     frame_loop = (SRC / 'AarisMobileFrameLoop.cs').read_text()
     assert fixture.count('/* READ_GESTURE */') == 1
     fixture = fixture.replace('/* READ_GESTURE */', braced(frame_loop, 'private static void ReadGesture()'))
+    # Keep the real scheduling guard and retry counters, stopping just before
+    # the world objects are activated. The fixture controls site acceptance.
+    drop = (SRC / 'AarisTacticalAirdrop.cs').read_text()
+    constants_start = drop.index('private const int MaximumDrops')
+    constants_end = drop.index('#if UNITY_EDITOR || DEVELOPMENT_BUILD', constants_start)
+    schedule = braced(drop, 'public bool TryScheduleDrop(float elapsed)')
+    fixture = fixture.replace('/* AIRDROP_CONSTANTS */', drop[constants_start:constants_end])
+    fixture = fixture.replace('/* AIRDROP_SEARCH */', schedule[:schedule.index('if (supplyId != 0)')])
+    fixture = fixture.replace('/* AIRDROP_UPDATE */', braced(drop, 'private void Update()'))
     director = (SRC / 'AarisOfflineBRDirector.cs').read_text()
     queries = (SRC / 'AarisOfflineRival.HeadQueries.cs').read_text()
     query_body = braced(queries, 'private bool PrepareRivalQuery(int slot)')

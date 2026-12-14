@@ -1356,8 +1356,64 @@ internal static class StreamingAdmissionTests
     }
 #endif
 
+    private sealed class SupplySearch
+    {
+        /* AIRDROP_CONSTANTS */
+        private struct Vector3 { }
+        private enum AirdropPhase { Waiting, Flyover, Descending }
+        private AirdropPhase Phase = AirdropPhase.Waiting;
+        private bool prepared = true, CanEngage = true;
+        private int DropRevision, rejectedSites;
+        private float nextDropElapsed = 105f, nextScheduleAt;
+        private float MatchElapsed => Time.time;
+        private SupplySearch director => this;
+        internal int probes, validAt;
+        private void TickAirdrop(float now) { }
+        private bool TryChooseAirdropSite(int attempts, out Vector3 location)
+        {
+            location = default;
+            for (int i = 0; i < attempts; i++) if (++probes == validAt) return true;
+            return false;
+        }
+        internal void Update() { /* AIRDROP_UPDATE */ }
+        private bool TryScheduleDrop(float elapsed)
+        {
+            /* AIRDROP_SEARCH */
+            DropRevision++;
+            Phase = AirdropPhase.Flyover;
+            return true;
+        }
+        internal bool Launched => DropRevision == 1 && rejectedSites == 0;
+    }
+
+    private static void SupplySearchBudget()
+    {
+        var drop = new SupplySearch { validAt = 19 };
+        Time.unscaledTime = 104f;
+        drop.Update();
+        Check(drop.probes == 0, "Supply probed before its deadline");
+#if UNITY_ANDROID && !UNITY_EDITOR
+        const int frames = 16;
+#else
+        const int frames = 1;
+#endif
+        for (int i = 0; i < frames; i++)
+        {
+            Time.unscaledTime = 105f + i / 30f;
+            drop.Update();
+            Check(drop.probes == (i + 1) * (16 / frames), "Wrong per-frame supply search budget");
+        }
+        Time.unscaledTime += 5f;
+        drop.Update();
+        Check(drop.probes == 16 && !drop.Launched, "Blocked sites ignored the six-second cooldown");
+        Time.unscaledTime += 1f;
+        for (int i = 0; i < 4; i++) { drop.Update(); Time.unscaledTime += 1f / 30f; }
+        Check(drop.probes == 19 && drop.Launched, "Valid site was lost or repeated");
+    }
+
     public static void Main()
     {
+        SupplySearchBudget();
         // Call this public-to-runtime API in every full-source preprocessor
         // variant so an Android-only declaration cannot break Editor callers.
         Configure();

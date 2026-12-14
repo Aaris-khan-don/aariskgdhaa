@@ -16,6 +16,12 @@ namespace Aaris.MapReview
         public const float DescentSeconds = 22f;
         internal const float ReleaseHeight = 145f;
         private const int MaximumDrops = 2;
+        private const int SiteAttemptLimit = 16;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private const int SitesPerUpdate = 1;
+#else
+        private const int SitesPerUpdate = SiteAttemptLimit;
+#endif
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private static readonly ProfilerMarker k_AirdropTick =
             new ProfilerMarker("Aaris.Airdrop.Tick");
@@ -31,7 +37,7 @@ namespace Aaris.MapReview
         private Vector3 flightDirection, flightStart;
         private float phaseStarted, flyoverStarted, nextScheduleAt, nextLootPollAt;
         private float nextDropElapsed = 105f, resetEpoch;
-        private int supplyId;
+        private int supplyId, rejectedSites;
         private bool prepared, prewarming;
         private float nextFlybyAudioAt;
         private Coroutine prewarm;
@@ -63,21 +69,20 @@ namespace Aaris.MapReview
             // Essential landing/first gun work gets the first twelve seconds.
             while (director != null && (!director.CanEngage || director.MatchElapsed < 12f))
                 yield return null;
-            ResourceRequest request = Resources.LoadAsync<GameObject>("AarisDrop/CargoPlane");
+            const AarisMobileStreamingFrameGate.Work work = AarisMobileStreamingFrameGate.Work.GroundSupply;
+            ResourceRequest request;
+            while ((request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(
+                "AarisDrop/CargoPlane", work, due: true)) == null) yield return null;
             yield return request;
             while (!AarisSupplyGeometry.PrepareCrate()) yield return null;
-#if UNITY_ANDROID && !UNITY_EDITOR
-            while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
-#endif
+            while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true)) yield return null;
             plane = AarisOfflineDropVisuals.CreatePlane(Vector3.zero, Quaternion.identity,
                 out _, request.asset as GameObject, false, true);
             plane.name = "Aaris Supply Aircraft (reused)";
             plane.transform.SetParent(transform, true);
             plane.SetActive(false);
             yield return null;
-#if UNITY_ANDROID && !UNITY_EDITOR
-            while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) yield return null;
-#endif
+            while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true)) yield return null;
             crate = new GameObject("Aaris Supply Crate", typeof(MeshFilter), typeof(MeshRenderer));
             crate.transform.SetParent(transform, false);
             crate.GetComponent<MeshFilter>().sharedMesh = AarisSupplyGeometry.Crate;
@@ -87,9 +92,14 @@ namespace Aaris.MapReview
             crate.transform.localScale = Vector3.one * 2.2f;
             crate.SetActive(false);
             yield return null;
+            while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true)) yield return null;
             BuildCanopy();
             yield return null;
-            BuildSmoke();
+            while ((request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<Shader>(
+                "AarisAirdropSmoke", work, due: true)) == null) yield return null;
+            yield return request;
+            while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true)) yield return null;
+            BuildSmoke(request.asset as Shader);
             sniper = AarisWeaponCatalog.Get("Sniper");
             rifle = AarisWeaponCatalog.Get("BattleRifle");
             prepared = plane != null && crate != null && canopy != null && smoke != null &&
@@ -173,10 +183,8 @@ namespace Aaris.MapReview
             canopy.SetActive(false);
         }
 
-        private void BuildSmoke()
+        private void BuildSmoke(Shader shader)
         {
-            // Resources reference keeps this shader in both Android backends.
-            Shader shader = Resources.Load<Shader>("AarisAirdropSmoke");
             if (shader == null) return;
             const int strips = 6;
             Vector3[] vertices = new Vector3[(strips + 1) * 2];
@@ -223,13 +231,21 @@ namespace Aaris.MapReview
             if (!prepared || director == null || !director.CanEngage ||
                 DropRevision >= MaximumDrops || elapsed < nextDropElapsed ||
                 Phase == AirdropPhase.Flyover || Phase == AirdropPhase.Descending) return false;
-            if (!director.TryChooseAirdropSite(out Vector3 location))
+            // Android checks a single descent corridor per rendered Update.
+            // Resume on the following frame without waiting for the .75s poll.
+            if (!director.TryChooseAirdropSite(SitesPerUpdate, out Vector3 location))
             {
-                // Invalid mountains/blocked compounds defer one bounded attempt;
-                // do not repeat sixteen physics probes every cadence tick.
+                rejectedSites += SitesPerUpdate;
+                if (rejectedSites < SiteAttemptLimit)
+                {
+                    nextScheduleAt = Time.time;
+                    return false;
+                }
+                rejectedSites = 0;
                 nextDropElapsed = elapsed + 6f;
                 return false;
             }
+            rejectedSites = 0;
             // Older unclaimed contents remain in the ordinary streamed loot
             // store while the same aircraft/crate rendering pool is reused.
             if (supplyId != 0) loot.ReleaseSupplyVisual(supplyId);
@@ -337,7 +353,7 @@ namespace Aaris.MapReview
                     if (supplyIds[i] != 0) loot.RemoveSupply(supplyIds[i]);
             for (int i = 0; i < supplyIds.Length; i++) supplyIds[i] = 0;
             Phase = AirdropPhase.Waiting;
-            DropRevision = supplyId = 0;
+            DropRevision = supplyId = rejectedSites = 0;
             LandingPosition = Vector3.zero;
             resetEpoch = director != null ? director.MatchElapsed : 0f;
             nextDropElapsed = resetEpoch + 105f;

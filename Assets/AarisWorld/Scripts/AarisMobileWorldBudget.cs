@@ -17,38 +17,86 @@ namespace Aaris.MapReview
 
         internal struct Pressure
         {
-            private float elapsed;
-            private int frames, misses, severeMisses, slowWindows, severeWindows, healthyWindows;
+            private float elapsed, pacedBudget;
+            private int frames, onTime, longPresents, misses, slowFrames, severeMisses;
+            private int recurringWindows, slowWindows, severeWindows, healthyWindows;
+            private int trialWindows, recoveryDelay, delayRemaining;
             internal bool Severe { get; private set; }
             internal bool Heavy { get; private set; }
+            // Only the original sustained sub-22 FPS condition may switch
+            // a monitored phone to the 30 FPS profile for the whole match.
+            internal bool Sustained => slowWindows >= 2;
 
             internal void ResetWindow()
             {
                 elapsed = 0f;
-                frames = misses = severeMisses = slowWindows = severeWindows = healthyWindows = 0;
+                frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
+                recurringWindows = slowWindows = severeWindows = healthyWindows = 0;
+                trialWindows = recoveryDelay = delayRemaining = 0;
             }
 
             // Count missed frames rather than averaging duration. One loading
             // hitch must not select a lower tier. Ignore pause/resume gaps.
-            internal void Observe(float dt)
+            internal void Observe(float dt, float pacedSeconds = 1f / 30f, bool hot = false)
             {
                 if (!(dt > 0f && dt < 1f)) { ResetWindow(); return; }
+                // The world should still sustain 30 FPS when 60 is requested.
+                // Respect slower display divisors (e.g. 50 Hz paced at 25).
+                float target = pacedSeconds >= .001f && pacedSeconds < 1f ? pacedSeconds : 1f / 30f;
+                if (System.Math.Abs(target - pacedBudget) > .001f)
+                {
+                    ResetWindow();
+                    pacedBudget = target;
+                }
+                float budget = System.Math.Max(1f / 30f, pacedBudget);
                 elapsed += dt;
                 frames++;
-                if (dt > .045f) misses++;
-                if (dt > .065f) severeMisses++;
+                if (dt <= pacedBudget * 1.15f) onTime++;
+                if (dt > pacedBudget * 1.5f) longPresents++;
+                if (dt > budget * 1.15f) misses++;
+                if (dt > budget * 1.35f) slowFrames++;
+                if (dt > budget * 1.95f) severeMisses++;
                 if (elapsed < 1f || frames < 6) return;
-                slowWindows = misses * 2 >= frames ? slowWindows + 1 : 0;
-                healthyWindows = misses * 20 <= frames ? healthyWindows + 1 : 0;
+                // A 60 Hz frame alternating between 16 and 33 ms can stutter
+                // even above 30 FPS. Ignore a steady 30 on a faster display.
+                if (onTime * 2 >= frames) misses = System.Math.Max(misses, longPresents);
+                // A hitch every fifth frame never reaches the majority test.
+                // Require at least three late presents in each of three windows.
+                recurringWindows = misses >= 3 && misses * 10 >= frames ? recurringWindows + 1 : 0;
+                slowWindows = slowFrames * 2 >= frames ? slowWindows + 1 : 0;
+                healthyWindows = !hot && misses * 20 <= frames ? healthyWindows + 1 : 0;
                 severeWindows = severeMisses * 2 >= frames ? severeWindows + 1 : 0;
-                // At 9-10 FPS, first remove overdraw and the caster pass.
-                // Only resize once if the lighter scene still misses badly.
-                if (severeWindows >= 4) Severe = true;
-                else if (healthyWindows >= 7) Severe = false;
-                if (slowWindows >= 2) Heavy = true;
-                else if (healthyWindows >= 10) Heavy = false;
+                bool trim = Sustained || recurringWindows >= 3;
+                bool resize = severeWindows >= 4;
+
+                // If restoring detail immediately brings the stalls back, wait
+                // longer before retrying. Count elapsed windows separately so
+                // an isolated hitch cannot restart the entire cooldown.
+                if (delayRemaining > 0) delayRemaining--;
+                if (trialWindows > 0 && ((trim && !Heavy) || (resize && !Severe)))
+                {
+                    recoveryDelay = System.Math.Min(90, recoveryDelay * 2 + 15);
+                    delayRemaining = recoveryDelay;
+                    trialWindows = 0;
+                }
+                if (trialWindows > 0) trialWindows--;
+                if (trim) Heavy = true;
+                if (resize) Severe = true;
+                if (delayRemaining == 0 && Severe && healthyWindows >= 7)
+                {
+                    Severe = false;
+                    trialWindows = 10;
+                    healthyWindows = 7; // Restore range at least three windows later.
+                }
+                else if (delayRemaining == 0 && Heavy && healthyWindows >= 10)
+                {
+                    Heavy = false;
+                    trialWindows = 10;
+                    healthyWindows = 0;
+                }
+                if (!Heavy && healthyWindows >= 30) recoveryDelay = 0;
                 elapsed = 0f;
-                frames = misses = severeMisses = 0;
+                frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
             }
         }
 
