@@ -1,3 +1,9 @@
+## 15 December 2026 | In progress | Repeated Android stalls and island patrols
+
+- Current candidate `f86d10ce150a1f07836344d655bd2ff37a20d715` on `perf/island-frame-pacing-bots` is based on `51ab8a06edae59b676510782dfc63fd3e0785bbe`. The main checkout remains untouched. Next steps are island building routes, final device-policy replays, Play Mode, code review, PR, checks, merge and fast-forward.
+- Implemented time-based hitch relief, shared render-scale ownership, one renderer traversal per rig admission, prepared building limits, persistent detours and bounded local loot fallback. The full-scene test now checks seat, arrival time and pad. The 60 m exclusion for invisible spawns was removed by the flight implementation in `527836e9`.
+- An intermediate Play Mode run passed 3,307 encounter checks. A controlled 4,200-route wall replay reached 3,780 goals versus 2,578 on the baseline without crossing any wall. The isolated six-minute movement and camera experiment kept the full 100-rival stress population and passed 393 checks. These are headless Unity host observations. No GPU or phone measurement, build or release.
+
 ## 15 December 2026 | Android rival pacing and compound patrols | PR #247
 
 - Merged [PR #247](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/247) from `cc4bf367eeb6ab300956faeb34b1ec9385b84a94` into `main` at `51ab8a06edae59b676510782dfc63fd3e0785bbe`. The tested tree was `8a15eeb1c7d1aa46f8a39a69bc0c03a9f34f3e98`. The existing Codespace fast-forwarded cleanly to the same revision. The scene, hooks and 2,020 materialized LFS entries stayed unchanged. All nine post-merge push workflows passed.
