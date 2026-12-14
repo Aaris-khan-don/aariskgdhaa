@@ -58,6 +58,58 @@ static class MobileDiagnosticsTests
     }
 
     /* PRESSURE */
+    private static void TestWarmMatch()
+    {
+        var p = new Pressure();
+        for (int i = 0; i < 3600; i++) p.Observe(1f / 30f);
+        Require(!p.Heavy, "Healthy first two minutes changed detail");
+        for (int i = 0; i < 50; i++) p.Observe(i % 5 == 0 ? 2f / 30f : 1f / 30f);
+        Require(!p.Heavy, "Short burst changed detail");
+        for (int i = 0; i < 90; i++) p.Observe(i % 5 == 0 ? 2f / 30f : 1f / 30f);
+        Require(p.Heavy && !p.Severe && !p.Sustained, "Recurring misses need reversible relief only");
+        for (int i = 0; i < 900; i++) p.Observe(1f / 30f, hot: true);
+        Require(p.Heavy && !p.Severe, "Restored expensive passes while still hot");
+        for (int i = 0; i < 360; i++) p.Observe(1f / 30f);
+        Require(!p.Heavy, "Did not recover after cooling");
+
+        p = new Pressure();
+        for (int i = 0; i < 1800; i++) p.Observe(1f / 25f, 1f / 25f);
+        Require(!p.Heavy, "Healthy 25 FPS divisor was treated as a missed 30 FPS target");
+        for (int i = 0; i < 60; i++) p.Observe(1f / 24f, 1f / 30f);
+        for (int i = 0; i < 60; i++) p.Observe(1f / 25f, 1f / 25f);
+        Require(!p.Heavy, "Combined distinct display modes");
+        for (int i = 0; i < 120; i++) p.Observe(1f / 24f, 1f / 30f);
+        Require(p.Heavy && !p.Severe && !p.Sustained, "Sustained 24 FPS missed a 30 FPS target");
+
+        foreach (int fps in new[] { 45, 60 })
+        {
+            p = new Pressure();
+            for (int i = 0; i < 300; i++) p.Observe(1f / 30f, 1f / fps);
+            Require(!p.Heavy, "Steady 30 on a faster screen was treated as jitter");
+            for (int i = 0; i < 600; i++) p.Observe((i % 6 == 0 ? 1.65f : 1f) / fps, 1f / fps);
+            Require(p.Heavy && !p.Severe && !p.Sustained, "Missed high-refresh stutter at " + fps);
+        }
+
+        // Simulate a device that meets budget only while the relief is active.
+        // A fixed recovery timer used to oscillate for the rest of the match.
+        foreach (bool resize in new[] { false, true })
+        {
+            p = new Pressure();
+            int transitions = 0;
+            for (float time = 0f; time < 180f;)
+            {
+                bool previous = resize ? p.Severe : p.Heavy;
+                float dt = previous ? 1f / 30f : resize ? .075f : .05f;
+                p.Observe(dt);
+                time += dt;
+                if (previous != (resize ? p.Severe : p.Heavy)) transitions++;
+            }
+            Require(transitions > 1 && transitions <= 10, "Repeated restoration churn: " + transitions);
+            for (int i = 0; i < 3300; i++) p.Observe(1f / 30f);
+            Require(!p.Heavy && !p.Severe, "Recovery delay did not expire");
+        }
+    }
+
     private static void TestWorldPressure()
     {
         var p = new Pressure();
@@ -128,6 +180,7 @@ static class MobileDiagnosticsTests
     public static void Main()
     {
         TestWorldPressure();
+        TestWarmMatch();
         TestWholeInterval();
         var runtime = new RuntimeFixture();
         AarisMobileStreamingFrameGate.Constrained = true;

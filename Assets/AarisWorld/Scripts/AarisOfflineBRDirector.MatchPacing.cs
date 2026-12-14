@@ -43,6 +43,9 @@ namespace Aaris.MapReview
         public float MatchElapsed => started ? Mathf.Max(0f, Time.time - startedAt) : 0f;
         public AarisTacticalAirdrop SupplyDrop => tacticalAirdrop;
         internal bool HasLandedSupply => tacticalAirdrop != null && tacticalAirdrop.HasLoot;
+        internal bool WithinSupplyRadius(Vector3 feet) =>
+            HorizontalDistanceSquared(feet, tacticalAirdrop.LandingPosition) <=
+                AarisDeathCrateWorld.PickupRadius * AarisDeathCrateWorld.PickupRadius;
         // At defeat the player has already lost HP; include their finishing place.
         internal int CurrentPlacement => RivalCount - spawnedRivals + activeRivals + 1;
 
@@ -354,13 +357,11 @@ namespace Aaris.MapReview
                 out weapon, out medkits, out helmet, out vest);
         }
 
-        internal bool TryChooseAirdropSite(out Vector3 position)
+        internal bool TryChooseAirdropSite(int attempts, out Vector3 position)
         {
             position = Vector3.zero;
             if (!CanEngage) return false;
-            // Sixteen bounded candidate probes happen only at a scheduled event,
-            // separately from the .75s pacing marker/CPU budget.
-            for (int attempt = 0; attempt < 16; attempt++)
+            for (int attempt = 0; attempt < attempts; attempt++)
             {
                 float angle = AarisWeaponRandom.Next01(ref pacingRandom) * Mathf.PI * 2f;
                 float band = 130f + AarisWeaponRandom.Next01(ref pacingRandom) * 580f;

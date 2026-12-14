@@ -13,7 +13,7 @@ namespace Aaris.MapReview
     [DisallowMultipleComponent]
     public sealed class AarisDeathCrateWorld : MonoBehaviour
     {
-        private const float PickupRadius = 2.55f;
+        internal const float PickupRadius = 2.55f;
         private const float VisualRadius = 95f;
         private const int MaxVisuals = 16;
         private const int RecordCapacity = 102; // 100 rivals plus two scheduled supplies.
@@ -138,10 +138,16 @@ namespace Aaris.MapReview
         internal void Spawn(Vector3 position, AarisWeaponSpec gun,
             int magazine, int reserve, int medkits, uint seed)
         {
+            CreateDrop(position, gun, magazine, reserve, medkits, seed, false);
+        }
+
+        private Drop CreateDrop(Vector3 position, AarisWeaponSpec gun,
+            int magazine, int reserve, int medkits, uint seed, bool externalVisual)
+        {
             // Every real match has at most 100 rivals plus two supply events.
             // A corrupt/repeated producer cannot grow the pool in combat or
             // evict existing authoritative loot. QA checks this diagnostic.
-            if (unusedDrops.Count == 0) { PoolExhaustions++; return; }
+            if (unusedDrops.Count == 0) { PoolExhaustions++; return null; }
             bool hasGun = gun != null && gun.Valid;
             bool emptyMarker = !hasGun && medkits <= 0;
             bool deferGroundSnap = player != null &&
@@ -151,7 +157,8 @@ namespace Aaris.MapReview
                 position = SnapToStationaryGround(position);
             Drop record = unusedDrops.Pop();
             record.position = position;
-            record.pendingGroundSnap = deferGroundSnap;
+            record.externalVisual = externalVisual;
+            record.pendingGroundSnap = deferGroundSnap && !externalVisual;
             record.gun = hasGun ? gun : null;
             record.magazine = hasGun ? Mathf.Clamp(magazine, 0, gun.magazineSize) : 0;
             record.spreadSeed = seed;
@@ -162,10 +169,11 @@ namespace Aaris.MapReview
             AarisMobileStreamingFrameGate.MarkActivity(AarisMobileStreamingFrameGate.FrameActivity.Loot);
             // Show an already-built shell on the same accepted death. Keep all
             // logical loot even when the bounded visual pool is saturated.
-            if (!deferGroundSnap && player != null &&
+            if (!externalVisual && !deferGroundSnap && player != null &&
                 (position - player.position).sqrMagnitude <= VisualRadius * VisualRadius)
                 AdmitVisual(record);
             nextPoll = 0f;
+            return record;
         }
 
         // The supply event owns one far-visible crate and smoke renderer. The
@@ -173,16 +181,13 @@ namespace Aaris.MapReview
         internal int SpawnSupply(Vector3 position, AarisWeaponSpec gun, uint seed)
         {
             if (gun == null || !gun.Valid) return 0;
-            int beforeCount = drops.Count;
-            Spawn(position, gun, gun.magazineSize, Mathf.Max(gun.reserveAmmo,
-                gun.magazineSize * 4), 3, seed);
-            if (drops.Count == beforeCount) return 0;
-            Drop supply = drops[drops.Count - 1];
-            Release(supply);
+            // The event has already placed its validated crate. Never activate
+            // a second pooled shell just to release it on the landing frame.
+            Drop supply = CreateDrop(position, gun, gun.magazineSize, Mathf.Max(gun.reserveAmmo,
+                gun.magazineSize * 4), 3, seed, true);
+            if (supply == null) return 0;
             supply.supplyId = ++nextSupplyId;
             supply.supplyHelmet = supply.supplyVest = true;
-            supply.externalVisual = true;
-            supply.pendingGroundSnap = false; // Event validated native terrain and clearance.
             latestSupply = supply;
             return supply.supplyId;
         }

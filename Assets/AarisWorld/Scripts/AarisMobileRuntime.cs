@@ -195,11 +195,11 @@ namespace Aaris.MapReview
         private UniversalRenderPipelineAsset androidPipeline;
         private AarisAdreno610RenderSettings fixedAndroidRenderSettings;
         private const float LandingRenderGraceSeconds = 1.5f;
-        private AarisMobileWorldBudget worldBudget, flightPreview;
+        private AarisMobileWorldBudget worldBudget, temporaryWorldBudget;
         private bool highView, appliedHighView, appliedBusyView;
         private float flightResolutionUntil;
         private AarisMobileWorldBudget.Pressure worldPressure;
-        private bool watchWorldFrames;
+        private bool monitorFromFlight;
         private int priorWorldTarget;
         private float originalRenderScale = 1f;
         private float lastAppliedRenderScale = 1f;
@@ -428,15 +428,15 @@ namespace Aaris.MapReview
             // Use a smaller world target before the first terrain draw even
             // on a monitored GPU with an unknown driver ID. The HUD is an
             // overlay and continues to render at display resolution.
-            if (watchWorldFrames && androidPipeline != null && startupDrop != null &&
+            if (monitorFromFlight && androidPipeline != null && startupDrop != null &&
                 startupDrop.isActiveAndEnabled && startupDrop.Phase == AarisOfflineDrop.DropPhase.InPlane)
             {
                 highView = true;
                 if (worldBudget == null)
                 {
-                    flightPreview = new AarisMobileWorldBudget(androidPipeline, terrains, preview: true);
-                    flightPreview.SetPressure(true);
-                    flightPreview.SetResolutionPressure(false, true);
+                    temporaryWorldBudget = new AarisMobileWorldBudget(androidPipeline, terrains, preview: true);
+                    temporaryWorldBudget.SetPressure(true);
+                    temporaryWorldBudget.SetResolutionPressure(false, true);
                 }
                 else worldBudget.SetPressure(true);
                 flightResolutionUntil = Time.unscaledTime + LandingRenderGraceSeconds;
@@ -595,7 +595,7 @@ namespace Aaris.MapReview
                     AarisMobileStreamingFrameGate.ImportDeferredAttempts +
                     AarisMobileStreamingFrameGate.ImportSettleDeferredAttempts;
             }
-            watchWorldFrames = constrainedGraphics || memoryMB <= 4096;
+            monitorFromFlight = constrainedGraphics || memoryMB <= 4096;
             // Unlisted GPUs start with the existing authored quality. Monitor
             // a 4 GB device even when this setup returns before the GPU caps.
             if (memoryMB > 3072 && !constrainedGraphics) return;
@@ -695,45 +695,53 @@ namespace Aaris.MapReview
 
         private void ObserveWorldFrame(float dt)
         {
-            if (!watchWorldFrames || androidPipeline == null) return;
+            if (androidPipeline == null) return;
             if (Time.timeScale <= 0f) { worldPressure.ResetWindow(); return; }
-            worldPressure.Observe(dt);
             bool airborne = startupDrop != null && startupDrop.isActiveAndEnabled && !startupDrop.HasLanded;
+            // A larger phone can start smoothly and throttle later. Leave its
+            // flight alone and monitor ground play for reversible relief only.
+            if (!monitorFromFlight && airborne) return;
+            worldPressure.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds(),
+                AarisAndroidThermalGovernor.ModerateThermalPressure ||
+                AarisAndroidThermalGovernor.SuspendSpeculativePrefetch);
             highView = airborne && startupDrop.HighAltitudeView;
             float now = Time.unscaledTime;
             // Keep the same target through touchdown and the first burst of
             // nearby colliders, supplies and vehicle work.
             if (airborne) flightResolutionUntil = now + LandingRenderGraceSeconds;
             bool flightResolution = now < flightResolutionUntil;
-            if (flightPreview != null)
-            {
-                if (flightResolution || worldPressure.Heavy)
-                {
-                    flightPreview.SetPressure(highView || worldPressure.Heavy);
-                    flightPreview.SetResolutionPressure(worldPressure.Severe, flightResolution);
-                }
-                else
-                {
-                    flightPreview.Restore();
-                    flightPreview = null;
-                }
-            }
             if (worldBudget == null)
             {
-                // A fast 4 GB GPU keeps its native settings. Use one admitted
-                // frame for a persistent change, never resize every few frames.
-                if (!worldPressure.Heavy || !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
-                    AarisMobileStreamingFrameGate.Work.General, due: true)) return;
-                flightPreview?.Restore();
-                flightPreview = null;
-                ApplyWorldBudget();
-                if (scopedVegetationRangeAvailable && startupDrop != null)
-                    scopedViewPlayer = startupDrop.GetComponent<AarisThirdPersonPlayer>();
+                if (!flightResolution && !worldPressure.Heavy)
+                {
+                    temporaryWorldBudget?.Restore();
+                    temporaryWorldBudget = null;
+                    return;
+                }
+                // Intermittent misses can shed distant detail and shadows
+                // without changing the FPS target or rebuilding the pipeline.
+                // Keep the match-long profile for its original device class
+                // and sustained overload. Both transitions share admission.
+                bool switchProfile = monitorFromFlight && worldPressure.Sustained;
+                if (worldPressure.Heavy && (switchProfile || temporaryWorldBudget == null) &&
+                    AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                        AarisMobileStreamingFrameGate.Work.General, due: true))
+                {
+                    if (switchProfile)
+                    {
+                        temporaryWorldBudget?.Restore();
+                        temporaryWorldBudget = null;
+                        ApplyWorldBudget();
+                        if (scopedVegetationRangeAvailable && startupDrop != null)
+                            scopedViewPlayer = startupDrop.GetComponent<AarisThirdPersonPlayer>();
+                    }
+                    else temporaryWorldBudget = new AarisMobileWorldBudget(androidPipeline, terrains);
+                }
             }
-            worldBudget.SetPressure(highView || worldPressure.Heavy);
-            // The saved scene disables the separate continuous resolution
-            // tuner. This is the fixed profile's emergency step only.
-            worldBudget.SetResolutionPressure(worldPressure.Severe, flightResolution);
+            var budget = worldBudget ?? temporaryWorldBudget;
+            if (budget == null) return;
+            budget.SetPressure(highView || worldPressure.Heavy);
+            budget.SetResolutionPressure(worldPressure.Severe, flightResolution);
         }
 
         // No texture mip limits, render scale, tree counts or source assets change.
@@ -1567,7 +1575,7 @@ namespace Aaris.MapReview
             // URP pipeline assets and QualitySettings survive scene reloads.
             // Restore only values still owned by this instance; avoid undoing
             // a deliberate change made by another quality controller.
-            flightPreview?.Restore();
+            temporaryWorldBudget?.Restore();
             worldBudget?.Restore();
             if (priorWorldTarget > 30 && Application.targetFrameRate == 30)
                 Application.targetFrameRate = priorWorldTarget;
@@ -1839,7 +1847,7 @@ namespace Aaris.MapReview
                 s.treeDrawMetres = terrains[0].treeDistance;
                 s.detailDrawMetres = terrains[0].detailObjectDistance;
             }
-            s.lowMemoryShadowDistance = (worldBudget != null || flightPreview != null) && androidPipeline != null ? androidPipeline.shadowDistance : appliedShadowDistance;
+            s.lowMemoryShadowDistance = (worldBudget != null || temporaryWorldBudget != null) && androidPipeline != null ? androidPipeline.shadowDistance : appliedShadowDistance;
             s.effectiveTargetFps = EffectiveAndroidTargetFps(s.targetFps);
             s.cpuOnlyTimingSamples = cpuOnlyTimingSamples;
             s.latestCpuOnlyFrameMs = latestCpuOnlyFrameMs;

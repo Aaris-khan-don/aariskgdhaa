@@ -584,7 +584,11 @@ def audit():
     assert "internal const float WideDetails = 48f;" in world
     assert "internal const float WideTrees = 360f;" in world
     assert "if (constrainedGraphics) ApplyWorldBudget();" in quality_setup
-    assert "watchWorldFrames = constrainedGraphics || memoryMB <= 4096;" in quality_setup
+    assert "monitorFromFlight = constrainedGraphics || memoryMB <= 4096;" in quality_setup
+    assert "if (!monitorFromFlight && airborne) return;" in quality_setup
+    assert "bool switchProfile = monitorFromFlight && worldPressure.Sustained;" in quality_setup
+    assert "worldPressure.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds()," in quality_setup
+    assert "temporaryWorldBudget?.Restore();" in teardown
     assert "worldPressure.ResetWindow();" in resume
     assert "if (priorWorldTarget > 30) Application.targetFrameRate = 30;" in quality_setup
     assert "appliedShadows = heavy ? 0f : Mathf.Min(savedShadows, 48f);" in world
