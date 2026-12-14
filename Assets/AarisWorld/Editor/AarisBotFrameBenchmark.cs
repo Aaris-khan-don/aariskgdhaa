@@ -47,7 +47,7 @@ namespace Aaris.MapReview.Editor
         private static AarisOfflineBRDirector director;
         private static int phase, lastFrame = -1, warmCount, firstFrame;
         private static int baselineWarmCount;
-        private static float loadedGameStart, visibleWarmupStarted;
+        private static float loadedGameStart, warmupStarted;
         private static bool failed;
         static AarisBotFrameBenchmark()
         {
@@ -132,14 +132,20 @@ namespace Aaris.MapReview.Editor
                 else if (phase == 2)
                 {
                     warmCount++;
-                    bool warmTimeReady = !SessionState.GetBool(Session + "VisibleFar", false) ||
-                        Time.time - visibleWarmupStarted >= .8f;
+                    // The first patrol decision can take .35 s, followed by
+                    // up to 1.45 s at rest and another .35 s until the next
+                    // turn. A fast Editor can finish 55 frames in under .1 s.
+                    float warmupSeconds = SessionState.GetBool(Session + "VisibleFar", false) ? .8f : 2.4f;
+                    bool warmTimeReady = Time.time - warmupStarted >= warmupSeconds;
                     if (warmCount >= WarmupFrames && warmTimeReady)
                     {
+                        // Warm-up movement must never satisfy the measured run.
+                        for (int i = 0; i < botTransforms.Length; i++)
+                            initialPositions[i] = botTransforms[i].position;
                         loadedGameStart = Time.time;
                         File.AppendAllText(Path.Combine(Folder, "result.txt"),
                             "WARMUP_FRAMES=" + warmCount + " WARMUP_GAME_SECONDS=" +
-                            (Time.time - visibleWarmupStarted).ToString("F3") + "\n");
+                            (Time.time - warmupStarted).ToString("F3") + "\n");
                         phase = 3;
                     }
                 }
@@ -263,6 +269,9 @@ namespace Aaris.MapReview.Editor
                 // The synthetic test bypasses Initialize; assign a real
                 // roster slot so spatial updates match production behavior.
                 Set(brain, "spatialSlot", i);
+                // Mirror Initialize's per-seat seed instead of making every
+                // synthetic actor pick the same first pause and direction.
+                Set(brain, "remoteLootSeed", 0x9E3779B9u ^ ((uint)i + 1u));
                 Set(brain, "health", self);
                 Set(brain, "capsule", capsule);
                 Set(brain, "playerTarget", player);
@@ -296,11 +305,10 @@ namespace Aaris.MapReview.Editor
                     Set(brain, "visualRoot", marker);
                 }
                 botTransforms[i] = go.transform;
-                initialPositions[i] = position;
                 roster.SetValue(brain, i);
             }
             Physics.SyncTransforms();
-            visibleWarmupStarted = Time.time;
+            warmupStarted = Time.time;
             File.AppendAllText(Path.Combine(Folder, "result.txt"),
                 visibleFar ? "100 visible virtual rivals with native receivers spawned\n" :
                     "100 lightweight rivals spawned, 3 in local engagement range\n");

@@ -25,7 +25,7 @@ internal sealed class RivalPacingTests
         internal static float Sin(float n) => (float)Math.Sin(n);
     }
     struct Quaternion { internal static readonly Quaternion identity = default; }
-    struct Vector3
+    internal struct Vector3
     {
         internal float x, y, z;
         internal Vector3(float x, float y, float z) { this.x=x; this.y=y; this.z=z; }
@@ -36,7 +36,7 @@ internal sealed class RivalPacingTests
         public static Vector3 operator *(Vector3 a, float b) => new Vector3(a.x*b,a.y*b,a.z*b);
     }
 
-    sealed class AarisOfflineRival
+    internal sealed class AarisOfflineRival
     {
         const float FarSimulationDistance = 90f, FarSimulationInterval = .35f;
         internal int slot, count;
