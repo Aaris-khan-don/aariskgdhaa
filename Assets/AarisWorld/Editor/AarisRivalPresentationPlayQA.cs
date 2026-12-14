@@ -52,6 +52,7 @@ namespace Aaris.MapReview.Editor
         private static float probeDamageLoss;
         private static SphereCollider observedHeadAtDeath;
         private static GameObject retainedReentryRig;
+        private static Vector3 approachScale, approachForward;
         private static TerrainData reentryTerrainData;
         private static float reentryPreviousPhase, reentryPreviousThink, reentryStoppedPhase;
         private static bool reentryStopSampled;
@@ -122,6 +123,9 @@ namespace Aaris.MapReview.Editor
             public string failurePose, failurePoseError;
             public string scope = "Actual production AarisOfflineRival Initialize/Update and Humanoid graph in Editor Play Mode, controlled daylight floor and an explicitly recorded fixed simulation timestep. The real native GameView camera is submitted during observation so ordinary Animator culling sees the actual actor. No authored scene changes. The selected simulation rate is not measured runtime FPS; explicit Editor rendering, photos and reflection are QA overhead, not Android timing or full-map evidence.";
             public int simulationHz, simulationDeltaSamples;
+            public float breakawayMetres, breakawayLateralMetres, breakawayPeakSpeed, breakawayPeakYaw;
+            public int constantScaleSamples;
+            public bool reentryScaleRestored;
             public bool footProbeCrowdPassed;
             public int footProbeCrowdActors, footProbeCrowdObservedFrames, footProbeCrowdMinimumSamples;
             public int footProbeCrowdMaximumQueriesPerFrame, footProbeCrowdMaximumGapFrames;
@@ -361,6 +365,9 @@ namespace Aaris.MapReview.Editor
                     // The lengths of the two segments must stay constant even
                     // during a turn, crouch, suspension or LOD re-entry.
                     CheckLegLengths();
+                    Require(Get<GameObject>(bot, "visualRoot").transform.localScale.Equals(approachScale),
+                        "RIVAL_SCALE_MUST_STAY_AT_THE_ORIGINAL_FIT");
+                    report.constantScaleSamples++;
                     report.completedProductionPoseFrames++;
                 }
                 // Keep the actual production actor camera-visible while its real
@@ -727,6 +734,52 @@ namespace Aaris.MapReview.Editor
                 Require(Get<float>(bot, "rivalActualSpeed") < .05f, "NATIVE_RESTORED_STANCE_MUST_BE_STATIONARY");
                 VerifyRestoredStandingQueries();
                 VerifyHeadQueryControls();
+                // Move the reference player only. Do not inject sight or a
+                // movement vector. The actual actor must interrupt its hold.
+                motionOrigin = actor.transform.position;
+                approachForward = actor.transform.forward;
+                player.transform.position = motionOrigin + approachForward * 5f;
+                Physics.SyncTransforms();
+                Set(bot, "aimHoldUntil", Time.time + 3f);
+                lastMotionRotation = actor.transform.rotation;
+                motionBegan = Time.time; phase = 17; return;
+            }
+            if (phase == 17)
+            {
+                Require(elapsed < 2f, "NEARBY_VISIBLE_PLAYER_NOT_ACQUIRED");
+                if (Get<float>(bot, "breakawayUntil") <= Time.time)
+                {
+                    if ((bool)Call(director, "MayAttackPlayer", bot)) Set(bot, "nextThink", Time.time);
+                    return;
+                }
+                Require(Get<float>(bot, "aimHoldUntil") <= Time.time, "BREAKAWAY_DID_NOT_RELEASE_AIM");
+                motionBegan = Time.time; phase = 18; return;
+            }
+            if (phase == 18)
+            {
+                report.breakawayPeakSpeed = Mathf.Max(report.breakawayPeakSpeed, Get<float>(bot, "rivalActualSpeed"));
+                report.breakawayPeakYaw = Mathf.Max(report.breakawayPeakYaw,
+                    Quaternion.Angle(lastMotionRotation, actor.transform.rotation) / Time.deltaTime);
+                lastMotionRotation = actor.transform.rotation;
+                if (elapsed < 1.25f) return;
+                Vector3 step = actor.transform.position - motionOrigin;
+                report.breakawayMetres = Vector3.Dot(step, -approachForward);
+                report.breakawayLateralMetres = Mathf.Abs(Vector3.Dot(step, Vector3.Cross(Vector3.up, approachForward)));
+                Require(report.breakawayMetres > 1.8f && report.breakawayLateralMetres > .9f &&
+                    report.breakawayPeakSpeed > 3f && report.breakawayPeakSpeed < 4.5f &&
+                    report.breakawayPeakYaw < 320f && Vector3.Dot(actor.transform.forward, -approachForward) > .6f,
+                    "CLOSE_ENCOUNTER_MUST_TURN_AND_JOG_OUT_DIAGONALLY");
+                // Finish the manoeuvre and let the capsule settle before the
+                // independent retained-rig test starts from a standing pose.
+                Set(bot, "nextThink", float.MaxValue);
+                Set(bot, "investigateUntil", 0f);
+                Set(bot, "roamPauseUntil", float.MaxValue);
+                motionBegan = Time.time; phase = 19; return;
+            }
+            if (phase == 19)
+            {
+                if (elapsed < .8f) return;
+                Require(Get<float>(bot, "rivalActualSpeed") < .05f, "BREAKAWAY_DID_NOT_FINISH");
                 BeginDetailedReentryCheck();
                 return;
             }
@@ -843,6 +896,8 @@ namespace Aaris.MapReview.Editor
                     Get<Animator>(bot, "detailedAnimator") == animator,
                     "SHORT_LOD_EXIT_MUST_RETAIN_THE_SAME_HUMANOID");
                 RecordReentryPose("hidden-retained");
+                // Negative control for a root-scale reset while culled.
+                retainedReentryRig.transform.localScale = approachScale * 1.8f;
                 player.transform.position = actor.transform.position - Vector3.forward * 150f;
                 Set(bot, "roamPoint", actor.transform.position + actor.transform.forward * 60f);
                 Set(bot, "roamPauseUntil", 0f); Set(bot, "roamPace", 4.2f);
@@ -863,6 +918,8 @@ namespace Aaris.MapReview.Editor
                     Get<GameObject>(bot, "visualRoot") == retainedReentryRig &&
                     Get<Animator>(bot, "detailedAnimator") == animator,
                     "RETURN_BAND_MUST_EXERCISE_VIRTUAL_ACTOR_WITH_RETAINED_DETAILED_RIG");
+                report.reentryScaleRestored = retainedReentryRig.transform.localScale.Equals(approachScale);
+                Require(report.reentryScaleRestored, "FIRST_VISIBLE_FRAME_MUST_RESTORE_FITTED_SCALE");
                 // The GameView pump runs on Editor update, separately from
                 // the late pose observer. Its current or preceding native
                 // camera frame must be fresh, then the returned Animator gets
@@ -1722,6 +1779,7 @@ namespace Aaris.MapReview.Editor
             Call(bot, "SetDetailedRenderVisibility", true);
             animator = Get<Animator>(bot, "detailedAnimator");
             Require(animator != null && animator.isHuman, "NATIVE_HUMANOID_UNAVAILABLE");
+            approachScale = Get<GameObject>(bot, "visualRoot").transform.localScale;
             AnimationClip run = Get<AnimationClip>(director, "rivalRun");
             report.runClip = run != null ? run.name : "none";
             if (Bot.GetField("rivalStrideMetres", Hidden) != null)

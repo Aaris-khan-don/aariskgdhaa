@@ -236,11 +236,8 @@ namespace Aaris.MapReview
                 rig = Instantiate(prefab, transform, false);
                 rig.name = "Prewarmed native rival rig";
                 rig.transform.localPosition = Vector3.zero;
-                foreach (Collider collider in rig.GetComponentsInChildren<Collider>(true))
-                { collider.enabled = false; Destroy(collider); }
-                foreach (Rigidbody body in rig.GetComponentsInChildren<Rigidbody>(true))
-                { body.isKinematic = true; body.detectCollisions = false; }
                 Renderer[] renderers = rig.GetComponentsInChildren<Renderer>(true);
+                PrepareImportedRival(rig, renderers);
                 // Keep the calibration rig invisible throughout all loading
                 // frames, including the first native bake and the head fit.
                 bool[] authoredVisibility = new bool[renderers.Length];
@@ -248,12 +245,6 @@ namespace Aaris.MapReview
                 {
                     authoredVisibility[i] = renderers[i].forceRenderingOff;
                     renderers[i].forceRenderingOff = true;
-                }
-                foreach (Renderer renderer in renderers)
-                {
-                    Material[] materials = renderer.sharedMaterials;
-                    for (int i = 0; i < materials.Length; i++) materials[i] = CompatibleRivalMaterial(materials[i]);
-                    renderer.sharedMaterials = materials;
                 }
                 Animator animator = rig.GetComponentInChildren<Animator>(true);
                 if (animator == null) animator = rig.AddComponent<Animator>();
@@ -797,6 +788,15 @@ namespace Aaris.MapReview
             rivalProceduralBones[rivalProceduralBoneCount++] = new RivalProceduralBone { bone = bone };
         }
 
+        // Only the idle fit owns stature. Re-enabling a Humanoid or sampling
+        // an imported root track can write its original scale. Repair drift
+        // before pose solving without multiplying or resizing the hit capsule.
+        private void RestoreRivalBodyScale(Transform model)
+        {
+            if (!model.localScale.Equals(rivalVisualRestScale))
+                model.localScale = rivalVisualRestScale;
+        }
+
         private void RestoreRivalNativePose()
         {
             if (!rivalProceduralApplied || rivalDeathFalling || Time.timeScale <= 0f) return;
@@ -1057,6 +1057,7 @@ namespace Aaris.MapReview
                 if (rivalHeldWeapon != null && rivalHeldWeapon.gameObject.activeSelf) rivalHeldWeapon.gameObject.SetActive(false);
                 return;
             }
+            RestoreRivalBodyScale(visualRoot.transform);
             if (Time.timeScale <= 0f)
             {
                 RestoreRivalCompletedPose();

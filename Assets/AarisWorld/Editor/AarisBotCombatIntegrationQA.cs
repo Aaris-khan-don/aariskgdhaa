@@ -971,6 +971,18 @@ namespace Aaris.MapReview.Editor
             }
         }
 
+        // The live match protects the opening roster and grants one rival
+        // duel after fifteen player eliminations. Model the counters for
+        // that phase only, leaving every actor in the selection fixture.
+        private static void SetDuelProgress(AarisOfflineBRDirector director, int kills, StringBuilder report)
+        {
+            Set(director, "spawnedRivals", 100);
+            Set(director, "activeRivals", 100 - kills);
+            Set(director, "playerEliminations", kills);
+            bool allowed = (bool)typeof(AarisOfflineBRDirector).GetProperty("AllowRivalDuel", Instance).GetValue(director);
+            Check(allowed == (kills >= 15), "Rival duel policy at player kills=" + kills, report);
+        }
+
         private static void VerifyVirtualCombat(StringBuilder report)
         {
             var root = new GameObject("Temporary remote 100-bot math combat QA");
@@ -986,6 +998,7 @@ namespace Aaris.MapReview.Editor
                 director.enabled = false;
                 Set(director, "player", player.transform);
                 Set(director, "playerHealth", playerHP);
+                SetDuelProgress(director, 15, report);
                 var alpha = new GameObject("Remote Alpha");
                 alpha.transform.SetParent(root.transform, false);
                 alpha.transform.position = Origin + Vector3.right * 1000f;
@@ -1271,6 +1284,7 @@ namespace Aaris.MapReview.Editor
                 Set(director, "started", true);
                 var roster = (Array)Get(director, "rivals");
                 Check(roster.Length == 100, "Exactly 100 rival roster slots", report);
+                SetDuelProgress(director, 0, report);
                 var bots = new Component[100];
                 var health = new AarisOfflineHealth[100];
                 Vector3[] nearby = { new Vector3(6f, 0f, 0f),
@@ -1293,6 +1307,10 @@ namespace Aaris.MapReview.Editor
                     QueryBody(go);
                     health[i] = Health(go);
                     bots[i] = go.AddComponent(BotType);
+                    // The first real discharge wakes nearby bots through the
+                    // spatial index. Supply the same owner and slot as Initialize.
+                    Set(bots[i], "owner", director);
+                    Set(bots[i], "spatialSlot", i);
                     Set(bots[i], "health", health[i]);
                     Set(bots[i], "playerTarget", player.transform);
                     Set(bots[i], "playerTargetHealth", pHp);
@@ -1520,7 +1538,7 @@ namespace Aaris.MapReview.Editor
                 // Verify the actual rival Update decision, not only a direct
                 // helper call: the hunter must acquire the second opponent
                 // and flag real physical sight in the same think tick.
-                Set(hunter, "owner", director);
+                SetDuelProgress(director, 15, report);
                 Set(hunter, "capsule", hunter.GetComponent<CharacterController>());
                 Set(hunter, "nextVisualCheck", float.MaxValue);
                 Set(hunter, "staggeredVisualDelay", float.MaxValue);
@@ -1537,6 +1555,7 @@ namespace Aaris.MapReview.Editor
                 Check((Transform)Get(hunter, "target") == visibleRival.transform &&
                     (bool)Get(hunter, "canSee"),
                     "Live bot think chooses and sees wall-clear rival", report);
+                SetDuelProgress(director, 0, report);
                 Object.DestroyImmediate(rivalCover);
                 Physics.SyncTransforms();
                 Check((bool)Call(hunter, "HasSightToRival", blockedRival.transform),
