@@ -371,6 +371,8 @@ namespace Aaris.MapReview
                 numbers[i].canvasRenderer.SetAlpha(0f);
             }
             AarisHudGlyphs.ApplyCanvasShader(root.transform);
+            healthSafeRoot.gameObject.SetActive(AarisMobileHudStyle.DetailedHud);
+            scopeText.gameObject.SetActive(AarisMobileHudStyle.DetailedHud);
             Canvas.ForceUpdateCanvases();
             for (int i = 0; i < numbers.Length; i++)
                 numbers[i].gameObject.SetActive(false);
@@ -396,7 +398,7 @@ namespace Aaris.MapReview
 
         private void HealthChanged(AarisOfflineHealth changed)
         {
-            if (changed == null || healthText == null) return;
+            if (changed == null || healthText == null || !AarisMobileHudStyle.DetailedHud) return;
             int current = Mathf.CeilToInt(changed.CurrentHealth);
             int max = Mathf.CeilToInt(changed.MaximumHealth);
             // Fractional HP loss must not continue to advertise a FULL bar.
@@ -446,7 +448,7 @@ namespace Aaris.MapReview
 
         private void Damaged(AarisOfflineHealth receiver, float amount, GameObject attacker)
         {
-            if (receiver != health) return;
+            if (receiver != health || !AarisMobileHudStyle.DetailedHud) return;
             // The new pooled annular overlay has exact 360-degree bearings
             // and receives the immutable blast origin from the health event.
             if (AarisTacticalAwareness.IsVisible)
@@ -491,7 +493,7 @@ namespace Aaris.MapReview
             if (instance == null || attacker == null || instance.gameObject != attacker ||
                 !instance.isActiveAndEnabled || amount <= 0f) return;
             AarisMobileStreamingFrameGate.MarkActivity(AarisMobileStreamingFrameGate.FrameActivity.Hit);
-            instance.AddNumber(amount, headshot, worldHitPosition);
+            if (AarisMobileHudStyle.DetailedHud) instance.AddNumber(amount, headshot, worldHitPosition);
             AarisTacticalAwareness.NotifyHit(attacker, headshot);
         }
 
@@ -535,8 +537,12 @@ namespace Aaris.MapReview
         private void LateUpdate()
         {
             if (canvas == null) return;
-            RefreshHealthSafeArea(false);
-            UpdateHealthFill(Time.unscaledDeltaTime);
+            bool detailed = AarisMobileHudStyle.DetailedHud;
+            if (detailed)
+            {
+                RefreshHealthSafeArea(false);
+                UpdateHealthFill(Time.unscaledDeltaTime);
+            }
             float now = Time.unscaledTime;
             if (hitFlash != null && hitFlash.gameObject.activeSelf)
             {
@@ -573,12 +579,14 @@ namespace Aaris.MapReview
             // hide the optic without hiding the authoritative HP bar.
             bool armed = inventory != null && inventory.CanShowCombatReticle &&
                 (drop == null || drop.HasLanded);
+            bool sightRequested = armed && (detailed || inventory.Aiming ||
+                (actions != null && actions.FireHeld));
             RefreshAimCamera();
-            AarisEquippedGun gun = armed ? inventory.Current : null;
-            int scope = armed ? gun.Spec.scopePower : 0;
-            int activeScope = armed ? inventory.ActiveScopePower : 0;
+            AarisEquippedGun gun = sightRequested ? inventory.Current : null;
+            int scope = sightRequested ? gun.Spec.scopePower : 0;
+            int activeScope = sightRequested ? inventory.ActiveScopePower : 0;
             RefreshReticleGeometry(activeScope);
-            UpdateReticleSpread(gun, activeScope, armed);
+            UpdateReticleSpread(gun, activeScope, sightRequested);
             if (gun != lastAimGun || aimCamera != lastAimCamera || activeScope != lastAimScope)
             {
                 nextAimCheck = now;
@@ -587,7 +595,7 @@ namespace Aaris.MapReview
                 lastAimCamera = aimCamera;
                 lastAimScope = activeScope;
             }
-            if (!armed || aimCamera == null || !aimCamera.isActiveAndEnabled)
+            if (!sightRequested || aimCamera == null || !aimCamera.isActiveAndEnabled)
             {
                 lockedRival = null;
                 nextAimCheck = now;
@@ -632,7 +640,7 @@ namespace Aaris.MapReview
             }
             bool lockOn = lockedRival != null;
             if (lockDot.gameObject.activeSelf != lockOn) lockDot.gameObject.SetActive(lockOn);
-            string labelText = armed
+            string labelText = detailed && armed
                 ? ScopeHudText(scope, inventory.Aiming) : "";
             if (scopeText.text != labelText) scopeText.text = labelText;
             bool showOptic = armed && inventory.Aiming && scope >= 2;
@@ -660,8 +668,8 @@ namespace Aaris.MapReview
                     crosshair[i].color = color;
             }
             for (int i = 0; i < crosshair.Length; i++)
-                if (crosshair[i].gameObject.activeSelf != armed)
-                    crosshair[i].gameObject.SetActive(armed);
+                if (crosshair[i].gameObject.activeSelf != sightRequested)
+                    crosshair[i].gameObject.SetActive(sightRequested);
         }
 
         private void OnEnable()

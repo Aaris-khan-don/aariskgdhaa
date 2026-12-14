@@ -22,7 +22,7 @@ class CombatFlashLifecycle(unittest.TestCase):
     def test_real_hp_loss_reactivates_flash(self):
         damage = SOURCE.split("private void Damaged(", 1)[1].split(
             "public static void NotifyOutgoingDamage(", 1)[0]
-        self.assertIn("if (receiver != health) return;", damage)
+        self.assertIn("if (receiver != health || !AarisMobileHudStyle.DetailedHud) return;", damage)
         self.assertIn("hitFadeUntil = Time.unscaledTime + .35f;", damage)
         self.assertIn("if (hitFlash != null && !hitFlash.gameObject.activeSelf)", damage)
         self.assertIn("hitFlash.gameObject.SetActive(true);", damage)

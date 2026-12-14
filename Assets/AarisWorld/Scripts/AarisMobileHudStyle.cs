@@ -24,8 +24,14 @@ namespace Aaris.MapReview
         private static Font font;
 
 #if UNITY_EDITOR
+        // Dedicated captures still exercise the diagnostic overlays and their geometry.
+        internal static readonly bool DetailedHud =
+            !string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_DIR")) &&
+            System.Environment.GetEnvironmentVariable("AARIS_COMPACT_HUD_QA") != "1";
         // Editor QA injects an actual pixel inset into the production anchors.
         internal static Rect? SafeAreaOverride;
+#else
+        internal static readonly bool DetailedHud = false;
 #endif
         internal static Rect SafeArea
         {

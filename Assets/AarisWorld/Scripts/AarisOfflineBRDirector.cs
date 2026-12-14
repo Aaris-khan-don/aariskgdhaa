@@ -2777,6 +2777,7 @@ namespace Aaris.MapReview
 
         private void CreateStatus()
         {
+            if (!AarisMobileHudStyle.DetailedHud) return;
             var canvasRoot = new GameObject("Aaris BR Status", typeof(RectTransform),
                 typeof(Canvas), typeof(CanvasScaler));
             canvasRoot.transform.SetParent(transform, false);

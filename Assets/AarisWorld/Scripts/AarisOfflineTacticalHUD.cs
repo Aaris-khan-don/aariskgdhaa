@@ -117,6 +117,7 @@ namespace Aaris.MapReview
         private GraphicRaycaster raycaster;
         private RectTransform safe;
         private RectTransform medkitButton, helmetFill, vestFill;
+        private Image healthRing;
         private Text wallLabel, grenadeLabel;
         private float nextThrow;
         private float nextOptionalComponentRefresh;
@@ -336,8 +337,19 @@ namespace Aaris.MapReview
                 shownSeconds = -1;
                 medicalText.text = AarisWeaponHUD.AmmoNumber(medkits);
             }
-            SetProtectionFill(helmetFill, medicalHealth != null ? medicalHealth.HelmetProtection : 0f);
-            SetProtectionFill(vestFill, medicalHealth != null ? medicalHealth.VestProtection : 0f);
+            if (AarisMobileHudStyle.DetailedHud)
+            {
+                SetProtectionFill(helmetFill, medicalHealth != null ? medicalHealth.HelmetProtection : 0f);
+                SetProtectionFill(vestFill, medicalHealth != null ? medicalHealth.VestProtection : 0f);
+            }
+            else if (medicalHealth != null)
+            {
+                float fraction = Mathf.Clamp01(medicalHealth.CurrentHealth /
+                    Mathf.Max(1f, medicalHealth.MaximumHealth));
+                float fill = Mathf.Round(fraction * 50f) / 50f;
+                if (healthRing.fillAmount != fill) healthRing.fillAmount = fill;
+                SetActionTint(healthRing, fraction <= .25f ? AarisMobileHudStyle.Danger : AarisMobileHudStyle.Mint);
+            }
             SetActionTint(medicalBacking, medkits > 0 ? AarisMobileHudStyle.Mint : AarisMobileHudStyle.Inactive);
             if (healButton.interactable != (medkits > 0)) healButton.interactable = medkits > 0;
             if (shownWalls != gloo.Count)
@@ -543,6 +555,18 @@ namespace Aaris.MapReview
                 new Vector2(240f, 170f), AarisMobileHudStyle.Icon.Medkit, out medicalBacking);
             medkitButton = medicalBacking.rectTransform;
             healButton = AarisMobileHudStyle.BindButton(medicalBacking, StartHealing);
+            if (!AarisMobileHudStyle.DetailedHud)
+            {
+                healthRing = AarisMobileHudStyle.Graphic(medkitButton, "Player health",
+                    Vector2.one * .5f, Vector2.zero, medkitButton.sizeDelta - Vector2.one * 9f,
+                    AarisHudGlyphs.Ring, AarisMobileHudStyle.Mint);
+                healthRing.type = Image.Type.Filled;
+                healthRing.fillMethod = Image.FillMethod.Radial360;
+                healthRing.fillOrigin = (int)Image.Origin360.Top;
+                healthRing.rectTransform.SetAsFirstSibling();
+                AarisHudGlyphs.ApplyCanvasShader(canvasObject.transform);
+                return;
+            }
 
             var plate = AarisMobileHudStyle.Backing(safe, "Protection", Vector2.up,
                 new Vector2(80f, -168f), new Vector2(123f, 46f), true, AarisMobileHudStyle.Inactive);

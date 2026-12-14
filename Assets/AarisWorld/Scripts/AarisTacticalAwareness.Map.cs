@@ -412,19 +412,38 @@ namespace Aaris.MapReview
             if (openPanel == Panel.Bag) DrawBag();
 
             PlaceMini(miniPin, hasWaypoint, waypoint, true);
-            // Reuse the confirmed attack slots. No roster scans, extra sight
-            // rays, guessed locations or lingering pins after a defeat.
+            // Confirmed encounters win the two map slots. The compact HUD
+            // can fill empty slots from the existing shortlist of gunshots.
             var director = AarisOfflineBRDirector.ForPlayer(transform);
+            Camera view = motor != null ? motor.AimCamera : null;
+            float now = Time.time;
+            int shotIndex = 0;
             Vector2 firstBearing = default;
             for (int i = 0; i < miniAttackers.Length; i++)
             {
                 Vector3 enemy = default;
                 bool live = director != null && director.TryGetEngagedRival(i, out enemy);
+                bool heard = false;
+                if (!live && !AarisMobileHudStyle.DetailedHud && director != null)
+                {
+                    while (shotIndex < sounds.ShotSlots)
+                    {
+                        AarisTacticalSoundEvent shot = sounds.ShotAt(shotIndex++);
+                        if (shot.ExpiresAt <= now) break;
+                        if ((shot.Position - playerPosition).sqrMagnitude > shot.Range * shot.Range ||
+                            !director.TryGetSeparateShooter(shot.SourceId, out var rival)) continue;
+                        live = view != null && view.isActiveAndEnabled &&
+                            VisibleShooter(i, true, view, playerPosition, rival, director, shot.Range, out enemy);
+                        heard = !live;
+                        if (heard) enemy = shot.Position;
+                        break;
+                    }
+                }
                 PlaceMini(miniAttackers[i], live, enemy);
                 // At ten metres the exact dot is only 4.4 UI units from the
                 // centre of the 22-unit player icon. Keep the dot in place
                 // and show the attacker's camera-relative bearing on the rim.
-                Vector2 direction = live ? minimap.WorldToView(enemy).normalized : Vector2.zero;
+                Vector2 direction = live || heard ? minimap.WorldToView(enemy).normalized : Vector2.zero;
                 DrawAttackerBearing(attackerBearings[i], direction, firstBearing);
                 if (i == 0) firstBearing = direction;
                 if (full) PlaceOverview(overviewAttackers[i], live, enemy);
