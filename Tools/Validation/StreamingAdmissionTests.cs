@@ -36,6 +36,7 @@ namespace UnityEngine
     public enum TouchPhase { Began, Moved, Stationary, Ended, Canceled }
     public struct Vector2 { public float x, sqrMagnitude; }
     public struct Touch { public TouchPhase phase; public Vector2 position, deltaPosition; }
+    public static class AarisBattleHUD { public static bool HasDueFireInput; }
     public static class Input
     {
         public static Touch[] touches;
@@ -139,6 +140,19 @@ internal static class StreamingAdmissionTests
         Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Stick hid simultaneous fast turn");
         Frame(frame + 3);
         Check(!AarisMobileStreamingFrameGate.IsInteractionFrame, "Turn protection did not expire");
+        Frame(frame + 4);
+        Input.touches = new[] { new Touch { phase = TouchPhase.Stationary } };
+        AarisBattleHUD.HasDueFireInput = true;
+        ReadGesture();
+        Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Work admitted before held shot");
+        Frame(frame + 5);
+        Input.touches = new Touch[0];
+        ReadGesture();
+        Check(AarisMobileStreamingFrameGate.IsInteractionFrame, "Buffered tap lost protection");
+        Frame(frame + 6);
+        AarisBattleHUD.HasDueFireInput = false;
+        ReadGesture();
+        Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Press blocked cooldown frames");
     }
 
     private static void InteractionBudget()
@@ -621,6 +635,28 @@ internal static class StreamingAdmissionTests
     private static void Pressure()
     {
         RepeatedMisses();
+        Configure();
+        int last = -10, count = 0;
+        for (int f = 1; f <= 120; f++)
+        {
+            Frame(f, f % 2 == 0 ? .050f : .033f);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            if (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) continue;
+            if (f > 30) Check(f - last >= 3, "Repeated jitter kept admitting every other frame");
+            last = f;
+            count++;
+        }
+        Check(count >= 25 && count < 45, "Jitter spacing lost progress or failed to spread builds");
+        Configure();
+        Frame(5, .35f);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame(); // no requester on the hitch
+        for (int f = 6; f <= 9; f++)
+        {
+            Frame(f);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() == (f == 9),
+                "Missed or extended a hitch hidden behind a different admission fence");
+        }
         Configure();
         int admitted = 0;
         for (int frame = 1; frame <= 300; frame++)

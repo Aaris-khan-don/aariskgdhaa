@@ -79,6 +79,10 @@ namespace Aaris.MapReview
             {
                 float budget = CurrentFrameBudgetSeconds(frame);
                 float elapsed = Time.unscaledDeltaTime;
+                // A busy import or input fence may keep every caller out of
+                // ShouldDeferForFramePressure on the actual hitch frame.
+                if (elapsed >= LongHitchThresholdSeconds)
+                    longHitchRecoveryThroughFrame = frame + LongHitchRecoveryFrames;
                 if (budget != observedBudget || elapsed >= LongHitchThresholdSeconds)
                 {
                     observedBudget = budget;
@@ -314,6 +318,7 @@ namespace Aaris.MapReview
         private static int lastThermalModelAdmissionFrame = -1;
         private static float observedBudget;
         private static int missedFrameDebt;
+        private static int lastSpeculativeFrame = -1;
         internal static int ThermalSpacingDeferredAttempts { get; private set; }
         // One frame of native retirement after a streamed hierarchy is destroyed.
         private static int nativeTeardownSettleFrame = -1;
@@ -765,6 +770,7 @@ namespace Aaris.MapReview
                 MeasuredBudgetSpeculativeProgressAdmissions = 0;
             lastThermalModelAdmissionFrame = -1;
             ThermalSpacingDeferredAttempts = 0;
+            lastSpeculativeFrame = -1;
             nativeTeardownSettleFrame = -1;
             devicePolicyReady = constrainedDevice = false;
             importIntegrationFrame = pressureDecisionFrame = -1;
@@ -1126,9 +1132,15 @@ namespace Aaris.MapReview
                     ThermalSpacingDeferredAttempts++;
                     return false;
                 }
-                if (!urgentScene && !due && missedFrameDebt >= 16 &&
-                    lastThermalModelAdmissionFrame >= 0 && frame - lastThermalModelAdmissionFrame == 1)
-                    return false;
+                if (!urgentScene && !due && missedFrameDebt >= 16)
+                {
+                    if (lastThermalModelAdmissionFrame >= 0 && frame - lastThermalModelAdmissionFrame == 1)
+                        return false;
+                    // Alternating late/healthy presents can otherwise admit
+                    // a new speculative hierarchy on every recovery frame.
+                    if (lastSpeculativeFrame >= 0 && frame - lastSpeculativeFrame < 3)
+                        return false;
+                }
                 // The measured-pressure fallback is last: it cannot consume
                 // a progress slot while an earlier native/thermal fence owns
                 // this frame, and cannot bypass any of those fences.
@@ -1136,6 +1148,7 @@ namespace Aaris.MapReview
                 claimedFrame = frame;
                 currentWorkMask |= 1 << (int)work;
                 lastThermalModelAdmissionFrame = frame;
+                if (!urgentScene && !due) lastSpeculativeFrame = frame;
             }
 #endif
             return true;

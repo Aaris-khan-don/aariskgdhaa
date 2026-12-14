@@ -163,6 +163,11 @@ namespace Aaris.MapReview
             UpdatePlacement();
         }
 
+        internal void DragAim(Vector2 delta)
+        {
+            if (aiming && motor != null) motor.ForwardLookDelta(delta);
+        }
+
         public void CancelAim()
         {
             aiming = false;
@@ -248,15 +253,16 @@ namespace Aaris.MapReview
             placementValid = false;
             Vector3 ahead = Vector3.ProjectOnPlane(look, Vector3.up).normalized;
             if (ahead.sqrMagnitude < 0.5f) ahead = transform.forward;
-            float desired = Mathf.Lerp(minimumDistance, Mathf.Max(maximumDistance, minimumDistance),
-                Mathf.InverseLerp(-0.75f, 0.4f, look.y));
-            // Favor the first walkable surface under the aiming reticle.
-            // The old fixed-distance approximation made the wall appear
-            // disconnected from where the player actually pointed.
-            // Camera is behind the avatar: a steep downward look can hit
-            // ground behind the player. Keep a fixed forward hemisphere so
-            // unordered ray hits cannot reverse the intended deployment.
-            Vector3 lookAhead = ahead;
+            // A normal 12-degree shoulder view should place cover nearby.
+            // Raising the view smoothly extends reach to the configured max.
+            float reach = Mathf.InverseLerp(-.55f, .4f, look.y);
+            float reachLimit = Mathf.Lerp(minimumDistance, Mathf.Max(maximumDistance, minimumDistance),
+                reach * reach);
+            float desired = reachLimit;
+            // Only shorten that reach for nearer walkable ground. Dropping
+            // the ray below the minimum used to switch to a distant fallback.
+            // Measure forward depth independently of the camera's shoulder
+            // offset so looking at the player's feet cannot reverse the wall.
             float nearestGround = float.PositiveInfinity;
             RaycastHit[] cameraHitResults;
             int cameraHits = CompleteRayHits(cameraPosition,
@@ -271,17 +277,18 @@ namespace Aaris.MapReview
                         hit.normal.y < MinimumSupportNormal) continue;
                     Vector3 flat = hit.point - player;
                     flat.y = 0f;
-                    float targetDistance = flat.magnitude;
-                    if (Vector3.Dot(flat, lookAhead) > 0f &&
-                        targetDistance >= minimumDistance * 0.7f &&
-                        targetDistance <= maximumDistance + 1f &&
-                        hit.distance < nearestGround)
-                    {
-                        nearestGround = hit.distance;
-                        desired = Mathf.Clamp(targetDistance, minimumDistance, maximumDistance);
-                        ahead = flat.normalized;
-                    }
+                    if (hit.distance >= nearestGround) continue;
+                    nearestGround = hit.distance;
+                    float targetDistance = Vector3.Dot(flat, ahead) <= 0f ? 0f : flat.magnitude;
+                    desired = Mathf.Clamp(targetDistance, minimumDistance, reachLimit);
                 }
+            // Center the wall on the projected sight line even when the
+            // camera ray misses the floor. Limit side travel on camera cuts.
+            Vector3 right = Vector3.Cross(Vector3.up, ahead);
+            float sideLimit = Mathf.Min(.8f, minimumDistance * .45f);
+            float side = Mathf.Clamp(Vector3.Dot(cameraPosition - player, right), -sideLimit, sideLimit);
+            float depth = Mathf.Sqrt(Mathf.Max(0f, desired * desired - side * side));
+            ahead = (ahead * depth + right * side).normalized;
             float distance = FindOpenDistance(player, ahead, desired);
             // The broad ice crest bows toward +Z, with the concave side
             // facing the player who placed the cover.
@@ -463,6 +470,9 @@ namespace Aaris.MapReview
         private float health, maximum, expiry;
         private Transform visual;
         private Renderer[] renderers;
+        // The collider is full height immediately. Show the bulk of the ice
+        // on that same frame, then settle its crest without a flat flash.
+        private const float InitialHeight = .90f;
         private float reveal;
         private bool initialized;
 
@@ -484,7 +494,7 @@ namespace Aaris.MapReview
             health = maximum;
             expiry = Time.time + Mathf.Max(0.2f, lifetime);
             reveal = 0f;
-            if (visual != null) visual.localScale = new Vector3(1f, 0.025f, 1f);
+            if (visual != null) visual.localScale = new Vector3(1f, InitialHeight, 1f);
             initialized = true;
         }
 
@@ -494,9 +504,10 @@ namespace Aaris.MapReview
             if (Time.time >= expiry) { Retire(); return; }
             if (reveal < 1f)
             {
-                reveal = Mathf.Min(1f, reveal + Time.deltaTime / 0.12f);
-                if (visual != null)
-                    visual.localScale = new Vector3(1f, Mathf.SmoothStep(0.025f, 1f, reveal), 1f);
+                reveal = Mathf.Min(1f, reveal + Time.deltaTime / .10f);
+                float remaining = 1f - reveal;
+                float height = 1f - (1f - InitialHeight) * remaining * remaining * remaining;
+                if (visual != null) visual.localScale = new Vector3(1f, height, 1f);
             }
         }
 

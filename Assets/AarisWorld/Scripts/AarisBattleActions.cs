@@ -66,6 +66,17 @@ namespace Aaris.MapReview
         public PlayerStance MovementStance => movementStance;
         public bool IsStanceTransitioning => stanceTransitioning;
         public bool FireHeld => fireHeld;
+        internal bool HasDueFireInput
+        {
+            get
+            {
+                if (!fireHeld && !semiShotQueued) return false;
+                float now = Time.time;
+                if (now < nextAttack || !IsArmed) return false;
+                bool due = equippedGun.Automatic ? fireHeld : semiShotQueued && now <= fireBufferUntil;
+                return due && equippedGun.CanFireThisFrame(now) && AcceptsCombatInput;
+            }
+        }
         public bool IsArmed => equippedGun != null &&
             equippedGun.isActiveAndEnabled && equippedGun.Configured;
         // Flight, vehicle seats and application pauses disable the sole on-foot

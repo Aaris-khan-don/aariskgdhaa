@@ -102,6 +102,7 @@ namespace Aaris.MapReview
         private float recoilPitchOffset, recoilYawOffset;
         private float recoilPitchVelocity, recoilYawVelocity;
         private float recoilRecovery = 20f;
+        private int recoilStepFrame = -1;
         private float sniperBreathPhase, sniperBreathBlend;
         private const float MaxRecoilPitchOffset = 10f;
         private const float MaxRecoilYawOffset = 4f;
@@ -132,6 +133,9 @@ namespace Aaris.MapReview
         internal void ApplyWeaponRecoil(float pitchKick, float yawKick, float recovery)
         {
             if (!isActiveAndEnabled || Time.timeScale <= 0f) return;
+            // deltaTime belongs to the interval BEFORE this input. Settle
+            // the previous impulse first, including after a long frame.
+            AdvanceCameraRecovery(Mathf.Clamp(Time.deltaTime, 0f, .15f));
             // Kick is applied after the current shot trace, so the first
             // bullet follows the sight while subsequent automatic shots climb.
             // The player can still counter-steer because base pitch/yaw remain
@@ -146,6 +150,19 @@ namespace Aaris.MapReview
             // player-controlled base pitch/yaw.
             recoilPitchVelocity = Mathf.Max(0f, recoilPitchVelocity);
             recoilYawVelocity = 0f;
+        }
+
+        private void AdvanceCameraRecovery(float recoilDt)
+        {
+            int frame = Time.frameCount;
+            if (recoilStepFrame == frame || recoilDt <= 0f) return;
+            recoilStepFrame = frame;
+            if (recoilPitchOffset == 0f && recoilYawOffset == 0f &&
+                recoilPitchVelocity == 0f && recoilYawVelocity == 0f) return;
+            AarisCombatFeel.StepSpring(ref recoilPitchOffset,
+                ref recoilPitchVelocity, recoilRecovery, recoilDt);
+            AarisCombatFeel.StepSpring(ref recoilYawOffset,
+                ref recoilYawVelocity, recoilRecovery, recoilDt);
         }
 
         private void ResetScopeBreath()
@@ -1169,13 +1186,7 @@ namespace Aaris.MapReview
             }
             // Exact damped springs retain category-specific settling without
             // frame-dependent Euler steps or an extra camera/update component.
-            if (!instant)
-            {
-                AarisCombatFeel.StepSpring(ref recoilPitchOffset,
-                    ref recoilPitchVelocity, recoilRecovery, recoilDt);
-                AarisCombatFeel.StepSpring(ref recoilYawOffset,
-                    ref recoilYawVelocity, recoilRecovery, recoilDt);
-            }
+            if (!instant) AdvanceCameraRecovery(recoilDt);
             bool sniperAim = weaponInventory != null &&
                 weaponInventory.CanShowCombatReticle && weaponInventory.Aiming &&
                 weaponInventory.Current.Spec.category == "Sniper";

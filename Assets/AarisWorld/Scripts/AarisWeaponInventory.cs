@@ -76,6 +76,7 @@ namespace Aaris.MapReview
         private bool weaponMotionReady;
         private Vector3 smoothedWeaponSway;
         private float visualRecoilDegrees;
+        private int viewStepFrame = -1;
         private float visualRecoilVelocity, visualKickback, visualKickbackVelocity;
         private static Material smgFinish, assaultFinish, battleFinish,
             sniperFinish, shotgunFinish;
@@ -860,6 +861,7 @@ namespace Aaris.MapReview
         {
             if (!AcceptsPlayerWeaponInput || !HasGun || gun != equipped) return;
             AarisCombatFeel.Profile feel = gun.CombatFeel;
+            AdvanceViewRecovery(Mathf.Clamp(Time.deltaTime, 0f, .15f), feel.viewRecovery);
             float stability = Mathf.Clamp(stanceMultiplier, .4f, 1f);
             visualRecoilDegrees = Mathf.Min(6f,
                 visualRecoilDegrees + feel.viewKickDegrees * stability);
@@ -867,6 +869,19 @@ namespace Aaris.MapReview
                 visualKickback + feel.viewKickMetres * stability);
             visualRecoilVelocity = Mathf.Max(0f, visualRecoilVelocity);
             visualKickbackVelocity = Mathf.Max(0f, visualKickbackVelocity);
+        }
+
+        private void AdvanceViewRecovery(float dt, float recovery)
+        {
+            int frame = Time.frameCount;
+            if (viewStepFrame == frame || dt <= 0f) return;
+            viewStepFrame = frame;
+            if (visualRecoilDegrees == 0f && visualRecoilVelocity == 0f &&
+                visualKickback == 0f && visualKickbackVelocity == 0f) return;
+            AarisCombatFeel.StepSpring(ref visualRecoilDegrees,
+                ref visualRecoilVelocity, recovery, dt);
+            AarisCombatFeel.StepSpring(ref visualKickback,
+                ref visualKickbackVelocity, recovery, dt);
         }
 
         private void FindHumanoidSockets()
@@ -1500,11 +1515,7 @@ namespace Aaris.MapReview
             // Each accepted shot already supplied its impulse, including both
             // bounded catch-up rounds at low FPS. Category-specific springs
             // return the receiver without allocating or changing hitscan aim.
-            float recovery = equipped.CombatFeel.viewRecovery;
-            AarisCombatFeel.StepSpring(ref visualRecoilDegrees,
-                ref visualRecoilVelocity, recovery, dt);
-            AarisCombatFeel.StepSpring(ref visualKickback,
-                ref visualKickbackVelocity, recovery, dt);
+            AdvanceViewRecovery(dt, equipped.CombatFeel.viewRecovery);
 
             weaponRoot.rotation *= Quaternion.Euler(
                 smoothedWeaponSway.x - visualRecoilDegrees,

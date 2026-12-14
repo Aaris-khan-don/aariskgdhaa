@@ -622,6 +622,28 @@ namespace Aaris.MapReview.Editor
                 Set(health[1], "dead", true);
                 Check(available(destination, 0, expiry + .1f),
                     "Dead seeker cannot retain a logical cover reservation");
+
+                var enqueue = typeof(AarisOfflineBRDirector).GetMethod("QueueCoverSearch", Instance);
+                var drain = Bound<Action<float, int, bool>>(director, "ProcessCoverSearch");
+                int frame = Time.frameCount;
+                enqueue.Invoke(director, new object[] { seekers[1], Origin, 20f });
+                enqueue.Invoke(director, new object[] { seekers[0], Origin, 20f });
+                drain(20f, frame, false);
+                drain(20.03f, frame + 1, true);
+                Check((float)Field(Bot, "coverUntil").GetValue(seekers[0]) == expiry,
+                    "No cover overlap on the request frame or early busy frame");
+                drain(20.15f, frame + 2, true);
+                Check((float)Field(Bot, "coverUntil").GetValue(seekers[0]) == 22.15f &&
+                    (float)Field(Bot, "coverUntil").GetValue(seekers[1]) == expiry + 2f,
+                    "Continuous input allows a bounded cover reaction and skips a dead actor");
+                Set(seekers[0], "virtualBody", true);
+                enqueue.Invoke(director, new object[] { seekers[0], Origin, 25f });
+                drain(25.03f, frame + 1, false);
+                Set(seekers[0], "virtualBody", false);
+                enqueue.Invoke(director, new object[] { seekers[0], Origin, 26f });
+                drain(27f, frame + 1, false);
+                Check((float)Field(Bot, "coverUntil").GetValue(seekers[0]) == 22.15f,
+                    "Virtual and stale requests cannot claim shelter");
             }
             finally { Object.DestroyImmediate(root); active.SetValue(null, previous); }
         }
