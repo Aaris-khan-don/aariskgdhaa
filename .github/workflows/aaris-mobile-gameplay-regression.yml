@@ -77,7 +77,7 @@ on:
       - 'Tools/Validation/test_vehicle_surface_maps.py'
       - '.github/workflows/aaris-mobile-gameplay-regression.yml'
   push:
-    branches: [main]
+    branches: [main, verify/android15-apk-0.3.4-49243241751]
     paths:
       - 'Assets/AarisWorld/Scripts/**'
       - 'Assets/Resources/AarisVehicles/Authored/AarisRoadBike*'
@@ -152,7 +152,14 @@ on:
       - 'Tools/Validation/test_vehicle_motor_disable_authority.py'
       - 'Tools/Validation/test_vehicle_surface_maps.py'
       - '.github/workflows/aaris-mobile-gameplay-regression.yml'
+      - 'Tools/Codespaces/android15_release_verify.sh'
   workflow_dispatch:
+    inputs:
+      api35_apk_check:
+        description: Check the published 0.3.4 APK on Android 15 without rebuilding or publishing
+        type: boolean
+        default: false
+        required: false
 
 permissions:
   contents: read
@@ -163,6 +170,9 @@ concurrency:
 
 jobs:
   combat-and-mobile-hotpaths:
+    if: >-
+      !(github.event_name == 'workflow_dispatch' && inputs.api35_apk_check) &&
+      !(github.event_name == 'push' && github.ref == 'refs/heads/verify/android15-apk-0.3.4-49243241751')
     # Pin supported LTS rather than an evolving 'latest' runner. The
     # previous Ubuntu 26.04 Mono package download hit this job's 10-minute cap.
     runs-on: ubuntu-24.04
@@ -324,3 +334,44 @@ jobs:
             exit 33
           }
           echo AARIS_AI_NATIVE_GATE=source_only_pass
+
+  android15-published-apk:
+    name: Install and open the published APK on Android 15
+    if: >-
+      github.repository_id == '1476186335' &&
+      github.repository == 'sundamunda299-rok/Unity-Game-Aris' &&
+      github.actor_id == '362433507' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.api35_apk_check) ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/verify/android15-apk-0.3.4-49243241751'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          lfs: false
+          persist-credentials: false
+          sparse-checkout: Tools/Codespaces/android15_release_verify.sh
+          sparse-checkout-cone-mode: false
+      - name: Verify published bytes, installation and a 90-second launch observation
+        shell: bash
+        run: bash Tools/Codespaces/android15_release_verify.sh
+      - name: Save only the isolated emulator's shareable evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aaris-api35-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            api35-evidence/report.json
+            api35-evidence/identity.json
+            api35-evidence/runtime.json
+            api35-evidence/runtime-samples.jsonl
+            api35-evidence/status.log
+            api35-evidence/launch-status.log
+            api35-evidence/launch-30s.png
+            api35-evidence/launch-90s.png
+          if-no-files-found: error
+          retention-days: 1
+
