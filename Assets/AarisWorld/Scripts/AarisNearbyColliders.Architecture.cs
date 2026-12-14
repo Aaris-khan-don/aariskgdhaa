@@ -371,11 +371,14 @@ namespace Aaris.MapReview
         {
             if (probeVisited[index] == stamp) return;
             probeVisited[index] = stamp;
+            // A 96 m cell can contain a whole settlement. Most pieces miss
+            // the sub-metre step. Reject those with the static index before
+            // crossing into Unity for collider and hierarchy state.
+            if (!streamed[index] || !worldBounds[index].Intersects(probe)) return;
             Collider collider = obstacles[index];
-            if (!streamed[index] || collider == null || collider.isTrigger ||
+            if (collider == null || collider.isTrigger ||
                 !collider.gameObject.activeInHierarchy ||
-                (!collider.enabled && !disabledByStreaming[index]) ||
-                !worldBounds[index].Intersects(probe)) return;
+                (!collider.enabled && !disabledByStreaming[index])) return;
             architecturalMovementCandidates[count++] = index;
         }
     }
