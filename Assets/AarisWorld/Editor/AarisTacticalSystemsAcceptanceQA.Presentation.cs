@@ -145,7 +145,7 @@ namespace Aaris.MapReview.Editor
 
         private static bool PresentationBeforePlaneAction()
         {
-            if (!PresentationOnly || presentationBoarding || report.matchesObserved != 0) return false;
+            if (!PresentationOnly || CompactHudRequested || presentationBoarding || report.matchesObserved != 0) return false;
             Require(motor.gameObject.layer == 8, "PRESENTATION_PLAYER_LAYER_MISMATCH");
             presentationBoarding = true;
             RefreshPresentationVisuals();
@@ -155,7 +155,7 @@ namespace Aaris.MapReview.Editor
 
         private static bool PresentationDuringFreefall()
         {
-            if (!PresentationOnly || presentationFreefall || report.matchesObserved != 1 ||
+            if (!PresentationOnly || CompactHudRequested || presentationFreefall || report.matchesObserved != 1 ||
                 Time.time - phaseStarted < .2f) return false;
             presentationFreefall = true;
             Require(drop.IsFreefall, "FREEFALL_PHOTO_HAS_NO_NATIVE_FREEFALL");
@@ -165,7 +165,7 @@ namespace Aaris.MapReview.Editor
 
         private static bool PresentationBeforeLandingSupport()
         {
-            if (!PresentationOnly || presentationCanopy || report.matchesObserved != 1) return false;
+            if (!PresentationOnly || CompactHudRequested || presentationCanopy || report.matchesObserved != 1) return false;
             presentationCanopy = true;
             Require(drop.IsUnderCanopy && drop.Phase == AarisOfflineDrop.DropPhase.Gliding,
                 "CANOPY_PHOTO_HAS_NO_NATIVE_GLIDE");
