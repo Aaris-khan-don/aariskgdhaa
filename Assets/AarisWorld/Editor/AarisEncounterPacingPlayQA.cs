@@ -381,17 +381,28 @@ namespace Aaris.MapReview.Editor
             try
             {
                 Vector3 centre = new Vector3(620f, .08f, 0f);
-                var wall = new GameObject("Streamed wall", typeof(BoxCollider)).GetComponent<BoxCollider>();
-                wall.transform.SetParent(fixture.transform, false);
-                wall.transform.position = centre + Vector3.up * 1.42f;
-                wall.size = new Vector3(24f, 3f, .18f);
+                BoxCollider Barrier(Vector3 at, float width)
+                {
+                    var wall = new GameObject("Streamed wall", typeof(BoxCollider)).GetComponent<BoxCollider>();
+                    wall.transform.SetParent(fixture.transform, false);
+                    wall.transform.position = at + Vector3.up * 1.42f;
+                    wall.size = new Vector3(width, 3f, .18f);
+                    return wall;
+                }
+                Vector3 corner = centre + Vector3.right * 40f;
+                Collider[] barriers =
+                {
+                    Barrier(centre, 24f), Barrier(corner + Vector3.forward, 4f),
+                    Barrier(corner + Vector3.right * 1.8f, .2f),
+                    Barrier(corner - Vector3.right * 1.8f, .2f)
+                };
                 Physics.SyncTransforms();
                 var grid = new GameObject("Patrol index");
                 grid.transform.SetParent(fixture.transform, false);
                 grid.SetActive(false);
                 var index = grid.AddComponent<AarisNearbyColliders>();
                 Set(index, "target", player.transform);
-                Set(index, "obstacles", new Collider[] { wall });
+                Set(index, "obstacles", barriers);
                 grid.SetActive(true);
                 Set(director, "nearbyColliders", index);
                 Check(Get<bool>(index, "indexReady"), "PATROL_INDEX_NOT_READY");
@@ -426,6 +437,18 @@ namespace Aaris.MapReview.Editor
                     Check(reached, "PATROL_DID_NOT_CLEAR_WALL_" + side + "_" + offset);
                     bot.gameObject.SetActive(false);
                 }
+                // The forward and both perpendicular steps hit solid
+                // barriers. Back diagonally on the following turn.
+                var trapped = PatrolActor(fixture.transform, corner);
+                Set(trapped, "roamPoint", corner + Vector3.forward * 15f);
+                Set(trapped, "roamUntil", Time.time + 50f);
+                Set(trapped, "roamPace", 4.2f);
+                Set(trapped, "nextArchitecturalRouteAt", Time.time + 50f);
+                Call(trapped, "TickVirtualCombat", Time.time + 1f, .35f, player.transform.position);
+                Check(trapped.transform.position == corner, "PATROL_CORNER_WAS_NOT_BLOCKED");
+                Call(trapped, "TickVirtualCombat", Time.time + 1.35f, .35f, player.transform.position);
+                Vector3 back = trapped.transform.position - corner;
+                Check(back.z < -.3f && back.magnitude <= 1.475f, "PATROL_CORNER_RETREAT");
                 report.virtualWallRecovered = true;
             }
             finally
@@ -503,6 +526,29 @@ namespace Aaris.MapReview.Editor
                 Call(bot, "SetScavengeTarget", open);
                 open.CommitConsumed();
                 Check(Goal(now) == waypoint && Find() == null, "FOLLOWED_CONSUMED_OR_BLOCKED_PICKUP");
+
+                AarisWeaponPickup arrival = Item(Vector3.right * 7f);
+                var state = arrival.State;
+                Call(bot, "SetScavengeTarget", arrival);
+                Check(Goal(now) == arrival.transform.position &&
+                    Get<float>(bot, "nextLootAt") == now + 3.5f, "DISTANT_ITEM_RUSHED_SCAN");
+                feet += Vector3.right * 5.5f;
+                bot.transform.position = feet;
+                Goal(now + 1f);
+                float due = Get<float>(bot, "nextLootAt");
+                Check(due > now + 1f && due < now + 1.2f, "ARRIVAL_WAITS_FOR_FULL_SCAN");
+                Set(bot, "nextLootAt", now + 4f);
+                Goal(now + 1.3f);
+                Check(Get<float>(bot, "nextLootAt") == now + 4f, "STANDING_ITEM_REPEATS_SCAN");
+                var consumed = new bool[1];
+                Set(loot, "consumed", consumed);
+                Set(loot, "candidateVisuals", new[] { arrival });
+                world.SetActive(true);
+                Physics.SyncTransforms();
+                object[] request = { bot.transform, null };
+                Check((bool)Call(loot, "TryTakeForRival", request) &&
+                    ReferenceEquals(request[1], state) && consumed[0], "PICKUP_DID_NOT_TRANSFER_RECORD");
+                Check(!(bool)Call(loot, "TryTakeForRival", request), "PICKUP_TRANSFERRED_TWICE");
                 report.scavengeFallback = true;
             }
             finally

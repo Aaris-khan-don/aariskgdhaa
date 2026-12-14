@@ -3037,6 +3037,16 @@ namespace Aaris.MapReview
             {
                 Vector3 pickup = scavengeTarget.transform.position;
                 Vector3 approach = pickup - feet;
+                // Shorten the existing scan deadline only on arrival.
+                // A failed pickup at our feet must not cause a scan every
+                // frame. The normal simulation turn still owns all checks.
+                const float reach = AarisOwnerDropLock.PickupRadius;
+                if (approach.sqrMagnitude > reach * reach) approachingPickup = true;
+                else if (approachingPickup)
+                {
+                    approachingPickup = false;
+                    nextLootAt = Mathf.Min(nextLootAt, now + .08f + (spatialSlot % 5) * .02f);
+                }
                 approach.y = 0f;
                 speed = approach.sqrMagnitude > 1f ? owner.RivalJogSpeed : 0f;
                 desired = approach.normalized * speed;
@@ -3076,6 +3086,7 @@ namespace Aaris.MapReview
         {
             private Vector3 goal, tangent, firstContact;
             private float hand, expiresAt, retryAt;
+            internal bool BackingOut { get; private set; }
 
             internal bool Continue(Vector3 destination, float now) =>
                 now < expiresAt && (destination - goal).sqrMagnitude < .01f;
@@ -3085,14 +3096,16 @@ namespace Aaris.MapReview
             internal Vector3 AlongWall(float distance, bool turnOut) =>
                 (turnOut ? Quaternion.Euler(0f, hand * 12f, 0f) * tangent : tangent) * distance;
 
-            internal void Start(Vector3 destination, Vector3 feet, Vector3 step, float side, float now)
+            internal void Start(Vector3 destination, Vector3 feet, Vector3 step, float side, float now,
+                bool backOut = false)
             {
                 goal = destination;
                 firstContact = feet;
                 hand = side;
                 tangent = step.normalized;
-                expiresAt = now + 9f;
+                BackingOut = backOut;
                 retryAt = now + .55f;
+                expiresAt = backOut ? retryAt : now + 9f;
             }
 
             internal void DirectBlocked(Vector3 feet)
@@ -3817,11 +3830,13 @@ namespace Aaris.MapReview
         private float nextLootAt, nextSupplyLootAt, landingKitAt;
         private AarisWeaponPickup scavengeTarget;
         private AarisWeaponState scavengeState;
+        private bool approachingPickup;
 
         private void SetScavengeTarget(AarisWeaponPickup pickup)
         {
             scavengeTarget = pickup;
             scavengeState = pickup != null ? pickup.State : null;
+            approachingPickup = false;
         }
         private AarisWeaponSpec carriedGun;
         private int carriedMagazine, carriedReserve;
@@ -5590,7 +5605,20 @@ namespace Aaris.MapReview
                 }
                 if (!moved) horizontalVelocity = Vector3.zero;
             }
-            if (!moved) patrolDetour = default;
+            if (!moved)
+            {
+                // At a concave corner all three sweeps can fail. Try one
+                // short diagonal retreat on the next scheduled turn, then
+                // resume normal steering. Never add a fourth sweep here.
+                if (steerPatrol && movement.sqrMagnitude > .001f &&
+                    !(detouring && patrolDetour.BackingOut))
+                {
+                    Vector3 retreat = Quaternion.Euler(0f, avoidanceHandedness * 120f, 0f) * movement;
+                    patrolDetour.Start(patrolGoal, selfPosition, retreat, avoidanceHandedness, now,
+                        backOut: true);
+                }
+                else patrolDetour = default;
+            }
             if (!moved && clearEngagement && toward.sqrMagnitude > .001f)
             {
                 if (smoothVirtualMotion && visualRoot != null && visualRoot.activeSelf &&
