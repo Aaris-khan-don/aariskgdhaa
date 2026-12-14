@@ -12,6 +12,15 @@ namespace Aaris.MapReview
         private readonly Text[] enemyRanges = new Text[2];
         private RectTransform enemyLayer;
         private bool bountyInEnemyCues;
+        private struct EnemySightSample
+        {
+            internal AarisOfflineRival Rival;
+            internal Camera View;
+            internal Vector3 Eye, Feet;
+            internal bool Visible;
+        }
+        private readonly EnemySightSample[] enemySight = new EnemySightSample[2];
+        private float nextEnemySightAt;
 
         private void BuildEnemyCues()
         {
@@ -40,6 +49,9 @@ namespace Aaris.MapReview
         private void HideEnemyCues()
         {
             if (enemyLayer != null) SetActive(enemyLayer.gameObject, false);
+            // A pause, map, death or new match must not reuse old visibility.
+            for (int i = 0; i < enemySight.Length; i++) enemySight[i] = default;
+            nextEnemySightAt = 0f;
         }
 
         private void DrawEnemyCues(float heading)
@@ -64,13 +76,18 @@ namespace Aaris.MapReview
             // Most recent shots remain eligible even if the radar is full.
             // Reuse their slot IDs. No roster scan, sorting or scene search.
             float now = Time.time;
+            // The whole shortlist shares one deadline. A rapid sequence of
+            // different shooters cannot turn this into per-frame physics.
+            bool sampleSight = now >= nextEnemySightAt;
+            if (sampleSight) nextEnemySightAt = now + HudInterval;
             for (int i = 0; i < sounds.ShotSlots && used < enemyCues.Length; i++)
             {
                 AarisTacticalSoundEvent sound = sounds.ShotAt(i);
                 if (sound.ExpiresAt <= now) break;
                 if ((sound.Position - listener).sqrMagnitude > sound.Range * sound.Range ||
                     !director.TryGetSeparateShooter(sound.SourceId, out var bot)) continue;
-                bool live = VisibleShooter(view, listener, bot, sound.Range, out Vector3 feet);
+                bool live = VisibleShooter(used, sampleSight, view, listener, bot,
+                    director, sound.Range, out Vector3 feet);
                 PlaceEnemyCue(used++, view, listener, live ? feet : sound.Position, heading, live);
             }
             SetActive(enemyLayer.gameObject, used > 0);
@@ -80,24 +97,61 @@ namespace Aaris.MapReview
 
         // A rival can be firing at a different bot. A loaded body alone is
         // insufficient evidence of visibility. Test at most two on-screen
-        // sources and never reveal a moving position through a wall.
-        private static bool VisibleShooter(Camera view, Vector3 listener, AarisOfflineRival bot,
-            float range, out Vector3 feet)
+        // sources per HUD sample. Camera/actor motion still updates the label
+        // every rendered frame; the expensive sight checks stay at HUD cadence.
+        private bool VisibleShooter(int slot, bool sampleSight, Camera view, Vector3 listener,
+            AarisOfflineRival bot, AarisOfflineBRDirector director, float range, out Vector3 feet)
         {
             feet = default;
-            if (!bot.HasVisibleBody) return false;
+            ref EnemySightSample sample = ref enemySight[slot];
+            if (sample.Rival != bot || sample.View != view)
+            {
+                sample = default;
+                sample.Rival = bot;
+                sample.View = view;
+            }
+            if (!bot.HasVisibleBody) { sample.Visible = false; return false; }
             Transform actor = bot.transform;
             Vector3 position = actor.position;
-            if ((position - listener).sqrMagnitude > range * range) return false;
+            if ((position - listener).sqrMagnitude > range * range)
+            { sample.Visible = false; return false; }
             Vector3 chest = position + Vector3.up;
             Vector3 screen = view.WorldToViewportPoint(chest);
             if (screen.z <= view.nearClipPlane || screen.x < 0f || screen.x > 1f ||
-                screen.y < 0f || screen.y > 1f) return false;
-            if (Physics.Linecast(view.transform.position, chest, out RaycastHit hit,
-                Physics.DefaultRaycastLayers & ~(1 << 8), QueryTriggerInteraction.Ignore) &&
-                !hit.transform.IsChildOf(actor)) return false;
+                screen.y < 0f || screen.y > 1f)
+            { sample.Visible = false; return false; }
+            Vector3 eye = view.transform.position;
+            if (sampleSight)
+            {
+                sample.Visible = HasShooterSight(eye, chest, actor, director);
+                sample.Eye = eye;
+                sample.Feet = position;
+            }
+            else if ((eye - sample.Eye).sqrMagnitude > 4f ||
+                (position - sample.Feet).sqrMagnitude > 4f)
+            {
+                // Camera cuts, teleports or unusually fast travel lose live
+                // tracking until checked. Keep the last heard FIRE bearing.
+                sample.Visible = false;
+            }
+            if (!sample.Visible) return false;
             feet = position;
             return true;
+        }
+
+        private static bool HasShooterSight(Vector3 eye, Vector3 chest, Transform actor,
+            AarisOfflineBRDirector director)
+        {
+            if (Physics.Linecast(eye, chest, out RaycastHit hit,
+                Physics.DefaultRaycastLayers & ~(1 << 8), QueryTriggerInteraction.Ignore) &&
+                !hit.transform.IsChildOf(actor)) return false;
+            Vector3 path = chest - eye;
+            float distance = path.magnitude;
+            // Android streams distant building colliders out of PhysX. Their
+            // indexed geometry, including pending nearby activation, must
+            // still block a live cue. This query does not wake any collider.
+            return distance > .001f &&
+                !director.TryRivalCoverDistance(new Ray(eye, path / distance), distance, out _);
         }
 
         private void PlaceEnemyCue(int index, Camera view, Vector3 listener, Vector3 source,

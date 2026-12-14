@@ -43,14 +43,28 @@ class PlayerStreamerLifecycle(unittest.TestCase):
 
     def test_late_drop_component_uses_bounded_lookup_before_streaming(self):
         update = STREAMER[STREAMER.index("private void Update()"):
-                          STREAMER.index("public void RefreshNow()")]
+                          STREAMER.index("private void FixedUpdate()")]
         self.assertIn("if (drop == null && Time.unscaledTime >= nextDropRefresh)", update)
         self.assertIn("nextDropRefresh = Time.unscaledTime + 1f;", update)
         self.assertIn("drop = target.GetComponent<AarisOfflineDrop>();", update)
-        self.assertIn("if (drop != null && drop.IsRidingAircraft) return;", update)
+        flight_guard = "if (drop != null && (drop.IsRidingAircraft ||"
+        self.assertIn(flight_guard, update)
+        # Aircraft and safe high-altitude flight share the early exit now.
+        # Keep its bounded lookup ordering and require the transition back
+        # to acquire solids before either the travel or periodic threshold.
+        deferred = update[update.index(flight_guard):
+                          update.index("if (deferredAirborneRefresh)")]
+        for token in ("drop.ShouldDeferDistrictDetail &&",
+                      "current.y > highestStreamedObstacleY + AirborneColliderClearance",
+                      "deferredAirborneRefresh = true;", "return;"):
+            self.assertIn(token, deferred)
+        resume = update[update.index("if (deferredAirborneRefresh)"):
+                        update.index("float dx =")]
+        for token in ("deferredAirborneRefresh = false;", "RefreshNow(false);", "return;"):
+            self.assertIn(token, resume)
         self.assertLess(update.index("drop = target.GetComponent<AarisOfflineDrop>();"),
-                        update.index("drop != null && drop.IsRidingAircraft"))
-        self.assertLess(update.index("drop != null && drop.IsRidingAircraft"),
+                        update.index(flight_guard))
+        self.assertLess(update.index(flight_guard),
                         update.index("RefreshNow(false);"))
         next_poll, lookups = 0.0, 0
         for frame in range(1, 1201):

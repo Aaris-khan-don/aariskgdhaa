@@ -37,6 +37,7 @@ namespace Aaris.MapReview
             internal int anchorId, treeId;
             internal uint seed;
             internal double due, deadline;
+            internal double behindViewSince;
             internal Vector3 blast, impulse;
             internal float radius, intensity, age, checkedUntil;
             internal AarisLeafMotion.Flight flight;
@@ -316,15 +317,43 @@ namespace Aaris.MapReview
         // Select a fall corridor, not just an on-screen point. A high branch
         // above the frame can still drop a leaf into view. Compact once per
         // weather scan instead of reading native transforms per tree/card.
-        private int WindCandidates()
+        internal static bool InFallCorridor(Vector3 offset, Vector3 ahead, float tangent)
         {
-            Transform cameraPose = view.transform;
-            Vector3 eye = cameraPose.position;
-            Vector3 ahead = cameraPose.forward;
-            ahead.y = 0f;
-            ahead.Normalize();
-            float halfAngle = view.fieldOfView * .5f * Mathf.Deg2Rad;
-            float tangent = Mathf.Tan(halfAngle) * view.aspect;
+            float depth = Vector3.Dot(offset, ahead);
+            float across = Mathf.Abs(offset.x * ahead.z - offset.z * ahead.x);
+            // Height is deliberately ignored: an overhead branch can shed
+            // a leaf into the frame even when its source is above the view.
+            return depth >= -1.5f && across <= 2f + Mathf.Max(0f, depth) * tangent;
+        }
+
+        internal static bool InCameraFrustum(Vector3 offset, Vector3 forward, Vector3 right,
+            Vector3 up, float verticalTangent, float horizontalTangent)
+        {
+            float depth = Vector3.Dot(offset, forward);
+            // Include the card and flutter envelope and a little edge hysteresis.
+            // Use the pitched and rolled camera basis, not horizontal bearing:
+            // a high rear leaf can still be visible while the player looks up.
+            float positiveDepth = Mathf.Max(0f, depth);
+            return depth >= -1f &&
+                Mathf.Abs(Vector3.Dot(offset, right)) <= 1f + positiveDepth * horizontalTangent &&
+                Mathf.Abs(Vector3.Dot(offset, up)) <= 1f + positiveDepth * verticalTangent;
+        }
+
+        internal static bool RetireBehindView(Vector3 offset, Vector3 ahead, double now,
+            bool inView, ref double behindSince)
+        {
+            // Keep nearby/overhead leaves for a look upward. A brief camera
+            // turn must not erase a fall; only clear, sustained rear views
+            // may return an ambient card to the existing capped pool.
+            bool behind = !inView && offset.x * offset.x + offset.z * offset.z > 16f &&
+                Vector3.Dot(offset, ahead) < -3f;
+            if (!behind) { behindSince = -1d; return false; }
+            if (behindSince < 0d) { behindSince = now; return false; }
+            return now - behindSince >= 1.2d;
+        }
+
+        private int WindCandidates(Vector3 eye, Vector3 ahead, float tangent)
+        {
             int found = sources.Query(eye, NaturalRadius, candidates);
             int count = 0;
             for (int i = 0; i < found; i++)
@@ -332,10 +361,8 @@ namespace Aaris.MapReview
                 AarisLeafSourceIndex.Source source = candidates[i];
                 if (!InRange(in source, eye)) continue;
                 Vector3 offset = source.position - eye;
-                float depth = Vector3.Dot(offset, ahead);
-                float across = Mathf.Abs(offset.x * ahead.z - offset.z * ahead.x);
                 // Allow a little drift into frame and overhead releases.
-                if (depth < -1.5f || across > 2f + Mathf.Max(0f, depth) * tangent) continue;
+                if (!InFallCorridor(offset, ahead, tangent)) continue;
                 candidates[count++] = source;
             }
             return count;
@@ -460,25 +487,39 @@ namespace Aaris.MapReview
             if (wind == null || !wind.IsBlowing || wind.Strength < .1f) return;
             int remaining = MaxWindLeaves;
             int flying = 0;
-            Vector3 eye = view.transform.position;
+            Transform cameraPose = view.transform;
+            Vector3 eye = cameraPose.position;
+            Vector3 look = cameraPose.forward;
+            Vector3 right = cameraPose.right, up = cameraPose.up;
+            Vector3 ahead = look;
+            ahead.y = 0f;
+            ahead.Normalize();
+            float verticalTangent = Mathf.Tan(view.fieldOfView * .5f * Mathf.Deg2Rad);
+            float tangent = verticalTangent * view.aspect;
             for (int i = 0; i < Capacity; i++)
             {
                 ref Slot leaf = ref slots[i];
                 if (leaf.state == State.Free || leaf.cause != Cause.Wind) continue;
+                Vector3 offset = leaf.position - eye;
+                bool inView = InCameraFrustum(offset, look, right, up, verticalTangent, tangent);
                 // Recycle leaves left behind by a moving camera. Resting
                 // cards still count towards the hard cap, not airborne density.
                 if (leaf.state != State.Reserved &&
-                    (leaf.position - eye).sqrMagnitude > VisibleDistance * VisibleDistance)
+                    (offset.sqrMagnitude > VisibleDistance * VisibleDistance ||
+                        RetireBehindView(offset, ahead, now, inView, ref leaf.behindViewSince)))
                 {
                     Free(i, false);
                     continue;
                 }
-                if (leaf.state != State.Resting) flying++;
+                // A stationary camera turn can leave all four quiet leaves
+                // behind us. They retain their grace period but cannot make
+                // the newly visible canopy appear empty for their whole fall.
+                if (leaf.state != State.Resting && (inView || InFallCorridor(offset, ahead, tangent))) flying++;
                 remaining--;
             }
             if (remaining <= 0) return;
             queryCount++;
-            int found = WindCandidates();
+            int found = WindCandidates(eye, ahead, tangent);
             if (found == 0) return;
             uint scan = ++naturalScan;
             int budget = Mathf.Min(4, remaining);
@@ -828,6 +869,7 @@ namespace Aaris.MapReview
             {
                 state = State.Reserved, cause = cause, anchorId = source.id, treeId = source.treeId,
                 seed = seed, due = due, blast = blast, radius = radius,
+                position = source.position, behindViewSince = -1d,
                 deadline = deadline > 0d ? deadline : due + (cause == Cause.Wind ? 1.25d : 0.45d),
                 impulse = impulse, intensity = Mathf.Clamp01(intensity)
             };

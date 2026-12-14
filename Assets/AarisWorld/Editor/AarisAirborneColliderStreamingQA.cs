@@ -1,0 +1,272 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+
+namespace Aaris.MapReview.Editor
+{
+    // Actual index methods and native collision in a disposable preview scene.
+    // No saved scene, TerrainData, material or gameplay asset is modified.
+    public static class AarisAirborneColliderStreamingQA
+    {
+        private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        private static readonly MethodInfo UpdateIndex = typeof(AarisNearbyColliders).GetMethod("Update", Hidden);
+        private static readonly MethodInfo FixedIndex = typeof(AarisNearbyColliders).GetMethod("FixedUpdate", Hidden);
+        private static void Set(object target, string field, object value) =>
+            target.GetType().GetField(field, Hidden).SetValue(target, value);
+        private static T Get<T>(object target, string field) =>
+            (T)target.GetType().GetField(field, Hidden).GetValue(target);
+
+        [MenuItem("Aaris/CI/Verify airborne collider streaming")]
+        public static void Run()
+        {
+            var report = new StringBuilder("UNITY=" + Application.unityVersion + "\n");
+            Scene scene = default;
+            int checks = 0;
+            bool passed = false;
+            void Check(bool ok, string label)
+            {
+                checks++;
+                report.AppendLine((ok ? "PASS " : "FAIL ") + label);
+                if (!ok) throw new InvalidOperationException(label);
+            }
+            try
+            {
+                if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling)
+                    throw new InvalidOperationException("EDITOR_BUSY");
+                scene = EditorSceneManager.NewPreviewScene();
+                PhysicsScene physics = scene.GetPhysicsScene();
+                Check(physics.IsValid() && !physics.Equals(Physics.defaultPhysicsScene),
+                    "isolated-native-physics-scene");
+
+                using (var fixture = new Fixture(scene))
+                {
+                    int before = fixture.Queries;
+                    for (int i = 0; i < 60; i++)
+                    {
+                        fixture.Player.position = new Vector3(i * 4f, 500f, 0f);
+                        UpdateIndex.Invoke(fixture.Index, null);
+                    }
+                    Check(fixture.Queries == before && !fixture.Ground.enabled && !fixture.Roof.enabled,
+                        "high-freefall-crosses-ground-cells-without-native-collider-churn");
+                    Set(fixture.Drop, "phase", AarisOfflineDrop.DropPhase.Gliding);
+                    UpdateIndex.Invoke(fixture.Index, null);
+                    Check(fixture.Queries == before, "early-high-canopy-keeps-ground-streaming-deferred");
+                    // Same XZ and a future periodic deadline: only the pending
+                    // aerial transition can restore this floor in this frame.
+                    fixture.Player.position = new Vector3(0f, 190f, 0f);
+                    Set(fixture.Index, "lastPosition", new Vector3(0f, 500f, 0f));
+                    Set(fixture.Drop, "sampledGroundClearance", 190f);
+                    UpdateIndex.Invoke(fixture.Index, null);
+                    Check(fixture.Queries == before + 1 && fixture.Ground.enabled && !fixture.AuthoredOff.enabled,
+                        "vertical-only-approach-restores-floor-before-next-drop-move");
+                    Check(fixture.ReachesFloor(0f), "native-capsule-lands-on-restored-ground");
+                }
+
+                using (var fixture = new Fixture(scene))
+                {
+                    UpdateIndex.Invoke(fixture.Index, null);
+                    fixture.Player.position = new Vector3(400f, 325f, 0f);
+                    Set(fixture.Index, "lastPosition", new Vector3(400f, 500f, 0f));
+                    // Terrain-only telemetry still says >200m, but the
+                    // disabled roof stands at 250m in world coordinates.
+                    Set(fixture.Drop, "sampledGroundClearance", 325f);
+                    UpdateIndex.Invoke(fixture.Index, null);
+                    Check(fixture.Roof.enabled && fixture.Queries == 1,
+                        "cached-world-ceiling-protects-tall-roof-despite-terrain-only-altitude");
+                    Check(fixture.ReachesFloor(250f), "native-capsule-lands-on-raised-roof");
+                }
+
+                foreach (float missing in new[] { float.PositiveInfinity, float.NaN })
+                {
+                    using (var fixture = new Fixture(scene))
+                    {
+                        UpdateIndex.Invoke(fixture.Index, null);
+                        Set(fixture.Drop, "sampledGroundClearance", missing);
+                        UpdateIndex.Invoke(fixture.Index, null);
+                        Check(fixture.Queries == 1 && fixture.Ground.enabled,
+                            "missing-altitude-resumes-normal-physics-" + missing);
+                    }
+                }
+
+                using (var fixture = new Fixture(scene))
+                {
+                    UpdateIndex.Invoke(fixture.Index, null);
+                    fixture.Player.position = new Vector3(400f, 255f, 0f);
+                    fixture.Index.RefreshNow();
+                    Check(fixture.Roof.enabled && fixture.Queries == 1 && !fixture.AuthoredOff.enabled,
+                        "explicit-teleport-refresh-bypasses-airborne-deferral");
+                }
+
+                using (var fixture = new Fixture(scene))
+                {
+                    fixture.Player.position = new Vector3(-300f, 600f, 0f);
+                    UpdateIndex.Invoke(fixture.Index, null);
+                    var carObject = fixture.Create("Native support-pinned car");
+                    carObject.transform.position = new Vector3(400f, 250.72f, 0f);
+                    var car = carObject.AddComponent<AarisVehicleMotor>();
+                    car.Configure("QA", 20f, 1250f);
+                    FixedIndex.Invoke(fixture.Index, null);
+                    Check(fixture.Roof.enabled && !fixture.Ground.enabled && !fixture.AuthoredOff.enabled,
+                        "vehicle-fixed-step-still-acquires-independent-bridge-support");
+                    Physics.SyncTransforms();
+                    Rigidbody body = carObject.GetComponent<Rigidbody>();
+                    for (int i = 0; i < 100; i++)
+                    {
+                        FixedIndex.Invoke(fixture.Index, null);
+                        physics.Simulate(.02f);
+                    }
+                    Check(body.position.y > 250f && body.position.y < 253f,
+                        "native-car-remains-on-bridge-during-player-high-flight");
+                }
+
+                using (var fixture = new Fixture(scene))
+                {
+                    fixture.Player.position = new Vector3(400f, 650f, 0f);
+                    Set(fixture.Index, "lastPosition", fixture.Player.position);
+                    Set(fixture.Drop, "sampledGroundClearance", 650f);
+                    UpdateIndex.Invoke(fixture.Index, null);
+                    var building = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    SceneManager.MoveGameObjectToScene(building, scene);
+                    building.transform.SetParent(fixture.Root.transform, false);
+                    building.transform.position = new Vector3(400f, 599f, 0f);
+                    building.transform.localScale = new Vector3(20f, 2f, 20f);
+                    Object.DestroyImmediate(building.GetComponent<BoxCollider>());
+                    var collider = building.AddComponent<MeshCollider>();
+                    collider.sharedMesh = building.GetComponent<MeshFilter>().sharedMesh;
+                    building.AddComponent<AarisArchitecturalCover>().SetShapes(new[] {
+                        new AarisArchitecturalCover.BoxShape(Vector3.zero, Vector3.one, Quaternion.identity)
+                    });
+                    Check(fixture.Index.RegisterRuntimeArchitecture(collider),
+                        "new-runtime-architecture-joins-real-streaming-index");
+                    int slot = Get<int>(fixture.Index, "runtimeArchitectureCursor") - 1;
+                    collider.enabled = false;
+                    Get<bool[]>(fixture.Index, "disabledByStreaming")[slot] = true;
+                    UpdateIndex.Invoke(fixture.Index, null);
+                    Check(Get<float>(fixture.Index, "highestStreamedObstacleY") >= 600f && collider.enabled,
+                        "runtime-architecture-raises-safety-ceiling-before-next-descent-frame");
+                }
+                passed = true;
+            }
+            catch (Exception error)
+            {
+                report.AppendLine("ERROR=" + error);
+                throw;
+            }
+            finally
+            {
+                if (scene.IsValid()) EditorSceneManager.ClosePreviewScene(scene);
+                report.AppendLine("CHECKS=" + checks);
+                report.AppendLine("RESULT=" + (passed ? "PASS" : "FAIL"));
+                string path = Path.Combine(Path.GetTempPath(), "aaris-airborne-collider-qa.txt");
+                File.WriteAllText(path, report.ToString());
+                if (passed) Debug.Log("AARIS_AIRBORNE_COLLIDER_QA_PASS checks=" + checks);
+            }
+        }
+
+        private sealed class Fixture : IDisposable
+        {
+            internal readonly GameObject Root;
+            internal readonly Transform Player;
+            internal readonly AarisOfflineDrop Drop;
+            internal readonly AarisNearbyColliders Index;
+            internal readonly BoxCollider Ground, Roof, AuthoredOff;
+            private readonly CharacterController capsule;
+            internal int Queries => Get<int>(Index, "query");
+
+            internal Fixture(Scene scene)
+            {
+                Root = new GameObject("Temporary airborne collider QA");
+                SceneManager.MoveGameObjectToScene(Root, scene);
+                Player = Create("Airborne player").transform;
+                Player.position = new Vector3(0f, 500f, 0f);
+                capsule = Player.gameObject.AddComponent<CharacterController>();
+                capsule.height = 1.8f;
+                capsule.radius = .3f;
+                capsule.center = Vector3.up * .9f;
+                Drop = Player.gameObject.AddComponent<AarisOfflineDrop>();
+                Set(Drop, "controlsSuspended", true);
+                Set(Drop, "phase", AarisOfflineDrop.DropPhase.Freefall);
+                Set(Drop, "airborneSince", Time.time - 10f);
+                Set(Drop, "sampledGroundClearance", 500f);
+                Ground = Floor("Ground", 0f, 0f, true);
+                Roof = Floor("Raised roof", 400f, 250f, true);
+                AuthoredOff = Floor("Authored off", 800f, 700f, false);
+                var colliders = new Collider[] { Ground, Roof, AuthoredOff };
+                Index = Create("Collider index").AddComponent<AarisNearbyColliders>();
+                int count = colliders.Length;
+                Set(Index, "target", Player);
+                Set(Index, "drop", Drop);
+                Set(Index, "obstacles", colliders);
+                Set(Index, "worldBounds", new Bounds[count]);
+                Set(Index, "localBoxBounds", new Bounds[count]);
+                Set(Index, "worldToBox", new Matrix4x4[count]);
+                Set(Index, "streamed", new bool[count]);
+                Set(Index, "disabledByStreaming", new bool[count]);
+                Set(Index, "visited", new int[count]);
+                Set(Index, "wanted", new int[count]);
+                Set(Index, "probeVisited", new int[count]);
+                Set(Index, "colliderReleaseQueued", new bool[count]);
+                Set(Index, "active", new List<int>(count));
+                Set(Index, "nextActive", new List<int>(count));
+                var add = typeof(AarisNearbyColliders).GetMethod("IndexCollider", Hidden);
+                for (int i = 0; i < count; i++) add.Invoke(Index, new object[] { i });
+                Set(Index, "indexReady", true);
+                Set(Index, "lastPosition", Player.position);
+                Set(Index, "nextCheck", Time.unscaledTime + 60f);
+                for (int i = 0; i < count; i++)
+                {
+                    if (!Get<bool[]>(Index, "streamed")[i]) continue;
+                    colliders[i].enabled = false;
+                    Get<bool[]>(Index, "disabledByStreaming")[i] = true;
+                }
+            }
+
+            internal GameObject Create(string name)
+            {
+                var obj = new GameObject(name);
+                SceneManager.MoveGameObjectToScene(obj, Root.scene);
+                obj.transform.SetParent(Root.transform, false);
+                return obj;
+            }
+
+            private BoxCollider Floor(string name, float x, float top, bool on)
+            {
+                var obj = Create(name);
+                obj.transform.position = new Vector3(x, top - 1f, 0f);
+                var collider = obj.AddComponent<BoxCollider>();
+                collider.size = new Vector3(40f, 2f, 40f);
+                collider.enabled = on;
+                return collider;
+            }
+
+            internal bool ReachesFloor(float top)
+            {
+                Physics.SyncTransforms();
+                CollisionFlags flags = CollisionFlags.None;
+                // The authored upper dive speed is 90m/s; each synthetic
+                // movement remains within the real motor's 0.2s step cap.
+                for (int i = 0; i < 36 && (flags & CollisionFlags.Below) == 0; i++)
+                    flags = capsule.Move(Vector3.down * 18f);
+                return (flags & CollisionFlags.Below) != 0 && Player.position.y >= top - .1f &&
+                    Player.position.y < top + .5f;
+            }
+
+            public void Dispose()
+            {
+                // Skip the gameplay flight-abort handoff for this synthetic
+                // actor; it never acquired camera/UI or player ownership.
+                Set(Drop, "controlsSuspended", false);
+                Object.DestroyImmediate(Root);
+            }
+        }
+    }
+}
+#endif

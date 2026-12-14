@@ -20,6 +20,8 @@ on:
       - 'Tools/Validation/PhysicsHitBufferTests.cs'
       - 'Tools/Validation/*runtime_native_work*'
       - 'Tools/Validation/RuntimeNativeWorkTests.cs'
+      - 'Tools/Validation/*enemy_cue_visibility*'
+      - 'Tools/Validation/EnemyCueVisibilityTests.cs'
       - 'Tools/Validation/*streaming_admission*'
       - 'Tools/Validation/StreamingAdmissionTests.cs'
       - 'Tools/Validation/*idle_audio_animation*'
@@ -244,6 +246,7 @@ jobs:
           python Tools/Validation/run_physics_hit_buffer_csharp.py
           python Tools/Validation/test_physics_hit_buffer_integration.py
           python Tools/Validation/run_runtime_native_work_csharp.py
+          python Tools/Validation/run_enemy_cue_visibility_csharp.py
           python Tools/Validation/run_idle_audio_animation_csharp.py
           python Tools/Validation/run_diagnostic_writer_csharp.py
           python Tools/Validation/run_android_memory_pressure_csharp.py

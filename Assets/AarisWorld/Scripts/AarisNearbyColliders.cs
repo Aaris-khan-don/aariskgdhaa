@@ -57,6 +57,13 @@ namespace Aaris.MapReview
         private float nextCheck;
         private AarisOfflineDrop drop;
         private float nextDropRefresh;
+        // While the player is high above every streamed structure, sweeping
+        // a ground-only XZ ring wakes and retires unrelated house colliders.
+        // Cache the ceiling during indexing, including runtime architecture;
+        // terrain/tree physics and independently pinned supports stay live.
+        private float highestStreamedObstacleY = float.NegativeInfinity;
+        private const float AirborneColliderClearance = 80f;
+        private bool deferredAirborneRefresh;
         // Player-only collider residency is insufficient: a real car can
         // remain alive to 160m while the player has already left a bridge's
         // 61m release range. Pin only small live-vehicle support/obstacle
@@ -209,6 +216,7 @@ namespace Aaris.MapReview
                 streamed[i] = false;
                 return;
             }
+            highestStreamedObstacleY = Mathf.Max(highestStreamedObstacleY, max.y);
             int firstX = Cell(min.x), lastX = Cell(max.x);
             int firstZ = Cell(min.z), lastZ = Cell(max.z);
             long width = (long)lastX - firstX + 1;
@@ -347,13 +355,32 @@ namespace Aaris.MapReview
                 nextDropRefresh = Time.unscaledTime + 1f;
                 drop = target.GetComponent<AarisOfflineDrop>();
             }
-            if (drop != null && drop.IsRidingAircraft) return;
+            Vector3 current = target.position;
+            // Altitude telemetry alone can miss a currently disabled roof.
+            // The cached collider ceiling prevents a tall tower or a house
+            // on raised terrain from being skipped. Even at the configured
+            // 90 m/s dive limit, 80 m exceeds four capped 0.2 s movement steps.
+            if (drop != null && (drop.IsRidingAircraft ||
+                (drop.ShouldDeferDistrictDetail &&
+                 current.y > highestStreamedObstacleY + AirborneColliderClearance)))
+            {
+                deferredAirborneRefresh = true;
+                return;
+            }
+            // A vertical descent may not cross the 3 m XZ threshold and its
+            // periodic deadline may still be in the future. Restore nearby
+            // native solids on this early Update, before the drop motor moves.
+            if (deferredAirborneRefresh)
+            {
+                deferredAirborneRefresh = false;
+                RefreshNow(false);
+                return;
+            }
             // Refresh after three metres of movement (and at least every second).
             // Geometry stays active 55m away; 3m travel cannot leave a
             // player without nearby solid walls. Teleports call RefreshNow().
             // Only horizontal movement changes nearby X/Z collider cells.
             // Vertical jumps and falls still get the periodic 1 Hz safety poll.
-            Vector3 current = target.position;
             float dx = current.x - lastPosition.x;
             float dz = current.z - lastPosition.z;
             if (dx * dx + dz * dz >= RefreshTravelSquared ||
@@ -950,6 +977,7 @@ namespace Aaris.MapReview
 
         private void OnDisable()
         {
+            deferredAirborneRefresh = false;
             if (deferredIndexBuild != null)
             {
                 StopCoroutine(deferredIndexBuild);
