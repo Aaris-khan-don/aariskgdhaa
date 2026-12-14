@@ -1,3 +1,13 @@
+## 14 December 2026 | Android island rendering and enemy directions | #230 merged
+
+[PR #230](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/230) merged head `158055bb32b48ceff73dd5d9ea81dad7bb97e734` into main at `3d1562e5eba79a24b3d177aa96660c10a4f062f5`. The same clean Codespace checkout fast-forwarded from `06d05d0b7cadc530e5eda98aa089bbcece3a9c19`. HEAD, origin/main and the remote main matched. All 15 changed files matched the tested candidate. Verified the 2,020 LFS payload hashes and unchanged Git hooks. Removed the two temporary project copies after validation.
+
+Known constrained Android GPUs now start with the 0.8× SDR world target. Unlisted GPUs with up to 4 GB can switch on sustained misses. Distant foliage and terrain cost less. Budget devices defer new detail districts during the flight and freefall above 200 m. Heavy pressure can temporarily suppress shadows. The HUD shows two red directional ENEMY slots with live metres for engaged rivals and a short FIRE cue from the last heard location of other shooters. Bot count and collision remain unchanged.
+
+All ten applicable PR checks and 1,409 local regression tests passed. Unity 6000.3.26f1 compiled 19 Android assemblies and a separate Unity fixture passed 28 checks. Fixed-camera Play Mode software rendering on the island measured draw calls of 379 → 309 → 278 in the air, 515 → 391 → 362 on descent and 596 → 424 → 359 near the ground (old constrained, mobile, heavy). The isolated 60-second 100-bot test without graphics passed with 3,600 loaded frames, p99 16.767 ms and max 20.784 ms. An earlier concurrent test recorded one 505 ms frame, cause unknown. Unity Editor Search also logged indexing exceptions outside gameplay. See the PR for capture limits.
+
+Remaining validation requires physical Android profiling of first drop, sustained FPS, visuals and thermal behaviour. 30 FPS is a target. No APK built or dispatched.
+
 ## 14 December 2026 | Mobile island rendering and enemy directions | PR #230
 
 [PR #230](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/230) at 158055bb32b48ceff73dd5d9ea81dad7bb97e734 is based on 06d05d0b. The owner reports 9–10 FPS on a 4 GB Android phone, worse on initial jump, and difficulty locating bots by sound. Requested merge to main after validation. No APK requested.
