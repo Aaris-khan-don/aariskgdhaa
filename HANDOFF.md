@@ -1,3 +1,9 @@
+## 14 December 2026 | Compact match HUD and coastal water | PR #240 complete
+
+- Merged [PR #240](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/240) to `main` at `25dc987c9c462acca7906baed1c8498c1030dba5`. The existing Codespace was fast-forwarded to the identical commit with an empty Git status.
+- The match uses corner minimap threat bearings and contextual touch controls. A baked 384 × 384 island relief avoids reconstructing the terrain texture during standard matches. Coastal wave changes reuse analytic normals and the existing render passes.
+- The exact PR tree passed 1,409 validation tests, seven CI jobs, 52 pinned DXC/URP shader variants and the Android-symbol runtime compile. Unity 6000.3.26f1 passed 26 compact-HUD assertions on the same Codespace with an isolated 1280 × 720 capture. APK and physical Android performance were outside this run.
+
 ## 14 December 2026 | Landing performance and combat visibility | PR #233
 
 - Merged https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/233 from `207995b72196e538d46fe0fd96a1c0d24d1a3496` into main `3a219f8972700e09076759fe9815ac64778091f6`. Verified the merge tree matches the tested candidate `6884d0aae0d649bbe9a9674397f22d51cf73c9b1`.
