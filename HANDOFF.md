@@ -1,8 +1,9 @@
-## 15 December 2026 | In progress | Repeated Android stalls and island patrols
+## 15 December 2026 | Island frame pacing and patrols | PR #248 under validation
 
-- Current candidate `f86d10ce150a1f07836344d655bd2ff37a20d715` on `perf/island-frame-pacing-bots` is based on `51ab8a06edae59b676510782dfc63fd3e0785bbe`. The main checkout remains untouched. Next steps are island building routes, final device-policy replays, Play Mode, code review, PR, checks, merge and fast-forward.
-- Implemented time-based hitch relief, shared render-scale ownership, one renderer traversal per rig admission, prepared building limits, persistent detours and bounded local loot fallback. The full-scene test now checks seat, arrival time and pad. The 60 m exclusion for invisible spawns was removed by the flight implementation in `527836e9`.
-- An intermediate Play Mode run passed 3,307 encounter checks. A controlled 4,200-route wall replay reached 3,780 goals versus 2,578 on the baseline without crossing any wall. The isolated six-minute movement and camera experiment kept the full 100-rival stress population and passed 393 checks. These are headless Unity host observations. No GPU or phone measurement, build or release.
+- Ready PR #248 at `b171773a8290a1de7ba740e6e97ce457f30d6f4b` on `perf/island-frame-pacing-bots` targets main `51ab8a06edae59b676510782dfc63fd3e0785bbe`. The 17 file hashes match the tested source. Owner authorizes merge and fast-forward after validation. Do not build or release an APK.
+- Repeated hitches now spread optional streaming and temporarily trim distance. Adaptive scale respects the temporary caps. Patrols remember blocked turns, take checked exits and approach valid available pickups. Reuse renderer and geometry data.
+- All 150 local validation scripts, Android managed source compile, native encounter, tactics, integration, survival and both 100-controller movement checks passed. Temporary Unity trials across 83 buildings raised arrivals from 1,418 to 1,852 in 1,992 routes. Headless Editor ran on an isolated copy without the Visual Effect Graph package. Phone rendering and thermals are unmeasured.
+- Outstanding work includes the variable-rate island run, final acceptance, GitHub checks, merge, fast-forward of the selected clean checkout and final verification.
 
 ## 15 December 2026 | Android rival pacing and compound patrols | PR #247
 
