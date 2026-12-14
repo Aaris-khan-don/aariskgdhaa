@@ -1,3 +1,27 @@
+## 14 December 2026 | Runtime flight budget and visible cues | PR #232 complete
+
+- Owner request completed and merged: https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/232
+- Main merge: `a3e8f5d68e947587a6171881770d701ca911a4f3`; validated candidate: `87acd6d377776e925883fc82b4ac38f8a0d22abc`. The merge tree exactly matches the validated candidate (`72caafa25fdfc21e9ef40e6975b86c609da0ee45`).
+- The same selected Codespace was safely fast-forwarded from 41c84653 to the merged main. HEAD and origin/main match; worktree is clean. Existing Git hooks and the hydrated native scene checksum were preserved. No reset, clean, stash, force-push or unrelated source overwrite was used.
+- Changes: defer ordinary ground-collider refreshes only during sufficiently high flight above the indexed obstacle ceiling, with immediate approach restoration; keep recent-shooter sight checks at a shared 12 Hz cadence while updating label positions each rendered frame; account for inactive streamed cover; keep ambient leaves represented in the camera view while retaining the existing pool and query caps. The pitched/rolled camera frustum prevents premature removal of visible overhead leaves.
+- Existing #230/#231 terrain/render budgets, flight admission, distant crown/billboard wind and initial ENEMY direction labels remain the baseline. This task addressed remaining runtime behavior rather than duplicating those changes.
+
+### Verified
+
+- Unity 6000.3.26f1 native fixtures passed: airborne collider/roof/vehicle support 14 checks; enemy cues with real and indexed cover 20 checks; leaf-view budget all markers, including two steep-camera cases.
+- Actual Android player script compilation passed with 19 assemblies and exit 0, including Android-only branches. No APK, IL2CPP build, build dispatch or release was started.
+- Production C# enemy visibility harness passed 164 checks. Hydrated leaf/wind/source-index and native-work/admission regressions passed. Collider lifecycle, hotpaths, 4 GB budget and applicable candidate CI passed.
+- GitHub confirmed PR closed/merged and main at the merge SHA. The existing Codespace synchronization completed with exit 0.
+
+### Evidence limits retained
+
+- The real four-terrain scene traversed aircraft, freefall, automatic opening, gliding and grounded landing over 374 fixed-step simulation frames. Motor, capsule, combat and control ownership restored; no forced positions/phases/landing or ocean recovery was used. High-flight collider deferral was observed during 120 freefall frames.
+- The strict full-scene headless probe returned exit 1 for three EditorApplicationLayout display initialization errors on the Null graphics device; all gameplay-state assertions were observed satisfied, but this was not a clean Play-test pass. Those errors were not filtered or discarded.
+- A separate OpenGL llvmpipe attempt produced an inspected, nonblank aircraft/terrain capture but timed out before finishing flight. The observed first-use Unity Search/Play startup race was removed only in the disposable QA project through its local startup-index setting. No production fix was inferred from the Editor-only race.
+- Full rendered-flight validation and physical 4 GB Android phone FPS remain unmeasured. Do not claim a measured 30 FPS result. Sight checks are frame scheduled; 12 Hz is a frequency ceiling, not a strict wall-clock latency guarantee.
+- Private probe scripts, raw logs, screenshots and terminal transfer state were kept off GitHub. Repository-shareable native fixtures and the CI integration are committed on main.
+
+---
 ## 14 December 2026 | Runtime physics and visible cues | PR #232 validation
 
 [PR #232](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/232) is based on main 41c84653f2e2f1d511d9b7715a14a7e39e0ba1a2. Current head 87acd6d377776e925883fc82b4ac38f8a0d22abc contains the runtime source initially published at b1aacc0d1ad799c9cb37c9c08b3ad5ce34180466 plus the updated collider lifecycle source contract. The owner requested autonomous correction of reported low FPS/first-drop hitches, visible enemy bearings and affordable visible tree/leaf motion, followed by a main merge. No APK requested.
