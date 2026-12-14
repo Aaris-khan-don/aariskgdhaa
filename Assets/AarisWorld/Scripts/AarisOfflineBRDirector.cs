@@ -35,7 +35,7 @@ namespace Aaris.MapReview
         private static readonly ProfilerMarker k_AimSelection =
             new ProfilerMarker("Aaris.AI.AimTargetCandidates");
 #endif
-        private const float OceanCutoff = -37.35f;
+        internal const float OceanCutoff = -37.35f;
         private readonly AarisOfflineRival[] rivals = new AarisOfflineRival[RivalCount];
         private static AarisOfflineBRDirector activeDirector;
         private AarisDeathCrateWorld deathCrates;
@@ -2231,6 +2231,10 @@ namespace Aaris.MapReview
             return true;
         }
 
+        internal bool HasInactiveCoverAtRivalFeet(Vector3 feet) =>
+            nearbyColliders != null && nearbyColliders.HasPotentialInactiveObstacle(
+                feet + Vector3.up * .9f, new Vector3(.31f, .9f, .31f), Quaternion.identity);
+
         internal static Vector3 CoincidentSeparationDirection(int selfSlot, int otherSlot)
         {
             // Pair-symmetric fallback: coincident actors receive opposite
@@ -3022,8 +3026,10 @@ namespace Aaris.MapReview
                 nextThink = Mathf.Min(nextThink, now + .08f);
         }
 
-        private Vector3 Patrol(float now, Vector3 feet, ref Vector3 desired, ref float speed)
+        private Vector3 Patrol(float now, Vector3 feet, ref Vector3 desired, ref float speed,
+            out bool pursuingPickup)
         {
+            pursuingPickup = false;
             // The director changes intent only. Existing acceleration, terrain,
             // cover, spacing and capsule/virtual movement remain authoritative.
             bool ordered = owner.TryGetStrategicWaypoint(spatialSlot, now, out Vector3 waypoint);
@@ -3031,26 +3037,40 @@ namespace Aaris.MapReview
             // scan. Supply responders retain their assignment. A pooled
             // visual can be rebound elsewhere between turns, so compare
             // the exact floor record as well as the visual.
-            if (carriedGun == null && scavengeTarget != null && now < nextLootAt &&
-                (!ordered || !owner.HasSupplyOrder(spatialSlot)) && !scavengeTarget.IsConsumed &&
-                ReferenceEquals(scavengeTarget.State, scavengeState) && scavengeTarget.gameObject.activeInHierarchy)
+            if (!ReferenceEquals(scavengeTarget, null) && (scavengeTarget == null || carriedGun != null || now >= nextLootAt ||
+                scavengeTarget.IsConsumed || scavengeState == null ||
+                !ReferenceEquals(scavengeTarget.State, scavengeState) || !scavengeTarget.gameObject.activeInHierarchy))
+                SetScavengeTarget(null);
+            if (scavengeTarget != null)
             {
                 Vector3 pickup = scavengeTarget.transform.position;
                 Vector3 approach = pickup - feet;
-                // Shorten the existing scan deadline only on arrival.
-                // A failed pickup at our feet must not cause a scan every
-                // frame. The normal simulation turn still owns all checks.
-                const float reach = AarisOwnerDropLock.PickupRadius;
-                if (approach.sqrMagnitude > reach * reach) approachingPickup = true;
-                else if (approachingPickup)
+                float square = approach.sqrMagnitude;
+                // Use the floor scan's original range/height limits again:
+                // a moved item or teleported actor must not keep an old goal.
+                if (!(square < 25f * 25f) || Mathf.Abs(approach.y) > 2.5f)
+                    SetScavengeTarget(null);
+                else if (!ordered || !owner.HasSupplyOrder(spatialSlot))
                 {
-                    approachingPickup = false;
-                    nextLootAt = Mathf.Min(nextLootAt, now + .08f + (spatialSlot % 5) * .02f);
+                    // Carry priority only through this movement turn. A house
+                    // exploration route must not overwrite a real nearby gun;
+                    // combat, healing and supply orders still take precedence.
+                    pursuingPickup = true;
+                    // Shorten the existing scan deadline only on arrival.
+                    // A failed pickup at our feet must not cause a scan every
+                    // frame. The normal simulation turn still owns all checks.
+                    const float reach = AarisOwnerDropLock.PickupRadius;
+                    if (square > reach * reach) approachingPickup = true;
+                    else if (approachingPickup)
+                    {
+                        approachingPickup = false;
+                        nextLootAt = Mathf.Min(nextLootAt, now + .08f + (spatialSlot % 5) * .02f);
+                    }
+                    approach.y = 0f;
+                    speed = approach.sqrMagnitude > 1f ? owner.RivalJogSpeed : 0f;
+                    desired = approach.normalized * speed;
+                    return pickup;
                 }
-                approach.y = 0f;
-                speed = approach.sqrMagnitude > 1f ? owner.RivalJogSpeed : 0f;
-                desired = approach.normalized * speed;
-                return pickup;
             }
             if (ordered)
             {
@@ -5189,6 +5209,7 @@ namespace Aaris.MapReview
             }
             if (canSee && !seekingCover && carriedGun != null)
                 desired = Vector3.ClampMagnitude(desired, owner.RivalCombatSpeed);
+            bool pursuingPickup = false;
             if (breakingContact)
             {
                 // Take a short step during the pivot, then accelerate into
@@ -5199,9 +5220,10 @@ namespace Aaris.MapReview
             }
             else if (!healing && !searching && !holdingCover && !canSee &&
                 (target == null || target != recentRivalAttacker || now >= recentRivalAttackerUntil))
-                Patrol(now, selfPosition, ref desired, ref moveSpeed);
+                Patrol(now, selfPosition, ref desired, ref moveSpeed, out pursuingPickup);
             bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
-                healing || searching || holdingCover || breakingContact || canSee && distance < FireRange * 1.2f,
+                healing || searching || holdingCover || breakingContact || pursuingPickup ||
+                canSee && distance < FireRange * 1.2f,
                 ref desired, ref moveSpeed, out float routeRemaining);
             if (AdvanceGroundWindowVault(now, dt, playerDistanceSqr)) return;
             if (!healing && !breakingContact && (!canSee || seekingCover) && (!searching || now >= reactionAt && distance > 2f))
@@ -5521,9 +5543,11 @@ namespace Aaris.MapReview
             virtualMotionActive = false;
             Vector3 desired = direction * speed;
             bool patrolling = !healing && !clearEngagement && !flanking;
-            Vector3 patrolGoal = patrolling ? Patrol(now, selfPosition, ref desired, ref speed) : default;
+            bool pursuingPickup = false;
+            Vector3 patrolGoal = patrolling
+                ? Patrol(now, selfPosition, ref desired, ref speed, out pursuingPickup) : default;
             bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
-                healing || clearEngagement && distance < FireRange * 1.2f,
+                healing || pursuingPickup || clearEngagement && distance < FireRange * 1.2f,
                 ref desired, ref speed, out float routeRemaining);
             if (AdvanceGroundWindowVault(now, dt, (playerPosition - selfPosition).sqrMagnitude)) return;
             if (!healing && !clearEngagement)
@@ -5995,6 +6019,54 @@ namespace Aaris.MapReview
 
         internal bool CanSearchCover => !virtualBody && IsAlive && gameObject.activeInHierarchy;
 
+        internal static bool TryTacticalCoverPoint(Bounds bounds, Vector3 attackerPosition,
+            Vector3 selfPosition, out Vector3 candidate)
+        {
+            candidate = default;
+            Vector3 center = bounds.center, extent = bounds.extents;
+            if (!AarisTacticalSoundQueue.Finite(center) || !AarisTacticalSoundQueue.Finite(extent) ||
+                !AarisTacticalSoundQueue.Finite(attackerPosition) || !AarisTacticalSoundQueue.Finite(selfPosition) ||
+                extent.x < 0f || extent.z < 0f) return false;
+            Vector3 axis = center - attackerPosition;
+            axis.y = 0f;
+            if (axis.sqrMagnitude < .01f) return false;
+            axis.Normalize();
+            // Distance to the box edge along the actual threat direction.
+            // max(x,z) projected a 40m-wide, 30cm-deep wall's shelter 20m
+            // behind it, outside the cover search even at its thin rear face.
+            float x = Mathf.Abs(axis.x), z = Mathf.Abs(axis.z);
+            float edge = Mathf.Min(x > .00001f ? extent.x / x : float.PositiveInfinity,
+                z > .00001f ? extent.z / z : float.PositiveInfinity);
+            candidate = center + axis * (edge + 1.1f);
+            candidate.y = selfPosition.y;
+            return AarisTacticalSoundQueue.Finite(candidate);
+        }
+
+        private bool TryGroundedCoverPoint(Vector3 candidate, out Vector3 grounded)
+        {
+            grounded = candidate;
+            // A cover goal is a nearby place to stand on this floor, not a
+            // request to jump to a roof or into a ravine. The real closest
+            // support and full standing capsule must both be valid. These
+            // queries run only for an improved candidate on the 1.5s search.
+            if (!Physics.Raycast(candidate + Vector3.up * .6f, Vector3.down,
+                out RaycastHit support, 1.4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
+                support.collider == null || support.collider is CharacterController ||
+                AarisRivalHitReceiver.IsQueryReceiver(support.collider) ||
+                support.normal.y < .731354f || support.point.y <= AarisOfflineBRDirector.OceanCutoff ||
+                support.rigidbody != null && !support.rigidbody.isKinematic) return false;
+            const float radius = .31f;
+            // On a slope the centre-line ground point is lower than the
+            // capsule's actual contact. Lift the probe by the sphere/plane
+            // contact offset instead of shrinking away foot clearance.
+            grounded.y = support.point.y + AarisOfflineBRDirector.VirtualGroundClearance +
+                radius * (1f / support.normal.y - 1f);
+            if (owner != null && owner.HasInactiveCoverAtRivalFeet(grounded)) return false;
+            return !Physics.CheckCapsule(grounded + Vector3.up * radius,
+                grounded + Vector3.up * (1.8f - radius), radius,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        }
+
         internal void ResolveTacticalCover(Vector3 attackerPosition, float now)
         {
             // Cover candidates are evaluated in one synchronous physics
@@ -6030,16 +6102,14 @@ namespace Aaris.MapReview
                     obstacle.transform.IsChildOf(selfTransform)) continue;
                 Bounds bounds = obstacle.bounds;
                 if (bounds.size.y < .9f || bounds.size.y > 18f) continue;
-                // Only the far side relative to the shooter is valid cover.
-                Vector3 coverAxis = bounds.center - attackerPosition;
-                coverAxis.y = 0f;
-                if (coverAxis.sqrMagnitude < .01f) continue;
-                Vector3 candidate = bounds.center + coverAxis.normalized *
-                    (Mathf.Max(bounds.extents.x, bounds.extents.z) + 1.1f);
-                candidate.y = selfPosition.y;
+                // Only the far side relative to the sampled shooter is valid.
+                if (!TryTacticalCoverPoint(bounds, attackerPosition, selfPosition, out Vector3 candidate))
+                    continue;
                 float cost = (candidate - selfPosition).sqrMagnitude;
                 if (cost < 2f || cost > 160f || cost >= best ||
-                    !owner.IsRivalCoverAvailable(candidate, spatialSlot, now)) continue;
+                    !TryGroundedCoverPoint(candidate, out candidate)) continue;
+                cost = (candidate - selfPosition).sqrMagnitude;
+                if (cost < 2f || cost > 160f || cost >= best) continue;
                 // A low obstacle must really stop a standing-height shot.
                 // Only queried on the existing 1.5s damage/cover cooldown.
                 Vector3 coverFrom = attackerPosition + Vector3.up * 1.25f;
@@ -6048,6 +6118,10 @@ namespace Aaris.MapReview
                 if (coverDistance < .2f ||
                     !obstacle.Raycast(new Ray(coverFrom, coverRay / coverDistance),
                         out RaycastHit blocker, coverDistance)) continue;
+                // Native support/occlusion rejects most foliage and unusable
+                // shelter. Only a genuinely useful improvement scans the
+                // shared 100-rival reservation roster.
+                if (!owner.IsRivalCoverAvailable(candidate, spatialSlot, now)) continue;
                 best = cost;
                 coverDestination = candidate;
             }
@@ -6063,6 +6137,7 @@ namespace Aaris.MapReview
         {
             if (deathHandled || defeated == null || !defeated.IsDead) return;
             deathHandled = true;
+            SetScavengeTarget(null);
             if (groundWindowVaultActive) FinishGroundWindowVault(Time.unscaledTime);
             SetNativeReceiverEnabled(false);
             if (owner != null)

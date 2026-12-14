@@ -481,11 +481,14 @@ def audit():
     # A CPU-limited interval must not downscale the scene merely because
     # total wall-clock frames are late.
     assert 'FrameTimingManager.GetLatestTimings(1u, mobileFrameTimings)' in quality
-    # A zero (unsupported) render-thread timer must NOT discard valid GPU
-    # and CPU main-thread data; without classification the governor may blur
-    # a CPU-bound phone unnecessarily.
-    assert "double cpuRender = Math.Max(0d, timing.cpuRenderThreadFrameTime);" in quality
-    assert "timing.gpuFrameTime <= 0d || (cpuMain <= 0d && cpuRender <= 0d)" in quality
+    # An unavailable render-thread timer must NOT discard valid GPU/main
+    # data; malformed native counters must never count as a reliable pair.
+    # The executable diagnostics fixture covers zero/negative/NaN/Infinity
+    # and both independent working-CPU-timer cases.
+    for member in ("cpuMainThreadFrameTime", "cpuRenderThreadFrameTime"):
+        assert f"timing.{member} > 0d && timing.{member} < 180d" in quality
+        assert f"? timing.{member} : 0d;" in quality
+    assert "!(timing.gpuFrameTime > 0d && timing.gpuFrameTime < 180d) || cpuWork <= 0d" in quality
     assert "timing.cpuRenderThreadFrameTime <= 0d) return" not in quality
     assert 'if (measuredCpuBound ||' in governor
     assert 'sample.cpuLimitedSamples >= sample.gpuLimitedSamples * 2' in governor
@@ -511,7 +514,9 @@ def audit():
     # cap or a different quality owner must leave the restore target intact.
     tune, scale_writer = governor.split("private void ApplyAdaptiveScale(float scale)", 1)
     assert "if (reduced < current - 0.001f) ApplyAdaptiveScale(reduced);" in tune
-    assert "if (recovered > current + 0.001f) ApplyAdaptiveScale(recovered);" in tune
+    assert "if (recovered > current + 0.001f) adaptiveRecoveryPending = true;" in tune
+    recovery = tune[tune.index("private void TryRecoverAndroidResolution()") :]
+    assert recovery.index("if (!TryClaimWorldBudgetWork(true)) return;") < recovery.index("ApplyAdaptiveScale(recovered);")
     assert "if (!Mathf.Approximately(androidPipeline.renderScale, lastAppliedRenderScale))" in tune
     assert "lastAppliedRenderScale =" not in tune
     assert "if (temporaryWorldBudget == null) androidPipeline.renderScale = scale;" in scale_writer

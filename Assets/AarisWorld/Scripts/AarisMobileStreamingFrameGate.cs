@@ -325,6 +325,30 @@ namespace Aaris.MapReview
             return TryClaimOptionalModelBuild(false, work, due);
         }
 
+        // One controller can finish an admitted transition in LateUpdate.
+        // Its own claim remains valid, but essential work/interaction may have
+        // arrived since its early Update. Recheck those hard fences without
+        // taking a second slot or restarting the measured-budget waiter.
+        internal static bool CanContinueMeasuredWork(Work work)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (nativeReservationFrame == Time.frameCount || IsInteractionFrame || IsEssentialJsonParseFrame() || IsEssentialRigFrame() ||
+                IsNativeTeardownSettleFrame() || IsAssetCleanupPending() || IsAdditiveSceneBusy())
+                return false;
+            bool audioBusy = IsEssentialAudioImportBusy();
+            bool weaponBusy = IsEssentialWeaponImportBusy();
+            bool lootBusy = IsEssentialLootManifestBusy();
+            if (audioBusy || weaponBusy || lootBusy) return false;
+            if (IsConstrainedDevice())
+            {
+                int frame = Time.frameCount;
+                if (IsOptionalImportBusy()) return false;
+                return claimedFrame == frame && (currentWorkMask & (1 << (int)work)) != 0;
+            }
+#endif
+            return true;
+        }
+
         // Runtime managers are scene-owned, but a native reclamation request
         // can outlive its scene. Critical admission must observe this process
         // handle as well as its local one. Unlike the optional-work gate, this
@@ -343,6 +367,9 @@ namespace Aaris.MapReview
 
 #if UNITY_ANDROID && !UNITY_EDITOR
         private static int claimedFrame = -1;
+        // An essential physics/teardown reservation can supersede an earlier
+        // optional claim. Keep that distinction after claimedFrame is set.
+        private static int nativeReservationFrame = -1;
         // Native model/import admission is spaced during actual OS thermal
         // throttling. The frame gap is bounded; every optional job retries.
         // Gameplay-critical spawn/physics paths never enter this gate.
@@ -802,6 +829,7 @@ namespace Aaris.MapReview
         private static void Reset()
         {
             claimedFrame = -1;
+            nativeReservationFrame = -1;
             frameStartTicks = 0;
             timingFrame = protectedThroughFrame = -1;
             protectedActivity = activity = priorActivity = FrameActivity.None;
@@ -941,6 +969,7 @@ namespace Aaris.MapReview
             consecutivePhysicsCatchupDeferrals++;
             PhysicsCatchupDeferredFrames++;
             MarkActivity(FrameActivity.Physics);
+            nativeReservationFrame = frame;
             claimedFrame = frame;
 #endif
         }
@@ -948,6 +977,7 @@ namespace Aaris.MapReview
         internal static void ReservePhysicsStreamingFrame()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
+            nativeReservationFrame = Time.frameCount;
             if (IsConstrainedDevice())
                 claimedFrame = Time.frameCount;
 #endif
@@ -958,6 +988,7 @@ namespace Aaris.MapReview
         internal static void ReserveNativeTeardownFrame()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
+            nativeReservationFrame = Time.frameCount;
             if (!IsConstrainedDevice()) return;
             claimedFrame = Time.frameCount;
             nativeTeardownSettleFrame = Time.frameCount + 1;

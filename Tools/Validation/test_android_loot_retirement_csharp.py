@@ -6,6 +6,8 @@ import unittest
 
 SOURCE = (Path(__file__).resolve().parents[2] /
           'Assets/AarisWorld/Scripts/AarisWeaponLootWorld.cs').read_text(encoding='utf-8')
+PICKUP = (Path(__file__).resolve().parents[2] /
+          'Assets/AarisWorld/Scripts/AarisWeaponPickup.cs').read_text(encoding='utf-8')
 
 
 def method(signature):
@@ -101,6 +103,180 @@ class Test {
 """
 
 
+IDLE_FIXTURE = r"""
+using System;
+using System.Collections.Generic;
+
+struct Vector3 { public float x; }
+struct Quaternion { public int marker; }
+class Transform {
+    public Vector3 position;
+    public Quaternion rotation, localRotation;
+    public void SetPositionAndRotation(Vector3 p, Quaternion q) { position = p; rotation = q; }
+}
+class GameObject {
+    public bool activeSelf = true, destroyed;
+    public string name;
+    public Transform transform = new Transform();
+    public void SetActive(bool value) { activeSelf = value; }
+}
+class Renderer {}
+class Camera {}
+class AarisWeaponSpec { public string id; }
+class AarisWeaponState { public AarisWeaponSpec Spec; }
+class AarisWeaponPickup {
+    public GameObject gameObject = new GameObject();
+    public Transform transform => gameObject.transform;
+    public AarisWeaponSpec Spec => state == null ? null : state.Spec;
+    public bool IsConsumed => consumed;
+    public bool consumed, reserved;
+    public int candidateIndex;
+    public AarisWeaponState state;
+    public Transform model = new Transform();
+    public Renderer[] modelRenderers = { new Renderer() };
+    public float nextBeaconVisibilityCheck;
+    public Camera beaconObserver;
+    __REBIND__
+}
+static class Time { public static float unscaledTime; }
+static class AarisMobileStreamingFrameGate {
+    public static int claims;
+    public static void ReserveNativeTeardownFrame() { claims++; }
+}
+
+class IdlePool {
+    __FIELDS__
+    static int destroyed, assertions;
+    static void Require(bool ok, string reason) {
+        assertions++;
+        if (!ok) throw new Exception(reason);
+    }
+    static void Destroy(GameObject item) {
+        Require(item != null && !item.destroyed, "Missing or repeated native destroy");
+        Require(AarisMobileStreamingFrameGate.claims == destroyed + 1,
+            "Actual hierarchy destruction did not reserve exactly one teardown");
+        item.destroyed = true;
+        destroyed++;
+    }
+    static AarisWeaponPickup Pickup(string kind = "rifle") => new AarisWeaponPickup {
+        state = new AarisWeaponState { Spec = new AarisWeaponSpec { id = kind } },
+        candidateIndex = 11,
+    };
+    static IdlePool NewPool() {
+        destroyed = AarisMobileStreamingFrameGate.claims = 0;
+        Time.unscaledTime = 0f;
+        return new IdlePool { idleLootCapacity = 4 };
+    }
+    __METHODS__
+
+    static void Run() {
+        var pool = NewPool();
+        var live = Pickup();
+        Require(pool.TryRecycleFarVisualAndroid(live, 0f) && !live.gameObject.activeSelf,
+            "Ordinary far visual did not enter the bounded inactive pool");
+        pool.TrimIdleLootVisuals(17f);
+        Require(pool.idleLootVisuals.Count == 1 && destroyed == 0 && AarisMobileStreamingFrameGate.claims == 0,
+            "Live idle entry consumed a teardown frame");
+        pool.TrimIdleLootVisuals(18f);
+        Require(pool.idleLootVisuals.Count == 0 && destroyed == 1 && AarisMobileStreamingFrameGate.claims == 1,
+            "TTL expiry did not destroy and fence exactly once");
+        pool.TrimIdleLootVisuals(30f); pool.DrainIdleLootVisuals();
+        Require(destroyed == 1 && AarisMobileStreamingFrameGate.claims == 1,
+            "Empty cleanup reserved native work");
+
+        pool = NewPool();
+        live = Pickup();
+        pool.idleLootVisuals.Add(new IdleLootVisual { pickup = live, expiresAt = 100f });
+        pool.idleLootVisuals.Add(new IdleLootVisual { pickup = null, expiresAt = 100f });
+        pool.idleLootVisuals.Add(new IdleLootVisual { pickup = Pickup(), expiresAt = 5f });
+        pool.TrimIdleLootVisuals(10f);
+        Require(pool.idleLootVisuals.Count == 2 && destroyed == 1,
+            "Normal trim exceeded its one-entry quota");
+        pool.TrimIdleLootVisuals(10f);
+        Require(pool.idleLootVisuals.Count == 1 && destroyed == 1 && AarisMobileStreamingFrameGate.claims == 1,
+            "An externally dead entry was fenced or retained");
+        pool.TrimIdleLootVisuals(10f);
+        Require(pool.idleLootVisuals.Count == 1 && !live.gameObject.destroyed,
+            "Dead-entry removal retired a still-live entry");
+
+        pool = NewPool();
+        for (int i = 0; i < 4; i++) Require(pool.TryRecycleFarVisualAndroid(Pickup(), 0f), "Pool setup failed");
+        Time.unscaledTime = 5f;
+        pool.OnLowMemory();
+        Require(pool.idlePoolTrimPending && pool.poolSuppressedUntil == 50f &&
+            pool.idleLootVisuals.Count == 4 && destroyed == 0 && AarisMobileStreamingFrameGate.claims == 0,
+            "OS low-memory callback performed synchronous native work");
+        pool.TrimIdleLootVisuals(5f);
+        Require(pool.idleLootVisuals.Count == 2 && destroyed == 2 && pool.idlePoolTrimPending,
+            "Low-memory trim did not preserve its two-entry quota");
+        Require(!pool.TryRecycleFarVisualAndroid(Pickup(), 5f), "Low-memory trim admitted another model");
+        pool.TrimIdleLootVisuals(5f);
+        Require(pool.idleLootVisuals.Count == 0 && destroyed == 4 && !pool.idlePoolTrimPending,
+            "Second low-memory pass did not finish the bounded pool");
+        Require(!pool.TryRecycleFarVisualAndroid(Pickup(), 49f), "Pool cooldown was shortened");
+        Time.unscaledTime = 50f;
+        Require(pool.TryRecycleFarVisualAndroid(Pickup(), 50f), "Pool did not recover after its original cooldown");
+        pool.idleLootVisuals.Add(new IdleLootVisual { pickup = null });
+        pool.DrainIdleLootVisuals(); pool.DrainIdleLootVisuals();
+        Require(pool.idleLootVisuals.Count == 0 && destroyed == 5 && AarisMobileStreamingFrameGate.claims == 5,
+            "Drain duplicated fences for dead entries or a second lifecycle callback");
+
+        pool = NewPool();
+        var consumed = Pickup(); consumed.consumed = true;
+        consumed.model.localRotation = new Quaternion { marker = 13 };
+        Require(!pool.TryRecycleFarVisualAndroid(consumed, 0f) && pool.TryRecycleConsumedVisual(consumed),
+            "Consumed visual entered via the wrong transaction path");
+        var replacement = new AarisWeaponState { Spec = consumed.Spec };
+        var reused = pool.TryRentIdleVisual(replacement, 12, new Vector3 { x = 7f },
+            new Quaternion { marker = 9 }, "Reused floor record");
+        Require(ReferenceEquals(reused, consumed) && ReferenceEquals(reused.state, replacement) &&
+            reused.candidateIndex == 12 && !reused.consumed && reused.gameObject.activeSelf &&
+            reused.transform.position.x == 7f && reused.transform.rotation.marker == 9 &&
+            reused.model.localRotation.marker == 13 && pool.idleLootVisuals.Count == 0 &&
+            destroyed == 0 && AarisMobileStreamingFrameGate.claims == 0,
+            "Successful exact-type reuse destroyed, fenced, or lost its immutable record/pose");
+
+        pool = NewPool();
+        live = Pickup();
+        Require(pool.TryRecycleFarVisualAndroid(live, 0f), "Rent setup failed");
+        var wrong = new AarisWeaponState { Spec = new AarisWeaponSpec { id = "sniper" } };
+        Require(pool.TryRentIdleVisual(wrong, 12, default(Vector3), default(Quaternion), "wrong") == null &&
+            pool.idleLootVisuals.Count == 1 && destroyed == 0 && AarisMobileStreamingFrameGate.claims == 0,
+            "Different weapon type unnecessarily retired or reserved the pool");
+        Time.unscaledTime = 18f;
+        Require(pool.TryRentIdleVisual(new AarisWeaponState { Spec = live.Spec }, 12,
+            default(Vector3), default(Quaternion), "expired") == null && destroyed == 0,
+            "Rental revived or synchronously retired an expired model");
+        pool.TrimIdleLootVisuals(18f);
+        Require(destroyed == 1 && AarisMobileStreamingFrameGate.claims == 1, "Deferred expiration lost its fence");
+
+        pool = NewPool();
+        var good = Pickup(); var invalid = Pickup();
+        pool.TryRecycleFarVisualAndroid(good, 0f);
+        pool.TryRecycleFarVisualAndroid(invalid, 0f);
+        invalid.model = null;
+        replacement = new AarisWeaponState { Spec = good.Spec };
+        Require(pool.TryRentIdleVisual(replacement, 30, default(Vector3), default(Quaternion), "invalid") == null &&
+            destroyed == 1 && AarisMobileStreamingFrameGate.claims == 1 && invalid.gameObject.destroyed &&
+            pool.idleLootVisuals.Count == 1 && !good.gameObject.activeSelf && good.candidateIndex == 11,
+            "Failed rental continued into another native hierarchy in the teardown turn");
+        Time.unscaledTime = 1f;
+        Require(ReferenceEquals(pool.TryRentIdleVisual(replacement, 30, default(Vector3), default(Quaternion), "retry"), good) &&
+            pool.idleLootVisuals.Count == 0 && destroyed == 1 && AarisMobileStreamingFrameGate.claims == 1,
+            "Later rental could not reuse the untouched valid entry");
+        pool = NewPool(); pool.idleLootCapacity = 0;
+        live = Pickup();
+        Require(!pool.TryRecycleFarVisualAndroid(live, 0f) && live.gameObject.activeSelf &&
+            pool.TryRentIdleVisual(live.state, 12, default(Vector3), default(Quaternion), "disabled") == null &&
+            destroyed == 0 && AarisMobileStreamingFrameGate.claims == 0,
+            "Disabled low-RAM pool changed native hierarchy behavior");
+        Console.WriteLine("PASS idle-pool production replay assertions=" + assertions);
+    }
+    public static void Main() { Run(); }
+}
+"""
+
+
 class LootRetirement(unittest.TestCase):
     def test_live_ownership_and_frame_spacing(self):
         methods = '\n'.join(method(signature) for signature in (
@@ -111,6 +287,26 @@ class LootRetirement(unittest.TestCase):
             source = Path(temp) / 'Loot.cs'
             exe = source.with_suffix('.exe')
             source.write_text(FIXTURE.replace('__METHODS__', methods), encoding='utf-8')
+            subprocess.run(['mcs', '-define:UNITY_ANDROID', '-out:' + str(exe), str(source)],
+                           check=True, timeout=30)
+            subprocess.run(['mono', str(exe)], check=True, timeout=30)
+
+    def test_idle_expiry_low_memory_drain_and_rebind_fences(self):
+        start = SOURCE.index('private const int MaximumIdleLootVisuals')
+        fields = SOURCE[start:SOURCE.index('#endif', start)]
+        start = PICKUP.index('internal bool RebindForStreaming(')
+        rebind = PICKUP[start:PICKUP.index('        private void Update()', start)]
+        methods = '\n'.join(method(signature) for signature in (
+            'private void OnLowMemory()', 'private void DrainIdleLootVisuals()',
+            'private void TrimIdleLootVisuals(', 'private static void DestroyIdleLootVisual(',
+            'private bool TryRecycleFarVisualAndroid(', 'private bool TryRecycleLootVisualAndroid(',
+            'private AarisWeaponPickup TryRentIdleVisual(', 'private bool TryRecycleConsumedVisual('))
+        fixture = IDLE_FIXTURE.replace('__FIELDS__', fields).replace(
+            '__METHODS__', methods).replace('__REBIND__', rebind)
+        with tempfile.TemporaryDirectory(dir='/tmp') as temp:
+            source = Path(temp) / 'IdleLoot.cs'
+            exe = source.with_suffix('.exe')
+            source.write_text(fixture, encoding='utf-8')
             subprocess.run(['mcs', '-define:UNITY_ANDROID', '-out:' + str(exe), str(source)],
                            check=True, timeout=30)
             subprocess.run(['mono', str(exe)], check=True, timeout=30)

@@ -38,10 +38,24 @@ def fixture_source():
     budget = (SCRIPTS / "AarisMobileWorldBudget.cs").read_text()
     tuning = runtime[runtime.index("private void TuneAndroidResolution("):]
     tuning = tuning[:tuning.index("#endif")]
+    world_frame = "\n".join(signature + "{" + braced(runtime, signature) + "}"
+                            for signature in (
+                                "private void ObserveWorldFrame(float dt)",
+                                "private void LateUpdate()",
+                                "internal static int ScopedVegetationTier(float zoom, float verticalFov, float aspect,\n            int currentTier)",
+                                "internal static float ScopedVegetationDistance(float wideView, float authored, int tier)",
+                            ))
+    recovery_signature = "private bool TryClaimWorldBudgetWork(bool due)"
+    recovery = recovery_signature + "{" + braced(runtime, recovery_signature) + "}"
+    world_frame += "\n" + recovery
+    timing = "private void SampleMobileFrameTiming(){" + braced(runtime, "private void SampleMobileFrameTiming()") + "}"
     fixture = (ROOT / "Tools/Validation/MobileDiagnosticsTests.cs").read_text()
     for marker, production in (("/* MEMORY_GUARD */", memory_guard),
                                ("/* INTERVAL */", interval),
                                ("/* WORLD_BUDGET */", braced(budget, "internal sealed class AarisMobileWorldBudget")),
+                               ("/* WORLD_FRAME */", world_frame),
+                               ("/* QUALITY_ADMISSION */", recovery),
+                               ("/* FRAME_TIMING */", timing),
                                ("/* TUNING */", tuning),
                                ("/* BYTE_READER */", reader)):
         assert fixture.count(marker) == 1

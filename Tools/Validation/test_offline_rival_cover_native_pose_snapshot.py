@@ -15,7 +15,7 @@ class CoverNativePose(unittest.TestCase):
                   "Vector3 away = selfPosition - attackerPosition;",
                   "Vector3 coverSearchCenter = selfPosition + Vector3.up;",
                   "obstacle.transform.IsChildOf(selfTransform)",
-                  "Vector3 coverAxis = bounds.center - attackerPosition;",
+                  "Vector3 axis = center - attackerPosition;",
                   "candidate.y = selfPosition.y;",
                   "(candidate - selfPosition).sqrMagnitude",
                   "Vector3 coverFrom = attackerPosition + Vector3.up * 1.25f;"):
@@ -35,9 +35,9 @@ class CoverNativePose(unittest.TestCase):
                   "obstacle is TerrainCollider",
                   "obstacle is CharacterController",
                   "bounds.size.y < .9f || bounds.size.y > 18f",
-                  "if (coverAxis.sqrMagnitude < .01f) continue;",
+                  "if (axis.sqrMagnitude < .01f) return false;",
                   "if (cost < 2f || cost > 160f || cost >= best ||",
-                  "!owner.IsRivalCoverAvailable(candidate, spatialSlot, now)) continue;",
+                  "if (!owner.IsRivalCoverAvailable(candidate, spatialSlot, now)) continue;",
                   "obstacle.Raycast(new Ray(coverFrom, coverRay / coverDistance)",
                   "coverDestination = candidate;",
                   "coverUntil = now + Mathf.Max(",
@@ -47,6 +47,23 @@ class CoverNativePose(unittest.TestCase):
                   "? carriedGun.reloadSeconds + .35f : 2f);",
                   "if (away.sqrMagnitude < .01f) return;"):
             self.assertIn(x,C)
+
+    def test_supported_directional_choice_precedes_shared_reservation_scan(self):
+        query = C.split("internal void ResolveTacticalCover(", 1)[1]
+        for x in ("TryTacticalCoverPoint(bounds, attackerPosition, selfPosition, out Vector3 candidate)",
+                  "!TryGroundedCoverPoint(candidate, out candidate)",
+                  "x > .00001f ? extent.x / x : float.PositiveInfinity",
+                  "z > .00001f ? extent.z / z : float.PositiveInfinity",
+                  "support.normal.y < .731354f",
+                  "support.point.y <= AarisOfflineBRDirector.OceanCutoff",
+                  "owner.HasInactiveCoverAtRivalFeet(grounded)",
+                  "Physics.CheckCapsule(grounded + Vector3.up * radius",
+                  "radius * (1f / support.normal.y - 1f)"):
+            self.assertIn(x, C)
+        self.assertLess(query.index("cost > 160f"), query.index("TryGroundedCoverPoint("))
+        self.assertLess(query.index("TryGroundedCoverPoint("), query.index("obstacle.Raycast("))
+        self.assertLess(query.index("obstacle.Raycast("), query.index("owner.IsRivalCoverAvailable("))
+        self.assertNotIn("Mathf.Max(bounds.extents.x, bounds.extents.z)", query)
 
     def test_100_rivals_snapshot_cost_parity(self):
         rng=random.Random(20261123)

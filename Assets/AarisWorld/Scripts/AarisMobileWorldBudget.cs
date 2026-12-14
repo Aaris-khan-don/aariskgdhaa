@@ -157,9 +157,21 @@ namespace Aaris.MapReview
             }
         }
 
-        internal void SetPressure(bool value)
+        internal bool NeedsRecovery(bool pressure, bool severe, bool flight)
         {
-            if (heavy == value) return;
+            if (heavy && !pressure) return true;
+            float scale = ResolutionFor(severe, flight);
+            // A newer controller owns a mismatched target. Do not reserve
+            // every frame forever trying to recover a setting we no longer own.
+            return scale > appliedScale && pipeline != null &&
+                Mathf.Approximately(pipeline.renderScale, appliedScale);
+        }
+
+        internal void SetPressure(bool value) => SetPressureWithRecovery(value, true);
+
+        internal void SetPressureWithRecovery(bool value, bool allowRecovery)
+        {
+            if (heavy == value || (!value && !allowRecovery)) return;
             heavy = value;
             // The first descent sees all four terrain tiles. Switch distant
             // patches to the baked colour and reduce tessellation only at
@@ -197,11 +209,20 @@ namespace Aaris.MapReview
             return true;
         }
 
-        internal void SetResolutionPressure(bool severe, bool flight)
+        private float ResolutionFor(bool severe, bool flight)
         {
-            float target = severe ? Mathf.Min(baseScale, .65f) :
+            return severe ? Mathf.Min(baseScale, .65f) :
                 flight ? Mathf.Min(baseScale, .80f) : baseScale;
+        }
+
+        internal void SetResolutionPressure(bool severe, bool flight) =>
+            SetResolutionPressureWithRecovery(severe, flight, true);
+
+        internal void SetResolutionPressureWithRecovery(bool severe, bool flight, bool allowRecovery)
+        {
+            float target = ResolutionFor(severe, flight);
             if (target == appliedScale || pipeline == null ||
+                (!allowRecovery && target > appliedScale) ||
                 !Mathf.Approximately(pipeline.renderScale, appliedScale)) return;
             pipeline.renderScale = appliedScale = target;
         }

@@ -145,6 +145,125 @@ internal static class StreamingAdmissionTests
 #if UNITY_ANDROID && !UNITY_EDITOR
     private static void ReadGesture() { /* READ_GESTURE */ }
 
+    // Production runtime admission helper with the complete production gate.
+    // This reproduces the early Update / later native work / LateUpdate order.
+    private sealed class QualityClaim
+    {
+        private int worldBudgetWorkFrame = -1;
+        private bool lowMemoryPending, criticalAssetCleanupPending;
+        /* QUALITY_ADMISSION */
+        internal bool Claim() => TryClaimWorldBudgetWork(true);
+    }
+
+    private static void QualityContinuation()
+    {
+        var general = AarisMobileStreamingFrameGate.Work.General;
+        foreach (string cause in new[] { "physics", "catchup", "teardown", "interaction",
+            "memory-warning", "cleanup", "completed-cleanup", "audio", "weapon", "loot", "scene", "json" })
+        {
+            Configure();
+            Frame(10);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(!AarisMobileStreamingFrameGate.CanContinueMeasuredWork(general),
+                "Continuation manufactured a native-work claim");
+            var quality = new QualityClaim();
+            Check(quality.Claim() && quality.Claim(), "A controller's own frame claim was revoked");
+            Check(AarisMobileStreamingFrameGate.SameFrameDeferredAttempts == 0,
+                "Continuation took a second admission slot");
+            AsyncOperation operation = null;
+            int readyAt = 11;
+            switch (cause)
+            {
+                case "physics": AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame(); break;
+                case "catchup": AarisMobileStreamingFrameGate.ReservePhysicsCatchupFrame(3); break;
+                case "teardown":
+                    AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame(); readyAt = 12; break;
+                case "interaction":
+                    AarisMobileStreamingFrameGate.ProtectInteraction(
+                        AarisMobileStreamingFrameGate.FrameActivity.Shot, 0); break;
+                case "memory-warning":
+                    AarisMobileStreamingFrameGate.ReserveLowMemoryNotificationFrame(); readyAt = 12; break;
+                case "cleanup":
+                    operation = new AsyncOperation();
+                    AarisMobileStreamingFrameGate.DeferOptionalWorkDuringAssetCleanup(operation);
+                    readyAt = 13; break;
+                case "completed-cleanup":
+                    AarisMobileStreamingFrameGate.DeferOptionalWorkDuringAssetCleanup(new AsyncOperation { isDone = true });
+                    readyAt = 12; break;
+                case "audio":
+                    operation = new ResourceRequest();
+                    AarisMobileStreamingFrameGate.TrackEssentialAudioLoad((ResourceRequest)operation);
+                    readyAt = 12; break;
+                case "weapon":
+                    operation = new ResourceRequest();
+                    AarisMobileStreamingFrameGate.TrackEssentialWeaponLoad((ResourceRequest)operation);
+                    readyAt = 12; break;
+                case "loot":
+                    operation = new ResourceRequest();
+                    AarisMobileStreamingFrameGate.TrackEssentialLootManifestLoad((ResourceRequest)operation);
+                    readyAt = 12; break;
+                case "scene":
+                    operation = new AsyncOperation();
+                    AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(operation);
+                    readyAt = 12; break;
+                case "json":
+                    AarisMobileStreamingFrameGate.ReserveNextFrameForEssentialJsonParse(); readyAt = 12; break;
+            }
+            Check(!quality.Claim() && !AarisMobileStreamingFrameGate.CanContinueMeasuredWork(general),
+                "Cached quality admission bypassed later " + cause);
+            if (operation != null) operation.isDone = true;
+            for (int frame = 11; frame <= readyAt; frame++)
+            {
+                Frame(frame);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                Check(quality.Claim() == (frame == readyAt),
+                    "Continuation recovery violated the " + cause + " fence at frame " + frame);
+            }
+            Check(quality.Claim(), "Recovered continuation did not reuse its own claim");
+        }
+
+        // Rig/aircraft reservations protect the NEXT frame, so they do not
+        // revoke current work early or disappear when its owner retries.
+        foreach (bool aircraft in new[] { false, true })
+        {
+            Configure();
+            Frame(20);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            var quality = new QualityClaim();
+            Check(quality.Claim(), "Initial quality claim missing");
+            if (aircraft) AarisMobileStreamingFrameGate.ReserveNextFrameForEssentialAircraft();
+            else AarisMobileStreamingFrameGate.ReserveNextFrameForEssentialRig();
+            Check(quality.Claim(), "A future essential model revoked the current frame");
+            Frame(21);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(!quality.Claim(), "Next-frame essential model reservation was ignored");
+            Frame(22);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(quality.Claim(), "Essential model reservation stranded later recovery");
+        }
+
+        // Larger phones do not maintain the constrained work mask. Their
+        // admitted work can continue unless a new explicit fence revokes it.
+        foreach (string cause in new[] { "physics", "teardown", "interaction", "completed-cleanup" })
+        {
+            Configure(8192, "Adreno 740");
+            Frame(30);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            var quality = new QualityClaim();
+            Check(quality.Claim() && quality.Claim(), "Larger Android required a constrained work mask");
+            if (cause == "physics") AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
+            if (cause == "teardown") AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
+            if (cause == "interaction") AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Shot, 0);
+            if (cause == "completed-cleanup") AarisMobileStreamingFrameGate.DeferOptionalWorkDuringAssetCleanup(
+                new AsyncOperation { isDone = true });
+            Check(!quality.Claim(), "Larger Android continuation bypassed explicit " + cause);
+            Frame(31);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(quality.Claim(), "Larger Android inherited constrained recovery pacing");
+        }
+    }
+
     private sealed class Roster
     {
         internal const int RivalCount = 100, OpeningEncounterRivals = 3;
@@ -1473,7 +1592,7 @@ internal static class StreamingAdmissionTests
         IntermittentPacing();
         SparseHitchPacing();
         ReceiverRetirementAdmission();
-        Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing();
+        Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
 #else
         for (int f = 1; f <= 100; f++)
@@ -1485,6 +1604,11 @@ internal static class StreamingAdmissionTests
             Check(!AarisMobileStreamingFrameGate.ReserveNextFrameForEssentialRig(), "Non-Android rig delayed");
             Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() &&
                   AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Non-Android build delayed");
+            AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
+            AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
+            AarisMobileStreamingFrameGate.ProtectInteraction(AarisMobileStreamingFrameGate.FrameActivity.Shot, 0);
+            Check(AarisMobileStreamingFrameGate.CanContinueMeasuredWork(AarisMobileStreamingFrameGate.Work.General),
+                "Non-Android continuation inherited Android ownership checks");
             Check(Load() != null && Load() != null, "Non-Android import delayed");
         }
         Check(SystemInfo.memoryReads == 0 && SystemInfo.gpuReads == 0, "Non-Android queried device");

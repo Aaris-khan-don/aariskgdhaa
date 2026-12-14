@@ -666,6 +666,7 @@ namespace Aaris.MapReview.Editor
             Note($"RIVAL_TRAVEL_OVER_1M={movers} MAX_NET_METRES_PER_SECOND={fastest:F2}");
             if (movers == 0 || fastest > 6.2f)
                 throw new InvalidOperationException("RIVAL_TRAVEL_OUT_OF_BOUNDS");
+            ObserveActualWorldLootQueries();
             VerifyPatrolRecovery();
             VerifyScopedCombatHudOnRealActors();
             // A high-quality actor that is visible but never fights is not
@@ -692,6 +693,96 @@ namespace Aaris.MapReview.Editor
                 return;
             }
             PrepareRigRetentionCheck();
+        }
+
+        private static void ObserveActualWorldLootQueries()
+        {
+            // Run after the Loaded capture closes. Reuse actual streamed floor
+            // records and original living fighters; no generated pickups, actor
+            // teleports, forced consumption or changes to their scheduled brain.
+            if (capture == null || capture.CurrentPhase != CapturePhase.Fixture)
+                throw new InvalidOperationException("LOOT_QUERY_PROBE_REQUIRES_FIXTURE_PHASE");
+            AarisWeaponLootWorld world = Object.FindFirstObjectByType<AarisWeaponLootWorld>();
+            if (world == null)
+            { Note("ACTUAL_LOOT_QUERY_COVERAGE=not_observed reason=no_active_loot_world"); return; }
+            var active = (System.Collections.Generic.List<AarisWeaponPickup>)Read(world, "active");
+            var actors = new Transform[rivals.Length];
+            int actorCount = 0;
+            for (int i = 0; i < rivals.Length; i++)
+                if (rivals.GetValue(i) is Component bot && bot != null && IsAlive(bot))
+                    actors[actorCount++] = bot.transform;
+            if (actorCount == 0 || active == null || active.Count == 0)
+            {
+                Note("ACTUAL_LOOT_QUERY_COVERAGE=not_observed reason=no_live_actors_or_floor_records actors=" +
+                    actorCount + " active_records=" + (active != null ? active.Count : 0));
+                return;
+            }
+            MethodInfo method = typeof(AarisWeaponLootWorld).GetMethod("FindScavengeTarget", Private);
+            if (method == null) throw new InvalidOperationException("LOOT_QUERY_METHOD_MISSING");
+            var query = (Func<Transform, AarisWeaponPickup>)Delegate.CreateDelegate(
+                typeof(Func<Transform, AarisWeaponPickup>), world, method);
+            AarisWeaponPickup[] records = active.ToArray();
+            var states = new AarisWeaponState[records.Length];
+            var consumed = new bool[records.Length];
+            for (int i = 0; i < records.Length; i++)
+                if (records[i] != null) { states[i] = records[i].State; consumed[i] = records[i].IsConsumed; }
+            const int WarmPasses = 16, MeasuredPasses = 64;
+            const double MaximumProbeSeconds = 5d;
+            long warmStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (int pass = 0; pass < WarmPasses; pass++)
+            {
+                for (int i = 0; i < actorCount; i++) query(actors[i]);
+                if ((System.Diagnostics.Stopwatch.GetTimestamp() - warmStart) /
+                    (double)System.Diagnostics.Stopwatch.Frequency > MaximumProbeSeconds)
+                    throw new TimeoutException("ACTUAL_LOOT_QUERY_WARMUP_BUDGET_EXCEEDED");
+            }
+            int calls = 0, found = 0, completedPasses = 0;
+            long longestBatch = 0;
+            bool budgetReached = false;
+            AarisCombatSoakAllocationScope.Measurement measured;
+            double milliseconds;
+            bool bytesSupported;
+            using (var allocations = new AarisCombatSoakAllocationScope())
+            {
+                // The constructor requires a known allocating positive control
+                // and a quiet control. CLR byte counts are optional on Mono.
+                bytesSupported = allocations.ByteCounterSupported;
+                allocations.Start();
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int pass = 0; pass < MeasuredPasses; pass++)
+                {
+                    long batchStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                    for (int i = 0; i < actorCount; i++)
+                    {
+                        if (!ReferenceEquals(query(actors[i]), null)) found++;
+                        calls++;
+                    }
+                    completedPasses++;
+                    long ended = System.Diagnostics.Stopwatch.GetTimestamp();
+                    longestBatch = Math.Max(longestBatch, ended - batchStarted);
+                    if ((ended - started) / (double)System.Diagnostics.Stopwatch.Frequency > MaximumProbeSeconds)
+                    { budgetReached = true; break; }
+                }
+                milliseconds = (System.Diagnostics.Stopwatch.GetTimestamp() - started) *
+                    (1000d / System.Diagnostics.Stopwatch.Frequency);
+                measured = allocations.Stop();
+            }
+            if (active.Count != records.Length) throw new InvalidOperationException("LOOT_QUERY_MUTATED_ACTIVE_RECORDS");
+            for (int i = 0; i < records.Length; i++)
+                if (!ReferenceEquals(active[i], records[i]) || records[i] != null &&
+                    (!ReferenceEquals(records[i].State, states[i]) || records[i].IsConsumed != consumed[i]))
+                    throw new InvalidOperationException("LOOT_QUERY_MUTATED_FLOOR_STATE");
+            Note("ACTUAL_LOOT_QUERY_SCOPE=nonmutating production FindScavengeTarget on saved-world live records; " +
+                "Fixture phase only; synchronous warmed query CPU, not scheduler cadence, pickup transfer cost or phone FPS");
+            Note("ACTUAL_LOOT_QUERY_COVERAGE=" + (found > 0 ? "observed_reachable_targets" : "not_observed") +
+                " actors=" + actorCount + " active_records=" + records.Length + " calls=" + calls +
+                " target_returns=" + found + " passes=" + completedPasses + " budget_reached=" + budgetReached);
+            Note("ACTUAL_LOOT_QUERY_CONTROL=native_GC.Alloc_allocating_positive_and_quiet_controls_passed");
+            Note("ACTUAL_LOOT_QUERY_GC_ALLOC_EVENTS=" + measured.events + " MANAGED_BYTES=" +
+                ScopeBytes(bytesSupported ? measured.bytes : -1));
+            Note("ACTUAL_LOOT_QUERY_CPU_TOTAL_MS=" + milliseconds.ToString("F4", CultureInfo.InvariantCulture) +
+                " MEAN_QUERY_US=" + (milliseconds * 1000d / calls).ToString("F4", CultureInfo.InvariantCulture) +
+                " MAX_ROSTER_BATCH_MS=" + (longestBatch * (1000d / System.Diagnostics.Stopwatch.Frequency)).ToString("F4", CultureInfo.InvariantCulture));
         }
 
         private static Func<T> FieldReader<T>(object target, string name)
@@ -1508,7 +1599,7 @@ namespace Aaris.MapReview.Editor
                 // still for the whole progress window to simulate a blocker.
                 Vector3 feet = OnTestTerrain(new Vector3(-765.31f, 0f, 80.87f));
                 fixture.transform.position = feet;
-                object[] patrol = { 10f, feet, Vector3.zero, 0f };
+                object[] patrol = { 10f, feet, Vector3.zero, 0f, false };
                 var choose = type.GetMethod("Patrol", Private);
                 choose.Invoke(bot, patrol);
                 if ((float)patrol[3] != 0f) throw new InvalidOperationException("PATROL_PAUSE_MISSING");

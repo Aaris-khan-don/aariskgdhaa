@@ -62,6 +62,10 @@ def fixture_source():
     frame_loop = (SRC / 'AarisMobileFrameLoop.cs').read_text()
     assert fixture.count('/* READ_GESTURE */') == 1
     fixture = fixture.replace('/* READ_GESTURE */', braced(frame_loop, 'private static void ReadGesture()'))
+    quality_admission = 'private bool TryClaimWorldBudgetWork(bool due)'
+    assert fixture.count('/* QUALITY_ADMISSION */') == 1
+    fixture = fixture.replace('/* QUALITY_ADMISSION */',
+        quality_admission + ' {' + braced(runtime, quality_admission) + '}')
     # Keep the real scheduling guard and retry counters, stopping just before
     # the world objects are activated. The fixture controls site acceptance.
     drop = (SRC / 'AarisTacticalAirdrop.cs').read_text()

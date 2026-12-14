@@ -197,6 +197,11 @@ namespace Aaris.MapReview
         private const float LandingRenderGraceSeconds = 1.5f;
         private AarisMobileWorldBudget worldBudget, temporaryWorldBudget;
         private bool highView, appliedHighView, appliedBusyView;
+        private bool vegetationRecoveryPending;
+        // World settings and the following vegetation LateUpdate are one
+        // native transition. Reuse its reservation without admitting unrelated
+        // imports into the same recovery frame.
+        private int worldBudgetWorkFrame = -1;
         private float flightResolutionUntil;
         private AarisMobileWorldBudget.Pressure worldPressure;
         private bool monitorFromFlight;
@@ -243,6 +248,7 @@ namespace Aaris.MapReview
         private float[] originalWindPulseMagnitude, originalWindPulseFrequency;
         private int suppressedWindZones, suppressedGrassTiles;
         private int slowIntervals, steadyIntervals, lastTargetFps;
+        private bool adaptiveRecoveryPending;
         private float lastEffectiveTargetFps;
         private bool proactiveAssetCleanupPending;
         // A scene reload must not reset the cooldown imposed by a previous
@@ -693,6 +699,21 @@ namespace Aaris.MapReview
             worldBudget = new AarisMobileWorldBudget(androidPipeline, mobileFoliageTiles);
         }
 
+        private bool TryClaimWorldBudgetWork(bool due)
+        {
+            // A newly delivered warning is promoted to cleanup later in Update.
+            // Recheck even a shared claim: cleanup can begin before LateUpdate.
+            if (lowMemoryPending || criticalAssetCleanupPending ||
+                AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress) return false;
+            if (worldBudgetWorkFrame == Time.frameCount)
+                return AarisMobileStreamingFrameGate.CanContinueMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.General);
+            if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.General, due)) return false;
+            worldBudgetWorkFrame = Time.frameCount;
+            return true;
+        }
+
         private void ObserveWorldFrame(float dt)
         {
             if (androidPipeline == null) return;
@@ -715,8 +736,15 @@ namespace Aaris.MapReview
             {
                 if (!flightResolution && !worldPressure.Heavy)
                 {
-                    temporaryWorldBudget?.Restore();
-                    temporaryWorldBudget = null;
+                    // Increasing render targets, bringing back shadow passes
+                    // and expanding terrain detail is native work too. A quiet
+                    // pressure history is not permission to overlap a shot,
+                    // asset integration or physics catch-up in THIS frame.
+                    if (temporaryWorldBudget != null && TryClaimWorldBudgetWork(true))
+                    {
+                        temporaryWorldBudget.Restore();
+                        temporaryWorldBudget = null;
+                    }
                     return;
                 }
                 // Intermittent misses can shed distant detail and shadows
@@ -725,8 +753,7 @@ namespace Aaris.MapReview
                 // and sustained overload. Both transitions share admission.
                 bool switchProfile = monitorFromFlight && worldPressure.Sustained;
                 if (worldPressure.Heavy && (switchProfile || temporaryWorldBudget == null) &&
-                    AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
-                        AarisMobileStreamingFrameGate.Work.General, due: true))
+                    TryClaimWorldBudgetWork(true))
                 {
                     if (switchProfile)
                     {
@@ -741,8 +768,13 @@ namespace Aaris.MapReview
             }
             var budget = worldBudget ?? temporaryWorldBudget;
             if (budget == null) return;
-            budget.SetPressure(highView || worldPressure.Heavy);
-            budget.SetResolutionPressure(worldPressure.Severe, flightResolution);
+            bool pressure = highView || worldPressure.Heavy;
+            bool allowRecovery = !budget.NeedsRecovery(pressure, worldPressure.Severe, flightResolution) ||
+                TryClaimWorldBudgetWork(true);
+            // Relief and the active flight cap remain immediate even while
+            // recovery of a different property is waiting for its frame.
+            budget.SetPressureWithRecovery(pressure, allowRecovery);
+            budget.SetResolutionPressureWithRecovery(worldPressure.Severe, flightResolution, allowRecovery);
         }
 
         // No texture mip limits, render scale, tree counts or source assets change.
@@ -832,14 +864,19 @@ namespace Aaris.MapReview
             // timer (0 ms on single-threaded rendering). Rejecting the whole
             // sample hides valid GPU + main-thread timings and can make the
             // governor downscale a CPU-bound scene unnecessarily.
-            double cpuMain = Math.Max(0d, timing.cpuMainThreadFrameTime);
-            double cpuRender = Math.Max(0d, timing.cpuRenderThreadFrameTime);
+            // Drivers can return an unavailable or corrupt timer independently
+            // after a backend reset. Match the streaming gate's valid range;
+            // do not let NaN/Infinity enter means or count as a reliable pair.
+            double cpuMain = timing.cpuMainThreadFrameTime > 0d && timing.cpuMainThreadFrameTime < 180d
+                ? timing.cpuMainThreadFrameTime : 0d;
+            double cpuRender = timing.cpuRenderThreadFrameTime > 0d && timing.cpuRenderThreadFrameTime < 180d
+                ? timing.cpuRenderThreadFrameTime : 0d;
             double cpuWork = Math.Max(cpuMain, cpuRender);
             // A single working timer is sufficient to hold optional streaming.
             // Only compare CPU and GPU bottlenecks when both are available.
             if (!AarisMobileStreamingFrameGate.ObserveFrameTiming(cpuWork, timing.gpuFrameTime,
                 timing.frameStartTimestamp)) return;
-            if (timing.gpuFrameTime <= 0d || (cpuMain <= 0d && cpuRender <= 0d))
+            if (!(timing.gpuFrameTime > 0d && timing.gpuFrameTime < 180d) || cpuWork <= 0d)
                 return;
             timingSamples++;
             gpuFrameTimeTotalMs += timing.gpuFrameTime;
@@ -1028,7 +1065,7 @@ namespace Aaris.MapReview
         {
             if (worldBudget == null || Time.timeScale <= 0f) return;
             bool busy = worldPressure.Heavy;
-            bool changed = busy != appliedBusyView || highView != appliedHighView;
+            bool changed = vegetationRecoveryPending || busy != appliedBusyView || highView != appliedHighView;
             float now = Time.unscaledTime;
             // Poll cheaply in normal view. During zoom, contract the range
             // on the frame the lens widens so the view never keeps a wide
@@ -1051,10 +1088,18 @@ namespace Aaris.MapReview
             // Finish a pressure transition before admitting a zoom expansion.
             if (changed && desired > scopedVegetationTier) desired = scopedVegetationTier;
             if (desired > scopedVegetationTier &&
-                !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;
+                !TryClaimWorldBudgetWork(false)) return;
+            bool recovering = vegetationRecoveryPending || (appliedBusyView && !busy) || (appliedHighView && !highView);
+            bool allowRecovery = !recovering || TryClaimWorldBudgetWork(true);
             scopedVegetationTier = desired;
-            appliedHighView = highView;
-            appliedBusyView = busy;
+            vegetationRecoveryPending = false;
+            // Retain a denied recovery so the next frame retries, but never
+            // delay contraction when the scope closes or pressure increases.
+            if (allowRecovery)
+            {
+                appliedHighView = highView;
+                appliedBusyView = busy;
+            }
             for (int i = 0; i < mobileFoliageTiles.Length; i++)
             {
                 Terrain tile = mobileFoliageTiles[i];
@@ -1064,6 +1109,11 @@ namespace Aaris.MapReview
                 // view, leaving collision data and baked trees untouched.
                 if (desired == 0 && (busy || highView))
                     trees = Mathf.Min(trees, busy ? AarisMobileWorldBudget.BusyTrees : AarisMobileWorldBudget.HighTrees);
+                if (!allowRecovery)
+                {
+                    vegetationRecoveryPending |= trees > appliedTreeDistances[i];
+                    trees = Mathf.Min(trees, appliedTreeDistances[i]);
+                }
                 if (!Mathf.Approximately(trees, appliedTreeDistances[i]) &&
                     Mathf.Approximately(tile.treeDistance, appliedTreeDistances[i]))
                 {
@@ -1074,6 +1124,11 @@ namespace Aaris.MapReview
                 // wind, native colliders and the existing scoped view.
                 float billboards = Mathf.Min(originalBillboardDistances[i],
                     desired == 0 && (busy || highView) ? 55f : 85f);
+                if (!allowRecovery)
+                {
+                    vegetationRecoveryPending |= billboards > appliedBillboardDistances[i];
+                    billboards = Mathf.Min(billboards, appliedBillboardDistances[i]);
+                }
                 if (!Mathf.Approximately(billboards, appliedBillboardDistances[i]) &&
                     Mathf.Approximately(tile.treeBillboardDistance, appliedBillboardDistances[i]))
                 {
@@ -1083,6 +1138,11 @@ namespace Aaris.MapReview
                 float details = ScopedVegetationDistance(AarisMobileWorldBudget.WideDetails, originalDetailDistances[i], desired);
                 if (desired == 0 && (busy || highView))
                     details = Mathf.Min(details, highView ? AarisMobileWorldBudget.HighDetails : AarisMobileWorldBudget.BusyDetails);
+                if (!allowRecovery)
+                {
+                    vegetationRecoveryPending |= details > appliedDetailDistances[i];
+                    details = Mathf.Min(details, appliedDetailDistances[i]);
+                }
                 if (!Mathf.Approximately(details, appliedDetailDistances[i]) &&
                     Mathf.Approximately(tile.detailObjectDistance, appliedDetailDistances[i]))
                 {
@@ -1132,6 +1192,7 @@ namespace Aaris.MapReview
             if (!Mathf.Approximately(androidPipeline.renderScale, lastAppliedRenderScale))
             {
                 slowIntervals = steadyIntervals = 0;
+                adaptiveRecoveryPending = false;
                 sample.renderScale = androidPipeline.renderScale;
                 return;
             }
@@ -1147,6 +1208,7 @@ namespace Aaris.MapReview
                 lastTargetFps = targetFps;
                 lastEffectiveTargetFps = effectiveFps;
                 slowIntervals = steadyIntervals = 0;
+                adaptiveRecoveryPending = false;
                 // Old ring-buffer frames were paced against another budget.
                 // Refill from the new refresh mode before making a decision.
                 frameIndex = frameCount = 0;
@@ -1168,6 +1230,7 @@ namespace Aaris.MapReview
             {
                 slowIntervals++;
                 steadyIntervals = 0;
+                adaptiveRecoveryPending = false;
             }
             else if (!thermalWarning && sample.p95FrameMs < budgetMs * 1.08f &&
                      sample.p99FrameMs < budgetMs * 1.40f)
@@ -1178,6 +1241,7 @@ namespace Aaris.MapReview
             else
             {
                 slowIntervals = steadyIntervals = 0;
+                adaptiveRecoveryPending = false;
             }
 
             float current = androidPipeline.renderScale;
@@ -1213,10 +1277,44 @@ namespace Aaris.MapReview
             else if (steadyIntervals >= 4)
             {
                 float recovered = Mathf.Min(originalRenderScale, current + 0.025f);
-                if (recovered > current + 0.001f) ApplyAdaptiveScale(recovered);
-                steadyIntervals = 0;
+                // Record already owns a diagnostic frame. Retain the decision
+                // and resize on a later admitted native-work frame instead of
+                // combining target growth with profiler/JSON work.
+                if (recovered > current + 0.001f) adaptiveRecoveryPending = true;
+                else steadyIntervals = 0;
             }
             sample.renderScale = androidPipeline.renderScale;
+        }
+
+        private void TryRecoverAndroidResolution()
+        {
+            if (!adaptiveRecoveryPending) return;
+            // A recovery delayed by input/imports can outlive its supporting
+            // healthy window. New pressure or another owner invalidates that
+            // decision; it needs fresh healthy samples before trying again.
+            if (Time.timeScale <= 0f || androidPipeline == null || !adaptiveAndroidResolution || fixedAndroidRenderSettings.Applied ||
+                Application.targetFrameRate != lastTargetFps ||
+                Mathf.Abs(1f / AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds() - lastEffectiveTargetFps) > 0.5f ||
+                !Mathf.Approximately(androidPipeline.renderScale, lastAppliedRenderScale) ||
+                worldPressure.Heavy || worldPressure.Severe || highView || Time.unscaledTime < flightResolutionUntil ||
+                AarisAndroidThermalGovernor.ModerateThermalPressure || AarisAndroidThermalGovernor.SuspendSpeculativePrefetch ||
+                lowMemoryPending || criticalAssetCleanupPending || AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress)
+            {
+                adaptiveRecoveryPending = false;
+                steadyIntervals = 0;
+                return;
+            }
+            float recovered = Mathf.Min(originalRenderScale, androidPipeline.renderScale + 0.025f);
+            if (recovered <= androidPipeline.renderScale + 0.001f)
+            {
+                adaptiveRecoveryPending = false;
+                steadyIntervals = 0;
+                return;
+            }
+            if (!TryClaimWorldBudgetWork(true)) return;
+            ApplyAdaptiveScale(recovered);
+            adaptiveRecoveryPending = false;
+            steadyIntervals = 0;
         }
 
         private void ApplyAdaptiveScale(float scale)
@@ -1287,6 +1385,7 @@ namespace Aaris.MapReview
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
             ObserveWorldFrame(dt);
+            TryRecoverAndroidResolution();
             frameInterval.Add(dt);
             // Record real multi-second frames for field triage without doing disk
             // I/O on the game thread. Rate-limit bursts after app resume.
@@ -1535,6 +1634,8 @@ namespace Aaris.MapReview
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
             worldPressure.ResetWindow();
+            worldBudgetWorkFrame = -1;
+            adaptiveRecoveryPending = false;
             SetCpuOnlyFrameTimingPaused(ref cpuOnlyFrameRecorder, paused);
             AarisMobileStreamingFrameGate.ResetObservedFrameTiming();
             latestCpuOnlyFrameMs = -1f;

@@ -38,7 +38,7 @@ namespace Aaris.MapReview.Editor
             public int checks, rounds, wallBlockedContacts, cornerBlockedContacts;
             public bool yawRateBounded, yawWrapShortestArc, zeroTimeYawUnchanged, physicalWallRecovered, physicalCornerRecovered;
             public float cornerRecoverySeconds, wallRecoverySeconds;
-            public bool virtualWallRecovered, scavengeFallback;
+            public bool virtualWallRecovered, scavengeFallback, scavengeRoutePriority;
         }
 
         private delegate float YawStep(float current, float target, ref float velocity, float dt);
@@ -470,6 +470,8 @@ namespace Aaris.MapReview.Editor
             var orders = Get<Vector3[]>(director, "strategicWaypoints");
             const int slot = 99;
             var saved = (kinds[slot], until[slot], orders[slot]);
+            int livingBefore = Get<int>(director, "activeRivals");
+            float scaleBefore = Time.timeScale;
             try
             {
                 Vector3 feet = new Vector3(640f, .08f, 90f);
@@ -515,17 +517,88 @@ namespace Aaris.MapReview.Editor
                 kinds[slot] = 2;
                 Set(bot, "nextLootAt", now + 3.5f);
                 Call(bot, "SetScavengeTarget", open);
-                Vector3 Goal(float at) => (Vector3)Call(bot, "Patrol", at, feet, Vector3.zero, 0f);
-                Check(Goal(now) == open.transform.position, "PATROL_IGNORED_LOCAL_PICKUP");
+                bool pursuingPickup = false;
+                Vector3 Goal(float at)
+                {
+                    object[] arguments = { at, feet, Vector3.zero, 0f, false };
+                    Vector3 goal = (Vector3)Call(bot, "Patrol", arguments);
+                    pursuingPickup = (bool)arguments[4];
+                    return goal;
+                }
+                Check(Goal(now) == open.transform.position && pursuingPickup, "PATROL_IGNORED_LOCAL_PICKUP");
+
+                // A live house route used to replace Patrol's pickup heading
+                // later in the same turn. Exercise the actual movement caller,
+                // including support checks, with a valid route pointing away.
+                var house = new GameObject("Conflicting exploration route").AddComponent<AarisArchitecturalTraversal>();
+                house.transform.SetParent(fixture.transform, false);
+                house.SetRoutes(new[] { new AarisArchitecturalTraversal.Route {
+                    kind = "front_entry", clearWidth = 1f,
+                    points = new[] { feet + Vector3.left * 6f, feet + Vector3.left * 8f }
+                } });
+                Check((bool)Call(house, "PrepareCachedGeometry", house.transform.localToWorldMatrix), "PICKUP_ROUTE_NOT_PREPARED");
+                Set(bot, "architecturalRoute", house);
+                Set(bot, "architecturalRouteIndex", 0); Set(bot, "architecturalRoutePoint", 0);
+                Set(bot, "architecturalRouteDirection", 1); Set(bot, "architecturalRouteUntil", now + 30f);
+                Set(bot, "nextArchitecturalRouteAt", now + 30f); Set(bot, "nextThink", now + 30f);
+                object[] route = { now, feet, false, Vector3.zero, 0f, 0f };
+                Check((bool)Call(bot, "PlanArchitecturalTravel", route) && ((Vector3)route[3]).x < -1f,
+                    "PICKUP_ROUTE_DID_NOT_CONFLICT");
+                Physics.SyncTransforms();
+                Call(bot, "TickVirtualCombat", now + .01f, .35f, player.transform.position);
+                Vector3 travel = bot.transform.position - feet;
+                Check(travel.x > .1f && Mathf.Abs(travel.z) < .04f &&
+                    Get<AarisArchitecturalTraversal>(bot, "architecturalRoute") == null,
+                    "EXPLORATION_OVERRODE_PICKUP_MOVEMENT");
+                bot.transform.position = feet;
+                Set(bot, "horizontalVelocity", Vector3.zero);
+                report.scavengeRoutePriority = true;
+
+                // A fresh combat turn must not inherit the preceding pickup's
+                // priority. No persistent pickup latch is needed or permitted.
+                var opponent = new GameObject("Interrupting rival", typeof(AarisOfflineHealth));
+                opponent.transform.SetParent(fixture.transform, false);
+                opponent.transform.position = feet + Vector3.back * 6f;
+                Set(director, "activeRivals", 2);
+                Set(bot, "target", opponent.transform);
+                Set(bot, "targetHealth", opponent.GetComponent<AarisOfflineHealth>());
+                Call(bot, "TickVirtualCombat", now + .02f, .35f, player.transform.position);
+                travel = bot.transform.position - feet;
+                Check(travel.z < -.1f && Mathf.Abs(travel.x) < .04f, "PICKUP_PRIORITY_LEAKED_INTO_COMBAT");
+                Set(director, "activeRivals", livingBefore);
+                Set(bot, "target", null); Set(bot, "targetHealth", null);
+                bot.transform.position = feet;
+                Set(bot, "horizontalVelocity", Vector3.zero);
+                Time.timeScale = 0f;
+                Call(bot, "Update");
+                Check(bot.transform.position == feet, "PICKUP_MOVED_WHILE_PAUSED");
+                Time.timeScale = scaleBefore;
+
                 kinds[slot] = 3;
-                Check(Goal(now) == waypoint, "PICKUP_OVERRIDES_SUPPLY");
+                Check(Goal(now) == waypoint && !pursuingPickup, "PICKUP_OVERRIDES_SUPPLY");
                 kinds[slot] = 2;
-                Check(Goal(now + 4f) == waypoint, "PICKUP_ORDER_EXPIRED");
+                Check(Goal(now + 4f) == waypoint && !pursuingPickup &&
+                    Get<AarisWeaponPickup>(bot, "scavengeTarget") == null, "PICKUP_ORDER_EXPIRED");
+                Call(bot, "SetScavengeTarget", open);
                 Set(open, "state", new AarisWeaponState(spec, 2u));
-                Check(Goal(now) == waypoint, "FOLLOWED_RECYCLED_PICKUP");
+                Check(Goal(now) == waypoint && !pursuingPickup &&
+                    Get<AarisWeaponState>(bot, "scavengeState") == null, "FOLLOWED_RECYCLED_PICKUP");
+                Call(bot, "SetScavengeTarget", open);
+                open.transform.position = feet + Vector3.right * 26f;
+                Check(Goal(now) == waypoint && !pursuingPickup &&
+                    Get<AarisWeaponPickup>(bot, "scavengeTarget") == null, "FOLLOWED_DISTANT_PICKUP");
+                open.transform.position = feet + Vector3.up * 3f;
+                Call(bot, "SetScavengeTarget", open);
+                Check(Goal(now) == waypoint && !pursuingPickup, "FOLLOWED_OTHER_FLOOR_PICKUP");
+                open.transform.position = feet + Vector3.right * 7f;
+                Call(bot, "SetScavengeTarget", open);
+                open.gameObject.SetActive(false);
+                Check(Goal(now) == waypoint && !pursuingPickup, "FOLLOWED_INACTIVE_PICKUP");
+                open.gameObject.SetActive(true);
                 Call(bot, "SetScavengeTarget", open);
                 open.CommitConsumed();
-                Check(Goal(now) == waypoint && Find() == null, "FOLLOWED_CONSUMED_OR_BLOCKED_PICKUP");
+                Check(Goal(now) == waypoint && !pursuingPickup && Find() == null,
+                    "FOLLOWED_CONSUMED_OR_BLOCKED_PICKUP");
 
                 AarisWeaponPickup arrival = Item(Vector3.right * 7f);
                 var state = arrival.State;
@@ -549,11 +622,17 @@ namespace Aaris.MapReview.Editor
                 Check((bool)Call(loot, "TryTakeForRival", request) &&
                     ReferenceEquals(request[1], state) && consumed[0], "PICKUP_DID_NOT_TRANSFER_RECORD");
                 Check(!(bool)Call(loot, "TryTakeForRival", request), "PICKUP_TRANSFERRED_TWICE");
+                Call(bot, "SetScavengeTarget", Item(Vector3.right * 2f));
+                bot.GetComponent<AarisOfflineHealth>().ApplyDamage(1000f, null);
+                Check(Get<AarisWeaponPickup>(bot, "scavengeTarget") == null &&
+                    Get<AarisWeaponState>(bot, "scavengeState") == null, "DEAD_RIVAL_RETAINED_PICKUP");
                 report.scavengeFallback = true;
             }
             finally
             {
                 (kinds[slot], until[slot], orders[slot]) = saved;
+                Set(director, "activeRivals", livingBefore);
+                Time.timeScale = scaleBefore;
                 fixture.SetActive(false);
                 Object.Destroy(fixture);
                 UnityEngine.Random.state = random;
