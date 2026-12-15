@@ -11,7 +11,12 @@ namespace UnityEngine
     public class AudioClip : Object { }
     public class TextAsset : Object { }
     public sealed class CharacterController : Object { public bool enabled, destroyed; }
-    public class AsyncOperation { public bool isDone; public int priority; }
+    public class AsyncOperation
+    {
+        private bool done;
+        public int reads, priority;
+        public bool isDone { get { reads++; return done; } set { done = value; } }
+    }
     public sealed class ResourceRequest : AsyncOperation { }
     public enum RuntimeInitializeLoadType { SubsystemRegistration }
     public sealed class RuntimeInitializeOnLoadMethodAttribute : Attribute
@@ -20,7 +25,9 @@ namespace UnityEngine
     }
     public static class Time
     {
-        public static int frameCount;
+        private static int frame;
+        public static int frameReads;
+        public static int frameCount { get { frameReads++; return frame; } set { frame = value; } }
         public static float unscaledDeltaTime;
         public static float unscaledTime;
         public static float time => unscaledTime;
@@ -804,6 +811,200 @@ internal static class StreamingAdmissionTests
             }
         Configure(2048, "Adreno 730");
         Check(AarisMobileStreamingFrameGate.IsConstrainedDevice(), "Low RAM safety lost");
+    }
+
+    private static void BusyFrameCost()
+    {
+        Configure();
+        var audio = new ResourceRequest();
+        var catalog = new ResourceRequest();
+        var loot = new ResourceRequest();
+        AarisMobileStreamingFrameGate.TrackEssentialAudioLoad(audio);
+        AarisMobileStreamingFrameGate.TrackEssentialWeaponLoad(catalog);
+        AarisMobileStreamingFrameGate.TrackEssentialLootManifestLoad(loot);
+        int probes = 0;
+        Frame(2);
+        Time.frameReads = 0;
+        for (int i = 0; i < 16; i++)
+        {
+            if (AarisMobileStreamingFrameGate.CanProbePlacement(
+                AarisMobileStreamingFrameGate.Work.GroundLoot)) probes++;
+            if (AarisMobileStreamingFrameGate.CanProbePlacement(
+                AarisMobileStreamingFrameGate.Work.GroundSupply)) probes++;
+            Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() &&
+                !AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame() &&
+                Load() == null, "Pending resources admitted optional work");
+        }
+        Console.WriteLine("IMPORT_CONTENTION reads=" + (audio.reads + catalog.reads + loot.reads) +
+            " frameReads=" + Time.frameReads + " placementPermits=" + probes + " extraLoads=" + Resources.requests);
+        // Bound the total frame counter reads too. Replacing each native
+        // request read with new clock reads would just shift the cost.
+        Check(Time.frameReads <= 16 * 32, "Too many Unity frame counter reads");
+        Check(audio.reads == 1 && catalog.reads == 1 && loot.reads == 1 &&
+            probes == 0 && Resources.requests == 0, "Repeated native polls or futile placement probes");
+        Check(AarisMobileStreamingFrameGate.EssentialAudioDeferredAttempts >= 48 &&
+            AarisMobileStreamingFrameGate.EssentialWeaponDeferredAttempts >= 48 &&
+            AarisMobileStreamingFrameGate.EssentialLootDeferredAttempts >= 48,
+            "Cached pending reads lost per-attempt diagnostics");
+        audio.isDone = catalog.isDone = loot.isDone = true;
+        Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+            "Late native completion reopened the current frame");
+        Frame(3);
+        Check(!AarisMobileStreamingFrameGate.CanProbePlacement(
+            AarisMobileStreamingFrameGate.Work.GroundSupply), "Placement on integration frame");
+        Check(audio.reads == 2 && catalog.reads == 2 && loot.reads == 2,
+            "Concurrent completions did not retire together");
+        Frame(4);
+        Check(AarisMobileStreamingFrameGate.CanProbePlacement(
+            AarisMobileStreamingFrameGate.Work.GroundLoot) &&
+            AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+            "Free placement probe consumed the real slot or imports held it too long");
+    }
+
+    private static void SharedNativeObservations()
+    {
+        foreach (string channel in new[] { "scene", "cleanup", "optional" })
+        {
+            Configure();
+            AsyncOperation pending;
+            if (channel == "scene")
+            {
+                pending = new AsyncOperation();
+                AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(pending);
+            }
+            else if (channel == "cleanup")
+            {
+                pending = new AsyncOperation();
+                AarisMobileStreamingFrameGate.DeferOptionalWorkDuringAssetCleanup(pending);
+            }
+            else pending = Load();
+            Frame(2);
+            int before = pending.reads;
+            for (int caller = 0; caller < 16; caller++)
+                Check(!AarisMobileStreamingFrameGate.CanProbePlacement(AarisMobileStreamingFrameGate.Work.GroundLoot)
+                    && !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() && Load() == null
+                    && !AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame(),
+                    "Pending " + channel + " overlapped placement or optional work");
+            Check(pending.reads == before + 1, "Repeated native reads for " + channel);
+            pending.isDone = true;
+            if (channel == "cleanup")
+                Check(!AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress,
+                    "Critical memory recovery incorrectly used optional cache");
+            Frame(3);
+            Check(!AarisMobileStreamingFrameGate.CanProbePlacement(AarisMobileStreamingFrameGate.Work.GroundSupply)
+                && Load() == null, "Reused integration frame for " + channel);
+            Frame(4);
+            if (channel == "cleanup")
+            {
+                Check(Load() == null, "Missing post-cleanup settle frame");
+                Frame(5);
+            }
+            Check(Load() != null, "Stuck after " + channel);
+        }
+
+        // A sequential replacement or a subsystem reset can reuse a frame number.
+        Configure();
+        var first = new ResourceRequest();
+        AarisMobileStreamingFrameGate.TrackEssentialAudioLoad(first);
+        Check(Load() == null && first.reads == 1, "First request not observed");
+        first.isDone = true;
+        var second = new ResourceRequest { isDone = true };
+        AarisMobileStreamingFrameGate.TrackEssentialAudioLoad(second);
+        Check(Load() == null && second.reads == 1, "Replacement used the old pending state");
+        Configure();
+        var fresh = new ResourceRequest { isDone = true };
+        AarisMobileStreamingFrameGate.TrackEssentialAudioLoad(fresh);
+        Check(Load() == null && fresh.reads == 1, "Reset retained a cached poll");
+        Frame(2);
+        Check(Load() != null, "Reset retained old import");
+    }
+
+    private static void PressureHandoff()
+    {
+        foreach (bool alreadyPaced in new[] { false, true })
+        foreach (string channel in new[] { "audio", "catalog", "loot", "scene", "optional" })
+        {
+            Configure(8192, "Adreno 740");
+            if (alreadyPaced) AarisMobileStreamingFrameGate.MarkSeverePressure();
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            ResourceRequest pending = new ResourceRequest();
+            switch (channel)
+            {
+                case "audio": AarisMobileStreamingFrameGate.TrackEssentialAudioLoad(pending); break;
+                case "catalog": AarisMobileStreamingFrameGate.TrackEssentialWeaponLoad(pending); break;
+                case "loot": AarisMobileStreamingFrameGate.TrackEssentialLootManifestLoad(pending); break;
+                case "scene": AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(pending); break;
+                case "optional": pending = Load(); break;
+            }
+            Check(pending != null && AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() == !alreadyPaced,
+                "Unexpected admission on start for " + channel);
+            if (!alreadyPaced) AarisMobileStreamingFrameGate.MarkSeverePressure();
+            for (int frame = 2; frame <= 6; frame++)
+            {
+                Frame(frame);
+                if (frame == 6) pending.isDone = true;
+                int reads = pending.reads;
+                AarisMobileStreamingFrameGate.BeginOptionalFrame();
+                Check(AarisMobileStreamingFrameGate.PaceOptionalWork &&
+                    !AarisMobileStreamingFrameGate.IsConstrainedDevice() &&
+                    !AarisMobileStreamingFrameGate.CanProbePlacement(AarisMobileStreamingFrameGate.Work.GroundSupply) &&
+                    !AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame() &&
+                    !AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad() && Load() == null,
+                    "Pressure handoff lost " + channel + " at frame " + frame);
+                Check(pending.reads == reads + 1, "Expected one shared observation of " + channel);
+            }
+            Frame(7);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(!AarisMobileStreamingFrameGate.PaceOptionalWork && Load() != null && Load() != null,
+                "Recovery latched on " + channel);
+        }
+
+        Configure(8192, "Adreno 740");
+        var early = Load();
+        var late = Load();
+        var scene = new AsyncOperation();
+        AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(scene);
+        early.isDone = true;
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        for (int frame = 2; frame <= 5; frame++)
+        {
+            if (frame == 3) scene.isDone = true;
+            if (frame == 4) late.isDone = true;
+            Frame(frame);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(AarisMobileStreamingFrameGate.PaceOptionalWork == (frame <= 4),
+                "Quiet recovery lost overlapping unpaced operations");
+        }
+        Check(early.reads == 1 && scene.reads == 2 && late.reads == 3 && Load() != null,
+            "Did not prune completed operations without admission attempts");
+        Configure(8192, "Adreno 740");
+        Check(!AarisMobileStreamingFrameGate.ReserveNextFrameForEssentialJsonParse(),
+            "Healthy parse unexpectedly throttled");
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        Frame(2);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() == null && AarisMobileStreamingFrameGate.ReserveNextFrameForEssentialJsonParse(),
+            "Pending parse lost across pressure entry");
+        Frame(3);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() == null, "Recovery ignored an already-scheduled parse");
+        Frame(4);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() != null && Load() != null, "Parse delayed healthy imports");
+
+        Configure(8192, "Adreno 740");
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        var cleanup = new AsyncOperation();
+        AarisMobileStreamingFrameGate.DeferOptionalWorkDuringAssetCleanup(cleanup);
+        cleanup.isDone = true;
+        for (int frame = 2; frame <= 4; frame++)
+        {
+            Frame(frame);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(AarisMobileStreamingFrameGate.PaceOptionalWork == (frame < 4) &&
+                (Load() != null) == (frame == 4), "Cleanup settle lost on recovery");
+        }
     }
 
     private static void ImportFence()
@@ -1774,6 +1975,9 @@ internal static class StreamingAdmissionTests
         SparseHitchPacing();
         AlternatingOverloadPacing();
         OverloadPacing();
+        BusyFrameCost();
+        SharedNativeObservations();
+        PressureHandoff();
         ReceiverRetirementAdmission();
         VehicleRetirementFence();
         Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();

@@ -335,11 +335,15 @@ namespace Aaris.MapReview
             if (PaceOptionalWork)
             {
                 NoteMeasuredBudgetRequest(work, true);
-                if (claimedFrame == Time.frameCount || IsInteractionFrame ||
-                    (timingFrame == Time.frameCount && currentWorkMask != 0) ||
+                int frame = Time.frameCount;
+                if (claimedFrame == frame || IsInteractionFrame ||
+                    (timingFrame == frame && currentWorkMask != 0) ||
                     IsNativeTeardownSettleFrame() || IsAssetCleanupPending() ||
                     IsEssentialRigFrame() || IsEssentialJsonParseFrame() || IsAdditiveSceneBusy())
                     return false;
+                // A ground query cannot produce a usable slot on a native
+                // integration frame. Observe simultaneous completions together.
+                if (ImportsOwnFrame()) return false;
             }
 #endif
             return true;
@@ -362,6 +366,17 @@ namespace Aaris.MapReview
 #endif
         }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private static bool ImportsOwnFrame()
+        {
+            // Sample every channel together, including on quiet frames when
+            // pacing is ending. A preflight is not an admission attempt.
+            int frame = Time.frameCount;
+            return AudioOwnsFrame(frame) | WeaponOwnsFrame(frame) |
+                LootOwnsFrame(frame) | OptionalImportOwnsFrame(frame);
+        }
+#endif
+
         // One controller can finish an admitted transition in LateUpdate.
         // Its own claim remains valid, but essential work/interaction may have
         // arrived since its early Update. Recheck those hard fences without
@@ -372,14 +387,10 @@ namespace Aaris.MapReview
             if (WorldWorkReserved || IsEssentialJsonParseFrame() || IsEssentialRigFrame() ||
                 IsNativeTeardownSettleFrame() || IsAssetCleanupPending() || IsAdditiveSceneBusy())
                 return false;
-            bool audioBusy = IsEssentialAudioImportBusy();
-            bool weaponBusy = IsEssentialWeaponImportBusy();
-            bool lootBusy = IsEssentialLootManifestBusy();
-            if (audioBusy || weaponBusy || lootBusy) return false;
             if (PaceOptionalWork)
             {
                 int frame = Time.frameCount;
-                if (IsOptionalImportBusy()) return false;
+                if (ImportsOwnFrame()) return false;
                 return claimedFrame == frame && (currentWorkMask & (1 << (int)work)) != 0;
             }
 #endif
@@ -427,15 +438,40 @@ namespace Aaris.MapReview
 
         internal static void MarkSeverePressure() => severeNextFrame = true;
 
+        // Healthy larger devices may launch several requests in one frame.
+        // Retain their handles until the next EarlyUpdate that sees completion,
+        // so entering pacing cannot lose work that was already in flight.
+        private static readonly System.Collections.Generic.List<AsyncOperation> unpacedOperations =
+            new System.Collections.Generic.List<AsyncOperation>(8);
+
+        private static bool TrackIfUnpaced(AsyncOperation operation)
+        {
+            if (PaceOptionalWork) return false;
+            unpacedOperations.Add(operation);
+            return true;
+        }
+
         // Change modes only at EarlyUpdate. This way input, fixed simulation,
         // streamers and diagnostics always see one policy for the whole frame.
         internal static void BeginOptionalFrame()
         {
             if (!IsConstrainedDevice())
             {
-                // Finish a pending request and protect its integration frame
-                // even if the monitor recovers or the scene goes away.
-                bool pace = severeNextFrame || (temporaryPacing && IsOptionalImportBusy());
+                // Count before retiring handles. The final integration still
+                // owns this frame if pressure has just arrived or is clearing.
+                bool carrying = unpacedOperations.Count != 0;
+                for (int i = unpacedOperations.Count - 1; i >= 0; i--)
+                    if (unpacedOperations[i].isDone) unpacedOperations.RemoveAt(i);
+                bool pace = severeNextFrame;
+                if (!pace && temporaryPacing)
+                {
+                    // Drain all channels together even if no streamer retries.
+                    bool integrating = IsAdditiveSceneBusy() | ImportsOwnFrame();
+                    pace = carrying || integrating || IsAssetCleanupPending() ||
+                        Time.frameCount <= essentialJsonParseReservedThroughFrame;
+                }
+                if (carrying && pace)
+                    nativeReservationFrame = claimedFrame = Time.frameCount;
                 if (!pace && temporaryPacing)
                 {
                     ResetMeasuredBudgetProgress();
@@ -515,6 +551,13 @@ namespace Aaris.MapReview
         private static int essentialAircraftFrame = -1;
         private static int previousEssentialAircraftFrame = -1;
         internal static int RigReservedDeferredAttempts { get; private set; }
+        // Native isDone crosses the Unity boundary. A pending observation is
+        // sufficient to reject every other optional caller in that frame.
+        // Poll again next frame and still reserve the observed completion.
+        private static int optionalPollFrame = -1, audioPollFrame = -1;
+        private static int weaponPollFrame = -1, lootPollFrame = -1;
+        private static int scenePollFrame = -1, cleanupPollFrame = -1;
+
         // One shared native import slot across optional model prewarmers.
         // Completed requests release the slot even when a coroutine stops.
         private static ResourceRequest optionalLoadInFlight;
@@ -583,6 +626,7 @@ namespace Aaris.MapReview
                 return;
             }
             unusedAssetCleanup = cleanup;
+            cleanupPollFrame = Time.frameCount;
         }
 
         internal static void ReserveLowMemoryNotificationFrame()
@@ -594,6 +638,10 @@ namespace Aaris.MapReview
 
         private static bool IsAssetCleanupPending()
         {
+            // Most calls have no cleanup or low-memory history. Skip the
+            // native frame counter altogether until one has been registered.
+            if (unusedAssetCleanup == null && lowMemoryNotificationFrame < 0 &&
+                cleanupCompletionFrame < 0) return false;
             int frame = Time.frameCount;
             // Notification callbacks may precede this runtime's Update. Hold
             // optional loads/instantiation for two render frames, with no wait
@@ -604,6 +652,8 @@ namespace Aaris.MapReview
                 return true;
             if (unusedAssetCleanup != null)
             {
+                if (cleanupPollFrame == frame) return true;
+                cleanupPollFrame = frame;
                 if (!unusedAssetCleanup.isDone) return true;
                 // The native completion frame may already be saturated.
                 unusedAssetCleanup = null;
@@ -611,12 +661,12 @@ namespace Aaris.MapReview
             }
             // Native texture/mesh resource retirement can spill into the next
             // rendered frame after Unity reports the cleanup as complete.
-            // On constrained Android only, avoid combining that aftershock
+            // During pacing, avoid combining that aftershock
             // with another optional import or hierarchy build. Essential
             // gameplay and the original assets remain untouched.
             if (cleanupCompletionFrame >= 0 &&
                 Time.frameCount == cleanupCompletionFrame + 1 &&
-                IsConstrainedDevice())
+                PaceOptionalWork)
                 return true;
             return cleanupCompletionFrame == Time.frameCount;
         }
@@ -626,39 +676,38 @@ namespace Aaris.MapReview
         // No per-frame allocation, scene activation hold, or extra gameplay IO.
         private static bool IsAdditiveSceneBusy()
         {
-            bool waiting = false;
+            if (additiveSceneOperations.Count == 0)
+                return additiveIntegrationFrame >= 0 && additiveIntegrationFrame == Time.frameCount;
+            int frame = Time.frameCount;
+            if (scenePollFrame == frame) return true;
+            scenePollFrame = frame;
             for (int i = additiveSceneOperations.Count - 1; i >= 0; i--)
             {
                 AsyncOperation op = additiveSceneOperations[i];
-                if (op != null && !op.isDone)
-                {
-                    waiting = true;
-                    continue;
-                }
+                if (op != null && !op.isDone) continue;
                 additiveSceneOperations.RemoveAt(i);
                 additiveIntegrationFrame = Time.frameCount;
                 MarkActivity(FrameActivity.SceneIntegration);
             }
-            return waiting || additiveIntegrationFrame == Time.frameCount;
+            return true; // Pending or integrated during this observation.
         }
 
         private static bool IsOptionalImportBusy()
         {
-            int frame = Time.frameCount;
-            if (optionalLoadInFlight != null)
-            {
-                if (!optionalLoadInFlight.isDone)
-                {
-                    ImportDeferredAttempts++;
-                    return true;
-                }
-                optionalLoadInFlight = null;
-                // isDone includes native main-thread integration. Keep its
-                // observed completion frame free of another hierarchy/import.
-                importIntegrationFrame = frame;
-            }
-            if (importIntegrationFrame != frame) return false;
-            ImportSettleDeferredAttempts++;
+            if (!OptionalImportOwnsFrame(Time.frameCount)) return false;
+            if (optionalLoadInFlight != null) ImportDeferredAttempts++;
+            else ImportSettleDeferredAttempts++;
+            return true;
+        }
+
+        private static bool OptionalImportOwnsFrame(int frame)
+        {
+            if (optionalLoadInFlight == null) return importIntegrationFrame == frame;
+            if (optionalPollFrame == frame) return true;
+            optionalPollFrame = frame;
+            if (!optionalLoadInFlight.isDone) return true;
+            optionalLoadInFlight = null;
+            importIntegrationFrame = frame;
             return true;
         }
 
@@ -668,8 +717,9 @@ namespace Aaris.MapReview
         internal static void TrackEssentialAudioLoad(ResourceRequest request)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (request == null || !IsConstrainedDevice()) return;
+            if (request == null || TrackIfUnpaced(request)) return;
             essentialAudioLoadInFlight = request;
+            audioPollFrame = -1;
             claimedFrame = Time.frameCount;
 #endif
         }
@@ -677,24 +727,23 @@ namespace Aaris.MapReview
         private static bool IsEssentialAudioImportBusy()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (!IsConstrainedDevice()) return false;
-            if (essentialAudioLoadInFlight != null)
-            {
-                if (!essentialAudioLoadInFlight.isDone)
-                {
-                    EssentialAudioDeferredAttempts++;
-                    return true;
-                }
-                essentialAudioLoadInFlight = null;
-                essentialAudioCompletionFrame = Time.frameCount;
-            }
-            if (essentialAudioCompletionFrame == Time.frameCount)
-            {
-                EssentialAudioDeferredAttempts++;
-                return true;
-            }
-#endif
+            if (!PaceOptionalWork || !AudioOwnsFrame(Time.frameCount)) return false;
+            EssentialAudioDeferredAttempts++;
+            return true;
+#else
             return false;
+#endif
+        }
+
+        private static bool AudioOwnsFrame(int frame)
+        {
+            if (essentialAudioLoadInFlight == null) return essentialAudioCompletionFrame == frame;
+            if (audioPollFrame == frame) return true;
+            audioPollFrame = frame;
+            if (!essentialAudioLoadInFlight.isDone) return true;
+            essentialAudioLoadInFlight = null;
+            essentialAudioCompletionFrame = Time.frameCount;
+            return true;
         }
 
         // The match's sequential essential gun requests remain direct; only
@@ -703,8 +752,9 @@ namespace Aaris.MapReview
         internal static void TrackEssentialWeaponLoad(ResourceRequest request)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (request == null || !IsConstrainedDevice()) return;
+            if (request == null || TrackIfUnpaced(request)) return;
             essentialWeaponLoadInFlight = request;
+            weaponPollFrame = -1;
             claimedFrame = Time.frameCount;
 #endif
         }
@@ -712,24 +762,23 @@ namespace Aaris.MapReview
         private static bool IsEssentialWeaponImportBusy()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (!IsConstrainedDevice()) return false;
-            if (essentialWeaponLoadInFlight != null)
-            {
-                if (!essentialWeaponLoadInFlight.isDone)
-                {
-                    EssentialWeaponDeferredAttempts++;
-                    return true;
-                }
-                essentialWeaponLoadInFlight = null;
-                essentialWeaponCompletionFrame = Time.frameCount;
-            }
-            if (essentialWeaponCompletionFrame == Time.frameCount)
-            {
-                EssentialWeaponDeferredAttempts++;
-                return true;
-            }
-#endif
+            if (!PaceOptionalWork || !WeaponOwnsFrame(Time.frameCount)) return false;
+            EssentialWeaponDeferredAttempts++;
+            return true;
+#else
             return false;
+#endif
+        }
+
+        private static bool WeaponOwnsFrame(int frame)
+        {
+            if (essentialWeaponLoadInFlight == null) return essentialWeaponCompletionFrame == frame;
+            if (weaponPollFrame == frame) return true;
+            weaponPollFrame = frame;
+            if (!essentialWeaponLoadInFlight.isDone) return true;
+            essentialWeaponLoadInFlight = null;
+            essentialWeaponCompletionFrame = Time.frameCount;
+            return true;
         }
 
         // A loot import is direct: never allow cosmetic IO/admission to
@@ -737,8 +786,9 @@ namespace Aaris.MapReview
         internal static void TrackEssentialLootManifestLoad(ResourceRequest request)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (request == null || !IsConstrainedDevice()) return;
+            if (request == null || TrackIfUnpaced(request)) return;
             essentialLootLoadInFlight = request;
+            lootPollFrame = -1;
             claimedFrame = Time.frameCount;
 #endif
         }
@@ -746,24 +796,23 @@ namespace Aaris.MapReview
         private static bool IsEssentialLootManifestBusy()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (!IsConstrainedDevice()) return false;
-            if (essentialLootLoadInFlight != null)
-            {
-                if (!essentialLootLoadInFlight.isDone)
-                {
-                    EssentialLootDeferredAttempts++;
-                    return true;
-                }
-                essentialLootLoadInFlight = null;
-                essentialLootCompletionFrame = Time.frameCount;
-            }
-            if (essentialLootCompletionFrame == Time.frameCount)
-            {
-                EssentialLootDeferredAttempts++;
-                return true;
-            }
-#endif
+            if (!PaceOptionalWork || !LootOwnsFrame(Time.frameCount)) return false;
+            EssentialLootDeferredAttempts++;
+            return true;
+#else
             return false;
+#endif
+        }
+
+        private static bool LootOwnsFrame(int frame)
+        {
+            if (essentialLootLoadInFlight == null) return essentialLootCompletionFrame == frame;
+            if (lootPollFrame == frame) return true;
+            lootPollFrame = frame;
+            if (!essentialLootLoadInFlight.isDone) return true;
+            essentialLootLoadInFlight = null;
+            essentialLootCompletionFrame = Time.frameCount;
+            return true;
         }
 
         // Called before the existing yield between native JSON import and
@@ -772,21 +821,21 @@ namespace Aaris.MapReview
         internal static bool ReserveNextFrameForEssentialJsonParse()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (IsConstrainedDevice())
-            {
-                essentialJsonParseReservedThroughFrame =
-                    System.Math.Max(essentialJsonParseReservedThroughFrame,
-                        Time.frameCount + 1);
-                return true;
-            }
-#endif
+            // The caller already yields even on a healthy device. Remember
+            // the due frame in case pressure arrives between yield and parse.
+            essentialJsonParseReservedThroughFrame =
+                System.Math.Max(essentialJsonParseReservedThroughFrame,
+                    Time.frameCount + 1);
+            return PaceOptionalWork;
+#else
             return false;
+#endif
         }
 
         private static bool IsEssentialJsonParseFrame()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (IsConstrainedDevice() &&
+            if (essentialJsonParseReservedThroughFrame >= 0 && PaceOptionalWork &&
                 Time.frameCount <= essentialJsonParseReservedThroughFrame)
             {
                 EssentialJsonParseDeferredAttempts++;
@@ -942,6 +991,9 @@ namespace Aaris.MapReview
             EssentialLootDeferredAttempts = 0;
             essentialJsonParseReservedThroughFrame = -1;
             EssentialJsonParseDeferredAttempts = 0;
+            optionalPollFrame = audioPollFrame = weaponPollFrame = lootPollFrame = -1;
+            scenePollFrame = cleanupPollFrame = -1;
+            unpacedOperations.Clear();
             additiveSceneOperations.Clear();
             additiveIntegrationFrame = -1;
             AdditiveSceneDeferredAttempts = 0;
@@ -959,7 +1011,7 @@ namespace Aaris.MapReview
         internal static void TrackAdditiveSceneOperation(AsyncOperation operation)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (operation == null || !PaceOptionalWork) return;
+            if (operation == null || TrackIfUnpaced(operation)) return;
             additiveSceneOperations.Add(operation);
             claimedFrame = Time.frameCount;
 #endif
@@ -1066,7 +1118,7 @@ namespace Aaris.MapReview
         private static bool IsNativeTeardownSettleFrame()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            return Time.frameCount == nativeTeardownSettleFrame;
+            return nativeTeardownSettleFrame >= 0 && Time.frameCount == nativeTeardownSettleFrame;
 #else
             return false;
 #endif
@@ -1134,6 +1186,9 @@ namespace Aaris.MapReview
         private static bool IsEssentialRigFrame()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
+            // Reservations only move forward. Once past both latest due
+            // dates, skip the four individual Unity frame counter reads.
+            if (Time.frameCount > System.Math.Max(essentialRigFrame, essentialAircraftFrame)) return false;
             return Time.frameCount == essentialRigFrame ||
                    Time.frameCount == previousEssentialRigFrame ||
                    Time.frameCount == essentialAircraftFrame ||
@@ -1157,8 +1212,7 @@ namespace Aaris.MapReview
             if (IsEssentialJsonParseFrame()) return false;
             if (IsNativeTeardownSettleFrame()) return false;
             if (IsAdditiveSceneBusy()) return false;
-            // Observe both completion states even if the other is still busy.
-            // Short-circuiting here can defer a completed request a second time.
+            // Observe all essential channels together to retire simultaneous completions.
             bool essentialAudioBusy = IsEssentialAudioImportBusy();
             bool essentialWeaponBusy = IsEssentialWeaponImportBusy();
             bool essentialLootBusy = IsEssentialLootManifestBusy();
@@ -1245,8 +1299,7 @@ namespace Aaris.MapReview
                 AdditiveSceneDeferredAttempts++;
                 return false;
             }
-            // Observe both completion states even if the other is still busy.
-            // Short-circuiting here can defer a completed request a second time.
+            // Observe all essential channels together to retire simultaneous completions.
             bool essentialAudioBusy = IsEssentialAudioImportBusy();
             bool essentialWeaponBusy = IsEssentialWeaponImportBusy();
             bool essentialLootBusy = IsEssentialLootManifestBusy();
@@ -1339,6 +1392,7 @@ namespace Aaris.MapReview
             request.priority = -1;
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (paced) optionalLoadInFlight = request;
+            else unpacedOperations.Add(request);
 #endif
             return request;
         }
