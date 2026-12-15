@@ -1,10 +1,11 @@
-## 15 December 2026 | Android staged quality recovery in progress
+## 15 December 2026 | Staged Android graphics recovery after deferred frames
 
-[PR #260](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/260) targets main `b1064fdfc4387607ecdd0250e61bf278f8d85911` at `3ed6f6653edad0f58e334331e63357072b938286`.
+[PR #260](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/260) merged `3ed6f6653edad0f58e334331e63357072b938286` into main as `d41f0936e100e8b7c2236015b0f01fd328198a79`. The selected checkout is clean at that revision. All 2,020 LFS files passed SHA-256 verification.
 
-- After 14 seconds of denied graphics work, the production C# timing replay formerly restored 0.55 to 1.0 scale, 1 to 4 samples and 510 to 850m trees on one frame. The 30 FPS replay now restores to 0.65 on admission, full scale at +89, 4 samples at +97 and the view at +179 frames. Both profile types were tested at 25/30/60/90/120 Hz.
-- All 25 C# validation runners passed, with 1,070 diagnostics assertions and 17,946 Android streaming checks. The Python suite passed 1,415 tests and 2,222 subtests. Both hot-path guards passed.
-- The second commit preserves the four-argument editor reflection entry point and tests MSAA on a real URP asset. Check native verification and CI on the current head, then merge and synchronize the selected checkout. No APK build requested. Device frame timing and visual quality still need physical device testing.
+- Previously, 10 seconds of 15 FPS followed by 14 seconds of 30 FPS with quality work denied let render scale, MSAA, shadows and vegetation all return on the first free frame. In the production C# replay at 1080px short edge, the temporary profile now moves from 0.55 to 0.65 on admission, full scale at +89 frames, four samples at +97, then full distance and shadows at +179.
+- Recovery keeps the optional streaming gate active after severe pressure. A delayed tier holds the following tier. The first quality claim honors input, physics and teardown reservations. A new hitch or thermal warning blocks growth. MSAA waits for 250 ms of stable frames after target growth. Immediate relief and synchronous teardown are preserved.
+- All six PR and nine main workflows passed. Local validation passed 1,415 tests and 2,222 subtests, all 25 C# runners (1,070 mobile assertions and 17,946 Android streaming checks) and both hot-path guards. Both budget owners were exercised at 25/30/60/90/120 Hz. A separate seeded stress replay passed 100 scenarios with 1,222,000 simulated ticks and 228,300 protected frames.
+- The initial graphics-free editor invocation timed out. Unity 6000.3.26f1 with software OpenGL in an isolated copy passed VerifyWorldBudget, including the new staged MSAA assertions on a URP asset. All 109 gameplay scripts compiled with Android player defines for release and development. No APK build or release. A physical Android run is still required to measure actual frame times, heat and visible quality.
 
 ## 15 December 2026 | Android frame stability during alternating slowdowns and overload
 
