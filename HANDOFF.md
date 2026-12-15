@@ -1,3 +1,14 @@
+## 15 December 2026 | Complete Unity commit and Git LFS checkout fetched
+
+The owner's requested full-commit fetch through the existing Cloudflare terminal is complete. On the currently selected Codespace, the clean detached checkout safely fast-forwarded from `33cf0f5224305eddd420ca7fc82182b75e4ed8ea` to canonical main `b430a9ba08bf30715bbd6320767b171444564f38`. A final canonical fetch confirmed that both HEAD and `origin/main` match that exact commit. The repository is not shallow.
+
+- All **7,681 tracked files** are present. The commit contains no submodules or gitlinks.
+- Initially all **2,020 LFS paths** were pointer files and the **1,904 required unique objects** were absent from the cache. A pinned-commit fetch with one concurrent LFS transfer downloaded all required objects; no historical `--all` fetch was used.
+- Verified every cached object's SHA-256 before the safe fast-forward, then hydrated and independently checked every working LFS payload's size and SHA-256: **4,503,726,352 bytes**, **0 missing**, **0 unresolved pointers**, **0 mismatches**, **0 unsafe paths**. Unique LFS payload size is **4,336,803,732 bytes**; this is a content-size total, not a network-traffic measurement.
+- Final checkout is clean, with **12,626,264,064 bytes** of free disk observed after hydration. Existing hooks and unrelated files were preserved. The terminal operation completed with exit 0 and all output consumed.
+
+This checkpoint covers source and asset retrieval only. No Unity import, Editor/Play verification, FPS measurement, APK build or release was performed for this request. No pending retrieval work remains for the verified commit.
+
 ## 15 December 2026 | Android streaming follow-up in progress
 
 Continuing from #261 on `b430a9ba08bf30715bbd6320767b171444564f38`. The selected Codespace is online and its clean checkout matches main. Investigating redundant native completion reads, unnecessary ground placement probes and outstanding imports during temporary pacing. Source and Editor validation only. No APK build or release.
