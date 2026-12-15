@@ -16,14 +16,13 @@ namespace Aaris.MapReview
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void Install()
         {
-            if (!AarisMobileStreamingFrameGate.IsConstrainedDevice()) return;
             PlayerLoopSystem root = PlayerLoop.GetCurrentPlayerLoop();
             PlayerLoopSystem[] groups = root.subSystemList;
             for (int i = 0; i < groups.Length; i++)
             {
                 if (groups[i].type == typeof(EarlyUpdate))
                     Prepend(ref groups[i], typeof(FrameStart),
-                        AarisMobileStreamingFrameGate.BeginBudgetFrame);
+                        AarisMobileStreamingFrameGate.BeginOptionalFrame);
                 if (groups[i].type == typeof(PreUpdate))
                     Prepend(ref groups[i], typeof(InteractionInput), ReadGesture);
             }
@@ -44,6 +43,7 @@ namespace Aaris.MapReview
 
         private static void ReadGesture()
         {
+            if (!AarisMobileStreamingFrameGate.PaceOptionalWork) return;
             // A held finger has no Began edge. Reserve only its due frames
             // before early streamers run, even for a released buffered tap.
             // TryFire still owns the actual shot event and its recovery tail.

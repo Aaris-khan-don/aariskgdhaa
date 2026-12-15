@@ -731,6 +731,7 @@ namespace Aaris.MapReview
             worldPressure.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds(),
                 AarisAndroidThermalGovernor.ModerateThermalPressure ||
                 AarisAndroidThermalGovernor.SuspendSpeculativePrefetch);
+            if (worldPressure.Severe) AarisMobileStreamingFrameGate.MarkSeverePressure();
             if (worldPressure.PeriodicStalls) AarisMobileStreamingFrameGate.MarkPeriodicStalls();
             // Decide once per overload episode. Avoid per-frame Screen calls
             // and target reallocations as timing samples arrive or expire.
@@ -1883,7 +1884,7 @@ namespace Aaris.MapReview
             public float lowMemoryShadowDistance;
             public bool highAltitudeView, worldHeavy, worldSevere, worldCritical;
             public float treeDrawMetres, detailDrawMetres;
-            public float treeBillboardMetres, terrainBasemapMetres, terrainPixelError;
+            public float treeBillboardMetres, treeLodMultiplier, terrainBasemapMetres, terrainPixelError;
             // Read-only URP snapshot: distinguish real GPU state on the phone
             // from serialized high/low assets. No render setting is changed.
             public int urpMsaaSamples = -1, urpShadowCascades = -1;
@@ -2012,6 +2013,7 @@ namespace Aaris.MapReview
                 s.treeBillboardMetres = terrains[0].treeBillboardDistance;
                 s.terrainBasemapMetres = terrains[0].basemapDistance;
                 s.terrainPixelError = terrains[0].heightmapPixelError;
+                s.treeLodMultiplier = terrains[0].treeLODBiasMultiplier;
             }
             s.lowMemoryShadowDistance = (worldBudget != null || temporaryWorldBudget != null) && androidPipeline != null ? androidPipeline.shadowDistance : appliedShadowDistance;
             s.effectiveTargetFps = EffectiveAndroidTargetFps(s.targetFps);

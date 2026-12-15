@@ -32,6 +32,8 @@ static class AarisMobileStreamingFrameGate
     public static int Requests, PeriodicSignals;
     public static float PacedSeconds = 1f / 30f;
     public static float CurrentPacedFrameBudgetSeconds() => PacedSeconds;
+    public static int SevereSignals;
+    public static void MarkSeverePressure() { SevereSignals++; }
     public static void MarkPeriodicStalls() { PeriodicSignals++; }
     public static bool TryClaimMeasuredWork(Work work, bool due = false)
     {
@@ -84,6 +86,13 @@ static class Mathf
 sealed class Terrain
 {
     public float treeDistance, treeBillboardDistance, detailObjectDistance, basemapDistance, heightmapPixelError;
+    private float treeLod = 1f;
+    public int lodWrites;
+    public float treeLODBiasMultiplier
+    {
+        get => treeLod;
+        set { treeLod = value; lodWrites++; }
+    }
 }
 sealed class UniversalRenderPipelineAsset
 {
@@ -257,11 +266,38 @@ static class MobileDiagnosticsTests
             Require(pipeline.msaaSampleCount == 2, "Overwrote another MSAA owner");
         }
 
+        private static void TestTreeDetail()
+        {
+            var pipeline = new UniversalRenderPipelineAsset();
+            var normal = new Terrain();
+            var lean = new Terrain { treeLODBiasMultiplier = .6f };
+            var external = new Terrain { treeLODBiasMultiplier = 1.1f };
+            var budget = new AarisMobileWorldBudget(pipeline, new[] { normal, null, lean, external });
+            budget.SetPressure(true);
+            Require(normal.lodWrites == 0, "Brief slowdown changed tree meshes");
+            for (int i = 0; i < 600; i++) budget.SetPressureWithRecovery(true, false, true);
+            budget.LimitGroundVegetation();
+            Require(normal.treeLODBiasMultiplier == .75f && normal.lodWrites == 1,
+                "Critical tree budget missed or repeatedly rewrote the native setting");
+            Require(lean.treeLODBiasMultiplier == .6f && lean.lodWrites == 1, "Raised a lower tree budget");
+            external.treeLODBiasMultiplier = .58f;
+            budget.SetPressureWithRecovery(true, false, false);
+            Require(normal.lodWrites == 1, "Restored tree detail on a denied frame");
+            budget.SetPressureWithRecovery(true, true, false);
+            Require(normal.treeLODBiasMultiplier == 1f && normal.lodWrites == 2, "Tree detail did not recover");
+            budget.SetPressureWithRecovery(true, false, true);
+            budget.Restore();
+            Require(normal.treeLODBiasMultiplier == 1f && normal.lodWrites == 4,
+                "Teardown did not restore tree settings under pressure");
+            Require(external.treeLODBiasMultiplier == .58f, "Overwrote newer tree settings");
+        }
+
         private static void TestTemporaryGroundBudget()
         {
             // An unlisted GPU above the flight-monitor RAM threshold starts
             // with no permanent or preview profile. Use the saved scene ranges.
             var f = new WorldFrameFixture();
+            AarisMobileStreamingFrameGate.SevereSignals = 0;
             f.worldBudget.Restore();
             f.worldBudget = null;
             var tile = f.terrains[0];
@@ -276,7 +312,9 @@ static class MobileDiagnosticsTests
             Require(f.temporaryWorldBudget != null && tile.treeDistance == 850f &&
                 tile.treeBillboardDistance == 175f && tile.detailObjectDistance == 145f,
                 "Ordinary pressure trimmed the temporary ground view");
+            Require(AarisMobileStreamingFrameGate.SevereSignals == 0, "Brief misses switched streaming policy");
             for (int i = 121; i <= 240; i++) f.Tick(i, false, 1f / 15f);
+            Require(AarisMobileStreamingFrameGate.SevereSignals > 60, "Temporary GPU relief missed native work");
             Require(f.worldPressure.Critical && f.worldBudget == null &&
                 f.androidPipeline.msaaSampleCount == 1 && f.androidPipeline.renderScale == .65f,
                 "Temporary profile failed to reduce target on sustained overload");
@@ -330,6 +368,7 @@ static class MobileDiagnosticsTests
 
         internal static void Test()
         {
+            TestTreeDetail();
             TestTemporaryGroundBudget();
             TestPersistentOverload();
             var f = new WorldFrameFixture(temporary: true);
@@ -820,6 +859,31 @@ static class MobileDiagnosticsTests
                     "Post-resize rolling history: " + slow + " in four at " + window);
             }
         }
+        // Sustained severe pressure in alternating seconds needs low-cost
+        // relief, while keeping the resize and permanent profile thresholds.
+        foreach (int low in new[] { 10, 11, 12, 13, 14, 15 })
+        {
+            var alternating = new Pressure();
+            int activeSeconds = 0;
+            for (int second = 0; second < 60; second++)
+            {
+                int rate = second % 2 == 0 ? low : 30;
+                for (int i = 0; i < rate; i++) alternating.Observe(1f / rate);
+                if (alternating.Heavy) activeSeconds++;
+                Require(!alternating.Severe && !alternating.Sustained, "Alternating frames resized or changed profile");
+            }
+            Require(activeSeconds >= 54, "Alternating " + low + "/30 FPS never relieved");
+            for (int i = 0; i < 360; i++) alternating.Observe(1f / 30f);
+            Require(!alternating.Heavy, "Alternating relief did not recover");
+        }
+        var sparse = new Pressure();
+        for (int second = 0; second < 60; second++)
+        {
+            int rate = second % 3 == 0 ? 10 : 30;
+            for (int i = 0; i < rate; i++) sparse.Observe(1f / rate);
+            Require(!sparse.Heavy, "Two slow windows in five triggered relief");
+        }
+
         var moderate = new Pressure();
         for (int i = 0; i < 1200; i++)
             moderate.Observe(i % 3 == 0 ? .100f : 1f / 30f);

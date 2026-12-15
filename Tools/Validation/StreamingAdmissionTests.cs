@@ -365,6 +365,89 @@ internal static class StreamingAdmissionTests
 
     private struct WorldPressure { /* WORLD_PRESSURE */ }
 
+    private static void OverloadPacing()
+    {
+        foreach (int hz in new[] { 30, 60 })
+        {
+            Configure(8192, "Adreno 740", hz, 60d);
+            var pressure = new WorldPressure();
+            int peak = 0, progress = 0;
+            for (int frame = 1; frame <= 300; frame++)
+            {
+                float dt = frame % 3 == 0 ? .100f : .050f;
+                Frame(frame, dt);
+                AarisMobileStreamingFrameGate.BeginOptionalFrame();
+                pressure.Observe(dt, 1f / hz);
+                if (pressure.Severe) AarisMobileStreamingFrameGate.MarkSeverePressure();
+                int count = 0;
+                for (int i = 0; i < 4; i++)
+                    if (AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                        AarisMobileStreamingFrameGate.Work.RoadVehicle, due: true)) count++;
+                if (AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame()) count++;
+                if (frame <= 90) continue;
+                peak = Math.Max(peak, count);
+                progress += count;
+            }
+            Console.WriteLine("PACING target=" + hz + " peak=" + peak + " admitted=" + progress);
+            Check(pressure.Severe && peak == 1 && progress > 10, "Overloaded phone stacked or starved native work");
+            Check(!AarisMobileStreamingFrameGate.IsConstrainedDevice(), "Pressure rewrote the device class");
+            Frame(301);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad() &&
+                !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Lost early-frame limit");
+            Frame(302);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch, "Stale misses suppressed prefetch");
+            Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() &&
+                AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Disabled monitor left a permanent cap");
+        }
+
+        // A completed async request still owns its integration frame when
+        // pressure clears. Resume normal work on the following frame.
+        Configure(8192, "unlisted");
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        Frame(2);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        var request = Load();
+        Check(request != null && Load() == null, "Parallel imports on the first slow frame");
+        AarisMobileStreamingFrameGate.ResetObservedFrameTiming();
+        Frame(3);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(!AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad() && Load() == null,
+            "Unfinished import lost its fence on resume");
+        request.isDone = true;
+        Frame(4);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(Load() == null && !AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame(),
+            "Recovery overlapped native integration");
+        Frame(5);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(!AarisMobileStreamingFrameGate.PaceOptionalWork && Load() != null && Load() != null,
+            "Busy import latched temporary pacing");
+
+        Configure(8192, "unlisted");
+        Input.touches = new[] { new Touch { phase = TouchPhase.Began } };
+        AarisMobileStreamingFrameGate.MarkSeverePressure();
+        Frame(10);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        ReadGesture();
+        Check(Load() == null && !AarisMobileStreamingFrameGate.TryClaimVehicleRetirement(),
+            "Input overlapped native work on overloaded larger phone");
+        Input.touches = Array.Empty<Touch>();
+        for (int i = 11; i <= 13; i++)
+        {
+            AarisMobileStreamingFrameGate.MarkSeverePressure();
+            Frame(i);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            AarisMobileStreamingFrameGate.ReservePhysicsCatchupFrame(3);
+            Check(AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad() == (i == 13),
+                "Catch-up failed to protect two frames or starved an urgent scene");
+        }
+        Frame(14);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(!AarisMobileStreamingFrameGate.PaceOptionalWork, "Overload outlived the monitor");
+    }
+
     private static void SparseHitchPacing()
     {
         // Replay one 100ms hitch per second. At both rates successive
@@ -1641,6 +1724,7 @@ internal static class StreamingAdmissionTests
         RosterProgress();
         IntermittentPacing();
         SparseHitchPacing();
+        OverloadPacing();
         ReceiverRetirementAdmission();
         VehicleRetirementFence();
         Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();

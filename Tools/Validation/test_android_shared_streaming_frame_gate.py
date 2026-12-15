@@ -210,7 +210,7 @@ class SharedStreamingAdmission(unittest.TestCase):
         )[1].split("internal static bool TryClaimOptionalModelBuild()", 1)[0]
         self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", probe)
         self.assertIn("IsEssentialRigFrame() || IsAssetCleanupPending()", probe)
-        self.assertIn("if (!IsConstrainedDevice()) return true;", probe)
+        self.assertIn("if (!PaceOptionalWork) return true;", probe)
         self.assertIn("if (claimedFrame == frame || importIntegrationFrame == frame)", probe)
         self.assertIn("if (IsOptionalImportBusy()) return false;", probe)
         self.assertLess(probe.index("IsOptionalImportBusy()"),
