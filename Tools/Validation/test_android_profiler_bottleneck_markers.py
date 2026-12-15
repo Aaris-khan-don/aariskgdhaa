@@ -80,7 +80,11 @@ class AndroidBottleneckProfilerMarkers(unittest.TestCase):
         self.assertIn("IndexCollider(indexCursor);", colliders)
         self.assertIn("treeCache.TryGetValue(terrain, out AarisTreeClearanceIndex", trees)
         self.assertIn("internal static GameObject CreatePlane(", plane)
-        self.assertIn('LatestReport = JsonUtility.ToJson(s);', diagnostics)
+        self.assertIn('encoded = JsonUtility.ToJson(this);', diagnostics)
+        record = diagnostics.split("private void Record(string reason)", 1)[1].split(
+            "private static string InitializeLogFile(", 1)[0]
+        self.assertIn('diagnosticWriter.EnqueueSnapshot(diagnosticSession, reason, s);', record)
+        self.assertNotIn('JsonUtility.ToJson(', record)
         self.assertIn('Record("frame-stall");', diagnostics)
 
 

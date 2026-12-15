@@ -4,17 +4,25 @@ using System.Threading;
 
 namespace Aaris.MapReview
 {
-    // Process-owned, bounded diagnostics I/O. No Unity objects or APIs may be
-    // captured by this worker. In particular, a blocked Android filesystem must
+    // Process-owned, bounded diagnostics I/O. No scene objects or main-thread
+    // APIs may be captured here. In particular, a blocked Android filesystem must
     // never grow a continuation chain or hold a destroyed scene alive.
     internal sealed class AarisDiagnosticWriter
     {
         internal const int Capacity = 16;
         internal const int MaximumReportCharacters = 32 * 1024;
 
+        // Implementations must contain only frozen value data and strings.
+        // A discarded sample never needs to be encoded.
+        internal interface IReport
+        {
+            string Encode();
+        }
+
         internal struct Snapshot
         {
             internal int pendingOperations, pendingReportCharacters;
+            internal int pendingEncodes;
             internal bool workerRunning, sessionFailed;
             internal long discardedReports, discardedUrgentReports, oversizedReports;
             internal long canceledReports, canceledRotations, writeFailures;
@@ -24,6 +32,7 @@ namespace Aaris.MapReview
         {
             internal long session;
             internal string path, report, reason;
+            internal IReport snapshot;
             internal bool rotate;
         }
 
@@ -72,10 +81,21 @@ namespace Aaris.MapReview
         internal bool Enqueue(long session, string reason, string report)
         {
             if (report == null) throw new ArgumentNullException(nameof(report));
+            return QueueReport(session, reason, report, null);
+        }
+
+        internal bool EnqueueSnapshot(long session, string reason, IReport snapshot)
+        {
+            if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
+            return QueueReport(session, reason, null, snapshot);
+        }
+
+        private bool QueueReport(long session, string reason, string report, IReport snapshot)
+        {
             lock (gate)
             {
                 if (!accepting || session != activeSession || failedSession == session) return false;
-                if (report.Length > MaximumReportCharacters)
+                if (report != null && report.Length > MaximumReportCharacters)
                 {
                     DiscardLocked(reason);
                     oversizedReports++;
@@ -87,7 +107,7 @@ namespace Aaris.MapReview
                     return false;
                 }
                 queue[count++] = new Work {
-                    session = session, path = activePath, report = report, reason = reason
+                    session = session, path = activePath, report = report, reason = reason, snapshot = snapshot
                 };
                 EnsureWorkerLocked();
                 return true;
@@ -117,11 +137,15 @@ namespace Aaris.MapReview
         {
             lock (gate)
             {
-                int characters = 0;
+                int characters = 0, pendingEncodes = 0;
                 for (int i = 0; i < count; i++)
+                {
                     if (queue[i].report != null) characters += queue[i].report.Length;
+                    if (queue[i].snapshot != null) pendingEncodes++;
+                }
                 return new Snapshot {
                     pendingOperations = count, pendingReportCharacters = characters,
+                    pendingEncodes = pendingEncodes,
                     workerRunning = workerRunning, sessionFailed = failedSession == session,
                     discardedReports = discardedReports, discardedUrgentReports = discardedUrgentReports,
                     oversizedReports = oversizedReports, canceledReports = canceledReports,
@@ -269,22 +293,36 @@ namespace Aaris.MapReview
             while (true)
             {
                 Work item;
-                string lossReport;
                 lock (gate)
                 {
                     if (count == 0) { workerRunning = false; return; }
                     item = queue[0];
                     RemoveLocked(0);
-                    lossReport = item.rotate ? null : LossReportLocked(item.session);
                 }
-                // Never hold the queue lock across filesystem calls. Android
-                // may block either rotation or append for an arbitrary time.
+                // Encoding and filesystem calls both run outside the queue
+                // lock. A blocked writer cannot stall a new frame or match.
                 string error;
                 try
                 {
-                    error = item.rotate ? initialize(item.path) :
-                        lossReport == null ? null : append(item.path, lossReport);
-                    if (error == null && !item.rotate) error = append(item.path, item.report);
+                    if (item.rotate) error = initialize(item.path);
+                    else
+                    {
+                        string report = item.report ?? item.snapshot.Encode();
+                        if (report == null) throw new InvalidOperationException("Missing diagnostics payload");
+                        string lossReport;
+                        lock (gate)
+                        {
+                            if (report.Length > MaximumReportCharacters)
+                            {
+                                DiscardLocked(item.reason);
+                                oversizedReports++;
+                                report = null;
+                            }
+                            lossReport = LossReportLocked(item.session);
+                        }
+                        error = lossReport == null ? null : append(item.path, lossReport);
+                        if (error == null && report != null) error = append(item.path, report);
+                    }
                 }
                 catch (Exception exception)
                 {

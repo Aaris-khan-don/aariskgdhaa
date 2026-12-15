@@ -2356,7 +2356,7 @@ namespace Aaris.MapReview
         // The closest rival may be behind cover while another is visible.
         // Only a bot whose first target already failed a combat-range LOS
         // check asks for an alternative. Scan positions once without GC;
-        // then try at most THREE nearest alternate LOS paths. This avoids
+        // then try at most six nearest alternate LOS paths. This avoids
         // 100 expensive raycasts per thinking bot on 2 GB Android devices.
         internal bool TryFindVisibleRivalAlternative(AarisOfflineRival hunter,
             Transform blocked, out Transform victim, out AarisOfflineHealth victimHealth)
@@ -2926,6 +2926,7 @@ namespace Aaris.MapReview
         // without RaycastAll allocations when >20 cover hits overlap.
         private RaycastHit[] crowdedSightHits;
         private float nextThink, nextAttack, verticalSpeed, turnOffset, visualBlend;
+        private bool physicalThinkPending;
         private float facingYawVelocity;
         private Vector3 horizontalVelocity, separationVelocity, contactSeparationVelocity;
         private float nextSeparationAt;
@@ -3492,6 +3493,7 @@ namespace Aaris.MapReview
         {
             if (virtualBody == virtualized) return;
             virtualBody = virtualized;
+            physicalThinkPending = false;
             patrolDetour = default;
             virtualMotionActive = smoothVirtualMotion = false;
             virtualTravelSinceThink = Vector3.zero;
@@ -4112,6 +4114,7 @@ namespace Aaris.MapReview
         {
             owner = director;
             spatialSlot = encounterSlot;
+            physicalThinkPending = false;
             patrolDetour = default;
             rivalNextCrouchAt = Time.time + .8f + (encounterSlot % 7) * .19f;
             rivalLastStanceShapeAt = Time.time;
@@ -5111,8 +5114,14 @@ namespace Aaris.MapReview
             Vector3 selfPosition = transform.position;
             Vector3 selfForward = transform.forward;
             bool acquiredPlayer = false;
+            // Only a due simulation turn can request a decision. A physical
+            // actor in the 90–155 m band retries the pending perception alone
+            // between its 350 ms ticks. Never advance its fire or loot clock.
             if (simulationDue && now >= nextThink)
+                physicalThinkPending = true;
+            if (physicalThinkPending && owner.TryBeginSightSearch(spatialSlot))
             {
+                physicalThinkPending = false;
                 nextThink = now + .35f + UnityEngine.Random.Range(0f, .14f);
                 if (owner.MayAttackPlayer(this) && HasPlayerSightForSelection())
                 {
@@ -5873,7 +5882,7 @@ namespace Aaris.MapReview
         private bool HasSight() { return HasSightTo(target); }
 
         // The director uses this only after the nearest bot target fails
-        // LOS, with at most three alternate candidates per think tick.
+        // LOS, with at most six alternate candidates per think tick.
         internal bool HasSightToRival(Transform victim) => HasSightTo(victim);
 
         private bool HasSightTo(Transform victim)

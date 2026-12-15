@@ -3172,6 +3172,10 @@ namespace Aaris.MapReview
                     record.nextProbe = now + .15f;
                     break;
                 }
+                // Include placement, model binding and any parked replacement.
+                // Disposal also covers failed probes and rollback paths.
+                using var placementTimer = new AarisMobileStreamingFrameGate.WorkTimer(
+                    AarisMobileStreamingFrameGate.Work.RoadVehicle);
 #endif
                 spawnProbes++;
                 if (!TryResolvePlanned(record, out Vector3 pos))

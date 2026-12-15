@@ -36,7 +36,10 @@ class MasterCombatPooling(unittest.TestCase):
         self.assertIn("private const int RecordCapacity = 102;", C)
         self.assertIn("for (int i = 0; i < RecordCapacity; i++) unusedDrops.Push(new Drop());", C)
         spawn = C.split("internal void Spawn(", 1)[1].split("internal int SpawnSupply(", 1)[0]
-        self.assertIn("if (unusedDrops.Count == 0) { PoolExhaustions++; return; }", spawn)
+        self.assertIn("private Drop CreateDrop(", spawn)
+        exhausted = "if (unusedDrops.Count == 0) { PoolExhaustions++; return null; }"
+        self.assertLess(spawn.index(exhausted), spawn.index("Drop record = unusedDrops.Pop();"))
+        self.assertNotIn("drops.Remove", spawn)
         self.assertIn("Drop record = unusedDrops.Pop();", spawn)
         self.assertNotIn("new Drop(", spawn)
         self.assertNotIn("new AarisWeaponState(", spawn)
@@ -44,3 +47,7 @@ class MasterCombatPooling(unittest.TestCase):
         self.assertIn("drops.RemoveAt(i--);\n                    RecycleDrop(drop);", C)
         self.assertIn("drop.looseAmmo = drop.medkits = drop.lastPickupProbe = 0;", C)
         self.assertIn("drop.gun = null;", C)
+
+
+if __name__ == "__main__":
+    unittest.main()

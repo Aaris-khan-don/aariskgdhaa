@@ -26,6 +26,8 @@ def rival_pacing_fixture(director):
         return source[start:source.index(after, start)]
 
     parts = {
+        '/* SIGHT_TURNS */': section(pacing, 'private struct SightTurn',
+                                     'public int PacingTickCount'),
         '/* HEAP */': section(director, 'private readonly bool[] dormantRivalSlots',
                               'public void TickDormantRivals(float now)'),
         '/* SWEEP */': braced(director, 'private void TickDormantRivals(float now,'),

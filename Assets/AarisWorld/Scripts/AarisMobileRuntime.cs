@@ -146,6 +146,12 @@ namespace Aaris.MapReview
         private UnityEngine.Rendering.ShadowCastingMode originalOceanCasting;
         private bool originalOceanReceiving, changedOceanCasting, changedOceanReceiving;
         private const float ReportInterval = 15f;
+        // Share one ordered writer across match changes. An Editor Play Mode
+        // capture exercises the same snapshot and encoding path as Android.
+        private static readonly AarisDiagnosticWriter diagnosticWriter =
+            new AarisDiagnosticWriter(InitializeLogFile, AppendReport);
+        private long diagnosticSession;
+        private string reportVersion, reportDevice, reportGpu, reportApi;
 #if UNITY_ANDROID && !UNITY_EDITOR
         private AarisOfflineDrop startupDrop;
         private float startupTime;
@@ -175,11 +181,6 @@ namespace Aaris.MapReview
         private bool startupReportPending;
         private bool frameStallReportPending;
         private int frameStallObservedFrame = -1;
-        // One process-wide pump also serializes old-match writes against the
-        // next match's rotation. Its bounded queue owns strings, never scenes.
-        private static readonly AarisDiagnosticWriter diagnosticWriter =
-            new AarisDiagnosticWriter(InitializeLogFile, AppendReport);
-        private long diagnosticSession;
         // One prior-process OS report only, never queried during a hot frame.
         private AarisAndroidExitHistory.Snapshot previousExitSnapshot;
         private bool previousExitReady;
@@ -266,7 +267,10 @@ namespace Aaris.MapReview
         private int timingFrameCounter, timingSamples, gpuLimitedSamples, cpuLimitedSamples;
         private double gpuFrameTimeTotalMs, cpuMainTimeTotalMs, cpuRenderTimeTotalMs;
 #endif
-        public static string LatestReport { get; private set; } = "Starting map...";
+        private static Sample latestSnapshot;
+        // The manual copy button can request a fresh report even if storage
+        // has failed or the writer has dropped a nonessential sample.
+        public static string LatestReport => latestSnapshot?.Encode() ?? "Starting map...";
 
         internal static ProfilerRecorder StartCpuOnlyFrameRecorder()
         {
@@ -368,16 +372,15 @@ namespace Aaris.MapReview
             Application.logMessageReceived += OnLog;
             try
             {
-                string folder = Path.Combine(Application.persistentDataPath, "AarisDiagnostics");
+                string basePath = Application.persistentDataPath;
+#if UNITY_EDITOR
+                if (Application.isBatchMode) basePath = Path.GetTempPath();
+#endif
+                string folder = Path.Combine(basePath, "AarisDiagnostics");
                 logPath = Path.Combine(folder, "current.jsonl");
-#if UNITY_ANDROID && !UNITY_EDITOR
                 // Avoid synchronous flash I/O before the first rendered frame.
                 // The initial report queues behind file rotation.
                 diagnosticSession = diagnosticWriter.BeginSession(logPath);
-#else
-                string startupError = InitializeLogFile(logPath);
-                if (startupError != null) StopLogging(startupError);
-#endif
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             { Debug.LogWarning("Aaris diagnostics file unavailable: " + e.Message); logPath = null; }
@@ -1657,8 +1660,8 @@ namespace Aaris.MapReview
         {
             Application.lowMemory -= OnLowMemory;
             Application.logMessageReceived -= OnLog;
-#if UNITY_ANDROID && !UNITY_EDITOR
             diagnosticWriter.EndSession(diagnosticSession);
+#if UNITY_ANDROID && !UNITY_EDITOR
             DisposeCpuOnlyFrameRecorder(ref cpuOnlyFrameRecorder);
 #endif
             // Restore only properties still holding the values that we set.
@@ -1764,8 +1767,26 @@ namespace Aaris.MapReview
         }
 
         [Serializable]
-        private sealed class Sample
+        private sealed class Sample : AarisDiagnosticWriter.IReport
         {
+            // JsonUtility supports background serialization of plain data.
+            // All engine reads finish before publication. Only an explicit
+            // copy request can race the worker for this snapshot's encoding.
+            [NonSerialized] internal DateTime observedAt;
+            [NonSerialized] private string encoded;
+            public string Encode()
+            {
+                lock (this)
+                {
+                    if (encoded == null)
+                    {
+                        utc = observedAt.ToString("O");
+                        encoded = JsonUtility.ToJson(this);
+                    }
+                    return encoded;
+                }
+            }
+
             public string reason, utc, version, device, gpu, api, lastError;
             public int systemRamMB, targetFps, warningCount, framesOver50Ms, frameSamples;
             // Unity requires identical serialized layouts in Editor and Player.
@@ -1807,7 +1828,7 @@ namespace Aaris.MapReview
             public bool criticalAssetCleanupPending;
             // Cumulative process counters expose bounded diagnostics loss;
             // overload must never silently masquerade as complete evidence.
-            public int diagnosticWriterPendingOperations, diagnosticWriterPendingCharacters;
+            public int diagnosticWriterPendingOperations, diagnosticWriterPendingCharacters, diagnosticWriterPendingEncodes;
             public long diagnosticWriterDiscardedReports, diagnosticWriterDiscardedUrgentReports;
             public long diagnosticWriterOversizedReports, diagnosticWriterCanceledReports;
             public long diagnosticWriterCanceledRotations, diagnosticWriterWriteFailures;
@@ -1863,11 +1884,11 @@ namespace Aaris.MapReview
             // Track early-boot and pause/quit snapshots. Periodic reports
             // yield to any urgent event already emitted this frame.
             lastDiagnosticFrame = Time.frameCount;
+#endif
             AarisDiagnosticWriter.Snapshot writerState = diagnosticWriter.ReadSnapshot(diagnosticSession);
             if (diagnosticWriter.TryTakeError(out string writerError))
                 Debug.LogWarning("Aaris diagnostics write stopped: " + writerError);
             if (writerState.sessionFailed) logPath = null;
-#endif
             if (reason == "low-memory") warningCount++;
             float total = 0;
             int framesOver50Ms = 0;
@@ -1880,8 +1901,9 @@ namespace Aaris.MapReview
             }
             Array.Sort(sortedTimes, 0, frameCount);
             var s = new Sample {
-                reason = reason, utc = DateTime.UtcNow.ToString("O"), version = Application.version,
-                device = SystemInfo.deviceModel, gpu = SystemInfo.graphicsDeviceName, api = SystemInfo.graphicsDeviceType.ToString(),
+                reason = reason, observedAt = DateTime.UtcNow, version = reportVersion ??= Application.version,
+                device = reportDevice ??= SystemInfo.deviceModel, gpu = reportGpu ??= SystemInfo.graphicsDeviceName,
+                api = reportApi ??= SystemInfo.graphicsDeviceType.ToString(),
                 systemRamMB = SystemInfo.systemMemorySize, targetFps = Application.targetFrameRate,
                 seconds = Time.unscaledTime, averageFps = total > 0 ? frameCount / total : 0,
                 p75FrameMs = frameCount > 0 ? sortedTimes[Mathf.CeilToInt(frameCount * .75f) - 1] * 1000 : 0,
@@ -1918,15 +1940,16 @@ namespace Aaris.MapReview
                 lootCandidateParseMs = AarisLootDocument.AndroidParseMs,
                 weaponDefinitionParseMs = AarisWeaponCatalog.AndroidDefinitionParseMs
             };
-#if UNITY_ANDROID && !UNITY_EDITOR
             s.diagnosticWriterPendingOperations = writerState.pendingOperations;
             s.diagnosticWriterPendingCharacters = writerState.pendingReportCharacters;
+            s.diagnosticWriterPendingEncodes = writerState.pendingEncodes;
             s.diagnosticWriterDiscardedReports = writerState.discardedReports;
             s.diagnosticWriterDiscardedUrgentReports = writerState.discardedUrgentReports;
             s.diagnosticWriterOversizedReports = writerState.oversizedReports;
             s.diagnosticWriterCanceledReports = writerState.canceledReports;
             s.diagnosticWriterCanceledRotations = writerState.canceledRotations;
             s.diagnosticWriterWriteFailures = writerState.writeFailures;
+#if UNITY_ANDROID && !UNITY_EDITOR
             s.androidMemoryPressureFailureCount = AarisAndroidMemoryPressure.FailureCount;
             s.androidMemoryPressureLastFailureCode = AarisAndroidMemoryPressure.LastFailureCode;
             // Android Debug.getPss() synchronously walks process memory and
@@ -2029,18 +2052,11 @@ namespace Aaris.MapReview
                 s.urpSupportsHdr = pipeline.supportsHDR;
             }
 #endif
-            LatestReport = JsonUtility.ToJson(s);
+            // Do not mutate s after this handoff. The bounded writer owns all
+            // periodic encoding, including the UTC string and large JSON text.
+            latestSnapshot = s;
             if (logPath == null) return;
-#if UNITY_ANDROID && !UNITY_EDITOR
-            // Enqueue is constant-space even if flash I/O never completes.
-            // The shared pump preserves retained urgent-event order and emits
-            // explicit overflow/cancellation counts rather than chaining tasks.
-            diagnosticWriter.Enqueue(diagnosticSession, reason, LatestReport);
-            return;
-#else
-            string error = AppendReport(logPath, LatestReport);
-            if (error != null) StopLogging(error);
-#endif
+            diagnosticWriter.EnqueueSnapshot(diagnosticSession, reason, s);
         }
 
         // Called on a background worker in Android, before any report append.
@@ -2067,7 +2083,11 @@ namespace Aaris.MapReview
             try
             {
                 if (new FileInfo(path).Length > 256 * 1024) File.WriteAllText(path, "");
-                File.AppendAllText(path, report + "\n");
+                using (var stream = new StreamWriter(path, true))
+                {
+                    stream.Write(report);
+                    stream.Write('\n');
+                }
                 return null;
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
@@ -2076,10 +2096,5 @@ namespace Aaris.MapReview
             }
         }
 
-        private void StopLogging(string error)
-        {
-            Debug.LogWarning("Aaris diagnostics write stopped: " + error);
-            logPath = null;
-        }
     }
 }

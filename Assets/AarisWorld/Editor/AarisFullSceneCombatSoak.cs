@@ -42,8 +42,8 @@ namespace Aaris.MapReview.Editor
         private static FieldInfo spawnMaximumField, spawnCurrentField;
         private static float spawnOriginalMaximum, spawnOriginalCurrent;
         private static bool spawnReserveApplied;
-        // Keep the usual CI smoke fast. Set AARIS_FULLSCENE_SOAK_SECONDS=25
-        // to sample sustained real-scene combat without editing scene assets.
+        // Keep the usual CI smoke fast. Use AARIS_FULLSCENE_SOAK_SECONDS=180
+        // to cross the first supply event and several diagnostics intervals.
         // Read once per Editor domain load, not per PlayMode frame.
         private static readonly float LoadedSecondsMinimum = ReadLoadedSecondsMinimum();
         private static readonly string RequestedHudMode =
@@ -96,7 +96,7 @@ namespace Aaris.MapReview.Editor
             if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture,
                     out float seconds) || float.IsNaN(seconds) || float.IsInfinity(seconds))
                 return 1.30f;
-            return Mathf.Clamp(seconds, 1.30f, 60f);
+            return Mathf.Clamp(seconds, 1.30f, 300f);
         }
         private static AarisOfflineBRDirector director;
         private static AarisOfflineDrop drop;
@@ -163,7 +163,11 @@ namespace Aaris.MapReview.Editor
             AarisCombatSoakCaptureQA.VerifyBufferContracts();
             Note("PASS bounded capture/history retention and warmed storage allocation checks");
             runActive = false; startRequested = true; finishRequested = false;
-            runDeadline = EditorApplication.timeSinceStartup + 360f;
+            // Retain the original timeout for normal CI. Long runs still
+            // require 48 completed samples per requested second and use the
+            // fixed-capacity recorder, including its overflow failure.
+            runDeadline = EditorApplication.timeSinceStartup + 360f +
+                2f * Mathf.Max(0f, LoadedSecondsMinimum - 60f);
             SessionState.SetBool(Session, runActive);
             SessionState.SetBool(SessionStart, startRequested);
             SessionState.SetBool(SessionFinish, finishRequested);

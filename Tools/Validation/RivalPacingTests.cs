@@ -59,6 +59,7 @@ internal sealed class RivalPacingTests
     readonly Vector3[] rivalSpatialPositions = new Vector3[RivalCount];
     readonly bool[] rivalSpatialRegistered = new bool[RivalCount];
     /* HEAP */
+    /* SIGHT_TURNS */
     void TickDormantRivals(float now, Vector3 playerPosition) { /* SWEEP */ }
 
     RivalPacingTests(bool wave)
@@ -148,6 +149,39 @@ internal sealed class RivalPacingTests
         Check(!TryGetStrategicWaypoint(1, 45, out _), "extended order");
     }
 
+    void TestSightTurns(int fps, int limit)
+    {
+        ResetSightTurns();
+        Time.smoothDeltaTime = 1f / fps;
+        var served = new int[RivalCount];
+        // The first actor keeps asking. Reverse the order every frame to
+        // expose policies that just service the first few Unity callbacks.
+        int frames = (RivalCount + limit - 1) / limit;
+        for (int f = 0; f < frames * 4; f++)
+        {
+            Time.frameCount++;
+            int admitted = 0;
+            for (int i = 0; i < RivalCount; i++)
+            {
+                int slot = f % 2 == 0 ? i : RivalCount - 1 - i;
+                if (!TryBeginSightSearch(slot)) continue;
+                admitted++;
+                served[slot]++;
+                Check(!TryBeginSightSearch(slot), "same-frame double sight search");
+            }
+            Check(admitted == limit && sightWaiters.Count == RivalCount - limit,
+                "lost, duplicate, or excess sight turn");
+            if (f == frames - 1)
+                foreach (int n in served) Check(n > 0, "initial sight starvation");
+        }
+        foreach (int n in served) Check(n >= 4, "repeat sight starvation");
+        Time.frameCount += 3;
+        Check(TryBeginSightSearch(99) && sightWaiters.Count == 0, "abandoned queue held frame");
+        ResetSightTurns();
+        Check(TryBeginSightSearch(99), "previous match held slot");
+        Console.WriteLine("RIVAL_SIGHT hz=" + fps + " limit=" + limit + " actors=100");
+    }
+
     internal static void Run()
     {
         foreach (bool constrained in new[] { false, true })
@@ -156,6 +190,9 @@ internal sealed class RivalPacingTests
             Replay(60, 7); Replay(30, 12); Replay(15, 22); Replay(10, 31);
         }
         var r = new RivalPacingTests(true);
+        r.TestSightTurns(60, 4);
+        r.TestSightTurns(30, 6);
+        r.TestSightTurns(10, 8);
         turnMs = .6f;
         r.Step(.01f, 30);
         Check(turns == 2, "expensive turn burst");

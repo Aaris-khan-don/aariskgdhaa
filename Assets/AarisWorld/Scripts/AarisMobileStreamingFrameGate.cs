@@ -192,6 +192,22 @@ namespace Aaris.MapReview
                 System.Math.Max(typicalCostMs[index] * 1.20f, tailCostMs[index]));
         }
 
+        // Scope one admitted synchronous operation, including early exits
+        // after a failed placement. Never hold this timer over a yield.
+        internal readonly struct WorkTimer : System.IDisposable
+        {
+            private readonly Work work;
+            private readonly long started;
+
+            internal WorkTimer(Work work)
+            {
+                this.work = work;
+                started = Timestamp();
+            }
+
+            public void Dispose() => RecordMeasuredWork(work, started);
+        }
+
         internal static void RecordMeasuredWork(Work work, long startedAt)
         {
             BeginBudgetFrame();

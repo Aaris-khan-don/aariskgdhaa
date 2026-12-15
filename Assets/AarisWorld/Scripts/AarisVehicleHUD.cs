@@ -214,9 +214,14 @@ namespace Aaris.MapReview
                 var symbol = (RectTransform)accelerator.Find("Symbol");
                 symbol.anchoredPosition = new Vector2(0f, 7f);
                 symbol.sizeDelta = Vector2.one * 47f;
-                speedCaption = AarisMobileHudStyle.Number(accelerator, "Speed",
+                // Only the changing readout needs to rebuild at 8 Hz. Leave
+                // the accelerator and its touch target on the controls canvas.
+                var readout = AarisMobileHudStyle.Place(accelerator, "Drive readout",
+                    Vector2.one * .5f, Vector2.zero, Vector2.zero);
+                readout.gameObject.AddComponent<Canvas>();
+                speedCaption = AarisMobileHudStyle.Number(readout, "Speed",
                     new Vector2(-10f, -21f), new Vector2(38f, 17f), 13);
-                directionCaption = AarisMobileHudStyle.Number(accelerator, "Direction",
+                directionCaption = AarisMobileHudStyle.Number(readout, "Direction",
                     new Vector2(17f, -21f), new Vector2(16f, 17f), 11);
             }
             arrowPanel.SetActive(false);

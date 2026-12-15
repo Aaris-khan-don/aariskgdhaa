@@ -23,7 +23,8 @@ assert "unityReservedBytes = Profiler.GetTotalReservedMemoryLong()" in record
 # these guards verify that the Android runtime actually wires that helper in.
 assert "new AarisDiagnosticWriter(InitializeLogFile, AppendReport)" in runtime
 assert "diagnosticWriter.BeginSession(logPath)" in runtime
-assert "diagnosticWriter.Enqueue(diagnosticSession, reason, LatestReport)" in record
+assert "diagnosticWriter.EnqueueSnapshot(diagnosticSession, reason, s)" in record
+assert "JsonUtility.ToJson(" not in record and ".Encode()" not in record
 assert "diagnosticWriter.EndSession(diagnosticSession)" in runtime
 assert "ThreadPool.QueueUserWorkItem(worker)" in writer
 assert "new Work[Capacity]" in writer

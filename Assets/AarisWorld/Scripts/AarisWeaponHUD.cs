@@ -106,6 +106,8 @@ namespace Aaris.MapReview
             reloadProgress = AarisMobileHudStyle.Graphic(reloadBacking.transform, "Reload progress",
                 Vector2.one * .5f, Vector2.zero, Vector2.one * 64f, AarisHudGlyphs.Optic,
                 AarisMobileHudStyle.Cool);
+            // The changing non-interactive ring should not rebatch every button.
+            reloadProgress.gameObject.AddComponent<Canvas>();
             reloadProgress.type = Image.Type.Filled;
             reloadProgress.fillMethod = Image.FillMethod.Radial360;
             reloadProgress.fillOrigin = (int)Image.Origin360.Top;

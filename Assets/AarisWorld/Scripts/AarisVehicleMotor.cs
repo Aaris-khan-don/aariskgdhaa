@@ -1292,15 +1292,20 @@ namespace Aaris.MapReview
             // renderer so an invisible badge/trim piece never throttles a car
             // whose body is actually on screen. This is spawn-only work.
             float largestBodyBounds = 0f;
-            foreach (var candidate in bodyModel.GetComponentsInChildren<Renderer>())
+            try
             {
-                if (candidate == null || !candidate.enabled ||
-                    candidate.forceRenderingOff) continue;
-                float sizeSquared = candidate.bounds.size.sqrMagnitude;
-                if (sizeSquared <= largestBodyBounds) continue;
-                largestBodyBounds = sizeSquared;
-                representativeBodyRenderer = candidate;
+                bodyModel.GetComponentsInChildren<Renderer>(false, wheelPrefabRenderers);
+                foreach (var candidate in wheelPrefabRenderers)
+                {
+                    if (candidate == null || !candidate.enabled ||
+                        candidate.forceRenderingOff) continue;
+                    float sizeSquared = candidate.bounds.size.sqrMagnitude;
+                    if (sizeSquared <= largestBodyBounds) continue;
+                    largestBodyBounds = sizeSquared;
+                    representativeBodyRenderer = candidate;
+                }
             }
+            finally { wheelPrefabRenderers.Clear(); }
             // Spread the cosmetic-only work across four frames for the
             // maximum ten nearby cars instead of updating all in lockstep.
             offscreenVisualFramePhase = GetInstanceID() & 3;

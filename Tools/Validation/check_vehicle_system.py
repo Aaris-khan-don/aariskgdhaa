@@ -195,7 +195,13 @@ def test():
     late = motor.split("private void LateUpdate()", 1)[1].split(
         "private void OnEnable()", 1)[0]
     assert "representativeBodyRenderer" in motor
-    assert "bodyModel.GetComponentsInChildren<Renderer>()" in motor
+    dynamics = motor.split("public void ConfigureBodyDynamics(", 1)[1].split(
+        "private void SampleBodyDynamics(", 1)[0]
+    assert "bodyModel.GetComponentsInChildren<Renderer>()" not in dynamics
+    assert "bodyModel.GetComponentsInChildren<Renderer>(false, wheelPrefabRenderers);" in dynamics
+    assert "finally { wheelPrefabRenderers.Clear(); }" in dynamics
+    assert "sizeSquared <= largestBodyBounds" in dynamics
+    assert "representativeBodyRenderer = candidate;" in dynamics
     assert "offscreenVisualFramePhase = GetInstanceID() & 3;" in motor
     assert "if (!parkedSleeping && driver == null && !bodyNeedsToSettle &&" in late
     assert "!representativeBodyRenderer.isVisible" in late
