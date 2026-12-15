@@ -72,6 +72,7 @@ sealed class RuntimeFixture
 static class Mathf
 {
     public const float Deg2Rad = (float)Math.PI / 180f;
+    public static int Min(int x, int y) => Math.Min(x, y);
     public static float Min(float x, float y) => Math.Min(x, y);
     public static float Max(float x, float y) => Math.Max(x, y);
     public static float Clamp(float value, float low, float high) => Min(high, Max(low, value));
@@ -84,7 +85,12 @@ sealed class Terrain
 {
     public float treeDistance, treeBillboardDistance, detailObjectDistance, basemapDistance, heightmapPixelError;
 }
-sealed class UniversalRenderPipelineAsset { public float renderScale = 1f, shadowDistance = 70f; }
+sealed class UniversalRenderPipelineAsset
+{
+    public float renderScale = 1f, shadowDistance = 70f;
+    public int msaaSampleCount = 1;
+}
+static class Screen { public static int width = 1280, height = 720; }
 static class QualitySettings { public static float lodBias = 1f; }
 static class Time { public static float timeScale = 1f, unscaledTime; public static int frameCount; }
 sealed class Camera { public bool isActiveAndEnabled = true, orthographic; public float fieldOfView = 60f, aspect = 1.8f; }
@@ -121,7 +127,9 @@ static class MobileDiagnosticsTests
         private AarisThirdPersonPlayer scopedViewPlayer;
         private AarisMobileWorldBudget worldBudget, temporaryWorldBudget;
         private Pressure worldPressure;
-        private bool monitorFromFlight, highView, appliedHighView, appliedBusyView;
+        private bool monitorFromFlight, highView, appliedHighView, appliedBusyView, appliedCriticalView;
+        private float criticalScale;
+        private int timingSamples, cpuLimitedSamples, gpuLimitedSamples;
         private bool lowMemoryPending, criticalAssetCleanupPending;
         private bool vegetationRecoveryPending;
         private bool scopedVegetationRangeAvailable;
@@ -157,13 +165,13 @@ static class MobileDiagnosticsTests
             AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress = false;
             AarisMobileStreamingFrameGate.ContinuationAvailable = true;
         }
-        private void Tick(int frame, bool available = true)
+        private void Tick(int frame, bool available = true, float dt = 1f / 30f)
         {
             Time.frameCount = frame;
             Time.unscaledTime = frame / 30f;
             AarisMobileStreamingFrameGate.Available = available;
             AarisMobileStreamingFrameGate.Claimed = false;
-            ObserveWorldFrame(1f / 30f);
+            ObserveWorldFrame(dt);
             LateUpdate();
         }
         private void BusyView()
@@ -174,8 +182,84 @@ static class MobileDiagnosticsTests
             terrains[0].detailObjectDistance = appliedDetailDistances[0] = AarisMobileWorldBudget.BusyDetails;
             terrains[0].treeBillboardDistance = appliedBillboardDistances[0] = 55f;
         }
+        private static void TestPersistentOverload()
+        {
+            foreach (int height in new[] { 720, 900, 1080 })
+            foreach (bool cpuBound in new[] { false, true })
+            {
+                Screen.height = height;
+                var f = new WorldFrameFixture();
+                f.timingSamples = 5;
+                f.cpuLimitedSamples = cpuBound ? 4 : 1;
+                f.gpuLimitedSamples = cpuBound ? 1 : 4;
+                for (int i = 1; i <= 135; i++)
+                {
+                    f.Tick(i, false, i % 3 == 0 ? .100f : .050f);
+                    if (i == 45) Require(f.androidPipeline.renderScale == 1f, "Resize before four windows");
+                    if (i == 90) Require(f.androidPipeline.renderScale == .65f &&
+                        f.terrains[0].treeBillboardDistance == 55f, "Missing intermediate relief");
+                }
+                float expected = cpuBound || height == 720 ? .65f : height == 900 ? .60f : .55f;
+                Terrain tile = f.terrains[0];
+                Require(f.worldPressure.Critical && Mathf.Approximately(f.androidPipeline.renderScale, expected),
+                    "15 FPS critical scale mismatch at height " + height + " cpuBound=" + cpuBound);
+                Require(tile.treeDistance == 240f && tile.treeBillboardDistance == 40f &&
+                    tile.detailObjectDistance == 20f, "Critical detail trim changed cover or missed geometry");
+                // A new report clears the timing counts. Do not reallocate a
+                // target on that boundary, or restore on an interaction frame.
+                f.timingSamples = f.cpuLimitedSamples = f.gpuLimitedSamples = 0;
+                for (int i = 136; i <= 285; i++) f.Tick(i, false);
+                Require(Mathf.Approximately(f.androidPipeline.renderScale, expected) &&
+                    tile.treeBillboardDistance == 40f && tile.detailObjectDistance == 20f,
+                    "Deferred recovery escaped the native-work reservation");
+                f.Tick(286);
+                Require(f.androidPipeline.renderScale == .65f && tile.treeBillboardDistance == 55f &&
+                    tile.detailObjectDistance == 28f, "Skipped the intermediate recovery tier");
+                for (int i = 287; i <= 380; i++) f.Tick(i);
+                Require(f.androidPipeline.renderScale == 1f && f.androidPipeline.shadowDistance == 0f,
+                    "Heavy passes returned with the target resize");
+                for (int i = 381; i <= 480; i++) f.Tick(i);
+                Require(f.androidPipeline.shadowDistance == 48f && tile.treeDistance == 360f &&
+                    tile.treeBillboardDistance == 85f, "Did not restore stable wide view");
+            }
+            Screen.height = 720;
+
+            var zoom = new WorldFrameFixture();
+            zoom.scopedVegetationRangeAvailable = true;
+            for (int i = 1; i <= 90; i++) zoom.Tick(i, false, .1f);
+            zoom.scopedViewPlayer = new AarisThirdPersonPlayer {
+                AimCamera = new Camera { fieldOfView = 16f },
+                AimLookScale = Mathf.Tan(8f * Mathf.Deg2Rad) / Mathf.Tan(30f * Mathf.Deg2Rad)
+            };
+            zoom.Tick(100);
+            Require(zoom.scopedVegetationTier == 2 && zoom.terrains[0].treeBillboardDistance == 85f &&
+                zoom.terrains[0].treeDistance > 360f, "Critical view clipped accepted zoom range");
+            zoom.scopedViewPlayer.AimLookScale = 1f;
+            zoom.scopedViewPlayer.AimCamera.fieldOfView = 60f;
+            zoom.Tick(101, false);
+            Require(zoom.terrains[0].treeBillboardDistance == 40f && zoom.terrains[0].treeDistance == 240f,
+                "Zoom exit retained full detail on a busy frame");
+
+            var pipeline = new UniversalRenderPipelineAsset { msaaSampleCount = 4 };
+            var budget = new AarisMobileWorldBudget(pipeline, null);
+            budget.SetPressure(true);
+            Require(pipeline.msaaSampleCount == 4, "A regular hitch changed MSAA");
+            budget.SetResolutionPressure(true, false);
+            Require(pipeline.msaaSampleCount == 1, "Unlisted GPU kept 4x MSAA under severe load");
+            budget.SetResolutionPressureWithRecovery(false, false, false);
+            Require(pipeline.msaaSampleCount == 1 && budget.NeedsRecovery(true, false, false),
+                "MSAA growth bypassed admission");
+            budget.Restore();
+            Require(pipeline.msaaSampleCount == 4 && pipeline.renderScale == 1f, "MSAA not restored");
+            budget.SetResolutionPressure(true, false);
+            pipeline.msaaSampleCount = 2;
+            budget.Restore();
+            Require(pipeline.msaaSampleCount == 2, "Overwrote another MSAA owner");
+        }
+
         internal static void Test()
         {
+            TestPersistentOverload();
             var f = new WorldFrameFixture(temporary: true);
             f.temporaryWorldBudget.SetPressure(true);
             f.temporaryWorldBudget.SetResolutionPressure(false, true);
@@ -627,6 +711,45 @@ static class MobileDiagnosticsTests
 
     private static void TestWorldPressure()
     {
+        foreach (int hz in new[] { 25, 30, 45, 60 })
+        {
+            float step = 1f / hz;
+            var jitter = new Pressure();
+            for (int i = 0; i < 180; i++)
+                jitter.Observe(i % 4 == 3 ? .096f : .060f, step);
+            Require(jitter.Heavy && jitter.Severe && jitter.Critical, "Missed 14.5 FPS at " + hz);
+            jitter.ResetWindow();
+            for (int i = 0; i < hz * 12; i++) jitter.Observe(step, step, hot: true);
+            Require(jitter.Critical, "Thermal warning permitted premature recovery");
+            for (int i = 0; i < hz * 12; i++) jitter.Observe(step, step);
+            Require(!jitter.Heavy && !jitter.Severe && !jitter.Critical, "Recovery at " + hz);
+
+            jitter = new Pressure();
+            for (int i = 0; i < 900; i++) jitter.Observe(i % 7 == 0 ? .80f : .050f, step);
+            Require(!jitter.Severe && !jitter.Critical, "Outliers alone drove a resize at " + hz);
+        }
+        var mixed = new Pressure();
+        for (int second = 0; second < 4; second++)
+        {
+            if (second == 2)
+                for (int i = 0; i < 20; i++) mixed.Observe(.05f);
+            else
+                for (int i = 0; i < 10; i++) mixed.Observe(.1f);
+            Require(mixed.Severe == (second == 3), "Mixed window count at " + second);
+        }
+        var cycling = new Pressure();
+        int changes = 0;
+        for (float elapsed = 0f; elapsed < 180f;)
+        {
+            bool before = cycling.Critical;
+            float dt = before ? 1f / 30f : 1f / 15f;
+            cycling.Observe(dt);
+            elapsed += dt;
+            if (cycling.Critical != before) changes++;
+        }
+        Require(changes > 1 && changes <= 10, "Critical resize oscillation " + changes);
+        for (int i = 0; i < 3300; i++) cycling.Observe(1f / 30f);
+        Require(!cycling.Critical && !cycling.Severe && !cycling.Heavy, "Critical cooldown stuck");
         var p = new Pressure();
         for (int i = 0; i < 300; i++) p.Observe(i % 60 == 0 ? .75f : 1f / 30f);
         Require(!p.Heavy, "Isolated loading stalls should not remove shadows");
