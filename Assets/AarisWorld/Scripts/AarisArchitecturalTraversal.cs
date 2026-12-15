@@ -303,6 +303,22 @@ namespace Aaris.MapReview
 
         internal bool IsStair(int route) => IsPrepared && stairs[route];
 
+        // Public supply drops land on open ground. Preserve the authored way
+        // out of a house while suppressing optional visits on the way there.
+        // Door routes are baked outside-to-inside; stairs exit at their lower
+        // endpoint. This selects intent only, never movement clearance.
+        internal int GroundExitDirection(int route)
+        {
+            if (!IsPrepared || route < 0 || route >= worldPoints.Length) return 0;
+            if (stairs[route])
+            {
+                Vector3[] points = worldPoints[route];
+                float rise = points[points.Length - 1].y - points[0].y;
+                return rise > .9f ? -1 : rise < -.9f ? 1 : 0;
+            }
+            return routes[route].kind == "front_entry" || routes[route].kind == "back_entry" ? -1 : 0;
+        }
+
         // Search only endpoints. Picking a geometrically close middle point
         // would route a ground-floor bot directly through an upper slab.
         internal bool FindEndpoint(Vector3 feet, bool preferUpperFloor, ref float bestScore,

@@ -39,6 +39,7 @@ namespace Aaris.MapReview.Editor
             public bool yawRateBounded, yawWrapShortestArc, zeroTimeYawUnchanged, physicalWallRecovered, physicalCornerRecovered;
             public float cornerRecoverySeconds, wallRecoverySeconds;
             public bool virtualWallRecovered, scavengeFallback, scavengeRoutePriority;
+            public bool supplyRoutePriority, supplyExitRecovery;
         }
 
         private delegate float YawStep(float current, float target, ref float velocity, float dt);
@@ -157,6 +158,7 @@ namespace Aaris.MapReview.Editor
                 VerifyBlockedTravel();
                 VerifyVirtualPatrol();
                 VerifyScavenging();
+                VerifySupplyRoutePriority();
             }
             Physics.SyncTransforms();
             var roster = Get<Array>(director, "rivals");
@@ -460,6 +462,108 @@ namespace Aaris.MapReview.Editor
             }
         }
 
+        private static void VerifySupplyRoutePriority()
+        {
+            var fixture = new GameObject("QA supply route handover");
+            fixture.transform.SetParent(root.transform, false);
+            var random = UnityEngine.Random.state;
+            var kinds = Get<byte[]>(director, "strategicKinds");
+            var until = Get<float[]>(director, "strategicUntil");
+            var orders = Get<Vector3[]>(director, "strategicWaypoints");
+            const int slot = 99;
+            var saved = (kinds[slot], until[slot], orders[slot]);
+            var originalDrop = Get<AarisTacticalAirdrop>(director, "tacticalAirdrop");
+            try
+            {
+                Vector3 feet = new Vector3(640f, .08f, 110f);
+                Vector3 goal = feet + Vector3.back * 30f;
+                float now = Time.time;
+                var drop = fixture.AddComponent<AarisTacticalAirdrop>();
+                drop.enabled = false;
+                Set(drop, "<Phase>k__BackingField", AarisTacticalAirdrop.AirdropPhase.Descending);
+                Set(drop, "<LandingPosition>k__BackingField", goal);
+                Set(director, "tacticalAirdrop", drop);
+                var house = new GameObject("Supply route control").AddComponent<AarisArchitecturalTraversal>();
+                house.transform.SetParent(fixture.transform, false);
+                house.SetRoutes(new[] {
+                    new AarisArchitecturalTraversal.Route { kind = "front_entry", clearWidth = 1f,
+                        points = new[] { feet + Vector3.left * 6f, feet + Vector3.left * 8f } },
+                    new AarisArchitecturalTraversal.Route { kind = "back_entry", clearWidth = 1f,
+                        points = new[] { feet, feet + Vector3.right * 4f } }
+                });
+                Check((bool)Call(house, "PrepareCachedGeometry", house.transform.localToWorldMatrix), "SUPPLY_ROUTE_NOT_PREPARED");
+                Component Actor(Vector3 at, byte kind, int route, int point, int direction)
+                {
+                    Component bot = PatrolActor(fixture.transform, at);
+                    kinds[slot] = kind; until[slot] = now + 30f; orders[slot] = goal;
+                    Set(bot, "architecturalRoute", house); Set(bot, "architecturalRouteIndex", route);
+                    Set(bot, "architecturalRoutePoint", point); Set(bot, "architecturalRouteDirection", direction);
+                    Set(bot, "architecturalRouteUntil", now + 30f); Set(bot, "nextArchitecturalRouteAt", now + 30f);
+                    Set(bot, "nextThink", now + 30f); Set(bot, "nextLootAt", now + 30f);
+                    return bot;
+                }
+                void Tick(Component bot, float at) => Call(bot, "TickVirtualCombat", at, .35f, player.transform.position);
+
+                Component supply = Actor(feet, 3, 0, 0, 1);
+                Check(director.TryGetStrategicWaypoint(slot, now, out Vector3 waypoint) && waypoint == goal,
+                    "SUPPLY_CONTROL_ORDER_INACTIVE");
+                Tick(supply, now + .01f);
+                Vector3 travel = supply.transform.position - feet;
+                Check(travel.z < -.3f && Mathf.Abs(travel.x) < .04f &&
+                    Get<AarisArchitecturalTraversal>(supply, "architecturalRoute") == null,
+                    "EXPLORATION_OVERRODE_SUPPLY_MOVEMENT");
+
+                Component explorer = Actor(feet, 2, 0, 0, 1);
+                Tick(explorer, now + .01f);
+                Check(explorer.transform.position.x < feet.x - .3f &&
+                    Get<AarisArchitecturalTraversal>(explorer, "architecturalRoute") == house,
+                    "SUPPLY_POLICY_REMOVED_NORMAL_EXPLORATION");
+
+                // Admit an actual entry segment before the public order
+                // arrives. A handover must return along the cleared segment.
+                Component middle = Actor(feet, 2, 1, 0, 1);
+                Tick(middle, now + .01f);
+                Vector3 handover = middle.transform.position;
+                Check(handover.x > feet.x + .5f && handover.x < feet.x + 3f &&
+                    Get<int>(middle, "architecturalRoutePoint") == 1, "ENTRY_HANDOVER_DID_NOT_REACH_MIDDLE");
+                kinds[slot] = 3;
+                Tick(middle, now + .36f);
+                Check(middle.transform.position.x < handover.x - .3f &&
+                    Vector3.Distance(middle.transform.position, feet) < .2f &&
+                    Get<int>(middle, "architecturalRouteDirection") == -1,
+                    "SUPPLY_HANDOVER_DID_NOT_RETRACE_ENTRY");
+
+                Component exiting = Actor(feet + Vector3.right * 2f, 3, 1, 0, -1);
+                Tick(exiting, now + .01f);
+                Check(exiting.transform.position.x < feet.x + 1.5f &&
+                    Get<AarisArchitecturalTraversal>(exiting, "architecturalRoute") == house &&
+                    Get<int>(exiting, "architecturalRouteDirection") == -1 &&
+                    Get<float>(exiting, "architecturalRouteUntil") == now + 30f,
+                    "SUPPLY_ORDER_DISCARDED_OR_EXTENDED_EXIT");
+
+                Component expired = Actor(feet, 3, 0, 0, 1);
+                until[slot] = now - 1f;
+                Tick(expired, now + .01f);
+                Check(expired.transform.position.x < feet.x - .3f &&
+                    Get<AarisArchitecturalTraversal>(expired, "architecturalRoute") == house,
+                    "EXPIRED_SUPPLY_SUPPRESSED_EXPLORATION");
+                Component exhausted = Actor(feet, 3, 0, 0, 1);
+                Set(drop, "<Phase>k__BackingField", AarisTacticalAirdrop.AirdropPhase.Exhausted);
+                Tick(exhausted, now + .01f);
+                Check(exhausted.transform.position.x < feet.x - .3f &&
+                    Get<AarisArchitecturalTraversal>(exhausted, "architecturalRoute") == house,
+                    "EXHAUSTED_SUPPLY_SUPPRESSED_EXPLORATION");
+                report.supplyRoutePriority = report.supplyExitRecovery = true;
+            }
+            finally
+            {
+                kinds[slot] = saved.Item1; until[slot] = saved.Item2; orders[slot] = saved.Item3;
+                Set(director, "tacticalAirdrop", originalDrop);
+                fixture.SetActive(false); Object.Destroy(fixture);
+                UnityEngine.Random.state = random;
+            }
+        }
+
         private static void VerifyScavenging()
         {
             var fixture = new GameObject("QA local scavenging");
@@ -541,7 +645,7 @@ namespace Aaris.MapReview.Editor
                 Set(bot, "architecturalRouteIndex", 0); Set(bot, "architecturalRoutePoint", 0);
                 Set(bot, "architecturalRouteDirection", 1); Set(bot, "architecturalRouteUntil", now + 30f);
                 Set(bot, "nextArchitecturalRouteAt", now + 30f); Set(bot, "nextThink", now + 30f);
-                object[] route = { now, feet, false, Vector3.zero, 0f, 0f };
+                object[] route = { now, feet, false, Vector3.zero, 0f, 0f, false };
                 Check((bool)Call(bot, "PlanArchitecturalTravel", route) && ((Vector3)route[3]).x < -1f,
                     "PICKUP_ROUTE_DID_NOT_CONFLICT");
                 Physics.SyncTransforms();

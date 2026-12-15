@@ -3342,7 +3342,7 @@ namespace Aaris.MapReview
         }
 
         private bool PlanArchitecturalTravel(float now, Vector3 feet, bool urgent,
-            ref Vector3 desired, ref float speed, out float distanceToPoint)
+            ref Vector3 desired, ref float speed, out float distanceToPoint, bool supplyTravel)
         {
             distanceToPoint = float.PositiveInfinity;
             if (urgent || architecturalRoute != null &&
@@ -3352,8 +3352,10 @@ namespace Aaris.MapReview
                 nextArchitecturalRouteAt = Mathf.Max(nextArchitecturalRouteAt, now + 2f);
             }
             if (urgent) { pendingWindowVault = null; return false; }
+            if (supplyTravel) PreserveSupplyExit(now);
             if (pendingWindowVault != null &&
-                (now > pendingWindowVaultUntil || !pendingWindowVault.isActiveAndEnabled)) pendingWindowVault = null;
+                (now > pendingWindowVaultUntil || !pendingWindowVault.isActiveAndEnabled ||
+                 supplyTravel && !pendingWindowVaultInside)) pendingWindowVault = null;
             if (architecturalRoute == null && pendingWindowVault == null && now >= nextArchitecturalRouteAt)
             {
                 // Deterministic staggering; search only every few seconds, not
@@ -3361,7 +3363,7 @@ namespace Aaris.MapReview
                 // explores upper floors; any rival can follow a nearby target
                 // upstairs, and every rival can use open entry/exit routes.
                 nextArchitecturalRouteAt = now + 4f + (Mathf.Abs(spatialSlot) % 7) * .23f;
-                bool seekUpper = (Mathf.Abs(spatialSlot) + (int)(now / 18f)) % 3 == 0;
+                bool seekUpper = !supplyTravel && (Mathf.Abs(spatialSlot) + (int)(now / 18f)) % 3 == 0;
                 if (target != null && canSee)
                 {
                     Vector3 targetDelta = target.position - feet;
@@ -3374,17 +3376,26 @@ namespace Aaris.MapReview
                 if (tryWindow && owner.TryRivalArchitecturalVault(feet, desired, spatialSlot, now,
                     out pendingWindowVault, out pendingWindowVaultLink, out pendingWindowVaultInside))
                 {
-                    pendingWindowVaultUntil = now + 4f;
-                    architecturalProgressAt = now;
-                    architecturalClosestPointSquared = float.PositiveInfinity;
+                    if (supplyTravel && !pendingWindowVaultInside) pendingWindowVault = null;
+                    else
+                    {
+                        pendingWindowVaultUntil = now + 4f;
+                        architecturalProgressAt = now;
+                        architecturalClosestPointSquared = float.PositiveInfinity;
+                    }
                 }
                 else if (owner.TryRivalArchitecturalRoute(feet, seekUpper,
                     out architecturalRoute, out architecturalRouteIndex,
                     out architecturalRoutePoint, out architecturalRouteDirection))
                 {
-                    architecturalRouteUntil = now + 30f;
-                    architecturalProgressAt = now;
-                    architecturalClosestPointSquared = float.PositiveInfinity;
+                    if (supplyTravel && architecturalRoute.GroundExitDirection(architecturalRouteIndex) != architecturalRouteDirection)
+                        architecturalRoute = null;
+                    else
+                    {
+                        architecturalRouteUntil = now + 30f;
+                        architecturalProgressAt = now;
+                        architecturalClosestPointSquared = float.PositiveInfinity;
+                    }
                 }
             }
             if (pendingWindowVault != null)
@@ -3449,6 +3460,30 @@ namespace Aaris.MapReview
             }
             architecturalRoute = null;
             return false;
+        }
+
+        private void PreserveSupplyExit(float now)
+        {
+            if (architecturalRoute == null) return;
+            int count = architecturalRoute.PointCount(architecturalRouteIndex);
+            int exit = architecturalRoute.GroundExitDirection(architecturalRouteIndex);
+            if (exit != 0 && architecturalRouteDirection == exit) return;
+            int previous = architecturalRoutePoint - architecturalRouteDirection;
+            if (exit != 0 && (architecturalRouteDirection == 1 || architecturalRouteDirection == -1) &&
+                previous >= 0 && previous < count)
+            {
+                // An order can arrive halfway up a stair or through a doorway.
+                // Retrace the admitted segment before taking the exit route;
+                // discarding it here could strand an actor between floors.
+                architecturalRouteDirection = exit;
+                architecturalRoutePoint = previous;
+                architecturalRouteUntil = now + 30f;
+                architecturalClosestPointSquared = float.PositiveInfinity;
+                architecturalProgressAt = now;
+                return;
+            }
+            architecturalRoute = null;
+            nextArchitecturalRouteAt = Mathf.Max(nextArchitecturalRouteAt, now + 2f);
         }
 
         // This is the same state transition used by normal camera/distance LOD.
@@ -5210,6 +5245,8 @@ namespace Aaris.MapReview
             if (canSee && !seekingCover && carriedGun != null)
                 desired = Vector3.ClampMagnitude(desired, owner.RivalCombatSpeed);
             bool pursuingPickup = false;
+            bool patrolling = !breakingContact && !healing && !searching && !holdingCover && !canSee &&
+                (target == null || target != recentRivalAttacker || now >= recentRivalAttackerUntil);
             if (breakingContact)
             {
                 // Take a short step during the pivot, then accelerate into
@@ -5218,13 +5255,13 @@ namespace Aaris.MapReview
                 moveSpeed = Mathf.Lerp(1.05f, owner.RivalJogSpeed, Mathf.InverseLerp(-.3f, .8f, aligned));
                 desired = breakawayHeading * moveSpeed;
             }
-            else if (!healing && !searching && !holdingCover && !canSee &&
-                (target == null || target != recentRivalAttacker || now >= recentRivalAttackerUntil))
+            else if (patrolling)
                 Patrol(now, selfPosition, ref desired, ref moveSpeed, out pursuingPickup);
             bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
                 healing || searching || holdingCover || breakingContact || pursuingPickup ||
                 canSee && distance < FireRange * 1.2f,
-                ref desired, ref moveSpeed, out float routeRemaining);
+                ref desired, ref moveSpeed, out float routeRemaining,
+                patrolling && owner.HasActiveSupplyOrder(spatialSlot, now));
             if (AdvanceGroundWindowVault(now, dt, playerDistanceSqr)) return;
             if (!healing && !breakingContact && (!canSee || seekingCover) && (!searching || now >= reactionAt && distance > 2f))
                 RecoverBlockedTravel(now, selfPosition, ref desired);
@@ -5548,7 +5585,8 @@ namespace Aaris.MapReview
                 ? Patrol(now, selfPosition, ref desired, ref speed, out pursuingPickup) : default;
             bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
                 healing || pursuingPickup || clearEngagement && distance < FireRange * 1.2f,
-                ref desired, ref speed, out float routeRemaining);
+                ref desired, ref speed, out float routeRemaining,
+                patrolling && owner.HasActiveSupplyOrder(spatialSlot, now));
             if (AdvanceGroundWindowVault(now, dt, (playerPosition - selfPosition).sqrMagnitude)) return;
             if (!healing && !clearEngagement)
                 RecoverBlockedTravel(now, selfPosition, ref desired);

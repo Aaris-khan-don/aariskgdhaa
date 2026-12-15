@@ -398,6 +398,10 @@ namespace Aaris.MapReview
         internal bool HasSupplyOrder(int slot) =>
             slot >= 0 && slot < RivalCount && strategicKinds[slot] == 3;
 
+        internal bool HasActiveSupplyOrder(int slot, float now) =>
+            HasSupplyOrder(slot) && now < strategicUntil[slot] &&
+            (tacticalAirdrop == null || tacticalAirdrop.AttractsRivals);
+
         internal float StrategicArrivalDistance(int slot) => HasSupplyOrder(slot) ? 1.75f : 3f;
 
         internal bool TryTakeSupplyForRival(Transform rival, out AarisWeaponState weapon,
