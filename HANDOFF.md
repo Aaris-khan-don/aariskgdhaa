@@ -1,3 +1,7 @@
+## 15 December 2026 | Android frame stability investigation
+
+Investigating intermittent stalls and reported sub-15 FPS on `cdc4a5a8837f655ef013985ebab303ee7c341de2`. The selected Codespace was online. Cloudflare confirmed terminal access, a clean checkout and all 2,020 LFS files present. Local baseline mobile diagnostics and Android streaming tests passed. A first software OpenGL main-camera readback was uniform and excluded. A separate camera experiment in an isolated full Unity project is comparing the cost of different tree detail settings. Pending work includes a verified fix, regression tests, PR, merge and sync. No handset trace or APK build.
+
 ## 15 December 2026 | Recurring Android stalls and terrain work
 
 [PR #258](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/258) merged `faca6447315f0dcfd56070b8a36f38dbfb04d04e` into canonical `main` as `cdc4a5a8837f655ef013985ebab303ee7c341de2`. The candidate and merge share tree `e24061498c600ac16c8969861fb001118793e6d0`. Five PR checks and eight main push workflows passed.
