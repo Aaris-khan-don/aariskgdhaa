@@ -1,3 +1,7 @@
+## 15 December 2026 | Android clustered frames and intermittent streaming
+
+In progress on `perf/android-clustered-frame-pacing` at `179926556be6f7df7d79ed11812205204f2c1af2` from main `d41f0936e100e8b7c2236015b0f01fd328198a79`. The selected Codespace was live and clean. Confirmed two misses in production C# replays. Repeated groups of four normal 30 Hz frames and a 200 ms stall never resized. Alternating 10 and 30 FPS seconds on the larger device profile admitted five optional requests together. The candidate now reaches the reversible target budget and serializes the intermittent load. Local mobile diagnostics and streaming tests passed. Native camera comparison, final checks, merge and checkout sync are pending. No APK requested. No physical Android frame timings available.
+
 ## 15 December 2026 | Staged Android graphics recovery after deferred frames
 
 [PR #260](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/260) merged `3ed6f6653edad0f58e334331e63357072b938286` into main as `d41f0936e100e8b7c2236015b0f01fd328198a79`. The selected checkout is clean at that revision. All 2,020 LFS files passed SHA-256 verification.
