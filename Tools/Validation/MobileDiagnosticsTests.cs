@@ -257,8 +257,80 @@ static class MobileDiagnosticsTests
             Require(pipeline.msaaSampleCount == 2, "Overwrote another MSAA owner");
         }
 
+        private static void TestTemporaryGroundBudget()
+        {
+            // An unlisted GPU above the flight-monitor RAM threshold starts
+            // with no permanent or preview profile. Use the saved scene ranges.
+            var f = new WorldFrameFixture();
+            f.worldBudget.Restore();
+            f.worldBudget = null;
+            var tile = f.terrains[0];
+            tile.treeDistance = 850f;
+            tile.detailObjectDistance = 145f;
+            tile.treeBillboardDistance = 175f;
+            f.androidPipeline.msaaSampleCount = 4;
+            for (int i = 1; i <= 90; i++) f.Tick(i);
+            Require(f.temporaryWorldBudget == null && tile.treeDistance == 850f,
+                "Healthy larger phone lost its forest");
+            for (int i = 91; i <= 120; i++) f.Tick(i, true, 1f / 15f);
+            Require(f.temporaryWorldBudget != null && tile.treeDistance == 850f &&
+                tile.treeBillboardDistance == 175f && tile.detailObjectDistance == 145f,
+                "Ordinary pressure trimmed the temporary ground view");
+            for (int i = 121; i <= 240; i++) f.Tick(i, false, 1f / 15f);
+            Require(f.worldPressure.Critical && f.worldBudget == null &&
+                f.androidPipeline.msaaSampleCount == 1 && f.androidPipeline.renderScale == .65f,
+                "Temporary profile failed to reduce target on sustained overload");
+            Require(tile.treeDistance == 510f && tile.treeBillboardDistance == 85f &&
+                tile.detailObjectDistance == 68f && tile.basemapDistance == 48f &&
+                tile.heightmapPixelError == 16f, "Ground-only path left the full terrain active");
+            Require(tile.treeDistance >= ScopedVegetationDistance(360f, 850f, 2) &&
+                tile.detailObjectDistance >= ScopedVegetationDistance(48f, 145f, 2),
+                "Temporary forest failed to cover the largest mobile zoom");
+            tile.treeBillboardDistance = 61f;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 241; i <= 1240; i++) f.Tick(i, false, 1f / 15f);
+            Require(GC.GetAllocatedBytesForCurrentThread() == before && tile.treeBillboardDistance == 61f,
+                "Stable severe frame allocated or repeated native writes");
+            for (int i = 1241; i <= 1390; i++) f.Tick(i, false);
+            Require(!f.worldPressure.Critical && tile.basemapDistance == 48f &&
+                tile.heightmapPixelError == 16f, "Small-screen terrain recovery bypassed admission");
+            f.Tick(1391);
+            Require(tile.basemapDistance == 72f && tile.heightmapPixelError == 12f &&
+                tile.treeDistance == 510f, "Terrain and vegetation grew together");
+            for (int i = 1392; i <= 1490; i++) f.Tick(i);
+            Require(f.androidPipeline.msaaSampleCount == 4 && tile.treeDistance == 510f,
+                "Vegetation grew on the MSAA recovery frame");
+            for (int i = 1491; i <= 1600; i++) f.Tick(i, false);
+            Require(f.temporaryWorldBudget != null && tile.treeDistance == 510f,
+                "Temporary vegetation recovery ignored interaction");
+            f.Tick(1601);
+            Require(f.temporaryWorldBudget == null && tile.treeDistance == 850f &&
+                tile.treeBillboardDistance == 61f && tile.detailObjectDistance == 145f &&
+                tile.heightmapPixelError == 3f && tile.basemapDistance == 500f,
+                "Temporary restoration lost original settings or a newer owner");
+
+            var small = new Terrain { treeDistance = 125f, treeBillboardDistance = 42f,
+                detailObjectDistance = 17f, basemapDistance = 32f, heightmapPixelError = 20f };
+            var limited = new AarisMobileWorldBudget(f.androidPipeline, new[] { null, small });
+            limited.LimitGroundVegetation();
+            limited.SetPressureWithRecovery(true, false, true);
+            Require(small.treeDistance == 125f && small.treeBillboardDistance == 42f &&
+                small.detailObjectDistance == 17f && small.basemapDistance == 32f &&
+                small.heightmapPixelError == 20f, "Raised cheaper authored values");
+            limited.Restore();
+
+            var flight = new WorldFrameFixture(temporary: true);
+            flight.temporaryWorldBudget.LimitGroundVegetation();
+            Require(flight.terrains[0].treeDistance == 280f &&
+                flight.terrains[0].detailObjectDistance == 12f, "Preview expanded under pressure");
+            flight.temporaryWorldBudget.Restore();
+            Require(flight.terrains[0].treeDistance == 600f && flight.terrains[0].detailObjectDistance == 100f,
+                "Ground limits overwrote the preview's saved values");
+        }
+
         internal static void Test()
         {
+            TestTemporaryGroundBudget();
             TestPersistentOverload();
             var f = new WorldFrameFixture(temporary: true);
             f.temporaryWorldBudget.SetPressure(true);
@@ -709,8 +781,54 @@ static class MobileDiagnosticsTests
         }
     }
 
+    private static void TestUnevenThroughput()
+    {
+        float[][] patterns = {
+            new[] { 1f / 30f, 1f / 30f, .135f },
+            new[] { 1f / 30f, .058f, .058f, .121f },
+            new[] { .050f, .100f, .100f, 1f / 30f, 1f / 30f, .100f }
+        };
+        foreach (float[] pattern in patterns)
+        foreach (int hz in new[] { 25, 30, 45, 60 })
+        for (int start = 0; start < pattern.Length; start++)
+        {
+            var p = new Pressure();
+            float elapsed = 0f;
+            for (int i = start; elapsed < 12f; i++)
+            {
+                float dt = pattern[i % pattern.Length];
+                elapsed += dt;
+                p.Observe(dt, 1f / hz);
+                if (elapsed < 3.99f && p.Severe || elapsed < 7.99f && p.Critical)
+                    throw new Exception("Uneven frames skipped dwell time");
+            }
+            Require(p.Critical && p.Severe && p.Heavy,
+                "Missed burst pattern length=" + pattern.Length + " start=" + start + " hz=" + hz);
+        }
+
+        // A one-second reprieve in each group of four must neither
+        // permanently block escalation nor let two bad windows suffice.
+        foreach (int slow in new[] { 2, 3 })
+        {
+            var p = new Pressure();
+            for (int window = 0; window < 16; window++)
+            {
+                bool bad = window < 4 || window % 4 >= 4 - slow;
+                int rate = bad ? 10 : 30;
+                for (int i = 0; i < rate; i++) p.Observe(1f / rate);
+                Require(p.Critical == (slow == 3 && window >= 7),
+                    "Post-resize rolling history: " + slow + " in four at " + window);
+            }
+        }
+        var moderate = new Pressure();
+        for (int i = 0; i < 1200; i++)
+            moderate.Observe(i % 3 == 0 ? .100f : 1f / 30f);
+        Require(moderate.Heavy && !moderate.Severe, "Faster bursts crossed throughput guard");
+    }
+
     private static void TestWorldPressure()
     {
+        TestUnevenThroughput();
         foreach (int hz in new[] { 25, 30, 45, 60 })
         {
             float step = 1f / hz;

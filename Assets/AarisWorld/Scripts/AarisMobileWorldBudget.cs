@@ -9,6 +9,7 @@ namespace Aaris.MapReview
     {
         internal const float WideTrees = 360f;
         internal const float WideDetails = 48f;
+        internal const float MaxScopeMultiplier = 850f / 600f;
 
         internal const float BusyTrees = 240f;
         internal const float BusyDetails = 28f;
@@ -17,10 +18,10 @@ namespace Aaris.MapReview
 
         internal struct Pressure
         {
-            private float elapsed, cappedElapsed, pacedBudget;
+            private float elapsed, cappedElapsed, burstElapsed, pacedBudget;
             private int frames, onTime, longPresents, misses, slowFrames, severeMisses;
             private int recurringWindows, slowWindows, healthyWindows, severeHistory, severeSamples;
-            private int overloadedAfterResize;
+            private int windowsAfterResize;
             private int recentHitchWindows;
             private int trialWindows, recoveryDelay, delayRemaining;
             internal bool Severe { get; private set; }
@@ -33,10 +34,10 @@ namespace Aaris.MapReview
 
             internal void ResetWindow()
             {
-                elapsed = cappedElapsed = 0f;
+                elapsed = cappedElapsed = burstElapsed = 0f;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
                 recurringWindows = slowWindows = healthyWindows = 0;
-                severeHistory = severeSamples = overloadedAfterResize = 0;
+                severeHistory = severeSamples = windowsAfterResize = 0;
                 recentHitchWindows = 0;
                 PeriodicStalls = false;
                 trialWindows = recoveryDelay = delayRemaining = 0;
@@ -58,6 +59,7 @@ namespace Aaris.MapReview
                 float budget = System.Math.Max(1f / 30f, pacedBudget);
                 elapsed += dt;
                 cappedElapsed += System.Math.Min(dt, .100f);
+                burstElapsed += System.Math.Min(dt, 4f / 30f);
                 frames++;
                 if (dt <= pacedBudget * 1.15f) onTime++;
                 if (dt > pacedBudget * 1.5f) longPresents++;
@@ -85,9 +87,15 @@ namespace Aaris.MapReview
                 // 50/50/100 ms averages 15 FPS, yet only one frame in three
                 // crosses the double-present threshold. Require widespread
                 // misses as well as low throughput, even on a 25 Hz divisor.
-                bool overloaded = severeMisses * 2 >= frames ||
-                    (misses * 3 >= frames * 2 &&
-                     cappedElapsed >= frames * System.Math.Max(1f / 16f, budget * 1.5f));
+                float slowWindow = frames * System.Math.Max(1f / 16f, budget * 1.5f);
+                // Two good presents followed by a 133 ms frame also average
+                // 15 FPS. Count up to four 30 Hz intervals only for repeated
+                // stalls spread across the window. A single long load or an
+                // occasional GC pause cannot satisfy this density test.
+                bool burstOverload = severeMisses >= 3 && severeMisses * 4 >= frames &&
+                    burstElapsed >= slowWindow;
+                bool overloaded = severeMisses * 2 >= frames || burstOverload ||
+                    (misses * 3 >= frames * 2 && cappedElapsed >= slowWindow);
                 severeHistory = ((severeHistory << 1) | (overloaded ? 1 : 0)) & 15;
                 severeSamples = System.Math.Min(4, severeSamples + 1);
                 // Require the latest window and at least two of the preceding
@@ -95,9 +103,11 @@ namespace Aaris.MapReview
                 int prior = severeHistory >> 1;
                 bool resize = severeSamples == 4 && overloaded && (prior & (prior - 1)) != 0;
                 bool trim = Sustained || recurringWindows >= 3 || PeriodicStalls || resize;
-                // Give the first resize four more windows before escalating.
-                overloadedAfterResize = Severe && resize ? overloadedAfterResize + 1 : 0;
-                bool critical = overloadedAfterResize >= 4;
+                // Wait for four fresh windows at the lower scale. Apply the
+                // same three-of-four test there. Requiring four consecutive
+                // decisions let one faster second in every four defeat it.
+                windowsAfterResize = Severe ? System.Math.Min(4, windowsAfterResize + 1) : 0;
+                bool critical = windowsAfterResize == 4 && resize;
 
                 // If restoring detail immediately brings the stalls back, wait
                 // longer before retrying. Count elapsed windows separately so
@@ -132,7 +142,7 @@ namespace Aaris.MapReview
                     healthyWindows = 0;
                 }
                 if (!Heavy && healthyWindows >= 30) recoveryDelay = 0;
-                elapsed = cappedElapsed = 0f;
+                elapsed = cappedElapsed = burstElapsed = 0f;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
             }
         }
@@ -140,7 +150,8 @@ namespace Aaris.MapReview
         private struct Tile
         {
             internal Terrain terrain;
-            internal float baseDistance, pixelError, previewTrees, previewDetails;
+            internal float baseDistance, pixelError;
+            internal float trees, details, billboards, appliedTrees, appliedDetails, appliedBillboards;
             internal float appliedBase, appliedError;
         }
 
@@ -150,7 +161,7 @@ namespace Aaris.MapReview
         private readonly int savedMsaa;
         private bool reducedMsaa;
         private float appliedLod, appliedShadows, appliedScale, baseScale;
-        private bool heavy;
+        private bool heavy, criticalTerrain, vegetationLimited;
 
         internal AarisMobileWorldBudget(UniversalRenderPipelineAsset asset, Terrain[] terrain, bool preview = false)
         {
@@ -170,23 +181,50 @@ namespace Aaris.MapReview
                 Terrain t = terrain[i];
                 if (t == null) continue;
                 tiles[i] = new Tile { terrain = t, baseDistance = t.basemapDistance, pixelError = t.heightmapPixelError };
-                if (preview)
-                {
-                    tiles[i].previewTrees = t.treeDistance;
-                    tiles[i].previewDetails = t.detailObjectDistance;
-                    t.treeDistance = Mathf.Min(tiles[i].previewTrees, HighTrees);
-                    t.detailObjectDistance = Mathf.Min(tiles[i].previewDetails, HighDetails);
-                }
                 // Far terrain uses the pre-composited basemap. This is a
                 // renderer setting and cannot change the sampled collision surface.
                 tiles[i].appliedBase = t.basemapDistance = Mathf.Min(tiles[i].baseDistance, 150f);
                 tiles[i].appliedError = t.heightmapPixelError = Mathf.Max(tiles[i].pixelError, 7f);
             }
+            if (preview) LimitVegetation(HighTrees, HighDetails, float.PositiveInfinity);
         }
 
-        internal bool NeedsRecovery(bool pressure, bool severe, bool flight, float severeScale = .65f)
+        // Ground-only phones normally keep the authored forest. After severe
+        // misses, bound it to the widest scoped range of the mobile profile,
+        // even in the wide view. This needs no per-frame zoom polling. Keep
+        // the cap until the temporary budget retires, after scale recovery.
+        internal void LimitGroundVegetation()
         {
-            if (heavy && !pressure) return true;
+            LimitVegetation(WideTrees * MaxScopeMultiplier, WideDetails * MaxScopeMultiplier, 85f);
+        }
+
+        private void LimitVegetation(float trees, float details, float billboards)
+        {
+            // An existing flight preview owns its stricter limits. Never
+            // expand those or overwrite the original values on repeated calls.
+            if (vegetationLimited) return;
+            vegetationLimited = true;
+            for (int i = 0; i < tiles.Length; i++)
+            {
+                ref Tile tile = ref tiles[i];
+                Terrain t = tile.terrain;
+                if (t == null) continue;
+                tile.trees = t.treeDistance;
+                tile.details = t.detailObjectDistance;
+                tile.billboards = t.treeBillboardDistance;
+                tile.appliedTrees = Mathf.Min(tile.trees, trees);
+                tile.appliedDetails = Mathf.Min(tile.details, details);
+                tile.appliedBillboards = Mathf.Min(tile.billboards, billboards);
+                if (tile.appliedTrees < tile.trees) t.treeDistance = tile.appliedTrees;
+                if (tile.appliedDetails < tile.details) t.detailObjectDistance = tile.appliedDetails;
+                if (tile.appliedBillboards < tile.billboards) t.treeBillboardDistance = tile.appliedBillboards;
+            }
+        }
+
+        internal bool NeedsRecovery(bool pressure, bool severe, bool flight, float severeScale = .65f,
+            bool critical = false)
+        {
+            if ((heavy && !pressure) || (criticalTerrain && !critical)) return true;
             if (!severe && reducedMsaa && pipeline != null && pipeline.msaaSampleCount == 1) return true;
             float scale = ResolutionFor(severe, flight, severeScale);
             // A newer controller owns a mismatched target. Do not reserve
@@ -195,25 +233,31 @@ namespace Aaris.MapReview
                 Mathf.Approximately(pipeline.renderScale, appliedScale);
         }
 
-        internal void SetPressure(bool value) => SetPressureWithRecovery(value, true);
+        internal void SetPressure(bool value) => SetPressureWithRecovery(value, true, false);
 
-        internal void SetPressureWithRecovery(bool value, bool allowRecovery)
+        internal void SetPressureWithRecovery(bool value, bool allowRecovery, bool critical)
         {
-            if (heavy == value || (!value && !allowRecovery)) return;
+            if (heavy == value && criticalTerrain == critical) return;
+            if (!allowRecovery && ((heavy && !value) || (criticalTerrain && !critical))) return;
+            bool changePasses = heavy != value;
             heavy = value;
-            // The first descent sees all four terrain tiles. Switch distant
-            // patches to the baked colour and reduce tessellation only at
-            // tier boundaries, without modifying the height/collision data.
+            criticalTerrain = critical;
+            // Even a small display already at its resolution floor can shed
+            // distant terrain layers and patches. Keep the near surface and
+            // simulation data intact. Restore only on an admitted frame.
+            float baseLimit = critical ? 48f : heavy ? 72f : 150f;
+            float errorFloor = critical ? 16f : heavy ? 12f : 7f;
             for (int i = 0; i < tiles.Length; i++)
             {
                 ref Tile tile = ref tiles[i];
                 Terrain terrain = tile.terrain;
                 if (terrain == null) continue;
                 if (Mathf.Approximately(terrain.basemapDistance, tile.appliedBase))
-                    tile.appliedBase = terrain.basemapDistance = Mathf.Min(tile.baseDistance, heavy ? 72f : 150f);
+                    tile.appliedBase = terrain.basemapDistance = Mathf.Min(tile.baseDistance, baseLimit);
                 if (Mathf.Approximately(terrain.heightmapPixelError, tile.appliedError))
-                    tile.appliedError = terrain.heightmapPixelError = Mathf.Max(tile.pixelError, heavy ? 12f : 7f);
+                    tile.appliedError = terrain.heightmapPixelError = Mathf.Max(tile.pixelError, errorFloor);
             }
+            if (!changePasses) return;
             if (Mathf.Approximately(QualitySettings.lodBias, appliedLod))
             {
                 appliedLod = Mathf.Min(savedLod, heavy ? .50f : .68f);
@@ -280,10 +324,13 @@ namespace Aaris.MapReview
             {
                 Terrain t = tile.terrain;
                 if (t == null) continue;
-                if (tile.previewTrees > HighTrees && Mathf.Approximately(t.treeDistance, HighTrees))
-                    t.treeDistance = tile.previewTrees;
-                if (tile.previewDetails > HighDetails && Mathf.Approximately(t.detailObjectDistance, HighDetails))
-                    t.detailObjectDistance = tile.previewDetails;
+                if (tile.appliedTrees < tile.trees && Mathf.Approximately(t.treeDistance, tile.appliedTrees))
+                    t.treeDistance = tile.trees;
+                if (tile.appliedDetails < tile.details && Mathf.Approximately(t.detailObjectDistance, tile.appliedDetails))
+                    t.detailObjectDistance = tile.details;
+                if (tile.appliedBillboards < tile.billboards &&
+                    Mathf.Approximately(t.treeBillboardDistance, tile.appliedBillboards))
+                    t.treeBillboardDistance = tile.billboards;
                 if (Mathf.Approximately(t.basemapDistance, tile.appliedBase))
                     t.basemapDistance = tile.baseDistance;
                 if (Mathf.Approximately(t.heightmapPixelError, tile.appliedError))
