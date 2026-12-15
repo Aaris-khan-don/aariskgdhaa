@@ -1,3 +1,7 @@
+## 15 December 2026 | Android staged quality recovery in progress
+
+Based on main `b1064fdfc4387607ecdd0250e61bf278f8d85911`, branch `perf/android-smooth-recovery-260`. The production C# replay at a simulated 1080px short edge and 15 FPS, followed by 14 seconds of denied quality work at 30 FPS, reproduced a single-frame return from 0.55 scale, 1 sample and 510m trees to full scale, 4 samples and 850m trees. The candidate separates terrain, scale, sampling and final view recovery. Finish regression tests and review, check Unity in the isolated copy, publish the validated head, merge and sync the selected checkout. This is a timing-policy replay, with no physical Android FPS result. No APK build requested.
+
 ## 15 December 2026 | Android frame stability during alternating slowdowns and overload
 
 [PR #259](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/259) merged `4d43f4bbeece47e8bd4c701d797dc12f1c8ebe93` into `main` as `b1064fdfc4387607ecdd0250e61bf278f8d85911`. Both commits share tree `62d8766f0b74e8f3aed6bce39f78218f10864351`. The selected Codespace was already online. Cloudflare confirmed terminal access. The clean detached checkout fast-forwarded from `cdc4a5a8837f655ef013985ebab303ee7c341de2` to the merge. Canonical HTTPS worked for fetch. All 2,020 LFS payloads matched their SHA-256 hashes.
