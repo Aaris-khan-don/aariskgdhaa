@@ -158,6 +158,7 @@ namespace Aaris.MapReview.Editor
             {
                 var tile = host.GetComponent<Terrain>();
                 tile.treeDistance = 850f;
+                tile.treeBillboardDistance = 175f;
                 tile.detailObjectDistance = 145f;
                 tile.basemapDistance = 500f;
                 tile.heightmapPixelError = 3f;
@@ -171,6 +172,7 @@ namespace Aaris.MapReview.Editor
                 object flight = Create(true);
                 Call(flight, "SetPressure", true);
                 Call(flight, "SetResolutionPressure", false, true);
+                Call(flight, "LimitGroundVegetation");
                 Require(tile.treeDistance == 280f && tile.detailObjectDistance == 12f &&
                     pipeline.shadowDistance == 0f && Mathf.Approximately(pipeline.renderScale, .8f),
                     "Aerial preview did not bound the terrain and shadows");
@@ -196,21 +198,35 @@ namespace Aaris.MapReview.Editor
                 Call(ground, "SetPressure", true);
                 Call(ground, "SetResolutionPressure", true, true);
                 Require(Mathf.Approximately(pipeline.renderScale, .65f), "Severe tier missing");
-                Call(ground, "SetPressureWithRecovery", false, false);
-                Call(ground, "SetResolutionPressureWithRecovery", false, false, false);
+                Call(ground, "SetPressureWithRecovery", false, false, false);
+                Call(ground, "SetResolutionPressureWithRecovery", false, false, false, .65f);
                 Require(Mathf.Approximately(pipeline.renderScale, .65f) && pipeline.shadowDistance == 0f &&
                     tile.basemapDistance == 72f && tile.heightmapPixelError == 12f,
                     "Denied native-work admission expanded the world budget");
                 Call(ground, "SetResolutionPressure", false, false);
                 Require(Mathf.Approximately(pipeline.renderScale, .8f) && pipeline.shadowDistance == 0f,
                     "Restoring clarity must not also restore shadows");
-                Call(ground, "SetResolutionPressureWithRecovery", true, false, false);
+                Call(ground, "SetResolutionPressureWithRecovery", true, false, false, .65f);
                 Require(Mathf.Approximately(pipeline.renderScale, .65f),
                     "A recovery reservation delayed urgent pressure relief");
+                Call(ground, "LimitGroundVegetation");
+                Call(ground, "SetPressureWithRecovery", true, false, true);
+                Require(tile.treeDistance == 510f && tile.treeBillboardDistance == 85f &&
+                    tile.detailObjectDistance == 68f && tile.basemapDistance == 48f &&
+                    tile.heightmapPixelError == 16f, "Temporary critical limits missing");
+                Call(ground, "SetPressureWithRecovery", true, false, false);
+                Require(tile.basemapDistance == 48f && tile.heightmapPixelError == 16f,
+                    "Critical terrain recovery bypassed admission");
+                Call(ground, "SetPressureWithRecovery", true, true, false);
+                Require(tile.basemapDistance == 72f && tile.heightmapPixelError == 12f,
+                    "Admitted terrain did not recover");
+                tile.treeBillboardDistance = 65f;
                 pipeline.renderScale = .72f;
                 tile.basemapDistance = 110f;
                 tile.heightmapPixelError = 9f;
                 Call(ground, "Restore");
+                Require(tile.treeDistance == 850f && tile.detailObjectDistance == 145f &&
+                    tile.treeBillboardDistance == 65f, "Vegetation ownership lost on teardown");
                 Require(tile.basemapDistance == 110f && tile.heightmapPixelError == 9f,
                     "Budget teardown overwrote external terrain changes");
                 Require(Mathf.Approximately(pipeline.renderScale, .72f) && pipeline.shadowDistance == 120f,

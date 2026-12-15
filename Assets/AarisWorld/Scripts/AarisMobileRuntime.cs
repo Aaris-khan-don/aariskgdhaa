@@ -790,11 +790,16 @@ namespace Aaris.MapReview
             if (budget == null) return;
             bool pressure = highView || worldPressure.Heavy;
             float severeScale = worldPressure.Critical ? criticalScale : .65f;
-            bool allowRecovery = !budget.NeedsRecovery(pressure, worldPressure.Severe, flightResolution, severeScale) ||
+            // The temporary profile has no LateUpdate vegetation owner.
+            // Keep the normal profile's scoped ranges independent.
+            if (worldBudget == null && worldPressure.Severe && !flightResolution)
+                budget.LimitGroundVegetation();
+            bool allowRecovery = !budget.NeedsRecovery(pressure, worldPressure.Severe, flightResolution,
+                severeScale, worldPressure.Critical) ||
                 TryClaimWorldBudgetWork(true);
             // Relief and the active flight cap remain immediate even while
             // recovery of a different property is waiting for its frame.
-            budget.SetPressureWithRecovery(pressure, allowRecovery);
+            budget.SetPressureWithRecovery(pressure, allowRecovery, worldPressure.Critical);
             budget.SetResolutionPressureWithRecovery(worldPressure.Severe, flightResolution, allowRecovery, severeScale);
         }
 
@@ -1370,7 +1375,7 @@ namespace Aaris.MapReview
 
         internal static float ScopedVegetationDistance(float wideView, float authored, int tier)
         {
-            float multiplier = tier == 2 ? 850f / 600f : tier == 1 ? 1.2f : 1f;
+            float multiplier = tier == 2 ? AarisMobileWorldBudget.MaxScopeMultiplier : tier == 1 ? 1.2f : 1f;
             return Mathf.Min(authored, wideView * multiplier);
         }
 
@@ -1878,6 +1883,7 @@ namespace Aaris.MapReview
             public float lowMemoryShadowDistance;
             public bool highAltitudeView, worldHeavy, worldSevere, worldCritical;
             public float treeDrawMetres, detailDrawMetres;
+            public float treeBillboardMetres, terrainBasemapMetres, terrainPixelError;
             // Read-only URP snapshot: distinguish real GPU state on the phone
             // from serialized high/low assets. No render setting is changed.
             public int urpMsaaSamples = -1, urpShadowCascades = -1;
@@ -2003,6 +2009,9 @@ namespace Aaris.MapReview
             {
                 s.treeDrawMetres = terrains[0].treeDistance;
                 s.detailDrawMetres = terrains[0].detailObjectDistance;
+                s.treeBillboardMetres = terrains[0].treeBillboardDistance;
+                s.terrainBasemapMetres = terrains[0].basemapDistance;
+                s.terrainPixelError = terrains[0].heightmapPixelError;
             }
             s.lowMemoryShadowDistance = (worldBudget != null || temporaryWorldBudget != null) && androidPipeline != null ? androidPipeline.shadowDistance : appliedShadowDistance;
             s.effectiveTargetFps = EffectiveAndroidTargetFps(s.targetFps);
