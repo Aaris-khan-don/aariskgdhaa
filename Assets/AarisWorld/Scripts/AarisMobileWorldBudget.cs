@@ -15,6 +15,7 @@ namespace Aaris.MapReview
         internal const float BusyDetails = 28f;
         internal const float HighTrees = 280f;
         internal const float HighDetails = 12f;
+        private const float CriticalTreeLod = .75f;
 
         internal struct Pressure
         {
@@ -96,13 +97,19 @@ namespace Aaris.MapReview
                     burstElapsed >= slowWindow;
                 bool overloaded = severeMisses * 2 >= frames || burstOverload ||
                     (misses * 3 >= frames * 2 && cappedElapsed >= slowWindow);
-                severeHistory = ((severeHistory << 1) | (overloaded ? 1 : 0)) & 15;
+                severeHistory = ((severeHistory << 1) | (overloaded ? 1 : 0)) & historyMask;
                 severeSamples = System.Math.Min(4, severeSamples + 1);
                 // Require the latest window and at least two of the preceding
                 // three. One slightly faster second no longer erases the run.
-                int prior = severeHistory >> 1;
+                int prior = (severeHistory >> 1) & 7;
                 bool resize = severeSamples == 4 && overloaded && (prior & (prior - 1)) != 0;
-                bool trim = Sustained || recurringWindows >= 3 || PeriodicStalls || resize;
+                // A slow second alternating with a smooth one can run all
+                // match without three misses in four windows. Three in five
+                // qualify for reversible detail relief only. The latest four
+                // are already covered by resize, so check both endpoints and
+                // at least one of the three intervening windows here.
+                bool intermittent = overloaded && (severeHistory & (1 << 4)) != 0 && prior != 0;
+                bool trim = Sustained || recurringWindows >= 3 || PeriodicStalls || resize || intermittent;
                 // Wait for four fresh windows at the lower scale. Apply the
                 // same three-of-four test there. Requiring four consecutive
                 // decisions let one faster second in every four defeat it.
@@ -152,7 +159,7 @@ namespace Aaris.MapReview
             internal Terrain terrain;
             internal float baseDistance, pixelError;
             internal float trees, details, billboards, appliedTrees, appliedDetails, appliedBillboards;
-            internal float appliedBase, appliedError;
+            internal float appliedBase, appliedError, treeLod, appliedTreeLod;
         }
 
         private readonly UniversalRenderPipelineAsset pipeline;
@@ -181,6 +188,7 @@ namespace Aaris.MapReview
                 Terrain t = terrain[i];
                 if (t == null) continue;
                 tiles[i] = new Tile { terrain = t, baseDistance = t.basemapDistance, pixelError = t.heightmapPixelError };
+                tiles[i].treeLod = tiles[i].appliedTreeLod = t.treeLODBiasMultiplier;
                 // Far terrain uses the pre-composited basemap. This is a
                 // renderer setting and cannot change the sampled collision surface.
                 tiles[i].appliedBase = t.basemapDistance = Mathf.Min(tiles[i].baseDistance, 150f);
@@ -239,6 +247,7 @@ namespace Aaris.MapReview
         {
             if (heavy == value && criticalTerrain == critical) return;
             if (!allowRecovery && ((heavy && !value) || (criticalTerrain && !critical))) return;
+            bool changeTreeLod = criticalTerrain != critical;
             bool changePasses = heavy != value;
             heavy = value;
             criticalTerrain = critical;
@@ -252,6 +261,13 @@ namespace Aaris.MapReview
                 ref Tile tile = ref tiles[i];
                 Terrain terrain = tile.terrain;
                 if (terrain == null) continue;
+                // The island's SpeedTrees use LODGroups. Billboard distance
+                // alone does not select their lower-poly meshes. Tighten
+                // only tree LODs during persistent overload, leaving the
+                // camera, buildings, character and collision shapes alone.
+                if (changeTreeLod && tile.treeLod > CriticalTreeLod &&
+                    Mathf.Approximately(terrain.treeLODBiasMultiplier, tile.appliedTreeLod))
+                    tile.appliedTreeLod = terrain.treeLODBiasMultiplier = critical ? CriticalTreeLod : tile.treeLod;
                 if (Mathf.Approximately(terrain.basemapDistance, tile.appliedBase))
                     tile.appliedBase = terrain.basemapDistance = Mathf.Min(tile.baseDistance, baseLimit);
                 if (Mathf.Approximately(terrain.heightmapPixelError, tile.appliedError))
@@ -324,6 +340,9 @@ namespace Aaris.MapReview
             {
                 Terrain t = tile.terrain;
                 if (t == null) continue;
+                if (tile.appliedTreeLod < tile.treeLod &&
+                    Mathf.Approximately(t.treeLODBiasMultiplier, tile.appliedTreeLod))
+                    t.treeLODBiasMultiplier = tile.treeLod;
                 if (tile.appliedTrees < tile.trees && Mathf.Approximately(t.treeDistance, tile.appliedTrees))
                     t.treeDistance = tile.trees;
                 if (tile.appliedDetails < tile.details && Mathf.Approximately(t.detailObjectDistance, tile.appliedDetails))

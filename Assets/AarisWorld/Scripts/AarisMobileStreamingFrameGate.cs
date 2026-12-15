@@ -77,7 +77,7 @@ namespace Aaris.MapReview
             // Repeated late presents can be interleaved with a few good
             // frames even when a driver supplies no CPU/GPU timing. Leave
             // breathing room between optional builds until pacing settles.
-            if (IsConstrainedDevice())
+            if (PaceOptionalWork)
             {
                 float budget = CurrentFrameBudgetSeconds(frame);
                 float elapsed = Time.unscaledDeltaTime;
@@ -152,6 +152,7 @@ namespace Aaris.MapReview
             missedFrameDebt = 0;
             recentMisses = 0;
             periodicStallsThroughFrame = -1;
+            severeNextFrame = false;
             observedBudget = 0f;
 #endif
             System.Array.Clear(measuredBudgetWaitFramePlusOne, 0, measuredBudgetWaitFramePlusOne.Length);
@@ -323,7 +324,7 @@ namespace Aaris.MapReview
         internal static bool CanProbePlacement(Work work)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (IsConstrainedDevice())
+            if (PaceOptionalWork)
             {
                 NoteMeasuredBudgetRequest(work, true);
                 if (claimedFrame == Time.frameCount || IsInteractionFrame ||
@@ -346,7 +347,11 @@ namespace Aaris.MapReview
         // Keep this wait and cost independent of expensive vehicle builds.
         internal static bool TryClaimVehicleRetirement()
         {
-            return !IsConstrainedDevice() || TryClaimMeasuredWork(Work.VehicleRetirement, due: true);
+#if UNITY_ANDROID && !UNITY_EDITOR
+            return !PaceOptionalWork || TryClaimMeasuredWork(Work.VehicleRetirement, due: true);
+#else
+            return true;
+#endif
         }
 
         // One controller can finish an admitted transition in LateUpdate.
@@ -363,7 +368,7 @@ namespace Aaris.MapReview
             bool weaponBusy = IsEssentialWeaponImportBusy();
             bool lootBusy = IsEssentialLootManifestBusy();
             if (audioBusy || weaponBusy || lootBusy) return false;
-            if (IsConstrainedDevice())
+            if (PaceOptionalWork)
             {
                 int frame = Time.frameCount;
                 if (IsOptionalImportBusy()) return false;
@@ -406,9 +411,40 @@ namespace Aaris.MapReview
         // work on the next frame only, so a disabled monitor cannot latch it.
         private static int periodicStallsThroughFrame = -1;
 
+        // RAM and GPU names only predict startup capacity. During sustained
+        // misses larger phones share the same slot for optional native work.
+        // Keep hardware classification, pool sizes and gameplay unchanged.
+        private static bool severeNextFrame, temporaryPacing;
+        internal static bool PaceOptionalWork => IsConstrainedDevice() || temporaryPacing;
+
+        internal static void MarkSeverePressure() => severeNextFrame = true;
+
+        // Change modes only at EarlyUpdate. This way input, fixed simulation,
+        // streamers and diagnostics always see one policy for the whole frame.
+        internal static void BeginOptionalFrame()
+        {
+            if (!IsConstrainedDevice())
+            {
+                // Finish a pending request and protect its integration frame
+                // even if the monitor recovers or the scene goes away.
+                bool pace = severeNextFrame || (temporaryPacing && IsOptionalImportBusy());
+                if (!pace && temporaryPacing)
+                {
+                    ResetMeasuredBudgetProgress();
+                    consecutivePhysicsCatchupDeferrals = consecutivePressureDeferrals = 0;
+                    consecutiveLongHitchDeferrals = 0;
+                    longHitchRecoveryThroughFrame = -1;
+                }
+                temporaryPacing = pace;
+                if (!pace) return;
+            }
+            severeNextFrame = false;
+            BeginBudgetFrame();
+        }
+
         internal static void MarkPeriodicStalls()
         {
-            if (IsConstrainedDevice()) periodicStallsThroughFrame = Time.frameCount + 1;
+            if (PaceOptionalWork) periodicStallsThroughFrame = Time.frameCount + 1;
         }
 
         // Accumulates three units per missed present. A single hitch cannot
@@ -870,7 +906,7 @@ namespace Aaris.MapReview
             ThermalSpacingDeferredAttempts = 0;
             lastSpeculativeFrame = -1;
             nativeTeardownSettleFrame = -1;
-            devicePolicyReady = constrainedDevice = false;
+            devicePolicyReady = constrainedDevice = temporaryPacing = false;
             importIntegrationFrame = pressureDecisionFrame = -1;
             consecutivePressureDeferrals = 0;
             pressureBlockedThisFrame = false;
@@ -915,7 +951,7 @@ namespace Aaris.MapReview
         internal static void TrackAdditiveSceneOperation(AsyncOperation operation)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (operation == null || !IsConstrainedDevice()) return;
+            if (operation == null || !PaceOptionalWork) return;
             additiveSceneOperations.Add(operation);
             claimedFrame = Time.frameCount;
 #endif
@@ -976,7 +1012,7 @@ namespace Aaris.MapReview
         internal static void ReservePhysicsCatchupFrame(int fixedSteps)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (!IsConstrainedDevice()) return;
+            if (!PaceOptionalWork) return;
             int frame = Time.frameCount;
             if (lastPhysicsCatchupFrame == frame) return;
             lastPhysicsCatchupFrame = frame;
@@ -1002,7 +1038,7 @@ namespace Aaris.MapReview
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             nativeReservationFrame = Time.frameCount;
-            if (IsConstrainedDevice())
+            if (PaceOptionalWork)
                 claimedFrame = Time.frameCount;
 #endif
         }
@@ -1013,7 +1049,7 @@ namespace Aaris.MapReview
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             nativeReservationFrame = Time.frameCount;
-            if (!IsConstrainedDevice()) return;
+            if (!PaceOptionalWork) return;
             claimedFrame = Time.frameCount;
             nativeTeardownSettleFrame = Time.frameCount + 1;
 #endif
@@ -1119,7 +1155,7 @@ namespace Aaris.MapReview
             bool essentialWeaponBusy = IsEssentialWeaponImportBusy();
             bool essentialLootBusy = IsEssentialLootManifestBusy();
             if (essentialAudioBusy || essentialWeaponBusy || essentialLootBusy) return false;
-            if (!IsConstrainedDevice()) return true;
+            if (!PaceOptionalWork) return true;
             int frame = Time.frameCount;
             // An admitted hierarchy/import or an observed native completion
             // owns this frame. Conversely, a diagnostic claim reserves it
@@ -1207,7 +1243,7 @@ namespace Aaris.MapReview
             bool essentialWeaponBusy = IsEssentialWeaponImportBusy();
             bool essentialLootBusy = IsEssentialLootManifestBusy();
             if (essentialAudioBusy || essentialWeaponBusy || essentialLootBusy) return false;
-            if (IsConstrainedDevice())
+            if (PaceOptionalWork)
             {
                 // Background IO can still finalize native objects on the
                 // main thread. Hierarchy builds share its import fence too.
@@ -1272,8 +1308,8 @@ namespace Aaris.MapReview
         {
             if (string.IsNullOrEmpty(path)) return null;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            bool constrained = IsConstrainedDevice();
-            if (constrained) NoteMeasuredBudgetRequest(work, due);
+            bool paced = PaceOptionalWork;
+            if (paced) NoteMeasuredBudgetRequest(work, due);
             if (IsAssetCleanupPending())
             {
                 CleanupDeferredAttempts++;
@@ -1284,7 +1320,7 @@ namespace Aaris.MapReview
                 RigReservedDeferredAttempts++;
                 return null;
             }
-            if (constrained)
+            if (paced)
             {
                 // Model imports and optional hierarchy/material integration
                 // share in-flight, completion-frame and pressure admission.
@@ -1294,7 +1330,7 @@ namespace Aaris.MapReview
             ResourceRequest request = Resources.LoadAsync<T>(path);
             request.priority = -1;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (constrained) optionalLoadInFlight = request;
+            if (paced) optionalLoadInFlight = request;
 #endif
             return request;
         }

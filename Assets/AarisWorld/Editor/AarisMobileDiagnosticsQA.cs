@@ -158,6 +158,7 @@ namespace Aaris.MapReview.Editor
             {
                 var tile = host.GetComponent<Terrain>();
                 tile.treeDistance = 850f;
+                tile.treeLODBiasMultiplier = 1f;
                 tile.treeBillboardDistance = 175f;
                 tile.detailObjectDistance = 145f;
                 tile.basemapDistance = 500f;
@@ -214,12 +215,19 @@ namespace Aaris.MapReview.Editor
                 Require(tile.treeDistance == 510f && tile.treeBillboardDistance == 85f &&
                     tile.detailObjectDistance == 68f && tile.basemapDistance == 48f &&
                     tile.heightmapPixelError == 16f, "Temporary critical limits missing");
+                Require(Mathf.Approximately(tile.treeLODBiasMultiplier, .75f),
+                    "SpeedTree LOD budget missing");
                 Call(ground, "SetPressureWithRecovery", true, false, false);
+                Require(Mathf.Approximately(tile.treeLODBiasMultiplier, .75f),
+                    "SpeedTree LOD expanded without admission");
                 Require(tile.basemapDistance == 48f && tile.heightmapPixelError == 16f,
                     "Critical terrain recovery bypassed admission");
                 Call(ground, "SetPressureWithRecovery", true, true, false);
                 Require(tile.basemapDistance == 72f && tile.heightmapPixelError == 12f,
                     "Admitted terrain did not recover");
+                Require(Mathf.Approximately(tile.treeLODBiasMultiplier, 1f),
+                    "SpeedTree LOD did not recover");
+                Call(ground, "SetPressureWithRecovery", true, false, true);
                 tile.treeBillboardDistance = 65f;
                 pipeline.renderScale = .72f;
                 tile.basemapDistance = 110f;
@@ -227,6 +235,8 @@ namespace Aaris.MapReview.Editor
                 Call(ground, "Restore");
                 Require(tile.treeDistance == 850f && tile.detailObjectDistance == 145f &&
                     tile.treeBillboardDistance == 65f, "Vegetation ownership lost on teardown");
+                Require(Mathf.Approximately(tile.treeLODBiasMultiplier, 1f),
+                    "SpeedTree LOD lost on teardown");
                 Require(tile.basemapDistance == 110f && tile.heightmapPixelError == 9f,
                     "Budget teardown overwrote external terrain changes");
                 Require(Mathf.Approximately(pipeline.renderScale, .72f) && pipeline.shadowDistance == 120f,

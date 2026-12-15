@@ -18,7 +18,7 @@ WEAPONS = (SRC / "AarisWeaponCatalog.cs").read_text()
 class OptionalAssetAdmission(unittest.TestCase):
     def test_budget_is_android_only_and_preserves_fast_phones(self):
         self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", GATE)
-        self.assertIn("bool constrained = IsConstrainedDevice();", GATE)
+        self.assertIn("bool paced = PaceOptionalWork;", GATE)
         self.assertIn("if (IsOptionalImportBusy()) return false;", GATE)
         self.assertIn("if (!optionalLoadInFlight.isDone)", GATE)
         self.assertIn("if (!TryClaimMeasuredWork(work, due)) return null;", GATE)

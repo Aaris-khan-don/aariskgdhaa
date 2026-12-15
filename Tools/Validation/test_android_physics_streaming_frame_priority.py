@@ -19,7 +19,8 @@ class PhysicsStreamingFramePriority(unittest.TestCase):
         method = GATE.split("internal static void ReservePhysicsStreamingFrame()", 1)[1]
         method = method.split("internal static bool IsConstrainedDevice()", 1)[0]
         self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", method)
-        self.assertIn("if (IsConstrainedDevice())", method)
+        self.assertIn("if (PaceOptionalWork)", method)
+        self.assertIn("PaceOptionalWork => IsConstrainedDevice() || temporaryPacing", GATE)
         self.assertIn("claimedFrame = Time.frameCount;", method)
         self.assertIn("#endif", method)
         self.assertNotIn("Resources.Load", method)

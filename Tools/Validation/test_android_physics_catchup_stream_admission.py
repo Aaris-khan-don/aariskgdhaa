@@ -53,7 +53,7 @@ class PhysicsCatchupAdmissionRegression(unittest.TestCase):
             "internal static void ReservePhysicsCatchupFrame(int fixedSteps)", 1
         )[1].split("internal static void ReservePhysicsStreamingFrame()", 1)[0]
         self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", method)
-        self.assertIn("if (!IsConstrainedDevice()) return;", method)
+        self.assertIn("if (!PaceOptionalWork) return;", method)
         self.assertIn("if (lastPhysicsCatchupFrame == frame) return;", method)
         self.assertIn("fixedSteps < PhysicsCatchupStepThreshold", method)
         self.assertIn("consecutivePhysicsCatchupDeferrals = 0;", method)

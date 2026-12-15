@@ -22,7 +22,7 @@ class NativeTeardownSettleTests(unittest.TestCase):
         method = self.gate.split("internal static void ReserveNativeTeardownFrame()", 1)[1]
         method = method.split("private static bool IsNativeTeardownSettleFrame()", 1)[0]
         self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", method)
-        self.assertIn("if (!IsConstrainedDevice()) return;", method)
+        self.assertIn("if (!PaceOptionalWork) return;", method)
 
     def test_optional_load_and_diagnostics_admission(self):
         self.assertIn("if (IsNativeTeardownSettleFrame()) return false;", self.gate)
