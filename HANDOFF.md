@@ -1,3 +1,13 @@
+## 15 December 2026 | Android frame pacing during uneven low FPS
+
+[PR #257](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/257) merged `a98b4f0a44069ea85eb91c62e8573210b68eb51c` into `main` as `87b412c9a84fb658a560f8d22755e5ae09e3e2e6`. The tested tree and the merge tree both equal `96cc2aac31204a726aebbf78148952d734693aef`. Five PR workflows and seven main push workflows succeeded.
+
+- A controlled replay of the production pressure monitor at `fd563a0ac5805c9b7f2f240d6f524f13aab5440d` found that repeating 50/50/100 ms or 60/60/60/96 ms frame intervals never reached severe relief in 60 seconds. The merged code recognizes these patterns after 4.00 and 4.14 seconds. It caps the contribution of outliers to the throughput test, requires multiple bad windows and stages recovery.
+- Persistent overload can temporarily reduce multisampling and the amount of nearby full-detail geometry. On larger displays the extra render-scale step can go from 0.65 to 0.55 if overload persists. Paired CPU-bound evidence blocks this extra scale cut. Review `worldCritical` alongside `renderScale`, `urpMsaaSamples` and frame percentiles when phone diagnostics are available.
+- A clean scripts-only Unity 6000.3.26f1 compile of 281 files completed with zero C# errors and the sentinel. The temporary project omitted unused VFX and regenerated the package lock. Separate Roslyn checks compiled 109 runtime scripts with Android release and development symbols against Editor and bundled template assemblies. Mobile diagnostics passed 433 assertions, Android streaming admission passed 17,923 checks, and local validation passed 1,415 tests and 2,222 subtests.
+- The selected Codespace was started from Shutdown, verified through Cloudflare and fast-forwarded without changing its checkout arrangement. The checkout was clean at the merge. All 2,020 LFS payloads matched their committed sizes and SHA-256 hashes.
+- Physical Android frame times, memory, thermal behavior and image quality remain unmeasured. No Play Mode session, APK build or release was performed.
+
 ## 15 December 2026 | Android district residency, rival reactions and tree wind
 
 Continued from the PR #248 merge at `7845f0fdb0ff50dba206a4eb086c9d9c5a3737e4`. Candidate `b52ebe164b987801be3ff96ba8009d471740312a` merged into canonical `main` as `fd563a0ac5805c9b7f2f240d6f524f13aab5440d`. The merge tree `41ccf9d2291c3995d181078d9d17b6b670f20b50` matches the tested candidate. Thirteen PR checks passed, two conditional native checks skipped, and all 14 main push workflows passed. [PR #254](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/254)
