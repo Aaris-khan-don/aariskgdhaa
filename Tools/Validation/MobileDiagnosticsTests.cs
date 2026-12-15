@@ -302,6 +302,7 @@ static class MobileDiagnosticsTests
             Screen.height = 1080;
             foreach (int hz in new[] { 25, 30, 60, 90, 120 })
             foreach (bool temporary in new[] { false, true })
+            foreach (bool clustered in new[] { false, true })
             {
                 float dt = AarisMobileStreamingFrameGate.PacedSeconds = 1f / hz;
                 var f = new WorldFrameFixture(samples: 4);
@@ -314,7 +315,11 @@ static class MobileDiagnosticsTests
                     tile.treeDistance = 850f;
                 }
                 int frame = 0;
-                for (int i = 0; i < 150; i++) f.Tick(++frame, true, 1f / 15f);
+                for (int i = 0; i < 150; i++)
+                {
+                    float slow = clustered ? (i % 5 == 4 ? .2f : 1f / 30f) : 1f / 15f;
+                    f.Tick(++frame, true, slow);
+                }
                 long before = GC.GetAllocatedBytesForCurrentThread();
                 for (int i = 0; i < 14 * hz; i++) f.Tick(++frame, false, dt);
                 Require(GC.GetAllocatedBytesForCurrentThread() == before, "Delayed tiers allocated");
@@ -983,8 +988,71 @@ static class MobileDiagnosticsTests
         Require(moderate.Heavy && !moderate.Severe, "Faster bursts crossed throughput guard");
     }
 
+    private static void TestClusteredPresents()
+    {
+        // The average is 15 FPS even when most frames are smooth. Rotate
+        // the start so a long present can fall on either side of a window.
+        foreach (int hz in new[] { 25, 30, 45, 60, 90, 120 })
+        foreach (int period in new[] { 4, 5, 6 })
+        foreach (float fast in new[] { 1f / 30f, .050f })
+        for (int offset = 0; offset < period; offset++)
+        {
+            var p = new Pressure();
+            float step = 1f / hz;
+            float stall = period / 15f - (period - 1) * fast;
+            float t = 0f;
+            for (int i = offset; t < 13f; i++)
+            {
+                float dt = i % period == 0 ? stall : fast;
+                t += dt;
+                p.Observe(dt, step);
+                if ((t < 3.99f && p.Severe) || (t < 7.99f && p.Critical))
+                    throw new Exception("Clustered presents skipped dwell time");
+            }
+            string profile = hz + " Hz, period " + period + ", phase " + offset + ", fast " + fast;
+            Require(p.Heavy && p.Severe && p.Critical && p.PaceRecovery,
+                "Missed 15 FPS with repeated long presents at " + profile);
+            for (int i = 0; i < hz * 13; i++) p.Observe(step, step);
+            Require(!p.Heavy && !p.Severe && !p.Critical && !p.PaceRecovery,
+                "Clustered pressure did not clear at " + profile);
+        }
+
+        // At 12 to 14 FPS the stall can move between frames. Different
+        // phases and successive windows should still produce relief.
+        foreach (int fps in new[] { 12, 13, 14 })
+        foreach (int hz in new[] { 25, 30, 60 })
+        {
+            var p = new Pressure();
+            for (int i = 0; i < fps * 15; i++)
+                p.Observe(i % 4 == 3 ? 4f / fps - .100f : 1f / 30f, 1f / hz);
+            Require(p.Critical, "Missed clustered overload below 15 FPS at " + fps + "/" + hz);
+        }
+
+        // Repeated short stalls with healthy throughput and pauses of
+        // 250 ms or more cannot by themselves justify a smaller target.
+        foreach (float stall in new[] { .125f, .250f, .8f })
+        {
+            var p = new Pressure();
+            for (int i = 0; i < 900; i++)
+            {
+                p.Observe(i % 5 == 0 ? stall : 1f / 30f);
+                if (p.Severe) throw new Exception("Spurious resize for " + stall);
+            }
+        }
+        foreach (bool paused in new[] { false, true })
+        {
+            var p = new Pressure();
+            for (int i = 0; i < 45; i++) p.Observe(i % 5 == 4 ? .2f : 1f / 30f);
+            if (paused) p.ResetWindow();
+            for (int i = 0; i < 45; i++) p.Observe(i % 5 == 4 ? .2f : 1f / 30f,
+                paused ? 1f / 30f : 1f / 60f);
+            Require(!p.Severe, "Stalls combined across pause or display change");
+        }
+    }
+
     private static void TestWorldPressure()
     {
+        TestClusteredPresents();
         TestUnevenThroughput();
         foreach (int hz in new[] { 25, 30, 45, 60 })
         {
