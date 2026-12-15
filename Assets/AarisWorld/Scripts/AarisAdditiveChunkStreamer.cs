@@ -48,6 +48,10 @@ namespace Aaris.MapReview
             internal bool externallyOwned;
             internal bool loadedByThisStreamer;
             internal float readyTailSeconds;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            internal bool prefetchedForTravel;
+            internal float travelKeepUntil;
+#endif
 #if UNITY_6000_0_OR_NEWER
             internal AarisChunkVisualStage stage;
             internal float readinessStartedAt;
@@ -72,9 +76,11 @@ namespace Aaris.MapReview
         private static AsyncOperation sharedSceneOperation;
         private static int sharedSceneCompletionFrame = -1;
         private const float CameraWarmHoldSeconds = 1f;
+        private const float TravelWarmHoldSeconds = 1f;
         private const float CameraWarmRetirementBuffer = 20f;
         private const float RequiredTransitionRetrySeconds = 0.05f;
         private int cameraWarmCell = -1;
+        private int yieldingPrefetchCell = -1;
         private float cameraWarmKeepUntil;
 #if UNITY_6000_0_OR_NEWER
         private AarisOfflineDrop offlineDrop;
@@ -228,6 +234,8 @@ namespace Aaris.MapReview
                     AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
                     if (finished == cameraWarmCell)
                         cameraWarmKeepUntil = now + CameraWarmHoldSeconds;
+                    if (states[finished].prefetchedForTravel)
+                        states[finished].travelKeepUntil = now + TravelWarmHoldSeconds;
                 }
                 else
                     AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
@@ -281,7 +289,8 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             bool deferSpeculative = AarisAndroidThermalGovernor.SuspendSpeculativePrefetch;
 #if UNITY_6000_0_OR_NEWER
-            deferSpeculative |= AarisAndroidMemoryPressure.RecentPressure;
+            bool memoryPressure = AarisAndroidMemoryPressure.RecentPressure;
+            deferSpeculative |= memoryPressure;
             if (offlineDrop == null) offlineDrop = player.GetComponent<AarisOfflineDrop>();
             if (offlineDrop != null)
             {
@@ -294,6 +303,8 @@ namespace Aaris.MapReview
                 }
                 deferSpeculative |= offlineDrop.ShouldDeferGroundLoot;
             }
+#else
+            const bool memoryPressure = false;
 #endif
 #endif
 
@@ -319,11 +330,15 @@ namespace Aaris.MapReview
             int speculativeResidentCount = 0;
 #if UNITY_ANDROID && !UNITY_EDITOR
 #if UNITY_6000_0_OR_NEWER
-            AarisChunkVisualStage returningWarmStage = null;
+            AarisChunkVisualStage returningPrefetchStage = null;
 #endif
             bool cameraWarmCanYield = false;
             bool retiringCameraPrefetch = false;
+            bool constrainedDevice = AarisMobileStreamingFrameGate.IsConstrainedDevice();
+            int staleTravelCell = -1;
+            float farthestStaleTravel = -1f;
             float cameraRetirementMargin = loadMargin + CameraWarmRetirementBuffer;
+            float warmRetentionSquared = cameraRetirementMargin * cameraRetirementMargin;
 #endif
             bool loadIsUrgent = false;
             float nearestLoad = float.MaxValue, farthestUnload = -1f;
@@ -352,10 +367,10 @@ namespace Aaris.MapReview
                     bool refreshFocus = distance <= exitSquared;
                     if (!refreshFocus) stage.BeginRetirement();
 #if UNITY_ANDROID && !UNITY_EDITOR
-                    // A camera-prefetched stage may still be yielding its slot.
-                    if (refreshFocus && i == cameraWarmCell && stage.IsRetiring && distance > entrySquared)
+                    // Resume interrupted retirement unless this poll still needs the slot.
+                    if (refreshFocus && i == yieldingPrefetchCell && stage.IsRetiring && distance > entrySquared)
                     {
-                        returningWarmStage = stage;
+                        returningPrefetchStage = stage;
                         refreshFocus = false;
                     }
 #endif
@@ -372,10 +387,30 @@ namespace Aaris.MapReview
                     if (distance <= entrySquared) cameraWarmCell = -1;
                     else if (distance <= exitSquared)
                     {
-                        bool keepWarm = distance <= cameraRetirementMargin * cameraRetirementMargin ||
+                        bool keepWarm = distance <= warmRetentionSquared ||
                             !steadyView || CameraWarmMayBeVisible(cell, viewPosition, viewDirection, viewSlope);
                         if (keepWarm) cameraWarmKeepUntil = now + CameraWarmHoldSeconds;
                         else cameraWarmCanYield = now >= cameraWarmKeepUntil;
+                    }
+                }
+                if (states[i].prefetchedForTravel)
+                {
+                    if (distance <= entrySquared) states[i].prefetchedForTravel = false;
+                    else if (distance <= exitSquared)
+                    {
+                        if (distance <= warmRetentionSquared ||
+                            !float.IsPositiveInfinity(AarisChunkStreamingPolicy.FirstApproach(
+                                current.x, current.z, stepX, stepZ,
+                                cell.center.x, cell.center.y, cell.halfExtents.x,
+                                cell.halfExtents.y, loadMargin)))
+                            states[i].travelKeepUntil = now + TravelWarmHoldSeconds;
+                        else if (now >= states[i].travelKeepUntil &&
+                                 (distance > farthestStaleTravel ||
+                                  (distance == farthestStaleTravel && i < staleTravelCell)))
+                        {
+                            staleTravelCell = i;
+                            farthestStaleTravel = distance;
+                        }
                     }
                 }
 #endif
@@ -396,7 +431,7 @@ namespace Aaris.MapReview
             // back over the retirement edge. Reserve the outer quarter of
             // the band (at most 20 m) for retention and predicted travel.
             // This only affects camera-only admission, never the unload test.
-            if (considerView && AarisMobileStreamingFrameGate.IsConstrainedDevice())
+            if (considerView && constrainedDevice)
             {
                 float viewEntry = exitMargin - Mathf.Min(CameraWarmRetirementBuffer,
                     (exitMargin - loadMargin) * .25f);
@@ -466,7 +501,7 @@ namespace Aaris.MapReview
             // View-only work always yields to actual position or predicted movement.
             if (loadCell < 0) loadCell = viewCell;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            int speculativeLimit = AarisMobileStreamingFrameGate.IsConstrainedDevice()
+            int speculativeLimit = constrainedDevice
                 ? maxSpeculativeResidentCells : int.MaxValue;
             if (AarisAndroidThermalGovernor.ModerateThermalPressure ||
                 AarisMobileStreamingFrameGate.LimitViewPrefetch)
@@ -488,10 +523,20 @@ namespace Aaris.MapReview
                     retiringCameraPrefetch = true;
                 }
             }
+            bool retiringTravelPrefetch = staleTravelCell >= 0 && unloadCell < 0 && !loadIsUrgent &&
+                (memoryPressure || (loadCell >= 0 && loadCell != viewCell &&
+                    speculativeLoadBlocked && !deferSpeculative));
+            if (retiringTravelPrefetch) unloadCell = staleTravelCell;
+
+            // Only one in-band retirement may advance per poll. A turn back toward
+            // its district cancels the retirement and restores any retired roots.
+            int nextYieldingCell = retiringCameraPrefetch || retiringTravelPrefetch ? unloadCell : -1;
 #if UNITY_6000_0_OR_NEWER
-            if (returningWarmStage != null && !retiringCameraPrefetch)
-                returningWarmStage.SetFocus(current, false);
+            if (returningPrefetchStage != null && yieldingPrefetchCell != nextYieldingCell &&
+                yieldingPrefetchCell != unloadCell)
+                returningPrefetchStage.SetFocus(current, false);
 #endif
+            yieldingPrefetchCell = nextYieldingCell;
 #endif
             // One integration operation in flight across the *entire* world.
             // Essential visible cells win over memory retirement; distant
@@ -515,12 +560,13 @@ namespace Aaris.MapReview
                 }
 #endif
 #if UNITY_ANDROID && !UNITY_EDITOR
-                bool admitted = retiringCameraPrefetch
+                bool optionalRetirement = retiringCameraPrefetch || retiringTravelPrefetch && !memoryPressure;
+                bool admitted = optionalRetirement
                     ? AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()
                     : AarisMobileStreamingFrameGate.TryClaimSceneRetirement();
                 if (!admitted)
                 {
-                    if (!retiringCameraPrefetch)
+                    if (!optionalRetirement)
                         nextPollAt = now + RequiredTransitionRetrySeconds;
                     return;
                 }
@@ -558,7 +604,11 @@ namespace Aaris.MapReview
 #endif
                 StartOperation(loadCell, true);
 #if UNITY_ANDROID && !UNITY_EDITOR
-                if (inFlight != null && loadCell == viewCell) cameraWarmCell = loadCell;
+                if (inFlight != null && !loadIsUrgent)
+                {
+                    if (loadCell == viewCell) cameraWarmCell = loadCell;
+                    else states[loadCell].prefetchedForTravel = true;
+                }
 #endif
             }
             // An idle poll can advance the index too, after required loads and
@@ -686,6 +736,9 @@ namespace Aaris.MapReview
 #endif
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (index == cameraWarmCell) cameraWarmCell = -1;
+            if (index == yieldingPrefetchCell) yieldingPrefetchCell = -1;
+            states[index].prefetchedForTravel = false;
+            states[index].travelKeepUntil = 0f;
 #endif
             int slot = trackedResidentSlots[index] - 1;
             if (slot < 0) return;

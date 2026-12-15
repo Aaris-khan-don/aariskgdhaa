@@ -99,6 +99,7 @@ namespace Aaris.MapReview.Editor
                     throw new InvalidOperationException("EDITOR_BUSY");
                 VerifyLocomotion();
                 VerifyTacticalRanges();
+                VerifyBriefSightLoss();
                 VerifySpacingAndGc();
                 VerifyCoverReservations();
                 VerifyGroundedCoverCandidates();
@@ -495,6 +496,46 @@ namespace Aaris.MapReview.Editor
                 "Zero-time step leaves velocity unchanged");
             Check(step(Vector3.up, Vector3.forward, .1f, 13f, 19f).y == 0f,
                 "Horizontal smoothing cannot inject vertical movement");
+        }
+
+        private static void VerifyBriefSightLoss()
+        {
+            var root = new GameObject("Isolated rival reacquisition QA");
+            try
+            {
+                var bot = root.AddComponent(Bot);
+                ((Behaviour)bot).enabled = false;
+                var first = new GameObject("First opponent").transform;
+                var second = new GameObject("Second opponent").transform;
+                first.SetParent(root.transform);
+                second.SetParent(root.transform);
+                Set(bot, "carriedGun", new AarisWeaponSpec { category = "AR" });
+                var observe = Bound<Action<Transform, float>>(bot, "ObserveOpponent");
+                var nextAttack = Field(Bot, "nextAttack");
+
+                observe(first, 10f);
+                float initialDeadline = (float)nextAttack.GetValue(bot);
+                Check(initialDeadline >= 10.25f, "A new target requires reaction time");
+                Set(bot, "aimSettledSince", 10.1f);
+                Set(bot, "burstRemaining", 2);
+                observe(null, 10.4f);
+                Check((float)Field(Bot, "aimSettledSince").GetValue(bot) < 0f &&
+                    (int)Field(Bot, "burstRemaining").GetValue(bot) == 0,
+                    "Occlusion interrupts both aim settling and a burst");
+                observe(first, 10.6f);
+                Check((float)nextAttack.GetValue(bot) == initialDeadline,
+                    "Reacquiring a familiar opponent preserves the attack deadline");
+
+                observe(null, 11f);
+                observe(second, 11.1f);
+                Check((float)nextAttack.GetValue(bot) >= 11.35f,
+                    "A different opponent requires a new reaction even during the window");
+                observe(null, 12f);
+                observe(second, 13f);
+                Check((float)nextAttack.GetValue(bot) >= 13.25f,
+                    "Prolonged loss resets the reaction to the same opponent");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
         }
 
         private static void VerifyTacticalRanges()

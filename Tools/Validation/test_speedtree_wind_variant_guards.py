@@ -63,6 +63,23 @@ class SpeedTreeWindVariantGuards(unittest.TestCase):
         self.assertIn("(crownExposure - 0.5) * 0.44) * stayNear;", processed)
         self.assertNotIn("crownExposure = saturate(", processed)
 
+    def test_low_cost_mobile_passes_gate_wind_before_transforming_vertices(self):
+        for pass_defines in PASS_DEFINES:
+            for wind in ("", "_WINDQUALITY_FAST"):
+                with self.subTest(wind=wind or "Fastest", render_pass=pass_defines):
+                    processed = preprocess(self.source, ("SHADER_API_MOBILE", "ENABLE_WIND",
+                                                          wind, *pass_defines))
+                    gate = processed.index("if (distanceSq < windLimitSq)")
+                    transform = processed.index("mul(windWS, (float3x3)UNITY_MATRIX_M)")
+                    self.assertLess(gate, transform)
+                    self.assertIn("windLimitSq = _AarisLandscapeWindClock.w > 0.0 ? "
+                                  "190.0 * 190.0 : endSwayDistanceSq;", processed)
+                    self.assertIn("AarisFarCrown(input.vertex.y", processed[transform:])
+                    self.assertIn("AarisCoherentTreeSway(input,", processed[transform:])
+        better = preprocess(self.source, ("SHADER_API_MOBILE", "ENABLE_WIND", "_WINDQUALITY_BETTER"))
+        self.assertNotIn("windLimitSq", better)
+        self.assertIn("windyPosition = GlobalWind(", better)
+
     def test_active_wind_and_existing_near_crown_cue_are_preserved(self):
         for wind in WIND[1:]:
             with self.subTest(wind=wind or "Fastest"):

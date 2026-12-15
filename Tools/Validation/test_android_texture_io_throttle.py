@@ -43,6 +43,17 @@ class AndroidMipmapIOLimit(unittest.TestCase):
         self.assertEqual(limited_requests(8, True), 8)
         self.assertIn("originalMipFileRequests > 8", RUNTIME)
 
+    def test_4gb_mip_residency_is_independent_of_gpu_render_caps(self):
+        setup = RUNTIME.split("private void ConfigureAndroidQuality()", 1)[1]
+        policy, render_caps = setup.split("if (memoryMB > 3072 && !constrainedGraphics) return;", 1)
+        self.assertIn("monitorFromFlight = constrainedGraphics || memoryMB <= 4096;", policy)
+        self.assertRegex(policy, r"if \(monitorFromFlight\)\s*\{\s*"
+                                 r"float mipBudgetMB = memoryMB <= 2304 \? 160f : 224f;")
+        self.assertIn("Mathf.Min(originalMipBudgetMB, mipBudgetMB)", policy)
+        self.assertIn("QualitySettings.streamingMipmapsMemoryBudget = appliedMipBudgetMB;", policy)
+        self.assertIn("fixedAndroidRenderSettings = new AarisAdreno610RenderSettings", render_caps)
+        self.assertNotIn("QualitySettings.streamingMipmapsMaxFileIORequests =", policy)
+
     def test_restore_only_if_still_owned(self):
         cleanup = RUNTIME.split("private void OnDestroy()", 1)[1]
         self.assertRegex(cleanup, re.compile(

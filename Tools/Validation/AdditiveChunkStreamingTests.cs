@@ -453,6 +453,52 @@ internal static class AdditiveChunkStreamingTests
             tiltedScene, new Vector3(), new Vector2(1f, 0f), 1f
         }), "steep camera whose projected view can reach behind must keep its warm cell");
     }
+
+    private static void CheckTravelPrefetchYield(bool reachedRequired)
+    {
+        ResetScene();
+        const string eastPath = "Assets/CellEast.unity", westPath = "Assets/CellWest.unity";
+        var target = new Transform();
+        var manager = MakeMultiple(target,
+            new AarisAdditiveChunkStreamer.Chunk {
+                scenePath = eastPath, center = new Vector2(150f, 0f), halfExtents = new Vector2(20f, 20f)
+            },
+            new AarisAdditiveChunkStreamer.Chunk {
+                scenePath = westPath, center = new Vector2(-145f, 0f), halfExtents = new Vector2(20f, 20f)
+            });
+        Set(manager, "maxSpeculativeResidentCells", 1);
+        Frame(manager, target, 1f, -10f);
+        Frame(manager, target, 1.3f, 0f);
+        Check(SceneManager.loadCount == 1 && SceneManager.pendingPath == eastPath,
+            "the forecast can use the only speculative slot");
+        SceneManager.Finish();
+        Frame(manager, target, 1.4f, 0f);
+        Frame(manager, target, 1.7f, reachedRequired ? 45f : 0f);
+        Frame(manager, target, 2f, -8f);
+        Frame(manager, target, 2.3f, -16f);
+        Check(SceneManager.unloadCount == 0, "travel prefetch survives a brief reversal");
+        AarisMobileStreamingFrameGate.allowOptionalBuild = false;
+        Frame(manager, target, 2.6f, -20f);
+        Check(SceneManager.unloadCount == 0, "routine retirement waits for native admission");
+        AarisMobileStreamingFrameGate.allowOptionalBuild = true;
+        Frame(manager, target, 2.9f, -24f);
+        if (reachedRequired)
+        {
+            Check(SceneManager.unloadCount == 0 && SceneManager.loadCount == 1,
+                "entering the district promotes it to normal residency");
+            Frame(manager, target, 3.3f, -36f);
+            Check(SceneManager.loadCount == 2 && SceneManager.pendingPath == westPath,
+                "required detail can load even while normal residency uses the slot");
+            return;
+        }
+        Check(SceneManager.unloadCount == 1 && SceneManager.pendingPath == eastPath,
+            "an unused and expired travel district yields to the new route");
+        SceneManager.Finish();
+        Frame(manager, target, 3f, -24f);
+        Frame(manager, target, 3.3f, -30f);
+        Check(SceneManager.loadCount == 2 && SceneManager.pendingPath == westPath,
+            "replacement prefetch starts before entering its required range");
+    }
 #endif
 
     private static void CheckDrivingPrefetch()
@@ -512,6 +558,8 @@ internal static class AdditiveChunkStreamingTests
         CheckViewBoundaryChurn();
         CheckCameraWarmYield(false);
         CheckCameraWarmYield(true);
+        CheckTravelPrefetchYield(false);
+        CheckTravelPrefetchYield(true);
 #endif
         // Exact AABB bounds, strict entry/exit hysteresis, no GC in policy.
         Check(AarisChunkStreamingPolicy.OutsideDistanceSquared(100, 5, 0, 0, 100, 100) == 0f,
