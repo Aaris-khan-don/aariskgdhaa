@@ -196,10 +196,17 @@ namespace Aaris.MapReview.Editor
                 Call(ground, "SetPressure", true);
                 Call(ground, "SetResolutionPressure", true, true);
                 Require(Mathf.Approximately(pipeline.renderScale, .65f), "Severe tier missing");
+                Call(ground, "SetPressureWithRecovery", false, false);
+                Call(ground, "SetResolutionPressureWithRecovery", false, false, false);
+                Require(Mathf.Approximately(pipeline.renderScale, .65f) && pipeline.shadowDistance == 0f &&
+                    tile.basemapDistance == 72f && tile.heightmapPixelError == 12f,
+                    "Denied native-work admission expanded the world budget");
                 Call(ground, "SetResolutionPressure", false, false);
                 Require(Mathf.Approximately(pipeline.renderScale, .8f) && pipeline.shadowDistance == 0f,
                     "Restoring clarity must not also restore shadows");
-                Call(ground, "SetResolutionPressure", true, false);
+                Call(ground, "SetResolutionPressureWithRecovery", true, false, false);
+                Require(Mathf.Approximately(pipeline.renderScale, .65f),
+                    "A recovery reservation delayed urgent pressure relief");
                 pipeline.renderScale = .72f;
                 tile.basemapDistance = 110f;
                 tile.heightmapPixelError = 9f;

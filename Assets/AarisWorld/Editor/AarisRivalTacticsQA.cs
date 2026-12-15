@@ -40,6 +40,36 @@ namespace Aaris.MapReview.Editor
         private static T Unbound<T>(string name) where T : Delegate =>
             (T)Delegate.CreateDelegate(typeof(T), Bot.GetMethod(name, Static));
 
+        private static AarisCombatSoakAllocationScope CalibratedAllocationScope(string label)
+        {
+            try
+            {
+                // Construction performs allocating 64 KiB positive controls
+                // and an empty negative control on the native GC.Alloc recorder.
+                // Unity Mono can return zero from the CLR byte counter even
+                // for those allocations; that counter is optional evidence.
+                var scope = new AarisCombatSoakAllocationScope();
+                Report.AppendLine("ALLOCATION_CONTROL " + label +
+                    " native_gc_alloc_positive_events=1 quiet_events=0 managed_bytes=" +
+                    (scope.ByteCounterSupported ? "SUPPORTED" : "UNAVAILABLE"));
+                return scope;
+            }
+            catch
+            {
+                Report.AppendLine("ALLOCATION_CONTROL " + label +
+                    " UNAVAILABLE_OR_FAILED; zero allocation has not been established");
+                throw;
+            }
+        }
+
+        private static void ReportAllocation(string label, AarisCombatSoakAllocationScope scope,
+            AarisCombatSoakAllocationScope.Measurement measurement)
+        {
+            Report.AppendLine("MEASURE " + label + "_native_gc_alloc_events=" + measurement.events);
+            Report.AppendLine("MEASURE " + label + "_managed_bytes=" +
+                (scope.ByteCounterSupported ? measurement.bytes.ToString() : "UNAVAILABLE"));
+        }
+
         private static string OutputDirectory
         {
             get
@@ -71,6 +101,7 @@ namespace Aaris.MapReview.Editor
                 VerifyTacticalRanges();
                 VerifySpacingAndGc();
                 VerifyCoverReservations();
+                VerifyGroundedCoverCandidates();
                 VerifyNativeRangedSight();
                 VerifyCameraRecovery();
                 VerifyAttackerBearings();
@@ -83,6 +114,23 @@ namespace Aaris.MapReview.Editor
                 Report.AppendLine("RESULT=FAIL " + ex);
             }
             Finish("rival-tactics.txt", exit);
+        }
+
+        public static void RunCover()
+        {
+            Report.Clear(); checks = 0;
+            Report.AppendLine("Unity " + Application.unityVersion + " native tactical cover");
+            int exit = 0;
+            try
+            {
+                if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling)
+                    throw new InvalidOperationException("EDITOR_BUSY");
+                VerifyCoverReservations();
+                VerifyGroundedCoverCandidates();
+                Report.AppendLine("RESULT=PASS checks=" + checks);
+            }
+            catch (Exception ex) { exit = 1; Report.AppendLine("RESULT=FAIL " + ex); }
+            Finish("rival-cover.txt", exit);
         }
 
         public static void RunShaderVariants()
@@ -548,19 +596,23 @@ namespace Aaris.MapReview.Editor
                 Vector3 checksum = Vector3.zero;
                 for (int i = 0; i < 128; i++)
                     checksum += step(separate(i % 100, positions[i % 100]), Vector3.forward, .02f, 13f, 19f);
-                long start = GC.GetAllocatedBytesForCurrentThread();
-                for (int i = 0; i < 10000; i++)
+                using (var allocations = CalibratedAllocationScope("spacing_velocity_admission"))
                 {
-                    int slot = i % 100;
-                    checksum += separate(slot, positions[slot]);
-                    checksum += step(Vector3.forward, Vector3.right * 4.2f, .02f, 13f, 19f);
-                    bool available = clear(positions[slot], slot, 4f);
-                    if (available) checksum.x += .000001f;
+                    allocations.Start();
+                    for (int i = 0; i < 10000; i++)
+                    {
+                        int slot = i % 100;
+                        checksum += separate(slot, positions[slot]);
+                        checksum += step(Vector3.forward, Vector3.right * 4.2f, .02f, 13f, 19f);
+                        bool available = clear(positions[slot], slot, 4f);
+                        if (available) checksum.x += .000001f;
+                    }
+                    var measured = allocations.Stop();
+                    ReportAllocation("warmed10000_spacing_velocity_admission", allocations, measured);
+                    Check(measured.events == 0 && (!allocations.ByteCounterSupported || measured.bytes == 0) &&
+                        !float.IsNaN(checksum.x),
+                        "Warmed production spacing/velocity/admission helpers record zero calibrated native GC.Alloc events");
                 }
-                long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
-                Report.AppendLine("MEASURE warmed10000_spacing_velocity_admission_managed_bytes=" + allocated);
-                Check(allocated == 0 && !float.IsNaN(checksum.x),
-                    "Warmed production spacing/velocity/admission helpers allocate zero managed bytes");
             }
             finally { Object.DestroyImmediate(root); active.SetValue(null, previous); }
         }
@@ -603,6 +655,10 @@ namespace Aaris.MapReview.Editor
                 var wall = new GameObject("Single real shelter wall"); wall.transform.SetParent(root.transform);
                 wall.transform.position = Origin + new Vector3(0f, 1f, 10f);
                 var box = wall.AddComponent<BoxCollider>(); box.size = new Vector3(5f, 2f, .3f);
+                var floor = new GameObject("Actual shelter support", typeof(BoxCollider));
+                floor.transform.SetParent(root.transform);
+                floor.transform.position = Origin + new Vector3(0f, -.1f, 10f);
+                floor.GetComponent<BoxCollider>().size = new Vector3(40f, .2f, 40f);
                 Physics.SyncTransforms();
                 var first = Bound<Action<Vector3,float>>(seekers[0], "TrySeekTacticalCover");
                 var second = Bound<Action<Vector3,float>>(seekers[1], "TrySeekTacticalCover");
@@ -646,6 +702,132 @@ namespace Aaris.MapReview.Editor
                 drain(27f, frame + 1, false);
                 Check((float)Field(Bot, "coverUntil").GetValue(seekers[0]) == 22.15f,
                     "Virtual and stale requests cannot claim shelter");
+            }
+            finally { Object.DestroyImmediate(root); active.SetValue(null, previous); }
+        }
+
+        private delegate bool CoverPoint(Bounds bounds, Vector3 attacker, Vector3 feet, out Vector3 point);
+        private delegate bool GroundedCoverPoint(Vector3 candidate, out Vector3 grounded);
+
+        private static void VerifyGroundedCoverCandidates()
+        {
+            var root = new GameObject("Native directional and supported shelter QA");
+            var active = Field(typeof(AarisOfflineBRDirector), "activeDirector");
+            object previous = active.GetValue(null);
+            try
+            {
+                var director = root.AddComponent<AarisOfflineBRDirector>(); director.enabled = false;
+                var actor = new GameObject("Physical shelter seeker", Bot, typeof(AarisOfflineHealth));
+                actor.transform.SetParent(root.transform);
+                actor.transform.position = Origin + new Vector3(-5f, 0f, 9f);
+                var bot = actor.GetComponent(Bot); ((Behaviour)bot).enabled = false;
+                Set(bot, "owner", director); Set(bot, "spatialSlot", 0);
+                Set(bot, "health", actor.GetComponent<AarisOfflineHealth>());
+                Set(actor.GetComponent<AarisOfflineHealth>(), "current", 200f);
+                ((Array)Field(typeof(AarisOfflineBRDirector), "rivals").GetValue(director)).SetValue(bot, 0);
+                typeof(AarisOfflineBRDirector).GetMethod("TrackRivalPosition", Instance).Invoke(director,
+                    new object[] { 0, bot, actor.transform.position });
+                var floor = new GameObject("Support floor", typeof(BoxCollider)).GetComponent<BoxCollider>();
+                floor.transform.SetParent(root.transform);
+                floor.transform.position = Origin + new Vector3(0f, -.1f, 10f);
+                floor.size = new Vector3(80f, .2f, 80f);
+                var wall = new GameObject("Forty metre thin wall", typeof(BoxCollider)).GetComponent<BoxCollider>();
+                wall.transform.SetParent(root.transform);
+                wall.transform.position = Origin + new Vector3(0f, 1f, 10f);
+                wall.size = new Vector3(40f, 2f, .3f);
+                Physics.SyncTransforms();
+                var point = Unbound<CoverPoint>("TryTacticalCoverPoint");
+                var support = Bound<GroundedCoverPoint>(bot, "TryGroundedCoverPoint");
+                var search = Bound<Action<Vector3, float>>(bot, "TrySeekTacticalCover");
+                search(Origin, 10f);
+                Vector3 chosen = (Vector3)Field(Bot, "coverDestination").GetValue(bot);
+                Check((float)Field(Bot, "coverUntil").GetValue(bot) == 12f &&
+                    Mathf.Abs(chosen.z - Origin.z - 11.25f) < .01f && chosen.y > Origin.y,
+                    "40m-wide thin wall keeps a nearby grounded shelter instead of a20m overshoot");
+                Check((wall.bounds.center + Vector3.forward * (wall.bounds.extents.x + 1.1f) -
+                    actor.transform.position).sqrMagnitude > 160f,
+                    "Fixture reproduces rejection by the old maximum-extent projection");
+
+                for (int angle = 0; angle < 360; angle += 15)
+                {
+                    Vector3 direction = Quaternion.Euler(0f, angle, 0f) * Vector3.forward;
+                    Vector3 attacker = wall.bounds.center - direction * 60f;
+                    Check(point(wall.bounds, attacker, actor.transform.position, out Vector3 candidate),
+                        "Directional candidate exists at bearing " + angle);
+                    Check(wall.Raycast(new Ray(candidate + Vector3.up, -direction), out RaycastHit hit, 1.2f) &&
+                        Mathf.Abs(hit.distance - 1.1f) < .025f,
+                        "Native wall is exactly behind1.1m clearance at bearing " + angle);
+                }
+                Set(bot, "coverUntil", 0f);
+                search(Origin - Vector3.right * 8f, 20f);
+                Check((float)Field(Bot, "coverUntil").GetValue(bot) == 22f,
+                    "Diagonal threat can reserve the thin wall's real rear face");
+                Check(!point(new Bounds(new Vector3(float.NaN, 0f, 0f), Vector3.one),
+                    Origin, Origin, out _) && !point(wall.bounds, wall.bounds.center, Origin, out _),
+                    "Malformed and zero-direction candidates fail closed");
+
+                var beam = new GameObject("Low overhead obstruction", typeof(BoxCollider)).GetComponent<BoxCollider>();
+                beam.transform.SetParent(root.transform);
+                beam.transform.position = Origin + new Vector3(0f, 1.5f, 11.25f);
+                beam.size = new Vector3(3f, .3f, 3f);
+                Physics.SyncTransforms();
+                Set(bot, "coverUntil", 0f); search(Origin, 30f);
+                Check((float)Field(Bot, "coverUntil").GetValue(bot) == 0f,
+                    "Occluding wall cannot reserve shelter without full standing head clearance");
+                beam.enabled = false; floor.enabled = false; Physics.SyncTransforms();
+                Set(bot, "coverUntil", 0f); search(Origin, 40f);
+                Check((float)Field(Bot, "coverUntil").GetValue(bot) == 0f,
+                    "An unsupported wall destination is not treated as a walkable floor");
+                floor.enabled = true;
+                floor.transform.position = Origin + new Vector3(0f, -1.1f, 10f);
+                Physics.SyncTransforms();
+                Check(!support(Origin + Vector3.forward * 11.25f, out _),
+                    "Same-floor cover query rejects a one-metre ledge drop");
+
+                wall.enabled = false;
+                floor.transform.position = Origin - Vector3.up * .1f;
+                floor.transform.rotation = Quaternion.Euler(0f, 0f, 35f);
+                Physics.SyncTransforms();
+                Check(support(Origin, out Vector3 slopeFeet) && slopeFeet.y > Origin.y + .1f,
+                    "35degree support preserves the entire capsule using sphere-plane clearance");
+                floor.transform.rotation = Quaternion.Euler(0f, 0f, 50f);
+                Physics.SyncTransforms();
+                Check(!support(Origin, out _), "Cover never admits a slope beyond the43degree receiver limit");
+                floor.transform.rotation = Quaternion.identity;
+                floor.transform.position = new Vector3(Origin.x, -38.1f, Origin.z);
+                Physics.SyncTransforms();
+                Check(!support(new Vector3(Origin.x, -38f, Origin.z), out _),
+                    "A real collider below the island ocean cutoff is not safe shelter");
+
+                floor.transform.position = Origin + new Vector3(0f, -.1f, 10f);
+                wall.enabled = true;
+                for (int i = 0; i < 70; i++)
+                {
+                    var pebble = new GameObject("Short dense decoy", typeof(BoxCollider)).GetComponent<BoxCollider>();
+                    pebble.transform.SetParent(root.transform);
+                    pebble.transform.position = actor.transform.position + new Vector3(
+                        (i % 10) * .2f - .9f, -.25f, (i / 10) * .2f);
+                    pebble.size = Vector3.one * .1f;
+                }
+                Physics.SyncTransforms();
+                var small = new Collider[24];
+                Check(Physics.OverlapSphereNonAlloc(actor.transform.position + Vector3.up, 11f, small,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) == small.Length,
+                    "Dense native fixture actually fills the24-collider overlap buffer");
+                Set(bot, "coverUntil", 0f); search(Origin, 50f);
+                Check((float)Field(Bot, "coverUntil").GetValue(bot) == 52f,
+                    "Shared128-collider fallback still finds real supported shelter among70 short decoys");
+                var resolve = Bound<Action<Vector3, float>>(bot, "ResolveTacticalCover");
+                for (int i = 0; i < 8; i++) resolve(Origin, 60f);
+                using (var allocations = CalibratedAllocationScope("dense_native_cover"))
+                {
+                    allocations.Start();
+                    for (int i = 0; i < 100; i++) resolve(Origin, 60f);
+                    var measured = allocations.Stop();
+                    ReportAllocation("warmed100_dense_native_cover", allocations, measured);
+                    Check(measured.events == 0 && (!allocations.ByteCounterSupported || measured.bytes == 0),
+                        "Grounded dense cover records zero calibrated native GC.Alloc events");
+                }
             }
             finally { Object.DestroyImmediate(root); active.SetValue(null, previous); }
         }

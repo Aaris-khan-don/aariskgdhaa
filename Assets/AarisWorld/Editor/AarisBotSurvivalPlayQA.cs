@@ -637,16 +637,31 @@ namespace Aaris.MapReview.Editor
             Check(report.humanoidStrideMatchesActualTravel && report.humanoidMaximumThighChange > 2f,
                 "Native measured travel did not advance the actual Humanoid stride and pose");
 
+            // A full-speed pivot keeps the run moving forwards. Verify that
+            // transition separately from a deliberate slow backward step.
+            float pivotPhase = Get<float>(bot, "rivalTravelPhase");
+            Vector3 beforePivot = actor.transform.position;
+            capsule.Move(-actor.transform.forward * (jog * .05f));
+            Vector3 pivot = actor.transform.position - beforePivot; pivot.y = 0f;
+            Check(Vector3.Dot(pivot, actor.transform.forward) < -jog * .9f * .05f,
+                "Native pivot fixture did not attain running speed");
+            Call(bot, "TickRivalLocomotion", pivot, .05f);
+            float expectedPivot = Mathf.Repeat(pivotPhase + pivot.magnitude / stride, 1f);
+            graph.Evaluate(0f);
+            Check(!Get<bool>(bot, "rivalBackpedalling") &&
+                Mathf.Abs(Mathf.DeltaAngle(Get<float>(bot, "rivalTravelPhase") * 360f, expectedPivot * 360f)) < .01f &&
+                Math.Abs(run.GetTime() - expectedPivot * cycle) < .0001d,
+                "Fast direction change reversed the run clip");
             float reversePhase = Get<float>(bot, "rivalTravelPhase");
             Vector3 beforeReverse = actor.transform.position;
-            capsule.Move(-actor.transform.forward * (jog * .05f));
+            capsule.Move(-actor.transform.forward * (jog * .6f * .05f));
             Vector3 reverse = actor.transform.position - beforeReverse; reverse.y = 0f;
             Check(reverse.magnitude > .01f && Vector3.Dot(reverse, actor.transform.forward) < 0f,
                 "Native reverse-stride fixture did not really move backwards");
             Call(bot, "TickRivalLocomotion", reverse, .05f);
             float expectedReverse = Mathf.Repeat(reversePhase - reverse.magnitude / stride, 1f);
             graph.Evaluate(0f);
-            report.humanoidReversePhaseVerified =
+            report.humanoidReversePhaseVerified = Get<bool>(bot, "rivalBackpedalling") &&
                 Mathf.Abs(Mathf.DeltaAngle(Get<float>(bot, "rivalTravelPhase") * 360f, expectedReverse * 360f)) < .01f &&
                 Math.Abs(run.GetTime() - expectedReverse * cycle) < .0001d;
             Check(report.humanoidReversePhaseVerified, "Backward controller travel did not reverse the run phase");
@@ -669,12 +684,20 @@ namespace Aaris.MapReview.Editor
             Check(report.humanoidRunClockFrozen && report.humanoidStoppedPhasePreserved && report.humanoidStoppedBlendIdle,
                 "Stopped or vertical-only travel continued the run clock or failed to settle into idle");
 
-            Vector3 beforeResume = actor.transform.position;
-            capsule.Move(actor.transform.forward * (jog * .05f));
-            Vector3 resumeTravel = actor.transform.position - beforeResume; resumeTravel.y = 0f;
-            Call(bot, "TickRivalLocomotion", resumeTravel, .05f);
-            Call(bot, "UpdateAnimationBlend", 1f, .25f);
+            // Match the live order. The gait sampler consumes the blend set
+            // earlier in the tick. Compare two settled running poses, not an
+            // idle sample from before the blend against a newly promoted rig.
+            for (int sample = 0; sample < 5; sample++)
+            {
+                Vector3 beforeResume = actor.transform.position;
+                capsule.Move(actor.transform.forward * (jog * .05f));
+                Vector3 resumeTravel = actor.transform.position - beforeResume; resumeTravel.y = 0f;
+                Check(resumeTravel.magnitude > .01f, "Native resume fixture did not travel");
+                Call(bot, "UpdateAnimationBlend", Mathf.Clamp01(resumeTravel.magnitude / .05f / 1.4f), .05f);
+                Call(bot, "TickRivalLocomotion", resumeTravel, .05f);
+            }
             graph.Evaluate(0f);
+            Check(mixer.GetInputWeight(1) > .999f, "Running pose did not settle before culling");
             Quaternion runningPose = thigh.localRotation;
             float resumedPhase = Get<float>(bot, "rivalTravelPhase");
             double resumedTime = run.GetTime();
@@ -951,9 +974,12 @@ namespace Aaris.MapReview.Editor
             Set(bot, "virtualMotionSpeed", walk / frame); Set(bot, "virtualMotionFacing", heading);
             Set(bot, "virtualMotionActive", true); Set(bot, "lastMovementTime", Time.time - 1f);
             Call(bot, "AdvanceVisibleVirtualMotion", Time.time);
-            Check((actor.transform.position - start).magnitude < .002f,
+            // The baked path includes clearance. A visible controller spends
+            // it in the native Move and launches from the actual floor.
+            Vector3 launch = new Vector3(start.x, house.transform.position.y, start.z);
+            Check((actor.transform.position - launch).magnitude < .002f,
                 "Ground step before vault admission did not run: before=" + before.ToString("F5") +
-                ", expected=" + start.ToString("F5") + ", actual=" + actor.transform.position.ToString("F5") +
+                ", expected=" + launch.ToString("F5") + ", actual=" + actor.transform.position.ToString("F5") +
                 ", frame=" + Time.deltaTime + ", activeVault=" + Get<bool>(bot, "groundWindowVaultActive") +
                 ", virtual=" + Get<bool>(bot, "virtualBody") + ", enabledCC=" + capsule.enabled);
             Check((bool)Call(bot, "BeginGroundWindowVault", vaultTraversal, 0, true, Time.time),
@@ -963,7 +989,7 @@ namespace Aaris.MapReview.Editor
             Call(bot, "AdvanceGroundWindowVault", Time.time, .35f, 350f * 350f);
             arc = Get<AarisArchitecturalTraversal.VaultArc>(bot, "groundWindowArc");
             report.visibleVaultLaunchHasNoDebt = arc.elapsed == 0f &&
-                (actor.transform.position - start).sqrMagnitude < .000001f;
+                (actor.transform.position - launch).sqrMagnitude < .000001f;
             Check(report.visibleVaultLaunchHasNoDebt, "Same-frame ground movement plus vault spent time twice");
             // A temporarily unavailable physical receiver must not accumulate
             // time that is dumped on a visible virtual/body handoff.
@@ -975,7 +1001,7 @@ namespace Aaris.MapReview.Editor
             Call(bot, "AdvanceGroundWindowVault", Time.time, .035f, 350f * 350f);
             Check(Mathf.Abs(Get<float>(bot, "groundWindowVaultDebt") - .035f) < .00001f,
                 "Repeated blocked physical receiver accumulated visible vault debt");
-            Check((actor.transform.position - start).sqrMagnitude < .000001f,
+            Check((actor.transform.position - launch).sqrMagnitude < .000001f,
                 "Missing receiver moved an unsupported physical vault");
             Call(bot, "SetSimulationBody", true); Call(bot, "SetNativeReceiverEnabled", true);
             Call(bot, "AdvanceGroundWindowVault", Time.time, .35f, 350f * 350f);

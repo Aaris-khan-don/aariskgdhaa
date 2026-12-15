@@ -42,6 +42,67 @@ namespace Aaris.MapReview
         private AarisTacticalAirdrop tacticalAirdrop;
         private AarisBattleActions pacingPlayerCombat;
 
+        // Physical rivals keep moving and reacting between decisions. A late
+        // frame may make many independent sight searches due at once. Reserve
+        // the next frame for the oldest requests before admitting new ones,
+        // regardless of the order in which Unity calls the actors' Updates.
+        private struct SightTurn
+        {
+            internal int requested, reserved, served;
+            internal bool queued;
+        }
+        private readonly SightTurn[] sightTurns = new SightTurn[RivalCount];
+        private readonly System.Collections.Generic.Queue<int> sightWaiters =
+            new System.Collections.Generic.Queue<int>(RivalCount);
+        private int sightFrame, sightAvailable;
+
+        private void ResetSightTurns()
+        {
+            sightWaiters.Clear();
+            Array.Clear(sightTurns, 0, sightTurns.Length);
+            sightFrame = sightAvailable = 0;
+        }
+
+        internal bool TryBeginSightSearch(int slot)
+        {
+            if (!AarisMobileStreamingFrameGate.IsConstrainedDevice() ||
+                (uint)slot >= RivalCount) return true;
+            int frame = Time.frameCount + 1; // zero is the unused seat stamp
+            if (sightFrame != frame)
+            {
+                sightFrame = frame;
+                float dt = Time.smoothDeltaTime;
+                sightAvailable = dt < .025f ? 4 : dt < .05f ? 6 : 8;
+                while (sightAvailable > 0 && sightWaiters.Count > 0)
+                {
+                    int next = sightWaiters.Dequeue();
+                    ref SightTurn waiting = ref sightTurns[next];
+                    waiting.queued = false;
+                    // Dead, virtual or suspended actors stop asking. A stale
+                    // slot must not block the next group behind it.
+                    if (waiting.requested != frame - 1) continue;
+                    waiting.reserved = frame;
+                    sightAvailable--;
+                }
+            }
+            ref SightTurn turn = ref sightTurns[slot];
+            if (turn.served == frame) return false;
+            turn.requested = frame;
+            if (turn.reserved != frame)
+            {
+                if (turn.queued) return false;
+                if (sightAvailable == 0)
+                {
+                    sightWaiters.Enqueue(slot);
+                    turn.queued = true;
+                    return false;
+                }
+                sightAvailable--;
+            }
+            turn.served = frame;
+            return true;
+        }
+
         public int PacingTickCount { get; private set; }
         public int StrategicOrderCount { get; private set; }
         public int LastPacingCandidateCount { get; private set; }
@@ -72,6 +133,7 @@ namespace Aaris.MapReview
         /// <summary>Clear match-local intent and event pools before scene reload.</summary>
         public void ResetTacticalForNewMatch()
         {
+            ResetSightTurns();
             Array.Clear(strategicWaypoints, 0, strategicWaypoints.Length);
             Array.Clear(strategicUntil, 0, strategicUntil.Length);
             Array.Clear(strategicKinds, 0, strategicKinds.Length);
@@ -212,8 +274,7 @@ namespace Aaris.MapReview
         }
 
         internal float StrategicTravelSpeed(int slot) =>
-            slot >= 0 && slot < RivalCount && strategicKinds[slot] == 3
-                ? RivalArmedSprintSpeed : RivalJogSpeed;
+            HasSupplyOrder(slot) ? RivalArmedSprintSpeed : RivalJogSpeed;
 
         private void RefreshCompoundRallyPoint()
         {
@@ -396,8 +457,14 @@ namespace Aaris.MapReview
             patrol.resumeAt = 0f;
         }
 
-        internal float StrategicArrivalDistance(int slot) =>
-            slot >= 0 && slot < RivalCount && strategicKinds[slot] == 3 ? 1.75f : 3f;
+        internal bool HasSupplyOrder(int slot) =>
+            slot >= 0 && slot < RivalCount && strategicKinds[slot] == 3;
+
+        internal bool HasActiveSupplyOrder(int slot, float now) =>
+            HasSupplyOrder(slot) && now < strategicUntil[slot] &&
+            (tacticalAirdrop == null || tacticalAirdrop.AttractsRivals);
+
+        internal float StrategicArrivalDistance(int slot) => HasSupplyOrder(slot) ? 1.75f : 3f;
 
         internal bool TryTakeSupplyForRival(Transform rival, out AarisWeaponState weapon,
             out int medkits, out bool helmet, out bool vest)

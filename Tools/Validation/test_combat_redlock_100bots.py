@@ -474,8 +474,10 @@ class CombatEndToEndContract(unittest.TestCase):
         # exact shooter position and the PhysX cover-ray remains required.
         self.assertIn("TrySeekTacticalCover(damageOrigin, Time.time);", reaction)
         self.assertEqual(reaction.count("attacker.transform.position"), 1)
-        for part in ("Vector3 coverAxis = bounds.center - attackerPosition;",
-                     "Vector3 candidate = bounds.center + coverAxis.normalized *",
+        for part in ("Vector3 axis = center - attackerPosition;",
+                     "candidate = center + axis * (edge + 1.1f);",
+                     "!TryTacticalCoverPoint(bounds, attackerPosition, selfPosition, out Vector3 candidate)",
+                     "!TryGroundedCoverPoint(candidate, out candidate)",
                      "!obstacle.Raycast(new Ray(coverFrom, coverRay / coverDistance),",
                      "out RaycastHit blocker, coverDistance)"):
             self.assertIn(part, reaction)

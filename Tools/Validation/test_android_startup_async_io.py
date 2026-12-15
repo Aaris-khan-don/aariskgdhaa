@@ -24,7 +24,11 @@ class AndroidStartupDiagnosticsTests(unittest.TestCase):
 
     def test_first_report_is_queued_after_initialize(self):
         record = self.text.split("private void Record(string reason)", 1)[1]
-        self.assertIn("diagnosticWriter.Enqueue(diagnosticSession, reason, LatestReport)", record)
+        self.assertIn("diagnosticWriter.EnqueueSnapshot(diagnosticSession, reason, s)", record)
+        self.assertIn("latestSnapshot = s;", record)
+        self.assertNotIn("JsonUtility.ToJson(", record)
+        self.assertNotIn("s.Encode()", record)
+        self.assertIn("item.snapshot.Encode()", self.writer.split("private void Pump(", 1)[1])
         begin = self.writer.split("internal long BeginSession(", 1)[1].split(
             "internal bool Enqueue(", 1)[0]
         self.assertLess(begin.index("rotate = true"), begin.index("EnsureWorkerLocked()"))

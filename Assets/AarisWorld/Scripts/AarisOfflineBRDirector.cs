@@ -35,7 +35,7 @@ namespace Aaris.MapReview
         private static readonly ProfilerMarker k_AimSelection =
             new ProfilerMarker("Aaris.AI.AimTargetCandidates");
 #endif
-        private const float OceanCutoff = -37.35f;
+        internal const float OceanCutoff = -37.35f;
         private readonly AarisOfflineRival[] rivals = new AarisOfflineRival[RivalCount];
         private static AarisOfflineBRDirector activeDirector;
         private AarisDeathCrateWorld deathCrates;
@@ -755,10 +755,16 @@ namespace Aaris.MapReview
 
         // Prefab assets are not necessarily activeInHierarchy before spawning.
         // Check authored activeSelf ancestry and mesh content only on setup.
-        internal static bool HasRenderableRivalPrefab(GameObject source)
+        internal static bool HasRenderableRivalPrefab(GameObject source) =>
+            TryGetRivalRenderers(source, out _);
+
+        internal static bool TryGetRivalRenderers(GameObject source, out Renderer[] renderers)
         {
+            renderers = null;
             if (source == null || !source.activeSelf) return false;
-            foreach (Renderer renderer in source.GetComponentsInChildren<Renderer>(true))
+            renderers = source.GetComponentsInChildren<Renderer>(true);
+            Transform root = source.transform;
+            foreach (Renderer renderer in renderers)
             {
                 if (renderer == null || !renderer.enabled ||
                     renderer.forceRenderingOff) continue;
@@ -767,7 +773,7 @@ namespace Aaris.MapReview
                 while (node != null)
                 {
                     if (!node.gameObject.activeSelf) { active = false; break; }
-                    if (node == source.transform) break;
+                    if (node == root) break;
                     node = node.parent;
                 }
                 if (!active) continue;
@@ -2225,6 +2231,10 @@ namespace Aaris.MapReview
             return true;
         }
 
+        internal bool HasInactiveCoverAtRivalFeet(Vector3 feet) =>
+            nearbyColliders != null && nearbyColliders.HasPotentialInactiveObstacle(
+                feet + Vector3.up * .9f, new Vector3(.31f, .9f, .31f), Quaternion.identity);
+
         internal static Vector3 CoincidentSeparationDirection(int selfSlot, int otherSlot)
         {
             // Pair-symmetric fallback: coincident actors receive opposite
@@ -2346,7 +2356,7 @@ namespace Aaris.MapReview
         // The closest rival may be behind cover while another is visible.
         // Only a bot whose first target already failed a combat-range LOS
         // check asks for an alternative. Scan positions once without GC;
-        // then try at most THREE nearest alternate LOS paths. This avoids
+        // then try at most six nearest alternate LOS paths. This avoids
         // 100 expensive raycasts per thinking bot on 2 GB Android devices.
         internal bool TryFindVisibleRivalAlternative(AarisOfflineRival hunter,
             Transform blocked, out Transform victim, out AarisOfflineHealth victimHealth)
@@ -2916,6 +2926,7 @@ namespace Aaris.MapReview
         // without RaycastAll allocations when >20 cover hits overlap.
         private RaycastHit[] crowdedSightHits;
         private float nextThink, nextAttack, verticalSpeed, turnOffset, visualBlend;
+        private bool physicalThinkPending;
         private float facingYawVelocity;
         private Vector3 horizontalVelocity, separationVelocity, contactSeparationVelocity;
         private float nextSeparationAt;
@@ -3016,27 +3027,60 @@ namespace Aaris.MapReview
                 nextThink = Mathf.Min(nextThink, now + .08f);
         }
 
-        private void Patrol(float now, Vector3 feet, ref Vector3 desired, ref float speed)
+        private Vector3 Patrol(float now, Vector3 feet, ref Vector3 desired, ref float speed,
+            out bool pursuingPickup)
         {
+            pursuingPickup = false;
             // The director changes intent only. Existing acceleration, terrain,
             // cover, spacing and capsule/virtual movement remain authoritative.
-            if (owner.TryGetStrategicWaypoint(spatialSlot, now, out Vector3 waypoint))
+            bool ordered = owner.TryGetStrategicWaypoint(spatialSlot, now, out Vector3 waypoint);
+            // A local pickup can interrupt a routine patrol until the next
+            // scan. Supply responders retain their assignment. A pooled
+            // visual can be rebound elsewhere between turns, so compare
+            // the exact floor record as well as the visual.
+            if (!ReferenceEquals(scavengeTarget, null) && (scavengeTarget == null || carriedGun != null || now >= nextLootAt ||
+                scavengeTarget.IsConsumed || scavengeState == null ||
+                !ReferenceEquals(scavengeTarget.State, scavengeState) || !scavengeTarget.gameObject.activeInHierarchy))
+                SetScavengeTarget(null);
+            if (scavengeTarget != null)
+            {
+                Vector3 pickup = scavengeTarget.transform.position;
+                Vector3 approach = pickup - feet;
+                float square = approach.sqrMagnitude;
+                // Use the floor scan's original range/height limits again:
+                // a moved item or teleported actor must not keep an old goal.
+                if (!(square < 25f * 25f) || Mathf.Abs(approach.y) > 2.5f)
+                    SetScavengeTarget(null);
+                else if (!ordered || !owner.HasSupplyOrder(spatialSlot))
+                {
+                    // Carry priority only through this movement turn. A house
+                    // exploration route must not overwrite a real nearby gun;
+                    // combat, healing and supply orders still take precedence.
+                    pursuingPickup = true;
+                    // Shorten the existing scan deadline only on arrival.
+                    // A failed pickup at our feet must not cause a scan every
+                    // frame. The normal simulation turn still owns all checks.
+                    const float reach = AarisOwnerDropLock.PickupRadius;
+                    if (square > reach * reach) approachingPickup = true;
+                    else if (approachingPickup)
+                    {
+                        approachingPickup = false;
+                        nextLootAt = Mathf.Min(nextLootAt, now + .08f + (spatialSlot % 5) * .02f);
+                    }
+                    approach.y = 0f;
+                    speed = approach.sqrMagnitude > 1f ? owner.RivalJogSpeed : 0f;
+                    desired = approach.normalized * speed;
+                    return pickup;
+                }
+            }
+            if (ordered)
             {
                 Vector3 approach = waypoint - feet;
                 approach.y = 0f;
                 float arrival = owner.StrategicArrivalDistance(spatialSlot);
                 speed = approach.sqrMagnitude > arrival * arrival ? owner.StrategicTravelSpeed(spatialSlot) : 0f;
                 desired = approach.normalized * speed;
-                return;
-            }
-            if (carriedGun == null && scavengeTarget != null && !scavengeTarget.IsConsumed &&
-                scavengeTarget.gameObject.activeInHierarchy)
-            {
-                Vector3 approach = scavengeTarget.transform.position - feet;
-                approach.y = 0f;
-                speed = approach.sqrMagnitude > 1f ? owner.RivalJogSpeed : 0f;
-                desired = approach.normalized * speed;
-                return;
+                return waypoint;
             }
             Vector3 offset = roamPoint - feet;
             offset.y = 0f;
@@ -3052,7 +3096,68 @@ namespace Aaris.MapReview
             }
             speed = now < roamPauseUntil ? 0f : roamPace;
             desired = offset.normalized * speed;
+            return roamPoint;
         }
+
+        // Rotating the goal vector afresh at each blocked step points back
+        // into long walls. Remember the successful direction in world space,
+        // never a clearance result. Each step still needs the full floor,
+        // obstruction and slope checks. Only ordinary virtual patrols use it.
+        private struct PatrolDetour
+        {
+            private Vector3 goal, tangent, firstContact;
+            private float hand, expiresAt, retryAt;
+            internal bool BackingOut { get; private set; }
+
+            internal bool Continue(Vector3 destination, float now) =>
+                now < expiresAt && (destination - goal).sqrMagnitude < .01f;
+
+            internal int DirectAttempt(float now) => now < retryAt ? 1 : 0;
+
+            internal Vector3 AlongWall(float distance, bool turnOut) =>
+                (turnOut ? Quaternion.Euler(0f, hand * 12f, 0f) * tangent : tangent) * distance;
+
+            internal void Start(Vector3 destination, Vector3 feet, Vector3 step, float side, float now,
+                bool backOut = false)
+            {
+                goal = destination;
+                firstContact = feet;
+                hand = side;
+                tangent = step.normalized;
+                BackingOut = backOut;
+                retryAt = now + .55f;
+                expiresAt = backOut ? retryAt : now + 9f;
+            }
+
+            internal void DirectBlocked(Vector3 feet)
+            {
+                // Two blocked approaches give a better wall direction than
+                // rotating an oblique approach by 90 degrees. Ignore short or
+                // backwards samples. This is only a hint for the next sweep.
+                Vector3 along = feet - firstContact;
+                along.y = 0f;
+                if (along.sqrMagnitude <= 2.25f || Vector3.Dot(tangent, along) <= 0f) return;
+                tangent = along.normalized;
+                if (along.sqrMagnitude > 12f * 12f) firstContact = feet;
+            }
+
+            internal void Advance(int attempt, int direct, Vector3 step, float now)
+            {
+                if (attempt == direct)
+                {
+                    // A shallow approach can get one clear step before
+                    // touching the same wall. Drop the backup after two
+                    // direct steps. Neither path extends the detour deadline.
+                    if (retryAt == 0f) expiresAt = 0f;
+                    retryAt = 0f;
+                    return;
+                }
+                if (attempt == 2) tangent = step.normalized;
+                if (now >= retryAt) retryAt = now + .85f;
+            }
+        }
+
+        private PatrolDetour patrolDetour;
 
         private void RecoverBlockedTravel(float now, Vector3 feet, ref Vector3 desired)
         {
@@ -3238,7 +3343,7 @@ namespace Aaris.MapReview
         }
 
         private bool PlanArchitecturalTravel(float now, Vector3 feet, bool urgent,
-            ref Vector3 desired, ref float speed, out float distanceToPoint)
+            ref Vector3 desired, ref float speed, out float distanceToPoint, bool supplyTravel)
         {
             distanceToPoint = float.PositiveInfinity;
             if (urgent || architecturalRoute != null &&
@@ -3248,8 +3353,10 @@ namespace Aaris.MapReview
                 nextArchitecturalRouteAt = Mathf.Max(nextArchitecturalRouteAt, now + 2f);
             }
             if (urgent) { pendingWindowVault = null; return false; }
+            if (supplyTravel) PreserveSupplyExit(now);
             if (pendingWindowVault != null &&
-                (now > pendingWindowVaultUntil || !pendingWindowVault.isActiveAndEnabled)) pendingWindowVault = null;
+                (now > pendingWindowVaultUntil || !pendingWindowVault.isActiveAndEnabled ||
+                 supplyTravel && !pendingWindowVaultInside)) pendingWindowVault = null;
             if (architecturalRoute == null && pendingWindowVault == null && now >= nextArchitecturalRouteAt)
             {
                 // Deterministic staggering; search only every few seconds, not
@@ -3257,7 +3364,7 @@ namespace Aaris.MapReview
                 // explores upper floors; any rival can follow a nearby target
                 // upstairs, and every rival can use open entry/exit routes.
                 nextArchitecturalRouteAt = now + 4f + (Mathf.Abs(spatialSlot) % 7) * .23f;
-                bool seekUpper = (Mathf.Abs(spatialSlot) + (int)(now / 18f)) % 3 == 0;
+                bool seekUpper = !supplyTravel && (Mathf.Abs(spatialSlot) + (int)(now / 18f)) % 3 == 0;
                 if (target != null && canSee)
                 {
                     Vector3 targetDelta = target.position - feet;
@@ -3270,17 +3377,26 @@ namespace Aaris.MapReview
                 if (tryWindow && owner.TryRivalArchitecturalVault(feet, desired, spatialSlot, now,
                     out pendingWindowVault, out pendingWindowVaultLink, out pendingWindowVaultInside))
                 {
-                    pendingWindowVaultUntil = now + 4f;
-                    architecturalProgressAt = now;
-                    architecturalClosestPointSquared = float.PositiveInfinity;
+                    if (supplyTravel && !pendingWindowVaultInside) pendingWindowVault = null;
+                    else
+                    {
+                        pendingWindowVaultUntil = now + 4f;
+                        architecturalProgressAt = now;
+                        architecturalClosestPointSquared = float.PositiveInfinity;
+                    }
                 }
                 else if (owner.TryRivalArchitecturalRoute(feet, seekUpper,
                     out architecturalRoute, out architecturalRouteIndex,
                     out architecturalRoutePoint, out architecturalRouteDirection))
                 {
-                    architecturalRouteUntil = now + 30f;
-                    architecturalProgressAt = now;
-                    architecturalClosestPointSquared = float.PositiveInfinity;
+                    if (supplyTravel && architecturalRoute.GroundExitDirection(architecturalRouteIndex) != architecturalRouteDirection)
+                        architecturalRoute = null;
+                    else
+                    {
+                        architecturalRouteUntil = now + 30f;
+                        architecturalProgressAt = now;
+                        architecturalClosestPointSquared = float.PositiveInfinity;
+                    }
                 }
             }
             if (pendingWindowVault != null)
@@ -3347,12 +3463,38 @@ namespace Aaris.MapReview
             return false;
         }
 
+        private void PreserveSupplyExit(float now)
+        {
+            if (architecturalRoute == null) return;
+            int count = architecturalRoute.PointCount(architecturalRouteIndex);
+            int exit = architecturalRoute.GroundExitDirection(architecturalRouteIndex);
+            if (exit != 0 && architecturalRouteDirection == exit) return;
+            int previous = architecturalRoutePoint - architecturalRouteDirection;
+            if (exit != 0 && (architecturalRouteDirection == 1 || architecturalRouteDirection == -1) &&
+                previous >= 0 && previous < count)
+            {
+                // An order can arrive halfway up a stair or through a doorway.
+                // Retrace the admitted segment before taking the exit route;
+                // discarding it here could strand an actor between floors.
+                architecturalRouteDirection = exit;
+                architecturalRoutePoint = previous;
+                architecturalRouteUntil = now + 30f;
+                architecturalClosestPointSquared = float.PositiveInfinity;
+                architecturalProgressAt = now;
+                return;
+            }
+            architecturalRoute = null;
+            nextArchitecturalRouteAt = Mathf.Max(nextArchitecturalRouteAt, now + 2f);
+        }
+
         // This is the same state transition used by normal camera/distance LOD.
         // Neither an ongoing arc nor its falling recovery is restarted on entry.
         private void SetSimulationBody(bool virtualized)
         {
             if (virtualBody == virtualized) return;
             virtualBody = virtualized;
+            physicalThinkPending = false;
+            patrolDetour = default;
             virtualMotionActive = smoothVirtualMotion = false;
             virtualTravelSinceThink = Vector3.zero;
             if (!virtualized && !groundWindowVaultActive) verticalSpeed = -1.5f;
@@ -3744,6 +3886,15 @@ namespace Aaris.MapReview
         }
         private float nextLootAt, nextSupplyLootAt, landingKitAt;
         private AarisWeaponPickup scavengeTarget;
+        private AarisWeaponState scavengeState;
+        private bool approachingPickup;
+
+        private void SetScavengeTarget(AarisWeaponPickup pickup)
+        {
+            scavengeTarget = pickup;
+            scavengeState = pickup != null ? pickup.State : null;
+            approachingPickup = false;
+        }
         private AarisWeaponSpec carriedGun;
         private int carriedMagazine, carriedReserve;
         private uint remoteLootSeed;
@@ -3963,6 +4114,8 @@ namespace Aaris.MapReview
         {
             owner = director;
             spatialSlot = encounterSlot;
+            physicalThinkPending = false;
+            patrolDetour = default;
             rivalNextCrouchAt = Time.time + .8f + (encounterSlot % 7) * .19f;
             rivalLastStanceShapeAt = Time.time;
             health = self;
@@ -3994,6 +4147,7 @@ namespace Aaris.MapReview
             // number must not hide a visible fighter for another 1.5 seconds.
             staggeredVisualDelay = Time.time + (encounterSlot % 5) * .015f;
             nextCameraProbe = Time.time;
+            SetScavengeTarget(null);
             nextLootAt = Time.time + encounterSlot * 0.035f + 1f;
             landingKitAt = Time.time + 6f + (encounterSlot % 5) * .55f;
             remoteLootSeed = 0x9E3779B9u ^ ((uint)encounterSlot + 1u);
@@ -4152,6 +4306,11 @@ namespace Aaris.MapReview
         {
             if (visualRoot == null) return;
             detailedRenderers = visualRoot.GetComponentsInChildren<Renderer>(true);
+            RememberRendererDefaults();
+        }
+
+        private void RememberRendererDefaults()
+        {
             authoredRendererForcedOff = new bool[detailedRenderers.Length];
             for (int i = 0; i < detailedRenderers.Length; i++)
                 authoredRendererForcedOff[i] = detailedRenderers[i] != null &&
@@ -4209,7 +4368,10 @@ namespace Aaris.MapReview
             GameObject visual = owner.TakeRetiredRivalRig(transform);
             bool reusedRig = visual != null;
             if (!reusedRig) visual = Instantiate(prefab, transform, false);
-            if (!AarisOfflineBRDirector.HasRenderableRivalPrefab(visual))
+            // Use the validation snapshot for this rig's lifetime. Scanning
+            // a second time here traversed every bone and allocated another
+            // renderer array even for an already fitted, recycled rig.
+            if (!AarisOfflineBRDirector.TryGetRivalRenderers(visual, out Renderer[] renderers))
             {
                 Destroy(visual);
                 BuildFallbackSilhouette();
@@ -4217,7 +4379,8 @@ namespace Aaris.MapReview
             }
             visual.name = "Rival humanoid visual";
             visualRoot = visual;
-            CacheDetailedRenderers();
+            detailedRenderers = renderers;
+            RememberRendererDefaults();
             if (!reusedRig) owner.PrepareImportedRival(visual, detailedRenderers);
             var animator = visual.GetComponentInChildren<Animator>(true);
             if (animator == null) animator = visual.AddComponent<Animator>();
@@ -4742,7 +4905,7 @@ namespace Aaris.MapReview
                         carriedMagazine = supply.Magazine;
                         carriedReserve = supply.Reserve;
                         remoteLoadoutGiven = true;
-                        scavengeTarget = null;
+                        SetScavengeTarget(null);
                     }
                     medkits = Mathf.Min(4, medkits + supplyMedkits);
                     if (supplyHelmet) health.TryEquipSupplyHelmet();
@@ -4755,10 +4918,11 @@ namespace Aaris.MapReview
                 AarisWeaponSpec found = null;
                 AarisWeaponState scavenged = null;
                 bool waitingForLoot = false;
+                SetScavengeTarget(null);
                 if (playerDistanceSqr < 76f * 76f)
                 {
                     owner.TryLootForRival(transform, out scavenged);
-                    scavengeTarget = scavenged == null ? owner.FindScavengeTarget(transform) : null;
+                    if (scavenged == null) SetScavengeTarget(owner.FindScavengeTarget(transform));
                     waitingForLoot = now < landingKitAt + (scavengeTarget != null ? 6f : 0f);
                 }
                 if (scavenged != null && scavenged.Spec != null)
@@ -4780,7 +4944,7 @@ namespace Aaris.MapReview
                     {
                         found = AarisWeaponCatalog.Select(ref remoteLootSeed, false);
                         remoteLoadoutGiven = found != null;
-                        if (found != null) scavengeTarget = null;
+                        if (found != null) SetScavengeTarget(null);
                     }
                 }
                 if (found != null)
@@ -4950,8 +5114,14 @@ namespace Aaris.MapReview
             Vector3 selfPosition = transform.position;
             Vector3 selfForward = transform.forward;
             bool acquiredPlayer = false;
+            // Only a due simulation turn can request a decision. A physical
+            // actor in the 90–155 m band retries the pending perception alone
+            // between its 350 ms ticks. Never advance its fire or loot clock.
             if (simulationDue && now >= nextThink)
+                physicalThinkPending = true;
+            if (physicalThinkPending && owner.TryBeginSightSearch(spatialSlot))
             {
+                physicalThinkPending = false;
                 nextThink = now + .35f + UnityEngine.Random.Range(0f, .14f);
                 if (owner.MayAttackPlayer(this) && HasPlayerSightForSelection())
                 {
@@ -5083,6 +5253,9 @@ namespace Aaris.MapReview
             }
             if (canSee && !seekingCover && carriedGun != null)
                 desired = Vector3.ClampMagnitude(desired, owner.RivalCombatSpeed);
+            bool pursuingPickup = false;
+            bool patrolling = !breakingContact && !healing && !searching && !holdingCover && !canSee &&
+                (target == null || target != recentRivalAttacker || now >= recentRivalAttackerUntil);
             if (breakingContact)
             {
                 // Take a short step during the pivot, then accelerate into
@@ -5091,12 +5264,13 @@ namespace Aaris.MapReview
                 moveSpeed = Mathf.Lerp(1.05f, owner.RivalJogSpeed, Mathf.InverseLerp(-.3f, .8f, aligned));
                 desired = breakawayHeading * moveSpeed;
             }
-            else if (!healing && !searching && !holdingCover && !canSee &&
-                (target == null || target != recentRivalAttacker || now >= recentRivalAttackerUntil))
-                Patrol(now, selfPosition, ref desired, ref moveSpeed);
+            else if (patrolling)
+                Patrol(now, selfPosition, ref desired, ref moveSpeed, out pursuingPickup);
             bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
-                healing || searching || holdingCover || breakingContact || canSee && distance < FireRange * 1.2f,
-                ref desired, ref moveSpeed, out float routeRemaining);
+                healing || searching || holdingCover || breakingContact || pursuingPickup ||
+                canSee && distance < FireRange * 1.2f,
+                ref desired, ref moveSpeed, out float routeRemaining,
+                patrolling && owner.HasActiveSupplyOrder(spatialSlot, now));
             if (AdvanceGroundWindowVault(now, dt, playerDistanceSqr)) return;
             if (!healing && !breakingContact && (!canSee || seekingCover) && (!searching || now >= reactionAt && distance > 2f))
                 RecoverBlockedTravel(now, selfPosition, ref desired);
@@ -5414,11 +5588,14 @@ namespace Aaris.MapReview
             virtualTravelSinceThink = Vector3.zero;
             virtualMotionActive = false;
             Vector3 desired = direction * speed;
-            if (!healing && !clearEngagement && !flanking)
-                Patrol(now, selfPosition, ref desired, ref speed);
+            bool patrolling = !healing && !clearEngagement && !flanking;
+            bool pursuingPickup = false;
+            Vector3 patrolGoal = patrolling
+                ? Patrol(now, selfPosition, ref desired, ref speed, out pursuingPickup) : default;
             bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
-                healing || clearEngagement && distance < FireRange * 1.2f,
-                ref desired, ref speed, out float routeRemaining);
+                healing || pursuingPickup || clearEngagement && distance < FireRange * 1.2f,
+                ref desired, ref speed, out float routeRemaining,
+                patrolling && owner.HasActiveSupplyOrder(spatialSlot, now));
             if (AdvanceGroundWindowVault(now, dt, (playerPosition - selfPosition).sqrMagnitude)) return;
             if (!healing && !clearEngagement)
                 RecoverBlockedTravel(now, selfPosition, ref desired);
@@ -5442,16 +5619,22 @@ namespace Aaris.MapReview
             if (followingArchitecture && desired.sqrMagnitude > .000001f)
                 movement = desired.normalized * Mathf.Min(movement.magnitude, routeRemaining);
             bool moved = false;
+            bool steerPatrol = patrolling && !followingArchitecture && now >= escapeUntil &&
+                desired.sqrMagnitude > .01f;
+            bool detouring = steerPatrol && patrolDetour.Continue(patrolGoal, now);
+            int direct = detouring ? patrolDetour.DirectAttempt(now) : 0;
             if (movement.sqrMagnitude > 0.000001f)
             {
                 for (int attempt = 0; attempt < 3; attempt++)
                 {
-                    // Try both sides of blocked cover or an invalid terrain
-                    // edge. Staying pointed into the same coastline or wall
-                    // indefinitely keeps an otherwise healthy rival stuck.
-                    Vector3 step = attempt == 0 ? movement :
-                        Quaternion.Euler(0f, avoidanceHandedness *
-                            (attempt == 1 ? 95f : -95f), 0f) * movement;
+                    float side = attempt == 1 ? avoidanceHandedness : -avoidanceHandedness;
+                    Vector3 step = movement;
+                    if (attempt != direct)
+                    {
+                        if (detouring) step = patrolDetour.AlongWall(movement.magnitude, attempt == 2);
+                        else if (steerPatrol) step = Vector3.Cross(Vector3.up, movement) * side;
+                        else step = Quaternion.Euler(0f, side * 95f, 0f) * movement;
+                    }
                     // This actor moves by Transform, not CharacterController.
                     // Live cover must participate too: a large wall may remain
                     // active near the player while this rival is virtual.
@@ -5460,7 +5643,13 @@ namespace Aaris.MapReview
                     bool clearStep = smoothVirtualMotion
                         ? owner.TryVirtualMotionPath(selfPosition, step, virtualMotionPath, out checkedPoints, out next)
                         : owner.TryVirtualSupportedMove(selfPosition, step, out next);
+                    if (detouring && attempt == direct && !clearStep)
+                        patrolDetour.DirectBlocked(selfPosition);
                     if (!clearStep) continue;
+                    if (detouring) patrolDetour.Advance(attempt, direct, step, now);
+                    else if (steerPatrol && attempt != direct)
+                        patrolDetour.Start(patrolGoal, selfPosition, step, side, now);
+                    else patrolDetour = default;
                     Vector3 facing = clearEngagement ? toward : step;
                     if (smoothVirtualMotion)
                     {
@@ -5486,6 +5675,20 @@ namespace Aaris.MapReview
                     break;
                 }
                 if (!moved) horizontalVelocity = Vector3.zero;
+            }
+            if (!moved)
+            {
+                // At a concave corner all three sweeps can fail. Try one
+                // short diagonal retreat on the next scheduled turn, then
+                // resume normal steering. Never add a fourth sweep here.
+                if (steerPatrol && movement.sqrMagnitude > .001f &&
+                    !(detouring && patrolDetour.BackingOut))
+                {
+                    Vector3 retreat = Quaternion.Euler(0f, avoidanceHandedness * 120f, 0f) * movement;
+                    patrolDetour.Start(patrolGoal, selfPosition, retreat, avoidanceHandedness, now,
+                        backOut: true);
+                }
+                else patrolDetour = default;
             }
             if (!moved && clearEngagement && toward.sqrMagnitude > .001f)
             {
@@ -5679,7 +5882,7 @@ namespace Aaris.MapReview
         private bool HasSight() { return HasSightTo(target); }
 
         // The director uses this only after the nearest bot target fails
-        // LOS, with at most three alternate candidates per think tick.
+        // LOS, with at most six alternate candidates per think tick.
         internal bool HasSightToRival(Transform victim) => HasSightTo(victim);
 
         private bool HasSightTo(Transform victim)
@@ -5863,6 +6066,54 @@ namespace Aaris.MapReview
 
         internal bool CanSearchCover => !virtualBody && IsAlive && gameObject.activeInHierarchy;
 
+        internal static bool TryTacticalCoverPoint(Bounds bounds, Vector3 attackerPosition,
+            Vector3 selfPosition, out Vector3 candidate)
+        {
+            candidate = default;
+            Vector3 center = bounds.center, extent = bounds.extents;
+            if (!AarisTacticalSoundQueue.Finite(center) || !AarisTacticalSoundQueue.Finite(extent) ||
+                !AarisTacticalSoundQueue.Finite(attackerPosition) || !AarisTacticalSoundQueue.Finite(selfPosition) ||
+                extent.x < 0f || extent.z < 0f) return false;
+            Vector3 axis = center - attackerPosition;
+            axis.y = 0f;
+            if (axis.sqrMagnitude < .01f) return false;
+            axis.Normalize();
+            // Distance to the box edge along the actual threat direction.
+            // max(x,z) projected a 40m-wide, 30cm-deep wall's shelter 20m
+            // behind it, outside the cover search even at its thin rear face.
+            float x = Mathf.Abs(axis.x), z = Mathf.Abs(axis.z);
+            float edge = Mathf.Min(x > .00001f ? extent.x / x : float.PositiveInfinity,
+                z > .00001f ? extent.z / z : float.PositiveInfinity);
+            candidate = center + axis * (edge + 1.1f);
+            candidate.y = selfPosition.y;
+            return AarisTacticalSoundQueue.Finite(candidate);
+        }
+
+        private bool TryGroundedCoverPoint(Vector3 candidate, out Vector3 grounded)
+        {
+            grounded = candidate;
+            // A cover goal is a nearby place to stand on this floor, not a
+            // request to jump to a roof or into a ravine. The real closest
+            // support and full standing capsule must both be valid. These
+            // queries run only for an improved candidate on the 1.5s search.
+            if (!Physics.Raycast(candidate + Vector3.up * .6f, Vector3.down,
+                out RaycastHit support, 1.4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
+                support.collider == null || support.collider is CharacterController ||
+                AarisRivalHitReceiver.IsQueryReceiver(support.collider) ||
+                support.normal.y < .731354f || support.point.y <= AarisOfflineBRDirector.OceanCutoff ||
+                support.rigidbody != null && !support.rigidbody.isKinematic) return false;
+            const float radius = .31f;
+            // On a slope the centre-line ground point is lower than the
+            // capsule's actual contact. Lift the probe by the sphere/plane
+            // contact offset instead of shrinking away foot clearance.
+            grounded.y = support.point.y + AarisOfflineBRDirector.VirtualGroundClearance +
+                radius * (1f / support.normal.y - 1f);
+            if (owner != null && owner.HasInactiveCoverAtRivalFeet(grounded)) return false;
+            return !Physics.CheckCapsule(grounded + Vector3.up * radius,
+                grounded + Vector3.up * (1.8f - radius), radius,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        }
+
         internal void ResolveTacticalCover(Vector3 attackerPosition, float now)
         {
             // Cover candidates are evaluated in one synchronous physics
@@ -5898,16 +6149,14 @@ namespace Aaris.MapReview
                     obstacle.transform.IsChildOf(selfTransform)) continue;
                 Bounds bounds = obstacle.bounds;
                 if (bounds.size.y < .9f || bounds.size.y > 18f) continue;
-                // Only the far side relative to the shooter is valid cover.
-                Vector3 coverAxis = bounds.center - attackerPosition;
-                coverAxis.y = 0f;
-                if (coverAxis.sqrMagnitude < .01f) continue;
-                Vector3 candidate = bounds.center + coverAxis.normalized *
-                    (Mathf.Max(bounds.extents.x, bounds.extents.z) + 1.1f);
-                candidate.y = selfPosition.y;
+                // Only the far side relative to the sampled shooter is valid.
+                if (!TryTacticalCoverPoint(bounds, attackerPosition, selfPosition, out Vector3 candidate))
+                    continue;
                 float cost = (candidate - selfPosition).sqrMagnitude;
                 if (cost < 2f || cost > 160f || cost >= best ||
-                    !owner.IsRivalCoverAvailable(candidate, spatialSlot, now)) continue;
+                    !TryGroundedCoverPoint(candidate, out candidate)) continue;
+                cost = (candidate - selfPosition).sqrMagnitude;
+                if (cost < 2f || cost > 160f || cost >= best) continue;
                 // A low obstacle must really stop a standing-height shot.
                 // Only queried on the existing 1.5s damage/cover cooldown.
                 Vector3 coverFrom = attackerPosition + Vector3.up * 1.25f;
@@ -5916,6 +6165,10 @@ namespace Aaris.MapReview
                 if (coverDistance < .2f ||
                     !obstacle.Raycast(new Ray(coverFrom, coverRay / coverDistance),
                         out RaycastHit blocker, coverDistance)) continue;
+                // Native support/occlusion rejects most foliage and unusable
+                // shelter. Only a genuinely useful improvement scans the
+                // shared 100-rival reservation roster.
+                if (!owner.IsRivalCoverAvailable(candidate, spatialSlot, now)) continue;
                 best = cost;
                 coverDestination = candidate;
             }
@@ -5931,6 +6184,7 @@ namespace Aaris.MapReview
         {
             if (deathHandled || defeated == null || !defeated.IsDead) return;
             deathHandled = true;
+            SetScavengeTarget(null);
             if (groundWindowVaultActive) FinishGroundWindowVault(Time.unscaledTime);
             SetNativeReceiverEnabled(false);
             if (owner != null)

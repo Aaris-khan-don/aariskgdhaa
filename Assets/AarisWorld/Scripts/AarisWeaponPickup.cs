@@ -134,6 +134,12 @@ namespace Aaris.MapReview
             // The pickup and the held gun reuse the same authored finish.
             AarisWeaponInventory.ApplyTextureAwareWeaponFinish(
                 state.Spec, modelRenderers);
+            // Suppress tiny shadow casters on the floor instance only. Keep
+            // the original prefab, shared finish and held model untouched.
+            if (AarisMobileStreamingFrameGate.IsConstrainedDevice())
+                foreach (Renderer part in modelRenderers)
+                    if (part != null)
+                        part.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
             // Measure actual mesh geometry in the pickup root's local space.
             // Unity Renderer.bounds can lag a transform/scale change until a

@@ -114,9 +114,13 @@ run_gate bot_physics Aaris.MapReview.Editor.AarisBotCombatIntegrationQA.Run \
   /tmp/aaris-bot-combat-qa/report.txt 400
 # 3. Saved 2 km original terrain scene with 100 spawned rivals.
 AARIS_FULLSCENE_SOAK_SECONDS=15
-export AARIS_FULLSCENE_SOAK_SECONDS
+AARIS_FULLSCENE_HUD_MODE=detailed
+AARIS_TACTICAL_QA_DIR="$STAGE/full-scene-detailed-hud"
+AARIS_COMPACT_HUD_QA=0
+export AARIS_FULLSCENE_SOAK_SECONDS AARIS_FULLSCENE_HUD_MODE AARIS_TACTICAL_QA_DIR AARIS_COMPACT_HUD_QA
 run_gate full_scene Aaris.MapReview.Editor.AarisFullSceneCombatSoak.Run \
   /tmp/aaris-full-scene-combat-soak/result.txt 520
+grep -q '^HUD_MODE=detailed RUNTIME=detailed ' /tmp/aaris-full-scene-combat-soak/result.txt
 grep -q '^SPAWNED_REAL_SCENE=100/100 ' \
   /tmp/aaris-full-scene-combat-soak/result.txt || {
     echo AARIS_ULTRA_QA_100_BOT_SPAWN_FAILED; exit 22;

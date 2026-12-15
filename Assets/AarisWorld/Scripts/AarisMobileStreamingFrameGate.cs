@@ -14,7 +14,7 @@ namespace Aaris.MapReview
         {
             General, SceneLoad, SceneUnload, VisualIn, VisualOut,
             ShaderDraw, RivalRig, RivalProxy, RivalReceiver, Index,
-            RoadVehicle, GroundLoot, GroundSupply, LeafPool, Count
+            RoadVehicle, GroundLoot, GroundSupply, LeafPool, VehicleRetirement, Count
         }
 
         [System.Flags]
@@ -39,7 +39,7 @@ namespace Aaris.MapReview
         private static ulong lastFrameStartTimestamp;
         private static readonly float[] initialCostMs =
             { 1.0f, 1.35f, 1.35f, 0.55f, 0.50f, 1.20f, 1.8f, 0.55f, 0.65f, 0.50f,
-              1.8f, 1.2f, 0.65f, 0.50f };
+              1.8f, 1.2f, 0.65f, 0.50f, 0.65f };
         private static readonly float[] typicalCostMs = new float[(int)Work.Count];
         private static readonly float[] tailCostMs = new float[(int)Work.Count];
         // Historical CPU/GPU pressure may remain above the target for an
@@ -151,6 +151,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             missedFrameDebt = 0;
             recentMisses = 0;
+            periodicStallsThroughFrame = -1;
             observedBudget = 0f;
 #endif
             System.Array.Clear(measuredBudgetWaitFramePlusOne, 0, measuredBudgetWaitFramePlusOne.Length);
@@ -189,6 +190,22 @@ namespace Aaris.MapReview
             int index = (int)work;
             return System.Math.Max(initialCostMs[index],
                 System.Math.Max(typicalCostMs[index] * 1.20f, tailCostMs[index]));
+        }
+
+        // Scope one admitted synchronous operation, including early exits
+        // after a failed placement. Never hold this timer over a yield.
+        internal readonly struct WorkTimer : System.IDisposable
+        {
+            private readonly Work work;
+            private readonly long started;
+
+            internal WorkTimer(Work work)
+            {
+                this.work = work;
+                started = Timestamp();
+            }
+
+            public void Dispose() => RecordMeasuredWork(work, started);
         }
 
         internal static void RecordMeasuredWork(Work work, long startedAt)
@@ -324,6 +341,38 @@ namespace Aaris.MapReview
             return TryClaimOptionalModelBuild(false, work, due);
         }
 
+        // Unregistering a parked hierarchy touches PhysX even when the
+        // instance is pooled. Acquire the slot before changing ownership.
+        // Keep this wait and cost independent of expensive vehicle builds.
+        internal static bool TryClaimVehicleRetirement()
+        {
+            return !IsConstrainedDevice() || TryClaimMeasuredWork(Work.VehicleRetirement, due: true);
+        }
+
+        // One controller can finish an admitted transition in LateUpdate.
+        // Its own claim remains valid, but essential work/interaction may have
+        // arrived since its early Update. Recheck those hard fences without
+        // taking a second slot or restarting the measured-budget waiter.
+        internal static bool CanContinueMeasuredWork(Work work)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (nativeReservationFrame == Time.frameCount || IsInteractionFrame || IsEssentialJsonParseFrame() || IsEssentialRigFrame() ||
+                IsNativeTeardownSettleFrame() || IsAssetCleanupPending() || IsAdditiveSceneBusy())
+                return false;
+            bool audioBusy = IsEssentialAudioImportBusy();
+            bool weaponBusy = IsEssentialWeaponImportBusy();
+            bool lootBusy = IsEssentialLootManifestBusy();
+            if (audioBusy || weaponBusy || lootBusy) return false;
+            if (IsConstrainedDevice())
+            {
+                int frame = Time.frameCount;
+                if (IsOptionalImportBusy()) return false;
+                return claimedFrame == frame && (currentWorkMask & (1 << (int)work)) != 0;
+            }
+#endif
+            return true;
+        }
+
         // Runtime managers are scene-owned, but a native reclamation request
         // can outlive its scene. Critical admission must observe this process
         // handle as well as its local one. Unlike the optional-work gate, this
@@ -342,6 +391,9 @@ namespace Aaris.MapReview
 
 #if UNITY_ANDROID && !UNITY_EDITOR
         private static int claimedFrame = -1;
+        // An essential physics/teardown reservation can supersede an earlier
+        // optional claim. Keep that distinction after claimedFrame is set.
+        private static int nativeReservationFrame = -1;
         // Native model/import admission is spaced during actual OS thermal
         // throttling. The frame gap is bounded; every optional job retries.
         // Gameplay-critical spawn/physics paths never enter this gate.
@@ -349,9 +401,20 @@ namespace Aaris.MapReview
         private static float observedBudget;
         private static int missedFrameDebt;
         private static uint recentMisses;
+        // The runtime's time-based windows see hitches which are farther
+        // apart than our 24-frame history. Carry that signal through early
+        // work on the next frame only, so a disabled monitor cannot latch it.
+        private static int periodicStallsThroughFrame = -1;
+
+        internal static void MarkPeriodicStalls()
+        {
+            if (IsConstrainedDevice()) periodicStallsThroughFrame = Time.frameCount + 1;
+        }
+
         // Accumulates three units per missed present. A single hitch cannot
         // suppress the camera prefetch path. On-time frames repay one each.
-        internal static bool LimitViewPrefetch => missedFrameDebt >= 16;
+        internal static bool LimitViewPrefetch => missedFrameDebt >= 16 ||
+            (periodicStallsThroughFrame >= 0 && Time.frameCount <= periodicStallsThroughFrame);
         private static int lastSpeculativeFrame = -1;
         internal static int ThermalSpacingDeferredAttempts { get; private set; }
         // One frame of native retirement after a streamed hierarchy is destroyed.
@@ -790,6 +853,7 @@ namespace Aaris.MapReview
         private static void Reset()
         {
             claimedFrame = -1;
+            nativeReservationFrame = -1;
             frameStartTicks = 0;
             timingFrame = protectedThroughFrame = -1;
             protectedActivity = activity = priorActivity = FrameActivity.None;
@@ -929,6 +993,7 @@ namespace Aaris.MapReview
             consecutivePhysicsCatchupDeferrals++;
             PhysicsCatchupDeferredFrames++;
             MarkActivity(FrameActivity.Physics);
+            nativeReservationFrame = frame;
             claimedFrame = frame;
 #endif
         }
@@ -936,6 +1001,7 @@ namespace Aaris.MapReview
         internal static void ReservePhysicsStreamingFrame()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
+            nativeReservationFrame = Time.frameCount;
             if (IsConstrainedDevice())
                 claimedFrame = Time.frameCount;
 #endif
@@ -946,6 +1012,7 @@ namespace Aaris.MapReview
         internal static void ReserveNativeTeardownFrame()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
+            nativeReservationFrame = Time.frameCount;
             if (!IsConstrainedDevice()) return;
             claimedFrame = Time.frameCount;
             nativeTeardownSettleFrame = Time.frameCount + 1;
@@ -1173,7 +1240,7 @@ namespace Aaris.MapReview
                     // without stopping progress during continuous movement.
                     bool recurring = recentMisses != 0 && (recentMisses & (recentMisses - 1u)) != 0;
                     bool turning = (activity & FrameActivity.Turn) != 0;
-                    if ((recurring || turning || missedFrameDebt >= 16) &&
+                    if ((recurring || turning || missedFrameDebt >= 16 || frame <= periodicStallsThroughFrame) &&
                         lastThermalModelAdmissionFrame >= 0 && frame - lastThermalModelAdmissionFrame == 1)
                         return false;
                     // Alternating late/healthy presents can otherwise admit

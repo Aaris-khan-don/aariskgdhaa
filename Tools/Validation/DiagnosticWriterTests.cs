@@ -353,6 +353,51 @@ static class DiagnosticWriterRegressions
         Check(sink.Reports.Contains("wake:999") && sink.maximumCalls == 1, "lost worker wakeup or overlapped append");
     }
 
+    sealed class Deferred : AarisDiagnosticWriter.IReport
+    {
+        internal string payload;
+        internal int calls;
+        public string Encode()
+        {
+            Check(Thread.CurrentThread.ManagedThreadId != MainThread, "encoded in producer");
+            Interlocked.Increment(ref calls);
+            if (payload == null) throw new InvalidOperationException("encode fault");
+            return payload;
+        }
+    }
+
+    static void DeferredReports()
+    {
+        var sink = new Sink { BlockRotation = true };
+        var writer = new AarisDiagnosticWriter(sink.Rotate, sink.Append);
+        long session = writer.BeginSession("deferred");
+        var canceled = new Deferred { payload = "obsolete" };
+        var retained = new Deferred { payload = "last" };
+        var oversized = new Deferred { payload = new string('x', AarisDiagnosticWriter.MaximumReportCharacters + 1) };
+        try
+        {
+            Wait(sink.Entered, "rotation not reached");
+            Check(writer.EnqueueSnapshot(session, "sample", canceled), "deferred sample rejected");
+            Check(writer.EnqueueSnapshot(session, "quit", retained), "deferred quit rejected");
+            Check(writer.ReadSnapshot(session).pendingEncodes == 2, "deferred count");
+            writer.EndSession(session);
+            session = writer.BeginSession("next");
+            Check(writer.EnqueueSnapshot(session, "sample", oversized), "oversized snapshot not admitted");
+            Check(writer.Enqueue(session, "sample", "next"), "following report rejected");
+            Check(canceled.calls + retained.calls + oversized.calls == 0, "encoded before rotation");
+        }
+        finally { sink.Release.Set(); }
+        Drain(writer, session);
+        Check(canceled.calls == 0 && retained.calls == 1 && oversized.calls == 1, "deferred lifetime");
+        Check(writer.ReadSnapshot(session).oversizedReports == 1, "deferred overflow lost");
+        Check(sink.Reports.IndexOf("last") >= 0 && sink.Reports.IndexOf("last") < sink.Reports.IndexOf("next") &&
+            !sink.Reports.Contains(oversized.payload), "deferred ordering or size limit");
+        Check(writer.EnqueueSnapshot(session, "sample", new Deferred()), "failure probe rejected");
+        Drain(writer, session);
+        Check(writer.ReadSnapshot(session).sessionFailed && writer.TryTakeError(out var message) &&
+            message.Contains("encode fault"), "serialization failure was hidden");
+    }
+
     public static int Main(string[] args)
     {
         Check(args.Length == 1 && args[0].StartsWith("/tmp/"), "test artifacts must be under /tmp");
@@ -363,6 +408,7 @@ static class DiagnosticWriterRegressions
         RestartRotationAndCancellation();
         RapidRestartDoesNotRetainSessions();
         ErrorAndRecovery();
+        DeferredReports();
         ConcurrentProducersAndWakeup();
         Console.WriteLine("DIAGNOSTIC_WRITER_REGRESSION_PASS assertions=" + assertions);
         return 0;

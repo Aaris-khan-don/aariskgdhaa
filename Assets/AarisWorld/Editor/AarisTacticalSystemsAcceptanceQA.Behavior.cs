@@ -179,9 +179,20 @@ namespace Aaris.MapReview.Editor
                     var actor = rivals.GetValue(i) as Component;
                     if (actor == null || seenRivals[i] != null) continue;
                     seenRivals[i] = actor;
-                    Vector3 away = actor.transform.position - motor.transform.position;
-                    Check(away.sqrMagnitude >= 59.5f * 59.5f,
-                        "Observed new rival outside the 60m exclusion", "slot=" + i);
+                    // Every seat now has a visible flight and may legitimately
+                    // land nearby. Check its own touchdown, not the old 60 m
+                    // exclusion for invisible spawns. The first poll may be
+                    // delayed, so allow one far step and elapsed travel.
+                    object flight = ((Array)Read(director, "flights")).GetValue(i);
+                    float landAt = (float)Read(flight, "landAt");
+                    float clock = (float)Read(director, "transportClock");
+                    Vector3 pad = (Vector3)Read(flight, "destination");
+                    float fromPad = Vector3.Distance(actor.transform.position, pad);
+                    float toPlayer = Vector3.Distance(actor.transform.position, motor.transform.position);
+                    Check(((bool[])Read(director, "populatedSlots"))[i] && clock >= landAt &&
+                        toPlayer > .65f && fromPad <= 2f + 8f * (clock - landAt),
+                        "Observed rival after its flight on a clear pad",
+                        $"slot={i} player={toPlayer} pad={fromPad} delay={clock - landAt}");
                 }
                 lastSpawned = spawned;
             }

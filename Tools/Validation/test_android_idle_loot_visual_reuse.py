@@ -83,6 +83,10 @@ class AndroidIdleLootVisualReuse(unittest.TestCase):
         self.assertEqual(stream.count("if (!InitializeStreamedPickup("), 2)
         self.assertEqual(stream.count("pickup.Initialize(state, index)"), 1)
         self.assertEqual(stream.count("TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.GroundLoot, due: true)"), 2)
+        self.assertEqual(stream.count("CanContinueMeasuredWork("), 2)
+        for fallback in stream.split("if (pickup == null)")[1:]:
+            self.assertLess(fallback.index("CanContinueMeasuredWork("),
+                            fallback.index("new GameObject(visualName)"))
         self.assertIn("var state = new AarisWeaponState(choices[i],", stream)
         self.assertIn("matchSeed ^ (uint)(i + 1)", stream)
         self.assertIn("record.state, record.id", stream)
@@ -105,7 +109,13 @@ class AndroidIdleLootVisualReuse(unittest.TestCase):
             "private bool TryRecycleFarVisual(", 1)[0]
         self.assertIn("int destroyBudget = idlePoolTrimPending ? 2 : 1;", cleanup)
         self.assertIn("idleLootVisuals.RemoveAt(i);", cleanup)
-        self.assertIn("Destroy(idle.pickup.gameObject);", cleanup)
+        self.assertIn("DestroyIdleLootVisual(idle.pickup);", cleanup)
+        destroy = WORLD.split("private static void DestroyIdleLootVisual(", 1)[1].split(
+            "private bool TryRecycleFarVisualAndroid(", 1)[0]
+        self.assertLess(destroy.index("if (pickup == null) return;"),
+                        destroy.index("ReserveNativeTeardownFrame();"))
+        self.assertLess(destroy.index("ReserveNativeTeardownFrame();"),
+                        destroy.index("Destroy(pickup.gameObject);"))
         self.assertIn("idlePoolTrimPending = false;", cleanup)
         self.assertIn("now < poolSuppressedUntil", WORLD)
         self.assertIn("Time.unscaledTime < poolSuppressedUntil", WORLD)

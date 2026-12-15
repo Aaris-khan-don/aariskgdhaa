@@ -1,4 +1,5 @@
 using System;
+using Pressure = AarisMobileWorldBudget.Pressure;
 
 // API doubles deliberately count/guard native access. Production guards are
 // inserted by run_mobile_diagnostics_csharp.py before compilation.
@@ -21,9 +22,27 @@ struct ProfilerRecorder
 
 static class AarisMobileStreamingFrameGate
 {
+    public enum Work { General }
     public static int RetiredAdditiveSceneCount;
     public static bool Constrained;
     public static bool IsConstrainedDevice() => Constrained;
+    public static bool Available = true, Claimed;
+    public static bool ContinuationAvailable = true;
+    public static bool UnusedAssetCleanupInProgress;
+    public static int Requests, PeriodicSignals;
+    public static float PacedSeconds = 1f / 30f;
+    public static float CurrentPacedFrameBudgetSeconds() => PacedSeconds;
+    public static void MarkPeriodicStalls() { PeriodicSignals++; }
+    public static bool TryClaimMeasuredWork(Work work, bool due = false)
+    {
+        Requests++;
+        if (!Available || Claimed) return false;
+        Claimed = true;
+        return true;
+    }
+    public static bool TryClaimOptionalModelBuild() => TryClaimMeasuredWork(Work.General);
+    public static bool CanContinueMeasuredWork(Work work) => ContinuationAvailable;
+    public static bool ObserveFrameTiming(double cpu, double gpu, ulong timestamp = 0) => true;
 }
 
 static class AarisAndroidMemoryPressure
@@ -48,6 +67,39 @@ sealed class RuntimeFixture
     /* BYTE_READER */
 }
 
+// Real pressure, tier and adaptive scale code against controlled pipeline
+// properties. No renderer, GPU or device timings are simulated by these types.
+static class Mathf
+{
+    public const float Deg2Rad = (float)Math.PI / 180f;
+    public static float Min(float x, float y) => Math.Min(x, y);
+    public static float Max(float x, float y) => Math.Max(x, y);
+    public static float Clamp(float value, float low, float high) => Min(high, Max(low, value));
+    public static float Abs(float value) => Math.Abs(value);
+    public static float Tan(float value) => (float)Math.Tan(value);
+    public static float Atan(float value) => (float)Math.Atan(value);
+    public static bool Approximately(float x, float y) => Abs(x - y) < .000001f;
+}
+sealed class Terrain
+{
+    public float treeDistance, treeBillboardDistance, detailObjectDistance, basemapDistance, heightmapPixelError;
+}
+sealed class UniversalRenderPipelineAsset { public float renderScale = 1f, shadowDistance = 70f; }
+static class QualitySettings { public static float lodBias = 1f; }
+static class Time { public static float timeScale = 1f, unscaledTime; public static int frameCount; }
+sealed class Camera { public bool isActiveAndEnabled = true, orthographic; public float fieldOfView = 60f, aspect = 1.8f; }
+sealed class AarisThirdPersonPlayer { public Camera AimCamera; public float AimLookScale = 1f; }
+sealed class AarisOfflineDrop
+{
+    public bool isActiveAndEnabled = true, HasLanded, HighAltitudeView;
+    public T GetComponent<T>() where T : new() => new T();
+}
+static class AarisAndroidThermalGovernor
+{
+    public static bool ModerateThermalPressure, SuspendSpeculativePrefetch;
+}
+internal sealed class AarisMobileWorldBudget { /* WORLD_BUDGET */ }
+
 static class MobileDiagnosticsTests
 {
     private static int assertions;
@@ -57,7 +109,470 @@ static class MobileDiagnosticsTests
         if (!passed) throw new Exception(message);
     }
 
-    /* PRESSURE */
+    // Replay the production early Update policy and LateUpdate together.
+    // The gate double models another owner's reservation, not engine timing.
+    private sealed class WorldFrameFixture
+    {
+        private readonly UniversalRenderPipelineAsset androidPipeline = new UniversalRenderPipelineAsset();
+        private readonly Terrain[] terrains = { new Terrain {
+            basemapDistance = 500f, heightmapPixelError = 3f,
+            treeDistance = 600f, detailObjectDistance = 100f, treeBillboardDistance = 100f } };
+        private AarisOfflineDrop startupDrop;
+        private AarisThirdPersonPlayer scopedViewPlayer;
+        private AarisMobileWorldBudget worldBudget, temporaryWorldBudget;
+        private Pressure worldPressure;
+        private bool monitorFromFlight, highView, appliedHighView, appliedBusyView;
+        private bool lowMemoryPending, criticalAssetCleanupPending;
+        private bool vegetationRecoveryPending;
+        private bool scopedVegetationRangeAvailable;
+        private float flightResolutionUntil, nextScopedViewCheck;
+        private int scopedVegetationTier, worldBudgetWorkFrame = -1;
+        private Terrain[] mobileFoliageTiles;
+        private float[] originalTreeDistances, appliedTreeDistances, originalDetailDistances, appliedDetailDistances;
+        private float[] originalBillboardDistances, appliedBillboardDistances;
+        private const float LandingRenderGraceSeconds = 1.5f;
+        private void ApplyWorldBudget() { worldBudget = new AarisMobileWorldBudget(androidPipeline, terrains); }
+        /* WORLD_FRAME */
+
+        private WorldFrameFixture(bool temporary = false)
+        {
+            QualitySettings.lodBias = 1f;
+            Time.timeScale = 1f;
+            if (temporary) temporaryWorldBudget = new AarisMobileWorldBudget(androidPipeline, terrains, true);
+            else worldBudget = new AarisMobileWorldBudget(androidPipeline, terrains);
+            mobileFoliageTiles = terrains;
+            originalTreeDistances = new[] { 600f };
+            appliedTreeDistances = new[] { AarisMobileWorldBudget.WideTrees };
+            originalDetailDistances = new[] { 100f };
+            appliedDetailDistances = new[] { AarisMobileWorldBudget.WideDetails };
+            originalBillboardDistances = new[] { 100f };
+            appliedBillboardDistances = new[] { 85f };
+            if (!temporary)
+            {
+                terrains[0].treeDistance = appliedTreeDistances[0];
+                terrains[0].detailObjectDistance = appliedDetailDistances[0];
+                terrains[0].treeBillboardDistance = appliedBillboardDistances[0];
+            }
+            AarisMobileStreamingFrameGate.Requests = 0;
+            AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress = false;
+            AarisMobileStreamingFrameGate.ContinuationAvailable = true;
+        }
+        private void Tick(int frame, bool available = true)
+        {
+            Time.frameCount = frame;
+            Time.unscaledTime = frame / 30f;
+            AarisMobileStreamingFrameGate.Available = available;
+            AarisMobileStreamingFrameGate.Claimed = false;
+            ObserveWorldFrame(1f / 30f);
+            LateUpdate();
+        }
+        private void BusyView()
+        {
+            worldBudget.SetPressure(true);
+            appliedBusyView = true;
+            terrains[0].treeDistance = appliedTreeDistances[0] = AarisMobileWorldBudget.BusyTrees;
+            terrains[0].detailObjectDistance = appliedDetailDistances[0] = AarisMobileWorldBudget.BusyDetails;
+            terrains[0].treeBillboardDistance = appliedBillboardDistances[0] = 55f;
+        }
+        internal static void Test()
+        {
+            var f = new WorldFrameFixture(temporary: true);
+            f.temporaryWorldBudget.SetPressure(true);
+            f.temporaryWorldBudget.SetResolutionPressure(false, true);
+            f.flightResolutionUntil = 1f;
+            // Keep touching/shooting for three seconds after landing. An
+            // expired flight cap must not resize URP on a reserved frame.
+            for (int frame = 60; frame < 150; frame++)
+            {
+                f.Tick(frame, false);
+                Require(f.temporaryWorldBudget != null && f.androidPipeline.renderScale == .8f,
+                    "Landing recovery overlapped another native/input owner");
+            }
+            f.Tick(150);
+            Require(f.temporaryWorldBudget == null && f.androidPipeline.renderScale == 1f,
+                "Landing recovery never resumed after capacity returned");
+            Require(QualitySettings.lodBias == 1f && f.terrains[0].basemapDistance == 500f,
+                "Temporary recovery lost authored terrain/LOD settings");
+
+            f = new WorldFrameFixture();
+            for (int frame = 1; frame <= 180; frame++) f.Tick(frame);
+            Require(AarisMobileStreamingFrameGate.Requests == 0,
+                "Steady quality consumed the streaming slot every frame");
+            for (int i = 0; i < 90; i++) f.worldPressure.Observe(.05f);
+            f.Tick(181, false);
+            Require(f.worldPressure.Heavy && f.androidPipeline.shadowDistance == 0f,
+                "A reserved frame prevented urgent pressure relief");
+
+            f = new WorldFrameFixture();
+            f.BusyView();
+            f.startupDrop = new AarisOfflineDrop { HasLanded = false, HighAltitudeView = false };
+            f.monitorFromFlight = true;
+            f.Tick(20, false);
+            Require(f.androidPipeline.renderScale == .8f && f.androidPipeline.shadowDistance == 0f,
+                "Deferred detail recovery blocked the immediate flight cap");
+            f.Tick(21);
+            Require(f.androidPipeline.renderScale == .8f && f.androidPipeline.shadowDistance == 48f,
+                "Detail recovery fought the active flight owner");
+
+            f = new WorldFrameFixture();
+            f.BusyView();
+            f.worldBudget.SetResolutionPressure(true, false);
+            for (int frame = 30; frame < 120; frame++)
+            {
+                f.Tick(frame, false);
+                Require(f.androidPipeline.renderScale == .65f &&
+                    f.androidPipeline.shadowDistance == 0f && f.terrains[0].treeDistance == 240f,
+                    "Quality recovery escaped the shared reservation");
+            }
+            int before = AarisMobileStreamingFrameGate.Requests;
+            f.Tick(120);
+            Require(f.androidPipeline.renderScale == 1f && f.androidPipeline.shadowDistance == 48f &&
+                f.terrains[0].treeDistance == 360f && f.terrains[0].detailObjectDistance == 48f,
+                "One admitted recovery did not restore the whole owned view");
+            Require(AarisMobileStreamingFrameGate.Requests == before + 1,
+                "Update and LateUpdate competed for the same quality recovery");
+            before = AarisMobileStreamingFrameGate.Requests;
+            for (int frame = 121; frame < 200; frame++) f.Tick(frame);
+            Require(AarisMobileStreamingFrameGate.Requests == before,
+                "Settled recovery repeatedly claimed the native slot");
+
+            // A fresh warning arrives before its cleanup flag is promoted in
+            // Update; an active cleanup can also invalidate an earlier claim.
+            f = new WorldFrameFixture();
+            f.BusyView();
+            f.worldBudget.SetResolutionPressure(true, false);
+            f.lowMemoryPending = true;
+            f.Tick(300);
+            Require(f.androidPipeline.renderScale == .65f && f.androidPipeline.shadowDistance == 0f &&
+                f.terrains[0].treeDistance == 240f && AarisMobileStreamingFrameGate.Requests == 0,
+                "Fresh memory warning admitted quality growth before cleanup");
+            f.lowMemoryPending = false;
+            f.criticalAssetCleanupPending = true;
+            f.Tick(301);
+            Require(f.androidPipeline.renderScale == .65f && f.terrains[0].treeDistance == 240f &&
+                AarisMobileStreamingFrameGate.Requests == 0,
+                "Pending critical cleanup admitted quality growth");
+            f.criticalAssetCleanupPending = false;
+            AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress = true;
+            f.Tick(302);
+            Require(f.androidPipeline.renderScale == .65f && f.terrains[0].treeDistance == 240f &&
+                AarisMobileStreamingFrameGate.Requests == 0,
+                "Active cleanup admitted quality growth");
+            AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress = false;
+            f.Tick(303);
+            Require(f.androidPipeline.renderScale == 1f && f.terrains[0].treeDistance == 360f &&
+                AarisMobileStreamingFrameGate.Requests == 1,
+                "Cleared memory pressure stranded quality recovery");
+            AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress = true;
+            Require(!f.TryClaimWorldBudgetWork(true),
+                "Same-frame cached claim bypassed newly started cleanup");
+            AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress = false;
+            f.lowMemoryPending = true;
+            for (int i = 0; i < 90; i++) f.worldPressure.Observe(.1f);
+            f.Tick(304);
+            Require(f.androidPipeline.renderScale == .65f && f.androidPipeline.shadowDistance == 0f &&
+                f.terrains[0].treeDistance == 240f,
+                "Memory warning blocked immediate pressure relief");
+
+            // Essential colliders and gameplay can run between the runtime's
+            // early Update and LateUpdate. The earlier claim is revocable.
+            f = new WorldFrameFixture();
+            f.BusyView();
+            f.worldBudget.SetResolutionPressure(true, false);
+            Time.frameCount = 400;
+            Time.unscaledTime = 400f / 30f;
+            AarisMobileStreamingFrameGate.Available = true;
+            AarisMobileStreamingFrameGate.Claimed = false;
+            f.ObserveWorldFrame(1f / 30f);
+            AarisMobileStreamingFrameGate.ContinuationAvailable = false;
+            f.LateUpdate();
+            Require(f.terrains[0].treeDistance == 240f && f.vegetationRecoveryPending,
+                "A later essential reservation failed to revoke vegetation growth");
+            for (int i = 0; i < 90; i++) f.worldPressure.Observe(.1f);
+            f.ObserveWorldFrame(1f / 30f);
+            Require(f.androidPipeline.renderScale == .65f && f.androidPipeline.shadowDistance == 0f,
+                "Revoked continuation blocked immediate pressure relief");
+            f.worldPressure = default;
+            AarisMobileStreamingFrameGate.ContinuationAvailable = true;
+            f.Tick(401);
+            Require(f.androidPipeline.renderScale == 1f && f.terrains[0].treeDistance == 360f,
+                "Revoked continuation lost the next-frame recovery");
+
+            // Closing a scope must shrink its wide view immediately even if
+            // recovery of unrelated distant passes is still waiting.
+            f = new WorldFrameFixture();
+            f.BusyView();
+            f.scopedVegetationTier = 2;
+            f.terrains[0].treeDistance = f.appliedTreeDistances[0] = 510f;
+            f.terrains[0].detailObjectDistance = f.appliedDetailDistances[0] = 68f;
+            f.Tick(100, false);
+            Require(f.terrains[0].treeDistance == 360f && f.terrains[0].detailObjectDistance == 48f &&
+                f.terrains[0].treeBillboardDistance == 55f,
+                "A delayed quality recovery kept the closed-scope radius");
+            f.Tick(101);
+            Require(f.terrains[0].treeBillboardDistance == 85f,
+                "Scope contraction erased the pending quality recovery");
+
+            // A newer pressure state can shrink one range while another
+            // recovery is denied. Returning to the old flags must not lose
+            // that partially applied range or leave it shortened forever.
+            f = new WorldFrameFixture();
+            f.appliedHighView = true;
+            f.worldBudget.SetPressure(true);
+            f.terrains[0].treeDistance = f.appliedTreeDistances[0] = 280f;
+            f.terrains[0].detailObjectDistance = f.appliedDetailDistances[0] = 12f;
+            f.terrains[0].treeBillboardDistance = f.appliedBillboardDistances[0] = 55f;
+            for (int i = 0; i < 90; i++) f.worldPressure.Observe(.05f);
+            f.Tick(100, false);
+            Require(f.terrains[0].treeDistance == 240f && f.vegetationRecoveryPending,
+                "Mixed relief/recovery did not retain the withheld expansion");
+            f.worldPressure = default;
+            f.startupDrop = new AarisOfflineDrop { HighAltitudeView = true };
+            f.monitorFromFlight = true;
+            f.Tick(101, false);
+            f.Tick(102);
+            Require(f.terrains[0].treeDistance == 280f && !f.vegetationRecoveryPending,
+                "A reverting pressure flag erased a pending vegetation recovery");
+
+            f = new WorldFrameFixture();
+            f.BusyView();
+            f.worldBudget.SetResolutionPressure(true, false);
+            f.androidPipeline.renderScale = .72f;
+            f.androidPipeline.shadowDistance = 16f;
+            f.terrains[0].basemapDistance = 99f;
+            f.Tick(40);
+            Require(f.androidPipeline.renderScale == .72f && f.androidPipeline.shadowDistance == 16f &&
+                f.terrains[0].basemapDistance == 99f, "Recovery overwrote a newer controller");
+            before = AarisMobileStreamingFrameGate.Requests;
+            for (int frame = 41; frame <= 80; frame++) f.Tick(frame);
+            Require(AarisMobileStreamingFrameGate.Requests == before,
+                "External scale ownership caused endless recovery claims");
+        }
+    }
+
+    private sealed class TimingFixture
+    {
+        private struct FrameTiming
+        { internal double cpuMainThreadFrameTime, cpuRenderThreadFrameTime, gpuFrameTime; internal ulong frameStartTimestamp; }
+        private static class FrameTimingManager
+        {
+            internal static FrameTiming next;
+            internal static bool IsFeatureEnabled() => true;
+            internal static void CaptureFrameTimings() { }
+            internal static uint GetLatestTimings(uint count, FrameTiming[] buffer) { buffer[0] = next; return 1; }
+        }
+        private readonly FrameTiming[] mobileFrameTimings = new FrameTiming[1];
+        private ProfilerRecorder cpuOnlyFrameRecorder;
+        private bool cpuOnlyTiming;
+        private int timingFrameCounter, timingSamples, gpuLimitedSamples, cpuLimitedSamples, cpuOnlyTimingSamples;
+        private float latestCpuOnlyFrameMs;
+        private double gpuFrameTimeTotalMs, cpuMainTimeTotalMs, cpuRenderTimeTotalMs;
+        private static double ConsumeCpuOnlyFrameTiming(ref ProfilerRecorder recorder) => -1d;
+        /* FRAME_TIMING */
+        private void Capture(double cpu, double gpu, double render = 0d)
+        {
+            FrameTimingManager.next = new FrameTiming {
+                cpuMainThreadFrameTime = cpu, cpuRenderThreadFrameTime = render, gpuFrameTime = gpu };
+            for (int i = 0; i < 15; i++) SampleMobileFrameTiming();
+        }
+        internal static void Test()
+        {
+            var f = new TimingFixture();
+            foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity, -2d, 0d, 180d, 999d })
+            {
+                f.Capture(10d, bad);
+                Require(f.timingSamples == 0 && f.gpuFrameTimeTotalMs == 0d,
+                    "Unavailable GPU timer contaminated adaptive resolution");
+                f.Capture(bad, 10d, bad);
+                Require(f.timingSamples == 0 && f.cpuMainTimeTotalMs == 0d && f.cpuRenderTimeTotalMs == 0d,
+                    "Unavailable CPU timer became a reliable bottleneck sample");
+            }
+            f.Capture(12d, 30d);
+            Require(f.timingSamples == 1 && f.gpuLimitedSamples == 1 && f.cpuLimitedSamples == 0,
+                "Single-threaded Android timing was rejected");
+            f.Capture(double.NaN, 10d, 40d);
+            Require(f.timingSamples == 2 && f.cpuLimitedSamples == 1 &&
+                f.cpuMainTimeTotalMs == 12d && f.cpuRenderTimeTotalMs == 40d,
+                "One invalid CPU timer hid the other valid engine timer");
+            f.Capture(20d, 12d, double.PositiveInfinity);
+            Require(f.timingSamples == 3 && f.cpuLimitedSamples == 2 &&
+                f.cpuMainTimeTotalMs == 32d && f.cpuRenderTimeTotalMs == 40d &&
+                f.gpuFrameTimeTotalMs == 52d, "Invalid secondary timer poisoned accumulated means");
+        }
+    }
+
+    private sealed class ResolutionFixture
+    {
+        private static class Application { internal static int targetFrameRate = 30; }
+        private static class AarisAndroidThermalGovernor
+        {
+            internal static bool ModerateThermalPressure, SuspendSpeculativePrefetch;
+        }
+        private sealed class Sample
+        {
+            internal int gpuTimingSamples = 8, cpuLimitedSamples = 1, gpuLimitedSamples = 7;
+            internal float p75FrameMs = 44f, p95FrameMs = 50f, p99FrameMs = 55f, meanGpuFrameMs = 42f;
+            internal float renderScale;
+        }
+        private struct FixedSettings { internal bool Applied; }
+        private FixedSettings fixedAndroidRenderSettings;
+        private readonly UniversalRenderPipelineAsset androidPipeline = new UniversalRenderPipelineAsset();
+        private AarisMobileWorldBudget temporaryWorldBudget;
+        private bool adaptiveAndroidResolution = true;
+        private bool adaptiveRecoveryPending, highView, lowMemoryPending, criticalAssetCleanupPending;
+        private Pressure worldPressure;
+        private float flightResolutionUntil;
+        private int worldBudgetWorkFrame = -1;
+        private float lastAppliedRenderScale = 1f, originalRenderScale = 1f, minimumAndroidRenderScale = .84f;
+        private int lastTargetFps = 30, slowIntervals, steadyIntervals, frameIndex, frameCount;
+        private float lastEffectiveTargetFps = 30f;
+        private float EffectiveAndroidTargetFps(int requested) => requested;
+        /* QUALITY_ADMISSION */
+        /* TUNING */
+
+        private ResolutionFixture()
+        {
+            temporaryWorldBudget = new AarisMobileWorldBudget(androidPipeline, null);
+            AarisMobileStreamingFrameGate.Available = true;
+            AarisMobileStreamingFrameGate.Claimed = false;
+            AarisMobileStreamingFrameGate.Requests = 0;
+            AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress = false;
+            AarisMobileStreamingFrameGate.ContinuationAvailable = true;
+            AarisMobileStreamingFrameGate.PacedSeconds = 1f / 30f;
+            Application.targetFrameRate = 30;
+            AarisAndroidThermalGovernor.ModerateThermalPressure = false;
+            AarisAndroidThermalGovernor.SuspendSpeculativePrefetch = false;
+            Time.timeScale = 1f;
+        }
+        private void Expect(float scale, string reason) =>
+            Require(Mathf.Approximately(androidPipeline.renderScale, scale), reason);
+        private void RecoverTick(bool available = true)
+        {
+            Time.frameCount++;
+            Time.unscaledTime = Time.frameCount / 30f;
+            AarisMobileStreamingFrameGate.Available = available;
+            AarisMobileStreamingFrameGate.Claimed = false;
+            TryRecoverAndroidResolution();
+        }
+
+        internal static void Test()
+        {
+            var slow = new Sample();
+            var healthy = new Sample { p75FrameMs = 33f, p95FrameMs = 33f, p99FrameMs = 33f, meanGpuFrameMs = 15f };
+            var f = new ResolutionFixture();
+            f.TuneAndroidResolution(slow);
+            f.TuneAndroidResolution(slow);
+            f.Expect(.95f, "GPU tuning lost while temporary detail relief active");
+            f.temporaryWorldBudget.SetResolutionPressure(true, false);
+            f.Expect(.65f, "Stale baseline prevented severe relief");
+            f.temporaryWorldBudget.SetResolutionPressure(false, false);
+            f.Expect(.95f, "Recovery lost adapted scale");
+            for (int i = 0; i < 4; i++) f.TuneAndroidResolution(healthy);
+            f.Expect(.95f, "Adaptive recovery resized inside the diagnostic frame");
+            for (int i = 0; i < 90; i++) f.RecoverTick(false);
+            Require(f.adaptiveRecoveryPending && f.steadyIntervals == 4,
+                "Denied recovery lost its healthy decision or restarted its window");
+            f.Expect(.95f, "A denied adaptive recovery enlarged the render target");
+            f.RecoverTick();
+            f.temporaryWorldBudget.Restore();
+            f.Expect(.975f, "Releasing detail relief reverted adaptive recovery");
+            int requests = AarisMobileStreamingFrameGate.Requests;
+            for (int i = 0; i < 30; i++) f.RecoverTick();
+            Require(AarisMobileStreamingFrameGate.Requests == requests,
+                "Applied recovery continued claiming future frames");
+
+            f = new ResolutionFixture();
+            f.TuneAndroidResolution(slow);
+            f.temporaryWorldBudget.SetResolutionPressure(false, true);
+            for (int i = 0; i < 4; i++) f.TuneAndroidResolution(healthy);
+            f.Expect(.8f, "Normal tuning overwrote flight cap");
+            f.temporaryWorldBudget.Restore();
+            f.Expect(1f, "Landing did not restore scale");
+            f.TuneAndroidResolution(slow);
+            f.Expect(1f, "Pre-flight slow window survived cap");
+            f.androidPipeline.renderScale = .89f;
+            f.TuneAndroidResolution(slow);
+            f.TuneAndroidResolution(slow);
+            f.temporaryWorldBudget.SetResolutionPressure(true, false);
+            f.temporaryWorldBudget.Restore();
+            f.Expect(.89f, "External settings overwritten");
+
+            foreach (string cancel in new[] { "thermal", "pressure", "flight", "memory-warning", "cleanup", "native-cleanup", "external", "pause", "target", "refresh" })
+            {
+                f = new ResolutionFixture();
+                f.TuneAndroidResolution(slow);
+                f.TuneAndroidResolution(slow);
+                for (int i = 0; i < 4; i++) f.TuneAndroidResolution(healthy);
+                f.RecoverTick(false);
+                if (cancel == "thermal") AarisAndroidThermalGovernor.ModerateThermalPressure = true;
+                if (cancel == "pressure") for (int i = 0; i < 90; i++) f.worldPressure.Observe(.05f);
+                if (cancel == "flight") f.flightResolutionUntil = Time.unscaledTime + 5f;
+                if (cancel == "memory-warning") f.lowMemoryPending = true;
+                if (cancel == "cleanup") f.criticalAssetCleanupPending = true;
+                if (cancel == "native-cleanup") AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress = true;
+                if (cancel == "external") f.androidPipeline.renderScale = .89f;
+                if (cancel == "pause") Time.timeScale = 0f;
+                if (cancel == "target") Application.targetFrameRate = 60;
+                if (cancel == "refresh") AarisMobileStreamingFrameGate.PacedSeconds = 1f / 25f;
+                f.RecoverTick();
+                f.Expect(cancel == "external" ? .89f : .95f, "Stale adaptive recovery survived " + cancel);
+                Require(!f.adaptiveRecoveryPending && f.steadyIntervals == 0,
+                    "Invalidated recovery kept its old healthy window: " + cancel);
+            }
+
+            f = new ResolutionFixture();
+            f.fixedAndroidRenderSettings.Applied = true;
+            f.TuneAndroidResolution(slow);
+            f.TuneAndroidResolution(slow);
+            f.Expect(1f, "Adaptive settings took over a fixed profile");
+            f.fixedAndroidRenderSettings.Applied = false;
+            f.lastTargetFps = 60;
+            f.TuneAndroidResolution(slow);
+            Require(f.frameIndex == 0 && f.frameCount == 0, "Refresh change retained samples");
+        }
+    }
+
+    private static void TestPeriodicHitches()
+    {
+        foreach (int hz in new[] { 25, 30, 45, 60 })
+        {
+            float step = 1f / hz;
+            foreach (float spacing in new[] { .5f, 1f, 2f, 5f })
+            {
+                var p = new Pressure();
+                int transitions = 0;
+                bool resized = false;
+                float next = spacing;
+                for (float t = 0f; t < 120f;)
+                {
+                    float dt = step;
+                    if (t >= next) { dt = .1f; next += spacing; }
+                    bool before = p.Heavy;
+                    p.Observe(dt, step);
+                    t += dt;
+                    if (p.Heavy != before) transitions++;
+                    resized |= p.Severe || p.Sustained;
+                }
+                string profile = hz + " Hz, " + spacing + " s";
+                Require(!resized, "Isolated slow frames switched resolution/profile at " + profile);
+                Require(spacing <= 1f ? p.Heavy && transitions == 1 : !p.Heavy && transitions == 0,
+                    "Unexpected periodic relief transitions at " + profile + " count " + transitions);
+                for (int i = 0; i < hz * 14; i++) p.Observe(step, step);
+                Require(!p.Heavy, "Detail did not return at " + profile);
+            }
+        }
+        // Windows that straddle a pause or a refresh change cannot qualify together.
+        foreach (bool pause in new[] { false, true })
+        {
+            var p = new Pressure();
+            for (int i = 0; i < 60; i++) p.Observe(i % 15 == 0 ? .1f : 1f / 30f);
+            if (pause) p.ResetWindow();
+            float step = pause ? 1f / 30f : 1f / 60f;
+            for (int i = 0; i < (pause ? 60 : 120); i++) p.Observe(i % (pause ? 15 : 30) == 0 ? .1f : step, step);
+            Require(!p.Heavy, "Hitch history survived a timing reset");
+        }
+    }
+
     private static void TestWarmMatch()
     {
         var p = new Pressure();
@@ -179,8 +694,12 @@ static class MobileDiagnosticsTests
 
     public static void Main()
     {
+        WorldFrameFixture.Test();
+        TimingFixture.Test();
         TestWorldPressure();
         TestWarmMatch();
+        TestPeriodicHitches();
+        ResolutionFixture.Test();
         TestWholeInterval();
         var runtime = new RuntimeFixture();
         AarisMobileStreamingFrameGate.Constrained = true;

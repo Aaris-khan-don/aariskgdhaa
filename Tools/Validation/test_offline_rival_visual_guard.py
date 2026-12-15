@@ -25,10 +25,18 @@ class RivalVisualGuard(unittest.TestCase):
     def test_runtime_checks_before_animation(self):
         body=SOURCE.split("private void BuildVisual()",1)[1].split(
             "private void BuildFallbackSilhouette()",1)[0]
-        self.assertIn("HasRenderableRivalPrefab(visual)",body)
+        validation = "TryGetRivalRenderers(visual, out Renderer[] renderers)"
+        self.assertIn(validation,body)
         self.assertIn("Destroy(visual);",body)
-        self.assertLess(body.index("HasRenderableRivalPrefab(visual)"),
-                        body.index("TryFitHumanoidModel("))
+        self.assertLess(body.index(validation), body.index("detailedRenderers = renderers;"))
+        self.assertLess(body.index("detailedRenderers = renderers;"),
+                        body.index("RememberRendererDefaults();"))
+        self.assertLess(body.index("RememberRendererDefaults();"), body.index("TryFitHumanoidModel("))
+        self.assertNotIn("CacheDetailedRenderers()", body)
+        self.assertNotIn("GetComponentsInChildren<Renderer>", body)
+        check = SOURCE.split("internal static bool TryGetRivalRenderers(", 1)[1].split(
+            "internal void PrepareImportedRival(", 1)[0]
+        self.assertEqual(check.count("GetComponentsInChildren<Renderer>(true)"), 1)
         fallback=SOURCE.split("private void BuildFallbackSilhouette()",1)[1].split(
             "private static bool TryFitHumanoidModel(",1)[0]
         self.assertIn("BuildDistantVisual();", fallback)

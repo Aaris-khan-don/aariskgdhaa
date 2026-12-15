@@ -191,10 +191,15 @@ namespace Aaris.MapReview
                             states[finished].readinessStartedAt = inFlightStartedAt;
                             Chunk loaded = chunks[finished];
                             Vector3 focus = player.position;
-                            bool required = AarisChunkStreamingPolicy.OutsideDistanceSquared(
+                            float distance = AarisChunkStreamingPolicy.OutsideDistanceSquared(
                                 focus.x, focus.z, loaded.center.x, loaded.center.y,
-                                loaded.halfExtents.x, loaded.halfExtents.y) <= loadMargin * loadMargin;
-                            stage.SetFocus(focus, required);
+                                loaded.halfExtents.x, loaded.halfExtents.y);
+                            // The observer may have left during IO. Avoid
+                            // activating buildings throughout the cooldown
+                            // just to put their proxies back next poll.
+                            float retention = Mathf.Max(unloadMargin, loadMargin + 1f);
+                            if (distance > retention * retention) stage.BeginRetirement();
+                            else stage.SetFocus(focus, distance <= loadMargin * loadMargin);
                             staged = true;
                         }
 #endif
@@ -345,6 +350,7 @@ namespace Aaris.MapReview
                         states[i].readinessStartedAt = 0f;
                     }
                     bool refreshFocus = distance <= exitSquared;
+                    if (!refreshFocus) stage.BeginRetirement();
 #if UNITY_ANDROID && !UNITY_EDITOR
                     // A camera-prefetched stage may still be yielding its slot.
                     if (refreshFocus && i == cameraWarmCell && stage.IsRetiring && distance > entrySquared)
@@ -384,7 +390,18 @@ namespace Aaris.MapReview
             bool considerView = steadyView && maxSpeculativeResidentCells >= 2 &&
                                 speculativeResidentCount == 0;
             float prefetchSlope = Mathf.Min(0.60f, viewSlope);
+            float viewEntrySquared = exitSquared;
 #if UNITY_ANDROID && !UNITY_EDITOR
+            // A held view used to reload detail immediately after crossing
+            // back over the retirement edge. Reserve the outer quarter of
+            // the band (at most 20 m) for retention and predicted travel.
+            // This only affects camera-only admission, never the unload test.
+            if (considerView && AarisMobileStreamingFrameGate.IsConstrainedDevice())
+            {
+                float viewEntry = exitMargin - Mathf.Min(CameraWarmRetirementBuffer,
+                    (exitMargin - loadMargin) * .25f);
+                viewEntrySquared = viewEntry * viewEntry;
+            }
             // On slow frames reserve the remaining speculative slot for
             // travel. Camera pans alone must not queue a new district.
             considerView &= !AarisAndroidThermalGovernor.ModerateThermalPressure &&
@@ -421,7 +438,7 @@ namespace Aaris.MapReview
                     cell.center.x, cell.center.y, cell.halfExtents.x, cell.halfExtents.y, loadMargin);
                 if (float.IsPositiveInfinity(priority))
                 {
-                    if (considerView && (distance < nearestView ||
+                    if (considerView && distance <= viewEntrySquared && (distance < nearestView ||
                         (distance == nearestView && i < viewCell)) &&
                         AarisChunkStreamingPolicy.IntersectsViewCone(viewPosition.x, viewPosition.z,
                             viewDirection.x, viewDirection.y, prefetchSlope,

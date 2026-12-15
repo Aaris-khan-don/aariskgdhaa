@@ -36,7 +36,16 @@ namespace Aaris.MapReview
             internal Matrix4x4 worldToShape;
             internal Vector3 extents;
             internal float uniformInverseScale;
-            internal Bounds worldBounds;
+            // Same two vectors as Bounds. A virtual step checks the floor
+            // and two capsule samples against every piece of a house.
+            // Form the static limits once and the moving limits once per
+            // query. Keep the inclusive comparisons of Bounds.Intersects.
+            internal Vector3 min, max;
+
+            internal bool Intersects(in Vector3 low, in Vector3 high) =>
+                min.x <= high.x && max.x >= low.x &&
+                min.z <= high.z && max.z >= low.z &&
+                min.y <= high.y && max.y >= low.y;
         }
 
         // Both the shape transforms and the owning collider's inverse transform
@@ -130,9 +139,10 @@ namespace Aaris.MapReview
                     Mathf.Abs(wx.y) + Mathf.Abs(wy.y) + Mathf.Abs(wz.y),
                     Mathf.Abs(wx.z) + Mathf.Abs(wy.z) + Mathf.Abs(wz.z));
                 if (!Finite(toWorld) || !Finite(worldExtent)) return false;
+                Bounds bounds = new Bounds(toWorld.MultiplyPoint3x4(Vector3.zero), worldExtent * 2f);
                 cache[i] = new PreparedBox { worldToShape = inverse,
                     extents = extent, uniformInverseScale = uniform ? scale : 0f,
-                    worldBounds = new Bounds(toWorld.MultiplyPoint3x4(Vector3.zero), worldExtent * 2f) };
+                    min = bounds.min, max = bounds.max };
             }
             prepared = cache;
             return true;
@@ -146,7 +156,7 @@ namespace Aaris.MapReview
             bool found = false;
             for (int i = 0; i < prepared.Length; i++)
             {
-                PreparedBox shape = prepared[i];
+                ref PreparedBox shape = ref prepared[i];
                 Vector3 origin = shape.worldToShape.MultiplyPoint3x4(ray.origin);
                 Vector3 direction = shape.worldToShape.MultiplyVector(ray.direction);
                 // Unexpected numeric overflow cannot create a clear firing lane.
@@ -175,14 +185,15 @@ namespace Aaris.MapReview
         {
             if (!HasPreparedShapes || !Finite(probe.center) || !Finite(probe.extents))
                 return true;
+            Vector3 low = probe.min, high = probe.max;
             for (int i = 0; i < prepared.Length; i++)
-                if (BoxOverlaps(in prepared[i], probe)) return true;
+                if (prepared[i].Intersects(in low, in high) &&
+                    BoxOverlaps(in prepared[i], probe)) return true;
             return false;
         }
 
         private static bool BoxOverlaps(in PreparedBox box, Bounds probe)
         {
-            if (!box.worldBounds.Intersects(probe)) return false;
             Vector3 center = box.worldToShape.MultiplyPoint3x4(probe.center);
             Vector3 e = probe.extents;
             Vector3 x = box.worldToShape.MultiplyVector(new Vector3(e.x, 0f, 0f));
@@ -225,9 +236,10 @@ namespace Aaris.MapReview
             Vector3 top = feet + Vector3.up * (height - radius);
             Bounds capsuleBounds = new Bounds(feet + Vector3.up * (height * .5f),
                 new Vector3(radius * 2f, height, radius * 2f));
+            Vector3 low = capsuleBounds.min, high = capsuleBounds.max;
             for (int i = 0; i < prepared.Length; i++)
             {
-                if (!prepared[i].worldBounds.Intersects(capsuleBounds)) continue;
+                if (!prepared[i].Intersects(in low, in high)) continue;
                 ref PreparedBox box = ref prepared[i];
                 if (box.uniformInverseScale <= 0f)
                 {
@@ -296,9 +308,10 @@ namespace Aaris.MapReview
             Vector3 origin = feet + Vector3.up * maximumRise;
             Bounds supportProbe = new Bounds(feet + Vector3.up * ((maximumRise - maximumDrop) * .5f),
                 new Vector3(.002f, maximumRise + maximumDrop, .002f));
+            Vector3 low = supportProbe.min, high = supportProbe.max;
             for (int i = 0; i < prepared.Length; i++)
             {
-                if (!prepared[i].worldBounds.Intersects(supportProbe)) continue;
+                if (!prepared[i].Intersects(in low, in high)) continue;
                 ref PreparedBox box = ref prepared[i];
                 Vector3 localOrigin = box.worldToShape.MultiplyPoint3x4(origin);
                 Vector3 direction = box.worldToShape.MultiplyVector(Vector3.down);

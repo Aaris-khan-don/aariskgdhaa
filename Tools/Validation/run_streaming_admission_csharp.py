@@ -26,6 +26,8 @@ def rival_pacing_fixture(director):
         return source[start:source.index(after, start)]
 
     parts = {
+        '/* SIGHT_TURNS */': section(pacing, 'private struct SightTurn',
+                                     'public int PacingTickCount'),
         '/* HEAP */': section(director, 'private readonly bool[] dormantRivalSlots',
                               'public void TickDormantRivals(float now)'),
         '/* SWEEP */': braced(director, 'private void TickDormantRivals(float now,'),
@@ -62,6 +64,10 @@ def fixture_source():
     frame_loop = (SRC / 'AarisMobileFrameLoop.cs').read_text()
     assert fixture.count('/* READ_GESTURE */') == 1
     fixture = fixture.replace('/* READ_GESTURE */', braced(frame_loop, 'private static void ReadGesture()'))
+    quality_admission = 'private bool TryClaimWorldBudgetWork(bool due)'
+    assert fixture.count('/* QUALITY_ADMISSION */') == 1
+    fixture = fixture.replace('/* QUALITY_ADMISSION */',
+        quality_admission + ' {' + braced(runtime, quality_admission) + '}')
     # Keep the real scheduling guard and retry counters, stopping just before
     # the world objects are activated. The fixture controls site acceptance.
     drop = (SRC / 'AarisTacticalAirdrop.cs').read_text()
@@ -84,6 +90,8 @@ def fixture_source():
         start = director.index('private const float ' + name + ' =')
         constants.append(director[start:director.index(';', start) + 1])
     for marker, content in {
+        '/* WORLD_PRESSURE */': braced((SRC / 'AarisMobileWorldBudget.cs').read_text(),
+                                      'internal struct Pressure'),
         '/* PREPARE_QUERY */': query_body,
         '/* OPENING_QUERIES */': braced(queries, 'private IEnumerator PrewarmRivalHeadQueries()'),
         '/* ADMIT_ROSTER */': braced(director, 'private bool CanAttemptRivalSpawn()'),

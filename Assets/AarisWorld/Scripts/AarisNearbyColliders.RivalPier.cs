@@ -75,6 +75,47 @@ namespace Aaris.MapReview
             return true;
         }
 
+        // The known pier's mesh bounds also enclose nearby house entrances.
+        // Refine only its own candidate after architectural support resolves.
+        // Re-running the ordinary pier mover here would
+        // replace a sloped house's exact capsule test with its sweep AABB.
+        private bool IsRivalPierArchitecturalStepClear(int index, Vector3 from, Vector3 to)
+        {
+            if (index != rivalPierIndex || !Finite(from) || !Finite(to)) return false;
+            Vector3 delta = to - from;
+            float distance = delta.magnitude;
+            if (distance > .65f) return false;
+            Collider pier = PinRivalPier();
+            if (pier == null || !RivalPierCapsuleClear(pier, from)) return false;
+            // A cast does not report an initial overlap. Check both ends as
+            // well as the continuous path, retaining the full .31m radius
+            // and 1.8m headroom without the deck mover's sole contact band.
+            if (distance > .00001f)
+            {
+                int hits = Physics.CapsuleCastNonAlloc(from + Vector3.up * .31f,
+                    from + Vector3.up * 1.49f, .31f, delta / distance,
+                    rivalPierSweepHits, distance, Physics.DefaultRaycastLayers,
+                    QueryTriggerInteraction.Ignore);
+                if (hits >= rivalPierSweepHits.Length) return false;
+                for (int i = 0; i < hits; i++)
+                    if (rivalPierSweepHits[i].collider == pier) return false;
+            }
+            return RivalPierCapsuleClear(pier, to);
+        }
+
+        private bool RivalPierCapsuleClear(Collider pier, Vector3 feet)
+        {
+            int overlaps = Physics.OverlapCapsuleNonAlloc(feet + Vector3.up * .31f,
+                feet + Vector3.up * 1.49f, .31f, rivalPierOverlapHits,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            // Other candidates retain their own architectural/generic tests.
+            // A full unordered native buffer cannot prove this pier absent.
+            if (overlaps >= rivalPierOverlapHits.Length) return false;
+            for (int i = 0; i < overlaps; i++)
+                if (rivalPierOverlapHits[i] == pier) return false;
+            return true;
+        }
+
         internal bool IsRivalPierStepClear(Vector3 from, Vector3 to)
         {
             if (!HasRivalPierAlong(from, to - from)) return false;

@@ -101,7 +101,7 @@ namespace Aaris.MapReview
         private readonly Collider[] overlaps = new Collider[96];
         private readonly RaycastHit[] rays = new RaycastHit[48];
         private readonly Dictionary<IAarisDamageable, (float amount, Collider collider)> blastTargets =
-            new Dictionary<IAarisDamageable, (float amount, Collider collider)>();
+            new Dictionary<IAarisDamageable, (float amount, Collider collider)>(96);
         private readonly List<MonoBehaviour> damageableScratch = new List<MonoBehaviour>(8);
         private Rigidbody body;
         private GameObject owner;
@@ -318,6 +318,7 @@ namespace Aaris.MapReview
             // No retained victim/rigidbody references while waiting in pool.
             blastTargets.Clear();
             damageableScratch.Clear();
+            System.Array.Clear(overlaps, 0, overlaps.Length);
             owner = null;
             blastCover = null;
 #if UNITY_ANDROID && !UNITY_EDITOR

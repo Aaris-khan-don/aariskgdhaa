@@ -48,6 +48,8 @@ namespace Aaris.MapReview.Editor
         private static int phase, lastFrame = -1, warmCount, firstFrame;
         private static int baselineWarmCount;
         private static float loadedGameStart, warmupStarted;
+        private static float previousCaptureDelta;
+        private static double previousTick;
         private static bool failed;
         static AarisBotFrameBenchmark()
         {
@@ -114,6 +116,11 @@ namespace Aaris.MapReview.Editor
                 int frame = Time.frameCount;
                 if (frame == lastFrame || frame <= 0) return;
                 lastFrame = frame;
+                // Measure elapsed Editor time independently of the simulation
+                // clock. Refresh this stamp during both warm-ups as well.
+                double now = Time.realtimeSinceStartupAsDouble;
+                float elapsedMs = (float)((now - previousTick) * 1000d);
+                previousTick = now;
                 // The benchmark disables the director's MonoBehaviour Update,
                 // so drive its actual centralized dormant queue explicitly.
                 if (phase >= 2 && director != null)
@@ -121,7 +128,7 @@ namespace Aaris.MapReview.Editor
                 if (phase == 1)
                 {
                     if (++baselineWarmCount <= BaselineWarmupFrames) return;
-                    Capture(baseline, baselineMain, baselineGc);
+                    Capture(elapsedMs, baseline, baselineMain, baselineGc);
                     if (baseline.Count >= BaselineFrames)
                     {
                         SpawnRivals();
@@ -151,7 +158,7 @@ namespace Aaris.MapReview.Editor
                 }
                 else if (phase == 3)
                 {
-                    Capture(loaded, loadedMain, loadedGc);
+                    Capture(elapsedMs, loaded, loadedMain, loadedGc);
                     if (Time.time - loadedGameStart >= MinimumLoadedGameSeconds &&
                         loaded.Count >= 600) Complete();
                     else if (loaded.Count >= MaximumLoadedFrames)
@@ -170,6 +177,12 @@ namespace Aaris.MapReview.Editor
             baselineGc.Clear(); loadedGc.Clear();
             Application.targetFrameRate = -1;
             QualitySettings.vSyncCount = 0;
+            // An uncapped headless Editor can exceed 3000 updates/s. At
+            // that rate ordinary controller steps fall below PhysX's
+            // movement threshold. Give both samples the same game clock
+            // without sleeping, changing the controllers or faking CPU time.
+            previousCaptureDelta = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60f;
             temporaryRoot = new GameObject("Temporary 100-bot CPU benchmark");
             var floor = new GameObject("QA flat physical terrain");
             floor.transform.SetParent(temporaryRoot.transform, false);
@@ -314,10 +327,9 @@ namespace Aaris.MapReview.Editor
                     "100 lightweight rivals spawned, 3 in local engagement range\n");
         }
 
-        private static void Capture(List<float> frameValues, List<float> cpuValues,
+        private static void Capture(float delta, List<float> frameValues, List<float> cpuValues,
             List<long> gcValues)
         {
-            float delta = Time.unscaledDeltaTime * 1000f;
             if (delta > 0f && delta < 3000f) frameValues.Add(delta);
             if (mainRecorder.Valid && mainRecorder.Count > 0 &&
                 mainRecorder.UnitType == Unity.Profiling.ProfilerMarkerDataUnit.TimeNanoseconds && mainRecorder.LastValue > 0)
@@ -384,7 +396,9 @@ namespace Aaris.MapReview.Editor
             }
             string report = "RESULT=PASS\n" +
                 "CONFIG=" + (SessionState.GetBool(Session + "VisibleFar", false) ? "100_VISIBLE_FAR" : "MIXED_DISTANCE") + "\n" +
-                "ENV=Unity Editor Linux Xvfb, 4 logical CPUs; NOT on-device\n" +
+                "ENV=Unity Editor " + Application.unityVersion + ", " + SystemInfo.processorCount +
+                " logical CPUs; NOT on-device\n" +
+                "CLOCK=60 Hz simulated, uncapped Editor wall-time samples\n" +
                 "BASELINE_FRAME=" + Distribution(baseline) + "\n" +
                 "100_BOT_FRAME=" + Distribution(loaded) + "\n" +
                 "BASELINE_MAIN_THREAD=" + Distribution(baselineMain) + "\n" +
@@ -411,6 +425,7 @@ namespace Aaris.MapReview.Editor
 
         private static void Finish(int code)
         {
+            if (phase != 0) Time.captureDeltaTime = previousCaptureDelta;
             if (mainRecorder.Valid) mainRecorder.Dispose();
             if (gcRecorder.Valid) gcRecorder.Dispose();
             SessionState.SetInt(Session + "ExitCode", code);

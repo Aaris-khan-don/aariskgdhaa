@@ -481,11 +481,14 @@ def audit():
     # A CPU-limited interval must not downscale the scene merely because
     # total wall-clock frames are late.
     assert 'FrameTimingManager.GetLatestTimings(1u, mobileFrameTimings)' in quality
-    # A zero (unsupported) render-thread timer must NOT discard valid GPU
-    # and CPU main-thread data; without classification the governor may blur
-    # a CPU-bound phone unnecessarily.
-    assert "double cpuRender = Math.Max(0d, timing.cpuRenderThreadFrameTime);" in quality
-    assert "timing.gpuFrameTime <= 0d || (cpuMain <= 0d && cpuRender <= 0d)" in quality
+    # An unavailable render-thread timer must NOT discard valid GPU/main
+    # data; malformed native counters must never count as a reliable pair.
+    # The executable diagnostics fixture covers zero/negative/NaN/Infinity
+    # and both independent working-CPU-timer cases.
+    for member in ("cpuMainThreadFrameTime", "cpuRenderThreadFrameTime"):
+        assert f"timing.{member} > 0d && timing.{member} < 180d" in quality
+        assert f"? timing.{member} : 0d;" in quality
+    assert "!(timing.gpuFrameTime > 0d && timing.gpuFrameTime < 180d) || cpuWork <= 0d" in quality
     assert "timing.cpuRenderThreadFrameTime <= 0d) return" not in quality
     assert 'if (measuredCpuBound ||' in governor
     assert 'sample.cpuLimitedSamples >= sample.gpuLimitedSamples * 2' in governor
@@ -507,8 +510,18 @@ def audit():
     # Adaptive URP is temporary: its globally shared render scale and mipmap
     # residency must not become the starting quality after death/scene reload.
     assert "lastAppliedRenderScale = originalRenderScale;" in quality_setup
-    assert "lastAppliedRenderScale = reduced;" in governor
-    assert "lastAppliedRenderScale = recovered;" in governor
+    # Both tuning directions must record only successful writes. A flight
+    # cap or a different quality owner must leave the restore target intact.
+    tune, scale_writer = governor.split("private void ApplyAdaptiveScale(float scale)", 1)
+    assert "if (reduced < current - 0.001f) ApplyAdaptiveScale(reduced);" in tune
+    assert "if (recovered > current + 0.001f) adaptiveRecoveryPending = true;" in tune
+    recovery = tune[tune.index("private void TryRecoverAndroidResolution()") :]
+    assert recovery.index("if (!TryClaimWorldBudgetWork(true)) return;") < recovery.index("ApplyAdaptiveScale(recovered);")
+    assert "if (!Mathf.Approximately(androidPipeline.renderScale, lastAppliedRenderScale))" in tune
+    assert "lastAppliedRenderScale =" not in tune
+    assert "if (temporaryWorldBudget == null) androidPipeline.renderScale = scale;" in scale_writer
+    assert scale_writer.index("else if (!temporaryWorldBudget.TrySetAdaptiveScale(scale)) return;") < \
+        scale_writer.index("lastAppliedRenderScale = scale;")
     assert "originalMipBudgetMB = QualitySettings.streamingMipmapsMemoryBudget;" in quality_setup
     assert "appliedMipBudgetMB = Mathf.Min(originalMipBudgetMB, mipBudgetMB);" in quality_setup
     assert "if (appliedMipBudgetMB < originalMipBudgetMB)" in quality_setup
@@ -580,6 +593,12 @@ def audit():
     assert "zone.windMain = 0f;" in quality_setup
     assert "data.wavingGrassStrength = 0f;" in quality_setup
     world = (SRC / "AarisMobileWorldBudget.cs").read_text(encoding="utf-8")
+    adaptive = world[world.index("internal bool TrySetAdaptiveScale("):
+                     world.index("internal void SetResolutionPressure(")]
+    assert "appliedScale != baseScale" in adaptive
+    assert adaptive.index("!Mathf.Approximately(pipeline.renderScale, appliedScale)) return false;") < \
+        adaptive.index("pipeline.renderScale = appliedScale = baseScale = scale;") < adaptive.index("return true;")
+    assert "if (worldPressure.PeriodicStalls) AarisMobileStreamingFrameGate.MarkPeriodicStalls();" in quality_setup
     assert "Mathf.Min(originalDetailDistances[i], AarisMobileWorldBudget.WideDetails)" in quality_setup
     assert "internal const float WideDetails = 48f;" in world
     assert "internal const float WideTrees = 360f;" in world

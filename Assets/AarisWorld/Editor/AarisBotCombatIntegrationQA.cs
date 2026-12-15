@@ -764,6 +764,11 @@ namespace Aaris.MapReview.Editor
                     "Shared camera frustum keeps silhouette margin and rejects offscreen and far-clipped bodies",
                     report);
 
+                // Touchdown creates a silhouette immediately when in view.
+                // Publish the offscreen view before Initialize, including the
+                // frustum cached by the checks above in this same Editor frame.
+                camera.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+                Call(director, "WakeRivalsOnCameraChange", Origin, Time.time);
                 var actor = new GameObject("Sleeping scoped rival");
                 actor.transform.SetParent(root.transform, false);
                 actor.transform.localPosition = new Vector3(70f, 0f, 300f);
@@ -780,7 +785,6 @@ namespace Aaris.MapReview.Editor
                 Set(bot, "nextDormantProximityProbe", combatDue);
                 Set(bot, "dormantOffscreenVirtual", true);
                 Call(bot, "SetCentralDormancy", true);
-                camera.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
                 Call(director, "WakeRivalsOnCameraChange", Origin, now);
                 director.TickDormantRivals(now);
                 Check(Get(bot, "farVisualRoot") == null &&

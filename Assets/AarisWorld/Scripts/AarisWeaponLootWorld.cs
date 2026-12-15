@@ -337,7 +337,7 @@ namespace Aaris.MapReview
             for (int i = idleLootVisuals.Count - 1; i >= 0; i--)
             {
                 AarisWeaponPickup pickup = idleLootVisuals[i].pickup;
-                if (pickup != null) Destroy(pickup.gameObject);
+                DestroyIdleLootVisual(pickup);
             }
             idleLootVisuals.Clear();
             idlePoolTrimPending = false;
@@ -355,10 +355,19 @@ namespace Aaris.MapReview
                 if (!idlePoolTrimPending && idle.pickup != null &&
                     now < idle.expiresAt) continue;
                 idleLootVisuals.RemoveAt(i);
-                if (idle.pickup != null) Destroy(idle.pickup.gameObject);
+                DestroyIdleLootVisual(idle.pickup);
                 destroyBudget--;
             }
             if (idleLootVisuals.Count == 0) idlePoolTrimPending = false;
+        }
+
+        private static void DestroyIdleLootVisual(AarisWeaponPickup pickup)
+        {
+            if (pickup == null) return;
+            // Expiry can occur long after the original streaming retirement.
+            // Fence this actual native teardown and its following settle frame.
+            AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
+            Destroy(pickup.gameObject);
         }
 
         private bool TryRecycleFarVisualAndroid(AarisWeaponPickup pickup, float now)
@@ -408,8 +417,10 @@ namespace Aaris.MapReview
                 idleLootVisuals.RemoveAt(i);
                 if (!pickup.RebindForStreaming(gunState, candidateIndex))
                 {
-                    Destroy(pickup.gameObject);
-                    continue;
+                    DestroyIdleLootVisual(pickup);
+                    // The failed hierarchy now owns this native-work frame.
+                    // Leave other idle entries for the next admitted attempt.
+                    return null;
                 }
                 pickup.transform.SetPositionAndRotation(position, rotation);
                 pickup.gameObject.name = rootName;
@@ -1094,6 +1105,16 @@ namespace Aaris.MapReview
             // occlusion data; inspect every hit only on this rare overflow.
             if (hits >= pickupObstructions.Length)
             {
+                // A known blocker is already conclusive even in an unordered,
+                // incomplete result. Avoid a larger ray and eventual RaycastAll
+                // allocation when crowded cover has already closed this lane.
+                // All-self/null results still require the complete fallback.
+                for (int i = 0; i < hits; i++)
+                {
+                    var collider = pickupObstructions[i].collider;
+                    if (collider == null || collider.transform.IsChildOf(looter)) continue;
+                    return false;
+                }
                 hits = CompleteRaycastOverflow(sightLine, distance, out sightHits);
             }
             for (int i = 0; i < hits; i++)
@@ -1446,20 +1467,35 @@ namespace Aaris.MapReview
 
         internal AarisWeaponPickup FindScavengeTarget(Transform rival)
         {
+            if (rival == null) return null;
             Vector3 feet = rival.position;
-            float best = 25f * 25f;
-            AarisWeaponPickup nearest = null;
+            // Keep one alternative during the existing scan. An item on
+            // the other side of a wall shouldn't hide one in the open.
+            // Fall back at most once, regardless of how dense the loot is.
+            float best = 25f * 25f, second = best;
+            AarisWeaponPickup nearest = null, alternate = null;
             foreach (var pickup in active)
             {
                 if (pickup == null || pickup.IsConsumed || pickup.State == null ||
                     !pickup.gameObject.activeInHierarchy) continue;
                 Vector3 delta = pickup.transform.position - feet;
                 float square = delta.sqrMagnitude;
-                if (square >= best || Mathf.Abs(delta.y) > 2.5f) continue;
-                best = square;
-                nearest = pickup;
+                if (square >= second || Mathf.Abs(delta.y) > 2.5f) continue;
+                if (square < best)
+                {
+                    second = best;
+                    alternate = nearest;
+                    best = square;
+                    nearest = pickup;
+                }
+                else
+                {
+                    second = square;
+                    alternate = pickup;
+                }
             }
-            return nearest != null && HasClearPickupPath(rival, nearest.transform.position) ? nearest : null;
+            if (nearest != null && HasClearPickupPath(rival, nearest.transform.position)) return nearest;
+            return alternate != null && HasClearPickupPath(rival, alternate.transform.position) ? alternate : null;
         }
 
         // Bot pickup uses the exact same floor weapon record as player pickup.
@@ -1756,6 +1792,10 @@ namespace Aaris.MapReview
                     record.id, record.position, record.rotation, visualName);
                 if (pickup == null)
                 {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    if (!AarisMobileStreamingFrameGate.CanContinueMeasuredWork(
+                        AarisMobileStreamingFrameGate.Work.GroundLoot)) return true;
+#endif
                     var root = new GameObject(visualName);
                     root.transform.SetParent(transform, false);
                     root.transform.SetPositionAndRotation(record.position, record.rotation);
@@ -1827,6 +1867,10 @@ namespace Aaris.MapReview
                     rotation, visualName);
                 if (pickup == null)
                 {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    if (!AarisMobileStreamingFrameGate.CanContinueMeasuredWork(
+                        AarisMobileStreamingFrameGate.Work.GroundLoot)) return true;
+#endif
                     var root = new GameObject(visualName);
                     root.transform.SetParent(transform, false);
                     root.transform.SetPositionAndRotation(spot, rotation);

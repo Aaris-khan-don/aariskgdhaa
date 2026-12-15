@@ -42,10 +42,13 @@ namespace Aaris.MapReview.Editor
         private static FieldInfo spawnMaximumField, spawnCurrentField;
         private static float spawnOriginalMaximum, spawnOriginalCurrent;
         private static bool spawnReserveApplied;
-        // Keep the usual CI smoke fast. Set AARIS_FULLSCENE_SOAK_SECONDS=25
-        // to sample sustained real-scene combat without editing scene assets.
+        // Keep the usual CI smoke fast. Use AARIS_FULLSCENE_SOAK_SECONDS=180
+        // to cross the first supply event and several diagnostics intervals.
         // Read once per Editor domain load, not per PlayMode frame.
         private static readonly float LoadedSecondsMinimum = ReadLoadedSecondsMinimum();
+        private static readonly string RequestedHudMode =
+            Environment.GetEnvironmentVariable("AARIS_FULLSCENE_HUD_MODE") ?? "detailed";
+        private static bool CompactHud => RequestedHudMode == "compact";
         private static readonly int LoadedSamplesMinimum =
             Mathf.Max(200, Mathf.CeilToInt(LoadedSecondsMinimum * 48f));
         // The short run retains its original rig-retirement fixture. Endurance
@@ -62,6 +65,18 @@ namespace Aaris.MapReview.Editor
         private static Func<int> loadedNumberIndex, loadedNumberCount, loadedCrateExhaustions;
         private static Func<Text[]> loadedNumbers;
         private static Text[] preparedLoadedNumbers;
+        private static AarisWeaponHUD playerWeaponHud;
+        private static Func<RectTransform> playerMarker;
+        private static Func<Image[]> playerMarkerStrokes;
+        private static Func<float> playerMarkerUntil;
+        private static RectTransform preparedPlayerMarker;
+        private static Image[] preparedPlayerMarkerStrokes;
+        private static Canvas playerWeaponCanvas, loadedTacticalCanvas;
+        private static Func<Image> loadedHealthRing;
+        private static Image preparedLoadedHealthRing;
+        private static float previousObservedHealth;
+        private static uint previousObservedDamageRevision;
+        private static int playerMarkerEvents, playerMarkerFrames, compactHealthFrames, compactDamagedHealthFrames;
         private static System.Collections.IList loadedCrates;
         private static Func<object, GameObject> loadedCrateVisual;
         private static Func<object, Vector3> loadedCratePosition;
@@ -81,7 +96,7 @@ namespace Aaris.MapReview.Editor
             if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture,
                     out float seconds) || float.IsNaN(seconds) || float.IsInfinity(seconds))
                 return 1.30f;
-            return Mathf.Clamp(seconds, 1.30f, 60f);
+            return Mathf.Clamp(seconds, 1.30f, 300f);
         }
         private static AarisOfflineBRDirector director;
         private static AarisOfflineDrop drop;
@@ -143,11 +158,16 @@ namespace Aaris.MapReview.Editor
                 "\nTARGET_LOADED_SECONDS=" + LoadedSecondsMinimum.ToString("F2", CultureInfo.InvariantCulture) +
                 "\nTARGET_LOADED_MIN_FRAMES=" + LoadedSamplesMinimum +
                 "\nLIMIT=Linux headless Editor only; not Android device FPS\n");
+            RequireConfiguredHudMode();
             VerifySpawnPollControls();
             AarisCombatSoakCaptureQA.VerifyBufferContracts();
             Note("PASS bounded capture/history retention and warmed storage allocation checks");
             runActive = false; startRequested = true; finishRequested = false;
-            runDeadline = EditorApplication.timeSinceStartup + 360f;
+            // Retain the original timeout for normal CI. Long runs still
+            // require 48 completed samples per requested second and use the
+            // fixed-capacity recorder, including its overflow failure.
+            runDeadline = EditorApplication.timeSinceStartup + 360f +
+                2f * Mathf.Max(0f, LoadedSecondsMinimum - 60f);
             SessionState.SetBool(Session, runActive);
             SessionState.SetBool(SessionStart, startRequested);
             SessionState.SetBool(SessionFinish, finishRequested);
@@ -170,6 +190,10 @@ namespace Aaris.MapReview.Editor
             ignoredLoadedDamageEvents = 0;
             incomingDamageFrame = -1; incomingDamageSource = null;
             playerShotVersion = playerHitEvents = playerKillEvents = playerPopupEvents = 0;
+            playerMarkerEvents = playerMarkerFrames = compactHealthFrames = compactDamagedHealthFrames = 0;
+            playerWeaponHud = null;
+            previousObservedHealth = float.NaN;
+            previousObservedDamageRevision = 0;
             playerPooledCrateVisuals = playerFireAttempts = playerTargetCursor = playerCrateCursor = 0;
             loadedTarget = playerLastShotFrame = -1;
             playerNextShotAt = playerTargetReadyAt = playerTargetExpiresAt = playerFirstShotAt = playerLastShotAt = 0f;
@@ -184,6 +208,25 @@ namespace Aaris.MapReview.Editor
         }
         private static void Note(string line) =>
             File.AppendAllText(Path.Combine(DirectoryPath, "result.txt"), line + "\n");
+
+        private static void RequireConfiguredHudMode()
+        {
+            Type style = typeof(AarisCombatFeedbackHUD).Assembly.GetType("Aaris.MapReview.AarisMobileHudStyle", true);
+            bool detailed = (bool)style.GetField("DetailedHud", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            string actual = detailed ? "detailed" : "compact";
+            Note("HUD_MODE=" + RequestedHudMode + " RUNTIME=" + actual +
+                " TACTICAL_QA_CONFIGURED=" + !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AARIS_TACTICAL_QA_DIR")) +
+                " COMPACT_ENV=" + (Environment.GetEnvironmentVariable("AARIS_COMPACT_HUD_QA") ?? "unset"));
+            if ((RequestedHudMode != "compact" && RequestedHudMode != "detailed") || RequestedHudMode != actual)
+            {
+                Note("RESULT=FAIL HUD_MODE_MISMATCH");
+                throw new InvalidOperationException("HUD_MODE_MISMATCH requested=" + RequestedHudMode + " runtime=" + actual +
+                    "; configure AARIS_FULLSCENE_HUD_MODE, AARIS_TACTICAL_QA_DIR and AARIS_COMPACT_HUD_QA before launching Unity");
+            }
+            Note(CompactHud
+                ? "HUD_SCOPE=shipping compact HUD: reused hit marker, medkit health ring and hidden diagnostic overlays"
+                : "HUD_SCOPE=Editor diagnostic HUD: pooled floating labels, HP text/bar and directional arcs; separate from shipping compact capture");
+        }
 
         private static void RuntimeLog(string message, string stack, LogType type)
         {
@@ -314,6 +357,7 @@ namespace Aaris.MapReview.Editor
             player = Object.FindFirstObjectByType<AarisThirdPersonPlayer>();
             director = Object.FindFirstObjectByType<AarisOfflineBRDirector>();
             if (player == null || director == null || player.AimCamera == null) return;
+            RequireConfiguredHudMode();
             // Wait for MonoBehaviour.Start to schedule the real async visual prewarm.
             drop = player.GetComponent<AarisOfflineDrop>();
             health = player.GetComponent<AarisOfflineHealth>();
@@ -666,6 +710,7 @@ namespace Aaris.MapReview.Editor
             Note($"RIVAL_TRAVEL_OVER_1M={movers} MAX_NET_METRES_PER_SECOND={fastest:F2}");
             if (movers == 0 || fastest > 6.2f)
                 throw new InvalidOperationException("RIVAL_TRAVEL_OUT_OF_BOUNDS");
+            ObserveActualWorldLootQueries();
             VerifyPatrolRecovery();
             VerifyScopedCombatHudOnRealActors();
             // A high-quality actor that is visible but never fights is not
@@ -692,6 +737,96 @@ namespace Aaris.MapReview.Editor
                 return;
             }
             PrepareRigRetentionCheck();
+        }
+
+        private static void ObserveActualWorldLootQueries()
+        {
+            // Run after the Loaded capture closes. Reuse actual streamed floor
+            // records and original living fighters; no generated pickups, actor
+            // teleports, forced consumption or changes to their scheduled brain.
+            if (capture == null || capture.CurrentPhase != CapturePhase.Fixture)
+                throw new InvalidOperationException("LOOT_QUERY_PROBE_REQUIRES_FIXTURE_PHASE");
+            AarisWeaponLootWorld world = Object.FindFirstObjectByType<AarisWeaponLootWorld>();
+            if (world == null)
+            { Note("ACTUAL_LOOT_QUERY_COVERAGE=not_observed reason=no_active_loot_world"); return; }
+            var active = (System.Collections.Generic.List<AarisWeaponPickup>)Read(world, "active");
+            var actors = new Transform[rivals.Length];
+            int actorCount = 0;
+            for (int i = 0; i < rivals.Length; i++)
+                if (rivals.GetValue(i) is Component bot && bot != null && IsAlive(bot))
+                    actors[actorCount++] = bot.transform;
+            if (actorCount == 0 || active == null || active.Count == 0)
+            {
+                Note("ACTUAL_LOOT_QUERY_COVERAGE=not_observed reason=no_live_actors_or_floor_records actors=" +
+                    actorCount + " active_records=" + (active != null ? active.Count : 0));
+                return;
+            }
+            MethodInfo method = typeof(AarisWeaponLootWorld).GetMethod("FindScavengeTarget", Private);
+            if (method == null) throw new InvalidOperationException("LOOT_QUERY_METHOD_MISSING");
+            var query = (Func<Transform, AarisWeaponPickup>)Delegate.CreateDelegate(
+                typeof(Func<Transform, AarisWeaponPickup>), world, method);
+            AarisWeaponPickup[] records = active.ToArray();
+            var states = new AarisWeaponState[records.Length];
+            var consumed = new bool[records.Length];
+            for (int i = 0; i < records.Length; i++)
+                if (records[i] != null) { states[i] = records[i].State; consumed[i] = records[i].IsConsumed; }
+            const int WarmPasses = 16, MeasuredPasses = 64;
+            const double MaximumProbeSeconds = 5d;
+            long warmStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (int pass = 0; pass < WarmPasses; pass++)
+            {
+                for (int i = 0; i < actorCount; i++) query(actors[i]);
+                if ((System.Diagnostics.Stopwatch.GetTimestamp() - warmStart) /
+                    (double)System.Diagnostics.Stopwatch.Frequency > MaximumProbeSeconds)
+                    throw new TimeoutException("ACTUAL_LOOT_QUERY_WARMUP_BUDGET_EXCEEDED");
+            }
+            int calls = 0, found = 0, completedPasses = 0;
+            long longestBatch = 0;
+            bool budgetReached = false;
+            AarisCombatSoakAllocationScope.Measurement measured;
+            double milliseconds;
+            bool bytesSupported;
+            using (var allocations = new AarisCombatSoakAllocationScope())
+            {
+                // The constructor requires a known allocating positive control
+                // and a quiet control. CLR byte counts are optional on Mono.
+                bytesSupported = allocations.ByteCounterSupported;
+                allocations.Start();
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int pass = 0; pass < MeasuredPasses; pass++)
+                {
+                    long batchStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                    for (int i = 0; i < actorCount; i++)
+                    {
+                        if (!ReferenceEquals(query(actors[i]), null)) found++;
+                        calls++;
+                    }
+                    completedPasses++;
+                    long ended = System.Diagnostics.Stopwatch.GetTimestamp();
+                    longestBatch = Math.Max(longestBatch, ended - batchStarted);
+                    if ((ended - started) / (double)System.Diagnostics.Stopwatch.Frequency > MaximumProbeSeconds)
+                    { budgetReached = true; break; }
+                }
+                milliseconds = (System.Diagnostics.Stopwatch.GetTimestamp() - started) *
+                    (1000d / System.Diagnostics.Stopwatch.Frequency);
+                measured = allocations.Stop();
+            }
+            if (active.Count != records.Length) throw new InvalidOperationException("LOOT_QUERY_MUTATED_ACTIVE_RECORDS");
+            for (int i = 0; i < records.Length; i++)
+                if (!ReferenceEquals(active[i], records[i]) || records[i] != null &&
+                    (!ReferenceEquals(records[i].State, states[i]) || records[i].IsConsumed != consumed[i]))
+                    throw new InvalidOperationException("LOOT_QUERY_MUTATED_FLOOR_STATE");
+            Note("ACTUAL_LOOT_QUERY_SCOPE=nonmutating production FindScavengeTarget on saved-world live records; " +
+                "Fixture phase only; synchronous warmed query CPU, not scheduler cadence, pickup transfer cost or phone FPS");
+            Note("ACTUAL_LOOT_QUERY_COVERAGE=" + (found > 0 ? "observed_reachable_targets" : "not_observed") +
+                " actors=" + actorCount + " active_records=" + records.Length + " calls=" + calls +
+                " target_returns=" + found + " passes=" + completedPasses + " budget_reached=" + budgetReached);
+            Note("ACTUAL_LOOT_QUERY_CONTROL=native_GC.Alloc_allocating_positive_and_quiet_controls_passed");
+            Note("ACTUAL_LOOT_QUERY_GC_ALLOC_EVENTS=" + measured.events + " MANAGED_BYTES=" +
+                ScopeBytes(bytesSupported ? measured.bytes : -1));
+            Note("ACTUAL_LOOT_QUERY_CPU_TOTAL_MS=" + milliseconds.ToString("F4", CultureInfo.InvariantCulture) +
+                " MEAN_QUERY_US=" + (milliseconds * 1000d / calls).ToString("F4", CultureInfo.InvariantCulture) +
+                " MAX_ROSTER_BATCH_MS=" + (longestBatch * (1000d / System.Diagnostics.Stopwatch.Frequency)).ToString("F4", CultureInfo.InvariantCulture));
         }
 
         private static Func<T> FieldReader<T>(object target, string name)
@@ -765,6 +900,19 @@ namespace Aaris.MapReview.Editor
             if (preparedLoadedNumbers.Length != 16)
                 throw new InvalidOperationException("LOADED_DAMAGE_POOL_CAPACITY_CHANGED");
             loadedNumberIndex(); loadedNumberCount(); loadedNumbers();
+            PreparePlayerHitMarker(loadedInventory);
+            if (CompactHud)
+            {
+                var tactical = player.GetComponent<AarisOfflineTacticalHUD>();
+                if (tactical == null) throw new InvalidOperationException("LOADED_COMPACT_TACTICAL_HUD_MISSING");
+                loadedHealthRing = FieldReader<Image>(tactical, "healthRing");
+                preparedLoadedHealthRing = loadedHealthRing();
+                loadedTacticalCanvas = (Canvas)Read(tactical, "canvas");
+                if (preparedLoadedHealthRing == null || loadedTacticalCanvas == null ||
+                    !preparedLoadedHealthRing.transform.IsChildOf((RectTransform)Read(tactical, "medkitButton")) ||
+                    preparedLoadedHealthRing.raycastTarget)
+                    throw new InvalidOperationException("LOADED_COMPACT_HEALTH_RING_MISSING_OR_BLOCKS_TOUCH");
+            }
 
             AarisDeathCrateWorld crates = Object.FindFirstObjectByType<AarisDeathCrateWorld>();
             if (crates == null) throw new InvalidOperationException("LOADED_DEATH_CRATE_WORLD_MISSING");
@@ -812,6 +960,7 @@ namespace Aaris.MapReview.Editor
         private static void TickLoadedPlayerFire()
         {
             float now = Time.time;
+            ObserveLoadedHud();
             // Keep every delayed UI/casing/crate frame in Loaded, including
             // at least 0.9s after the last possible accepted round.
             bool mayFire = now - sampleStarted < LoadedSecondsMinimum - .9f;
@@ -858,6 +1007,7 @@ namespace Aaris.MapReview.Editor
             playerNextShotAt = now + .25f;
             int ammo = loadedGun.Magazine, hits = playerHitEvents;
             int popup = loadedNumberIndex();
+            float markerBefore = playerMarkerUntil();
             playerFireAttempts++;
             bool accepted = loadedGun.TryFire(loadedCamera, loadedPlayerObject);
             if (!accepted) return;
@@ -872,12 +1022,19 @@ namespace Aaris.MapReview.Editor
             capture.RecordAcceptedPlayerShot(Time.frameCount, playerShotVersion);
             if (playerHitEvents > hits)
             {
-                Text[] currentNumbers = loadedNumbers();
-                if (loadedNumberIndex() == popup || loadedNumberCount() <= 0 ||
-                    !ReferenceEquals(currentNumbers[popup], preparedLoadedNumbers[popup]) ||
-                    !currentNumbers[popup].gameObject.activeSelf)
-                    throw new InvalidOperationException("LOADED_REAL_HIT_DID_NOT_REUSE_ACTIVE_DAMAGE_LABEL");
-                playerPopupEvents++;
+                VerifyPlayerHitMarker(markerBefore, "LOADED");
+                playerMarkerEvents++;
+                if (CompactHud)
+                    VerifyCompactDamagePool(loadedHud, preparedLoadedNumbers, popup, "LOADED");
+                else
+                {
+                    Text[] currentNumbers = loadedNumbers();
+                    if (loadedNumberIndex() == popup || loadedNumberCount() <= 0 ||
+                        !ReferenceEquals(currentNumbers[popup], preparedLoadedNumbers[popup]) ||
+                        !currentNumbers[popup].gameObject.activeSelf)
+                        throw new InvalidOperationException("LOADED_REAL_HIT_DID_NOT_REUSE_ACTIVE_DAMAGE_LABEL");
+                    playerPopupEvents++;
+                }
                 // A productive SMG engagement can take longer than 2s against
                 // actual 200-HP/armored rivals. Only genuine HP loss renews it.
                 playerTargetExpiresAt = now + 2f;
@@ -888,6 +1045,79 @@ namespace Aaris.MapReview.Editor
                 // original rival instead of awarding damage through cover.
                 loadedTarget = -1;
             }
+        }
+
+        private static void PreparePlayerHitMarker(AarisWeaponInventory inventory)
+        {
+            if (playerWeaponHud != null) return;
+            playerWeaponHud = Object.FindFirstObjectByType<AarisWeaponHUD>();
+            if (playerWeaponHud == null || !ReferenceEquals(Read(playerWeaponHud, "inventory"), inventory))
+                throw new InvalidOperationException("PLAYER_HIT_MARKER_OWNER_MISSING");
+            playerMarker = FieldReader<RectTransform>(playerWeaponHud, "hitMarker");
+            playerMarkerStrokes = FieldReader<Image[]>(playerWeaponHud, "hitMarkerStrokes");
+            playerMarkerUntil = FieldReader<float>(playerWeaponHud, "hitMarkerUntil");
+            preparedPlayerMarker = playerMarker();
+            preparedPlayerMarkerStrokes = (Image[])playerMarkerStrokes().Clone();
+            playerWeaponCanvas = (Canvas)Read(playerWeaponHud, "canvas");
+            if (preparedPlayerMarker == null || preparedPlayerMarkerStrokes.Length != 2 || playerWeaponCanvas == null)
+                throw new InvalidOperationException("PLAYER_HIT_MARKER_POOL_MISSING");
+            playerMarkerUntil();
+        }
+
+        private static void VerifyPlayerHitMarker(float before, string context)
+        {
+            RectTransform marker = playerMarker();
+            Image[] strokes = playerMarkerStrokes();
+            float until = playerMarkerUntil(), remaining = until - Time.unscaledTime;
+            if (!ReferenceEquals(marker, preparedPlayerMarker) || !marker.gameObject.activeInHierarchy ||
+                !playerWeaponCanvas.enabled || until <= before || remaining < .129f || remaining > .211f ||
+                strokes.Length != preparedPlayerMarkerStrokes.Length)
+                throw new InvalidOperationException("REAL_HIT_MARKER_REUSE_OR_DEADLINE_" + context);
+            for (int i = 0; i < strokes.Length; i++)
+                if (!ReferenceEquals(strokes[i], preparedPlayerMarkerStrokes[i]) || strokes[i] == null ||
+                    !strokes[i].gameObject.activeInHierarchy || strokes[i].color.a <= 0f || strokes[i].raycastTarget)
+                    throw new InvalidOperationException("REAL_HIT_MARKER_STROKE_" + context);
+        }
+
+        private static void ObserveLoadedHud()
+        {
+            if (playerMarkerUntil() > Time.unscaledTime && preparedPlayerMarker.gameObject.activeInHierarchy)
+                playerMarkerFrames++;
+            if (!CompactHud) return;
+            Image ring = loadedHealthRing();
+            if (!ReferenceEquals(ring, preparedLoadedHealthRing) || !ring.gameObject.activeInHierarchy ||
+                !loadedTacticalCanvas.enabled || ring.raycastTarget)
+                throw new InvalidOperationException("LOADED_COMPACT_HEALTH_RING_LOST");
+            float hp = health.CurrentHealth;
+            uint revision = health.DamageRevision;
+            // The QA can restore HP and real rivals can hit after the HUD's
+            // Update. Require exact display once a complete stable frame has
+            // elapsed; do not assume the medkit ring updates inside damage.
+            if (hp == previousObservedHealth && revision == previousObservedDamageRevision)
+            {
+                float expected = Mathf.Round(Mathf.Clamp01(hp / Mathf.Max(1f, health.MaximumHealth)) * 50f) / 50f;
+                if (Mathf.Abs(ring.fillAmount - expected) > .001f)
+                    throw new InvalidOperationException("LOADED_COMPACT_HEALTH_RING_STALE");
+                compactHealthFrames++;
+                if (expected < 1f) compactDamagedHealthFrames++;
+            }
+            previousObservedHealth = hp;
+            previousObservedDamageRevision = revision;
+        }
+
+        private static void VerifyCompactDamagePool(AarisCombatFeedbackHUD hud, Text[] prepared,
+            int before, string context)
+        {
+            // Loaded uses warmed delegates; fixture reflection stays outside
+            // the measured phase. Neither mode silently ignores this pool.
+            Text[] current = capture.CurrentPhase == CapturePhase.Loaded ? loadedNumbers() : (Text[])Read(hud, "numbers");
+            int index = capture.CurrentPhase == CapturePhase.Loaded ? loadedNumberIndex() : (int)Read(hud, "numberIndex");
+            int count = capture.CurrentPhase == CapturePhase.Loaded ? loadedNumberCount() : (int)Read(hud, "activeNumberCount");
+            if (index != before || count != 0 || current.Length != prepared.Length)
+                throw new InvalidOperationException("COMPACT_DIAGNOSTIC_POPUP_APPEARED_" + context);
+            for (int i = 0; i < current.Length; i++)
+                if (!ReferenceEquals(current[i], prepared[i]) || current[i] == null || current[i].gameObject.activeSelf)
+                    throw new InvalidOperationException("COMPACT_DAMAGE_POOL_CHANGED_" + context);
         }
 
         private static void TrackPlayerOutgoingDamage(AarisOfflineHealth receiver, float amount, GameObject source)
@@ -946,11 +1176,18 @@ namespace Aaris.MapReview.Editor
                 " attributed_kills=" + playerKillEvents + " pooled_visible_crates=" + playerPooledCrateVisuals +
                 " first_to_last_seconds=" + (playerLastShotAt - playerFirstShotAt).ToString("F3", CultureInfo.InvariantCulture));
             Note("PLAYER_FIRE_CAPTURE shot_frames=" + shots + " hit_frames=" + hits + " active_label_frames=" + labels);
+            Note("PLAYER_FIRE_HUD mode=" + RequestedHudMode + " reused_hit_markers=" + playerMarkerEvents +
+                " active_marker_observations=" + playerMarkerFrames + " stable_health_ring_frames=" + compactHealthFrames +
+                " damaged_health_ring_frames=" + compactDamagedHealthFrames +
+                " scope=QA observations; raw capture retains separate damage-label columns");
             Note("PLAYER_FIRE_EVENT_MAIN_THREAD=" + PlayerFireStats(false));
             Note("PLAYER_FIRE_EVENT_FRAME=" + PlayerFireStats(true));
             if (playerShotVersion < MinimumPlayerShots || playerHitEvents < MinimumPlayerHits ||
-                playerPopupEvents < MinimumPlayerHits || playerKillEvents < 1 || playerPooledCrateVisuals < 1 ||
-                shots != playerShotVersion || hits < MinimumPlayerHits || labels < MinimumPlayerHits ||
+                playerMarkerEvents < MinimumPlayerHits || playerMarkerFrames < MinimumPlayerHits ||
+                (!CompactHud && (playerPopupEvents < MinimumPlayerHits || labels < MinimumPlayerHits)) ||
+                (CompactHud && (playerPopupEvents != 0 || labels != 0 || compactHealthFrames < 1 || compactDamagedHealthFrames < 1)) ||
+                playerKillEvents < 1 || playerPooledCrateVisuals < 1 ||
+                shots != playerShotVersion || hits < MinimumPlayerHits ||
                 playerLastShotAt - playerFirstShotAt < 2.5f)
                 throw new InvalidOperationException("LOADED_PLAYER_FIRE_HIT_UI_KILL_LOOT_COVERAGE_INSUFFICIENT");
         }
@@ -1150,6 +1387,7 @@ namespace Aaris.MapReview.Editor
             Camera camera = player.AimCamera;
             if (inventory == null || hud == null || camera == null)
                 throw new InvalidOperationException("LIVE_SCOPE_PLAYER_HUD_MISSING");
+            PreparePlayerHitMarker(inventory);
             Component victim = null, survivingFallback = null;
             for (int i = 0; i < rivals.Length; i++)
             {
@@ -1208,7 +1446,7 @@ namespace Aaris.MapReview.Editor
             Physics.SyncTransforms();
             health.RestoreHealth(200f);
             victimHp.RestoreHealth(200f);
-            AdvanceHealthFill(hud, .5f);
+            if (!CompactHud) AdvanceHealthFill(hud, .5f);
             var healthLabel = (Text)Read(hud, "healthText");
             var fill = (Image)Read(hud, "healthFill");
             var scopeLabel = (Text)Read(hud, "scopeText");
@@ -1231,11 +1469,15 @@ namespace Aaris.MapReview.Editor
             var preparedDamageNumbers = (Text[])damageNumberPool.Clone();
             if (preparedDamageNumbers.Length != 16)
                 throw new InvalidOperationException("DAMAGE_NUMBER_POOL_CAPACITY_CHANGED count=" + preparedDamageNumbers.Length);
-            if (healthLabel.text != "HP 200 / 200" ||
-                Mathf.Abs(fill.rectTransform.sizeDelta.x - fullHealthWidth) > .1f)
-                throw new InvalidOperationException("HP200_LABEL_OR_BAR_NOT_FULL label=" +
-                    healthLabel.text + " width=" + fill.rectTransform.sizeDelta.x);
-            Note("PASS native player HP 200 text and full-width bar");
+            if (CompactHud) VerifyCompactHealth(hud, 200f, "full health");
+            else
+            {
+                if (healthLabel.text != "HP 200 / 200" ||
+                    Mathf.Abs(fill.rectTransform.sizeDelta.x - fullHealthWidth) > .1f)
+                    throw new InvalidOperationException("HP200_LABEL_OR_BAR_NOT_FULL label=" +
+                        healthLabel.text + " width=" + fill.rectTransform.sizeDelta.x);
+                Note("PASS native player HP 200 text and full-width bar");
+            }
 
             // Includes every authored optical category: no scope, normal,
             // 2x, 4x and 6x. Real gun model must equip, actual reticle turn red,
@@ -1276,7 +1518,7 @@ namespace Aaris.MapReview.Editor
                 camera.transform.LookAt(victim.transform.position + Vector3.up * 1.12f);
                 Physics.SyncTransforms();
                 ForceHudAimRefresh(hud);
-                if (scopeLabel.text != expected[i] || !inventory.Aiming ||
+                if (!ScopeCaptionMatches(scopeLabel, expected[i]) || !inventory.Aiming ||
                     (int)Read(hud, "lastReticleTier") != powers[i] ||
                     optic.gameObject.activeSelf != (spec.scopePower >= 2))
                     throw new InvalidOperationException("HUD_SCOPE_LABEL_OR_OPTIC_FAILED_" + guns[i] +
@@ -1289,16 +1531,18 @@ namespace Aaris.MapReview.Editor
                 float before = victimHp.CurrentHealth;
                 int ammo = inventory.Current.Magazine;
                 int popupIndex = (int)Read(hud, "numberIndex");
+                ResetFixturePlayerMarker();
                 bool fired = inventory.Current.TryFire(camera, player.gameObject);
                 if (!fired || inventory.Current.Magazine != ammo - 1 ||
                     victimHp.CurrentHealth >= before)
                     throw new InvalidOperationException("REAL_SCOPE_SHOT_NOT_DAMAGING_" + guns[i] +
                         " fired=" + fired + " ammo=" + inventory.Current.Magazine +
                         " hp=" + victimHp.CurrentHealth);
-                VerifyPooledDamagePopup(hud, preparedDamageNumbers, popupIndex,
+                VerifyFixtureOutgoingHud(hud, preparedDamageNumbers, popupIndex,
                     Mathf.Max(1, spec.pellets), "SCOPE_" + guns[i]);
                 Note("PASS " + guns[i] + " scope=" + spec.scopePower +
-                    " Red-Lock, " + expected[i] + ", physical bullet, HUD damage popup");
+                    " Red-Lock, " + expected[i] + ", physical bullet, " +
+                    (CompactHud ? "reused compact hit marker and hidden diagnostic labels" : "HUD damage popup"));
                 if (inventory.Current.TryFire(camera, player.gameObject) || !inventory.Reload() ||
                     inventory.Current.TryFire(camera, player.gameObject))
                     throw new InvalidOperationException("COOLDOWN_OR_RELOAD_GATE_" + guns[i]);
@@ -1352,7 +1596,7 @@ namespace Aaris.MapReview.Editor
                 Physics.SyncTransforms();
                 ForceHudAimRefresh(hud);
                 if (!(bool)Read(hud, "lastLock") ||
-                    scopeLabel.text != "2X ADS")
+                    !ScopeCaptionMatches(scopeLabel, "2X ADS"))
                     throw new InvalidOperationException("STANCE_RED_LOCK_FAILED_" + pose);
                 int beforeAmmo = inventory.Current.Magazine;
                 float priorHealth = victimHp.CurrentHealth;
@@ -1386,9 +1630,11 @@ namespace Aaris.MapReview.Editor
             victimHp.RestoreHealth(200f);
             float beforeWallShot = victimHp.CurrentHealth;
             int beforeWallAmmo = inventory.Current.Magazine;
+            ResetFixturePlayerMarker();
             bool wallShot = inventory.Current.TryFire(camera, player.gameObject);
             if (!wallShot || inventory.Current.Magazine != beforeWallAmmo - 1 ||
-                Mathf.Abs(victimHp.CurrentHealth - beforeWallShot) > .001f)
+                Mathf.Abs(victimHp.CurrentHealth - beforeWallShot) > .001f ||
+                playerMarkerUntil() != 0f || preparedPlayerMarker.gameObject.activeSelf)
                 throw new InvalidOperationException("REAL_WALL_SHOT_PASSED_COVER");
             Note("PASS real AssaultRifle no red-lock and no HP damage through wall");
             wall.SetActive(false);
@@ -1398,6 +1644,7 @@ namespace Aaris.MapReview.Editor
             // and the reusable floating damage-number feedback in Play Mode.
             victimHp.RestoreHealth(200f);
             int meleePopupBefore = (int)Read(hud, "numberIndex");
+            ResetFixturePlayerMarker();
             var meleeRoute = typeof(AarisEquippedGun).GetMethod("ApplyDamage",
                 BindingFlags.Static | BindingFlags.NonPublic, null,
                 new[] { typeof(Collider), typeof(float), typeof(GameObject) }, null);
@@ -1406,88 +1653,96 @@ namespace Aaris.MapReview.Editor
             meleeRoute.Invoke(null, new object[] { victimCapsule, 10f, player.gameObject });
             if (Mathf.Abs(victimHp.CurrentHealth - 190f) > .001f)
                 throw new InvalidOperationException("MELEE_BODY_DAMAGE_FAILED hp=" + victimHp.CurrentHealth);
-            VerifyPooledDamagePopup(hud, preparedDamageNumbers, meleePopupBefore, 1, "MELEE", "10");
-            Note("PASS unpositioned melee hits body HP and shows the active reused damage label for 10");
+            VerifyPlayerHitMarker(0f, "MELEE");
+            if (CompactHud) VerifyCompactDamagePool(hud, preparedDamageNumbers, meleePopupBefore, "MELEE");
+            else VerifyPooledDamagePopup(hud, preparedDamageNumbers, meleePopupBefore, 1, "MELEE", "10");
+            Note(CompactHud ? "PASS unpositioned melee hits body HP and reuses the compact hit marker without a diagnostic popup" :
+                "PASS unpositioned melee hits body HP and shows the active reused damage label for 10");
 
-            // The production tactical overlay owns incoming-hit feedback.
-            // Check its actual camera-relative arc and immutable source, while
-            // the legacy full-screen flash/text remain suppressed to avoid
-            // duplicate feedback. No runtime overlay is disabled for this QA.
-            var awareness = player.GetComponent<AarisTacticalAwareness>();
-            if (awareness == null || !AarisTacticalAwareness.IsVisible)
-                throw new InvalidOperationException("LIVE_TACTICAL_DAMAGE_OVERLAY_NOT_VISIBLE");
-            var damageArcs = (Array)Read(awareness, "damageArcs");
-            var damageOrigins = (Vector3[])Read(awareness, "damageOrigins");
-            var damageUntil = (float[])Read(awareness, "damageUntil");
-            int damageCursorBefore = (int)Read(awareness, "damageCursor");
-            int incomingSlot = damageCursorBefore % damageArcs.Length;
-            var incomingArc = (MaskableGraphic)damageArcs.GetValue(incomingSlot);
-            Vector3 incomingOrigin = victim.transform.position;
-            health.ApplyDamage(25f, victim.gameObject);
-            awareness.GetType().GetMethod("LateUpdate", Private).Invoke(awareness, null);
-            var directionLabel = (Text)Read(hud, "hitDirection");
-            var legacyFlash = (Image)Read(hud, "hitFlash");
-            Vector3 incomingDirection = incomingOrigin - player.transform.position;
-            Vector3 viewDirection = camera.transform.forward;
-            float expectedBearing = -Mathf.DeltaAngle(
-                Mathf.Atan2(viewDirection.x, viewDirection.z) * Mathf.Rad2Deg,
-                Mathf.Atan2(incomingDirection.x, incomingDirection.z) * Mathf.Rad2Deg);
-            float actualBearing = incomingArc.rectTransform.localEulerAngles.z;
-            float incomingLifetime = damageUntil[incomingSlot] - Time.time;
-            if (health.CurrentHealth != 175f || healthLabel.text != "HP 175 / 200" ||
-                Mathf.Abs(fill.rectTransform.sizeDelta.x - fullHealthWidth) > .1f ||
-                (int)Read(awareness, "damageCursor") != damageCursorBefore + 1 ||
-                damageOrigins[incomingSlot] != incomingOrigin ||
-                !ReferenceEquals(incomingArc, ((Array)Read(awareness, "damageArcs")).GetValue(incomingSlot)) ||
-                !incomingArc.gameObject.activeInHierarchy || incomingArc.canvasRenderer.GetAlpha() < .99f ||
-                Mathf.Abs(Mathf.DeltaAngle(expectedBearing, actualBearing)) > 1f ||
-                Mathf.Abs(incomingLifetime - .8f) > .002f ||
-                legacyFlash == null || legacyFlash.gameObject.activeSelf ||
-                directionLabel == null || directionLabel.gameObject.activeSelf)
-                throw new InvalidOperationException("HP175_POOLED_INCOMING_ARC_FAILED hp=" + health.CurrentHealth +
-                    " label=" + healthLabel.text + " width=" + fill.rectTransform.sizeDelta.x +
-                    " slot=" + incomingSlot + " cursor=" + Read(awareness, "damageCursor") +
-                    " expectedBearing=" + expectedBearing + " actualBearing=" + actualBearing +
-                    " lifetime=" + incomingLifetime + " active=" + incomingArc.gameObject.activeInHierarchy +
-                    " alpha=" + incomingArc.canvasRenderer.GetAlpha());
-            AdvanceHealthFill(hud, .04f);
-            if (fill.rectTransform.sizeDelta.x <= damagedHealthWidth || fill.rectTransform.sizeDelta.x >= fullHealthWidth)
-                throw new InvalidOperationException("HP_BAR_DID_NOT_ANIMATE_DOWN width=" + fill.rectTransform.sizeDelta.x +
-                    " target=" + damagedHealthWidth + " full=" + fullHealthWidth);
-            AdvanceHealthFill(hud, .5f);
-            if (Mathf.Abs(fill.rectTransform.sizeDelta.x - damagedHealthWidth) > .1f)
-                throw new InvalidOperationException("HP_BAR_DID_NOT_SETTLE_AT_87_5 width=" + fill.rectTransform.sizeDelta.x +
-                    " expected=" + damagedHealthWidth);
-            Note("PASS native HP 175 / 200, 87.5% bar and visible camera-relative pooled damage arc with .8s lifetime");
-            // A self impact must not invent or renew an enemy bearing. The
-            // prior real arc may finish its own lifetime; the new self hit
-            // receives the existing nondirectional environmental ring.
-            int directionalCursor = (int)Read(awareness, "damageCursor");
-            float priorEnemyDeadline = damageUntil[incomingSlot];
-            health.ApplyDamage(1f, player.gameObject);
-            awareness.GetType().GetMethod("LateUpdate", Private).Invoke(awareness, null);
-            var selfRing = (MaskableGraphic)Read(awareness, "environmentDamage");
-            if (health.CurrentHealth != 174f || healthLabel.text != "HP 174 / 200" ||
-                (int)Read(awareness, "damageCursor") != directionalCursor ||
-                damageOrigins[incomingSlot] != incomingOrigin || damageUntil[incomingSlot] != priorEnemyDeadline ||
-                !selfRing.gameObject.activeInHierarchy ||
-                Mathf.Abs((float)Read(awareness, "environmentDamageUntil") - Time.time - .8f) > .002f ||
-                legacyFlash.gameObject.activeSelf || directionLabel.gameObject.activeSelf)
-                throw new InvalidOperationException("SELF_DAMAGE_CREATED_ENEMY_BEARING hp=" + health.CurrentHealth +
-                    " label=" + healthLabel.text + " cursor=" + Read(awareness, "damageCursor") +
-                    " ringActive=" + selfRing.gameObject.activeInHierarchy);
-            Note("PASS self impact uses nondirectional ring without creating or refreshing enemy direction");
-            health.RestoreHealth(26f);
-            AdvanceHealthFill(hud, .04f);
-            if (healthLabel.text != "HP 200 / 200" ||
-                fill.rectTransform.sizeDelta.x <= damagedHealthWidth || fill.rectTransform.sizeDelta.x >= fullHealthWidth)
-                throw new InvalidOperationException("HP_BAR_DID_NOT_ANIMATE_HEAL label=" + healthLabel.text +
-                    " width=" + fill.rectTransform.sizeDelta.x + " lower=" + damagedHealthWidth + " full=" + fullHealthWidth);
-            AdvanceHealthFill(hud, .5f);
-            if (Mathf.Abs(fill.rectTransform.sizeDelta.x - fullHealthWidth) > .1f)
-                throw new InvalidOperationException("HEALED_HP_BAR_NOT_FULL width=" + fill.rectTransform.sizeDelta.x +
-                    " expected=" + fullHealthWidth);
-            Note("PASS authoritative HP text and smooth damage/heal fill");
+            if (CompactHud) VerifyCompactIncomingFeedback(hud, victim.gameObject);
+            else
+            {
+
+                // The production tactical overlay owns incoming-hit feedback.
+                // Check its actual camera-relative arc and immutable source, while
+                // the legacy full-screen flash/text remain suppressed to avoid
+                // duplicate feedback. No runtime overlay is disabled for this QA.
+                var awareness = player.GetComponent<AarisTacticalAwareness>();
+                if (awareness == null || !AarisTacticalAwareness.IsVisible)
+                    throw new InvalidOperationException("LIVE_TACTICAL_DAMAGE_OVERLAY_NOT_VISIBLE");
+                var damageArcs = (Array)Read(awareness, "damageArcs");
+                var damageOrigins = (Vector3[])Read(awareness, "damageOrigins");
+                var damageUntil = (float[])Read(awareness, "damageUntil");
+                int damageCursorBefore = (int)Read(awareness, "damageCursor");
+                int incomingSlot = damageCursorBefore % damageArcs.Length;
+                var incomingArc = (MaskableGraphic)damageArcs.GetValue(incomingSlot);
+                Vector3 incomingOrigin = victim.transform.position;
+                health.ApplyDamage(25f, victim.gameObject);
+                awareness.GetType().GetMethod("LateUpdate", Private).Invoke(awareness, null);
+                var directionLabel = (Text)Read(hud, "hitDirection");
+                var legacyFlash = (Image)Read(hud, "hitFlash");
+                Vector3 incomingDirection = incomingOrigin - player.transform.position;
+                Vector3 viewDirection = camera.transform.forward;
+                float expectedBearing = -Mathf.DeltaAngle(
+                    Mathf.Atan2(viewDirection.x, viewDirection.z) * Mathf.Rad2Deg,
+                    Mathf.Atan2(incomingDirection.x, incomingDirection.z) * Mathf.Rad2Deg);
+                float actualBearing = incomingArc.rectTransform.localEulerAngles.z;
+                float incomingLifetime = damageUntil[incomingSlot] - Time.time;
+                if (health.CurrentHealth != 175f || healthLabel.text != "HP 175 / 200" ||
+                    Mathf.Abs(fill.rectTransform.sizeDelta.x - fullHealthWidth) > .1f ||
+                    (int)Read(awareness, "damageCursor") != damageCursorBefore + 1 ||
+                    damageOrigins[incomingSlot] != incomingOrigin ||
+                    !ReferenceEquals(incomingArc, ((Array)Read(awareness, "damageArcs")).GetValue(incomingSlot)) ||
+                    !incomingArc.gameObject.activeInHierarchy || incomingArc.canvasRenderer.GetAlpha() < .99f ||
+                    Mathf.Abs(Mathf.DeltaAngle(expectedBearing, actualBearing)) > 1f ||
+                    Mathf.Abs(incomingLifetime - .8f) > .002f ||
+                    legacyFlash == null || legacyFlash.gameObject.activeSelf ||
+                    directionLabel == null || directionLabel.gameObject.activeSelf)
+                    throw new InvalidOperationException("HP175_POOLED_INCOMING_ARC_FAILED hp=" + health.CurrentHealth +
+                        " label=" + healthLabel.text + " width=" + fill.rectTransform.sizeDelta.x +
+                        " slot=" + incomingSlot + " cursor=" + Read(awareness, "damageCursor") +
+                        " expectedBearing=" + expectedBearing + " actualBearing=" + actualBearing +
+                        " lifetime=" + incomingLifetime + " active=" + incomingArc.gameObject.activeInHierarchy +
+                        " alpha=" + incomingArc.canvasRenderer.GetAlpha());
+                AdvanceHealthFill(hud, .04f);
+                if (fill.rectTransform.sizeDelta.x <= damagedHealthWidth || fill.rectTransform.sizeDelta.x >= fullHealthWidth)
+                    throw new InvalidOperationException("HP_BAR_DID_NOT_ANIMATE_DOWN width=" + fill.rectTransform.sizeDelta.x +
+                        " target=" + damagedHealthWidth + " full=" + fullHealthWidth);
+                AdvanceHealthFill(hud, .5f);
+                if (Mathf.Abs(fill.rectTransform.sizeDelta.x - damagedHealthWidth) > .1f)
+                    throw new InvalidOperationException("HP_BAR_DID_NOT_SETTLE_AT_87_5 width=" + fill.rectTransform.sizeDelta.x +
+                        " expected=" + damagedHealthWidth);
+                Note("PASS native HP 175 / 200, 87.5% bar and visible camera-relative pooled damage arc with .8s lifetime");
+                // A self impact must not invent or renew an enemy bearing. The
+                // prior real arc may finish its own lifetime; the new self hit
+                // receives the existing nondirectional environmental ring.
+                int directionalCursor = (int)Read(awareness, "damageCursor");
+                float priorEnemyDeadline = damageUntil[incomingSlot];
+                health.ApplyDamage(1f, player.gameObject);
+                awareness.GetType().GetMethod("LateUpdate", Private).Invoke(awareness, null);
+                var selfRing = (MaskableGraphic)Read(awareness, "environmentDamage");
+                if (health.CurrentHealth != 174f || healthLabel.text != "HP 174 / 200" ||
+                    (int)Read(awareness, "damageCursor") != directionalCursor ||
+                    damageOrigins[incomingSlot] != incomingOrigin || damageUntil[incomingSlot] != priorEnemyDeadline ||
+                    !selfRing.gameObject.activeInHierarchy ||
+                    Mathf.Abs((float)Read(awareness, "environmentDamageUntil") - Time.time - .8f) > .002f ||
+                    legacyFlash.gameObject.activeSelf || directionLabel.gameObject.activeSelf)
+                    throw new InvalidOperationException("SELF_DAMAGE_CREATED_ENEMY_BEARING hp=" + health.CurrentHealth +
+                        " label=" + healthLabel.text + " cursor=" + Read(awareness, "damageCursor") +
+                        " ringActive=" + selfRing.gameObject.activeInHierarchy);
+                Note("PASS self impact uses nondirectional ring without creating or refreshing enemy direction");
+                health.RestoreHealth(26f);
+                AdvanceHealthFill(hud, .04f);
+                if (healthLabel.text != "HP 200 / 200" ||
+                    fill.rectTransform.sizeDelta.x <= damagedHealthWidth || fill.rectTransform.sizeDelta.x >= fullHealthWidth)
+                    throw new InvalidOperationException("HP_BAR_DID_NOT_ANIMATE_HEAL label=" + healthLabel.text +
+                        " width=" + fill.rectTransform.sizeDelta.x + " lower=" + damagedHealthWidth + " full=" + fullHealthWidth);
+                AdvanceHealthFill(hud, .5f);
+                if (Mathf.Abs(fill.rectTransform.sizeDelta.x - fullHealthWidth) > .1f)
+                    throw new InvalidOperationException("HEALED_HP_BAR_NOT_FULL width=" + fill.rectTransform.sizeDelta.x +
+                        " expected=" + fullHealthWidth);
+                Note("PASS authoritative HP text and smooth damage/heal fill");
+            }
             VerifyClusteredSupplies(inventory);
             Note("SCOPE_TIERS_VERIFIED=5/5");
             Note("WEAPON_SCOPE_SHOTS_VERIFIED=" + verified + "/" + guns.Length);
@@ -1508,7 +1763,7 @@ namespace Aaris.MapReview.Editor
                 // still for the whole progress window to simulate a blocker.
                 Vector3 feet = OnTestTerrain(new Vector3(-765.31f, 0f, 80.87f));
                 fixture.transform.position = feet;
-                object[] patrol = { 10f, feet, Vector3.zero, 0f };
+                object[] patrol = { 10f, feet, Vector3.zero, 0f, false };
                 var choose = type.GetMethod("Patrol", Private);
                 choose.Invoke(bot, patrol);
                 if ((float)patrol[3] != 0f) throw new InvalidOperationException("PATROL_PAUSE_MISSING");
@@ -1660,6 +1915,102 @@ namespace Aaris.MapReview.Editor
                 camera.transform.LookAt(previousPosition + Vector3.up * 1.12f);
                 Physics.SyncTransforms();
             }
+        }
+
+        private static bool ScopeCaptionMatches(Text caption, string expected) => CompactHud
+            ? caption.text == string.Empty && !caption.gameObject.activeInHierarchy
+            : caption.text == expected && caption.gameObject.activeInHierarchy;
+
+        private static void ResetFixturePlayerMarker()
+        {
+            // Deterministic fixture shots share one Unity timestamp. Clear
+            // only their prior presentation deadline so each real shot must
+            // independently renew the original marker. Never used in Loaded.
+            playerWeaponHud.GetType().GetField("hitMarkerUntil", Private).SetValue(playerWeaponHud, 0f);
+            playerWeaponHud.GetType().GetField("criticalHitMarkerUntil", Private).SetValue(playerWeaponHud, 0f);
+            preparedPlayerMarker.gameObject.SetActive(false);
+        }
+
+        private static void VerifyFixtureOutgoingHud(AarisCombatFeedbackHUD hud, Text[] prepared,
+            int before, int maximumEvents, string context, string exactText = null)
+        {
+            VerifyPlayerHitMarker(0f, context);
+            if (CompactHud) VerifyCompactDamagePool(hud, prepared, before, context);
+            else VerifyPooledDamagePopup(hud, prepared, before, maximumEvents, context, exactText);
+        }
+
+        private static void VerifyCompactHealth(AarisCombatFeedbackHUD hud, float expectedHp, string context)
+        {
+            var tactical = player.GetComponent<AarisOfflineTacticalHUD>();
+            if (tactical == null || !tactical.isActiveAndEnabled)
+                throw new InvalidOperationException("COMPACT_TACTICAL_HUD_MISSING_" + context);
+            // Health events are authoritative immediately; the shipping ring
+            // is drawn by Update. Invoke that production presentation phase
+            // only in this deterministic Fixture, outside the Loaded capture.
+            tactical.GetType().GetMethod("Update", Private).Invoke(tactical, null);
+            var ring = (Image)Read(tactical, "healthRing");
+            float expectedFill = Mathf.Round((expectedHp / health.MaximumHealth) * 50f) / 50f;
+            if (health.CurrentHealth != expectedHp || ring == null || !ring.gameObject.activeInHierarchy ||
+                !((Canvas)Read(tactical, "canvas")).enabled || ring.raycastTarget ||
+                !ring.transform.IsChildOf((RectTransform)Read(tactical, "medkitButton")) ||
+                ring.type != Image.Type.Filled || ring.fillMethod != Image.FillMethod.Radial360 ||
+                Mathf.Abs(ring.fillAmount - expectedFill) > .001f)
+                throw new InvalidOperationException("COMPACT_MEDKIT_HEALTH_RING_FAILED_" + context);
+            if (((RectTransform)Read(hud, "healthSafeRoot")).gameObject.activeInHierarchy ||
+                ((Text)Read(hud, "scopeText")).gameObject.activeInHierarchy ||
+                ((Text)Read(hud, "hitDirection")).gameObject.activeSelf ||
+                ((Image)Read(hud, "hitFlash")).gameObject.activeSelf ||
+                (int)Read(hud, "activeNumberCount") != 0)
+                throw new InvalidOperationException("COMPACT_DIAGNOSTIC_HUD_VISIBLE_" + context);
+            foreach (Text label in (Text[])Read(hud, "numbers"))
+                if (label.gameObject.activeSelf)
+                    throw new InvalidOperationException("COMPACT_DIAGNOSTIC_NUMBER_VISIBLE_" + context);
+            var awareness = player.GetComponent<AarisTacticalAwareness>();
+            if (awareness == null || !AarisTacticalAwareness.IsVisible ||
+                !((RectTransform)Read(awareness, "radarRoot")).gameObject.activeInHierarchy)
+                throw new InvalidOperationException("COMPACT_MINIMAP_NOT_VISIBLE_" + context);
+            foreach (string name in new[] { "compassRoot", "enemyLayer", "huntGuide", "eliminationBadge", "headshotLabel", "environmentDamage" })
+                if (((Component)Read(awareness, name)).gameObject.activeInHierarchy)
+                    throw new InvalidOperationException("COMPACT_DIAGNOSTIC_TACTICAL_VISIBLE_" + name);
+            foreach (Component arc in (Array)Read(awareness, "damageArcs"))
+                if (arc.gameObject.activeInHierarchy)
+                    throw new InvalidOperationException("COMPACT_DIAGNOSTIC_ARC_VISIBLE_" + context);
+            foreach (RectTransform row in (RectTransform[])Read(awareness, "feedRows"))
+                if (row.gameObject.activeInHierarchy)
+                    throw new InvalidOperationException("COMPACT_DIAGNOSTIC_FEED_VISIBLE_" + context);
+            Note("PASS shipping compact HP " + expectedHp.ToString("F0", CultureInfo.InvariantCulture) +
+                " medkit ring=" + expectedFill.ToString("F2", CultureInfo.InvariantCulture) +
+                " nonblocking, minimap visible, diagnostic overlays hidden; " + context);
+        }
+
+        private static void VerifyCompactIncomingFeedback(AarisCombatFeedbackHUD hud, GameObject attacker)
+        {
+            var awareness = player.GetComponent<AarisTacticalAwareness>();
+            if (awareness == null) throw new InvalidOperationException("COMPACT_INCOMING_OWNER_MISSING");
+            var arcs = (Array)Read(awareness, "damageArcs");
+            var origins = (Vector3[])Read(awareness, "damageOrigins");
+            var deadlines = (float[])Read(awareness, "damageUntil");
+            int before = (int)Read(awareness, "damageCursor"), slot = before % arcs.Length;
+            object originalArc = arcs.GetValue(slot);
+            Vector3 origin = attacker.transform.position;
+            health.ApplyDamage(25f, attacker);
+            awareness.GetType().GetMethod("LateUpdate", Private).Invoke(awareness, null);
+            if ((int)Read(awareness, "damageCursor") != before + 1 || origins[slot] != origin ||
+                !ReferenceEquals(originalArc, ((Array)Read(awareness, "damageArcs")).GetValue(slot)) ||
+                Mathf.Abs(deadlines[slot] - Time.time - .8f) > .002f)
+                throw new InvalidOperationException("COMPACT_INCOMING_DAMAGE_STATE_FAILED");
+            VerifyCompactHealth(hud, 175f, "real incoming damage");
+            float previousDeadline = deadlines[slot];
+            health.ApplyDamage(1f, player.gameObject);
+            awareness.GetType().GetMethod("LateUpdate", Private).Invoke(awareness, null);
+            if ((int)Read(awareness, "damageCursor") != before + 1 || origins[slot] != origin ||
+                deadlines[slot] != previousDeadline ||
+                Mathf.Abs((float)Read(awareness, "environmentDamageUntil") - Time.time - .8f) > .002f)
+                throw new InvalidOperationException("COMPACT_SELF_DAMAGE_CREATED_ENEMY_BEARING");
+            VerifyCompactHealth(hud, 174f, "self damage preserves directional state");
+            health.RestoreHealth(26f);
+            VerifyCompactHealth(hud, 200f, "authoritative healing");
+            Note("PASS compact damage and healing update the health ring while diagnostic arcs, numbers and text remain hidden");
         }
 
         private static void VerifyPooledDamagePopup(AarisCombatFeedbackHUD hud, Text[] prepared,

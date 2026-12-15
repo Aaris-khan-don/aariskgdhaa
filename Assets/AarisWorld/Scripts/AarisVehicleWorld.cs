@@ -2905,11 +2905,19 @@ namespace Aaris.MapReview
                 parkedCache[0].expiresAt <= now))
             {
 #if UNITY_ANDROID && !UNITY_EDITOR
-                // Give interaction/import frames up to half a second of
-                // grace. Low memory always drains immediately, one per frame.
-                if (paceVehicleTransitions && now >= parkedCacheAllowedAt &&
-                    now - parkedCache[0].expiresAt < .5f &&
-                    !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;
+                // A timer expiring during scene integration is not a safe
+                // teardown slot. Critical memory still drains immediately.
+                if (now >= parkedCacheAllowedAt)
+                {
+                    if (AarisMobileStreamingFrameGate.IsConstrainedDevice())
+                    {
+                        if (!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement()) return;
+                    }
+                    else if (paceVehicleTransitions && now - parkedCache[0].expiresAt < .5f &&
+                        !AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;
+                }
+                using var expiryTimer = new AarisMobileStreamingFrameGate.WorkTimer(
+                    AarisMobileStreamingFrameGate.Work.VehicleRetirement);
 #endif
                 DestroyOldestParkedVehicle();
                 return;
@@ -2917,6 +2925,11 @@ namespace Aaris.MapReview
             if ((preparedBodyClone != null || preparedBodyOperation != null) &&
                 now >= preparedBodyExpiresAt)
             {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                if (!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement()) return;
+                using var cloneTimer = new AarisMobileStreamingFrameGate.WorkTimer(
+                    AarisMobileStreamingFrameGate.Work.VehicleRetirement);
+#endif
                 ReleasePreparedBodyPreparation(true);
                 return;
             }
@@ -2975,6 +2988,17 @@ namespace Aaris.MapReview
                 if (unloaded < unloadBudgetPerPoll &&
                     dist2 > UnloadRadius * UnloadRadius && record.visible.CanPark)
                 {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    if (!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement())
+                    {
+                        // Recheck real distance and CanPark on retry. Never
+                        // hold a stale victim or change its saved state.
+                        nextPoll = now + .05f;
+                        return;
+                    }
+                    using var retireTimer = new AarisMobileStreamingFrameGate.WorkTimer(
+                        AarisMobileStreamingFrameGate.Work.VehicleRetirement);
+#endif
                     record.position = record.visible.transform.position;
                     record.rotation = record.visible.transform.rotation;
                     record.damage01 = record.visible.Damage01;
@@ -3044,24 +3068,23 @@ namespace Aaris.MapReview
             // physics, placement, visibility, load and unload distances.
             if (closestType < 0 && predictedPrewarmPosition != playerPosition)
             {
-                // Only the *predicted-only* request is suppressed under
-                // severe OS thermal pressure. The actual-position 150 m
-                // model prewarm above remains unchanged.
-                if (!AarisAndroidThermalGovernor.SuspendSpeculativePrefetch)
+                // Heat and memory pressure suppress prediction. The
+                // actual-position 150 m prewarm remains available.
+                if (!AarisAndroidThermalGovernor.SuspendSpeculativePrefetch &&
+                    !AarisAndroidMemoryPressure.RecentPressure && now >= parkedCacheAllowedAt)
                 {
-                    float predictedNearestSq =
-                    AuthoredPrewarmRadius * AuthoredPrewarmRadius;
-                foreach (var record in plans)
-                {
-                    float distanceSq =
-                        (record.position - predictedPrewarmPosition).sqrMagnitude;
-                    if (distanceSq > predictedNearestSq) continue;
-                    int typeIndex = TypeIndex(record.type);
-                    if (typeIndex < 0 || authoredBodyResolved[typeIndex] ||
-                        authoredBodyRequests[typeIndex] != null) continue;
-                    closestType = typeIndex;
-                    predictedNearestSq = distanceSq;
-                }
+                    float predictedNearestSq = AuthoredPrewarmRadius * AuthoredPrewarmRadius;
+                    foreach (var record in plans)
+                    {
+                        float distanceSq =
+                            (record.position - predictedPrewarmPosition).sqrMagnitude;
+                        if (distanceSq > predictedNearestSq) continue;
+                        int typeIndex = TypeIndex(record.type);
+                        if (typeIndex < 0 || authoredBodyResolved[typeIndex] ||
+                            authoredBodyRequests[typeIndex] != null) continue;
+                        closestType = typeIndex;
+                        predictedNearestSq = distanceSq;
+                    }
                 }
             }
             // No speculative imports on sustained slow frames.
@@ -3080,7 +3103,8 @@ namespace Aaris.MapReview
                 // Let required placements take the native slots while frames
                 // are consistently slow. An already running clone can finish.
                 if (!preparedNearObserver && now >= parkedCacheAllowedAt && now >= retryBodyPreparationAt &&
-                    !AarisAndroidThermalGovernor.SuspendSpeculativePrefetch && !deferCosmetics)
+                    !AarisAndroidThermalGovernor.SuspendSpeculativePrefetch &&
+                    !AarisAndroidMemoryPressure.RecentPressure && !deferCosmetics)
                 {
                     int preparedType = FindPreparedBodyType(
                         playerPosition, predictedPrewarmPosition, now);
@@ -3156,6 +3180,7 @@ namespace Aaris.MapReview
                 {
                     if (now - preparedBodyStartedAt >= 1.2f)
                     {
+                        if (!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement()) return;
                         // Travel can rearm prefetch while the old request
                         // waits. Let placement win the next polls first.
                         retryBodyPreparationAt = now + 2f;
@@ -3172,6 +3197,10 @@ namespace Aaris.MapReview
                     record.nextProbe = now + .15f;
                     break;
                 }
+                // Include placement, model binding and any parked replacement.
+                // Disposal also covers failed probes and rollback paths.
+                using var placementTimer = new AarisMobileStreamingFrameGate.WorkTimer(
+                    AarisMobileStreamingFrameGate.Work.RoadVehicle);
 #endif
                 spawnProbes++;
                 if (!TryResolvePlanned(record, out Vector3 pos))

@@ -30,7 +30,11 @@ namespace Aaris.MapReview.Editor
         private static int failures;
 
         [MenuItem("Aaris/CI/Verify architectural movement and stair support")]
-        public static void Run()
+        public static void Run() => RunCases(false);
+
+        public static void RunPierBatch() { RunCases(true); EditorApplication.Exit(failures == 0 ? 0 : 1); }
+
+        private static void RunCases(bool pierOnly)
         {
             report = new StringBuilder("UNITY=" + Application.unityVersion + "\n");
             failures = 0;
@@ -44,7 +48,7 @@ namespace Aaris.MapReview.Editor
                     temporary = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
                     SceneManager.SetActiveScene(temporary);
                 }
-                for (int style = 0; style < AarisBattleRoyaleHouseGeometry.Styles.Length; style++)
+                for (int style = 0; !pierOnly && style < AarisBattleRoyaleHouseGeometry.Styles.Length; style++)
                 {
                     try { VerifyStyle(style); }
                     catch (Exception ex)
@@ -53,6 +57,7 @@ namespace Aaris.MapReview.Editor
                         report.AppendLine("FAIL style=" + style + " " + ex.GetBaseException().Message);
                     }
                 }
+                VerifyPierAdjacentArchitecture();
             }
             catch (Exception ex)
             {
@@ -74,6 +79,166 @@ namespace Aaris.MapReview.Editor
         }
 
         public static void RunBatch() { Run(); EditorApplication.Exit(failures == 0 ? 0 : 1); }
+
+        private static void VerifyPierAdjacentArchitecture()
+        {
+            GameObject root = null;
+            Mesh pierMesh = null, rampMesh = null;
+            try
+            {
+                root = new GameObject("Temporary pier architectural clearance");
+                root.transform.position = Origin;
+                var port = new GameObject("EasternPort");
+                port.transform.SetParent(root.transform, false);
+                var pierObject = new GameObject("Port_Sea_Pier");
+                pierObject.transform.SetParent(port.transform, false);
+                var vertices = new List<Vector3>();
+                var triangles = new List<int>();
+                AppendFixtureBox(vertices, triangles, new Vector3(0f, -2f, 0f), new Vector3(12f, .2f, 12f), Quaternion.identity);
+                AppendFixtureBox(vertices, triangles, new Vector3(-5.8f, 1f, 0f), new Vector3(.2f, 2f, 12f), Quaternion.identity);
+                AppendFixtureBox(vertices, triangles, new Vector3(5.8f, 1f, 0f), new Vector3(.2f, 2f, 12f), Quaternion.identity);
+                AppendFixtureBox(vertices, triangles, new Vector3(2f, .9f, 0f), new Vector3(.2f, 1.8f, .2f), Quaternion.identity);
+                AppendFixtureBox(vertices, triangles, new Vector3(0f, 1.6f, 3f), new Vector3(6f, .2f, .2f), Quaternion.identity);
+                pierMesh = FixtureMesh("Pier deck rails post and low beam", vertices, triangles);
+                var pier = pierObject.AddComponent<MeshCollider>();
+                pier.sharedMesh = pierMesh;
+
+                var rampObject = new GameObject("Authored ramp inside empty pier bounds");
+                rampObject.transform.SetParent(root.transform, false);
+                Vector3 rampCenter = new Vector3(0f, -.1f, 0f), rampSize = new Vector3(4f, .2f, 4f);
+                Quaternion slope = Quaternion.Euler(-12f, 0f, 0f);
+                vertices.Clear(); triangles.Clear();
+                AppendFixtureBox(vertices, triangles, rampCenter, rampSize, slope);
+                rampMesh = FixtureMesh("Exact authored slope", vertices, triangles);
+                var ramp = rampObject.AddComponent<MeshCollider>();
+                ramp.sharedMesh = rampMesh;
+                var cover = rampObject.AddComponent<AarisArchitecturalCover>();
+                cover.SetShapes(new[] { new AarisArchitecturalCover.BoxShape(rampCenter, rampSize, slope) });
+                var wallObject = new GameObject("Unrelated generic thin wall");
+                wallObject.transform.SetParent(root.transform, false);
+                var wall = wallObject.AddComponent<BoxCollider>();
+                wall.center = new Vector3(0f, 1f, 1f); wall.size = new Vector3(4f, 2f, .04f);
+                var target = new GameObject("Distant fixture player");
+                target.transform.SetParent(root.transform, false);
+                target.transform.position = Origin + Vector3.right * 1000f;
+                var gridObject = new GameObject("Temporary pier and house index");
+                gridObject.transform.SetParent(root.transform, false);
+                var grid = gridObject.AddComponent<AarisNearbyColliders>();
+                Collider[] obstacles = { pier, ramp, wall };
+                Set(grid, "target", target.transform); Set(grid, "obstacles", obstacles);
+                Set(grid, "worldBounds", new Bounds[3]); Set(grid, "localBoxBounds", new Bounds[3]);
+                Set(grid, "worldToBox", new Matrix4x4[3]); Set(grid, "architecturalCover", new AarisArchitecturalCover[3]);
+                Set(grid, "streamed", new bool[3]); Set(grid, "disabledByStreaming", new bool[3]);
+                Set(grid, "visited", new int[3]); Set(grid, "wanted", new int[3]); Set(grid, "probeVisited", new int[3]);
+                Set(grid, "colliderReleaseQueued", new bool[3]); Set(grid, "active", new List<int>());
+                Set(grid, "nextActive", new List<int>()); Set(grid, "query", 1);
+                for (int i = 0; i < obstacles.Length; i++) Call(grid, "IndexCollider", i);
+                Set(grid, "indexReady", true); grid.enabled = true;
+                Physics.SyncTransforms();
+                var step = Bind<StepQuery>(grid, "TryResolveArchitecturalStep");
+                var support = Bind<SupportQuery>(cover, "TrySupportHeightPrepared");
+                var pierStep = Bind<Func<int, Vector3, Vector3, bool>>(grid, "IsRivalPierArchitecturalStepClear");
+                Check((int)Get(grid, "rivalPierIndex") == 0, "Only exact EasternPort/Port_Sea_Pier is selected");
+                Vector3 from = Origin;
+                Check(support(from, .20f, .50f, out float height), "Native fixture has authored ramp support");
+                from.y = height + .08f;
+                Vector3 desired = from + Vector3.forward * .20f;
+                Check(support(desired, .20f, .50f, out float nextHeight), "Ramp destination retains real support");
+                Vector3 expected = desired; expected.y = nextHeight + .08f;
+                Check(!Physics.CheckCapsule(from + Vector3.up * .31f, from + Vector3.up * 1.49f,
+                    .31f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                    !Physics.CheckCapsule(expected + Vector3.up * .31f, expected + Vector3.up * 1.49f,
+                    .31f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore),
+                    "Full native capsules clear the ramp inside the pier AABB");
+                Check(!(bool)Call(grid, "IsRivalPierStepClear", from, expected),
+                    "Fixture exposes the old pier sweep-AABB false rejection on an authored slope");
+
+                var disabled = (bool[])Get(grid, "disabledByStreaming");
+                for (int i = 0; i < obstacles.Length; i++) { obstacles[i].enabled = false; disabled[i] = true; }
+                // No SyncTransforms after reactivation: the indexed static
+                // pier must participate in the immediate production query.
+                bool accepted = step(from, desired, Origin.y - 1f, out Vector3 next);
+                Check(accepted && (next - expected).sqrMagnitude < .00001f,
+                    "Architectural step crosses empty pier bounds without losing ramp height");
+                Check(pier.enabled && !ramp.enabled && !wall.enabled,
+                    "Refinement wakes only the known pier, preserving other streamed geometry");
+                Check(((float[])Get(grid, "architecturalSupportUntil"))[0] > Time.unscaledTime &&
+                    ((List<int>)Get(grid, "active")).Contains(0),
+                    "Pier query retains the existing expiring support pin and active ownership");
+
+                Check(!step(Origin + new Vector3(5.35f, .08f, -2f),
+                    Origin + new Vector3(5.55f, .08f, -2f), Origin.y, out _),
+                    "Exact pier railing blocks the full-width architectural capsule");
+                Check(!step(from + Vector3.right * 1.5f, from + Vector3.right * 1.7f,
+                    Origin.y - 1f, out _), "Exact pier post blocks an otherwise supported architectural step");
+                Check(!step(Origin + new Vector3(0f, .08f, 2.5f),
+                    Origin + new Vector3(0f, .08f, 2.7f), Origin.y, out _),
+                    "Exact pier overhead beam retains full standing headroom");
+                Check(!pierStep(0, from + Vector3.right * 2f, from + Vector3.right * 2.2f),
+                    "Initial native pier overlap cannot escape a cast-only query");
+                Vector3 wallFrom = from + Vector3.forward * .55f;
+                Check(support(wallFrom, .20f, .50f, out float wallHeight), "Generic wall approach has ramp support");
+                wallFrom.y = wallHeight + .08f;
+                Check(!step(wallFrom, wallFrom + Vector3.forward * .20f, Origin.y - 1f, out _),
+                    "Unrelated streamed generic wall retains its conservative continuous guard");
+                Check(!pierStep(1, from, expected), "Another indexed collider cannot inherit the pier exception");
+
+                var crowded = new GameObject("Native overlap saturation control");
+                crowded.transform.SetParent(root.transform, false);
+                for (int i = 0; i < 17; i++)
+                {
+                    var item = new GameObject("Overlap " + i);
+                    item.transform.SetParent(crowded.transform, false);
+                    item.transform.position = from + Vector3.up * .9f;
+                    item.AddComponent<BoxCollider>().size = Vector3.one * .1f;
+                }
+                Physics.SyncTransforms();
+                Check(!step(from, desired, Origin.y - 1f, out _),
+                    "Saturated unordered native buffer fails closed even without a returned pier hit");
+                for (int i = 0; i < crowded.transform.childCount; i++)
+                    crowded.transform.GetChild(i).position = from + Vector3.up * .9f + Vector3.forward * .48f;
+                Physics.SyncTransforms();
+                Check(!step(from, desired, Origin.y - 1f, out _),
+                    "Saturated native sweep also fails closed after a clear initial capsule");
+                Object.DestroyImmediate(crowded);
+                grid.RefreshNow();
+                Check(pier.enabled, "Player refresh preserves a current pier support pin");
+                ((float[])Get(grid, "architecturalSupportUntil"))[0] = Time.unscaledTime - 1f;
+                grid.RefreshNow();
+                Check(!pier.enabled && disabled[0], "Expired pier pin releases native residency");
+                disabled[0] = false;
+                Check(!pierStep(0, from, expected) && !pier.enabled,
+                    "Precise query never reactivates an authored-off pier");
+            }
+            finally
+            {
+                if (root != null) Object.DestroyImmediate(root);
+                if (pierMesh != null) Object.DestroyImmediate(pierMesh);
+                if (rampMesh != null) Object.DestroyImmediate(rampMesh);
+            }
+        }
+
+        private static Mesh FixtureMesh(string name, List<Vector3> vertices, List<int> triangles)
+        {
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(vertices); mesh.SetTriangles(triangles, 0); mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static void AppendFixtureBox(List<Vector3> vertices, List<int> triangles,
+            Vector3 center, Vector3 size, Quaternion rotation)
+        {
+            int start = vertices.Count;
+            Vector3 e = size * .5f;
+            Vector3[] corners = { new Vector3(-e.x, -e.y, -e.z), new Vector3(e.x, -e.y, -e.z),
+                new Vector3(e.x, e.y, -e.z), new Vector3(-e.x, e.y, -e.z),
+                new Vector3(-e.x, -e.y, e.z), new Vector3(e.x, -e.y, e.z),
+                new Vector3(e.x, e.y, e.z), new Vector3(-e.x, e.y, e.z) };
+            for (int i = 0; i < corners.Length; i++) vertices.Add(center + rotation * corners[i]);
+            int[] faces = { 0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,1,5, 0,5,4,
+                3,7,6, 3,6,2, 1,2,6, 1,6,5, 0,4,7, 0,7,3 };
+            for (int i = 0; i < faces.Length; i++) triangles.Add(start + faces[i]);
+        }
 
         private static void VerifyStyle(int style)
         {
@@ -173,11 +338,17 @@ namespace Aaris.MapReview.Editor
                 Vector3 supportPoint = root.transform.TransformPoint(routes[0].points[2]) + Vector3.up * .08f;
                 pin(supportPoint, Vector3.zero);
                 Check(collider.enabled, label + " physical rival pins its house beyond 55m");
+                pin(supportPoint, Vector3.zero);
+                var retained = (List<int>)Get(grid, "active");
+                Check(retained.Count == 1 && retained[0] == 0, label + " repeated pins before first refresh retain one entry");
                 grid.RefreshNow();
                 Check(collider.enabled, label + " player refresh preserves live rival floor pin");
+                pin(supportPoint, Vector3.zero);
+                Check(((List<int>)Get(grid, "active")).Count == 1, label + " later pins keep one active entry");
                 ((float[])Get(grid, "architecturalSupportUntil"))[0] = -1f;
                 grid.RefreshNow();
                 Check(!collider.enabled, label + " expired rival pin retires from active set");
+                Check(((List<int>)Get(grid, "active")).Count == 0, label + " expired pin leaves no stale active entry");
                 ((bool[])Get(grid, "disabledByStreaming"))[0] = false;
                 pin(supportPoint, Vector3.zero);
                 Check(!collider.enabled, label + " authored-off colliders are never revived");

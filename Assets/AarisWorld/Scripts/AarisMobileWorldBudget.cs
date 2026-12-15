@@ -20,9 +20,11 @@ namespace Aaris.MapReview
             private float elapsed, pacedBudget;
             private int frames, onTime, longPresents, misses, slowFrames, severeMisses;
             private int recurringWindows, slowWindows, severeWindows, healthyWindows;
+            private int recentHitchWindows;
             private int trialWindows, recoveryDelay, delayRemaining;
             internal bool Severe { get; private set; }
             internal bool Heavy { get; private set; }
+            internal bool PeriodicStalls { get; private set; }
             // Only the original sustained sub-22 FPS condition may switch
             // a monitored phone to the 30 FPS profile for the whole match.
             internal bool Sustained => slowWindows >= 2;
@@ -32,6 +34,8 @@ namespace Aaris.MapReview
                 elapsed = 0f;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
                 recurringWindows = slowWindows = severeWindows = healthyWindows = 0;
+                recentHitchWindows = 0;
+                PeriodicStalls = false;
                 trialWindows = recoveryDelay = delayRemaining = 0;
             }
 
@@ -60,13 +64,22 @@ namespace Aaris.MapReview
                 // A 60 Hz frame alternating between 16 and 33 ms can stutter
                 // even above 30 FPS. Ignore a steady 30 on a faster display.
                 if (onTime * 2 >= frames) misses = System.Math.Max(misses, longPresents);
-                // A hitch every fifth frame never reaches the majority test.
-                // Require at least three late presents in each of three windows.
+                // Frequent small misses and occasional long stalls feel different.
+                // At 30 Hz, one 100 ms frame each second still leaves over 95%
+                // of frames on time. Keep one bit per completed window. Require
+                // a double-length frame in four of the last five windows so a
+                // single burst never qualifies, even across a sample boundary.
+                const int historyMask = (1 << 5) - 1;
+                recentHitchWindows = ((recentHitchWindows << 1) |
+                    (severeMisses > 0 ? 1 : 0)) & historyMask;
+                int clearWindows = historyMask ^ recentHitchWindows;
+                PeriodicStalls = (clearWindows & (clearWindows - 1)) == 0;
                 recurringWindows = misses >= 3 && misses * 10 >= frames ? recurringWindows + 1 : 0;
                 slowWindows = slowFrames * 2 >= frames ? slowWindows + 1 : 0;
-                healthyWindows = !hot && misses * 20 <= frames ? healthyWindows + 1 : 0;
+                healthyWindows = !hot && misses * 20 <= frames && !(PeriodicStalls && severeMisses > 0)
+                    ? healthyWindows + 1 : 0;
                 severeWindows = severeMisses * 2 >= frames ? severeWindows + 1 : 0;
-                bool trim = Sustained || recurringWindows >= 3;
+                bool trim = Sustained || recurringWindows >= 3 || PeriodicStalls;
                 bool resize = severeWindows >= 4;
 
                 // If restoring detail immediately brings the stalls back, wait
@@ -109,8 +122,8 @@ namespace Aaris.MapReview
 
         private readonly UniversalRenderPipelineAsset pipeline;
         private readonly Tile[] tiles;
-        private readonly float savedLod, savedShadows, savedScale;
-        private float appliedLod, appliedShadows, appliedScale;
+        private readonly float savedLod, savedShadows;
+        private float appliedLod, appliedShadows, appliedScale, baseScale;
         private bool heavy;
 
         internal AarisMobileWorldBudget(UniversalRenderPipelineAsset asset, Terrain[] terrain, bool preview = false)
@@ -118,7 +131,7 @@ namespace Aaris.MapReview
             pipeline = asset;
             savedLod = QualitySettings.lodBias;
             savedShadows = pipeline.shadowDistance;
-            savedScale = appliedScale = pipeline.renderScale;
+            baseScale = appliedScale = pipeline.renderScale;
             appliedLod = Mathf.Min(savedLod, .68f);
             appliedShadows = Mathf.Min(savedShadows, 48f);
             QualitySettings.lodBias = appliedLod;
@@ -144,9 +157,21 @@ namespace Aaris.MapReview
             }
         }
 
-        internal void SetPressure(bool value)
+        internal bool NeedsRecovery(bool pressure, bool severe, bool flight)
         {
-            if (heavy == value) return;
+            if (heavy && !pressure) return true;
+            float scale = ResolutionFor(severe, flight);
+            // A newer controller owns a mismatched target. Do not reserve
+            // every frame forever trying to recover a setting we no longer own.
+            return scale > appliedScale && pipeline != null &&
+                Mathf.Approximately(pipeline.renderScale, appliedScale);
+        }
+
+        internal void SetPressure(bool value) => SetPressureWithRecovery(value, true);
+
+        internal void SetPressureWithRecovery(bool value, bool allowRecovery)
+        {
+            if (heavy == value || (!value && !allowRecovery)) return;
             heavy = value;
             // The first descent sees all four terrain tiles. Switch distant
             // patches to the baked colour and reduce tessellation only at
@@ -173,11 +198,31 @@ namespace Aaris.MapReview
             }
         }
 
-        internal void SetResolutionPressure(bool severe, bool flight)
+        // The temporary budget may outlive several GPU tuning windows.
+        // Keep its recovery target in sync with ordinary adaptive changes.
+        // Never adopt a flight/severe cap or a different controller's write.
+        internal bool TrySetAdaptiveScale(float scale)
         {
-            float target = severe ? Mathf.Min(savedScale, .65f) :
-                flight ? Mathf.Min(savedScale, .80f) : savedScale;
+            if (pipeline == null || appliedScale != baseScale ||
+                !Mathf.Approximately(pipeline.renderScale, appliedScale)) return false;
+            pipeline.renderScale = appliedScale = baseScale = scale;
+            return true;
+        }
+
+        private float ResolutionFor(bool severe, bool flight)
+        {
+            return severe ? Mathf.Min(baseScale, .65f) :
+                flight ? Mathf.Min(baseScale, .80f) : baseScale;
+        }
+
+        internal void SetResolutionPressure(bool severe, bool flight) =>
+            SetResolutionPressureWithRecovery(severe, flight, true);
+
+        internal void SetResolutionPressureWithRecovery(bool severe, bool flight, bool allowRecovery)
+        {
+            float target = ResolutionFor(severe, flight);
             if (target == appliedScale || pipeline == null ||
+                (!allowRecovery && target > appliedScale) ||
                 !Mathf.Approximately(pipeline.renderScale, appliedScale)) return;
             pipeline.renderScale = appliedScale = target;
         }
