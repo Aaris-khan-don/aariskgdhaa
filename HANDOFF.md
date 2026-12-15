@@ -1,3 +1,11 @@
+## 15 December 2026 | PR #248 streaming boundary and vehicle scheduling
+
+The selected Codespace resumed through the owner START workflow. A fresh heartbeat, completed working-directory check and Python command confirmed the same terminal. Its clean source was at main `51ab8a06edae59b676510782dfc63fd3e0785bbe`, with 2,020 hydrated asset entries. Testing uses an isolated copy.
+
+[PR #248](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/248) advanced from `e76ea981791ce47dff83a09b45e1a018ac085f97` to `80b7db87da12999bca7c008f8244520529d911b3`. A repeated camera-only traversal at 169 and 171 metres produced 12 loads and 12 unloads before the change, and zero of either afterward in the controlled production C# fixture. Predicted travel and near detail still load. Late visual stages now stop building on departure. Routine parked-vehicle work takes a measured slot before changing a root. Critical pool drainage remains immediate. The local Python suite passed 1,412 tests. The Android admission fixture passed 17,923 checks.
+
+Pending work covers current-head CI and isolated Unity evidence, final review, merge and a clean fast-forward. No APK build or physical phone result.
+
 ## 15 December 2026 | PR #248 sustained combat and scheduling validation
 
 - Main is `51ab8a06edae59b676510782dfc63fd3e0785bbe`. [PR #248](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/248) is open at `240956898abccf2f2b24fac9e9e22a20bbd5aef0`. The current tree was verified against the isolated test copy and GitHub. The user's task is to improve stutter and bot behavior. No APK build.
