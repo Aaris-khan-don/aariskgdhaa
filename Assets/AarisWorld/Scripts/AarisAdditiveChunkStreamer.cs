@@ -77,7 +77,7 @@ namespace Aaris.MapReview
         private static int sharedSceneCompletionFrame = -1;
         private const float CameraWarmHoldSeconds = 1f;
         private const float TravelWarmHoldSeconds = 1f;
-        private const float CameraWarmRetirementBuffer = 20f;
+        private const float PrefetchRetentionBuffer = 20f;
         private const float RequiredTransitionRetrySeconds = 0.05f;
         private int cameraWarmCell = -1;
         private int yieldingPrefetchCell = -1;
@@ -337,8 +337,8 @@ namespace Aaris.MapReview
             bool constrainedDevice = AarisMobileStreamingFrameGate.IsConstrainedDevice();
             int staleTravelCell = -1;
             float farthestStaleTravel = -1f;
-            float cameraRetirementMargin = loadMargin + CameraWarmRetirementBuffer;
-            float warmRetentionSquared = cameraRetirementMargin * cameraRetirementMargin;
+            float warmRetentionMargin = loadMargin + PrefetchRetentionBuffer;
+            float warmRetentionSquared = warmRetentionMargin * warmRetentionMargin;
 #endif
             bool loadIsUrgent = false;
             float nearestLoad = float.MaxValue, farthestUnload = -1f;
@@ -433,7 +433,7 @@ namespace Aaris.MapReview
             // This only affects camera-only admission, never the unload test.
             if (considerView && constrainedDevice)
             {
-                float viewEntry = exitMargin - Mathf.Min(CameraWarmRetirementBuffer,
+                float viewEntry = exitMargin - Mathf.Min(PrefetchRetentionBuffer,
                     (exitMargin - loadMargin) * .25f);
                 viewEntrySquared = viewEntry * viewEntry;
             }
@@ -532,8 +532,7 @@ namespace Aaris.MapReview
             // its district cancels the retirement and restores any retired roots.
             int nextYieldingCell = retiringCameraPrefetch || retiringTravelPrefetch ? unloadCell : -1;
 #if UNITY_6000_0_OR_NEWER
-            if (returningPrefetchStage != null && yieldingPrefetchCell != nextYieldingCell &&
-                yieldingPrefetchCell != unloadCell)
+            if (returningPrefetchStage != null && yieldingPrefetchCell != unloadCell)
                 returningPrefetchStage.SetFocus(current, false);
 #endif
             yieldingPrefetchCell = nextYieldingCell;
@@ -560,7 +559,7 @@ namespace Aaris.MapReview
                 }
 #endif
 #if UNITY_ANDROID && !UNITY_EDITOR
-                bool optionalRetirement = retiringCameraPrefetch || retiringTravelPrefetch && !memoryPressure;
+                bool optionalRetirement = retiringCameraPrefetch || (retiringTravelPrefetch && !memoryPressure);
                 bool admitted = optionalRetirement
                     ? AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()
                     : AarisMobileStreamingFrameGate.TryClaimSceneRetirement();

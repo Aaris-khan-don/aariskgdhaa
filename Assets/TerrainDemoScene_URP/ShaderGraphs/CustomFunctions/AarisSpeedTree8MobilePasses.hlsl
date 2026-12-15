@@ -319,15 +319,15 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
         {
             float3 treePos = float3(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[1].w, UNITY_MATRIX_M[2].w);
             #if !defined(_WINDQUALITY_BETTER) && !defined(_WINDQUALITY_BEST) && !defined(_WINDQUALITY_PALM)
-            float3 cameraOffset = treePos - GetCameraPositionWS();
-            float distanceSq = dot(cameraOffset, cameraOffset);
-            #if defined(SHADER_API_MOBILE)
-                const float fullSwayDistanceSq = 60.0 * 60.0;
-                const float endSwayDistanceSq = 85.0 * 85.0;
-            #else
-                const float fullSwayDistanceSq = 85.0 * 85.0;
-                const float endSwayDistanceSq = 150.0 * 150.0;
-            #endif
+                float3 cameraOffset = treePos - GetCameraPositionWS();
+                float distanceSq = dot(cameraOffset, cameraOffset);
+                #if defined(SHADER_API_MOBILE)
+                    const float fullSwayDistanceSq = 60.0 * 60.0;
+                    const float endSwayDistanceSq = 85.0 * 85.0;
+                #else
+                    const float fullSwayDistanceSq = 85.0 * 85.0;
+                    const float endSwayDistanceSq = 150.0 * 150.0;
+                #endif
                 // The most common distant tree path has no deformation beyond
                 // the last crown band. Skip its object-space wind transform.
                 float windLimitSq = _AarisLandscapeWindClock.w > 0.0 ? 190.0 * 190.0 : endSwayDistanceSq;

@@ -28,7 +28,14 @@ class AndroidProactiveSceneAssetReclaimTests(unittest.TestCase):
         self.assertLess(worker.index("AndroidJNI.AttachCurrentThread()"),
                         worker.index('Call("getMemoryInfo"'))
         self.assertIn("if (attached) AndroidJNI.DetachCurrentThread();", worker)
-        self.assertIn("deferSpeculative |= AarisAndroidMemoryPressure.RecentPressure;", STREAMER)
+        self.assertRegex(STREAMER, r"bool memoryPressure = AarisAndroidMemoryPressure\.RecentPressure;\s*"
+                                   r"deferSpeculative \|= memoryPressure;")
+
+    def test_resident_prefetch_can_retire_under_the_same_pressure_signal(self):
+        decision = STREAMER.split("bool retiringTravelPrefetch = ", 1)[1].split(";", 1)[0]
+        self.assertIn("staleTravelCell >= 0 && unloadCell < 0 && !loadIsUrgent", decision)
+        self.assertIn("memoryPressure ||", decision)
+        self.assertIn("retiringTravelPrefetch && !memoryPressure", STREAMER)
 
     def test_failed_queries_remain_visible_without_retry_or_warning_storms(self):
         self.assertIn("internal static int FailureCount", PRESSURE)
