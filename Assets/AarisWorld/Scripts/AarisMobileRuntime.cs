@@ -605,6 +605,19 @@ namespace Aaris.MapReview
                     AarisMobileStreamingFrameGate.ImportSettleDeferredAttempts;
             }
             monitorFromFlight = constrainedGraphics || memoryMB <= 4096;
+            // A fast GPU can still share a 4 GB memory budget with Android.
+            // Limit streamed mip residency before choosing any GPU quality caps.
+            if (monitorFromFlight)
+            {
+                float mipBudgetMB = memoryMB <= 2304 ? 160f : 224f;
+                originalMipBudgetMB = QualitySettings.streamingMipmapsMemoryBudget;
+                appliedMipBudgetMB = Mathf.Min(originalMipBudgetMB, mipBudgetMB);
+                if (appliedMipBudgetMB < originalMipBudgetMB)
+                {
+                    QualitySettings.streamingMipmapsMemoryBudget = appliedMipBudgetMB;
+                    modifiedMipBudget = true;
+                }
+            }
             // Unlisted GPUs start with the existing authored quality. Monitor
             // a 4 GB device even when this setup returns before the GPU caps.
             if (memoryMB > 3072 && !constrainedGraphics) return;
@@ -627,17 +640,6 @@ namespace Aaris.MapReview
                     Debug.Log("AARIS_ANDROID_MSAA_BUDGET original=" +
                         originalMsaaSamples + " applied=" + appliedMsaaSamples);
                 }
-            }
-            // Mipmap streaming was already enabled by the saved QualitySettings.
-            // Bound its texture residency on low-RAM phones without modifying
-            // the four native TerrainData control textures or their readability.
-            float mipBudgetMB = memoryMB <= 2304 ? 160f : 224f;
-            originalMipBudgetMB = QualitySettings.streamingMipmapsMemoryBudget;
-            appliedMipBudgetMB = Mathf.Min(originalMipBudgetMB, mipBudgetMB);
-            if (appliedMipBudgetMB < originalMipBudgetMB)
-            {
-                QualitySettings.streamingMipmapsMemoryBudget = appliedMipBudgetMB;
-                modifiedMipBudget = true;
             }
             // On entry-level Android GPUs, 16 concurrent texture file reads can
             // compete with terrain and model streaming during cold start. Restrict

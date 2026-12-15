@@ -3010,7 +3010,8 @@ namespace Aaris.MapReview
         private float roamUntil, roamPauseUntil, roamPace, measureProgressAt, escapeUntil;
         private int blockedTravelWindows;
         private int burstRemaining;
-        private Transform engagedOpponent;
+        private Transform engagedOpponent, recentlyLostOpponent;
+        private float rememberOpponentUntil;
         private const float RivalGroundStep = .28f;
         private AarisWallContact wallContact;
 
@@ -3236,11 +3237,23 @@ namespace Aaris.MapReview
         private void ObserveOpponent(Transform visibleOpponent, float now)
         {
             if (engagedOpponent == visibleOpponent) return;
-            engagedOpponent = visibleOpponent;
             aimSettledSince = -1f;
             burstRemaining = 0;
-            if (visibleOpponent != null && carriedGun != null)
-                nextAttack = Mathf.Max(nextAttack, now + .25f + NextVirtualRandom() * .3f);
+            if (visibleOpponent == null)
+            {
+                // A short break at a doorway or tree interrupts the shot,
+                // but the rival still remembers who was there.
+                recentlyLostOpponent = engagedOpponent;
+                rememberOpponentUntil = now + .65f;
+            }
+            else
+            {
+                bool recognized = visibleOpponent == recentlyLostOpponent && now < rememberOpponentUntil;
+                recentlyLostOpponent = null;
+                if (!recognized && carriedGun != null)
+                    nextAttack = Mathf.Max(nextAttack, now + .25f + NextVirtualRandom() * .3f);
+            }
+            engagedOpponent = visibleOpponent;
         }
 
         private float NextRangedInterval()
@@ -4126,6 +4139,10 @@ namespace Aaris.MapReview
             cachedVirtualDamageHealth = null;
             cachedVirtualDamageRival = null;
             investigateUntil = reactionAt = 0f;
+            engagedOpponent = recentlyLostOpponent = null;
+            rememberOpponentUntil = 0f;
+            aimSettledSince = -1f;
+            burstRemaining = 0;
             breakawayUntil = nextBreakaway = 0f;
             lastKnownPosition = default;
             playerTarget = victim;
