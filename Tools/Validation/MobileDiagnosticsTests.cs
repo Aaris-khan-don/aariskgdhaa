@@ -32,6 +32,7 @@ static class AarisMobileStreamingFrameGate
     public static int Requests, PeriodicSignals;
     public static float PacedSeconds = 1f / 30f;
     public static float CurrentPacedFrameBudgetSeconds() => PacedSeconds;
+    public static bool WorldWorkReserved => false;
     public static int SevereSignals;
     public static void MarkSeverePressure() { SevereSignals++; }
     public static void MarkPeriodicStalls() { PeriodicSignals++; }
@@ -151,8 +152,9 @@ static class MobileDiagnosticsTests
         private void ApplyWorldBudget() { worldBudget = new AarisMobileWorldBudget(androidPipeline, terrains); }
         /* WORLD_FRAME */
 
-        private WorldFrameFixture(bool temporary = false)
+        private WorldFrameFixture(bool temporary = false, int samples = 1)
         {
+            androidPipeline.msaaSampleCount = samples;
             QualitySettings.lodBias = 1f;
             Time.timeScale = 1f;
             if (temporary) temporaryWorldBudget = new AarisMobileWorldBudget(androidPipeline, terrains, true);
@@ -292,6 +294,96 @@ static class MobileDiagnosticsTests
             Require(external.treeLODBiasMultiplier == .58f, "Overwrote newer tree settings");
         }
 
+        private static void TestDeferredTiers()
+        {
+            // Fourteen seconds of protected frames used to spend the entire
+            // recovery ladder without changing anything on the GPU. Replay
+            // both owners, including a larger phone with no startup budget.
+            Screen.height = 1080;
+            foreach (int hz in new[] { 25, 30, 60, 90, 120 })
+            foreach (bool temporary in new[] { false, true })
+            {
+                float dt = AarisMobileStreamingFrameGate.PacedSeconds = 1f / hz;
+                var f = new WorldFrameFixture(samples: 4);
+                var tile = f.terrains[0];
+                var pipeline = f.androidPipeline;
+                if (temporary)
+                {
+                    f.worldBudget.Restore();
+                    f.worldBudget = null;
+                    tile.treeDistance = 850f;
+                }
+                int frame = 0;
+                for (int i = 0; i < 150; i++) f.Tick(++frame, true, 1f / 15f);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 14 * hz; i++) f.Tick(++frame, false, dt);
+                Require(GC.GetAllocatedBytesForCurrentThread() == before, "Delayed tiers allocated");
+                float trees = temporary ? 510f : 240f;
+                Require(pipeline.renderScale == .55f && pipeline.msaaSampleCount == 1 &&
+                    tile.basemapDistance == 48f && tile.treeDistance == trees,
+                    "Protected view changed before admission");
+                f.Tick(++frame, true, .1f);
+                AarisAndroidThermalGovernor.ModerateThermalPressure = true;
+                f.Tick(++frame, true, dt);
+                AarisAndroidThermalGovernor.ModerateThermalPressure = false;
+                Require(pipeline.renderScale == .55f && tile.basemapDistance == 48f,
+                    "A hitch or thermal warning admitted deferred growth");
+
+                f.Tick(++frame, true, dt);
+                Require(pipeline.renderScale == .65f && pipeline.msaaSampleCount == 1 &&
+                    tile.basemapDistance == 72f && tile.treeDistance == trees && pipeline.shadowDistance == 0f,
+                    "Recovery skipped the intermediate view at " + hz);
+                // Deny the next stage long enough to skip the final tier too.
+                for (int i = 0; i < 12 * hz; i++) f.Tick(++frame, false, dt);
+                int signals = AarisMobileStreamingFrameGate.SevereSignals;
+                f.Tick(++frame, true, dt);
+                Require(pipeline.renderScale == 1f && pipeline.msaaSampleCount == 1 &&
+                    tile.treeDistance == trees && pipeline.shadowDistance == 0f &&
+                    AarisMobileStreamingFrameGate.SevereSignals == signals + 1,
+                    "Restoring resolution stacked samples, vegetation or native work");
+                int requests = AarisMobileStreamingFrameGate.Requests;
+                for (int i = 0; i < hz / 5; i++) f.Tick(++frame, true, dt);
+                f.Tick(++frame, true, .15f);
+                for (int i = 0; i < hz / 5; i++) f.Tick(++frame, true, dt);
+                Require(pipeline.msaaSampleCount == 1 && AarisMobileStreamingFrameGate.Requests == requests,
+                    "Target settling ignored a hitch or consumed a streaming slot");
+                for (int i = 0; i < 4 * hz; i++) f.Tick(++frame, false, dt);
+                Require(pipeline.msaaSampleCount == 1 && tile.treeDistance == trees,
+                    "Delayed MSAA bypassed admission");
+                f.Tick(++frame, true, dt);
+                Require(pipeline.msaaSampleCount == 4 && tile.treeDistance == trees &&
+                    pipeline.shadowDistance == 0f, "MSAA and final view resumed together");
+                for (int i = 0; i < 12 * hz; i++) f.Tick(++frame, true, dt);
+                Require(tile.treeDistance == (temporary ? 850f : 360f) &&
+                    pipeline.shadowDistance == (temporary ? 70f : 48f) && !f.worldPressure.PaceRecovery &&
+                    f.temporaryWorldBudget == null, "Recovery failed to retire at " + hz);
+            }
+            Screen.height = 720;
+            AarisMobileStreamingFrameGate.PacedSeconds = 1f / 30f;
+
+            // An interruption during the sampling wait cannot prevent a
+            // cheaper target, overwrite a newer owner or strand teardown.
+            foreach (string action in new[] { "relapse", "external", "exit" })
+            {
+                var pipeline = new UniversalRenderPipelineAsset { msaaSampleCount = 4 };
+                var budget = new AarisMobileWorldBudget(pipeline, null);
+                budget.SetResolutionPressure(true, false);
+                budget.SetResolutionPressureWithRecovery(false, false, true);
+                Require(budget.SettlingTarget(.01f, false), "Missing target stabilization");
+                if (action == "external") pipeline.msaaSampleCount = 2;
+                if (action == "relapse")
+                {
+                    budget.SetResolutionPressureWithRecovery(true, false, false);
+                    Require(pipeline.renderScale == .65f && pipeline.msaaSampleCount == 1,
+                        "Pending MSAA held back urgent relief");
+                }
+                budget.Restore();
+                Require(pipeline.msaaSampleCount == (action == "external" ? 2 : 4) &&
+                    pipeline.renderScale == 1f && !budget.SettlingTarget(.01f, false),
+                    "Teardown lost settings during " + action);
+            }
+        }
+
         private static void TestTemporaryGroundBudget()
         {
             // An unlisted GPU above the flight-monitor RAM threshold starts
@@ -369,6 +461,7 @@ static class MobileDiagnosticsTests
         internal static void Test()
         {
             TestTreeDetail();
+            TestDeferredTiers();
             TestTemporaryGroundBudget();
             TestPersistentOverload();
             var f = new WorldFrameFixture(temporary: true);

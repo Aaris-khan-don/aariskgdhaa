@@ -714,6 +714,7 @@ namespace Aaris.MapReview
             if (worldBudgetWorkFrame == Time.frameCount)
                 return AarisMobileStreamingFrameGate.CanContinueMeasuredWork(
                     AarisMobileStreamingFrameGate.Work.General);
+            if (AarisMobileStreamingFrameGate.WorldWorkReserved) return false;
             if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
                 AarisMobileStreamingFrameGate.Work.General, due)) return false;
             worldBudgetWorkFrame = Time.frameCount;
@@ -731,7 +732,7 @@ namespace Aaris.MapReview
             worldPressure.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds(),
                 AarisAndroidThermalGovernor.ModerateThermalPressure ||
                 AarisAndroidThermalGovernor.SuspendSpeculativePrefetch);
-            if (worldPressure.Severe) AarisMobileStreamingFrameGate.MarkSeverePressure();
+            if (worldPressure.PaceRecovery) AarisMobileStreamingFrameGate.MarkSeverePressure();
             if (worldPressure.PeriodicStalls) AarisMobileStreamingFrameGate.MarkPeriodicStalls();
             // Decide once per overload episode. Avoid per-frame Screen calls
             // and target reallocations as timing samples arrive or expire.
@@ -761,11 +762,14 @@ namespace Aaris.MapReview
                     // and expanding terrain detail is native work too. A quiet
                     // pressure history is not permission to overlap a shot,
                     // asset integration or physics catch-up in THIS frame.
-                    if (temporaryWorldBudget != null && TryClaimWorldBudgetWork(true))
+                    if (temporaryWorldBudget == null) return;
+                    if (worldPressure.RecoveryBlocked || !TryClaimWorldBudgetWork(true))
                     {
-                        temporaryWorldBudget.Restore();
-                        temporaryWorldBudget = null;
+                        worldPressure.DeferRecovery();
+                        return;
                     }
+                    temporaryWorldBudget.Restore();
+                    temporaryWorldBudget = null;
                     return;
                 }
                 // Intermittent misses can shed distant detail and shadows
@@ -795,9 +799,11 @@ namespace Aaris.MapReview
             // Keep the normal profile's scoped ranges independent.
             if (worldBudget == null && worldPressure.Severe && !flightResolution)
                 budget.LimitGroundVegetation();
+            bool settling = budget.SettlingTarget(dt, worldPressure.RecoveryBlocked);
             bool allowRecovery = !budget.NeedsRecovery(pressure, worldPressure.Severe, flightResolution,
                 severeScale, worldPressure.Critical) ||
-                TryClaimWorldBudgetWork(true);
+                (!settling && !worldPressure.RecoveryBlocked && TryClaimWorldBudgetWork(true));
+            if (!allowRecovery) worldPressure.DeferRecovery();
             // Relief and the active flight cap remain immediate even while
             // recovery of a different property is waiting for its frame.
             budget.SetPressureWithRecovery(pressure, allowRecovery, worldPressure.Critical);
@@ -1120,7 +1126,9 @@ namespace Aaris.MapReview
                 !TryClaimWorldBudgetWork(false)) return;
             bool recovering = vegetationRecoveryPending || (appliedBusyView && !busy) ||
                 (appliedHighView && !highView) || (appliedCriticalView && !critical);
-            bool allowRecovery = !recovering || TryClaimWorldBudgetWork(true);
+            bool allowRecovery = !recovering ||
+                (!worldPressure.RecoveryBlocked && TryClaimWorldBudgetWork(true));
+            if (!allowRecovery) worldPressure.DeferRecovery();
             scopedVegetationTier = desired;
             vegetationRecoveryPending = false;
             // Retain a denied recovery so the next frame retries, but never
