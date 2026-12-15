@@ -241,6 +241,27 @@ namespace Aaris.MapReview.Editor
                     "Budget teardown overwrote external terrain changes");
                 Require(Mathf.Approximately(pipeline.renderScale, .72f) && pipeline.shadowDistance == 120f,
                     "Budget teardown overwrote an external change");
+
+                // Exercise the deferred target change against a real URP
+                // asset, including the wait before a second native resize.
+                pipeline.renderScale = 1f;
+                pipeline.msaaSampleCount = 4;
+                object staged = Create(false);
+                Call(staged, "SetResolutionPressure", true, false);
+                Require(Mathf.Approximately(pipeline.renderScale, .65f) && pipeline.msaaSampleCount == 1,
+                    "Severe pressure left the multisampled target active");
+                Call(staged, "SetResolutionPressureWithRecovery", false, false, true, .65f);
+                Require(Mathf.Approximately(pipeline.renderScale, 1f) && pipeline.msaaSampleCount == 1,
+                    "MSAA returned on the resolution recovery frame");
+                var settling = type.GetMethod("SettlingTarget", hidden);
+                for (int i = 1; i <= 8; i++)
+                    Require((bool)settling.Invoke(staged, new object[] { 1f / 30f, false }) == (i < 8),
+                        "Unexpected MSAA stabilization duration");
+                Call(staged, "SetResolutionPressureWithRecovery", false, false, false, .65f);
+                Require(pipeline.msaaSampleCount == 1, "MSAA returned without admission");
+                Call(staged, "SetResolutionPressureWithRecovery", false, false, true, .65f);
+                Require(pipeline.msaaSampleCount == 4, "Stabilized target lost the original MSAA setting");
+                Call(staged, "Restore");
                 Debug.Log("AARIS_WORLD_BUDGET_RESTORE_PASS");
             }
             finally

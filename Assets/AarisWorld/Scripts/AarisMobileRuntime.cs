@@ -807,8 +807,7 @@ namespace Aaris.MapReview
             // Relief and the active flight cap remain immediate even while
             // recovery of a different property is waiting for its frame.
             budget.SetPressureWithRecovery(pressure, allowRecovery, worldPressure.Critical);
-            budget.SetResolutionPressureWithRecovery(worldPressure.Severe, flightResolution, allowRecovery,
-                severeScale, stageMsaa: true);
+            budget.SetResolutionPressureWithRecovery(worldPressure.Severe, flightResolution, allowRecovery, severeScale);
         }
 
         // No texture mip limits, render scale, tree counts or source assets change.

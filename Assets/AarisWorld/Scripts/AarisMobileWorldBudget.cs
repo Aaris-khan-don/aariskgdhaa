@@ -337,10 +337,13 @@ namespace Aaris.MapReview
         }
 
         internal void SetResolutionPressure(bool severe, bool flight) =>
-            SetResolutionPressureWithRecovery(severe, flight, true);
+            ApplyResolution(severe, flight, true, .65f, stageMsaa: false);
 
         internal void SetResolutionPressureWithRecovery(bool severe, bool flight, bool allowRecovery,
-            float severeScale = .65f, bool stageMsaa = false)
+            float severeScale = .65f) =>
+            ApplyResolution(severe, flight, allowRecovery, severeScale, stageMsaa: true);
+
+        private void ApplyResolution(bool severe, bool flight, bool allowRecovery, float severeScale, bool stageMsaa)
         {
             float target = ResolutionFor(severe, flight, severeScale);
             if (target == appliedScale && (savedMsaa <= 1 || severe == reducedMsaa)) return;

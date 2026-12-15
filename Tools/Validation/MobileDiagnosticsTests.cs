@@ -368,12 +368,12 @@ static class MobileDiagnosticsTests
                 var pipeline = new UniversalRenderPipelineAsset { msaaSampleCount = 4 };
                 var budget = new AarisMobileWorldBudget(pipeline, null);
                 budget.SetResolutionPressure(true, false);
-                budget.SetResolutionPressureWithRecovery(false, false, true, stageMsaa: true);
+                budget.SetResolutionPressureWithRecovery(false, false, true);
                 Require(budget.SettlingTarget(.01f, false), "Missing target stabilization");
                 if (action == "external") pipeline.msaaSampleCount = 2;
                 if (action == "relapse")
                 {
-                    budget.SetResolutionPressureWithRecovery(true, false, false, stageMsaa: true);
+                    budget.SetResolutionPressureWithRecovery(true, false, false);
                     Require(pipeline.renderScale == .65f && pipeline.msaaSampleCount == 1,
                         "Pending MSAA held back urgent relief");
                 }
