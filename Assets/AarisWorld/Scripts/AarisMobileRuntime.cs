@@ -197,7 +197,8 @@ namespace Aaris.MapReview
         private AarisAdreno610RenderSettings fixedAndroidRenderSettings;
         private const float LandingRenderGraceSeconds = 1.5f;
         private AarisMobileWorldBudget worldBudget, temporaryWorldBudget;
-        private bool highView, appliedHighView, appliedBusyView;
+        private bool highView, appliedHighView, appliedBusyView, appliedCriticalView;
+        private float criticalScale;
         private bool vegetationRecoveryPending;
         // World settings and the following vegetation LateUpdate are one
         // native transition. Reuse its reservation without admitting unrelated
@@ -731,6 +732,20 @@ namespace Aaris.MapReview
                 AarisAndroidThermalGovernor.ModerateThermalPressure ||
                 AarisAndroidThermalGovernor.SuspendSpeculativePrefetch);
             if (worldPressure.PeriodicStalls) AarisMobileStreamingFrameGate.MarkPeriodicStalls();
+            // Decide once per overload episode. Avoid per-frame Screen calls
+            // and target reallocations as timing samples arrive or expire.
+            if (!worldPressure.Critical) criticalScale = 0f;
+            else if (criticalScale == 0f)
+            {
+                bool cpuBound = timingSamples >= 4 && cpuLimitedSamples >= 3 &&
+                    cpuLimitedSamples >= gpuLimitedSamples * 2;
+                int shortEdge = Mathf.Min(Screen.width, Screen.height);
+                // Keep the existing cap on small displays and CPU-limited
+                // scenes. The extra cut never takes the world below 540px
+                // on its shorter side. The overlay uses the full screen.
+                criticalScale = cpuBound || shortEdge <= 0 ? .65f :
+                    Mathf.Clamp(540f / shortEdge, .55f, .65f);
+            }
             highView = airborne && startupDrop.HighAltitudeView;
             float now = Time.unscaledTime;
             // Keep the same target through touchdown and the first burst of
@@ -774,12 +789,13 @@ namespace Aaris.MapReview
             var budget = worldBudget ?? temporaryWorldBudget;
             if (budget == null) return;
             bool pressure = highView || worldPressure.Heavy;
-            bool allowRecovery = !budget.NeedsRecovery(pressure, worldPressure.Severe, flightResolution) ||
+            float severeScale = worldPressure.Critical ? criticalScale : .65f;
+            bool allowRecovery = !budget.NeedsRecovery(pressure, worldPressure.Severe, flightResolution, severeScale) ||
                 TryClaimWorldBudgetWork(true);
             // Relief and the active flight cap remain immediate even while
             // recovery of a different property is waiting for its frame.
             budget.SetPressureWithRecovery(pressure, allowRecovery);
-            budget.SetResolutionPressureWithRecovery(worldPressure.Severe, flightResolution, allowRecovery);
+            budget.SetResolutionPressureWithRecovery(worldPressure.Severe, flightResolution, allowRecovery, severeScale);
         }
 
         // No texture mip limits, render scale, tree counts or source assets change.
@@ -1070,7 +1086,9 @@ namespace Aaris.MapReview
         {
             if (worldBudget == null || Time.timeScale <= 0f) return;
             bool busy = worldPressure.Heavy;
-            bool changed = vegetationRecoveryPending || busy != appliedBusyView || highView != appliedHighView;
+            bool critical = worldPressure.Critical;
+            bool changed = vegetationRecoveryPending || busy != appliedBusyView ||
+                highView != appliedHighView || critical != appliedCriticalView;
             float now = Time.unscaledTime;
             // Poll cheaply in normal view. During zoom, contract the range
             // on the frame the lens widens so the view never keeps a wide
@@ -1094,7 +1112,8 @@ namespace Aaris.MapReview
             if (changed && desired > scopedVegetationTier) desired = scopedVegetationTier;
             if (desired > scopedVegetationTier &&
                 !TryClaimWorldBudgetWork(false)) return;
-            bool recovering = vegetationRecoveryPending || (appliedBusyView && !busy) || (appliedHighView && !highView);
+            bool recovering = vegetationRecoveryPending || (appliedBusyView && !busy) ||
+                (appliedHighView && !highView) || (appliedCriticalView && !critical);
             bool allowRecovery = !recovering || TryClaimWorldBudgetWork(true);
             scopedVegetationTier = desired;
             vegetationRecoveryPending = false;
@@ -1104,6 +1123,7 @@ namespace Aaris.MapReview
             {
                 appliedHighView = highView;
                 appliedBusyView = busy;
+                appliedCriticalView = critical;
             }
             for (int i = 0; i < mobileFoliageTiles.Length; i++)
             {
@@ -1128,7 +1148,7 @@ namespace Aaris.MapReview
                 // Count only near geometry. Preserve distant silhouettes,
                 // wind, native colliders and the existing scoped view.
                 float billboards = Mathf.Min(originalBillboardDistances[i],
-                    desired == 0 && (busy || highView) ? 55f : 85f);
+                    desired == 0 && (busy || highView) ? (critical ? 40f : 55f) : 85f);
                 if (!allowRecovery)
                 {
                     vegetationRecoveryPending |= billboards > appliedBillboardDistances[i];
@@ -1142,7 +1162,8 @@ namespace Aaris.MapReview
                 }
                 float details = ScopedVegetationDistance(AarisMobileWorldBudget.WideDetails, originalDetailDistances[i], desired);
                 if (desired == 0 && (busy || highView))
-                    details = Mathf.Min(details, highView ? AarisMobileWorldBudget.HighDetails : AarisMobileWorldBudget.BusyDetails);
+                    details = Mathf.Min(details, highView ? AarisMobileWorldBudget.HighDetails :
+                        critical ? 20f : AarisMobileWorldBudget.BusyDetails);
                 if (!allowRecovery)
                 {
                     vegetationRecoveryPending |= details > appliedDetailDistances[i];
@@ -1855,7 +1876,7 @@ namespace Aaris.MapReview
             public bool terrainLitSupported;
             public int lowMemoryWindZonesDisabled, lowMemoryGrassTilesDisabled;
             public float lowMemoryShadowDistance;
-            public bool highAltitudeView, worldHeavy, worldSevere;
+            public bool highAltitudeView, worldHeavy, worldSevere, worldCritical;
             public float treeDrawMetres, detailDrawMetres;
             // Read-only URP snapshot: distinguish real GPU state on the phone
             // from serialized high/low assets. No render setting is changed.
@@ -1977,6 +1998,7 @@ namespace Aaris.MapReview
             s.highAltitudeView = highView;
             s.worldHeavy = worldPressure.Heavy;
             s.worldSevere = worldPressure.Severe;
+            s.worldCritical = worldPressure.Critical;
             if (terrains != null && terrains.Length > 0 && terrains[0] != null)
             {
                 s.treeDrawMetres = terrains[0].treeDistance;
