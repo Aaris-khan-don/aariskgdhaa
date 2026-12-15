@@ -25,6 +25,9 @@ namespace Aaris.MapReview
             private int windowsAfterResize;
             private int recentHitchWindows;
             private int trialWindows, recoveryDelay, delayRemaining;
+            private bool recoveryDeferred;
+            internal bool RecoveryBlocked { get; private set; }
+            internal bool PaceRecovery { get; private set; }
             internal bool Severe { get; private set; }
             internal bool Critical { get; private set; }
             internal bool Heavy { get; private set; }
@@ -32,6 +35,11 @@ namespace Aaris.MapReview
             // Only the original sustained sub-22 FPS condition may switch
             // a monitored phone to the 30 FPS profile for the whole match.
             internal bool Sustained => slowWindows >= 2;
+
+            // A quality tier is only a proposal until Update and LateUpdate
+            // can apply it. Never bank the next tier's healthy windows while
+            // the previous one is still waiting on native work or input.
+            internal void DeferRecovery() => recoveryDeferred = true;
 
             internal void ResetWindow()
             {
@@ -41,6 +49,7 @@ namespace Aaris.MapReview
                 severeHistory = severeSamples = windowsAfterResize = 0;
                 recentHitchWindows = 0;
                 PeriodicStalls = false;
+                RecoveryBlocked = true;
                 trialWindows = recoveryDelay = delayRemaining = 0;
             }
 
@@ -58,6 +67,12 @@ namespace Aaris.MapReview
                     pacedBudget = target;
                 }
                 float budget = System.Math.Max(1f / 30f, pacedBudget);
+                bool deferred = recoveryDeferred;
+                recoveryDeferred = false;
+                RecoveryBlocked = hot || dt > budget * 1.15f;
+                // The final restore can itself be deferred. Keep gesture
+                // sampling and import pacing until it has actually run.
+                if (!Heavy && !deferred) PaceRecovery = false;
                 elapsed += dt;
                 cappedElapsed += System.Math.Min(dt, .100f);
                 burstElapsed += System.Math.Min(dt, 4f / 30f);
@@ -84,7 +99,7 @@ namespace Aaris.MapReview
                 recurringWindows = misses >= 3 && misses * 10 >= frames ? recurringWindows + 1 : 0;
                 slowWindows = slowFrames * 2 >= frames ? slowWindows + 1 : 0;
                 healthyWindows = !hot && misses * 20 <= frames && !(PeriodicStalls && severeMisses > 0)
-                    ? healthyWindows + 1 : 0;
+                    ? healthyWindows + (deferred ? 0 : 1) : 0;
                 // 50/50/100 ms averages 15 FPS, yet only one frame in three
                 // crosses the double-present threshold. Require widespread
                 // misses as well as low throughput, even on a 25 Hz divisor.
@@ -126,9 +141,11 @@ namespace Aaris.MapReview
                     delayRemaining = recoveryDelay;
                     trialWindows = 0;
                 }
-                if (trialWindows > 0) trialWindows--;
+                // A delayed restore must not age out its relapse protection.
+                // A partial restore (scale without MSAA) can already relapse.
+                if (!deferred && trialWindows > 0) trialWindows--;
                 if (trim) Heavy = true;
-                if (resize) Severe = true;
+                if (resize) Severe = PaceRecovery = true;
                 if (critical) Critical = true;
                 if (delayRemaining == 0 && Critical && healthyWindows >= 4)
                 {
@@ -167,6 +184,8 @@ namespace Aaris.MapReview
         private readonly float savedLod, savedShadows;
         private readonly int savedMsaa;
         private bool reducedMsaa;
+        private const float TargetSettleSeconds = .25f;
+        private float msaaSettleRemaining;
         private float appliedLod, appliedShadows, appliedScale, baseScale;
         private bool heavy, criticalTerrain, vegetationLimited;
 
@@ -303,17 +322,34 @@ namespace Aaris.MapReview
                 flight ? Mathf.Min(baseScale, .80f) : baseScale;
         }
 
+        // After growing the target, require a short run of on-time frames
+        // before bringing back multisampling. Waiting must cost no work slot.
+        internal bool SettlingTarget(float dt, bool blocked)
+        {
+            if (msaaSettleRemaining <= 0f) return false;
+            if (pipeline == null || pipeline.msaaSampleCount != 1)
+            {
+                msaaSettleRemaining = 0f;
+                return false;
+            }
+            msaaSettleRemaining = blocked ? TargetSettleSeconds : msaaSettleRemaining - dt;
+            return msaaSettleRemaining > 0f;
+        }
+
         internal void SetResolutionPressure(bool severe, bool flight) =>
             SetResolutionPressureWithRecovery(severe, flight, true);
 
         internal void SetResolutionPressureWithRecovery(bool severe, bool flight, bool allowRecovery,
-            float severeScale = .65f)
+            float severeScale = .65f, bool stageMsaa = false)
         {
             float target = ResolutionFor(severe, flight, severeScale);
             if (target == appliedScale && (savedMsaa <= 1 || severe == reducedMsaa)) return;
             if (pipeline == null) return;
-            // Unlisted GPUs can still have the authored 4x multisampled
-            // target. Change samples alongside the existing target resize.
+            bool resize = target != appliedScale && (allowRecovery || target < appliedScale) &&
+                Mathf.Approximately(pipeline.renderScale, appliedScale);
+            // Drop samples immediately under load. On recovery keep the
+            // lighter target until the new resolution has proved stable.
+            // Teardown always restores both owned settings synchronously.
             if (severe && !reducedMsaa && savedMsaa > 1 && pipeline.msaaSampleCount == savedMsaa)
             {
                 pipeline.msaaSampleCount = 1;
@@ -321,13 +357,16 @@ namespace Aaris.MapReview
             }
             else if (!severe && reducedMsaa && allowRecovery)
             {
-                if (pipeline.msaaSampleCount == 1) pipeline.msaaSampleCount = savedMsaa;
-                reducedMsaa = false;
+                if (stageMsaa && resize && target > appliedScale && pipeline.msaaSampleCount == 1)
+                    msaaSettleRemaining = TargetSettleSeconds;
+                else
+                {
+                    msaaSettleRemaining = 0f;
+                    if (pipeline.msaaSampleCount == 1) pipeline.msaaSampleCount = savedMsaa;
+                    reducedMsaa = false;
+                }
             }
-            if (target == appliedScale ||
-                (!allowRecovery && target > appliedScale) ||
-                !Mathf.Approximately(pipeline.renderScale, appliedScale)) return;
-            pipeline.renderScale = appliedScale = target;
+            if (resize) pipeline.renderScale = appliedScale = target;
         }
 
         internal void Restore()

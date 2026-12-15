@@ -126,6 +126,14 @@ namespace Aaris.MapReview
             protectedThroughFrame = System.Math.Max(protectedThroughFrame, Time.frameCount + tailFrames);
         }
 
+        // Explicit reservations also protect a first quality claim on
+        // devices that do not otherwise serialize optional streaming.
+#if UNITY_ANDROID && !UNITY_EDITOR
+        internal static bool WorldWorkReserved => nativeReservationFrame == Time.frameCount || IsInteractionFrame;
+#else
+        internal static bool WorldWorkReserved => false;
+#endif
+
         internal static bool IsInteractionFrame
         {
             get
@@ -361,7 +369,7 @@ namespace Aaris.MapReview
         internal static bool CanContinueMeasuredWork(Work work)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (nativeReservationFrame == Time.frameCount || IsInteractionFrame || IsEssentialJsonParseFrame() || IsEssentialRigFrame() ||
+            if (WorldWorkReserved || IsEssentialJsonParseFrame() || IsEssentialRigFrame() ||
                 IsNativeTeardownSettleFrame() || IsAssetCleanupPending() || IsAdditiveSceneBusy())
                 return false;
             bool audioBusy = IsEssentialAudioImportBusy();

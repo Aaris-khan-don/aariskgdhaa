@@ -258,9 +258,11 @@ internal static class StreamingAdmissionTests
             if (cause == "completed-cleanup") AarisMobileStreamingFrameGate.DeferOptionalWorkDuringAssetCleanup(
                 new AsyncOperation { isDone = true });
             Check(!quality.Claim(), "Larger Android continuation bypassed explicit " + cause);
+            var fresh = new QualityClaim();
+            Check(!fresh.Claim(), "Larger Android initial claim bypassed explicit " + cause);
             Frame(31);
             AarisMobileStreamingFrameGate.BeginBudgetFrame();
-            Check(quality.Claim(), "Larger Android inherited constrained recovery pacing");
+            Check(quality.Claim() && fresh.Claim(), "Larger Android inherited constrained recovery pacing");
         }
     }
 
