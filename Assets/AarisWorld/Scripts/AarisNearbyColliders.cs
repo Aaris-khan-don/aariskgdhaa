@@ -642,8 +642,12 @@ namespace Aaris.MapReview
             // Between grid passes the current query is also the active-set
             // membership stamp. Multiple rivals can pin the same building in
             // one frame, including while an older release is still queued.
-            if (wanted[i] == query) return;
-            wanted[i] = query;
+            // Before the first grid pass, query and untouched array entries
+            // are both zero. Use a distinct stamp so the first support pin
+            // enters active and can later expire, even if several bots pin it.
+            int stamp = query == 0 ? -1 : query;
+            if (wanted[i] == stamp) return;
+            wanted[i] = stamp;
             active.Add(i);
         }
 

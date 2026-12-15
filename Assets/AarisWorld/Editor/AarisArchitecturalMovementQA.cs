@@ -338,11 +338,17 @@ namespace Aaris.MapReview.Editor
                 Vector3 supportPoint = root.transform.TransformPoint(routes[0].points[2]) + Vector3.up * .08f;
                 pin(supportPoint, Vector3.zero);
                 Check(collider.enabled, label + " physical rival pins its house beyond 55m");
+                pin(supportPoint, Vector3.zero);
+                var retained = (List<int>)Get(grid, "active");
+                Check(retained.Count == 1 && retained[0] == 0, label + " repeated pins before first refresh retain one entry");
                 grid.RefreshNow();
                 Check(collider.enabled, label + " player refresh preserves live rival floor pin");
+                pin(supportPoint, Vector3.zero);
+                Check(((List<int>)Get(grid, "active")).Count == 1, label + " later pins keep one active entry");
                 ((float[])Get(grid, "architecturalSupportUntil"))[0] = -1f;
                 grid.RefreshNow();
                 Check(!collider.enabled, label + " expired rival pin retires from active set");
+                Check(((List<int>)Get(grid, "active")).Count == 0, label + " expired pin leaves no stale active entry");
                 ((bool[])Get(grid, "disabledByStreaming"))[0] = false;
                 pin(supportPoint, Vector3.zero);
                 Check(!collider.enabled, label + " authored-off colliders are never revived");

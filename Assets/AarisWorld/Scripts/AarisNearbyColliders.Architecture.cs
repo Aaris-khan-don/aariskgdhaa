@@ -72,8 +72,7 @@ namespace Aaris.MapReview
             IndexCollider(index);
             if (!streamed[index] || architecturalCover[index] == null) return false;
             // Freshly appended index, possibly before the first grid query.
-            wanted[index] = query;
-            active.Add(index);
+            RetainForNextRefresh(index);
             return true;
         }
 
