@@ -75,6 +75,24 @@ class AndroidVehicleRetirementFrame(unittest.TestCase):
         ):
             self.assertIn(code, CARS)
 
+    def test_before_mutating_live_or_cached_roots(self):
+        claim = "if (!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement())"
+        for source, start, mutation in (
+            (self.update, "record.visible.CanPark)", "record.position = record.visible.transform.position;"),
+            (self.update, "parkedCache[0].expiresAt <= now", "DestroyOldestParkedVehicle();"),
+            (self.update, "now >= preparedBodyExpiresAt", "ReleasePreparedBodyPreparation(true);"),
+            (self.update, "now - preparedBodyStartedAt >= 1.2f", "ReleasePreparedBodyPreparation(true);"),
+            ((SRC / "AarisRoadsideBikeScenery.cs").read_text(),
+             "UnloadRadius * UnloadRadius && unloaded == 0", "retired.SetActive(false);"),
+        ):
+            arm = source.split(start, 1)[1].split(mutation, 1)
+            self.assertEqual(len(arm), 2, mutation)
+            self.assertIn(claim, arm[0])
+            self.assertIn("return;", arm[0].split(claim, 1)[1])
+        critical = self.update.split("if (lowMemoryPending)", 1)[1].split("return;", 1)[0]
+        self.assertNotIn(claim, critical)
+        self.assertIn("ReleasePreparedBodyPreparation(true);", critical)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

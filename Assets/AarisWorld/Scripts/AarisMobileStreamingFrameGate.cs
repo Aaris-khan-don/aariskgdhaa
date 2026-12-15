@@ -14,7 +14,7 @@ namespace Aaris.MapReview
         {
             General, SceneLoad, SceneUnload, VisualIn, VisualOut,
             ShaderDraw, RivalRig, RivalProxy, RivalReceiver, Index,
-            RoadVehicle, GroundLoot, GroundSupply, LeafPool, Count
+            RoadVehicle, GroundLoot, GroundSupply, LeafPool, VehicleRetirement, Count
         }
 
         [System.Flags]
@@ -39,7 +39,7 @@ namespace Aaris.MapReview
         private static ulong lastFrameStartTimestamp;
         private static readonly float[] initialCostMs =
             { 1.0f, 1.35f, 1.35f, 0.55f, 0.50f, 1.20f, 1.8f, 0.55f, 0.65f, 0.50f,
-              1.8f, 1.2f, 0.65f, 0.50f };
+              1.8f, 1.2f, 0.65f, 0.50f, 0.65f };
         private static readonly float[] typicalCostMs = new float[(int)Work.Count];
         private static readonly float[] tailCostMs = new float[(int)Work.Count];
         // Historical CPU/GPU pressure may remain above the target for an
@@ -339,6 +339,14 @@ namespace Aaris.MapReview
         internal static bool TryClaimMeasuredWork(Work work, bool due = false)
         {
             return TryClaimOptionalModelBuild(false, work, due);
+        }
+
+        // Unregistering a parked hierarchy touches PhysX even when the
+        // instance is pooled. Acquire the slot before changing ownership.
+        // Keep this wait and cost independent of expensive vehicle builds.
+        internal static bool TryClaimVehicleRetirement()
+        {
+            return !IsConstrainedDevice() || TryClaimMeasuredWork(Work.VehicleRetirement, due: true);
         }
 
         // One controller can finish an admitted transition in LateUpdate.

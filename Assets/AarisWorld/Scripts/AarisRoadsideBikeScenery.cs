@@ -510,6 +510,15 @@ namespace Aaris.MapReview
                 if ((plan.visible.transform.position - position).sqrMagnitude >
                     UnloadRadius * UnloadRadius && unloaded == 0)
                 {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    if (!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement())
+                    {
+                        nextPoll = now + .05f;
+                        return;
+                    }
+                    using var retireTimer = new AarisMobileStreamingFrameGate.WorkTimer(
+                        AarisMobileStreamingFrameGate.Work.VehicleRetirement);
+#endif
                     GameObject retired = plan.visible;
                     retired.SetActive(false);
                     // Invariant: visible + pooled never exceeds the original

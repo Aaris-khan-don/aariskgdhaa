@@ -98,15 +98,20 @@ namespace Aaris.MapReview
             AarisMobileStreamingFrameGate.RecordMeasuredWork(work, startedAt);
         }
 
-        // The owning streamer calls this while the position is outside its
-        // retention band. Each retiring root is covered before deactivation.
+        // Stop building as soon as the streamer's latest position excludes
+        // this cell. Do not spend a slot or touch an active root yet: another
+        // district may need the next several frames. SetFocus cancels this.
+        internal void BeginRetirement()
+        {
+            if (retiring) return;
+            retiring = true;
+            retireIndex = visualRoots.Length - 1;
+        }
+
+        // Only the selected retirement advances; cover each root first.
         internal bool PrepareForUnload()
         {
-            if (!retiring)
-            {
-                retiring = true;
-                retireIndex = visualRoots.Length - 1;
-            }
+            BeginRetirement();
             while (retireIndex >= 0)
             {
                 GameObject root = visualRoots[retireIndex];

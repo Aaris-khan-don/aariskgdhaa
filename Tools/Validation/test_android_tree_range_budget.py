@@ -42,7 +42,15 @@ class TerrainDrawRangeBudget(unittest.TestCase):
         self.assertIn("Mathf.Atan(currentTangent / zoom)", code)
         self.assertIn("SystemInfo.systemMemorySize > 3072 && count > 0;", code)
         self.assertIn("!AarisAndroidThermalGovernor.SuspendSpeculativePrefetch", code)
-        self.assertIn("!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) return;", code)
+        late = code.split("private void LateUpdate()", 1)[1]
+        expansion = late.index("if (desired > scopedVegetationTier &&")
+        guard = late.index("!TryClaimWorldBudgetWork(false)) return;", expansion)
+        self.assertLess(guard, late.index("scopedVegetationTier = desired;"))
+        claim = code.split("private bool TryClaimWorldBudgetWork(bool due)", 1)[1].split(
+            "private void ObserveWorldFrame", 1)[0]
+        self.assertIn("AarisMobileStreamingFrameGate.CanContinueMeasuredWork(", claim)
+        self.assertIn("!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(", claim)
+        self.assertIn("AarisMobileStreamingFrameGate.Work.General, due)) return false;", claim)
         self.assertIn("ScopedVegetationDistance(AarisMobileWorldBudget.WideTrees, originalTreeDistances[i], desired)", code)
         self.assertIn("ScopedVegetationDistance(AarisMobileWorldBudget.WideDetails, originalDetailDistances[i], desired)", code)
         for previous in (0, 1, 2):

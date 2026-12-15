@@ -743,6 +743,56 @@ internal static class StreamingAdmissionTests
             "High-end Android was throttled by essential audio");
     }
 
+    private static void VehicleRetirementFence()
+    {
+        foreach (string gpu in new[] { "Adreno 610", "Other" })
+        {
+            Configure(4096, gpu);
+            var scene = new AsyncOperation();
+            AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(scene);
+            for (int f = 2; f <= 40; f++)
+            {
+                Frame(f);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                scene.isDone = f == 40;
+                Check(!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement(),
+                    "Vehicle teardown overlapped district IO or completion after the old half-second grace");
+            }
+            Frame(41);
+            AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
+            Check(!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement(), "Retirement stole input frame");
+            Frame(42);
+            AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
+            Check(!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement(), "Concurrent physics work");
+            Frame(43);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check(AarisMobileStreamingFrameGate.TryClaimVehicleRetirement(), "Retirement lost free frame");
+            Check(!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement() &&
+                !AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(), "Retirement shared its native slot");
+            AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
+            Frame(44);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            Check((AarisMobileStreamingFrameGate.PreviousFrameWorkMask &
+                (1 << (int)AarisMobileStreamingFrameGate.Work.VehicleRetirement)) != 0,
+                "Missing vehicle retirement diagnostics");
+            Check(!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement(), "Missing teardown settle frame");
+            Frame(45);
+            Check(AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad() &&
+                !AarisMobileStreamingFrameGate.TryClaimVehicleRetirement(), "Earlier district admission was ignored");
+            Configure(4096, gpu);
+            int accepted = 0;
+            for (int f = 1; f <= 180; f++)
+            {
+                Frame(f, .1f);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                AarisMobileStreamingFrameGate.ObserveFrameTiming(95d, 96d);
+                if (AarisMobileStreamingFrameGate.TryClaimVehicleRetirement()) accepted++;
+            }
+            Check(accepted >= 4, "Retirement starved under sustained frame pressure");
+        }
+    }
+
     private static void AdditiveSceneFence()
     {
         // Production gate under controlled native operation states. Multiple
@@ -1592,6 +1642,7 @@ internal static class StreamingAdmissionTests
         IntermittentPacing();
         SparseHitchPacing();
         ReceiverRetirementAdmission();
+        VehicleRetirementFence();
         Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
 #else

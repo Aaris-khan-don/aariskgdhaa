@@ -321,6 +321,45 @@ internal static class AdditiveChunkStreamingTests
     }
 
 #if UNITY_ANDROID && !UNITY_EDITOR
+    private static void CheckViewBoundaryChurn()
+    {
+        ResetScene();
+        var camera = new Camera();
+        camera.transform.forward = new Vector3 { x = -1f };
+        var target = new Transform { component = new AarisThirdPersonPlayer { AimCamera = camera } };
+        var manager = Make(target);
+        // Stand facing a district, straddling its 170 m retirement edge.
+        // Travel is far too slow to reach the 90 m required area on prediction.
+        float now = 1f;
+        Frame(manager, target, now, 271f);
+        for (int i = 0; i < 24; i++)
+        {
+            float x = (i & 1) == 0 ? 269f : 271f;
+            Frame(manager, target, now += .3f, x);
+            if (SceneManager.pending == null) continue;
+            SceneManager.Finish();
+            Frame(manager, target, now += .1f, x);
+        }
+        Console.WriteLine("View edge: loads={0}, unloads={1}", SceneManager.loadCount, SceneManager.unloadCount);
+        Check(SceneManager.loadCount == 0 && SceneManager.unloadCount == 0,
+            "small reversals at the retirement boundary churned camera-only detail");
+        Frame(manager, target, now += .3f, 250f);
+        Check(SceneManager.loadCount == 1, "a steady view can still warm the inner band");
+        SceneManager.Finish();
+        Frame(manager, target, now += .1f, 250f);
+        Frame(manager, target, now += .3f, 269f);
+        Check(SceneManager.unloadCount == 0, "warm detail must keep its full retention radius");
+        Frame(manager, target, now += .3f, 271f);
+        Check(SceneManager.unloadCount == 1, "distant owned detail must still retire promptly");
+
+        ResetScene();
+        manager = Make(target);
+        Set(manager, "lookaheadSeconds", 3f);
+        Frame(manager, target, 1f, 279f);
+        Frame(manager, target, 1.3f, 269f);
+        Check(SceneManager.loadCount == 1, "the camera buffer must never delay a driving prefetch");
+    }
+
     private static void CheckRequiredTransitionRetries()
     {
         ResetScene();
@@ -470,6 +509,7 @@ internal static class AdditiveChunkStreamingTests
         CheckDrivingPrefetch();
 #if UNITY_ANDROID && !UNITY_EDITOR
         CheckRequiredTransitionRetries();
+        CheckViewBoundaryChurn();
         CheckCameraWarmYield(false);
         CheckCameraWarmYield(true);
 #endif

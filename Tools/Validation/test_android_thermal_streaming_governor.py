@@ -115,7 +115,14 @@ class AndroidThermalStreamingTests(unittest.TestCase):
 
     def test_predicted_car_import_is_the_only_vehicle_path_modified(self):
         self.assertIn("if (closestType < 0 && predictedPrewarmPosition != playerPosition)", CARS)
-        self.assertIn("if (!AarisAndroidThermalGovernor.SuspendSpeculativePrefetch)", CARS)
+        predicted = CARS.split("if (closestType < 0 && predictedPrewarmPosition != playerPosition)", 1)[1].split(
+            "if (closestType >= 0)", 1)[0]
+        self.assertIn("if (!AarisAndroidThermalGovernor.SuspendSpeculativePrefetch &&", predicted)
+        self.assertIn("!AarisAndroidMemoryPressure.RecentPressure && now >= parkedCacheAllowedAt", predicted)
+        self.assertLess(predicted.index("!AarisAndroidMemoryPressure.RecentPressure"),
+                        predicted.index("closestType = typeIndex;"))
+        prepare = CARS.split("if (!preparedNearObserver", 1)[1].split("FindPreparedBodyType(", 1)[0]
+        self.assertIn("!AarisAndroidMemoryPressure.RecentPressure", prepare)
         self.assertIn("if (closestType >= 0) StartAuthoredBodyPrewarm(closestType);", CARS)
         self.assertIn("if (!Build(record, pos))", CARS)
         self.assertIn("TryResolvePlanned(record, out Vector3 pos)", CARS)

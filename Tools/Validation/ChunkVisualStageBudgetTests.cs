@@ -52,7 +52,8 @@ namespace Aaris.MapReview
     {
         public enum Work { VisualIn, VisualOut }
         public static bool allow;
-        public static bool TryClaimMeasuredWork(Work work, bool due) => allow;
+        public static int requests;
+        public static bool TryClaimMeasuredWork(Work work, bool due) { requests++; return allow; }
         public static long Timestamp() => 1;
         public static void RecordMeasuredWork(Work work, long start) { }
     }
@@ -96,8 +97,19 @@ public static class ChunkVisualStageBudgetTests
         int denied = GameObject.reads;
         Require(Events.Trace.Count == 0, "denied work changed the scene");
         AarisMobileStreamingFrameGate.allow = true;
+        int before = AarisMobileStreamingFrameGate.requests;
+        stage.BeginRetirement();
+        for (int i = 0; i < 20; i++) update();
+        Require(stage.IsRetiring && !stage.Ready && Events.Trace.Count == 0 &&
+            AarisMobileStreamingFrameGate.requests == before, "late scene built after departure");
+        Require(stage.PrepareForUnload(), "cold scene should need no root retirements");
+        stage.SetFocus(new Vector3 { x = 7 }, true);
         update();
         Require(string.Join(",", Events.Trace) == "7+,7 detail", "nearest or detail handoff");
+        stage.BeginRetirement();
+        update();
+        Require(string.Join(",", Events.Trace) == "7+,7 detail", "standby touched a live root");
+        stage.SetFocus(new Vector3 { x = 7 }, false);
         for (int i = 1; i < roots.Length; i++) update();
         Require(stage.Ready, "stage did not finish");
         GameObject.reads = 0;
@@ -108,6 +120,7 @@ public static class ChunkVisualStageBudgetTests
         for (int i = roots.Length - 1; i >= 0; i--)
         {
             Events.Trace.Clear();
+            stage.BeginRetirement();
             Require(!stage.PrepareForUnload(), "more than one retirement per step");
             Require(string.Join(",", Events.Trace) == i + " proxy," + i + "-", "retirement order");
         }
