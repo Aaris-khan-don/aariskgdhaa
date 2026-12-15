@@ -450,6 +450,52 @@ internal static class StreamingAdmissionTests
         Check(!AarisMobileStreamingFrameGate.PaceOptionalWork, "Overload outlived the monitor");
     }
 
+    private static void AlternatingOverloadPacing()
+    {
+        foreach (int target in new[] { 30, 60 })
+        foreach (int slow in new[] { 10, 15 })
+        {
+            Configure(8192, "Adreno 740", target, 60d);
+            var pressure = new WorldPressure();
+            int frame = 0, peak = 0, progress = 0, protectedFrames = 0;
+            for (int second = 0; second < 35; second++)
+            {
+                int rate = second < 20 && second % 2 == 0 ? slow : 30;
+                for (int i = 0; i < rate; i++)
+                {
+                    float dt = 1f / rate;
+                    Frame(++frame, dt);
+                    AarisMobileStreamingFrameGate.BeginOptionalFrame();
+                    pressure.Observe(dt, 1f / target);
+                    if (pressure.PaceRecovery) AarisMobileStreamingFrameGate.MarkSeverePressure();
+                    Check(!pressure.Severe && !pressure.Sustained, "Alternating seconds resized the world");
+                    if (second < 6 || second >= 20) continue;
+                    bool gesture = frame % 11 == 0;
+                    if (gesture) AarisMobileStreamingFrameGate.ProtectInteraction(
+                        AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
+                    int count = 0;
+                    for (int k = 0; k < 4; k++)
+                        if (AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                            AarisMobileStreamingFrameGate.Work.RoadVehicle, due: true)) count++;
+                    if (AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame()) count++;
+                    peak = Math.Max(peak, count);
+                    progress += count;
+                    if (gesture)
+                    {
+                        Check(count == 0, "Optional work landed on a protected frame");
+                        protectedFrames++;
+                    }
+                }
+            }
+            Console.WriteLine("ALTERNATING target=" + target + " low=" + slow +
+                " peak=" + peak + " admitted=" + progress + " protected=" + protectedFrames);
+            Check(peak == 1 && progress > 10 && protectedFrames > 10, "Intermittent work stacked or starved");
+            Check(!pressure.Heavy && !AarisMobileStreamingFrameGate.PaceOptionalWork &&
+                AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() &&
+                AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Stable device remained constrained");
+        }
+    }
+
     private static void SparseHitchPacing()
     {
         // Replay one 100ms hitch per second. At both rates successive
@@ -1726,6 +1772,7 @@ internal static class StreamingAdmissionTests
         RosterProgress();
         IntermittentPacing();
         SparseHitchPacing();
+        AlternatingOverloadPacing();
         OverloadPacing();
         ReceiverRetirementAdmission();
         VehicleRetirementFence();

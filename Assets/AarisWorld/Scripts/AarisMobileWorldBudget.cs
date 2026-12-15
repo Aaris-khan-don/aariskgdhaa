@@ -20,6 +20,9 @@ namespace Aaris.MapReview
         internal struct Pressure
         {
             private float elapsed, cappedElapsed, burstElapsed, pacedBudget;
+            private const float LongHitchSeconds = .250f;
+            private float presentElapsed, lastExcess, secondExcess, thirdExcess;
+            private int longFrames, clusteredWindows;
             private int frames, onTime, longPresents, misses, slowFrames, severeMisses;
             private int recurringWindows, slowWindows, healthyWindows, severeHistory, severeSamples;
             private int windowsAfterResize;
@@ -44,6 +47,8 @@ namespace Aaris.MapReview
             internal void ResetWindow()
             {
                 elapsed = cappedElapsed = burstElapsed = 0f;
+                presentElapsed = lastExcess = secondExcess = thirdExcess = 0f;
+                longFrames = clusteredWindows = 0;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
                 recurringWindows = slowWindows = healthyWindows = 0;
                 severeHistory = severeSamples = windowsAfterResize = 0;
@@ -51,6 +56,27 @@ namespace Aaris.MapReview
                 PeriodicStalls = false;
                 RecoveryBlocked = true;
                 trialWindows = recoveryDelay = delayRemaining = 0;
+            }
+
+            // Three 33 ms frames followed by 167 ms, or four followed by
+            // 200 ms, average 15 FPS. Capping each stall at 133 ms hides
+            // that cost. Sum excess time over four whole windows so a
+            // stall crossing a boundary cannot skew the frame average.
+            private bool HasClusteredOverload(float slowWindow)
+            {
+                float excess = presentElapsed - slowWindow;
+                // Do not carry a few very slow windows through a return
+                // to 20+ FPS, even if an occasional long frame remains.
+                bool clustered = longFrames >= 2 && presentElapsed > frames * .050f;
+                clusteredWindows = clustered ? System.Math.Min(4, clusteredWindows + 1) : 0;
+                bool overloaded = clusteredWindows == 4 &&
+                    excess + lastExcess + secondExcess + thirdExcess >= 0f;
+                thirdExcess = secondExcess;
+                secondExcess = lastExcess;
+                lastExcess = excess;
+                presentElapsed = 0f;
+                longFrames = 0;
+                return overloaded;
             }
 
             // Count misses and bound the influence of outliers. One loading
@@ -81,7 +107,15 @@ namespace Aaris.MapReview
                 if (dt > pacedBudget * 1.5f) longPresents++;
                 if (dt > budget * 1.15f) misses++;
                 if (dt > budget * 1.35f) slowFrames++;
-                if (dt > budget * 1.95f) severeMisses++;
+                // Count a long load as one ordinary frame for the clustered
+                // test. Keep the outlier-resistant counters independent.
+                bool hitch = dt >= LongHitchSeconds;
+                presentElapsed += hitch ? budget : dt;
+                if (dt > budget * 1.95f)
+                {
+                    severeMisses++;
+                    if (!hitch) longFrames++;
+                }
                 if (elapsed < 1f || frames < 6) return;
                 // A 60 Hz frame alternating between 16 and 33 ms can stutter
                 // even above 30 FPS. Ignore a steady 30 on a faster display.
@@ -114,10 +148,11 @@ namespace Aaris.MapReview
                     (misses * 3 >= frames * 2 && cappedElapsed >= slowWindow);
                 severeHistory = ((severeHistory << 1) | (overloaded ? 1 : 0)) & historyMask;
                 severeSamples = System.Math.Min(4, severeSamples + 1);
-                // Require the latest window and at least two of the preceding
-                // three. One slightly faster second no longer erases the run.
+                // Either four windows of clustered stalls or the latest
+                // overloaded window and at least two of the preceding three.
                 int prior = (severeHistory >> 1) & 7;
-                bool resize = severeSamples == 4 && overloaded && (prior & (prior - 1)) != 0;
+                bool clustered = HasClusteredOverload(slowWindow);
+                bool resize = clustered || (severeSamples == 4 && overloaded && (prior & (prior - 1)) != 0);
                 // A slow second alternating with a smooth one can run all
                 // match without three misses in four windows. Three in five
                 // qualify for reversible detail relief only. The latest four
@@ -126,8 +161,7 @@ namespace Aaris.MapReview
                 bool intermittent = overloaded && (severeHistory & (1 << 4)) != 0 && prior != 0;
                 bool trim = Sustained || recurringWindows >= 3 || PeriodicStalls || resize || intermittent;
                 // Wait for four fresh windows at the lower scale. Apply the
-                // same three-of-four test there. Requiring four consecutive
-                // decisions let one faster second in every four defeat it.
+                // same tests there, without reusing any pre-resize time.
                 windowsAfterResize = Severe ? System.Math.Min(4, windowsAfterResize + 1) : 0;
                 bool critical = windowsAfterResize == 4 && resize;
 
@@ -145,7 +179,11 @@ namespace Aaris.MapReview
                 // A partial restore (scale without MSAA) can already relapse.
                 if (!deferred && trialWindows > 0) trialWindows--;
                 if (trim) Heavy = true;
-                if (resize) Severe = PaceRecovery = true;
+                if (resize) Severe = true;
+                // A slow second alternating with a smooth one still needs
+                // input protection and a single optional integration slot.
+                // It does not need a smaller render target.
+                if (resize || intermittent || PeriodicStalls) PaceRecovery = true;
                 if (critical) Critical = true;
                 if (delayRemaining == 0 && Critical && healthyWindows >= 4)
                 {
