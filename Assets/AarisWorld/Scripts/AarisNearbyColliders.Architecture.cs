@@ -174,6 +174,7 @@ namespace Aaris.MapReview
         // endpoint tests retain a <=.12m spacing, well below capsule diameter.
         // Non-architectural cover retains the conservative continuous AABB
         // sweep used by existing far combat, including thin generic walls.
+        // Only the indexed port pier can refine its bounds with native geometry.
         internal bool TryResolveArchitecturalStep(Vector3 from, Vector3 desired,
             float terrainHeight, out Vector3 result)
         {
@@ -218,7 +219,8 @@ namespace Aaris.MapReview
                     if (cover.OverlapsCapsulePrepared(middle, .31f, 1.8f) ||
                         cover.OverlapsCapsulePrepared(next, .31f, 1.8f)) return false;
                 }
-                else if (worldBounds[index].Intersects(sweep)) return false;
+                else if (worldBounds[index].Intersects(sweep) &&
+                    !IsRivalPierArchitecturalStepClear(index, from, next)) return false;
             }
             result = next;
             return true;
