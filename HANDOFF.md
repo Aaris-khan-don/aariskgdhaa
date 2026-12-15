@@ -1,3 +1,13 @@
+## 15 December 2026 | PR #248 merged and original Unity Codespace synchronized
+
+[PR #248](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/248) continued the existing branch through `80b7db87da12999bca7c008f8244520529d911b3`. GitHub merged it into main as `7845f0fdb0ff50dba206a4eb086c9d9c5a3737e4`. The merge tree `fd4da2d4596b39137ff17ab4e6154dd514a1aa2e` matches the tested candidate. The same restarted Codespace fast-forwarded from `51ab8a06edae59b676510782dfc63fd3e0785bbe` without changing its detached checkout arrangement or Git hooks. Its status was clean. All 2,020 Git LFS payload sizes and SHA-256 hashes matched. The local validation checkout and canonical main matched as well.
+
+The constrained Android camera buffer avoids reloading detail at the unload edge. Stale visual activation stops on departure. Distant parked cars and bikes reserve a slot before retirement, with emergency cache drainage preserved. On a controlled C# trace of 12 oscillations between 169 and 171 m per side of 13 saved districts, main before the merge requested 624 target loads and 624 unloads. The candidate requested zero of each. Both loaded the target on 52/52 near approaches. The project retains the full 100-rival roster.
+
+Local tests passed 1,412 Python cases and 2,214 subtests. Both Android-defined managed compilations passed with 110 runtime files, 198 references and 47 warnings each. Unity 6000.3.26f1 in the isolated copy verified all 94 visual roots across 13 scenes, 41 vehicle checks, 150 architecture checks and all 236 authored routes on 24 buildings. The observational patrol sample arrived in 498/564 cases. No collision samples, speed violations or replay mismatches. The 100-slot encounter passed 3,326 checks over three rounds. Both detailed rig retirement and the compact HUD soak passed. The headless Editor captured 10,801 intervals over 180.017 loaded seconds, p99 16.770 ms and maximum 20.506 ms. No Unity Search exception recurred. All 281 C# files matched before and after the project suites.
+
+The PR had 25 successful checks and four conditional skips. All 25 push workflows succeeded on the merge commit. No APK was built or released. Physical 4 GB Android frame timing, thermal stability, GPU and PSS remain unmeasured. Compare the same drive and turn back across a district edge under matched conditions when a device capture is available.
+
 ## 15 December 2026 | PR #248 streaming boundary and vehicle scheduling
 
 The selected Codespace resumed through the owner START workflow. A fresh heartbeat, completed working-directory check and Python command confirmed the same terminal. Its clean source was at main `51ab8a06edae59b676510782dfc63fd3e0785bbe`, with 2,020 hydrated asset entries. Testing uses an isolated copy.
