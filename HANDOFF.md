@@ -1,6 +1,10 @@
 ## 15 December 2026 | Android staged quality recovery in progress
 
-Based on main `b1064fdfc4387607ecdd0250e61bf278f8d85911`, branch `perf/android-smooth-recovery-260`. The production C# replay at a simulated 1080px short edge and 15 FPS, followed by 14 seconds of denied quality work at 30 FPS, reproduced a single-frame return from 0.55 scale, 1 sample and 510m trees to full scale, 4 samples and 850m trees. The candidate separates terrain, scale, sampling and final view recovery. Finish regression tests and review, check Unity in the isolated copy, publish the validated head, merge and sync the selected checkout. This is a timing-policy replay, with no physical Android FPS result. No APK build requested.
+[PR #260](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/260) targets main `b1064fdfc4387607ecdd0250e61bf278f8d85911` at `3ed6f6653edad0f58e334331e63357072b938286`.
+
+- After 14 seconds of denied graphics work, the production C# timing replay formerly restored 0.55 to 1.0 scale, 1 to 4 samples and 510 to 850m trees on one frame. The 30 FPS replay now restores to 0.65 on admission, full scale at +89, 4 samples at +97 and the view at +179 frames. Both profile types were tested at 25/30/60/90/120 Hz.
+- All 25 C# validation runners passed, with 1,070 diagnostics assertions and 17,946 Android streaming checks. The Python suite passed 1,415 tests and 2,222 subtests. Both hot-path guards passed.
+- The second commit preserves the four-argument editor reflection entry point and tests MSAA on a real URP asset. Check native verification and CI on the current head, then merge and synchronize the selected checkout. No APK build requested. Device frame timing and visual quality still need physical device testing.
 
 ## 15 December 2026 | Android frame stability during alternating slowdowns and overload
 
