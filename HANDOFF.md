@@ -1,3 +1,11 @@
+## 15 December 2026 | PR #248 sustained combat and scheduling validation
+
+- Main is `51ab8a06edae59b676510782dfc63fd3e0785bbe`. [PR #248](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/248) is open at `240956898abccf2f2b24fac9e9e22a20bbd5aef0`. The current tree was verified against the isolated test copy and GitHub. The user's task is to improve stutter and bot behavior. No APK build.
+- Added bounded turn-taking for due physical rival perception, vehicle work timing and renderer reuse, small loot shadow and dynamic HUD changes, plus deferred diagnostics serialization with a bounded writer. The full-scene test now accepts long measurement windows.
+- All 22 applicable GitHub jobs passed. Four conditional jobs skipped. 103 local scripts passed. Both Android-defined managed compilations passed with 110 runtime sources and 198 real references. The constrained policy fixture covered 100 slots under reversed dispatch, with 4, 6 and 8 sight searches admitted at 60, 30 and 10 Hz. The actual Android branch still requires on-device timing.
+- Unity 6000.3.26f1 compact HUD headless soak passed for 180 seconds after loading, with 100 initial rivals, 37 player hits, five attributed kills and five pooled visible crates. The 10,800 measured frame intervals had p99 16.755 ms, max 18.043 ms and mean whole-frame allocation 166.6 bytes. The detailed HUD run and a separate three-round 100-slot encounter also passed. Editor startup logged a Unity Search indexing exception. These controlled runs cannot establish phone thermals, draw calls or sustained real-device FPS.
+- Pending work includes checking Android shader variants with a temporary matching Editor module, resolving the disposable Editor index, running vehicle and route checks and completing the ready PR merge and safe same-checkout synchronization.
+
 ## 15 December 2026 | Native validation checkpoint for continued PR #248 work
 
 - Main is still `51ab8a06edae59b676510782dfc63fd3e0785bbe`; PR #248 head is `59cf60a1ac7f58355aaa41d4ee8804ad14118d79`, open and mergeable. This is an active investigation, not a completed merge. The owner authorizes the validated merge and synchronization; no APK build is authorized.
