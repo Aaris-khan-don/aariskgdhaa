@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Android ADPF thermal streaming regression. Source contracts, not handset FPS."""
+"""Android ADPF thermal streaming regression. Source contracts and coroutine tests."""
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -38,6 +41,18 @@ def thermal_policy(statuses):
 
 
 class AndroidThermalStreamingTests(unittest.TestCase):
+    def test_android_worker_handles_blocked_queries_and_match_restart(self):
+        mono, mcs = shutil.which("mono"), shutil.which("mcs")
+        if not mono or not mcs:
+            self.skipTest("Mono required for the Android coroutine fixture")
+        with tempfile.TemporaryDirectory(prefix="aaris-thermal-", dir="/tmp") as tmp:
+            executable = str(Path(tmp) / "thermal.exe")
+            subprocess.run([mcs, "-langversion:latest", "-define:UNITY_ANDROID",
+                            "-out:" + executable, str(SRC / "AarisAndroidThermalGovernor.cs"),
+                            str(ROOT / "Tools/Validation/AndroidThermalWorkerTests.cs")],
+                           check=True, timeout=60)
+            subprocess.run([mono, executable], check=True, timeout=30)
+
     def test_thermal_api_is_android_only_and_rate_limited(self):
         self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", THERMAL)
         self.assertIn('new AndroidJavaClass("android.os.Build$VERSION")', THERMAL)

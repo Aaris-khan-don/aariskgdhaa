@@ -53,6 +53,7 @@ namespace Aaris.MapReview
         private static readonly int[] measuredBudgetWaitFramePlusOne = new int[(int)Work.Count * 2];
         private static readonly int[] measuredBudgetRequestFramePlusOne = new int[(int)Work.Count * 2];
         private static int nextMeasuredProgressIndex;
+        private static int uncommittedProbeIndex = -1;
         private static int lastMeasuredProgressFrame = -1, lastMeasuredDeferralFrame = -1;
         internal static int MeasuredBudgetDeferredFrames { get; private set; }
         internal static int MeasuredBudgetDueProgressAdmissions { get; private set; }
@@ -66,6 +67,13 @@ namespace Aaris.MapReview
             int frame = Time.frameCount;
             if (timingFrame == frame) return;
             timingFrame = frame;
+            // A denied site cannot keep winning the oldest wait indefinitely.
+            // Its turn lasts through the final claim in this frame only.
+            if (uncommittedProbeIndex >= 0)
+            {
+                measuredBudgetWaitFramePlusOne[uncommittedProbeIndex] = 0;
+                uncommittedProbeIndex = -1;
+            }
             if (frame - lastCpuTimingFrame > TimingLifetimeFrames) recentCpuMs = 0f;
             if (frame - lastGpuTimingFrame > TimingLifetimeFrames) recentGpuMs = 0f;
             frameStartTicks = Timestamp();
@@ -166,6 +174,7 @@ namespace Aaris.MapReview
             System.Array.Clear(measuredBudgetWaitFramePlusOne, 0, measuredBudgetWaitFramePlusOne.Length);
             System.Array.Clear(measuredBudgetRequestFramePlusOne, 0, measuredBudgetRequestFramePlusOne.Length);
             nextMeasuredProgressIndex = 0;
+            uncommittedProbeIndex = -1;
             lastMeasuredProgressFrame = lastMeasuredDeferralFrame = -1;
         }
 
@@ -280,7 +289,7 @@ namespace Aaris.MapReview
             return winner == index;
         }
 
-        private static bool FitsMeasuredBudget(Work work, bool due)
+        private static bool FitsMeasuredBudget(Work work, bool due, bool probeOnly = false)
         {
             NoteMeasuredBudgetRequest(work, due);
             // Tests and pre-PlayerLoop initialization use the existing fences.
@@ -295,7 +304,7 @@ namespace Aaris.MapReview
             int index = (int)work * 2 + (due ? 1 : 0);
             if (remaining >= estimate)
             {
-                measuredBudgetWaitFramePlusOne[index] = 0;
+                if (!probeOnly) measuredBudgetWaitFramePlusOne[index] = 0;
                 return true;
             }
             int frame = Time.frameCount;
@@ -313,6 +322,13 @@ namespace Aaris.MapReview
                     MeasuredBudgetDeferredFrames++;
                 }
                 return false;
+            }
+            // A floor probe can still fail. Retain its turn for revalidation,
+            // without spending the shared progress slot until the real build.
+            if (probeOnly)
+            {
+                uncommittedProbeIndex = index;
+                return true;
             }
             // All native/import/thermal fences are checked before this call.
             // Admit one existing bounded step, then reserve its shared slot.
@@ -332,17 +348,12 @@ namespace Aaris.MapReview
         internal static bool CanProbePlacement(Work work)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (PaceOptionalWork)
-            {
-                NoteMeasuredBudgetRequest(work, true);
-                if (claimedFrame == Time.frameCount || IsInteractionFrame ||
-                    (timingFrame == Time.frameCount && currentWorkMask != 0) ||
-                    IsNativeTeardownSettleFrame() || IsAssetCleanupPending() ||
-                    IsEssentialRigFrame() || IsEssentialJsonParseFrame() || IsAdditiveSceneBusy())
-                    return false;
-            }
-#endif
+            // Reuse admission so a loader, a hot frame or a measured wait
+            // cannot make every caller pay for a floor it must discard.
+            return !PaceOptionalWork || TryClaimOptionalModelBuild(false, work, due: true, probeOnly: true);
+#else
             return true;
+#endif
         }
 
         internal static bool TryClaimMeasuredWork(Work work, bool due = false)
@@ -518,6 +529,11 @@ namespace Aaris.MapReview
         // One shared native import slot across optional model prewarmers.
         // Completed requests release the slot even when a coroutine stops.
         private static ResourceRequest optionalLoadInFlight;
+        // Cache only a refusal. A pending operation already excludes this
+        // entire frame, even if it finishes between two Update callbacks.
+        // Fresh requests and subsystem registration invalidate their stamp.
+        private static int pendingModelFrame = -1, pendingSceneFrame = -1;
+        private static int pendingAudioFrame = -1, pendingWeaponFrame = -1, pendingLootFrame = -1;
         // Essential audio loads are direct and cannot wait for cosmetics.
         // One base sound request at a time, shared with optional native work.
         private static ResourceRequest essentialAudioLoadInFlight;
@@ -626,6 +642,8 @@ namespace Aaris.MapReview
         // No per-frame allocation, scene activation hold, or extra gameplay IO.
         private static bool IsAdditiveSceneBusy()
         {
+            int frame = Time.frameCount;
+            if (pendingSceneFrame == frame) return true;
             bool waiting = false;
             for (int i = additiveSceneOperations.Count - 1; i >= 0; i--)
             {
@@ -639,23 +657,27 @@ namespace Aaris.MapReview
                 additiveIntegrationFrame = Time.frameCount;
                 MarkActivity(FrameActivity.SceneIntegration);
             }
-            return waiting || additiveIntegrationFrame == Time.frameCount;
+            if (waiting) pendingSceneFrame = frame;
+            return waiting || additiveIntegrationFrame == frame;
         }
 
         private static bool IsOptionalImportBusy()
         {
             int frame = Time.frameCount;
+            if (optionalLoadInFlight != null && pendingModelFrame != frame)
+            {
+                if (!optionalLoadInFlight.isDone) pendingModelFrame = frame;
+                else
+                {
+                    optionalLoadInFlight = null;
+                    // Keep native integration free of another hierarchy/import.
+                    importIntegrationFrame = frame;
+                }
+            }
             if (optionalLoadInFlight != null)
             {
-                if (!optionalLoadInFlight.isDone)
-                {
-                    ImportDeferredAttempts++;
-                    return true;
-                }
-                optionalLoadInFlight = null;
-                // isDone includes native main-thread integration. Keep its
-                // observed completion frame free of another hierarchy/import.
-                importIntegrationFrame = frame;
+                ImportDeferredAttempts++;
+                return true;
             }
             if (importIntegrationFrame != frame) return false;
             ImportSettleDeferredAttempts++;
@@ -670,6 +692,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (request == null || !IsConstrainedDevice()) return;
             essentialAudioLoadInFlight = request;
+            pendingAudioFrame = -1;
             claimedFrame = Time.frameCount;
 #endif
         }
@@ -678,17 +701,17 @@ namespace Aaris.MapReview
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (!IsConstrainedDevice()) return false;
-            if (essentialAudioLoadInFlight != null)
+            int frame = Time.frameCount;
+            if (essentialAudioLoadInFlight != null && pendingAudioFrame != frame)
             {
-                if (!essentialAudioLoadInFlight.isDone)
+                if (!essentialAudioLoadInFlight.isDone) pendingAudioFrame = frame;
+                else
                 {
-                    EssentialAudioDeferredAttempts++;
-                    return true;
+                    essentialAudioLoadInFlight = null;
+                    essentialAudioCompletionFrame = Time.frameCount;
                 }
-                essentialAudioLoadInFlight = null;
-                essentialAudioCompletionFrame = Time.frameCount;
             }
-            if (essentialAudioCompletionFrame == Time.frameCount)
+            if (essentialAudioLoadInFlight != null || essentialAudioCompletionFrame == frame)
             {
                 EssentialAudioDeferredAttempts++;
                 return true;
@@ -705,6 +728,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (request == null || !IsConstrainedDevice()) return;
             essentialWeaponLoadInFlight = request;
+            pendingWeaponFrame = -1;
             claimedFrame = Time.frameCount;
 #endif
         }
@@ -713,17 +737,17 @@ namespace Aaris.MapReview
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (!IsConstrainedDevice()) return false;
-            if (essentialWeaponLoadInFlight != null)
+            int frame = Time.frameCount;
+            if (essentialWeaponLoadInFlight != null && pendingWeaponFrame != frame)
             {
-                if (!essentialWeaponLoadInFlight.isDone)
+                if (!essentialWeaponLoadInFlight.isDone) pendingWeaponFrame = frame;
+                else
                 {
-                    EssentialWeaponDeferredAttempts++;
-                    return true;
+                    essentialWeaponLoadInFlight = null;
+                    essentialWeaponCompletionFrame = Time.frameCount;
                 }
-                essentialWeaponLoadInFlight = null;
-                essentialWeaponCompletionFrame = Time.frameCount;
             }
-            if (essentialWeaponCompletionFrame == Time.frameCount)
+            if (essentialWeaponLoadInFlight != null || essentialWeaponCompletionFrame == frame)
             {
                 EssentialWeaponDeferredAttempts++;
                 return true;
@@ -739,6 +763,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (request == null || !IsConstrainedDevice()) return;
             essentialLootLoadInFlight = request;
+            pendingLootFrame = -1;
             claimedFrame = Time.frameCount;
 #endif
         }
@@ -747,17 +772,17 @@ namespace Aaris.MapReview
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (!IsConstrainedDevice()) return false;
-            if (essentialLootLoadInFlight != null)
+            int frame = Time.frameCount;
+            if (essentialLootLoadInFlight != null && pendingLootFrame != frame)
             {
-                if (!essentialLootLoadInFlight.isDone)
+                if (!essentialLootLoadInFlight.isDone) pendingLootFrame = frame;
+                else
                 {
-                    EssentialLootDeferredAttempts++;
-                    return true;
+                    essentialLootLoadInFlight = null;
+                    essentialLootCompletionFrame = Time.frameCount;
                 }
-                essentialLootLoadInFlight = null;
-                essentialLootCompletionFrame = Time.frameCount;
             }
-            if (essentialLootCompletionFrame == Time.frameCount)
+            if (essentialLootLoadInFlight != null || essentialLootCompletionFrame == frame)
             {
                 EssentialLootDeferredAttempts++;
                 return true;
@@ -916,6 +941,8 @@ namespace Aaris.MapReview
             nativeTeardownSettleFrame = -1;
             devicePolicyReady = constrainedDevice = temporaryPacing = false;
             importIntegrationFrame = pressureDecisionFrame = -1;
+            pendingModelFrame = pendingSceneFrame = -1;
+            pendingAudioFrame = pendingWeaponFrame = pendingLootFrame = -1;
             consecutivePressureDeferrals = 0;
             pressureBlockedThisFrame = false;
             lastPhysicsCatchupFrame = -1;
@@ -961,6 +988,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (operation == null || !PaceOptionalWork) return;
             additiveSceneOperations.Add(operation);
+            pendingSceneFrame = -1;
             claimedFrame = Time.frameCount;
 #endif
         }
@@ -1219,7 +1247,7 @@ namespace Aaris.MapReview
         }
 
         private static bool TryClaimOptionalModelBuild(bool urgentScene, Work work = Work.General,
-            bool due = false)
+            bool due = false, bool probeOnly = false)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             NoteMeasuredBudgetRequest(work, urgentScene || due);
@@ -1295,7 +1323,8 @@ namespace Aaris.MapReview
                 // The measured-pressure fallback is last: it cannot consume
                 // a progress slot while an earlier native/thermal fence owns
                 // this frame, and cannot bypass any of those fences.
-                if (!FitsMeasuredBudget(work, urgentScene || due)) return false;
+                if (!FitsMeasuredBudget(work, urgentScene || due, probeOnly)) return false;
+                if (probeOnly) return true;
                 claimedFrame = frame;
                 currentWorkMask |= 1 << (int)work;
                 lastThermalModelAdmissionFrame = frame;
@@ -1338,7 +1367,11 @@ namespace Aaris.MapReview
             ResourceRequest request = Resources.LoadAsync<T>(path);
             request.priority = -1;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (paced) optionalLoadInFlight = request;
+            if (paced)
+            {
+                optionalLoadInFlight = request;
+                pendingModelFrame = -1;
+            }
 #endif
             return request;
         }

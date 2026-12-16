@@ -11,7 +11,12 @@ namespace UnityEngine
     public class AudioClip : Object { }
     public class TextAsset : Object { }
     public sealed class CharacterController : Object { public bool enabled, destroyed; }
-    public class AsyncOperation { public bool isDone; public int priority; }
+    public class AsyncOperation
+    {
+        private bool done;
+        public int reads, priority;
+        public bool isDone { get { reads++; return done; } set { done = value; } }
+    }
     public sealed class ResourceRequest : AsyncOperation { }
     public enum RuntimeInitializeLoadType { SubsystemRegistration }
     public sealed class RuntimeInitializeOnLoadMethodAttribute : Attribute
@@ -804,6 +809,91 @@ internal static class StreamingAdmissionTests
             }
         Configure(2048, "Adreno 730");
         Check(AarisMobileStreamingFrameGate.IsConstrainedDevice(), "Low RAM safety lost");
+    }
+
+    private static void PlacementAndPolling()
+    {
+        const AarisMobileStreamingFrameGate.Work loot = AarisMobileStreamingFrameGate.Work.GroundLoot;
+        const AarisMobileStreamingFrameGate.Work supply = AarisMobileStreamingFrameGate.Work.GroundSupply;
+        foreach (int ram in new[] { 4096, 6144 })
+        {
+            Configure(ram);
+            var model = Load();
+            int blocked = 0;
+            for (int f = 2; f <= 32; f++)
+            {
+                Frame(f);
+                if (f == 32) model.isDone = true;
+                for (int caller = 0; caller < 12; caller++)
+                {
+                    if (!AarisMobileStreamingFrameGate.CanProbePlacement(caller % 2 == 0 ? loot : supply))
+                        blocked++;
+                    Check(!AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame(),
+                        "Diagnostics overlapped an unfinished or integrating import");
+                }
+            }
+            Console.WriteLine("PLACEMENT ram=" + ram + " blocked=" + blocked + " modelReads=" + model.reads);
+            Check(blocked == 372 && model.reads == 31, "Floor probes or repeated native polling during import");
+            Frame(33);
+            Check(AarisMobileStreamingFrameGate.CanProbePlacement(loot), "Floor did not resume");
+            Check(AarisMobileStreamingFrameGate.CanProbePlacement(supply), "Invalid floor spent an admission");
+            var scene = new AsyncOperation();
+            AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(scene);
+            Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(loot, true),
+                "A new operation between probe and commit did not revoke permission");
+            for (int i = 0; i < 12; i++)
+                Check(!AarisMobileStreamingFrameGate.CanProbePlacement(loot), "Scene ignored");
+            Check(scene.reads == 1, "Repeated scene scan in one frame");
+            scene.isDone = true;
+            Frame(34);
+            Check(!AarisMobileStreamingFrameGate.CanProbePlacement(loot), "Scene integration ignored");
+            Frame(35);
+            var audio = new ResourceRequest();
+            var weapon = new ResourceRequest();
+            var manifest = new ResourceRequest();
+            AarisMobileStreamingFrameGate.TrackEssentialAudioLoad(audio);
+            AarisMobileStreamingFrameGate.TrackEssentialWeaponLoad(weapon);
+            AarisMobileStreamingFrameGate.TrackEssentialLootManifestLoad(manifest);
+            for (int i = 0; i < 12; i++)
+                Check(!AarisMobileStreamingFrameGate.CanProbePlacement(supply), "Essential import ignored");
+            Check(audio.reads == 1 && weapon.reads == 1 && manifest.reads == 1, "Repeated essential polls");
+            audio.isDone = weapon.isDone = manifest.isDone = true;
+            Frame(36);
+            Check(!AarisMobileStreamingFrameGate.CanProbePlacement(supply), "Lost simultaneous completion");
+            Frame(37);
+            Check(AarisMobileStreamingFrameGate.CanProbePlacement(supply) &&
+                AarisMobileStreamingFrameGate.TryClaimMeasuredWork(supply, true), "Supply did not resume");
+        }
+        Configure();
+        int builds = 0, probes = 0;
+        for (int f = 1; f <= 300; f++)
+        {
+            Frame(f, .1f);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            AarisMobileStreamingFrameGate.ObserveFrameTiming(95d, 96d);
+            if (!AarisMobileStreamingFrameGate.CanProbePlacement(loot)) continue;
+            probes++;
+            if (AarisMobileStreamingFrameGate.TryClaimMeasuredWork(loot, true)) builds++;
+        }
+        Console.WriteLine("PLACEMENT overload probes=" + probes + " builds=" + builds);
+        Check(probes == builds && builds >= 10 && builds < 60, "Measured probe spent or bypassed a progress slot");
+
+        // A busy district can repeatedly reject an authored site. An invalid
+        // first candidate must never monopolize all mature low-budget turns.
+        Configure();
+        int rejected = 0, supplied = 0;
+        for (int f = 1; f <= 300; f++)
+        {
+            Frame(f, .1f);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            AarisMobileStreamingFrameGate.ObserveFrameTiming(95d, 96d);
+            if (AarisMobileStreamingFrameGate.CanProbePlacement(loot)) rejected++;
+            if (AarisMobileStreamingFrameGate.CanProbePlacement(supply) &&
+                AarisMobileStreamingFrameGate.TryClaimMeasuredWork(supply, true)) supplied++;
+        }
+        Check(rejected >= 5 && supplied >= 5, "Unusable sites starved other urgent work");
+        Check(AarisMobileStreamingFrameGate.MeasuredBudgetDueProgressAdmissions == supplied,
+            "Rejected sites spent measured admissions");
     }
 
     private static void ImportFence()
@@ -1776,7 +1866,7 @@ internal static class StreamingAdmissionTests
         OverloadPacing();
         ReceiverRetirementAdmission();
         VehicleRetirementFence();
-        Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();
+        PlacementAndPolling(); Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
 #else
         for (int f = 1; f <= 100; f++)
