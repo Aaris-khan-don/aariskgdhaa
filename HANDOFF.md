@@ -1,3 +1,13 @@
+## 16 December 2026 | Android 0.3.5 build in progress
+
+The owner explicitly requested this build and Android 15 installation checks. [PR #273](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/273) merged at `f4aba80e5f1aa2ae12af7fa688c418c96847ec33` after six successful workflows. The existing Codespace fast-forwarded cleanly from #272. The second attempt of [run 49758582384](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/49758582384) is running on that commit. Check this attempt before any retry. Do not dispatch a second build while it runs.
+
+The new host lacked the previous test key. The reviewed isolated-test profile selected a new side-by-side Aaris Test identity without changing earlier releases. The first attempt stopped on Git directory permissions before creation. The Git directory was owner-verified and its group and other write permissions removed. The unchanged signing helper created and reused one private key with the same public certificate in both checks. All 17 hooks were preserved.
+
+The official Unity Android modules, licence, JDK 17 and NDK passed preflight. CLI setup could not restore a previously missing install destination after extraction. The managed Android Editor was selected and the persistent Linux Editor was retained. Host Xvfb and xauth passed a launch check.
+
+The APK workflow now validates signatures for API 35 in addition to the existing checks. Each clean Google APIs emulator must install and reinstall the exact candidate, verify the launcher and pull back identical bytes. The Android 15 run must retain the previous 0.3.4 package alongside this new ID. At this checkpoint installation, publication and the independent download check are pending. No physical phone result.
+
 ## 16 December 2026 | Nearby bot encounters, sustained turns and parking
 
 [PR #272](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/272) merged as `266335a257915e20fc6ecf09988a8d5ff3495828` from `000621681ddf9bf5b81ae998d83b22957469791d`. The existing Codespace was fast-forwarded on main. Its HEAD, origin/main and GitHub main matched with a clean checkout.
