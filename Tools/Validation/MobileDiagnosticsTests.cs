@@ -23,6 +23,12 @@ struct ProfilerRecorder
 static class AarisMobileStreamingFrameGate
 {
     public enum Work { General }
+    public static int PreviousActivity, PreviousWork;
+    public static void ReadCompletedFrame(out int activity, out int work)
+    {
+        activity = PreviousActivity;
+        work = PreviousWork;
+    }
     public static int RetiredAdditiveSceneCount;
     public static bool Constrained;
     public static bool IsConstrainedDevice() => Constrained;
@@ -1229,12 +1235,31 @@ static class MobileDiagnosticsTests
         Require(first.frames == 430 && first.over50Ms == 30 && first.over100Ms == 0, "early stalls");
         Require(first.collections == 2 && first.seconds > 15.5 && first.seconds < 15.6, "interval totals");
         Require(first.p50Ms == 33.5f && first.p95Ms >= 73.09f && first.p99Ms <= 73.25f, "nearest ranks");
+        Require(first.slowUnmarked == 30 && first.slowestFrameInInterval == 1, "first worst interval");
         Require(history.Finish(10).frames == 0, "no duplicate samples");
+        AarisMobileStreamingFrameGate.PreviousActivity = 2;
+        history.Add(.049f);
+        history.Add(.05f);
+        AarisMobileStreamingFrameGate.PreviousWork = 32;
+        history.Add(.125f);
+        AarisMobileStreamingFrameGate.PreviousActivity = 0;
+        history.Add(.060f);
+        AarisMobileStreamingFrameGate.PreviousWork = 0;
+        history.Add(.099f);
+        var marked = history.Finish(10);
+        Require(marked.slowActivityOnly == 1 && marked.slowStreamingOnly == 1 &&
+            marked.slowBoth == 1 && marked.slowUnmarked == 1 && marked.over50Ms == 3 &&
+            marked.over100Ms == 1, "miss categories, equality and strict legacy counters");
+        Require(marked.slowestActivityMask == 2 && marked.slowestStreamingMask == 32 &&
+            marked.slowestFrameInInterval == 3, "worst interval activity and work");
         for (int i = 0; i < 99; i++) history.Add(.01f);
         history.Add(2.75f);
         var second = history.Finish(10);
         Require(second.frames == 100 && second.collections == 0 && second.p99Ms == 10.25f, "rank boundary");
         Require(second.atLeastOneSecond == 1 && second.maxMs == 2750f, "exact long stall");
+        Require(second.slowUnmarked == 1 && second.slowBoth == 0 &&
+            second.slowestActivityMask == 0 && second.slowestStreamingMask == 0,
+            "previous activity leaked across reports");
         history.Add(3f);
         history.Reset(20);
         history.Add(float.NaN); history.Add(float.PositiveInfinity); history.Add(-.1f); history.Add(0f);
@@ -1246,7 +1271,7 @@ static class MobileDiagnosticsTests
         int count = 0;
         for (int i = 0; i < 120; i++)
         {
-            for (int frame = 0; frame < 900; frame++) history.Add(1f / 60);
+            for (int frame = 0; frame < 900; frame++) history.Add(frame % 60 == 0 ? .05f : 1f / 60);
             count += history.Finish(21).frames;
         }
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;

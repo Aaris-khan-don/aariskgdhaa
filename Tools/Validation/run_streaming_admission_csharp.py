@@ -35,6 +35,8 @@ def rival_pacing_fixture(director):
                                 'internal void TickDormantFromDirector('),
         '/* NEXT_TURN */': section(director, 'float nextTick = (Mathf.Floor((now - farSimulationPhase)',
                                    '#else'),
+        '/* PATROL_PROGRESS */': section(director, 'private struct PatrolProgress',
+                                         'private PatrolProgress patrolProgress;'),
         '/* PATROL_STATE */': section(pacing, 'private readonly Vector3[] strategicWaypoints',
                                       'private readonly int[] supplyResponders'),
         '/* PATROL */': section(pacing, 'public bool TryGetStrategicWaypoint(',

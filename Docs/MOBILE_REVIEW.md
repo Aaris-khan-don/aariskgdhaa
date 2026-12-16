@@ -96,12 +96,12 @@ Normal Unity builds open the already saved scene and need no generation method.
 
 ## Spatial cells and actual asset streaming
 
-Static building/prop physics is indexed in 96 m spatial cells. A long object
-is indexed in every cell its world bounds touch; negative world coordinates
-and cell-border crossings are supported. The active window queries only nearby
-cells, reuses lists/stamps and activates the same exact collider set as a full
-map scan. This reduces candidate-search work as props grow. It does not unload
-TerrainData, meshes or textures: all four native terrain tiles remain resident.
+Static building and prop colliders use 32 m grid cells. Each collider is indexed in
+every cell its world bounds touch, with an overflow list for shapes spanning more
+than 64 cells. The index handles negative coordinates and cell boundaries.
+The active window queries nearby cells and the overflow list, reuses lists and
+stamps, and activates the same collider set as a full map scan. All four native
+terrain tiles remain resident, including their terrain data, meshes and textures.
 
 A future full terrain streaming migration needs independently loadable chunk
 assets, asynchronous preload before travel, an unload delay to prevent thrashing,

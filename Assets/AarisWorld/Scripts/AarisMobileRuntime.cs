@@ -41,6 +41,10 @@ namespace Aaris.MapReview
         private struct IntervalStats
         {
             public int frames, over50Ms, over100Ms, atLeastOneSecond, collections;
+            // These four buckets partition intervals >=50 ms. Masks describe
+            // co-occurrence with the longest such interval, not causation.
+            public int slowActivityOnly, slowStreamingOnly, slowBoth, slowUnmarked;
+            public int slowestActivityMask, slowestStreamingMask, slowestFrameInInterval;
             public double seconds;
             public float p50Ms, p95Ms, p99Ms, maxMs;
         }
@@ -66,6 +70,22 @@ namespace Aaris.MapReview
                 bins[bin]++;
                 stats.frames++;
                 stats.seconds += seconds;
+                // Include an exact 50 ms present on a 60 Hz display, while
+                // retaining the original strict counters for older readers.
+                if (seconds >= .05f)
+                {
+                    AarisMobileStreamingFrameGate.ReadCompletedFrame(out int activity, out int work);
+                    if (activity != 0 && work != 0) stats.slowBoth++;
+                    else if (activity != 0) stats.slowActivityOnly++;
+                    else if (work != 0) stats.slowStreamingOnly++;
+                    else stats.slowUnmarked++;
+                    if (ms > stats.maxMs)
+                    {
+                        stats.slowestActivityMask = activity;
+                        stats.slowestStreamingMask = work;
+                        stats.slowestFrameInInterval = stats.frames;
+                    }
+                }
                 if (seconds > .05f) stats.over50Ms++;
                 if (seconds > .1f) stats.over100Ms++;
                 if (ms > stats.maxMs) stats.maxMs = ms;

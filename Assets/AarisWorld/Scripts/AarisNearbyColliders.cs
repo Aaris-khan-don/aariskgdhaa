@@ -17,7 +17,7 @@ namespace Aaris.MapReview
         [SerializeField] private Transform target;
         [SerializeField] private Collider[] obstacles;
         [SerializeField] private float activationDistance = 55;
-        [SerializeField] private float cellSize = 96;
+        [SerializeField] private float cellSize = 32;
         private Bounds[] worldBounds;
         private Bounds[] localBoxBounds;
         private Matrix4x4[] worldToBox;
@@ -770,7 +770,9 @@ namespace Aaris.MapReview
             int firstZ = Cell(probeMin.z), lastZ = Cell(probeMax.z);
             long width = (long)lastX - firstX + 1;
             long depth = (long)lastZ - firstZ + 1;
-            if (width <= 0 || depth <= 0 ||
+            // A saturated cell would wrap an inclusive int loop after
+            // its final visit. Route it through the same bounded scan.
+            if (width <= 0 || depth <= 0 || lastX == int.MaxValue || lastZ == int.MaxValue ||
                 width > MaxCellsPerProbe || depth > MaxCellsPerProbe ||
                 width * depth > MaxCellsPerProbe)
             {
@@ -876,33 +878,70 @@ namespace Aaris.MapReview
             int lastZ = Cell(Mathf.Max(start.z, end.z));
             long width = (long)lastX - firstX + 1;
             long depth = (long)lastZ - firstZ + 1;
-            if (width > MaxCellsPerProbe || depth > MaxCellsPerProbe ||
-                width * depth > MaxCellsPerProbe)
-            {
-                for (int i = 0; i < obstacles.Length; i++)
-                    ProbeStreamedCover(i, ray, includeActive, ref closest);
-                return closest < distance;
-            }
-
+            // A 480 m diagonal crosses about 22 cells at 32 m resolution,
+            // but its bounding rectangle alone can exceed the 64-cell budget.
+            // Visit just the rows touched in each column. Keep small queries
+            // cheap and use the bounded authored scan for extreme inputs.
+            if (width <= 0 || depth <= 0 || width > MaxCellsPerProbe || depth > MaxCellsPerProbe)
+                return ScanStreamedCover(ray, distance, includeActive, ref closest);
+            bool clipColumns = width >= 3 && depth >= 3 && width + depth <= 32 &&
+                Mathf.Abs(start.x) <= 8192f && Mathf.Abs(start.z) <= 8192f &&
+                Mathf.Abs(end.x) <= 8192f && Mathf.Abs(end.z) <= 8192f;
+            if (!clipColumns && width * depth > MaxCellsPerProbe)
+                return ScanStreamedCover(ray, distance, includeActive, ref closest);
+            double slope = clipColumns ? ((double)end.z - start.z) / ((double)end.x - start.x) : 0d;
+            int remaining = MaxCellsPerProbe;
             if (probeQuery == int.MaxValue)
             {
                 Array.Clear(probeVisited, 0, probeVisited.Length);
                 probeQuery = 0;
             }
             int stamp = ++probeQuery;
-            for (int x = firstX; x <= lastX; x++)
-                for (int z = firstZ; z <= lastZ; z++)
+            for (long x = firstX; x <= lastX; x++)
+            {
+                int low = firstZ, high = lastZ;
+                if (clipColumns)
                 {
-                    if (!cells.TryGetValue(Key(x, z), out List<int> entries)) continue;
+                    // Expand both axes slightly at cell edges so a corner
+                    // grazing ray keeps both neighbours, in either direction.
+                    const double pad = .02d;
+                    double a = start.z + (x * (double)cellSize - pad - start.x) * slope;
+                    double b = start.z + ((x + 1) * (double)cellSize + pad - start.x) * slope;
+                    low = Math.Max(firstZ, Cell((float)(Math.Min(a, b) - pad)));
+                    high = Math.Min(lastZ, Cell((float)(Math.Max(a, b) + pad)));
+                    remaining -= high - low + 1;
+                    if (remaining < 0)
+                        return ScanStreamedCover(ray, distance, includeActive, ref closest);
+                }
+                for (long z = low; z <= high; z++)
+                {
+                    if (!cells.TryGetValue(Key((int)x, (int)z), out List<int> entries)) continue;
                     foreach (int i in entries)
                     {
                         if (probeVisited[i] == stamp) continue;
                         probeVisited[i] = stamp;
                         ProbeStreamedCover(i, ray, includeActive, ref closest);
+                        // Active-inclusive queries only ask whether cover
+                        // exists. Disabled-only callers need the nearest hit.
+                        if (includeActive && closest < distance) return true;
                     }
                 }
+            }
             foreach (int i in oversizedIndices)
+            {
                 ProbeStreamedCover(i, ray, includeActive, ref closest);
+                if (includeActive && closest < distance) return true;
+            }
+            return closest < distance;
+        }
+
+        private bool ScanStreamedCover(Ray ray, float distance, bool includeActive, ref float closest)
+        {
+            for (int i = 0; i < obstacles.Length; i++)
+            {
+                ProbeStreamedCover(i, ray, includeActive, ref closest);
+                if (includeActive && closest < distance) return true;
+            }
             return closest < distance;
         }
 
