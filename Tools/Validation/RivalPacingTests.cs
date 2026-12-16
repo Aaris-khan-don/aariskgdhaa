@@ -31,6 +31,14 @@ internal sealed class RivalPacingTests
         internal Vector3(float x, float y, float z) { this.x=x; this.y=y; this.z=z; }
         internal static readonly Vector3 zero = default, up = new Vector3(0,1,0);
         internal float sqrMagnitude => x*x+y*y+z*z;
+        internal float magnitude => (float)Math.Sqrt(sqrMagnitude);
+        internal static float Dot(Vector3 a, Vector3 b) => a.x*b.x + a.y*b.y + a.z*b.z;
+        internal static Vector3 Cross(Vector3 a, Vector3 b) =>
+            new Vector3(a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x);
+        public static bool operator ==(Vector3 a, Vector3 b) => (a-b).sqrMagnitude < 1e-10f;
+        public static bool operator !=(Vector3 a, Vector3 b) => !(a == b);
+        public override bool Equals(object o) => o is Vector3 v && x == v.x && y == v.y && z == v.z;
+        public override int GetHashCode() => x.GetHashCode() ^ y.GetHashCode() ^ z.GetHashCode();
         public static Vector3 operator +(Vector3 a, Vector3 b) => new Vector3(a.x+b.x,a.y+b.y,a.z+b.z);
         public static Vector3 operator -(Vector3 a, Vector3 b) => new Vector3(a.x-b.x,a.y-b.y,a.z-b.z);
         public static Vector3 operator *(Vector3 a, float b) => new Vector3(a.x*b,a.y*b,a.z*b);
@@ -210,7 +218,61 @@ internal sealed class RivalPacingTests
         Console.WriteLine("RIVAL_BLOCKED hz=" + fps + " scans=" + limit + " actors=100");
     }
 
+    // Supply a known blocking footprint. Use the production corner selection
+    // and movement state. The island fixture also checks real collider hits.
+    sealed class AarisOfflineBRDirector
+    {
+        internal int plans;
+        /* PATROL_CORNERS */
+        internal bool TryPatrolCorners(Vector3 feet, Vector3 goal, float hand,
+            out Vector3 first, out Vector3 last)
+        {
+            plans++;
+            return SelectPatrolCorners(feet, goal, hand, new Vector3(-6,0,-4),
+                new Vector3(6,5,4), out first, out last);
+        }
+    }
+
     /* PATROL_PROGRESS */
+    static void TestPatrolGuidance()
+    {
+        var director = new AarisOfflineBRDirector();
+        var patrol = new PatrolProgress();
+        var start = new Vector3(-10,0,0);
+        var goal = new Vector3(10,0,0);
+        var first = new Vector3(-6,0,-4);
+        var last = new Vector3(6,0,-4);
+        var desired = Vector3.zero;
+        float left;
+        patrol.Observe(goal, 20, 1);
+        Check(patrol.Guide(director, start, 1, 1, false, 4, ref desired, out left) &&
+            desired.z < 0 && Math.Abs(desired.magnitude - 4) < .001f && left > 5,
+            "a new order waited for the next exploration search");
+        patrol.Observe(goal, 17, 2);
+        Check(patrol.Guide(director, first, 2, -1, true, 4, ref desired, out left) &&
+            desired.x == 4 && desired.z == 0 && left == 12 && director.plans == 1,
+            "lost the planned wall side or searched again at a corner");
+        patrol.Observe(goal, 6, 3);
+        Check(!patrol.Guide(director, last, 3, -1, false, 4, ref desired, out left),
+            "did not return control after the last corner");
+        patrol.Observe(start, 17, 4);
+        Check(patrol.Guide(director, goal, 4, 1, false, 4, ref desired, out left) &&
+            desired.z > 0, "new goal failed to reverse the approach");
+        patrol.Observe(start, 17, 5.8f);
+        Check(!patrol.Guide(director, goal, 5.8f, 1, true, 4, ref desired, out left),
+            "stalled corner did not yield to local escape");
+        patrol.Observe(start, 17, 6);
+        Check(patrol.Guide(director, goal, 6, 1, true, 4, ref desired, out left), "retry failed");
+        patrol.Observe(start, 17, 10);
+        Check(!patrol.Guide(director, goal, 10, 1, false, 4, ref desired, out left) &&
+            director.plans == 3, "long pause reused stale corners or forced unbudgeted work");
+        patrol.Observe(start, 17, 11);
+        Check(patrol.Guide(director, goal, 11, 1, true, 4, ref desired, out left), "retry after pause");
+        patrol.Observe(Vector3.zero, 10, 12);
+        Check(!patrol.Guide(director, goal, 12, 1, false, 4, ref desired, out left),
+            "indoor destination inherited outdoor corners");
+    }
+
     static void TestPatrolProgress()
     {
         var patrol = new PatrolProgress();
@@ -238,6 +300,7 @@ internal sealed class RivalPacingTests
     internal static void Run()
     {
         TestPatrolProgress();
+        TestPatrolGuidance();
         foreach (bool constrained in new[] { false, true })
         {
             AarisMobileStreamingFrameGate.constrained = constrained;
