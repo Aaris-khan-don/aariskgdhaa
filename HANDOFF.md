@@ -1,3 +1,13 @@
+## 16 December 2026 | Android refresh changes, swipe feedback and delayed cover actions
+
+[PR #281](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/281) merged to main at `67ad23c31182af76e930d5a6e710ebc63a13a803` from `5effd194c23972632217cc5595f0ffd13137fc45`. The existing Codespace fast-forwarded cleanly. The merged tree matches the 16 tested files. PR checks had 11 passed and 2 skipped. Main checks had 13 passed and 2 skipped.
+
+Current and proposed frame budgets share display samples. Thermal forecasts retry transient gaps. The report writer reuses UTF-8 storage, and interval analysis separates measured FPS from the ending display target. A fast swipe now invalidates a stale miss. Sheltered rivals retain their planned peek through delayed treatment. Roster, map and damage settings are unchanged.
+
+Android-conditional C# compilation, production replays and 564 targeted tests passed. Unity 6000.3.26f1 passed the full scene, health, combat feel, bot integration, tactics, encounter reset, frame benchmark, diagnostics and hitch capture. The compact 180-second Linux Editor run started with 100 rivals, covered all seven loadouts and five sight tiers and registered 52 player damage events. The recorder exported 3,000 of 3,000 controlled intervals. The standalone warmed file append measured 1,712 managed bytes compared with 7,072 for StreamWriter.
+
+Pending device verification remains the 20-minute Snapdragon 680 capture and the warm repeat described in Docs/ANDROID_MATCH_PACING.md. No device performance claim or package build.
+
 ## 16 December 2026 | Android cadence recovery, cover and equipped optics
 
 [PR #280](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/280) merged to main at `199a1daa22c64ac8965c861efe07ade5da77a2c9` from `cf6497aacaf3b9929365edf005c1a67f3fb672f9`. The existing Codespace fast-forwarded cleanly and the merged tree matches the tested head. Fourteen PR checks passed and two were skipped. On main, 15 checks passed and two were skipped.
