@@ -1,3 +1,11 @@
+## 16 December 2026 | Verify existing signed Android candidate
+
+[Native build 49768301468](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/49768301468) completed Unity compilation from `91395b86a7bf499af4ccd67812966abc30771656`. The 551381943-byte candidate has SHA-256 `4f10f4a8775d8cc5fa570fa17d25da3a19bb8fc9958c76a9a590a72bc8dfb0f8`. API 35 signature verification, v1 through v3, 16 KB ZIP alignment, 12 native libraries, transfer and API 33 installation passed. The API 35 test exited after device startup without a specific diagnostic. No release was published by this attempt.
+
+[PR #275](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/275) merged at `4d70794da3844380c5723d5245bef3b5b6227880` after all three PR workflows passed. The Codespace is synced and clean. Game and build inputs are identical. Signed artifacts can now be rechecked after an installation-stage failure using a verified original run, signer, APK hash and source history. The installed digest is measured directly on each emulator.
+
+[Retest 49781639084](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/49781639084) is running against the exact candidate. Check results before further action. APK publication and independent verification remain pending. No physical device or gameplay claim.
+
 ## 16 December 2026 | APK build from the corrected vehicle record
 
 Attempt 2 of run 49758582384 stopped during Unity serialization. Only the Android player had the public vehicle deadline. No APK shipped. [PR #274](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/274) moved the session timer out of serialization and added a regression test. All eight PR workflows passed. Local validation passed 1,424 tests, 2,226 subtests, 22 signing tests, the vehicle plan checks, mobile hot paths and the streaming fixture with 100 bots.
