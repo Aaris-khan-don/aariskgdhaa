@@ -1,3 +1,13 @@
+## 16 December 2026 | Android match pacing, cover and equipped sights
+
+[PR #282](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/282) merged to main at `cc9213211fde5bf76c272bd96cab598b1832d2f0` from `61c837469c8028705fd4ea5c95313a17728ec777`. The same Codespace fast-forwarded cleanly. Its tree matches the tested head.
+
+On Adreno 610, recurring short misses at 45 and 60 FPS can space optional streaming work. A sustained retry can earn another recovery after a cool interval. The phone report now shows per-minute target ranges, worst intervals and counts relative to the paced budget. The director reuses checked movement candidates and rejects definite misses before exact cover tests. Close peeks account for the gloo wall corner. Equipped optics have a contrast rim before firing. The 16 pooled crate shells can share one beam mesh. Road edges and distant clothing use the existing shader passes.
+
+Two compact 180-second Unity 6000.3.26f1 runs passed. The final head spawned 100/100 rivals, logged 240 live incoming damage events, 66 player hits and five verified scope tiers. In each of its three minutes the headless Editor p99 interval was 16.75–16.76 ms. The seven catalog entries passed full 200 HP tests. Both runs logged Editor search index errors on startup. The saved island kept all 2,824 route outcomes including 174 unresolved patrol cases and 844/844 authored arrivals. All 42,496 filtered box queries matched exhaustive checks. The final patrol run averaged 20.8 µs per decision versus 22.1 µs on the base. Device performance remains unmeasured.
+
+All six applicable PR checks passed. Unity passed native render, shader, gameplay, encounter, cover, health, optics and capture tests. Android conditional compilation and 26 C# runners passed. 794 local tests passed and the remaining thermal worker test passed on Unity Mono. Next verify a 20-minute Snapdragon 680 trace and warm repeat using Docs/ANDROID_MATCH_PACING.md. No package build or release.
+
 ## 16 December 2026 | Android refresh changes, swipe feedback and delayed cover actions
 
 [PR #281](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/281) merged to main at `67ad23c31182af76e930d5a6e710ebc63a13a803` from `5effd194c23972632217cc5595f0ffd13137fc45`. The existing Codespace fast-forwarded cleanly. The merged tree matches the 16 tested files. PR checks had 11 passed and 2 skipped. Main checks had 13 passed and 2 skipped.
