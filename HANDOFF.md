@@ -1,3 +1,11 @@
+## 16 December 2026 | Android cadence recovery, cover and equipped optics
+
+[PR #280](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/280) merged to main at `199a1daa22c64ac8965c861efe07ade5da77a2c9` from `cf6497aacaf3b9929365edf005c1a67f3fb672f9`. The existing Codespace fast-forwarded cleanly and the merged tree matches the tested head. Fourteen PR checks passed and two were skipped. On main, 15 checks passed and two were skipped.
+
+The Adreno 610 governor can recover a proven fast target once after sustained cooling. Physical sight queries check the first collision, grounded cover uses a bounded nearest-first search, and a blocked rival wall can retry once with a fresh placement check. Nearby loot markers share a slope-aligned mesh. The compact HUD shows fitted magnification and direct visibility feedback on draw. The existing 200 HP and seven catalog profiles produced 15–23 landed rounds to defeat a fresh rival in isolation. All 100 slots and the saved world are intact.
+
+Unity 6000.3.26f1 ran the final compact scene for 180.017 loaded seconds with 100/100 spawned and 43 live incoming damage events. All five sight tiers passed. Across 10,801 loaded Linux Editor frames, p99 was 16.755 ms and max was 17.487 ms. The capped baseline p99 was 16.758 ms. Handset stalls were not reproduced. The 538 targeted regressions, three 100-slot rounds, camera marker fixture, 129 shader variant checks and Android conditional C# compile passed. No APK was built. The remaining evidence is a real Snapdragon 680 sustained trace using the route and controls in Docs/ANDROID_MATCH_PACING.md, including the next match on the same warm device.
+
 ## 16 December 2026 | Island queries, sustained patrols and frame diagnostics
 
 [PR #279](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/279) merged to main at `69ca11d4aef444efdc8da7ff8e9377906d39ae93` from `2c0e1f946b791ca8ee8f5048e13f20cce7971482`. The existing Codespace fast-forwarded to that exact revision with a clean checkout. Eleven applicable pull-request workflows passed, one branch-specific check skipped and all 14 main workflows passed.
