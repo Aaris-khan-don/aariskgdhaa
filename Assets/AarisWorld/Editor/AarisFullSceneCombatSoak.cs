@@ -990,7 +990,10 @@ namespace Aaris.MapReview.Editor
                     if (body == null || !body.enabled) continue;
                     loadedTarget = slot;
                     playerTargetReadyAt = now + .25f;
-                    playerTargetExpiresAt = now + 2f;
+                    // At four rounds per second the old two-second switch
+                    // never finished a full-health opponent. Track long enough
+                    // for one real magazine, still dropping lost/dead targets.
+                    playerTargetExpiresAt = now + 6f;
                     break;
                 }
             }
@@ -1004,7 +1007,9 @@ namespace Aaris.MapReview.Editor
             loadedCameraPose.LookAt(aim);
             if (now < playerTargetReadyAt || now < playerNextShotAt ||
                 !target.visible() || loadedGun.Reloading) return;
-            playerNextShotAt = now + .25f;
+            // Stay below the stock automatic rate and keep several frames
+            // between measured rounds for hit, HUD and crate observations.
+            playerNextShotAt = now + .15f;
             int ammo = loadedGun.Magazine, hits = playerHitEvents;
             int popup = loadedNumberIndex();
             float markerBefore = playerMarkerUntil();
@@ -1504,6 +1509,9 @@ namespace Aaris.MapReview.Editor
                 ForceHudAimRefresh(hud);
                 if ((int)Read(hud, "lastReticleTier") != 0 || optic.gameObject.activeSelf)
                     throw new InvalidOperationException("HIP_FIRE_USED_SCOPE_GEOMETRY_" + guns[i]);
+                foreach (Image stroke in reticle)
+                    if (!stroke.isActiveAndEnabled)
+                        throw new InvalidOperationException("MISSING_EQUIPPED_RETICLE_" + guns[i]);
                 if (inventory.Aiming) inventory.ToggleAim();
                 inventory.ToggleAim();
                 float adsFov = (float)Read(player, "weaponAimFov");

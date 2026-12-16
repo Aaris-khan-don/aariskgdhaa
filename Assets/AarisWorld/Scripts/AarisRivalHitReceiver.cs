@@ -136,7 +136,7 @@ namespace Aaris.MapReview
                 !SourceRoot.gameObject.activeInHierarchy || QueryCollider == null || queryBody == null)
             {
                 ClearHeadPose();
-                if (QueryCollider != null) QueryCollider.enabled = false;
+                if (QueryCollider != null && QueryCollider.enabled) QueryCollider.enabled = false;
                 if (active && SourceRoot != null && SourceRoot.gameObject.layer == 2)
                     SourceRoot.gameObject.layer = authoredLayer;
                 active = false;
@@ -189,12 +189,18 @@ namespace Aaris.MapReview
             }
             // Native Rigidbody pose publication is immediate for queries.
             // No MovePosition target, interpolation, global sync or reinsertion.
-            queryBody.position = SourceRoot.position;
-            queryBody.rotation = SourceRoot.rotation;
+            SourceRoot.GetPositionAndRotation(out Vector3 position, out Quaternion rotation);
+            // A stationary visible actor can publish from both locomotion
+            // and combat. Do not reinsert an identical pose into PhysX.
+            if (!queryBody.position.Equals(position)) queryBody.position = position;
+            if (!queryBody.rotation.Equals(rotation)) queryBody.rotation = rotation;
             // Keep the last completed anatomical pose moving with its actor
             // between animation phases; LateUpdate then publishes the completed pose.
             if (headPoseValid && HeadCollider != null && HeadCollider.enabled && headQueryBody != null)
-                headQueryBody.position = SourceRoot.TransformPoint(headRootLocalCenter);
+            {
+                Vector3 center = SourceRoot.TransformPoint(headRootLocalCenter);
+                if (!headQueryBody.position.Equals(center)) headQueryBody.position = center;
+            }
         }
 
         internal static bool TryGetCanonicalSource(Collider candidate,
@@ -262,8 +268,9 @@ namespace Aaris.MapReview
                 publishedHeadRadius = localRadius;
             }
             headRootLocalCenter = SourceRoot.InverseTransformPoint(center);
-            headQueryBody.position = center;
-            headQueryBody.rotation = SourceRoot.rotation;
+            // This query is a sphere centred on its body. Rotation cannot
+            // change its silhouette, including on a turning actor.
+            if (!headQueryBody.position.Equals(center)) headQueryBody.position = center;
             headPoseValid = true;
             if (!HeadCollider.enabled)
             {

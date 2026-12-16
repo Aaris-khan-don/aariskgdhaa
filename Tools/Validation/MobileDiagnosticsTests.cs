@@ -142,6 +142,7 @@ static class MobileDiagnosticsTests
         private bool cpuOnlyTiming;
         private float latestCpuOnlyFrameMs;
         private int timingSamples, cpuLimitedSamples, gpuLimitedSamples;
+        private double gpuFrameTimeTotalMs;
         private bool lowMemoryPending, criticalAssetCleanupPending;
         private bool vegetationRecoveryPending;
         private bool scopedVegetationRangeAvailable;
@@ -300,6 +301,29 @@ static class MobileDiagnosticsTests
                 for (int i = 3891; i <= 4210; i++) f.Tick(i);
                 Require(f.androidPipeline.renderScale == .80f, "Did not recover after cooling");
                 f.worldBudget.Restore();
+
+                var sustained = new WorldFrameFixture();
+                sustained.androidPipeline.renderScale = .80f;
+                sustained.worldBudget = new AarisMobileWorldBudget(sustained.androidPipeline,
+                    sustained.terrains, adreno610: true);
+                sustained.timingSamples = 6;
+                sustained.gpuLimitedSamples = 5;
+                sustained.gpuFrameTimeTotalMs = 6 * 16d;
+                for (int i = 1; i <= 140; i++) sustained.Tick(i, true, .042f);
+                Require(sustained.androidPipeline.renderScale == .80f,
+                    "Slow presentation alone was mistaken for expensive GPU work");
+                sustained.gpuFrameTimeTotalMs = 6 * 39d;
+                sustained.Tick(141, true, .042f);
+                Require(sustained.androidPipeline.renderScale == target,
+                    "Persistent 24 FPS GPU bottleneck received no relief");
+                sustained.timingSamples = sustained.gpuLimitedSamples = 0;
+                sustained.gpuFrameTimeTotalMs = 0;
+                for (int i = 142; i <= 320; i++) sustained.Tick(i);
+                Require(sustained.androidPipeline.renderScale == target,
+                    "Timing report or short recovery reallocated the target");
+                for (int i = 321; i <= 540; i++) sustained.Tick(i);
+                Require(sustained.androidPipeline.renderScale == .80f, "Clean run failed to restore detail");
+                sustained.worldBudget.Restore();
             }
             Screen.height = 720;
             foreach (bool adreno610 in new[] { false, true })
@@ -1229,8 +1253,29 @@ static class MobileDiagnosticsTests
         Require(count == 108000 && allocated == 0, "30 minute loop allocations: " + allocated);
     }
 
+    private static void TestGroundCadence()
+    {
+        var governor = new AarisMobileWorldBudget.FramePacing();
+        for (int i = 0; i < 600; i++) governor.Observe(1f / 30, 1f / 30, false, false);
+        Require(!governor.Fast, "Flight was used as evidence for faster ground play");
+        for (int i = 0; i < 420; i++) governor.Observe(1f / 30, 1f / 30, true, true);
+        Require(!governor.Fast, "Hot device promoted");
+        for (int i = 0; i < 400; i++) governor.Observe(1f / 30, 1f / 30, true, false);
+        Require(governor.Fast, "Stable ground cadence never recovered");
+        var hot = governor;
+        hot.Observe(1f / 60, 1f / 60, true, true);
+        Require(!hot.Fast, "Thermal pressure failed to back off");
+        for (int i = 0; i < 500; i++) governor.Observe(i == 90 ? .09f : 1f / 45, 1f / 45, true, false);
+        Require(governor.Fast, "A transient miss or 90 Hz divisor ended a healthy run");
+        for (int i = 0; i < 10; i++) governor.Observe(1f / 30, 1f / 60, true, false);
+        Require(!governor.Fast, "Repeated misses failed to end a trial");
+        for (int i = 0; i < 5400; i++) governor.Observe(1f / 30, 1f / 30, true, false);
+        Require(!governor.Fast, "A failed trial kept repeating in the same match");
+    }
+
     public static void Main()
     {
+        TestGroundCadence();
         WorldFrameFixture.Test();
         TimingFixture.Test();
         TestWorldPressure();

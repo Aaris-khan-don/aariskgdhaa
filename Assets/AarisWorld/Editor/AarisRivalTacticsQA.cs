@@ -148,15 +148,21 @@ namespace Aaris.MapReview.Editor
                 var depthVariants = new[] { Array.Empty<string>(), new[] { "INSTANCING_ON" } };
                 var normalVariants = new[] { Array.Empty<string>(), new[] { "INSTANCING_ON" },
                     new[] { "_GBUFFER_NORMALS_OCT" }, new[] { "_GBUFFER_NORMALS_OCT", "INSTANCING_ON" } };
-                foreach (string name in new[] { "AarisRivalContact", "AarisRivalReadability" })
+                foreach (string path in new[] { "Resources/AarisRivalContact", "Resources/AarisRivalReadability",
+                    "AarisWorld/Surfaces/AarisWeatheredArchitecture", "AarisWorld/Surfaces/AarisGroundedSurface" })
                 {
-                    Shader shader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Resources/" + name + ".shader");
+                    string name = Path.GetFileName(path);
+                    Shader shader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/" + path + ".shader");
                     if (shader == null) throw new InvalidOperationException("SHADER_MISSING " + name);
                     ShaderData.Subshader subshader = ShaderUtil.GetShaderData(shader).GetSubshader(0);
                     for (int passIndex = 0; passIndex < subshader.PassCount; passIndex++)
                     {
                         ShaderData.Pass pass = subshader.GetPass(passIndex);
-                        string[][] passVariants = pass.Name == "DepthOnly" ? depthVariants :
+                        string[][] passVariants = pass.Name == "ForwardLit"
+                            ? new[] { Array.Empty<string>(), new[] { "INSTANCING_ON" },
+                                new[] { "_MAIN_LIGHT_SHADOWS", "_SHADOWS_SOFT" },
+                                new[] { "_MAIN_LIGHT_SHADOWS_CASCADE", "INSTANCING_ON", "FOG_LINEAR" } }
+                            : pass.Name == "DepthOnly" ? depthVariants :
                             pass.Name == "DepthNormalsOnly" ? normalVariants : variants;
                         foreach (ShaderCompilerPlatform platform in platforms)
                             foreach (string[] keywords in passVariants)
@@ -292,13 +298,16 @@ namespace Aaris.MapReview.Editor
                     "Airborne/ineligible contact is removed from the batch");
                 VerifyContactProbeFairness(presentation, soldier.transform);
                 soldier.SetActive(false);
-                var distant = new GameObject("Original shared distant rival LOD", typeof(MeshFilter), typeof(MeshRenderer));
-                distant.transform.SetParent(root.transform);
-                Mesh distantMesh = Unbound<Func<Mesh>>("DistantRivalMesh")();
-                distant.GetComponent<MeshFilter>().sharedMesh = distantMesh;
+                var farActor = new GameObject("Distant rival fixture");
+                farActor.transform.SetParent(root.transform);
+                farActor.transform.position = Vector3.up * .05f;
+                Component rival = farActor.AddComponent(Bot);
+                Set(rival, "spatialSlot", 1);
+                Bound<Action>(rival, "BuildDistantVisual")();
+                var distant = (GameObject)Field(Bot, "farVisualRoot").GetValue(rival);
+                Mesh distantMesh = distant.GetComponent<MeshFilter>().sharedMesh;
                 MeshRenderer distantRenderer = distant.GetComponent<MeshRenderer>();
-                Material distantMaterial = Unbound<Func<Material>>("DistantRivalMaterial")();
-                distantRenderer.sharedMaterial = distantMaterial;
+                Material distantMaterial = distantRenderer.sharedMaterial;
                 baselineCamera.transform.SetPositionAndRotation(new Vector3(2.7f, 1.8f, 5f),
                     Quaternion.LookRotation(new Vector3(0f,.9f,0f) - new Vector3(2.7f,1.8f,5f)));
                 distant.SetActive(false);
@@ -320,6 +329,18 @@ namespace Aaris.MapReview.Editor
                     Report.AppendLine("INFO Far pass[" + pass + "]=" + distantMaterial.GetPassName(pass));
                 Color32[] farBody = CapturePng(baselineCamera, "rival-distant-original-mesh-new-shading.png");
                 int farChanged = ChangedPixels(emptyFar, farBody);
+                if (SystemInfo.supportsInstancing)
+                {
+                    var palette = new MaterialPropertyBlock();
+                    distantRenderer.GetPropertyBlock(palette);
+                    Check(distantMaterial.enableInstancing && palette.GetVector("_OutfitTint").z > 1f,
+                        "Production LOD supplies per-instance fabric tint on the shared material");
+                    distantRenderer.SetPropertyBlock(null);
+                    Color32[] neutral = CapturePng(baselineCamera, "rival-distant-neutral-control.png");
+                    Check(ChangedPixels(farBody, neutral) > 100,
+                        "Fabric tint changes actual pixels without replacing the shared material");
+                    distantRenderer.SetPropertyBlock(palette);
+                }
                 // The stock-material control isolates geometry/frustum from
                 // custom-pass routing. It never substitutes for the production
                 // shader's own required pixels below.
@@ -981,7 +1002,8 @@ namespace Aaris.MapReview.Editor
             Material readableTemplate = Resources.Load<Material>("AarisRivalReadabilityMaterial");
             Check(contactTemplate != null && contactTemplate.shader == contact && contactTemplate.enableInstancing,
                 "Included contact material retains its shader's GPU instancing build variants");
-            Check(readableTemplate != null && readableTemplate.shader == readable && readableTemplate.enableInstancing,
+            Check(readableTemplate != null && readableTemplate.shader == readable && readableTemplate.enableInstancing &&
+                readableTemplate.HasProperty("_OutfitTint"),
                 "Included distant material retains its shader's GPU instancing build variants");
             Report.AppendLine("INFO InstancingSupported=" + SystemInfo.supportsInstancing +
                 "; full rendering and Android variants require the separate native render gate");

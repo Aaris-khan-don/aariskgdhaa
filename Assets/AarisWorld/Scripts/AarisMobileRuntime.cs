@@ -209,6 +209,8 @@ namespace Aaris.MapReview
         private AarisMobileWorldBudget.Pressure worldPressure;
         private bool monitorFromFlight;
         private int priorWorldTarget;
+        private AarisMobileWorldBudget.FramePacing framePacing;
+        private bool manageGroundCadence;
         private float originalRenderScale = 1f;
         private float lastAppliedRenderScale = 1f;
         private int originalMsaaSamples, appliedMsaaSamples;
@@ -707,9 +709,37 @@ namespace Aaris.MapReview
             lastAppliedRenderScale = androidPipeline.renderScale;
             priorWorldTarget = Application.targetFrameRate;
             if (priorWorldTarget > 30) Application.targetFrameRate = 30;
+            manageGroundCadence = adreno610Terrain && priorWorldTarget == 60 &&
+                EffectiveAndroidTargetFps(priorWorldTarget) >= 40f;
             ConfigureLowMemoryVegetation();
             worldBudget = new AarisMobileWorldBudget(androidPipeline, mobileFoliageTiles,
                 adreno610: adreno610Terrain);
+        }
+
+        private void UpdateGroundCadence(float dt)
+        {
+            if (!manageGroundCadence || Time.timeScale <= 0f) return;
+            int current = framePacing.Fast ? priorWorldTarget : 30;
+            if (Application.targetFrameRate != current)
+            {
+                // The user or another owner took over the FPS setting.
+                manageGroundCadence = false;
+                return;
+            }
+            bool hot = AarisAndroidThermalGovernor.ModerateThermalPressure ||
+                AarisAndroidThermalGovernor.SuspendSpeculativePrefetch ||
+                lowMemoryPending || criticalAssetCleanupPending;
+            bool ready = startupDrop != null && startupDrop.HasLanded &&
+                Time.unscaledTime >= flightResolutionUntil && !worldPressure.Heavy &&
+                !worldPressure.PaceRecovery && AarisAndroidThermalGovernor.ThermalStatus >= 0;
+            framePacing.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds(),
+                ready, hot);
+            int target = framePacing.Fast ? priorWorldTarget : 30;
+            if (target != current)
+            {
+                Application.targetFrameRate = target;
+                if (!framePacing.Fast) manageGroundCadence = false;
+            }
         }
 
         private bool TryClaimWorldBudgetWork(bool due)
@@ -809,14 +839,17 @@ namespace Aaris.MapReview
             // Don't resize a CPU-limited ground view. When the driver has
             // no GPU timer, the CPU-only recorder can still veto a resize.
             bool limitedView = flightResolution;
-            if (!limitedView && budget.HasThermalTarget && worldPressure.HeatLimited)
+            if (!limitedView && budget.HasThermalTarget)
             {
                 bool cpuBusy = timingSamples >= 4 && cpuLimitedSamples >= 3 &&
                     cpuLimitedSamples >= gpuLimitedSamples * 2;
                 if (cpuOnlyTiming && latestCpuOnlyFrameMs > 0f)
                     cpuBusy = latestCpuOnlyFrameMs >=
                         .90f * 1000f * AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds();
-                limitedView = !cpuBusy;
+                bool gpuBusy = !cpuOnlyTiming && timingSamples >= 4 && gpuLimitedSamples >= 3 &&
+                    gpuLimitedSamples >= cpuLimitedSamples * 2 &&
+                    gpuFrameTimeTotalMs >= timingSamples * (1000d / 30d);
+                limitedView = worldPressure.LimitGroundTarget(cpuBusy, gpuBusy);
             }
             bool settling = budget.SettlingTarget(dt, worldPressure.RecoveryBlocked);
             bool allowRecovery = !budget.NeedsRecovery(pressure, worldPressure.Severe, limitedView,
@@ -1444,6 +1477,7 @@ namespace Aaris.MapReview
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
             ObserveWorldFrame(dt);
+            UpdateGroundCadence(dt);
             TryRecoverAndroidResolution();
             frameInterval.Add(dt);
             // Record real multi-second frames for field triage without doing disk
