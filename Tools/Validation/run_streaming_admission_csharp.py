@@ -94,6 +94,10 @@ def fixture_source():
     for marker, content in {
         '/* WORLD_PRESSURE */': braced((SRC / 'AarisMobileWorldBudget.cs').read_text(),
                                       'internal struct Pressure'),
+        '/* VEHICLE_STAGE */': braced(vehicles, 'private struct StagedBody'),
+        '/* VEHICLE_PUBLISH */': braced(vehicles, 'private void PublishConvertedBody('),
+        '/* VEHICLE_COMPLETE */': braced(vehicles, 'private void CompleteBodyMaterialPrewarm('),
+        '/* VEHICLE_POLL */': braced(vehicles, 'private bool ShouldPollVehicles('),
         '/* RESIDENT_CLOCK */': braced(poll, 'if (paceVehicleTransitions)'),
         '/* RESIDENT_CHECK */': braced(vehicles, 'private bool CanUseResidentModel('),
         '/* PREPARE_QUERY */': query_body,

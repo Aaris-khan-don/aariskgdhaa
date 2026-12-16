@@ -377,7 +377,7 @@ internal static class StreamingAdmissionTests
         internal sealed class Record
         {
             internal GameObject visible;
-            internal float residentModelDueAt = -1f;
+            internal float residentModelDueAt = -1f, nextProbe;
             internal readonly Model type = new Model();
         }
         internal sealed class Model
@@ -389,6 +389,25 @@ internal static class StreamingAdmissionTests
         internal readonly GameObject[] safeWheelPrefabs = { new GameObject() };
         internal readonly GameObject[] prefabs = new GameObject[1], wheelPrefabs = new GameObject[1];
         internal readonly object[] authoredBodyMaterialPrewarms = new object[1];
+        internal struct StagedBody { /* VEHICLE_STAGE */ }
+        internal readonly StagedBody[] stagedBodies = new StagedBody[1];
+        internal readonly ResourceRequest[] authoredBodyRequests = new ResourceRequest[1];
+        internal readonly bool[] authoredBodyResolved = new bool[1];
+        internal readonly Model[] vehicleTypes = new Model[1];
+        private void PublishConvertedBody(int i, GameObject authoredBody, bool embedded)
+        {
+            /* VEHICLE_PUBLISH */
+        }
+        internal void CompleteBodyMaterialPrewarm(int typeIndex, ResourceRequest owner)
+        {
+            /* VEHICLE_COMPLETE */
+        }
+        internal Record waitingForPlacement;
+        internal float nextPoll;
+        internal bool ShouldPollVehicles(float now)
+        {
+            /* VEHICLE_POLL */
+        }
         internal VehicleWait()
         {
             prefabs[0] = safeBodyPrefabs[0];
@@ -435,6 +454,53 @@ internal static class StreamingAdmissionTests
         a.type.preserveAuthoredUrpMaterials = true;
         Check(!world.Ready(a, 47, 6), "Authored materials accepted");
         Configure();
+        Frame(1);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        world.nextPoll = a.nextProbe = 1.15f;
+        Check(!world.ShouldPollVehicles(1f), "Distant cars polled per frame");
+        world.waitingForPlacement = a;
+        AarisMobileStreamingFrameGate.ProtectInteraction(
+            AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
+        Check(!world.ShouldPollVehicles(1.03f) && a.nextProbe == 1.15f,
+            "Input frame woke a vehicle retry");
+        Frame(2);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
+        Check(!world.ShouldPollVehicles(1.06f), "Physics frame woke a vehicle retry");
+        Frame(3);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(world.ShouldPollVehicles(1.1f) && a.nextProbe == 1.1f && world.waitingForPlacement == null,
+            "Missed the free frame before a vehicle poll");
+        AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
+        Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+            AarisMobileStreamingFrameGate.Work.RoadVehicle, true), "Probe bypassed final admission");
+        world.waitingForPlacement = b;
+        Check(world.ShouldPollVehicles(1.15f) && world.waitingForPlacement == null,
+            "Expired wait blocked a regular poll");
+        Configure();
+        foreach (bool embedded in new[] { true, false })
+        {
+            var stage = new VehicleWait();
+            var delayed = new VehicleWait.Record();
+            var owner = new ResourceRequest();
+            var upgrade = new GameObject();
+            stage.vehicleTypes[0] = delayed.type;
+            stage.authoredBodyRequests[0] = owner;
+            stage.authoredBodyMaterialPrewarms[0] = new object();
+            stage.stagedBodies[0] = new VehicleWait.StagedBody { source = upgrade, embedded = embedded };
+            Check(!stage.Ready(delayed, 1, 50), "Staged paint skipped the full-model wait");
+            stage.CompleteBodyMaterialPrewarm(0, new ResourceRequest());
+            Check(!stage.authoredBodyResolved[0] && stage.authoredBodyRequests[0] == owner &&
+                stage.Ready(delayed, 3, 50), "Late paint or stale completion stranded a resident car");
+            stage.CompleteBodyMaterialPrewarm(0, owner);
+            Check(stage.prefabs[0] == upgrade && stage.authoredBodyResolved[0] &&
+                stage.wheelPrefabs[0] == (embedded ? upgrade : stage.safeWheelPrefabs[0]) &&
+                delayed.type.useEmbeddedAuthoredWheels == embedded &&
+                delayed.type.convertAuthoredBodyMaterials != embedded &&
+                stage.stagedBodies[0].source == null && stage.authoredBodyRequests[0] == null &&
+                stage.authoredBodyMaterialPrewarms[0] == null && !stage.Ready(delayed, 4, 5),
+                "Paint completion did not publish the matching body and wheels together");
+        }
         var flight = AarisMobileStreamingFrameGate.Work.FlightVisual;
         for (int f = 1; f <= 20; f++)
         {
@@ -449,6 +515,40 @@ internal static class StreamingAdmissionTests
             return;
         }
         Check(false, "No pre-deployment progress under pressure");
+    }
+
+    // A denied car retries every 150 ms. At 30 Hz that can align
+    // with every fifth input frame. Check the real intermediate poll
+    // path and the final claim separately.
+    private static void VehicleFrameRecovery()
+    {
+        foreach (int ram in new[] { 4096, 6144 })
+        {
+            Configure(ram);
+            var world = new VehicleWait();
+            var record = new VehicleWait.Record();
+            var car = AarisMobileStreamingFrameGate.Work.RoadVehicle;
+            for (int frame = 1; frame <= 30; frame++)
+            {
+                Frame(frame, 1f / 30f);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                AarisMobileStreamingFrameGate.ObserveFrameTiming(34d, 32d);
+                float now = frame / 30f;
+                bool reserved = frame > 1 && (frame - 1) % 5 == 0;
+                if (reserved) AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
+                if (!world.ShouldPollVehicles(now)) continue;
+                if (AarisMobileStreamingFrameGate.TryClaimMeasuredWork(car, true))
+                {
+                    Check(!reserved && frame == 9 && record.nextProbe <= now,
+                        "Missed the earliest available vehicle slot");
+                    break;
+                }
+                world.waitingForPlacement = record;
+                world.nextPoll = record.nextProbe = now + .15f;
+            }
+            Check(world.waitingForPlacement == null, "Recurring input blocked every vehicle retry");
+        }
     }
 
     // Polling every 300 ms at 30 Hz can line up with the same protected
@@ -1985,6 +2085,7 @@ internal static class StreamingAdmissionTests
         StickTiming();
         GroundStreamProgress();
         IntermittentWaiterProgress();
+        VehicleFrameRecovery();
         VehicleProgress();
         RosterProgress();
         IntermittentPacing();

@@ -249,8 +249,13 @@ namespace Aaris.MapReview
         private ResourceRequest[] authoredBodyRequests;
         private Coroutine[] authoredBodyMaterialPrewarms;
 #if UNITY_ANDROID && !UNITY_EDITOR
-        // Keep the completed body request while its authored wheel is loading.
-        // This prevents duplicate body prewarms without increasing parked cars.
+        private struct StagedBody
+        {
+            public GameObject source;
+            public bool embedded;
+        }
+        private StagedBody[] stagedBodies;
+        // The completed body request prevents a second import while its wheels load.
         private ResourceRequest[] authoredWheelRequests;
         private GameObject[] authoredBodiesAwaitingWheels;
 #endif
@@ -300,6 +305,7 @@ namespace Aaris.MapReview
         // Bound structural changes per 300 ms poll; retain all 44 authored plans.
 #if UNITY_ANDROID && !UNITY_EDITOR
         private bool paceVehicleTransitions;
+        private AarisVehicleRecord waitingForPlacement;
         private float retryBodyPreparationAt;
 #endif
         private int spawnBudgetPerPoll = 2;
@@ -691,6 +697,7 @@ namespace Aaris.MapReview
             authoredBodyRequests = new ResourceRequest[vehicleTypes.Length];
             authoredBodyMaterialPrewarms = new Coroutine[vehicleTypes.Length];
 #if UNITY_ANDROID && !UNITY_EDITOR
+            stagedBodies = new StagedBody[vehicleTypes.Length];
             authoredWheelRequests = new ResourceRequest[vehicleTypes.Length];
             authoredBodiesAwaitingWheels = new GameObject[vehicleTypes.Length];
 #endif
@@ -1708,11 +1715,7 @@ namespace Aaris.MapReview
                 return;
             if (HasEmbeddedWheelSet(authoredBody))
             {
-                prefabs[i] = authoredBody;
-                wheelPrefabs[i] = authoredBody;
-                item.useEmbeddedAuthoredWheels = true;
-                item.preserveAuthoredUrpMaterials = false;
-                item.convertAuthoredBodyMaterials = false;
+                PublishConvertedBody(i, authoredBody, true);
                 return;
             }
             if (!string.IsNullOrEmpty(item.authoredWheelResource))
@@ -1737,10 +1740,36 @@ namespace Aaris.MapReview
                 }
                 return;
             }
+            PublishConvertedBody(i, authoredBody, false);
+        }
+
+        // The mesh and wheel layout were validated on an admitted import
+        // frame. Publishing them together requires no more hierarchy reads.
+        private void PublishConvertedBody(int i, GameObject authoredBody, bool embedded)
+        {
+            var item = vehicleTypes[i];
+            if (embedded)
+            {
+                prefabs[i] = authoredBody;
+                wheelPrefabs[i] = authoredBody;
+                item.useEmbeddedAuthoredWheels = true;
+                item.preserveAuthoredUrpMaterials = false;
+                item.convertAuthoredBodyMaterials = false;
+                return;
+            }
             prefabs[i] = authoredBody;
             item.convertAuthoredBodyMaterials = true;
             item.useEmbeddedAuthoredWheels = false;
             item.preserveAuthoredUrpMaterials = false;
+        }
+
+        private bool IsPrewarmSource(int i, GameObject source)
+        {
+            if (source == null) return false;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (stagedBodies[i].source == source) return true;
+#endif
+            return prefabs[i] == source;
         }
 
         // Convert the immutable prefab's shared paint before the first roadside build.
@@ -1760,7 +1789,7 @@ namespace Aaris.MapReview
                     if (Time.realtimeSinceStartupAsDouble >= deadline) yield break;
                     yield return null;
                 }
-                if (source == null || prefabs[typeIndex] != source ||
+                if (!IsPrewarmSource(typeIndex, source) ||
                     Time.unscaledTime < parkedCacheAllowedAt ||
                     Time.realtimeSinceStartupAsDouble >= deadline) yield break;
                 var renderers = source.GetComponentsInChildren<Renderer>(true);
@@ -1781,7 +1810,7 @@ namespace Aaris.MapReview
                             if (Time.realtimeSinceStartupAsDouble >= deadline) yield break;
                             yield return null;
                         }
-                        if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt ||
+                        if (!IsPrewarmSource(typeIndex, source) || Time.unscaledTime < parkedCacheAllowedAt ||
                             Time.realtimeSinceStartupAsDouble >= deadline)
                             yield break;
                         remainingSlotReads = MaxSlotReadsPerSlice;
@@ -1798,7 +1827,7 @@ namespace Aaris.MapReview
                             if (Time.realtimeSinceStartupAsDouble >= deadline) yield break;
                             yield return null;
                         }
-                        if (prefabs[typeIndex] != source || Time.unscaledTime < parkedCacheAllowedAt ||
+                        if (!IsPrewarmSource(typeIndex, source) || Time.unscaledTime < parkedCacheAllowedAt ||
                             Time.realtimeSinceStartupAsDouble >= deadline)
                             yield break;
                         AuthoredUrpMaterial(material);
@@ -1817,6 +1846,12 @@ namespace Aaris.MapReview
             // A newer load owns its own completion. Normal completion and an
             // explicit pressure/disable cancellation release only this request.
             if (owner == null || authoredBodyRequests[typeIndex] != owner) return;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            var staged = stagedBodies[typeIndex];
+            stagedBodies[typeIndex] = default;
+            if (staged.source != null)
+                PublishConvertedBody(typeIndex, staged.source, staged.embedded);
+#endif
             authoredBodyMaterialPrewarms[typeIndex] = null;
             authoredBodyRequests[typeIndex] = null;
             authoredBodyResolved[typeIndex] = true;
@@ -1892,6 +1927,21 @@ namespace Aaris.MapReview
                         !HasEmbeddedWheelSet(body))
                     {
                         authoredBodiesAwaitingWheels[i] = body;
+                        continue;
+                    }
+                    // Keep the verified pair usable while the upgraded
+                    // body's paint is prepared. Otherwise a late import can
+                    // restart the entire wait just before a car is due.
+                    if (paceVehicleTransitions && Application.isPlaying &&
+                        Time.unscaledTime >= parkedCacheAllowedAt &&
+                        string.IsNullOrEmpty(vehicleTypes[i].authoredWheelResource))
+                    {
+                        stagedBodies[i] = new StagedBody
+                        {
+                            source = body,
+                            embedded = HasEmbeddedWheelSet(body)
+                        };
+                        authoredBodyMaterialPrewarms[i] = StartCoroutine(PrewarmBodyMaterials(i, body));
                         continue;
                     }
 #endif
@@ -2574,7 +2624,7 @@ namespace Aaris.MapReview
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             return record.residentModelDueAt >= 0f && Time.unscaledTime >= record.residentModelDueAt &&
-                authoredBodyMaterialPrewarms[i] == null &&
+                (authoredBodyMaterialPrewarms[i] == null || stagedBodies[i].source != null) &&
                 safeBodyPrefabs[i] != null && safeWheelPrefabs[i] != null &&
                 prefabs[i] == safeBodyPrefabs[i] && wheelPrefabs[i] == safeWheelPrefabs[i] &&
                 !record.type.useEmbeddedAuthoredWheels && !record.type.convertAuthoredBodyMaterials &&
@@ -2933,6 +2983,25 @@ namespace Aaris.MapReview
             AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
         }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        // A distant observer still polls at 300 ms. A nearby, ready car
+        // denied the native slot can catch an intervening free frame.
+        // Recheck distance, ownership, clone status and final admission
+        // below. A blocked probe does no plan scan or physics work.
+        private bool ShouldPollVehicles(float now)
+        {
+            if (now < nextPoll)
+            {
+                if (waitingForPlacement == null || !AarisMobileStreamingFrameGate.PaceOptionalWork ||
+                    !AarisMobileStreamingFrameGate.CanProbePlacement(
+                        AarisMobileStreamingFrameGate.Work.RoadVehicle)) return false;
+                waitingForPlacement.nextProbe = now;
+            }
+            waitingForPlacement = null;
+            return true;
+        }
+#endif
+
         private void Update()
         {
             // The mobile prewarmer can span multiple rendered frames. Never
@@ -2985,7 +3054,11 @@ namespace Aaris.MapReview
                 return;
             }
             PumpPreparedBodyClone(now);
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!ShouldPollVehicles(now)) return;
+#else
             if (now < nextPoll) return;
+#endif
             nextPoll = now + .3f;
             // One native Transform read per poll, not one per vehicle record.
             Vector3 playerPosition = player.position;
@@ -3237,7 +3310,11 @@ namespace Aaris.MapReview
                     record.nextProbe = now + .15f;
                     // The ordinary 300 ms poll used to swallow this retry.
                     // Avoid repeatedly missing the same free frame under load.
-                    if (paceVehicleTransitions) nextPoll = record.nextProbe;
+                    if (paceVehicleTransitions)
+                    {
+                        nextPoll = record.nextProbe;
+                        waitingForPlacement = record;
+                    }
                     break;
                 }
                 // Include placement, model binding and any parked replacement.
