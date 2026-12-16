@@ -328,9 +328,10 @@ namespace Aaris.MapReview
             reticleContainer = reticleRoot;
             // Keep hip geometry independent of zoom. A contrasting rim and
             // edged strokes remain visible against both sand and foliage.
-            readySight = Block(reticleRoot, "Equipped sight", Vector2.one * .5f,
-                Vector2.one * 42f, Vector2.zero, Color.white);
-            readySight.sprite = opticalRing.sprite;
+            readySight = Rect(reticleRoot, "Equipped sight", Vector2.one * .5f,
+                Vector2.one * 42f, Vector2.zero).gameObject.AddComponent<AarisReadySight>();
+            readySight.color = new Color(.83f, .98f, 1f, .98f);
+            readySight.raycastTarget = false;
             readySight.gameObject.SetActive(false);
             // A high-contrast centre also stays legible on iron sights,
             // pale terrain and during spread recovery.
@@ -704,6 +705,7 @@ namespace Aaris.MapReview
                 }
                 lastLock = lockOn; lastScope = labelText;
                 Color color = lockOn ? new Color(1f, .12f, .10f, 1f) : Color.white;
+                readySight.color = lockOn ? color : new Color(.83f, .98f, 1f, .98f);
                 for (int i = 0; i < crosshair.Length; i++)
                     crosshair[i].color = color;
             }

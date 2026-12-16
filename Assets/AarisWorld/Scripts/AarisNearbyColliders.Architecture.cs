@@ -168,14 +168,44 @@ namespace Aaris.MapReview
             return false;
         }
 
+        // A synchronous movement query can take up to 26 small steps.
+        // Borrow the grid's scratch list for just that query. A nested grid
+        // probe or an excursion outside its bounds falls back to a fresh list.
+        internal readonly struct MovementCorridor
+        {
+            internal readonly Bounds bounds;
+            internal readonly int count, stamp;
+            internal MovementCorridor(Bounds bounds, int count, int stamp)
+            {
+                this.bounds = bounds;
+                this.count = count;
+                this.stamp = stamp;
+            }
+        }
+
+        internal MovementCorridor CollectMovementCorridor(Vector3 feet, Vector3 travel, int steps)
+        {
+            // Include the probe at every reachable height (.28 m up/.42 m
+            // down per step) and pad for accumulated world-space rounding.
+            var bounds = new Bounds(feet + travel * .5f + Vector3.up * .75f,
+                new Vector3(.94f + Mathf.Abs(travel.x), 2.84f + .84f * steps,
+                    .94f + Mathf.Abs(travel.z)));
+            int count = CollectArchitecturalMovementCandidates(bounds);
+            return new MovementCorridor(bounds, count, probeQuery);
+        }
+
+        internal bool TryResolveArchitecturalStep(Vector3 from, Vector3 desired,
+            float terrainHeight, out Vector3 result) =>
+            ResolveCorridorStep(from, desired, terrainHeight, default, out result);
+
         // One <=.24m horizontal substep. Support uses actual slab/ramp tops;
         // clearance uses exact authored capsule/box distances. Midpoint and
         // endpoint tests retain a <=.12m spacing, well below capsule diameter.
         // Non-architectural cover retains the conservative continuous AABB
         // sweep used by existing far combat, including thin generic walls.
         // Only the indexed port pier can refine its bounds with native geometry.
-        internal bool TryResolveArchitecturalStep(Vector3 from, Vector3 desired,
-            float terrainHeight, out Vector3 result)
+        internal bool ResolveCorridorStep(Vector3 from, Vector3 desired,
+            float terrainHeight, in MovementCorridor corridor, out Vector3 result)
         {
             result = from;
             if (!indexReady || !Finite(from) || !Finite(desired) ||
@@ -185,7 +215,9 @@ namespace Aaris.MapReview
             if (delta.sqrMagnitude > .241f * .241f) return false;
             Bounds probe = new Bounds(from + delta * .5f + Vector3.up * .75f,
                 new Vector3(.9f + Mathf.Abs(delta.x), 2.8f, .9f + Mathf.Abs(delta.z)));
-            int count = CollectArchitecturalMovementCandidates(probe);
+            bool reuse = corridor.stamp != 0 && corridor.stamp == probeQuery &&
+                corridor.count >= 0 && corridor.bounds.Contains(probe.min) && corridor.bounds.Contains(probe.max);
+            int count = reuse ? corridor.count : CollectArchitecturalMovementCandidates(probe);
             if (count < 0) return false;
             const float footOffset = .08f, maximumRise = .28f, maximumDrop = .42f;
             float support = float.NegativeInfinity;
@@ -195,7 +227,9 @@ namespace Aaris.MapReview
             Vector3 next = new Vector3(desired.x, from.y, desired.z);
             for (int p = 0; p < count; p++)
             {
-                AarisArchitecturalCover cover = architecturalCover[architecturalMovementCandidates[p]];
+                int index = architecturalMovementCandidates[p];
+                if (reuse && !worldBounds[index].Intersects(probe)) continue;
+                AarisArchitecturalCover cover = architecturalCover[index];
                 if (cover != null && cover.TrySupportHeightPrepared(next,
                     maximumRise - footOffset, maximumDrop + footOffset, out float height))
                     support = Mathf.Max(support, height);
@@ -212,6 +246,7 @@ namespace Aaris.MapReview
             for (int p = 0; p < count; p++)
             {
                 int index = architecturalMovementCandidates[p];
+                if (reuse && !worldBounds[index].Intersects(probe)) continue;
                 AarisArchitecturalCover cover = architecturalCover[index];
                 if (cover != null && cover.HasPreparedShapes)
                 {

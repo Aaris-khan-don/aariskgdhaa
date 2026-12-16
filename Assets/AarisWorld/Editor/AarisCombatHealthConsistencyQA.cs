@@ -250,6 +250,7 @@ namespace Aaris.MapReview.Editor
                 pickups[1].CommitConsumed();
                 Call(batch, "LateUpdate");
                 Check(!display.enabled, "Consuming the last pickup hides the batch immediately");
+                CheckCrateBeacons(scene.transform);
                 camera.targetTexture = null;
             }
             finally
@@ -259,6 +260,45 @@ namespace Aaris.MapReview.Editor
                 Object.DestroyImmediate(target);
                 Object.DestroyImmediate(pixels);
             }
+        }
+
+        private static void CheckCrateBeacons(Transform root)
+        {
+            var world = Child(root, "Stationary death crate parent");
+            world.transform.position = new Vector3(128f, 52f, 244f);
+            var observer = Child(root, "Crate observer").transform;
+            observer.position = world.transform.position;
+            var crates = world.AddComponent<AarisDeathCrateWorld>();
+            Set(crates, "player", observer);
+            // Load the two test resources before advancing the normal pool
+            // setup synchronously. Never wait for an async import in a loop.
+            Type geometry = typeof(AarisDeathCrateWorld).Assembly.GetType("Aaris.MapReview.AarisSupplyGeometry", true);
+            foreach (string name in new[] { "Finish", "Crate" })
+                Check(geometry.GetProperty(name, BindingFlags.Static | BindingFlags.NonPublic)
+                    .GetValue(null) != null, "Supply resource loaded " + name);
+            var prepare = (System.Collections.IEnumerator)Call(crates, "PrewarmVisuals");
+            for (int i = 0; i < 16; ++i) Check(prepare.MoveNext(), "Prepared crate shell " + i);
+            for (int i = 0; i < 16; ++i)
+                Call(crates, "Spawn", world.transform.position + new Vector3(i, 0f, 40f),
+                    null, 0, 0, i == 0 ? 0 : 1, 7u);
+            Call(crates, "LateUpdate");
+            var display = world.GetComponent<MeshRenderer>();
+            Mesh strips = world.GetComponent<MeshFilter>().sharedMesh;
+            Check(display.enabled && world.GetComponentsInChildren<MeshRenderer>().Length == 17 &&
+                strips.vertexCount == 64 && strips.subMeshCount == 1 && strips.GetIndexCount(0) == 96 &&
+                strips.bounds.min.x < -.19f && strips.bounds.max.x > 15.19f,
+                "Sixteen real crate shells share a single bounded marker mesh with two triangles per beam");
+            Check(strips.vertices[2].y < 2.4f && strips.vertices[6].y > 4.4f,
+                "The spent marker stays short beside a full crate");
+            observer.position += Vector3.forward * 40f;
+            Call(crates, "Update");
+            Call(crates, "LateUpdate");
+            Check(strips.vertices[6].y < .7f, "Approaching the crate keeps the beam below the sight");
+            observer.position += Vector3.forward * 160f;
+            Set(crates, "nextPoll", 0f);
+            Call(crates, "Update");
+            Call(crates, "LateUpdate");
+            Check(!display.enabled && Read<int>(crates, "liveVisuals") == 0, "Recycling all crates hides the batch");
         }
 
         private static void CheckGearBatch(Transform root)
@@ -428,6 +468,24 @@ namespace Aaris.MapReview.Editor
                     Read<float>(bot, "peekingUntil") > resumed &&
                     Mathf.Abs((Read<Vector3>(bot, "coverDestination") - feet).x) > 2f,
                     "A completed medkit consumes one charge then the rival resumes its supported peek");
+
+                post.enabled = false;
+                wall.transform.position = origin + Vector3.forward * 2.55f;
+                player.transform.position = origin + Vector3.forward * 7.2f;
+                Physics.SyncTransforms();
+                Set(bot, "lastKnownPosition", player.transform.position);
+                Set(bot, "retryCloser", false);
+                Set(bot, "coverDestination", feet);
+                Set(bot, "peekAfter", resumed + 2f);
+                Set(bot, "peekingUntil", 0f);
+                Call(bot, "RespondToHit", resumed + 2.01f, feet);
+                Vector3 planned = Read<Vector3>(bot, "coverDestination");
+                Check(Mathf.Abs((planned - feet).x) > 3.3f && Read<float>(bot, "peekingUntil") > resumed + 3f,
+                    "A 7.2 m threat needs a wider supported step to clear the far corner");
+                Vector3 stopped = Vector3.MoveTowards(planned, feet, .12f) + Vector3.up * 1.3f;
+                Check(!Physics.Linecast(stopped, player.transform.position + Vector3.up * 1.07f,
+                    out RaycastHit sight, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
+                    sight.transform == player.transform, "Peek stop tolerance preserves actual sight around the wall");
             }
             finally
             {

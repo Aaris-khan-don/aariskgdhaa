@@ -123,23 +123,33 @@ Shader "Aaris/Mobile Grounded Surface"
                 half annotated = step(0.01, input.surface.z);
                 float u = saturate(input.surface.x);
                 float v = saturate(input.surface.y);
-                float edgeMetres = min(min(u, 1.0 - u) * input.surface.z,
-                    min(v, 1.0 - v) * input.surface.w);
+                float2 edges = min(float2(u, v), 1.0 - float2(u, v)) * input.surface.zw;
+                float edgeMetres = min(edges.x, edges.y);
+                float2 footprint = fwidth(input.surface.xy) * input.surface.zw;
                 // Grain breaks the verge boundary up without a decal or alpha overdraw.
                 half grainBreakup = saturate(dot(grain, half3(0.2126h,0.7152h,0.0722h)) * 1.7h);
                 float edgeWidth = max(0.05, _DustWidth * (0.78 + 0.44 * grainBreakup));
-                half dust = (1.0h - smoothstep(edgeWidth * 0.12, edgeWidth, edgeMetres)) * annotated;
+                // At grazing angles a narrow dusty shoulder can disappear
+                // between two pixels. Filter along its own axis, so a long
+                // view down the road cannot blur both sides across a lane.
+                float pixel = edges.x < edges.y ? footprint.x : footprint.y;
+                float feather = max(.44 * edgeWidth, .5 * pixel);
+                half dust = (1.0h - smoothstep(.56 * edgeWidth - feather,
+                    .56 * edgeWidth + feather, edgeMetres)) * annotated;
                 float trackMetres = min(min(abs(u - 0.18), abs(u - 0.32)),
                     min(abs(u - 0.68), abs(u - 0.82))) * input.surface.z;
                 // Differentiate the continuous cross-road coordinate. The
                 // folded nearest-track distance can have zero derivative when
                 // adjacent pixels straddle a mark, causing distant flicker.
-                float trackAa = max(0.035, fwidth(input.surface.x) * input.surface.z);
+                float trackAa = max(0.035, footprint.x);
                 half tracks = (1.0h - smoothstep(0.07, 0.17 + trackAa, trackMetres)) *
                     min(1.0, 0.17 / trackAa);
                 half worn = tracks * _WheelWear * annotated * (0.65h + 0.35h * grainBreakup);
                 albedo *= 1.0h - worn;
-                albedo = lerp(albedo, input.ground.rgb, dust * _EdgeBlend);
+                // Carry fine aggregate into the soil blend up close. The
+                // texture mip and screen footprint remove it in the distance.
+                half relief = (grainBreakup - .5h) * .18h * saturate(1.0h - (half)pixel);
+                albedo = lerp(albedo, input.ground.rgb * (1.0h + relief), dust * _EdgeBlend);
                 half3 normal = NormalizeNormalPerPixel(input.normalWS);
                 InputData lighting = (InputData)0;
                 lighting.positionWS = input.positionWS;

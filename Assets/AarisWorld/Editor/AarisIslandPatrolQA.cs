@@ -35,6 +35,7 @@ namespace Aaris.MapReview.Editor
         };
 
         private delegate void ProbeCover(int index, Ray ray, bool includeActive, ref float closest);
+        private delegate bool BoxQuery(Ray ray, float distance, bool filter, out float hit);
         private delegate bool CastCover(Ray ray, float range, bool includeActive, out float closest, bool pending);
         private delegate bool GroundQuery(float x, float z, out float height);
         private delegate bool MoveQuery(Vector3 from, Vector3 displacement, out Vector3 result);
@@ -100,6 +101,7 @@ namespace Aaris.MapReview.Editor
         {
             public string status = "FAIL", reason, unity, sourceRevision, runtimeSourceSha256, fixtureSha256, scene, sceneSha256, createdUtc, scope;
             public int coverQueries, coverHits, nearestChecks, nearestHits;
+            public int boxComparisons, boxHits;
             public int terrainTiles, indexedObstacles, nativeBuildings, selectedBuildings, skippedPatrolEndpoints;
             public int patrolCases, patrolArrived, patrolUnresolved, authoredCases, authoredArrived, authoredBlocked;
             public int collisionSamples, speedViolations, nativeQuerySamples, nativeQueryOverflow, vaultTurns;
@@ -240,6 +242,7 @@ namespace Aaris.MapReview.Editor
                 hasArchitecture = Bind<Func<Vector3, Vector3, bool>>(grid, "HasArchitecturalGeometryAlong");
                 Set(director, "nearbyColliders", grid);
                 Require(report.indexedObstacles >= buildings.Count, "NATIVE_COLLIDER_INDEX_INCOMPLETE");
+                CheckShapeFiltering();
                 Physics.SyncTransforms();
                 int selected = Math.Min(buildings.Count, BoundedEnvironmentInt("AARIS_ISLAND_QA_HOUSES", 24, 1, 83));
                 var sample = new List<MeshCollider>(selected);
@@ -297,6 +300,37 @@ namespace Aaris.MapReview.Editor
                 foreach (MeshCollider building in buildings) RunAuthored(building, mode);
                 foreach (PatrolCase route in patrolCases)
                     for (int profile = 0; profile < Intervals.Length; profile++) RunPatrol(route, mode, profile);
+            }
+
+            // Compare the broad phase to every original oriented box. Include
+            // interior starts, nearly parallel directions and grazing rays.
+            private void CheckShapeFiltering()
+            {
+                var random = new System.Random(241);
+                foreach (MeshCollider building in buildings)
+                {
+                    var query = Bind<BoxQuery>(building.GetComponent<AarisArchitecturalCover>(), "RaycastBoxes");
+                    Bounds limits = building.bounds;
+                    for (int k = 0; k < 512; k++)
+                    {
+                        Vector3 RandomPoint() => new Vector3((float)random.NextDouble() * 2f - 1f,
+                            (float)random.NextDouble() * 2f - 1f, (float)random.NextDouble() * 2f - 1f);
+                        Vector3 offset = RandomPoint(), direction = RandomPoint().normalized;
+                        if (k % 4 == 0) direction = Vector3.forward;
+                        if (k % 4 == 1) direction = new Vector3(1f, 1e-8f, 0f);
+                        if (k % 8 == 0) offset.x = (k & 8) == 0 ? 1f : -1f;
+                        float distance = k % 3 == 0 ? 480f : 60f;
+                        Vector3 start = limits.center + Vector3.Scale(offset, limits.extents);
+                        if ((k & 2) == 0) start -= direction * (distance * .5f);
+                        Ray ray = new Ray(start, direction);
+                        bool expected = query(ray, distance, false, out float exact);
+                        bool actual = query(ray, distance, true, out float filtered);
+                        Require(expected == actual && exact == filtered, "SHAPE_FILTER_MISMATCH");
+                        report.boxComparisons++;
+                        if (actual) report.boxHits++;
+                    }
+                }
+                Require(report.boxHits > 0 && report.boxHits < report.boxComparisons, "EMPTY_SHAPE_TEST");
             }
 
             // Use the exact narrow phase as an independent exhaustive oracle.

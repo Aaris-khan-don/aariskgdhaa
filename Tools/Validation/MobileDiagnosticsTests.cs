@@ -1304,6 +1304,21 @@ static class MobileDiagnosticsTests
         Require(p.SpaceBackgroundWork, "Did not reactivate after pause");
         for (int i = 0; i < 250; i++) p.Observe(1f / 30f);
         Require(!p.SpaceBackgroundWork, "Recovery never released pacing");
+        foreach (int hz in new[] { 45, 60 })
+        {
+            var fast = new Pressure();
+            int protectedFrames = 0;
+            for (int i = 0; i < 180 * hz; i++)
+            {
+                bool late = i >= 60 * hz && i % hz == 0;
+                fast.Observe((late ? 2f : 1f) / hz, 1f / hz);
+                if (fast.SpaceBackgroundWork) protectedFrames++;
+                Require(!fast.Heavy && !fast.Severe, "One missed refresh cut world detail");
+            }
+            Require(protectedFrames > 108 * hz, "Warm fast display missed sparse stalls");
+            for (int i = 0; i < hz * 10; i++) fast.Observe(1f / 30f, 1f / 60f);
+            Require(!fast.SpaceBackgroundWork, "A stable slower divisor looked intermittent");
+        }
     }
 
     private static void TestGroundCadence()
@@ -1343,6 +1358,17 @@ static class MobileDiagnosticsTests
         Require(!sustained.Fast, "Promoted during input");
         sustained.Observe(1f / 30, 1f / 30, true, false);
         Require(sustained.Fast, "Cooling failed to recover a proven fast cadence");
+        var secondMatchMinute = sustained;
+        for (int cycle = 0; cycle < 3; cycle++)
+        {
+            for (int i = 0; i < 3700; i++) secondMatchMinute.Observe(1f / 60, 1f / 60, true, false);
+            for (int i = 0; i < 1800; i++) secondMatchMinute.Observe(1f / 30, 1f / 30, true, true);
+            Require(!secondMatchMinute.Fast && !secondMatchMinute.Finished, "Lost a proven cadence to heat");
+            for (int i = 0; i < 880; i++) secondMatchMinute.Observe(1f / 30, 1f / 30, true, false);
+            Require(!secondMatchMinute.Fast, "Promotion before cool window");
+            for (int i = 0; i < 40; i++) secondMatchMinute.Observe(1f / 30, 1f / 30, true, false);
+            Require(secondMatchMinute.Fast, "Recovery required a new match");
+        }
         for (int i = 0; i < 1200; i++) sustained.Observe(1f / 60, 1f / 60, true, false);
         for (int i = 0; i < 8; i++) sustained.Observe(1f / 30, 1f / 60, true, false);
         for (int i = 0; i < 5400; i++) sustained.Observe(1f / 30, 1f / 30, true, false);

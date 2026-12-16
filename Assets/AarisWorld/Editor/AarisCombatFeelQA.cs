@@ -305,6 +305,18 @@ namespace Aaris.MapReview.Editor
             Call(hud, "LateUpdate");
             Check(!inventory.Aiming && !actions.FireHeld && readySight.gameObject.activeInHierarchy &&
                 !readySight.raycastTarget, "Drawn scoped gun shows the compact optic without firing");
+            Canvas.ForceUpdateCanvases();
+            Mesh sightMesh = readySight.canvasRenderer.GetMesh();
+            Check(sightMesh != null && sightMesh.vertexCount > 12, "Equipped sight has geometry before firing");
+            bool light = false, dark = false, open = true;
+            foreach (Color32 tint in sightMesh.colors32)
+            {
+                light |= tint.a > 180 && Mathf.Max(tint.r, tint.g, tint.b) > 180;
+                dark |= tint.a > 180 && tint.r < 60 && tint.g < 60 && tint.b < 60;
+            }
+            foreach (Vector3 vertex in sightMesh.vertices)
+                open &= vertex.sqrMagnitude > 14f * 14f;
+            Check(light && dark && open, "Unfired optic has a high-contrast rim and clear centre");
             int cameras = Camera.allCamerasCount;
             int originalMask = camera.cullingMask & ~(1 << 12);
             camera.cullingMask = originalMask;

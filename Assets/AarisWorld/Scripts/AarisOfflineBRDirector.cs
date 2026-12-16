@@ -1431,6 +1431,9 @@ namespace Aaris.MapReview
             // retains the exact per-step sweeps, including padded steering.
             bool openCorridor = !architecture && !pier && steps >= 3 &&
                 VirtualCorridorEmpty(from, displacement, steps);
+            bool shareGrid = architecture && steps >= 3;
+            var corridor = shareGrid
+                ? nearbyColliders.CollectMovementCorridor(from, displacement, steps) : default;
             if (points != null) points[pointCount++] = from;
             Vector3 step = displacement / steps;
             Vector3 current = from;
@@ -1441,8 +1444,10 @@ namespace Aaris.MapReview
                     ground = current.y - 100f;
                 if (architecture)
                 {
-                    if (!nearbyColliders.TryResolveArchitecturalStep(current, desired, ground, out current))
-                        return false;
+                    bool supported = shareGrid
+                        ? nearbyColliders.ResolveCorridorStep(current, desired, ground, in corridor, out current)
+                        : nearbyColliders.TryResolveArchitecturalStep(current, desired, ground, out current);
+                    if (!supported) return false;
                 }
                 else
                 {
@@ -4633,10 +4638,14 @@ namespace Aaris.MapReview
             var cap = new Color32(142, 161, 88, 255);
 
             void Ring(float x, float y, float z, float width, float depth, Color32 tint,
-                bool first = false, bool last = false)
+                bool first = false, bool last = false, byte ambient = 255)
             {
                 const int sides = 6;
                 int start = vertices.Count;
+                // Bake soft contact into the opaque mesh's unused alpha.
+                // Shade under the vest, cap and cuffs, leaving RGB available
+                // for fabric classification and instance colours.
+                tint.a = ambient;
                 for (int i = 0; i < sides; ++i)
                 {
                     float theta = i * (2f * Mathf.PI / sides);
@@ -4656,24 +4665,24 @@ namespace Aaris.MapReview
                 }
             }
 
-            Ring(0, .85f, 0, .175f, .14f, cloth, first: true);
-            Ring(0, 1.02f, 0, .20f, .16f, leather);
+            Ring(0, .85f, 0, .175f, .14f, cloth, first: true, ambient: 192);
+            Ring(0, 1.02f, 0, .20f, .16f, leather, ambient: 228);
             Ring(0, 1.32f, 0, .235f, .18f, gear);
             Ring(0, 1.45f, -.02f, .21f, .14f, cloth);
-            Ring(0, 1.54f, -.025f, .076f, .085f, cloth, last: true);
-            Ring(0, 1.51f, -.015f, .066f, .09f, skin, first: true);
+            Ring(0, 1.54f, -.025f, .076f, .085f, cloth, last: true, ambient: 197);
+            Ring(0, 1.51f, -.015f, .066f, .09f, skin, first: true, ambient: 179);
             Ring(0, 1.61f, -.025f, .103f, .14f, skin);
-            Ring(0, 1.705f, -.03f, .115f, .15f, cap);
+            Ring(0, 1.705f, -.03f, .115f, .15f, cap, ambient: 216);
             Ring(0, RivalBodyHeight, -.035f, .077f, .105f, cap, last: true);
             for (int side = -1; side <= 1; side += 2)
             {
                 float step = -.095f * side;
-                Ring(side * .18f, 0, step + .045f, .075f, .166f, leather, first: true);
+                Ring(side * .18f, 0, step + .045f, .075f, .166f, leather, first: true, ambient: 149);
                 Ring(side * .18f, .15f, step, .073f, .098f, leather);
                 Ring(side * .15f, .45f, step * .6f + .045f, .085f, .108f, cloth);
-                Ring(side * .10f, .93f, 0, .112f, .137f, cloth, last: true);
+                Ring(side * .10f, .93f, 0, .112f, .137f, cloth, last: true, ambient: 195);
                 // Hands held in front, bent elbows clear of the waist.
-                Ring(side * .092f, 1.135f, .225f, .064f, .095f, leather, first: true);
+                Ring(side * .092f, 1.135f, .225f, .064f, .095f, leather, first: true, ambient: 210);
                 Ring(side * .248f, 1.18f, .042f, .071f, .112f, cloth);
                 Ring(side * .212f, 1.402f, -.025f, .079f, .096f, cloth);
                 Ring(side * .18f, 1.46f, -.025f, .047f, .07f, cloth, last: true);
@@ -5310,8 +5319,12 @@ namespace Aaris.MapReview
             float distance = diff.magnitude;
             Vector3 toward = distance > .01f ? diff / distance : selfForward;
             bool holdingCover = now < coverUntil;
-            bool seekingCover = holdingCover &&
-                (coverDestination - selfPosition).sqrMagnitude > 0.36f;
+            Vector3 coverHeading = coverDestination - selfPosition;
+            coverHeading.y = 0f;
+            // The usual 60 cm stop radius can leave a peek behind the
+            // corner we just checked. Ignore the ground height difference.
+            bool peeking = holdingCover && now < peekingUntil;
+            bool seekingCover = holdingCover && coverHeading.sqrMagnitude > (peeking ? .12f * .12f : .36f);
             bool exposed = UnsafeShelter(now, holdingCover, seekingCover, hasTarget && canSee);
             bool healing = UpdateSurvivalHealing(now, selfPosition,
                 searching && !holdingCover, exposed, seekingCover);
@@ -5320,8 +5333,6 @@ namespace Aaris.MapReview
             bool breakingContact = TryBreakContact(now, toward, distance,
                 canSee && target == playerTarget, healing || holdingCover ||
                 (canSee && target != playerTarget) || groundWindowVaultActive);
-            Vector3 coverHeading = coverDestination - selfPosition;
-            coverHeading.y = 0f;
             Vector3 travelDirection = seekingCover ? coverHeading.normalized : toward;
             // Unarmed rivals close to contact range; no imaginary SMG shots.
             ObserveOpponent(hasTarget && canSee ? target : null, now);
@@ -5334,6 +5345,8 @@ namespace Aaris.MapReview
             float moveSpeed = (holdingCover && !seekingCover) || aimingHold ? 0f :
                 searching && !seekingCover ? (distance > 2f && now >= reactionAt ? owner.RivalJogSpeed : 0f) :
                 TacticalAdvanceSpeed(distance, canSee, false, seekingCover);
+            if (peeking && seekingCover)
+                moveSpeed = Mathf.Min(moveSpeed, Mathf.Sqrt(2f * owner.RivalBraking * coverHeading.magnitude));
             Vector3 steering = seekingCover || searching ? travelDirection :
                 Quaternion.Euler(0f, turnOffset, 0f) * travelDirection;
             Vector3 desired = steering * moveSpeed;
@@ -5377,6 +5390,8 @@ namespace Aaris.MapReview
                 Mathf.Abs(moveSpeed), now, dt);
             if (followingArchitecture && desired.sqrMagnitude > .000001f)
                 displacement = desired.normalized * Mathf.Min(displacement.magnitude, routeRemaining);
+            else if (peeking && seekingCover && displacement.sqrMagnitude > coverHeading.sqrMagnitude)
+                displacement = Vector3.ClampMagnitude(displacement, coverHeading.magnitude);
             bool groundedBeforeMove = capsule.isGrounded;
             if (groundedBeforeMove && !followingArchitecture &&
                 wallContact.TryNormal(displacement, out Vector3 wallNormal))

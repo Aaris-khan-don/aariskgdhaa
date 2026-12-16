@@ -29,6 +29,8 @@ namespace Aaris.MapReview
             internal bool supplyHelmet, supplyVest, externalVisual;
             internal GameObject visual;
             internal Transform beamPose;
+            internal float beamHeight;
+            internal bool beamFull;
             internal bool pendingGroundSnap;
             // Depleted bots leave an honest, briefly visible empty marker.
             internal float markerUntil;
@@ -58,6 +60,8 @@ namespace Aaris.MapReview
         private int liveVisuals;
         private bool cachedPickupNear, prewarmStarted;
         private int prewarmedVisuals;
+        private AarisLootBeaconBatch crateBeams;
+        private bool beamsDirty;
         private int initialVisuals = MaxVisuals;
         internal bool Prewarmed => prewarmedVisuals >= initialVisuals;
         internal int PoolExhaustions { get; private set; }
@@ -123,6 +127,7 @@ namespace Aaris.MapReview
                     AarisMobileStreamingFrameGate.Work.VisualIn, !Prewarmed)) yield return null;
                 long startedAt = AarisMobileStreamingFrameGate.Timestamp();
 #endif
+                if (prewarmedVisuals == 0) crateBeams = AarisLootBeaconBatch.Install(gameObject);
                 GameObject visual = CreateVisual();
                 visual.SetActive(false);
                 unusedVisuals.Push(visual);
@@ -563,9 +568,17 @@ namespace Aaris.MapReview
                 if (drop.externalVisual) continue;
                 if (drop.visual != null)
                 {
-                    // Subtle loot-beam breath at the existing 4 Hz world poll.
-                    // Empty death markers remain dim/short, never look actionable.
-                    if (drop.beamPose != null)
+                    if (crateBeams != null)
+                    {
+                        float height = LootBeamHeight(distance, drop.HasContent);
+                        if (height != drop.beamHeight || drop.HasContent != drop.beamFull)
+                        {
+                            drop.beamHeight = height;
+                            drop.beamFull = drop.HasContent;
+                            beamsDirty = true;
+                        }
+                    }
+                    else if (drop.beamPose != null)
                     {
                         float pulse = drop.HasContent
                             ? 1f + .06f * Mathf.Sin(Time.time * 2.8f) : .48f;
@@ -630,7 +643,13 @@ namespace Aaris.MapReview
             if (unusedVisuals.Count == 0) return;
             GameObject view = unusedVisuals.Pop();
             chosen.visual = view;
-            chosen.beamPose = view.transform.Find("Vertical loot marker");
+            if (crateBeams != null)
+            {
+                chosen.beamHeight = LootBeamHeight((chosen.position - player.position).sqrMagnitude, chosen.HasContent);
+                chosen.beamFull = chosen.HasContent;
+                beamsDirty = true;
+            }
+            else chosen.beamPose = view.transform.Find("Vertical loot marker");
             if (chosen.beamPose != null)
             {
                 float width = chosen.HasContent ? 1f : .48f;
@@ -646,12 +665,29 @@ namespace Aaris.MapReview
         private void Release(Drop drop)
         {
             if (drop.visual == null) return;
+            if (crateBeams != null) beamsDirty = true;
             drop.visual.SetActive(false);
             if (unusedVisuals.Count < MaxVisuals)
                 unusedVisuals.Push(drop.visual);
             drop.visual = null;
             drop.beamPose = null;
             liveVisuals = Mathf.Max(0, liveVisuals - 1);
+        }
+
+        // Coalesce pool churn, including releasing and reusing a shell in
+        // the same poll. Camera motion and the pulse need no CPU updates.
+        private void LateUpdate()
+        {
+            if (!beamsDirty || crateBeams == null) return;
+            beamsDirty = false;
+            crateBeams.BeginStrips();
+            for (int i = 0; i < drops.Count; ++i)
+            {
+                Drop drop = drops[i];
+                if (drop.visual == null || drop.externalVisual) continue;
+                crateBeams.AddCrate(drop.visual.transform.localPosition, drop.beamHeight, drop.beamFull);
+            }
+            crateBeams.Upload(.20f);
         }
 
         private static Material Paint(ref Material cached, Color color,
@@ -716,7 +752,7 @@ namespace Aaris.MapReview
 
         private GameObject CreateVisual()
         {
-            var glow = Paint(ref beamMaterial,
+            var glow = crateBeams != null ? null : Paint(ref beamMaterial,
                 new Color(.28f, .76f, 1f, .30f), "Aaris Crate Vertical Glow", true);
             var root = new GameObject("Aaris Pooled Bot Death Crate");
             root.transform.SetParent(transform, false);
