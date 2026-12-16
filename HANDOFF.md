@@ -1,3 +1,11 @@
+## 16 December 2026 | Island queries, sustained patrols and frame diagnostics
+
+[PR #279](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/279) merged to main at `69ca11d4aef444efdc8da7ff8e9377906d39ae93` from `2c0e1f946b791ca8ee8f5048e13f20cce7971482`. The existing Codespace fast-forwarded to that exact revision with a clean checkout. Eleven applicable pull-request workflows passed, one branch-specific check skipped and all 14 main workflows passed.
+
+The 32 m collider grid, authoring tool and saved scene agree. The 55 m activation distance, 295 references and all four native terrain checksums were preserved. The island fixture matched 11,800 sight and 5,900 nearest-hit checks to exhaustive cover scans. In the same 1,980 ordered patrol cases, 1,806 reached their goal compared with 1,658 on e8b7c3d4. No previous arrival was lost. All 844 authored traversals completed with zero collision, speed or path replay errors. Of the 174 unresolved patrols, 166 reached the turn limit and eight released the order. Additional direction reversal experiments regressed existing routes and were excluded.
+
+Unity 6000.3.26f1 ran the final game code for 180.017 loaded seconds in the compact HUD test. It spawned 100/100 rivals, recorded 35 live player damage events and verified 5/5 scope tiers. The 10,801 measured Linux Editor frames had p99 16.776 ms and maximum 19.086 ms. The Adreno 610 profile and terrain recovery fixture passed. Android conditional compilation passed. No APK was built. Handset stuttering was not reproduced or ruled out. Next field evidence is a sustained Snapdragon 680 trace from the first minute through the late match, including thermal status, frame timings and the new interval markers documented in Docs/ANDROID_MATCH_PACING.md.
+
 ## 16 December 2026 | Crowded encounters, equipped sights and sustained frame diagnostics
 
 [PR #278](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/278) merged to main at `e8b7c3d4b8287ef8999738b242fe08152ac4c6d9` (tested head `27812f799e51069c5bddb474bae5ecb043d5c054`). Verified the existing Codespace on clean main with the same tree as the reviewed head and matching origin/main.
