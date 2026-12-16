@@ -308,14 +308,15 @@ namespace Aaris.MapReview
                 SetSupplyCue(null);
                 // Floor and roof cases can appear on the final glide. The
                 // same spatial scan and native-work budget apply on approach.
-                if (Time.timeScale > 0f && drop != null && drop.isActiveAndEnabled &&
-                    drop.IsUnderCanopy && !drop.ShouldDeferGroundLoot)
-                    StreamMedicalSites();
+                if (Time.timeScale > 0f && drop != null && drop.isActiveAndEnabled)
+                {
+                    bool nearGround = drop.IsUnderCanopy && !drop.ShouldDeferGroundLoot;
+                    if (nearGround) StreamMedicalSites();
 #if UNITY_ANDROID && !UNITY_EDITOR
-                else if (!medicalSitesLoaded && Time.timeScale > 0f &&
-                    drop != null && drop.isActiveAndEnabled && !drop.HasLanded)
-                    PrepareMedicalSites();
+                    if (!nearGround && !medicalSitesLoaded && !drop.HasLanded)
+                        PrepareMedicalSites();
 #endif
+                }
                 // Canvas.enabled=false does not invoke the touch button's OnDisable.
                 // Clear its pointer ID so re-entering on-foot mode never locks WALL.
                 if (wallTouch != null) wallTouch.CancelHold();
