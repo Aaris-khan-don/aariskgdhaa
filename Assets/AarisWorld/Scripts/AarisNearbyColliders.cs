@@ -770,7 +770,9 @@ namespace Aaris.MapReview
             int firstZ = Cell(probeMin.z), lastZ = Cell(probeMax.z);
             long width = (long)lastX - firstX + 1;
             long depth = (long)lastZ - firstZ + 1;
-            if (width <= 0 || depth <= 0 ||
+            // A saturated cell would wrap an inclusive int loop after
+            // its final visit. Route it through the same bounded scan.
+            if (width <= 0 || depth <= 0 || lastX == int.MaxValue || lastZ == int.MaxValue ||
                 width > MaxCellsPerProbe || depth > MaxCellsPerProbe ||
                 width * depth > MaxCellsPerProbe)
             {
@@ -798,10 +800,10 @@ namespace Aaris.MapReview
                 probeQuery = 0;
             }
             int probeStamp = ++probeQuery;
-            for (long xCell = firstX; xCell <= lastX; xCell++)
-                for (long zCell = firstZ; zCell <= lastZ; zCell++)
+            for (int xCell = firstX; xCell <= lastX; xCell++)
+                for (int zCell = firstZ; zCell <= lastZ; zCell++)
                 {
-                    if (!cells.TryGetValue(Key((int)xCell, (int)zCell), out List<int> entries)) continue;
+                    if (!cells.TryGetValue(Key(xCell, zCell), out List<int> entries)) continue;
                     foreach (int i in entries)
                     {
                         if (probeVisited[i] == probeStamp) continue;
