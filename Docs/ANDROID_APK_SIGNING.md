@@ -109,17 +109,22 @@ uses the manifest minimum of API 26. A separate API 23 signature check forces
 verification of the JAR signature and its certificate. The game still requires
 API 26 or later.
 
-Before publishing, the workflow verifies transferred APK bytes and runs a
-fresh Android API 33 emulator with ARM64 translation. It installs the exact
-candidate, reinstalls that same package, pulls its installed APK and compares
-SHA-256. Isolated-test mode also installs the hash-pinned previous Game and
-Install Fix releases and checks that all three coexist. Test failures prevent
-publication. For the test identity used by release `apk-test-49229971675-1`,
-the disposable emulator also resets its freshly created test fixture, installs
-that exact hash-pinned 0.3.3 APK, then streams the new version as an update.
-Both installed files must match their published or candidate hashes. Consult
-`previous_release_upgrade` in the report for the result. This test never
-modifies an installation on a physical phone.
+Before publishing, the workflow verifies the candidate signature for API 35
+and runs fresh Google APIs emulators for Android 13 and Android 15. Each uses
+verified ARM64 translation, installs the same candidate twice, checks the
+launcher and compares the installed APK with the candidate by SHA-256.
+The API 33 check retains coexistence with the original Game and Install Fix
+packages. On API 35 the workflow also verifies the previous Aaris Test release
+(`apk-test-49243241751-1`). When the certificate matches, it tests an upgrade
+from 0.3.4. A new isolated identity must install alongside 0.3.4 and leave its
+APK intact. The API 33 check retains the upgrade from 0.3.3 for its matching
+certificate. The temporary emulators never connect to a phone.
+
+The top-level installation report records API 33. Its `android_15` object
+records the second installation and either `previous_release_coexistence`
+or `previous_release_upgrade` for the isolated test profile. Any failed
+installation or mismatch prevents publication. The Android runtime being
+tested is independent of the game's existing target SDK 33.
 
 The release includes an APK checksum, public identity JSON and sanitized
 installation report. These report emulator installation separately from
