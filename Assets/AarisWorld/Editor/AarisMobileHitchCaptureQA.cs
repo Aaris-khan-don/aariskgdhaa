@@ -94,9 +94,19 @@ namespace Aaris.MapReview.Editor
             record(19f); record(20f); record(20.001f); record(30f); record(100f);
             report.boundaryIntervals = (int)Read("hitchCount");
             Require(report.boundaryIntervals == 3, "TWENTY_MS_BOUNDARY_WRONG");
+            var budget = typeof(AarisMobilePerfOverlay).GetField("previousBudgetMs", Hidden);
+            budget.SetValue(overlay, 1000f / 60f);
+            record(1000f / 30f);
+            budget.SetValue(overlay, 1000f / 30f);
+            record(1000f / 30f);
+            var first = ((Array)Read("minutes")).GetValue(0);
+            Require((int)first.GetType().GetField("overBudget", Hidden).GetValue(first) == 1,
+                "THIRTY_THREE_MS_MISCLASSIFIED_ACROSS_CADENCE_CHANGE");
             // Warm delegates/counter access before the allocation measurement.
             for (int i = 0; i < 32; i++) record(21f);
             start(120);
+            Require((float)Read("previousBudgetMs") == 0f, "PREVIOUS_CAPTURE_TARGET_LEAKED");
+            budget.SetValue(overlay, 1000f / 60f);
             using (var allocation = new AarisCombatSoakAllocationScope())
             {
                 // Construction proves a retained positive allocation and a
@@ -139,6 +149,8 @@ namespace Aaris.MapReview.Editor
             Require(summary.Contains("Minute 1 | frames 2858 |") &&
                 summary.Contains("Minute 2 | frames 142 |") && !summary.Contains("Minute 3 |") &&
                 summary.Contains(">=50 ms 0 | >=100 ms 0"), "MINUTE_SPLIT_OR_RESET_WRONG");
+            Require(summary.Contains("worst 21.0 ms | paced target 60.0-60.0 FPS | >=1.42x interval 0"),
+                "MISSING_MINUTE_PACING_SUMMARY");
         }
         private static void Finish(bool passed, string reason)
         {

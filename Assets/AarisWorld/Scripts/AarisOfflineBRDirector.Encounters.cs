@@ -68,6 +68,8 @@ namespace Aaris.MapReview
 
         internal bool CanPlaceRivalWallAt(float deadline) => deadline >= nextRivalWall;
 
+        internal static float RivalWallDepth(bool closer) => closer ? 1.90f : 2.55f;
+
         internal bool TryRivalWall(AarisOfflineRival bot, Vector3 feet, Vector3 heading, float now,
             bool closer)
         {
@@ -75,7 +77,7 @@ namespace Aaris.MapReview
             if (coverService == null) coverService = player.GetComponent<AarisOfflineGlooWall>();
             if (coverService == null) return false;
             var rotation = Quaternion.LookRotation(heading, Vector3.up);
-            var point = feet + heading * (closer ? 1.90f : 2.55f);
+            var point = feet + heading * RivalWallDepth(closer);
             if (nearbyColliders != null && nearbyColliders.HasPotentialInactiveObstacle(
                 point + rotation * AarisGlooWallVisuals.CoverCenter,
                 AarisGlooWallVisuals.CoverSize * .5f, rotation)) return false;
@@ -281,12 +283,21 @@ namespace Aaris.MapReview
             if (canSee) return;
             // Try alternating edges. The normal controller still owns travel,
             // collision, facing and the final line of sight.
-            Vector3 side = Vector3.Cross(Vector3.up, incomingDirection) * (swingSign * 2.95f);
+            // Up close a 2.95 m sidestep still points through the far
+            // corner. Project that corner back onto the movement line.
+            // Only use the remembered contact. Both candidate routes must
+            // still pass the support, sweep and real sight tests.
+            float depth = Vector3.Dot(lastKnownPosition - position, incomingDirection);
+            float farFace = AarisOfflineBRDirector.RivalWallDepth(retryCloser) +
+                AarisGlooWallVisuals.CoverCenter.z + AarisGlooWallVisuals.CoverSize.z * .5f;
+            float halfWidth = AarisGlooWallVisuals.CoverSize.x * .5f + .16f;
+            float stride = Mathf.Clamp(halfWidth * depth / Mathf.Max(1f, depth - farFace) + .12f, 2.95f, 4.1f);
+            Vector3 side = Vector3.Cross(Vector3.up, incomingDirection) * (swingSign * stride);
             swingSign = -swingSign;
             if (!TryPeekEdge(position, side, out Vector3 edge) &&
                 !TryPeekEdge(position, -side, out edge)) return;
             coverDestination = edge;
-            peekingUntil = coverUntil = now + 1.05f;
+            peekingUntil = coverUntil = now + 1.05f + (stride - 2.95f) / Mathf.Max(1f, owner.RivalArmedSprintSpeed);
             nextCoverQuery = Mathf.Max(nextCoverQuery, peekingUntil);
             investigateUntil = now + 2.5f;
             nextThink = now;

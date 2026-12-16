@@ -148,17 +148,36 @@ namespace Aaris.MapReview
             return true;
         }
 
-        internal bool RaycastPrepared(Ray ray, float maximumDistance, out float distance)
+        internal bool RaycastPrepared(Ray ray, float maximumDistance, out float distance) =>
+            RaycastBoxes(ray, maximumDistance, true, out distance);
+
+        // The island fixture runs the same local intersection test exhaustively.
+        private bool RaycastBoxes(Ray ray, float maximumDistance, bool filter, out float distance)
         {
             distance = maximumDistance;
             if (!HasPreparedShapes || !Finite(maximumDistance) || maximumDistance < 0f)
                 return false;
+            Vector3 start = ray.origin, heading = ray.direction;
+            if (!Finite(start) || !Finite(heading)) { distance = 0f; return true; }
+            // One reciprocal per axis per ray. Cull whole pieces before
+            // transforming the ray twice for each wall, stair and slab.
+            Vector3 inverse = new Vector3(Reciprocal(heading.x), Reciprocal(heading.y),
+                Reciprocal(heading.z));
+            bool localRay = filter && start.sqrMagnitude <= 4096f * 4096f && maximumDistance <= 4096f;
             bool found = false;
             for (int i = 0; i < prepared.Length; i++)
             {
                 ref PreparedBox shape = ref prepared[i];
-                Vector3 origin = shape.worldToShape.MultiplyPoint3x4(ray.origin);
-                Vector3 direction = shape.worldToShape.MultiplyVector(ray.direction);
+                if (localRay && shape.uniformInverseScale > 0f)
+                {
+                    float first = 0f, last = distance;
+                    if (!MayCross(start.y, inverse.y, shape.min.y, shape.max.y, ref first, ref last) ||
+                        !MayCross(start.x, inverse.x, shape.min.x, shape.max.x, ref first, ref last) ||
+                        !MayCross(start.z, inverse.z, shape.min.z, shape.max.z, ref first, ref last))
+                        continue;
+                }
+                Vector3 origin = shape.worldToShape.MultiplyPoint3x4(start);
+                Vector3 direction = shape.worldToShape.MultiplyVector(heading);
                 // Unexpected numeric overflow cannot create a clear firing lane.
                 if (!Finite(origin) || !Finite(direction)) { distance = 0f; return true; }
                 float enter = 0f, exit = distance;
@@ -176,6 +195,24 @@ namespace Aaris.MapReview
                 if (distance == 0f) return true;
             }
             return found;
+        }
+
+        // Only reject definite misses. Nearly parallel axes can be omitted
+        // here; the exact local slab test still handles them and all contacts.
+        private static float Reciprocal(float direction) =>
+            Mathf.Abs(direction) < 1e-7f ? 0f : 1f / direction;
+
+        private static bool MayCross(float origin, float inverse, float low, float high,
+            ref float first, ref float last)
+        {
+            const float padding = .02f;
+            if (inverse == 0f) return true;
+            float a = (low - padding - origin) * inverse;
+            float b = (high + padding - origin) * inverse;
+            if (inverse < 0f) { float swap = a; a = b; b = swap; }
+            if (a > first) first = a;
+            if (b < last) last = b;
+            return first <= last;
         }
 
         // Exact separating-axis test of the world AABB against each authored

@@ -18,8 +18,8 @@ namespace Aaris.MapReview
         private const float CriticalTreeLod = .75f;
 
         // A fast target that never worked should not recur. A sustained
-        // fast run interrupted by heat or a busy fight earns one recovery
-        // attempt after a longer quiet window, without reloading the map.
+        // fast run can earn a recovery attempt. A retry must sustain a
+        // full minute before it can earn another one, to prevent cycling.
         internal struct FramePacing
         {
             private float elapsed, fastSeconds, lastFastBudgetMs;
@@ -63,7 +63,11 @@ namespace Aaris.MapReview
                     // A single load or GC spike cannot end a good run.
                     if (consecutive >= 5 || (elapsed >= 1f && missed * 10 >= frames))
                         Fast = false;
-                    else fastSeconds += dt;
+                    else
+                    {
+                        fastSeconds += dt;
+                        if (attempts > 1 && fastSeconds >= 60f) attempts = 1;
+                    }
                     if (!Fast || elapsed >= 1f) ResetWindow();
                     return;
                 }
@@ -198,7 +202,10 @@ namespace Aaris.MapReview
                 // At 30 fps the next missed 60 Hz refresh lasts 50 ms.
                 // These misses can be too far apart for the 24-frame gate
                 // and too short for the severe-stall detector.
-                if (dt >= budget * 1.42f && dt < LongHitchSeconds) missedPresent = true;
+                // Use the actual paced budget for spacing background work.
+                // One lost 60 Hz refresh lasts only 33 ms. The 30 Hz quality
+                // floor below must not hide those misses on a fast display.
+                if (dt >= pacedBudget * 1.42f && dt < LongHitchSeconds) missedPresent = true;
                 if (dt > budget * 1.35f) slowFrames++;
                 // Count a long load as one ordinary frame for the clustered
                 // test. Keep the outlier-resistant counters independent.
@@ -225,7 +232,9 @@ namespace Aaris.MapReview
                 PeriodicStalls = (clearWindows & (clearWindows - 1)) == 0;
                 // Require recurring misses in both halves of an eight-window
                 // history. A single loading burst must not lower image quality.
-                lateWindows = ((lateWindows << 1) | (missedPresent ? 1 : 0)) & 255;
+                // A stable lower divisor is not an intermittent stall.
+                bool sparseMiss = missedPresent && (pacedBudget >= budget || onTime * 2 >= frames);
+                lateWindows = ((lateWindows << 1) | (sparseMiss ? 1 : 0)) & 255;
                 missedPresent = false;
                 sparseSamples = System.Math.Min(8, sparseSamples + 1);
                 SpaceBackgroundWork = sparseSamples == 8 &&

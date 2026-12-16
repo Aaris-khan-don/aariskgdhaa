@@ -61,10 +61,13 @@ namespace Aaris.MapReview
         private struct MinuteSample
         {
             internal int frames, late, stalls, drawSamples, gcSamples, submissionsSaved;
+            internal int overBudget;
+            internal float fastestMs, slowestMs, worstMs;
             internal double elapsedMs, draws, allocated;
             internal int lastThermal;
         }
         private MinuteSample[] minutes;
+        private float previousBudgetMs;
         private bool capturing, captureStarted, skipCaptureFrame;
         private float captureStartsAt, captureEndsAt, nextCaptureSampleAt, capturePausedAt = -1f;
         private int captureFrames, captureStalls, captureLongStalls;
@@ -136,6 +139,11 @@ namespace Aaris.MapReview
                 }
                 else if (skipCaptureFrame) skipCaptureFrame = false;
                 else if (ms > 0f && ms < 120000f) RecordCaptureFrame(ms);
+#if UNITY_ANDROID && !UNITY_EDITOR
+                // Delta describes the interval that just ended. An FPS
+                // change earlier in this Update applies to the next one.
+                previousBudgetMs = 1000f * AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds();
+#endif
             }
             if (capturing && captureStarted && capturePausedAt < 0f && now >= nextCaptureSampleAt)
             {
@@ -254,6 +262,7 @@ namespace Aaris.MapReview
             if (minutes == null) minutes = new MinuteSample[MaximumCaptureSeconds / 60];
             else Array.Clear(minutes, 0, minutes.Length);
             captureFrames = captureStalls = captureLongStalls = hitchCount = 0;
+            previousBudgetMs = 0f;
             drawCount = batchCount = setPassCount = gcCount = 0;
             drawTotal = batchTotal = setPassTotal = gcTotal = 0d;
             gcPeak = -1;
@@ -291,6 +300,14 @@ namespace Aaris.MapReview
             long gcBytes = ReadGcAllocatedBytes(gcAllocRecorder);
             minute.frames++;
             minute.elapsedMs += ms;
+            minute.worstMs = Mathf.Max(minute.worstMs, ms);
+            if (previousBudgetMs > 0f)
+            {
+                if (minute.fastestMs == 0f || previousBudgetMs < minute.fastestMs)
+                    minute.fastestMs = previousBudgetMs;
+                minute.slowestMs = Mathf.Max(minute.slowestMs, previousBudgetMs);
+                if (ms >= previousBudgetMs * 1.42f) minute.overBudget++;
+            }
             if (ms >= 50f) minute.late++;
             if (ms >= 100f) minute.stalls++;
             if (draws >= 0) { minute.draws += draws; minute.drawSamples++; }
@@ -437,6 +454,11 @@ namespace Aaris.MapReview
                     i + 1, m.frames, 1000d * m.frames / m.elapsedMs, m.late, m.stalls,
                     FormatAverage(m.draws, m.drawSamples), FormatAverage(m.allocated, m.gcSamples),
                     FormatAverage(m.submissionsSaved, m.frames), m.lastThermal);
+                report.AppendFormat(CultureInfo.InvariantCulture, " | worst {0:F1} ms", m.worstMs);
+                if (m.fastestMs > 0f)
+                    report.AppendFormat(CultureInfo.InvariantCulture,
+                        " | paced target {0:F1}-{1:F1} FPS | >=1.42x interval {2}",
+                        1000f / m.slowestMs, 1000f / m.fastestMs, m.overBudget);
             }
             int retained = Math.Min(hitchCount, hitches.Length);
             report.Append("\nFrame intervals include the FPS cap; they are not CPU work time.");

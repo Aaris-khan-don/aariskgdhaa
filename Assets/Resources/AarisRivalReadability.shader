@@ -64,7 +64,9 @@ Shader "Aaris/Rival Distant Readability"
                 half3 bounce = lerp(half3(1.08h,.96h,.86h), half3(.94h,1.03h,1.13h),
                     saturate(normalWS.y * .5h + .5h));
                 half3 indirect = max(SampleSH(normalWS), half3(.22h,.22h,.22h)) * bounce;
-                output.light = pigment * (indirect + sky +
+                // Vertex occlusion only attenuates fill light. Retain direct
+                // sun and the existing silhouette at grazing angles.
+                output.light = pigment * (indirect * input.tint.a + sky +
                     sun.color * sun.distanceAttenuation * (diffuse * .58h + rim * _RimStrength));
                 output.positionCS = RivalPositionCS(input.positionOS.xyz);
                 output.fog = ComputeFogFactor(output.positionCS.z);

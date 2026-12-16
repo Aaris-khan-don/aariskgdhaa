@@ -14,13 +14,23 @@ An engaged rival can stage one inactive cover object during its delayed reaction
 
 On the Adreno 610 profile, a 60 FPS request starts at a 30 FPS limit. The existing refresh-rate divisor still applies. A 90 Hz panel can present the faster target at 45 FPS. The first trial requires 12 seconds of stable ground play. Recent active CPU or GPU time at or above 90% of the faster frame budget vetoes an increase. The timers expire independently. Missing timers leave frame intervals, thermal status and memory pressure in control. Promotion also waits for the end of an interaction and an on-time frame.
 
-Previously, dropping back to 30 ended every trial for the entire match. A trial that sustained the faster cadence for at least 15 seconds can now recover once following 30 stable seconds at the lower target. A failed first trial or a second fallback holds the safe target for the rest of the match. Thermal and memory pressure still take precedence. This policy can explain a target that stays at 30 until a restart. A phone trace is needed to distinguish that from individual long frames at the same target.
+The old two-trial limit could keep a match at 30 FPS after two busy fights, even if each faster stretch lasted several minutes. A first trial that lasts at least 15 seconds can recover after 30 stable seconds at the lower target. Each later trial needs a full minute of sustained faster play to earn another attempt. A shorter failed trial holds the safe target for the rest of the match. Thermal and memory pressure still take precedence. The controlled replay includes three cycles of faster play, thermal pressure and recovery. Only a phone trace can show whether this happened during a particular match.
+
+At a 60 FPS target, a single lost refresh can produce a 33 ms frame. The previous 30 FPS detail threshold missed these intervals when deciding whether to space optional work. The eight-window detector now uses the paced interval for this decision. At faster targets at least half the samples in each affected window must be on time, so a steady slower divisor does not look like intermittent jank. The 30 FPS detail threshold stays independent.
 
 The current frame target and the faster trial share one display reading. The cache refreshes every 120 frames, on a target change and after resume. Moving from 90 to 60 Hz cuts the proposed frame budget from 22.2 to 16.7 ms even when the active target stays at 30 FPS. A display budget change or pause clears the partial stability window. Temperature and memory limits still apply.
 
 A temporary unavailable Android thermal forecast can recover at the next scheduled forecast, normally about 15 seconds later. After three consecutive unavailable values the worker waits at least a minute between forecast attempts. It continues polling thermal status. An exception from the forecast API disables that call for the governor's lifetime.
 
 ## Sight, cover and nearby loot
+
+An equipped optic draws four light arcs with a dark edge around the open center before the first shot. The small sight shares the HUD texture. The existing aim action controls zoom. A rifle with a 6x optic keeps its ordinary field of view until the player aims.
+
+At 7.2 m the old fixed 2.95 m sidestep could leave the wall between the rival and its last sighting. The new step projects the far corner of the placed wall onto the movement line, checks both sides as needed and brakes near the tested point. A peek has 12 cm of horizontal stopping tolerance. Support, capsule sweep, obstruction, sight and the existing limit of two active player attackers still apply.
+
+Up to 16 death crates retain their own pooled shells and authoritative loot. Supported devices share one dynamic marker mesh and one transparent material for those crates. A strip has two triangles, its width follows the camera and the vertex shader animates full crates. Only a change of membership, height or contents requires an upload. Unsupported devices retain the individual markers. The weapon pickup batch remains separate.
+
+The road shader filters verge width using the pixel footprint across the nearest edge and blends local surface grain into the dust. Distant clothing and boots carry baked ambient occlusion in the existing vertex alpha. Both use the same texture samples and passes as before.
 
 The compact HUD shows the fitted magnification on the aim control. With a gun drawn, a direct target can turn the reticle red before the first shot. After a miss, the idle check normally waits 100 ms. A turn of about 0.29 degrees or movement of 8 cm since that sample triggers an earlier spatial check. Only a possible contact needs an exact sight test. A retained contact gets a new visibility check after 45 ms. This idle cue never requests target priority or aim assistance. The real shot still checks the camera, the muzzle and streamed cover.
 
@@ -31,6 +41,14 @@ A rival can retry a blocked wall once at a closer position after 120 ms. It must
 The weapon loot world submits nearby beams in one transparent submesh. A membership change rebuilds the shared strip vertices and the camera-facing width is applied in the vertex shader. Logged component counts do not establish a device-wide draw-call reduction. The original line renderer remains available on unsupported hardware. Roads use the existing dust and wear masks for contrasting roughness. Architecture filters sharp highlights using the local variation of the mapped normal. Both changes use the existing forward pass and texture samples.
 
 ## Cover and patrol costs
+
+### Repeated queries in busy matches
+
+For a multi-step movement through buildings, the director borrows a conservative grid candidate list for one synchronous turn. Every substep checks its own bounds, floor and clearance. A new grid query invalidates the list and out-of-bounds steps fall back to a fresh query. Sight first rejects definitely missed wall pieces in world space, then intersects the remaining oriented boxes exactly. The fixture compares this against an exhaustive traversal of the same shapes.
+
+On the saved island in Unity 6000.3.26f1, the baseline at `67ad23c3` and the optimized run returned the same results for 1,980 patrols and 844 authored routes. Both reached 1,806 and 844 goals respectively, with 108,242 patrol turns and zero collision samples, speed violations or replay mismatches. All 42,496 filtered box tests agreed with exhaustive tests, including 30,048 hits. One paired run measured 22.1 to 20.7 microseconds per turn on average and 50.7 to 47.6 microseconds at p95. These are individual Linux Editor observations. Scheduling noise and scene load can affect timing.
+
+### Grid and route selection
 
 The map still contains the same 295 saved obstacle references and uses a 55 m activation radius. Its broad phase now uses 32 m cells. Long diagonal sight queries clip the row range per column, including a small margin at grid boundaries. A virtual sight query may stop after finding cover. Player queries against streamed-out geometry still find the nearest hit. A 64-cell budget bounds traversal, with a scan of authored solids for exceptional queries.
 
@@ -86,7 +104,7 @@ The existing catalog uses a 200 HP rival and a maximum of 14 HP per complete rou
 
 1. Compare the same route, display refresh rate, brightness and settings on each build. Start at comparable device temperatures. Use the full 100-rival match. Include a busy landing, camera turns, firefights, wall placement and traversal into another district.
 2. Hold three fingers for 1.2 seconds to open the overlay. Choose **20 min** and allow the 20-second warmup. Keep playing beyond the first two minutes. Use **Stop capture** and **Copy report** before leaving the match. Repeat in the next match without cooling the phone. Keep an overlay-off run to check observation cost.
-3. Compare minute 1 with minutes 2, 3 and later. Look at FPS, intervals at least 50 and 100 ms, mean draw calls, managed bytes, gear submissions saved per frame and end-of-minute thermal status. The last minute can be partial. Missing draw or allocation counters show as n/a. Thermal status -1 means unavailable. Match intervals in the hitch CSV against activity, streaming work and CPU times. Use Android system tracing to distinguish CPU work, GPU waits, missed presentation and thermal throttling.
+3. Compare minute 1 with minutes 2, 3 and later. Check measured FPS, the effective Android target range, the worst frame and the count of intervals at least 1.42 times their preceding target budget. A 33.3 ms interval qualifies at 60 FPS and is ordinary at 30 FPS. The count is a frame-time signal, not a hardware presentation counter. Also compare intervals at least 50 and 100 ms, mean draw calls, managed bytes, gear submissions saved per frame and end-of-minute thermal status. The last minute can be partial. Missing draw or allocation counters show as n/a. Thermal status -1 means unavailable. Match intervals in the hitch CSV against activity, streaming work and CPU times. Use Android system tracing to distinguish CPU work, GPU waits, missed presentation and thermal throttling.
 4. Run the production C# replays in Tools/Validation/run_streaming_admission_csharp.py and run_mobile_diagnostics_csharp.py. In Unity 6000.3.26f1 run AarisCombatHealthConsistencyQA, AarisCombatFeelQA, AarisBotCombatIntegrationQA, AarisMobileHitchCaptureQA, AarisRivalTacticsQA.RunShaderVariants and AarisFullSceneCombatSoak. Use the detailed HUD for the diagnostic label tests and the compact HUD for the shipping scene. Editor results cannot establish sustained handset FPS.
 
 ## Public implementation references

@@ -12,17 +12,18 @@ namespace Aaris.MapReview
     {
         private readonly List<AarisWeaponPickup> visible = new List<AarisWeaponPickup>(40);
         private readonly List<Vector3> points = new List<Vector3>(160);
-        private readonly List<Vector2> offsets = new List<Vector2>(160);
+        private readonly List<Vector3> offsets = new List<Vector3>(160);
         private readonly List<int> indices = new List<int>(240);
         private Mesh mesh;
         private Material paint;
         private MeshRenderer display;
         private bool dirty;
 
-        internal static void Install(GameObject world)
+        internal static AarisLootBeaconBatch Install(GameObject world)
         {
             Shader shader = AarisShaderCache.Find("Aaris/Loot Beacons");
-            if (shader == null || !shader.isSupported) return;
+            if (shader == null || !shader.isSupported || world.GetComponent<MeshFilter>() != null ||
+                world.GetComponent<Renderer>() != null) return null;
             var batch = world.AddComponent<AarisLootBeaconBatch>();
             batch.mesh = new Mesh { name = "Nearby loot markers" };
             batch.mesh.MarkDynamic();
@@ -36,6 +37,7 @@ namespace Aaris.MapReview
             renderer.lightProbeUsage = LightProbeUsage.Off;
             renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
             renderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+            return batch;
         }
 
         internal void SetVisible(AarisWeaponPickup pickup, bool show)
@@ -49,13 +51,35 @@ namespace Aaris.MapReview
             dirty = true;
         }
 
+        internal void BeginStrips()
+        {
+            points.Clear();
+            offsets.Clear();
+            indices.Clear();
+        }
+
+        private void AddStrip(Vector3 bottom, Vector3 top, float foot, float tip, float kind)
+        {
+            int start = points.Count;
+            points.Add(bottom); points.Add(bottom); points.Add(top); points.Add(top);
+            offsets.Add(new Vector3(-foot, 0f, kind)); offsets.Add(new Vector3(foot, 0f, kind));
+            offsets.Add(new Vector3(-tip, 1f, kind)); offsets.Add(new Vector3(tip, 1f, kind));
+            indices.Add(start); indices.Add(start + 2); indices.Add(start + 1);
+            indices.Add(start + 2); indices.Add(start + 3); indices.Add(start + 1);
+        }
+
+        internal void AddCrate(Vector3 position, float height, bool full)
+        {
+            Vector3 bottom = position + Vector3.up * .37f;
+            float scale = full ? 1f : .48f;
+            AddStrip(bottom, bottom + Vector3.up * (4.1f * height), .18f * scale, .06f * scale, full ? 1f : -1f);
+        }
+
         private void LateUpdate()
         {
             if (!dirty) return;
             dirty = false;
-            points.Clear();
-            offsets.Clear();
-            indices.Clear();
+            BeginStrips();
             for (int i = 0; i < visible.Count; ++i)
             {
                 AarisWeaponPickup pickup = visible[i];
@@ -64,14 +88,14 @@ namespace Aaris.MapReview
                 // on slopes. Keep the endpoints of the original local line.
                 pickup.transform.GetLocalPositionAndRotation(out Vector3 root, out Quaternion rotation);
                 Vector3 up = rotation * Vector3.up;
-                int start = points.Count;
                 Vector3 bottom = root + up * .05f, top = root + up * .32f;
-                points.Add(bottom); points.Add(bottom); points.Add(top); points.Add(top);
-                offsets.Add(new Vector2(-.020f, 0f)); offsets.Add(new Vector2(.020f, 0f));
-                offsets.Add(new Vector2(-.005f, 1f)); offsets.Add(new Vector2(.005f, 1f));
-                indices.Add(start); indices.Add(start + 2); indices.Add(start + 1);
-                indices.Add(start + 2); indices.Add(start + 3); indices.Add(start + 1);
+                AddStrip(bottom, top, .020f, .005f, 0f);
             }
+            Upload(.025f);
+        }
+
+        internal void Upload(float halfWidth)
+        {
             display.enabled = points.Count > 0;
             if (!display.enabled) return;
             mesh.Clear();
@@ -79,7 +103,7 @@ namespace Aaris.MapReview
             mesh.SetUVs(0, offsets);
             mesh.SetTriangles(indices, 0);
             Bounds bounds = mesh.bounds;
-            bounds.Expand(.05f); // camera-facing width in either direction
+            bounds.Expand(2f * halfWidth); // camera-facing width in either direction
             mesh.bounds = bounds;
         }
 
