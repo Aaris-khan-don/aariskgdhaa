@@ -1429,6 +1429,10 @@ namespace Aaris.MapReview.Editor
             victim.transform.SetPositionAndRotation(
                 calibration + new Vector3(0f, 0f, 16f), Quaternion.identity);
             victimCapsule.enabled = true;
+            // A manual relocation skips the normal movement tick. Publish
+            // the same spatial update the live rival makes after moving.
+            typeof(AarisOfflineBRDirector).GetMethod("TrackRivalPosition", Private).Invoke(director,
+                new object[] { Read(victim, "spatialSlot"), victim, victim.transform.position });
             // The real 100-bot roam may naturally retire every nearby rig by
             // the end of a 15-25s soak. Recover an original surviving bot's
             // authored visual in this temporary open-air calibration scene;
@@ -1506,13 +1510,24 @@ namespace Aaris.MapReview.Editor
                 if (!inventory.TryPickup(new AarisWeaponState(spec, (uint)(100 + i)), out dropped) ||
                     inventory.Current == null || !inventory.HasGun)
                     throw new InvalidOperationException("REAL_GUN_EQUIP_FAILED_" + guns[i]);
+                camera.transform.SetPositionAndRotation(calibration + Vector3.up * 1.45f, Quaternion.identity);
+                camera.transform.LookAt(victim.transform.position + Vector3.up * 1.12f);
+                Physics.SyncTransforms();
                 ForceHudAimRefresh(hud);
+                playerWeaponHud.GetType().GetMethod("RefreshControls", Private).Invoke(playerWeaponHud, null);
+                var power = (Text)Read(playerWeaponHud, "opticPower");
+                if (!power.isActiveAndEnabled || power.raycastTarget ||
+                    power.text != (powers[i] > 0 ? powers[i] + "X" : ""))
+                    throw new InvalidOperationException("EQUIPPED_OPTIC_POWER_FAILED_" + guns[i]);
                 var readySight = (Image)Read(hud, "readySight");
                 var aimPoint = (Image)Read(hud, "aimPoint");
                 if (readySight.isActiveAndEnabled != (powers[i] > 0) ||
                     (!aimPoint.isActiveAndEnabled && !((Image)Read(hud, "lockDot")).isActiveAndEnabled) ||
                     readySight.raycastTarget || aimPoint.raycastTarget)
                     throw new InvalidOperationException("EQUIPPED_SIGHT_BEFORE_FIRE_FAILED_" + guns[i]);
+                if (CompactHud && (!(bool)Read(hud, "lastLock") ||
+                    !((Image)Read(hud, "lockDot")).isActiveAndEnabled))
+                    throw new InvalidOperationException("DRAWN_SIGHT_MISSING_DIRECT_CONTACT_" + guns[i]);
                 if ((int)Read(hud, "lastReticleTier") != 0 || optic.gameObject.activeSelf)
                     throw new InvalidOperationException("HIP_FIRE_USED_SCOPE_GEOMETRY_" + guns[i]);
                 foreach (Image stroke in reticle)
@@ -1635,6 +1650,11 @@ namespace Aaris.MapReview.Editor
             AarisWeaponState ignored;
             if (!inventory.TryPickup(new AarisWeaponState(ar, 878u), out ignored))
                 throw new InvalidOperationException("BLOCKED_SCOPE_EQUIP_FAILED");
+            camera.transform.position = calibration + Vector3.up * 1.45f;
+            camera.transform.LookAt(victim.transform.position + Vector3.up * 1.12f);
+            ForceHudAimRefresh(hud);
+            if ((bool)Read(hud, "lastLock") || ((Image)Read(hud, "lockDot")).isActiveAndEnabled)
+                throw new InvalidOperationException("DRAWN_SIGHT_THROUGH_SOLID_WALL");
             inventory.ToggleAim();
             camera.transform.position = calibration + Vector3.up * 1.45f;
             camera.transform.LookAt(victim.transform.position + Vector3.up * 1.12f);

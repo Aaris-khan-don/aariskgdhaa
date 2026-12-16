@@ -1027,6 +1027,8 @@ internal static class StreamingAdmissionTests
         Frame(22);
         AarisMobileStreamingFrameGate.BeginBudgetFrame();
         AarisMobileStreamingFrameGate.ObserveFrameTiming(0d, 40d);
+        Check(!AarisMobileStreamingFrameGate.HasCadenceHeadroom(1000f / 60f),
+            "GPU pressure must veto a faster cadence");
         Check(!AarisMobileStreamingFrameGate.IsInteractionFrame &&
               AarisMobileStreamingFrameGate.RemainingWorkMs(true) == 0f,
             "A GPU already over the paced budget has no optional headroom");
@@ -1041,11 +1043,15 @@ internal static class StreamingAdmissionTests
         Frame(83);
         AarisMobileStreamingFrameGate.BeginBudgetFrame();
         AarisMobileStreamingFrameGate.ObserveFrameTiming(150d, 0d);
+        Check(!AarisMobileStreamingFrameGate.HasCadenceHeadroom(1000f / 60f),
+            "CPU pressure must veto a faster cadence without a GPU timer");
         Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(visual, true),
             "A CPU stall must protect the frame even without a GPU timer");
         Frame(150);
         AarisMobileStreamingFrameGate.BeginBudgetFrame();
         AarisMobileStreamingFrameGate.ObserveFrameTiming(0d, 5d);
+        Check(AarisMobileStreamingFrameGate.HasCadenceHeadroom(1000f / 60f),
+            "CPU pressure veto must expire even on GPU-only captures");
         Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(visual, true),
             "A later GPU-only sample must not inherit expired CPU pressure");
         Frame(160);

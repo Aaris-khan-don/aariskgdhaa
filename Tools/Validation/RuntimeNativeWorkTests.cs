@@ -829,8 +829,53 @@ internal static class RuntimeNativeWorkTests
         }
     }
 
+    private static void CoverOrdering()
+    {
+        var random = new Random(1719);
+        var heap = new HuntFixture.CoverOption[128];
+        var supported = new bool[128];
+        var cost = new float[128];
+        for (int trial = 0; trial < 4096; trial++)
+        {
+            int size = trial == 0 ? 128 : 1 + trial % 128;
+            float minimum = float.PositiveInfinity;
+            int expected = int.MaxValue;
+            for (int i = 0; i < size; i++)
+            {
+                // Include a reverse-ordered dense query, many tied costs,
+                // unsupported ground and later candidates with less elevation.
+                float lower = trial == 0 ? 129 - i : 2 + random.Next(159);
+                supported[i] = trial == 0 || (trial % 37 != 0 && random.Next(4) != 0);
+                cost[i] = lower + (trial == 0 ? 0 : random.Next(4) * .25f);
+                HuntFixture.CoverOption.Push(heap, i, new HuntFixture.CoverOption {
+                    cost = lower, point = new Vector3(0, 0, i), index = i });
+                if (!supported[i] || cost[i] > 160 || cost[i] >= minimum) continue;
+                minimum = cost[i];
+                expected = i;
+            }
+            int probes = 0, bestIndex = int.MaxValue;
+            float best = float.PositiveInfinity;
+            while (size > 0)
+            {
+                var option = HuntFixture.CoverOption.Pop(heap, --size);
+                Check(option.point.z == option.index, "Heap detached a candidate from its collider");
+                if (option.cost > best || (option.cost == best && option.index >= bestIndex)) break;
+                probes++;
+                int i = option.index;
+                if (!supported[i] || cost[i] > 160 || cost[i] > best ||
+                    (cost[i] == best && i >= bestIndex)) continue;
+                best = cost[i];
+                bestIndex = i;
+            }
+            Check(bestIndex == expected && minimum == best, "Cover differs from exhaustive ranking");
+            if (trial == 0) Check(probes == 1, "Nearest supported candidate did not prune the dense query");
+        }
+        Console.WriteLine("COVER_ORDER_PARITY=4096 REVERSE_128_SUPPORTED_PROBES=1");
+    }
+
     public static void Main()
     {
+        CoverOrdering();
         ScopeSweep();
         AttackerPins();
         FocusTransfer();

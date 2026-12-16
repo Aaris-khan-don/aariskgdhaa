@@ -49,7 +49,9 @@ def fixture_source():
     encounter = (SRC / 'AarisOfflineBRDirector.Encounters.cs').read_text()
     focus = encounter[encounter.index('internal bool HasPriority('):encounter.index('        // Only inspect actions')]
     styles = encounter[encounter.index('internal enum Approach'):encounter.index('private Approach approach;')]
-    hunt = [focus, styles]
+    buffers = (SRC / 'AarisOfflineBRDirector.CombatBuffers.cs').read_text()
+    heap = 'internal struct CoverOption {' + braced(buffers, 'internal struct CoverOption') + '}'
+    hunt = [focus, styles, heap]
     for signature in ('internal static float WakeRotationDot(float verticalScale)',
                       'internal static bool SameWakeProjection(Matrix4x4 view, Matrix4x4 scheduled, float elapsed)',
                       'public bool TryGetBounty(out Vector3 position, out int number)',

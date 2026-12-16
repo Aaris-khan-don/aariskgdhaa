@@ -21,7 +21,7 @@ namespace Aaris.MapReview
         private int shownCandidateIndex;
         private bool shownCrate, shownSwap;
         private Button aimButton, reloadButton, dropButton, fistButton, pickupButton;
-        private Text pickupAction, pickupName;
+        private Text pickupAction, pickupName, opticPower;
         private Image aimBacking, reloadProgress, pickupGlyph, lootPreview;
         private RectTransform hitMarker;
         private float hitMarkerUntil, criticalHitMarkerUntil;
@@ -100,6 +100,14 @@ namespace Aaris.MapReview
                 () => inventory.DropCurrent(), out _);
             aimButton = AddControl("Aim", new Vector2(1f, .5f), new Vector2(-68f, 56f),
                 68f, AarisMobileHudStyle.Icon.Aim, Color.white, () => inventory.ToggleAim(), out aimBacking);
+            // Show the fitted magnification at draw time, outside the
+            // sight line. This shares the existing font and aim button.
+            opticPower = AarisMobileHudStyle.Number(aimBacking.transform, "Fitted optic",
+                new Vector2(0f, -23f), new Vector2(48f, 18f), 13);
+            if (opticPower.font != null)
+                opticPower.font.RequestCharactersInTexture("1246X", opticPower.fontSize, opticPower.fontStyle);
+            opticPower.color = AarisMobileHudStyle.Cool;
+            opticPower.raycastTarget = false;
             reloadButton = AddControl("Reload", new Vector2(1f, .5f), new Vector2(-249f, -94f),
                 66f, AarisMobileHudStyle.Icon.Reload, Color.white, () => inventory.Reload(), out Image reloadBacking);
 
@@ -302,6 +310,11 @@ namespace Aaris.MapReview
             Color aimTint = inventory.Aiming ? AarisMobileHudStyle.Cool : Color.white;
             if (aimBacking.color != aimTint) aimBacking.color = aimTint;
             var active = inventory.Current;
+            string power = active.Spec.scopePower switch
+            {
+                6 => "6X", 4 => "4X", 2 => "2X", 1 => "1X", _ => ""
+            };
+            if (opticPower.text != power) opticPower.text = power;
             if (reloadProgress.enabled != active.Reloading) reloadProgress.enabled = active.Reloading;
             if (active.Reloading)
             {

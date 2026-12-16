@@ -64,7 +64,7 @@ namespace Aaris.MapReview
         private int lastHealth = -1, lastMax = -1;
         private int lastReticleTier = -1;
         private string lastScope;
-        private bool lastLock;
+        private bool lastLock, wasTracking;
         private AarisEquippedGun bloomGun;
         private int bloomStepFrame = -1;
         private float shotBloom, baseReticleGap = 21f, reticleGap = 21f;
@@ -325,10 +325,10 @@ namespace Aaris.MapReview
                 new Vector2(.5f, .5f), new Vector2(60f, 60f), Vector2.zero);
             reticleRoot.gameObject.AddComponent<Canvas>();
             reticleContainer = reticleRoot;
-            // Show the fitted optic at draw time. Use the existing rim at
-            // hip scale, without changing FOV or issuing an idle aim query.
+            // Keep hip geometry independent of zoom. A contrasting rim and
+            // edged strokes remain visible against both sand and foliage.
             readySight = Block(reticleRoot, "Equipped sight", Vector2.one * .5f,
-                Vector2.one * 36f, Vector2.zero, Color.white);
+                Vector2.one * 42f, Vector2.zero, Color.white);
             readySight.sprite = opticalRing.sprite;
             readySight.gameObject.SetActive(false);
             // A high-contrast centre also stays legible on iron sights,
@@ -348,6 +348,9 @@ namespace Aaris.MapReview
                     i < 2 ? new Vector2(10f, 3f) : new Vector2(3f, 10f),
                     positions[i], Color.white);
                 crosshairRects[i] = crosshair[i].rectTransform;
+                var edge = crosshair[i].gameObject.AddComponent<Outline>();
+                edge.effectDistance = new Vector2(.8f, -.8f);
+                edge.effectColor = keyline.effectColor;
             }
             lockDot = Block(reticleRoot, "Confirmed aim", Vector2.one * .5f,
                 Vector2.one * 4f, Vector2.zero, new Color(1f, .07f, .04f, 1f));
@@ -597,9 +600,14 @@ namespace Aaris.MapReview
                 (drop == null || drop.HasLanded);
             bool sightRequested = armed && (detailed || inventory.Aiming ||
                 (actions != null && actions.FireHeld));
-            // A drawn weapon always shows its hip reticle. Keep the compact
-            // HUD's idle state free of target searches and visibility rays.
-            if (sightRequested) RefreshAimCamera();
+            // Drawing a gun also enables direct sight feedback on the compact
+            // HUD. Only ADS and firing need the wider assist search.
+            if (armed) RefreshAimCamera();
+            if (sightRequested != wasTracking)
+            {
+                nextAimCheck = now;
+                wasTracking = sightRequested;
+            }
             AarisEquippedGun gun = armed ? inventory.Current : null;
             int scope = armed ? gun.Spec.scopePower : 0;
             int activeScope = armed ? inventory.ActiveScopePower : 0;
@@ -616,8 +624,12 @@ namespace Aaris.MapReview
             bool checkedAim = false;
             if (!sightRequested || aimCamera == null || !aimCamera.isActiveAndEnabled)
             {
-                lockedRival = null;
-                nextAimCheck = now;
+                if (!armed || aimCamera == null || !aimCamera.isActiveAndEnabled)
+                {
+                    lockedRival = null;
+                    nextAimCheck = now;
+                }
+                else CheckDrawnSight(now, gun.Spec.rangeMetres);
             }
             else
             {
@@ -699,6 +711,24 @@ namespace Aaris.MapReview
                     crosshair[i].gameObject.SetActive(armed);
             if (reticleContainer.gameObject.activeSelf != armed)
                 reticleContainer.gameObject.SetActive(armed);
+        }
+
+        private void CheckDrawnSight(float now, float range)
+        {
+            if (!lastLock && now < nextAimCheck) return;
+            Transform view = aimCamera.transform;
+            Ray ray = new Ray(view.position, view.forward);
+            if (now < nextAimCheck && lockedRival != null && lockedRival.IsAlive &&
+                lockedRival.HasVisibleBody && MayRetainAim(ray, lockedRival.transform.position, range, 0f))
+                return;
+
+            // A direct crossing is a HUD cue only. No cone search, alert,
+            // target priority or ammo expenditure at rest. Empty sky and
+            // scenery normally perform no physics queries.
+            lockedRival = null;
+            if (AarisOfflineBRDirector.MayCrossReticle(ray, range))
+                AarisOfflineBRDirector.TryDirectAimLock(ray, transform, range, out lockedRival);
+            nextAimCheck = now + (lockedRival != null ? LockedSightCheckInterval : .10f);
         }
 
         private void OnEnable()

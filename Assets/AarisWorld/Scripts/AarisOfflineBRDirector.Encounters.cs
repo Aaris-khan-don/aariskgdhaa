@@ -66,13 +66,16 @@ namespace Aaris.MapReview
             if (coverService != null) coverService.RequestRivalCover(deadline);
         }
 
-        internal bool TryRivalWall(AarisOfflineRival bot, Vector3 feet, Vector3 heading, float now)
+        internal bool CanPlaceRivalWallAt(float deadline) => deadline >= nextRivalWall;
+
+        internal bool TryRivalWall(AarisOfflineRival bot, Vector3 feet, Vector3 heading, float now,
+            bool closer)
         {
             if (!HasPriority(bot, now) || now < nextRivalWall || !CanEngage) return false;
             if (coverService == null) coverService = player.GetComponent<AarisOfflineGlooWall>();
             if (coverService == null) return false;
             var rotation = Quaternion.LookRotation(heading, Vector3.up);
-            var point = feet + heading * 2.55f;
+            var point = feet + heading * (closer ? 1.90f : 2.55f);
             if (nearbyColliders != null && nearbyColliders.HasPotentialInactiveObstacle(
                 point + rotation * AarisGlooWallVisuals.CoverCenter,
                 AarisGlooWallVisuals.CoverSize * .5f, rotation)) return false;
@@ -98,7 +101,8 @@ namespace Aaris.MapReview
         private Approach approach;
         private int remainingWalls, roundsOnTarget;
         private float deployAfter, peekAfter, peekingUntil, swingSign, nextExposureProbe;
-        private bool exposedInCover;
+        private bool exposedInCover, retryCloser;
+        private float nextShelterAttempt;
         private Vector3 incomingDirection;
 
         private Vector3 lastSightFeet, lastSightPlayer;
@@ -142,7 +146,7 @@ namespace Aaris.MapReview
         // protect a reload even if the player has not landed a hit yet.
         private void ConsiderShelter(Vector3 origin, float now, bool emptyMagazine)
         {
-            if (virtualBody || remainingWalls <= 0 || deployAfter > 0f ||
+            if (virtualBody || remainingWalls <= 0 || deployAfter > 0f || now < nextShelterAttempt ||
                 groundWindowVaultActive || peekAfter > 0f || now < peekingUntil) return;
             // A low magazine makes shelter useful earlier. A hit during a
             // reload can still provoke a wall, but never shortens the reload.
@@ -157,7 +161,12 @@ namespace Aaris.MapReview
             if (delta.sqrMagnitude < 7f * 7f || delta.sqrMagnitude > MaximumFireRange * MaximumFireRange)
                 return;
             float delay = approach == Approach.Push ? .18f : approach == Approach.Cautious ? .43f : .27f;
-            deployAfter = now + delay + NextVirtualRandom() * .09f;
+            float deadline = now + delay + NextVirtualRandom() * .09f;
+            // Do not suppress the normal cover search while another actor
+            // owns the shared deployment cooldown.
+            if (!owner.CanPlaceRivalWallAt(deadline)) return;
+            retryCloser = false;
+            deployAfter = deadline;
             owner.PrepareRivalWall(this, deployAfter);
         }
 
@@ -209,8 +218,18 @@ namespace Aaris.MapReview
                         return;
                     incomingDirection = delta.normalized;
                     lastKnownPosition = playerTarget.position;
-                    if (!owner.TryRivalWall(this, position, incomingDirection, now))
+                    if (!owner.TryRivalWall(this, position, incomingDirection, now, retryCloser))
                     {
+                        // A slope or prop may obstruct the original footprint.
+                        // Try one closer depth on a later frame, with fresh
+                        // sight, support, occupancy and priority checks.
+                        if (!retryCloser && owner.CanPlaceRivalWallAt(now))
+                        {
+                            retryCloser = true;
+                            deployAfter = now + .12f;
+                            return;
+                        }
+                        nextShelterAttempt = now + 1.5f;
                         // A blocked placement or shared cooldown must not
                         // leave the hit reaction without a cover search.
                         if (now >= nextCoverQuery && owner.TryClaimProactiveCover(now))
@@ -223,9 +242,11 @@ namespace Aaris.MapReview
                     horizontalVelocity = Vector3.zero;
                     coverDestination = position;
                     bool needsHeal = medkits > 0 && health.CurrentHealth < health.MaximumHealth * .5f;
-                    peekAfter = now + (needsHeal ? HealQuietSeconds + MedkitUseSeconds + .5f :
-                        approach == Approach.Patient ? 2.4f : 1.25f);
-                    peekAfter = Mathf.Max(peekAfter, reloadUntil + .08f);
+                    // A medkit cannot start during a reload. Reserve the full
+                    // channel after both the reload and quiet period complete.
+                    float quietAt = Mathf.Max(reloadUntil, lastThreatAt + HealQuietSeconds);
+                    peekAfter = needsHeal ? Mathf.Max(now, quietAt) + MedkitUseSeconds + .5f :
+                        Mathf.Max(now + (approach == Approach.Patient ? 2.4f : 1.25f), reloadUntil + .08f);
                     coverUntil = nextCoverQuery = peekAfter;
                     nextExposureProbe = now;
                     physicalThinkPending = alternativePending = false;

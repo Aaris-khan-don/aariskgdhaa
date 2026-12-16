@@ -147,7 +147,13 @@ Shader "Aaris/Mobile Weathered Architecture"
                     sun.shadowAttenuation * input.color.a;
                 half3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
                 half3 h = SafeNormalize(sun.direction + view);
-                half shine = pow(saturate(dot(n, h)), lerp(12.0h, 64.0h, _Smoothness)) * _SpecularStrength * direct;
+                // Filter narrow highlights where the mapped normal changes
+                // rapidly across a pixel. Keep the integrated highlight energy
+                // close to the original on distant, oblique plaster and roofs.
+                half3 dx = ddx(n), dy = ddy(n);
+                half power = lerp(12.0h, 64.0h, _Smoothness);
+                half filtered = rcp(1.0h + min(2.0h, .12h * power * (dot(dx, dx) + dot(dy, dy))));
+                half shine = pow(saturate(dot(n, h)), power * filtered) * filtered * _SpecularStrength * direct;
                 half3 color = albedo * (input.ambient + sun.color * direct) + shine * sun.color;
                 return half4(MixFog(color, input.fog), 1);
             }
