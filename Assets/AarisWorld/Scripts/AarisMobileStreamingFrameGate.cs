@@ -58,6 +58,9 @@ namespace Aaris.MapReview
         private static readonly int[] offeredFramePlusOne = new int[(int)Work.Count * 2];
         private static int nextMeasuredProgressIndex;
         private static int uncommittedProbeIndex = -1;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private static int lastLateProgressFrame = -1, lateProgressDeferrals;
+#endif
         private static int lastMeasuredProgressFrame = -1, lastMeasuredDeferralFrame = -1;
         internal static int MeasuredBudgetDeferredFrames { get; private set; }
         internal static int MeasuredBudgetDueProgressAdmissions { get; private set; }
@@ -180,6 +183,10 @@ namespace Aaris.MapReview
             System.Array.Clear(offeredFramePlusOne, 0, offeredFramePlusOne.Length);
             nextMeasuredProgressIndex = 0;
             uncommittedProbeIndex = -1;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            lastLateProgressFrame = -1;
+            lateProgressDeferrals = 0;
+#endif
             lastMeasuredProgressFrame = lastMeasuredDeferralFrame = -1;
         }
 
@@ -254,21 +261,66 @@ namespace Aaris.MapReview
 #else
             const float targetMs = 1000f / 30f;
 #endif
-            float occupied = System.Math.Max(ElapsedMs(frameStartTicks) + targetMs * 0.24f,
+            float occupied = System.Math.Max(ElapsedMs(frameStartTicks) + targetMs * RenderReserve,
                 System.Math.Max(recentCpuMs, recentGpuMs));
             return System.Math.Max(0f, System.Math.Min(due ? 6f : 2f,
                 targetMs - occupied - 2.0f));
+        }
+
+        private const float RenderReserve = .24f;
+
+        // A historical CPU/GPU sample may be stale. Time already spent on
+        // the main thread this frame is not. Prefer either of the next two
+        // eligible frames before forcing a step on a persistently slow phone.
+        // Multiple callers, including probes, share a single decision.
+        private static bool DeferLateProgress(int frame)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (lastLateProgressFrame == frame) return true;
+            if (frame - lastLateProgressFrame > MeasuredWaiterExpiryFrames) lateProgressDeferrals = 0;
+            if (lateProgressDeferrals < 2 &&
+                ElapsedMs(frameStartTicks) >= CurrentPacedFrameBudgetSeconds() * 1000f * (1f - RenderReserve))
+            {
+                lastLateProgressFrame = frame;
+                lateProgressDeferrals++;
+                return true;
+            }
+#endif
+            return false;
         }
 
         private static void NoteMeasuredBudgetRequest(Work work, bool due)
         {
             // Called before hard fences: a still-retrying request must not
             // look abandoned merely because another import owns that frame.
-            // Liveness alone creates no wait and grants no admission.
-            measuredBudgetRequestFramePlusOne[(int)work * 2 + (due ? 1 : 0)] = Time.frameCount + 1;
+            int index = (int)work * 2 + (due ? 1 : 0);
+            int requested = Time.frameCount + 1;
+            if (requested - measuredBudgetRequestFramePlusOne[index] > MeasuredWaiterExpiryFrames)
+            {
+                measuredBudgetWaitFramePlusOne[index] = 0;
+                offeredFramePlusOne[index] = 0;
+            }
+            measuredBudgetRequestFramePlusOne[index] = requested;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // An earlier successful claim can also have started an import.
+            // Record contention before checking that fence, without granting
+            // permission to bypass it or counting an essential reservation.
+            if (timingFrame == Time.frameCount && claimedFrame == timingFrame &&
+                currentWorkMask != 0 && (currentWorkMask & (1 << (int)work)) == 0)
+                StartMeasuredWait(index, timingFrame);
+#endif
         }
 
-        private static bool IsOldestMeasuredBudgetWaiter(int index, int frame)
+        // A later Update can lose the native slot before it ever reaches
+        // the cost estimate. Count that wait as well. Otherwise a cheap
+        // early streamer can win every quiet frame, even at full frame rate.
+        private static void StartMeasuredWait(int index, int frame)
+        {
+            if (measuredBudgetWaitFramePlusOne[index] == 0)
+                measuredBudgetWaitFramePlusOne[index] = frame + 1;
+        }
+
+        private static bool IsOldestMeasuredBudgetWaiter(int index, int frame, bool allowUncontested = false)
         {
             int winner = -1, oldest = int.MaxValue;
             int count = measuredBudgetWaitFramePlusOne.Length;
@@ -297,7 +349,7 @@ namespace Aaris.MapReview
                 if (since < oldest) { oldest = since; winner = candidate; }
             }
             if (winner >= 0 && winner != index) offeredFramePlusOne[winner] = frame + 1;
-            return winner == index;
+            return winner == index || (allowUncontested && winner < 0);
         }
 
         private static bool FitsMeasuredBudget(Work work, bool due, bool probeOnly = false)
@@ -313,22 +365,34 @@ namespace Aaris.MapReview
             float estimate = EstimateMs(work);
             if (due) estimate = System.Math.Min(6f, estimate);
             int index = (int)work * 2 + (due ? 1 : 0);
+            int frame = Time.frameCount;
+            bool progressAvailable = lastMeasuredProgressFrame < 0 ||
+                frame - lastMeasuredProgressFrame >= MeasuredProgressSpacingFrames;
             if (remaining >= estimate)
             {
-                if (!probeOnly) measuredBudgetWaitFramePlusOne[index] = 0;
+                // Offer a mature waiter its turn even when this request fits.
+                // During the over-budget cooldown only fitting work can run.
+                // A missing caller cannot reserve the next frame as well.
+                if (progressAvailable && !IsOldestMeasuredBudgetWaiter(index, frame, allowUncontested: true))
+                {
+                    StartMeasuredWait(index, frame);
+                    return false;
+                }
+                if (!probeOnly)
+                {
+                    measuredBudgetWaitFramePlusOne[index] = 0;
+                    offeredFramePlusOne[index] = 0;
+                }
                 return true;
             }
-            int frame = Time.frameCount;
-            if (measuredBudgetWaitFramePlusOne[index] == 0)
-                measuredBudgetWaitFramePlusOne[index] = frame + 1;
+            StartMeasuredWait(index, frame);
             // A real retry through all hard fences restores the caller's
             // eligibility even when this frame is inside the spacing gap.
             offeredFramePlusOne[index] = 0;
             int waited = frame - (measuredBudgetWaitFramePlusOne[index] - 1);
             int waitFrames = due ? DueMeasuredProgressFrames : SpeculativeMeasuredProgressFrames;
-            if (waited < waitFrames || (lastMeasuredProgressFrame >= 0 &&
-                frame - lastMeasuredProgressFrame < MeasuredProgressSpacingFrames) ||
-                !IsOldestMeasuredBudgetWaiter(index, frame))
+            if (waited < waitFrames || !progressAvailable ||
+                !IsOldestMeasuredBudgetWaiter(index, frame) || DeferLateProgress(frame))
             {
                 if (lastMeasuredDeferralFrame != frame)
                 {
@@ -348,6 +412,9 @@ namespace Aaris.MapReview
             // Admit one existing bounded step, then reserve its shared slot.
             // This is progress under sustained pressure, not free frame time.
             measuredBudgetWaitFramePlusOne[index] = 0;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            lateProgressDeferrals = 0;
+#endif
             nextMeasuredProgressIndex = (index + 1) % measuredBudgetWaitFramePlusOne.Length;
             lastMeasuredProgressFrame = frame;
             currentWorkMask |= 1 << (int)work;

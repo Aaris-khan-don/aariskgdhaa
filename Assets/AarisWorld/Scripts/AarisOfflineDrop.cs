@@ -68,7 +68,17 @@ namespace Aaris.MapReview
         private DropPhase phase = DropPhase.InPlane;
         private RaycastHit[] groundHits = new RaycastHit[72];
         private RaycastHit[] cameraHits = new RaycastHit[64];
-        private Terrain[] flightTerrains;
+        // The four native island tiles stay fixed while district detail
+        // streams. Cache their extents once, but always sample live heights.
+        private struct FlightTile
+        {
+            internal Terrain terrain;
+            internal Vector3 origin, size;
+            internal bool Contains(float x, float z) =>
+                x >= origin.x && x <= origin.x + size.x &&
+                z >= origin.z && z <= origin.z + size.z;
+        }
+        private FlightTile[] flightTerrains;
         private const float InitialCanopyScale = 0.30f;
         private const float SeaSurfaceHeight = -38.07552f;
 
@@ -282,16 +292,18 @@ namespace Aaris.MapReview
 
         private void BuildFlightPath()
         {
-            flightTerrains = Terrain.activeTerrains;
-            var terrains = flightTerrains;
+            var terrains = Terrain.activeTerrains;
             float minX = 1000f, maxX = -1000f, minZ = 1000f, maxZ = -1000f;
             float tallest = -50f;
             if (terrains != null && terrains.Length > 0)
             {
-                foreach (var terrain in terrains)
+                flightTerrains = new FlightTile[terrains.Length];
+                for (int i = 0; i < terrains.Length; i++)
                 {
+                    var terrain = terrains[i];
                     if (terrain == null || terrain.terrainData == null) continue;
                     Vector3 p = terrain.transform.position, s = terrain.terrainData.size;
+                    flightTerrains[i] = new FlightTile { terrain = terrain, origin = p, size = s };
                     minX = Mathf.Min(minX, p.x); maxX = Mathf.Max(maxX, p.x + s.x);
                     minZ = Mathf.Min(minZ, p.z); maxZ = Mathf.Max(maxZ, p.z + s.z);
                     for (int a = 0; a <= 4; a++)
@@ -722,12 +734,11 @@ namespace Aaris.MapReview
             Vector3 now = transform.position;
             for (int i = 0; i < flightTerrains.Length; i++)
             {
-                Terrain tile = flightTerrains[i];
+                ref FlightTile surface = ref flightTerrains[i];
+                if (!surface.Contains(now.x, now.z)) continue;
+                Terrain tile = surface.terrain;
                 if (tile == null || tile.terrainData == null) continue;
-                Vector3 origin = tile.transform.position;
-                Vector3 size = tile.terrainData.size;
-                if (now.x < origin.x || now.x > origin.x + size.x ||
-                    now.z < origin.z || now.z > origin.z + size.z) continue;
+                Vector3 origin = surface.origin, size = surface.size;
                 float groundY = origin.y + tile.SampleHeight(now);
                 // Only a nearby, walkable, above-water surface qualifies.
                 // This bounded correction handles a missed Terrain collider
@@ -814,14 +825,15 @@ namespace Aaris.MapReview
                     float z = waterPosition.z + Mathf.Sin(angle) * radii[ring];
                     for (int i = 0; i < flightTerrains.Length; i++)
                     {
-                        Terrain tile = flightTerrains[i];
+                        ref FlightTile surface = ref flightTerrains[i];
+                        if (!surface.Contains(x, z)) continue;
+                        Terrain tile = surface.terrain;
                         if (tile == null || tile.terrainData == null ||
                             !tile.gameObject.activeInHierarchy) continue;
                         TerrainCollider terrainCollider = tile.GetComponent<TerrainCollider>();
                         if (terrainCollider == null || !terrainCollider.enabled) continue;
 
-                        Vector3 origin = tile.transform.position;
-                        Vector3 size = tile.terrainData.size;
+                        Vector3 origin = surface.origin, size = surface.size;
                         float inset = radius + 0.35f;
                         if (x < origin.x + inset || x > origin.x + size.x - inset ||
                             z < origin.z + inset || z > origin.z + size.z - inset)
@@ -860,13 +872,13 @@ namespace Aaris.MapReview
             float support = SeaSurfaceHeight;
             var terrains = flightTerrains;
             if (terrains != null)
-                foreach (var t in terrains)
+                foreach (var surface in terrains)
                 {
+                    if (!surface.Contains(position.x, position.z)) continue;
+                    Terrain t = surface.terrain;
                     if (t == null || t.terrainData == null) continue;
-                    Vector3 p = t.transform.position, sz = t.terrainData.size;
-                    if (position.x >= p.x && position.x <= p.x + sz.x &&
-                        position.z >= p.z && position.z <= p.z + sz.z)
-                        support = Mathf.Max(support, p.y + t.SampleHeight(position));
+                    Vector3 p = surface.origin;
+                    support = Mathf.Max(support, p.y + t.SampleHeight(position));
                 }
 
             Ray groundRay = new Ray(position + Vector3.up * 0.75f, Vector3.down);
@@ -1035,19 +1047,17 @@ namespace Aaris.MapReview
             return focus + direction * allowed;
         }
 
-        // Terrain.SampleHeight returns world-space Y even for negative-Y
-        // tiles. Never add terrain.transform.position.y a second time.
+        // Apply the same terrain-relative height convention as touchdown.
         private Vector3 ClampCameraAboveTerrain(Vector3 point)
         {
             var tiles = flightTerrains;
             if (tiles == null) return point;
-            foreach (var tile in tiles)
+            foreach (var surface in tiles)
             {
+                if (!surface.Contains(point.x, point.z)) continue;
+                Terrain tile = surface.terrain;
                 if (tile == null || tile.terrainData == null) continue;
-                Vector3 origin = tile.transform.position;
-                Vector3 size = tile.terrainData.size;
-                if (point.x < origin.x || point.x > origin.x + size.x ||
-                    point.z < origin.z || point.z > origin.z + size.z) continue;
+                Vector3 origin = surface.origin;
                 // Overlapping terrain tiles can differ at their edges.
                 // Clamp to the highest actual surface rather than trusting
                 // whichever tile happens to be enumerated first.

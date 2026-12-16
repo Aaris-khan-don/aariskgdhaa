@@ -29,14 +29,21 @@ namespace Aaris.MapReview
             transportClock = clock;
             // Even at 10 Hz the normal route has > 200 frames. Bound terrain
             // and overlap work independently of the number already in flight.
+            // One accepted pad can require 20 height queries plus overlaps.
+            // Spread those checks across the route instead of spending four
+            // full plans on the first flight frame. Retain the retry budget
+            // if the next exit is close or the first pad is obstructed.
+            float lead = plannedFlights == 0 ? 0f : flights[plannedFlights - 1].exitAt - clock;
             int budget = 4;
+            if (lead >= 6f) budget = 0;
+            else if (lead >= 2f) budget = 1;
             while (plannedFlights < RivalCount && budget-- > 0)
             {
                 if (TryPlanFlight(plannedFlights, start, end, duration, out var plan))
                 {
                     flights[plannedFlights++] = plan;
                     siteAttempts = 0;
-                    if (plannedFlights > 1 && flights[plannedFlights - 1].exitAt > clock + 2f) break;
+                    if (flights[plannedFlights - 1].exitAt > clock + .5f) break;
                 }
                 else if (++siteAttempts >= 96)
                 {
@@ -50,6 +57,11 @@ namespace Aaris.MapReview
             // the next seat number. A denied native slot stays pending.
             float earliest = float.PositiveInfinity;
             int approach = -1;
+            float firstApproach = clock + 1.6f;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            int prepare = -1;
+            float prepareBy = clock + 4f;
+#endif
             for (int i = 0; i < plannedFlights; i++)
             {
                 if (populatedSlots[i] || clock < nextLandingProbe[i]) continue;
@@ -59,12 +71,30 @@ namespace Aaris.MapReview
                     landingSlot = i;
                     earliest = at;
                 }
-                else if (at > clock && at - clock < 1.6f && !finalApproachChecked[i])
+                else if (at > clock && at < firstApproach && !finalApproachChecked[i])
+                {
+                    firstApproach = at;
                     approach = i;
+                }
+#if UNITY_ANDROID && !UNITY_EDITOR
+                if (at > clock && at < prepareBy && rivalHeadQueries[i] == null)
+                {
+                    prepare = i;
+                    prepareBy = at;
+                }
+#endif
             }
             if (approach >= 0)
                 finalApproachChecked[approach] = CheckLanding(approach);
             if (earliest <= clock) return true;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Use a spare, admitted frame ahead of the earliest arrival.
+            // Never race the initial pool, defer a due seat or activate an
+            // actor before touchdown. CanAttemptRivalSpawn still retries.
+            if (prepare >= 0 && approach < 0 && rivalVisualPrewarmComplete &&
+                AarisMobileStreamingFrameGate.IsConstrainedDevice())
+                PrepareRivalQuery(prepare);
+#endif
             landingSlot = -1;
             return false;
         }
