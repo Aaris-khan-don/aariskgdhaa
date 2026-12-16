@@ -1,3 +1,13 @@
+## 16 December 2026 | Aaris Test 0.3.5 published
+
+[Direct APK](https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-49781639084-1/AarisGame.apk) · [Installation report](https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-49781639084-1/AarisGame.install-report.json) · [Passing release run](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/49781639084)
+
+Version code 20261216. SHA-256 `4f10f4a8775d8cc5fa570fa17d25da3a19bb8fc9958c76a9a590a72bc8dfb0f8`, 551381943 bytes. The release tag points to the original [Unity build source](https://github.com/sundamunda299-rok/Unity-Game-Aris/commit/91395b86a7bf499af4ccd67812966abc30771656) after PRs #272, #273 and #274. [PR #275](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/275) updated only the installation test, workflow and docs. The selected Codespace and main were verified clean at `4d70794da3844380c5723d5245bef3b5b6227880`.
+
+The retest verified the successful native build and transfer of run 49768301468, the pinned certificate, original source and the same APK hash. Android 13 and Android 15 emulators with ARM64 translation passed fresh install, same-file reinstall, installed digest and Unity launcher resolution. Android 15 also verified the prior 0.3.4 remained installed with the same digest. GitHub's public asset digest matches the built APK. The public direct link and report both responded. No further build required.
+
+The original test signing key was unavailable on the replacement host. The new isolated Aaris Test uses separate data. Retain its signing key privately on the selected host for future updates. Do not remove previous installations. Actual gameplay, FPS, thermal behaviour and installation on the owner's Snapdragon phone remain unmeasured.
+
 ## 16 December 2026 | Verify existing signed Android candidate
 
 [Native build 49768301468](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/49768301468) completed Unity compilation from `91395b86a7bf499af4ccd67812966abc30771656`. The 551381943-byte candidate has SHA-256 `4f10f4a8775d8cc5fa570fa17d25da3a19bb8fc9958c76a9a590a72bc8dfb0f8`. API 35 signature verification, v1 through v3, 16 KB ZIP alignment, 12 native libraries, transfer and API 33 installation passed. The API 35 test exited after device startup without a specific diagnostic. No release was published by this attempt.
