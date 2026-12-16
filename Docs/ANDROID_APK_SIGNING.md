@@ -131,3 +131,18 @@ installation report. These report emulator installation separately from
 physical-phone installation and game runtime, which remain untested until
 actually exercised. Preserve the private signer; never attach it to a release.
 
+### Retesting a signed candidate
+
+If only the install stage failed after a successful build and transfer, the
+owner can run the build workflow on main with the same machine, signing mode
+and explicit expected certificate. Set the optional `retry_install` input to
+`RUN-ATTEMPT:SHA256` using the original run number from its URL, attempt
+number and verified APK digest. Leave the field empty for a new build.
+
+The workflow checks the original main dispatch and its step results, requires
+the source to be a recent ancestor, and accepts only changes to this workflow,
+the installation test and documentation. It reads the previously signed file
+from that run's temporary directory, checks the signer, exact digest and
+native library layout, then repeats both emulator tests. The release tag
+points to the original Unity source. A missing file, changed game input or
+failed check prevents publication.
