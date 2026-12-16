@@ -1,3 +1,17 @@
+## 16 December 2026 | Nearby bot encounters, sustained turns and parking
+
+[PR #272](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/272) merged as `266335a257915e20fc6ecf09988a8d5ff3495828` from `000621681ddf9bf5b81ae998d83b22957469791d`. The existing Codespace was fast-forwarded on main. Its HEAD, origin/main and GitHub main matched with a clean checkout.
+
+Preserved all 100 passengers, terrain and match rules. Close targeting and real hits schedule one priority rival with a supporting actor. The four approaches use delayed cover reactions, finite stock, interruptible healing and checked peeks. Tracking queries are spaced while final contact and shot checks remain live. Landing preparation starts earlier. Long pans now leave a measured opportunity for due work every fifth frame. The existing four-model fleet rotates by catalog weight across unchanged seeded locations. Blue overview hints identify planned parking and green markers indicate nearby live vehicles.
+
+During an injected ten-second continuous fast turn from match seconds 25 to 35, admitted ground actors stayed at 13 on the base revision and increased from 16 to 36 on the change. Both simulations reached 100 by second 60. This measures progress through the scheduler, with different initial seat timings, and does not measure device FPS.
+
+Unity 6000.3.26f1 in a temporary Linux project compiled the runtime with Android release and development symbols. Both automatic and manual Play Mode routes on selected constrained Android code paths reached 100 exits, 100 open canopies and 100 spawned rivals. A paced visit to the 44 selected locations found 19 garage and 25 roadside motors across the four styles. Controlled hit, wall support, obstruction, inventory, medkit and edge selection probes passed. Native QA passed 125 combat checks with the detailed QA HUD enabled, 157 tactics checks and 22 vehicle edge cases. The isolated mixed-distance benchmark moved all 100 actors with 97 virtual bodies.
+
+All seven tree prefabs showed crown motion, stable lower root pixels and stable repeat frames in software OpenGL. Unity compiled 192 wind variants across OpenGL Core, Android GLES3 and Vulkan without warnings. Local validation included 1,423 Python tests, 2,226 subtests, 25 executable C# harnesses and terrain-backed checks on 12,000 planned seats. Sixteen PR workflows passed. The branch-specific native gate was skipped.
+
+The headless Linux match did not reproduce the reported persistent phone slowdown. The Editor search index raised an initialization exception outside the match. No APK was built. Physical Adreno 610 frame-time percentiles, heat, memory pressure, touch input and repeat-match behavior remain unmeasured.
+
 ## 16 December 2026 | Android road and garage vehicle arrival
 
 [PR #271](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/271) merged as `5999f458303042511f62c383fb148898cee7b36a` from `f9bf10429b1fae930b73dc8b8f1366d9c1c64044`. The tested tree is `2956cd5d7af6be1c0476d315518b454a15616583`. All nine PR workflows and all twelve push workflows passed. The existing Codespace was fast-forwarded and verified clean on main at the merge revision.
