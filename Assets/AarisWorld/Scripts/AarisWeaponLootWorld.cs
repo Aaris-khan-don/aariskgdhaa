@@ -531,6 +531,9 @@ namespace Aaris.MapReview
                 (ramMB > 0 && ramMB <= 4096) ||
                 AarisMobileRuntime.UseConstrainedGpuStreamingBudget();
 #endif
+            // Defer the single beacon material and mesh until the loot
+            // resources are ready, off the first aircraft frame on Android.
+            AarisLootBeaconBatch.Install(gameObject);
             // Different each match; deterministic once seed is chosen. A
             // future authoritative server can provide this seed to clients.
             matchSeed = unchecked((uint)DateTime.UtcNow.Ticks) ^

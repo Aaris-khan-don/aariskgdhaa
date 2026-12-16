@@ -137,7 +137,8 @@ Shader "Aaris/Mobile Grounded Surface"
                 float trackAa = max(0.035, fwidth(input.surface.x) * input.surface.z);
                 half tracks = (1.0h - smoothstep(0.07, 0.17 + trackAa, trackMetres)) *
                     min(1.0, 0.17 / trackAa);
-                albedo *= 1.0h - tracks * _WheelWear * annotated * (0.65h + 0.35h * grainBreakup);
+                half worn = tracks * _WheelWear * annotated * (0.65h + 0.35h * grainBreakup);
+                albedo *= 1.0h - worn;
                 albedo = lerp(albedo, input.ground.rgb, dust * _EdgeBlend);
                 half3 normal = NormalizeNormalPerPixel(input.normalWS);
                 InputData lighting = (InputData)0;
@@ -153,7 +154,10 @@ Shader "Aaris/Mobile Grounded Surface"
                 SurfaceData surface = (SurfaceData)0;
                 surface.albedo = albedo;
                 surface.specular = half3(0.04h,0.04h,0.04h);
-                surface.smoothness = _Smoothness;
+                // The compacted strips catch the sun a little earlier than
+                // loose verge dust. Reuse the filtered colour masks so the
+                // highlight fades with the mark at sub-pixel distances.
+                surface.smoothness = saturate(_Smoothness * (1.0h - 0.55h * dust) + worn * .85h);
                 surface.normalTS = half3(0,0,1);
                 surface.occlusion = 1;
                 surface.alpha = 1;

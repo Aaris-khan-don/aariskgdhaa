@@ -231,6 +231,7 @@ namespace Aaris.MapReview
         private int priorWorldTarget;
         private AarisMobileWorldBudget.FramePacing framePacing;
         private bool manageGroundCadence;
+        private float fastBudgetMs;
         private float originalRenderScale = 1f;
         private float lastAppliedRenderScale = 1f;
         private int originalMsaaSamples, appliedMsaaSamples;
@@ -729,8 +730,8 @@ namespace Aaris.MapReview
             lastAppliedRenderScale = androidPipeline.renderScale;
             priorWorldTarget = Application.targetFrameRate;
             if (priorWorldTarget > 30) Application.targetFrameRate = 30;
-            manageGroundCadence = adreno610Terrain && priorWorldTarget == 60 &&
-                EffectiveAndroidTargetFps(priorWorldTarget) >= 40f;
+            fastBudgetMs = 1000f / EffectiveAndroidTargetFps(priorWorldTarget);
+            manageGroundCadence = adreno610Terrain && priorWorldTarget == 60 && fastBudgetMs <= 25f;
             ConfigureLowMemoryVegetation();
             worldBudget = new AarisMobileWorldBudget(androidPipeline, mobileFoliageTiles,
                 adreno610: adreno610Terrain);
@@ -752,13 +753,16 @@ namespace Aaris.MapReview
             bool ready = startupDrop != null && startupDrop.HasLanded &&
                 Time.unscaledTime >= flightResolutionUntil && !worldPressure.Heavy &&
                 !worldPressure.PaceRecovery && AarisAndroidThermalGovernor.ThermalStatus >= 0;
+            // CPU-only GLES drivers can veto an upgrade without enabling
+            // GPU profiling or assuming a 30 FPS present means spare GPU time.
+            bool room = AarisMobileStreamingFrameGate.HasCadenceHeadroom(fastBudgetMs);
             framePacing.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds(),
-                ready, hot);
+                ready, hot, room, !AarisMobileStreamingFrameGate.IsInteractionFrame);
             int target = framePacing.Fast ? priorWorldTarget : 30;
             if (target != current)
             {
                 Application.targetFrameRate = target;
-                if (!framePacing.Fast) manageGroundCadence = false;
+                if (framePacing.Finished) manageGroundCadence = false;
             }
         }
 

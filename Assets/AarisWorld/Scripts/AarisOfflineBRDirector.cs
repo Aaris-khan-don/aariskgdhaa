@@ -4170,7 +4170,8 @@ namespace Aaris.MapReview
             spatialSlot = encounterSlot;
             approach = StyleFor(encounterSlot);
             remainingWalls = approach == Approach.Push ? 2 : 1;
-            deployAfter = peekAfter = peekingUntil = nextExposureProbe = 0f;
+            deployAfter = peekAfter = peekingUntil = nextExposureProbe = nextShelterAttempt = 0f;
+            retryCloser = false;
             swingSign = (encounterSlot & 1) == 0 ? 1f : -1f;
             physicalThinkPending = alternativePending = false;
             patrolProgress = default;
@@ -6046,6 +6047,22 @@ namespace Aaris.MapReview
             float distance = to.magnitude;
             if (distance < .1f) return false;
             Ray ray = new Ray(eye, to / distance);
+            // Most sight lines have no self contact. A closest-hit query
+            // can prune everything behind a wall instead of returning all
+            // overlapping bodies, foliage and walls to managed code.
+            if (!Physics.Raycast(ray, out RaycastHit nearestHit, distance,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) return false;
+            Collider firstCollider = nearestHit.collider;
+            if (firstCollider == null) return false;
+            if (!firstCollider.transform.IsChildOf(transform))
+            {
+                shotHit = nearestHit;
+                return firstCollider.transform.IsChildOf(victim) &&
+                    (owner == null || !owner.HasInactiveRivalShotCover(ray, nearestHit.distance));
+            }
+
+            // A shoulder or another child collider in front of the eye
+            // requires the original ordered external-contact resolution.
             int count = Physics.RaycastNonAlloc(ray, sightHits, distance,
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             RaycastHit[] hits = sightHits;
@@ -6056,24 +6073,9 @@ namespace Aaris.MapReview
                 hits = crowdedSightHits;
                 count = Physics.RaycastNonAlloc(ray, crowdedSightHits, distance,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                if (count >= crowdedSightHits.Length)
-                {
-                    // Saturated NonAlloc results are unordered. Obtain the
-                    // actual first surface without allocating RaycastAll.
-                    // If it is our own collider, fail closed rather than
-                    // risk ignoring cover and allowing a shot through a wall.
-                    if (!Physics.Raycast(ray, out RaycastHit nearestHit, distance,
-                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
-                        return false;
-                    Collider firstCollider = nearestHit.collider;
-                    if (firstCollider == null ||
-                        firstCollider.transform.IsChildOf(transform))
-                        return false;
-                    shotHit = nearestHit;
-                    return firstCollider.transform.IsChildOf(victim) &&
-                        (owner == null ||
-                         !owner.HasInactiveRivalShotCover(ray, nearestHit.distance));
-                }
+                // The closest collider was ours and the full external set
+                // is unknown. Fail closed without repeating the same ray.
+                if (count >= crowdedSightHits.Length) return false;
             }
             float first = distance + 1f;
             Collider closest = null;
@@ -6266,7 +6268,9 @@ namespace Aaris.MapReview
                     11f, crowdedCoverCandidates, Physics.DefaultRaycastLayers,
                     QueryTriggerInteraction.Ignore);
             }
-            float best = float.PositiveInfinity;
+            if (count == 0 || owner == null) return;
+            var options = owner.coverOptions;
+            int optionCount = 0;
             for (int i = 0; i < count; i++)
             {
                 Collider obstacle = candidates[i];
@@ -6279,13 +6283,27 @@ namespace Aaris.MapReview
                 if (!TryTacticalCoverPoint(bounds, attackerPosition, selfPosition, out Vector3 candidate))
                     continue;
                 float cost = (candidate - selfPosition).sqrMagnitude;
-                if (cost < 2f || cost > 160f || cost >= best ||
-                    !TryGroundedCoverPoint(candidate, out candidate)) continue;
-                cost = (candidate - selfPosition).sqrMagnitude;
-                if (cost < 2f || cost > 160f || cost >= best) continue;
+                if (cost < 2f || cost > 160f) continue;
+                AarisOfflineBRDirector.CoverOption.Push(options, optionCount++,
+                    new AarisOfflineBRDirector.CoverOption { index = i, point = candidate, cost = cost });
+            }
+            // OverlapSphere results are unordered. Try nearer options first.
+            // Adding vertical displacement cannot improve the XZ lower
+            // bound. Equal final costs keep the original overlap order.
+            float best = float.PositiveInfinity;
+            int bestIndex = int.MaxValue;
+            Vector3 coverFrom = attackerPosition + Vector3.up * 1.25f;
+            while (optionCount > 0)
+            {
+                var option = AarisOfflineBRDirector.CoverOption.Pop(options, --optionCount);
+                if (option.cost > best || (option.cost == best && option.index >= bestIndex)) break;
+                Collider obstacle = candidates[option.index];
+                Vector3 candidate = option.point;
+                if (!TryGroundedCoverPoint(candidate, out candidate)) continue;
+                float cost = (candidate - selfPosition).sqrMagnitude;
+                if (cost < 2f || cost > 160f || cost > best ||
+                    (cost == best && option.index >= bestIndex)) continue;
                 // A low obstacle must really stop a standing-height shot.
-                // Only queried on the existing 1.5s damage/cover cooldown.
-                Vector3 coverFrom = attackerPosition + Vector3.up * 1.25f;
                 Vector3 coverRay = candidate + Vector3.up - coverFrom;
                 float coverDistance = coverRay.magnitude;
                 if (coverDistance < .2f ||
@@ -6296,6 +6314,7 @@ namespace Aaris.MapReview
                 // shared 100-rival reservation roster.
                 if (!owner.IsRivalCoverAvailable(candidate, spatialSlot, now)) continue;
                 best = cost;
+                bestIndex = option.index;
                 coverDestination = candidate;
             }
             if (best < float.PositiveInfinity)

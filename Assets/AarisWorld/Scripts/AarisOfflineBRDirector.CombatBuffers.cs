@@ -18,6 +18,48 @@ namespace Aaris.MapReview
             internal readonly Collider[] crowdedCover = new Collider[128];
         }
 
+        // Synchronous cover scoring has no damage callbacks. Reuse one
+        // director-local heap of value types, never references to retired actors.
+        // The lower bound is XZ cost before the ground probe adds height.
+        internal struct CoverOption
+        {
+            internal Vector3 point;
+            internal float cost;
+            internal int index;
+
+            private bool Before(CoverOption other) =>
+                cost < other.cost || (cost == other.cost && index < other.index);
+
+            internal static void Push(CoverOption[] heap, int at, CoverOption value)
+            {
+                while (at > 0)
+                {
+                    int parent = (at - 1) / 2;
+                    if (!value.Before(heap[parent])) break;
+                    heap[at] = heap[parent];
+                    at = parent;
+                }
+                heap[at] = value;
+            }
+
+            internal static CoverOption Pop(CoverOption[] heap, int remaining)
+            {
+                CoverOption first = heap[0], tail = heap[remaining];
+                int at = 0;
+                for (int child = 1; child < remaining; child = at * 2 + 1)
+                {
+                    if (child + 1 < remaining && heap[child + 1].Before(heap[child])) child++;
+                    if (!heap[child].Before(tail)) break;
+                    heap[at] = heap[child];
+                    at = child;
+                }
+                heap[at] = tail;
+                return first;
+            }
+        }
+
+        internal readonly CoverOption[] coverOptions = new CoverOption[128];
+
         private readonly RivalCombatQueries[] rivalCombatQueries =
             new RivalCombatQueries[RivalCount];
 

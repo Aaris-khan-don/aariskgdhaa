@@ -149,7 +149,8 @@ namespace Aaris.MapReview.Editor
                 var normalVariants = new[] { Array.Empty<string>(), new[] { "INSTANCING_ON" },
                     new[] { "_GBUFFER_NORMALS_OCT" }, new[] { "_GBUFFER_NORMALS_OCT", "INSTANCING_ON" } };
                 foreach (string path in new[] { "Resources/AarisRivalContact", "Resources/AarisRivalReadability",
-                    "AarisWorld/Surfaces/AarisWeatheredArchitecture", "AarisWorld/Surfaces/AarisGroundedSurface" })
+                    "AarisWorld/Surfaces/AarisWeatheredArchitecture", "AarisWorld/Surfaces/AarisGroundedSurface",
+                    "Resources/AarisLootBeacons" })
                 {
                     string name = Path.GetFileName(path);
                     Shader shader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/" + path + ".shader");
@@ -158,7 +159,8 @@ namespace Aaris.MapReview.Editor
                     for (int passIndex = 0; passIndex < subshader.PassCount; passIndex++)
                     {
                         ShaderData.Pass pass = subshader.GetPass(passIndex);
-                        string[][] passVariants = pass.Name == "ForwardLit"
+                        string[][] passVariants = pass.Name == "LootGlow" ? new[] { Array.Empty<string>() } :
+                            pass.Name == "ForwardLit"
                             ? new[] { Array.Empty<string>(), new[] { "INSTANCING_ON" },
                                 new[] { "_MAIN_LIGHT_SHADOWS", "_SHADOWS_SOFT" },
                                 new[] { "_MAIN_LIGHT_SHADOWS_CASCADE", "INSTANCING_ON", "FOG_LINEAR" } }

@@ -111,6 +111,7 @@ namespace Aaris.MapReview.Editor
                 CheckHealthAndArmor(root.transform);
                 CheckRivalRounds(root.transform);
                 CheckGearBatch(root.transform);
+                CheckLootBeacons(root.transform);
                 CheckRivalShelter(root.transform);
                 RunMatchBoundaryChecks(root.transform);
                 CheckFallbackEliminationPool(root.transform);
@@ -173,6 +174,90 @@ namespace Aaris.MapReview.Editor
                         health.KillingHeadshot == head, id + (head ? " head " : " body ") + rounds + " rounds");
                     Object.DestroyImmediate(actor);
                 }
+            }
+        }
+
+        private static void CheckLootBeacons(Transform root)
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+            {
+                report.AppendLine("LOOT_BEACONS=NO_GRAPHICS");
+                return;
+            }
+            var scene = Child(root, "Loot beacon fixture");
+            var previous = RenderTexture.active;
+            var target = new RenderTexture(128, 64, 24);
+            var pixels = new Texture2D(128, 64, TextureFormat.RGB24, false);
+            try
+            {
+                var world = Child(scene.transform, "Stationary pickup parent");
+                world.layer = 0;
+                world.transform.position = new Vector3(38f, 28f, 44f);
+                Type type = typeof(AarisWeaponPickup).Assembly.GetType("Aaris.MapReview.AarisLootBeaconBatch", true);
+                type.GetMethod("Install", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] { world });
+                Component batch = world.GetComponent(type);
+                var display = world.GetComponent<MeshRenderer>();
+                var filter = world.GetComponent<MeshFilter>();
+                Check(batch != null && display != null && filter != null && !display.enabled &&
+                    display.sharedMaterial.passCount == 1, "Supported one-pass loot renderer starts idle");
+                var camera = Child(scene.transform, "Beacon observer").AddComponent<Camera>();
+                camera.transform.position = world.transform.position + new Vector3(0f, .17f, -2f);
+                camera.cullingMask = 1 << world.layer;
+                camera.orthographic = true;
+                camera.orthographicSize = .25f;
+                camera.aspect = 2f;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Color.black;
+                camera.targetTexture = target;
+                var pickups = new AarisWeaponPickup[2];
+                for (int i = 0; i < pickups.Length; i++)
+                {
+                    var pickup = pickups[i] = Child(world.transform, "Floor loot").AddComponent<AarisWeaponPickup>();
+                    pickup.transform.localPosition = Vector3.right * (i == 0 ? -.2f : .2f);
+                    if (i == 1) pickup.transform.localRotation = Quaternion.Euler(0f, 0f, 18f);
+                    Check(pickup.Initialize(new AarisWeaponState(AarisWeaponCatalog.Get("SMG"), 15u), i) &&
+                        Read<LineRenderer>(pickup, "beacon") == null, "Batched pickup has no individual line");
+                    foreach (var child in pickup.GetComponentsInChildren<Transform>(true)) child.gameObject.layer = 2;
+                    Set(pickup, "beaconObserver", camera);
+                    Set(pickup, "nextBeaconVisibilityCheck", 0f);
+                    Call(pickup, "Update");
+                }
+                Call(batch, "LateUpdate");
+                Check(display.enabled && filter.sharedMesh.vertexCount == 8 && filter.sharedMesh.subMeshCount == 1,
+                    "Two visible loot markers share one mesh and submesh");
+                Vector3 tip = world.transform.TransformPoint(filter.sharedMesh.vertices[6]);
+                Check(Vector3.Distance(tip, pickups[1].transform.TransformPoint(Vector3.up * .32f)) < .0001f,
+                    "Tilted loot retains the original local beam tip on slopes");
+                camera.Render();
+                RenderTexture.active = target;
+                pixels.ReadPixels(new Rect(0, 0, 128, 64), 0, 0, false);
+                pixels.Apply(false);
+                int left = 0, right = 0;
+                Color brightest = Color.black;
+                for (int y = 0; y < 64; y++)
+                    for (int x = 0; x < 128; x++)
+                    {
+                        var color = pixels.GetPixel(x, y);
+                        if (color.maxColorComponent > brightest.maxColorComponent) brightest = color;
+                        if (color.b < .2f || color.g < .15f || color.b <= color.r) continue;
+                        if (x < 64) left++; else right++;
+                    }
+                report.AppendLine($"CYAN_PIXELS={left},{right} peak={brightest} bounds={display.bounds}");
+                Check(left > 8 && right > 8, "Both cyan markers render into separate halves of the camera target");
+                pickups[0].gameObject.SetActive(false);
+                Call(batch, "LateUpdate");
+                Check(display.enabled && filter.sharedMesh.vertexCount == 4, "Pooled pickup leaves the shared mesh");
+                pickups[1].CommitConsumed();
+                Call(batch, "LateUpdate");
+                Check(!display.enabled, "Consuming the last pickup hides the batch immediately");
+                camera.targetTexture = null;
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                Object.DestroyImmediate(scene);
+                Object.DestroyImmediate(target);
+                Object.DestroyImmediate(pixels);
             }
         }
 
@@ -292,7 +377,18 @@ namespace Aaris.MapReview.Editor
                 Check(staged != null && !staged.gameObject.activeInHierarchy &&
                     (bool)Call(bot, "HasSightTo", player.transform) && service.Count == stock,
                     "Staging cover leaves sight, physics and player stock untouched");
+                // The centre line is clear, but the outer corner of the
+                // original footprint clips an obstacle. Keep stock until the
+                // later, independently supported placement succeeds.
+                var post = Child(scene.transform, "Blocked wall corner").AddComponent<BoxCollider>();
+                post.size = new Vector3(.15f, 1.2f, .15f);
+                post.transform.position = origin + new Vector3(1.38f, .6f, 2.66f);
+                Physics.SyncTransforms();
                 Call(bot, "RespondToHit", due + .01f, feet);
+                float retry = Read<float>(bot, "deployAfter");
+                Check(retry > due && Read<int>(bot, "remainingWalls") == 1 && !staged.gameObject.activeSelf,
+                    "Blocked first footprint schedules a different frame without spending a wall");
+                Call(bot, "RespondToHit", retry + .01f, feet);
                 Physics.SyncTransforms();
                 wall = Object.FindFirstObjectByType<AarisGlooWallHealth>();
                 Check(wall != null && wall == staged && service.Count == stock && Read<int>(bot, "remainingWalls") == 0 &&
@@ -631,26 +727,32 @@ namespace Aaris.MapReview.Editor
                     "Finished match rejects normal awareness presentation and reaches the real fallback");
                 var publish = (Elimination)Delegate.CreateDelegate(typeof(Elimination), director,
                     typeof(AarisOfflineBRDirector).GetMethod("ReportRivalElimination", Private));
+                bool detailed = (bool)typeof(AarisOfflineBRDirector).Assembly
+                    .GetType("Aaris.MapReview.AarisMobileHudStyle", true)
+                    .GetField("DetailedHud", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
                 Text killer = Read<Text>(director, "fallbackKillKiller");
                 Text target = Read<Text>(director, "fallbackKillVictim");
                 Text kind = Read<Text>(director, "recentKillFeed");
                 Text count = Read<Text>(director, "playerKillCountLabel");
+                Check(detailed ? killer != null && target != null && kind != null && count != null :
+                    killer == null && target == null && kind == null && count == null,
+                    "Only the detailed HUD prebuilds the diagnostic elimination labels");
                 int objects = scenario.GetComponentsInChildren<Transform>(true).Length;
                 Canvas.ForceUpdateCanvases();
                 long before = GC.GetAllocatedBytesForCurrentThread();
                 publish(player, victim);
                 long firstBytes = GC.GetAllocatedBytesForCurrentThread() - before;
                 report.AppendLine("FIRST_FALLBACK_KILL_DISPATCH_GC_BYTES=" + firstBytes);
-                Check(firstBytes == 0 && killer.text == "YOU" && target.text == "RIVAL 08" &&
-                    kind.text == "HS" && count.text == "KILLS  1" &&
+                Check(firstBytes == 0 && (!detailed || (killer.text == "YOU" && target.text == "RIVAL 08" &&
+                    kind.text == "HS" && count.text == "KILLS  1")) &&
                     Read<int>(director, "playerEliminations") == 1,
                     "First terminal headshot fallback uses prewarmed actor labels and count without allocation");
                 publish(opponent, victim);
-                Check(killer.text == "RIVAL 04" && target.text == "RIVAL 08" &&
+                Check((!detailed || (killer.text == "RIVAL 04" && target.text == "RIVAL 08")) &&
                     Read<int>(director, "playerEliminations") == 1,
                     "Fallback preserves both cached rival identities without local kill credit");
                 publish(null, victim);
-                Check(killer.text == "WORLD" && target.text == "RIVAL 08" &&
+                Check((!detailed || (killer.text == "WORLD" && target.text == "RIVAL 08")) &&
                     Read<int>(director, "playerEliminations") == 1,
                     "Fallback preserves the environmental attribution without local kill credit");
                 before = GC.GetAllocatedBytesForCurrentThread();
@@ -659,7 +761,7 @@ namespace Aaris.MapReview.Editor
                 long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
                 report.AppendLine("TERMINAL_FALLBACK_KILL_DISPATCH_GC_BYTES=" + bytes);
                 Check(bytes == 0 && scenario.GetComponentsInChildren<Transform>(true).Length == objects &&
-                    Read<int>(director, "playerEliminations") == 87 && count.text == "KILLS  87",
+                    Read<int>(director, "playerEliminations") == 87 && (!detailed || count.text == "KILLS  87"),
                     "Repeated terminal fallback dispatch allocates zero bytes and keeps the same native UI pool");
                 Check(AarisTacticalAwareness.PlayerEliminations == 0,
                     "Terminal fallback cannot duplicate awareness kill credit");

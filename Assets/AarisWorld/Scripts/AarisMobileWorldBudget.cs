@@ -17,22 +17,28 @@ namespace Aaris.MapReview
         internal const float HighDetails = 12f;
         private const float CriticalTreeLod = .75f;
 
-        // Start on the safe display divisor. A sustained cool ground view
-        // can try the requested faster cadence once. A failed trial stays
-        // at the safe cadence for this match instead of cycling every minute.
+        // A fast target that never worked should not recur. A sustained
+        // fast run interrupted by heat or a busy fight earns one recovery
+        // attempt after a longer quiet window, without reloading the map.
         internal struct FramePacing
         {
-            private float elapsed;
-            private int frames, missed, consecutive;
-            private bool tried;
+            private float elapsed, fastSeconds;
+            private int frames, missed, consecutive, attempts;
             internal bool Fast { get; private set; }
+            internal bool Finished => !Fast && (attempts >= 2 || attempts == 1 && fastSeconds < 15f);
 
-            internal void Observe(float dt, float budget, bool ready, bool hot)
+            internal void Observe(float dt, float budget, bool ready, bool hot,
+                bool roomToRaise = true, bool quiet = true)
             {
-                if (!Fast && tried) return;
+                if (Finished) return;
                 if (hot || !ready || !(dt > 0f && dt < 1f))
                 {
                     Fast = false;
+                    ResetWindow();
+                    return;
+                }
+                if (!Fast && !roomToRaise)
+                {
                     ResetWindow();
                     return;
                 }
@@ -50,12 +56,20 @@ namespace Aaris.MapReview
                     // A single load or GC spike cannot end a good run.
                     if (consecutive >= 5 || (elapsed >= 1f && missed * 10 >= frames))
                         Fast = false;
-                    if (elapsed >= 1f) ResetWindow();
+                    else fastSeconds += dt;
+                    if (!Fast || elapsed >= 1f) ResetWindow();
                     return;
                 }
-                if (elapsed < 12f) return;
+                if (elapsed < (attempts == 0 ? 12f : 30f)) return;
                 if (missed * 100 <= frames)
-                    Fast = tried = true;
+                {
+                    // Do not change presentation timing during a shot,
+                    // camera gesture or the frame of a missed present.
+                    if (!quiet || consecutive > 0) return;
+                    Fast = true;
+                    fastSeconds = 0f;
+                    attempts++;
+                }
                 ResetWindow();
             }
 

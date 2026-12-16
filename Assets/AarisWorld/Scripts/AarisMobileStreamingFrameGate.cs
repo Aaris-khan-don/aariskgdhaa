@@ -240,6 +240,11 @@ namespace Aaris.MapReview
             return true;
         }
 
+        // Reuse the smoothed active-work samples. BeginBudgetFrame expires
+        // stale timers. Missing timers leave the paced-frame trial in charge.
+        internal static bool HasCadenceHeadroom(float fastBudgetMs) =>
+            recentCpuMs < fastBudgetMs * .90f && recentGpuMs < fastBudgetMs * .90f;
+
         private static float SmoothTiming(float previous, float observed)
         {
             return previous <= 0f ? observed : previous + (observed - previous) *

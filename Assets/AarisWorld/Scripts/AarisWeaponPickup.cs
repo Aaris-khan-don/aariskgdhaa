@@ -77,6 +77,8 @@ namespace Aaris.MapReview
         private Transform model;
         private Renderer[] modelRenderers;
         private LineRenderer beacon;
+        private AarisLootBeaconBatch beaconBatch;
+        private bool inBatch;
         private Camera beaconObserver;
         private float nextBeaconVisibilityCheck;
         private bool reserved, consumed;
@@ -98,6 +100,7 @@ namespace Aaris.MapReview
         {
             consumed = true;
             reserved = false;
+            HideBeacon();
         }
         // Non-negative = baked match node; negative = a player-dropped gun.
         public int CandidateIndex => candidateIndex;
@@ -182,7 +185,10 @@ namespace Aaris.MapReview
                 -modelBounds.center.z * scale);
             // Keep a small near-range marker for loot hidden in tall grass.
             // Ground contact for the model uses the existing instanced shadow batch.
-            Material beaconPaint = AarisLootBeaconMaterial.Get();
+            // Standalone pickups and unsupported shaders retain the original line.
+            if (transform.parent != null)
+                transform.parent.TryGetComponent(out beaconBatch);
+            Material beaconPaint = beaconBatch != null ? null : AarisLootBeaconMaterial.Get();
             if (beaconPaint != null)
             {
                 var lineObject = new GameObject("Loot subtle beacon");
@@ -242,12 +248,24 @@ namespace Aaris.MapReview
             // Hysteresis and a 0.45s sampling interval prevent toggle thrash while
             // leaving the actual gun models, collision, persistence and pickup
             // range completely unchanged. No new materials or scene objects.
-            if (beacon != null && Time.unscaledTime >= nextBeaconVisibilityCheck)
+            if (Time.unscaledTime >= nextBeaconVisibilityCheck && (beaconBatch != null || beacon != null))
             {
                 nextBeaconVisibilityCheck = Time.unscaledTime + 0.45f;
                 if (beaconObserver == null || !beaconObserver.isActiveAndEnabled)
                     beaconObserver = FindBeaconCamera();
-                if (beaconObserver != null && beaconObserver.isActiveAndEnabled)
+                if (beaconBatch != null)
+                {
+                    float limit = inBatch ? 16f : 13f;
+                    bool near = !consumed && beaconObserver != null && beaconObserver.isActiveAndEnabled &&
+                        (beaconObserver.transform.position - transform.position).sqrMagnitude < limit * limit;
+                    if (inBatch != near)
+                    {
+                        inBatch = near;
+                        beaconBatch.SetVisible(this, near);
+                    }
+                    return;
+                }
+                if (!consumed && beaconObserver != null && beaconObserver.isActiveAndEnabled)
                 {
                     float rangeSq = (beaconObserver.transform.position -
                         transform.position).sqrMagnitude;
@@ -275,6 +293,13 @@ namespace Aaris.MapReview
         private void OnDisable()
         {
             activePickups.Remove(this);
+            HideBeacon();
+        }
+
+        private void HideBeacon()
+        {
+            if (inBatch && beaconBatch != null) beaconBatch.SetVisible(this, false);
+            inBatch = false;
             if (beacon != null) beacon.enabled = false;
             // Beacon material is shared and owned by the global cache.
         }

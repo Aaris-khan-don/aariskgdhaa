@@ -31,7 +31,7 @@ class RivalNonAllocOverflow(unittest.TestCase):
         self.assertLess(routine.index("hits = crowdedSpawnHits;"),
                         routine.index("hits = Physics.OverlapCapsule("))
 
-    def test_los_reuses_crowded_buffer_before_single_nearest_fallback(self):
+    def test_los_uses_nearest_then_pooled_queries_only_for_self_contact(self):
         self.assertIn("private RaycastHit[] sightHits;", RIVAL)
         self.assertIn("private RaycastHit[] crowdedSightHits;", RIVAL)
         routine = RIVAL.split("private bool HasSight()", 1)[1].split(
@@ -52,8 +52,14 @@ class RivalNonAllocOverflow(unittest.TestCase):
         self.assertIn("if (hit.distance < first)", routine)
         self.assertIn("hit.collider.transform.IsChildOf(transform)", routine)
         self.assertIn("closest.transform.IsChildOf(victim)", routine)
-        self.assertLess(routine.index("hits = crowdedSightHits;"),
-                        routine.index("Physics.Raycast(ray, out RaycastHit nearestHit"))
+        closest = "Physics.Raycast(ray, out RaycastHit nearestHit"
+        self.assertEqual(routine.count(closest), 1)
+        self.assertLess(routine.index(closest), routine.index("if (!firstCollider.transform.IsChildOf(transform))"))
+        self.assertLess(routine.index("return firstCollider.transform.IsChildOf(victim)"),
+                        routine.index("Physics.RaycastNonAlloc(ray, sightHits, distance,"))
+        self.assertLess(routine.index("Physics.RaycastNonAlloc(ray, sightHits, distance,"),
+                        routine.index("hits = crowdedSightHits;"))
+        self.assertIn("if (count >= crowdedSightHits.Length) return false;", routine)
 
     def test_synthetic_saturation_preserves_blockers_and_closest_hit(self):
         rng = random.Random(20261119)

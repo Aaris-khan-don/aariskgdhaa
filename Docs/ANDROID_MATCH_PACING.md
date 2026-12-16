@@ -10,6 +10,22 @@ Compatible visible gear meshes share submissions by weapon layout, part, submesh
 
 An engaged rival can stage one inactive cover object during its delayed reaction when art and the frame budget are available. It spends its own stock only after checking current support, clearance and sight. A reload or heal still takes time. A low-memory signal drops spare cover. A drawn gun shows a center mark and an equipped optic shows a small rim before firing. Magnification stays on the existing aim control.
 
+## Recovery within a match
+
+On the Adreno 610 profile, a 60 FPS request starts at a 30 FPS limit. The existing refresh-rate divisor still applies. A 90 Hz panel can present the faster target at 45 FPS. The first trial requires 12 seconds of stable ground play. Recent active CPU or GPU time at or above 90% of the faster frame budget vetoes an increase. The timers expire independently. Missing timers leave frame intervals, thermal status and memory pressure in control. Promotion also waits for the end of an interaction and an on-time frame.
+
+Previously, dropping back to 30 ended every trial for the entire match. A trial that sustained the faster cadence for at least 15 seconds can now recover once following 30 stable seconds at the lower target. A failed first trial or a second fallback holds the safe target for the rest of the match. Thermal and memory pressure still take precedence. This policy can explain a target that stays at 30 until a restart. A phone trace is needed to distinguish that from individual long frames at the same target.
+
+## Sight, cover and nearby loot
+
+The compact HUD shows the fitted magnification on the aim control. With a gun drawn, a direct target can turn the reticle red before the first shot. A 100 ms idle scan tests the spatial positions before attempting an exact line of sight. A retained contact gets a new visibility check after 45 ms. This idle cue never requests target priority or aim assistance. The real shot still checks the camera, the muzzle and streamed cover.
+
+A physical rival checks the first collision along its sight line. A self contact takes the existing pooled multi-hit path and a saturated self-obstructed query rejects the shot. Cover candidates are ordered by squared horizontal distance in one fixed 128-entry buffer per director. Only a potential winner needs a ground probe. Vertical displacement can only add to the cost, and equal final costs preserve the original overlap order. The production C# replay checks 4,096 cases against exhaustive selection. A synthetic set of 128 valid candidates ordered farthest first needs one ground test. Actual savings depend on obstacles and support.
+
+A rival can retry a blocked wall once at a closer position after 120 ms. It must still pass current priority, sight, support and clearance checks. The bot waits for its reload and the healing quiet period before allowing time to finish a medkit. The shared cooldown leaves natural cover available.
+
+The weapon loot world submits nearby beams in one transparent submesh. A membership change rebuilds the shared strip vertices and the camera-facing width is applied in the vertex shader. Logged component counts do not establish a device-wide draw-call reduction. The original line renderer remains available on unsupported hardware. Roads use the existing dust and wear masks for contrasting roughness. Architecture filters sharp highlights using the local variation of the mapped normal. Both changes use the existing forward pass and texture samples.
+
 ## Cover and patrol costs
 
 The map still contains the same 295 saved obstacle references and uses a 55 m activation radius. Its broad phase now uses 32 m cells. Long diagonal sight queries clip the row range per column, including a small margin at grid boundaries. A virtual sight query may stop after finding cover. Player queries against streamed-out geometry still find the nearest hit. A 64-cell budget bounds traversal, with a scan of authored solids for exceptional queries.
@@ -69,5 +85,6 @@ The existing catalog uses a 200 HP rival and a maximum of 14 HP per complete rou
 
 - [Android frame pacing](https://developer.android.com/games/sdk/frame-pacing) and [thermal guidance](https://developer.android.com/games/optimize/adpf/thermal) explain presentation intervals and sustained load.
 - [Unity draw call optimization](https://docs.unity3d.com/6000.0/Documentation/Manual/optimizing-draw-calls.html) and [UI recommendations](https://unity.com/how-to/unity-ui-optimization-tips) inform the shared gear submissions and isolated reticle canvas.
+- The [Unity Boss Room pool](https://github.com/Unity-Technologies/com.unity.multiplayer.samples.coop/blob/main/Assets/Scripts/Infrastructure/NetworkObjectPool.cs) illustrates explicit registration and release. [Unity batching guidance](https://docs.unity3d.com/6000.0/Documentation/Manual/DrawCallBatching.html) describes the cost of batching and restrictions on transparent geometry.
 - [Unity Boids](https://github.com/Unity-Technologies/EntityComponentSystemSamples/blob/master/EntitiesSamples/Assets/Boids/Scripts/BoidSystem.cs) demonstrates spatially grouped neighbor queries. The existing Aaris grid remains in use.
 - [Unity FPS Sample](https://github.com/Unity-Technologies/FPSSample/blob/master/Assets/Scripts/Game/Modules/Effect/SpatialEffect/SpatialEffectSystems.cs) illustrates collecting requests for later processing. [Unity pool source](https://github.com/Unity-Technologies/UnityCsReference/blob/master/Runtime/Export/ObjectPool/ObjectPools.cs) illustrates reuse with bounded retention.
