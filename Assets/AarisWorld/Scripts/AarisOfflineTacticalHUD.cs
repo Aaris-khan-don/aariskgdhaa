@@ -98,6 +98,7 @@ namespace Aaris.MapReview
         private Button healButton, grenadeControl;
         private int medkits, shownMedkits = -1, shownSeconds = -1;
         private bool healing;
+        internal bool UsingMedkit => healing;
         private int backpackLevel;
         private int MedkitCapacity => maxMedkits + backpackLevel * 3;
         private AarisWeaponInventory inventory;

@@ -23,6 +23,8 @@ namespace Aaris.MapReview
         internal int LivingContestants => RivalCount - spawnedRivals + activeRivals +
             (playerHealth != null && !playerHealth.IsDead ? 1 : 0);
         internal int LocalKills => playerEliminations;
+        private const float ArrivalLookahead = 7f;
+        private float firstTouchdown = float.PositiveInfinity;
 
         private bool AdvanceFlights(Vector3 start, Vector3 end, float duration, float clock)
         {
@@ -42,6 +44,7 @@ namespace Aaris.MapReview
                 if (TryPlanFlight(plannedFlights, start, end, duration, out var plan))
                 {
                     flights[plannedFlights++] = plan;
+                    if (plan.landAt < firstTouchdown) firstTouchdown = plan.landAt;
                     siteAttempts = 0;
                     if (flights[plannedFlights - 1].exitAt > clock + .5f) break;
                 }
@@ -53,6 +56,10 @@ namespace Aaris.MapReview
                 }
             }
 
+            // Planning can still add an earlier arrival above. Until even the
+            // earliest seat needs a query body, skip the whole passenger scan.
+            if (clock + ArrivalLookahead < firstTouchdown) return false;
+
             // Flight lengths vary. Select the earliest actual touchdown, not
             // the next seat number. A denied native slot stays pending.
             float earliest = float.PositiveInfinity;
@@ -60,7 +67,7 @@ namespace Aaris.MapReview
             float firstApproach = clock + 1.6f;
 #if UNITY_ANDROID && !UNITY_EDITOR
             int prepare = -1;
-            float prepareBy = clock + 4f;
+            float prepareBy = clock + ArrivalLookahead;
 #endif
             for (int i = 0; i < plannedFlights; i++)
             {

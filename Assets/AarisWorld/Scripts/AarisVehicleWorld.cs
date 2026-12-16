@@ -254,6 +254,8 @@ namespace Aaris.MapReview
         private uint randomState;
         private AarisVehicleType[] vehicleTypes;
         private GameObject[] prefabs;
+        private int[] remainingWeights;
+        private int remainingPicks;
         private GameObject[] wheelPrefabs;
         // Keep verified lightweight art available if an imported FBX later
         // turns out to have broken/empty wheel or body geometry on device.
@@ -740,6 +742,8 @@ namespace Aaris.MapReview
             }
             vehicleTypes = definitions.vehicles;
             prefabs = new GameObject[vehicleTypes.Length];
+            remainingWeights = new int[vehicleTypes.Length];
+            remainingPicks = 0;
             wheelPrefabs = new GameObject[vehicleTypes.Length];
             safeBodyPrefabs = new GameObject[vehicleTypes.Length];
             safeWheelPrefabs = new GameObject[vehicleTypes.Length];
@@ -2158,6 +2162,38 @@ namespace Aaris.MapReview
             }
         }
 
+        // Draw without replacement within one catalog cycle. Each full
+        // cycle represents every validated model in its authored proportion.
+        // One RNG draw per accepted bay keeps the seeded locations unchanged.
+        private bool TryPickVehicleType(out int which)
+        {
+            which = -1;
+            int total = remainingPicks;
+            if (total == 0)
+            {
+                for (int i = 0; i < vehicleTypes.Length; i++)
+                {
+                    if (prefabs[i] != null && wheelPrefabs[i] != null)
+                    {
+                        remainingWeights[i] = vehicleTypes[i].weight;
+                        total += remainingWeights[i];
+                    }
+                }
+            }
+            if (total <= 0) return false;
+            int pick = (int)(Next() % (uint)total);
+            for (int i = 0; i < remainingWeights.Length; i++)
+            {
+                pick -= remainingWeights[i];
+                if (pick >= 0) continue;
+                remainingWeights[i]--;
+                remainingPicks = total - 1;
+                which = i;
+                return true;
+            }
+            return false;
+        }
+
         private bool AddPlan(AarisVehiclePoint point, float minimumSeparation)
         {
             Quaternion heading = Quaternion.Euler(0f, point.yaw, 0f);
@@ -2168,20 +2204,7 @@ namespace Aaris.MapReview
                 if (dx * dx + dz * dz < minimumSeparation * minimumSeparation)
                     return false;
             }
-            int total = 0;
-            for (int i = 0; i < vehicleTypes.Length; i++)
-                if (prefabs[i] != null && wheelPrefabs[i] != null)
-                    total += vehicleTypes[i].weight;
-            // No remainder by zero even if future catalog validation changes.
-            if (total <= 0) return false;
-            int pick = (int)(Next() % (uint)total), which = -1;
-            for (int i = 0; i < vehicleTypes.Length; i++)
-            {
-                if (prefabs[i] == null || wheelPrefabs[i] == null) continue;
-                pick -= vehicleTypes[i].weight;
-                if (pick < 0) { which = i; break; }
-            }
-            if (which < 0) return false;
+            if (!TryPickVehicleType(out int which)) return false;
             plans.Add(new AarisVehicleRecord
             {
                 point = point,
@@ -3386,6 +3409,10 @@ namespace Aaris.MapReview
                         record.residentModelDueAt = now;
                     else if (record.residentModelDueAt < 0f)
                         record.residentModelDueAt = now + 2f;
+                    // A short final approach still gives the authored model
+                    // a head start. Tighten once, never slide the deadline.
+                    if (record.visible == null && distanceSq < 38f * 38f)
+                        record.residentModelDueAt = Mathf.Min(record.residentModelDueAt, now + .45f);
                 }
 #endif
                 if (distanceSq > closestDistanceSq ||
@@ -3575,15 +3602,18 @@ namespace Aaris.MapReview
                 spawnProbes++;
                 if (!TryResolvePlanned(record, out Vector3 pos))
                 {
+                    // Retry the first two adjacent shoulders while the player
+                    // is still approaching. Each retry needs a fresh admission.
+                    bool retrySoon = !record.previouslySpawned && record.failedSpawnProbes <= 2 &&
+                        nearestDistanceSq <= 70f * 70f;
+                    record.nextProbe = now + (retrySoon ? .45f : 3f);
 #if UNITY_ANDROID && !UNITY_EDITOR
                     if (pendingFit.record == record)
                     {
                         DiscardFit();
-                        record.nextProbe = now + 3f;
                         return;
                     }
 #endif
-                    record.nextProbe = now + 3.0f;
                     continue;
                 }
                 // A physics wake or another collision may make the selected
@@ -3696,6 +3726,26 @@ namespace Aaris.MapReview
             if (cabinMaterial != null) Destroy(cabinMaterial);
             foreach (Mesh cabin in cabinMeshes)
                 if (cabin != null) Destroy(cabin);
+        }
+
+        // Full map only. Guide a distant landing to the nearest planned
+        // garage and shoulder without forcing a load or advertising blocked
+        // bays as usable vehicles. The radar still requires a live motor.
+        internal bool TryParkingHint(Vector3 origin, bool roadside, out Vector3 position)
+        {
+            position = default;
+            float best = float.PositiveInfinity;
+            foreach (var record in plans)
+            {
+                if (record.visible != null || (record.point.kind == "roadside") != roadside ||
+                    (!record.previouslySpawned && record.failedSpawnProbes > 0)) continue;
+                Vector3 delta = record.position - origin;
+                float squared = delta.x * delta.x + delta.z * delta.z;
+                if (squared >= best) continue;
+                position = record.position;
+                best = squared;
+            }
+            return best < float.PositiveInfinity;
         }
 
         internal int CopyMapVehicles(Vector3 origin, float maxDistance, Vector3[] positions)

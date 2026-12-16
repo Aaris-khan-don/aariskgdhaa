@@ -883,6 +883,8 @@ namespace Aaris.MapReview
             if (rivalGunfire == null) rivalGunfire = gameObject.AddComponent<AarisRivalGunfireVfx>();
             rivalGunfire.Bind(player);
             InitializeTacticalDirector();
+            encounterInventory = player.GetComponent<AarisWeaponInventory>();
+            encounterHud = player.GetComponent<AarisOfflineTacticalHUD>();
             AarisCombatSurfaceResolver.Prewarm(refresh: true);
             AarisCombatImpactPool.Prewarm(player);
             StartCoroutine(PrewarmPassengerModels());
@@ -928,7 +930,11 @@ namespace Aaris.MapReview
                 ProcessCoverSearch(now, Time.frameCount, AarisMobileStreamingFrameGate.IsInteractionFrame);
             // Drive staged player-attacker selection once per rendered frame.
             // Do not rely on individual bots' staggered 0.35s think ticks.
-            if (drop.HasLanded) RefreshPlayerAttackers();
+            if (drop.HasLanded)
+            {
+                RefreshPlayerAttackers();
+                RefreshPriority(now);
+            }
             TickMatchPacing(now);
             if (drop.HasLanded && now >= nextSprintSound && playerMotor != null && !playerMotor.IsInAir &&
                 playerMotor.PlanarSpeed > playerMotor.JogSpeedMetresPerSecond + .25f &&
@@ -1838,6 +1844,18 @@ namespace Aaris.MapReview
             // Unity's object equality during teardown is unsuitable for this check.
             if ((uint)slot >= RivalCount || !ReferenceEquals(rivals[slot], rival)) return;
 
+            if (ReferenceEquals(preferredRival, rival))
+            {
+                preferredRival = null;
+                preferUntil = confirmedUntil = 0f;
+            }
+            if (ReferenceEquals(attackerTwo, rival)) attackerTwo = null;
+            if (ReferenceEquals(attackerOne, rival))
+            {
+                attackerOne = attackerTwo;
+                attackerTwo = null;
+                nextAttackerSelection = 0f;
+            }
             ForgetDormantRival(slot);
             RemoveRivalSpacingSlot(slot);
             RemoveRivalSpatialSlot(slot);
@@ -1920,8 +1938,6 @@ namespace Aaris.MapReview
                 rivals.Length);
             for (int i = attackerScanCursor; i < end; i++)
             {
-                AarisOfflineRival bot = rivals[i];
-                if (bot == null || !bot.IsAlive) continue;
                 // A rival's tracked world position changes on every movement,
                 // including same-cell movement. Keep a 6m broadphase margin
                 // beyond the maximum tactical sight range, covering frame-level
@@ -1933,6 +1949,8 @@ namespace Aaris.MapReview
                     (rivalSpatialPositions[i] - playerPosition).sqrMagnitude >=
                         AarisOfflineRival.PlayerThreatBroadphaseRange *
                         AarisOfflineRival.PlayerThreatBroadphaseRange) continue;
+                AarisOfflineRival bot = rivals[i];
+                if (bot == null || !bot.IsAlive) continue;
                 if (!bot.HasVisibleBody) continue;
                 float distance = (bot.transform.position - playerPosition).sqrMagnitude;
                 // Reject distant targets before the expensive physical LOS ray.
@@ -2528,9 +2546,13 @@ namespace Aaris.MapReview
         }
 
         internal static bool TryAcquireAimTarget(Camera camera, Transform shooter,
-            float range, float coneDegrees, out Vector3 aimedDirection) =>
-            TryAcquireAimLock(camera, shooter, range, coneDegrees,
-                out aimedDirection, out _);
+            float range, float coneDegrees, out Vector3 aimedDirection)
+        {
+            if (!TryAcquireAimLock(camera, shooter, range, coneDegrees,
+                out aimedDirection, out AarisOfflineRival rival)) return false;
+            ForPlayer(shooter)?.Prioritize(rival, true);
+            return true;
+        }
 
         internal static bool TryAcquireAimLock(Camera camera, Transform shooter,
             float range, float coneDegrees, out Vector3 aimedDirection,
@@ -3239,6 +3261,7 @@ namespace Aaris.MapReview
             if (engagedOpponent == visibleOpponent) return;
             aimSettledSince = -1f;
             burstRemaining = 0;
+            roundsOnTarget = 0;
             if (visibleOpponent == null)
             {
                 // A short break at a doorway or tree interrupts the shot,
@@ -3340,6 +3363,12 @@ namespace Aaris.MapReview
             if (carriedGun == null)
                 return distance > 1.7f ? owner.RivalJogSpeed : 0f;
             float preferred = FireRange * 0.62f;
+            if (!virtualBody && target == playerTarget && sight && owner.HasPriority(this, Time.time))
+            {
+                if (approach == Approach.Push)
+                    preferred = FireRange * (owner.VisibleRecovery ? .22f : .44f);
+                else if (approach == Approach.Patient) preferred = FireRange * .78f;
+            }
             float near = Mathf.Max(5f, preferred - 4f);
             float far = Mathf.Max(near + 4f, preferred + 4f);
             if (holdingEngagementRange)
@@ -3506,6 +3535,7 @@ namespace Aaris.MapReview
         {
             if (virtualBody == virtualized) return;
             virtualBody = virtualized;
+            if (virtualized) deployAfter = peekAfter = nextTrackingProbe = 0f;
             physicalThinkPending = false;
             patrolDetour = default;
             virtualMotionActive = smoothVirtualMotion = false;
@@ -4127,6 +4157,10 @@ namespace Aaris.MapReview
         {
             owner = director;
             spatialSlot = encounterSlot;
+            approach = StyleFor(encounterSlot);
+            remainingWalls = approach == Approach.Push ? 2 : 1;
+            deployAfter = peekAfter = nextExposureProbe = 0f;
+            swingSign = (encounterSlot & 1) == 0 ? 1f : -1f;
             physicalThinkPending = false;
             patrolDetour = default;
             rivalNextCrouchAt = Time.time + .8f + (encounterSlot % 7) * .19f;
@@ -5130,6 +5164,7 @@ namespace Aaris.MapReview
             // and post-Move travel remain authoritative native observations.
             Vector3 selfPosition = transform.position;
             Vector3 selfForward = transform.forward;
+            if (deployAfter > 0f || peekAfter > 0f) RespondToHit(now, selfPosition);
             bool acquiredPlayer = false;
             // Only a due simulation turn can request a decision. A physical
             // actor in the 90–155 m band retries the pending perception alone
@@ -5139,10 +5174,14 @@ namespace Aaris.MapReview
             if (physicalThinkPending && owner.TryBeginSightSearch(spatialSlot))
             {
                 physicalThinkPending = false;
-                nextThink = now + .35f + UnityEngine.Random.Range(0f, .14f);
+                if (owner.HasPriority(this, now))
+                    nextThink = now + (approach == Approach.Cautious ? .29f : .16f);
+                else
+                    nextThink = now + .35f + UnityEngine.Random.Range(0f, .14f);
                 if (owner.MayAttackPlayer(this) && HasPlayerSightForSelection())
                 {
                     acquiredPlayer = true;
+                    RememberSight(now, selfPosition, playerPosition);
                     target = playerTarget;
                     targetHealth = playerTargetHealth;
                 }
@@ -5209,7 +5248,7 @@ namespace Aaris.MapReview
             // Attacker reservations span several frames. Validate again before
             // steering, route selection or firing can read a moving player.
             if (!acquiredPlayer && target != null && (target == playerTarget
-                ? !owner.MayAttackPlayer(this) || !HasPlayerSightForSelection()
+                ? !owner.MayAttackPlayer(this) || !MaintainPlayerSight(now, selfPosition, playerPosition)
                 : !owner.AllowRivalDuel))
             {
                 target = cachedTargetCapsuleOwner = null;
@@ -5234,8 +5273,9 @@ namespace Aaris.MapReview
             bool holdingCover = now < coverUntil;
             bool seekingCover = holdingCover &&
                 (coverDestination - selfPosition).sqrMagnitude > 0.36f;
+            bool exposed = UnsafeShelter(now, holdingCover, seekingCover, hasTarget && canSee);
             bool healing = UpdateSurvivalHealing(now, selfPosition,
-                searching, hasTarget && canSee, seekingCover);
+                searching && !holdingCover, exposed, seekingCover);
             // Cover and healing have priority. Resolve this committed turn
             // before choosing the usual strafe, backstep or firing hold.
             bool breakingContact = TryBreakContact(now, toward, distance,
@@ -5428,6 +5468,7 @@ namespace Aaris.MapReview
                     target.position, FireRange) &&
                 (target == playerTarget ? owner.MayAttackPlayer(this) : owner.AllowRivalDuel) &&
                 Time.time >= nextAttack &&
+                (target != playerTarget || InReachAndView(afterMove, playerTarget.position)) &&
                 TryGetSightHitAndOrigin(target, out RaycastHit shotHit, out Vector3 shotOrigin) &&
                 MuzzlePathClear(target))
             {
@@ -5454,6 +5495,7 @@ namespace Aaris.MapReview
                 Vector3 aim = (shotHit.point - shotOrigin).normalized;
                 int pellets = carriedGun != null ? carriedGun.pellets : 1;
                 bool roundImpactShown = false;
+                if (target == playerTarget && carriedGun != null) roundsOnTarget++;
                 for (int pellet = 0; pellet < pellets; pellet++)
                 {
                     if (carriedGun != null && !ResolveRivalPellet(shotOrigin, aim, pellet == 0,
@@ -5508,6 +5550,11 @@ namespace Aaris.MapReview
             out RaycastHit shotHit, ref bool roundImpactShown)
         {
             float spread = Mathf.Clamp(carriedGun.spreadDegrees + .45f, .8f, 8f);
+            if (target == playerTarget)
+            {
+                if (roundsOnTarget <= 2) spread *= roundsOnTarget == 1 ? 1.35f : 1.15f;
+                if (approach == Approach.Cautious) spread *= 1.18f;
+            }
             Vector3 direction = Quaternion.AngleAxis((NextVirtualRandom() * 2f - 1f) * spread, Vector3.up) *
                 Quaternion.AngleAxis((NextVirtualRandom() * 2f - 1f) * spread, transform.right) * aim;
             Ray firedRay = new Ray(shotOrigin, direction);
@@ -6034,7 +6081,10 @@ namespace Aaris.MapReview
             if (victim.IsDead || attacker == null || attacker == gameObject) return;
             Vector3 damageOrigin = attacker.transform.position;
             if (playerTarget != null && (attacker.transform == playerTarget || attacker.transform.IsChildOf(playerTarget)))
+            {
+                NotePlayerHit(damageOrigin, Time.time);
                 HearPlayer(damageOrigin, Time.time, true);
+            }
             // Damage callbacks only arrive on real HP loss. Prefer a recent
             // living rival aggressor over a random nearby rival for four seconds.
             // This must never let a player bypass MayAttackPlayer's two slots.
@@ -6081,7 +6131,7 @@ namespace Aaris.MapReview
             ResolveTacticalCover(attackerPosition, now);
         }
 
-        internal bool CanSearchCover => !virtualBody && IsAlive && gameObject.activeInHierarchy;
+        internal bool CanSearchCover => !virtualBody && peekAfter <= 0f && IsAlive && gameObject.activeInHierarchy;
 
         internal static bool TryTacticalCoverPoint(Bounds bounds, Vector3 attackerPosition,
             Vector3 selfPosition, out Vector3 candidate)
