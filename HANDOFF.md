@@ -1,3 +1,11 @@
+## 16 December 2026 | Crowded encounters, equipped sights and sustained frame diagnostics
+
+[PR #278](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/278) merged to main at `e8b7c3d4b8287ef8999738b242fe08152ac4c6d9` (tested head `27812f799e51069c5bddb474bae5ecb043d5c054`). Verified the existing Codespace on clean main with the same tree as the reviewed head and matching origin/main.
+
+Kept the full world and 100 rival slots. Bounded fallback sight searches independently of primary decisions, spaced speculative prefetch after repeated misses, instanced compatible gear, filtered track detail and adjusted distant shading. Equipped sights now appear before firing. Applied the catalog's 200 HP rival balance to rival duels and staged reusable cover during contested reloads.
+
+Unity 6000.3.26f1 passed compact full-scene runs of 128 and 180 seconds, a detailed rig return run, and native combat, shader and render checks. The final 180-second Linux Editor run spawned all 100 rivals and recorded 10,801 frames and 103 incoming damage events. The reported phone slowdown did not reproduce in the Editor. No APK or release. Next verify consecutive matches on Snapdragon 680 with the minute summaries in [the device check guide](https://github.com/sundamunda299-rok/Unity-Game-Aris/blob/e8b7c3d4b8287ef8999738b242fe08152ac4c6d9/Docs/ANDROID_MATCH_PACING.md).
+
 ## 16 December 2026 | Android pacing, rival combat and HUD
 
 [PR #276](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/276) merged to main at `e4b5b6fb7d887201968bee16210e75e099f0f5c2` (reviewed head `d6aff3af713edfe628f8bf2f193c4e0e6f666f5d`). The existing Codespace was fast-forwarded and verified clean against origin/main.
