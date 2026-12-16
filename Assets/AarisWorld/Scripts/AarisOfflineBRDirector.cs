@@ -4149,7 +4149,7 @@ namespace Aaris.MapReview
             playerTargetHealth = victimHealth;
             playerTargetCapsule = victim != null ? victim.GetComponent<CharacterController>() : null;
             playerActions = victim != null ? victim.GetComponent<AarisBattleActions>() : null;
-            capsule = GetComponent<CharacterController>();
+            TryGetComponent(out capsule);
             health.Died += OnDied;
             health.Damaged += OnDamaged;
             turnOffset = UnityEngine.Random.Range(-12f, 12f);

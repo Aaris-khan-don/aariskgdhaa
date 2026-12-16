@@ -4,7 +4,7 @@ using UnityEngine.Rendering.Universal;
 namespace Aaris.MapReview
 {
     // The aircraft, ordinary ground view and sustained misses use distinct
-    // budgets. Change the world target only for prolonged severe pressure.
+    // budgets. Ground relief requires sustained misses or recurring thermal pressure.
     internal sealed class AarisMobileWorldBudget
     {
         internal const float WideTrees = 360f;
@@ -25,6 +25,8 @@ namespace Aaris.MapReview
             private int longFrames, clusteredWindows;
             private int frames, onTime, longPresents, misses, slowFrames, severeMisses;
             private int recurringWindows, slowWindows, healthyWindows, severeHistory, severeSamples;
+            private int hotMissWindows;
+            internal bool HeatLimited { get; private set; }
             private int windowsAfterResize;
             private int recentHitchWindows;
             private int trialWindows, recoveryDelay, delayRemaining;
@@ -50,7 +52,7 @@ namespace Aaris.MapReview
                 presentElapsed = lastExcess = secondExcess = thirdExcess = 0f;
                 longFrames = clusteredWindows = 0;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
-                recurringWindows = slowWindows = healthyWindows = 0;
+                recurringWindows = slowWindows = healthyWindows = hotMissWindows = 0;
                 severeHistory = severeSamples = windowsAfterResize = 0;
                 recentHitchWindows = 0;
                 PeriodicStalls = false;
@@ -134,6 +136,13 @@ namespace Aaris.MapReview
                 slowWindows = slowFrames * 2 >= frames ? slowWindows + 1 : 0;
                 healthyWindows = !hot && misses * 20 <= frames && !(PeriodicStalls && severeMisses > 0)
                     ? healthyWindows + (deferred ? 0 : 1) : 0;
+                // A warm 610 can sustain 20-25 FPS indefinitely without ever
+                // meeting the 16 FPS emergency threshold. Require heat AND
+                // repeated misses. Never react to a solitary import or pause.
+                hotMissWindows = hot && misses >= 3 && misses * 4 >= frames
+                    ? System.Math.Min(3, hotMissWindows + 1) : 0;
+                if (hotMissWindows == 3) HeatLimited = true;
+                if (!hot && healthyWindows >= 5 && delayRemaining == 0) HeatLimited = false;
                 // 50/50/100 ms averages 15 FPS, yet only one frame in three
                 // crosses the double-present threshold. Require widespread
                 // misses as well as low throughput, even on a 25 Hz divisor.
@@ -220,7 +229,7 @@ namespace Aaris.MapReview
         private readonly UniversalRenderPipelineAsset pipeline;
         private readonly Tile[] tiles;
         private readonly float savedLod, savedShadows;
-        private readonly float normalBaseDistance, normalPixelError;
+        private readonly float normalBaseDistance, normalPixelError, flightScale;
         private readonly int savedMsaa;
         private bool reducedMsaa;
         private const float TargetSettleSeconds = .25f;
@@ -237,6 +246,14 @@ namespace Aaris.MapReview
             // foliage ranges and near materials through every transition.
             normalBaseDistance = adreno610 ? 85f : 150f;
             normalPixelError = adreno610 ? 10f : 7f;
+            // Keep the overlay native. Reuse one intermediate world target
+            // for the aerial view and a thermally limited ground view.
+            flightScale = .80f;
+            if (adreno610)
+            {
+                int edge = Mathf.Min(Screen.width, Screen.height);
+                if (edge > 0) flightScale = Mathf.Clamp(540f / edge, .72f, .80f);
+            }
             savedLod = QualitySettings.lodBias;
             savedShadows = pipeline.shadowDistance;
             savedMsaa = pipeline.msaaSampleCount;
@@ -292,6 +309,8 @@ namespace Aaris.MapReview
                 if (tile.appliedBillboards < tile.billboards) t.treeBillboardDistance = tile.appliedBillboards;
             }
         }
+
+        internal bool HasThermalTarget => flightScale < .80f;
 
         internal bool NeedsRecovery(bool pressure, bool severe, bool flight, float severeScale = .65f,
             bool critical = false)
@@ -364,7 +383,7 @@ namespace Aaris.MapReview
         private float ResolutionFor(bool severe, bool flight, float severeScale)
         {
             return severe ? Mathf.Min(baseScale, severeScale) :
-                flight ? Mathf.Min(baseScale, .80f) : baseScale;
+                flight ? Mathf.Min(baseScale, flightScale) : baseScale;
         }
 
         // After growing the target, require a short run of on-time frames

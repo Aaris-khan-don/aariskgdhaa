@@ -449,7 +449,11 @@ namespace Aaris.MapReview
                     temporaryWorldBudget.SetPressure(true);
                     temporaryWorldBudget.SetResolutionPressure(false, true);
                 }
-                else worldBudget.SetPressure(true);
+                else
+                {
+                    worldBudget.SetPressure(true);
+                    worldBudget.SetResolutionPressure(false, true);
+                }
                 flightResolutionUntil = Time.unscaledTime + LandingRenderGraceSeconds;
             }
 #endif
@@ -802,15 +806,27 @@ namespace Aaris.MapReview
             // Keep the normal profile's scoped ranges independent.
             if (worldBudget == null && worldPressure.Severe && !flightResolution)
                 budget.LimitGroundVegetation();
+            // Don't resize a CPU-limited ground view. When the driver has
+            // no GPU timer, the CPU-only recorder can still veto a resize.
+            bool limitedView = flightResolution;
+            if (!limitedView && budget.HasThermalTarget && worldPressure.HeatLimited)
+            {
+                bool cpuBusy = timingSamples >= 4 && cpuLimitedSamples >= 3 &&
+                    cpuLimitedSamples >= gpuLimitedSamples * 2;
+                if (cpuOnlyTiming && latestCpuOnlyFrameMs > 0f)
+                    cpuBusy = latestCpuOnlyFrameMs >=
+                        .90f * 1000f * AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds();
+                limitedView = !cpuBusy;
+            }
             bool settling = budget.SettlingTarget(dt, worldPressure.RecoveryBlocked);
-            bool allowRecovery = !budget.NeedsRecovery(pressure, worldPressure.Severe, flightResolution,
+            bool allowRecovery = !budget.NeedsRecovery(pressure, worldPressure.Severe, limitedView,
                 severeScale, worldPressure.Critical) ||
                 (!settling && !worldPressure.RecoveryBlocked && TryClaimWorldBudgetWork(true));
             if (!allowRecovery) worldPressure.DeferRecovery();
             // Relief and the active flight cap remain immediate even while
             // recovery of a different property is waiting for its frame.
             budget.SetPressureWithRecovery(pressure, allowRecovery, worldPressure.Critical);
-            budget.SetResolutionPressureWithRecovery(worldPressure.Severe, flightResolution, allowRecovery, severeScale);
+            budget.SetResolutionPressureWithRecovery(worldPressure.Severe, limitedView, allowRecovery, severeScale);
         }
 
         // No texture mip limits, render scale, tree counts or source assets change.
@@ -887,8 +903,8 @@ namespace Aaris.MapReview
                     cpuOnlyTimingSamples++;
                     AarisMobileStreamingFrameGate.ObserveFrameTiming(cpuMs, -1d);
                 }
-                // No GPU observation means no CPU/GPU classification and no
-                // render-scale decision from this CPU-only fallback.
+                // No GPU classification here. CPU saturation may veto
+                // thermal relief, but cannot request a smaller target.
                 return;
             }
             if (!FrameTimingManager.IsFeatureEnabled()) return;

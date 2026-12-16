@@ -666,7 +666,9 @@ namespace Aaris.MapReview
         // Allocated with the roster slot. At most fifteen transforms are touched:
         // spine, chest, head, six arm/hand bones and six leg/foot bones. Native animation
         // need not key every idle channel, so it cannot undo our pose for us.
-        private readonly RivalProceduralBone[] rivalProceduralBones = new RivalProceduralBone[15];
+        // Most distant seats have no rig. Keep state per actor, but only
+        // allocate pose storage once a visual actually binds to this actor.
+        private RivalProceduralBone[] rivalProceduralBones;
         private int rivalProceduralBoneCount;
         private bool rivalProceduralApplied, rivalCompletedPoseAvailable;
         private Vector3 rivalCompletedRootPosition;
@@ -674,7 +676,7 @@ namespace Aaris.MapReview
         private const float RivalStandingHeight = 1.8f, RivalCrouchDrop = .40f;
         private float rivalCrouchAmount, rivalCrouchPose, rivalCrouchUntil, rivalNextCrouchAt;
         private float rivalNextStanceShapeAt, rivalLastStanceShapeAt;
-        private readonly Collider[] rivalStandHits = new Collider[8];
+        private Collider[] rivalStandHits;
         private float RivalShotHeight => 1.28f - RivalCrouchDrop * rivalCrouchAmount;
 #if UNITY_EDITOR
         // Native QA observes the completed production pose rather than
@@ -691,7 +693,9 @@ namespace Aaris.MapReview
         private Vector3 rivalLeftSoleUp, rivalRightSoleUp;
         private Vector3 rivalLeftPlant, rivalRightPlant;
         private bool rivalLeftPlantLocked, rivalRightPlantLocked;
-        private readonly RaycastHit[] rivalFootHits = new RaycastHit[12];
+        // The main-thread foot queue drains one synchronous query at a time.
+        // Consume all hits before the next actor. No actor retains this array.
+        private static readonly RaycastHit[] rivalFootHits = new RaycastHit[12];
         private bool rivalDeathFalling, rivalDeathPoseVisible, rivalDeathPoseSettled;
         private AarisRivalCorpsePresentation rivalCorpsePresentation;
         private float rivalDeathAt;
@@ -772,6 +776,7 @@ namespace Aaris.MapReview
 
         private void CacheRivalProceduralBones()
         {
+            rivalProceduralBones ??= new RivalProceduralBone[15];
             rivalProceduralBoneCount = 0;
             rivalProceduralApplied = rivalCompletedPoseAvailable = false;
             if (rivalSpine != null && rivalSpine != rivalChest) CacheRivalProceduralBone(rivalSpine);
@@ -987,6 +992,7 @@ namespace Aaris.MapReview
             Vector3 bottom = transform.TransformPoint(capsule.center) - Vector3.up * (capsule.height * .5f);
             Vector3 from = bottom + Vector3.up * Mathf.Max(radius, capsule.height - radius);
             Vector3 to = bottom + Vector3.up * Mathf.Max(radius, height - radius);
+            rivalStandHits ??= new Collider[8];
             int count = Physics.OverlapCapsuleNonAlloc(from, to, radius, rivalStandHits,
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             if (count >= rivalStandHits.Length) return false;

@@ -59,6 +59,9 @@ namespace Aaris.MapReview
         public int RuntimeMedicalCompoundCount => runtimeMedicalSlotsUsed / 2;
         private readonly List<MedicalSite> activeMedicalSites = new List<MedicalSite>(MaxMedicalVisuals);
         private bool medicalSitesLoaded, medicalCandidatesCached;
+        // Build the logical pickup list and its buckets during the flight.
+        // No pickup, renderer or physics query can see a partial index.
+        private int medicalDocumentCursor, medicalIndexCursor;
         private int indexedRoofs;
         private const int RoofCapacity = 32;
         private int medicalSpawnCursor = -1, medicalCandidateCount;
@@ -74,7 +77,7 @@ namespace Aaris.MapReview
             internal GameObject root;
         }
 
-        // A single cap covers all dormant item variants. Reuse only the same kind.
+        // One cap across all variants. Only exact matches bypass the build gate.
         private readonly List<IdleSupply> medicalVisualPool = new List<IdleSupply>(MaxMedicalVisuals);
         private bool lowMemoryPending;
         private float medicalPoolAllowedAt;
@@ -308,6 +311,11 @@ namespace Aaris.MapReview
                 if (Time.timeScale > 0f && drop != null && drop.isActiveAndEnabled &&
                     drop.IsUnderCanopy && !drop.ShouldDeferGroundLoot)
                     StreamMedicalSites();
+#if UNITY_ANDROID && !UNITY_EDITOR
+                else if (!medicalSitesLoaded && Time.timeScale > 0f &&
+                    drop != null && drop.isActiveAndEnabled && !drop.HasLanded)
+                    PrepareMedicalSites();
+#endif
                 // Canvas.enabled=false does not invoke the touch button's OnDisable.
                 // Clear its pointer ID so re-entering on-foot mode never locks WALL.
                 if (wallTouch != null) wallTouch.CancelHold();
@@ -653,8 +661,16 @@ namespace Aaris.MapReview
                 return true;
             }
             bool addedSites = false;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            int limit = GuaranteedCompoundCount + 8;
+#endif
             for (int i = GuaranteedCompoundCount; i < plan.HomeCount; i++)
             {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                // Late receipts after publication remain immediate. During
+                // initial assembly the index cursor includes every new home.
+                if (!medicalSitesLoaded && i == limit) return false;
+#endif
                 AarisCompoundLootPlan.Home home = plan.GetHome(i);
                 int firstSite = medicalSites.Count;
                 if (home.IsRuntime)
@@ -678,7 +694,7 @@ namespace Aaris.MapReview
                 }
                 // The index has reserved capacity for all eighteen eventual
                 // runtime homes. Insert only this ready pack at its final pose.
-                if (medicalSiteIndex != null)
+                if (medicalSitesLoaded && medicalSiteIndex != null)
                     for (int siteIndex = firstSite; siteIndex < medicalSites.Count; siteIndex++)
                     {
                         Vector3 position = medicalSites[siteIndex].position;
@@ -759,9 +775,18 @@ namespace Aaris.MapReview
                 var doc = AarisLootDocument.Load();
 #endif
                 if (doc == null || doc.schema != 1 || doc.sizeMetres != 2000 ||
-                    doc.candidates == null) return;
-                for (int i = 0; i < doc.candidates.Length; i++)
+                    doc.candidates == null)
                 {
+                    medicalDocumentCursor = -1;
+                    return;
+                }
+                int end = doc.candidates.Length;
+#if UNITY_ANDROID && !UNITY_EDITOR
+                end = Mathf.Min(end, medicalDocumentCursor + 96);
+#endif
+                while (medicalDocumentCursor < end)
+                {
+                    int i = medicalDocumentCursor++;
                     var c = doc.candidates[i];
                     if (c == null || c.kind != "open" ||
                         !TrySupplyKind(i, out AarisSupplyKind kind) ||
@@ -780,9 +805,11 @@ namespace Aaris.MapReview
                         level = kind == AarisSupplyKind.Backpack && (i / 40 & 1) != 0 ? 2 : 1
                     });
                 }
+                if (medicalDocumentCursor == doc.candidates.Length) medicalDocumentCursor = -1;
             }
             catch (System.Exception e)
             {
+                medicalDocumentCursor = -1;
                 Debug.LogWarning("Aaris medkits: " + e.GetType().Name);
             }
         }
@@ -1115,28 +1142,44 @@ namespace Aaris.MapReview
             return true;
         }
 
+        private void PrepareMedicalSites()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // The loot world owns the async manifest. Wait without doing
+            // synchronous resource work or blocking the rest of the HUD.
+            if (!AarisLootDocument.AndroidWarmupFinished) return;
+#endif
+            if (!LoadCompoundSupplies()) return;
+            if (medicalDocumentCursor >= 0)
+            {
+                LoadMedicalSites();
+                if (medicalDocumentCursor >= 0) return;
+            }
+            if (medicalSiteIndex == null)
+            {
+                int reservedCount = medicalSites.Count + RuntimeMedicalCapacity - runtimeMedicalSlotsUsed + RoofCapacity;
+                if (medicalSites.Capacity < reservedCount) medicalSites.Capacity = reservedCount;
+                medicalSiteIndex = new AarisChunkSpatialIndex(reservedCount, 64d);
+            }
+            int end = medicalSites.Count;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            end = Mathf.Min(end, medicalIndexCursor + 32);
+#endif
+            while (medicalIndexCursor < end)
+            {
+                int i = medicalIndexCursor++;
+                Vector3 position = medicalSites[i].position;
+                medicalSiteIndex.Add(i, position.x, position.z, 0f, 0f);
+            }
+            if (medicalIndexCursor == medicalSites.Count) medicalSitesLoaded = true;
+        }
+
         private void StreamMedicalSites()
         {
             if (!medicalSitesLoaded)
             {
-#if UNITY_ANDROID && !UNITY_EDITOR
-                // The gun loot world owns the one-time async candidate import.
-                // Keep controls/streaming alive, but do not synchronously
-                // fetch the document while its native load is in flight.
-                if (!AarisLootDocument.AndroidWarmupFinished) return;
-#endif
-                if (!LoadCompoundSupplies()) return;
-                medicalSitesLoaded = true;
-                LoadMedicalSites();
-                if (medicalSites.Count == 0 && ownerDrops.Count == 0) return;
-                int reservedCount = medicalSites.Count + RuntimeMedicalCapacity - runtimeMedicalSlotsUsed + RoofCapacity;
-                if (medicalSites.Capacity < reservedCount) medicalSites.Capacity = reservedCount;
-                medicalSiteIndex = new AarisChunkSpatialIndex(reservedCount, 64d);
-                for (int i = 0; i < medicalSites.Count; i++)
-                {
-                    Vector3 position = medicalSites[i].position;
-                    medicalSiteIndex.Add(i, position.x, position.z, 0f, 0f);
-                }
+                PrepareMedicalSites();
+                if (!medicalSitesLoaded) return;
             }
             AppendRoofSupplies();
             float now = Time.unscaledTime;
@@ -1490,27 +1533,43 @@ namespace Aaris.MapReview
                 deferredByBudget = true;
                 return false;
             }
-            long integrationStarted = AarisMobileStreamingFrameGate.Timestamp();
+            // Include contact registration and reactivation in the same
+            // measurement used for fresh hierarchies, including failures.
+            using AarisMobileStreamingFrameGate.WorkTimer? integrationTimer = immediateDrop ? null :
+                new AarisMobileStreamingFrameGate.WorkTimer(AarisMobileStreamingFrameGate.Work.GroundSupply);
 #endif
             MedicalSite displaced = SuspendMedicalReplacement(replacementIndex);
+            int last = medicalVisualPool.Count - 1;
+            if (!immediateDrop && last >= 0 && !lowMemoryPending && Time.unscaledTime >= medicalPoolAllowedAt)
+            {
+                GameObject parked = medicalVisualPool[last].root;
+                if (AarisSupplyGeometry.TryRebind(parked, site.kind))
+                {
+                    medicalVisualPool.RemoveAt(last);
+                    BindMedicalVisual(site, parked, spot, rotation, displaced);
+                    return true;
+                }
+            }
             GameObject root = AarisSupplyGeometry.Create(site.kind);
-#if UNITY_ANDROID && !UNITY_EDITOR
-            if (!immediateDrop)
-                AarisMobileStreamingFrameGate.RecordMeasuredWork(
-                    AarisMobileStreamingFrameGate.Work.GroundSupply, integrationStarted);
-#endif
             if (root == null)
             {
                 RestoreMedicalReplacement(displaced, replacementIndex);
                 return false;
             }
+            BindMedicalVisual(site, root, spot, rotation, displaced);
+            return true;
+        }
+
+        private void BindMedicalVisual(MedicalSite site, GameObject root, Vector3 spot,
+            Quaternion rotation, MedicalSite displaced)
+        {
             root.transform.SetPositionAndRotation(spot, rotation);
             Vector3 meshSize = root.GetComponent<MeshFilter>().sharedMesh.bounds.size;
             AarisSubjectContacts.Register(root.transform, new Vector2(meshSize.x + .09f, meshSize.z + .09f),
                 .14f, 22f);
             site.visual = root;
+            if (!root.activeSelf) root.SetActive(true);
             if (displaced != null) RecycleMedicalCase(displaced);
-            return true;
         }
 
         private static GameObject CreateMedicalVisual(bool helmet) =>

@@ -210,7 +210,16 @@ namespace Aaris.MapReview
                 AarisTacticalAwareness.BlocksPlayerInput(player.transform)) return;
             switch (action)
             {
-                case Action.Fire: actions.SetFireHeld(true); break;
+                case Action.Fire:
+                    // A second thumb can confirm a held WALL preview. Its
+                    // later pointer-up sees an ended aim, even on failure.
+                    if (player.TryGetComponent<AarisOfflineGlooWall>(out var wall) && wall.Aiming)
+                    {
+                        wall.ReleaseAndDeploy();
+                        break;
+                    }
+                    actions.SetFireHeld(true);
+                    break;
                 case Action.Jump: player.SetJumpHeld(true); break;
                 // Stance authority cancels auto-run only on an accepted low pose.
                 case Action.Crouch: actions.ToggleCrouch(); break;

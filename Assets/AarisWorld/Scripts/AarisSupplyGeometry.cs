@@ -92,13 +92,41 @@ namespace Aaris.MapReview
             }
         }
 
+        private static string SupplyName(AarisSupplyKind kind) => kind switch
+        {
+            AarisSupplyKind.Ammo => "Aaris Supply Ammo",
+            AarisSupplyKind.Medkit => "Aaris Supply Medkit",
+            AarisSupplyKind.Helmet => "Aaris Supply Helmet",
+            AarisSupplyKind.Backpack => "Aaris Supply Backpack",
+            AarisSupplyKind.VestKit => "Aaris Supply VestKit",
+            AarisSupplyKind.GlooCanister => "Aaris Supply GlooCanister",
+            AarisSupplyKind.FragPickup => "Aaris Supply FragPickup",
+            _ => "Aaris Supply"
+        };
+
+        // Every world supply is the same two-component shell. Only rebind
+        // a parked shell after admission, with its old site already detached.
+        internal static bool TryRebind(GameObject root, AarisSupplyKind kind)
+        {
+            if (root == null || root.activeSelf ||
+                !root.TryGetComponent(out MeshFilter filter) ||
+                !root.TryGetComponent(out MeshRenderer renderer)) return false;
+            Mesh mesh = MeshFor(kind);
+            Material material = Finish;
+            if (mesh == null || material == null) return false;
+            filter.sharedMesh = mesh;
+            renderer.sharedMaterial = material;
+            root.name = SupplyName(kind);
+            return true;
+        }
+
         internal static GameObject Create(AarisSupplyKind kind)
         {
             Mesh mesh = MeshFor(kind);
             Material material = Finish;
             if (mesh == null || material == null) return null;
 
-            var root = new GameObject("Aaris Supply " + kind);
+            var root = new GameObject(SupplyName(kind));
             root.AddComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = root.AddComponent<MeshRenderer>();
             renderer.sharedMaterial = material;

@@ -139,6 +139,8 @@ static class MobileDiagnosticsTests
         private Pressure worldPressure;
         private bool monitorFromFlight, highView, appliedHighView, appliedBusyView, appliedCriticalView;
         private float criticalScale;
+        private bool cpuOnlyTiming;
+        private float latestCpuOnlyFrameMs;
         private int timingSamples, cpuLimitedSamples, gpuLimitedSamples;
         private bool lowMemoryPending, criticalAssetCleanupPending;
         private bool vegetationRecoveryPending;
@@ -270,6 +272,36 @@ static class MobileDiagnosticsTests
 
         private static void TestTerrainProfile()
         {
+            foreach (int height in new[] { 720, 1080 })
+            {
+                Screen.height = height;
+                float target = height == 720 ? .75f : .72f;
+                var f = new WorldFrameFixture();
+                f.androidPipeline.renderScale = .80f;
+                f.worldBudget = new AarisMobileWorldBudget(f.androidPipeline, f.terrains, adreno610: true);
+                f.worldBudget.SetResolutionPressure(false, true);
+                Require(f.androidPipeline.renderScale == target, "Flight budget missing");
+                f.worldBudget.SetResolutionPressure(false, false);
+                for (int i = 1; i <= 3600; i++) f.Tick(i);
+                AarisAndroidThermalGovernor.ModerateThermalPressure = true;
+                for (int i = 3601; i <= 3660; i++) f.Tick(i);
+                Require(!f.worldPressure.HeatLimited, "Heat alone changed resolution");
+                f.cpuOnlyTiming = true;
+                f.latestCpuOnlyFrameMs = 34f;
+                for (int i = 3661; i <= 3750; i++) f.Tick(i, true, .05f);
+                Require(f.worldPressure.HeatLimited && f.androidPipeline.renderScale == .80f,
+                    "CPU-bound work lowered pixel count");
+                f.latestCpuOnlyFrameMs = 12f;
+                f.Tick(3751, true, .05f);
+                Require(f.androidPipeline.renderScale == target, "Hot recurring misses received no relief");
+                AarisAndroidThermalGovernor.ModerateThermalPressure = false;
+                for (int i = 3752; i <= 3890; i++) f.Tick(i);
+                Require(f.androidPipeline.renderScale == target, "Premature thermal recovery");
+                for (int i = 3891; i <= 4210; i++) f.Tick(i);
+                Require(f.androidPipeline.renderScale == .80f, "Did not recover after cooling");
+                f.worldBudget.Restore();
+            }
+            Screen.height = 720;
             foreach (bool adreno610 in new[] { false, true })
             {
                 var regular = new Terrain { basemapDistance = 500f, heightmapPixelError = 3f,
