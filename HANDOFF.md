@@ -1,3 +1,15 @@
+## 16 December 2026 | Android landing performance, garage coverage and Gloo walls
+
+[PR #268](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/268) merged as `aac848e20e0a61c998558c46a9bc9b2b2d074499` from `0b36b352705228f279cd009f95bcdedbab5c9a36`. The reviewed tree is `72217493379067fe172278c8b899367e03c56e30`. Fifteen PR workflows passed and one conditional workflow skipped. All 18 push workflows passed. The same Codespace fast-forwarded to main and matched origin with a clean checkout. Size and SHA-256 checks passed for all 2,020 Git LFS objects.
+
+The Adreno 610 profile uses a 0.72–0.80 world scale in flight and for recurring hot misses, with a CPU veto and delayed restoration. The HUD stays full size. Pickup discovery runs in slices before landing, inactive supply shells can change meshes after admission, and virtual arrivals defer unused pose buffers. The plan still contains 44 cars across garages and road shoulders. A held Gloo preview accepts Fire confirmation, other walls and static trees. Solid obstacles, ground support, item spending and release checks remain in place. The two ice end strips close 32 formerly open edges. No changes to the map, 100 rivals, house openings or zone rules.
+
+Unity 6000.3.26f1 Linux Editor probes with selected Android code paths completed manual and automatic 5,600-frame runs at a 30 FPS target. Each reached 100 exits, 100 canopy openings, 100 arrivals and 12 vehicle entries and exits across six garage and six roadside sites. Checks found all 494 eligible outdoor supply sites and 106 compound packs. One auto run recorded 1,686 tactical HUD allocation events in a single frame before staged discovery. The staged run peaked at 63 events per update. Different match routes and Editor timing limit the comparison. A cold vehicle update still reached 33.82 ms in the 4 GB simulation. The final conditional change passed a fresh 360-frame supply check.
+
+The crossing, pine, blocked release, inventory and Fire probes passed. Software OpenGL showed full coverage across both side sample regions and moving crowns for six tree prefabs at near and far LOD. Both Android-symbol compiles, 25 C# validation runners, HUD and vehicle checks and 1,418 Python tests passed. Editor SearchDatabase raised a startup exception before Play Mode. No game exceptions were observed in the paced probes.
+
+No APK built. Pending device evidence includes frame-time percentiles, GPU load, heat and actual touch behaviour across a sustained Snapdragon 680 match and a restart. Prioritize cold vehicle and pickup integration if device traces confirm spikes.
+
 ## 16 December 2026 | Adreno 610 terrain and car material allocations
 
 [PR #267](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/267) merged as `a3a655a31c5e6012b53dc9ba9cd3b2ff35ec2712` from `ff1f6f2aa78099ba2681399b95de435c543bee2e`. The selected checkout fast-forwarded from `71f807395415f33a5af073184068d4a920b2e8fc`, matched tree `b0edb1c84fa9fa6054dc0a9fd4145500513cc3e8` and remained clean. SHA-256 checks covered all 2,020 LFS files. The 12 PR workflows passed with one conditional job skipped. All 15 main push workflows succeeded.
