@@ -561,6 +561,9 @@ namespace Aaris.MapReview
             // for main-thread integration. Cancel it rather than retaining
             // hidden native work or a global integration-budget override.
             ReleasePreparedBodyPreparation(false);
+#if UNITY_ANDROID && !UNITY_EDITOR
+            DiscardFit();
+#endif
         }
 
         private void OnLowMemory() { lowMemoryPending = true; }
@@ -970,6 +973,12 @@ namespace Aaris.MapReview
 
         private void AttachBrakeCalipers(AarisVehicleMotor motor)
         {
+            EnsureBrakeCaliperResources();
+            motor.ConfigureBrakeCalipers(sharedBrakeCaliperMesh, sharedBrakeCaliperMaterial);
+        }
+
+        private void EnsureBrakeCaliperResources()
+        {
             if (sharedBrakeCaliperMesh == null)
             {
                 // Chamfered cast housing in metres. X is the axle,
@@ -1027,7 +1036,6 @@ namespace Aaris.MapReview
                 if (sharedBrakeCaliperMaterial.HasProperty("_ClearCoatMask"))
                     sharedBrakeCaliperMaterial.SetFloat("_ClearCoatMask", 0f);
             }
-            motor.ConfigureBrakeCalipers(sharedBrakeCaliperMesh, sharedBrakeCaliperMaterial);
         }
 
         // Skid traces live for only a couple of seconds. URP transparent
@@ -1928,6 +1936,24 @@ namespace Aaris.MapReview
                         remainingSlotReads = 0; // start the next renderer on another frame
                     }
                 }
+#if UNITY_ANDROID && !UNITY_EDITOR
+                // The whole fleet shares one brake mesh and material. Spend
+                // one spare slot here, with no extra wait if denied. An urgent
+                // arrival can still initialise them in AttachBrakeCalipers.
+                if (paceVehicleTransitions && sharedBrakeCaliperMesh == null &&
+                    (staged ? stagedBodies[typeIndex].embedded : vehicleTypes[typeIndex].useEmbeddedAuthoredWheels))
+                {
+                    yield return null;
+                    if (sharedBrakeCaliperMesh == null && IsPrewarmSource(typeIndex, source) &&
+                        Time.unscaledTime >= parkedCacheAllowedAt &&
+                        !AarisAndroidMemoryPressure.RecentPressure &&
+                        AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                    {
+                        using (new AarisMobileStreamingFrameGate.WorkTimer(AarisMobileStreamingFrameGate.Work.General))
+                            EnsureBrakeCaliperResources();
+                    }
+                }
+#endif
             }
             finally
             {
@@ -2732,6 +2758,45 @@ namespace Aaris.MapReview
 #endif
         }
 
+        // A fitted model has no chassis, wheel colliders or gameplay owner yet.
+        // Its dimensions and wheel references are local to this one hierarchy.
+        private struct VehicleFit
+        {
+            internal AarisVehicleRecord record;
+            internal GameObject root, mesh, source, wheelSource;
+            internal Bounds bounds;
+            internal AarisResolvedVehicleWheels wheels;
+            internal float width;
+            internal bool imported;
+        }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private VehicleFit pendingFit;
+        private float fitExpiresAt;
+
+        private void DiscardFit()
+        {
+            GameObject root = pendingFit.root;
+            pendingFit = default;
+            if (root == null) return;
+            Destroy(root);
+            AarisMobileStreamingFrameGate.ReserveNativeTeardownFrame();
+        }
+
+        private bool CanStageFit(AarisVehicleRecord record, int typeIndex, float distanceSq, float now)
+        {
+            // Do not defer a car already within reach or repeatedly build
+            // a car for a known blocked bay. A warm parked motor always wins.
+            return paceVehicleTransitions && distanceSq > 12f * 12f &&
+                record.failedSpawnProbes == 0 && record.type.useEmbeddedAuthoredWheels &&
+                now >= parkedCacheAllowedAt && now >= retryBodyPreparationAt &&
+                !AarisAndroidMemoryPressure.RecentPressure &&
+                preparedBodyOperation == null &&
+                (preparedBodyClone == null || preparedBodySource == prefabs[typeIndex]) &&
+                !HasReusableParkedVehicle(record.type, prefabs[typeIndex], wheelPrefabs[typeIndex], now);
+        }
+#endif
+
         private bool Build(AarisVehicleRecord record, Vector3 pos)
         {
             int typeIndex = TypeIndex(record.type);
@@ -2740,10 +2805,38 @@ namespace Aaris.MapReview
             GameObject source = prefabs[typeIndex];
             GameObject wheelSource = wheelPrefabs[typeIndex];
             if (source == null || wheelSource == null) return false;
-            if (TryReuseParkedVehicle(record, pos, source, wheelSource)) return true;
+            if (TryReuseParkedVehicle(record, pos, source, wheelSource))
+            {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                DiscardFit();
+#endif
+                return true;
+            }
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             using var profilerScope = k_VehicleBuild.Auto();
 #endif
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (pendingFit.record == record && pendingFit.root != null &&
+                pendingFit.source == source && pendingFit.wheelSource == wheelSource)
+            {
+                VehicleFit ready = pendingFit;
+                pendingFit = default;
+                ready.root.transform.SetPositionAndRotation(pos, record.rotation);
+                ready.root.SetActive(true);
+                return FinishVehicle(typeIndex, ready);
+            }
+#endif
+            return TryFitVehicle(record, pos, typeIndex, out VehicleFit fit) &&
+                FinishVehicle(typeIndex, fit);
+        }
+
+        private bool TryFitVehicle(AarisVehicleRecord record, Vector3 pos, int typeIndex,
+            out VehicleFit fit)
+        {
+            fit = default;
+            GameObject source = prefabs[typeIndex];
+            GameObject wheelSource = wheelPrefabs[typeIndex];
+            if (source == null || wheelSource == null) return false;
             var root = new GameObject("Aaris Vehicle " + record.type.id + " " + record.point.id);
             root.transform.SetParent(transform, false);
             root.transform.SetPositionAndRotation(pos, record.rotation);
@@ -2920,6 +3013,24 @@ namespace Aaris.MapReview
                 Destroy(root);
                 return false;
             }
+            fit = new VehicleFit
+            {
+                record = record, root = root, mesh = mesh, source = source,
+                wheelSource = wheelSource, bounds = bounds, wheels = embeddedWheels,
+                width = widthMetres, imported = importedCar
+            };
+            return true;
+        }
+
+        private bool FinishVehicle(int typeIndex, in VehicleFit fitted)
+        {
+            AarisVehicleRecord record = fitted.record;
+            GameObject root = fitted.root, mesh = fitted.mesh;
+            GameObject source = fitted.source, wheelSource = fitted.wheelSource;
+            Bounds bounds = fitted.bounds;
+            AarisResolvedVehicleWheels embeddedWheels = fitted.wheels;
+            float widthMetres = fitted.width;
+            bool importedCar = fitted.imported;
             var motor = root.AddComponent<AarisVehicleMotor>();
             motor.Configure(record.type.id, record.type.maxSpeedMetres, record.type.massKg);
             motor.ConfigureHandling(record.type.drivetrain,
@@ -3111,10 +3222,12 @@ namespace Aaris.MapReview
                 parkedCacheAllowedAt = now + 60f;
                 lowMemoryPending = false;
                 CancelBodyMaterialPrewarms();
-                // Critical memory beats speculative smoothness. Remove/cancel
-                // only the one hidden prepared body; visible cars and original
-                // source assets are untouched.
+                // Drop any hidden preparation while retaining all visible
+                // cars and the original shared source assets.
                 ReleasePreparedBodyPreparation(true);
+#if UNITY_ANDROID && !UNITY_EDITOR
+                DiscardFit();
+#endif
                 return;
             }
             // A cached car and a hidden clone can expire together. Retire
@@ -3161,6 +3274,18 @@ namespace Aaris.MapReview
             // One native Transform read per poll, not one per vehicle record.
             Vector3 playerPosition = player.position;
 #if UNITY_ANDROID && !UNITY_EDITOR
+            // If the player moved away or the nearest slot changed, keep
+            // one hidden model at most and retire it on an admitted frame.
+            if (pendingFit.record != null && (now >= fitExpiresAt ||
+                pendingFit.record.visible != null || pendingFit.root == null ||
+                (pendingFit.record.position - playerPosition).sqrMagnitude > LoadRadius * LoadRadius))
+            {
+                nextPoll = now;
+                if (!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement()) return;
+                if (now >= fitExpiresAt) retryBodyPreparationAt = now + 2f;
+                DiscardFit();
+                return;
+            }
             // Sample once per existing 300 ms poll; never add Update-time
             // physics, visibility queries, allocations or predictive spawns.
             Vector3 predictedPrewarmPosition = playerPosition;
@@ -3313,6 +3438,7 @@ namespace Aaris.MapReview
                 // Let required placements take the native slots while frames
                 // are consistently slow. An already running clone can finish.
                 if (!preparedNearObserver && now >= parkedCacheAllowedAt && now >= retryBodyPreparationAt &&
+                    pendingFit.record == null &&
                     !AarisAndroidThermalGovernor.SuspendSpeculativePrefetch &&
                     !AarisAndroidMemoryPressure.RecentPressure && !deferCosmetics)
                 {
@@ -3400,6 +3526,16 @@ namespace Aaris.MapReview
                     return;
                 }
 
+                if (pendingFit.record != null && (pendingFit.record != record ||
+                    pendingFit.source != prefabs[selectedType] ||
+                    pendingFit.wheelSource != wheelPrefabs[selectedType]))
+                {
+                    if (!AarisMobileStreamingFrameGate.TryClaimVehicleRetirement()) return;
+                    DiscardFit();
+                    nextPoll = now;
+                    return;
+                }
+
                 // Claim before five ground rays and the overlap checks.
                 // A denied frame used to pay for those even though the
                 // placement would be discarded and repeated on retry.
@@ -3419,10 +3555,34 @@ namespace Aaris.MapReview
                 // Disposal also covers failed probes and rollback paths.
                 using var placementTimer = new AarisMobileStreamingFrameGate.WorkTimer(
                     AarisMobileStreamingFrameGate.Work.RoadVehicle);
+                if (pendingFit.record == null && CanStageFit(record, selectedType, nearestDistanceSq, now))
+                {
+                    // Spend this frame on the imported shell only. Keep the
+                    // original gameplay car alive. The next poll chooses the
+                    // nearest plan again and validates the actual bay before
+                    // any motor is registered, activated or evicted.
+                    if (!TryFitVehicle(record, record.position, selectedType, out pendingFit))
+                    {
+                        record.nextProbe = now + 3f;
+                        return;
+                    }
+                    pendingFit.root.SetActive(false);
+                    fitExpiresAt = now + 1.2f;
+                    nextPoll = now;
+                    return;
+                }
 #endif
                 spawnProbes++;
                 if (!TryResolvePlanned(record, out Vector3 pos))
                 {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    if (pendingFit.record == record)
+                    {
+                        DiscardFit();
+                        record.nextProbe = now + 3f;
+                        return;
+                    }
+#endif
                     record.nextProbe = now + 3.0f;
                     continue;
                 }

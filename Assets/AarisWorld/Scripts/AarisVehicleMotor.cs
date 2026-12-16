@@ -241,6 +241,12 @@ namespace Aaris.MapReview
         private Renderer representativeBodyRenderer;
         private int offscreenVisualFramePhase;
         // Gate the small lamp groups at distant parking spots.
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private Bounds pendingLampBounds;
+        private Material pendingReverse, pendingBezel;
+        private Mesh pendingLens;
+        private int lampScheduledFrame;
+#endif
         private GameObject lampDetailRoot;
         private Transform lampDetailViewer;
         private AarisVehicleMeshLod vehicleMeshLod;
@@ -531,9 +537,12 @@ namespace Aaris.MapReview
             appliedDriveTorque = float.NaN;
         }
 
+        private static readonly string[] WheelNames =
+            { "PhysicsWheel_0", "PhysicsWheel_1", "PhysicsWheel_2", "PhysicsWheel_3" };
+
         private void CreateWheel(int index, float x, float z)
         {
-            var anchor = new GameObject("PhysicsWheel_" + index);
+            var anchor = new GameObject(WheelNames[index]);
             anchor.transform.SetParent(transform, false);
             anchor.transform.localPosition = new Vector3(x, -.10f, z);
             var wheel = anchor.AddComponent<WheelCollider>();
@@ -991,7 +1000,37 @@ namespace Aaris.MapReview
             taillampGlass = backGlass;
             brakeLamp = backBrake;
             authoredLampGeometry = hasAuthoredLenses;
+            lampDetailViewer = viewer;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // The FBX already displays parked lenses. Only the driver needs
+            // the three additional illuminated surfaces. Reuse the existing
+            // distance sample to prepare them on approach, without a coroutine.
+            if (hasAuthoredLenses && viewer != null && driver == null)
+            {
+                pendingLampBounds = fittedBounds;
+                pendingReverse = reverseWhite;
+                pendingBezel = darkBezel;
+                pendingLens = sharedLensMesh;
+                lampScheduledFrame = Time.frameCount;
+                return;
+            }
+#endif
+            BuildLampDetail(fittedBounds, reverseWhite, sharedLensMesh, darkBezel);
+        }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private void CompleteLampDetail()
+        {
+            if (pendingLens == null || frontLamps != null) return;
+            BuildLampDetail(pendingLampBounds, pendingReverse, pendingLens, pendingBezel);
+            pendingLens = null;
+            pendingReverse = pendingBezel = null;
+        }
+#endif
+
+        private void BuildLampDetail(Bounds fittedBounds, Material reverseWhite,
+            Mesh sharedLensMesh, Material darkBezel)
+        {
             // fittedBounds is CHASSIS-local. Absolute positive-Y clamps add
             // the suspension/root height again and leave lenses above the bonnet.
             float width = fittedBounds.size.x;
@@ -1059,7 +1098,6 @@ namespace Aaris.MapReview
             Transform lampChassis =
                 visualBodyPivot != null ? visualBodyPivot : transform;
             // A single parent controls distance culling and owns the same groups.
-            lampDetailViewer = viewer;
             lampDetailRoot = new GameObject("Mobile Vehicle Lamp Detail");
             lampDetailRoot.transform.SetParent(lampChassis, false);
             var owner = lampDetailRoot.AddComponent<AarisOwnedMeshCleanup>();
@@ -1185,6 +1223,17 @@ namespace Aaris.MapReview
             nextLampDetailSampleAt = Time.unscaledTime + .4f;
             float distanceSq = (transform.position -
                 lampDetailViewer.position).sqrMagnitude;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (pendingLens != null && distanceSq <= 32f * 32f &&
+                Time.frameCount != lampScheduledFrame &&
+                !AarisAndroidMemoryPressure.RecentPressure &&
+                !AarisAndroidThermalGovernor.SuspendSpeculativePrefetch &&
+                AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+            {
+                using (new AarisMobileStreamingFrameGate.WorkTimer(AarisMobileStreamingFrameGate.Work.General))
+                    CompleteLampDetail();
+            }
+#endif
             // Reuse this existing 0.4 s sample; mesh LOD never changes physics.
             vehicleMeshLod?.Sample(distanceSq, driver != null);
             if (lampDetailRoot == null) return;
@@ -1790,6 +1839,15 @@ namespace Aaris.MapReview
             EnsureExhaustEmitter();
             StopRearTyreTraces(true);
             nextExhaustUpdateAt = 0f;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Immediate boarding takes priority over speculative admission.
+            CompleteLampDetail();
+#endif
+            if (lampDetailHidden && lampDetailRoot != null)
+            {
+                lampDetailHidden = false;
+                lampDetailRoot.SetActive(true);
+            }
             // This is the only creation point for the visual spotlight.
             EnsureRoadHeadlight();
             RefreshExteriorLights();
