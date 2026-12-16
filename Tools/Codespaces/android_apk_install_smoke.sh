@@ -180,24 +180,29 @@ fi
 
 verify_installed() {
   local checked_package="${3:-$package}"
-  local phase="$1" expected_hash="${2:-$apk_sha256}" installed
-  "$adb" -s "$device" shell pm path "$checked_package" | tr -d '\r' >"$work/$phase-path.txt"
+  local phase="$1" expected_hash="${2:-$apk_sha256}" installed actual
+  printf 'AARIS_APK_INSTALL_SMOKE_CHECK api=%s phase=%s\n' "$api" "$phase"
+  "$adb" -s "$device" shell pm path "$checked_package" | tr -d '\r' >"$work/$phase-path.txt" ||
+    fail PACKAGE_PATH_FAILED 16
   installed="$(python3 - "$work/$phase-path.txt" <<'PY'
 import pathlib, re, sys
 paths = pathlib.Path(sys.argv[1]).read_text().splitlines()
-if len(paths) != 1 or not re.fullmatch(r"package:/data/app/[^\s]+/base\.apk", paths[0]):
+if len(paths) != 1 or not re.fullmatch(r"package:/data/app/[A-Za-z0-9_./=~-]+/base\.apk", paths[0]):
     raise SystemExit("AARIS_APK_INSTALL_SMOKE_INSTALLED_PACKAGE_INVALID")
 print(paths[0].removeprefix("package:"))
 PY
 )"
-  timeout 180 "$adb" -s "$device" pull "$installed" "$work/installed.apk" >"$work/$phase-pull.log" 2>&1
-  [[ "$(sha256sum "$work/installed.apk" | cut -d' ' -f1)" == "$expected_hash" ]] || fail INSTALLED_BYTES_MISMATCH 16
-  rm -- "$work/installed.apk"
-  "$adb" -s "$device" shell dumpsys package "$checked_package" >"$work/$phase-package.txt"
+  # Read the exact base APK in place. Avoid another full-size APK on the
+  # runner while the Android 15 system image and both apps are installed.
+  actual="$(timeout 180 "$adb" -s "$device" shell sha256sum "$installed" |
+    tr -d '\r' | cut -d' ' -f1)" || fail INSTALLED_HASH_FAILED 16
+  [[ "$actual" == "$expected_hash" ]] || fail INSTALLED_BYTES_MISMATCH 16
+  "$adb" -s "$device" shell dumpsys package "$checked_package" >"$work/$phase-package.txt" ||
+    fail PACKAGE_DUMP_FAILED 16
   grep -q 'primaryCpuAbi=arm64-v8a' "$work/$phase-package.txt" || fail INSTALLED_ABI_MISMATCH 16
   "$adb" -s "$device" shell cmd package resolve-activity --brief \
     -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$checked_package" |
-    tr -d '\r' >"$work/$phase-launcher.txt"
+    tr -d '\r' >"$work/$phase-launcher.txt" || fail LAUNCHER_QUERY_FAILED 16
   grep -qxF "$checked_package/com.unity3d.player.UnityPlayerActivity" "$work/$phase-launcher.txt" || fail LAUNCHER_MISSING 16
 }
 
@@ -212,7 +217,9 @@ if [[ "$api" == 35 && "$coexist" == true && "$package" != "$last_package" ]]; th
   fetch_legacy "$work/last.apk" "$last_hash" "$last_url"
   timeout 300 "$adb" -s "$device" install --no-streaming "$work/last.apk" \
     >"$work/last-install.log" 2>&1 || fail PREVIOUS_INSTALL_FAILED 20
+  tr -d '\r' <"$work/last-install.log" | grep -qxF Success || fail PREVIOUS_INSTALL_FAILED 20
   verify_installed last "$last_hash" "$last_package"
+  rm -- "$work/last.apk"
   side_by_side=true
 fi
 
@@ -253,6 +260,7 @@ if [[ "$coexist" == true && "$api" == 33 ]]; then
   for legacy_package in com.aaris.game com.aaris.game.installfix; do
     "$adb" -s "$device" shell pm path "$legacy_package" | tr -d '\r' | grep -qE '^package:/data/app/.+/base\.apk$' || fail LEGACY_PACKAGE_MISSING 19
   done
+  rm -- "$work/original.apk" "$work/installfix.apk"
   echo AARIS_APK_INSTALL_SMOKE_LEGACY_COEXISTENCE_PASSED
 fi
 # Reinstalling one file cannot exercise an upgrade. Only test the previous

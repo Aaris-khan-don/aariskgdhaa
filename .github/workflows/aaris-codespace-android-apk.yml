@@ -11,6 +11,10 @@ on:
         options: [preflight, build]
         default: build
         required: true
+      retry_install:
+        description: Optional failed install run and exact APK digest (RUN-ATTEMPT:SHA256). Requires a pinned signer.
+        type: string
+        required: false
       machine:
         description: Exact existing Codespace name approved for this repository
         type: string
@@ -47,10 +51,12 @@ jobs:
       group: aaris-codespace-control
       cancel-in-progress: false
     permissions:
+      actions: read
       contents: write
       issues: write
     env:
       OPERATION: ${{ inputs.operation || (github.event.issue.title == 'AARIS APK PREFLIGHT' && 'preflight' || 'build') }}
+      RETRY_INSTALL: ${{ inputs.retry_install }}
       SIGNING_MODE: ${{ inputs.signing_mode || (github.event.issue.title == 'AARIS APK TEST BUILD' && 'isolated-test' || 'existing') }}
       REQUESTED_SIGNER: ${{ inputs.expected_signer_sha256 }}
       EXISTING_SIGNER: ${{ vars.AARIS_ANDROID_EXPECTED_SIGNER_SHA256 }}
@@ -62,6 +68,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          fetch-depth: ${{ inputs.retry_install && 20 || 1 }}
           lfs: false
           persist-credentials: false
       - name: Verify source and identify the authorized Codespace
@@ -124,7 +131,42 @@ jobs:
               env.write("CODESPACE=" + machine + "\n")
           print("APK_EXACT_OWNER_CODESPACE_AVAILABLE")
           PY
+      - name: Verify provenance of a failed installation before reusing its APK
+        if: env.RETRY_INSTALL != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$OPERATION" = build && "$EXPECTED_SIGNER" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$RETRY_INSTALL" =~ ^([0-9]+)-([0-9]+):([0-9a-f]{64})$ ]]
+          run="${BASH_REMATCH[1]}"
+          attempt="${BASH_REMATCH[2]}"
+          digest="${BASH_REMATCH[3]}"
+          base="repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt"
+          source="$(gh api "$base" | jq -er '
+            select(.event == "workflow_dispatch" and .head_branch == "main" and
+              .path == ".github/workflows/aaris-codespace-android-apk.yml" and
+              .actor.id == 362433507 and .conclusion == "failure") | .head_sha')"
+          [[ "$source" =~ ^[0-9a-f]{40}$ ]]
+          gh api "$base/jobs" | jq -e '
+            .jobs | length == 1 and (.[0].steps |
+              any(.name == "Build and verify the APK on the Codespace" and .conclusion == "success") and
+              any(.name == "Transfer and verify the APK SHA-256" and .conclusion == "success") and
+              any(.name == "Install and reinstall the exact APK on Android Package Manager" and .conclusion == "failure") and
+              any(.name == "Publish the verified APK and checksum" and .conclusion == "skipped"))' >/dev/null
+          git merge-base --is-ancestor "$source" HEAD
+          # Permit test harness, documentation and workflow fixes only. The
+          # release tag and identity keep the original Unity source commit.
+          git diff --quiet "$source" HEAD -- . ':(exclude)Docs/**' \
+            ':(exclude)Tools/Codespaces/android_apk_install_smoke.sh' \
+            ':(exclude).github/workflows/aaris-codespace-android-apk.yml'
+          {
+            echo "SOURCE_SHA=$source"
+            echo "BUILD_ROOT=/tmp/aaris-codespaces/android-apk/run-$run-$attempt"
+            echo "RETRY_SHA256=$digest"
+          } >>"$GITHUB_ENV"
       - name: Set up and verify the official Android build tools
+        if: env.RETRY_INSTALL == ''
         env:
           GH_TOKEN: ${{ secrets.CODESPACE_PAT }}
         timeout-minutes: 55
@@ -140,7 +182,7 @@ jobs:
             2> "$RUNNER_TEMP/private-preflight-ssh.log" | tee apk-evidence/preflight.txt
           grep -qxF APK_PREFLIGHT_RECORDED apk-evidence/preflight.txt
       - name: Build and verify the APK on the Codespace
-        if: env.OPERATION == 'build'
+        if: env.OPERATION == 'build' && env.RETRY_INSTALL == ''
         env:
           GH_TOKEN: ${{ secrets.CODESPACE_PAT }}
         timeout-minutes: 290
@@ -203,6 +245,10 @@ jobs:
           cd dist
           grep -qxE '[a-f0-9]{64}  AarisGame\.apk' AarisGame.sha256
           sha256sum -c AarisGame.sha256
+          if [[ -n "$RETRY_INSTALL" ]]; then
+            test "$(cut -d' ' -f1 AarisGame.sha256)" = "${RETRY_SHA256:?}"
+            python3 ../Tools/Codespaces/verify_android_packaging.py AarisGame.apk
+          fi
           echo APK_RELEASE_BYTES_VERIFIED
       - name: Install and reinstall the exact APK on Android Package Manager
         if: env.OPERATION == 'build'
@@ -239,9 +285,14 @@ jobs:
           assert report['certificate_sha256']==identity['certificate_sha256']
           assert report['version_code']==identity['version_code']
           assert report['apk_sha256']==digest.hexdigest() and report['apk_bytes']==apk.stat().st_size
-          assert report['api']==33 and report['primary_abi']=='arm64-v8a'
-          for field in ('fresh_install','same_apk_reinstall','installed_bytes_match','unity_launcher_resolved'):
-              assert report[field] is True
+          android15=report['android_15']
+          assert report['api']==33 and android15['api']==35 and report['primary_abi']=='arm64-v8a'
+          for field in ('apk_sha256','apk_bytes','package','certificate_sha256','version_code','primary_abi'):
+              assert android15[field]==report[field]
+          for device in (report, android15):
+              assert device['status']=='passed'
+              for field in ('fresh_install','same_apk_reinstall','installed_bytes_match','unity_launcher_resolved'):
+                  assert device[field] is True
           assert report['physical_device_tested'] is False and report['game_runtime_tested'] is False
           assert report['legacy_coexistence']==(['com.aaris.game','com.aaris.game.installfix']
                                                if identity['mode']=='isolated-test' else [])
@@ -271,7 +322,7 @@ jobs:
                         'The test key is retained privately on the selected Codespace. Reusing this app ID on another host requires that same private key.']
           else:
               notes += ['Uses the explicitly pinned existing signer. Updating a previously installed game requires its signing identity to match.']
-          notes += ['Passed APK signatures, manifest, ZIP, ABI, checksum, Android API 33 fresh install and same-package reinstall checks.',
+          notes += ['Passed APK signatures, manifest, ZIP, ABI, checksum, Android 13 and 15 fresh install and same-package reinstall checks.',
                     'Installation and gameplay on a physical phone remain separate checks.',
                     'Download AarisGame.apk and AarisGame.sha256 from Assets.']
           Path('apk-evidence/release-notes.md').write_text('\n\n'.join(notes)+'\n')
