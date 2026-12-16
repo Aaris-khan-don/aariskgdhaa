@@ -268,6 +268,44 @@ static class MobileDiagnosticsTests
             Require(pipeline.msaaSampleCount == 2, "Overwrote another MSAA owner");
         }
 
+        private static void TestTerrainProfile()
+        {
+            foreach (bool adreno610 in new[] { false, true })
+            {
+                var regular = new Terrain { basemapDistance = 500f, heightmapPixelError = 3f,
+                    treeDistance = 360f, detailObjectDistance = 48f };
+                var lean = new Terrain { basemapDistance = 30f, heightmapPixelError = 20f };
+                var external = new Terrain { basemapDistance = 200f, heightmapPixelError = 5f };
+                var budget = new AarisMobileWorldBudget(new UniversalRenderPipelineAsset(),
+                    new[] { regular, lean, null, external }, adreno610: adreno610);
+                float distance = adreno610 ? 85f : 150f, error = adreno610 ? 10f : 7f;
+                Require(regular.basemapDistance == distance && regular.heightmapPixelError == error,
+                    "Unexpected startup terrain profile");
+                external.basemapDistance = 60f;
+                external.heightmapPixelError = 17f;
+                for (int match = 0; match < 3; match++)
+                {
+                    budget.SetPressureWithRecovery(true, true, true);
+                    budget.SetPressureWithRecovery(false, false, false);
+                    Require(regular.basemapDistance == 48f && regular.heightmapPixelError == 16f,
+                        "Denied frame grew terrain detail");
+                    budget.SetPressure(true);
+                    Require(regular.basemapDistance == 72f && regular.heightmapPixelError == 12f,
+                        "Lost intermediate terrain tier");
+                    budget.SetPressure(false);
+                    Require(regular.basemapDistance == distance && regular.heightmapPixelError == error &&
+                        regular.treeDistance == 360f && regular.detailObjectDistance == 48f,
+                        "Recovery lost GPU profile or changed foliage");
+                }
+                Require(lean.basemapDistance == 30f && lean.heightmapPixelError == 20f,
+                    "Overrode an already cheaper tile");
+                budget.Restore();
+                Require(regular.basemapDistance == 500f && regular.heightmapPixelError == 3f &&
+                    external.basemapDistance == 60f && external.heightmapPixelError == 17f,
+                    "Terrain restoration lost authorship");
+            }
+        }
+
         private static void TestTreeDetail()
         {
             var pipeline = new UniversalRenderPipelineAsset();
@@ -465,6 +503,7 @@ static class MobileDiagnosticsTests
 
         internal static void Test()
         {
+            TestTerrainProfile();
             TestTreeDetail();
             TestDeferredTiers();
             TestTemporaryGroundBudget();

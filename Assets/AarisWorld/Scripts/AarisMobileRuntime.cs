@@ -195,6 +195,7 @@ namespace Aaris.MapReview
         // 4 GB phones need sustained misses before switching for this match.
         private UniversalRenderPipelineAsset androidPipeline;
         private AarisAdreno610RenderSettings fixedAndroidRenderSettings;
+        private bool adreno610Terrain;
         private const float LandingRenderGraceSeconds = 1.5f;
         private AarisMobileWorldBudget worldBudget, temporaryWorldBudget;
         private bool highView, appliedHighView, appliedBusyView, appliedCriticalView;
@@ -592,6 +593,7 @@ namespace Aaris.MapReview
             androidPipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
             if (androidPipeline == null) return;
             bool adreno610 = IsAdreno610(SystemInfo.graphicsDeviceName ?? "");
+            adreno610Terrain = adreno610;
             originalRenderScale = androidPipeline.renderScale;
             lastAppliedRenderScale = originalRenderScale;
             lastTargetFps = Application.targetFrameRate;
@@ -702,7 +704,8 @@ namespace Aaris.MapReview
             priorWorldTarget = Application.targetFrameRate;
             if (priorWorldTarget > 30) Application.targetFrameRate = 30;
             ConfigureLowMemoryVegetation();
-            worldBudget = new AarisMobileWorldBudget(androidPipeline, mobileFoliageTiles);
+            worldBudget = new AarisMobileWorldBudget(androidPipeline, mobileFoliageTiles,
+                adreno610: adreno610Terrain);
         }
 
         private bool TryClaimWorldBudgetWork(bool due)

@@ -1373,7 +1373,10 @@ namespace Aaris.MapReview
             visualBodyPivot.localPosition = pos;
         }
 
-        public void ConfigureBodyWear(Transform bodyModel, Color carPaint)
+        public void ConfigureBodyWear(Transform bodyModel, Color carPaint) =>
+            ConfigureBodyWear(bodyModel, carPaint, null);
+
+        internal void ConfigureBodyWear(Transform bodyModel, Color carPaint, AarisVehicleType type)
         {
             if (bodyModel == null) return;
             bodyPaintSlots.Clear();
@@ -1389,7 +1392,7 @@ namespace Aaris.MapReview
                         Material material = bodyMaterialScratch[slot];
                         if (material == null ||
                             !material.HasProperty("_BaseColor")) continue;
-                        string label = material.name;
+                        string label = type != null ? type.SlotLabel(material) : material.name;
                         bool separate = label.IndexOf("AarisPaint",
                             StringComparison.OrdinalIgnoreCase) >= 0;
                         bool atlas = label.IndexOf("body_pbr",

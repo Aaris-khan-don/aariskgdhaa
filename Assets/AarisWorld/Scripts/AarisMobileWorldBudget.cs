@@ -220,6 +220,7 @@ namespace Aaris.MapReview
         private readonly UniversalRenderPipelineAsset pipeline;
         private readonly Tile[] tiles;
         private readonly float savedLod, savedShadows;
+        private readonly float normalBaseDistance, normalPixelError;
         private readonly int savedMsaa;
         private bool reducedMsaa;
         private const float TargetSettleSeconds = .25f;
@@ -227,9 +228,15 @@ namespace Aaris.MapReview
         private float appliedLod, appliedShadows, appliedScale, baseScale;
         private bool heavy, criticalTerrain, vegetationLimited;
 
-        internal AarisMobileWorldBudget(UniversalRenderPipelineAsset asset, Terrain[] terrain, bool preview = false)
+        internal AarisMobileWorldBudget(UniversalRenderPipelineAsset asset, Terrain[] terrain,
+            bool preview = false, bool adreno610 = false)
         {
             pipeline = asset;
+            // Bound extra splat passes and patch subdivision on the 610
+            // before it overheats. Keep the same terrain, collision data,
+            // foliage ranges and near materials through every transition.
+            normalBaseDistance = adreno610 ? 85f : 150f;
+            normalPixelError = adreno610 ? 10f : 7f;
             savedLod = QualitySettings.lodBias;
             savedShadows = pipeline.shadowDistance;
             savedMsaa = pipeline.msaaSampleCount;
@@ -248,8 +255,8 @@ namespace Aaris.MapReview
                 tiles[i].treeLod = tiles[i].appliedTreeLod = t.treeLODBiasMultiplier;
                 // Far terrain uses the pre-composited basemap. This is a
                 // renderer setting and cannot change the sampled collision surface.
-                tiles[i].appliedBase = t.basemapDistance = Mathf.Min(tiles[i].baseDistance, 150f);
-                tiles[i].appliedError = t.heightmapPixelError = Mathf.Max(tiles[i].pixelError, 7f);
+                tiles[i].appliedBase = t.basemapDistance = Mathf.Min(tiles[i].baseDistance, normalBaseDistance);
+                tiles[i].appliedError = t.heightmapPixelError = Mathf.Max(tiles[i].pixelError, normalPixelError);
             }
             if (preview) LimitVegetation(HighTrees, HighDetails, float.PositiveInfinity);
         }
@@ -311,8 +318,8 @@ namespace Aaris.MapReview
             // Even a small display already at its resolution floor can shed
             // distant terrain layers and patches. Keep the near surface and
             // simulation data intact. Restore only on an admitted frame.
-            float baseLimit = critical ? 48f : heavy ? 72f : 150f;
-            float errorFloor = critical ? 16f : heavy ? 12f : 7f;
+            float baseLimit = critical ? 48f : heavy ? 72f : normalBaseDistance;
+            float errorFloor = critical ? 16f : heavy ? 12f : normalPixelError;
             for (int i = 0; i < tiles.Length; i++)
             {
                 ref Tile tile = ref tiles[i];
