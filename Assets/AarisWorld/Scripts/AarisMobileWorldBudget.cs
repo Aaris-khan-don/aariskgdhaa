@@ -89,6 +89,9 @@ namespace Aaris.MapReview
             internal bool HeatLimited { get; private set; }
             private int windowsAfterResize;
             private int recentHitchWindows;
+            private int lateWindows, sparseSamples;
+            private bool missedPresent;
+            internal bool SpaceBackgroundWork { get; private set; }
             private int trialWindows, recoveryDelay, delayRemaining;
             private bool recoveryDeferred;
             internal bool RecoveryBlocked { get; private set; }
@@ -114,7 +117,8 @@ namespace Aaris.MapReview
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
                 recurringWindows = slowWindows = healthyWindows = hotMissWindows = slowGroundWindows = 0;
                 severeHistory = severeSamples = windowsAfterResize = 0;
-                recentHitchWindows = 0;
+                recentHitchWindows = lateWindows = sparseSamples = 0;
+                SpaceBackgroundWork = missedPresent = false;
                 PeriodicStalls = false;
                 RecoveryBlocked = true;
                 trialWindows = recoveryDelay = delayRemaining = 0;
@@ -140,6 +144,8 @@ namespace Aaris.MapReview
                 longFrames = 0;
                 return overloaded;
             }
+
+            private static bool AtLeastTwo(int bits) => (bits & (bits - 1)) != 0;
 
             // Count misses and bound the influence of outliers. One loading
             // hitch must not select a lower tier. Ignore pause/resume gaps.
@@ -168,6 +174,10 @@ namespace Aaris.MapReview
                 if (dt <= pacedBudget * 1.15f) onTime++;
                 if (dt > pacedBudget * 1.5f) longPresents++;
                 if (dt > budget * 1.15f) misses++;
+                // At 30 fps the next missed 60 Hz refresh lasts 50 ms.
+                // These misses can be too far apart for the 24-frame gate
+                // and too short for the severe-stall detector.
+                if (dt >= budget * 1.42f && dt < LongHitchSeconds) missedPresent = true;
                 if (dt > budget * 1.35f) slowFrames++;
                 // Count a long load as one ordinary frame for the clustered
                 // test. Keep the outlier-resistant counters independent.
@@ -192,6 +202,13 @@ namespace Aaris.MapReview
                     (severeMisses > 0 ? 1 : 0)) & historyMask;
                 int clearWindows = historyMask ^ recentHitchWindows;
                 PeriodicStalls = (clearWindows & (clearWindows - 1)) == 0;
+                // Require recurring misses in both halves of an eight-window
+                // history. A single loading burst must not lower image quality.
+                lateWindows = ((lateWindows << 1) | (missedPresent ? 1 : 0)) & 255;
+                missedPresent = false;
+                sparseSamples = System.Math.Min(8, sparseSamples + 1);
+                SpaceBackgroundWork = sparseSamples == 8 &&
+                    AtLeastTwo(lateWindows >> 4) && AtLeastTwo(lateWindows & 15);
                 recurringWindows = misses >= 3 && misses * 10 >= frames ? recurringWindows + 1 : 0;
                 slowWindows = slowFrames * 2 >= frames ? slowWindows + 1 : 0;
                 healthyWindows = !hot && misses * 20 <= frames && !(PeriodicStalls && severeMisses > 0)

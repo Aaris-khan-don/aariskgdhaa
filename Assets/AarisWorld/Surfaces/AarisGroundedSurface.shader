@@ -131,7 +131,10 @@ Shader "Aaris/Mobile Grounded Surface"
                 half dust = (1.0h - smoothstep(edgeWidth * 0.12, edgeWidth, edgeMetres)) * annotated;
                 float trackMetres = min(min(abs(u - 0.18), abs(u - 0.32)),
                     min(abs(u - 0.68), abs(u - 0.82))) * input.surface.z;
-                float trackAa = max(0.035, fwidth(trackMetres));
+                // Differentiate the continuous cross-road coordinate. The
+                // folded nearest-track distance can have zero derivative when
+                // adjacent pixels straddle a mark, causing distant flicker.
+                float trackAa = max(0.035, fwidth(input.surface.x) * input.surface.z);
                 half tracks = (1.0h - smoothstep(0.07, 0.17 + trackAa, trackMetres)) *
                     min(1.0, 0.17 / trackAa);
                 albedo *= 1.0h - tracks * _WheelWear * annotated * (0.65h + 0.35h * grainBreakup);

@@ -1253,6 +1253,34 @@ static class MobileDiagnosticsTests
         Require(count == 108000 && allocated == 0, "30 minute loop allocations: " + allocated);
     }
 
+    private static void TestSparseGroundStalls()
+    {
+        var p = new Pressure();
+        // A minute of smooth play, then one missed refresh every two
+        // seconds for two minutes. All other frames stay at 30 fps.
+        for (int i = 0; i < 1800; i++) p.Observe(1f / 30f);
+        Require(!p.SpaceBackgroundWork, "Clean start delayed work");
+        int spaced = 0;
+        for (int i = 0; i < 3600; i++)
+        {
+            p.Observe(i % 60 == 0 ? .05f : 1f / 30);
+            if (p.SpaceBackgroundWork) spaced++;
+            Require(!p.Heavy && !p.Severe, "Sparse refresh misses changed world quality");
+        }
+        Require(spaced > 3000, "Repeated 50 ms intervals went undetected");
+        p.Observe(2f);
+        Require(!p.SpaceBackgroundWork, "Stale stall history on resume");
+        for (int i = 0; i < 600; i++)
+        {
+            p.Observe(i == 50 || i == 80 ? .08f : 1f / 30);
+            Require(!p.SpaceBackgroundWork, "Short burst held optional work");
+        }
+        for (int i = 0; i < 600; i++) p.Observe(i % 50 == 0 ? .05f : 1f / 30);
+        Require(p.SpaceBackgroundWork, "Did not reactivate after pause");
+        for (int i = 0; i < 250; i++) p.Observe(1f / 30f);
+        Require(!p.SpaceBackgroundWork, "Recovery never released pacing");
+    }
+
     private static void TestGroundCadence()
     {
         var governor = new AarisMobileWorldBudget.FramePacing();
@@ -1276,6 +1304,7 @@ static class MobileDiagnosticsTests
     public static void Main()
     {
         TestGroundCadence();
+        TestSparseGroundStalls();
         WorldFrameFixture.Test();
         TimingFixture.Test();
         TestWorldPressure();

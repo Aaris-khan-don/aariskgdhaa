@@ -59,6 +59,13 @@ namespace Aaris.MapReview
             (encounterInventory != null && encounterInventory.Current != null &&
              encounterInventory.Current.Reloading);
 
+        internal void PrepareRivalWall(AarisOfflineRival bot, float deadline)
+        {
+            if (!CanEngage || !HasPriority(bot, Time.time) || deadline < nextRivalWall) return;
+            if (coverService == null) coverService = player.GetComponent<AarisOfflineGlooWall>();
+            if (coverService != null) coverService.RequestRivalCover(deadline);
+        }
+
         internal bool TryRivalWall(AarisOfflineRival bot, Vector3 feet, Vector3 heading, float now)
         {
             if (!HasPriority(bot, now) || now < nextRivalWall || !CanEngage) return false;
@@ -128,18 +135,30 @@ namespace Aaris.MapReview
         private void NotePlayerHit(Vector3 origin, float now)
         {
             owner.Prioritize(this, true);
+            ConsiderShelter(origin, now, false);
+        }
+
+        // A fighter that spent the last round in a visible exchange can
+        // protect a reload even if the player has not landed a hit yet.
+        private void ConsiderShelter(Vector3 origin, float now, bool emptyMagazine)
+        {
             if (virtualBody || remainingWalls <= 0 || deployAfter > 0f ||
                 groundWindowVaultActive || peekAfter > 0f || now < peekingUntil) return;
             // A low magazine makes shelter useful earlier. A hit during a
             // reload can still provoke a wall, but never shortens the reload.
             bool vulnerable = now < reloadUntil || (carriedGun != null && carriedMagazine <= 3);
-            if (!vulnerable && health.CurrentHealth > health.MaximumHealth * .82f) return;
+            if (emptyMagazine && (carriedReserve <= 0 || now < coverUntil ||
+                !owner.HasPriority(this, now))) return;
+            float threshold = approach == Approach.Cautious ? .90f :
+                approach == Approach.Push ? .72f : .82f;
+            if (!vulnerable && health.CurrentHealth > health.MaximumHealth * threshold) return;
             Vector3 delta = origin - transform.position;
             delta.y = 0f;
             if (delta.sqrMagnitude < 7f * 7f || delta.sqrMagnitude > MaximumFireRange * MaximumFireRange)
                 return;
             float delay = approach == Approach.Push ? .18f : approach == Approach.Cautious ? .43f : .27f;
             deployAfter = now + delay + NextVirtualRandom() * .09f;
+            owner.PrepareRivalWall(this, deployAfter);
         }
 
         private void ReloadBehindWall(float now)
@@ -209,7 +228,7 @@ namespace Aaris.MapReview
                     peekAfter = Mathf.Max(peekAfter, reloadUntil + .08f);
                     coverUntil = nextCoverQuery = peekAfter;
                     nextExposureProbe = now;
-                    physicalThinkPending = false;
+                    physicalThinkPending = alternativePending = false;
                     nextThink = now + .12f;
                     canSee = false;
                     target = null;
@@ -217,7 +236,16 @@ namespace Aaris.MapReview
                     breakawayUntil = escapeUntil = 0f;
                 }
             }
-            if (peekAfter <= 0f || now < peekAfter) return;
+            if (peekAfter <= 0f) return;
+            // If a flank or a destroyed wall exposes the actor, release the
+            // hold on a confirmed sighting. Keep real reload and aim times.
+            if (canSee && target == playerTarget && owner.MayAttackPlayer(this) &&
+                now >= reloadUntil && healingUntil <= 0f && HasSightTo(playerTarget))
+            {
+                peekAfter = coverUntil = 0f;
+                return;
+            }
+            if (now < peekAfter) return;
             peekAfter = 0f;
             if (healingUntil > 0f || now < reloadUntil || canSee) return;
             // Try alternating edges. The normal controller still owns travel,

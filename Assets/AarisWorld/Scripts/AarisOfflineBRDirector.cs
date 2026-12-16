@@ -121,6 +121,8 @@ namespace Aaris.MapReview
 
         private void LateUpdate()
         {
+            // Paused actors still submit their last pose.
+            SubmitRivalGear();
             // Flight visuals follow the drop camera's LateUpdate, including
             // the part of the flight before the first ground encounter.
             if (matchEnd != null && !matchEnd.IsFinished) DrawFlights();
@@ -2924,7 +2926,7 @@ namespace Aaris.MapReview
         // without RaycastAll allocations when >20 cover hits overlap.
         private RaycastHit[] crowdedSightHits;
         private float nextThink, nextAttack, verticalSpeed, turnOffset, visualBlend;
-        private bool physicalThinkPending;
+        private bool physicalThinkPending, alternativePending;
         private float facingYawVelocity;
         private Vector3 horizontalVelocity, separationVelocity, contactSeparationVelocity;
         private float nextSeparationAt;
@@ -3512,7 +3514,7 @@ namespace Aaris.MapReview
             if (virtualBody == virtualized) return;
             virtualBody = virtualized;
             if (virtualized) deployAfter = peekAfter = peekingUntil = nextTrackingProbe = 0f;
-            physicalThinkPending = false;
+            physicalThinkPending = alternativePending = false;
             patrolDetour = default;
             virtualMotionActive = smoothVirtualMotion = false;
             virtualTravelSinceThink = Vector3.zero;
@@ -4139,7 +4141,7 @@ namespace Aaris.MapReview
             remainingWalls = approach == Approach.Push ? 2 : 1;
             deployAfter = peekAfter = peekingUntil = nextExposureProbe = 0f;
             swingSign = (encounterSlot & 1) == 0 ? 1f : -1f;
-            physicalThinkPending = false;
+            physicalThinkPending = alternativePending = false;
             patrolDetour = default;
             rivalNextCrouchAt = Time.time + .8f + (encounterSlot % 7) * .19f;
             rivalLastStanceShapeAt = Time.time;
@@ -5165,7 +5167,8 @@ namespace Aaris.MapReview
             // between its 350 ms ticks. Never advance its fire or loot clock.
             if (simulationDue && now >= nextThink)
                 physicalThinkPending = true;
-            if (physicalThinkPending && owner.TryBeginSightSearch(spatialSlot))
+            bool decided = physicalThinkPending && owner.TryBeginSightSearch(spatialSlot);
+            if (decided)
             {
                 physicalThinkPending = false;
                 if (owner.HasPriority(this, now))
@@ -5206,14 +5209,20 @@ namespace Aaris.MapReview
                     target != null && targetHealth != null && !targetHealth.IsDead &&
                     (target.position - selfPosition).sqrMagnitude < SightRange * SightRange && HasSight();
                 if (canSee && target == playerTarget) owner.RecordPlayerEncounter(now);
-                // If the nearest rival is behind a wall, a second visible
-                // opponent in the same tactical sight band is more meaningful
-                // than endlessly staring at the first obstruction. Only
-                // run this bounded search on an actual occluded rival;
-                // never steal one of the two reserved player-attack slots.
-                if (!canSee && target != null && target != playerTarget &&
-                    (target.position - selfPosition).sqrMagnitude < SightRange * SightRange &&
-                    owner.TryFindVisibleRivalAlternative(this, target,
+                alternativePending = !canSee && target != null && target != playerTarget &&
+                    (target.position - selfPosition).sqrMagnitude < SightRange * SightRange;
+            }
+            // Retry only the expensive fallback. Never advance the hunt,
+            // reload or attack clock. A new primary decision supersedes it.
+            if (alternativePending && owner.TryBeginAlternativeSearch(spatialSlot))
+            {
+                alternativePending = false;
+                bool valid = !canSee && owner.AllowRivalDuel && target != null && target != playerTarget &&
+                    targetHealth != null && !targetHealth.IsDead &&
+                    (target.position - selfPosition).sqrMagnitude < SightRange * SightRange;
+                // Cover may have moved since our turn was requested.
+                if (valid && !decided) canSee = HasSight();
+                if (valid && !canSee && owner.TryFindVisibleRivalAlternative(this, target,
                         out Transform clearRival, out AarisOfflineHealth clearHealth))
                 {
                     target = clearRival;
@@ -5223,6 +5232,9 @@ namespace Aaris.MapReview
                     // Revalidate after adopting the real target capsule.
                     canSee = HasSight();
                 }
+            }
+            if (decided)
+            {
                 if (!canSee)
                 {
                     turnOffset += UnityEngine.Random.Range(-35f, 35f);
@@ -5493,13 +5505,21 @@ namespace Aaris.MapReview
                 Vector3 aim = (shotHit.point - shotOrigin).normalized;
                 int pellets = carriedGun != null ? carriedGun.pellets : 1;
                 bool roundImpactShown = false;
-                if (target == playerTarget && carriedGun != null) roundsOnTarget++;
+                if (target == playerTarget && carriedGun != null)
+                {
+                    roundsOnTarget++;
+                    if (carriedMagazine == 0)
+                        ConsiderShelter(target.position, now, true);
+                }
                 for (int pellet = 0; pellet < pellets; pellet++)
                 {
                     if (carriedGun != null && !ResolveRivalPellet(shotOrigin, aim, pellet == 0,
                         out shotHit, ref roundImpactShown))
                         continue;
-                    if (carriedGun != null)
+                    if (carriedGun != null && target != playerTarget)
+                        AarisEquippedGun.ApplyDamage(shotHit.collider, damage,
+                            gameObject, shotHit.point, carriedGun, carriedGun.headshotMultiplier);
+                    else if (carriedGun != null)
                         AarisEquippedGun.ApplyDamage(shotHit.collider, damage,
                             gameObject, shotHit.point, carriedGun.headshotMultiplier);
                     else
@@ -5867,8 +5887,12 @@ namespace Aaris.MapReview
             for (int i = 0; i < pellets; i++)
                 if (NextVirtualRandom() < hitChance) hits++;
             if (hits == 0) return;
-            float damage = carriedGun != null ? carriedGun.damage * hits : 6f;
-            targetHealth.ApplyDamage(damage, gameObject);
+            // One distant turn spends one cartridge, including partial
+            // pellet hits. Resolve the same vest absorption as a local hit.
+            float damage = carriedGun != null
+                ? carriedGun.RivalPelletDamage(false, carriedGun.damage) * hits : 6f;
+            if (carriedGun != null) targetHealth.ApplyHitDamage(damage, gameObject, false);
+            else targetHealth.ApplyDamage(damage, gameObject);
         }
 
         // Horizontal range is intentional: stance and terrain elevation are

@@ -1507,6 +1507,12 @@ namespace Aaris.MapReview.Editor
                     inventory.Current == null || !inventory.HasGun)
                     throw new InvalidOperationException("REAL_GUN_EQUIP_FAILED_" + guns[i]);
                 ForceHudAimRefresh(hud);
+                var readySight = (Image)Read(hud, "readySight");
+                var aimPoint = (Image)Read(hud, "aimPoint");
+                if (readySight.isActiveAndEnabled != (powers[i] > 0) ||
+                    (!aimPoint.isActiveAndEnabled && !((Image)Read(hud, "lockDot")).isActiveAndEnabled) ||
+                    readySight.raycastTarget || aimPoint.raycastTarget)
+                    throw new InvalidOperationException("EQUIPPED_SIGHT_BEFORE_FIRE_FAILED_" + guns[i]);
                 if ((int)Read(hud, "lastReticleTier") != 0 || optic.gameObject.activeSelf)
                     throw new InvalidOperationException("HIP_FIRE_USED_SCOPE_GEOMETRY_" + guns[i]);
                 foreach (Image stroke in reticle)
@@ -1528,6 +1534,7 @@ namespace Aaris.MapReview.Editor
                 ForceHudAimRefresh(hud);
                 if (!ScopeCaptionMatches(scopeLabel, expected[i]) || !inventory.Aiming ||
                     (int)Read(hud, "lastReticleTier") != powers[i] ||
+                    readySight.isActiveAndEnabled != (powers[i] == 1) ||
                     optic.gameObject.activeSelf != (spec.scopePower >= 2))
                     throw new InvalidOperationException("HUD_SCOPE_LABEL_OR_OPTIC_FAILED_" + guns[i] +
                         " label=" + scopeLabel.text);

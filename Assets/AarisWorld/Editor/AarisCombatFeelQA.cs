@@ -228,6 +228,11 @@ namespace Aaris.MapReview.Editor
             Set(inventory, "equipped", gun); Set(inventory, "weaponRoot", gunObject.transform);
             actions.Equip(gun);
             Physics.SyncTransforms();
+            Call(hud, "LateUpdate");
+            var aimPoint = (Image)Read(hud, "aimPoint");
+            var readySight = (Image)Read(hud, "readySight");
+            Check(!inventory.Aiming && !actions.FireHeld && aimPoint.gameObject.activeInHierarchy &&
+                !aimPoint.raycastTarget, "Equipping shows the aim point before any shot or ADS");
             int ammo = gun.Magazine;
             float healthBefore = health.CurrentHealth, shotTime = Time.time;
             uint seedBefore = (uint)Read(gun, "spreadSeed");
@@ -297,6 +302,9 @@ namespace Aaris.MapReview.Editor
             Check(gun.Magazine == ammo - 2, "Visual reset preserves the physical weapon magazine");
 
             gun.Configure(AarisWeaponCatalog.Get("Sniper"), 732u);
+            Call(hud, "LateUpdate");
+            Check(!inventory.Aiming && !actions.FireHeld && readySight.gameObject.activeInHierarchy &&
+                !readySight.raycastTarget, "Drawn scoped gun shows the compact optic without firing");
             int cameras = Camera.allCamerasCount;
             int originalMask = camera.cullingMask & ~(1 << 12);
             camera.cullingMask = originalMask;
@@ -310,7 +318,7 @@ namespace Aaris.MapReview.Editor
             var ring = (Image)Read(hud, "opticalRing");
             var label = (Text)Read(hud, "scopeText");
             Check(inventory.Aiming && Mathf.Abs(magnification - 6f) < .0001f &&
-                label.text == "6X ADS" && ring.gameObject.activeSelf &&
+                label.text == "6X ADS" && ring.gameObject.activeSelf && !readySight.gameObject.activeSelf &&
                 strokes[0].rectTransform.sizeDelta.y <= 1.5f &&
                 (camera.cullingMask & (1 << 8)) == 0 &&
                 Camera.allCamerasCount == cameras && camera.targetTexture == null,

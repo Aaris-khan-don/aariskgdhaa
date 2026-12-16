@@ -38,7 +38,8 @@ namespace Aaris.MapReview
         private Vector2 lastHealthScreen;
         private float nextHealthSafeCheck;
         private Image healthFill, hitFlash, opticalRing;
-        private Image lockDot;
+        private Image lockDot, readySight, aimPoint;
+        private RectTransform reticleContainer;
         private Text healthText, scopeText, hitDirection;
         private float displayedHealthFillWidth = -1f, targetHealthFillWidth;
         private float nextAimCheck, nextLockedSightCheck, hitFadeUntil;
@@ -323,6 +324,20 @@ namespace Aaris.MapReview
             var reticleRoot = Rect(root.transform, "Red lock reticle",
                 new Vector2(.5f, .5f), new Vector2(60f, 60f), Vector2.zero);
             reticleRoot.gameObject.AddComponent<Canvas>();
+            reticleContainer = reticleRoot;
+            // Show the fitted optic at draw time. Use the existing rim at
+            // hip scale, without changing FOV or issuing an idle aim query.
+            readySight = Block(reticleRoot, "Equipped sight", Vector2.one * .5f,
+                Vector2.one * 36f, Vector2.zero, Color.white);
+            readySight.sprite = opticalRing.sprite;
+            readySight.gameObject.SetActive(false);
+            // A high-contrast centre also stays legible on iron sights,
+            // pale terrain and during spread recovery.
+            aimPoint = Block(reticleRoot, "Aim point", Vector2.one * .5f,
+                Vector2.one * 3f, Vector2.zero, Color.white);
+            var keyline = aimPoint.gameObject.AddComponent<Outline>();
+            keyline.effectDistance = new Vector2(.95f, -.95f);
+            keyline.effectColor = new Color(.025f, .04f, .055f, .95f);
             Vector2[] positions = {
                 new Vector2(-16f, 0f), new Vector2(16f, 0f),
                 new Vector2(0f, -16f), new Vector2(0f, 16f)
@@ -338,6 +353,7 @@ namespace Aaris.MapReview
                 Vector2.one * 4f, Vector2.zero, new Color(1f, .07f, .04f, 1f));
             lockDot.sprite = AarisHudGlyphs.Knob;
             lockDot.gameObject.SetActive(false);
+            reticleRoot.gameObject.SetActive(false);
             scopeText = Label(root.transform, "Scope tier", new Vector2(.5f, .5f),
                 new Vector2(156f, 26f), new Vector2(0f, -48f),
                 15, TextAnchor.MiddleCenter);
@@ -650,6 +666,11 @@ namespace Aaris.MapReview
                 ? ScopeHudText(scope, inventory.Aiming) : "";
             if (scopeText.text != labelText) scopeText.text = labelText;
             bool showOptic = armed && inventory.Aiming && scope >= 2;
+            bool showReadySight = armed && scope > 0 && !showOptic;
+            if (readySight.gameObject.activeSelf != showReadySight)
+                readySight.gameObject.SetActive(showReadySight);
+            if (aimPoint.gameObject.activeSelf != !lockOn)
+                aimPoint.gameObject.SetActive(!lockOn);
             if (opticalRing != null)
             {
                 if (opticalRing.gameObject.activeSelf != showOptic)
@@ -676,6 +697,8 @@ namespace Aaris.MapReview
             for (int i = 0; i < crosshair.Length; i++)
                 if (crosshair[i].gameObject.activeSelf != armed)
                     crosshair[i].gameObject.SetActive(armed);
+            if (reticleContainer.gameObject.activeSelf != armed)
+                reticleContainer.gameObject.SetActive(armed);
         }
 
         private void OnEnable()

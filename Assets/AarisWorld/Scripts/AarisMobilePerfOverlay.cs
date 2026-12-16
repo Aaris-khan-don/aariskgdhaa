@@ -58,6 +58,13 @@ namespace Aaris.MapReview
         private FrameTiming[] frameTiming;
         private AarisVehicleWorld vehicleWorld;
         private int[] captureHistogram;
+        private struct MinuteSample
+        {
+            internal int frames, late, stalls, drawSamples, gcSamples, submissionsSaved;
+            internal double elapsedMs, draws, allocated;
+            internal int lastThermal;
+        }
+        private MinuteSample[] minutes;
         private bool capturing, captureStarted, skipCaptureFrame;
         private float captureStartsAt, captureEndsAt, nextCaptureSampleAt, capturePausedAt = -1f;
         private int captureFrames, captureStalls, captureLongStalls;
@@ -244,6 +251,8 @@ namespace Aaris.MapReview
             hitchCsvPath = null;
             if (captureHistogram == null) captureHistogram = new int[CaptureBuckets];
             else Array.Clear(captureHistogram, 0, captureHistogram.Length);
+            if (minutes == null) minutes = new MinuteSample[MaximumCaptureSeconds / 60];
+            else Array.Clear(minutes, 0, minutes.Length);
             captureFrames = captureStalls = captureLongStalls = hitchCount = 0;
             drawCount = batchCount = setPassCount = gcCount = 0;
             drawTotal = batchTotal = setPassTotal = gcTotal = 0d;
@@ -268,6 +277,9 @@ namespace Aaris.MapReview
             int bucket = Mathf.Min(CaptureBuckets - 1, (int)(ms * 4f));
             captureHistogram[bucket]++;
             captureFrames++;
+            // Use the previous interval boundary. Excluded warmup and pause
+            // gaps must not advance the comparison between early and late play.
+            ref MinuteSample minute = ref minutes[Math.Min(minutes.Length - 1, (int)(captureFrameSum / 60000d))];
             captureFrameSum += ms;
             captureWorstMs = Mathf.Max(captureWorstMs, ms);
             if (ms > 1000f / 30f) captureStalls++;
@@ -277,8 +289,17 @@ namespace Aaris.MapReview
             ObserveCount(batchesRecorder, ref batchTotal, ref batchCount);
             long setPasses = ObserveCount(setPassRecorder, ref setPassTotal, ref setPassCount);
             long gcBytes = ReadGcAllocatedBytes(gcAllocRecorder);
+            minute.frames++;
+            minute.elapsedMs += ms;
+            if (ms >= 50f) minute.late++;
+            if (ms >= 100f) minute.stalls++;
+            if (draws >= 0) { minute.draws += draws; minute.drawSamples++; }
+            minute.submissionsSaved += AarisOfflineBRDirector.PreviousGearSavings;
+            minute.lastThermal = AarisAndroidThermalGovernor.ThermalStatus;
             if (gcBytes >= 0)
             {
+                minute.allocated += gcBytes;
+                minute.gcSamples++;
                 gcTotal += gcBytes;
                 gcCount++;
                 gcPeak = Math.Max(gcPeak, gcBytes);
@@ -406,6 +427,17 @@ namespace Aaris.MapReview
                 FormatAverage(batchTotal, batchCount), activeRenderers,
                 FormatAverage(gcTotal, gcCount), gcPeak >= 0 ? gcPeak.ToString(CultureInfo.InvariantCulture) : "n/a",
                 hitchCount, FormatAverage(setPassTotal, setPassCount));
+            for (int i = 0; i < minutes.Length; i++)
+            {
+                MinuteSample m = minutes[i];
+                if (m.frames == 0) continue;
+                report.AppendFormat(CultureInfo.InvariantCulture,
+                    "\nMinute {0} | frames {1} | {2:F1} FPS | >=50 ms {3} | >=100 ms {4}" +
+                    " | mean draws {5} | mean GC B {6} | gear submissions saved/frame {7} | end thermal {8}",
+                    i + 1, m.frames, 1000d * m.frames / m.elapsedMs, m.late, m.stalls,
+                    FormatAverage(m.draws, m.drawSamples), FormatAverage(m.allocated, m.gcSamples),
+                    FormatAverage(m.submissionsSaved, m.frames), m.lastThermal);
+            }
             int retained = Math.Min(hitchCount, hitches.Length);
             report.Append("\nFrame intervals include the FPS cap; they are not CPU work time.");
             if (hitchCount > retained)

@@ -38,7 +38,7 @@ namespace Aaris.MapReview
         public float damage, rangeMetres, spreadDegrees, recoilPitchDegrees;
         // Per-weapon critical hit balance. Old scene/test specs default to 1.75x.
         public float headshotMultiplier = 1.75f;
-        // Total player damage to a rival when every pellet of a round lands.
+        // Total damage to a rival from either shooter when every pellet of a round lands.
         // Older definitions use their original damage up to the same ceiling.
         public float rivalRoundDamage, rivalHeadshotRoundDamage;
         internal float RivalPelletDamage(bool headshot, float originalDamage)

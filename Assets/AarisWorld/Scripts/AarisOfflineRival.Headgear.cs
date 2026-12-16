@@ -218,6 +218,8 @@ namespace Aaris.MapReview
         private void DrawRivalHelmet()
         {
             if (!TryUpdateRivalHelmetPose()) return;
+            if (owner != null && owner.QueueRivalGear(null, rivalHelmetWorldMatrix, rivalHelmetRenderLayer))
+                return;
             Graphics.DrawMesh(rivalFittedHelmetMesh, rivalHelmetWorldMatrix, rivalFittedHelmetMaterial,
                 rivalHelmetRenderLayer, null, 0, null, ShadowCastingMode.On, true);
         }

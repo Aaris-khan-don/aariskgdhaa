@@ -110,6 +110,7 @@ namespace Aaris.MapReview.Editor
                 CheckNestedFatality(root.transform);
                 CheckHealthAndArmor(root.transform);
                 CheckRivalRounds(root.transform);
+                CheckGearBatch(root.transform);
                 CheckRivalShelter(root.transform);
                 RunMatchBoundaryChecks(root.transform);
                 CheckFallbackEliminationPool(root.transform);
@@ -173,6 +174,35 @@ namespace Aaris.MapReview.Editor
                     Object.DestroyImmediate(actor);
                 }
             }
+        }
+
+        private static void CheckGearBatch(Transform root)
+        {
+            if (!SystemInfo.supportsInstancing)
+            {
+                report.AppendLine("GEAR_BATCH=UNSUPPORTED");
+                return;
+            }
+            var scene = Child(root, "Shared gear fixture");
+            try
+            {
+                var director = scene.AddComponent<AarisOfflineBRDirector>();
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.transform.SetParent(scene.transform, false);
+                var material = Resources.Load<Material>("AarisGroundSupplies");
+                Set(director, "rivalHelmetMesh", cube.GetComponent<MeshFilter>().sharedMesh);
+                Set(director, "rivalHelmetMaterial", material);
+                Set(director, "canInstanceGear", true);
+                Check((bool)Call(director, "QueueRivalGear", null, Matrix4x4.identity, 0) &&
+                    (bool)Call(director, "QueueRivalGear", null, Matrix4x4.Translate(Vector3.right), 0) &&
+                    !(bool)Call(director, "QueueRivalGear", null, Matrix4x4.identity, 1),
+                    "Only matching render layers share a gear batch");
+                Call(director, "SubmitRivalGear");
+                int saved = (int)typeof(AarisOfflineBRDirector).GetProperty("GearDrawsSaved", Private).GetValue(director);
+                Check(saved == 1 && !(bool)Call(director, "QueueRivalGear", null, Matrix4x4.identity, 0),
+                    "Two gear poses use one submission and late poses keep their immediate path");
+            }
+            finally { Object.DestroyImmediate(scene); }
         }
 
         private static void CheckRivalShelter(Transform root)
@@ -242,13 +272,30 @@ namespace Aaris.MapReview.Editor
                 Check((bool)Call(bot, "HasSightTo", player.transform),
                     "Grounded rival sees player before shelter at " + body.bounds.center);
                 float now = Time.time;
+                Call(director, "Prioritize", bot, true);
+                Set(bot, "carriedMagazine", 0);
+                Set(bot, "carriedReserve", 0);
+                Call(bot, "ConsiderShelter", player.transform.position, now, true);
+                Check(Read<float>(bot, "deployAfter") == 0f, "No reload wall without spare rounds");
+                Set(bot, "carriedReserve", 12);
+                Call(bot, "ConsiderShelter", player.transform.position, now, true);
+                Check(Read<float>(bot, "deployAfter") > now && Read<int>(bot, "remainingWalls") == 1,
+                    "A contested empty magazine schedules shelter before taking a hit");
+                Set(bot, "deployAfter", 0f);
+                Set(bot, "carriedMagazine", 3);
                 Call(bot, "NotePlayerHit", player.transform.position, now);
                 float due = Read<float>(bot, "deployAfter");
                 Check(due > now && due < now + 1f, "Low magazine starts a delayed reaction");
+                Set(service, "coverArtReady", true);
+                Call(service, "LateUpdate");
+                var staged = Read<AarisGlooWallHealth>(service, "idleWall");
+                Check(staged != null && !staged.gameObject.activeInHierarchy &&
+                    (bool)Call(bot, "HasSightTo", player.transform) && service.Count == stock,
+                    "Staging cover leaves sight, physics and player stock untouched");
                 Call(bot, "RespondToHit", due + .01f, feet);
                 Physics.SyncTransforms();
                 wall = Object.FindFirstObjectByType<AarisGlooWallHealth>();
-                Check(wall != null && service.Count == stock && Read<int>(bot, "remainingWalls") == 0 &&
+                Check(wall != null && wall == staged && service.Count == stock && Read<int>(bot, "remainingWalls") == 0 &&
                     !(bool)Call(bot, "HasSightTo", player.transform), "Real rival wall blocks sight and uses only rival stock");
                 float ready = Read<float>(bot, "peekAfter");
                 Check(Read<int>(bot, "carriedMagazine") == 15 && Read<int>(bot, "carriedReserve") == 0 &&

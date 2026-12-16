@@ -36,7 +36,8 @@ namespace Aaris.MapReview
         private GameObject ghost;
         private Renderer[] ghostRenderers;
         private AarisGlooWallHealth idleWall;
-        private float allowWallPoolingAt;
+        private float allowWallPoolingAt, prepareCoverUntil;
+        private bool coverArtReady;
         private Vector3 proposedPoint;
         private Quaternion proposedRotation;
         private bool aiming, placementValid;
@@ -62,6 +63,7 @@ namespace Aaris.MapReview
         public void ResetForNewMatch()
         {
             CancelAim();
+            prepareCoverUntil = 0f;
             nextDeployment = 0f;
         }
         public bool CanUse
@@ -106,6 +108,7 @@ namespace Aaris.MapReview
             StartCoroutine(PrepareGhostAcrossFrames());
 #else
             EnsureGhostCreated();
+            coverArtReady = true;
 #endif
         }
 
@@ -122,6 +125,7 @@ namespace Aaris.MapReview
         {
             yield return null;
             yield return AarisGlooWallVisuals.PrewarmAuthoredArt();
+            coverArtReady = true;
             // Asset loading alone should not allocate a full preview hierarchy
             // on phones that never use WALL. BeginAim is the sole creation
             // point on Android and still has immediate original-art fallback.
@@ -136,6 +140,7 @@ namespace Aaris.MapReview
 
         private void LateUpdate()
         {
+            if (prepareCoverUntil > 0f && !aiming) TryPrepareRivalCover();
             if (!aiming) return;
             if (!CanUse) { CancelAim(); return; }
             // Preview the latest rendered shoulder pose after the motor moves
@@ -194,16 +199,46 @@ namespace Aaris.MapReview
             nextDeployment = Time.time + deploymentCooldown;
         }
 
+        // Spend at most one spare frame during a real rival's reaction delay.
+        // No preview, placement probes, inventory changes or active colliders.
+        internal void RequestRivalCover(float deadline)
+        {
+            if (isActiveAndEnabled && idleWall == null && Time.unscaledTime >= allowWallPoolingAt)
+                prepareCoverUntil = deadline;
+        }
+
+        private void TryPrepareRivalCover()
+        {
+            if (idleWall != null || Time.time >= prepareCoverUntil || Time.unscaledTime < allowWallPoolingAt)
+            {
+                prepareCoverUntil = 0f;
+                return;
+            }
+            if (!coverArtReady || Time.timeScale <= 0f ||
+                !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.General))
+                return;
+            prepareCoverUntil = 0f;
+            using (new AarisMobileStreamingFrameGate.WorkTimer(AarisMobileStreamingFrameGate.Work.General))
+            {
+                idleWall = CreateCover();
+                idleWall.Initialize(wallHealth, wallLifetime);
+            }
+        }
+
+        private AarisGlooWallHealth CreateCover()
+        {
+            var root = AarisGlooWallVisuals.Create("GlooWall_Deployed", false);
+            var cover = root.AddComponent<AarisGlooWallHealth>();
+            cover.PoolOwner = this;
+            return cover;
+        }
+
         private void DeployCover(Vector3 point, Quaternion rotation)
         {
+            prepareCoverUntil = 0f;
             AarisGlooWallHealth cover = idleWall;
             idleWall = null;
-            if (cover == null)
-            {
-                var root = AarisGlooWallVisuals.Create("GlooWall_Deployed", false);
-                cover = root.AddComponent<AarisGlooWallHealth>();
-                cover.PoolOwner = this;
-            }
+            if (cover == null) cover = CreateCover();
             cover.transform.SetPositionAndRotation(point, rotation);
             cover.Initialize(wallHealth, wallLifetime);
             if (!cover.gameObject.activeSelf) cover.gameObject.SetActive(true);
@@ -504,6 +539,7 @@ namespace Aaris.MapReview
 
         private void ReleaseIdleWall()
         {
+            prepareCoverUntil = 0f;
             if (idleWall != null) Destroy(idleWall.gameObject);
             idleWall = null;
         }
@@ -546,7 +582,7 @@ namespace Aaris.MapReview
             if (renderers == null)
             {
                 visual = transform.Find("VisualRoot");
-                renderers = GetComponentsInChildren<Renderer>();
+                renderers = GetComponentsInChildren<Renderer>(true);
             }
             else if (health < maximum)
             {
@@ -709,6 +745,8 @@ namespace Aaris.MapReview
         public static GameObject Create(string name, bool ghost)
         {
             var root = new GameObject(name);
+            // Position real cover before its first physics registration.
+            if (!ghost) root.SetActive(false);
             var visual = new GameObject("VisualRoot");
             visual.transform.SetParent(root.transform, false);
             Material material = Material(ghost);
