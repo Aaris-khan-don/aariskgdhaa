@@ -888,10 +888,20 @@ namespace Aaris.MapReview
                 if (sectors.Contains(sector)) continue;
                 if (AddPlan(point, 100f)) sectors.Add(sector);
             }
-            // Stage two: prefer the 45 real garage spots over arbitrary
-            // roadside placements while retaining map-wide coverage.
-            candidates.Sort((a, b) =>
-                (a.kind == "hub" ? 0 : 1).CompareTo(b.kind == "hub" ? 0 : 1));
+            // Reserve the garages first, then give uncovered road stretches
+            // priority over two adjoining shoulders. Use the parking bays,
+            // including their offsets, for all three separation tests.
+            foreach (var point in candidates)
+            {
+                if (plans.Count >= TargetVehicles) break;
+                if (point.kind == "hub") AddPlan(point, 105f);
+            }
+            foreach (var point in candidates)
+            {
+                if (plans.Count >= TargetVehicles) break;
+                if (point.kind == "roadside") AddPlan(point, LoadRadius * 1.5f);
+            }
+            // Fill the remaining slots in the original shuffled order.
             foreach (var point in candidates)
             {
                 if (plans.Count >= TargetVehicles) break;
@@ -2572,7 +2582,7 @@ namespace Aaris.MapReview
 
             if (!operation.isDone)
             {
-                if (operation.IsWaitingForSceneActivation() &&
+                if (!operation.allowSceneActivation && operation.IsWaitingForSceneActivation() &&
                     AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
                 {
                     // Final object integration/Awake runs only after a later
@@ -2597,6 +2607,9 @@ namespace Aaris.MapReview
                 return;
             }
             preparedBodyClone = ready;
+            // A nearby plan waiting on this model need not sit through a
+            // second 300 ms interval. The normal placement gate still applies.
+            nextPoll = Mathf.Min(nextPoll, now);
             preparedBodyExpiresAt = now + PreparedBodyLifetimeSeconds;
         }
 

@@ -74,7 +74,6 @@ namespace Aaris.MapReview
         private AarisLeafSourceIndex sources;
         private Mesh poolMesh;
         private Material material;
-        private Shader treeShader;
         private MeshRenderer leafBatch;
         private Camera view;
         private Coroutine loading;
@@ -192,7 +191,6 @@ namespace Aaris.MapReview
 
             CacheGroundTiles();
             if (groundCount == 0) { MarkUnavailable(); yield break; }
-            treeShader = AarisShaderCache.Find("Aaris/Nature/SpeedTree8Mobile");
             CreateLeafMesh(template);
             lastStepAt = AarisFoliageReactions.Now;
             ScheduleWeather(lastStepAt);
@@ -847,14 +845,15 @@ namespace Aaris.MapReview
             return admitted > 0;
         }
 
-        private bool HasTreeAncestry(Collider collider)
+        internal static bool HasTreeAncestry(Collider collider)
         {
             if (collider.GetComponentInParent<Tree>() != null) return true;
             LODGroup lod = collider.GetComponentInParent<LODGroup>();
             if (lod == null) return false;
             Renderer renderer = lod.GetComponentInChildren<Renderer>();
             Material candidate = renderer != null ? renderer.sharedMaterial : null;
-            return candidate != null && treeShader != null && candidate.shader == treeShader;
+            return candidate != null && candidate.shader != null &&
+                candidate.shader == AarisShaderCache.Find("Aaris/Nature/SpeedTree8Mobile");
         }
 
         private bool Reserve(in AarisLeafSourceIndex.Source source, Cause cause, double due,

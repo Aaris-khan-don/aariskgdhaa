@@ -700,7 +700,7 @@ def test():
     assert "CancelVehicleInputs()" in battle
     assert "GasPedal" not in hud and "BrakePedal" not in hud
 
-    # Mirror the 2-pass C# sector + 105m separation selection for 300 seeds:
+    # Mirror sectors, garages, uncovered stretches and final fill for 300 seeds:
     # distributions must not cluster cars only near urban spawn markers.
     counts=[]
     for seed in range(1,301):
@@ -721,13 +721,20 @@ def test():
             cell=(max(0,min(3,int((p["x"]+1000)//500))),
                   max(0,min(3,int((p["z"]+1000)//500))))
             if cell not in seen and add(p,100): seen.add(cell)
-        pool.sort(key=lambda p: 0 if p["kind"]=="hub" else 1)
+        for p in pool:
+            if len(selected)>=44: break
+            if p["kind"]=="hub": add(p,105)
+        for p in pool:
+            if len(selected)>=44: break
+            if p["kind"]=="roadside": add(p,105*1.5)
         for p in pool:
             if len(selected)>=44: break
             add(p,105)
         counts.append(len(selected))
         assert len(seen)>=14
         assert len(selected) == 44, (seed, len(selected))
+        assert all(min(math.dist(bays[p["id"]], bays[q["id"]]) for q in selected)
+                   <= (157.5 if p["kind"]=="roadside" else 105) for p in pool), seed
         assert {p["district"] for p in selected if p["kind"] == "hub"} == {
             district["name"] for district in source["districts"]}
         assert sum(p["kind"] == "roadside" for p in selected) >= 20

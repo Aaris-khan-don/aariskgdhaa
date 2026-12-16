@@ -53,12 +53,23 @@ class SharedLootCandidateImport(unittest.TestCase):
         self.assertIn("#if UNITY_ANDROID && !UNITY_EDITOR", medical)
         self.assertIn("var doc = AarisLootDocument.AndroidCached;", medical)
         self.assertIn("#else\n                var doc = AarisLootDocument.Load();", medical)
+        prep = HUD.split("private void PrepareMedicalSites()", 1)[1].split(
+            "private void StreamMedicalSites()", 1)[0]
+        # Warmup precedes every slice. Publish once the last bucket is indexed.
+        self.assertLess(prep.index("if (!AarisLootDocument.AndroidWarmupFinished) return;"),
+                        prep.index("LoadMedicalSites();"))
+        self.assertLess(prep.index("if (medicalDocumentCursor >= 0) return;"),
+                        prep.index("medicalSiteIndex.Add("))
+        self.assertLess(prep.index("medicalSiteIndex.Add("),
+                        prep.index("if (medicalIndexCursor == medicalSites.Count) medicalSitesLoaded = true;"))
+        self.assertIn("medicalDocumentCursor + 96", medical)
+        self.assertIn("medicalIndexCursor + 32", prep)
+        self.assertIn("if (!medicalSitesLoaded && i == limit) return false;", HUD)
+        self.assertIn("if (medicalSitesLoaded && medicalSiteIndex != null)", HUD)
         stream = HUD.split("private void StreamMedicalSites()", 1)[1].split(
             "private void RecycleMedicalCase(", 1)[0]
-        self.assertLess(stream.index("if (!AarisLootDocument.AndroidWarmupFinished) return;"),
-                        stream.index("medicalSitesLoaded = true;"))
-        self.assertLess(stream.index("medicalSitesLoaded = true;"),
-                        stream.index("LoadMedicalSites();"))
+        self.assertLess(stream.index("if (!medicalSitesLoaded) return;"),
+                        stream.index("AppendRoofSupplies();"))
         self.assertIn("if (medicalSiteIndex == null && ownerDrops.Count == 0) return;", stream)
         self.assertIn("if (medicalSiteIndex != null) RefreshMedicalCandidates(playerPosition);", stream)
         self.assertIn("RefreshDroppedSupplies(playerPosition, now);", stream)

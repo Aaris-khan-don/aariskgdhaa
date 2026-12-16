@@ -273,8 +273,8 @@ namespace Aaris.MapReview
                     if (hit.collider == null ||
                         AarisRivalHitReceiver.IsActiveSourceCollider(hit.collider) ||
                         hit.collider.transform.IsChildOf(transform) ||
-                        hit.collider.GetComponentInParent<AarisGlooWallHealth>() != null ||
-                        hit.normal.y < MinimumSupportNormal) continue;
+                        hit.normal.y < MinimumSupportNormal || hit.collider.attachedRigidbody != null ||
+                        (!(hit.collider is TerrainCollider) && CanShareFootprint(hit.collider))) continue;
                     Vector3 flat = hit.point - player;
                     flat.y = 0f;
                     if (hit.distance >= nearestGround) continue;
@@ -298,14 +298,22 @@ namespace Aaris.MapReview
             proposedRotation = Quaternion.LookRotation(ahead, Vector3.up);
             proposedPoint = player + ahead * Mathf.Max(minimumDistance, distance);
 
-            if (TryFindSupport(proposedPoint, player.y, out float centerY))
+            // A root or a bank can leave one corner unsupported. On a bad
+            // footprint only, try one nearby depth on the same sight line.
+            // Never move through a blocker or retry around a failed overlap.
+            if (distance >= minimumDistance && !TrySupportedPlacement(player))
             {
-                proposedPoint.y = centerY;
-                if (distance >= minimumDistance &&
-                    TryFindFootprintSupport(player.y, centerY, out float bottom, out float top))
+                Vector3 original = proposedPoint;
+                float alternate = distance - .65f;
+                if (alternate < minimumDistance)
                 {
-                    proposedPoint.y = bottom;
-                    placementValid = HasCoverClearance(top);
+                    float limit = Mathf.Min(maximumDistance, distance + .65f);
+                    alternate = limit > distance ? FindOpenDistance(player, ahead, limit) : distance;
+                }
+                if (alternate >= minimumDistance && Mathf.Abs(alternate - distance) > .1f)
+                {
+                    proposedPoint = player + ahead * alternate;
+                    if (!TrySupportedPlacement(player)) proposedPoint = original;
                 }
             }
 
@@ -322,6 +330,26 @@ namespace Aaris.MapReview
                 ghostTintInitialized = true;
             }
             if (!ghost.activeSelf) ghost.SetActive(true);
+        }
+
+        private bool TrySupportedPlacement(Vector3 player)
+        {
+            if (!TryFindSupport(proposedPoint, player.y, out float centerY)) return false;
+            proposedPoint.y = centerY;
+            if (!TryFindFootprintSupport(player.y, centerY, out float bottom, out float top))
+                return false;
+            proposedPoint.y = bottom;
+            placementValid = HasCoverClearance(top);
+            return true;
+        }
+
+        // Only existing cover and static trunks may intersect the new ice.
+        // Keep them solid to actors and never count their tops as floors.
+        private static bool CanShareFootprint(Collider other)
+        {
+            return other.attachedRigidbody == null &&
+                (other.TryGetComponent<AarisGlooWallHealth>(out _) ||
+                 AarisFallingLeaves.HasTreeAncestry(other));
         }
 
         private bool TryFindFootprintSupport(float playerY, float centerY,
@@ -357,7 +385,8 @@ namespace Aaris.MapReview
                 RaycastHit hit = blockerHits[i];
                 if (hit.collider == null || hit.collider.transform.IsChildOf(transform) ||
                     AarisRivalHitReceiver.IsActiveSourceCollider(hit.collider) ||
-                    hit.collider is TerrainCollider || hit.normal.y >= MinimumSupportNormal) continue;
+                    hit.collider is TerrainCollider || hit.normal.y >= MinimumSupportNormal ||
+                    CanShareFootprint(hit.collider)) continue;
                 nearest = Mathf.Min(nearest, hit.distance - 0.65f);
             }
             return nearest;
@@ -375,8 +404,8 @@ namespace Aaris.MapReview
                 RaycastHit hit = supportHits[i];
                 if (hit.collider == null || hit.collider.transform.IsChildOf(transform) ||
                     hit.normal.y < MinimumSupportNormal || hit.collider.attachedRigidbody != null ||
-                    hit.collider.GetComponentInParent<AarisGlooWallHealth>() != null ||
-                    hit.collider.GetComponentInParent<CharacterController>() != null) continue;
+                    (!(hit.collider is TerrainCollider) && (CanShareFootprint(hit.collider) ||
+                     hit.collider.GetComponentInParent<CharacterController>() != null))) continue;
                 height = Mathf.Max(height, hit.point.y);
             }
             return height >= -37.7f;
@@ -422,7 +451,7 @@ namespace Aaris.MapReview
                 Collider other = nearby[i];
                 if (other != null && !other.transform.IsChildOf(transform) &&
                     !AarisRivalHitReceiver.IsActiveSourceCollider(other) &&
-                    !(other is TerrainCollider)) return false;
+                    !(other is TerrainCollider) && !CanShareFootprint(other)) return false;
             }
             return true;
         }
