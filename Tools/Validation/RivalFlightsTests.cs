@@ -117,6 +117,8 @@ namespace Aaris.MapReview
                 bool due = AdvanceFlights(start,end,duration,clock);
                 Check(!failed, "no site found");
                 Check(plannedFlights-lastPlanned <= 4, "planning burst");
+                if (lastPlanned == 0 || flights[lastPlanned-1].exitAt >= clock + 2f)
+                    Check(plannedFlights-lastPlanned <= 1, "stacked height checks ahead of departure");
                 for (int i = lastPlanned; i < plannedFlights; i++)
                 {
                     var f = flights[i];

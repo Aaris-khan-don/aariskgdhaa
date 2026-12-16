@@ -586,6 +586,19 @@ namespace Aaris.MapReview
             hud.Configure(session);
         }
 
+        // Keep native results reachable until Setup transfers ownership to
+        // the match. A completed ResourceRequest alone does not pin its asset
+        // across a low-memory cleanup or remove a later synchronous lookup.
+        private sealed class VehiclePreload
+        {
+            internal readonly Dictionary<string, GameObject> models =
+                new Dictionary<string, GameObject>(StringComparer.Ordinal);
+            internal AarisVehicleTypesFile definitions { get; set; }
+            internal Texture2D palette { get; set; }
+        }
+
+        private VehiclePreload preload { get; set; }
+
 #if UNITY_ANDROID && !UNITY_EDITOR
         private IEnumerator SetupAfterBudgetAndroidPrewarm(AarisThirdPersonPlayer motor)
         {
@@ -604,6 +617,7 @@ namespace Aaris.MapReview
             yield return catalogueRequest;
 
             TextAsset text = catalogueRequest.asset as TextAsset;
+            preload = new VehiclePreload();
             if (text != null)
             {
                 AarisVehicleTypesFile definitions = null;
@@ -615,7 +629,7 @@ namespace Aaris.MapReview
                     // One in-flight request, one integration at a time.
                     // Authored high-fidelity FBX prewarm remains proximity-based
                     // and is NEVER added to this startup queue.
-                    var visited = new HashSet<string>(StringComparer.Ordinal);
+                    preload.definitions = definitions;
                     foreach (AarisVehicleType type in definitions.vehicles)
                     {
                         if (type == null || type.weight <= 0 ||
@@ -624,12 +638,13 @@ namespace Aaris.MapReview
                         string[] paths = { type.modelResource, type.wheelResource };
                         foreach (string path in paths)
                         {
-                            if (string.IsNullOrEmpty(path) || !visited.Add(path))
+                            if (string.IsNullOrEmpty(path) || preload.models.ContainsKey(path))
                                 continue;
                             ResourceRequest request;
                             while ((request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<GameObject>(path, AarisMobileStreamingFrameGate.Work.RoadVehicle, due: true)) == null)
                                 yield return null;
                             yield return request;
+                            preload.models.Add(path, request.asset as GameObject);
                             // Space out Unity main-thread integration and URP
                             // object initialization, even for tiny fallback kits.
                             yield return null;
@@ -639,6 +654,12 @@ namespace Aaris.MapReview
             }
 
             if (motor == null || player == null) { Destroy(gameObject); yield break; }
+            ResourceRequest paletteRequest;
+            while ((paletteRequest = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<Texture2D>(
+                "AarisVehicles/Models/colormap", AarisMobileStreamingFrameGate.Work.RoadVehicle, due: true)) == null)
+                yield return null;
+            yield return paletteRequest;
+            preload.palette = paletteRequest.asset as Texture2D;
             // Setup() performs synchronous reference/material validation even
             // after async prewarm. Reserve a separate optional integration
             // frame so it cannot overlap house and pickup construction.
@@ -646,8 +667,13 @@ namespace Aaris.MapReview
                 yield return null;
             // All original validation, authored-asset fallback, car placement,
             // material quality and gameplay rules are still performed here.
-            if (!Setup(preloadedPoints, text)) { Destroy(gameObject); yield break; }
-            AttachSessionAndHud(motor, this);
+            if (motor == null || player == null) { Destroy(gameObject); yield break; }
+            using (new AarisMobileStreamingFrameGate.WorkTimer(AarisMobileStreamingFrameGate.Work.RoadVehicle))
+            {
+                if (!Setup(preloadedPoints, text)) { Destroy(gameObject); yield break; }
+                preload = null;
+                AttachSessionAndHud(motor, this);
+            }
         }
 #endif
 
@@ -674,7 +700,8 @@ namespace Aaris.MapReview
             try
             {
                 file = AarisVehiclePointManifest.ReadPoints(points);
-                definitions = JsonUtility.FromJson<AarisVehicleTypesFile>(catalog.text);
+                if (preload?.definitions != null) definitions = preload.definitions;
+                else definitions = JsonUtility.FromJson<AarisVehicleTypesFile>(catalog.text);
             }
             catch (Exception e)
             {
@@ -709,8 +736,18 @@ namespace Aaris.MapReview
                 var item = vehicleTypes[i];
                 if (item == null || item.weight <= 0 || item.maxSpeedMetres < 8f ||
                     item.maxSpeedMetres > 28f) continue;
-                prefabs[i] = Resources.Load<GameObject>(item.modelResource);
-                wheelPrefabs[i] = Resources.Load<GameObject>(item.wheelResource);
+                if (preload != null)
+                {
+                    if (string.IsNullOrEmpty(item.modelResource) || string.IsNullOrEmpty(item.wheelResource))
+                        continue;
+                    preload.models.TryGetValue(item.modelResource, out prefabs[i]);
+                    preload.models.TryGetValue(item.wheelResource, out wheelPrefabs[i]);
+                }
+                else
+                {
+                    prefabs[i] = Resources.Load<GameObject>(item.modelResource);
+                    wheelPrefabs[i] = Resources.Load<GameObject>(item.wheelResource);
+                }
                 // Do not load multi-megabyte authored FBXs here. The small
                 // legacy body/wheel pair proves the type is spawnable and stays
                 // as a fail-safe; authoredBodyResolved is completed by the
@@ -756,7 +793,9 @@ namespace Aaris.MapReview
             if (validModels < vehicleTypes.Length)
                 Debug.LogWarning("Aaris vehicles: " + validModels + "/" +
                     vehicleTypes.Length + " local vehicle types available.");
-            Texture2D palette = Resources.Load<Texture2D>("AarisVehicles/Models/colormap");
+            Texture2D palette;
+            if (preload != null) palette = preload.palette;
+            else palette = Resources.Load<Texture2D>("AarisVehicles/Models/colormap");
             Shader shader = AarisShaderCache.Find("Universal Render Pipeline/Lit");
             if (shader == null || palette == null)
             {

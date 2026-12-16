@@ -284,6 +284,78 @@ internal static class StreamingAdmissionTests
         public bool Admit() { /* ADMIT_ROSTER */ }
     }
 
+    // Reproduce contention when one early poll always fits and later
+    // requests either fit or need the measured progress allowance.
+    private static void MixedCostProgress()
+    {
+        foreach (int ram in new[] {4096, 6144})
+        foreach (double ms in new[] {15d, 30.4d, 35d})
+        {
+            Configure(ram);
+            int cheap = 0, cars = 0, actors = 0, lastProgress = -4;
+            for (int frame = 1; frame <= 600; frame++)
+            {
+                Frame(frame, 1f / 30f);
+                AarisMobileStreamingFrameGate.BeginOptionalFrame();
+                AarisMobileStreamingFrameGate.ObserveFrameTiming(ms, 20d);
+                bool input = frame % 11 == 0;
+                if (input) AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
+                int before = cheap + cars + actors;
+                if (AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.VisualIn)) cheap++;
+                if (AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.RoadVehicle, true)) cars++;
+                if (AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.RivalProxy, true)) actors++;
+                int built = cheap + cars + actors - before;
+                Check(built <= 1 && (!input || built == 0), "Mixed costs broke frame protection");
+                if (ms > 34d && built != 0)
+                {
+                    Check(frame - lastProgress >= 4, "No-slack admissions were too close");
+                    lastProgress = frame;
+                }
+            }
+            Console.WriteLine("MIXED RAM=" + ram + " cpu=" + ms + " visual=" + cheap +
+                " car=" + cars + " actor=" + actors);
+            Check(cheap >= 8 && cars >= 15 && actors >= 15,
+                "Stable Update order stranded nearby vehicle or touchdown");
+        }
+    }
+
+    private static void LateMainThread()
+    {
+        // Force elapsed time without depending on sleeps or host speed.
+        Configure();
+        var clock = typeof(AarisMobileStreamingFrameGate).GetField("frameStartTicks",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        int count = 0, last = -4;
+        for (int frame = 1; frame <= 240; frame++)
+        {
+            Frame(frame, 1f / 30f);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            AarisMobileStreamingFrameGate.ObserveFrameTiming(37d, 34d);
+            bool busy = frame == 9 || frame == 10 || frame > 20;
+            if (busy)
+                clock.SetValue(null, AarisMobileStreamingFrameGate.Timestamp() -
+                    System.Diagnostics.Stopwatch.Frequency / 25);
+            if (frame == 11) AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
+            bool probe = AarisMobileStreamingFrameGate.CanProbePlacement(
+                AarisMobileStreamingFrameGate.Work.RoadVehicle);
+            bool admitted = AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                AarisMobileStreamingFrameGate.Work.RoadVehicle, true);
+            Check(probe == admitted, "Repeated calls consumed a busy-frame deferral");
+            if (frame <= 11) Check(!admitted, "Overran a busy or protected frame");
+            if (frame == 12) Check(admitted, "Lost the first quiet retry");
+            if (!admitted) continue;
+            Check(frame - last >= 4, "Back-to-back pressure admissions");
+            last = frame;
+            count++;
+        }
+        Check(count >= 15, "Constant CPU pressure stopped work");
+    }
+
     private static void RosterProgress()
     {
         foreach (bool compact in new[] { true, false })
@@ -2085,6 +2157,8 @@ internal static class StreamingAdmissionTests
         StickTiming();
         GroundStreamProgress();
         IntermittentWaiterProgress();
+        MixedCostProgress();
+        LateMainThread();
         VehicleFrameRecovery();
         VehicleProgress();
         RosterProgress();
