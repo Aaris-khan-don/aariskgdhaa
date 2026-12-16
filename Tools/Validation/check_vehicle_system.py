@@ -69,6 +69,38 @@ def test():
                         box["aabb_xz_m"][1]-7<p["z"]<box["aabb_xz_m"][3]+7)
                    for box in source["buildings"])
 
+    # Check the physical bay rather than the shared bike/reservation point.
+    # Unity yaw rotates local right towards -Z, forward towards +X.
+    bays = {p["id"]: (p["x"], p["z"]) for p in hubs}
+    roads = {r["name"]: r for r in source["roads"]}
+
+    def line_distance(x, z, a, b):
+        dx, dz = b[0] - a[0], b[2] - a[2]
+        length_sq = dx * dx + dz * dz
+        t = ((x - a[0]) * dx + (z - a[2]) * dz) / length_sq if length_sq else 0
+        t = min(1, max(0, t))
+        return math.hypot(x - a[0] - t * dx, z - a[2] - t * dz)
+
+    for i, point in enumerate(roadside):
+        right, along = point["parkingRight"], point["parkingForward"]
+        assert 0 < abs(right) <= 6 and abs(along) <= 7
+        if i % 2 == 0:  # RoadsideBikeScenery can park 3.8 m to either side.
+            assert abs(along) >= 4.8
+        yaw = math.radians(point["yaw"])
+        x = point["x"] + right * math.cos(yaw) + along * math.sin(yaw)
+        z = point["z"] - right * math.sin(yaw) + along * math.cos(yaw)
+        bays[point["id"]] = (x, z)
+        road = roads[point["origin"]]
+        path = road["points"]
+        # Keep even the longest pickup near the edge, clear of the centre.
+        for offset in (-2.8, 0, 2.8):
+            px, pz = x + offset * math.sin(yaw), z + offset * math.cos(yaw)
+            distance = min(line_distance(px, pz, a, b) for a, b in zip(path, path[1:]))
+            assert 2 <= distance <= road["width"] / 2, (point["id"], offset, distance)
+        assert all(not (b["aabb_xz_m"][0] - 4 < x < b["aabb_xz_m"][2] + 4 and
+                        b["aabb_xz_m"][1] - 4 < z < b["aabb_xz_m"][3] + 4)
+                   for b in source["buildings"])
+
     types=catalog["vehicles"]
     expected_models = {
         "Hatchback": ("hatchback-sports", "wheel-racing"),
@@ -681,7 +713,7 @@ def test():
         selected=[]
         seen=set()
         def add(p,minimum):
-            if any(math.hypot(p["x"]-q["x"],p["z"]-q["z"])<minimum
+            if any(math.dist(bays[p["id"]], bays[q["id"]]) < minimum
                    for q in selected): return False
             selected.append(p)
             return True
@@ -695,7 +727,10 @@ def test():
             add(p,105)
         counts.append(len(selected))
         assert len(seen)>=14
-        assert 40<=len(selected)<=44,(seed,len(selected))
+        assert len(selected) == 44, (seed, len(selected))
+        assert {p["district"] for p in selected if p["kind"] == "hub"} == {
+            district["name"] for district in source["districts"]}
+        assert sum(p["kind"] == "roadside" for p in selected) >= 20
     print("PASS: 45 real garages +33 authored roadside points, 14 500m sectors, "
           "300 balanced 44-car plans, 4 active styles with verified source meshes and 3 wheel FBXs, "
           "WheelCollider physics, safe enter/exit and 4-arrow mobile UX.")

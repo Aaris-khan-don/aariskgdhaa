@@ -78,6 +78,8 @@ def fixture_source():
     fixture = fixture.replace('/* AIRDROP_SEARCH */', schedule[:schedule.index('if (supplyId != 0)')])
     fixture = fixture.replace('/* AIRDROP_UPDATE */', braced(drop, 'private void Update()'))
     director = (SRC / 'AarisOfflineBRDirector.cs').read_text()
+    vehicles = (SRC / 'AarisVehicleWorld.cs').read_text()
+    poll = vehicles.split('private void Update()', 1)[1].split('PumpAuthoredBodyLoads();', 1)[1]
     queries = (SRC / 'AarisOfflineRival.HeadQueries.cs').read_text()
     query_body = braced(queries, 'private bool PrepareRivalQuery(int slot)')
     # Replace only native GameObject/PhysX construction. Keep Android
@@ -92,6 +94,12 @@ def fixture_source():
     for marker, content in {
         '/* WORLD_PRESSURE */': braced((SRC / 'AarisMobileWorldBudget.cs').read_text(),
                                       'internal struct Pressure'),
+        '/* VEHICLE_STAGE */': braced(vehicles, 'private struct StagedBody'),
+        '/* VEHICLE_PUBLISH */': braced(vehicles, 'private void PublishConvertedBody('),
+        '/* VEHICLE_COMPLETE */': braced(vehicles, 'private void CompleteBodyMaterialPrewarm('),
+        '/* VEHICLE_POLL */': braced(vehicles, 'private bool ShouldPollVehicles('),
+        '/* RESIDENT_CLOCK */': braced(poll, 'if (paceVehicleTransitions)'),
+        '/* RESIDENT_CHECK */': braced(vehicles, 'private bool CanUseResidentModel('),
         '/* PREPARE_QUERY */': query_body,
         '/* OPENING_QUERIES */': braced(queries, 'private IEnumerator PrewarmRivalHeadQueries()'),
         '/* ADMIT_ROSTER */': braced(director, 'private bool CanAttemptRivalSpawn()'),

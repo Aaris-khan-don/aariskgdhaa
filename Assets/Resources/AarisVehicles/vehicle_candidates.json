@@ -463,7 +463,9 @@
       "y": -7.483,
       "z": 43.769,
       "yaw": 149,
-      "origin": "ClockTowerTown__FreightDistrict"
+      "origin": "ClockTowerTown__FreightDistrict",
+      "parkingRight": -4.8,
+      "parkingForward": 4.8
     },
     {
       "id": "road-002",
@@ -473,7 +475,9 @@
       "y": -4.286,
       "z": -49.375,
       "yaw": 179.73,
-      "origin": "ClockTowerTown__FreightDistrict"
+      "origin": "ClockTowerTown__FreightDistrict",
+      "parkingRight": 4.8,
+      "parkingForward": 0
     },
     {
       "id": "road-003",
@@ -483,7 +487,9 @@
       "y": -17.664,
       "z": 288.532,
       "yaw": 0.01,
-      "origin": "ClockTowerTown__NorthernRidgeTown"
+      "origin": "ClockTowerTown__NorthernRidgeTown",
+      "parkingRight": 4.8,
+      "parkingForward": -4.8
     },
     {
       "id": "road-004",
@@ -493,7 +499,9 @@
       "y": -21.786,
       "z": 387.618,
       "yaw": 19.51,
-      "origin": "ClockTowerTown__NorthernRidgeTown"
+      "origin": "ClockTowerTown__NorthernRidgeTown",
+      "parkingRight": -4.8,
+      "parkingForward": 0
     },
     {
       "id": "road-005",
@@ -503,7 +511,9 @@
       "y": -29.376,
       "z": 505.969,
       "yaw": 0.23,
-      "origin": "ClockTowerTown__NorthernRidgeTown"
+      "origin": "ClockTowerTown__NorthernRidgeTown",
+      "parkingRight": 4.5,
+      "parkingForward": -4.8
     },
     {
       "id": "road-006",
@@ -513,7 +523,9 @@
       "y": -25.75,
       "z": 527.337,
       "yaw": 86.66,
-      "origin": "NorthernRidgeTown__CoastalHamlet"
+      "origin": "NorthernRidgeTown__CoastalHamlet",
+      "parkingRight": 4.8,
+      "parkingForward": 3
     },
     {
       "id": "road-007",
@@ -523,7 +535,9 @@
       "y": -22.664,
       "z": 520.2,
       "yaw": 90,
-      "origin": "NorthernRidgeTown__CoastalHamlet"
+      "origin": "NorthernRidgeTown__CoastalHamlet",
+      "parkingRight": -4.8,
+      "parkingForward": -4.8
     },
     {
       "id": "road-008",
@@ -533,7 +547,9 @@
       "y": -16.977,
       "z": 488.384,
       "yaw": 176.4,
-      "origin": "CoastalHamlet__EasternPort"
+      "origin": "CoastalHamlet__EasternPort",
+      "parkingRight": 4.8,
+      "parkingForward": 3
     },
     {
       "id": "road-009",
@@ -543,7 +559,9 @@
       "y": -26.198,
       "z": 380.474,
       "yaw": 147.16,
-      "origin": "CoastalHamlet__EasternPort"
+      "origin": "CoastalHamlet__EasternPort",
+      "parkingRight": -3.5,
+      "parkingForward": 6
     },
     {
       "id": "road-010",
@@ -553,7 +571,9 @@
       "y": -27.214,
       "z": 536.2,
       "yaw": -90,
-      "origin": "NorthernRidgeTown__CanalMarket"
+      "origin": "NorthernRidgeTown__CanalMarket",
+      "parkingRight": 4.8,
+      "parkingForward": 0
     },
     {
       "id": "road-011",
@@ -563,7 +583,9 @@
       "y": -29.78,
       "z": 551.8,
       "yaw": -90,
-      "origin": "NorthernRidgeTown__CanalMarket"
+      "origin": "NorthernRidgeTown__CanalMarket",
+      "parkingRight": -4.8,
+      "parkingForward": -4.8
     },
     {
       "id": "road-012",
@@ -573,7 +595,9 @@
       "y": 3.595,
       "z": -330.93,
       "yaw": -147.16,
-      "origin": "FreightDistrict__SouthernAirfield"
+      "origin": "FreightDistrict__SouthernAirfield",
+      "parkingRight": 3.5,
+      "parkingForward": 6
     },
     {
       "id": "road-013",
@@ -583,7 +607,9 @@
       "y": 13.092,
       "z": -415.946,
       "yaw": -144.85,
-      "origin": "FreightDistrict__SouthernAirfield"
+      "origin": "FreightDistrict__SouthernAirfield",
+      "parkingRight": -4.8,
+      "parkingForward": -6
     },
     {
       "id": "road-014",
@@ -593,7 +619,9 @@
       "y": 22.879,
       "z": -534.621,
       "yaw": -176.64,
-      "origin": "FreightDistrict__SouthernAirfield"
+      "origin": "FreightDistrict__SouthernAirfield",
+      "parkingRight": 4.8,
+      "parkingForward": 0
     },
     {
       "id": "road-015",
@@ -603,7 +631,9 @@
       "y": 32.802,
       "z": -576.2,
       "yaw": -90,
-      "origin": "FreightDistrict__SouthernAirfield"
+      "origin": "FreightDistrict__SouthernAirfield",
+      "parkingRight": -4.8,
+      "parkingForward": -4.8
     },
     {
       "id": "road-016",
@@ -613,7 +643,9 @@
       "y": 29.421,
       "z": -591.709,
       "yaw": -86.65,
-      "origin": "FreightDistrict__SouthernAirfield"
+      "origin": "FreightDistrict__SouthernAirfield",
+      "parkingRight": 4.8,
+      "parkingForward": 0
     },
     {
       "id": "road-017",
@@ -623,7 +655,9 @@
       "y": 39.775,
       "z": -698.28,
       "yaw": 124.97,
-      "origin": "SouthernAirfield__HighlandObservatory"
+      "origin": "SouthernAirfield__HighlandObservatory",
+      "parkingRight": -4.8,
+      "parkingForward": 4.8
     },
     {
       "id": "road-018",
@@ -633,7 +667,9 @@
       "y": 29.508,
       "z": -752.196,
       "yaw": 90.26,
-      "origin": "SouthernAirfield__HighlandObservatory"
+      "origin": "SouthernAirfield__HighlandObservatory",
+      "parkingRight": 4.8,
+      "parkingForward": 0
     },
     {
       "id": "road-019",
@@ -643,7 +679,9 @@
       "y": 28.716,
       "z": -767.89,
       "yaw": 93.35,
-      "origin": "HighlandObservatory__SoutheastLighthouse"
+      "origin": "HighlandObservatory__SoutheastLighthouse",
+      "parkingRight": 4.8,
+      "parkingForward": 4.8
     },
     {
       "id": "road-020",
@@ -653,7 +691,9 @@
       "y": 37.273,
       "z": -776.148,
       "yaw": 86.91,
-      "origin": "HighlandObservatory__SoutheastLighthouse"
+      "origin": "HighlandObservatory__SoutheastLighthouse",
+      "parkingRight": -4.8,
+      "parkingForward": 3
     },
     {
       "id": "road-021",
@@ -663,7 +703,9 @@
       "y": 25.711,
       "z": -536.2,
       "yaw": -90,
-      "origin": "SouthernAirfield__ValleySettlement"
+      "origin": "SouthernAirfield__ValleySettlement",
+      "parkingRight": -4.8,
+      "parkingForward": -4.8
     },
     {
       "id": "road-022",
@@ -673,7 +715,9 @@
       "y": 17.672,
       "z": -536.515,
       "yaw": -48.56,
-      "origin": "SouthernAirfield__ValleySettlement"
+      "origin": "SouthernAirfield__ValleySettlement",
+      "parkingRight": 4.8,
+      "parkingForward": 0
     },
     {
       "id": "road-023",
@@ -683,7 +727,9 @@
       "y": 10.444,
       "z": -492.568,
       "yaw": -65.42,
-      "origin": "SouthernAirfield__ValleySettlement"
+      "origin": "SouthernAirfield__ValleySettlement",
+      "parkingRight": -4.8,
+      "parkingForward": -7
     },
     {
       "id": "road-024",
@@ -693,7 +739,9 @@
       "y": 8.881,
       "z": -472.065,
       "yaw": -86.64,
-      "origin": "SouthernAirfield__ValleySettlement"
+      "origin": "SouthernAirfield__ValleySettlement",
+      "parkingRight": 4.8,
+      "parkingForward": 3
     },
     {
       "id": "road-025",
@@ -703,7 +751,9 @@
       "y": 8.745,
       "z": -399.252,
       "yaw": -52.84,
-      "origin": "SouthernAirfield__ValleySettlement"
+      "origin": "SouthernAirfield__ValleySettlement",
+      "parkingRight": -4.8,
+      "parkingForward": 6
     },
     {
       "id": "road-026",
@@ -713,7 +763,9 @@
       "y": 19.089,
       "z": -339.482,
       "yaw": -68.24,
-      "origin": "ValleySettlement__ForestLookout"
+      "origin": "ValleySettlement__ForestLookout",
+      "parkingRight": 4.8,
+      "parkingForward": 3
     },
     {
       "id": "road-027",
@@ -723,7 +775,9 @@
       "y": 14.395,
       "z": -252.645,
       "yaw": -31,
-      "origin": "ValleySettlement__ForestLookout"
+      "origin": "ValleySettlement__ForestLookout",
+      "parkingRight": -4.8,
+      "parkingForward": -4.8
     },
     {
       "id": "road-028",
@@ -733,7 +787,9 @@
       "y": 6.404,
       "z": -495.578,
       "yaw": 158.25,
-      "origin": "ValleySettlement__OldVillage"
+      "origin": "ValleySettlement__OldVillage",
+      "parkingRight": -4.8,
+      "parkingForward": 0
     },
     {
       "id": "road-029",
@@ -743,7 +799,9 @@
       "y": 6.647,
       "z": -705.989,
       "yaw": -106.73,
-      "origin": "ValleySettlement__OldVillage"
+      "origin": "ValleySettlement__OldVillage",
+      "parkingRight": -4.8,
+      "parkingForward": -4.8
     },
     {
       "id": "road-030",
@@ -753,7 +811,9 @@
       "y": 29.032,
       "z": -655.801,
       "yaw": -90.27,
-      "origin": "SouthernAirfield__OldVillage"
+      "origin": "SouthernAirfield__OldVillage",
+      "parkingRight": 4.8,
+      "parkingForward": 0
     },
     {
       "id": "road-031",
@@ -763,7 +823,9 @@
       "y": 20.559,
       "z": -702.471,
       "yaw": -106.72,
-      "origin": "SouthernAirfield__OldVillage"
+      "origin": "SouthernAirfield__OldVillage",
+      "parkingRight": -4,
+      "parkingForward": -4.8
     },
     {
       "id": "road-032",
@@ -773,7 +835,9 @@
       "y": 10.688,
       "z": -719.8,
       "yaw": -90,
-      "origin": "SouthernAirfield__OldVillage"
+      "origin": "SouthernAirfield__OldVillage",
+      "parkingRight": 4.8,
+      "parkingForward": 3
     },
     {
       "id": "road-033",
@@ -783,7 +847,9 @@
       "y": 4.876,
       "z": -704.2,
       "yaw": -90,
-      "origin": "SouthernAirfield__OldVillage"
+      "origin": "SouthernAirfield__OldVillage",
+      "parkingRight": -4.8,
+      "parkingForward": -4.8
     }
   ]
 }
