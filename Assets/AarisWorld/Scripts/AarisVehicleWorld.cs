@@ -142,6 +142,22 @@ namespace Aaris.MapReview
         // WheelCollider visuals while their source materials are converted once
         // to shared URP Lit materials. No per-instance/per-frame materials.
         [NonSerialized] public bool convertAuthoredBodyMaterials;
+
+        // Object.name creates a managed string on each native read. The
+        // catalogue and shared material names are immutable for this match.
+        // Keep the lookup on the runtime type, never across scene reloads.
+        [NonSerialized] private Dictionary<Material, string> slotLabels;
+
+        internal string SlotLabel(Material material)
+        {
+            if (slotLabels == null) slotLabels = new Dictionary<Material, string>(24);
+            if (!slotLabels.TryGetValue(material, out string label))
+            {
+                label = material.name;
+                slotLabels.Add(material, label);
+            }
+            return label;
+        }
     }
 
     [Serializable]
@@ -286,7 +302,10 @@ namespace Aaris.MapReview
         // streamed instances. This preserves PBR texture subassets without
         // per-car material duplication on low-memory Android devices.
         private readonly Dictionary<Material, Material> authoredMaterialCache =
-            new Dictionary<Material, Material>();
+            new Dictionary<Material, Material>(48);
+        // Unmodified originals are borrowed. Keep them out of the list of
+        // runtime conversions destroyed with this world.
+        private readonly HashSet<Material> originalMaterials = new HashSet<Material>();
         // The vendor FBXs repeat identical wheel materials under .001/.002
         // names. Share only fully equivalent sources of the same surface kind;
         // source names, renderer property blocks and mesh slots stay independent.
@@ -1260,10 +1279,11 @@ namespace Aaris.MapReview
 
         internal static bool UsesAutomotivePaint(Material material)
         {
-            return material != null && material.shader != null &&
-                material.shader.name == "Aaris/Mobile Automotive Lit" &&
-                material.HasProperty("_AarisPaintColor") &&
-                material.IsKeywordEnabled("_AARIS_AUTOMOTIVE_FINISH");
+            if (material == null || !material.HasProperty("_AarisPaintColor") ||
+                !material.IsKeywordEnabled("_AARIS_AUTOMOTIVE_FINISH")) return false;
+            Shader shader = material.shader;
+            return shader != null && (shader == AarisShaderCache.Find("Aaris/Mobile Automotive Lit") ||
+                shader.name == "Aaris/Mobile Automotive Lit");
         }
 
         private static bool TryGetAuthoredPaintMask(Material source,
@@ -1393,15 +1413,22 @@ namespace Aaris.MapReview
         private Material AuthoredUrpMaterial(Material source)
         {
             if (source == null) return paletteMaterial;
-            if (source.shader != null && source.shader.name == "Aaris/Mobile Automotive Lit") return source;
             if (authoredMaterialCache.TryGetValue(source, out Material cached) &&
                 cached != null) return cached;
+            if (originalMaterials.Contains(source)) return source;
+            Material converted = ConvertAuthoredSource(source);
+            if (converted == source) originalMaterials.Add(source);
+            return converted;
+        }
+
+        private Material ConvertAuthoredSource(Material source)
+        {
+            if (source.shader != null && source.shader.name == "Aaris/Mobile Automotive Lit") return source;
             // Most vendor FBXs already import valid URP Lit PBR textures.
             // Their separate paint/glazing material slots can be polished,
             // but never change an asset or clear-coat a mixed tyre/paint
             // atlas. One source material gets at most one scene-owned copy.
-            if (source.shader != null &&
-                source.shader.name == "Universal Render Pipeline/Lit")
+            if (source.shader != null && source.shader.name == "Universal Render Pipeline/Lit")
             {
                 string sourceLabel = source.name.ToLowerInvariant();
                 bool paint = TryGetAuthoredPaintMask(source, out float maskMode, out float referenceLuma);
@@ -1811,26 +1838,42 @@ namespace Aaris.MapReview
             return prefabs[i] == source;
         }
 
+        // Legacy imports block placement and retain their two-second fallback.
+        // Staged imports have a separately timed, drivable resident pair. At
+        // the same deadline promote the next slice instead of making the next
+        // spawn convert every unfinished material in a single frame.
+        private static bool ClaimMaterialSlice(bool staged, double deadline)
+        {
+            if (staged && Time.realtimeSinceStartupAsDouble >= deadline)
+                return AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.General, due: true);
+            return AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild();
+        }
+
         // Convert the immutable prefab's shared paint before the first roadside build.
         // Each admission handles at most one previously unseen material.
         private IEnumerator PrewarmBodyMaterials(int typeIndex, GameObject source)
         {
             ResourceRequest owner = authoredBodyRequests[typeIndex];
-            // Optional admission must not indefinitely withhold a required car.
-            // After two real seconds retain the existing cold required-build
-            // path; completed conversions stay cached and no art is dropped.
             double deadline = Time.realtimeSinceStartupAsDouble + 2.0;
+            bool staged = false;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            staged = stagedBodies[typeIndex].source == source &&
+                safeBodyPrefabs[typeIndex] != null && safeWheelPrefabs[typeIndex] != null &&
+                prefabs[typeIndex] == safeBodyPrefabs[typeIndex] &&
+                wheelPrefabs[typeIndex] == safeWheelPrefabs[typeIndex];
+#endif
             try
             {
                 yield return null;
-                while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                while (!ClaimMaterialSlice(staged, deadline))
                 {
-                    if (Time.realtimeSinceStartupAsDouble >= deadline) yield break;
+                    if (!staged && Time.realtimeSinceStartupAsDouble >= deadline) yield break;
                     yield return null;
                 }
                 if (!IsPrewarmSource(typeIndex, source) ||
                     Time.unscaledTime < parkedCacheAllowedAt ||
-                    Time.realtimeSinceStartupAsDouble >= deadline) yield break;
+                    (!staged && Time.realtimeSinceStartupAsDouble >= deadline)) yield break;
                 var renderers = source.GetComponentsInChildren<Renderer>(true);
                 var slots = new List<Material>(8);
                 var seen = new HashSet<Material>();
@@ -1844,13 +1887,13 @@ namespace Aaris.MapReview
                     if (remainingSlotReads == 0)
                     {
                         yield return null;
-                        while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                        while (!ClaimMaterialSlice(staged, deadline))
                         {
-                            if (Time.realtimeSinceStartupAsDouble >= deadline) yield break;
+                            if (!staged && Time.realtimeSinceStartupAsDouble >= deadline) yield break;
                             yield return null;
                         }
                         if (!IsPrewarmSource(typeIndex, source) || Time.unscaledTime < parkedCacheAllowedAt ||
-                            Time.realtimeSinceStartupAsDouble >= deadline)
+                            (!staged && Time.realtimeSinceStartupAsDouble >= deadline))
                             yield break;
                         remainingSlotReads = MaxSlotReadsPerSlice;
                     }
@@ -1859,17 +1902,19 @@ namespace Aaris.MapReview
                     foreach (Material material in slots)
                     {
                         if (material == null || !seen.Add(material) ||
-                            authoredMaterialCache.ContainsKey(material)) continue;
+                            authoredMaterialCache.ContainsKey(material) ||
+                            originalMaterials.Contains(material)) continue;
                         yield return null;
-                        while (!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                        while (!ClaimMaterialSlice(staged, deadline))
                         {
-                            if (Time.realtimeSinceStartupAsDouble >= deadline) yield break;
+                            if (!staged && Time.realtimeSinceStartupAsDouble >= deadline) yield break;
                             yield return null;
                         }
                         if (!IsPrewarmSource(typeIndex, source) || Time.unscaledTime < parkedCacheAllowedAt ||
-                            Time.realtimeSinceStartupAsDouble >= deadline)
+                            (!staged && Time.realtimeSinceStartupAsDouble >= deadline))
                             yield break;
-                        AuthoredUrpMaterial(material);
+                        using (new AarisMobileStreamingFrameGate.WorkTimer(AarisMobileStreamingFrameGate.Work.General))
+                            AuthoredUrpMaterial(material);
                         remainingSlotReads = 0; // start the next renderer on another frame
                     }
                 }
@@ -2305,10 +2350,11 @@ namespace Aaris.MapReview
             unchecked
             {
                 uint hash = 2166136261u;
-                string key = (pointId ?? string.Empty) + "|" +
-                    (vehicleId ?? string.Empty);
-                for (int i = 0; i < key.Length; i++)
-                    hash = (hash ^ key[i]) * 16777619u;
+                foreach (char c in pointId ?? string.Empty)
+                    hash = (hash ^ c) * 16777619u;
+                hash = (hash ^ '|') * 16777619u;
+                foreach (char c in vehicleId ?? string.Empty)
+                    hash = (hash ^ c) * 16777619u;
                 return (int)(hash % (uint)BodyPaintColours.Length);
             }
         }
@@ -2359,7 +2405,7 @@ namespace Aaris.MapReview
                         Material material = materials[slot];
                         if (material == null || !material.HasProperty("_BaseColor")) continue;
                         bool automotive = UsesAutomotivePaint(material);
-                        string label = material.name;
+                        string label = record.type.SlotLabel(material);
                         bool separatePaint = label.IndexOf("AarisPaint", StringComparison.OrdinalIgnoreCase) >= 0;
                         bool bodyAtlas = label.IndexOf("body_pbr", StringComparison.OrdinalIgnoreCase) >= 0;
                         bool civilianPaint = label.IndexOf("AarisCivilianSurface", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -2919,7 +2965,7 @@ namespace Aaris.MapReview
             motor.ConfigureExhaust(exhaustMaterial, bounds);
             motor.RestoreStreamedDamage(record.damage01);
             motor.ConfigureBodyWear(mesh.transform, BodyPaintColours[
-                StablePaintVariant(record.point.id, record.type.id)]);
+                StablePaintVariant(record.point.id, record.type.id)], record.type);
             // Request only this car type's optional mesh library, after its
             // final imported body, wheels, glass and cabin have been attached.
             if (importedCar && record.type.useEmbeddedAuthoredWheels)
@@ -3469,6 +3515,7 @@ namespace Aaris.MapReview
                 if (converted != null) Destroy(converted);
             }
             authoredMaterialCache.Clear();
+            originalMaterials.Clear();
             sharedWheelSources.Clear();
             sharedWheelMaterials.Clear();
             sharedWheelKinds.Clear();

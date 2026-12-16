@@ -12,6 +12,8 @@ namespace UnityEngine
     public sealed class Material
     {
         public Shader shader;
+        public int nameReads;
+        public string name { get { nameReads++; return "body_pbr"; } }
         public bool allProperties=true;
         public bool HasProperty(string key) => allProperties &&
            (key=="_BaseColor" || key=="_Metallic" || key=="_Smoothness");
@@ -77,6 +79,48 @@ namespace Aaris.MapReview
             (validationMaterials==null || validationMaterials.Count==0);
     }
 }
+// The converter stands in for native shader integration. Use the actual
+// lookup, name caching and palette selection paths against counted reads.
+internal sealed class PaintFixture
+{
+    private readonly Material paletteMaterial=new Material();
+    private readonly Dictionary<Material,Material> authoredMaterialCache=new Dictionary<Material,Material>();
+    private readonly HashSet<Material> originalMaterials=new HashSet<Material>();
+    private static readonly int[] BodyPaintColours=new int[8];
+    private Dictionary<Material,string> slotLabels;
+    private int conversions;
+    private Material ConvertAuthoredSource(Material source)
+    {
+        conversions++;
+        if(source.shader==null)return source;
+        return authoredMaterialCache[source]=new Material{shader=source.shader};
+    }
+    /* ACTUAL_SLOT_LABEL */
+    /* ACTUAL_SOURCE_LOOKUP */
+    /* ACTUAL_STABLE_PAINT */
+
+    internal void Validate()
+    {
+        var borrowed=new Material();
+        var source=new Material{shader=new Shader()};
+        var copy=AuthoredUrpMaterial(source);
+        for(int i=0;i<200;i++)
+            if(AuthoredUrpMaterial(borrowed)!=borrowed || AuthoredUrpMaterial(source)!=copy ||
+                SlotLabel(copy)!="body_pbr")throw new Exception("shared slot changed");
+        if(copy==source || conversions!=2 || copy.nameReads!=1 ||
+            authoredMaterialCache.ContainsKey(borrowed) || AuthoredUrpMaterial(null)!=paletteMaterial)
+            throw new Exception("repeated conversion, label read or borrowed asset ownership");
+        var next=new PaintFixture();
+        if(next.AuthoredUrpMaterial(source)==copy)throw new Exception("conversion survived match");
+        foreach(string point in new[]{null,"","hub-27","a|b","रोड"})
+        foreach(string model in new[]{null,"","GT","Hatchback","SUV","Utility"})
+        {
+            uint old=2166136261u;
+            foreach(char c in (point??"")+"|"+(model??""))old=unchecked((old^c)*16777619u);
+            if(StablePaintVariant(point,model)!=(int)(old%8))throw new Exception("saved swatch changed");
+        }
+    }
+}
 internal static class ImportedCarRendererTests
 {
     static int checks;
@@ -94,6 +138,7 @@ internal static class ImportedCarRendererTests
     }
     public static void Main()
     {
+        new PaintFixture().Validate();
         var body=new GameObject();
         var wheel=new Transform{gameObject=body};
         var active=VisibleMesh(body);
