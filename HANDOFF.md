@@ -1,3 +1,11 @@
+## 16 December 2026 | Unstick outdoor patrols on the saved island
+
+[PR #285](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/285) merged to main at `b6d9ca3e01c89512a7084c525b05a3c731c5426d` from `e2f2e0414f6c2c692f577ceec3f15ef3f1dccad9`. The selected Codespace fast-forwarded cleanly to the same tree. Five applicable PR workflows and eight main workflows passed.
+
+New outdoor orders use the existing spatial index to steer around a blocking building. Active and cached corners agree. Unity 6000.3.26f1 ran all 83 saved buildings. On the original routes, arrivals improved from 1,806 to 1,980 of 1,980 with all 844 authored routes passing. Total simulated turns until arrival fell from 108,242 to 44,286. Each expanded run reached 3,948 of 3,948, including a separate 2.5 second delay before ordinary exploration. No collision samples, speed violations or replay mismatches. The 180 second loaded scene passed with 100 rivals, 39 player damage events and all five scope tiers. Android conditional compilation and 27 Mono checks passed.
+
+The two UnityEditor.Search startup indexing exceptions remain outside the game code. The next hardware check is a 20 minute Snapdragon 680 trace and warm repeat as described in Docs/ANDROID_MATCH_PACING.md. Editor results do not establish device FPS. No package build or release.
+
 ## 16 December 2026 | Android match pacing, cover and equipped sights
 
 [PR #282](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/282) merged to main at `cc9213211fde5bf76c272bd96cab598b1832d2f0` from `61c837469c8028705fd4ea5c95313a17728ec777`. The same Codespace fast-forwarded cleanly. Its tree matches the tested head.
