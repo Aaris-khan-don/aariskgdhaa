@@ -166,10 +166,23 @@ namespace Aaris.MapReview.Editor
                 pipeline.shadowDistance = 120f;
                 pipeline.renderScale = 1f;
                 var type = typeof(AarisMobileRuntime).Assembly.GetType("Aaris.MapReview.AarisMobileWorldBudget", true);
-                object Create(bool preview) => Activator.CreateInstance(type, hidden, null,
-                    new object[] { pipeline, new Terrain[] { tile, null }, preview }, null);
+                object Create(bool preview, bool adreno610 = false) => Activator.CreateInstance(type, hidden, null,
+                    new object[] { pipeline, new Terrain[] { tile, null }, preview, adreno610 }, null);
                 void Call(object policy, string name, params object[] args) =>
                     type.GetMethod(name, hidden).Invoke(policy, args);
+                object lowTier = Create(false, adreno610: true);
+                Require(tile.basemapDistance == 85f && tile.heightmapPixelError == 10f,
+                    "Adreno 610 terrain profile missing");
+                Call(lowTier, "SetPressureWithRecovery", true, false, true);
+                Call(lowTier, "SetPressureWithRecovery", false, true, false);
+                Require(tile.basemapDistance == 85f && tile.heightmapPixelError == 10f &&
+                    tile.treeDistance == 850f && tile.detailObjectDistance == 145f,
+                    "Adreno 610 recovery lost its terrain profile or vegetation range");
+                Call(lowTier, "Restore");
+                Require(tile.basemapDistance == 500f && tile.heightmapPixelError == 3f &&
+                    Mathf.Approximately(tile.treeLODBiasMultiplier, 1f) &&
+                    Mathf.Approximately(QualitySettings.lodBias, lod) && pipeline.shadowDistance == 120f,
+                    "Adreno 610 teardown left temporary terrain or lighting settings");
                 object flight = Create(true);
                 Call(flight, "SetPressure", true);
                 Call(flight, "SetResolutionPressure", false, true);

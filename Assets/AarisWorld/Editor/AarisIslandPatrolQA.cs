@@ -34,6 +34,8 @@ namespace Aaris.MapReview.Editor
             new[] { .35f, .35f, 1.2f, .35f, .7f, .35f, .35f, .35f }
         };
 
+        private delegate void ProbeCover(int index, Ray ray, bool includeActive, ref float closest);
+        private delegate bool CastCover(Ray ray, float range, bool includeActive, out float closest, bool pending);
         private delegate bool GroundQuery(float x, float z, out float height);
         private delegate bool MoveQuery(Vector3 from, Vector3 displacement, out Vector3 result);
         private delegate bool PathQuery(Vector3 from, Vector3 displacement, Vector3[] points, out int pointCount, out Vector3 result);
@@ -97,6 +99,7 @@ namespace Aaris.MapReview.Editor
         private sealed class Report
         {
             public string status = "FAIL", reason, unity, sourceRevision, runtimeSourceSha256, fixtureSha256, scene, sceneSha256, createdUtc, scope;
+            public int coverQueries, coverHits, nearestChecks, nearestHits;
             public int terrainTiles, indexedObstacles, nativeBuildings, selectedBuildings, skippedPatrolEndpoints;
             public int patrolCases, patrolArrived, patrolUnresolved, authoredCases, authoredArrived, authoredBlocked;
             public int collisionSamples, speedViolations, nativeQuerySamples, nativeQueryOverflow, vaultTurns;
@@ -222,6 +225,7 @@ namespace Aaris.MapReview.Editor
                 // Build its production index without FinishIndexBuild, which
                 // would start player-centric residency work during the fixture.
                 int count = obstacles.Length;
+                Set(grid, "cellSize", Get<float>(savedGrids[0], "cellSize"));
                 Set(grid, "target", player.transform); Set(grid, "obstacles", obstacles);
                 Set(grid, "worldBounds", new Bounds[count]); Set(grid, "localBoxBounds", new Bounds[count]);
                 Set(grid, "worldToBox", new Matrix4x4[count]);
@@ -288,10 +292,69 @@ namespace Aaris.MapReview.Editor
             internal void RunMode(bool cached)
             {
                 Residency(cached);
+                VerifyCoverGrid(cached);
                 string mode = cached ? "streamed_cache" : "native_active";
                 foreach (MeshCollider building in buildings) RunAuthored(building, mode);
                 foreach (PatrolCase route in patrolCases)
                     for (int profile = 0; profile < Intervals.Length; profile++) RunPatrol(route, mode, profile);
+            }
+
+            // Use the exact narrow phase as an independent exhaustive oracle.
+            // A virtual sight check can stop at any hit. For streamed-out
+            // geometry the player needs the nearest distance in either direction.
+            private void VerifyCoverGrid(bool cached)
+            {
+                var probe = Bind<ProbeCover>(grid, "ProbeStreamedCover");
+                var cast = Bind<CastCover>(grid, "TryGetStreamedCoverHit");
+                var visibleCover = Bind<Func<Ray, float, bool>>(grid, "HasStreamedShotCover");
+                Bounds[] bounds = Get<Bounds[]>(grid, "worldBounds");
+                float cell = Get<float>(grid, "cellSize");
+                var random = new System.Random(841);
+                int hitsBefore = report.coverHits;
+                for (int i = 0; i < obstacles.Length; i++)
+                {
+                    if (!streamed[i]) continue;
+                    CheckDeadline();
+                    Vector3 center = bounds[i].center;
+                    center.y = bounds[i].min.y + .9f;
+                    for (int k = 0; k < 20; k++)
+                    {
+                        float range = k == 19 ? 4096f : k < 16 ? 480f : 70f;
+                        Vector3 point = center, direction;
+                        if (k < 8)
+                        {
+                            // Exact and just-off corners in all four quadrants.
+                            point.x = Mathf.Round(point.x / cell) * cell + (k < 4 ? 0f : .001f);
+                            point.z = Mathf.Round(point.z / cell) * cell;
+                            direction = new Vector3((k & 1) == 0 ? -1f : 1f, 0, (k & 2) == 0 ? -1f : 1f);
+                        }
+                        else if (k == 8 || k == 9)
+                            direction = k == 8 ? Vector3.right : Vector3.back;
+                        else
+                            direction = new Vector3((float)random.NextDouble() - .5f, 0,
+                                (float)random.NextDouble() - .5f);
+                        direction.Normalize();
+                        var ray = new Ray(point - direction * (range * .5f), direction);
+                        float nearest = range;
+                        for (int j = 0; j < obstacles.Length; j++) probe(j, ray, true, ref nearest);
+                        bool expected = nearest < range;
+                        int stamp = Get<int>(grid, "probeQuery");
+                        bool found = visibleCover(ray, range);
+                        Require(found == expected, $"GRID_COVER_{i}_{k}_{cached}");
+                        if (range <= 480f)
+                            Require(stamp != Get<int>(grid, "probeQuery"), $"GRID_SCAN_{i}_{k}");
+                        report.coverQueries++;
+                        if (found) report.coverHits++;
+                        if (!cached) continue;
+                        // Residency(true) disables every originally active indexed solid.
+                        bool hit = cast(ray, range, false, out float actual, true);
+                        Require(hit == expected && Mathf.Abs(actual - nearest) <= .0001f,
+                            $"GRID_NEAREST_{i}_{k}_{actual}_{nearest}");
+                        report.nearestChecks++;
+                        if (hit) report.nearestHits++;
+                    }
+                }
+                Require(report.coverHits > hitsBefore, "NO_REAL_GRID_COVER_HITS");
             }
 
             internal void VerifyTraces()

@@ -987,6 +987,26 @@ internal static class StreamingAdmissionTests
         Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Press blocked cooldown frames");
     }
 
+    private static void CompletedFrameMarkers()
+    {
+        Configure();
+        Frame(10);
+        var shot = AarisMobileStreamingFrameGate.FrameActivity.Shot;
+        AarisMobileStreamingFrameGate.MarkActivity(shot);
+        Frame(11);
+        AarisMobileStreamingFrameGate.ReadCompletedFrame(out int activity, out int work);
+        Check(activity == (int)shot && work == 0, "Missing marker before frame rollover");
+        AarisMobileStreamingFrameGate.MarkActivity(AarisMobileStreamingFrameGate.FrameActivity.Turn);
+        AarisMobileStreamingFrameGate.ReadCompletedFrame(out activity, out work);
+        Check(activity == (int)shot && work == 0, "Current turn contaminated previous shot");
+        Frame(14);
+        AarisMobileStreamingFrameGate.ReadCompletedFrame(out activity, out work);
+        Check(activity == 0 && work == 0, "Repeated old marker after a gap");
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        AarisMobileStreamingFrameGate.ReadCompletedFrame(out activity, out work);
+        Check(activity == 0 && work == 0, "Restored stale marker on rollover");
+    }
+
     private static void InteractionBudget()
     {
         var shot = AarisMobileStreamingFrameGate.FrameActivity.Shot;
@@ -2185,6 +2205,7 @@ internal static class StreamingAdmissionTests
 #if UNITY_ANDROID && !UNITY_EDITOR
         RivalPacingTests.Run();
         StickTiming();
+        CompletedFrameMarkers();
         SustainedTurn();
         GroundStreamProgress();
         IntermittentWaiterProgress();

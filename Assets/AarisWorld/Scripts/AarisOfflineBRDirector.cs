@@ -3058,6 +3058,7 @@ namespace Aaris.MapReview
                     // exploration route must not overwrite a real nearby gun;
                     // combat, healing and supply orders still take precedence.
                     pursuingPickup = true;
+                    patrolProgress = default;
                     // Shorten the existing scan deadline only on arrival.
                     // A failed pickup at our feet must not cause a scan every
                     // frame. The normal simulation turn still owns all checks.
@@ -3080,9 +3081,13 @@ namespace Aaris.MapReview
                 approach.y = 0f;
                 float arrival = owner.StrategicArrivalDistance(spatialSlot);
                 speed = approach.sqrMagnitude > arrival * arrival ? owner.StrategicTravelSpeed(spatialSlot) : 0f;
+                if (speed > 0f)
+                    patrolProgress.Observe(waypoint, approach.magnitude, now);
+                else patrolProgress = default;
                 desired = approach.normalized * speed;
                 return waypoint;
             }
+            patrolProgress = default;
             Vector3 offset = roamPoint - feet;
             offset.y = 0f;
             if (now >= roamUntil || (now >= roamPauseUntil && offset.sqrMagnitude < 2.25f))
@@ -3099,6 +3104,32 @@ namespace Aaris.MapReview
             desired = offset.normalized * speed;
             return roamPoint;
         }
+
+        // Walking a circuit can satisfy the short stuck check every turn
+        // without ever closing on an order. Give exploration time to work.
+        // Once progress stalls, keep available exits and finish the approach
+        // before volunteering for another detour through the same building.
+        private struct PatrolProgress
+        {
+            private Vector3 goal;
+            private float closest, retryAt, lastSample;
+            internal bool PreferExit { get; private set; }
+
+            internal void Observe(Vector3 destination, float remaining, float now)
+            {
+                if (retryAt == 0f || now - lastSample > 2f ||
+                    (goal - destination).sqrMagnitude >= .01f || remaining <= closest - 1f)
+                {
+                    goal = destination;
+                    closest = remaining;
+                    retryAt = now + 10f;
+                }
+                lastSample = now;
+                PreferExit = now >= retryAt;
+            }
+        }
+
+        private PatrolProgress patrolProgress;
 
         // Rotating the goal vector afresh at each blocked step points back
         // into long walls. Remember the successful direction in world space,
@@ -3363,7 +3394,7 @@ namespace Aaris.MapReview
         }
 
         private bool PlanArchitecturalTravel(float now, Vector3 feet, bool urgent,
-            ref Vector3 desired, ref float speed, out float distanceToPoint, bool supplyTravel)
+            ref Vector3 desired, ref float speed, out float distanceToPoint, bool preferExit)
         {
             distanceToPoint = float.PositiveInfinity;
             if (urgent || architecturalRoute != null &&
@@ -3373,10 +3404,10 @@ namespace Aaris.MapReview
                 nextArchitecturalRouteAt = Mathf.Max(nextArchitecturalRouteAt, now + 2f);
             }
             if (urgent) { pendingWindowVault = null; return false; }
-            if (supplyTravel) PreserveSupplyExit(now);
+            if (preferExit) PreserveGroundExit(now);
             if (pendingWindowVault != null &&
                 (now > pendingWindowVaultUntil || !pendingWindowVault.isActiveAndEnabled ||
-                 supplyTravel && !pendingWindowVaultInside)) pendingWindowVault = null;
+                 preferExit && !pendingWindowVaultInside)) pendingWindowVault = null;
             if (architecturalRoute == null && pendingWindowVault == null && now >= nextArchitecturalRouteAt)
             {
                 // Deterministic staggering; search only every few seconds, not
@@ -3384,7 +3415,7 @@ namespace Aaris.MapReview
                 // explores upper floors; any rival can follow a nearby target
                 // upstairs, and every rival can use open entry/exit routes.
                 nextArchitecturalRouteAt = now + 4f + (Mathf.Abs(spatialSlot) % 7) * .23f;
-                bool seekUpper = !supplyTravel && (Mathf.Abs(spatialSlot) + (int)(now / 18f)) % 3 == 0;
+                bool seekUpper = !preferExit && (Mathf.Abs(spatialSlot) + (int)(now / 18f)) % 3 == 0;
                 if (target != null && canSee)
                 {
                     Vector3 targetDelta = target.position - feet;
@@ -3397,7 +3428,7 @@ namespace Aaris.MapReview
                 if (tryWindow && owner.TryRivalArchitecturalVault(feet, desired, spatialSlot, now,
                     out pendingWindowVault, out pendingWindowVaultLink, out pendingWindowVaultInside))
                 {
-                    if (supplyTravel && !pendingWindowVaultInside) pendingWindowVault = null;
+                    if (preferExit && !pendingWindowVaultInside) pendingWindowVault = null;
                     else
                     {
                         pendingWindowVaultUntil = now + 4f;
@@ -3409,7 +3440,7 @@ namespace Aaris.MapReview
                     out architecturalRoute, out architecturalRouteIndex,
                     out architecturalRoutePoint, out architecturalRouteDirection))
                 {
-                    if (supplyTravel && architecturalRoute.GroundExitDirection(architecturalRouteIndex) != architecturalRouteDirection)
+                    if (preferExit && architecturalRoute.GroundExitDirection(architecturalRouteIndex) != architecturalRouteDirection)
                         architecturalRoute = null;
                     else
                     {
@@ -3483,7 +3514,7 @@ namespace Aaris.MapReview
             return false;
         }
 
-        private void PreserveSupplyExit(float now)
+        private void PreserveGroundExit(float now)
         {
             if (architecturalRoute == null) return;
             int count = architecturalRoute.PointCount(architecturalRouteIndex);
@@ -4142,6 +4173,7 @@ namespace Aaris.MapReview
             deployAfter = peekAfter = peekingUntil = nextExposureProbe = 0f;
             swingSign = (encounterSlot & 1) == 0 ? 1f : -1f;
             physicalThinkPending = alternativePending = false;
+            patrolProgress = default;
             patrolDetour = default;
             rivalNextCrouchAt = Time.time + .8f + (encounterSlot % 7) * .19f;
             rivalLastStanceShapeAt = Time.time;
@@ -5333,7 +5365,7 @@ namespace Aaris.MapReview
                 healing || searching || holdingCover || breakingContact || pursuingPickup ||
                 canSee && distance < FireRange * 1.2f,
                 ref desired, ref moveSpeed, out float routeRemaining,
-                patrolling && owner.HasActiveSupplyOrder(spatialSlot, now));
+                patrolling && (patrolProgress.PreferExit || owner.HasActiveSupplyOrder(spatialSlot, now)));
             if (AdvanceGroundWindowVault(now, dt, playerDistanceSqr)) return;
             if (!healing && !breakingContact && (!canSee || seekingCover) && (!searching || now >= reactionAt && distance > 2f))
                 RecoverBlockedTravel(now, selfPosition, ref desired);
@@ -5681,7 +5713,7 @@ namespace Aaris.MapReview
             bool followingArchitecture = PlanArchitecturalTravel(now, selfPosition,
                 healing || pursuingPickup || clearEngagement && distance < FireRange * 1.2f,
                 ref desired, ref speed, out float routeRemaining,
-                patrolling && owner.HasActiveSupplyOrder(spatialSlot, now));
+                patrolling && (patrolProgress.PreferExit || owner.HasActiveSupplyOrder(spatialSlot, now)));
             if (AdvanceGroundWindowVault(now, dt, (playerPosition - selfPosition).sqrMagnitude)) return;
             if (!healing && !clearEngagement)
                 RecoverBlockedTravel(now, selfPosition, ref desired);

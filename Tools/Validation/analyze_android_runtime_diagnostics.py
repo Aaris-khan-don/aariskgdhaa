@@ -44,6 +44,45 @@ def number(record, key, *, minimum=0.0):
     return round(float(value), 3)
 
 
+# Position in the list is the bit in AarisMobileStreamingFrameGate.
+# Decode only known bits. Never accept display text from an input record.
+ACTIVITY = ("Turn", "Shot", "Scope", "Physics", "AssetCleanup", "SceneIntegration",
+            "Input", "Hit", "Kill", "Loot", "BotWake", "Drop")
+WORK = ("General", "SceneLoad", "SceneUnload", "VisualIn", "VisualOut", "ShaderDraw",
+        "RivalRig", "RivalProxy", "RivalReceiver", "Index", "RoadVehicle", "GroundLoot",
+        "GroundSupply", "LeafPool", "VehicleRetirement", "FlightVisual")
+
+
+def slow_frames(window):
+    """Return None for legacy or inconsistent records, including partial counters."""
+    keys = ("slowActivityOnly", "slowStreamingOnly", "slowBoth", "slowUnmarked")
+    fields = keys + ("frames", "slowestFrameInInterval", "slowestActivityMask",
+                     "slowestStreamingMask")
+    if any(type(window.get(key)) is not int or window[key] < 0 for key in fields):
+        return None
+    total = sum(window[key] for key in keys)
+    frame = window["slowestFrameInInterval"]
+    activity = window["slowestActivityMask"]
+    work = window["slowestStreamingMask"]
+    if (max(total, frame) > window["frames"] or bool(total) != bool(frame) or
+            activity >= 1 << len(ACTIVITY) or work >= 1 << len(WORK)):
+        return None
+    if total:
+        group = "slowBoth" if activity and work else "slowActivityOnly" if activity else (
+            "slowStreamingOnly" if work else "slowUnmarked")
+        if not window[group]:
+            return None
+    elif activity or work:
+        return None
+    return {
+        "atLeast50Ms": total,
+        **{key: window[key] for key in keys},
+        "slowestFrameInInterval": frame or None,
+        "slowestActivity": [label for bit, label in enumerate(ACTIVITY) if activity & (1 << bit)],
+        "slowestStreaming": [label for bit, label in enumerate(WORK) if work & (1 << bit)],
+    }
+
+
 def analyze(lines):
     reasons = Counter()
     # Keep the latest half hour at the normal 15-second cadence. Export
@@ -101,6 +140,7 @@ def analyze(lines):
                 "frames", "seconds", "p50Ms", "p95Ms", "p99Ms", "maxMs", "collections",
                 "over50Ms", "over100Ms", "atLeastOneSecond")}
             trend["endUnscaledSeconds"] = number(row, "seconds")
+            trend["slowFrames"] = slow_frames(interval)
             for key in ("managedBytes", "unityAllocatedBytes", "androidThermalStatus",
                         "androidForecastThermalHeadroom", "gpuTimingSamples"):
                 trend[key] = number(row, key)

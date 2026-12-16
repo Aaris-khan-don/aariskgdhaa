@@ -210,8 +210,34 @@ internal sealed class RivalPacingTests
         Console.WriteLine("RIVAL_BLOCKED hz=" + fps + " scans=" + limit + " actors=100");
     }
 
+    /* PATROL_PROGRESS */
+    static void TestPatrolProgress()
+    {
+        var patrol = new PatrolProgress();
+        var goal = new Vector3(30, 1, -2);
+        for (int tick = 0; tick < 20; ++tick)
+        {
+            patrol.Observe(goal, 18f + (tick % 2), tick);
+            Check(patrol.PreferExit == (tick >= 10), "Moving in a loop must trigger exit priority");
+        }
+        patrol.Observe(goal, 17f, 20f);
+        Check(!patrol.PreferExit, "A metre of real progress should restore exploration");
+        for (int tick = 21; tick <= 30; ++tick) patrol.Observe(goal, 17f, tick);
+        Check(patrol.PreferExit, "Second stalled approach ignored");
+        patrol.Observe(Vector3.zero, 50f, 31f);
+        Check(!patrol.PreferExit, "An unrelated order inherited a detour");
+        for (int tick = 32; tick <= 76; ++tick)
+        {
+            patrol.Observe(Vector3.zero, 81f - tick, tick);
+            Check(!patrol.PreferExit, "Long advancing patrol was interrupted");
+        }
+        patrol.Observe(Vector3.zero, 50f, 92f);
+        Check(!patrol.PreferExit, "An interrupted patrol counted time in combat");
+    }
+
     internal static void Run()
     {
+        TestPatrolProgress();
         foreach (bool constrained in new[] { false, true })
         {
             AarisMobileStreamingFrameGate.constrained = constrained;

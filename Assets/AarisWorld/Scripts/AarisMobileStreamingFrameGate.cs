@@ -70,10 +70,23 @@ namespace Aaris.MapReview
         internal static FrameActivity PreviousFrameActivity => priorActivity;
         internal static int PreviousFrameWorkMask => priorWorkMask;
 
+        // An unconstrained phone can skip the optional-work timer entirely.
+        // Read a completed frame without starting a budget or borrowing old
+        // activity after a gap. The delta observed in Update belongs to N-1.
+        internal static void ReadCompletedFrame(out int activityMask, out int workMask)
+        {
+            int frame = Time.frameCount;
+            bool advanced = timingFrame == frame;
+            bool pending = timingFrame == frame - 1;
+            activityMask = advanced ? (int)priorActivity : pending ? (int)activity : 0;
+            workMask = advanced ? priorWorkMask : pending ? currentWorkMask : 0;
+        }
+
         internal static void BeginBudgetFrame()
         {
             int frame = Time.frameCount;
             if (timingFrame == frame) return;
+            bool continuous = timingFrame == frame - 1;
             timingFrame = frame;
             // A denied site cannot keep winning the oldest wait indefinitely.
             // Its turn lasts through the final claim in this frame only.
@@ -85,8 +98,8 @@ namespace Aaris.MapReview
             if (frame - lastCpuTimingFrame > TimingLifetimeFrames) recentCpuMs = 0f;
             if (frame - lastGpuTimingFrame > TimingLifetimeFrames) recentGpuMs = 0f;
             frameStartTicks = Timestamp();
-            priorActivity = activity;
-            priorWorkMask = currentWorkMask;
+            priorActivity = continuous ? activity : FrameActivity.None;
+            priorWorkMask = continuous ? currentWorkMask : 0;
             activity = FrameActivity.None;
             currentWorkMask = 0;
 #if UNITY_ANDROID && !UNITY_EDITOR

@@ -18,6 +18,26 @@ def report(*items):
 
 
 class RuntimeDiagnosticEvidence(unittest.TestCase):
+    def test_slow_frame_markers_are_scoped_to_the_interval(self):
+        window = dict(frames=400, slowActivityOnly=1, slowStreamingOnly=3, slowBoth=1,
+                      slowUnmarked=2, slowestFrameInInterval=4, slowestActivityMask=2 | 1024,
+                      slowestStreamingMask=8 | 64, slowestActivity="private input")
+        quiet = dict.fromkeys(window, 0)
+        quiet["frames"] = 450
+        cases = [window, quiet, {"frames": 6}, dict(window, slowBoth=True),
+                 dict(window, slowestActivityMask=4096), dict(window, slowestFrameInInterval=401),
+                 dict(window, slowestStreamingMask="private input"), dict(window, slowBoth=0),
+                 dict(window, slowUnmarked=400)]
+        result = report(*({"reason": "sample", "interval": case} for case in cases))
+        values = [i["slowFrames"] for i in result["intervals"]["recent"]]
+        self.assertEqual(values[0]["atLeast50Ms"], 7)
+        self.assertEqual(values[0]["slowestActivity"], ["Shot", "BotWake"])
+        self.assertEqual(values[0]["slowestStreaming"], ["VisualIn", "RivalRig"])
+        self.assertEqual(values[1]["atLeast50Ms"], 0)
+        self.assertIsNone(values[1]["slowestFrameInInterval"])
+        self.assertTrue(all(v is None for v in values[2:]))
+        self.assertNotIn("private input", json.dumps(result))
+
     def test_streaming_policy_and_counters_require_valid_evidence(self):
         empty = report({"reason": "sample"})["optional_streaming"]
         self.assertTrue(all(value is None for value in empty.values()))
