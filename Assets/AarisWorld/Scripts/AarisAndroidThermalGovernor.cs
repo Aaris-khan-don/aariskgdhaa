@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace Aaris.MapReview
@@ -35,6 +36,13 @@ namespace Aaris.MapReview
         private AndroidJavaObject powerManager;
         private int coolSamples, statusPolls;
         private bool supportsHeadroom;
+        private Task<ThermalReading> pending;
+
+        private struct ThermalReading
+        {
+            internal int status;
+            internal float? headroom;
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Reset()
@@ -63,7 +71,11 @@ namespace Aaris.MapReview
             if (!InitializePowerManager()) yield break;
             while (isActiveAndEnabled)
             {
+                double started = Time.realtimeSinceStartupAsDouble;
                 if (!SampleThermalStatus()) yield break;
+                while (!pending.IsCompleted) yield return null;
+                if (active != this || !isActiveAndEnabled) yield break;
+                if (!PublishCompletedSample(started)) yield break;
                 yield return delay;
             }
         }
@@ -98,34 +110,81 @@ namespace Aaris.MapReview
             }
         }
 
+        // PowerManager queries can wait for Android's thermal service. Keep a
+        // single outstanding request and publish it only from this coroutine.
+        // The worker owns a separate JNI reference so scene teardown never
+        // has to wait for a Binder reply or invalidate its receiver.
         private bool SampleThermalStatus()
         {
+            AndroidJavaObject receiver = null;
             try
             {
-                int status = powerManager.Call<int>("getCurrentThermalStatus");
-                if (supportsHeadroom && statusPolls++ % HeadroomPollPeriod == 0)
+                bool forecast = supportsHeadroom && statusPolls++ % HeadroomPollPeriod == 0;
+                receiver = powerManager.CloneReference();
+                pending = Task.Run(() => ReadThermalStatus(receiver, forecast));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                receiver?.Dispose();
+                DisableUnsupported(ex);
+                return false;
+            }
+        }
+
+        private static ThermalReading ReadThermalStatus(AndroidJavaObject receiver, bool forecast)
+        {
+            if (AndroidJNI.AttachCurrentThread() < 0)
+            {
+                receiver.Dispose();
+                throw new InvalidOperationException("thermal-jni-attach");
+            }
+            try
+            {
+                using (AndroidJavaObject powerManager = receiver)
                 {
+                    var reading = new ThermalReading {
+                        status = powerManager.Call<int>("getCurrentThermalStatus")
+                    };
+                    if (!forecast) return reading;
                     try
                     {
-                        // 15s forecast: proactively sheds predicted-only IO
-                        // before the OS reports severe throttling on some OEMs.
                         float headroom = powerManager.Call<float>("getThermalHeadroom", 15);
-                        if (float.IsNaN(headroom) || float.IsInfinity(headroom) ||
-                            headroom < 0f)
-                        {
-                            supportsHeadroom = false;
-                            ForecastThermalHeadroom = -1f;
-                        }
-                        else ForecastThermalHeadroom = headroom;
+                        reading.headroom = float.IsNaN(headroom) || float.IsInfinity(headroom) ||
+                            headroom < 0f ? -1f : headroom;
                     }
                     catch (AndroidJavaException)
                     {
                         // Status remains useful on OEMs missing headroom.
-                        supportsHeadroom = false;
-                        ForecastThermalHeadroom = -1f;
+                        reading.headroom = -1f;
                     }
+                    return reading;
                 }
-                ObserveStatus(status);
+            }
+            finally
+            {
+                AndroidJNI.DetachCurrentThread();
+            }
+        }
+
+        private bool PublishCompletedSample(double started)
+        {
+            try
+            {
+                // A completed task can still hold a pre-pause reading. It
+                // must not release a hot phone's existing prefetch limit.
+                ThermalReading reading = pending.GetAwaiter().GetResult();
+                if (Time.realtimeSinceStartupAsDouble - started >= SampleIntervalSeconds)
+                {
+                    coolSamples = 0;
+                    return true;
+                }
+                if (reading.headroom.HasValue)
+                {
+                    ForecastThermalHeadroom = reading.headroom.Value;
+                    supportsHeadroom = ForecastThermalHeadroom >= 0f;
+                }
+                ObserveStatus(reading.status);
                 return true;
             }
             catch (Exception ex)
@@ -133,6 +192,7 @@ namespace Aaris.MapReview
                 DisableUnsupported(ex);
                 return false;
             }
+            finally { pending = null; }
         }
 
         private void ObserveStatus(int status)
