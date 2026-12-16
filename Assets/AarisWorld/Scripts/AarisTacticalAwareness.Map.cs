@@ -51,6 +51,9 @@ namespace Aaris.MapReview
         private Vector3 waypoint;
         private float nextMapVehiclePoll;
         private int mapVehicleCount;
+        private Image overviewGarage, overviewShoulder;
+        private Vector3 garageHint, shoulderHint;
+        private bool showGarage, showShoulder;
 
         internal static bool BlocksPlayerInput(Transform actor) =>
             instance != null && instance.transform == actor && instance.openPanel != Panel.None;
@@ -145,6 +148,9 @@ namespace Aaris.MapReview
             overviewTerrain.color = new Color(.13f, .22f, .30f);
             var input = overview.gameObject.AddComponent<AarisMapWaypointInput>();
             input.Bind(this);
+            Color parkingInk = new Color(.44f, .74f, 1f);
+            overviewGarage = MapMarker(overview, "Planned garage", 7f, parkingInk);
+            overviewShoulder = MapMarker(overview, "Planned roadside parking", 7f, parkingInk);
             for (int i = 0; i < VehicleMarkerCount; i++)
                 overviewVehicles[i] = MapMarker(overview, "Nearby vehicle", 8f, VehicleInk);
             for (int i = 0; i < SoundDisplayCount; i++)
@@ -164,7 +170,7 @@ namespace Aaris.MapReview
                 new Vector2(0f, 24f), 14);
             legend.supportRichText = true;
             legend.text = "<color=#FF2133>Attacker</color>   <color=#FF521C>Live target</color>   " +
-                "<color=#FFC433>Airdrop</color>   <color=#61EBBA>Vehicle</color>   <color=#EB8CFF>Waypoint</color>";
+                "<color=#FFC433>Airdrop</color>   <color=#61EBBA>Vehicle</color>   <color=#70BDFF>Parking</color>   <color=#EB8CFF>Waypoint</color>";
             PanelButton(page, "CLEAR PIN", Vector2.zero, new Vector2(56f, 56f),
                 new Vector2(47f, 46f), AarisMobileHudStyle.Icon.ClearPin, () => hasWaypoint = false);
         }
@@ -400,14 +406,17 @@ namespace Aaris.MapReview
             Vector2 north = minimap.WorldToView(playerPosition + Vector3.forward * AarisTacticalMinimap.ViewMetres);
             SetPosition(miniNorth.rectTransform, north.normalized * 45f);
 
+            bool full = openPanel == Panel.Map && minimap.HasTerrain;
             if (Time.unscaledTime >= nextMapVehiclePoll)
             {
                 nextMapVehiclePoll = Time.unscaledTime + .2f;
                 AarisVehicleWorld world = AarisVehicleWorld.ActiveWorld;
                 mapVehicleCount = world != null && world.isActiveAndEnabled
                     ? world.CopyMapVehicles(playerPosition, AarisTacticalMinimap.ViewMetres, mapVehicles) : 0;
+                bool hints = full && world != null && world.isActiveAndEnabled;
+                showGarage = hints && world.TryParkingHint(playerPosition, false, out garageHint);
+                showShoulder = hints && world.TryParkingHint(playerPosition, true, out shoulderHint);
             }
-            bool full = openPanel == Panel.Map && minimap.HasTerrain;
             if (full) DrawOverview(playerPosition, facing);
             if (openPanel == Panel.Bag) DrawBag();
 
@@ -482,6 +491,8 @@ namespace Aaris.MapReview
                 overviewTerrain.uvRect = minimap.OverviewUv;
                 overviewTerrain.color = Color.white;
             }
+            PlaceOverview(overviewGarage, showGarage, garageHint);
+            PlaceOverview(overviewShoulder, showShoulder, shoulderHint);
             PlaceOverview(overviewPlayer, true, playerPosition);
             SetHeading(overviewPlayer, facing);
             PlaceOverview(overviewPin, hasWaypoint, waypoint);
@@ -543,6 +554,9 @@ namespace Aaris.MapReview
             SetPanel(Panel.None);
             hasWaypoint = false;
             mapVehicleCount = 0;
+            showGarage = showShoulder = false;
+            if (overviewGarage != null) SetActive(overviewGarage.gameObject, false);
+            if (overviewShoulder != null) SetActive(overviewShoulder.gameObject, false);
             nextMapVehiclePoll = 0f;
             if (overviewBounty != null) SetActive(overviewBounty.gameObject, false);
             if (miniPin != null) SetActive(miniPin.gameObject, false);

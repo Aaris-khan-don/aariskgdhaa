@@ -50,7 +50,11 @@ namespace UnityEngine
         public static int touchCount => touches.Length;
         public static Touch GetTouch(int i) => touches[i];
     }
-    public static class Mathf { public static float Max(float a, float b) => Math.Max(a, b); }
+    public static class Mathf
+    {
+        public static float Max(float a, float b) => Math.Max(a, b);
+        public static float Min(float a, float b) => Math.Min(a, b);
+    }
     public static class SystemInfo
     {
         public static int ram, memoryReads, gpuReads;
@@ -158,6 +162,32 @@ internal static class StreamingAdmissionTests
         private bool lowMemoryPending, criticalAssetCleanupPending;
         /* QUALITY_ADMISSION */
         internal bool Claim() => TryClaimWorldBudgetWork(true);
+    }
+
+    private static void SustainedTurn()
+    {
+        Configure();
+        int progress = 0;
+        var work = AarisMobileStreamingFrameGate.Work.RoadVehicle;
+        for (int frame = 10; frame < 70; frame++)
+        {
+            Frame(frame);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            for (int source = 0; source < 2; source++)
+                AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Turn, 2);
+            if (frame == 23)
+                AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Shot, 2);
+            bool available = frame % 5 == 4 && frame != 24;
+            Check(AarisMobileStreamingFrameGate.IsInteractionFrame != available, "Turn tail or shot lost");
+            Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Speculation during turn");
+            bool admitted = AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true);
+            Check(admitted == available, "Continuous turn lost due work or bypassed protection");
+            if (admitted) progress++;
+            Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true), "Two steps per turn");
+        }
+        Check(progress == 11, "No periodic progress on a long drag");
     }
 
     private static void QualityContinuation()
@@ -2155,6 +2185,7 @@ internal static class StreamingAdmissionTests
 #if UNITY_ANDROID && !UNITY_EDITOR
         RivalPacingTests.Run();
         StickTiming();
+        SustainedTurn();
         GroundStreamProgress();
         IntermittentWaiterProgress();
         MixedCostProgress();

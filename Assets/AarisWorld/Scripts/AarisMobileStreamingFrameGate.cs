@@ -28,6 +28,7 @@ namespace Aaris.MapReview
         private static long frameStartTicks;
         private static int timingFrame = -1;
         private static int protectedThroughFrame = -1;
+        private static int turnStart = -1, lastTurn = -1, turnProgressFrame = -1;
         private static FrameActivity protectedActivity;
         private static FrameActivity activity, priorActivity;
         private static int currentWorkMask, priorWorkMask;
@@ -136,6 +137,23 @@ namespace Aaris.MapReview
         internal static void ProtectInteraction(FrameActivity cause, int tailFrames = 1)
         {
             MarkActivity(cause);
+            // Both touch and camera code can report the same pan. A two-frame
+            // tail renewed on every sample starves arrivals until finger-up.
+            // Leave one opportunity per five frames of sustained turning for
+            // due work. Never shorten input, shot, scope or drop reservations.
+            if (cause == FrameActivity.Turn)
+            {
+                int frame = Time.frameCount;
+                if (turnStart < 0 || frame < lastTurn || frame - lastTurn > 3) turnStart = frame;
+                lastTurn = frame;
+                int phase = (frame - turnStart) % 5;
+                if (phase == 4)
+                {
+                    turnProgressFrame = frame;
+                    return;
+                }
+                tailFrames = System.Math.Min(tailFrames, 3 - phase);
+            }
             if (Time.frameCount > protectedThroughFrame) protectedActivity = FrameActivity.None;
             protectedActivity |= cause;
             protectedThroughFrame = System.Math.Max(protectedThroughFrame, Time.frameCount + tailFrames);
@@ -1006,6 +1024,7 @@ namespace Aaris.MapReview
             nativeReservationFrame = -1;
             frameStartTicks = 0;
             timingFrame = protectedThroughFrame = -1;
+            turnStart = lastTurn = turnProgressFrame = -1;
             protectedActivity = activity = priorActivity = FrameActivity.None;
             currentWorkMask = priorWorkMask = 0;
             recentCpuMs = recentGpuMs = 0f;
@@ -1331,6 +1350,7 @@ namespace Aaris.MapReview
             bool due = false, bool probeOnly = false)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
+            if (Time.frameCount == turnProgressFrame && !urgentScene && !due) return false;
             NoteMeasuredBudgetRequest(work, urgentScene || due);
             if (IsEssentialJsonParseFrame()) return false;
             if (IsEssentialRigFrame())

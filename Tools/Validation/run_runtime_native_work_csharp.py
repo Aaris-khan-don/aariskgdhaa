@@ -46,7 +46,10 @@ def fixture_source():
     feedback = (SRC / 'AarisCombatFeedbackHUD.cs').read_text()
     tactical = (SRC / 'AarisTacticalAwareness.cs').read_text()
     enemies = (SRC / 'AarisTacticalAwareness.Enemies.cs').read_text()
-    hunt = []
+    encounter = (SRC / 'AarisOfflineBRDirector.Encounters.cs').read_text()
+    focus = encounter[encounter.index('internal bool HasPriority('):encounter.index('        // Only inspect actions')]
+    styles = encounter[encounter.index('internal enum Approach'):encounter.index('private Approach approach;')]
+    hunt = [focus, styles]
     for signature in ('internal static float WakeRotationDot(float verticalScale)',
                       'internal static bool SameWakeProjection(Matrix4x4 view, Matrix4x4 scheduled, float elapsed)',
                       'public bool TryGetBounty(out Vector3 position, out int number)',

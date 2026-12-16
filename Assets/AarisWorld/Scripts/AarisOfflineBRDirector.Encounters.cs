@@ -1,0 +1,204 @@
+using UnityEngine;
+
+namespace Aaris.MapReview
+{
+    // The priority hint is about scheduling. It is never permission to see
+    // or damage the player. Only the two selected physical actors can engage.
+    public sealed partial class AarisOfflineBRDirector
+    {
+        private AarisOfflineRival preferredRival;
+        private float preferUntil, confirmedUntil, nextPriorityProbe, nextRivalWall;
+        private AarisOfflineGlooWall coverService;
+        private AarisWeaponInventory encounterInventory;
+        private AarisOfflineTacticalHUD encounterHud;
+
+        internal bool HasPriority(AarisOfflineRival rival, float now) =>
+            ReferenceEquals(rival, now < preferUntil ? preferredRival : attackerOne);
+
+        internal void Prioritize(AarisOfflineRival rival, bool confirmed)
+        {
+            if (rival == null || !rival.IsAlive || !CanEngage || player == null ||
+                (uint)rival.SpatialSlot >= RivalCount || rivals[rival.SpatialSlot] != rival) return;
+            float now = Time.time;
+            if (!confirmed && now < confirmedUntil) return;
+            if ((rivalSpatialPositions[rival.SpatialSlot] - player.position).sqrMagnitude >
+                AarisOfflineRival.PlayerThreatBroadphaseRange * AarisOfflineRival.PlayerThreatBroadphaseRange) return;
+            if (preferredRival != rival || now >= preferUntil)
+            {
+                preferredRival = rival;
+                nextPriorityProbe = now;
+                rival.RecheckPlayerSoon(now);
+            }
+            if (confirmed) confirmedUntil = now + .36f;
+            preferUntil = now + (confirmed ? 1.25f : .32f);
+        }
+
+        private void RefreshPriority(float now)
+        {
+            if (preferredRival == null || !preferredRival.IsAlive || now >= preferUntil)
+            {
+                preferredRival = null;
+                confirmedUntil = preferUntil = 0f;
+                return;
+            }
+            // One bounded probe outside the normal roster scan. A player
+            // looking at an unaware actor cannot give it rear vision.
+            if (preferredRival == attackerOne || now < nextPriorityProbe) return;
+            nextPriorityProbe = now + .1f;
+            if (!preferredRival.HasPlayerSightForSelection()) return;
+            if (attackerOne != null && attackerOne.IsAlive) attackerTwo = attackerOne;
+            else if (attackerTwo == preferredRival) attackerTwo = null;
+            attackerOne = preferredRival;
+            attackerOne.RecheckPlayerSoon(now);
+        }
+
+        // Only inspect actions visible to an engaged opponent. Never read
+        // the human's HP, ammo reserve or position through cover.
+        internal bool VisibleRecovery =>
+            (encounterHud != null && encounterHud.UsingMedkit) ||
+            (encounterInventory != null && encounterInventory.Current != null &&
+             encounterInventory.Current.Reloading);
+
+        internal bool TryRivalWall(AarisOfflineRival bot, Vector3 feet, Vector3 heading, float now)
+        {
+            if (!HasPriority(bot, now) || now < nextRivalWall || !CanEngage) return false;
+            if (coverService == null) coverService = player.GetComponent<AarisOfflineGlooWall>();
+            if (coverService == null) return false;
+            var rotation = Quaternion.LookRotation(heading, Vector3.up);
+            var point = feet + heading * 2.55f;
+            if (nearbyColliders != null && nearbyColliders.HasPotentialInactiveObstacle(
+                point + rotation * AarisGlooWallVisuals.CoverCenter,
+                AarisGlooWallVisuals.CoverSize * .5f, rotation)) return false;
+            if (!coverService.TryDeployRivalCover(feet, point, rotation)) return false;
+            nextRivalWall = now + 3.5f;
+            return true;
+        }
+    }
+
+    internal sealed partial class AarisOfflineRival
+    {
+        internal enum Approach { Push, Patient, Balanced, Cautious }
+
+        // 37 is coprime to 100. Styles are interleaved along the plane route,
+        // with the same proportions even when the landing order changes.
+        internal static Approach StyleFor(int slot)
+        {
+            int roll = slot * 37 % 100;
+            return roll < 15 ? Approach.Push : roll < 40 ? Approach.Patient :
+                roll < 80 ? Approach.Balanced : Approach.Cautious;
+        }
+
+        private Approach approach;
+        private int remainingWalls, roundsOnTarget;
+        private float deployAfter, peekAfter, swingSign, nextExposureProbe;
+        private bool exposedInCover;
+        private Vector3 incomingDirection;
+
+        private Vector3 lastSightFeet, lastSightPlayer;
+        private float nextTrackingProbe;
+
+        private void RememberSight(float now, Vector3 feet, Vector3 human)
+        {
+            lastSightFeet = feet;
+            lastSightPlayer = human;
+            nextTrackingProbe = now + (owner.HasPriority(this, now) ? .065f : .115f);
+        }
+
+        private bool InReachAndView(Vector3 feet, Vector3 human)
+        {
+            float reach = carriedGun == null || (carriedMagazine <= 0 && carriedReserve <= 0)
+                ? UnarmedPlayerInterestRadius : SightRange;
+            var stance = playerActions != null ? playerActions.MovementStance :
+                AarisBattleActions.PlayerStance.Standing;
+            return InPlayerView(transform.forward, human - feet, reach, stance);
+        }
+
+        // Decimate only the two physics rays used for tracking. Never reuse
+        // a tracking result for acquiring a target or resolving a shot.
+        private bool MaintainPlayerSight(float now, Vector3 feet, Vector3 human)
+        {
+            if (!InReachAndView(feet, human)) return false;
+            if (now < nextTrackingProbe && (feet - lastSightFeet).sqrMagnitude < .25f &&
+                (human - lastSightPlayer).sqrMagnitude < .25f) return true;
+            if (!HasSightTo(playerTarget)) return false;
+            RememberSight(now, feet, human);
+            return true;
+        }
+
+        private void NotePlayerHit(Vector3 origin, float now)
+        {
+            owner.Prioritize(this, true);
+            if (virtualBody || remainingWalls <= 0 || deployAfter > 0f ||
+                groundWindowVaultActive || peekAfter > 0f || now < reloadUntil ||
+                health.CurrentHealth > health.MaximumHealth * .82f) return;
+            Vector3 delta = origin - transform.position;
+            delta.y = 0f;
+            if (delta.sqrMagnitude < 7f * 7f || delta.sqrMagnitude > MaximumFireRange * MaximumFireRange)
+                return;
+            incomingDirection = delta.normalized;
+            float delay = approach == Approach.Push ? .18f : approach == Approach.Cautious ? .43f : .27f;
+            deployAfter = now + delay + NextVirtualRandom() * .09f;
+        }
+
+        private void RespondToHit(float now, Vector3 position)
+        {
+            if (deployAfter > 0f && now >= deployAfter)
+            {
+                float late = now - deployAfter;
+                deployAfter = 0f;
+                if (late < .35f && owner.HasPriority(this, now) && capsule.isGrounded &&
+                    !groundWindowVaultActive && healingUntil <= 0f && now >= reloadUntil &&
+                    HasSightTo(playerTarget) && owner.TryRivalWall(this, position, incomingDirection, now))
+                {
+                    remainingWalls--;
+                    horizontalVelocity = Vector3.zero;
+                    coverDestination = position;
+                    bool needsHeal = medkits > 0 && health.CurrentHealth < health.MaximumHealth * .5f;
+                    peekAfter = now + (needsHeal ? HealQuietSeconds + MedkitUseSeconds + .5f :
+                        approach == Approach.Patient ? 2.4f : 1.25f);
+                    coverUntil = nextCoverQuery = peekAfter;
+                    nextExposureProbe = now;
+                    physicalThinkPending = false;
+                    nextThink = now + .12f;
+                    canSee = false;
+                    target = null;
+                    targetHealth = null;
+                    breakawayUntil = escapeUntil = 0f;
+                }
+            }
+            if (peekAfter <= 0f || now < peekAfter) return;
+            peekAfter = 0f;
+            if (healingUntil > 0f || now < reloadUntil || canSee) return;
+            // Try alternating edges. The normal controller still owns travel,
+            // collision, facing and the final line of sight.
+            Vector3 side = Vector3.Cross(Vector3.up, incomingDirection) * (swingSign * 2.95f);
+            swingSign = -swingSign;
+            if (!TryGroundedCoverPoint(position + side, out Vector3 edge) &&
+                !TryGroundedCoverPoint(position - side, out edge)) return;
+            coverDestination = edge;
+            coverUntil = now + 1.05f;
+            investigateUntil = now + 2.5f;
+            nextThink = now;
+        }
+
+        private bool UnsafeShelter(float now, bool holding, bool seeking, bool exposed)
+        {
+            if (!holding || seeking || exposed || medkits <= 0 ||
+                health.CurrentHealth >= health.MaximumHealth * .5f)
+            {
+                nextExposureProbe = 0f;
+                return exposed;
+            }
+            // Investigation memory lasts longer than the quiet interval.
+            // A sheltered actor can treat injuries while remembering the
+            // threat. A flanking player interrupts even outside the view cone.
+            if (now >= nextExposureProbe)
+            {
+                nextExposureProbe = now + .18f;
+                exposedInCover = (playerTarget.position - transform.position).sqrMagnitude <
+                    MaximumSightRange * MaximumSightRange && HasSightTo(playerTarget);
+            }
+            return exposedInCover;
+        }
+    }
+}

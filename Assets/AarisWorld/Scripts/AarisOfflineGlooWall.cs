@@ -189,6 +189,13 @@ namespace Aaris.MapReview
             Quaternion rotation = proposedRotation;
             CancelAim();
             if (!allowed) return;
+            DeployCover(point, rotation);
+            carriedWalls--;
+            nextDeployment = Time.time + deploymentCooldown;
+        }
+
+        private void DeployCover(Vector3 point, Quaternion rotation)
+        {
             AarisGlooWallHealth cover = idleWall;
             idleWall = null;
             if (cover == null)
@@ -200,9 +207,35 @@ namespace Aaris.MapReview
             cover.transform.SetPositionAndRotation(point, rotation);
             cover.Initialize(wallHealth, wallLifetime);
             if (!cover.gameObject.activeSelf) cover.gameObject.SetActive(true);
-            carriedWalls--;
-            nextDeployment = Time.time + deploymentCooldown;
             AarisAudioDirector.GlooDeployed(point);
+        }
+
+        // Reuse the five support rays, footprint clearance and pooled wall.
+        // This synchronous probe must leave a held player preview untouched.
+        // A bot spends its own finite stock only after successful placement.
+        internal bool TryDeployRivalCover(Vector3 feet, Vector3 point, Quaternion rotation)
+        {
+            if (!isActiveAndEnabled || Time.timeScale <= 0f) return false;
+            Vector3 savedPoint = proposedPoint;
+            Quaternion savedRotation = proposedRotation;
+            bool savedValid = placementValid;
+            try
+            {
+                proposedPoint = point;
+                proposedRotation = rotation;
+                if (!TrySupportedPlacement(feet) || !placementValid) return false;
+                point = proposedPoint;
+            }
+            finally
+            {
+                proposedPoint = savedPoint;
+                proposedRotation = savedRotation;
+                placementValid = savedValid;
+            }
+            DeployCover(point, rotation);
+            // The newly solid wall can change the player's next aim probe.
+            previewPoseCached = false;
+            return true;
         }
 
         // NonAlloc buffer saturation loses unordered hits; retry before

@@ -595,6 +595,7 @@ namespace Aaris.MapReview
                 lastAimCamera = aimCamera;
                 lastAimScope = activeScope;
             }
+            bool checkedAim = false;
             if (!sightRequested || aimCamera == null || !aimCamera.isActiveAndEnabled)
             {
                 lockedRival = null;
@@ -619,7 +620,7 @@ namespace Aaris.MapReview
                 }
                 if (now >= nextAimCheck)
                 {
-                    AarisOfflineBRDirector.TryAcquireAimLock(aimCamera, transform,
+                    checkedAim = AarisOfflineBRDirector.TryAcquireAimLock(aimCamera, transform,
                         range, cone, out _, out lockedRival);
                     nextAimCheck = now + (lockedRival != null ? .09f : LockedSightCheckInterval);
                     nextLockedSightCheck = now + LockedSightCheckInterval;
@@ -633,12 +634,15 @@ namespace Aaris.MapReview
                     if (AarisOfflineBRDirector.MayCrossReticle(ray, range) &&
                         AarisOfflineBRDirector.TryDirectAimLock(ray, transform, range, out lockedRival))
                     {
+                        checkedAim = true;
                         nextAimCheck = now + .09f;
                         nextLockedSightCheck = now + LockedSightCheckInterval;
                     }
                 }
             }
             bool lockOn = lockedRival != null;
+            if (lockOn && checkedAim)
+                AarisOfflineBRDirector.ForPlayer(transform)?.Prioritize(lockedRival, false);
             if (lockDot.gameObject.activeSelf != lockOn) lockDot.gameObject.SetActive(lockOn);
             string labelText = detailed && armed
                 ? ScopeHudText(scope, inventory.Aiming) : "";

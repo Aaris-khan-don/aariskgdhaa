@@ -156,7 +156,10 @@ internal sealed class ColliderFixture
 
 internal sealed class AarisOfflineRival
 {
-    internal int SpatialSlot, reads;
+    internal const float PlayerThreatBroadphaseRange = 92f;
+    internal int SpatialSlot, reads, probes, wakes;
+    internal bool HasPlayerSightForSelection() { probes++; return canSee && HasVisibleBody; }
+    internal void RecheckPlayerSoon(float now) { wakes++; }
     internal bool virtualBody, canSee, HasVisibleBody;
     internal AarisOfflineRival target, playerTarget;
     /* LIVE_ENCOUNTER */
@@ -187,7 +190,10 @@ internal sealed class HuntFixture
     internal readonly AarisOfflineRival[] rivals = new AarisOfflineRival[RivalCount];
     internal readonly AarisOfflineRival player = new AarisOfflineRival();
     internal AarisOfflineRival bounty;
-    internal AarisOfflineRival attackerOne, attackerTwo;
+    internal AarisOfflineRival attackerOne, attackerTwo, preferredRival;
+    internal float nextAttackerSelection, preferUntil, confirmedUntil, nextPriorityProbe;
+    internal static class Time { internal static float time; }
+    internal void Select(float now) { Time.time = now; RefreshPriority(now); }
     internal int activeRivals = RivalCount, bountyNumber, wakes, sounds, removals;
     internal float nextStatusTick = 1f;
     internal bool CanEngage = true;
@@ -704,6 +710,43 @@ internal static class RuntimeNativeWorkTests
         for (int i = 0; i < q.ShotSlots; i++) Check(q.ShotAt(i).ExpiresAt == 0, "Shot leaked across restart");
     }
 
+    private static void FocusTransfer()
+    {
+        var f = new HuntFixture();
+        var a = f.rivals[0] = new AarisOfflineRival { canSee = true, HasVisibleBody = true };
+        var b = f.rivals[1] = new AarisOfflineRival { SpatialSlot = 1, HasVisibleBody = true };
+        var c = f.rivals[2] = new AarisOfflineRival { SpatialSlot = 2, canSee = true, HasVisibleBody = true };
+        int[] styles = new int[4];
+        for (int i = 0; i < 100; i++) styles[(int)HuntFixture.StyleFor(i)]++;
+        Check(string.Join(",", styles) == "15,25,40,20", "Unexpected style distribution");
+        f.attackerOne = a;
+        f.Select(10f);
+        f.Prioritize(b, true);
+        f.Prioritize(c, false);
+        f.Select(10.01f);
+        Check(f.HasPriority(b, 10.01f) && !f.HasPriority(a, 10.01f), "Aim stole a hit or shared focus");
+        Check(f.attackerOne == a && f.attackerTwo == null, "Blind actor acquired the player");
+        b.canSee = true;
+        f.Select(10.04f);
+        Check(b.probes == 1, "Unbounded priority probes");
+        f.Select(10.13f);
+        Check(f.attackerOne == b && f.attackerTwo == a, "Visible focus failed to take first slot");
+        f.Prioritize(c, true);
+        f.Select(10.14f);
+        Check(f.attackerOne == c && f.attackerTwo == b, "New hit failed to rotate the support slot");
+        c.alive = false;
+        f.RemoveRival(c);
+        Check(f.preferredRival == null && f.attackerOne == b && f.attackerTwo == null,
+            "Defeated actor retained priority");
+        f.rivalSpatialPositions[0] = new Vector3(500f, 0f, 0f);
+        f.Prioritize(a, true);
+        Check(f.preferredRival == null, "Remote actor took close focus");
+        f.rivalSpatialPositions[0] = default;
+        f.Prioritize(a, false);
+        f.Select(10.51f);
+        Check(f.preferredRival == null && f.HasPriority(b, 10.51f), "Stale reticle did not expire");
+    }
+
     private static void AttackerPins()
     {
         var f = new HuntFixture();
@@ -790,6 +833,7 @@ internal static class RuntimeNativeWorkTests
     {
         ScopeSweep();
         AttackerPins();
+        FocusTransfer();
         GunfireUnderLoad();
         DropSteps();
         UpwardCamera();
