@@ -41,8 +41,9 @@ class CurrentPoseReceiverOwnership(unittest.TestCase):
 
     def test_runtime_publication_has_no_global_sync_or_independent_tick(self):
         publish = between(HELPER, "private void PublishPose()", "internal static bool TryGetCanonicalSource")
-        self.assertIn("queryBody.position = SourceRoot.position;", publish)
-        self.assertIn("queryBody.rotation = SourceRoot.rotation;", publish)
+        self.assertIn("SourceRoot.GetPositionAndRotation(out Vector3 position, out Quaternion rotation);", publish)
+        self.assertIn("if (!queryBody.position.Equals(position)) queryBody.position = position;", publish)
+        self.assertIn("if (!queryBody.rotation.Equals(rotation)) queryBody.rotation = rotation;", publish)
         for forbidden in ("Physics.SyncTransforms", "MovePosition(", "Simulate(",
                           "void Update(", "void FixedUpdate(", "void LateUpdate("):
             self.assertNotIn(forbidden, HELPER)

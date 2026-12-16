@@ -107,7 +107,7 @@ class RemoteCameraFailClosed(unittest.TestCase):
         setter = HIT_RECEIVER.split("internal bool SetActive(bool value)", 1)[1].split(
             "internal void Publish()", 1)[0]
         inactive = setter.split("if (!value ||", 1)[1].split("if (!active)", 1)[0]
-        shape_off = "if (QueryCollider != null) QueryCollider.enabled = false;"
+        shape_off = "if (QueryCollider != null && QueryCollider.enabled) QueryCollider.enabled = false;"
         restore = "SourceRoot.gameObject.layer = authoredLayer;"
         self.assertIn(shape_off, inactive)
         self.assertIn("if (active && SourceRoot != null && SourceRoot.gameObject.layer == 2)", inactive)

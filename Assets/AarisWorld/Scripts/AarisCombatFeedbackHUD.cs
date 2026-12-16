@@ -581,12 +581,14 @@ namespace Aaris.MapReview
                 (drop == null || drop.HasLanded);
             bool sightRequested = armed && (detailed || inventory.Aiming ||
                 (actions != null && actions.FireHeld));
-            RefreshAimCamera();
-            AarisEquippedGun gun = sightRequested ? inventory.Current : null;
-            int scope = sightRequested ? gun.Spec.scopePower : 0;
-            int activeScope = sightRequested ? inventory.ActiveScopePower : 0;
+            // A drawn weapon always shows its hip reticle. Keep the compact
+            // HUD's idle state free of target searches and visibility rays.
+            if (sightRequested) RefreshAimCamera();
+            AarisEquippedGun gun = armed ? inventory.Current : null;
+            int scope = armed ? gun.Spec.scopePower : 0;
+            int activeScope = armed ? inventory.ActiveScopePower : 0;
             RefreshReticleGeometry(activeScope);
-            UpdateReticleSpread(gun, activeScope, sightRequested);
+            UpdateReticleSpread(gun, activeScope, armed);
             if (gun != lastAimGun || aimCamera != lastAimCamera || activeScope != lastAimScope)
             {
                 nextAimCheck = now;
@@ -672,8 +674,8 @@ namespace Aaris.MapReview
                     crosshair[i].color = color;
             }
             for (int i = 0; i < crosshair.Length; i++)
-                if (crosshair[i].gameObject.activeSelf != sightRequested)
-                    crosshair[i].gameObject.SetActive(sightRequested);
+                if (crosshair[i].gameObject.activeSelf != armed)
+                    crosshair[i].gameObject.SetActive(armed);
         }
 
         private void OnEnable()

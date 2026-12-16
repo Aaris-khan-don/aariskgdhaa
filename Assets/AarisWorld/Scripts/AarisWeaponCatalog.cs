@@ -38,6 +38,18 @@ namespace Aaris.MapReview
         public float damage, rangeMetres, spreadDegrees, recoilPitchDegrees;
         // Per-weapon critical hit balance. Old scene/test specs default to 1.75x.
         public float headshotMultiplier = 1.75f;
+        // Total player damage to a rival when every pellet of a round lands.
+        // Older definitions use their original damage up to the same ceiling.
+        public float rivalRoundDamage, rivalHeadshotRoundDamage;
+        internal float RivalPelletDamage(bool headshot, float originalDamage)
+        {
+            float roundDamage = headshot ? rivalHeadshotRoundDamage : rivalRoundDamage;
+            int count = Mathf.Max(1, pellets);
+            if (!(roundDamage > 0f)) roundDamage = originalDamage * count;
+            // Fourteen perfect rounds can remove at most 196 of 200 HP.
+            return Mathf.Min(14f, roundDamage) / count;
+        }
+
         // "weight" is the authored LOOT SELECTION weight, not kilograms.
         // Keep physical presentation inertia separate so changing gun feel never
         // silently changes spawn distribution.

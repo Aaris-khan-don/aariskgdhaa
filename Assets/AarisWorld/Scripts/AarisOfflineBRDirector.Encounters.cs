@@ -90,7 +90,7 @@ namespace Aaris.MapReview
 
         private Approach approach;
         private int remainingWalls, roundsOnTarget;
-        private float deployAfter, peekAfter, swingSign, nextExposureProbe;
+        private float deployAfter, peekAfter, peekingUntil, swingSign, nextExposureProbe;
         private bool exposedInCover;
         private Vector3 incomingDirection;
 
@@ -129,15 +129,49 @@ namespace Aaris.MapReview
         {
             owner.Prioritize(this, true);
             if (virtualBody || remainingWalls <= 0 || deployAfter > 0f ||
-                groundWindowVaultActive || peekAfter > 0f || now < reloadUntil ||
-                health.CurrentHealth > health.MaximumHealth * .82f) return;
+                groundWindowVaultActive || peekAfter > 0f || now < peekingUntil) return;
+            // A low magazine makes shelter useful earlier. A hit during a
+            // reload can still provoke a wall, but never shortens the reload.
+            bool vulnerable = now < reloadUntil || (carriedGun != null && carriedMagazine <= 3);
+            if (!vulnerable && health.CurrentHealth > health.MaximumHealth * .82f) return;
             Vector3 delta = origin - transform.position;
             delta.y = 0f;
             if (delta.sqrMagnitude < 7f * 7f || delta.sqrMagnitude > MaximumFireRange * MaximumFireRange)
                 return;
-            incomingDirection = delta.normalized;
             float delay = approach == Approach.Push ? .18f : approach == Approach.Cautious ? .43f : .27f;
             deployAfter = now + delay + NextVirtualRandom() * .09f;
+        }
+
+        private void ReloadBehindWall(float now)
+        {
+            if (carriedGun == null || carriedReserve <= 0 || now < reloadUntil ||
+                carriedMagazine > Mathf.Max(3, carriedGun.magazineSize / 3)) return;
+            int refill = Mathf.Min(carriedReserve, carriedGun.magazineSize - carriedMagazine);
+            if (refill <= 0) return;
+            carriedMagazine += refill;
+            carriedReserve -= refill;
+            burstRemaining = 0;
+            reloadUntil = now + carriedGun.reloadSeconds;
+            nextAttack = Mathf.Max(nextAttack, reloadUntil);
+        }
+
+        private bool TryPeekEdge(Vector3 position, Vector3 side, out Vector3 edge)
+        {
+            if (!TryGroundedCoverPoint(position + side, out edge) ||
+                owner.WouldCrossInactiveCover(position, edge - position)) return false;
+            // Sweep the route as well as checking the destination. The ray
+            // toward the remembered threat is for choosing a side only.
+            Vector3 step = edge - position;
+            if (Physics.CapsuleCast(position + Vector3.up * .48f, position + Vector3.up * 1.46f,
+                .28f, step.normalized, step.magnitude, Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore)) return false;
+            Vector3 eye = edge + Vector3.up * RivalShotHeight;
+            Vector3 path = lastKnownPosition + Vector3.up * 1.07f - eye;
+            float length = path.magnitude - .6f;
+            if (length <= 0f) return false;
+            Ray ray = new Ray(eye, path.normalized);
+            return !owner.TryRivalCoverDistance(ray, length, out _) &&
+                !Physics.Raycast(ray, length, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
         }
 
         private void RespondToHit(float now, Vector3 position)
@@ -147,15 +181,32 @@ namespace Aaris.MapReview
                 float late = now - deployAfter;
                 deployAfter = 0f;
                 if (late < .35f && owner.HasPriority(this, now) && capsule.isGrounded &&
-                    !groundWindowVaultActive && healingUntil <= 0f && now >= reloadUntil &&
-                    HasSightTo(playerTarget) && owner.TryRivalWall(this, position, incomingDirection, now))
+                    !groundWindowVaultActive && healingUntil <= 0f && HasSightTo(playerTarget))
                 {
+                    // Both actors may have moved during the reaction delay.
+                    Vector3 delta = playerTarget.position - position;
+                    delta.y = 0f;
+                    if (delta.sqrMagnitude < 49f || delta.sqrMagnitude > MaximumFireRange * MaximumFireRange)
+                        return;
+                    incomingDirection = delta.normalized;
+                    lastKnownPosition = playerTarget.position;
+                    if (!owner.TryRivalWall(this, position, incomingDirection, now))
+                    {
+                        // A blocked placement or shared cooldown must not
+                        // leave the hit reaction without a cover search.
+                        if (now >= nextCoverQuery && owner.TryClaimProactiveCover(now))
+                            TrySeekTacticalCover(lastKnownPosition, now);
+                        return;
+                    }
+                    nextTrackingProbe = 0f;
+                    ReloadBehindWall(now);
                     remainingWalls--;
                     horizontalVelocity = Vector3.zero;
                     coverDestination = position;
                     bool needsHeal = medkits > 0 && health.CurrentHealth < health.MaximumHealth * .5f;
                     peekAfter = now + (needsHeal ? HealQuietSeconds + MedkitUseSeconds + .5f :
                         approach == Approach.Patient ? 2.4f : 1.25f);
+                    peekAfter = Mathf.Max(peekAfter, reloadUntil + .08f);
                     coverUntil = nextCoverQuery = peekAfter;
                     nextExposureProbe = now;
                     physicalThinkPending = false;
@@ -173,10 +224,11 @@ namespace Aaris.MapReview
             // collision, facing and the final line of sight.
             Vector3 side = Vector3.Cross(Vector3.up, incomingDirection) * (swingSign * 2.95f);
             swingSign = -swingSign;
-            if (!TryGroundedCoverPoint(position + side, out Vector3 edge) &&
-                !TryGroundedCoverPoint(position - side, out edge)) return;
+            if (!TryPeekEdge(position, side, out Vector3 edge) &&
+                !TryPeekEdge(position, -side, out edge)) return;
             coverDestination = edge;
-            coverUntil = now + 1.05f;
+            peekingUntil = coverUntil = now + 1.05f;
+            nextCoverQuery = Mathf.Max(nextCoverQuery, peekingUntil);
             investigateUntil = now + 2.5f;
             nextThink = now;
         }

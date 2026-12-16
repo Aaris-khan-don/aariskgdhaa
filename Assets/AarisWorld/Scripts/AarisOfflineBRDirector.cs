@@ -1167,9 +1167,6 @@ namespace Aaris.MapReview
             return true;
         }
 
-#if UNITY_ANDROID && !UNITY_EDITOR
-        private AarisRivalVisibilityJob cameraVisibilityJob;
-#endif
 
         // The normal eight-degree pan threshold covers most of a 6x lens.
         // Wake sooner in a narrow view, including when the opponent was just
@@ -1181,9 +1178,7 @@ namespace Aaris.MapReview
             return .997564f;
         }
 
-        // During a continuous zoom, submitting a new 100-slot job on every
-        // frame discards the previous hints before they can wake any actors.
-        // Limit only lens changes for 50 ms after a scan. A turn, a camera
+        // Coalesce small lens changes for 50 ms after a scan. A turn, a camera
         // swap, a projection cut or a change to another matrix entry still
         // invalidates it. Every requested actor tests the live frustum.
         internal static bool SameWakeProjection(Matrix4x4 view, Matrix4x4 scheduled, float elapsed)
@@ -1207,21 +1202,6 @@ namespace Aaris.MapReview
             bool sameView = ReferenceEquals(camera, lastRivalWakeCamera) &&
                 (!hasCamera || (SameWakeProjection(projection, lastRivalWakeProjection, now - lastRivalWakeTime) &&
                  Mathf.Abs(Quaternion.Dot(rotation, lastRivalWakeRotation)) >= WakeRotationDot(projection.m11)));
-#if UNITY_ANDROID && !UNITY_EDITOR
-            if (cameraVisibilityJob != null && cameraVisibilityJob.TryComplete() && sameView && hasCamera)
-            {
-                for (int i = 0; i < RivalCount; i++)
-                {
-                    byte visibility = cameraVisibilityJob.At(i);
-                    if (visibility == 0 || !rivalSpatialRegistered[i]) continue;
-                    if (rivals[i].RequestCameraProbe(visibility == 2, now) && NeedsEarlierWake(i, now))
-                        ScheduleDormantRival(i, now);
-                }
-            }
-            // Retain the last scheduled view until a free snapshot is ready.
-            // Dropping a camera is handled synchronously to keep combat safe.
-            if (hasCamera && cameraVisibilityJob != null && cameraVisibilityJob.Pending) return;
-#endif
             if (sameView) return;
 
             // Compare with the last scan so small lens changes and pans accumulate.
@@ -1234,17 +1214,11 @@ namespace Aaris.MapReview
                 GeometryUtility.CalculateFrustumPlanes(camera, rivalFrustum);
                 rivalFrustumFrame = rivalCameraFrame;
             }
+            // At most 100 cached points, no native Transform reads. Process
+            // the current view immediately. A queued job for the previous
+            // view could be discarded on every frame of a fast pan.
             const float rangeSqr = AarisOfflineRival.FarVisualDistance *
                 AarisOfflineRival.FarVisualDistance;
-#if UNITY_ANDROID && !UNITY_EDITOR
-            if (hasCamera && AarisMobileStreamingFrameGate.IsConstrainedDevice())
-            {
-                if (cameraVisibilityJob == null) cameraVisibilityJob = new AarisRivalVisibilityJob(RivalCount);
-                cameraVisibilityJob.Schedule(rivalSpatialPositions, rivalSpatialRegistered,
-                    rivalFrustum, playerPosition, rangeSqr);
-                return;
-            }
-#endif
             for (int i = 0; i < RivalCount; i++)
             {
                 if (!rivalSpatialRegistered[i]) continue;
@@ -1596,10 +1570,12 @@ namespace Aaris.MapReview
                 for (int i = 0; i < terrainProbeMeta.Length; i++)
                 {
                     TerrainProbeMeta meta = terrainProbeMeta[i];
-                    if (meta.tile == null || meta.data == null ||
+                    // Reject non-overlapping tiles before Unity object
+                    // liveness checks on each of up to 31 interior samples.
+                    if (x < meta.origin.x || x > meta.origin.x + meta.size.x ||
+                        z < meta.origin.z || z > meta.origin.z + meta.size.z ||
                         meta.size.x <= 0f || meta.size.z <= 0f ||
-                        x < meta.origin.x || x > meta.origin.x + meta.size.x ||
-                        z < meta.origin.z || z > meta.origin.z + meta.size.z)
+                        meta.tile == null || meta.data == null)
                         continue;
                     float u = (x - meta.origin.x) / meta.size.x;
                     float v = (z - meta.origin.z) / meta.size.z;
@@ -1897,6 +1873,9 @@ namespace Aaris.MapReview
                     {
                         if (rivalSpatialKeys[i] != key) continue;
                         AarisOfflineRival rival = rivals[i];
+                        if ((rivalSpatialPositions[i] - pos).sqrMagnitude >=
+                            AarisOfflineRival.PlayerThreatBroadphaseRange *
+                            AarisOfflineRival.PlayerThreatBroadphaseRange) continue;
                         if (rival != null && rival.IsAlive && rival.HasVisibleBody &&
                             (rival.transform.position - pos).sqrMagnitude < rangeSqr)
                             return true;
@@ -2895,9 +2874,6 @@ namespace Aaris.MapReview
 
         private void OnDestroy()
         {
-#if UNITY_ANDROID && !UNITY_EDITOR
-            cameraVisibilityJob?.Dispose();
-#endif
             ResetTacticalForNewMatch();
             Application.lowMemory -= ClearRetiredRivalRigPool;
             ClearRetiredRivalRigPool();
@@ -3535,7 +3511,7 @@ namespace Aaris.MapReview
         {
             if (virtualBody == virtualized) return;
             virtualBody = virtualized;
-            if (virtualized) deployAfter = peekAfter = nextTrackingProbe = 0f;
+            if (virtualized) deployAfter = peekAfter = peekingUntil = nextTrackingProbe = 0f;
             physicalThinkPending = false;
             patrolDetour = default;
             virtualMotionActive = smoothVirtualMotion = false;
@@ -3864,6 +3840,8 @@ namespace Aaris.MapReview
         private GameObject farVisualRoot;
         private static Mesh sharedFarVisualMesh;
         private static Material sharedFarVisualMaterial;
+        private static MaterialPropertyBlock distantPalette;
+        private static readonly int OutfitTint = Shader.PropertyToID("_OutfitTint");
         internal const float FarVisualDistance = 485f;
         private const float DetailedDistance = 155f;
         private const float PhysicalReturnDistance = 145f;
@@ -4159,7 +4137,7 @@ namespace Aaris.MapReview
             spatialSlot = encounterSlot;
             approach = StyleFor(encounterSlot);
             remainingWalls = approach == Approach.Push ? 2 : 1;
-            deployAfter = peekAfter = nextExposureProbe = 0f;
+            deployAfter = peekAfter = peekingUntil = nextExposureProbe = 0f;
             swingSign = (encounterSlot & 1) == 0 ? 1f : -1f;
             physicalThinkPending = false;
             patrolDetour = default;
@@ -4724,6 +4702,22 @@ namespace Aaris.MapReview
             renderer.sharedMaterial = material;
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
+            // A block containing only instanced properties allows repeated
+            // meshes to instance instead of taking individual SRP Batcher
+            // draws. Unity copies the block. No per-frame or per-bot material.
+            if (SystemInfo.supportsInstancing && material.HasProperty(OutfitTint))
+            {
+                if (distantPalette == null) distantPalette = new MaterialPropertyBlock();
+                Vector4 fabric = (spatialSlot & 3) switch
+                {
+                    0 => new Vector4(1.65f, 1.20f, .84f, 1f),
+                    1 => new Vector4(1.08f, 1.17f, 1.42f, 1f),
+                    2 => new Vector4(1.32f, 1.44f, .93f, 1f),
+                    _ => new Vector4(1.56f, 1.29f, 1.13f, 1f)
+                };
+                distantPalette.SetVector(OutfitTint, fabric);
+                renderer.SetPropertyBlock(distantPalette);
+            }
             farVisualRoot = distant;
         }
 
@@ -5376,7 +5370,11 @@ namespace Aaris.MapReview
             // A sound rotates the guard toward the sampled location once.
             // Subsequent silent motion cannot update the search heading.
             Vector3 facing = canSee && distance > .05f ? toward : selfForward;
-            if (breakingContact || seekingCover)
+            // Sidestep out of a wall facing the sampled threat. Facing
+            // sideways here used to put the opponent outside the sight cone.
+            if (seekingCover && now < peekingUntil)
+                facing = toward;
+            else if (breakingContact || seekingCover)
                 facing = displacement.sqrMagnitude > .000001f ? displacement.normalized :
                     (breakingContact ? breakawayHeading : travelDirection);
             else if (searching && now >= reactionAt && distance > .2f)
@@ -5554,6 +5552,10 @@ namespace Aaris.MapReview
             {
                 if (roundsOnTarget <= 2) spread *= roundsOnTarget == 1 ? 1.35f : 1.15f;
                 if (approach == Approach.Cautious) spread *= 1.18f;
+                // A settled rival learns the lane over consecutive rounds.
+                // Losing sight or changing opponents resets roundsOnTarget.
+                if (roundsOnTarget >= 3 && carriedGun.pellets == 1)
+                    spread *= Mathf.Lerp(1f, .72f, Mathf.Clamp01((roundsOnTarget - 2) * .25f));
             }
             Vector3 direction = Quaternion.AngleAxis((NextVirtualRandom() * 2f - 1f) * spread, Vector3.up) *
                 Quaternion.AngleAxis((NextVirtualRandom() * 2f - 1f) * spread, transform.right) * aim;
@@ -5916,7 +5918,7 @@ namespace Aaris.MapReview
             lastKnownPosition = origin;
             investigateUntil = now + (loud ? 5f : 2.5f);
             lastThreatAt = now;
-            if (loud && !virtualBody && now >= nextCoverQuery && owner.TryClaimProactiveCover(now))
+            if (loud && !virtualBody && deployAfter <= 0f && now >= nextCoverQuery && owner.TryClaimProactiveCover(now))
                 TrySeekTacticalCover(origin, now);
         }
 
@@ -6107,6 +6109,7 @@ namespace Aaris.MapReview
             // A cover search is more expensive: retain its 1.5 s cadence.
             // Remote abstract damage must never trigger a physics cover query.
             if (virtualBody || Time.time < nextCoverQuery) return;
+            if (deployAfter > 0f) return;
             TrySeekTacticalCover(damageOrigin, Time.time);
         }
 
@@ -6131,7 +6134,7 @@ namespace Aaris.MapReview
             ResolveTacticalCover(attackerPosition, now);
         }
 
-        internal bool CanSearchCover => !virtualBody && peekAfter <= 0f && IsAlive && gameObject.activeInHierarchy;
+        internal bool CanSearchCover => !virtualBody && deployAfter <= 0f && peekAfter <= 0f && IsAlive && gameObject.activeInHierarchy;
 
         internal static bool TryTacticalCoverPoint(Bounds bounds, Vector3 attackerPosition,
             Vector3 selfPosition, out Vector3 candidate)

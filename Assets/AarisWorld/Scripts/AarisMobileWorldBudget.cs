@@ -17,6 +17,55 @@ namespace Aaris.MapReview
         internal const float HighDetails = 12f;
         private const float CriticalTreeLod = .75f;
 
+        // Start on the safe display divisor. A sustained cool ground view
+        // can try the requested faster cadence once. A failed trial stays
+        // at the safe cadence for this match instead of cycling every minute.
+        internal struct FramePacing
+        {
+            private float elapsed;
+            private int frames, missed, consecutive;
+            private bool tried;
+            internal bool Fast { get; private set; }
+
+            internal void Observe(float dt, float budget, bool ready, bool hot)
+            {
+                if (!Fast && tried) return;
+                if (hot || !ready || !(dt > 0f && dt < 1f))
+                {
+                    Fast = false;
+                    ResetWindow();
+                    return;
+                }
+                elapsed += dt;
+                frames++;
+                if (dt > budget * 1.20f)
+                {
+                    missed++;
+                    consecutive++;
+                }
+                else consecutive = 0;
+
+                if (Fast)
+                {
+                    // A single load or GC spike cannot end a good run.
+                    if (consecutive >= 5 || (elapsed >= 1f && missed * 10 >= frames))
+                        Fast = false;
+                    if (elapsed >= 1f) ResetWindow();
+                    return;
+                }
+                if (elapsed < 12f) return;
+                if (missed * 100 <= frames)
+                    Fast = tried = true;
+                ResetWindow();
+            }
+
+            private void ResetWindow()
+            {
+                elapsed = 0f;
+                frames = missed = consecutive = 0;
+            }
+        }
+
         internal struct Pressure
         {
             private float elapsed, cappedElapsed, burstElapsed, pacedBudget;
@@ -25,7 +74,18 @@ namespace Aaris.MapReview
             private int longFrames, clusteredWindows;
             private int frames, onTime, longPresents, misses, slowFrames, severeMisses;
             private int recurringWindows, slowWindows, healthyWindows, severeHistory, severeSamples;
-            private int hotMissWindows;
+            private int hotMissWindows, slowGroundWindows;
+            private bool groundTargetHeld;
+
+            // A single CPU timing sample may veto entry, but must not grow
+            // and shrink render targets within the same overload episode.
+            internal bool LimitGroundTarget(bool cpuBusy, bool measuredGpuLoad)
+            {
+                if (!Heavy && !HeatLimited) groundTargetHeld = false;
+                if (!cpuBusy && (HeatLimited || (slowGroundWindows >= 4 && measuredGpuLoad)))
+                    groundTargetHeld = true;
+                return groundTargetHeld;
+            }
             internal bool HeatLimited { get; private set; }
             private int windowsAfterResize;
             private int recentHitchWindows;
@@ -52,7 +112,7 @@ namespace Aaris.MapReview
                 presentElapsed = lastExcess = secondExcess = thirdExcess = 0f;
                 longFrames = clusteredWindows = 0;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
-                recurringWindows = slowWindows = healthyWindows = hotMissWindows = 0;
+                recurringWindows = slowWindows = healthyWindows = hotMissWindows = slowGroundWindows = 0;
                 severeHistory = severeSamples = windowsAfterResize = 0;
                 recentHitchWindows = 0;
                 PeriodicStalls = false;
@@ -141,6 +201,11 @@ namespace Aaris.MapReview
                 // repeated misses. Never react to a solitary import or pause.
                 hotMissWindows = hot && misses >= 3 && misses * 4 >= frames
                     ? System.Math.Min(3, hotMissWindows + 1) : 0;
+                // A GPU-limited scene can miss the ground target for minutes
+                // even with no sensor warning. Require widespread misses in
+                // four consecutive windows plus independent GPU evidence.
+                slowGroundWindows = misses * 2 >= frames
+                    ? System.Math.Min(4, slowGroundWindows + 1) : 0;
                 if (hotMissWindows == 3) HeatLimited = true;
                 if (!hot && healthyWindows >= 5 && delayRemaining == 0) HeatLimited = false;
                 // 50/50/100 ms averages 15 FPS, yet only one frame in three

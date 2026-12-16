@@ -1210,7 +1210,8 @@ namespace Aaris.MapReview
                         foliageHitEmitted = AarisFallingLeaves.BulletPath(muzzle, impactPoint);
                 }
                 if (targetFound)
-                    ApplyDamage(target.collider, spec.damage, owner, target.point, spec.headshotMultiplier);
+                    ApplyDamage(target.collider, spec.damage, owner, target.point,
+                        spec, spec.headshotMultiplier);
             }
             float recoilMultiplier = cachedActions != null
                 ? cachedActions.WeaponRecoilMultiplier : 1f;
@@ -1263,6 +1264,10 @@ namespace Aaris.MapReview
 
         internal static bool ApplyDamage(Collider collider, float amount, GameObject attacker,
             Vector3? hitPosition, float headshotMultiplier = 1.75f)
+            => ApplyDamage(collider, amount, attacker, hitPosition, null, headshotMultiplier);
+
+        private static bool ApplyDamage(Collider collider, float amount, GameObject attacker,
+            Vector3? hitPosition, AarisWeaponSpec playerWeapon, float headshotMultiplier)
         {
             if (collider == null || amount <= 0f || float.IsNaN(amount) ||
                 float.IsInfinity(amount)) return false;
@@ -1318,6 +1323,8 @@ namespace Aaris.MapReview
                                 headshot = true;
                         }
                         if (headshot) damage *= Mathf.Clamp(headshotMultiplier, 1f, 4f);
+                        if (playerWeapon != null && node.TryGetComponent<AarisOfflineRival>(out _))
+                            damage = playerWeapon.RivalPelletDamage(headshot, damage);
                         // Subscribers may heal or apply another hit while the
                         // first notification runs. Its accepted loss is fixed
                         // before callbacks, never inferred from their final HP.

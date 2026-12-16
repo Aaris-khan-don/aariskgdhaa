@@ -3,6 +3,7 @@ Shader "Aaris/Rival Distant Readability"
     Properties
     {
         _BaseColor("Authored olive", Color) = (0.35,0.41,0.33,1)
+        [PerRendererData] _OutfitTint("Fabric tint", Vector) = (1,1,1,1)
         _RimStrength("Silhouette contrast", Range(0,0.2)) = 0.10
     }
     SubShader
@@ -14,6 +15,9 @@ Shader "Aaris/Rival Distant Readability"
             half4 _BaseColor;
             half _RimStrength;
         CBUFFER_END
+        UNITY_INSTANCING_BUFFER_START(RivalPerInstance)
+            UNITY_DEFINE_INSTANCED_PROP(float4, _OutfitTint)
+        UNITY_INSTANCING_BUFFER_END(RivalPerInstance)
 
         // All passes must use identical positions for URP depth priming's
         // equality test. Keep the silhouette identical in all three passes.
@@ -49,7 +53,13 @@ Shader "Aaris/Rival Distant Readability"
                 rim *= rim;
                 // Lighting is evaluated once per vertex on the shared humanoid
                 // with a baked clothing palette, no textures, shadow sampling or extra colour pass.
-                output.light = input.tint.rgb * (max(SampleSH(normalWS), half3(.22h,.22h,.22h)) +
+                // Blue vertex pigment identifies fabric. Preserve skin and
+                // dark straps while separating shoulders against the ground.
+                half fabric = saturate((input.tint.b - input.tint.r) * 2.65h);
+                half3 palette = UNITY_ACCESS_INSTANCED_PROP(RivalPerInstance, _OutfitTint).rgb;
+                half3 pigment = input.tint.rgb * lerp(half3(1,1,1), palette, fabric);
+                half3 sky = half3(.11h, .15h, .20h) * rim * saturate(.65h + normalWS.y);
+                output.light = pigment * (max(SampleSH(normalWS), half3(.22h,.22h,.22h)) + sky +
                     sun.color * sun.distanceAttenuation * (diffuse * .58h + rim * _RimStrength));
                 output.positionCS = RivalPositionCS(input.positionOS.xyz);
                 output.fog = ComputeFogFactor(output.positionCS.z);

@@ -141,7 +141,9 @@ class OfflineWeaponPauseAndLandingAuthority(unittest.TestCase):
         self.assertLess(update.index("lockedRival = null;"),
                         update.index("TryAcquireAimLock("))
         self.assertIn("bool showOptic = armed && inventory.Aiming && scope >= 2;", update)
-        self.assertIn("crosshair[i].gameObject.SetActive(sightRequested);", update)
+        self.assertIn("crosshair[i].gameObject.SetActive(armed);", update)
+        self.assertIn("UpdateReticleSpread(gun, activeScope, armed);", update)
+        self.assertNotIn("crosshair[i].gameObject.SetActive(sightRequested);", update)
         self.assertIn("health.HealthChanged += HealthChanged;", FEEDBACK)
         # Delayed HUD reconciliation after pause, vehicle boarding or drop
         # cannot paint red or query the 100-rival scene while fire is blocked.

@@ -109,6 +109,8 @@ namespace Aaris.MapReview.Editor
                 Time.timeScale = 1f;
                 CheckNestedFatality(root.transform);
                 CheckHealthAndArmor(root.transform);
+                CheckRivalRounds(root.transform);
+                CheckRivalShelter(root.transform);
                 RunMatchBoundaryChecks(root.transform);
                 CheckFallbackEliminationPool(root.transform);
                 CheckMedkit(root.transform);
@@ -129,6 +131,138 @@ namespace Aaris.MapReview.Editor
                 SessionState.SetInt(Session + "Exit", exit);
                 SessionState.SetBool(Session + "Finish", true);
                 EditorApplication.isPlaying = false;
+            }
+        }
+
+        private static void CheckRivalRounds(Transform root)
+        {
+            GameObject player = Child(root, "Round test player");
+            Type botType = typeof(AarisOfflineBRDirector).Assembly.GetType("Aaris.MapReview.AarisOfflineRival", true);
+            MethodInfo apply = typeof(AarisEquippedGun).GetMethod("ApplyDamage",
+                BindingFlags.Static | BindingFlags.NonPublic, null, new[]
+                {
+                    typeof(Collider), typeof(float), typeof(GameObject), typeof(Vector3?),
+                    typeof(AarisWeaponSpec), typeof(float)
+                }, null);
+            foreach (string id in new[] { "SMG", "AssaultRifle", "BattleRifle", "Sniper", "Shotgun", "DMR", "Pistol" })
+            {
+                var spec = AarisWeaponCatalog.Get(id);
+                Check(spec != null && spec.rivalRoundDamage > 0f &&
+                    spec.rivalHeadshotRoundDamage > spec.rivalRoundDamage &&
+                    spec.rivalHeadshotRoundDamage <= 14f, id + " authored rival damage");
+                foreach (bool head in new[] { false, true })
+                {
+                    var actor = Child(root, id + " health fixture");
+                    var health = actor.AddComponent<AarisOfflineHealth>();
+                    var shape = actor.AddComponent<BoxCollider>();
+                    shape.size = new Vector3(.5f, 1.8f, .5f);
+                    actor.AddComponent(botType);
+                    Check(health.CurrentHealth == 200f, id + " initial HP");
+                    Vector3 point = shape.bounds.center + Vector3.up * (head ? .8f : 0f);
+                    float amount = head ? spec.rivalHeadshotRoundDamage : spec.rivalRoundDamage;
+                    int rounds = Mathf.CeilToInt(200f / amount);
+                    for (int shot = 1; shot <= rounds; shot++)
+                    {
+                        for (int pellet = 0; pellet < spec.pellets && !health.IsDead; pellet++)
+                            apply.Invoke(null, new object[] { shape, spec.damage, player, point, spec, spec.headshotMultiplier });
+                        if (Mathf.Abs(health.CurrentHealth - Mathf.Max(0f, 200f - shot * amount)) > .01f)
+                            throw new InvalidOperationException(id + " incorrect HP on round " + shot);
+                    }
+                    Check(rounds >= 15 && health.IsDead && health.KillingAttacker == player &&
+                        health.KillingHeadshot == head, id + (head ? " head " : " body ") + rounds + " rounds");
+                    Object.DestroyImmediate(actor);
+                }
+            }
+        }
+
+        private static void CheckRivalShelter(Transform root)
+        {
+            var scene = Child(root, "Rival shelter fixture");
+            var origin = new Vector3(225f, 90f, 425f);
+            AarisGlooWallHealth wall = null;
+            try
+            {
+                var floor = Child(scene.transform, "Support").AddComponent<BoxCollider>();
+                floor.transform.position = origin - Vector3.up * .5f;
+                floor.size = new Vector3(24f, 1f, 48f);
+                var camera = Child(scene.transform, "Fixture camera").AddComponent<Camera>();
+                camera.tag = "MainCamera";
+                var player = Child(scene.transform, "Player");
+                player.transform.position = origin + Vector3.forward * 18f + Vector3.up * .12f;
+                var human = Health(player);
+                var service = player.AddComponent<AarisOfflineGlooWall>();
+                player.transform.position = origin + Vector3.forward * 18f + Vector3.up * .12f;
+                var body = player.GetComponent<CharacterController>();
+                body.center = Vector3.up * .9f;
+                body.height = 1.8f;
+                body.radius = .31f;
+                int stock = service.Count;
+                var director = Child(scene.transform, "Director").AddComponent<AarisOfflineBRDirector>();
+                director.enabled = false;
+                Set(director, "player", player.transform);
+                Set(director, "playerHealth", human);
+                Set(director, "matchEnd", player.AddComponent<AarisOfflineMatchEnd>());
+                Set(director, "started", true);
+                var actor = Child(scene.transform, "Rival");
+                actor.transform.position = origin + Vector3.up * .12f;
+                var capsule = actor.AddComponent<CharacterController>();
+                capsule.height = 1.8f; capsule.radius = .31f; capsule.center = Vector3.up * .9f;
+                var bot = actor.AddComponent(typeof(AarisOfflineBRDirector).Assembly.GetType(
+                    "Aaris.MapReview.AarisOfflineRival", true));
+                Set(bot, "capsule", capsule);
+                Set(bot, "owner", director);
+                Set(bot, "health", Health(actor, 176f));
+                Set(bot, "playerTarget", player.transform);
+                Set(bot, "playerTargetCapsule", body);
+                Set(bot, "playerTargetHealth", human);
+                Set(bot, "spatialSlot", 0);
+                Set(bot, "remainingWalls", 1);
+                Set(bot, "swingSign", 1f);
+                Set(bot, "carriedGun", AarisWeaponCatalog.Get("AssaultRifle"));
+                Set(bot, "carriedMagazine", 3);
+                Set(bot, "carriedReserve", 12);
+                Read<Array>(director, "rivals").SetValue(bot, 0);
+                Physics.SyncTransforms();
+                capsule.Move(Vector3.down * .3f);
+                body.Move(Vector3.down * .3f);
+                Physics.SyncTransforms();
+                // Newly teleported character queries must complete one
+                // simulation step before the initial line-of-sight check.
+                SimulationMode previous = Physics.simulationMode;
+                try
+                {
+                    Physics.simulationMode = SimulationMode.Script;
+                    Physics.Simulate(Time.fixedDeltaTime);
+                }
+                finally { Physics.simulationMode = previous; }
+                Vector3 feet = actor.transform.position;
+                Call(director, "TrackRivalPosition", 0, bot, feet);
+                Check(capsule.isGrounded, "Rival is supported at " + feet);
+                Check((bool)Call(bot, "MuzzlePathClear", player.transform), "No near obstruction");
+                Check((bool)Call(bot, "HasSightTo", player.transform),
+                    "Grounded rival sees player before shelter at " + body.bounds.center);
+                float now = Time.time;
+                Call(bot, "NotePlayerHit", player.transform.position, now);
+                float due = Read<float>(bot, "deployAfter");
+                Check(due > now && due < now + 1f, "Low magazine starts a delayed reaction");
+                Call(bot, "RespondToHit", due + .01f, feet);
+                Physics.SyncTransforms();
+                wall = Object.FindFirstObjectByType<AarisGlooWallHealth>();
+                Check(wall != null && service.Count == stock && Read<int>(bot, "remainingWalls") == 0 &&
+                    !(bool)Call(bot, "HasSightTo", player.transform), "Real rival wall blocks sight and uses only rival stock");
+                float ready = Read<float>(bot, "peekAfter");
+                Check(Read<int>(bot, "carriedMagazine") == 15 && Read<int>(bot, "carriedReserve") == 0 &&
+                    Read<float>(bot, "reloadUntil") > due && ready > Read<float>(bot, "reloadUntil"),
+                    "Sheltered reload conserves ammo and delays peek");
+                Call(bot, "RespondToHit", ready + .01f, feet);
+                Check(Read<float>(bot, "peekingUntil") > ready &&
+                    Mathf.Abs((Read<Vector3>(bot, "coverDestination") - feet).x) > 2f,
+                    "Released rival selects a supported route around the actual wall");
+            }
+            finally
+            {
+                if (wall != null) Object.DestroyImmediate(wall.gameObject);
+                Object.DestroyImmediate(scene);
             }
         }
 

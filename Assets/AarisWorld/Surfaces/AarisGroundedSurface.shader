@@ -17,6 +17,12 @@ Shader "Aaris/Mobile Grounded Surface"
         LOD 150
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        // Rough, non-metallic roads use the sky fallback on mobile. Keep
+        // the sun highlight, normal lighting and shadow attenuation without
+        // a per-pixel reflection probe fetch or probe blending.
+        #if defined(SHADER_API_MOBILE)
+            #define _ENVIRONMENTREFLECTIONS_OFF 1
+        #endif
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
         #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Packing.hlsl"
         CBUFFER_START(UnityPerMaterial)
@@ -78,7 +84,9 @@ Shader "Aaris/Mobile Grounded Surface"
             output.uv = TRANSFORM_TEX(input.uv, _BaseMap);
             output.surface = input.surface;
             output.ground = input.ground;
-            output.ambientAndVariation = half4(max(SampleSH(output.normalWS), 0.045h),
+            half3 sky = max(SampleSH(output.normalWS), 0.045h);
+            sky *= lerp(half3(1.0h, 1.0h, 1.0h), half3(.90h, .99h, 1.13h), saturate(output.normalWS.y));
+            output.ambientAndVariation = half4(sky,
                 1.0h + (GroundPatch(position.positionWS.xz * 0.035) * 2.0h - 1.0h) * _SurfaceVariation);
             output.fog = ComputeFogFactor(position.positionCS.z);
             #ifdef _ADDITIONAL_LIGHTS_VERTEX

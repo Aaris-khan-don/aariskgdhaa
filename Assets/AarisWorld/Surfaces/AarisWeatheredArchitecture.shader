@@ -70,7 +70,12 @@ Shader "Aaris/Mobile Weathered Architecture"
             half skyVisibility = saturate(input.color.a);
             // Keep a diffuse floor in deep rooms and let the existing baked
             // visibility raise it smoothly toward the scene's open-air fill.
-            half3 sky = max(SampleSH(n.normalWS), _AmbientFloor.xxx);
+            // Split cool skylight from warm ground bounce in the existing
+            // vertex lighting. The authored room visibility still controls
+            // how much of this reaches each wall, step and roof.
+            half skyWeight = saturate(0.68h + 0.52h * n.normalWS.y);
+            half3 fill = lerp(half3(1.09h, .96h, .84h), half3(.86h, .99h, 1.19h), skyWeight);
+            half3 sky = max(SampleSH(n.normalWS) * fill, _AmbientFloor.xxx);
             half ambientVisibility = skyVisibility * (0.82h + 0.18h * skyVisibility);
             // Baked sky visibility also suppresses filtered sun leaks on
             // interior floors and steps. Upward surfaces keep a wider range
@@ -85,7 +90,7 @@ Shader "Aaris/Mobile Weathered Architecture"
             half bounceResponse = 1.58h + 0.93h * saturate(n.normalWS.y + 0.88h) + 2.24h * upFacing;
             half reflected = _AmbientFloor * bounceResponse * shelter * (0.83h + 0.18h * skyVisibility);
             output.ambient = max(lerp(_AmbientFloor.xxx, sky, ambientVisibility),
-                reflected * half3(1.04h, 1.0h, 0.94h));
+                reflected * half3(1.08h, 1.0h, 0.89h));
             output.color = half4(input.color.rgb, lerp(wallVisibility, floorVisibility, upFacing));
             output.fog = ComputeFogFactor(p.positionCS.z);
             return output;
