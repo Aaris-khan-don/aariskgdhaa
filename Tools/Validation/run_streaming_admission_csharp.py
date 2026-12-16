@@ -19,6 +19,7 @@ SRC = ROOT / 'Assets/AarisWorld/Scripts'
 def rival_pacing_fixture(director):
     """Inject the actual heap, Android turn clock and patrol into the replay."""
     pacing = (SRC / 'AarisOfflineBRDirector.MatchPacing.cs').read_text()
+    architecture = (SRC / 'AarisNearbyColliders.Architecture.cs').read_text()
     fixture = (ROOT / 'Tools/Validation/RivalPacingTests.cs').read_text()
 
     def section(source, first, after):
@@ -37,6 +38,8 @@ def rival_pacing_fixture(director):
                                    '#else'),
         '/* PATROL_PROGRESS */': section(director, 'private struct PatrolProgress',
                                          'private PatrolProgress patrolProgress;'),
+        '/* PATROL_CORNERS */': section(architecture, 'private static int OutsideFaces(',
+                                        'internal bool TryFindArchitecturalRoute('),
         '/* PATROL_STATE */': section(pacing, 'private readonly Vector3[] strategicWaypoints',
                                       'private readonly int[] supplyResponders'),
         '/* PATROL */': section(pacing, 'public bool TryGetStrategicWaypoint(',

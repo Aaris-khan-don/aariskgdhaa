@@ -36,6 +36,10 @@ namespace Aaris.MapReview.Editor
 
         private delegate void ProbeCover(int index, Ray ray, bool includeActive, ref float closest);
         private delegate bool BoxQuery(Ray ray, float distance, bool filter, out float hit);
+        private delegate bool CornerQuery(Vector3 feet, Vector3 goal, float hand,
+            out Vector3 first, out Vector3 last);
+        private delegate bool CornerSelection(Vector3 feet, Vector3 goal, float hand,
+            Vector3 min, Vector3 max, out Vector3 first, out Vector3 last);
         private delegate bool CastCover(Ray ray, float range, bool includeActive, out float closest, bool pending);
         private delegate bool GroundQuery(float x, float z, out float height);
         private delegate bool MoveQuery(Vector3 from, Vector3 displacement, out Vector3 result);
@@ -102,6 +106,7 @@ namespace Aaris.MapReview.Editor
             public string status = "FAIL", reason, unity, sourceRevision, runtimeSourceSha256, fixtureSha256, scene, sceneSha256, createdUtc, scope;
             public int coverQueries, coverHits, nearestChecks, nearestHits;
             public int boxComparisons, boxHits;
+            public int cornerChecks, cornerPlans, initialPlanDelayMs;
             public int terrainTiles, indexedObstacles, nativeBuildings, selectedBuildings, skippedPatrolEndpoints;
             public int patrolCases, patrolArrived, patrolUnresolved, authoredCases, authoredArrived, authoredBlocked;
             public int collisionSamples, speedViolations, nativeQuerySamples, nativeQueryOverflow, vaultTurns;
@@ -131,6 +136,8 @@ namespace Aaris.MapReview.Editor
             internal string building, route;
             internal Vector3 start, goal;
             internal float hand;
+            internal bool planned;
+            internal Vector3 first, last;
         }
 
         private sealed class Fixture : IDisposable
@@ -243,6 +250,7 @@ namespace Aaris.MapReview.Editor
                 Set(director, "nearbyColliders", grid);
                 Require(report.indexedObstacles >= buildings.Count, "NATIVE_COLLIDER_INDEX_INCOMPLETE");
                 CheckShapeFiltering();
+                CheckCornerSelection();
                 Physics.SyncTransforms();
                 int selected = Math.Min(buildings.Count, BoundedEnvironmentInt("AARIS_ISLAND_QA_HOUSES", 24, 1, 83));
                 var sample = new List<MeshCollider>(selected);
@@ -254,23 +262,30 @@ namespace Aaris.MapReview.Editor
 
             private void PreparePatrolCases()
             {
+                bool oblique = BoundedEnvironmentInt("AARIS_ISLAND_QA_OBLIQUE", 0, 0, 1) == 1;
+                report.initialPlanDelayMs = BoundedEnvironmentInt("AARIS_ISLAND_QA_PLAN_DELAY_MS", 0, 0, 5500);
                 foreach (MeshCollider building in buildings)
                 {
                     Bounds bounds = building.bounds;
-                    for (int axis = 0; axis < 2; axis++)
+                    for (int axis = 0; axis < (oblique ? 4 : 2); axis++)
                     for (int reverse = 0; reverse < 2; reverse++)
                     {
                         CheckDeadline();
-                        Vector3 offset = axis == 0 ? Vector3.right * (bounds.extents.x + 4f) : Vector3.forward * (bounds.extents.z + 4f);
+                        Vector3 across = Vector3.right * (bounds.extents.x + 4f);
+                        Vector3 along = Vector3.forward * (bounds.extents.z + 4f);
+                        Vector3 offset = axis == 0 ? across : axis == 1 ? along :
+                            axis == 2 ? across + along * .55f : along - across * .67f;
+                        string axisName = axis == 0 ? "east_west" : axis == 1 ? "north_south" :
+                            axis == 2 ? "southwest_northeast" : "southeast_northwest";
                         if (reverse != 0) offset = -offset;
                         Vector3 start = bounds.center - offset, goal = bounds.center + offset;
-                        string label = PathOf(building.transform) + "/" + (axis == 0 ? "east_west" : "north_south") + "/" + reverse;
+                        string label = PathOf(building.transform) + "/" + axisName + "/" + reverse;
                         if (!ground(start.x, start.z, out float startHeight) || !ground(goal.x, goal.z, out float goalHeight))
                         { Skip(label + ": unsupported endpoint terrain"); continue; }
                         start.y = startHeight + Clearance; goal.y = goalHeight + Clearance;
                         if (CollisionAt(start) != null || CollisionAt(goal) != null)
                         { Skip(label + ": endpoint overlaps saved cover"); continue; }
-                        patrolCases.Add(new PatrolCase { building = PathOf(building.transform), route = (axis == 0 ? "east_west_" : "north_south_") + reverse,
+                        patrolCases.Add(new PatrolCase { building = PathOf(building.transform), route = axisName + "_" + reverse,
                             start = start, goal = goal, hand = reverse == 0 ? 1f : -1f });
                     }
                 }
@@ -298,8 +313,42 @@ namespace Aaris.MapReview.Editor
                 VerifyCoverGrid(cached);
                 string mode = cached ? "streamed_cache" : "native_active";
                 foreach (MeshCollider building in buildings) RunAuthored(building, mode);
+                var plan = Bind<CornerQuery>(grid, "TryPatrolCorners");
                 foreach (PatrolCase route in patrolCases)
+                {
+                    bool planned = plan(route.start, route.goal, route.hand, out Vector3 first, out Vector3 last);
+                    if (!cached) { route.planned = planned; route.first = first; route.last = last; }
+                    else Require(planned == route.planned && first == route.first && last == route.last,
+                        "CORNER_PLAN_CHANGED_WITH_COLLIDER_RESIDENCY");
+                    report.cornerChecks++;
+                    if (planned) report.cornerPlans++;
                     for (int profile = 0; profile < Intervals.Length; profile++) RunPatrol(route, mode, profile);
+                }
+            }
+
+            // A transit path may only join corners along the perimeter.
+            // Indoor approaches and exits stay with the authored routes.
+            private static void CheckCornerSelection()
+            {
+                var choose = (CornerSelection)Delegate.CreateDelegate(typeof(CornerSelection),
+                    typeof(AarisNearbyColliders).GetMethod("SelectPatrolCorners", BindingFlags.Static | BindingFlags.NonPublic));
+                var min = new Vector3(-6f, 0f, -4f);
+                var max = new Vector3(6f, 5f, 4f);
+                Vector3 left = Vector3.left * 10f, right = Vector3.right * 10f;
+                Require(!choose(Vector3.zero, right, 1, min, max, out _, out _) &&
+                    !choose(left, Vector3.zero, 1, min, max, out _, out _) &&
+                    !choose(left, left + Vector3.forward, 1, min, max, out _, out _),
+                    "CORNER_OVERRIDES_INDOOR_OR_SAME_SIDE_ROUTE");
+                foreach (int hand in new[] { -1, 1 })
+                {
+                    Require(choose(left, right, hand, min, max, out Vector3 a, out Vector3 b) &&
+                        a.x == min.x && b.x == max.x && a.z == b.z && a.z == -hand * 4f,
+                        "CORNER_CROSSES_FOOTPRINT_OR_IGNORES_SIDE");
+                    Require(choose(left, Vector3.forward * 8f, hand, min, max, out a, out b) &&
+                        a == b && a.x == min.x && a.z == max.z, "CORNER_MISSED_SINGLE_TURN");
+                    Require(choose(left + Vector3.forward * 2f, right, hand, min, max, out a, out b) &&
+                        a.z == max.z && b.z == max.z, "CORNER_TOOK_LONGER_SIDE");
+                }
             }
 
             // Compare the broad phase to every original oriented box. Include
@@ -471,7 +520,10 @@ namespace Aaris.MapReview.Editor
                         player.transform, player.GetComponent<AarisOfflineHealth>(), Slot);
                     ((Behaviour)bot).enabled = false;
                     Set(bot, "avoidanceHandedness", route.hand);
-                    Set(bot, "nextArchitecturalRouteAt", 0f);
+                    // An order can also arrive between the bot's staggered searches.
+                    const float initial = 1f;
+                    Set(bot, "nextArchitecturalRouteAt", report.initialPlanDelayMs == 0
+                        ? 0f : initial + report.initialPlanDelayMs * .001f);
                     // A real strategic destination remains subject to normal
                     // blocked-order release. Never reapply it every turn to hide
                     // a production decision to abandon an unreachable order.
@@ -479,7 +531,7 @@ namespace Aaris.MapReview.Editor
                     Get<float[]>(director, "strategicUntil")[Slot] = 10000f;
                     Get<byte[]>(director, "strategicKinds")[Slot] = 1;
                     var tick = Bind<Action<float, float, Vector3>>(bot, "TickVirtualCombat");
-                    float now = 1f, initial = now, lastProgress = now;
+                    float now = initial, lastProgress = now;
                     Vector3 progress = route.start;
                     for (int turn = 0; turn < MaximumTurns; turn++)
                     {
@@ -818,6 +870,8 @@ namespace Aaris.MapReview.Editor
                 Scene scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
                 fixture.Prepare(scene);
                 fixture.RunMode(false); fixture.RunMode(true); fixture.VerifyTraces();
+                Require(report.cornerPlans > 0 && report.cornerChecks * Intervals.Length == report.patrolCases,
+                    "NATIVE_PATROL_CORNER_COVERAGE_MISSING");
                 Require(report.authoredCases > 0 && report.patrolCases > 0, "NO_EXECUTED_NATIVE_ROUTE_CASES");
                 report.safetyPassed = report.collisionSamples == 0 && report.speedViolations == 0 && report.nativeQueryOverflow == 0;
                 report.allAuthoredRoutesArrived = report.authoredBlocked == 0;
