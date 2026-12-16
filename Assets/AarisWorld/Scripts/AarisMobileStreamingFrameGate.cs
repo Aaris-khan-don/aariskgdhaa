@@ -14,7 +14,7 @@ namespace Aaris.MapReview
         {
             General, SceneLoad, SceneUnload, VisualIn, VisualOut,
             ShaderDraw, RivalRig, RivalProxy, RivalReceiver, Index,
-            RoadVehicle, GroundLoot, GroundSupply, LeafPool, VehicleRetirement, Count
+            RoadVehicle, GroundLoot, GroundSupply, LeafPool, VehicleRetirement, FlightVisual, Count
         }
 
         [System.Flags]
@@ -39,7 +39,7 @@ namespace Aaris.MapReview
         private static ulong lastFrameStartTimestamp;
         private static readonly float[] initialCostMs =
             { 1.0f, 1.35f, 1.35f, 0.55f, 0.50f, 1.20f, 1.8f, 0.55f, 0.65f, 0.50f,
-              1.8f, 1.2f, 0.65f, 0.50f, 0.65f };
+              1.8f, 1.2f, 0.65f, 0.50f, 0.65f, 1.2f };
         private static readonly float[] typicalCostMs = new float[(int)Work.Count];
         private static readonly float[] tailCostMs = new float[(int)Work.Count];
         // Historical CPU/GPU pressure may remain above the target for an
@@ -52,6 +52,10 @@ namespace Aaris.MapReview
         private const int MeasuredWaiterExpiryFrames = 16;
         private static readonly int[] measuredBudgetWaitFramePlusOne = new int[(int)Work.Count * 2];
         private static readonly int[] measuredBudgetRequestFramePlusOne = new int[(int)Work.Count * 2];
+        // Reserve a turn for a later Update/coroutine in this frame only.
+        // Sparse callers keep their age, but an unused turn must not block
+        // every other system until the next poll (or forever under input).
+        private static readonly int[] offeredFramePlusOne = new int[(int)Work.Count * 2];
         private static int nextMeasuredProgressIndex;
         private static int uncommittedProbeIndex = -1;
         private static int lastMeasuredProgressFrame = -1, lastMeasuredDeferralFrame = -1;
@@ -173,6 +177,7 @@ namespace Aaris.MapReview
 #endif
             System.Array.Clear(measuredBudgetWaitFramePlusOne, 0, measuredBudgetWaitFramePlusOne.Length);
             System.Array.Clear(measuredBudgetRequestFramePlusOne, 0, measuredBudgetRequestFramePlusOne.Length);
+            System.Array.Clear(offeredFramePlusOne, 0, offeredFramePlusOne.Length);
             nextMeasuredProgressIndex = 0;
             uncommittedProbeIndex = -1;
             lastMeasuredProgressFrame = lastMeasuredDeferralFrame = -1;
@@ -281,11 +286,17 @@ namespace Aaris.MapReview
                 }
                 int minimum = (candidate & 1) != 0 ? DueMeasuredProgressFrames : SpeculativeMeasuredProgressFrames;
                 if (frame - (since - 1) < minimum) continue;
+                // A different job was offered a previous free frame and
+                // didn't run. Consider it again when it actually gets here,
+                // after all import, input and pressure checks have passed.
+                int offer = offeredFramePlusOne[candidate];
+                if (candidate != index && offer != 0 && offer != frame + 1) continue;
                 // Oldest mature pending work wins; the rotating scan resolves
                 // ties without letting stable MonoBehaviour order starve a
                 // prefab/index prewarm behind continuously due visual work.
                 if (since < oldest) { oldest = since; winner = candidate; }
             }
+            if (winner >= 0 && winner != index) offeredFramePlusOne[winner] = frame + 1;
             return winner == index;
         }
 
@@ -310,6 +321,9 @@ namespace Aaris.MapReview
             int frame = Time.frameCount;
             if (measuredBudgetWaitFramePlusOne[index] == 0)
                 measuredBudgetWaitFramePlusOne[index] = frame + 1;
+            // A real retry through all hard fences restores the caller's
+            // eligibility even when this frame is inside the spacing gap.
+            offeredFramePlusOne[index] = 0;
             int waited = frame - (measuredBudgetWaitFramePlusOne[index] - 1);
             int waitFrames = due ? DueMeasuredProgressFrames : SpeculativeMeasuredProgressFrames;
             if (waited < waitFrames || (lastMeasuredProgressFrame >= 0 &&

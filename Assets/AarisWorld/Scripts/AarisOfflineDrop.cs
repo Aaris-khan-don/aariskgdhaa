@@ -262,8 +262,16 @@ namespace Aaris.MapReview
             while (isActiveAndEnabled && controlsSuspended &&
                 (phase == DropPhase.InPlane || phase == DropPhase.Freefall))
             {
-                if (AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild())
+                // The passenger will need this hierarchy on OPEN. Give it a
+                // due turn independent of speculative scenery and measure the
+                // synchronous setup without ever delaying manual deployment.
+                if (AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
+                    AarisMobileStreamingFrameGate.Work.FlightVisual, due: true))
                 {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                    using var canopyTimer = new AarisMobileStreamingFrameGate.WorkTimer(
+                        AarisMobileStreamingFrameGate.Work.FlightVisual);
+#endif
                     preparedCanopy = AarisOfflineDropVisuals.CreateElongatedCanopy(transform);
                     preparedCanopy.SetActive(false);
                     yield break;

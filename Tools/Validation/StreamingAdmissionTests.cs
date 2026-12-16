@@ -370,6 +370,131 @@ internal static class StreamingAdmissionTests
             "Supply import overlapped a vehicle request");
     }
 
+    // Execute the real vehicle deadline and binding guard with controlled
+    // asset identities. No native model, renderer or wheel is simulated.
+    private sealed class VehicleWait
+    {
+        internal sealed class Record
+        {
+            internal GameObject visible;
+            internal float residentModelDueAt = -1f;
+            internal readonly Model type = new Model();
+        }
+        internal sealed class Model
+        {
+            internal bool useEmbeddedAuthoredWheels, convertAuthoredBodyMaterials, preserveAuthoredUrpMaterials;
+        }
+        private const float LoadRadius = 105f;
+        internal readonly GameObject[] safeBodyPrefabs = { new GameObject() };
+        internal readonly GameObject[] safeWheelPrefabs = { new GameObject() };
+        internal readonly GameObject[] prefabs = new GameObject[1], wheelPrefabs = new GameObject[1];
+        internal readonly object[] authoredBodyMaterialPrewarms = new object[1];
+        internal VehicleWait()
+        {
+            prefabs[0] = safeBodyPrefabs[0];
+            wheelPrefabs[0] = safeWheelPrefabs[0];
+        }
+        internal bool Ready(Record record, float now, float distance, bool deferCosmetics = false)
+        {
+            Time.unscaledTime = now;
+            float distanceSq = distance * distance;
+            int i = 0;
+            /* RESIDENT_CLOCK */
+            /* RESIDENT_CHECK */
+        }
+    }
+
+    private static void VehicleProgress()
+    {
+        var world = new VehicleWait();
+        var a = new VehicleWait.Record();
+        var b = new VehicleWait.Record();
+        Check(!world.Ready(a, 0, 140), "Prediction armed a spawn");
+        Check(!world.Ready(a, 10, 105) && !world.Ready(a, 11.99f, 15), "Skipped full-model wait");
+        Check(world.Ready(a, 12, 15) && !world.Ready(b, 12, 15), "Wait shared across a model type");
+        Check(!world.Ready(a, 13, 106) && !world.Ready(a, 40, 6), "Stale wait after leaving");
+        Check(world.Ready(a, 40, 6, true), "Severe pressure held the verified vehicle");
+        a.visible = new GameObject();
+        Check(!world.Ready(a, 41, 6, true), "Visible car eligible for duplicate");
+        a.visible = null;
+        world.authoredBodyMaterialPrewarms[0] = new object();
+        Check(!world.Ready(a, 42, 6, true), "Staged binding bypassed");
+        world.authoredBodyMaterialPrewarms[0] = null;
+        world.prefabs[0] = new GameObject();
+        Check(!world.Ready(a, 43, 6), "Mixed authored body with standby wheels");
+        world.prefabs[0] = world.safeBodyPrefabs[0];
+        world.wheelPrefabs[0] = null;
+        Check(!world.Ready(a, 44, 6), "Missing wheel accepted");
+        world.wheelPrefabs[0] = world.safeWheelPrefabs[0];
+        a.type.useEmbeddedAuthoredWheels = true;
+        Check(!world.Ready(a, 45, 6), "Embedded wheel layout accepted");
+        a.type.useEmbeddedAuthoredWheels = false;
+        a.type.convertAuthoredBodyMaterials = true;
+        Check(!world.Ready(a, 46, 6), "Conversion layout accepted");
+        a.type.convertAuthoredBodyMaterials = false;
+        a.type.preserveAuthoredUrpMaterials = true;
+        Check(!world.Ready(a, 47, 6), "Authored materials accepted");
+        Configure();
+        var flight = AarisMobileStreamingFrameGate.Work.FlightVisual;
+        for (int f = 1; f <= 20; f++)
+        {
+            Frame(f, 1f / 30f);
+            AarisMobileStreamingFrameGate.BeginBudgetFrame();
+            AarisMobileStreamingFrameGate.ObserveFrameTiming(35, 34);
+            if (f == 9) AarisMobileStreamingFrameGate.ProtectInteraction(
+                AarisMobileStreamingFrameGate.FrameActivity.Drop, 2);
+            Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Scenery took the canopy slot");
+            if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(flight, true)) continue;
+            Check(f == 12, "Canopy preparation overlapped ejection or missed the free frame");
+            return;
+        }
+        Check(false, "No pre-deployment progress under pressure");
+    }
+
+    // Polling every 300 ms at 30 Hz can line up with the same protected
+    // frame forever. A pending job is still live, but cannot use a free
+    // frame on which it hasn't called the gate.
+    private static void IntermittentWaiterProgress()
+    {
+        foreach (int ram in new[] { 4096, 6144 })
+        {
+            Configure(ram);
+            var car = AarisMobileStreamingFrameGate.Work.RoadVehicle;
+            var bot = AarisMobileStreamingFrameGate.Work.RivalProxy;
+            var loot = AarisMobileStreamingFrameGate.Work.GroundLoot;
+            int cars = 0, bots = 0, pickups = 0, last = -4;
+            for (int frame = 1; frame <= 600; frame++)
+            {
+                Frame(frame, 1f / 30f);
+                AarisMobileStreamingFrameGate.BeginBudgetFrame();
+                AarisMobileStreamingFrameGate.ObserveFrameTiming(34d, 32d);
+                bool pollCar = (frame - 1) % 9 == 0;
+                bool reserved = pollCar && frame > 1 && frame <= 300;
+                if (reserved) AarisMobileStreamingFrameGate.ProtectInteraction(
+                    AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
+                int before = cars + bots + pickups;
+                if (pollCar && AarisMobileStreamingFrameGate.TryClaimMeasuredWork(car, true)) cars++;
+                if (frame > 1 && AarisMobileStreamingFrameGate.TryClaimMeasuredWork(bot, true)) bots++;
+                if (frame > 2 && AarisMobileStreamingFrameGate.TryClaimMeasuredWork(loot, true)) pickups++;
+                int admitted = cars + bots + pickups - before;
+                if (admitted != 0)
+                {
+                    Check(!reserved && admitted == 1 && frame - last >= 4,
+                        "Periodic polling bypassed input or the shared progress interval");
+                    last = frame;
+                }
+                if (frame == 300 || frame == 600)
+                    Console.WriteLine("POLL ram=" + ram + " frame=" + frame + " cars=" + cars +
+                        " bots=" + bots + " loot=" + pickups);
+                if (frame == 300)
+                    Check(cars == 0 && bots >= 12 && pickups >= 12,
+                        "Protected 300 ms polls froze unrelated ready work");
+            }
+            Check(cars >= 3 && bots >= 25 && pickups >= 25,
+                "Sparse and continuous work did not share free frames after recovery");
+        }
+    }
+
     private struct WorldPressure { /* WORLD_PRESSURE */ }
 
     private static void OverloadPacing()
@@ -1859,6 +1984,8 @@ internal static class StreamingAdmissionTests
         RivalPacingTests.Run();
         StickTiming();
         GroundStreamProgress();
+        IntermittentWaiterProgress();
+        VehicleProgress();
         RosterProgress();
         IntermittentPacing();
         SparseHitchPacing();
