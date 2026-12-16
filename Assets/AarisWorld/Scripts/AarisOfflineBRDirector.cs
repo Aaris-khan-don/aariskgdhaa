@@ -1245,6 +1245,14 @@ namespace Aaris.MapReview
             nearbyColliders.EnsureRivalPierSupport(feet, travel);
         }
 
+        internal bool TryPatrolCorners(Vector3 feet, Vector3 goal, float hand,
+            out Vector3 first, out Vector3 last)
+        {
+            first = last = default;
+            return nearbyColliders != null &&
+                nearbyColliders.TryPatrolCorners(feet, goal, hand, out first, out last);
+        }
+
         internal bool TryRivalArchitecturalRoute(Vector3 feet, bool preferUpperFloor,
             out AarisArchitecturalTraversal traversal, out int route, out int point, out int direction)
         {
@@ -3118,12 +3126,20 @@ namespace Aaris.MapReview
         {
             private Vector3 goal;
             private float closest, retryAt, lastSample;
+            private Vector3 corner, finalCorner;
+            private float cornerBest, cornerDeadline;
+            private int corners;
+            private bool newGoal;
             internal bool PreferExit { get; private set; }
 
             internal void Observe(Vector3 destination, float remaining, float now)
             {
-                if (retryAt == 0f || now - lastSample > 2f ||
-                    (goal - destination).sqrMagnitude >= .01f || remaining <= closest - 1f)
+                newGoal = retryAt == 0f || (goal - destination).sqrMagnitude >= .01f;
+                // A long frame invalidates stale progress, but must not make
+                // every returning bot request a fresh path at once.
+                bool reset = newGoal || now - lastSample > 2f;
+                if (reset) corners = 0;
+                if (reset || remaining <= closest - 1f)
                 {
                     goal = destination;
                     closest = remaining;
@@ -3131,6 +3147,57 @@ namespace Aaris.MapReview
                 }
                 lastSample = now;
                 PreferExit = now >= retryAt;
+            }
+
+            internal void CancelCorners() => corners = 0;
+
+            internal bool Guide(AarisOfflineBRDirector director, Vector3 feet, float now,
+                float hand, bool canPlan, float speed, ref Vector3 desired, out float remaining)
+            {
+                remaining = float.PositiveInfinity;
+                if (lastSample != now || retryAt == 0f || speed <= 0f)
+                {
+                    corners = 0;
+                    return false;
+                }
+                if (corners == 0)
+                {
+                    // Orders are already staggered by the director. Check a
+                    // new destination before the first step, even if the last
+                    // exploration search was recent. Retries stay staggered.
+                    if (!(newGoal || canPlan) ||
+                        !director.TryPatrolCorners(feet, goal, hand, out corner, out finalCorner))
+                        return false;
+                    corners = corner == finalCorner ? 1 : 2;
+                    cornerBest = float.PositiveInfinity;
+                }
+                while (corners > 0)
+                {
+                    Vector3 offset = corner - feet;
+                    offset.y = 0f;
+                    float distance = offset.magnitude;
+                    if (distance < .18f)
+                    {
+                        --corners;
+                        corner = finalCorner;
+                        cornerBest = float.PositiveInfinity;
+                        continue;
+                    }
+                    if (distance < cornerBest - .3f)
+                    {
+                        cornerBest = distance;
+                        cornerDeadline = now + 1.7f;
+                    }
+                    if (now >= cornerDeadline)
+                    {
+                        corners = 0;
+                        return false;
+                    }
+                    remaining = distance;
+                    desired = offset * (speed / distance);
+                    return true;
+                }
+                return false;
             }
         }
 
@@ -3408,11 +3475,22 @@ namespace Aaris.MapReview
                 architecturalRoute = null;
                 nextArchitecturalRouteAt = Mathf.Max(nextArchitecturalRouteAt, now + 2f);
             }
-            if (urgent) { pendingWindowVault = null; return false; }
+            if (urgent) { patrolProgress.CancelCorners(); pendingWindowVault = null; return false; }
             if (preferExit) PreserveGroundExit(now);
             if (pendingWindowVault != null &&
                 (now > pendingWindowVaultUntil || !pendingWindowVault.isActiveAndEnabled ||
                  preferExit && !pendingWindowVaultInside)) pendingWindowVault = null;
+            if (now < escapeUntil) patrolProgress.CancelCorners();
+            else if (architecturalRoute == null && pendingWindowVault == null &&
+                patrolProgress.Guide(owner, feet, now, avoidanceHandedness,
+                    now >= nextArchitecturalRouteAt, speed, ref desired, out distanceToPoint))
+            {
+                // Keep the normal search interval after the last turn. A
+                // diagonal exit can run beside an entrance for several more
+                // metres. An early search there can send the bot back inside.
+                nextArchitecturalRouteAt = Mathf.Max(nextArchitecturalRouteAt, now + 4f);
+                return true;
+            }
             if (architecturalRoute == null && pendingWindowVault == null && now >= nextArchitecturalRouteAt)
             {
                 // Deterministic staggering; search only every few seconds, not

@@ -260,6 +260,86 @@ namespace Aaris.MapReview
             return true;
         }
 
+        // An outdoor order beyond a building is different from visiting it.
+        // Only plan around a real wall on the forward path. An empty passage,
+        // an indoor start or a destination in the house keeps local traversal.
+        internal bool TryPatrolCorners(Vector3 feet, Vector3 goal, float hand,
+            out Vector3 first, out Vector3 last)
+        {
+            first = last = default;
+            if (architecturalMovementCandidates == null) return false;
+            Vector3 travel = goal - feet;
+            travel.y = 0f;
+            float distance = travel.magnitude;
+            if (!(distance > .01f)) return false;
+            Vector3 direction = travel / distance;
+            float reach = Mathf.Min(24f, distance);
+            Vector3 ahead = direction * reach;
+            var probe = new Bounds(feet + ahead * .5f + Vector3.up * .9f,
+                new Vector3(Mathf.Abs(ahead.x) + .62f, 1.8f, Mathf.Abs(ahead.z) + .62f));
+            int count = CollectArchitecturalMovementCandidates(probe);
+            // A chest-high ray can see over a low wall that the .28 m
+            // step cannot clear. Look just above step height for routing.
+            var ray = new Ray(feet + Vector3.up * .42f, direction);
+            int nearest = -1;
+            for (int p = 0; p < count; ++p)
+            {
+                int index = architecturalMovementCandidates[p];
+                AarisArchitecturalCover cover = architecturalCover[index];
+                if (cover == null) continue;
+                Bounds bounds = worldBounds[index];
+                if (OutsideFaces(feet, bounds.min, bounds.max) == 0) return false;
+                if (!bounds.IntersectRay(ray, out float at) || at > reach ||
+                    !cover.RaycastPrepared(ray, reach, out float hit) || hit >= reach) continue;
+                nearest = index;
+                reach = hit;
+            }
+            if (nearest < 0) return false;
+            Bounds house = worldBounds[nearest];
+            house.Expand(1.6f);
+            return SelectPatrolCorners(feet, goal, hand, house.min, house.max, out first, out last);
+        }
+
+        // Two points on the same exterior half-plane can be joined without
+        // crossing the footprint. The shortest such path needs at most two
+        // adjacent corners. This is guidance only, never a clearance result.
+        private static int OutsideFaces(Vector3 position, Vector3 min, Vector3 max)
+        {
+            int x = position.x <= min.x ? 1 : position.x >= max.x ? 2 : 0;
+            int z = position.z <= min.z ? 4 : position.z >= max.z ? 8 : 0;
+            return x | z;
+        }
+
+        private static Vector3 Corner(int index, Vector3 min, Vector3 max, float y) =>
+            new Vector3((index & 1) == 0 ? min.x : max.x, y, (index & 2) == 0 ? min.z : max.z);
+
+        private static bool SelectPatrolCorners(Vector3 feet, Vector3 goal, float hand,
+            Vector3 min, Vector3 max, out Vector3 first, out Vector3 last)
+        {
+            first = last = default;
+            int start = OutsideFaces(feet, min, max), end = OutsideFaces(goal, min, max);
+            if (start == 0 || end == 0 || (start & end) != 0) return false;
+            goal.y = feet.y;
+            float best = float.PositiveInfinity;
+            Vector3 preferred = Vector3.Cross(Vector3.up, goal - feet) * hand;
+            for (int i = 0; i < 4; i++)
+            {
+                Vector3 a = Corner(i, min, max, feet.y);
+                if ((OutsideFaces(a, min, max) & start) == 0) continue;
+                for (int j = 0; j < 4; j++)
+                {
+                    if ((i ^ j) == 3) continue; // diagonally opposite
+                    Vector3 b = Corner(j, min, max, feet.y);
+                    if ((OutsideFaces(b, min, max) & end) == 0) continue;
+                    float length = (a - feet).magnitude + (b - a).magnitude + (goal - b).magnitude;
+                    if (Vector3.Dot(preferred, a - feet) < 0f) length += .1f;
+                    if (length >= best) continue;
+                    best = length; first = a; last = b;
+                }
+            }
+            return best < float.PositiveInfinity;
+        }
+
         internal bool TryFindArchitecturalRoute(Vector3 feet, bool preferUpperFloor,
             out AarisArchitecturalTraversal traversal, out int route,
             out int point, out int direction, AarisArchitecturalTraversal excluded = null,

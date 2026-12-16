@@ -76,6 +76,24 @@ For a repeatable correctness check run `Aaris.MapReview.Editor.AarisIslandPatrol
 
 All previously successful patrol cases still arrived. Of 174 remaining unresolved cases, 166 hit the turn limit and eight released the blocked order. Two unsafe endpoint pairs were excluded by the existing fixture in both runs. The fixture gives each test order a long expiry so route completion can be measured separately from live order lifetimes. Fewer turns in this test reflect earlier arrivals. The live match still schedules all 100 rivals.
 
+### Outdoor orders past a building
+
+On `cc921321`, 87 route and tick schedule combinations failed in both collider modes. Of the 87, 47 ended at least 1.5 m above the goal. A rival could choose stairs on the way to an outdoor waypoint beyond a building, step aside and repeat the same search until the order expired.
+
+The director already staggers new orders. A bot checks the first 24 m for a wall when it receives an order and checks again on its usual search schedule. It uses the existing grid and prepared solid shapes. If a wall blocks the path between two outdoor points, the bot can follow one or two corners with 80 cm of clearance around the building bounds. It keeps the normal search interval after the last turn, so it can clear a nearby entrance. Support and collision still govern each step. A new destination, urgent combat, a pickup or a stall cancels the detour. Indoor traversal and free exploration stay available.
+
+| Saved island, 83 buildings | `cc921321` | With outdoor routing |
+| --- | ---: | ---: |
+| Arrived in 45 simulated seconds | 1,774 / 1,980 | 1,980 / 1,980 |
+| Arrived before the turn limit | 1,806 / 1,980 | 1,980 / 1,980 |
+| Bot turns across the same orders | 108,242 | 44,286 |
+| Authored routes completed | 844 / 844 | 844 / 844 |
+| Collision samples, speed violations, replay mismatches | 0 / 0 / 0 | 0 / 0 / 0 |
+
+The two original invalid endpoint pairs stayed excluded. Each run stops counting a patrol when it arrives. Fewer turns here measure earlier arrivals. The live match continues to simulate all 100 rivals.
+
+Repeat the 83-building run above with `AARIS_ISLAND_QA_OBLIQUE=1` to include diagonal approaches. Set `AARIS_ISLAND_QA_PLAN_DELAY_MS=2500` as well to give the actor a pending exploration search when it receives the new order. Use a fresh output directory each time. These runs use the same three tick schedules and verify that the active and cached geometry give identical corner plans.
+
 ## Reading Android intervals
 
 Run `python3 Tools/Validation/analyze_android_runtime_diagnostics.py /tmp/current.jsonl` on a copy of `AarisDiagnostics/current.jsonl`. Compare successive `intervals.recent` entries before and after the first minute. Each ordinary sample covers around 15 seconds, excluding pauses. Check the interval percentiles alongside thermal status, CPU/GPU timing when available, managed memory and collections.
