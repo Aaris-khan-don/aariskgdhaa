@@ -586,7 +586,6 @@ namespace Aaris.MapReview
             hud.Configure(session);
         }
 
-#if UNITY_ANDROID && !UNITY_EDITOR
         // Keep native results reachable until Setup transfers ownership to
         // the match. A completed ResourceRequest alone does not pin its asset
         // across a low-memory cleanup or remove a later synchronous lookup.
@@ -594,12 +593,13 @@ namespace Aaris.MapReview
         {
             internal readonly Dictionary<string, GameObject> models =
                 new Dictionary<string, GameObject>(StringComparer.Ordinal);
-            internal AarisVehicleTypesFile definitions;
-            internal Texture2D palette;
+            internal AarisVehicleTypesFile definitions { get; set; }
+            internal Texture2D palette { get; set; }
         }
 
-        private VehiclePreload preload;
+        private VehiclePreload preload { get; set; }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
         private IEnumerator SetupAfterBudgetAndroidPrewarm(AarisThirdPersonPlayer motor)
         {
             // The scene should render before catalogue/mesh integrations begin.
@@ -700,11 +700,8 @@ namespace Aaris.MapReview
             try
             {
                 file = AarisVehiclePointManifest.ReadPoints(points);
-#if UNITY_ANDROID && !UNITY_EDITOR
                 if (preload?.definitions != null) definitions = preload.definitions;
-                else
-#endif
-                    definitions = JsonUtility.FromJson<AarisVehicleTypesFile>(catalog.text);
+                else definitions = JsonUtility.FromJson<AarisVehicleTypesFile>(catalog.text);
             }
             catch (Exception e)
             {
@@ -739,7 +736,6 @@ namespace Aaris.MapReview
                 var item = vehicleTypes[i];
                 if (item == null || item.weight <= 0 || item.maxSpeedMetres < 8f ||
                     item.maxSpeedMetres > 28f) continue;
-#if UNITY_ANDROID && !UNITY_EDITOR
                 if (preload != null)
                 {
                     if (string.IsNullOrEmpty(item.modelResource) || string.IsNullOrEmpty(item.wheelResource))
@@ -748,7 +744,6 @@ namespace Aaris.MapReview
                     preload.models.TryGetValue(item.wheelResource, out wheelPrefabs[i]);
                 }
                 else
-#endif
                 {
                     prefabs[i] = Resources.Load<GameObject>(item.modelResource);
                     wheelPrefabs[i] = Resources.Load<GameObject>(item.wheelResource);
@@ -799,11 +794,8 @@ namespace Aaris.MapReview
                 Debug.LogWarning("Aaris vehicles: " + validModels + "/" +
                     vehicleTypes.Length + " local vehicle types available.");
             Texture2D palette;
-#if UNITY_ANDROID && !UNITY_EDITOR
             if (preload != null) palette = preload.palette;
-            else
-#endif
-                palette = Resources.Load<Texture2D>("AarisVehicles/Models/colormap");
+            else palette = Resources.Load<Texture2D>("AarisVehicles/Models/colormap");
             Shader shader = AarisShaderCache.Find("Universal Render Pipeline/Lit");
             if (shader == null || palette == null)
             {
