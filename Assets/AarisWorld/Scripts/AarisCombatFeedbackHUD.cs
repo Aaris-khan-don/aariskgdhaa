@@ -65,6 +65,7 @@ namespace Aaris.MapReview
         private int lastReticleTier = -1;
         private string lastScope;
         private bool lastLock, wasTracking;
+        private Vector3 lastDrawnOrigin, lastDrawnDirection;
         private AarisEquippedGun bloomGun;
         private int bloomStepFrame = -1;
         private float shotBloom, baseReticleGap = 21f, reticleGap = 21f;
@@ -715,12 +716,20 @@ namespace Aaris.MapReview
 
         private void CheckDrawnSight(float now, float range)
         {
-            if (!lastLock && now < nextAimCheck) return;
             Transform view = aimCamera.transform;
             Ray ray = new Ray(view.position, view.forward);
-            if (now < nextAimCheck && lockedRival != null && lockedRival.IsAlive &&
-                lockedRival.HasVisibleBody && MayRetainAim(ray, lockedRival.transform.position, range, 0f))
-                return;
+            // An empty ray must not suppress a swipe across an opponent for
+            // the next 100 ms. Compare against the last sampled pose so small
+            // turns accumulate. A quiet camera keeps the existing deadlines.
+            if (now < nextAimCheck)
+            {
+                if (!lastLock && (ray.origin - lastDrawnOrigin).sqrMagnitude < .08f * .08f &&
+                    (ray.direction - lastDrawnDirection).sqrMagnitude < .005f * .005f) return;
+                if (lockedRival != null && lockedRival.IsAlive && lockedRival.HasVisibleBody &&
+                    MayRetainAim(ray, lockedRival.transform.position, range, 0f)) return;
+            }
+            lastDrawnOrigin = ray.origin;
+            lastDrawnDirection = ray.direction;
 
             // A direct crossing is a HUD cue only. No cone search, alert,
             // target priority or ammo expenditure at rest. Empty sky and

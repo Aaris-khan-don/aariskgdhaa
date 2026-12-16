@@ -18,6 +18,27 @@ def report(*items):
 
 
 class RuntimeDiagnosticEvidence(unittest.TestCase):
+    def test_interval_rate_and_display_target_have_distinct_scopes(self):
+        sample = {"reason": "sample", "targetFps": 60, "effectiveTargetFps": 45,
+                  "cpuOnlyTimingSamples": 2, "latestCpuOnlyFrameMs": 13.5,
+                  "peakFixedStepsPerRender": 3, "interval": {"frames": 510, "seconds": 15}}
+        data = report(sample, dict(sample, effectiveTargetFps=30, targetFps=30,
+                                   cpuOnlyTimingSamples=0, interval={"frames": 450, "seconds": 15}),
+                      dict(sample, effectiveTargetFps=10**400, targetFps="private",
+                           latestCpuOnlyFrameMs=-1, interval={"frames": 4, "seconds": 0}),
+                      "[" * 2000 + "]" * 2000)
+        first, second, legacy = [i["pacing"] for i in data["intervals"]["recent"]]
+        self.assertEqual(first, dict(requestedFpsAtEnd=60, effectiveFpsAtEnd=45,
+                                    targetMsAtEnd=22.222, intervalFps=34,
+                                    peakFixedStepsPerRender=3, lastCpuOnlyMs=13.5))
+        self.assertEqual(second["intervalFps"], 30)
+        self.assertEqual(second["targetMsAtEnd"], 33.333)
+        self.assertIsNone(second["lastCpuOnlyMs"])
+        for key in ("intervalFps", "effectiveFpsAtEnd", "requestedFpsAtEnd", "targetMsAtEnd", "lastCpuOnlyMs"):
+            self.assertIsNone(legacy[key])
+        self.assertNotIn("private", json.dumps(data["intervals"]))
+        self.assertEqual(data["invalid_records"], 1)
+
     def test_slow_frame_markers_are_scoped_to_the_interval(self):
         window = dict(frames=400, slowActivityOnly=1, slowStreamingOnly=3, slowBoth=1,
                       slowUnmarked=2, slowestFrameInInterval=4, slowestActivityMask=2 | 1024,

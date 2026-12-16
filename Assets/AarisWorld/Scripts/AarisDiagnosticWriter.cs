@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using System.IO;
+using System.Text;
 using System.Threading;
 
 namespace Aaris.MapReview
@@ -11,6 +13,47 @@ namespace Aaris.MapReview
     {
         internal const int Capacity = 16;
         internal const int MaximumReportCharacters = 32 * 1024;
+
+        // One sink belongs to one ordered pump. A report arrives every
+        // 15 seconds plus lifecycle events. Keep no file handle between
+        // reports, but reuse the UTF-8 scratch across writes and rotations.
+        internal sealed class ReportFile
+        {
+            private const int RotateAfterBytes = 256 * 1024;
+            private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+            private byte[] scratch;
+
+            internal string Append(string path, string report)
+            {
+                try
+                {
+                    if (report.Length > MaximumReportCharacters)
+                        throw new ArgumentOutOfRangeException(nameof(report));
+                    int size = Utf8.GetByteCount(report) + 1;
+                    if (scratch == null || scratch.Length < size)
+                    {
+                        int capacity = 8192;
+                        while (capacity < size) capacity *= 2;
+                        scratch = new byte[Math.Min(capacity, 3 * MaximumReportCharacters + 1)];
+                    }
+                    int length = Utf8.GetBytes(report, 0, report.Length, scratch, 0);
+                    scratch[length] = (byte)'\n';
+                    // The rotation at session start already created the file.
+                    // Use the same handle for sizing, trimming and appending.
+                    using (var file = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read, 1))
+                    {
+                        if (file.Length > RotateAfterBytes) file.SetLength(0);
+                        else file.Seek(0, SeekOrigin.End);
+                        file.Write(scratch, 0, length + 1);
+                    }
+                    return null;
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                {
+                    return e.Message;
+                }
+            }
+        }
 
         // Implementations must contain only frozen value data and strings.
         // A discarded sample never needs to be encoded.

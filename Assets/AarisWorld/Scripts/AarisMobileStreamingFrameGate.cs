@@ -197,6 +197,10 @@ namespace Aaris.MapReview
             recentCpuMs = recentGpuMs = 0f;
             lastCpuTimingFrame = lastGpuTimingFrame = -TimingLifetimeFrames;
             lastFrameStartTimestamp = 0;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Android may switch display modes in the background.
+            nextFrameBudgetRefresh = -1;
+#endif
             ResetMeasuredBudgetProgress();
         }
 
@@ -611,6 +615,7 @@ namespace Aaris.MapReview
         private const float FallbackFrameBudgetSeconds = 1f / 30f;
         private const int FrameBudgetRefreshFrames = 120;
         private static float effectiveFrameBudgetSeconds = FallbackFrameBudgetSeconds;
+        internal static float FastCadenceBudgetMs { get; private set; }
         private static int nextFrameBudgetRefresh = -1;
         private static int cachedTargetFrameRate = int.MinValue;
         private const int ModeratePressureDeferralFrames = 1;
@@ -953,6 +958,16 @@ namespace Aaris.MapReview
             nextFrameBudgetRefresh = frame + FrameBudgetRefreshFrames;
             if (requestedFps <= 0) requestedFps = 30;
             double refreshHz = Screen.currentResolution.refreshRateRatio.value;
+            effectiveFrameBudgetSeconds = FrameBudgetAt(refreshHz, requestedFps);
+            // Price the proposed 60 FPS request against this same display
+            // sample. At 90 Hz we have 22.2 ms, at 60 Hz only 16.7 ms.
+            FastCadenceBudgetMs = 1000f * (requestedFps == 60
+                ? effectiveFrameBudgetSeconds : FrameBudgetAt(refreshHz, 60));
+            return effectiveFrameBudgetSeconds;
+        }
+
+        private static float FrameBudgetAt(double refreshHz, int requestedFps)
+        {
             double effectiveFps = requestedFps;
             if (refreshHz >= 1d &&
                 !double.IsNaN(refreshHz) && !double.IsInfinity(refreshHz))
@@ -969,9 +984,7 @@ namespace Aaris.MapReview
                     divisor = nearestDivisor;
                 effectiveFps = refreshHz / divisor;
             }
-            effectiveFrameBudgetSeconds = 1f /
-                (float)System.Math.Max(1d, effectiveFps);
-            return effectiveFrameBudgetSeconds;
+            return 1f / (float)System.Math.Max(1d, effectiveFps);
         }
 
         // Share the display-paced Android budget with vehicle spawn admission.

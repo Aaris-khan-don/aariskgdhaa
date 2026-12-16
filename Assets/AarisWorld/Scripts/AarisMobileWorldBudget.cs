@@ -22,22 +22,29 @@ namespace Aaris.MapReview
         // attempt after a longer quiet window, without reloading the map.
         internal struct FramePacing
         {
-            private float elapsed, fastSeconds;
+            private float elapsed, fastSeconds, lastFastBudgetMs;
             private int frames, missed, consecutive, attempts;
             internal bool Fast { get; private set; }
             internal bool Finished => !Fast && (attempts >= 2 || attempts == 1 && fastSeconds < 15f);
 
             internal void Observe(float dt, float budget, bool ready, bool hot,
-                bool roomToRaise = true, bool quiet = true)
+                bool roomToRaise = true, bool quiet = true, float fastBudgetMs = 1000f / 60f)
             {
                 if (Finished) return;
-                if (hot || !ready || !(dt > 0f && dt < 1f))
+                // A change of display divisor can leave the current 30 FPS
+                // limit unchanged. Count a fresh window at the proposed rate.
+                if (System.Math.Abs(fastBudgetMs - lastFastBudgetMs) > .25f)
+                    ResetWindow();
+                lastFastBudgetMs = fastBudgetMs;
+                if (hot || !ready || !(fastBudgetMs > 0f && fastBudgetMs <= 25f))
                 {
                     Fast = false;
                     ResetWindow();
                     return;
                 }
-                if (!Fast && !roomToRaise)
+                // A suspended app supplies no evidence about presentation.
+                // Keep the trial count and discard the partial sample window.
+                if (!(dt > 0f && dt < 1f) || (!Fast && !roomToRaise))
                 {
                     ResetWindow();
                     return;
@@ -73,7 +80,7 @@ namespace Aaris.MapReview
                 ResetWindow();
             }
 
-            private void ResetWindow()
+            internal void ResetWindow()
             {
                 elapsed = 0f;
                 frames = missed = consecutive = 0;
