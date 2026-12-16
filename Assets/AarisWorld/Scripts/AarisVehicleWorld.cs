@@ -176,9 +176,9 @@ namespace Aaris.MapReview
         public GameObject builtBody, builtWheels;
         public Bounds builtBounds;
         public float nextProbe;
-#if UNITY_ANDROID && !UNITY_EDITOR
-        public float residentModelDueAt = -1f;
-#endif
+        // Time.unscaledTime deadlines only apply to the current session.
+        // Keep the serialized layout identical in the Editor and the Android player.
+        [NonSerialized] internal float residentModelDueAt = -1f;
         public bool previouslySpawned;
         // Stored across a streamed-out vehicle instance, just like position
         // and orientation. A collision must not magically repair after 160m.
