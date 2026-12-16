@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Install the exact release candidate twice on a fresh, ARM-capable Android 13
-# emulator. This verifies PackageManager acceptance, not game runtime or phones.
+# Install the exact release candidate on clean ARM-capable Android 13 and 15
+# emulators. This verifies PackageManager acceptance, not game runtime or phones.
 # Usage: android_apk_install_smoke.sh APK APPLICATION_ID CERTIFICATE_SHA256
 set -Eeuo pipefail
 umask 077
@@ -22,7 +22,7 @@ fi
    "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 ]] || fail HOST_UNSUPPORTED 3
 [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] || fail KVM_UNAVAILABLE 4
 
-work="$(mktemp -d "${RUNNER_TEMP:?}/aaris-apk-install.XXXXXXXX")"
+work="$(mktemp -d /tmp/aaris-apk-install.XXXXXXXX)"
 host_sdk="${ANDROID_HOME:?Android SDK required on the runner}"
 manager="$host_sdk/cmdline-tools/latest/bin"
 [[ -x "$manager/sdkmanager" && -x "$manager/avdmanager" ]] || fail SDK_MANAGER_MISSING 5
@@ -59,23 +59,41 @@ if not identity or identity[1] != sys.argv[2]:
 (work / "version-code.txt").write_text(identity[2])
 PY
 
-# Some current API 33 images omit ARM translation. Pin the Google image proven
-# by run 48451858778; its source.properties says revision 9 although the archive
-# is named r10. The byte pin is independently published by Android's own build:
-# https://android.googlesource.com/platform/tools/base/+/7bf1856df50fac20b1ddb25868c2e712ee54f3a8/bazel/toplevel.WORKSPACE
-image_url=https://dl.google.com/android/repository/sys-img/google_apis/x86_64-33_r10.zip
-image_sha256=71cd5ab0990ae34a98f48d1b282414219ba22160e253f7bf8d91d84a08d4da57
+# Keep SDK discovery, the emulator PID and teardown local to one run. Reuse
+# the same read-only candidate and version identity on both Android versions.
+root="$work"
+run_device() (
+api="$1"
+work="$root/api$api"
+mkdir "$work"
+cp "$root/version-code.txt" "$work/"
+if [[ "$api" == 35 ]]; then
+  # Google APIs x86_64, Android 15 revision 9, with ARM64 native translation.
+  image_url=https://dl.google.com/android/repository/sys-img/google_apis/x86_64-35_r09.zip
+  image_sha256=c67b9ba0ff5bc0eb6d046871bfa228af14d4d47b02f0cdae94f048e511b7566e
+  fingerprint=google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.043/12960925:userdebug/dev-keys
+elif [[ "$api" == 33 ]]; then
+  # Some current API 33 images omit ARM translation. Pin the Google image proven
+  # by run 48451858778; its source.properties says revision 9 although the archive
+  # is named r10. The byte pin is independently published by Android's own build:
+  # https://android.googlesource.com/platform/tools/base/+/7bf1856df50fac20b1ddb25868c2e712ee54f3a8/bazel/toplevel.WORKSPACE
+  image_url=https://dl.google.com/android/repository/sys-img/google_apis/x86_64-33_r10.zip
+  image_sha256=71cd5ab0990ae34a98f48d1b282414219ba22160e253f7bf8d91d84a08d4da57
+  fingerprint=google/sdk_gphone_x86_64/emu64xa:13/TE1A.220922.025/9795748:userdebug/dev-keys
+else
+  fail DEVICE_API_MISMATCH 13
+fi
 if ! curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' \
     --retry 2 --connect-timeout 30 --max-time 420 "$image_url" -o "$work/image.zip"; then
   fail IMAGE_DOWNLOAD_FAILED 8
 fi
 printf '%s  %s\n' "$image_sha256" "$work/image.zip" | sha256sum --check --status || fail IMAGE_HASH_MISMATCH 9
 sdk="$work/sdk"
-mkdir -p "$sdk/system-images/android-33/google_apis" "$work/avd"
-unzip -q "$work/image.zip" -d "$sdk/system-images/android-33/google_apis"
-image="$sdk/system-images/android-33/google_apis/x86_64"
+mkdir -p "$sdk/system-images/android-$api/google_apis" "$work/avd"
+unzip -q "$work/image.zip" -d "$sdk/system-images/android-$api/google_apis"
+image="$sdk/system-images/android-$api/google_apis/x86_64"
 [[ -f "$image/system.img" && -f "$image/source.properties" ]] || fail IMAGE_LAYOUT_INVALID 10
-grep -qxF 'AndroidVersion.ApiLevel=33' "$image/source.properties" || fail IMAGE_API_INVALID 10
+grep -qxF "AndroidVersion.ApiLevel=$api" "$image/source.properties" || fail IMAGE_API_INVALID 10
 grep -qxF 'SystemImage.Abi=x86_64' "$image/source.properties" || fail IMAGE_ABI_INVALID 10
 grep -qxF 'SystemImage.TagId=google_apis' "$image/source.properties" || fail IMAGE_TAG_INVALID 10
 rm -- "$work/image.zip"
@@ -87,16 +105,19 @@ mkdir -p "$sdk/cmdline-tools/latest"
 cp -a "$host_sdk/cmdline-tools/latest/." "$sdk/cmdline-tools/latest/"
 manager="$sdk/cmdline-tools/latest/bin"
 export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk" ANDROID_AVD_HOME="$work/avd"
-printf 'no\n' | "$manager/avdmanager" create avd --name aaris-release-api33 \
-  --package 'system-images;android-33;google_apis;x86_64' >"$work/avd-create.log" 2>&1
+printf 'no\n' | "$manager/avdmanager" create avd --name "aaris-release-api$api" \
+  --package "system-images;android-$api;google_apis;x86_64" >"$work/avd-create.log" 2>&1
 
 # Never select a handset, existing AVD or arbitrary adb default device.
-device=emulator-5580
-python3 - <<'PY'
-import socket
+port=5580
+if [[ "$api" == 35 ]]; then port=5582; fi
+device="emulator-$port"
+python3 - "$port" <<'PY'
+import socket, sys
+console = int(sys.argv[1])
 sockets = []
 try:
-    for port in (5580, 5581):
+    for port in (console, console + 1):
         sock = socket.socket()
         sock.bind(("127.0.0.1", port))
         sockets.append(sock)
@@ -105,7 +126,7 @@ finally:
         sock.close()
 PY
 adb="$host_sdk/platform-tools/adb"
-"$host_sdk/emulator/emulator" -avd aaris-release-api33 -port 5580 \
+"$host_sdk/emulator/emulator" -avd "aaris-release-api$api" -port "$port" \
   -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
   -accel on -memory 3072 -cores 2 -partition-size 8192 >"$work/emulator.log" 2>&1 &
 emulator_pid=$!
@@ -130,15 +151,15 @@ while ((SECONDS < boot_deadline)); do
   sleep 3
 done
 [[ "$booted" == true ]] || fail BOOT_TIMEOUT 12
-[[ "$("$adb" -s "$device" shell getprop ro.build.version.sdk | tr -d '\r')" == 33 ]] || fail DEVICE_API_MISMATCH 13
+[[ "$("$adb" -s "$device" shell getprop ro.build.version.sdk | tr -d '\r')" == "$api" ]] || fail DEVICE_API_MISMATCH 13
 abis="$("$adb" -s "$device" shell getprop ro.product.cpu.abilist | tr -d '\r')"
 [[ ",$abis," == *,arm64-v8a,* ]] || fail ARM64_TRANSLATION_MISSING 13
 [[ "$("$adb" -s "$device" shell getprop ro.dalvik.vm.native.bridge | tr -d '\r')" == libndk_translation.so ]] || fail NATIVE_BRIDGE_MISMATCH 13
 [[ "$("$adb" -s "$device" shell getprop ro.build.fingerprint | tr -d '\r')" == \
-   google/sdk_gphone_x86_64/emu64xa:13/TE1A.220922.025/9795748:userdebug/dev-keys ]] || fail IMAGE_FINGERPRINT_MISMATCH 13
+   "$fingerprint" ]] || fail IMAGE_FINGERPRINT_MISMATCH 13
 "$adb" -s "$device" shell pm list packages >"$work/initial-packages.txt"
 if grep -qxF "package:$package" "$work/initial-packages.txt"; then fail PACKAGE_NOT_FRESH 14; fi
-printf 'AARIS_APK_INSTALL_SMOKE_DEVICE api=33 abis=%s\n' "$abis"
+printf 'AARIS_APK_INSTALL_SMOKE_DEVICE api=%s abis=%s\n' "$api" "$abis"
 
 # These are public immutable release bytes, not credentials or a request to
 # inspect the owner's phone. Install them only on this new test emulator.
@@ -150,7 +171,7 @@ fetch_legacy() {
   fi
   printf '%s  %s\n' "$expected_sha" "$output" | sha256sum --check --status || fail LEGACY_HASH_MISMATCH 18
 }
-if [[ "$coexist" == true ]]; then
+if [[ "$coexist" == true && "$api" == 33 ]]; then
   fetch_legacy "$work/original.apk" 1fe0213f0e3b40522680dd87f97d8b4396e9ca96d5d69f04185a6683ab5cc1b6 \
     https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-48298823644-1/AarisGame.apk
   fetch_legacy "$work/installfix.apk" 3b2be7faef8dd8efc54eda8ed12be63f7ab39ebb1437761586ecb58fa714655e \
@@ -158,8 +179,9 @@ if [[ "$coexist" == true ]]; then
 fi
 
 verify_installed() {
+  local checked_package="${3:-$package}"
   local phase="$1" expected_hash="${2:-$apk_sha256}" installed
-  "$adb" -s "$device" shell pm path "$package" | tr -d '\r' >"$work/$phase-path.txt"
+  "$adb" -s "$device" shell pm path "$checked_package" | tr -d '\r' >"$work/$phase-path.txt"
   installed="$(python3 - "$work/$phase-path.txt" <<'PY'
 import pathlib, re, sys
 paths = pathlib.Path(sys.argv[1]).read_text().splitlines()
@@ -171,20 +193,35 @@ PY
   timeout 180 "$adb" -s "$device" pull "$installed" "$work/installed.apk" >"$work/$phase-pull.log" 2>&1
   [[ "$(sha256sum "$work/installed.apk" | cut -d' ' -f1)" == "$expected_hash" ]] || fail INSTALLED_BYTES_MISMATCH 16
   rm -- "$work/installed.apk"
-  "$adb" -s "$device" shell dumpsys package "$package" >"$work/$phase-package.txt"
+  "$adb" -s "$device" shell dumpsys package "$checked_package" >"$work/$phase-package.txt"
   grep -q 'primaryCpuAbi=arm64-v8a' "$work/$phase-package.txt" || fail INSTALLED_ABI_MISMATCH 16
   "$adb" -s "$device" shell cmd package resolve-activity --brief \
-    -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$package" |
+    -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$checked_package" |
     tr -d '\r' >"$work/$phase-launcher.txt"
-  grep -qxF "$package/com.unity3d.player.UnityPlayerActivity" "$work/$phase-launcher.txt" || fail LAUNCHER_MISSING 16
+  grep -qxF "$checked_package/com.unity3d.player.UnityPlayerActivity" "$work/$phase-launcher.txt" || fail LAUNCHER_MISSING 16
 }
+
+# An isolated signing key on a replacement host owns a separate package.
+# Test with the most recent public Aaris Test already installed on Android 15.
+last_cert=1e61e3a9b68e3dd458c17e488ecea104986daf9cca5692140c9b4276f0c42c9b
+last_package="com.aaris.game.test.k$last_cert"
+last_hash=53d7396adbafc582e622bebd390d9a30611c4492f20dae059b9a0e5c8697b82e
+last_url=https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-49243241751-1/AarisGame.apk
+side_by_side=false
+if [[ "$api" == 35 && "$coexist" == true && "$package" != "$last_package" ]]; then
+  fetch_legacy "$work/last.apk" "$last_hash" "$last_url"
+  timeout 300 "$adb" -s "$device" install --no-streaming "$work/last.apk" \
+    >"$work/last-install.log" 2>&1 || fail PREVIOUS_INSTALL_FAILED 20
+  verify_installed last "$last_hash" "$last_package"
+  side_by_side=true
+fi
 
 for phase in fresh reinstall; do
   args=()
   if [[ "$phase" == reinstall ]]; then
     # Keep both established applications installed while accepting an update to
     # the new independent package. Never uninstall or downgrade any package.
-    if [[ "$coexist" == true ]]; then
+    if [[ "$coexist" == true && "$api" == 33 ]]; then
       for legacy in original installfix; do
         if ! timeout 300 "$adb" -s "$device" install --no-streaming "$work/$legacy.apk" >"$work/$legacy-install.log" 2>&1; then
           fail LEGACY_INSTALL_FAILED 19
@@ -208,7 +245,11 @@ PY
   verify_installed "$phase"
   printf 'AARIS_APK_INSTALL_SMOKE_%s_PASSED\n' "${phase^^}"
 done
-if [[ "$coexist" == true ]]; then
+if [[ "$side_by_side" == true ]]; then
+  verify_installed retained "$last_hash" "$last_package"
+  echo AARIS_APK_ANDROID_15_PREVIOUS_APP_RETAINED
+fi
+if [[ "$coexist" == true && "$api" == 33 ]]; then
   for legacy_package in com.aaris.game com.aaris.game.installfix; do
     "$adb" -s "$device" shell pm path "$legacy_package" | tr -d '\r' | grep -qE '^package:/data/app/.+/base\.apk$' || fail LEGACY_PACKAGE_MISSING 19
   done
@@ -220,11 +261,17 @@ fi
 previous_hash=
 previous_code=20261116
 if [[ "$coexist" == true &&
-      "$certificate" == 1e61e3a9b68e3dd458c17e488ecea104986daf9cca5692140c9b4276f0c42c9b ]]; then
+      "$certificate" == "$last_cert" ]]; then
+  if [[ "$api" == 35 ]]; then
+    previous_code=20261214
+    previous_hash="$last_hash"
+    previous_url="$last_url"
+  else
+    previous_hash=230f3c2bd745fd9abc1eb7fbdf44354114b80d03ea0c86b3363eda733c702c93
+    previous_url=https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-49229971675-1/AarisGame.apk
+  fi
   [[ "$(cat "$work/version-code.txt")" -gt "$previous_code" ]] || fail VERSION_NOT_NEWER 20
-  previous_hash=230f3c2bd745fd9abc1eb7fbdf44354114b80d03ea0c86b3363eda733c702c93
-  fetch_legacy "$work/previous.apk" "$previous_hash" \
-    https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-49229971675-1/AarisGame.apk
+  fetch_legacy "$work/previous.apk" "$previous_hash" "$previous_url"
   timeout 60 "$adb" -s "$device" uninstall "$package" >"$work/remove-fixture.log" 2>&1 || fail EMULATOR_RESET_FAILED 20
   timeout 300 "$adb" -s "$device" install --no-streaming "$work/previous.apk" \
     >"$work/previous-install.log" 2>&1 || fail PREVIOUS_INSTALL_FAILED 20
@@ -237,21 +284,52 @@ if [[ "$coexist" == true &&
 fi
 echo AARIS_APK_INSTALL_SMOKE_INSTALLED_BYTES_VERIFIED
 [[ "$(sha256sum -- "$apk" | cut -d' ' -f1)" == "$apk_sha256" ]] || fail CANDIDATE_CHANGED 17
-python3 - "$work" "$package" "$certificate" "$apk_sha256" "$apk_bytes" "$coexist" "$previous_hash" "$previous_code" <<'PY'
+python3 - "$work" "$package" "$certificate" "$apk_sha256" "$apk_bytes" "$coexist" "$previous_hash" "$previous_code" "$api" "$side_by_side" "$last_hash" <<'PY'
 import json, pathlib, sys
 work = pathlib.Path(sys.argv[1])
-report = {"schema": 1, "status": "passed", "api": 33, "primary_abi": "arm64-v8a",
+report = {"schema": 1, "status": "passed", "api": int(sys.argv[9]), "primary_abi": "arm64-v8a",
           "package": sys.argv[2], "certificate_sha256": sys.argv[3],
           "apk_sha256": sys.argv[4], "apk_bytes": int(sys.argv[5]),
           "version_code": int((work / "version-code.txt").read_text()),
           "fresh_install": True, "same_apk_reinstall": True,
-          "legacy_coexistence": ["com.aaris.game", "com.aaris.game.installfix"] if sys.argv[6] == "true" else [],
+          "legacy_coexistence": ["com.aaris.game", "com.aaris.game.installfix"] if sys.argv[6] == "true" and sys.argv[9] == "33" else [],
           "installed_bytes_match": True, "unity_launcher_resolved": True,
           "game_runtime_tested": False, "physical_device_tested": False}
+if sys.argv[10] == "true":
+    report.update(previous_release_coexistence=True, previous_release_sha256=sys.argv[11])
 if sys.argv[7]:
     report.update(upgrade_from_version_code=int(sys.argv[8]), upgrade_from_sha256=sys.argv[7],
                   previous_release_upgrade=True)
 (work / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+PY
+printf 'AARIS_APK_INSTALL_SMOKE_API_%s_PASSED\n' "$api"
+)
+
+run_device 33
+# Reclaim only this job's generated emulator data before extracting the
+# second image. Keep logs and reports for failure diagnosis.
+python3 - "$root/api33" <<'PY'
+import pathlib, shutil, sys
+for folder in ('avd', 'sdk'):
+    shutil.rmtree(pathlib.Path(sys.argv[1]) / folder)
+PY
+run_device 35
+python3 - "$root" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+reports = []
+for api in (33, 35):
+    result = json.loads((root / f"api{api}" / "report.json").read_text())
+    if result["api"] != api or result["status"] != "passed" or not all(
+        result[k] is True for k in ("fresh_install", "same_apk_reinstall",
+                                    "installed_bytes_match", "unity_launcher_resolved")):
+        raise SystemExit("AARIS_APK_INSTALL_SMOKE_INCOMPLETE")
+    reports.append(result)
+report, android15 = reports
+for key in ("apk_sha256", "apk_bytes", "package", "version_code", "certificate_sha256", "primary_abi"):
+    if report[key] != android15[key]:
+        raise SystemExit("AARIS_APK_INSTALL_SMOKE_DEVICE_ARTIFACT_MISMATCH")
+report["android_15"] = android15
 print("AARIS_APK_INSTALL_SMOKE_REPORT " + json.dumps(report, sort_keys=True))
 PY
 echo AARIS_APK_INSTALL_SMOKE_PASSED

@@ -431,6 +431,17 @@ timeout 180 "$ANDROID/SDK/build-tools/36.0.0/apksigner" verify --verbose --print
     echo APK_JAR_SIGNATURE_OR_SIGNER_INVALID; exit 35;
   }
 echo APK_V1_V2_V3_SIGNATURES_VERIFIED
+# Verify the signed SDK range chosen by an Android 15 installer explicitly.
+# A valid JAR signature alone cannot establish this.
+api35_check="$BASE/private-api35-signature.log"
+timeout 180 "$ANDROID/SDK/build-tools/36.0.0/apksigner" verify --verbose --print-certs \
+  --min-sdk-version 35 --max-sdk-version 35 "$BASE/Build/AarisGame.apk" >"$api35_check" 2>&1 &&
+  grep -Eq '^Verified using v3(\.1)? scheme .*: true$' "$api35_check" &&
+  grep -qxF 'Number of signers: 1' "$api35_check" &&
+  grep -qxF "Signer #1 certificate SHA-256 digest: $expected_cert" "$api35_check" || {
+    echo APK_ANDROID_15_SIGNATURE_OR_SIGNER_INVALID; exit 35;
+  }
+echo APK_ANDROID_15_SIGNATURE_VERIFIED
 grep -qxF apk_signer_count=1 "$CHECK" || {
   echo APK_SIGNER_COUNT_INVALID; exit 36;
 }
