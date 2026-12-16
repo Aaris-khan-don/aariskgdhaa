@@ -398,6 +398,52 @@ static class DiagnosticWriterRegressions
             message.Contains("encode fault"), "serialization failure was hidden");
     }
 
+    static void FileSink()
+    {
+        var sink = new AarisDiagnosticWriter.ReportFile();
+        string path = Path.Combine(testRoot, "current-test.jsonl");
+        Check(sink.Append(path, "missing") != null, "failed rotation was silently repaired");
+        File.WriteAllText(path, "");
+        string sample = "{\"match\":\"हिन्दी 🏁\",\"fps\":30}";
+        Check(sink.Append(path, sample) == null && sink.Append(path, "{}") == null, "UTF8 append");
+        string expected = sample + "\n{}\n";
+        Check(File.ReadAllText(path) == expected &&
+            File.ReadAllBytes(path).Length == System.Text.Encoding.UTF8.GetByteCount(expected),
+            "non-ASCII, BOM or line boundaries");
+        string largest = new string('界', AarisDiagnosticWriter.MaximumReportCharacters);
+        Check(sink.Append(path, largest) == null && File.ReadAllText(path) == expected + largest + "\n",
+            "maximum UTF8 payload");
+        File.WriteAllText(path, new string('a', 256 * 1024));
+        Check(sink.Append(path, "{}") == null && new FileInfo(path).Length == 256 * 1024 + 3,
+            "exact limit must retain existing reports");
+        Check(sink.Append(path, sample) == null && File.ReadAllText(path) == sample + "\n",
+            "size rollover kept a stale suffix");
+
+        // Compare equivalent complete file appends on this runtime. Both
+        // sides close the file and leave the same newline after every call.
+        string payload = Report(42, 5000);
+        File.WriteAllText(path, "");
+        for (int i = 0; i < 2; i++)
+        {
+            using (var stream = new StreamWriter(path, true)) { stream.Write(payload); stream.Write('\n'); }
+            Check(sink.Append(path, payload) == null, "warm append");
+        }
+        const int repeats = 20;
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < repeats; i++)
+        {
+            using (var stream = new StreamWriter(path, true)) { stream.Write(payload); stream.Write('\n'); }
+        }
+        long oldBytes = GC.GetAllocatedBytesForCurrentThread() - start;
+        start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < repeats; i++)
+            Check(sink.Append(path, payload) == null, "reused scratch");
+        long newBytes = GC.GetAllocatedBytesForCurrentThread() - start;
+        Check(File.ReadAllLines(path).Length == repeats * 2 + 4, "missing records across reuse");
+        Check(newBytes < oldBytes, "no reduction in warmed append allocations");
+        Console.WriteLine("SINK_BYTES_PER_APPEND stream=" + oldBytes / repeats + " reused=" + newBytes / repeats);
+    }
+
     public static int Main(string[] args)
     {
         Check(args.Length == 1 && args[0].StartsWith("/tmp/"), "test artifacts must be under /tmp");
@@ -408,6 +454,7 @@ static class DiagnosticWriterRegressions
         RestartRotationAndCancellation();
         RapidRestartDoesNotRetainSessions();
         ErrorAndRecovery();
+        FileSink();
         DeferredReports();
         ConcurrentProducersAndWakeup();
         Console.WriteLine("DIAGNOSTIC_WRITER_REGRESSION_PASS assertions=" + assertions);

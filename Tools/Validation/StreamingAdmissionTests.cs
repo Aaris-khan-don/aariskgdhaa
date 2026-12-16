@@ -164,6 +164,34 @@ internal static class StreamingAdmissionTests
         internal bool Claim() => TryClaimWorldBudgetWork(true);
     }
 
+    private static void DisplayModeSwitch()
+    {
+        Configure(refreshHz: 90);
+        Frame(500);
+        AarisMobileStreamingFrameGate.ObserveFrameTiming(18d, 0d);
+        float safe = AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds();
+        Check(Math.Abs(safe - 1f / 30f) < .0001f &&
+            AarisMobileStreamingFrameGate.HasCadenceHeadroom(AarisMobileStreamingFrameGate.FastCadenceBudgetMs),
+            "A 90 Hz display should permit a 45 FPS trial at 18 ms");
+        Screen.resolution = new Resolution { refreshRateRatio = new RefreshRate { value = 60 } };
+        for (int i = 1; i < 120; i++)
+        {
+            Frame(500 + i);
+            AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds();
+        }
+        Check(Screen.reads == 1, "Extra display reads while testing eligibility");
+        Frame(620);
+        Check(AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds() == safe && Screen.reads == 2 &&
+            !AarisMobileStreamingFrameGate.HasCadenceHeadroom(AarisMobileStreamingFrameGate.FastCadenceBudgetMs),
+            "A 60 Hz switch should veto the same 18 ms sample while 30 FPS stays unchanged");
+        Screen.resolution = new Resolution { refreshRateRatio = new RefreshRate { value = 90.0001 } };
+        AarisMobileStreamingFrameGate.ResetObservedFrameTiming();
+        Frame(621);
+        AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds();
+        Check(Screen.reads == 3 && Math.Abs(AarisMobileStreamingFrameGate.FastCadenceBudgetMs - 1000f / 45) < .001f,
+            "Resume used the old display instead of refreshing both budgets");
+    }
+
     private static void SustainedTurn()
     {
         Configure();
@@ -2209,6 +2237,7 @@ internal static class StreamingAdmissionTests
         Check(!AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress,
             "Fresh runtime reported an active shared native cleanup");
 #if UNITY_ANDROID && !UNITY_EDITOR
+        DisplayModeSwitch();
         RivalPacingTests.Run();
         StickTiming();
         CompletedFrameMarkers();

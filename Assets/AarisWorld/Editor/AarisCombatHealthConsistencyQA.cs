@@ -401,6 +401,33 @@ namespace Aaris.MapReview.Editor
                 Check(Read<float>(bot, "peekingUntil") > ready &&
                     Mathf.Abs((Read<Vector3>(bot, "coverDestination") - feet).x) > 2f,
                     "Released rival selects a supported route around the actual wall");
+
+                // Replay the same real cover with an injured actor. A later
+                // threat shifts the quiet interval and the medkit completion.
+                var injured = Read<AarisOfflineHealth>(bot, "health");
+                Set(injured, "current", 68f);
+                Set(bot, "medkits", 1);
+                Set(bot, "peekingUntil", 0f);
+                Set(bot, "coverDestination", feet);
+                Set(bot, "lastThreatAt", ready + .25f);
+                float treatment = ready + 3f;
+                float originalPeek = treatment + 2.5f;
+                Set(bot, "peekAfter", originalPeek);
+                Set(bot, "coverUntil", originalPeek);
+                Check((bool)Call(bot, "UpdateSurvivalHealing", treatment, feet, false, false, false),
+                    "An injured rival starts a real medkit in quiet shelter");
+                Call(bot, "RespondToHit", originalPeek, feet);
+                float resumed = Read<float>(bot, "peekAfter");
+                float finish = Read<float>(bot, "healingUntil");
+                Check(finish > originalPeek && resumed > finish && Read<float>(bot, "coverUntil") == resumed &&
+                    Read<int>(bot, "medkits") == 1 && injured.CurrentHealth == 68f,
+                    "A delayed medkit keeps cover and cannot grant health early");
+                Call(bot, "UpdateSurvivalHealing", finish, feet, false, false, false);
+                Call(bot, "RespondToHit", resumed, feet);
+                Check(injured.CurrentHealth == 113f && Read<int>(bot, "medkits") == 0 &&
+                    Read<float>(bot, "peekingUntil") > resumed &&
+                    Mathf.Abs((Read<Vector3>(bot, "coverDestination") - feet).x) > 2f,
+                    "A completed medkit consumes one charge then the rival resumes its supported peek");
             }
             finally
             {

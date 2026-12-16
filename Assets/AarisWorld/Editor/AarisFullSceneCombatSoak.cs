@@ -1528,6 +1528,23 @@ namespace Aaris.MapReview.Editor
                 if (CompactHud && (!(bool)Read(hud, "lastLock") ||
                     !((Image)Read(hud, "lockDot")).isActiveAndEnabled))
                     throw new InvalidOperationException("DRAWN_SIGHT_MISSING_DIRECT_CONTACT_" + guns[i]);
+                if (CompactHud)
+                {
+                    // No forced deadlines here. A fast sweep off the body and
+                    // back within one scan must track the actual sight ray.
+                    var updateSight = hud.GetType().GetMethod("LateUpdate", Private);
+                    Quaternion centered = camera.transform.rotation;
+                    camera.transform.rotation = Quaternion.Euler(0f, 32f, 0f);
+                    updateSight.Invoke(hud, null);
+                    if ((bool)Read(hud, "lastLock") || !aimPoint.isActiveAndEnabled)
+                        throw new InvalidOperationException("DRAWN_SIGHT_STICKY_SWIPE_" + guns[i]);
+                    int magazine = inventory.Current.Magazine;
+                    camera.transform.rotation = centered;
+                    updateSight.Invoke(hud, null);
+                    if (!(bool)Read(hud, "lastLock") || !((Image)Read(hud, "lockDot")).isActiveAndEnabled ||
+                        inventory.Current.Magazine != magazine || inventory.Aiming)
+                        throw new InvalidOperationException("DRAWN_SIGHT_LATE_SWIPE_" + guns[i]);
+                }
                 if ((int)Read(hud, "lastReticleTier") != 0 || optic.gameObject.activeSelf)
                     throw new InvalidOperationException("HIP_FIRE_USED_SCOPE_GEOMETRY_" + guns[i]);
                 foreach (Image stroke in reticle)

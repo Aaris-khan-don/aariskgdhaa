@@ -1308,6 +1308,18 @@ static class MobileDiagnosticsTests
 
     private static void TestGroundCadence()
     {
+        var changing = new AarisMobileWorldBudget.FramePacing();
+        for (int i = 0; i < 400; i++) changing.Observe(1f / 30, 1f / 30, true, false, true, true, 1000f / 30);
+        Require(!changing.Fast, "A slow display cannot support a useful trial");
+        for (int i = 0; i < 350; i++) changing.Observe(1f / 30, 1f / 30, true, false, true, true, 1000f / 45);
+        for (int i = 0; i < 30; i++) changing.Observe(1f / 30, 1f / 30, true, false);
+        Require(!changing.Fast, "Combined stable windows across a display switch");
+        for (int i = 0; i < 350; i++) changing.Observe(1f / 30, 1f / 30, true, false);
+        Require(changing.Fast, "Failed to reevaluate the mode after a switch");
+        changing.Observe(11f, 1f / 60, true, false);
+        Require(changing.Fast, "Background gap consumed the fast trial");
+        changing.Observe(11f, 1f / 60, true, true);
+        Require(!changing.Fast, "Background gap bypassed thermal relief");
         var governor = new AarisMobileWorldBudget.FramePacing();
         for (int i = 0; i < 600; i++) governor.Observe(1f / 30, 1f / 30, false, false);
         Require(!governor.Fast, "Flight was used as evidence for faster ground play");

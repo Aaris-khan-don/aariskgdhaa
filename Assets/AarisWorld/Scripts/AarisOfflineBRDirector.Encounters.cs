@@ -267,8 +267,18 @@ namespace Aaris.MapReview
                 return;
             }
             if (now < peekAfter) return;
+            // A later sound can postpone treatment beyond the original
+            // estimate. Keep the edge plan through the real channel. Its
+            // final tick runs after this decision, even when due this frame.
+            if (!canSee && (healingUntil > 0f || now < reloadUntil))
+            {
+                peekAfter = Mathf.Max(now, Mathf.Max(healingUntil, reloadUntil)) + .08f;
+                coverUntil = peekAfter;
+                nextCoverQuery = Mathf.Max(nextCoverQuery, peekAfter);
+                return;
+            }
             peekAfter = 0f;
-            if (healingUntil > 0f || now < reloadUntil || canSee) return;
+            if (canSee) return;
             // Try alternating edges. The normal controller still owns travel,
             // collision, facing and the final line of sight.
             Vector3 side = Vector3.Cross(Vector3.up, incomingDirection) * (swingSign * 2.95f);

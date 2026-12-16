@@ -133,8 +133,27 @@ internal static class ThermalWorkerTests
         Check(AarisAndroidThermalGovernor.SuspendSpeculativePrefetch, "early recovery");
         Sample(0);
         Check(!AarisAndroidThermalGovernor.SuspendSpeculativePrefetch, "no recovery");
+        AndroidJavaObject.headroom = float.NaN;
+        Sample(0);
+        int invalidAt = AndroidJavaObject.forecasts;
+        Check(AarisAndroidThermalGovernor.ForecastThermalHeadroom == -1f, "invalid forecast published");
+        AndroidJavaObject.headroom = 1.02f;
+        Sample(0); Sample(0);
+        Check(AndroidJavaObject.forecasts == invalidAt, "transient retry spam");
+        Sample(0);
+        Check(AndroidJavaObject.forecasts == invalidAt + 1 &&
+            AarisAndroidThermalGovernor.SuspendSpeculativePrefetch, "transient NaN disabled later warning");
+        AndroidJavaObject.headroom = float.NaN;
+        for (int i = 0; i < 9; i++) Sample(1);
+        int backedOff = AndroidJavaObject.forecasts;
+        for (int i = 0; i < 11; i++) Sample(2);
+        Check(AndroidJavaObject.forecasts == backedOff &&
+            AarisAndroidThermalGovernor.ThermalStatus == 2, "missing forecast backoff disrupted status");
         AndroidJavaObject.unsupported = true;
         Sample(3);
+        Check(AndroidJavaObject.forecasts == backedOff + 1, "missing bounded retry");
+        for (int i = 0; i < 15; i++) Sample(3);
+        Check(AndroidJavaObject.forecasts == backedOff + 1, "missing API must not throw repeatedly");
         Check(AarisAndroidThermalGovernor.SuspendSpeculativePrefetch &&
             AarisAndroidThermalGovernor.ForecastThermalHeadroom == -1f, "status fallback");
         Begin(2);

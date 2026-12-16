@@ -16,13 +16,17 @@ On the Adreno 610 profile, a 60 FPS request starts at a 30 FPS limit. The existi
 
 Previously, dropping back to 30 ended every trial for the entire match. A trial that sustained the faster cadence for at least 15 seconds can now recover once following 30 stable seconds at the lower target. A failed first trial or a second fallback holds the safe target for the rest of the match. Thermal and memory pressure still take precedence. This policy can explain a target that stays at 30 until a restart. A phone trace is needed to distinguish that from individual long frames at the same target.
 
+The current frame target and the faster trial share one display reading. The cache refreshes every 120 frames, on a target change and after resume. Moving from 90 to 60 Hz cuts the proposed frame budget from 22.2 to 16.7 ms even when the active target stays at 30 FPS. A display budget change or pause clears the partial stability window. Temperature and memory limits still apply.
+
+A temporary unavailable Android thermal forecast can recover at the next scheduled forecast, normally about 15 seconds later. After three consecutive unavailable values the worker waits at least a minute between forecast attempts. It continues polling thermal status. An exception from the forecast API disables that call for the governor's lifetime.
+
 ## Sight, cover and nearby loot
 
-The compact HUD shows the fitted magnification on the aim control. With a gun drawn, a direct target can turn the reticle red before the first shot. A 100 ms idle scan tests the spatial positions before attempting an exact line of sight. A retained contact gets a new visibility check after 45 ms. This idle cue never requests target priority or aim assistance. The real shot still checks the camera, the muzzle and streamed cover.
+The compact HUD shows the fitted magnification on the aim control. With a gun drawn, a direct target can turn the reticle red before the first shot. After a miss, the idle check normally waits 100 ms. A turn of about 0.29 degrees or movement of 8 cm since that sample triggers an earlier spatial check. Only a possible contact needs an exact sight test. A retained contact gets a new visibility check after 45 ms. This idle cue never requests target priority or aim assistance. The real shot still checks the camera, the muzzle and streamed cover.
 
 A physical rival checks the first collision along its sight line. A self contact takes the existing pooled multi-hit path and a saturated self-obstructed query rejects the shot. Cover candidates are ordered by squared horizontal distance in one fixed 128-entry buffer per director. Only a potential winner needs a ground probe. Vertical displacement can only add to the cost, and equal final costs preserve the original overlap order. The production C# replay checks 4,096 cases against exhaustive selection. A synthetic set of 128 valid candidates ordered farthest first needs one ground test. Actual savings depend on obstacles and support.
 
-A rival can retry a blocked wall once at a closer position after 120 ms. It must still pass current priority, sight, support and clearance checks. The bot waits for its reload and the healing quiet period before allowing time to finish a medkit. The shared cooldown leaves natural cover available.
+A rival can retry a blocked wall once at a closer position after 120 ms. It must still pass current priority, sight, support and clearance checks. The bot waits for its reload and the healing quiet period before allowing time to finish a medkit. The shared cooldown leaves natural cover available. If treatment or reloading runs past the scheduled peek, a sheltered rival keeps the planned move until the action finishes. The next decision rechecks the route around the wall.
 
 The weapon loot world submits nearby beams in one transparent submesh. A membership change rebuilds the shared strip vertices and the camera-facing width is applied in the vertex shader. Logged component counts do not establish a device-wide draw-call reduction. The original line renderer remains available on unsupported hardware. Roads use the existing dust and wear masks for contrasting roughness. Architecture filters sharp highlights using the local variation of the mapped normal. Both changes use the existing forward pass and texture samples.
 
@@ -57,6 +61,10 @@ All previously successful patrol cases still arrived. Of 174 remaining unresolve
 ## Reading Android intervals
 
 Run `python3 Tools/Validation/analyze_android_runtime_diagnostics.py /tmp/current.jsonl` on a copy of `AarisDiagnostics/current.jsonl`. Compare successive `intervals.recent` entries before and after the first minute. Each ordinary sample covers around 15 seconds, excluding pauses. Check the interval percentiles alongside thermal status, CPU/GPU timing when available, managed memory and collections.
+
+Read `pacing.intervalFps` as the frame count divided by accumulated frame time. The requested and effective FPS and target milliseconds describe the end of the interval. A change of display mode or FPS limit can occur inside one interval. Use `peakFixedStepsPerRender` to spot physics catch-up and `lastCpuOnlyMs` for the last CPU-only sample when present.
+
+The ordered background writer reuses a bounded UTF-8 buffer and still closes the file after each record. In the standalone Unity Mono test, 20 warmed appends of a 5,009-character payload averaged 7,072 managed bytes per append with StreamWriter and 1,712 with the reused buffer. This comparison covers file output only. Measure full frame allocations separately on the device.
 
 The `slowFrames` section partitions intervals of **at least** 50 ms into activity only, streaming work only, both and unmarked. It reports the 1-based sample number and labels from the longest such frame. The existing `over50Ms` and `over100Ms` fields keep their strict thresholds. Older or incomplete records have a null `slowFrames` value. Work labels indicate a budget claim and activity tags can include protected follow-up frames. Correlate them with a device trace before assigning a cause.
 

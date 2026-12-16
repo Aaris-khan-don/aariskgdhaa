@@ -39,9 +39,31 @@ def number(record, key, *, minimum=0.0):
     value = record.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
+    try:
+        value = float(value)
+    except OverflowError:
+        return None
     if not math.isfinite(value) or value < minimum:
         return None
-    return round(float(value), 3)
+    return round(value, 3)
+
+
+def pacing(row, interval):
+    """Show the whole interval beside its end-of-window display settings."""
+    requested = number(row, "targetFps", minimum=1)
+    effective = number(row, "effectiveTargetFps", minimum=1)
+    frames = number(interval, "frames", minimum=1)
+    seconds = number(interval, "seconds", minimum=.001)
+    samples = number(row, "cpuOnlyTimingSamples", minimum=1)
+    rate = frames / seconds if frames and seconds else None
+    return {
+        "requestedFpsAtEnd": requested,
+        "effectiveFpsAtEnd": effective,
+        "targetMsAtEnd": round(1000 / effective, 3) if effective else None,
+        "intervalFps": round(rate, 3) if rate is not None and math.isfinite(rate) else None,
+        "peakFixedStepsPerRender": number(row, "peakFixedStepsPerRender"),
+        "lastCpuOnlyMs": number(row, "latestCpuOnlyFrameMs", minimum=.001) if samples else None,
+    }
 
 
 # Position in the list is the bit in AarisMobileStreamingFrameGate.
@@ -118,7 +140,7 @@ def analyze(lines):
             continue
         try:
             row = json.loads(line)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             invalid += 1
             continue
         if not isinstance(row, dict):
@@ -141,6 +163,7 @@ def analyze(lines):
                 "over50Ms", "over100Ms", "atLeastOneSecond")}
             trend["endUnscaledSeconds"] = number(row, "seconds")
             trend["slowFrames"] = slow_frames(interval)
+            trend["pacing"] = pacing(row, interval)
             for key in ("managedBytes", "unityAllocatedBytes", "androidThermalStatus",
                         "androidForecastThermalHeadroom", "gpuTimingSamples"):
                 trend[key] = number(row, key)

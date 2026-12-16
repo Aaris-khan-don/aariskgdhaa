@@ -34,7 +34,8 @@ namespace Aaris.MapReview
         private const int HeadroomPollPeriod = 3;
         private static AarisAndroidThermalGovernor active;
         private AndroidJavaObject powerManager;
-        private int coolSamples, statusPolls;
+        private int coolSamples, statusPolls, unavailableForecasts;
+        private double nextForecastRetry;
         private bool supportsHeadroom;
         private Task<ThermalReading> pending;
 
@@ -42,6 +43,7 @@ namespace Aaris.MapReview
         {
             internal int status;
             internal float? headroom;
+            internal bool missingForecastApi;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -119,7 +121,8 @@ namespace Aaris.MapReview
             AndroidJavaObject receiver = null;
             try
             {
-                bool forecast = supportsHeadroom && statusPolls++ % HeadroomPollPeriod == 0;
+                bool forecast = supportsHeadroom && statusPolls++ % HeadroomPollPeriod == 0 &&
+                    Time.realtimeSinceStartupAsDouble >= nextForecastRetry;
                 receiver = powerManager.CloneReference();
                 pending = Task.Run(() => ReadThermalStatus(receiver, forecast));
                 return true;
@@ -156,6 +159,7 @@ namespace Aaris.MapReview
                     catch (AndroidJavaException)
                     {
                         // Status remains useful on OEMs missing headroom.
+                        reading.missingForecastApi = true;
                         reading.headroom = -1f;
                     }
                     return reading;
@@ -182,7 +186,12 @@ namespace Aaris.MapReview
                 if (reading.headroom.HasValue)
                 {
                     ForecastThermalHeadroom = reading.headroom.Value;
-                    supportsHeadroom = ForecastThermalHeadroom >= 0f;
+                    // Android may return NaN temporarily, including when
+                    // another consumer recently requested a forecast. Keep
+                    // the status poll active and bound unavailable retries.
+                    if (reading.missingForecastApi) supportsHeadroom = false;
+                    else if (ForecastThermalHeadroom >= 0f) unavailableForecasts = 0;
+                    else if (++unavailableForecasts >= 3) nextForecastRetry = started + 60d;
                 }
                 ObserveStatus(reading.status);
                 return true;

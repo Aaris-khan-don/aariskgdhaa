@@ -168,6 +168,8 @@ namespace Aaris.MapReview
         private const float ReportInterval = 15f;
         // Share one ordered writer across match changes. An Editor Play Mode
         // capture exercises the same snapshot and encoding path as Android.
+        private static readonly AarisDiagnosticWriter.ReportFile reportFile =
+            new AarisDiagnosticWriter.ReportFile();
         private static readonly AarisDiagnosticWriter diagnosticWriter =
             new AarisDiagnosticWriter(InitializeLogFile, AppendReport);
         private long diagnosticSession;
@@ -231,7 +233,6 @@ namespace Aaris.MapReview
         private int priorWorldTarget;
         private AarisMobileWorldBudget.FramePacing framePacing;
         private bool manageGroundCadence;
-        private float fastBudgetMs;
         private float originalRenderScale = 1f;
         private float lastAppliedRenderScale = 1f;
         private int originalMsaaSamples, appliedMsaaSamples;
@@ -730,8 +731,7 @@ namespace Aaris.MapReview
             lastAppliedRenderScale = androidPipeline.renderScale;
             priorWorldTarget = Application.targetFrameRate;
             if (priorWorldTarget > 30) Application.targetFrameRate = 30;
-            fastBudgetMs = 1000f / EffectiveAndroidTargetFps(priorWorldTarget);
-            manageGroundCadence = adreno610Terrain && priorWorldTarget == 60 && fastBudgetMs <= 25f;
+            manageGroundCadence = adreno610Terrain && priorWorldTarget == 60;
             ConfigureLowMemoryVegetation();
             worldBudget = new AarisMobileWorldBudget(androidPipeline, mobileFoliageTiles,
                 adreno610: adreno610Terrain);
@@ -739,7 +739,12 @@ namespace Aaris.MapReview
 
         private void UpdateGroundCadence(float dt)
         {
-            if (!manageGroundCadence || Time.timeScale <= 0f) return;
+            if (!manageGroundCadence) return;
+            if (Time.timeScale <= 0f)
+            {
+                framePacing.ResetWindow();
+                return;
+            }
             int current = framePacing.Fast ? priorWorldTarget : 30;
             if (Application.targetFrameRate != current)
             {
@@ -755,9 +760,11 @@ namespace Aaris.MapReview
                 !worldPressure.PaceRecovery && AarisAndroidThermalGovernor.ThermalStatus >= 0;
             // CPU-only GLES drivers can veto an upgrade without enabling
             // GPU profiling or assuming a 30 FPS present means spare GPU time.
+            float budget = AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds();
+            float fastBudgetMs = AarisMobileStreamingFrameGate.FastCadenceBudgetMs;
             bool room = AarisMobileStreamingFrameGate.HasCadenceHeadroom(fastBudgetMs);
-            framePacing.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds(),
-                ready, hot, room, !AarisMobileStreamingFrameGate.IsInteractionFrame);
+            framePacing.Observe(dt, budget, ready, hot, room,
+                !AarisMobileStreamingFrameGate.IsInteractionFrame, fastBudgetMs);
             int target = framePacing.Fast ? priorWorldTarget : 30;
             if (target != current)
             {
@@ -1753,6 +1760,7 @@ namespace Aaris.MapReview
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
             worldPressure.ResetWindow();
+            framePacing.ResetWindow();
             worldBudgetWorkFrame = -1;
             adaptiveRecoveryPending = false;
             SetCpuOnlyFrameTimingPaused(ref cpuOnlyFrameRecorder, paused);
@@ -2200,23 +2208,8 @@ namespace Aaris.MapReview
             }
         }
 
-        private static string AppendReport(string path, string report)
-        {
-            try
-            {
-                if (new FileInfo(path).Length > 256 * 1024) File.WriteAllText(path, "");
-                using (var stream = new StreamWriter(path, true))
-                {
-                    stream.Write(report);
-                    stream.Write('\n');
-                }
-                return null;
-            }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
-            {
-                return e.Message;
-            }
-        }
+        private static string AppendReport(string path, string report) =>
+            reportFile.Append(path, report);
 
     }
 }
