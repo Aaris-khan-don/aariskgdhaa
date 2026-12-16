@@ -771,6 +771,8 @@ namespace Aaris.MapReview
                 AarisAndroidThermalGovernor.SuspendSpeculativePrefetch);
             if (worldPressure.PaceRecovery) AarisMobileStreamingFrameGate.MarkSeverePressure();
             if (worldPressure.PeriodicStalls) AarisMobileStreamingFrameGate.MarkPeriodicStalls();
+            else if (worldPressure.SpaceBackgroundWork && monitorFromFlight)
+                AarisMobileStreamingFrameGate.MarkPeriodicStalls();
             // Decide once per overload episode. Avoid per-frame Screen calls
             // and target reallocations as timing samples arrive or expire.
             if (!worldPressure.Critical) criticalScale = 0f;

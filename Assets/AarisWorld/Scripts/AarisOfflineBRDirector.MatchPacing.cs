@@ -55,49 +55,68 @@ namespace Aaris.MapReview
         private readonly System.Collections.Generic.Queue<int> sightWaiters =
             new System.Collections.Generic.Queue<int>(RivalCount);
         private int sightFrame, sightAvailable;
+        // A blocked primary can cost another six pairs of rays. Keep separate
+        // reservations so that a crowd behind cover cannot use the entire
+        // frame or delay the first check for a newly visible player.
+        private readonly SightTurn[] alternativeTurns = new SightTurn[RivalCount];
+        private readonly System.Collections.Generic.Queue<int> alternativeWaiters =
+            new System.Collections.Generic.Queue<int>(RivalCount);
+        private int alternativeFrame, alternativesAvailable;
 
         private void ResetSightTurns()
         {
             sightWaiters.Clear();
             Array.Clear(sightTurns, 0, sightTurns.Length);
             sightFrame = sightAvailable = 0;
+            alternativeWaiters.Clear();
+            Array.Clear(alternativeTurns, 0, alternativeTurns.Length);
+            alternativeFrame = alternativesAvailable = 0;
         }
 
-        internal bool TryBeginSightSearch(int slot)
+        internal bool TryBeginSightSearch(int slot) =>
+            TryReserveSearch(slot, sightTurns, sightWaiters, ref sightFrame, ref sightAvailable, false);
+
+        internal bool TryBeginAlternativeSearch(int slot) =>
+            TryReserveSearch(slot, alternativeTurns, alternativeWaiters,
+                ref alternativeFrame, ref alternativesAvailable, true);
+
+        private static bool TryReserveSearch(int slot, SightTurn[] turns,
+            System.Collections.Generic.Queue<int> waiters, ref int frameStamp, ref int seats, bool alternative)
         {
             if (!AarisMobileStreamingFrameGate.IsConstrainedDevice() ||
                 (uint)slot >= RivalCount) return true;
             int frame = Time.frameCount + 1; // zero is the unused seat stamp
-            if (sightFrame != frame)
+            if (frameStamp != frame)
             {
-                sightFrame = frame;
+                frameStamp = frame;
                 float dt = Time.smoothDeltaTime;
-                sightAvailable = dt < .025f ? 4 : dt < .05f ? 6 : 8;
-                while (sightAvailable > 0 && sightWaiters.Count > 0)
+                seats = alternative ? (dt < .025f ? 1 : dt < .05f ? 2 : 3) :
+                    (dt < .025f ? 4 : dt < .05f ? 6 : 8);
+                while (seats > 0 && waiters.Count > 0)
                 {
-                    int next = sightWaiters.Dequeue();
-                    ref SightTurn waiting = ref sightTurns[next];
+                    int next = waiters.Dequeue();
+                    ref SightTurn waiting = ref turns[next];
                     waiting.queued = false;
                     // Dead, virtual or suspended actors stop asking. A stale
                     // slot must not block the next group behind it.
                     if (waiting.requested != frame - 1) continue;
                     waiting.reserved = frame;
-                    sightAvailable--;
+                    seats--;
                 }
             }
-            ref SightTurn turn = ref sightTurns[slot];
+            ref SightTurn turn = ref turns[slot];
             if (turn.served == frame) return false;
             turn.requested = frame;
             if (turn.reserved != frame)
             {
                 if (turn.queued) return false;
-                if (sightAvailable == 0)
+                if (seats == 0)
                 {
-                    sightWaiters.Enqueue(slot);
+                    waiters.Enqueue(slot);
                     turn.queued = true;
                     return false;
                 }
-                sightAvailable--;
+                seats--;
             }
             turn.served = frame;
             return true;
@@ -134,6 +153,9 @@ namespace Aaris.MapReview
         public void ResetTacticalForNewMatch()
         {
             ResetSightTurns();
+            coverSearches.Clear();
+            preferredRival = null;
+            preferUntil = confirmedUntil = nextPriorityProbe = nextRivalWall = nextProactiveCoverAt = 0f;
             Array.Clear(strategicWaypoints, 0, strategicWaypoints.Length);
             Array.Clear(strategicUntil, 0, strategicUntil.Length);
             Array.Clear(strategicKinds, 0, strategicKinds.Length);

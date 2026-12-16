@@ -82,7 +82,95 @@ namespace Aaris.MapReview
             internal Quaternion[] rotations;
             internal Matrix4x4[] matrices;
             internal Vector3 muzzle;
+            internal readonly RivalInstances poses = new RivalInstances();
         }
+
+        // Collect final poses, never Transforms. The director runs after the
+        // live rigs and before the corpse presenter. Late submissions and
+        // layers that differ from the batch use the original individual draw.
+        internal sealed class RivalInstances
+        {
+            internal readonly Matrix4x4[] roots = new Matrix4x4[RivalCount];
+            internal int count, layer, frame = -1;
+
+            internal bool Add(Matrix4x4 pose, int renderLayer, int current)
+            {
+                if (frame != current) { frame = current; count = 0; }
+                if (count == 0) layer = renderLayer;
+                if (layer != renderLayer || count == roots.Length) return false;
+                roots[count++] = pose;
+                return true;
+            }
+        }
+
+        private readonly RivalInstances helmetPoses = new RivalInstances();
+        private readonly Matrix4x4[] partPoses = new Matrix4x4[RivalCount];
+        private int submittedFrame = -1, pendingFrame = -1;
+        private bool canInstanceGear;
+        internal int GearDrawsSaved { get; private set; }
+
+        // Read during the next Update alongside the completed frame counters.
+        // Counts avoided C# submissions. GPU pass counts come from the profiler.
+        internal static int PreviousGearSavings => activeDirector != null &&
+            activeDirector.submittedFrame == Time.frameCount - 1 ? activeDirector.GearDrawsSaved : 0;
+
+        internal bool QueueRivalGear(RivalWeaponLayout weapon, Matrix4x4 pose, int layer)
+        {
+            int frame = Time.frameCount;
+            if (!canInstanceGear || submittedFrame == frame || !isActiveAndEnabled) return false;
+            pendingFrame = frame;
+            return (weapon == null ? helmetPoses : weapon.poses).Add(pose, layer, frame);
+        }
+
+        private void DrawGearPart(Mesh mesh, int part, Material material, ShadowCastingMode shadows,
+            RivalInstances poses, Matrix4x4[] transforms)
+        {
+            if (material == null || mesh == null) return;
+            // Transparent parts require individual sorting. Keep the fallback
+            // for replacement art and for singletons without an instanced variant.
+            if (poses.count < 2 || !material.enableInstancing || material.renderQueue > 2500)
+            {
+                for (int i = 0; i < poses.count; i++)
+                    Graphics.DrawMesh(mesh, transforms[i], material, poses.layer, null, part, null, shadows, true);
+                return;
+            }
+            var render = new RenderParams(material)
+            {
+                layer = poses.layer, shadowCastingMode = shadows, receiveShadows = true,
+                lightProbeUsage = LightProbeUsage.BlendProbes
+            };
+            Graphics.RenderMeshInstanced(render, mesh, part, transforms, poses.count);
+            GearDrawsSaved += poses.count - 1;
+        }
+
+        private void SubmitRivalGear()
+        {
+            int frame = submittedFrame = Time.frameCount;
+            GearDrawsSaved = 0;
+            if (pendingFrame != frame) return;
+            if (helmetPoses.frame == frame)
+                DrawGearPart(rivalHelmetMesh, 0, rivalHelmetMaterial, ShadowCastingMode.On,
+                    helmetPoses, helmetPoses.roots);
+
+            foreach (var pair in rivalWeaponLayouts)
+            {
+                RivalWeaponLayout layout = pair.Value;
+                RivalInstances poses = layout.poses;
+                if (poses.frame != frame) continue;
+                for (int i = 0; i < layout.meshes.Length; i++)
+                {
+                    Mesh mesh = layout.meshes[i];
+                    if (mesh == null) continue;
+                    Material[] materials = layout.materials[i];
+                    for (int j = 0; j < poses.count; j++)
+                        partPoses[j] = poses.roots[j] * layout.matrices[i];
+                    int count = Mathf.Min(mesh.subMeshCount, materials.Length);
+                    for (int j = 0; j < count; j++)
+                        DrawGearPart(mesh, j, materials[j], ShadowCastingMode.Off, poses, partPoses);
+                }
+            }
+        }
+
         private readonly Dictionary<string, RivalWeaponLayout> rivalWeaponLayouts =
             new Dictionary<string, RivalWeaponLayout>(System.StringComparer.Ordinal);
         private GameObject rivalWeaponTemplates;
@@ -195,6 +283,7 @@ namespace Aaris.MapReview
                 // deferred Destroy work spills into the first combat frames.
                 yield return null;
             }
+            canInstanceGear = SystemInfo.supportsInstancing;
             rivalWeaponLayoutsReady = true;
         }
 
@@ -1214,6 +1303,8 @@ namespace Aaris.MapReview
         {
             if (rivalWeaponLayout == null || rivalHeldWeapon == null || !rivalHeldWeapon.gameObject.activeInHierarchy) return;
             Matrix4x4 rootMatrix = rivalHeldWeapon.localToWorldMatrix;
+            if (owner != null && owner.QueueRivalGear(rivalWeaponLayout, rootMatrix, rivalHeldWeapon.gameObject.layer))
+                return;
             for (int part = 0; part < rivalWeaponLayout.meshes.Length; part++)
             {
                 Mesh mesh = rivalWeaponLayout.meshes[part];

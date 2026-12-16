@@ -182,6 +182,34 @@ internal sealed class RivalPacingTests
         Console.WriteLine("RIVAL_SIGHT hz=" + fps + " limit=" + limit + " actors=100");
     }
 
+    void TestBlockedSearches(int fps, int limit)
+    {
+        ResetSightTurns();
+        Time.smoothDeltaTime = 1f / fps;
+        int frames = (RivalCount + limit - 1) / limit;
+        var served = new int[RivalCount];
+        for (int n = 0; n < frames * 3; n++)
+        {
+            Time.frameCount++;
+            int admitted = 0;
+            for (int i = 0; i < RivalCount; i++)
+            {
+                int slot = (n * 17 + i) % RivalCount;
+                if (!TryBeginAlternativeSearch(slot)) continue;
+                served[slot]++;
+                admitted++;
+                Check(!TryBeginAlternativeSearch(slot), "duplicate alternate turn");
+            }
+            Check(admitted == limit && TryBeginSightSearch(0), "alternate search took primary budget");
+        }
+        foreach (int n in served) Check(n >= 3, "blocked actor starved");
+        Time.frameCount += 5;
+        Check(TryBeginAlternativeSearch(99) && alternativeWaiters.Count == 0, "stale requests blocked search");
+        ResetSightTurns();
+        Check(TryBeginAlternativeSearch(99), "new match inherited a request");
+        Console.WriteLine("RIVAL_BLOCKED hz=" + fps + " scans=" + limit + " actors=100");
+    }
+
     internal static void Run()
     {
         foreach (bool constrained in new[] { false, true })
@@ -193,6 +221,9 @@ internal sealed class RivalPacingTests
         r.TestSightTurns(60, 4);
         r.TestSightTurns(30, 6);
         r.TestSightTurns(10, 8);
+        r.TestBlockedSearches(60, 1);
+        r.TestBlockedSearches(30, 2);
+        r.TestBlockedSearches(10, 3);
         turnMs = .6f;
         r.Step(.01f, 30);
         Check(turns == 2, "expensive turn burst");

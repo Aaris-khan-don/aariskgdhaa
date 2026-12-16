@@ -135,6 +135,10 @@ namespace Aaris.MapReview.Editor
             pending.SetResult(true);
             taskField.SetValue(overlay, null);
             finish();
+            string summary = (string)Read("captureReport");
+            Require(summary.Contains("Minute 1 | frames 2858 |") &&
+                summary.Contains("Minute 2 | frames 142 |") && !summary.Contains("Minute 3 |") &&
+                summary.Contains(">=50 ms 0 | >=100 ms 0"), "MINUTE_SPLIT_OR_RESET_WRONG");
         }
         private static void Finish(bool passed, string reason)
         {

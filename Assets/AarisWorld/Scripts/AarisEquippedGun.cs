@@ -1266,7 +1266,7 @@ namespace Aaris.MapReview
             Vector3? hitPosition, float headshotMultiplier = 1.75f)
             => ApplyDamage(collider, amount, attacker, hitPosition, null, headshotMultiplier);
 
-        private static bool ApplyDamage(Collider collider, float amount, GameObject attacker,
+        internal static bool ApplyDamage(Collider collider, float amount, GameObject attacker,
             Vector3? hitPosition, AarisWeaponSpec playerWeapon, float headshotMultiplier)
         {
             if (collider == null || amount <= 0f || float.IsNaN(amount) ||
