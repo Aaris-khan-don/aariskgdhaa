@@ -1,3 +1,9 @@
+## 16 December 2026 | APK build from the corrected vehicle record
+
+Attempt 2 of run 49758582384 stopped during Unity serialization. Only the Android player had the public vehicle deadline. No APK shipped. [PR #274](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/274) moved the session timer out of serialization and added a regression test. All eight PR workflows passed. Local validation passed 1,424 tests, 2,226 subtests, 22 signing tests, the vehicle plan checks, mobile hot paths and the streaming fixture with 100 bots.
+
+Merge `91395b86a7bf499af4ccd67812966abc30771656` is verified on main and the clean selected Codespace. [Build 49768301468](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/49768301468) started from this merge with the previously verified isolated test signer. Check its status before any further build. Unity compilation, packaging, Android 13 and 15 emulator installs and the final download check are pending. No physical phone or frame rate evidence yet.
+
 ## 16 December 2026 | Android 0.3.5 build in progress
 
 The owner explicitly requested this build and Android 15 installation checks. [PR #273](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/273) merged at `f4aba80e5f1aa2ae12af7fa688c418c96847ec33` after six successful workflows. The existing Codespace fast-forwarded cleanly from #272. The second attempt of [run 49758582384](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/49758582384) is running on that commit. Check this attempt before any retry. Do not dispatch a second build while it runs.
