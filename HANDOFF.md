@@ -1,3 +1,11 @@
+## 16 December 2026 | Android pacing, rival combat and HUD
+
+[PR #276](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/276) merged to main at `e4b5b6fb7d887201968bee16210e75e099f0f5c2` (reviewed head `d6aff3af713edfe628f8bf2f193c4e0e6f666f5d`). The existing Codespace was fast-forwarded and verified clean against origin/main.
+
+Kept all 100 slots and the map. Updated frame pacing for the Adreno 610 profile, camera wakeups, collision pose publication, mobile surface lighting and instanced rival colors. Equipped weapons show a hip reticle. Full-health 200 HP rivals take at least 15 player rounds with per-weapon scaling and can reload and peek behind their own cover.
+
+Unity 6000.3.26f1 Android C# compilation, native shader variants, combat, cover, HUD, render and rig checks passed. Two 180-second compact HUD runs spawned all 100 rivals. The headless Editor did not reproduce the handset slowdown. Pending device validation includes frame times, heat, memory, draw calls and visuals over consecutive matches on Snapdragon 680. No APK build or release in this change.
+
 ## 16 December 2026 | Aaris Test 0.3.5 published
 
 [Direct APK](https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-49781639084-1/AarisGame.apk) · [Installation report](https://github.com/sundamunda299-rok/Unity-Game-Aris/releases/download/apk-test-49781639084-1/AarisGame.install-report.json) · [Passing release run](https://github.com/sundamunda299-rok/Unity-Game-Aris/actions/runs/49781639084)
