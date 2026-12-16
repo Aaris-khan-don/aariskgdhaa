@@ -1,3 +1,13 @@
+## 16 December 2026 | Android frame pacing and tree motion checks
+
+[PR #264](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/264) merged as `403a38f423c003bf9570ae15ec60cea45f77db45` on main from `ec46691d3745e90b9ccb402be7a1772e14507bc0`. The same detached checkout fast-forwarded from `b430a9ba08bf30715bbd6320767b171444564f38` through the verified PR tree to the merge commit. Local and upstream revisions matched with clean status and all 2,020 LFS payloads present. All five PR checks and seven main push runs succeeded.
+
+Recurring Android thermal status and headroom calls now use a single asynchronous query with an independent JNI reference. The main loop discards stale results. Pickup and supply placement now checks frame pressure and pending imports before terrain work, rechecks before construction, and releases unsuccessful turns. Pending import polling is shared within a frame. There are no map, gameplay, graphics-setting or roster changes.
+
+The 4 GB and 6 GB Adreno 610 fixtures blocked 372 premature placement attempts and reduced pending model reads from 361 to 31 in 31 controlled frames. The sustained slowdown test admitted 25 valid builds. Validation passed 1,416 tests and 25 standalone C# suites, including delayed thermal replies and match teardown. Unity 6000.3.26f1 compiled the project and all 192 tree shader variants. The six terrain tree prefabs passed 12 near and distant render comparisons in software OpenGL. The saved island spawned 100 rivals in an instrumented 7,800-frame Editor run with a fixed simulation step and graphics disabled.
+
+The periodic slowdown was not reproduced in that Editor run. Physical Snapdragon 680 frame timing, GPU pressure and sustained thermals still need device evidence. No Android player build was requested or started.
+
 ## 15 December 2026 | Complete Unity commit and Git LFS checkout fetched
 
 The owner's requested full-commit fetch through the existing Cloudflare terminal is complete. On the currently selected Codespace, the clean detached checkout safely fast-forwarded from `33cf0f5224305eddd420ca7fc82182b75e4ed8ea` to canonical main `b430a9ba08bf30715bbd6320767b171444564f38`. A final canonical fetch confirmed that both HEAD and `origin/main` match that exact commit. The repository is not shallow.
