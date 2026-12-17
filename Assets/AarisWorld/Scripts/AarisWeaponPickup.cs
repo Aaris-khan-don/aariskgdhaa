@@ -53,7 +53,7 @@ namespace Aaris.MapReview
                 ? sharedBeaconCamera : null;
         }
 
-        private static void DisableImportedColliders(GameObject imported)
+        internal static void DisableImportedColliders(GameObject imported)
         {
             importedColliderScratch.Clear();
             try
@@ -167,7 +167,7 @@ namespace Aaris.MapReview
                 return false;
             }
             float length = Mathf.Max(modelBounds.size.x,
-                modelBounds.size.y, modelBounds.size.z);
+                Mathf.Max(modelBounds.size.y, modelBounds.size.z));
             if (length < 0.001f)
             {
                 Destroy(visible);

@@ -23,9 +23,10 @@ class PhysicsScratchIntegration(unittest.TestCase):
         self.assertIn('Physics.DefaultRaycastLayers, ref groundHits, 256,', drop)
         self.assertIn('h.normal.y < 0.5f', drop)
         self.assertIn('h.point.y > position.y + 0.05f', drop)
-        self.assertIn('0.17f, distance, Physics.DefaultRaycastLayers, ref cameraHits, 256,', drop)
+        self.assertIn('const float wallGap = 0.2f;', drop)
+        self.assertIn('0.17f, distance + wallGap, Physics.DefaultRaycastLayers, ref cameraHits, 256,', drop)
         self.assertIn('hit.collider.transform.IsChildOf(plane.transform)', drop)
-        self.assertIn('Mathf.Max(0f, hit.distance - 0.2f)', drop)
+        self.assertIn('Mathf.Max(0f, hit.distance - wallGap)', drop)
 
     def test_small_scenes_keep_original_initial_sizes(self):
         expected = {'AarisCharacterVisual.cs': [('ankleSupportHits', 12)],

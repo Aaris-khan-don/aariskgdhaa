@@ -15,6 +15,36 @@ MAX_FRAME_SECONDS = 0.15
 
 
 class VehicleCameraPacing(unittest.TestCase):
+    def test_stationary_wall_does_not_pump_the_chase_spring(self):
+        self.assertLess(CAMERA.index("if (!(cameraFrameDt > 0f)) return;"),
+                        CAMERA.index("Vector3.SmoothDamp("))
+        self.assertIn("const float wallGap = .24f;", CAMERA)
+        self.assertIn("float length = distance + wallGap;", CAMERA)
+        self.assertIn("Mathf.Max(0f, nearest - wallGap)", CAMERA)
+        # One axis of the critically damped pursuit, with the vehicle at rest.
+        # The error depends on both spring travel per frame and wall distance.
+        def replay(with_gap, hz, contact):
+            dt, goal, gap = 1.0 / hz, 6.25, .24
+            position, velocity = contact - gap, 0.0
+            omega = 2 / .12
+            x = omega * dt
+            decay = 1 / (1 + x + .48 * x**2 + .235 * x**3)
+            samples = []
+            for _ in range(3 * hz):
+                change = position - goal
+                temp = (velocity + omega * change) * dt
+                velocity = (velocity - omega * temp) * decay
+                position = goal + (change + temp) * decay
+                if position + (gap if with_gap else 0) >= contact:
+                    position, velocity = max(0.0, contact - gap), 0.0
+                samples.append(position)
+            return max(samples) - min(samples)
+        self.assertGreater(replay(False, 30, 5.25), .13)
+        self.assertGreater(replay(False, 60, 4.0), .07)
+        for hz in (10, 15, 20, 30, 45, 60, 90, 120):
+            for wall in (.25, 1.5, 4.0, 5.25, 6.3):
+                self.assertEqual(replay(True, hz, wall), 0.0)
+
     def test_one_bounded_time_step_for_position_rotation_and_fov(self):
         self.assertIn("float cameraFrameDt = Mathf.Clamp(Time.deltaTime, 0f, .15f);", CAMERA)
         self.assertIn(".12f, Mathf.Infinity, cameraFrameDt);", CAMERA)

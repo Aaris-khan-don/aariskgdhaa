@@ -155,14 +155,23 @@ namespace Aaris.MapReview
             while (isActiveAndEnabled && !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(AarisMobileStreamingFrameGate.Work.LeafPool))
                 yield return null;
             if (!isActiveAndEnabled) yield break;
-            var reader = new AarisLeafSourceIndex.Reader(indexAsset.bytes);
-            // This is a managed scan only. A busy import or player input can
-            // pause the scan without discarding already validated records.
-            while (!reader.Step())
+            AarisLeafSourceIndex.Reader reader;
+            bool finished;
+            using (new AarisMobileStreamingFrameGate.WorkTimer(AarisMobileStreamingFrameGate.Work.LeafPool))
+            {
+                reader = new AarisLeafSourceIndex.Reader(indexAsset.bytes);
+                finished = reader.Step();
+            }
+            // The reader owns its copy. Do not keep the native asset or its
+            // request rooted throughout validation and material admission.
+            request = null;
+            indexAsset = null;
+            while (!finished)
             {
                 yield return null;
-                while (AarisMobileStreamingFrameGate.IsInteractionFrame ||
-                    AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress) yield return null;
+                if (AarisMobileStreamingFrameGate.IsInteractionFrame ||
+                    AarisMobileStreamingFrameGate.UnusedAssetCleanupInProgress) continue;
+                finished = reader.Step(AarisMobileStreamingFrameGate.LateFrameBusy);
             }
             sources = reader.Result;
             if (sources == null) { MarkUnavailable(); yield break; }
@@ -189,9 +198,12 @@ namespace Aaris.MapReview
                 yield return null;
             if (!isActiveAndEnabled) yield break;
 
-            CacheGroundTiles();
-            if (groundCount == 0) { MarkUnavailable(); yield break; }
-            CreateLeafMesh(template);
+            using (new AarisMobileStreamingFrameGate.WorkTimer(AarisMobileStreamingFrameGate.Work.LeafPool))
+            {
+                CacheGroundTiles();
+                if (groundCount == 0) { MarkUnavailable(); yield break; }
+                CreateLeafMesh(template);
+            }
             lastStepAt = AarisFoliageReactions.Now;
             ScheduleWeather(lastStepAt);
             ready = true;
@@ -397,27 +409,44 @@ namespace Aaris.MapReview
             for (int i = 0; i < Capacity; i++)
                 if (slots[i].state == State.Reserved && now > slots[i].deadline) Free(i, true);
 
-            for (int planned = 0; planned < MaximumPlansPerFrame; planned++)
+            if (physicsQueriesThisFrame >= MaximumPhysicsQueriesPerFrame) return;
+            int next = NextRelease(now);
+            const AarisMobileStreamingFrameGate.Work work = AarisMobileStreamingFrameGate.Work.LeafPool;
+            if (next < 0 || !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true)) return;
+            using (new AarisMobileStreamingFrameGate.WorkTimer(work))
             {
-                int next = -1;
-                for (int i = 0; i < Capacity; i++)
+                for (int planned = 0; planned < MaximumPlansPerFrame; planned++)
                 {
-                    ref Slot slot = ref slots[i];
-                    if (slot.state != State.Reserved || now < slot.due) continue;
-                    if (next < 0 || ReleasePriority(slot.cause) < ReleasePriority(slots[next].cause) ||
-                        ReleasePriority(slot.cause) == ReleasePriority(slots[next].cause) &&
-                        slot.due < slots[next].due)
-                        next = i;
-                }
-                if (next < 0 || physicsQueriesThisFrame >= MaximumPhysicsQueriesPerFrame ||
-                    (planned == 0 && !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(
-                        AarisMobileStreamingFrameGate.Work.LeafPool, due: true))) return;
-                if (!Release(next, now))
-                {
-                    if (exhaustedPhysicsBudget) return;
-                    Free(next, true);
+                    if (planned > 0)
+                    {
+                        if (physicsQueriesThisFrame >= MaximumPhysicsQueriesPerFrame) return;
+                        next = NextRelease(now);
+                        if (next < 0 || (AarisMobileStreamingFrameGate.PaceOptionalWork &&
+                            AarisMobileStreamingFrameGate.RemainingWorkMs(true) <
+                            AarisMobileStreamingFrameGate.EstimateMs(work))) return;
+                    }
+                    if (!Release(next, now))
+                    {
+                        if (exhaustedPhysicsBudget) return;
+                        Free(next, true);
+                    }
                 }
             }
+        }
+
+        private int NextRelease(double now)
+        {
+            int next = -1;
+            for (int i = 0; i < Capacity; i++)
+            {
+                ref Slot slot = ref slots[i];
+                if (slot.state != State.Reserved || now < slot.due) continue;
+                if (next < 0 || ReleasePriority(slot.cause) < ReleasePriority(slots[next].cause) ||
+                    ReleasePriority(slot.cause) == ReleasePriority(slots[next].cause) &&
+                    slot.due < slots[next].due)
+                    next = i;
+            }
+            return next;
         }
 
         private static int ReleasePriority(Cause cause) =>

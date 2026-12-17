@@ -108,10 +108,84 @@ namespace Aaris.MapReview
         private Vector3 incomingDirection;
 
         private Vector3 lastSightFeet, lastSightPlayer;
-        private float nextTrackingProbe;
+        private float nextTrackingProbe, lastConfirmedSightAt = -1f;
+        private ContactSearch contactSearch;
+        private CombatStep combatStep;
+
+        // Hold a side through short aim pauses. Vary the commitment without
+        // drawing from the RNG that controls bursts, spread and remote damage.
+        private struct CombatStep
+        {
+            private float side, changeAt, reverseAfter;
+            private int rhythm;
+
+            internal float Choose(float now, int slot, float preferredSide)
+            {
+                if (side == 0f || now >= changeAt)
+                {
+                    side = side == 0f ? preferredSide : -side;
+                    rhythm = (rhythm + 5) & 7;
+                    changeAt = now + 1.2f + ((slot + rhythm) & 7) * .19f;
+                }
+                return side;
+            }
+
+            internal void Blocked(float now)
+            {
+                if (side == 0f || now < reverseAfter) return;
+                side = -side;
+                changeAt = now + 1.4f;
+                reverseAfter = now + .55f;
+            }
+        }
+
+        // Anchor the sweep to a remembered bearing. Reusing the live heading
+        // as the next bearing would make a stationary bot spin.
+        private struct ContactSearch
+        {
+            private Vector3 bearing;
+            private float side, startedAt;
+
+            internal void Observe(Vector3 feet, Vector3 current, Vector3 previous, float seconds)
+            {
+                bearing = default;
+                if (seconds <= 0f || seconds > .4f)
+                {
+                    side = 0f;
+                    return;
+                }
+                // Guess the exit side from two actual sightings. Ignore
+                // sub-step jitter, vertical motion and discontinuities.
+                Vector3 travel = current - previous;
+                travel.y = 0f;
+                if (travel.sqrMagnitude > 16f) { side = 0f; return; }
+                Vector3 across = Vector3.Cross(Vector3.up, current - feet);
+                float lateral = Vector3.Dot(travel, across);
+                if (lateral * lateral > .04f * .04f * across.sqrMagnitude)
+                    side = lateral > 0f ? 1f : -1f;
+            }
+
+            internal Vector3 Look(float now, Vector3 toward, float preferredSide)
+            {
+                if (bearing.sqrMagnitude < .01f)
+                {
+                    bearing = toward;
+                    startedAt = now;
+                    if (side == 0f) side = preferredSide;
+                }
+                // Inspect the likely exit, then check the opposite side.
+                // TurnTowardsTravel still owns the angular speed.
+                float age = now - startedAt;
+                float offset = age < .18f ? 0f : age < .94f ? 1.25f :
+                    age < 1.95f ? -1.25f : age < 2.8f ? 0f : age < 3.7f ? .9f : -.9f;
+                return bearing + Vector3.Cross(Vector3.up, bearing) * (side * offset);
+            }
+        }
 
         private void RememberSight(float now, Vector3 feet, Vector3 human)
         {
+            contactSearch.Observe(feet, human, lastSightPlayer, now - lastConfirmedSightAt);
+            lastConfirmedSightAt = now;
             lastSightFeet = feet;
             lastSightPlayer = human;
             nextTrackingProbe = now + (owner.HasPriority(this, now) ? .065f : .115f);

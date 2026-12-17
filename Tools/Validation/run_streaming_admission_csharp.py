@@ -19,6 +19,7 @@ SRC = ROOT / 'Assets/AarisWorld/Scripts'
 def rival_pacing_fixture(director):
     """Inject the actual heap, Android turn clock and patrol into the replay."""
     pacing = (SRC / 'AarisOfflineBRDirector.MatchPacing.cs').read_text()
+    encounters = (SRC / 'AarisOfflineBRDirector.Encounters.cs').read_text()
     architecture = (SRC / 'AarisNearbyColliders.Architecture.cs').read_text()
     fixture = (ROOT / 'Tools/Validation/RivalPacingTests.cs').read_text()
 
@@ -27,6 +28,15 @@ def rival_pacing_fixture(director):
         return source[start:source.index(after, start)]
 
     parts = {
+        '/* THREAT_STATE */': section(director, 'private AarisOfflineRival attackerOne,',
+                                      'private readonly bool[] populatedSlots'),
+        '/* THREAT_SCAN */': braced(director, 'private void RefreshPlayerAttackers()'),
+        '/* ALTERNATE_SIGHT */': section(director, 'internal bool HasSightToRival(',
+                                         'private bool HasSightTo('),
+        '/* MUZZLE */': section(director, 'private bool MuzzlePathClear(',
+                                'private void OnDamaged('),
+        '/* SEARCH */': 'private struct ContactSearch {' + braced(encounters, 'private struct ContactSearch') + '}',
+        '/* FOOTWORK */': 'private struct CombatStep {' + braced(encounters, 'private struct CombatStep') + '}',
         '/* SIGHT_TURNS */': section(pacing, 'private struct SightTurn',
                                      'public int PacingTickCount'),
         '/* HEAP */': section(director, 'private readonly bool[] dormantRivalSlots',

@@ -32,6 +32,12 @@ namespace Aaris.MapReview
         private static FrameActivity protectedActivity;
         private static FrameActivity activity, priorActivity;
         private static int currentWorkMask, priorWorkMask;
+        // Keep the largest timed section, not a sum. Some measured scopes
+        // contain other scopes, and an admission alone may have no timer.
+        private static Work peakWork;
+        private static float peakWorkMs;
+        internal static Work PreviousPeakWork { get; private set; }
+        internal static float PreviousPeakWorkMs { get; private set; }
         private static float recentCpuMs, recentGpuMs;
         // The runtime samples every 15 frames. A driver may stop supplying
         // either timer independently, particularly after pause or a backend reset.
@@ -100,6 +106,10 @@ namespace Aaris.MapReview
             frameStartTicks = Timestamp();
             priorActivity = continuous ? activity : FrameActivity.None;
             priorWorkMask = continuous ? currentWorkMask : 0;
+            PreviousPeakWork = continuous ? peakWork : default;
+            PreviousPeakWorkMs = continuous ? peakWorkMs : 0f;
+            peakWork = default;
+            peakWorkMs = 0f;
             activity = FrameActivity.None;
             currentWorkMask = 0;
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -203,6 +213,8 @@ namespace Aaris.MapReview
         // cannot remove a pre-background pressure sample on resume.
         internal static void ResetObservedFrameTiming()
         {
+            peakWork = PreviousPeakWork = default;
+            peakWorkMs = PreviousPeakWorkMs = 0f;
             recentCpuMs = recentGpuMs = 0f;
             lastCpuTimingFrame = lastGpuTimingFrame = -TimingLifetimeFrames;
             lastFrameStartTimestamp = 0;
@@ -218,6 +230,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             missedFrameDebt = 0;
             recentMisses = recentStalls = 0;
+            measuredRecoveryFrame = -1;
             periodicStallsThroughFrame = districtHoldThroughFrame = -1;
             severeNextFrame = false;
             observedBudget = 0f;
@@ -293,6 +306,22 @@ namespace Aaris.MapReview
             int index = (int)work;
             currentWorkMask |= 1 << index;
             float ms = ElapsedMs(startedAt);
+            // Long outliers remain useful in a hitch trace, even when they
+            // are too large to teach the admission cost estimator.
+            if (ms > peakWorkMs)
+            {
+                peakWork = work;
+                peakWorkMs = ms;
+            }
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // A synchronous import can consume a quarter of a frame without
+            // missing a present. Leave one frame for native integration before
+            // the next optional job, even when the driver has no timing sample.
+            // Only an actual claim can arm this, never a probe or a denied retry.
+            if (claimedFrame == timingFrame && PaceOptionalWork &&
+                ms >= 0.25f * (1000f * CurrentFrameBudgetSeconds(timingFrame)))
+                measuredRecoveryFrame = timingFrame + 1;
+#endif
             if (!(ms > 0f) || ms > 250f) return;
             typicalCostMs[index] = SmoothTiming(typicalCostMs[index], ms);
             tailCostMs[index] = System.Math.Max(tailCostMs[index] * 0.90f, ms * 1.10f);
@@ -617,6 +646,7 @@ namespace Aaris.MapReview
         internal static bool LimitViewPrefetch => missedFrameDebt >= 16 || RecurringStalls ||
             (periodicStallsThroughFrame >= 0 && Time.frameCount <= periodicStallsThroughFrame);
         private static int lastSpeculativeFrame = -1;
+        private static int measuredRecoveryFrame = -1;
         internal static int ThermalSpacingDeferredAttempts { get; private set; }
         // One frame of native retirement after a streamed hierarchy is destroyed.
         private static int nativeTeardownSettleFrame = -1;
@@ -1088,6 +1118,8 @@ namespace Aaris.MapReview
             turnStart = lastTurn = turnProgressFrame = -1;
             protectedActivity = activity = priorActivity = FrameActivity.None;
             currentWorkMask = priorWorkMask = 0;
+            peakWork = PreviousPeakWork = default;
+            peakWorkMs = PreviousPeakWorkMs = 0f;
             recentCpuMs = recentGpuMs = 0f;
             lastCpuTimingFrame = lastGpuTimingFrame = 0;
             lastFrameStartTimestamp = 0;
@@ -1236,6 +1268,27 @@ namespace Aaris.MapReview
 #endif
         }
 
+        // Coroutines can resume after Update. A reservation here cannot undo
+        // work already admitted earlier in the frame. Size any late slice
+        // against the actual load without spending another admission.
+        internal static bool LateFrameBusy
+        {
+            get
+            {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                if (!PaceOptionalWork) return false;
+                int frame = Time.frameCount;
+                return claimedFrame == frame || nativeReservationFrame == frame || measuredRecoveryFrame == frame ||
+                    physicsBurstFrame == frame || IsInteractionFrame ||
+                    IsNativeTeardownSettleFrame() || IsAssetCleanupPending() ||
+                    IsAdditiveSceneBusy() || IsOptionalImportBusy() ||
+                    (timingFrame == frame && (currentWorkMask != 0 || RemainingWorkMs(true) < 1f));
+#else
+                return false;
+#endif
+            }
+        }
+
         internal static void ReservePhysicsStreamingFrame()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -1371,7 +1424,7 @@ namespace Aaris.MapReview
             if (IsOptionalImportBusy()) return false;
             // Use the existing bounded 2-frame pressure recovery. A long
             // sequence of slow frames must not suppress telemetry forever.
-            if (ShouldDeferForFramePressure(frame) ||
+            if (ShouldDeferForFramePressure(frame) || measuredRecoveryFrame == frame ||
                 !FitsMeasuredBudget(Work.General, false)) return false;
             claimedFrame = frame;
 #endif
@@ -1475,7 +1528,8 @@ namespace Aaris.MapReview
                     SameFrameDeferredAttempts++;
                     return false;
                 }
-                if (ShouldDeferForFramePressure(frame)) return false;
+                if (ShouldDeferForFramePressure(frame) || (!urgentScene && measuredRecoveryFrame == frame))
+                    return false;
                 // Android's thermal signal is cached by a separate 5-second
                 // sampler: zero JNI, reflection, allocations or OS reads here.
                 // A 2/4-frame minimum interval amortizes optional native

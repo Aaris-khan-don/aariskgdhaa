@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Pool;
 
 namespace Aaris.MapReview
 {
@@ -83,8 +84,8 @@ namespace Aaris.MapReview
         // One shared URP PBR material per locally vendored textured firearm.
         // The same imported maps and base finish are reused for held, stowed
         // and floor instances, with identical tint and roughness across handoff.
-        private static readonly Dictionary<string, Material> pbrFinishCache =
-            new Dictionary<string, Material>(8, System.StringComparer.Ordinal);
+        private static readonly Dictionary<(string folder, string stem, bool marksman), Material> pbrFinishCache =
+            new Dictionary<(string, string, bool), Material>(8);
         // One converted URP material per imported flat-shaded source slot.
         // Reused by every pickup/equip instance so extra visual separation
         // does not become per-gun memory churn.
@@ -158,8 +159,9 @@ namespace Aaris.MapReview
         {
             if (string.IsNullOrEmpty(resourceFolder) || string.IsNullOrEmpty(stem))
                 return null;
-            string cacheKey = resourceFolder + "/" + stem;
-            if (marksmanFinish) cacheKey += "/DMR";
+            // Most floor and held models use an already prepared finish.
+            // Build resource path strings only on an actual cache miss.
+            var cacheKey = (resourceFolder, stem, marksmanFinish);
             if (pbrFinishCache.TryGetValue(cacheKey, out Material cached) &&
                 cached != null)
                 return cached;
@@ -222,7 +224,6 @@ namespace Aaris.MapReview
         {
             if (spec == null || string.IsNullOrEmpty(spec.modelResource))
                 return null;
-            string sourceName = source != null ? source.name : string.Empty;
             switch (spec.modelResource)
             {
                 case "AarisWeapons/PBR/M4A1/M4A1":
@@ -235,6 +236,8 @@ namespace Aaris.MapReview
                     return CreatePbrFinish("Shotgun",
                         "AarisWeapons/PBR/Shotgun", "Shotgun");
                 case "AarisWeapons/PBR/BattleRifle/BattleRifle":
+                {
+                    string sourceName = source != null ? source.name : string.Empty;
                     bool drum = sourceName.IndexOf("Drum",
                         System.StringComparison.OrdinalIgnoreCase) >= 0;
                     bool marksman = !drum && spec.id == "DMR";
@@ -242,13 +245,17 @@ namespace Aaris.MapReview
                             marksman ? "DMR Cold Gunmetal" : "BattleRifle Finish",
                         "AarisWeapons/PBR/BattleRifle",
                         drum ? "BattleRifle_Drum" : "BattleRifle_Finish", marksman);
+                }
                 case "AarisWeapons/PBR/Sniper/Sniper":
+                {
+                    string sourceName = source != null ? source.name : string.Empty;
                     bool optic = sourceName.IndexOf("Optic",
                         System.StringComparison.OrdinalIgnoreCase) >= 0;
                     return CreatePbrFinish(optic ? "Sniper Optic" :
                             "Sniper Finish",
                         "AarisWeapons/PBR/Sniper",
                         optic ? "Sniper_Optic" : "Sniper_Finish");
+                }
                 default:
                     return null;
             }
@@ -440,15 +447,18 @@ namespace Aaris.MapReview
             Renderer[] renderers)
         {
             if (renderers == null || renderers.Length == 0) return;
+            // One leased list for the entire model. Unity copies the slots
+            // on assignment, so the lease can end before any gameplay callback.
+            using var lease = ListPool<Material>.Get(out var source);
             foreach (Renderer renderer in renderers)
             {
                 // Persistent attachments already share their authored palette.
                 // Preserve it instead of converting it to the firearm's atlas.
                 if (renderer == null ||
                     renderer.GetComponent<AarisWeaponAttachmentVisual>() != null) continue;
-                Material[] source = renderer.sharedMaterials;
+                renderer.GetSharedMaterials(source);
                 bool changed = false;
-                for (int i = 0; i < source.Length; i++)
+                for (int i = 0; i < source.Count; i++)
                 {
                     Material finish = AuthoredPbrFinish(spec, source[i]) ??
                         ConvertedWeaponFinish(spec, source[i]);
@@ -457,7 +467,7 @@ namespace Aaris.MapReview
                     source[i] = finish;
                     changed = true;
                 }
-                if (changed) renderer.sharedMaterials = source;
+                if (changed) renderer.SetSharedMaterials(source);
             }
         }
 
@@ -577,7 +587,9 @@ namespace Aaris.MapReview
         private static void SetHierarchyLayer(GameObject root, int layer)
         {
             if (root == null) return;
-            foreach (Transform node in root.GetComponentsInChildren<Transform>(true))
+            using var lease = ListPool<Transform>.Get(out var nodes);
+            root.GetComponentsInChildren<Transform>(true, nodes);
+            foreach (Transform node in nodes)
                 node.gameObject.layer = layer;
         }
 
@@ -637,8 +649,7 @@ namespace Aaris.MapReview
                 Debug.LogError("Aaris: gun has no visible mesh: " + incoming.Spec.id);
                 return false;
             }
-            foreach (var collider in visible.GetComponentsInChildren<Collider>(true))
-                collider.enabled = false;
+            AarisWeaponPickup.DisableImportedColliders(visible);
             ApplyTextureAwareWeaponFinish(incoming.Spec, renderers);
             var mesh = visible.transform;
             mesh.localPosition = Vector3.zero;
@@ -657,7 +668,7 @@ namespace Aaris.MapReview
                 return false;
             }
             float longest = Mathf.Max(combinedBounds.size.x,
-                combinedBounds.size.y, combinedBounds.size.z);
+                Mathf.Max(combinedBounds.size.y, combinedBounds.size.z));
             float scale = Mathf.Clamp(
                 incoming.Spec.presentationLengthMetres / longest,
                 0.0000001f, 10f) * incoming.Spec.handScale;

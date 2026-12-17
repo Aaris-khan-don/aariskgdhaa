@@ -1031,8 +1031,11 @@ namespace Aaris.MapReview
             float distance = delta.magnitude;
             if (distance <= 0.0001f) return goal;
             Vector3 direction = delta / distance;
+            // Test the clearance as well as the endpoint. A ledge just past
+            // the smoothed camera would otherwise be missed until the next step.
+            const float wallGap = 0.2f;
             int n = AarisPhysicsHitBuffer.SphereCast(new Ray(focus, direction),
-                0.17f, distance, Physics.DefaultRaycastLayers, ref cameraHits, 256,
+                0.17f, distance + wallGap, Physics.DefaultRaycastLayers, ref cameraHits, 256,
                 out RaycastHit[] hits);
             float allowed = distance;
             for (int i = 0; i < n; i++)
@@ -1042,7 +1045,7 @@ namespace Aaris.MapReview
                     (plane != null && hit.collider.transform.IsChildOf(plane.transform))) continue;
                 // Close obstacles and starting overlaps can leave no safe
                 // positive distance from the focus along this sweep.
-                allowed = Mathf.Min(allowed, Mathf.Max(0f, hit.distance - 0.2f));
+                allowed = Mathf.Min(allowed, Mathf.Max(0f, hit.distance - wallGap));
             }
             return focus + direction * allowed;
         }

@@ -451,6 +451,51 @@ def check_custom_speedtree_shader():
     assert not any(term in source for term in ("Raycast(", "Physics.", "ComputeBuffer", "MaterialPropertyBlock"))
 
 
+def check_tree_indirect_light_and_facing():
+    source = (FOLIAGE / "CustomFunctions/AarisSpeedTree8MobilePasses.hlsl").read_text()
+    assert "return occlusion + bounce * cavity * cavity;" in source
+    assert "half cavity = 1.0h - occlusion;" in source
+    assert "AarisTreeIndirectVisibility(occlusion, 0.26h)" in source
+    assert "AarisTreeIndirectVisibility(occlusion, 0.18h - 0.12h * rootContact)" in source
+    # Preserve the direct sun lobe and let URP take the min with screen AO.
+    assert "AarisLeafIndirectVisibility(surfaceData.occlusion)" in source
+    assert source.index("half3 transmittedSun = AarisLeafSun") < source.index(
+        "occlusion = AarisLeafIndirectVisibility(occlusion);")
+    for bounce in (0.06, 0.18, 0.26):
+        prior = -1.0
+        for i in range(1025):
+            ao = i / 1024
+            visibility = ao + bounce * (1 - ao) ** 2
+            assert prior < visibility <= 1 and visibility >= ao
+            if ao >= 0.9:
+                assert visibility - ao < 0.0027
+            prior = visibility
+        assert prior == 1.0
+
+    # For a centred upright tree, a local card facing the viewer must still
+    # face it after any terrain yaw or horizontal scale. Check both the atlas
+    # normal and fade inputs. A second forward rotation fails at 90 degrees.
+    assert "AarisUnitOr(TransformWorldToObjectDir(toCameraWS, false)" in source
+    assert "AarisUnitOr(UNITY_MATRIX_IT_MV[2].xyz, cameraDir)" in source
+    assert "max(dot(viewDir, input.normal), dot(cameraDir, input.normal))" in source
+    checks = 0
+    for tile in (ROOT / "Docs/TerrainInstances").glob("Terrain_*.jsonl"):
+        for row in tile.read_text().splitlines():
+            tree = json.loads(row)
+            if tree["category"] != "tree":
+                continue
+            yaw, width = math.radians(tree["yaw_degrees"]), tree["width_scale"]
+            s, c = math.sin(yaw), math.cos(yaw)
+            for angle in range(0, 360, 15):
+                x, z = math.sin(math.radians(angle)), math.cos(math.radians(angle))
+                wx, wz = c * x + s * z, -s * x + c * z
+                ox, oz = (c * wx - s * wz) / width, (s * wx + c * wz) / width
+                assert math.isclose((ox * x + oz * z) / math.hypot(ox, oz), 1.0)
+                checks += 1
+    assert checks > 0
+    print(f"Billboard yaw and scale checks passed: {checks}")
+
+
 def leaf_lobe(ndl, ndv=None, view_back=0.0, coverage=1.0):
     back = max(0.0, min(1.0, 0.5 - 0.5 * ndl))
     rim = (1.0 - min(1.0, abs(ndl))) ** 2
@@ -1141,6 +1186,7 @@ if __name__ == "__main__":
     check_speedtree_materials()
     check_tree_graph_illusions()
     check_custom_speedtree_shader()
+    check_tree_indirect_light_and_facing()
     check_speedtree_view_edge_lobe_math()
     check_fastest_leaf_lighting_budget()
     check_forest_macro_tone_math()
@@ -1152,4 +1198,4 @@ if __name__ == "__main__":
     check_vertical_canopy_exposure_math()
     check_tactical_bush_scatter()
     print("AARIS_MOBILE_FOLIAGE_CONTRACT_PASS")
-    print("21 foliage source/math groups checked")
+    print("22 foliage source/math groups checked")

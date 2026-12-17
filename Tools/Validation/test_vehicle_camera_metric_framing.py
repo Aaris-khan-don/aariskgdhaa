@@ -79,7 +79,7 @@ class CarCameraMetricFraming(unittest.TestCase):
             "Physics.SphereCastNonAlloc(",
             "Physics.SphereCastAll(",
             "cameraVelocity = Vector3.zero;",
-            "hit.collider.transform.IsChildOf(vehicle)",
+            "contact.IsChildOf(vehicle) || contact.IsChildOf(transform)",
             "RaycastHit[] hits = cameraObstacles",
             "Vector3.ProjectOnPlane(", "Mathf.Clamp(Time.deltaTime, 0f, .15f)",
             "followCamera.fieldOfView = fovError <= 0.1f",

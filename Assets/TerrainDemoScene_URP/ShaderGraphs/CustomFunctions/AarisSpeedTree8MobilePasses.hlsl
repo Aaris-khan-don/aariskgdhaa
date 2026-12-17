@@ -415,11 +415,11 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
 
     #if defined(EFFECT_BILLBOARD)
         float3 treePos = float3(UNITY_MATRIX_M[0].w, UNITY_MATRIX_M[1].w, UNITY_MATRIX_M[2].w);
+        float3 toCameraWS = GetCameraPositionWS() - treePos;
         #if defined(ENABLE_WIND) && defined(_WINDQUALITY_NONE)
             // Reuse the existing faces in every pass. The top-down cap
             // follows the side faces, so the crown cannot open at a seam.
-            float3 offsetWS = treePos - GetCameraPositionWS();
-            float crownDistanceSq = dot(offsetWS, offsetWS);
+            float crownDistanceSq = dot(toCameraWS, toCameraWS);
             UNITY_BRANCH if (_AarisLandscapeWindClock.w > 0.0 && crownDistanceSq < 190.0 * 190.0 &&
                 input.vertex.y * _AarisInverseTreeHeight > 0.15)
             {
@@ -431,9 +431,11 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
         #endif
         // crossfade faces
         bool topDown = (input.texcoord.z > 0.5);
-        float3 viewDir = UNITY_MATRIX_IT_MV[2].xyz;
-        float3 cameraDir = AarisUnitOr(mul((float3x3)UNITY_MATRIX_M, _WorldSpaceCameraPos - treePos),
-            float3(0.0, 0.0, 1.0));
+        // Both directions are compared with an object-space card normal.
+        // Applying the tree's forward rotation here instead of its inverse
+        // can light the opposite face. Scale must not change the fade angle.
+        float3 cameraDir = AarisUnitOr(TransformWorldToObjectDir(toCameraWS, false), float3(0.0, 0.0, 1.0));
+        float3 viewDir = AarisUnitOr(UNITY_MATRIX_IT_MV[2].xyz, cameraDir);
         float viewDot = max(dot(viewDir, input.normal), dot(cameraDir, input.normal));
         viewDot *= viewDot;
         viewDot *= viewDot;
@@ -733,7 +735,21 @@ void InitializeInputData(SpeedTreeFragmentInput input, half3 normalTS, out Input
     #endif
 }
 
+// Vertex AO and atlas AO can both describe the same cavity. Approximate a
+// second bounce there using only light already provided by the environment.
+// Unit visibility keeps its value and slope, and no light is emitted at night.
+half AarisTreeIndirectVisibility(half occlusion, half bounce)
+{
+    half cavity = 1.0h - occlusion;
+    return occlusion + bounce * cavity * cavity;
+}
+
 #if defined(EFFECT_SUBSURFACE)
+half AarisLeafIndirectVisibility(half occlusion)
+{
+    return AarisTreeIndirectVisibility(occlusion, 0.26h);
+}
+
 // One bounded sun-angle lobe for every leaf LOD. Wind quality is vertex-only,
 // so fragment lighting must not branch on it. Reuse N.L for the golden edge.
 half3 AarisLeafSun(half3 normalWS, half3 viewDirectionWS, Light light, half occlusion, half coverage)
@@ -813,7 +829,10 @@ half4 AarisForwardLeafPBR(InputData inputData, SurfaceData surfaceData, half cov
 
     BRDFData clearCoat = CreateClearCoatBRDFData(surfaceData, brdfData);
     half4 shadowMask = CalculateShadowMask(inputData);
-    AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(inputData, surfaceData);
+    // Let URP apply screen-space contact occlusion after the canopy response.
+    // Keep the original thickness signal for transmission of direct sunlight.
+    AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(inputData.normalizedScreenSpaceUV,
+        AarisLeafIndirectVisibility(surfaceData.occlusion));
     uint meshRenderingLayers = GetMeshRenderingLayer();
     Light mainLight = GetMainLight(inputData, shadowMask, aoFactor);
     MixRealtimeAndBakedGI(mainLight, inputData.normalWS, inputData.bakedGI);
@@ -977,6 +996,10 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
         smoothness = min(smoothness, 0.48h);
     #endif
     occlusion = saturate(occlusion);
+    #if !defined(EFFECT_SUBSURFACE) && !defined(EFFECT_BILLBOARD)
+        // Leave the trunk grounded where it meets the soil.
+        occlusion = AarisTreeIndirectVisibility(occlusion, 0.18h - 0.12h * rootContact);
+    #endif
     InputData inputData;
     InitializeInputData(input, normalTs, inputData);
     SETUP_DEBUG_TEXTURE_DATA(inputData, input.interpolated.uv);
@@ -991,9 +1014,10 @@ half4 SpeedTree8Frag(SpeedTreeFragmentInput input) : SV_Target
 
     MixRealtimeAndBakedGI(mainLight, inputData.normalWS, inputData.bakedGI, inputData.shadowMask);
     #if defined(EFFECT_SUBSURFACE)
+        half3 transmittedSun = AarisLeafSun(inputData.normalWS, inputData.viewDirectionWS, mainLight, occlusion, diffuse.a);
+        occlusion = AarisLeafIndirectVisibility(occlusion);
         emission = AarisLeafTransmissionColor(albedo) *
-            (AarisLeafSun(inputData.normalWS, inputData.viewDirectionWS, mainLight, occlusion, diffuse.a)
-                + AarisLeafSky(inputData.normalWS, inputData.bakedGI, occlusion));
+            (transmittedSun + AarisLeafSky(inputData.normalWS, inputData.bakedGI, occlusion));
     #endif
     half3 color = GlobalIllumination(brdfData, (BRDFData)0, 0, inputData.bakedGI, occlusion, inputData.positionWS,
                                      inputData.normalWS, inputData.viewDirectionWS, inputData.normalizedScreenSpaceUV);

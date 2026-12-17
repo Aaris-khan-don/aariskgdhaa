@@ -660,6 +660,8 @@ namespace Aaris.MapReview
             // walls. Do not reserve scarce low-end import time until native
             // collider state actually changes. One claim per changed frame.
             bool reservedReleaseFrame = false;
+            bool busy = false;
+            int deferrals = 0;
             int processed = 0;
             double frameStartedAt = Time.realtimeSinceStartupAsDouble;
             // Snapshot once per rendered batch, not once for each native
@@ -670,8 +672,8 @@ namespace Aaris.MapReview
             float retainSquared = retain * retain;
             while (colliderReleaseCursor < pendingColliderRelease.Count)
             {
-                int i = pendingColliderRelease[colliderReleaseCursor++];
-                colliderReleaseQueued[i] = false;
+                int i = pendingColliderRelease[colliderReleaseCursor];
+                bool defer = false;
                 Collider collider = obstacles[i];
                 if (target != null && collider != null && collider.enabled &&
                     wanted[i] != query)
@@ -684,16 +686,36 @@ namespace Aaris.MapReview
                     {
                         if (!reservedReleaseFrame)
                         {
-                            AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
-                            reservedReleaseFrame = true;
+                            busy = AarisMobileStreamingFrameGate.LateFrameBusy;
+                            // Keep the queue head owned while waiting. On
+                            // resume recheck player, car and building pins.
+                            defer = busy && deferrals < 2;
+                            if (defer) deferrals++;
+                            else
+                            {
+                                deferrals = 0;
+                                AarisMobileStreamingFrameGate.ReservePhysicsStreamingFrame();
+                                reservedReleaseFrame = true;
+                            }
                         }
-                        disabledByStreaming[i] = true;
-                        collider.enabled = false;
+                        if (!defer)
+                        {
+                            disabledByStreaming[i] = true;
+                            collider.enabled = false;
+                        }
                     }
                     else RetainForNextRefresh(i);
                 }
-                processed++;
-                if (processed >= AndroidReleaseUpdatesPerFrame ||
+                if (!defer)
+                {
+                    colliderReleaseCursor++;
+                    colliderReleaseQueued[i] = false;
+                    processed++;
+                }
+                // A continuously busy device still drains one small group
+                // every third frame. Quiet frames retain the normal budget.
+                if (defer || (busy && processed >= AndroidReleaseClockCheckInterval) ||
+                    processed >= AndroidReleaseUpdatesPerFrame ||
                     (processed % AndroidReleaseClockCheckInterval == 0 &&
                      Time.realtimeSinceStartupAsDouble - frameStartedAt >=
                      AndroidReleaseFrameBudgetSeconds))
@@ -714,6 +736,7 @@ namespace Aaris.MapReview
                         ColliderReleaseMargin;
                     retainSquared = retain * retain;
                     reservedReleaseFrame = false;
+                    busy = false;
                     frameStartedAt = Time.realtimeSinceStartupAsDouble;
                 }
             }

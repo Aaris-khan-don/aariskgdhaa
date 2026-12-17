@@ -321,8 +321,8 @@ def test():
     assert "private void LateUpdate()" in session
     assert "if (car != null && followCamera != null) FollowCarCamera();" in session
     assert "Physics.SphereCastNonAlloc(sweep," in session
-    assert "hit.collider.transform.IsChildOf(vehicle)" in session
-    assert "hit.collider.transform.IsChildOf(transform)" in session
+    assert "Transform contact = obstacle.transform;" in session
+    assert "contact.IsChildOf(vehicle) || contact.IsChildOf(transform)" in session
     assert "nearest = Mathf.Min(nearest, hit.distance)" in session
     assert "if (count >= cameraObstacles.Length)" in session
     # A crowded forest can saturate the 32-hit unsorted buffer. A blind 45cm

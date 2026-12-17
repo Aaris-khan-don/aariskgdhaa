@@ -1050,9 +1050,6 @@ namespace Aaris.MapReview
                 sprintPlayable.SetTime(Mathf.Repeat(rivalTravelPhase + owner.RivalSprintPhaseOffset, 1f) * rivalSprintSeconds);
         }
 
-        internal static float RivalCombatStrafeSign(float now, int slot) =>
-            ((Mathf.FloorToInt(now / 3.8f + slot * .31f) & 1) == 0) ? 1f : -1f;
-
         private bool BeginRivalCombatCrouch(float now)
         {
             if (now < rivalNextCrouchAt || virtualBody || !rivalPoseReady ||
