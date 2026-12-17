@@ -437,6 +437,10 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
         float3 cameraDir = AarisUnitOr(TransformWorldToObjectDir(toCameraWS, false), float3(0.0, 0.0, 1.0));
         float3 viewDir = AarisUnitOr(UNITY_MATRIX_IT_MV[2].xyz, cameraDir);
         float viewDot = max(dot(viewDir, input.normal), dot(cameraDir, input.normal));
+        // Each of the eight side views has a separate opposite atlas card.
+        // An even power would bring a negative facing back to full opacity.
+        // The single horizontal cap still needs both sides during descent.
+        viewDot = topDown ? viewDot : saturate(viewDot);
         viewDot *= viewDot;
         viewDot *= viewDot;
         viewDot += topDown ? 0.38 : 0.18; // different scales for horz and vert billboards to fix transition zone

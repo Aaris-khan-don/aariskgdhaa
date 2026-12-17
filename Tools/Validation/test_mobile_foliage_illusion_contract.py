@@ -496,6 +496,32 @@ def check_tree_indirect_light_and_facing():
     print(f"Billboard yaw and scale checks passed: {checks}")
 
 
+def check_billboard_card_overdraw():
+    source = (FOLIAGE / "CustomFunctions/AarisSpeedTree8MobilePasses.hlsl").read_text()
+    fade = source[source.index("float viewDot ="):source.index("// adjust lighting on billboards")]
+    assert fade.index("viewDot = topDown ? viewDot : saturate(viewDot);") < fade.index("viewDot *= viewDot;")
+    assert fade.count("viewDot *= viewDot;") == 2
+    assert "viewDot += topDown ? 0.38 : 0.18;" in fade and "if (viewDot < 0.3333)" in fade
+    # All six SpeedTree atlases have eight horizontal directions and one cap.
+    # A signed -1 used to produce the same opacity as +1 after two squares.
+    # Check each transition between neighboring directions, including views
+    # off the camera axis. Positive lobes keep their original crossfade.
+    for half_degree in range(720):
+        for offset in (-45, 0, 45):
+            lobes = []
+            for normal in range(0, 360, 45):
+                delta = half_degree / 2 - normal
+                raw = max(math.cos(math.radians(delta)), math.cos(math.radians(delta + offset)))
+                alpha = min(1, max(0, raw) ** 4 + .18)
+                if raw >= 0:
+                    assert alpha == min(1, raw ** 4 + .18)
+                else:
+                    assert alpha < .3333
+                lobes.append(alpha)
+            assert max(lobes) > .90
+            assert all(min(lobes[i], lobes[i + 4]) < .3333 for i in range(4))
+
+
 def leaf_lobe(ndl, ndv=None, view_back=0.0, coverage=1.0):
     back = max(0.0, min(1.0, 0.5 - 0.5 * ndl))
     rim = (1.0 - min(1.0, abs(ndl))) ** 2
@@ -1187,6 +1213,7 @@ if __name__ == "__main__":
     check_tree_graph_illusions()
     check_custom_speedtree_shader()
     check_tree_indirect_light_and_facing()
+    check_billboard_card_overdraw()
     check_speedtree_view_edge_lobe_math()
     check_fastest_leaf_lighting_budget()
     check_forest_macro_tone_math()
@@ -1198,4 +1225,4 @@ if __name__ == "__main__":
     check_vertical_canopy_exposure_math()
     check_tactical_bush_scatter()
     print("AARIS_MOBILE_FOLIAGE_CONTRACT_PASS")
-    print("22 foliage source/math groups checked")
+    print("23 foliage source/math groups checked")
