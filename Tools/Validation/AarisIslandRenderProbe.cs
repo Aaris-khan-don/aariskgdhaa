@@ -4,7 +4,6 @@
 using System;
 using System.IO;
 using System.Reflection;
-using Unity.Profiling;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -21,9 +20,11 @@ public static class AarisIslandRenderProbe
     private static Vector3 start;
     private static Quaternion rotation;
     private static int sample;
-    private static readonly ProfilerRecorder[] stats = new ProfilerRecorder[3];
+    private static float previousShadowDistance, previousLodBias;
+    private static Renderer[] proxies;
+    private static Action<bool, Vector3> limit;
     private static string output;
-    private static readonly string[] Cases = { "critical", "lowerLod", "short", "noTrees", "near", "base" };
+    private static readonly string[] Cases = { "critical", "limited" };
 
     public static void Run()
     {
@@ -47,18 +48,25 @@ public static class AarisIslandRenderProbe
         tiles = Terrain.activeTerrains;
         if (tiles.Length != 4) throw new InvalidOperationException("Expected four terrains");
         pipeline = (UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline;
+        previousShadowDistance = pipeline.shadowDistance;
+        previousLodBias = QualitySettings.lodBias;
         pipeline.shadowDistance = 0f;
         // Retain the Editor's HDR intermediate on GLCore. The single-sample
         // color target matches the existing software-reference camera.
-        UnityEngine.Profiling.Profiler.enabled = true;
         QualitySettings.lodBias = .5f;
         // Model the play-mode fallback at rest with no additive details.
         var bind = typeof(AarisChunkHlodGroup).GetMethod("OnEnable", BindingFlags.NonPublic | BindingFlags.Instance);
-        foreach (var group in UnityEngine.Object.FindObjectsByType<AarisChunkHlodGroup>(FindObjectsSortMode.None))
-            bind.Invoke(group, null);
-        stats[0] = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count", 1);
-        stats[1] = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Triangles Count", 1);
-        stats[2] = ProfilerRecorder.StartNew(ProfilerCategory.Render, "SetPass Calls Count", 1);
+        var groups = UnityEngine.Object.FindObjectsByType<AarisChunkHlodGroup>(FindObjectsSortMode.None);
+        if (groups.Length == 0) throw new InvalidOperationException("Missing HLOD groups");
+        var field = typeof(AarisChunkHlodGroup).GetField("proxy", BindingFlags.NonPublic | BindingFlags.Instance);
+        proxies = new Renderer[groups.Length];
+        for (int i = 0; i < groups.Length; ++i)
+        {
+            bind.Invoke(groups[i], null);
+            proxies[i] = (Renderer)field.GetValue(groups[i]);
+        }
+        var method = typeof(AarisChunkHlodGroup).GetMethod("LimitDistantProxies", BindingFlags.NonPublic | BindingFlags.Static);
+        limit = (Action<bool, Vector3>)method.CreateDelegate(typeof(Action<bool, Vector3>));
         EditorApplication.update += Step;
     }
 
@@ -66,9 +74,9 @@ public static class AarisIslandRenderProbe
     {
         try
         {
-            int pose = sample / (2 * Cases.Length);
+            int pose = sample / Cases.Length;
             if (pose == 3) { Finish(0); return; }
-            string mode = Cases[sample / 2 % Cases.Length];
+            string mode = Cases[sample % Cases.Length];
             if (pose == 0) view.transform.SetPositionAndRotation(start, rotation);
             else
             {
@@ -79,20 +87,21 @@ public static class AarisIslandRenderProbe
                 point.y += pose == 1 ? 2 : 28;
                 view.transform.SetPositionAndRotation(point, Quaternion.Euler(pose == 1 ? 3 : 8, pose == 1 ? 265 : 220, 0));
             }
-            view.farClipPlane = mode == "near" ? 750f : 3500f;
+            view.farClipPlane = 3500f;
             foreach (var tile in tiles)
             {
-                tile.drawTreesAndFoliage = mode != "noTrees";
-                tile.treeLODBiasMultiplier = mode == "lowerLod" ? .45f : .75f;
-                tile.treeDistance = mode == "short" ? 180 : mode == "base" ? 510 : 240;
-                tile.treeBillboardDistance = mode == "base" ? 85 : 40;
+                tile.drawTreesAndFoliage = true;
+                tile.treeLODBiasMultiplier = .75f;
+                tile.treeDistance = 240;
+                tile.treeBillboardDistance = 40;
                 tile.treeMaximumFullLODCount = 50;
-                tile.detailObjectDistance = mode == "base" ? 68 : 20;
+                tile.detailObjectDistance = 20;
                 tile.heightmapPixelError = 16f;
                 tile.basemapDistance = 48f;
             }
+            limit(mode == "limited", view.transform.position);
             view.Render();
-            if ((sample++ & 1) == 0) return;
+            sample++;
             var previous = RenderTexture.active;
             var image = new Texture2D(640, 360, TextureFormat.RGB24, false);
             try
@@ -113,9 +122,24 @@ public static class AarisIslandRenderProbe
                 RenderTexture.active = previous;
                 UnityEngine.Object.DestroyImmediate(image);
             }
+            // Only candidates. Occlusion, batching, passes and terrain are
+            // deliberately outside this count. Headless counters can read zero.
+            var planes = GeometryUtility.CalculateFrustumPlanes(view);
+            int visible = 0, slots = 0, hidden = 0;
+            long triangles = 0;
+            foreach (var proxy in proxies)
+            {
+                if (!proxy.enabled) continue;
+                if (proxy.forceRenderingOff) { hidden++; continue; }
+                if (!GeometryUtility.TestPlanesAABB(planes, proxy.bounds)) continue;
+                visible++;
+                slots += proxy.sharedMaterials.Length;
+                var mesh = proxy.GetComponent<MeshFilter>().sharedMesh;
+                for (int sub = 0; sub < mesh.subMeshCount; sub++)
+                    triangles += mesh.GetIndexCount(sub) / 3;
+            }
             Debug.Log($"ISLAND_PROBE pose={pose} mode={mode} xyz={view.transform.position} " +
-                $"draws={stats[0].LastValue} tris={stats[1].LastValue} passes={stats[2].LastValue} " +
-                $"current={stats[0].CurrentValue}/{stats[1].CurrentValue} editor={UnityStats.drawCalls}/{UnityStats.triangles}");
+                $"total={proxies.Length} hidden={hidden} frustum={visible} slots={slots} triangles={triangles}");
         }
         catch (Exception error) { Debug.LogException(error); Finish(1); }
     }
@@ -123,9 +147,10 @@ public static class AarisIslandRenderProbe
     private static void Finish(int code)
     {
         EditorApplication.update -= Step;
-        foreach (var counter in stats) counter.Dispose();
+        limit(false, default);
+        QualitySettings.lodBias = previousLodBias;
+        pipeline.shadowDistance = previousShadowDistance;
         RenderTexture.ReleaseTemporary(view.targetTexture);
-        UnityEngine.Profiling.Profiler.enabled = false;
         EditorApplication.Exit(code);
     }
 }

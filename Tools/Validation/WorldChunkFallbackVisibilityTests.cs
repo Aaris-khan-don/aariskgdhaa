@@ -21,8 +21,25 @@ namespace UnityEngine
         public RuntimeInitializeOnLoadMethodAttribute(RuntimeInitializeLoadType loadType) { }
     }
     public class MonoBehaviour { public bool isActiveAndEnabled = true; }
+    public struct Vector3
+    {
+        public float x;
+        public float sqrMagnitude => x * x;
+        public static Vector3 operator -(Vector3 a, Vector3 b) => new Vector3 { x = a.x - b.x };
+    }
+    public struct Bounds
+    {
+        public float nearest;
+        public float SqrDistance(Vector3 eye)
+        {
+            float dx = Math.Max(0, nearest - eye.x);
+            return dx * dx;
+        }
+    }
     public sealed class Renderer
     {
+        public bool forceRenderingOff;
+        public Bounds bounds;
         private bool visible = true;
         public int reads;
         public bool enabled
@@ -235,12 +252,29 @@ internal static class WorldChunkFallbackVisibilityTests
                "Retiring the staged scene must restore every silhouette");
 #if UNITY_6000_0_OR_NEWER
         var group = new AarisChunkHlodGroup();
-        var proxy = new Renderer();
+        var proxy = new Renderer { bounds = new Bounds { nearest = 800f } };
         Set(group, "proxy", proxy);
         Set(group, "members", staged);
         Call(group, "OnEnable");
         Assert(proxy.enabled && !stagedRenderers[0].enabled && !stagedRenderers[1].enabled,
                "All-fallback group must submit only its combined proxy");
+        AarisChunkHlodGroup.LimitDistantProxies(true, default(Vector3));
+        Assert(proxy.enabled && proxy.forceRenderingOff, "Far proxy must skip rendering without changing residency");
+        AarisChunkHlodGroup.LimitDistantProxies(true, new Vector3 { x = 80 });
+        Assert(proxy.forceRenderingOff, "Boundary jitter lifted a distant limit");
+        AarisChunkHlodGroup.LimitDistantProxies(true, new Vector3 { x = 124 });
+        Assert(!proxy.forceRenderingOff, "Approaching the nearest edge did not restore the group");
+        AarisChunkHlodGroup.LimitDistantProxies(true, new Vector3 { x = 65 });
+        Assert(!proxy.forceRenderingOff, "Reverse approach ignored the hysteresis band");
+        AarisChunkHlodGroup.LimitDistantProxies(true, default(Vector3));
+        AarisChunkHlodGroup.LimitDistantProxies(false, default(Vector3));
+        Assert(!proxy.forceRenderingOff, "Zoom or recovery left a district hidden");
+        proxy.forceRenderingOff = true;
+        AarisChunkHlodGroup.LimitDistantProxies(true, default(Vector3));
+        AarisChunkHlodGroup.LimitDistantProxies(false, default(Vector3));
+        Assert(proxy.forceRenderingOff, "Overwrote an external renderer exclusion");
+        proxy.forceRenderingOff = false;
+        AarisChunkHlodGroup.LimitDistantProxies(true, default(Vector3));
         stageHandle = SceneManager.RaiseLoad(target, beforeNotify: handle =>
             AarisChunkFallbackVisibility.RegisterStagedScene(handle, new HashSet<string>()));
         AarisChunkFallbackVisibility.SetStagedVisual(stageHandle, "Building0", true);
@@ -256,7 +290,7 @@ internal static class WorldChunkFallbackVisibilityTests
                "Final retirement must reinstate the combined proxy");
         AarisChunkFallbackVisibility.UnregisterStagedScene(stageHandle);
         Call(group, "OnDisable");
-        Assert(!proxy.enabled && stagedRenderers[0].enabled && stagedRenderers[1].enabled,
+        Assert(!proxy.enabled && !proxy.forceRenderingOff && stagedRenderers[0].enabled && stagedRenderers[1].enabled,
                "Unbinding must release individual silhouettes");
 #endif
         foreach (var member in staged) Call(member, "OnDisable");
