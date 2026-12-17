@@ -209,7 +209,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             missedFrameDebt = 0;
             recentMisses = 0;
-            periodicStallsThroughFrame = -1;
+            periodicStallsThroughFrame = districtHoldThroughFrame = -1;
             severeNextFrame = false;
             observedBudget = 0f;
 #endif
@@ -550,6 +550,12 @@ namespace Aaris.MapReview
         // apart than our 24-frame history. Carry that signal through early
         // work on the next frame only, so a disabled monitor cannot latch it.
         private static int periodicStallsThroughFrame = -1;
+        private static int districtHoldThroughFrame = -1;
+
+        // Renew for the rest of this frame and early callbacks next frame.
+        // Never latch on a disabled monitor or suppress an actual arrival.
+        internal static void HoldDistrictPrefetch() => districtHoldThroughFrame = Time.frameCount + 1;
+        internal static bool DistrictPrefetchHeld => Time.frameCount <= districtHoldThroughFrame;
 
         // RAM and GPU names only predict startup capacity. During sustained
         // misses larger phones share the same slot for optional native work.

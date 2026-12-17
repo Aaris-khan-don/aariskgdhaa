@@ -39,7 +39,8 @@ static class AarisMobileStreamingFrameGate
     public static float PacedSeconds = 1f / 30f;
     public static float CurrentPacedFrameBudgetSeconds() => PacedSeconds;
     public static bool WorldWorkReserved => false;
-    public static int SevereSignals;
+    public static int SevereSignals, DistrictHolds;
+    public static void HoldDistrictPrefetch() { DistrictHolds++; }
     public static void MarkSeverePressure() { SevereSignals++; }
     public static void MarkPeriodicStalls() { PeriodicSignals++; }
     public static bool TryClaimMeasuredWork(Work work, bool due = false)
@@ -243,6 +244,16 @@ static class MobileDiagnosticsTests
                     tile.treeBillboardDistance == 85f, "Did not restore stable wide view");
             }
             Screen.height = 720;
+            var stalled = new WorldFrameFixture();
+            AarisMobileStreamingFrameGate.DistrictHolds = 0;
+            for (int i = 1; i <= 10; i++) stalled.Tick(i, false, 1f);
+            Require(stalled.worldPressure.Critical && stalled.androidPipeline.renderScale == .65f &&
+                AarisMobileStreamingFrameGate.DistrictHolds > 0, "Lost district hold at 1 FPS");
+            for (int i = 11; i <= 420; i++) stalled.Tick(i);
+            int holds = AarisMobileStreamingFrameGate.DistrictHolds;
+            stalled.Tick(421);
+            Require(AarisMobileStreamingFrameGate.DistrictHolds == holds &&
+                stalled.androidPipeline.renderScale == 1f, "Stale district hold after recovery");
 
             var zoom = new WorldFrameFixture();
             zoom.scopedVegetationRangeAvailable = true;
@@ -1151,8 +1162,45 @@ static class MobileDiagnosticsTests
         }
     }
 
+    private static void TestLongActiveFrames()
+    {
+        // Active match, no pause callbacks. The old six-frame minimum took
+        // 12 s at 2 FPS and the old 1 s cutoff discarded every 1 FPS frame.
+        foreach (float dt in new[] { .25f, .5f, .75f, 1f, 1.1f })
+        {
+            var p = new Pressure();
+            float elapsed = 0f;
+            for (int i = 0; elapsed < 11f; i++)
+            {
+                p.Observe(dt);
+                elapsed += dt;
+                if (i == 0) Require(!p.Heavy && !p.Severe, "Single loading stall changed detail");
+                if (elapsed < 3.99f) Require(!p.Severe, "Skipped sustained overload dwell");
+                if (elapsed < 7.99f) Require(!p.Critical, "Skipped critical dwell");
+                if (elapsed >= 6f) Require(p.Heavy && p.Severe && p.PaceRecovery,
+                    "Long active frames blocked relief " + dt);
+            }
+            Require(p.Critical, "Critical relief did not arrive at " + dt);
+            for (int i = 0; i < 420; i++) p.Observe(1f / 30f);
+            Require(!p.Critical && !p.Severe && !p.Heavy && !p.PaceRecovery, "Stuck after a stall run");
+        }
+        var mixed = new Pressure();
+        for (int i = 1; i <= 60; i++) mixed.Observe(i % 6 == 0 ? 1f : 1f / 12f);
+        Require(mixed.Critical, "One-second stalls erased repeated 12 FPS observations");
+        var isolated = new Pressure();
+        for (int i = 0; i < 20; i++)
+        {
+            isolated.Observe(1.1f);
+            isolated.ResetWindow();
+            isolated.Observe(.5f);
+            isolated.Observe(2f);
+        }
+        Require(!isolated.Heavy, "Focus, pause or suspend joined unrelated stalls");
+    }
+
     private static void TestWorldPressure()
     {
+        TestLongActiveFrames();
         TestClusteredPresents();
         TestUnevenThroughput();
         foreach (int hz in new[] { 25, 30, 45, 60 })

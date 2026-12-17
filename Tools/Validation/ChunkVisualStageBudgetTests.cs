@@ -51,7 +51,7 @@ namespace Aaris.MapReview
     internal static class AarisMobileStreamingFrameGate
     {
         public enum Work { VisualIn, VisualOut }
-        public static bool allow;
+        public static bool allow, DistrictPrefetchHeld;
         public static int requests;
         public static bool TryClaimMeasuredWork(Work work, bool due) { requests++; return allow; }
         public static long Timestamp() => 1;
@@ -98,6 +98,14 @@ public static class ChunkVisualStageBudgetTests
         Require(Events.Trace.Count == 0, "denied work changed the scene");
         AarisMobileStreamingFrameGate.allow = true;
         int before = AarisMobileStreamingFrameGate.requests;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        AarisMobileStreamingFrameGate.DistrictPrefetchHeld = true;
+        stage.SetFocus(new Vector3 { x = 7 }, false);
+        Time.unscaledTime = 5f;
+        for (int i = 0; i < 60; i++) update();
+        Require(AarisMobileStreamingFrameGate.requests == before && Events.Trace.Count == 0,
+            "An expired speculative stage claimed native work during pressure");
+#endif
         stage.BeginRetirement();
         for (int i = 0; i < 20; i++) update();
         Require(stage.IsRetiring && !stage.Ready && Events.Trace.Count == 0 &&
@@ -110,6 +118,7 @@ public static class ChunkVisualStageBudgetTests
         update();
         Require(string.Join(",", Events.Trace) == "7+,7 detail", "standby touched a live root");
         stage.SetFocus(new Vector3 { x = 7 }, false);
+        AarisMobileStreamingFrameGate.DistrictPrefetchHeld = false;
         for (int i = 1; i < roots.Length; i++) update();
         Require(stage.Ready, "stage did not finish");
         GameObject.reads = 0;

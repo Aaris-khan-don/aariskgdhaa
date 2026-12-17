@@ -2253,6 +2253,17 @@ internal static class StreamingAdmissionTests
         SparseHitchPacing();
         AlternatingOverloadPacing();
         OverloadPacing();
+        Configure();
+        Frame(40);
+        AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
+        Check(AarisMobileStreamingFrameGate.DistrictPrefetchHeld, "Missing hold on detection frame");
+        Frame(41);
+        Check(AarisMobileStreamingFrameGate.DistrictPrefetchHeld, "Hold expired before early callbacks");
+        Frame(42);
+        Check(!AarisMobileStreamingFrameGate.DistrictPrefetchHeld, "Disabled monitor blocked prefetch");
+        AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
+        AarisMobileStreamingFrameGate.ResetObservedFrameTiming();
+        Check(!AarisMobileStreamingFrameGate.DistrictPrefetchHeld, "Pause retained district hold");
         ReceiverRetirementAdmission();
         VehicleRetirementFence();
         PlacementAndPolling(); Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();

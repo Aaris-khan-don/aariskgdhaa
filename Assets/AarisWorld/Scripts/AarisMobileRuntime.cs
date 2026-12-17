@@ -801,6 +801,7 @@ namespace Aaris.MapReview
                 AarisAndroidThermalGovernor.ModerateThermalPressure ||
                 AarisAndroidThermalGovernor.SuspendSpeculativePrefetch);
             if (worldPressure.PaceRecovery) AarisMobileStreamingFrameGate.MarkSeverePressure();
+            if (worldPressure.Severe) AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
             if (worldPressure.PeriodicStalls) AarisMobileStreamingFrameGate.MarkPeriodicStalls();
             else if (worldPressure.SpaceBackgroundWork && monitorFromFlight)
                 AarisMobileStreamingFrameGate.MarkPeriodicStalls();
