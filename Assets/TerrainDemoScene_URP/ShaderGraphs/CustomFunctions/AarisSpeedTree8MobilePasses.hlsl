@@ -431,15 +431,24 @@ void InitializeData(inout SpeedTreeVertexInput input, float lodValue)
         #endif
         // crossfade faces
         bool topDown = (input.texcoord.z > 0.5);
-        // Both directions are compared with an object-space card normal.
-        // Applying the tree's forward rotation here instead of its inverse
-        // can light the opposite face. Scale must not change the fade angle.
-        float3 cameraDir = AarisUnitOr(TransformWorldToObjectDir(toCameraWS, false), float3(0.0, 0.0, 1.0));
-        float3 viewDir = AarisUnitOr(UNITY_MATRIX_IT_MV[2].xyz, cameraDir);
-        float viewDot = max(dot(viewDir, input.normal), dot(cameraDir, input.normal));
+        // A perspective tree uses its own eye ray, an orthographic one the
+        // parallel camera ray. Taking the maximum of both draws extra cards
+        // toward the edges of the screen and changes the tree during a pan.
+        float3 viewRayWS = IsPerspectiveProjection() ? toCameraWS : -GetViewForwardDir();
+        float3 cameraDir = AarisUnitOr(TransformWorldToObjectDir(viewRayWS, false), float3(0.0, 0.0, 1.0));
+        float viewDot = dot(cameraDir, input.normal);
+        // Each of the eight side views has a separate opposite atlas card.
+        // An even power would bring a negative facing back to full opacity.
+        // The single horizontal cap still needs both sides during descent.
+        viewDot = topDown ? viewDot : saturate(viewDot);
         viewDot *= viewDot;
+        // The nearest of eight views is within 22.5 degrees. Keep full
+        // coverage through 30 degrees, then ease out the redundant shoulder
+        // by 45 degrees. Add elevation back so looking down does not thin
+        // the dominant view or open a gap below the horizontal cap.
+        float sideFade = saturate(4.0 * (viewDot + cameraDir.y * cameraDir.y) - 2.0);
         viewDot *= viewDot;
-        viewDot += topDown ? 0.38 : 0.18; // different scales for horz and vert billboards to fix transition zone
+        viewDot += topDown ? 0.38 : 0.18 * sideFade;
 
         // if invisible, avoid overdraw
         if (viewDot < 0.3333)

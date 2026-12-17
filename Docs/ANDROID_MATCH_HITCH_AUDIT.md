@@ -16,7 +16,8 @@ Scope covers the Snapdragon 680 and Adreno 610 profile with 4–6 GB RAM. The co
 
 ## Visual stability
 
-- `AarisSpeedTree8MobilePasses.hlsl` transforms the world camera direction into tree space and normalizes the view basis before fading billboard faces. A forward transform could reverse the chosen direction on rotated trees. A curved response to indirect occlusion retains more light on dark leaves and bark, with less lift at the root. The sky, direct lighting, pass count and texture lookups stay intact.
+- `AarisSpeedTree8MobilePasses.hlsl` transforms the view ray into tree space and normalizes it before fading billboard faces. A forward transform could reverse the chosen direction on rotated trees. A curved response to indirect occlusion retains more light on dark leaves and bark, with less lift at the root. The sky, direct lighting, pass count and texture lookups stay intact.
+- Each of the six tree atlases has eight side views and a single top view. Squaring a negative facing value twice could bring the opposite card back at full strength. A perspective view now uses the ray from the tree to the eye. An orthographic view uses parallel rays. Only the side cards reject negative alignment. The transition keeps the strongest card and both neighbors at a direction boundary at their original opacity. The fading contribution of a redundant side card falls off between 30 and 45 degrees on level ground. Elevation compensation keeps the dominant side from thinning during a drop.
 - `AarisVehicleSession` and `AarisOfflineDrop` sweep through the required camera clearance. Previously the wall could fall just beyond the corrected camera endpoint on the next frame and the spring repeatedly advanced into the gap. The fix covers driving and descent, including a stationary camera near a wall.
 
 ## Reproducible checks
@@ -32,7 +33,32 @@ python3 Tools/Validation/test_vehicle_camera_pacing.py
 
 - Across 4,096 controlled 100-rival rosters, attacker selection matched the reference with 60,087 sight checks versus 69,441. A separate empty-muzzle case used one short check for six alternatives and retained all six long rays. These counts measure specific calls in fixtures.
 - The collider fixture exercises continued progress under pressure, travel back to a queued collider and ordinary release. Camera tests cover fixed walls at several frame rates.
-- Additional offline checks compiled the tree stages with DXC against URP 17.3.0 headers in 96 SPIR-V and 96 DXIL cases. The number of sampled texture instructions stayed equal in all 96 SPIR-V comparisons. Unity import, final GPU timing and visual approval remain open.
+- Additional offline checks compiled the tree stages with DXC against URP 17.3.0 headers in 96 SPIR-V and 96 DXIL cases. The number of sampled texture instructions stayed equal in all 96 SPIR-V comparisons. The facing test covers 46,536 combinations of terrain yaw and heading. The fade test also covers 720 headings at 61 elevations.
+
+## Unity Editor evidence
+
+Unity 6000.3.26f1 ran the original scene from `e6f5da6f` twice in Linux batch mode with graphics disabled, the compact HUD and a 180-second measurement window per run. Each started with 100 active rivals. The production director stayed enabled as rivals were eliminated. The later shader-only change does not run in these headless measurements.
+
+| Loaded combat | Intervals | p95 | p99 | Worst | Intervals ≥ 33.4 ms | Mean GC bytes per frame |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First import | 10,801 | 16.731 ms | 16.755 ms | 25.824 ms | 0 | 4,213.5 |
+| Cached project | 10,801 | 16.733 ms | 16.756 ms | 21.992 ms | 0 | 169.8 |
+
+Both runs covered outgoing and incoming fire, pooled crates, five scope tiers and seven weapons. The encounters differed. Both used the same gameplay code. Keep the large first-minute allocation difference separate from any optimization claim. The totals include Editor activity. The initial import also logged two exceptions in UnityEditor.Search during indexing. Neither gameplay run reported a runtime failure.
+
+The dedicated detailed-HUD bot integration passed 125 checks. The hitch export retained 3,000 controlled records with zero allocation events in the warmed recording loop. The byte counter was unavailable. A separate temporary Editor probe checked 360 wall clearances using native physics and 48 search directions. The character capture passed the 16-frame pose and bone checks.
+
+## Forest render comparison
+
+The isolated Unity project used `Tools/Validation/AarisIslandRenderProbe.cs` with `AARIS_RENDER_PROBE_FOREST=1`, Mesa GLCore and `-force-gfx-direct`. The same 640 × 360 camera, three poses and seven settings per pose were used for each shader. The baseline used the tree shader from `02864a5a` and the same scene and scripts as the candidate. Other geometry is included. Wind and detail placement can vary.
+
+| Critical profile view | Original fragment shader invocations | First direction fix | Final fade |
+| --- | ---: | ---: | ---: |
+| Saved start | 6,906,688 | 8,099,552 | 6,879,584 |
+| Forest slope | 15,767,808 | 16,141,344 | 15,771,712 |
+| Open view | 7,780,736 | 8,888,384 | 7,774,208 |
+
+The initial fix increased fragment invocations by 17.3% in the saved starting view. Rejecting the opposite side, using one projection ray and tapering the outside of the blend removed that increase. Submitted primitives and vertex shader invocations matched the original in all 21 views. The final per-view change in fragment invocations averaged −0.11% and ranged from −0.41% to +0.21%. These are OpenGL pipeline statistics from a software renderer. GPU milliseconds, power, draw calls and handset FPS need separate measurements.
 
 ## Handset comparison
 
