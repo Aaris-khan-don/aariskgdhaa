@@ -182,6 +182,14 @@ namespace Aaris.MapReview.Editor
                     !Physics.SphereCast(pivot, .18f, (shifted - pivot).normalized, out _,
                         Vector3.Distance(pivot, shifted) + .08f, Physics.DefaultRaycastLayers,
                         QueryTriggerInteraction.Ignore), "The inward step retains an unobstructed camera arm");
+                // Returning to the shoulder at 90 steps/s exposed a second
+                // graze. Replay its 86 cm loss, including the 8 cm wall gap.
+                Vector3 returning = pivot + arm.normalized * (tree.distance + .78f);
+                Vector3 shortStep = orbit * Vector3.left * (12f / 90f);
+                step.SetValue(player, shortStep);
+                Check(Vector3.Distance(resolve(pivot, returning), returning + shortStep) < .002f,
+                    "A sub-metre graze during shoulder recovery still takes a clear inward step");
+                step.SetValue(player, inward);
                 blocker.transform.SetPositionAndRotation(pivot + (shifted - pivot) * .75f,
                     Quaternion.LookRotation(arm));
                 Physics.SyncTransforms();

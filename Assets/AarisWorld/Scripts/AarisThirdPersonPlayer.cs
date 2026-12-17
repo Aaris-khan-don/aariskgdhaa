@@ -1150,7 +1150,9 @@ namespace Aaris.MapReview
             // several metres in one frame. Only on a large, sideways terrain
             // hit while walking, try one short move towards the centreline.
             // The alternate arm must clear the same full sweep and padding.
-            if (length - allowed > 1f && inwardCameraStep.sqrMagnitude > .0001f &&
+            // A second graze on the way back to the shoulder can cost only
+            // 86 cm, still a visible snap even after avoiding the first hit.
+            if (length - allowed > .5f && inwardCameraStep.sqrMagnitude > .0001f &&
                 Vector3.Dot(inwardCameraStep, hit.normal) > .05f &&
                 Mathf.Abs(hit.normal.y) < .35f && hit.collider is TerrainCollider)
             {

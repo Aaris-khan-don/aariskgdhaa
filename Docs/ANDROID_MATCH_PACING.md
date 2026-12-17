@@ -6,9 +6,19 @@
 
 At about (−514, 15.3, −137) on the saved island, one 7 cm walking step made the shoulder camera jump forward 3.35 m. The Editor interval was 16.8 ms. A tree clipped the camera path near the player while most of the arm was still clear. This can feel like a hitch even with regular frame intervals.
 
-During normal movement, a sideways terrain hit that would shorten the arm by over a metre can trigger one more sphere sweep towards the centreline. Only a fully clear second path with the same 18 cm radius and 8 cm padding can keep the longer view. The spring holds a more central view briefly before returning to the shoulder. A blocked second path keeps the first safe stop. Ordinary clear views, instant handoffs, aiming and firing do not request that second sweep.
+During normal movement, a sideways terrain hit that would shorten the arm by over half a metre can trigger one more sphere sweep towards the centreline. Only a fully clear second path with the same 18 cm radius and 8 cm padding can keep the longer view. The spring holds a more central view briefly before returning to the shoulder. A blocked second path keeps the first safe stop. Ordinary clear views, instant handoffs, aiming and firing do not request that second sweep.
 
 In two fixed-step Unity Play Mode runs with 100 spawned rivals, all 4,800 sampled player positions matched. On frame 2,963 the camera travelled 0.21 m after the change, down from 3.35 m. Both runs ended against the same terrain obstacle. The native `AarisCoreGameplayVerification.Run` fixture checks this location, a blocked alternate and the existing wall clearance during sharp turns. These are spatial measurements, independent of handset presentation time.
+
+Shorter walks through the same eight-metre section revealed another graze while the camera returned to the shoulder. At 90 simulation steps per second a one-metre threshold left a 91 cm jump. Reducing the threshold to half a metre brought that peak down to 14 cm. The table shows the largest single camera step in each replay. The rates refer to fixed simulation timing in the Editor.
+
+| Steps per second | Original | With clearance check |
+| ---: | ---: | ---: |
+| 30 | 3.40 m | 0.42 m |
+| 45 | 3.38 m | 0.28 m |
+| 60 | 3.36 m | 0.21 m |
+| 90 | 3.34 m | 0.14 m |
+| 120 | 3.33 m | 0.11 m |
 
 ### Walking on high-refresh displays
 
