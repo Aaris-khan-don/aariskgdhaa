@@ -1,6 +1,8 @@
-## 17 December 2026 | Walking performance review in progress
+## 17 December 2026 | Ground frame pacing under review
 
-Baseline main dd9b5d0a8ef7db32e732620b4f8ecc1a6aca74d3. Unity 6000.3.26f1 loaded TerrainDemoScene with four terrain tiles. A seeded ground route covered 179.9 m over 2,400 simulation steps with 100 rivals. The first Android source tests identified lost background pacing on recurrent missed frames outside the constrained startup profile. The candidate passes the 30, 45 and 60 FPS replay and all 100 dormant actors receive turns within 27 contended frames. Rendering comparisons and validation are in progress. The Linux CPU renderer cannot establish on-device FPS. No APK build requested or started.
+[PR #297](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/297) proposes 1eb6abbb1a23ec34a30c2c06e3eb8bd8037dee58 on dd9b5d0a8ef7db32e732620b4f8ecc1a6aca74d3. The reviewed tree c0454d94e643bcfcc5bc1b14878f64a336c31fad changes 12 files. GitHub checks, the final paired walk, a longer combat soak, merge and the clean checkout sync are pending.
+
+All 318 independent validation scripts and four Unity 6000.3.26f1 reference compiles passed. The sparse ground test previously failed to activate shared admission. It now passes at 30, 45 and 60 Hz. A contended 30 Hz replay with 0.6 ms per turn serves four turns per frame and all 100 actors in 27 frames. Native terrain contacts passed the three-leaf burst. At the saved start, the wide ground comparison on Mesa measured 551 to 447 draw submissions in both pairs. The software renderer and the 179.9 m headless walk cannot establish Android FPS. No APK requested or built.
 
 ## 17 December 2026 | Hero stance and ground contact
 
