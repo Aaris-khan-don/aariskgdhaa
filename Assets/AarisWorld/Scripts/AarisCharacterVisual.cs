@@ -221,6 +221,7 @@ namespace Aaris.MapReview
         private Vector3 lastMotorPosition;
         private AnimationClip idleClip, walkClip, runClip;
         private float locomotionPhase, crouchPhase, crawlPhase;
+        private float sampledStride;
         private float gaitDirection = 1f; // Stable contact phase for backpedal.
         // Avoid repeated managed-to-native Playables calls for settled poses.
         // Each cached value mirrors the weight last sent to the native graph.
@@ -2126,6 +2127,34 @@ namespace Aaris.MapReview
             public float height;
         }
 
+        // The retargeted 100STYLE clips have asymmetric contact timing.
+        // In the middle of each measured support window the boot must move
+        // back relative to the actor by exactly the distance travelled.
+        // Fade back to mocap on either side, during pivots and for strafes.
+        private float MatchSupportTravel(Transform foot, float turnRate, ref Vector3 sample)
+        {
+            if (!naturalMocapLoaded || !leftHeroSole.valid || !rightHeroSole.valid) return 0f;
+            float moving = lastBaseWeights[1] + lastBaseWeights[2] + lastBaseWeights[9];
+            if (sampledStride <= 0f || moving <= .01f || Mathf.Abs(turnRate) >= 100f) return 0f;
+            Vector3 forward = transform.forward;
+            float drive = Vector3.Dot(controller.velocity, forward) * gaitDirection;
+            float straight = Mathf.InverseLerp(.35f, 1.4f, drive) *
+                (1f - Mathf.InverseLerp(25f, 100f, Mathf.Abs(turnRate))) *
+                (1f - Mathf.InverseLerp(.12f, .52f, Mathf.Abs(Vector3.Dot(
+                    controller.velocity, transform.right)) / Mathf.Max(.1f, drive)));
+            if (straight <= .001f) return 0f;
+            bool left = foot == leftFootBone;
+            float mid = left ? Mathf.Lerp(.19f, Mathf.Lerp(.14f, .045f, sprintBlend), walkRunBlend)
+                : Mathf.Lerp(.77f, .735f, walkRunBlend);
+            float relative = Mathf.Repeat(mid - locomotionPhase + .5f, 1f) - .5f;
+            float distance = relative * sampledStride;
+            float contact = moving * straight * (1f - Mathf.SmoothStep(0f, 1f,
+                Mathf.InverseLerp(.21f, .46f, Mathf.Abs(distance))));
+            float offset = distance - Vector3.Dot(sample - transform.position, forward);
+            sample += forward * (Mathf.Clamp(offset, -.16f, .16f) * contact);
+            return contact;
+        }
+
         private void PlantUprightContact(Transform thigh, Transform shin,
             Transform foot, float planarSpeed, float turnDegreesPerSecond,
             float uprightWeight, Vector3 kneeForward,
@@ -2144,6 +2173,16 @@ namespace Aaris.MapReview
             // from the animated ankle. Sample height and normal at the actual goal.
             bool turningFast = Mathf.Abs(turnDegreesPerSecond) > 140f;
             Vector3 sampleWorld = foot.position;
+            if (!plantLocked && !turningFast && leftHeroSole.valid && rightHeroSole.valid &&
+                actions != null && !actions.IsArmed && planarSpeed < .22f && lastBaseWeights[0] > .8f)
+            {
+                // Set the relaxed footprint once, before sampling its floor.
+                // Preserve authored stagger and the existing planted yaw lock.
+                Vector3 side = transform.right;
+                float width = Vector3.Dot(sampleWorld - thigh.position, side);
+                float excess = width - Mathf.Clamp(width, -.108f, .108f);
+                sampleWorld -= side * Mathf.Clamp(excess, -.07f, .07f);
+            }
             if (plantLocked)
             {
                 Vector3 horizontalError = Vector3.ProjectOnPlane(
@@ -2168,6 +2207,7 @@ namespace Aaris.MapReview
                 sampleWorld.z = plantWorld.z;
             }
 
+            float travelContact = MatchSupportTravel(foot, turnDegreesPerSecond, ref sampleWorld);
             Vector3 supportNormal = coarseSupport.normal;
             float supportY = coarseSupport.foot == foot &&
                 coarseSupport.footPosition.Equals(sampleWorld)
@@ -2201,6 +2241,7 @@ namespace Aaris.MapReview
                 Mathf.InverseLerp(0.8f, fullRunSpeed, planarSpeed));
             float solveWeight = gap <= 0f ? 1f : speedWeight;
             float finalWeight = contactWeight * solveWeight * Mathf.Clamp01(uprightWeight);
+            finalWeight = Mathf.Lerp(finalWeight, uprightWeight, travelContact * contactWeight);
             // The pelvis can rise in a settled idle while both already locked
             // boots stay planted. This branch is absent from gait/low stances.
             if (relaxedIdleBalanceApplied && plantLocked) finalWeight = 1f;
@@ -2339,6 +2380,155 @@ namespace Aaris.MapReview
             if (visual != null && visual.activeSelf == paused)
                 visual.SetActive(!paused);
             if (!paused) HideLegacyPlaceholders();
+        }
+
+        // These weights describe the pose already sampled by the GameTime
+        // graph. The blend targets written at the end of LateUpdate are for
+        // the NEXT frame. Using stance intent here snaps the feet and hem
+        // back to a standing solution one frame before the pelvis moves.
+        internal float SampledProne { get; private set; }
+        internal float SampledCrouch { get; private set; }
+
+        // A low reaching hand should not jack up the entire pelvis. Keep
+        // the authored stroke except during transfer of body weight.
+        // Armed hands belong to the weapon pass and are never driven here.
+        private static void SupportFreeArm(Transform arm, Transform elbow, Transform hand,
+            Transform middle, Vector3 point, Vector3 normal, float flat, float brace)
+        {
+            if (arm == null || elbow == null || hand == null) return;
+            float wrist = Vector3.Dot(hand.position - point, normal);
+            float forearm = Vector3.Dot(elbow.position - point, normal);
+            if (wrist >= .058f && forearm >= .068f && brace <= .001f) return;
+            Vector3 target = hand.position + normal * (Mathf.Max(0f, .058f - wrist) * flat);
+            if (brace > .001f)
+            {
+                // Catch the descent and push up just below the shoulder.
+                // The two-bone reach naturally releases the palm when the
+                // shoulder is too high for a straight arm to touch.
+                Vector3 reach = Vector3.ProjectOnPlane(hand.position - arm.position, normal);
+                float height = Vector3.Dot(arm.position - point, normal);
+                Vector3 palm = arm.position + Vector3.ClampMagnitude(reach, .115f) +
+                    normal * (.066f - height);
+                target = Vector3.Lerp(target, palm, brace);
+            }
+            float minimum = elbow.position.y + (.068f - forearm) / normal.y;
+            Vector3 pole = Vector3.ProjectOnPlane(elbow.position - arm.position, normal);
+            PlantLegToTarget(arm, elbow, hand, target, pole, 1f, minimum, .65f * brace);
+            if (middle != null && brace > .001f)
+            {
+                Vector3 fingers = middle.position - hand.position;
+                Vector3 level = Vector3.ProjectOnPlane(fingers, normal);
+                if (level.sqrMagnitude > .0001f)
+                    hand.rotation = Quaternion.Slerp(Quaternion.identity,
+                        Quaternion.FromToRotation(fingers, level), brace) * hand.rotation;
+            }
+        }
+
+        private void SupportHeroStance(Vector3 surface, Vector3 normal, float crouch, float prone)
+        {
+            float squat = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.18f, .88f, crouch));
+            float flat = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.58f, .96f, prone));
+            // Leave enough room below the seat for the thighs to rotate
+            // through kneeling, then transfer weight onto the chest and hips.
+            float hip = Vector3.Dot(locomotionHipsBone.position - surface, normal);
+            float room = transform.TransformPoint(controller.center +
+                Vector3.up * (.5f * controller.height)).y - .105f - proneHeadBone.position.y;
+            float raise = Mathf.Min(Mathf.Max(0f, room), Mathf.Max(0f, .625f - hip) * squat);
+            float transfer = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.05f, .38f, prone)) *
+                (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.5f, .9f, prone)));
+            raise = Mathf.Max(raise, Mathf.Min(Mathf.Max(0f, room),
+                Mathf.Max(0f, .615f - hip) * transfer));
+            raise = Mathf.Max(raise, Mathf.Clamp(.165f - hip, 0f, .135f) * flat);
+            if (raise > .0001f) visual.transform.position += normal * raise;
+            if (!actions.IsArmed && prone > .26f)
+            {
+                float brace = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.26f, .57f, prone)) *
+                    (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.88f, .99f, prone)));
+                SupportFreeArm(leftUpperArmBone, leftForearmBone, proneLeftHandBone,
+                    leftMiddleBone, surface, normal, flat, brace);
+                SupportFreeArm(rightUpperArmBone, rightForearmBone, proneRightHandBone,
+                    rightMiddleBone, surface, normal, flat, brace);
+            }
+        }
+
+        // Solve in the sagittal plane of EACH leg. A world-up bend pole
+        // when lying flat folds the knees backwards. Rotate the pole with
+        // the hip-to-ankle line, then open it outwards for a crawl stroke.
+        private void PlantHeroLeg(Transform thigh, Transform shin, Transform foot,
+            HeroBootSole sole, float sign, Vector3 normal, float prone, float weight)
+        {
+            Vector3 forward = Vector3.ProjectOnPlane(transform.forward, normal).normalized;
+            Vector3 side = Vector3.Cross(normal, forward);
+            Vector3 hip = thigh.position;
+            float upper = Vector3.Distance(hip, shin.position);
+            float lower = Vector3.Distance(shin.position, foot.position);
+            float span = upper + lower;
+            // Keep the feet behind a low pelvis until it has lifted far
+            // enough to bring the knees underneath when rising to a squat.
+            float extension = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.035f,
+                Mathf.Lerp(.78f, .54f, SampledCrouch), prone));
+            float animated = Vector3.Dot(foot.position - hip, forward);
+            float step = lastBaseWeights[6];
+            float tuck = lastBaseWeights[11] * Mathf.InverseLerp(.05f, .41f, span + animated);
+            // ALS's looping crouch clip has a discontinuous ankle at
+            // its seam. Travel 0.70 m during the planted half of a 1.40 m
+            // cycle. Only the returning foot clears the ground.
+            float phase = Mathf.Repeat(crouchPhase + (sign < 0f ? 0f : .5f), 1f);
+            float recovery = Mathf.Clamp01(phase * 2f - 1f);
+            float travel = phase < .5f ? .45f - 1.40f * phase :
+                Mathf.SmoothStep(-.25f, .45f, recovery);
+            float stride = Mathf.Lerp(.14f + sign * .038f, travel, step);
+            float lateral = Mathf.Lerp(.087f - .039f * step, .068f + .02f * tuck, extension);
+            // The endpoint is just short of full extension at rest. At
+            // mid-stroke only the recovering knee comes out to the side.
+            float behind = span - .009f - .077f * tuck;
+            Vector3 offset = forward * Mathf.Lerp(stride, -behind, extension) + side * (sign * lateral);
+            Vector3 goal = hip + offset;
+            Vector3 probe = Vector3.Lerp(foot.position, goal, weight);
+            float ground = SupportedAnkleY(foot, 0f, out Vector3 up, probe);
+            if (float.IsNaN(ground) || up.y < .4f) return;
+            probe.y = ground;
+
+            // Construct a frame from the tailored sole's actual axes, not
+            // from the FBX foot's local rotation. Roll over the toe during
+            // descent and leave the instep resting on the floor in prone.
+            Vector3 bootForward = foot.TransformVector(sole.lengthAxis).normalized;
+            Vector3 bootUp = Vector3.Cross(bootForward, foot.TransformVector(sole.widthAxis));
+            Quaternion source = Quaternion.LookRotation(bootForward, bootUp);
+            float pitch = extension * (136f - 19f * tuck);
+            Quaternion orientation = Quaternion.LookRotation(Vector3.ProjectOnPlane(forward, up), up) *
+                Quaternion.Euler(pitch, sign * Mathf.Lerp(12f, 21f, extension), 0f);
+            Quaternion rotation = Quaternion.Slerp(foot.rotation,
+                orientation * Quaternion.Inverse(source) * foot.rotation, weight);
+            float ankle = HeroSoleSupportY(foot, probe, ground, 0f, up, rotation);
+            // Once the boot rolls beyond vertical, the raised seam and
+            // the next two toe rings (BuildBoot) can lead the outsole.
+            // Project their forward and vertical extents onto the support.
+            Quaternion delta = rotation * Quaternion.Inverse(foot.rotation);
+            float down = -Vector3.Dot(delta * bootForward, up);
+            float vertical = Vector3.Dot(delta * bootUp.normalized, up);
+            float seam = .201f * down + .091f * vertical;
+            float toe = Mathf.Max(.194f * down + .052f * vertical, .168f * down + .015f * vertical);
+            ankle = Mathf.Max(ankle, ground + (Mathf.Max(seam, toe) + .004f) / up.y);
+            float swing = Mathf.Sin(Mathf.PI * recovery);
+            float lift = .068f * swing * swing * step * (1f - extension);
+            probe.y = goal.y = ankle + lift;
+            Vector3 line = (probe - hip).normalized;
+            Vector3 pole = Vector3.Cross(line, side) +
+                side * sign * Mathf.Lerp(.15f, .42f + tuck * 1.6f, extension);
+            Vector3 floorPoint = new Vector3(probe.x, ground, probe.z);
+            float kneeFloor = ground + .084f;
+            if (extension > .01f)
+            {
+                // Anchor the knee guard at the knee, not the boot. An uphill
+                // foot can be a full shin-length away from the knee sample.
+                Vector3 middle = Vector3.Lerp(hip, probe, upper / span);
+                kneeFloor = middle.y + (.084f - Vector3.Dot(middle - floorPoint, normal)) / normal.y;
+            }
+            PlantLegToTarget(thigh, shin, foot, goal, pole, weight,
+                kneeFloor, 1f, supportNormal: up, enforceFootSupport: true,
+                minimumFootSupportDistance: Vector3.Dot(probe, up));
+            foot.rotation = rotation;
         }
 
         private void LateUpdate()
@@ -2677,6 +2867,35 @@ namespace Aaris.MapReview
                         standingShoeOffset = corrected;
                     }
                 }
+                // Reach the floor with a flexed supporting leg, especially
+                // at heel strike. The pelvis offset is local to this sample.
+                // Preserve the flight between contacts when running.
+                if (naturalMocapLoaded && leftHeroSole.valid && rightHeroSole.valid &&
+                    leftThigh != null && leftShin != null && rightThigh != null && rightShin != null &&
+                    !returningFromProne && Mathf.Abs(stanceGap) < .16f)
+                {
+                    bool left = stanceFoot == leftFootBone;
+                    Transform thigh = left ? leftThigh : rightThigh;
+                    Transform shin = left ? leftShin : rightShin;
+                    float walk = lastBaseWeights[1];
+                    float run = lastBaseWeights[2] + lastBaseWeights[9];
+                    float load = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.01f, .085f, stanceGap));
+                    float support = Mathf.Clamp01(lastBaseWeights[0] + walk + run * load);
+                    Vector3 goal = stanceFoot.position;
+                    // At walking speed the support pass levels the sole.
+                    // Allow for that roll before measuring the leg's reach.
+                    float flatAnkle = supportY - UprightAnkleClearance(planar) + .11f / supportNormal.y;
+                    goal.y = Mathf.Lerp(soleSupportY, flatAnkle, walk);
+                    float reach = RelaxedLegReach(thigh, shin, stanceFoot);
+                    float margin = RelaxedLegPelvisRise(thigh.position - goal, reach);
+                    if (float.IsFinite(margin) && support > .001f)
+                    {
+                        float flex = .013f * walk + .029f * run;
+                        float down = Mathf.Clamp(flex - margin, 0f, .115f) * support;
+                        visualRoot.position -= Vector3.up * down;
+                        coarseSupport.footPosition = stanceFoot.position;
+                    }
+                }
             }
             // Match the stance headroom to the physical 1.14m/0.62m
             // capsule after any retargeting scale adjustment. Never move
@@ -2884,7 +3103,30 @@ namespace Aaris.MapReview
             bool useUprightContact = !visuallyAirborne && graphReady &&
                 (lowPose < 0.02f ||
                     (!crouching && !prone && lowPose < 0.18f));
-            if (!useUprightContact && ankleRigWeight > 0.005f)
+            SampledProne = lastBaseWeights[10] + lastBaseWeights[11];
+            SampledCrouch = lastBaseWeights[5] + lastBaseWeights[6];
+            float sampledLow = SampledCrouch + SampledProne;
+            bool tailored = tacticalSoldierLoaded && cc0CrawlLoaded && alsCrouchLoaded &&
+                !visuallyAirborne && graphReady && actions != null &&
+                leftHeroSole.valid && rightHeroSole.valid && locomotionHipsBone != null &&
+                leftThigh != null && leftShin != null && rightThigh != null && rightShin != null &&
+                proneHeadBone != null && (aerialDrop == null || aerialDrop.HasLanded);
+            if (tailored && sampledLow > .02f)
+            {
+                useUprightContact = false;
+                Vector3 surface = hasProneBodySupport && SampledProne > .01f ? proneSupportPoint :
+                    transform.TransformPoint(controller.center - Vector3.up * (controller.height * .5f)) -
+                    Vector3.up * controller.skinWidth;
+                Vector3 normal = hasProneBodySupport && SampledProne > .01f ? proneSupportNormal : Vector3.up;
+                SupportHeroStance(surface, normal, SampledCrouch, SampledProne);
+                float weight = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.02f, .46f, sampledLow));
+                PlantHeroLeg(leftThigh, leftShin, leftFootBone, leftHeroSole, -1f,
+                    normal, SampledProne, weight);
+                PlantHeroLeg(rightThigh, rightShin, rightFootBone, rightHeroSole, 1f,
+                    normal, SampledProne, weight);
+                leftLowPlantLocked = rightLowPlantLocked = false;
+            }
+            else if (!useUprightContact && ankleRigWeight > 0.005f)
             {
                 float proneShare = proneRigWeight / Mathf.Max(totalRigWeight, 0.0001f);
                 float lowClearance = Mathf.Lerp(PlantedAnkleMetres,
@@ -3216,7 +3458,7 @@ namespace Aaris.MapReview
             // at the same proportion of their actual two-bone reach, behind
             // the measured head-to-pelvis axis. No per-rig metre offsets.
             // Ground probes use the FINAL proposed X/Z on each ankle.
-            if (cc0SettledProne && leftThigh != null && rightThigh != null &&
+            if (!tailored && cc0SettledProne && leftThigh != null && rightThigh != null &&
                 leftShin != null && rightShin != null &&
                 leftFootBone != null && rightFootBone != null &&
                 locomotionHipsBone != null && proneHeadBone != null)
@@ -3327,6 +3569,21 @@ namespace Aaris.MapReview
                     bodyPitch += Mathf.Sin(Time.time * 1.85f) * .34f * standingShare * stillness;
                 }
                 balanceSpineBone.localRotation *= Quaternion.Euler(bodyPitch, 0f, bodyRoll);
+                if (tacticalSoldierLoaded && actions != null && actions.IsArmed &&
+                    actions.Stance == AarisBattleActions.PlayerStance.Standing &&
+                    stanceNeckBone != null && locomotionHipsBone != null)
+                {
+                    // The retargeted rifle carry leans back at speed. Bring
+                    // the shoulders over the supporting leg while keeping
+                    // the view level. Inventory solves both grips afterwards.
+                    Vector3 trunk = stanceNeckBone.position - locomotionHipsBone.position;
+                    float ready = Mathf.Lerp(3f, 12f, Mathf.InverseLerp(.3f, 5.7f, planar));
+                    float pitch = Mathf.Clamp((ready - ForwardPitch(trunk)) * 1.25f, 0f, 24f) *
+                        Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.6f, .99f, standingShare));
+                    Quaternion correction = Quaternion.AngleAxis(pitch, transform.right);
+                    balanceSpineBone.rotation = correction * balanceSpineBone.rotation;
+                    stanceNeckBone.rotation = Quaternion.Inverse(correction) * stanceNeckBone.rotation;
+                }
             }
 
             if (tacticalSoldierLoaded && !visuallyAirborne && graphReady &&
@@ -3365,9 +3622,14 @@ namespace Aaris.MapReview
                 float sprintTarget = Mathf.InverseLerp(
                     sprintStart, sprintCeiling, horizontal);
                 float airTarget = visuallyAirborne ? 1f : 0f;
-                runBlend = Mathf.Lerp(runBlend, movementTarget, alpha);
-                walkRunBlend = Mathf.Lerp(walkRunBlend, runTarget, alpha);
-                sprintBlend = Mathf.Lerp(sprintBlend, sprintTarget, alpha);
+                // The capsule already accelerates and brakes gradually. A
+                // second long filter held a running stride after coming to
+                // rest and left the idle boots dragging during push-off.
+                float stepAlpha = 1f - Mathf.Exp(-dt / Mathf.Min(.095f,
+                    Mathf.Max(.04f, blendResponseSeconds)));
+                runBlend = Mathf.Lerp(runBlend, movementTarget, stepAlpha);
+                walkRunBlend = Mathf.Lerp(walkRunBlend, runTarget, stepAlpha);
+                sprintBlend = Mathf.Lerp(sprintBlend, sprintTarget, stepAlpha);
                 airborneBlend = Mathf.Lerp(airborneBlend, airTarget, alpha);
 
                 // Rapid crouch/prone changes can overlap during exponential
@@ -3511,6 +3773,7 @@ namespace Aaris.MapReview
                 {
                     float standStride = Mathf.Lerp(1.25f,
                         Mathf.Lerp(2.55f, 3.65f, sprintBlend), walkRunBlend);
+                    sampledStride = standStride;
                     float distance = resolvedGroundTravelMetres;
                     // Camera-facing combat allows real backpedalling. A forward
                     // walk clip played in forward time while travelling backwards

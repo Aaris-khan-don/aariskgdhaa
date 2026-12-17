@@ -20,11 +20,20 @@ namespace Aaris.MapReview
         Transform[] bones;
         readonly Transform[] tailRoots=new Transform[4], tailTips=new Transform[4];
         readonly Vector3[] tailAnchors=new Vector3[4];
+        // The last three rows of each leading seam have majority tip
+        // weight. Cache their exact skinning offsets when building the coat.
+        struct SeamSample
+        {
+            public Vector3 root, tip;
+            public float tipWeight;
+        }
+        readonly SeamSample[] frontSeams = new SeamSample[6];
         readonly float[] panelLengths=new float[4];
         readonly List<Mesh> ownedMeshes=new List<Mesh>(3);
         readonly List<SkinnedMeshRenderer> hiddenSources=new List<SkinnedMeshRenderer>(5);
         CharacterController controller;
         AarisBattleActions actions;
+        AarisCharacterVisual pose;
         Mesh garmentMesh;
         SkinnedMeshRenderer skin;
         float tailLength,lastYaw,turnLag,speedBlend,crouchBlend,proneBlend;
@@ -49,6 +58,7 @@ namespace Aaris.MapReview
 
         bool Build(Animator animator,Transform player)
         {
+            pose=player.GetComponent<AarisCharacterVisual>();
             actor=player; controller=player.GetComponent<CharacterController>(); actions=player.GetComponent<AarisBattleActions>();
             HumanBodyBones[] ids={HumanBodyBones.Hips,HumanBodyBones.Spine,HumanBodyBones.Chest,HumanBodyBones.Neck,
                 HumanBodyBones.LeftUpperArm,HumanBodyBones.LeftLowerArm,HumanBodyBones.LeftHand,
@@ -79,6 +89,19 @@ namespace Aaris.MapReview
                 tailRoots[i]=MakeBone("Coat "+(front?"Front ":"Back ")+(left?"L":"R"),World(anchor),actor.rotation);
                 tailTips[i]=MakeTip("Flexible hem",tailRoots[i],panelLengths[i]*.53f);
                 tailAnchors[i]=hips.InverseTransformPoint(tailRoots[i].position);
+                if(front)
+                {
+                    for(int row=0;row<3;row++)
+                    {
+                        float v=1f-row/9f;
+                        Vector3 seam=World(PanelPoint(wc,i,0f,v));
+                        frontSeams[i*3+row]=new SeamSample {
+                            root=tailRoots[i].InverseTransformPoint(seam),
+                            tip=tailTips[i].InverseTransformPoint(seam),
+                            tipWeight=TailWeight(v,0,1).weight0
+                        };
+                    }
+                }
                 bones[FirstTail+i*2]=tailRoots[i]; bones[FirstTail+i*2+1]=tailTips[i];
             }
             var mesh=new Tailoring(this);
@@ -786,7 +809,11 @@ namespace Aaris.MapReview
             turnLag=Mathf.Lerp(turnLag,Mathf.Clamp(-yawRate*.024f,-10f,10f),1-Mathf.Exp(-dt*7f));
             float crouch=actions!=null&&actions.Stance==AarisBattleActions.PlayerStance.Crouching?1:0;
             float prone=actions!=null&&actions.Stance==AarisBattleActions.PlayerStance.Prone?1:0;
-            crouchBlend=Mathf.Lerp(crouchBlend,crouch,1-Mathf.Exp(-dt*10f));proneBlend=Mathf.Lerp(proneBlend,prone,1-Mathf.Exp(-dt*9f));
+            // Follow the sampled hips on the way up as well as down. A
+            // separate intent filter dropped the hem below the ground before
+            // the body started rising out of prone.
+            crouchBlend=pose!=null ? pose.SampledCrouch : Mathf.Lerp(crouchBlend,crouch,1-Mathf.Exp(-dt*10f));
+            proneBlend=pose!=null ? pose.SampledProne : Mathf.Lerp(proneBlend,prone,1-Mathf.Exp(-dt*9f));
             Vector3 torsoUp=(chest.position-hips.position).normalized;
             float floor=Mathf.Min(leftFoot.position.y,rightFoot.position.y)-.108f;
             // All four panels use the same actor frame and time sample.
@@ -796,12 +823,16 @@ namespace Aaris.MapReview
             // In prone the chest rises above the hips. Extending that
             // pitch backwards drives the hem through the ground. Follow
             // the cached support plane while retaining the torso heading.
-            if(proneBlend>.001f && actions!=null)
+            Vector3 point = default, normal = Vector3.up;
+            bool supported = proneBlend>.001f && actions!=null &&
+                actions.TryGetProneSupportPlane(out point, out normal);
+            if(supported)
             {
-                Vector3 alongGround=Vector3.ProjectOnPlane(torsoUp,actions.ProneGroundNormal);
+                Vector3 alongGround=Vector3.ProjectOnPlane(torsoUp,normal);
                 if(alongGround.sqrMagnitude>.01f) torsoUp=alongGround.normalized;
             }
-            Vector3 up = Vector3.Slerp(actorUp, torsoUp, proneBlend);
+            float laid = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.12f,.63f,proneBlend));
+            Vector3 up = Vector3.Slerp(actorUp, torsoUp, laid);
             Vector3 forward = Vector3.Cross(actorRight, up).normalized;
             if (forward.sqrMagnitude < .5f) forward = actorForward;
             Quaternion frame = Quaternion.LookRotation(forward, up);
@@ -810,7 +841,7 @@ namespace Aaris.MapReview
             float leftGait = Mathf.Sin(gaitTime) * speedBlend * 2f;
             float rightGait = Mathf.Sin(gaitTime + 1.3f) * speedBlend * 2f;
             float idleSway = Mathf.Sin(time * 1.7f) * .35f;
-            float damping = 1f - proneBlend * .85f;
+            float damping = 1f - laid * .85f;
             for(int i=0;i<4;i++)
             {
                 bool front=i<2,left=(i&1)==0;
@@ -845,6 +876,26 @@ namespace Aaris.MapReview
                 }
                 else hemTilt-=crouchBlend*18f;
                 tailTips[i].localRotation=Quaternion.Euler(hemTilt,turnLag*.25f*damping,gait*.3f);
+                if(front)
+                {
+                    // The two front seams lead the hem into the floor.
+                    // Restore the bind offset on each sample so a correction
+                    // never accumulates or follows the player into standing.
+                    Transform tip=tailTips[i];
+                    tip.localPosition=Vector3.down*(panelLengths[i]*.53f);
+                    if(supported)
+                    {
+                        float lift=0f;
+                        for(int row=0;row<3;row++)
+                        {
+                            SeamSample seam=frontSeams[i*3+row];
+                            Vector3 p=Vector3.Lerp(tailRoots[i].TransformPoint(seam.root),
+                                tip.TransformPoint(seam.tip),seam.tipWeight);
+                            lift=Mathf.Max(lift,(.008f-Vector3.Dot(p-point,normal))/seam.tipWeight);
+                        }
+                        if(lift>0f) tip.position+=normal*Mathf.Min(.09f,lift);
+                    }
+                }
             }
         }
         void OnDestroy(){foreach(var mesh in ownedMeshes)if(mesh!=null)Destroy(mesh);}
