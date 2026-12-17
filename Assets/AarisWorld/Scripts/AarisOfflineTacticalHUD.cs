@@ -1347,6 +1347,7 @@ namespace Aaris.MapReview
             site.visual = null;
             if (visual == null) return;
             if (supplyCueTarget == visual.transform) SetSupplyCue(null);
+            AarisSubjectContacts.Unregister(visual.transform);
             visual.SetActive(false);
             // Avoid refilling a memory-pressure cache immediately after it
             // was drained. This never touches other active pickup visuals.

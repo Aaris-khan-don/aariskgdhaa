@@ -3189,6 +3189,7 @@ namespace Aaris.MapReview
             if (motor == null) return;
             // Colliders and renderers leave the world immediately, even if
             // Unity has to finish a native destruction later in this frame.
+            AarisSubjectContacts.Unregister(motor.transform);
             motor.gameObject.SetActive(false);
             if (now < parkedCacheAllowedAt || body == null || wheels == null)
             {

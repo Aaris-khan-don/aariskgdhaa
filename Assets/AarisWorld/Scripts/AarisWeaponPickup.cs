@@ -11,6 +11,7 @@ namespace Aaris.MapReview
     public sealed class AarisWeaponPickup : MonoBehaviour
     {
         // A few millimetres keep the lowest part of the mesh clear of the ground.
+        private Vector2 contactSize;
         private const float ModelFloorClearance = 0.006f;
         // One bounded registration per successfully initialized pickup. The HUD can
         // discover nearby visible guns without any scene-wide Find call in Update.
@@ -212,7 +213,7 @@ namespace Aaris.MapReview
             nextBeaconVisibilityCheck = Time.unscaledTime +
                 Mathf.Abs(index % 9) * 0.05f;
             activePickups.Add(this);
-            Vector2 contactSize = new Vector2(
+            contactSize = new Vector2(
                 Mathf.Max(.19f, visualBounds.size.x * scale + .08f),
                 Mathf.Max(.28f, visualBounds.size.z * scale + .16f));
             AarisSubjectContacts.Register(transform, contactSize, .14f, 22f);
@@ -287,11 +288,15 @@ namespace Aaris.MapReview
         {
             // A streamed pickup may be temporarily disabled and reenabled.
             if (state != null && model != null && !consumed)
+            {
                 activePickups.Add(this);
+                AarisSubjectContacts.Register(transform, contactSize, .14f, 22f);
+            }
         }
 
         private void OnDisable()
         {
+            AarisSubjectContacts.Unregister(transform);
             activePickups.Remove(this);
             HideBeacon();
         }

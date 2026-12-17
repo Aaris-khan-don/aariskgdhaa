@@ -789,8 +789,15 @@ def run():
         assert "HumanBodyBones." + bone in inventory
     assert "private static void BendDigitTowardGrip(" in inventory
     assert "Quaternion.FromToRotation(" in inventory
-    assert "Vector3.Slerp(first.normalized" in inventory
-    assert "Vector3.Slerp(second.normalized" in inventory
+    finger_solver = inventory.split("private static void BendDigitTowardGrip(", 1)[1].split(
+        "private void ApplyFingerGrip(", 1)[0]
+    assert finger_solver.index("BendGripJoint(proximal,") < finger_solver.index("Vector3 tip = distal.position;") < finger_solver.index("BendGripJoint(middle,")
+    assert ".42f, proximalDegrees * frameScale" in finger_solver
+    assert ".58f, middleDegrees * frameScale" in finger_solver
+    assert "Mathf.Atan2(length, Vector3.Dot(segment, toward))" in finger_solver
+    assert "Mathf.Min(angle * fraction, limit)" in finger_solver
+    assert "Vector3.Slerp(unit, toward.normalized, fraction)" in finger_solver
+    assert "Quaternion.RotateTowards(current, target, limit)" in finger_solver
     assert "private void ApplyFingerGrip(float foregrip)" in inventory
     assert "BendDigitTowardGrip(rightGripDigits, 0," in inventory
     assert "8f, 11f" in inventory  # trigger index stays comparatively relaxed

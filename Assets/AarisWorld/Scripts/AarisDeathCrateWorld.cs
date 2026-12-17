@@ -112,7 +112,7 @@ namespace Aaris.MapReview
         }
 
         // The director waits for Prewarmed before starting the ground match.
-        // One shell per frame spreads native renderer/contact registration
+        // One shell per frame spreads native renderer preparation
         // across the existing drop/loading window, never a lethal hit frame.
         private IEnumerator PrewarmVisuals()
         {
@@ -658,6 +658,7 @@ namespace Aaris.MapReview
                     LootBeamHeight(distanceSquared, chosen.HasContent), width);
             }
             view.transform.position = chosen.position;
+            AarisSubjectContacts.Register(view.transform, new Vector2(.84f, .66f), .4f, 28f);
             view.SetActive(true);
             liveVisuals++;
         }
@@ -666,6 +667,7 @@ namespace Aaris.MapReview
         {
             if (drop.visual == null) return;
             if (crateBeams != null) beamsDirty = true;
+            AarisSubjectContacts.Unregister(drop.visual.transform);
             drop.visual.SetActive(false);
             if (unusedVisuals.Count < MaxVisuals)
                 unusedVisuals.Push(drop.visual);
@@ -772,7 +774,7 @@ namespace Aaris.MapReview
                 render.shadowCastingMode = ShadowCastingMode.Off;
                 render.receiveShadows = false;
             }
-            AarisSubjectContacts.Register(root.transform,new Vector2(.84f,.66f),.4f,28f);
+            AarisSubjectContacts.Prepare();
             return root;
         }
 
