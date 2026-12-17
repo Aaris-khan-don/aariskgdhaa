@@ -838,6 +838,50 @@ static class MobileDiagnosticsTests
             Require(AarisMobileStreamingFrameGate.Requests == before,
                 "Settled recovery repeatedly claimed the native slot");
 
+            // Four authored tiles, one expansion per eligible frame. Check
+            // an interrupted recovery and pressure returning midway through it.
+            f = new WorldFrameFixture();
+            f.BusyView();
+            f.mobileFoliageTiles = new Terrain[4];
+            f.originalTreeDistances = new float[4]; f.appliedTreeDistances = new float[4];
+            f.originalBillboardDistances = new float[4]; f.appliedBillboardDistances = new float[4];
+            f.originalDetailDistances = new float[4]; f.appliedDetailDistances = new float[4];
+            for (int i = 0; i < 4; i++)
+            {
+                f.originalTreeDistances[i] = 600f;
+                f.originalBillboardDistances[i] = f.originalDetailDistances[i] = 100f;
+                f.mobileFoliageTiles[i] = new Terrain {
+                    treeDistance = f.appliedTreeDistances[i] = 240f,
+                    treeBillboardDistance = f.appliedBillboardDistances[i] = 55f,
+                    detailObjectDistance = f.appliedDetailDistances[i] = 20f
+                };
+            }
+            f.Tick(210);
+            f.Tick(211, false);
+            Require(f.mobileFoliageTiles[0].treeDistance == 360f &&
+                f.mobileFoliageTiles[1].treeDistance == 240f && f.vegetationRecoveryPending,
+                "Competing work admitted a second foliage tile");
+            f.Tick(212);
+            Require(f.mobileFoliageTiles[1].treeDistance == 360f &&
+                f.mobileFoliageTiles[2].treeDistance == 240f, "Terrain growth did not resume one tile at a time");
+            for (int i = 0; i < 90; i++) f.worldPressure.Observe(.10f);
+            f.Tick(213, false);
+            foreach (Terrain tile in f.mobileFoliageTiles)
+                Require(tile.treeDistance == 240f, "Urgent foliage contraction waited behind recovery");
+            f.worldPressure = default;
+            for (int i = 0; i < 4; i++)
+            {
+                f.Tick(214 + i);
+                for (int j = 0; j < 4; j++)
+                {
+                    Terrain tile = f.mobileFoliageTiles[j];
+                    Require(j > i ? tile.treeDistance == 240f :
+                        tile.treeDistance == 360f && tile.treeBillboardDistance == 85f && tile.detailObjectDistance == 48f,
+                        "Tile admission missed a range or grew multiple tiles in one frame");
+                }
+            }
+            Require(!f.vegetationRecoveryPending, "Final foliage tile kept requesting work");
+
             // A fresh warning arrives before its cleanup flag is promoted in
             // Update; an active cleanup can also invalidate an earlier claim.
             f = new WorldFrameFixture();

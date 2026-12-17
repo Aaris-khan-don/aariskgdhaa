@@ -91,6 +91,25 @@ namespace Aaris.MapReview
             return false;
         }
 
+        internal float UpperRoomRise(out bool insideStairs)
+        {
+            insideStairs = false;
+            if (routes == null) return 0f;
+            for (int i = 0; i < routes.Length; i++)
+            {
+                Route route = routes[i];
+                bool interior = route.kind == "interior_L_stairs" || route.kind == "interior_U_stairs";
+                if ((!interior && route.kind != "exterior_stairs") || !ValidRoute(route)) continue;
+                Vector3 top = transform.TransformPoint(route.points[route.points.Length - 1]);
+                if (!TryGetGroundEntryLootPoints(out Vector3 entry, out _, out _)) return 0f;
+                float rise = top.y - entry.y;
+                if (rise < 2.5f || rise > 4f) return 0f;
+                insideStairs = interior;
+                return rise;
+            }
+            return 0f;
+        }
+
         // Only an authored roof stair is proof of access. A ceiling hit
         // alone can also be a sloping cabin roof or a sealed attic.
         internal bool TryRoofLanding(out Vector3 landing)
