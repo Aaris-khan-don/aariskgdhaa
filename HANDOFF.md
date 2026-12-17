@@ -1,8 +1,14 @@
-## 17 December 2026 | Ground frame pacing under review
+## 17 December 2026 | Ground streaming, dormant AI and far building submissions
 
-[PR #297](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/297) proposes 1eb6abbb1a23ec34a30c2c06e3eb8bd8037dee58 on dd9b5d0a8ef7db32e732620b4f8ecc1a6aca74d3. The reviewed tree c0454d94e643bcfcc5bc1b14878f64a336c31fad changes 12 files. GitHub checks, the final paired walk, a longer combat soak, merge and the clean checkout sync are pending.
+[PR #297](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/297) merged at 1acbbc1447cc4030c39b5b187674b04696a9c5f1. The reviewed head 1eb6abbb1a23ec34a30c2c06e3eb8bd8037dee58 on dd9b5d0a8ef7db32e732620b4f8ecc1a6aca74d3 and merged main share tree c0454d94e643bcfcc5bc1b14878f64a336c31fad. The selected Codespace fast-forwarded safely and the clean detached HEAD, 12 file digests and canonical main were verified. The sync used public HTTPS and left the configured remote unchanged.
 
-All 318 independent validation scripts and four Unity 6000.3.26f1 reference compiles passed. The sparse ground test previously failed to activate shared admission. It now passes at 30, 45 and 60 Hz. A contended 30 Hz replay with 0.6 ms per turn serves four turns per frame and all 100 actors in 27 frames. Native terrain contacts passed the three-leaf burst. At the saved start, the wide ground comparison on Mesa measured 551 to 447 draw submissions in both pairs. The software renderer and the 179.9 m headless walk cannot establish Android FPS. No APK requested or built.
+The sparse ground regression previously failed outside the constrained profile. Repeated misses now reach the shared optional slot and speculative prefetch spacing from the first paced frame. Busy Android frames spend a third of the extra overdue AI allowance. Two simultaneous landing refinements are admitted and the next path resumes at its certified position. Severely overloaded wide ground cameras can drop combined proxies beyond 760 m. Zoom and flight restore visibility immediately.
+
+All 318 independent scripts passed, including 25 C# harnesses. Four Unity 6000.3.26f1 reference compiles passed. Both Android variants were warning-free. Both standalone variants retained the two unused Android configuration warnings. Native contacts, the landing burst and 12 warmed camera renders passed. All 2,020 LFS files matched SHA-256. The GitHub head had 14 successful checks and two conditional skips.
+
+At the saved start Mesa draw submissions went from 551 to 447 in both pairs. The forest view initially showed no reduction. Two 179.9 m walks per revision with 100 rivals had no gameplay errors and no interval over 33.4 ms. Pooled Editor p99 was 18.39 ms before and 18.83 ms after, so there is no demonstrated walking CPU improvement. A five-minute combat soak in the uninstrumented headless project spawned 100 rivals with six placed nearby. Across 18,001 loaded intervals the p99 was 16.75 ms and the maximum was 21.43 ms. Separate prewarm and loaded warmup maxima were 41.70 and 39.80 ms. The player fired 109 shots and received 36 measured damage events. The original 60-second baseline also had no loaded interval above 33.4 ms.
+
+The Editor and Mesa results do not establish handset FPS or thermal behavior. No APK requested or built. A future device capture can follow Docs/ANDROID_MATCH_PACING.md. No merge or checkout sync remains.
 
 ## 17 December 2026 | Hero stance and ground contact
 
