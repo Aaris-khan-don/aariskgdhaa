@@ -332,6 +332,32 @@ namespace Aaris.MapReview.Editor
             root.transform.position=Vector3.up*3;
             update();
             Require((int)draw.GetValue(contacts)==0,"airborne contact rejected");
+            var singleton = type.GetField("instance", Priv);
+            object previous = singleton.GetValue(null);
+            try
+            {
+                singleton.SetValue(null, contacts);
+                var register = type.GetMethod("Register", Priv);
+                var unregister = type.GetMethod("Unregister", Priv);
+                var binding = new object[] { root.transform, new Vector2(.8f,.65f), .20f,
+                    22f, null, null, 0f, null, null, null, 0f };
+                root.transform.position = Vector3.up * .08f;
+                register.Invoke(null, binding);
+                register.Invoke(null, binding);
+                update();
+                Require((int)draw.GetValue(contacts) == 1 && (int)probes.GetValue(contacts) == 1,
+                    "a direct pool swap replaces the old probe deadline and foot references once");
+                unregister.Invoke(null, new object[] { root.transform });
+                update();
+                Require((int)draw.GetValue(contacts) == 0 &&
+                    et.GetField("root", Priv).GetValue(entries.GetValue(0)) == null,
+                    "returning a model releases its contact and owner");
+                register.Invoke(null, binding);
+                update();
+                Require((int)draw.GetValue(contacts) == 1 && (int)probes.GetValue(contacts) == 1,
+                    "a reused model samples fresh support in the same frame");
+            }
+            finally { singleton.SetValue(null, previous); }
             Object.DestroyImmediate(root);Object.DestroyImmediate(host);camera.enabled=false;
         }
         private static void Variants()

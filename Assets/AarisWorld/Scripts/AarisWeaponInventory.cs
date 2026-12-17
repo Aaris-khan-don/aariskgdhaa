@@ -1549,8 +1549,9 @@ namespace Aaris.MapReview
         {
             if (leftHand == null || leftThumb == null || leftMiddle == null ||
                 weaponRoot == null) return;
-            Vector3 finger = leftMiddle.position - leftHand.position;
-            Vector3 thumb = leftThumb.position - leftHand.position;
+            leftHand.GetPositionAndRotation(out Vector3 wrist, out Quaternion current);
+            Vector3 finger = leftMiddle.position - wrist;
+            Vector3 thumb = leftThumb.position - wrist;
             if (finger.sqrMagnitude < 0.0001f || thumb.sqrMagnitude < 0.0001f)
                 return;
             finger.Normalize();
@@ -1568,15 +1569,15 @@ namespace Aaris.MapReview
 
             Quaternion targetBasisA = Quaternion.LookRotation(across, barrel);
             Quaternion targetBasisB = Quaternion.LookRotation(-across, barrel);
-            Quaternion targetA = targetBasisA *
-                Quaternion.Inverse(currentBasis) * leftHand.rotation;
-            Quaternion targetB = targetBasisB *
-                Quaternion.Inverse(currentBasis) * leftHand.rotation;
-            Quaternion target = Quaternion.Angle(leftHand.rotation, targetA) <=
-                Quaternion.Angle(leftHand.rotation, targetB) ? targetA : targetB;
+            Quaternion inverse = Quaternion.Inverse(currentBasis);
+            Quaternion targetA = targetBasisA * inverse * current;
+            Quaternion targetB = targetBasisB * inverse * current;
+            // The larger absolute dot is the shorter rotation. Keep A on ties.
+            Quaternion target = Mathf.Abs(Quaternion.Dot(current, targetA)) >=
+                Mathf.Abs(Quaternion.Dot(current, targetB)) ? targetA : targetB;
             float frameScale = GripFrameScale();
             leftHand.rotation = Quaternion.RotateTowards(
-                leftHand.rotation, target, (aiming ? 52f : 38f) * frameScale);
+                current, target, (aiming ? 52f : 38f) * frameScale);
         }
 
         private static void BendDigitTowardGrip(Transform[] digits,
@@ -1588,52 +1589,69 @@ namespace Aaris.MapReview
             Transform proximal = digits[offset], middle = digits[offset + 1],
                 distal = digits[offset + 2];
             if (proximal == null || middle == null || distal == null) return;
-            Vector3 first = middle.position - proximal.position;
-            Vector3 towardFirst = gripTarget - middle.position;
-            if (first.sqrMagnitude > 0.000001f && towardFirst.sqrMagnitude > 0.000001f)
+            Vector3 joint = middle.position;
+            BendGripJoint(proximal, joint - proximal.position, gripTarget - joint,
+                .42f, proximalDegrees * frameScale);
+            // The first rotation moved both children. Sample the second segment
+            // from the new pose, including the distal endpoint.
+            Vector3 tip = distal.position;
+            BendGripJoint(middle, tip - middle.position, gripTarget - tip,
+                .58f, middleDegrees * frameScale);
+        }
+
+        private static void BendGripJoint(Transform joint, Vector3 segment, Vector3 toward,
+            float fraction, float limit)
+        {
+            float segmentSq = segment.sqrMagnitude, towardSq = toward.sqrMagnitude;
+            if (!(segmentSq > .000001f && towardSq > .000001f && limit > 0f)) return;
+            joint.rotation = GripRotation(joint.rotation, segment, toward, fraction, limit);
+        }
+
+        // Slerping the direction, finding its rotation and then rotating toward
+        // that rotation all follow the same shortest arc. Clamp the swept angle
+        // once. Both atan2 inputs contain the same factor |segment| * |toward|.
+        internal static Quaternion GripRotation(Quaternion current, Vector3 segment,
+            Vector3 toward, float fraction, float limit)
+        {
+            Vector3 axis = Vector3.Cross(segment, toward);
+            float axisSq = axis.sqrMagnitude;
+            if (axisSq <= .0001f * segment.sqrMagnitude * toward.sqrMagnitude)
             {
-                Vector3 desired = Vector3.Slerp(first.normalized,
-                    towardFirst.normalized, 0.42f);
-                Quaternion target = Quaternion.FromToRotation(
-                    first.normalized, desired) * proximal.rotation;
-                proximal.rotation = Quaternion.RotateTowards(
-                    proximal.rotation, target, proximalDegrees * frameScale);
+                // Parallel and opposing directions have no reliable cross axis.
+                // Match Unity's axis choice and small-angle behavior exactly.
+                Vector3 unit = segment.normalized;
+                Vector3 desired = Vector3.Slerp(unit, toward.normalized, fraction);
+                Quaternion target = Quaternion.FromToRotation(unit, desired) * current;
+                return Quaternion.RotateTowards(current, target, limit);
             }
-            Vector3 second = distal.position - middle.position;
-            Vector3 towardSecond = gripTarget - distal.position;
-            if (second.sqrMagnitude > 0.000001f && towardSecond.sqrMagnitude > 0.000001f)
-            {
-                Vector3 desired = Vector3.Slerp(second.normalized,
-                    towardSecond.normalized, 0.58f);
-                Quaternion target = Quaternion.FromToRotation(
-                    second.normalized, desired) * middle.rotation;
-                middle.rotation = Quaternion.RotateTowards(
-                    middle.rotation, target, middleDegrees * frameScale);
-            }
+            float length = Mathf.Sqrt(axisSq);
+            float angle = Mathf.Atan2(length, Vector3.Dot(segment, toward)) * Mathf.Rad2Deg;
+            return Quaternion.AngleAxis(Mathf.Min(angle * fraction, limit), axis / length) * current;
         }
 
         private void ApplyFingerGrip(float foregrip)
         {
             if (weaponRoot == null || !fingerRigResolved) return;
+            Vector3 up = weaponRoot.up;
             Vector3 trigger = weaponRoot.TransformPoint(
                 new Vector3(0.015f, -0.045f, -0.045f));
             BendDigitTowardGrip(rightGripDigits, 0,
-                trigger - weaponRoot.up * 0.006f, 8f, 11f);
-            Vector3 pistolGrip = trigger - weaponRoot.up * 0.060f +
+                trigger - up * 0.006f, 8f, 11f);
+            Vector3 pistolGrip = trigger - up * 0.060f +
                 weaponRoot.forward * 0.010f;
             BendDigitTowardGrip(rightGripDigits, 3, pistolGrip, 25f, 38f);
             BendDigitTowardGrip(rightGripDigits, 6,
-                pistolGrip - weaponRoot.up * 0.010f, 28f, 42f);
+                pistolGrip - up * 0.010f, 28f, 42f);
             BendDigitTowardGrip(rightGripDigits, 9,
-                pistolGrip - weaponRoot.up * 0.020f, 30f, 45f);
+                pistolGrip - up * 0.020f, 30f, 45f);
             Vector3 supportWrap = weaponRoot.TransformPoint(
                 new Vector3(0.025f, -0.045f, foregrip));
             BendDigitTowardGrip(leftGripDigits, 0, supportWrap, 18f, 28f);
             BendDigitTowardGrip(leftGripDigits, 3, supportWrap, 22f, 34f);
             BendDigitTowardGrip(leftGripDigits, 6,
-                supportWrap - weaponRoot.up * 0.008f, 24f, 38f);
+                supportWrap - up * 0.008f, 24f, 38f);
             BendDigitTowardGrip(leftGripDigits, 9,
-                supportWrap - weaponRoot.up * 0.016f, 26f, 40f);
+                supportWrap - up * 0.016f, 26f, 40f);
         }
 
         private void AlignSupportHand()

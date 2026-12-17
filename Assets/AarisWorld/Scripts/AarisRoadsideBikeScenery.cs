@@ -520,6 +520,7 @@ namespace Aaris.MapReview
                         AarisMobileStreamingFrameGate.Work.VehicleRetirement);
 #endif
                     GameObject retired = plan.visible;
+                    AarisSubjectContacts.Unregister(retired.transform);
                     retired.SetActive(false);
                     // Invariant: visible + pooled never exceeds the original
                     // three-model cap; keep a defensive bound for scene edits.
@@ -637,6 +638,7 @@ namespace Aaris.MapReview
                 if (renderer != null && layout != null)
                     renderer.sharedMaterials = layout;
             }
+            RegisterBikeContact(root.transform, cache.meshRoot);
             root.SetActive(true);
             return root;
         }
@@ -943,10 +945,15 @@ namespace Aaris.MapReview
             bikeVisuals.Add(root, new BikeVisualCache {
                 renderers = renderers, meshRoot = imported.transform, paintLayouts = layouts
             });
-            AarisSubjectContacts.Register(root.transform,
-                new Vector2(1.10f, 2.35f), .24f, 26f, visual: imported.transform, bikeAxleHalfSpan: .735f);
+            RegisterBikeContact(root.transform, imported.transform);
             return root;
         }
+
+        // Also rebind on a direct swap between two parking spots. There may
+        // be no intervening LateUpdate to invalidate the old ground plane.
+        private static void RegisterBikeContact(Transform root, Transform meshRoot) =>
+            AarisSubjectContacts.Register(root, new Vector2(1.10f, 2.35f),
+                .24f, 26f, visual: meshRoot, bikeAxleHalfSpan: .735f);
 
         private void OnDestroy()
         {

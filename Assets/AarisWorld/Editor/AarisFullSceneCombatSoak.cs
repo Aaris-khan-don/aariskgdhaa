@@ -1841,6 +1841,8 @@ namespace Aaris.MapReview.Editor
 
         private static void VerifyClusteredSupplies(AarisWeaponInventory inventory)
         {
+            if (capture == null || capture.CurrentPhase != CapturePhase.Fixture)
+                throw new InvalidOperationException("SUPPLY_PROBE_OUTSIDE_FIXTURE");
             var tactical = player.GetComponent<AarisOfflineTacticalHUD>();
             var type = tactical.GetType();
             var sites = (System.Collections.IList)Read(tactical, "activeMedicalSites");
@@ -1859,6 +1861,18 @@ namespace Aaris.MapReview.Editor
             }
             bool Taken(object site) => (bool)siteType.GetField("taken").GetValue(site);
 
+            // The live encounter may already have equipped a bag or armor.
+            // Only initialize the transfer fixture after measurement has ended.
+            // A normal helmet must never replace a better one in real play.
+            var gloo = player.GetComponent<AarisOfflineGlooWall>();
+            Note($"SUPPLY_PRIOR bag={Read(tactical, "backpackLevel")} walls={gloo.Count} " +
+                $"helmet={health.HelmetDurability} vest={health.VestDurability}");
+            type.GetField("backpackLevel", Private).SetValue(tactical, 0);
+            var removeArmor = typeof(AarisOfflineHealth).GetMethod("RemoveArmor", Private);
+            if (health.HelmetDurability > 0f) removeArmor.Invoke(health, new object[] { true });
+            if (health.VestDurability > 0f) removeArmor.Invoke(health, new object[] { false });
+            if (!(bool)typeof(AarisOfflineGlooWall).GetProperty("CanReceiveWall", Private).GetValue(gloo))
+                typeof(AarisOfflineGlooWall).GetMethod("RemoveWall", Private).Invoke(gloo, null);
             int capacity = (int)Read(tactical, "maxMedkits");
             type.GetField("medkits", Private).SetValue(tactical, capacity);
             object medkit = Ground("Medkit", .5f);
@@ -1867,7 +1881,31 @@ namespace Aaris.MapReview.Editor
             object helmet = Ground("Helmet", 1.1f);
             object ammo = Ground("Ammo", 1.3f);
             object wall = Ground("GlooCanister", 1.5f);
-            var gloo = player.GetComponent<AarisOfflineGlooWall>();
+            // Saturate the original 24-hit buffer with real blockers. The cue
+            // fails closed, the pickup retries, and another pickup must reuse
+            // the expanded scratch. Remove the wall before testing transfer.
+            var obstruction = new GameObject("Temporary dense supply cover");
+            try
+            {
+                obstruction.transform.position = player.transform.position + new Vector3(.8f, .6f, 0f);
+                for (int i = 0; i < 32; i++)
+                    obstruction.AddComponent<BoxCollider>().size = new Vector3(.1f, 1.2f, .3f);
+                Physics.SyncTransforms();
+                var collect = type.GetMethod("CanCollectMedical", Private);
+                bool Reachable(bool retry) => (bool)collect.Invoke(tactical, new object[] { wall, retry });
+                if (Reachable(false) || Reachable(true))
+                    throw new InvalidOperationException("SUPPLY_THROUGH_DENSE_COVER");
+                var scratch = (RaycastHit[])Read(tactical, "medicalSightHits");
+                if (scratch.Length <= 32 || Reachable(true) ||
+                    !ReferenceEquals(scratch, Read(tactical, "medicalSightHits")))
+                    throw new InvalidOperationException("SUPPLY_OVERFLOW_BUFFER_NOT_REUSED");
+                Note("PASS dense supply cover rejected and retained physics buffer reused");
+            }
+            finally
+            {
+                obstruction.SetActive(false);
+                Object.Destroy(obstruction);
+            }
             int wallsBefore = gloo.Count;
             int reserve = inventory.Current.Reserve;
             inventory.RequestPickup();
@@ -1879,7 +1917,9 @@ namespace Aaris.MapReview.Editor
                 !Taken(wall) || gloo.Count != wallsBefore + 1 ||
                 (int)Read(tactical, "medkits") != capacity + 1 ||
                 inventory.Current.Reserve <= reserve)
-                throw new InvalidOperationException("AUTO_PICK_CLUSTER_TRANSFER");
+                throw new InvalidOperationException($"AUTO_PICK_CLUSTER_TRANSFER medkit={Taken(medkit)} " +
+                    $"vest={Taken(vest)} helmet={Taken(helmet)} ammo={Taken(ammo)} gloo={Taken(wall)} " +
+                    $"reserve={reserve}->{inventory.Current.Reserve} walls={wallsBefore}->{gloo.Count}");
             float hp = health.CurrentHealth;
             float helmetBefore = health.HelmetDurability, vestBefore = health.VestDurability;
             health.ApplyHitDamage(20f, null, false);

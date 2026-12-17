@@ -16,7 +16,7 @@ namespace Aaris.MapReview
             internal Vector2 size;
             internal float range, clearance, anchorOffset, nextProbe, bikeAxleHalfSpan;
             internal Vector3 sample, normal, frameAnchor;
-            internal bool valid, candidate, wheelPlane;
+            internal bool valid, wheelPlane;
         }
         private const int Capacity=96;
         private static AarisSubjectContacts instance;
@@ -24,6 +24,7 @@ namespace Aaris.MapReview
         // Body plus four tyres is the largest stamp group. 480 matrices
         // fit Unity's 511-instance limit with both transform matrices.
         private readonly Matrix4x4[] matrices = new Matrix4x4[Capacity * 5];
+        private readonly int[] candidates = new int[Capacity];
         private readonly RaycastHit[] hits=new RaycastHit[16];
         private readonly Plane[] frustum=new Plane[6];
         private Camera cameraCache;
@@ -36,23 +37,41 @@ namespace Aaris.MapReview
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics() { instance=null; }
 
+        // Prepare the shared material and mesh while the first crate is
+        // warming. Empty pool entries do not own a draw or a probe slot.
+        internal static void Prepare()
+        {
+            if (instance != null || !Application.isPlaying || !SystemInfo.supportsInstancing) return;
+            var host = new GameObject("Aaris shared subject contacts");
+            instance = host.AddComponent<AarisSubjectContacts>();
+        }
+
+        internal static void Unregister(Transform root)
+        {
+            if (instance == null || ReferenceEquals(root, null)) return;
+            var slots = instance.entries;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                if (!ReferenceEquals(slots[i].root, root)) continue;
+                slots[i] = default;
+                return;
+            }
+        }
+
         internal static void Register(Transform root, Vector2 size, float clearance,
             float range, CharacterController capsule = null, Transform visual = null,
             float anchorOffset = 0f, Transform leftFoot = null, Transform rightFoot = null,
             AarisVehicleMotor vehicle = null, float bikeAxleHalfSpan = 0f)
         {
-            if (!Application.isPlaying || !SystemInfo.supportsInstancing || root==null) return;
-            if (instance==null)
+            if (root == null) return;
+            Prepare();
+            if (instance == null || instance.paint == null) return;
+            int free = -1;
+            for (int i = 0; i < Capacity; i++)
             {
-                var host=new GameObject("Aaris shared subject contacts");
-                instance=host.AddComponent<AarisSubjectContacts>();
-            }
-            if (instance.paint==null) return;
-            int free=-1;
-            for (int i=0;i<Capacity;i++)
-            {
-                if (instance.entries[i].root==root) { free=i; break; }
-                if (free<0 && instance.entries[i].root==null) free=i;
+                Transform owner = instance.entries[i].root;
+                if (ReferenceEquals(owner, root)) { free = i; break; }
+                if (free < 0 && (ReferenceEquals(owner, null) || owner == null)) free = i;
             }
             if (free<0) return;
             instance.entries[free]=new Entry {
@@ -145,11 +164,10 @@ namespace Aaris.MapReview
             float now = Time.unscaledTime;
             Vector3 eye = camera.transform.position;
             GeometryUtility.CalculateFrustumPlanes(camera, frustum);
-            int firstDue = -1, secondDue = -1;
+            int firstDue = -1, secondDue = -1, candidateCount = 0;
             for (int i=0;i<Capacity;i++)
             {
                 ref Entry e=ref entries[i];
-                e.candidate=false;
                 if (ReferenceEquals(e.root, null)) continue;
                 if (e.root == null)
                 {
@@ -157,15 +175,18 @@ namespace Aaris.MapReview
                     e = default;
                     continue;
                 }
-                if (!e.root.gameObject.activeInHierarchy ||
-                    (e.visual!=null && !e.visual.gameObject.activeInHierarchy) ||
-                    (e.capsule!=null && (!e.capsule.enabled || !e.capsule.isGrounded)))
-                {e.valid=false;continue;}
-                Vector3 p=Anchor(ref e);
-                if ((eye-p).sqrMagnitude>e.range*e.range ||
-                    !GeometryUtility.TestPlanesAABB(frustum,new Bounds(p,
-                        new Vector3(e.size.x,2f,e.size.y)))) {e.valid=false;continue;}
-                e.candidate = true;
+                if (e.capsule != null && (!e.capsule.enabled || !e.capsule.isGrounded))
+                { e.valid = false; continue; }
+                // Most registered supplies are further away than their contact
+                // radius. Reject them before querying the native hierarchy.
+                Vector3 p = Anchor(ref e);
+                if ((eye - p).sqrMagnitude > e.range * e.range ||
+                    !GeometryUtility.TestPlanesAABB(frustum, new Bounds(p,
+                        new Vector3(e.size.x, 2f, e.size.y))) ||
+                    !e.root.gameObject.activeInHierarchy ||
+                    (e.visual != null && !e.visual.gameObject.activeInHierarchy))
+                { e.valid = false; continue; }
+                candidates[candidateCount++] = i;
                 e.frameAnchor = p;
                 bool useWheelPlane = e.vehicle != null && e.vehicle.IsOccupied;
                 if (useWheelPlane != e.wheelPlane)
@@ -192,10 +213,10 @@ namespace Aaris.MapReview
             }
             ProbeDueContact(firstDue, now);
             ProbeDueContact(secondDue, now);
-            for (int i=0;i<Capacity;i++)
+            for (int i = 0; i < candidateCount; i++)
             {
-                ref Entry e=ref entries[i];
-                if (!e.candidate || !e.valid) continue;
+                ref Entry e = ref entries[candidates[i]];
+                if (!e.valid) continue;
                 Vector3 p = e.frameAnchor, n = e.normal, s = e.sample;
                 float dx = p.x - s.x, dz = p.z - s.z;
                 // A wheel plane can be off-centre if one side is unloaded.
