@@ -157,11 +157,15 @@ namespace Aaris.MapReview.Editor
             var motor = typeof(AarisThirdPersonPlayer);
             var step = motor.GetField("inwardCameraStep", Private);
             var until = motor.GetField("centeredUntil", Private);
+            var spring = motor.GetField("cameraVelocity", Private);
+            var clearance = (Func<Vector3, Vector3, Vector3, float, Vector3>)motor.GetMethod("CameraClearanceStep", Private)
+                .CreateDelegate(typeof(Func<Vector3, Vector3, Vector3, float, Vector3>), player);
             var resolve = (Func<Vector3, Vector3, Vector3>)motor.GetMethod("ObstructionSafe", Private)
                 .CreateDelegate(typeof(Func<Vector3, Vector3, Vector3>), player);
             var keepCentered = (Func<Vector3, Vector3, float, bool>)motor.GetMethod("KeepCameraCentered", Private)
                 .CreateDelegate(typeof(Func<Vector3, Vector3, float, bool>), player);
             Vector3 savedStep = (Vector3)step.GetValue(player);
+            Vector3 savedSpring = (Vector3)spring.GetValue(player);
             float savedUntil = (float)until.GetValue(player);
             try
             {
@@ -174,11 +178,20 @@ namespace Aaris.MapReview.Editor
                     arm.magnitude + .08f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
                     tree.collider is TerrainCollider && tree.distance < 1.5f,
                     "Walking pose still grazes a terrain tree near the shoulder");
-                step.SetValue(player, Vector3.zero);
+                Vector3 axis = orbit * Vector3.right;
+                spring.SetValue(player, Vector3.zero);
+                Check(clearance(Vector3.zero, arm, axis, 1f / 60f) == Vector3.zero,
+                    "An idle camera cannot start a shoulder correction");
+                spring.SetValue(player, Vector3.up);
+                step.SetValue(player, clearance(Vector3.zero, arm, axis, 1f / 60f));
                 Vector3 blocked = resolve(pivot, target);
                 Check(Vector3.Distance(pivot, blocked) <= tree.distance - .079f,
-                    "Without a walking correction the near hit retains wall padding");
-                step.SetValue(player, inward);
+                    "Vertical camera motion alone retains the original wall padding");
+                spring.SetValue(player, axis);
+                Vector3 turnStep = clearance(Vector3.zero, arm, axis, 1f / 60f);
+                Check(Vector3.Distance(turnStep, inward) < .001f,
+                    "Turning in place gets a bounded inward step without joystick movement");
+                step.SetValue(player, turnStep);
                 Vector3 shifted = resolve(pivot, target);
                 Check(Vector3.Distance(shifted, target + inward) < .002f &&
                     !Physics.SphereCast(pivot, .18f, (shifted - pivot).normalized, out _,
@@ -215,6 +228,7 @@ namespace Aaris.MapReview.Editor
             finally
             {
                 step.SetValue(player, savedStep);
+                spring.SetValue(player, savedSpring);
                 until.SetValue(player, savedUntil);
             }
         }
