@@ -76,32 +76,44 @@ namespace Aaris.MapReview
             yield return request;
             while (!AarisSupplyGeometry.PrepareCrate()) yield return null;
             while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true)) yield return null;
-            plane = AarisOfflineDropVisuals.CreatePlane(Vector3.zero, Quaternion.identity,
-                out _, request.asset as GameObject, false, true);
-            plane.name = "Aaris Supply Aircraft (reused)";
-            plane.transform.SetParent(transform, true);
-            plane.SetActive(false);
+            // Measure integration only. Waiting for a ResourceRequest or the
+            // next admission is not time spent on the main thread.
+            using (new AarisMobileStreamingFrameGate.WorkTimer(work))
+            {
+                plane = AarisOfflineDropVisuals.CreatePlane(Vector3.zero, Quaternion.identity,
+                    out _, request.asset as GameObject, false, true);
+                plane.name = "Aaris Supply Aircraft (reused)";
+                plane.transform.SetParent(transform, true);
+                plane.SetActive(false);
+            }
             yield return null;
             while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true)) yield return null;
-            crate = new GameObject("Aaris Supply Crate", typeof(MeshFilter), typeof(MeshRenderer));
-            crate.transform.SetParent(transform, false);
-            crate.GetComponent<MeshFilter>().sharedMesh = AarisSupplyGeometry.Crate;
-            MeshRenderer crateRenderer = crate.GetComponent<MeshRenderer>();
-            crateRenderer.sharedMaterial = AarisSupplyGeometry.Finish;
-            crateRenderer.shadowCastingMode = ShadowCastingMode.Off;
-            crate.transform.localScale = Vector3.one * 2.2f;
-            crate.SetActive(false);
+            using (new AarisMobileStreamingFrameGate.WorkTimer(work))
+            {
+                crate = new GameObject("Aaris Supply Crate", typeof(MeshFilter), typeof(MeshRenderer));
+                crate.transform.SetParent(transform, false);
+                crate.GetComponent<MeshFilter>().sharedMesh = AarisSupplyGeometry.Crate;
+                MeshRenderer crateRenderer = crate.GetComponent<MeshRenderer>();
+                crateRenderer.sharedMaterial = AarisSupplyGeometry.Finish;
+                crateRenderer.shadowCastingMode = ShadowCastingMode.Off;
+                crate.transform.localScale = Vector3.one * 2.2f;
+                crate.SetActive(false);
+            }
             yield return null;
             while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true)) yield return null;
-            BuildCanopy();
+            using (new AarisMobileStreamingFrameGate.WorkTimer(work))
+                BuildCanopy();
             yield return null;
             while ((request = AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<Shader>(
                 "AarisAirdropSmoke", work, due: true)) == null) yield return null;
             yield return request;
             while (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, due: true)) yield return null;
-            BuildSmoke(request.asset as Shader);
-            sniper = AarisWeaponCatalog.Get("Sniper");
-            rifle = AarisWeaponCatalog.Get("BattleRifle");
+            using (new AarisMobileStreamingFrameGate.WorkTimer(work))
+            {
+                BuildSmoke(request.asset as Shader);
+                sniper = AarisWeaponCatalog.Get("Sniper");
+                rifle = AarisWeaponCatalog.Get("BattleRifle");
+            }
             prepared = plane != null && crate != null && canopy != null && smoke != null &&
                 sniper != null && rifle != null;
             prewarming = false;

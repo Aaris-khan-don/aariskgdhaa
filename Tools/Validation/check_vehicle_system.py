@@ -610,8 +610,10 @@ def test():
         assert guard in exit_gate, "Missing safe-boarding guard: " + guard
 
     # Close-contact camera sweep must not interpolate past a detected wall.
-    assert "Mathf.Max(0f, nearest - .24f)" in session
-    assert "Mathf.Max(.35f, nearest - .24f)" not in session
+    assert "const float wallGap = .24f;" in session
+    assert "float length = distance + wallGap;" in session
+    assert "Mathf.Max(0f, nearest - wallGap)" in session
+    assert "Mathf.Max(.35f, nearest - wallGap)" not in session
     # Real Rigidbody speed opens the chase framing gradually, while the
     # collision sweep remains final authority and view rotation is damped.
     assert "car.TotalSpeedMetresPerSecond /" in session

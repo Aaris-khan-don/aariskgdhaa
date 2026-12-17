@@ -603,6 +603,8 @@ namespace Aaris.MapReview
         private void FollowCarCamera()
         {
             if (car == null || followCamera == null) return;
+            float cameraFrameDt = Mathf.Clamp(Time.deltaTime, 0f, .15f);
+            if (!(cameraFrameDt > 0f)) return;
             var vehicle = car.transform;
             float speed01 = Mathf.Clamp01(car.TotalSpeedMetresPerSecond /
                 Mathf.Max(1f, car.TopSpeedMetresPerSecond));
@@ -623,7 +625,8 @@ namespace Aaris.MapReview
                 (chaseAimHeight - 1.30f) * .25f, -.15f, .10f);
             float chaseHeight = Mathf.Lerp(2.75f, 3.05f, speed01) +
                 heightFraming;
-            Vector3 aim = vehicle.position + Vector3.up *
+            Vector3 vehiclePosition = vehicle.position;
+            Vector3 aim = vehiclePosition + Vector3.up *
                 (chaseAimHeight + .12f * speed01);
             // Small velocity-based horizon preview makes fast turns easier
             // to read. The existing single collision sweep and smoothing
@@ -640,7 +643,7 @@ namespace Aaris.MapReview
                 vehicle.forward, Vector3.up);
             if (horizontalForward.sqrMagnitude >= .04f)
                 lastChaseHeading = horizontalForward.normalized;
-            Vector3 requested = vehicle.position -
+            Vector3 requested = vehiclePosition -
                 lastChaseHeading * chaseDistance + Vector3.up * chaseHeight;
             // Smooth the intended orbit first, then collision-test the camera's
             // actual rendered position. Clamping the goal before SmoothDamp
@@ -649,15 +652,19 @@ namespace Aaris.MapReview
             // chase camera move at half speed. Bound only exceptional hitches;
             // position, rotation and lens use one consistent frame budget.
             // Keep exactly one bounded physics sweep per frame on low-RAM phones.
-            float cameraFrameDt = Mathf.Clamp(Time.deltaTime, 0f, .15f);
             Vector3 next = Vector3.SmoothDamp(
                 followCamera.transform.position, requested, ref cameraVelocity,
                 .12f, Mathf.Infinity, cameraFrameDt);
             Vector3 ray = next - start;
-            float length = ray.magnitude;
-            if (length > .001f)
+            float distance = ray.magnitude;
+            if (distance > .001f)
             {
-                Vector3 direction = ray / length;
+                Vector3 direction = ray / distance;
+                // Include the safety gap in every sweep, including overflow.
+                // Otherwise the spring repeatedly advances inside the gap and
+                // snaps back only once its endpoint reaches the wall.
+                const float wallGap = .24f;
+                float length = distance + wallGap;
                 // SphereCast (single-hit) can hit our own body first and
                 // incorrectly ignore a wall BEHIND it. Scan bounded hits
                 // and choose the closest obstacle not owned by car/player.
@@ -690,24 +697,24 @@ namespace Aaris.MapReview
                 for (int i = 0; i < count; i++)
                 {
                     var hit = hits[i];
-                    if (hit.collider == null ||
-                        hit.collider.transform.IsChildOf(vehicle) ||
-                        hit.collider.transform.IsChildOf(transform))
-                        continue;
+                    Collider obstacle = hit.collider;
+                    if (obstacle == null || hit.distance >= nearest) continue;
+                    Transform contact = obstacle.transform;
+                    if (contact.IsChildOf(vehicle) || contact.IsChildOf(transform)) continue;
                     nearest = Mathf.Min(nearest, hit.distance);
                 }
                 if (nearest < length)
                 {
                     // A minimum camera distance can move the camera beyond a
                     // close collision. Never advance past the reported contact.
-                    next = start + direction * Mathf.Max(0f, nearest - .24f);
+                    next = start + direction * Mathf.Max(0f, nearest - wallGap);
                     // Stop smoothing velocity from repeatedly pushing through
                     // the same obstacle after this collision correction.
                     cameraVelocity = Vector3.zero;
                 }
             }
             followCamera.transform.position = next;
-            Vector3 look = aim - followCamera.transform.position;
+            Vector3 look = aim - next;
             if (look.sqrMagnitude > .001f)
             {
                 Quaternion targetRotation = Quaternion.LookRotation(look);

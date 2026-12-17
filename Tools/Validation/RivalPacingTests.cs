@@ -7,7 +7,7 @@ internal sealed class RivalPacingTests
     const float VirtualGroundClearance = .08f;
     static int firstSlot, turns, probes;
     static float turnMs;
-    static class Time { internal static int frameCount; internal static float smoothDeltaTime; }
+    static class Time { internal static int frameCount; internal static float smoothDeltaTime, time; }
     static class AarisMobileStreamingFrameGate
     {
         internal static bool constrained, temporary;
@@ -18,6 +18,7 @@ internal sealed class RivalPacingTests
     }
     static class Mathf
     {
+        internal static int Min(int a, int b) => Math.Min(a, b);
         internal static int CeilToInt(float n) => (int)Math.Ceiling(n);
         internal static float Clamp(float n, float a, float b) => Math.Max(a, Math.Min(n, b));
         internal static float Floor(float n) => (float)Math.Floor(n);
@@ -47,6 +48,12 @@ internal sealed class RivalPacingTests
 
     internal sealed class AarisOfflineRival
     {
+        internal const float MaximumSightRange = 86f, PlayerThreatBroadphaseRange = 92f;
+        internal AarisOfflineRival transform => this;
+        internal Vector3 position;
+        internal bool HasVisibleBody, clear;
+        internal void RecheckPlayerSoon(float now) { }
+        internal bool HasPlayerSightForSelection() { threatChecks++; return clear; }
         const float FarSimulationDistance = 90f, FarSimulationInterval = .35f;
         internal int slot, count;
         internal bool IsAlive = true;
@@ -67,6 +74,13 @@ internal sealed class RivalPacingTests
     readonly AarisOfflineRival[] rivals = new AarisOfflineRival[RivalCount];
     readonly Vector3[] rivalSpatialPositions = new Vector3[RivalCount];
     readonly bool[] rivalSpatialRegistered = new bool[RivalCount];
+    static int threatChecks;
+    readonly AarisOfflineRival player = new AarisOfflineRival();
+    bool HasPotentialPlayerAttacker() => true;
+    /* THREAT_STATE */
+    void RefreshPlayerAttackers() { /* THREAT_SCAN */ }
+    /* SEARCH */
+    /* FOOTWORK */
     /* HEAP */
     /* SIGHT_TURNS */
     void TickDormantRivals(float now, Vector3 playerPosition) { /* SWEEP */ }
@@ -364,8 +378,161 @@ internal sealed class RivalPacingTests
         Console.WriteLine("DORMANT_COST_PASS actors=100 single=1 late60=2 late30=4 outlier=1");
     }
 
+    void TestThreatSelection()
+    {
+        var random = new System.Random(68410);
+        int oldTotal = 0, newTotal = 0;
+        for (int test = 0; test < 4096; test++)
+        {
+            AarisOfflineRival one = null, two = null;
+            float first = 86f * 86f, second = first;
+            int original = 0;
+            // Replay the previous strict roster-order rule. Integer ranges
+            // deliberately give ties within a slice and across its boundary.
+            for (int i = 0; i < RivalCount; i++)
+            {
+                var bot = rivals[i];
+                int x = test == 0 ? (i < 12 ? 12 - i : 100) : random.Next(1, 106);
+                bot.position = new Vector3(x, 0, 0);
+                rivalSpatialPositions[i] = bot.position;
+                rivalSpatialRegistered[i] = (i & 1) == 0;
+                bot.IsAlive = test == 0 || random.Next(5) != 0;
+                bot.HasVisibleBody = test == 0 || random.Next(4) != 0;
+                bot.clear = test == 0 || test > 1 && random.Next(3) == 0;
+                float distance = bot.position.sqrMagnitude;
+                if (!bot.IsAlive || !bot.HasVisibleBody || distance >= second) continue;
+                original++;
+                if (!bot.clear) continue;
+                if (distance < first)
+                {
+                    two = one; second = first;
+                    one = bot; first = distance;
+                }
+                else { two = bot; second = distance; }
+            }
+            Time.time += 1f;
+            threatChecks = 0;
+            for (int frame = 0; frame < 9; frame++)
+            {
+                Time.frameCount++;
+                int before = threatChecks;
+                RefreshPlayerAttackers();
+                int after = threatChecks;
+                RefreshPlayerAttackers();
+                Check(after - before <= 12 && after == threatChecks, "duplicate threat slice");
+            }
+            Check(attackerScanCursor == -1 && attackerOne == one && attackerTwo == two,
+                "threat ranking changed");
+            Check(threatChecks <= original, "extra sight tests");
+            if (test == 0) Check(original == 12 && threatChecks == 2, "farthest-first crowd");
+            oldTotal += original; newTotal += threatChecks;
+        }
+        Console.WriteLine("THREAT_SELECTION_PASS rosters=4096 checks=" + oldTotal + "->" + newTotal);
+    }
+
+    static void TestContactDecisions()
+    {
+        Vector3 forward = new Vector3(0, 0, 1);
+        foreach (int hand in new[] { -1, 1 })
+        {
+            var search = new ContactSearch();
+            search.Observe(default, forward * 8f, new Vector3(-.25f * hand, 0, 8), .1f);
+            Check(search.Look(10, forward, -hand) == forward, "no arrival pause");
+            Check(search.Look(10.4f, forward, -hand).x * hand > 0, "missed observed exit");
+            Check(search.Look(11.3f, forward * -1f, -hand).x * hand < 0, "sweep drifted with turn");
+            search.Observe(default, forward * 8f, new Vector3(-.25f * hand, 0, 8), 2f);
+            search.Look(15, forward, -hand);
+            Check(search.Look(15.4f, forward, -hand).x * hand < 0, "stale movement tracked");
+
+            var step = new CombatStep();
+            Check(step.Choose(10, 6, hand) == hand, "initial side");
+            step.Blocked(10.1f);
+            Check(step.Choose(10.2f, 6, hand) == -hand, "continued into wall");
+            step.Blocked(10.3f);
+            Check(step.Choose(10.4f, 6, hand) == -hand, "reversed twice at corner");
+            Check(step.Choose(12f, 6, hand) == hand, "side never released");
+        }
+    }
+
+    sealed class SightSweep
+    {
+        const float RivalShotHeight = 1.4f;
+        internal sealed class Transform
+        {
+            internal Vector3 position = Vector3.zero, forward = new Vector3(0, 0, 1);
+            internal Transform parent;
+            internal bool IsChildOf(Transform root) => this == root || parent == root;
+        }
+        sealed class Collider { internal Transform transform; }
+        struct Ray { internal Ray(Vector3 origin, Vector3 direction) { } }
+        struct RaycastHit { internal Collider collider; }
+        enum QueryTriggerInteraction { Ignore }
+        static class Physics
+        {
+            internal const int DefaultRaycastLayers = -5;
+            internal static int calls, count;
+            internal static Collider contact;
+            internal static int RaycastNonAlloc(Ray ray, RaycastHit[] hits, float length, int layers,
+                QueryTriggerInteraction triggers)
+            {
+                Check(length == .48f && layers == DefaultRaycastLayers, "changed muzzle segment");
+                calls++;
+                int used = Math.Min(hits.Length, count);
+                for (int i = 0; i < used; i++) hits[i].collider = contact;
+                return used;
+            }
+        }
+        readonly Transform transform = new Transform();
+        readonly RaycastHit[] sightHits = new RaycastHit[20], crowdedSightHits = new RaycastHit[128];
+        SightSweep owner => this;
+        bool streamedWall;
+        int longRays;
+        Transform visible;
+        void EnsurePhysicalCombatBuffers() { }
+        bool HasInactiveRivalShotCover(Ray ray, float length) => streamedWall;
+        bool TryGetSightHit(Transform victim, out RaycastHit hit)
+        {
+            longRays++;
+            hit = default;
+            return victim == visible;
+        }
+        /* ALTERNATE_SIGHT */
+        /* MUZZLE */
+
+        internal void Test()
+        {
+            var near = new Transform();
+            visible = new Transform();
+            bool open = false;
+            Physics.calls = Physics.count = 0;
+            for (int i = 0; i < 6; i++)
+                Check(HasAlternativeSight(i == 5 ? visible : near, ref open) == (i == 5), "long ray was shared");
+            Check(Physics.calls == 1 && longRays == 6, "expected one short and six distinct long rays");
+            streamedWall = true;
+            Check(!MuzzlePathClear(visible) && !HasSightToRival(visible), "reused clearance for a shot or next scan");
+            streamedWall = false;
+            Physics.contact = new Collider { transform = new Transform { parent = near } };
+            Physics.count = 1;
+            open = false;
+            Check(!HasAlternativeSight(near, ref open) && !open, "victim contact counted as clear for all");
+            Check(!HasAlternativeSight(visible, ref open) && !open, "fired through a different rival");
+            Check(MuzzlePathClear(near) && !MuzzlePathClear(visible), "wrong target exception");
+            Physics.contact.transform.parent = transform;
+            Physics.count = 24;
+            Physics.calls = 0;
+            Check(HasAlternativeSight(visible, ref open) && open && Physics.calls == 2,
+                "self-only overflow must use the larger buffer and remain clear");
+            Physics.count = 128;
+            Check(!HasSightToRival(visible) && !MuzzlePathClear(visible), "saturated buffer allowed an unsafe hit");
+            Console.WriteLine("RIVAL_ALTERNATE_SIGHT_PASS candidates=6 emptyMuzzleRays=1 longRays=6");
+        }
+    }
+
     internal static void Run()
     {
+        new SightSweep().Test();
+        new RivalPacingTests(false).TestThreatSelection();
+        TestContactDecisions();
         TestMidMatchPressure();
         TestExpensiveDormantTurns();
         TestPatrolProgress();

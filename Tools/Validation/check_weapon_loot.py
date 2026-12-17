@@ -527,7 +527,9 @@ def run():
     assert '"BattleRifle_Drum" : "BattleRifle_Finish"' in inventory
     assert 'sourceName.IndexOf("Optic"' in inventory
     assert '"Sniper_Optic" : "Sniper_Finish"' in inventory
-    assert 'string cacheKey = resourceFolder + "/" + stem;' in inventory
+    assert 'var cacheKey = (resourceFolder, stem, marksmanFinish);' in inventory
+    assert inventory.index('pbrFinishCache.TryGetValue(cacheKey') < inventory.index(
+        'resourceFolder + "/" + colorStem + "_Base_Color"')
     assert "mesh.localRotation = ImportedModelRotation(incoming.Spec);" in inventory
     assert "Quaternion.Euler(0f, 0f, -86f) *" in pickup_cs
     assert "AarisWeaponInventory.ImportedModelRotation(state.Spec)" in pickup_cs
@@ -536,13 +538,16 @@ def run():
     assert "hand.rotation * grip" in inventory
     assert "weaponRoot.SetParent(transform, false);" in inventory
     assert "private static void SetHierarchyLayer(GameObject root, int layer)" in inventory
-    assert "root.GetComponentsInChildren<Transform>(true)" in inventory
+    assert "ListPool<Transform>.Get(out var nodes)" in inventory
+    assert "root.GetComponentsInChildren<Transform>(true, nodes)" in inventory
     assert "node.gameObject.layer = layer;" in inventory
     pickup_block = inventory[inventory.index("public bool TryPickup("):
                              inventory.index("public bool TryRemove(")]
     assert "SetHierarchyLayer(root, gameObject.layer);" in pickup_block
     assert pickup_block.index("SetHierarchyLayer(root, gameObject.layer);") < \
-           pickup_block.index("foreach (var collider in visible.GetComponentsInChildren<Collider>(true))")
+           pickup_block.index("AarisWeaponPickup.DisableImportedColliders(visible);")
+    assert "imported.GetComponentsInChildren<Collider>(true, importedColliderScratch);" in pickup_cs
+    assert "if (collider != null) collider.enabled = false;" in pickup_cs
     # Multi-mesh FBX pickups must size from all renderers and rest fully
     # above the ground, including meshes with an offset source pivot.
     assert "modelRenderers = visible.GetComponentsInChildren<Renderer>(true);" in pickup_cs
@@ -732,7 +737,7 @@ def run():
     assert 'label.Contains("bole")' in inventory
     assert 'private static readonly Dictionary<Material, Material> weaponFinishCache' in inventory
     assert 'weaponFinishCache[source] = result;' in inventory
-    assert 'private static readonly Dictionary<string, Material> pbrFinishCache' in inventory
+    assert 'Dictionary<(string folder, string stem, bool marksman), Material> pbrFinishCache' in inventory
     assert 'private static Material CreatePbrFinish(string label,' in inventory
     assert 'private static Material AuthoredPbrFinish(AarisWeaponSpec spec,' in inventory
     for resource in (
@@ -751,6 +756,9 @@ def run():
     assert 'EnableKeyword("_METALLICSPECGLOSSMAP")' in inventory
     assert 'Material finish = AuthoredPbrFinish(spec, source[i]) ??' in inventory
     assert 'ConvertedWeaponFinish(spec, source[i]);' in inventory
+    assert 'ListPool<Material>.Get(out var source)' in inventory
+    assert 'renderer.GetSharedMaterials(source);' in inventory
+    assert 'if (changed) renderer.SetSharedMaterials(source);' in inventory
     assert 'state.Spec, modelRenderers);' in pickup_cs
     assert 'GroundPickupFinish' not in inventory
     assert 'internal static void ApplyTextureAwareWeaponFinish' in inventory

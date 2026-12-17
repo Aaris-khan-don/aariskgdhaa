@@ -60,6 +60,7 @@ namespace Aaris.MapReview
     internal static class AarisMobileStreamingFrameGate
     {
         internal static int claims;
+        internal static bool LateFrameBusy;
         public static void ReservePhysicsStreamingFrame() { claims++; }
     }
 
@@ -241,6 +242,39 @@ namespace Aaris.MapReview
             Assert(fixture.active.Count == 0 && AarisMobileStreamingFrameGate.claims == 1,
                 "departure must release ownership exactly once");
         }
+        private static void CheckContendedRelease()
+        {
+            AarisMobileStreamingFrameGate.claims = 0;
+            AarisMobileStreamingFrameGate.LateFrameBusy = true;
+            var f = new ReleaseFixture(20, 20);
+            var work = f.ReleaseDistantAcrossFrames();
+            Assert(work.MoveNext(), "initial yield");
+            Assert(work.MoveNext() && f.colliderReleaseQueued[0] && f.colliderReleaseCursor == 0,
+                "late work lost queue ownership");
+            f.vehicleSupportPinned[0] = true;
+            f.wanted[1] = f.query;
+            f.worldBounds[2] = new Bounds { cached = new Vector3(62,0,0) };
+            f.target.position = new Vector3(2,0,0);
+            Assert(work.MoveNext() && f.colliderReleaseCursor == 3 && f.DisabledCount() == 0 &&
+                AarisMobileStreamingFrameGate.claims == 0, "lost updated residency during delay");
+            Assert(work.MoveNext() && f.DisabledCount() == 4 &&
+                AarisMobileStreamingFrameGate.claims == 1, "busy progress slice");
+            Assert(work.MoveNext() && f.DisabledCount() == 4, "did not space busy slices");
+            AarisMobileStreamingFrameGate.LateFrameBusy = false;
+            Assert(work.MoveNext() && f.DisabledCount() == 16, "normal budget did not return");
+            Assert(!work.MoveNext() && f.DisabledCount() == 17 && f.active.Count == 2,
+                "busy queue dropped retained walls");
+
+            f = new ReleaseFixture(96, 96);
+            work = f.ReleaseDistantAcrossFrames();
+            AarisMobileStreamingFrameGate.LateFrameBusy = true;
+            Assert(work.MoveNext(), "initial yield");
+            for (int frame = 1; frame <= 72; frame++)
+                Assert(work.MoveNext() && f.DisabledCount() == 4 * (frame / 3),
+                    "sustained pressure starved or stacked releases");
+            Assert(!work.MoveNext() && f.pendingColliderRelease.Count == 0, "busy drain");
+            AarisMobileStreamingFrameGate.LateFrameBusy = false;
+        }
         private static void CheckContinuousQueue()
         {
             var fixture = new ReleaseFixture(96, 96);
@@ -286,6 +320,7 @@ namespace Aaris.MapReview
         }
         public static void Main()
         {
+            CheckContendedRelease();
             CheckRepeatedSupportPins();
             CheckContinuousQueue();
             CheckReturnBetweenSpatialRefreshes();

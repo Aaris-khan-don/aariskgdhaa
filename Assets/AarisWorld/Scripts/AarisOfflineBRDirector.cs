@@ -180,6 +180,12 @@ namespace Aaris.MapReview
         private AarisOfflineRival attackerOne, attackerTwo;
         private AarisOfflineRival scanAttackerOne, scanAttackerTwo;
         private const int AttackerSelectionPerFrame = 12;
+        private struct ThreatCandidate
+        {
+            internal int slot;
+            internal float distanceSquared;
+        }
+        private readonly ThreatCandidate[] threatCandidates = new ThreatCandidate[AttackerSelectionPerFrame];
         private int attackerScanCursor = -1, attackerScanFrame = -1;
         private float attackerScanFirst, attackerScanSecond;
         private float nextAttackerSelection;
@@ -1944,6 +1950,7 @@ namespace Aaris.MapReview
             Vector3 playerPosition = player.position;
             int end = Mathf.Min(attackerScanCursor + AttackerSelectionPerFrame,
                 rivals.Length);
+            int candidates = 0;
             for (int i = attackerScanCursor; i < end; i++)
             {
                 // A rival's tracked world position changes on every movement,
@@ -1961,8 +1968,22 @@ namespace Aaris.MapReview
                 if (bot == null || !bot.IsAlive) continue;
                 if (!bot.HasVisibleBody) continue;
                 float distance = (bot.transform.position - playerPosition).sqrMagnitude;
-                // Reject distant targets before the expensive physical LOS ray.
-                // Only visible, unobstructed rivals may reserve either slot.
+                if (!(distance < second)) continue;
+
+                // Sample the same twelve seats, then test the closest threats
+                // first. Equal distances keep roster order across slices too.
+                int at = candidates++;
+                while (at > 0 && threatCandidates[at - 1].distanceSquared > distance)
+                {
+                    threatCandidates[at] = threatCandidates[at - 1];
+                    at--;
+                }
+                threatCandidates[at] = new ThreatCandidate { slot = i, distanceSquared = distance };
+            }
+            for (int i = 0; i < candidates; i++)
+            {
+                float distance = threatCandidates[i].distanceSquared;
+                AarisOfflineRival bot = rivals[threatCandidates[i].slot];
                 if (distance >= second || !bot.HasPlayerSightForSelection())
                     continue;
                 if (distance < first)
@@ -2449,12 +2470,14 @@ namespace Aaris.MapReview
                     }
                 }
             // Six closest candidates at most; only the survivors get real LOS.
-            // Preserve the original cover-aware fallback firing behavior.
+            // The hunter cannot move during this synchronous scan. Only an
+            // empty muzzle segment can be shared across different targets.
+            bool openMuzzle = false;
             for (int i = 0; i < used; i++)
             {
                 AarisOfflineRival bot = alternativeBots[i];
                 if (bot == null || !bot.IsAlive ||
-                    !hunter.HasSightToRival(bot.transform)) continue;
+                    !hunter.HasAlternativeSight(bot.transform, ref openMuzzle)) continue;
                 victim = bot.transform; victimHealth = bot.Health;
                 return true;
             }
@@ -3354,6 +3377,7 @@ namespace Aaris.MapReview
         private void ObserveOpponent(Transform visibleOpponent, float now)
         {
             if (engagedOpponent == visibleOpponent) return;
+            combatStep = default;
             aimSettledSince = -1f;
             burstRemaining = 0;
             roundsOnTarget = 0;
@@ -3641,6 +3665,9 @@ namespace Aaris.MapReview
         {
             if (virtualBody == virtualized) return;
             virtualBody = virtualized;
+            contactSearch = default;
+            combatStep = default;
+            lastConfirmedSightAt = -1f;
             if (virtualized) deployAfter = peekAfter = peekingUntil = nextTrackingProbe = 0f;
             physicalThinkPending = alternativePending = false;
             patrolDetour = default;
@@ -4283,6 +4310,9 @@ namespace Aaris.MapReview
             cachedVirtualDamageHealth = null;
             cachedVirtualDamageRival = null;
             investigateUntil = reactionAt = 0f;
+            lastConfirmedSightAt = -1f;
+            contactSearch = default;
+            combatStep = default;
             engagedOpponent = recentlyLostOpponent = null;
             rememberOpponentUntil = 0f;
             aimSettledSince = -1f;
@@ -5398,7 +5428,9 @@ namespace Aaris.MapReview
             }
             bool hasTarget = target != null && targetHealth != null && !targetHealth.IsDead;
             if (!hasTarget) canSee = false;
-            if (canSee && target == playerTarget)
+            // A cached tracking result must not refresh memory through a
+            // door or wall that closed since the last real sight check.
+            if (canSee && target == playerTarget && lastConfirmedSightAt == now)
             {
                 lastKnownPosition = target.position;
                 investigateUntil = now + 5f;
@@ -5406,7 +5438,8 @@ namespace Aaris.MapReview
             }
             bool searching = !canSee && now < investigateUntil;
             Vector3 diff = searching ? lastKnownPosition - selfPosition :
-                hasTarget ? target.position - selfPosition : selfForward * 25f;
+                hasTarget ? (target == playerTarget ? lastSightPlayer : target.position) - selfPosition :
+                selfForward * 25f;
             diff.y = 0f;
             float distance = diff.magnitude;
             Vector3 toward = distance > .01f ? diff / distance : selfForward;
@@ -5445,12 +5478,13 @@ namespace Aaris.MapReview
             // Reposition between short firing holds without tracking the
             // opponent sideways at sprint speed. The existing settled-fire
             // gate still requires a real stop before a ranged shot.
-            if (!healing && !holdingCover && !aimingHold &&
-                canSee && carriedGun != null && holdingEngagementRange)
+            bool strafing = !breakingContact && !healing && !holdingCover && !aimingHold &&
+                canSee && carriedGun != null && holdingEngagementRange;
+            if (strafing)
             {
                 moveSpeed = Mathf.Min(1.1f, owner.RivalCombatSpeed);
                 desired = Vector3.Cross(Vector3.up, toward) *
-                    (RivalCombatStrafeSign(now, spatialSlot) * moveSpeed);
+                    (combatStep.Choose(now, spatialSlot, avoidanceHandedness) * moveSpeed);
             }
             if (canSee && !seekingCover && carriedGun != null)
                 desired = Vector3.ClampMagnitude(desired, owner.RivalCombatSpeed);
@@ -5489,6 +5523,8 @@ namespace Aaris.MapReview
                 wallContact.TryNormal(displacement, out Vector3 wallNormal))
             {
                 Vector3 slide = Vector3.ProjectOnPlane(displacement, wallNormal);
+                if (strafing && Vector3.Dot(desired, wallNormal) < -.7f * moveSpeed)
+                    combatStep.Blocked(now);
                 // Defer to the authored passage when following one. For open
                 // roaming, step around a head-on wall immediately instead of
                 // waiting for the blocked-travel timeout.
@@ -5505,6 +5541,8 @@ namespace Aaris.MapReview
             if (displacement.sqrMagnitude > 0.000001f &&
                 owner.WouldCrossInactiveCover(transform.position, displacement))
             {
+                if (strafing && Vector3.Dot(desired, displacement) > 0f)
+                    combatStep.Blocked(now);
                 // Choose a consistent tangent around remote house geometry,
                 // instead of walking invisibly through a disabled collider.
                 Vector3 first = Quaternion.Euler(0f, avoidanceHandedness * 80f, 0f)
@@ -5529,6 +5567,8 @@ namespace Aaris.MapReview
             else if (breakingContact || seekingCover)
                 facing = displacement.sqrMagnitude > .000001f ? displacement.normalized :
                     (breakingContact ? breakawayHeading : travelDirection);
+            else if (searching && now >= reactionAt && distance <= 2f && !holdingCover && !healing)
+                facing = contactSearch.Look(now, toward, avoidanceHandedness);
             else if (searching && now >= reactionAt && distance > .2f)
                 facing = toward;
             else if (!canSee && !searching && displacement.sqrMagnitude > 0.000001f)
@@ -6079,6 +6119,7 @@ namespace Aaris.MapReview
         {
             if (!IsAlive || !AarisTacticalSoundQueue.Finite(origin)) return;
             if (now >= investigateUntil) reactionAt = now + (loud ? .18f : .28f);
+            contactSearch = default;
             lastKnownPosition = origin;
             investigateUntil = now + (loud ? 5f : 2.5f);
             lastThreatAt = now;
@@ -6111,9 +6152,24 @@ namespace Aaris.MapReview
 
         private bool HasSight() { return HasSightTo(target); }
 
-        // The director uses this only after the nearest bot target fails
-        // LOS, with at most six alternate candidates per think tick.
-        internal bool HasSightToRival(Transform victim) => HasSightTo(victim);
+        internal bool HasSightToRival(Transform victim)
+        {
+            bool openMuzzle = false;
+            return HasAlternativeSight(victim, ref openMuzzle);
+        }
+
+        // The flag is local to one search. Never retain a clearance across
+        // movement, a callback, or the separate authoritative firing check.
+        internal bool HasAlternativeSight(Transform victim, ref bool openMuzzle)
+        {
+            if (victim == null) return false;
+            if (!openMuzzle)
+            {
+                EnsurePhysicalCombatBuffers();
+                if (!CheckMuzzleSegment(victim, out openMuzzle)) return false;
+            }
+            return TryGetSightHit(victim, out _);
+        }
 
         private bool HasSightTo(Transform victim)
         {
@@ -6209,6 +6265,12 @@ namespace Aaris.MapReview
         private bool MuzzlePathClear(Transform intendedVictim)
         {
             EnsurePhysicalCombatBuffers();
+            return CheckMuzzleSegment(intendedVictim, out _);
+        }
+
+        private bool CheckMuzzleSegment(Transform intendedVictim, out bool openForAnyVictim)
+        {
+            openForAnyVictim = false;
             Vector3 bodyEye = transform.position + Vector3.up * RivalShotHeight;
             Ray ray = new Ray(bodyEye, transform.forward);
             int count = Physics.RaycastNonAlloc(ray, sightHits, .48f,
@@ -6226,17 +6288,21 @@ namespace Aaris.MapReview
                 // permit damage or reserve a player attacker slot.
                 if (count >= crowdedSightHits.Length) return false;
             }
+            bool touchedVictim = false;
             for (int i = 0; i < count; i++)
             {
                 Collider hit = hits[i].collider;
-                if (hit != null && !hit.transform.IsChildOf(transform) &&
-                    (intendedVictim == null ||
-                     !hit.transform.IsChildOf(intendedVictim)))
-                    return false;
+                if (hit == null) continue;
+                Transform contact = hit.transform;
+                if (contact.IsChildOf(transform)) continue;
+                if (intendedVictim == null || !contact.IsChildOf(intendedVictim)) return false;
+                touchedVictim = true;
             }
             // The first 48cm can contain streamed-out thin cover that a
             // long ray starting at the muzzle never intersects.
-            return owner == null || !owner.HasInactiveRivalShotCover(ray, .48f);
+            bool clear = owner == null || !owner.HasInactiveRivalShotCover(ray, .48f);
+            openForAnyVictim = clear && !touchedVictim;
+            return clear;
         }
 
         private void OnDamaged(AarisOfflineHealth victim, float loss, GameObject attacker)

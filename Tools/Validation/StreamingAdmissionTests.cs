@@ -1130,6 +1130,129 @@ internal static class StreamingAdmissionTests
         }
     }
 
+    private static void TimedWorkAttribution()
+    {
+        Configure();
+        const AarisMobileStreamingFrameGate.Work mesh = AarisMobileStreamingFrameGate.Work.LeafPool;
+        const AarisMobileStreamingFrameGate.Work supply = AarisMobileStreamingFrameGate.Work.GroundSupply;
+        Frame(10);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(mesh, true), "claim failed");
+        Frame(11);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(AarisMobileStreamingFrameGate.PreviousPeakWorkMs == 0f, "claim invented elapsed work");
+        long ticks = System.Diagnostics.Stopwatch.Frequency;
+        long end = AarisMobileStreamingFrameGate.Timestamp();
+        AarisMobileStreamingFrameGate.RecordMeasuredWork(mesh, end - ticks / 3);
+        AarisMobileStreamingFrameGate.RecordMeasuredWork(supply, end - ticks / 100);
+        Check(AarisMobileStreamingFrameGate.PreviousPeakWorkMs == 0f, "current timer leaked into prior interval");
+        Frame(12);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(AarisMobileStreamingFrameGate.PreviousPeakWork == mesh &&
+            AarisMobileStreamingFrameGate.PreviousPeakWorkMs >= 330f, "lost largest outlier after second timer");
+        Check(AarisMobileStreamingFrameGate.EstimateMs(mesh) < 1f, "long outlier poisoned cost estimate");
+        AarisMobileStreamingFrameGate.RecordMeasuredWork(supply, end - ticks / 100);
+        Frame(15);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(AarisMobileStreamingFrameGate.PreviousPeakWorkMs == 0f, "carried stale peak across frame gap");
+        AarisMobileStreamingFrameGate.RecordMeasuredWork(mesh, end - ticks / 100);
+        AarisMobileStreamingFrameGate.ResetObservedFrameTiming();
+        Frame(16);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(AarisMobileStreamingFrameGate.PreviousPeakWorkMs == 0f, "attributed pre-pause work on resume");
+    }
+
+    private static void ExpensiveNativeWork()
+    {
+        const AarisMobileStreamingFrameGate.Work supply = AarisMobileStreamingFrameGate.Work.GroundSupply;
+        const AarisMobileStreamingFrameGate.Work rig = AarisMobileStreamingFrameGate.Work.RivalRig;
+        long ticks = System.Diagnostics.Stopwatch.Frequency;
+        foreach (int rate in new[] { 30, 45, 60 })
+        {
+            Configure(targetFps: rate == 45 ? 60 : rate, refreshHz: rate == 45 ? 90 : 60);
+            Frame(30, 1f / rate);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(supply, true), "supply claim failed");
+            // Force a third of one effective display interval without sleeping.
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(supply,
+                AarisMobileStreamingFrameGate.Timestamp() - ticks / (3 * rate));
+            Frame(31, 1f / rate);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(!AarisMobileStreamingFrameGate.CanProbePlacement(rig), "probe ignored costly prior work");
+            Check(!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(rig, true), "stacked unrelated integration");
+            Check(!AarisMobileStreamingFrameGate.TryClaimNonessentialDiagnosticFrame(), "stacked diagnostic");
+            Check(Load() == null && Resources.requests == 0, "started optional load on recovery frame");
+            Check(AarisMobileStreamingFrameGate.LateFrameBusy, "collider release missed recovery");
+            Frame(32, 1f / rate);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(rig, true), "denial extended recovery");
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(rig,
+                AarisMobileStreamingFrameGate.Timestamp() - ticks / 50);
+            Frame(33, 1f / rate);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(), "arrival blocked by optional cooldown");
+        }
+
+        // Recovery must remain bounded during sustained expensive batches.
+        Configure();
+        int admitted = 0;
+        for (int frame = 1; frame <= 120; frame++)
+        {
+            Frame(frame, 1f / 30f);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(supply, true)) continue;
+            admitted++;
+            AarisMobileStreamingFrameGate.RecordMeasuredWork(supply,
+                AarisMobileStreamingFrameGate.Timestamp() - ticks / 80);
+        }
+        Check(admitted == 60, "expected 60 heavy admissions in 120 frames, got " + admitted);
+        AarisMobileStreamingFrameGate.ResetObservedFrameTiming();
+        Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(rig, true), "stale recovery after resume");
+        Configure();
+        Frame(40);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(supply, true), "healthy supply claim failed");
+        AarisMobileStreamingFrameGate.RecordMeasuredWork(supply, AarisMobileStreamingFrameGate.Timestamp());
+        Frame(41);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(AarisMobileStreamingFrameGate.TryClaimMeasuredWork(rig, true), "cheap work forced a cooldown");
+    }
+
+    private static void LateColliderRelease()
+    {
+        Configure();
+        Frame(10);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(!AarisMobileStreamingFrameGate.LateFrameBusy, "idle release blocked");
+        Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "read consumed model slot");
+        Check(AarisMobileStreamingFrameGate.LateFrameBusy, "earlier model was ignored");
+        Frame(11);
+        AarisMobileStreamingFrameGate.ProtectInteraction(AarisMobileStreamingFrameGate.FrameActivity.Shot, 0);
+        Check(AarisMobileStreamingFrameGate.LateFrameBusy, "shot not protected");
+        Frame(12);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(!AarisMobileStreamingFrameGate.LateFrameBusy, "old shot blocked release");
+        var scene = new AsyncOperation();
+        AarisMobileStreamingFrameGate.TrackAdditiveSceneOperation(scene);
+        Frame(13);
+        Check(AarisMobileStreamingFrameGate.LateFrameBusy, "scene integration overlap");
+        scene.isDone = true;
+        Frame(14);
+        Check(AarisMobileStreamingFrameGate.LateFrameBusy, "scene completion overlap");
+        Frame(15);
+        AarisMobileStreamingFrameGate.BeginBudgetFrame();
+        Check(!AarisMobileStreamingFrameGate.LateFrameBusy, "stale scene signal");
+        AarisMobileStreamingFrameGate.ObserveFrameTiming(80, 0);
+        Check(AarisMobileStreamingFrameGate.LateFrameBusy, "CPU saturation ignored");
+        AarisMobileStreamingFrameGate.ResetObservedFrameTiming();
+        for (int i = 16; i <= 18; i++)
+        {
+            Frame(i);
+            AarisMobileStreamingFrameGate.ReservePhysicsCatchupFrame(4);
+            Check(AarisMobileStreamingFrameGate.LateFrameBusy, "catch-up overlap");
+        }
+    }
+
     private static void PhysicsCatchupAdmission()
     {
         Configure(4096, "Adreno (TM) 610");
@@ -2319,6 +2442,9 @@ internal static class StreamingAdmissionTests
             "Fresh runtime reported an active shared native cleanup");
 #if UNITY_ANDROID && !UNITY_EDITOR
         DisplayModeSwitch();
+        TimedWorkAttribution();
+        ExpensiveNativeWork();
+        LateColliderRelease();
         RivalPacingTests.Run();
         StickTiming();
         CompletedFrameMarkers();

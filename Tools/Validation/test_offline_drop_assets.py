@@ -1106,8 +1106,9 @@ class OfflineCombatAssetChecks(unittest.TestCase):
         self.assertIn("hit.collider.transform.IsChildOf(transform)", camera)
         self.assertIn("hit.collider.transform.IsChildOf(plane.transform)", camera)
         self.assertIn("if (distance <= 0.0001f) return goal;", camera)
+        self.assertIn("const float wallGap = 0.2f;", camera)
         self.assertIn("allowed = Mathf.Min(allowed, "
-                      "Mathf.Max(0f, hit.distance - 0.2f));", camera)
+                      "Mathf.Max(0f, hit.distance - wallGap));", camera)
         self.assertLess(camera.index("AarisPhysicsHitBuffer.SphereCast("),
                         camera.index("float allowed = distance;"))
         # The solver always chooses the nearest valid hit, irrespective of

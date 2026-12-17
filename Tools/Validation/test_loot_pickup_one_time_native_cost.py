@@ -17,7 +17,9 @@ class PickupOneTimeNativeCost(unittest.TestCase):
     def test_shared_collider_scratch_does_not_allocate_one_array_per_pickup(self):
         self.assertIn("private static readonly List<Collider> importedColliderScratch =", SOURCE)
         self.assertIn("new List<Collider>(8)", SOURCE)
-        helper=section("private static void DisableImportedColliders(", "private AarisWeaponState state;")
+        helper=section("internal static void DisableImportedColliders(", "private AarisWeaponState state;")
+        inventory = Path(__file__).resolve().parents[2] / "Assets/AarisWorld/Scripts/AarisWeaponInventory.cs"
+        self.assertIn("AarisWeaponPickup.DisableImportedColliders(visible);", inventory.read_text())
         self.assertIn("importedColliderScratch.Clear();",helper)
         self.assertIn("imported.GetComponentsInChildren<Collider>(true, importedColliderScratch);",helper)
         self.assertIn("for (int i = 0; i < importedColliderScratch.Count; i++)",helper)

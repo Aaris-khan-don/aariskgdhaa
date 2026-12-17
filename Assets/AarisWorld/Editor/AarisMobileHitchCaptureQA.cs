@@ -77,6 +77,11 @@ namespace Aaris.MapReview.Editor
                 report.csv = path; report.csvRows = lines.Length - 1;
                 Require(report.csvRows == report.retainedLongCaptureIntervals, "CSV_DROPPED_HITCH_SAMPLES");
                 Require(lines[0].Contains("cpu_main_latest_ms") && lines[0].Contains("activity_mask"), "MISSING_TIMING_OR_EVENT_ATTRIBUTION");
+                Require(lines[0].EndsWith(",peak_work,peak_work_ms", StringComparison.Ordinal) &&
+                    lines[1].EndsWith(",,", StringComparison.Ordinal) &&
+                    lines[2].EndsWith(",LeafPool,8.125", StringComparison.Ordinal), "INVALID_WORK_TIMING_EXPORT");
+                for (int i = 1; i < lines.Length; i++)
+                    Require(lines[i].Split(',').Length == 12, "INVALID_CAPTURE_COLUMN_COUNT");
                 Finish(true, "COMPLETE_20MS_INTERVAL_CAPTURE");
             }
             catch (Exception ex) { Finish(false, ex.GetBaseException().ToString()); }
@@ -136,6 +141,15 @@ namespace Aaris.MapReview.Editor
             FieldInfo sampleField = samples.GetType().GetElementType().GetField("sample", BindingFlags.Instance | BindingFlags.NonPublic);
             Require((int)sampleField.GetValue(samples.GetValue(0)) == 1 &&
                 (int)sampleField.GetValue(samples.GetValue(2999)) == 3000, "SAMPLES_WERE_OVERWRITTEN");
+            // Exercise missing and measured work using the real asynchronous writer.
+            object firstRow = samples.GetValue(0), secondRow = samples.GetValue(1);
+            FieldInfo work = firstRow.GetType().GetField("peakWork", Hidden);
+            FieldInfo duration = firstRow.GetType().GetField("peakWorkMs", Hidden);
+            duration.SetValue(firstRow, 0f);
+            duration.SetValue(secondRow, 8.125f);
+            work.SetValue(secondRow, Enum.Parse(work.FieldType, "LeafPool"));
+            samples.SetValue(firstRow, 0);
+            samples.SetValue(secondRow, 1);
             MethodInfo gcReader = typeof(AarisMobilePerfOverlay).GetMethod("ReadGcAllocatedBytes", BindingFlags.Static | BindingFlags.NonPublic);
             long unavailable = (long)gcReader.Invoke(null, new object[] { default(Unity.Profiling.ProfilerRecorder) });
             report.unsupportedGcCounterReportedUnavailable = unavailable == -1;

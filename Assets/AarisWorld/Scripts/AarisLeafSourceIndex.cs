@@ -100,12 +100,14 @@ namespace Aaris.MapReview
 
             internal Reader(byte[] data) => pending = ReadHeader(data);
 
-            internal bool Step()
+            internal bool Step(bool busy = false)
             {
                 var index = pending;
                 if (index == null) return true;
                 int cells = index.width * index.depth;
-                int cellsLeft = 768, recordsLeft = 256;
+                // Keep making progress during native streaming without a full
+                // decode slice on top of a model or district integration.
+                int cellsLeft = busy ? 192 : 768, recordsLeft = busy ? 64 : 256;
                 while (cell < cells && cellsLeft-- > 0)
                 {
                     int end = index.Offset(cell + 1);

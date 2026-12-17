@@ -133,10 +133,16 @@ internal static class LeafSourceIndexTests
                 Require(reader.Result == null && ++slices <= 16, "partial index exposed or stalled");
             }
             Require(slices == 16 && reader.Result.Count == roots.Length, "dense cell must span 16 frames");
+            reader = new AarisLeafSourceIndex.Reader(dense);
+            slices = 1;
+            while (!reader.Step(busy: true))
+                Require(reader.Result == null && ++slices <= 64, "busy decode exposed or stalled");
+            Require(slices == 64 && reader.Result.Count == roots.Length, "busy slice exceeded 64 anchors");
             byte[] corrupt = (byte[])dense.Clone();
             corrupt[corrupt.Length - 1] = 1;
             reader = new AarisLeafSourceIndex.Reader(corrupt);
-            while (!reader.Step()) Require(reader.Result == null, "corrupt index exposed early");
+            while (!reader.Step(busy: ++slices % 2 == 0))
+                Require(reader.Result == null && slices <= 128, "corrupt index exposed early or stalled");
             Require(reader.Result == null, "late corruption ignored");
             index = AarisLeafSourceIndex.Read(new TextAsset(dense));
             Require(index != null, "dense cell accepted");

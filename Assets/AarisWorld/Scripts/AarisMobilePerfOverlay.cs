@@ -47,6 +47,8 @@ namespace Aaris.MapReview
             internal int sample, unityFrame, activity, streamingWork;
             internal long gcBytes, draws, setPasses;
             internal float durationMs, cpuMainMs, cpuRenderMs;
+            internal AarisMobileStreamingFrameGate.Work peakWork;
+            internal float peakWorkMs;
         }
         private int hitchCount, stallRun, longestStallRun;
         private int drawCount, batchCount, setPassCount, gcCount;
@@ -356,7 +358,9 @@ namespace Aaris.MapReview
                     draws = draws,
                     setPasses = setPasses,
                     activity = (int)AarisMobileStreamingFrameGate.PreviousFrameActivity,
-                    streamingWork = AarisMobileStreamingFrameGate.PreviousFrameWorkMask
+                    streamingWork = AarisMobileStreamingFrameGate.PreviousFrameWorkMask,
+                    peakWork = AarisMobileStreamingFrameGate.PreviousPeakWork,
+                    peakWorkMs = AarisMobileStreamingFrameGate.PreviousPeakWorkMs
                 };
             }
         }
@@ -502,6 +506,9 @@ namespace Aaris.MapReview
                     (AarisMobileStreamingFrameGate.FrameActivity)hitch.activity, hitch.streamingWork,
                     hitch.draws >= 0 ? hitch.draws.ToString(CultureInfo.InvariantCulture) : "n/a",
                     hitch.setPasses >= 0 ? hitch.setPasses.ToString(CultureInfo.InvariantCulture) : "n/a");
+                if (hitch.peakWorkMs > 0f)
+                    report.AppendFormat(CultureInfo.InvariantCulture, ", longest measured {0} {1:F2} ms",
+                        hitch.peakWork, hitch.peakWorkMs);
             }
             ExportCaptureHitches(retained);
             if (!string.IsNullOrEmpty(hitchCsvPath))
@@ -526,19 +533,55 @@ namespace Aaris.MapReview
             {
                 Directory.CreateDirectory(folder);
                 using (var writer = new StreamWriter(path, false, Encoding.UTF8, 16384))
-                {
-                    writer.WriteLine("sample,unity_frame,interval_ms,cpu_main_latest_ms,cpu_render_latest_ms,gc_bytes,activity_mask,streaming_mask,draws,setpasses");
-                    for (int i = 0; i < count; i++)
-                    {
-                        HitchSample sample = samples[i];
-                        writer.WriteLine(string.Format(CultureInfo.InvariantCulture,
-                            "{0},{1},{2:F3},{3:F3},{4:F3},{5},{6},{7},{8},{9}",
-                            sample.sample, sample.unityFrame, sample.durationMs,
-                            sample.cpuMainMs, sample.cpuRenderMs, sample.gcBytes,
-                            sample.activity, sample.streamingWork, sample.draws, sample.setPasses));
-                    }
-                }
+                    WriteHitchRows(writer, samples, count);
             });
+        }
+
+        // The worker shares the managed heap with gameplay. Avoid a boxed
+        // params array and formatted string for each of up to 60,128 rows.
+        private static void WriteHitchRows(TextWriter writer, HitchSample[] samples, int count)
+        {
+            var names = Enum.GetNames(typeof(AarisMobileStreamingFrameGate.Work));
+            var digits = new char[64]; // Enough for a finite float in fixed-point notation.
+            writer.WriteLine("sample,unity_frame,interval_ms,cpu_main_latest_ms,cpu_render_latest_ms,gc_bytes,activity_mask,streaming_mask,draws,setpasses,peak_work,peak_work_ms");
+            for (int i = 0; i < count; i++)
+            {
+                ref HitchSample sample = ref samples[i];
+                WriteInteger(sample.sample);
+                WriteInteger(sample.unityFrame);
+                WriteTime(sample.durationMs);
+                WriteTime(sample.cpuMainMs);
+                WriteTime(sample.cpuRenderMs);
+                WriteInteger(sample.gcBytes);
+                WriteInteger(sample.activity);
+                WriteInteger(sample.streamingWork);
+                WriteInteger(sample.draws);
+                WriteInteger(sample.setPasses);
+                if (sample.peakWorkMs > 0f)
+                {
+                    writer.Write(names[(int)sample.peakWork]);
+                    writer.Write(',');
+                    WriteTime(sample.peakWorkMs, false);
+                }
+                else writer.Write(','); // Both fields empty when only admission was observed.
+                writer.WriteLine();
+            }
+
+            void WriteInteger(long value)
+            {
+                if (!value.TryFormat(digits, out int written, default, CultureInfo.InvariantCulture))
+                    throw new InvalidDataException("Hitch counter exceeded buffer");
+                writer.Write(digits, 0, written);
+                writer.Write(',');
+            }
+
+            void WriteTime(float value, bool comma = true)
+            {
+                if (!value.TryFormat(digits, out int written, "F3", CultureInfo.InvariantCulture))
+                    throw new InvalidDataException("Hitch time exceeded buffer");
+                writer.Write(digits, 0, written);
+                if (comma) writer.Write(',');
+            }
         }
 
         private string CaptureStatus(float now)

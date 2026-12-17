@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Pool;
 
 namespace Aaris.MapReview
 {
@@ -751,12 +752,16 @@ namespace Aaris.MapReview
             visual.transform.SetParent(root.transform, false);
             Material material = Material(ghost);
             var authoredModel = AuthoredPrefab();
+            using var rendererLease = ListPool<Renderer>.Get(out var parts);
             if (authoredModel != null)
             {
                 var art = Object.Instantiate(authoredModel, visual.transform, false);
                 art.name = "LocalCurvedIceBarrier";
-                foreach (var c in art.GetComponentsInChildren<Collider>(true))
+                using var colliderLease = ListPool<Collider>.Get(out var colliders);
+                art.GetComponentsInChildren(true, colliders);
+                foreach (var c in colliders)
                 {
+                    if (c == null) continue;
                     c.enabled = false;
                     Object.Destroy(c);
                 }
@@ -764,19 +769,20 @@ namespace Aaris.MapReview
                 // Using one opaque material erased its authored ice contrast.
                 Material ice = null, frost = null;
                 if (!ghost) AuthoredFinishes(out ice, out frost);
-                foreach (var renderer in art.GetComponentsInChildren<Renderer>(true))
+                art.GetComponentsInChildren(true, parts);
+                using var materialLease = ListPool<Material>.Get(out var slots);
+                foreach (var renderer in parts)
                 {
-                    var slots = renderer.sharedMaterials;
-                    for (int i = 0; i < slots.Length; i++)
+                    renderer.GetSharedMaterials(slots);
+                    for (int i = 0; i < slots.Count; i++)
                     {
                         if (ghost) { slots[i] = material; continue; }
-                        string imported = slots[i] != null ? slots[i].name : string.Empty;
-                        bool highlight = imported.IndexOf("Frost", System.StringComparison.OrdinalIgnoreCase) >= 0
-                            || (slots.Length > 1 && i > 0);
+                        bool highlight = i > 0 || (slots[i] != null &&
+                            slots[i].name.IndexOf("Frost", System.StringComparison.OrdinalIgnoreCase) >= 0);
                         slots[i] = highlight ? (frost != null ? frost : material)
                             : (ice != null ? ice : material);
                     }
-                    renderer.sharedMaterials = slots;
+                    renderer.SetSharedMaterials(slots);
                 }
             }
             else
@@ -787,12 +793,13 @@ namespace Aaris.MapReview
                     Quaternion.Euler(0f, 24f, 0f), new Vector3(1.26f, 2.24f, 0.36f), material);
                 Segment(visual.transform, "RightCurve", new Vector3(1.46f, 0f, -0.25f),
                     Quaternion.Euler(0f, -24f, 0f), new Vector3(1.26f, 2.24f, 0.36f), material);
+                if (ghost) visual.GetComponentsInChildren(true, parts);
             }
             if (ghost)
             {
                 // An uncommitted holographic preview is not physical cover.
                 // Do not submit its meshes to shadow passes on mobile.
-                foreach (var renderer in visual.GetComponentsInChildren<Renderer>(true))
+                foreach (var renderer in parts)
                 {
                     renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                     renderer.receiveShadows = false;
