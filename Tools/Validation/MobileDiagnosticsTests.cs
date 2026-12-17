@@ -37,6 +37,7 @@ static class AarisMobileStreamingFrameGate
     public static bool UnusedAssetCleanupInProgress;
     public static int Requests, PeriodicSignals;
     public static float PacedSeconds = 1f / 30f;
+    public static float RefreshSeconds;
     public static float CurrentPacedFrameBudgetSeconds() => PacedSeconds;
     public static bool WorldWorkReserved => false;
     public static int SevereSignals, DistrictHolds;
@@ -627,6 +628,32 @@ static class MobileDiagnosticsTests
 
         private static void TestSparseGroundAdmission()
         {
+            // At a 30 FPS cap a single lost refresh can cost much less
+            // than half a frame. Use real display divisors, including 144 Hz.
+            foreach (int display in new[] { 90, 120, 144, 165, 60 })
+            {
+                var phone = new WorldFrameFixture();
+                phone.worldBudget.Restore();
+                phone.worldBudget = null;
+                float refresh = AarisMobileStreamingFrameGate.RefreshSeconds = 1f / display;
+                float budget = AarisMobileStreamingFrameGate.PacedSeconds =
+                    ((display + 29) / 30) * refresh;
+                int n = 0;
+                for (int i = 0; i < 360; ++i)
+                    phone.Tick(++n, true, budget + (i % 30 == 0 ? .45f * refresh : 0f));
+                Require(!phone.worldPressure.SpaceBackgroundWork, "Sub-refresh drift " + display);
+                AarisMobileStreamingFrameGate.PeriodicSignals = 0;
+                for (int i = 0; i < 900; ++i)
+                    phone.Tick(++n, true, budget + (i % 30 == 0 ? refresh : 0f));
+                Require(phone.worldPressure.SpaceBackgroundWork &&
+                    AarisMobileStreamingFrameGate.PeriodicSignals > 600,
+                    "One missed refresh per second escaped pacing at " + display);
+                Require(!phone.worldPressure.Heavy && phone.temporaryWorldBudget == null &&
+                    phone.androidPipeline.renderScale == 1f, "Sparse misses lowered detail " + display);
+                for (int i = 0; i < 300; ++i) phone.Tick(++n, true, budget);
+                Require(!phone.worldPressure.SpaceBackgroundWork, "Continued pacing at " + display);
+            }
+            AarisMobileStreamingFrameGate.RefreshSeconds = 0f;
             // A ground-only profile has no hardware streaming cap. The
             // detector must actually reach the gate even without a resize.
             foreach (int hz in new[] { 30, 45, 60 })

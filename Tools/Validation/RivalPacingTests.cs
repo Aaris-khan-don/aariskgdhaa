@@ -467,9 +467,27 @@ internal sealed class RivalPacingTests
         {
             var search = new ContactSearch();
             search.Observe(default, forward * 8f, new Vector3(-.25f * hand, 0, 8), .1f);
+            Check(!search.AtContact(2.2f) && search.AtContact(2f), "early angle check");
             Check(search.Look(10, forward, -hand) == forward, "no arrival pause");
+            Check(search.AtContact(2.3f) && !search.AtContact(3f), "lost the arrival margin");
+            Check(search.CheckSide(10.15f, 0, false) == default &&
+                search.CheckSide(10.35f, 1, true) == default, "no observation pause");
+            search.Hear(forward * 8.3f, true);
             Check(search.Look(10.4f, forward, -hand).x * hand > 0, "missed observed exit");
+            Check(search.CheckSide(10.4f, 0, false).x * hand > 0f, "stepped away from likely exit");
+            float slow = search.CheckSide(10.65f, 3, true).magnitude;
+            Check(slow > 0f && slow < search.CheckSide(10.65f, 3, false).magnitude,
+                "cautious rival rushed search");
+            Check(search.CheckSide(10.9f, 0, false) == default, "drift during second look");
+            search.BlockStep();
+            search.Hear(forward * 9.2f, true);
+            Check(search.CheckSide(10.75f, 0, false) == default, "repeated a blocked step");
             Check(search.Look(11.3f, forward * -1f, -hand).x * hand < 0, "sweep drifted with turn");
+            search.Hear(forward * 9.8f, true);
+            Check(search.Look(12f, forward, -hand) == forward, "ignored moving footsteps");
+            Check(search.CheckSide(12.6f, 3, false).x * hand < 0, "new clue kept blocked side");
+            search.Hear(forward * 9.8f, false);
+            Check(search.Look(13f, forward, hand) == forward, "expired contact reused the sweep");
             search.Observe(default, forward * 8f, new Vector3(-.25f * hand, 0, 8), 2f);
             search.Look(15, forward, -hand);
             Check(search.Look(15.4f, forward, -hand).x * hand < 0, "stale movement tracked");
@@ -481,6 +499,23 @@ internal sealed class RivalPacingTests
             step.Blocked(10.3f);
             Check(step.Choose(10.4f, 6, hand) == -hand, "reversed twice at corner");
             Check(step.Choose(12f, 6, hand) == hand, "side never released");
+        }
+        foreach (int hz in new[] { 10, 20, 30, 45, 60, 90, 120 })
+        {
+            // A repeated nearby sound may change the remembered point, but
+            // cannot keep restarting the step or turn it into a circle.
+            var scan = new ContactSearch();
+            scan.Hear(forward * 5f, false);
+            Vector3 total = default;
+            for (int i = 0; i < 5 * hz; ++i)
+            {
+                float now = i / (float)hz;
+                scan.Hear(forward * (5f + (i % 2) * .2f), true);
+                scan.Look(now, forward, 1f);
+                total += scan.CheckSide(now, 2, false) * (1f / hz);
+            }
+            Check(total.x >= .5f && total.x < .75f && total.z == 0f && total.y == 0f,
+                "Repeated footsteps changed the size of the check at " + hz);
         }
     }
 

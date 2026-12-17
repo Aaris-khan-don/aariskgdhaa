@@ -800,7 +800,8 @@ namespace Aaris.MapReview
             if (!monitorFromFlight && airborne) return;
             worldPressure.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds(),
                 AarisAndroidThermalGovernor.ModerateThermalPressure ||
-                AarisAndroidThermalGovernor.SuspendSpeculativePrefetch);
+                AarisAndroidThermalGovernor.SuspendSpeculativePrefetch,
+                AarisMobileStreamingFrameGate.RefreshSeconds);
             // A ground-only phone can miss one refresh every few seconds
             // without ever qualifying for lower quality. Request the shared
             // slot for the next EarlyUpdate too, otherwise MarkPeriodicStalls

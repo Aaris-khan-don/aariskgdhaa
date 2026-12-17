@@ -25,7 +25,9 @@ public static class AarisIslandRenderProbe
     private static Action<bool, Vector3> limit;
     private static string output;
     private static string[] cases = { "critical", "limited" };
-    private static bool forest, severe;
+    private static bool forest, severe, compareSingles, singlesActive;
+    private static AarisChunkFallbackVisibility[] singles;
+    private static MethodInfo enableSingle, disableSingle;
     private static int warmedView = -1;
 
 #if UNITY_EDITOR_LINUX
@@ -86,9 +88,11 @@ public static class AarisIslandRenderProbe
         if (!Application.isBatchMode || string.IsNullOrEmpty(output) || Directory.Exists(output) ||
             SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
             throw new InvalidOperationException("Use an isolated graphical batch and a fresh output directory");
-        severe = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_SEVERE") == "1";
+        compareSingles = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_SINGLES") == "1";
+        severe = compareSingles || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_SEVERE") == "1";
         forest = severe || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_FOREST") == "1";
-        if (severe) cases = new[] { "severe", "limited", "reference", "limitedAgain" };
+        if (compareSingles) cases = new[] { "groups", "singles", "groupsAgain", "singlesAgain" };
+        else if (severe) cases = new[] { "severe", "limited", "reference", "limitedAgain" };
         else if (forest) cases = new[] { "temporary", "wide", "critical", "lod", "grass", "terrain", "repeat" };
         Directory.CreateDirectory(output);
         EditorSceneManager.OpenScene(Scene);
@@ -125,7 +129,26 @@ public static class AarisIslandRenderProbe
         }
         var method = typeof(AarisChunkHlodGroup).GetMethod("LimitDistantProxies", BindingFlags.NonPublic | BindingFlags.Static);
         limit = (Action<bool, Vector3>)method.CreateDelegate(typeof(Action<bool, Vector3>));
+        // This edit-mode scene has no runtime OnEnable callbacks. Bind
+        // only the members outside the bake to isolate their contribution.
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var type = typeof(AarisChunkFallbackVisibility);
+        var group = type.GetField("hlod", flags);
+        singles = Array.FindAll(UnityEngine.Object.FindObjectsByType<AarisChunkFallbackVisibility>(
+            FindObjectsSortMode.None), member => group.GetValue(member) == null);
+        enableSingle = type.GetMethod("OnEnable", flags);
+        disableSingle = type.GetMethod("OnDisable", flags);
+        if (compareSingles && singles.Length == 0) throw new InvalidOperationException("No standalone silhouettes");
+        Debug.Log("ISLAND_SINGLE_COUNT " + singles.Length);
         EditorApplication.update += Step;
+    }
+
+    private static void BindSingles(bool active)
+    {
+        if (singlesActive == active) return;
+        foreach (var member in singles)
+            (active ? enableSingle : disableSingle).Invoke(member, null);
+        singlesActive = active;
     }
 
     private static void Step()
@@ -172,7 +195,8 @@ public static class AarisIslandRenderProbe
                 tile.basemapDistance = 48f;
             }
             bool limited = severe ? mode == "limited" || mode == "limitedAgain" : forest || mode == "limited";
-            limit(limited, view.transform.position);
+            BindSingles(!compareSingles || mode == "singles" || mode == "singlesAgain");
+            limit(compareSingles || limited, view.transform.position);
             // Warm every visibility transition before comparing submissions.
             // The original forest sweep still warms once per camera pose.
             int viewKey = severe ? sample : pose;
@@ -235,6 +259,7 @@ public static class AarisIslandRenderProbe
     {
         EditorApplication.update -= Step;
         limit(false, default);
+        BindSingles(false);
         QualitySettings.lodBias = previousLodBias;
         pipeline.shadowDistance = previousShadowDistance;
         RenderTexture.ReleaseTemporary(view.targetTexture);

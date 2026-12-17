@@ -251,6 +251,33 @@ internal static class WorldChunkFallbackVisibilityTests
         Assert(stagedRenderers[0].enabled && stagedRenderers[1].enabled,
                "Retiring the staged scene must restore every silhouette");
 #if UNITY_6000_0_OR_NEWER
+        var single = new AarisChunkFallbackVisibility();
+        var distant = new Renderer { bounds = new Bounds { nearest = 810f } };
+        Set(single, "chunkScenePath", target);
+        Set(single, "silhouetteRenderers", new [] { distant });
+        AarisChunkHlodGroup.LimitDistantProxies(true, default(Vector3));
+        Call(single, "OnEnable");
+        AarisChunkHlodGroup.LimitDistantProxies(true, default(Vector3));
+        Assert(distant.enabled && distant.forceRenderingOff, "A late single fallback escaped the distance limit");
+        SceneManager.RaiseLoad(target);
+        AarisChunkHlodGroup.LimitDistantProxies(false, default(Vector3));
+        Assert(!distant.enabled && !distant.forceRenderingOff, "Zoom revealed a duplicated building");
+        SceneManager.RaiseUnload(target);
+        AarisChunkHlodGroup.LimitDistantProxies(true, default(Vector3));
+        AarisChunkHlodGroup.LimitDistantProxies(true, new Vector3 { x = 80 });
+        Assert(distant.enabled && distant.forceRenderingOff, "Single fallback flickered at the boundary");
+        AarisChunkHlodGroup.LimitDistantProxies(true, new Vector3 { x = 145 });
+        Assert(!distant.forceRenderingOff, "Approach left a single building invisible");
+        AarisChunkHlodGroup.LimitDistantProxies(true, default(Vector3));
+        Call(single, "OnDisable");
+        Assert(distant.enabled && !distant.forceRenderingOff, "Single fallback stayed excluded on disable");
+        distant.forceRenderingOff = true;
+        Call(single, "OnEnable");
+        AarisChunkHlodGroup.LimitDistantProxies(true, default(Vector3));
+        Call(single, "OnDisable");
+        Assert(distant.forceRenderingOff, "Disabled fallback overwrote another renderer owner");
+        AarisChunkHlodGroup.LimitDistantProxies(false, default(Vector3));
+
         var group = new AarisChunkHlodGroup();
         var proxy = new Renderer { bounds = new Bounds { nearest = 800f } };
         Set(group, "proxy", proxy);

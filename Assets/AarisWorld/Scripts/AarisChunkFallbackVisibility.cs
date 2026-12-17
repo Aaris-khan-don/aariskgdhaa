@@ -57,6 +57,9 @@ namespace Aaris.MapReview
                 ShowSilhouette(true);
                 return;
             }
+#if UNITY_6000_0_OR_NEWER
+            TrackSingleSilhouette();
+#endif
             if (chunks.Count == 0)
             {
                 SceneManager.sceneLoaded += HandleSceneLoaded;
@@ -95,6 +98,10 @@ namespace Aaris.MapReview
 
         private void OnDisable()
         {
+#if UNITY_6000_0_OR_NEWER
+            singleLimit?.Release();
+            singleLimit = null;
+#endif
             if (registeredChunk != null)
             {
                 registeredChunk.Members.Remove(this);
@@ -201,15 +208,31 @@ namespace Aaris.MapReview
 
 #if UNITY_6000_0_OR_NEWER
         private AarisChunkHlodGroup hlod;
+        private AarisChunkHlodGroup.DistanceLimit singleLimit;
         internal bool WantsSilhouette { get; private set; } = true;
 
-        internal void BindHlod(AarisChunkHlodGroup group) { hlod = group; }
+        private void TrackSingleSilhouette()
+        {
+            if (hlod == null && singleLimit == null && silhouetteRenderers != null &&
+                silhouetteRenderers.Length == 1 && silhouetteRenderers[0] != null)
+                singleLimit = new AarisChunkHlodGroup.DistanceLimit(silhouetteRenderers[0]);
+        }
+
+        internal void BindHlod(AarisChunkHlodGroup group)
+        {
+            // Group and member OnEnable can run in either order. Mixed
+            // handoffs must reveal the remaining individual members.
+            singleLimit?.Release();
+            singleLimit = null;
+            hlod = group;
+        }
 
         internal void UnbindHlod(AarisChunkHlodGroup group)
         {
             if (hlod != group) return;
             hlod = null;
             SetSilhouetteRenderers(WantsSilhouette);
+            if (registeredChunk != null) TrackSingleSilhouette();
         }
 #endif
 

@@ -115,6 +115,7 @@ namespace Aaris.MapReview
             private int windowsAfterResize;
             private int recentHitchWindows;
             private int lateWindows, sparseSamples;
+            private float displayPeriod;
             private bool missedPresent;
             internal bool SpaceBackgroundWork { get; private set; }
             private int trialWindows, recoveryDelay, delayRemaining;
@@ -175,7 +176,8 @@ namespace Aaris.MapReview
 
             // Count misses and bound the influence of outliers. One loading
             // hitch must not select a lower tier. Ignore pause/resume gaps.
-            internal void Observe(float dt, float pacedSeconds = 1f / 30f, bool hot = false)
+            internal void Observe(float dt, float pacedSeconds = 1f / 30f, bool hot = false,
+                float refreshSeconds = 0f)
             {
                 // Pause, focus and time-scale changes explicitly reset this history.
                 // A live one-second present must not erase every previous sample.
@@ -187,6 +189,14 @@ namespace Aaris.MapReview
                 {
                     ResetWindow();
                     pacedBudget = target;
+                }
+                // A 90 -> 120 Hz switch leaves the 30 FPS target unchanged.
+                // Discard the sparse votes without lifting active quality caps.
+                if (System.Math.Abs(displayPeriod - refreshSeconds) > .00025f)
+                {
+                    displayPeriod = refreshSeconds;
+                    lateWindows = sparseSamples = 0;
+                    SpaceBackgroundWork = missedPresent = false;
                 }
                 float budget = System.Math.Max(1f / 30f, pacedBudget);
                 bool deferred = recoveryDeferred;
@@ -202,13 +212,14 @@ namespace Aaris.MapReview
                 if (dt <= pacedBudget * 1.15f) onTime++;
                 if (dt > pacedBudget * 1.5f) longPresents++;
                 if (dt > budget * 1.15f) misses++;
-                // At 30 fps the next missed 60 Hz refresh lasts 50 ms.
-                // These misses can be too far apart for the 24-frame gate
-                // and too short for the severe-stall detector.
-                // Use the actual paced budget for spacing background work.
-                // One lost 60 Hz refresh lasts only 33 ms. The 30 Hz quality
-                // floor below must not hide those misses on a fast display.
-                if (dt >= pacedBudget * 1.42f && dt < LongHitchSeconds) missedPresent = true;
+                // One missed refresh at 30 FPS is 44.4 ms at 90 Hz or
+                // 41.7 ms at 120 Hz. Allow timing noise around that step.
+                // This vote only spaces background work. Keep the old
+                // threshold if the display rate is unavailable.
+                float slack = pacedBudget * .42f;
+                if (displayPeriod > 0f)
+                    slack = System.Math.Min(slack, System.Math.Max(pacedBudget * .10f, displayPeriod * .8f));
+                if (dt >= pacedBudget + slack && dt < LongHitchSeconds) missedPresent = true;
                 if (dt > budget * 1.35f) slowFrames++;
                 // Count a long load as one ordinary frame for the clustered
                 // test. Keep the outlier-resistant counters independent.

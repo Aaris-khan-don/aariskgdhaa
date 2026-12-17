@@ -13,20 +13,54 @@ namespace Aaris.MapReview
         [SerializeField] private AarisChunkFallbackVisibility[] members =
             new AarisChunkFallbackVisibility[0];
 
-        // Only combined distant building meshes participate. Detail roots,
-        // individual fallback members and colliders keep their own lifecycle.
-        private static readonly List<AarisChunkHlodGroup> groups = new List<AarisChunkHlodGroup>(24);
+        // Static district silhouettes only. Detail roots and the collider
+        // index keep their independent lifetimes. One registry covers the
+        // combined groups and single buildings outside the bake.
+        private static readonly List<DistanceLimit> proxies = new List<DistanceLimit>(96);
         private static Vector3 lastEye;
         private static bool limited, dirty;
         internal static bool Limited => limited;
-        private Bounds worldBounds;
-        private bool hiddenByBudget;
+        private DistanceLimit distanceLimit;
+
+        internal sealed class DistanceLimit
+        {
+            private readonly Renderer renderer;
+            private readonly Bounds bounds;
+            private bool hidden;
+
+            internal DistanceLimit(Renderer target)
+            {
+                renderer = target;
+                bounds = target.bounds;
+                proxies.Add(this);
+                dirty = true;
+            }
+
+            internal void Refresh(bool limit, Vector3 eye)
+            {
+                // Test the nearest edge. The return margin includes the
+                // travel threshold, well beyond the 485 m rival range.
+                float range = hidden ? 680f : 760f;
+                bool hide = limit && bounds.SqrDistance(eye) > range * range;
+                if (hide == hidden || renderer == null) return;
+                // Never clear a pre-existing exclusion. Staged scene
+                // handoffs still have sole ownership of Renderer.enabled.
+                if (hide && renderer.forceRenderingOff) return;
+                renderer.forceRenderingOff = hidden = hide;
+            }
+
+            internal void Release()
+            {
+                Refresh(false, default(Vector3));
+                proxies.Remove(this);
+            }
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetGroups()
         {
             LimitDistantProxies(false, default(Vector3));
-            groups.Clear();
+            proxies.Clear();
             limited = dirty = false;
         }
 
@@ -39,26 +73,8 @@ namespace Aaris.MapReview
             lastEye = eye;
             limited = groundOverload;
             dirty = false;
-            for (int i = 0; i < groups.Count; ++i)
-            {
-                var group = groups[i];
-                // Test the closest point of the entire district. The return
-                // margin includes the travel threshold, far beyond the 485 m
-                // rival range. A narrow lens or flight releases all overrides.
-                float range = group.hiddenByBudget ? 680f : 760f;
-                bool hide = limited && group.worldBounds.SqrDistance(eye) > range * range;
-                group.SetDistanceLimit(hide);
-            }
-        }
-
-        private void SetDistanceLimit(bool hide)
-        {
-            if (hide == hiddenByBudget || proxy == null) return;
-            // Never take ownership of a pre-existing exclusion. The regular
-            // mixed-detail handoff still controls Renderer.enabled.
-            if (hide && proxy.forceRenderingOff) return;
-            proxy.forceRenderingOff = hide;
-            hiddenByBudget = hide;
+            for (int i = 0; i < proxies.Count; ++i)
+                proxies[i].Refresh(limited, eye);
         }
 
         private void OnEnable()
@@ -67,15 +83,13 @@ namespace Aaris.MapReview
             foreach (AarisChunkFallbackVisibility member in members)
                 if (member != null) member.BindHlod(this);
             Refresh();
-            worldBounds = proxy.bounds;
-            groups.Add(this);
-            dirty = true;
+            distanceLimit = new DistanceLimit(proxy);
         }
 
         private void OnDisable()
         {
-            groups.Remove(this);
-            SetDistanceLimit(false);
+            distanceLimit?.Release();
+            distanceLimit = null;
             if (proxy != null) proxy.enabled = false;
             foreach (AarisChunkFallbackVisibility member in members)
                 if (member != null) member.UnbindHlod(this);

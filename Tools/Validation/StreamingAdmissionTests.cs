@@ -170,6 +170,8 @@ internal static class StreamingAdmissionTests
         Frame(500);
         AarisMobileStreamingFrameGate.ObserveFrameTiming(18d, 0d);
         float safe = AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds();
+        Check(Math.Abs(AarisMobileStreamingFrameGate.RefreshSeconds - 1f / 90f) < .00001f,
+            "Lost native refresh period at 30 FPS");
         Check(Math.Abs(safe - 1f / 30f) < .0001f &&
             AarisMobileStreamingFrameGate.HasCadenceHeadroom(AarisMobileStreamingFrameGate.FastCadenceBudgetMs),
             "A 90 Hz display should permit a 45 FPS trial at 18 ms");
@@ -182,6 +184,7 @@ internal static class StreamingAdmissionTests
         Check(Screen.reads == 1, "Extra display reads while testing eligibility");
         Frame(620);
         Check(AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds() == safe && Screen.reads == 2 &&
+            Math.Abs(AarisMobileStreamingFrameGate.RefreshSeconds - 1f / 60f) < .00001f &&
             !AarisMobileStreamingFrameGate.HasCadenceHeadroom(AarisMobileStreamingFrameGate.FastCadenceBudgetMs),
             "A 60 Hz switch should veto the same 18 ms sample while 30 FPS stays unchanged");
         Screen.resolution = new Resolution { refreshRateRatio = new RefreshRate { value = 90.0001 } };
@@ -190,6 +193,11 @@ internal static class StreamingAdmissionTests
         AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds();
         Check(Screen.reads == 3 && Math.Abs(AarisMobileStreamingFrameGate.FastCadenceBudgetMs - 1000f / 45) < .001f,
             "Resume used the old display instead of refreshing both budgets");
+        Screen.resolution = new Resolution { refreshRateRatio = new RefreshRate { value = double.NaN } };
+        AarisMobileStreamingFrameGate.ResetObservedFrameTiming();
+        Frame(622);
+        AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds();
+        Check(AarisMobileStreamingFrameGate.RefreshSeconds == 0f, "Stale refresh rate on unavailable display");
     }
 
     private static void SustainedTurn()

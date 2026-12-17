@@ -678,6 +678,7 @@ namespace Aaris.MapReview
         private const int FrameBudgetRefreshFrames = 120;
         private static float effectiveFrameBudgetSeconds = FallbackFrameBudgetSeconds;
         internal static float FastCadenceBudgetMs { get; private set; }
+        internal static float RefreshSeconds { get; private set; }
         private static int nextFrameBudgetRefresh = -1;
         private static int cachedTargetFrameRate = int.MinValue;
         private const int ModeratePressureDeferralFrames = 1;
@@ -1020,6 +1021,9 @@ namespace Aaris.MapReview
             nextFrameBudgetRefresh = frame + FrameBudgetRefreshFrames;
             if (requestedFps <= 0) requestedFps = 30;
             double refreshHz = Screen.currentResolution.refreshRateRatio.value;
+            // A 30 FPS interval spans two, three or four presents on common
+            // panels. Share the same display read with the stall detector.
+            RefreshSeconds = refreshHz >= 1d && refreshHz <= 1000d ? (float)(1d / refreshHz) : 0f;
             effectiveFrameBudgetSeconds = FrameBudgetAt(refreshHz, requestedFps);
             // Price the proposed 60 FPS request against this same display
             // sample. At 90 Hz we have 22.2 ms, at 60 Hz only 16.7 ms.
@@ -1147,6 +1151,7 @@ namespace Aaris.MapReview
             longHitchRecoveryThroughFrame = -1;
             consecutiveLongHitchDeferrals = 0;
             effectiveFrameBudgetSeconds = FallbackFrameBudgetSeconds;
+            RefreshSeconds = 0f;
             nextFrameBudgetRefresh = -1;
             cachedTargetFrameRate = int.MinValue;
             ImportSettleDeferredAttempts = PressureDeferredFrames = 0;
