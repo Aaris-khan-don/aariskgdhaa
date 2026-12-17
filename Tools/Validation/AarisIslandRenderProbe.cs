@@ -3,6 +3,7 @@
 #if UNITY_EDITOR
 using System;
 using System.IO;
+using System.Reflection;
 using Unity.Profiling;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -32,21 +33,29 @@ public static class AarisIslandRenderProbe
             throw new InvalidOperationException("Use an isolated graphical batch and a fresh output directory");
         Directory.CreateDirectory(output);
         EditorSceneManager.OpenScene(Scene);
-        view = Camera.main;
-        start = view.transform.position;
-        rotation = view.transform.rotation;
+        var main = Camera.main;
+        start = main.transform.position;
+        rotation = main.transform.rotation;
+        view = new GameObject("Island comparison camera").AddComponent<Camera>();
         view.enabled = false;
-        view.targetTexture = new RenderTexture(640, 360, 24, RenderTextureFormat.ARGB32);
+        view.fieldOfView = 60f;
+        view.clearFlags = CameraClearFlags.Skybox;
+        view.aspect = 640f / 360f;
+        view.nearClipPlane = .15f;
+        view.targetTexture = RenderTexture.GetTemporary(640, 360, 24, RenderTextureFormat.ARGB32,
+            RenderTextureReadWrite.sRGB, 1);
         tiles = Terrain.activeTerrains;
         if (tiles.Length != 4) throw new InvalidOperationException("Expected four terrains");
         pipeline = (UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline;
         pipeline.shadowDistance = 0f;
-        pipeline.msaaSampleCount = 1;
-        pipeline.supportsHDR = false;
+        // Retain the Editor's HDR intermediate on GLCore. The single-sample
+        // color target matches the existing software-reference camera.
+        UnityEngine.Profiling.Profiler.enabled = true;
         QualitySettings.lodBias = .5f;
         // Model the play-mode fallback at rest with no additive details.
+        var bind = typeof(AarisChunkHlodGroup).GetMethod("OnEnable", BindingFlags.NonPublic | BindingFlags.Instance);
         foreach (var group in UnityEngine.Object.FindObjectsByType<AarisChunkHlodGroup>(FindObjectsSortMode.None))
-            group.SendMessage("OnEnable");
+            bind.Invoke(group, null);
         stats[0] = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count", 1);
         stats[1] = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Triangles Count", 1);
         stats[2] = ProfilerRecorder.StartNew(ProfilerCategory.Render, "SetPass Calls Count", 1);
@@ -90,6 +99,13 @@ public static class AarisIslandRenderProbe
             {
                 RenderTexture.active = view.targetTexture;
                 image.ReadPixels(new Rect(0, 0, 640, 360), 0, 0, false);
+                image.Apply(false, false);
+                var pixels = image.GetPixels32();
+                int different = 0;
+                foreach (var pixel in pixels)
+                    if (Math.Abs(pixel.g - pixels[0].g) > 8) different++;
+                if (different < pixels.Length / 100)
+                    throw new InvalidOperationException("Empty render " + pose + "/" + mode);
                 File.WriteAllBytes(Path.Combine(output, pose + "-" + mode + ".png"), image.EncodeToPNG());
             }
             finally
@@ -108,6 +124,8 @@ public static class AarisIslandRenderProbe
     {
         EditorApplication.update -= Step;
         foreach (var counter in stats) counter.Dispose();
+        RenderTexture.ReleaseTemporary(view.targetTexture);
+        UnityEngine.Profiling.Profiler.enabled = false;
         EditorApplication.Exit(code);
     }
 }
