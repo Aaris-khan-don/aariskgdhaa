@@ -801,10 +801,15 @@ namespace Aaris.MapReview
             worldPressure.Observe(dt, AarisMobileStreamingFrameGate.CurrentPacedFrameBudgetSeconds(),
                 AarisAndroidThermalGovernor.ModerateThermalPressure ||
                 AarisAndroidThermalGovernor.SuspendSpeculativePrefetch);
-            if (worldPressure.PaceRecovery) AarisMobileStreamingFrameGate.MarkSeverePressure();
+            // A ground-only phone can miss one refresh every few seconds
+            // without ever qualifying for lower quality. Request the shared
+            // slot for the next EarlyUpdate too, otherwise MarkPeriodicStalls
+            // has no effect on hardware outside the startup profile.
+            if (worldPressure.PaceRecovery || worldPressure.SpaceBackgroundWork)
+                AarisMobileStreamingFrameGate.MarkSeverePressure();
             if (worldPressure.Severe) AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
             if (worldPressure.PeriodicStalls) AarisMobileStreamingFrameGate.MarkPeriodicStalls();
-            else if (worldPressure.SpaceBackgroundWork && monitorFromFlight)
+            else if (worldPressure.SpaceBackgroundWork)
                 AarisMobileStreamingFrameGate.MarkPeriodicStalls();
             // Decide once per overload episode. Avoid per-frame Screen calls
             // and target reallocations as timing samples arrive or expire.
@@ -1182,12 +1187,25 @@ namespace Aaris.MapReview
             var temporary = temporaryWorldBudget;
             bool manageRange = temporary != null && Time.unscaledTime >= flightResolutionUntil &&
                 (worldPressure.Severe || temporary.GroundRangeTier > 0);
-            bool ground = (worldPressure.Critical || manageRange) && Time.timeScale > 0f &&
+            bool ground = (worldPressure.Severe || AarisChunkHlodGroup.Limited || manageRange) &&
+                Time.timeScale > 0f &&
                 startupDrop != null && startupDrop.HasLanded && scopedViewPlayer != null;
             Camera camera = ground ? scopedViewPlayer.AimCamera : null;
             bool wide = camera != null && camera.isActiveAndEnabled && !camera.orthographic &&
                 camera.fieldOfView >= 50f && scopedViewPlayer.AimLookScale >= .95f;
-            bool hideDistant = worldPressure.Critical && wide;
+            // A smaller target does not reduce geometry or draw submissions.
+            // Trim only the far combined meshes at the first sustained resize.
+            // Bring them back separately from growing the target or tree range.
+            // Flight, zoom and an unknown camera always restore immediately.
+            bool hideDistant = worldPressure.Severe && wide;
+            if (wide && !hideDistant && AarisChunkHlodGroup.Limited &&
+                (worldPressure.RecoveryBlocked || worldBudgetWorkFrame == Time.frameCount ||
+                 (worldBudget ?? temporary)?.TargetSettling == true ||
+                 (temporary != null && temporary.GroundRangeTier > 0) || !TryClaimWorldBudgetWork(true)))
+            {
+                hideDistant = true;
+                worldPressure.DeferRecovery();
+            }
             AarisChunkHlodGroup.LimitDistantProxies(hideDistant, hideDistant ? camera.transform.position : default);
             if (!manageRange || Time.timeScale <= 0f) return;
             int tier = wide ? (worldPressure.Critical ? 2 : worldPressure.Severe ? 1 : 0) : 0;

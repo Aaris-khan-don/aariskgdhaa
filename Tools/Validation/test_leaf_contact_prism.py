@@ -98,6 +98,7 @@ int main() {
   }
   Budget budget;
   budget.BeginFrame();
+  budget.landingPlansThisFrame=2;
   // Multiple plans and their failed attempts share the actual production
   // admission counter; a same-frame BeginFrame call must not reset it.
   for(int i=0;i<budget.MaximumPhysicsQueriesPerFrame;i++) {
@@ -106,9 +107,11 @@ int main() {
   }
   require(!budget.TryPhysicsQuery()&&budget.exhaustedPhysicsBudget,"query escaped shared ceiling");
   require(budget.physicsQueriesThisFrame==budget.MaximumPhysicsQueriesPerFrame,"denied query changed counter");
+  require(budget.landingPlansThisFrame==2,"same frame reset landing budget");
   budget.frame++;
   budget.BeginFrame();
   require(budget.physicsQueriesThisFrame==0&&budget.TryPhysicsQuery(),"next frame did not recover");
+  require(budget.landingPlansThisFrame==0,"landing budget did not recover");
   std::cout<<"AARIS_LEAF_CONTACT_PRISM_PASS capsule_points="<<points<<" plane_cases="<<planeCases
            <<" shared_query_limit="<<budget.MaximumPhysicsQueriesPerFrame<<"\n";
  } catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 2;}
@@ -125,7 +128,7 @@ def main():
     if limit is None:
         raise AssertionError("Missing shared physics-query budget")
     budget = ("struct Budget { int frame=1, admissionFrame=-1, queryCount=0, blastCount=0, "
-              "physicsQueriesThisFrame=0; bool exhaustedPhysicsBudget=false; "
+              "physicsQueriesThisFrame=0, landingPlansThisFrame=0; bool exhaustedPhysicsBudget=false; "
               "static constexpr int MaximumPhysicsQueriesPerFrame=" + limit.group(1) + ";\n"
               + method(source, "BeginFrame") + "\n" + method(source, "TryPhysicsQuery") + "\n};\n")
     with tempfile.TemporaryDirectory(prefix="aaris-leaf-contact-", dir="/tmp") as temporary:

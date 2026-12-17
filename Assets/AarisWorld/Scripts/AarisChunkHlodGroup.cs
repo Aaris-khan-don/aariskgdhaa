@@ -18,6 +18,7 @@ namespace Aaris.MapReview
         private static readonly List<AarisChunkHlodGroup> groups = new List<AarisChunkHlodGroup>(24);
         private static Vector3 lastEye;
         private static bool limited, dirty;
+        internal static bool Limited => limited;
         private Bounds worldBounds;
         private bool hiddenByBudget;
 

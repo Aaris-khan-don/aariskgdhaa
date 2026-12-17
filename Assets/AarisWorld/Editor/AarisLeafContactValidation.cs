@@ -253,6 +253,46 @@ namespace Aaris.MapReview.Editor
             finally { Array.Clear(slots, 0, slots.Length); }
         }
 
+        private static void ValidateLandingBurst(Probe probe, object flight)
+        {
+            // Three identical trajectories reach a flat patch together.
+            // Exercise the live step, including the production retry path.
+            var component = probe.component;
+            Type type = component.GetType();
+            var slots = (Array)Get(component, "slots");
+            var begin = NeedMethod(type, "BeginFrame", InstanceMembers);
+            var step = NeedMethod(type, "StepLeaf", InstanceMembers);
+            object slot = Activator.CreateInstance(slots.GetType().GetElementType());
+            Set(slot, "state", Enum.Parse(NeedField(slot.GetType(), "state").FieldType, "Airborne"));
+            Set(slot, "position", Get(flight, "origin"));
+            Set(slot, "flight", flight);
+            for (int i = 0; i < 3; i++) slots.SetValue(slot, i);
+            bool Landed(int index) => (bool)Get(Get(slots.GetValue(index), "flight"), "touchesGround");
+            void NextFrame()
+            {
+                Set(component, "admissionFrame", -1);
+                begin.Invoke(component, null);
+            }
+            try
+            {
+                for (int tick = 0; tick < 120 && !Landed(0); tick++)
+                {
+                    NextFrame();
+                    for (int i = 0; i < 3; i++) step.Invoke(component, new object[] { i, .1f });
+                }
+                object pending = slots.GetValue(2);
+                Require(Landed(0) && Landed(1) && !Landed(2) && probe.BudgetExhausted &&
+                    Get(pending, "state").ToString() == "Airborne" &&
+                    (float)Get(pending, "age") <= (float)Get(pending, "checkedUntil"),
+                    "landing burst escaped the cap or lost its certified path");
+                NextFrame();
+                step.Invoke(component, new object[] { 2, .1f });
+                Require(Landed(2) && !probe.BudgetExhausted, "deferred landing failed to resume");
+                Debug.Log("AARIS_LEAF_LANDING_BURST_PASS same_frame=2 next_frame=1");
+            }
+            finally { Array.Clear(slots, 0, 3); }
+        }
+
         [MenuItem("Aaris/Foliage/Validate Native Leaf Contacts")]
         public static void Validate()
         {
@@ -318,6 +358,8 @@ namespace Aaris.MapReview.Editor
                 // All three seed variations are broad leaves. This family had
                 // the severe false rejection from its horizontal flutter radius.
                 uint[] seeds = { 5872025u, 8388608u, 10905190u };
+                ValidateLandingBurst(probe, probe.Flight(origin + new Vector3(16f, 4f, 24f),
+                    Vector3.up, new Vector4(0f, 0f, 1f, 1f), seeds[0]));
                 foreach (float height in new[] { 4f, 6f, 10f })
                     foreach (uint seed in seeds)
                     {

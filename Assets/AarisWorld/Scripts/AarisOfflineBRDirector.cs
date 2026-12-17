@@ -391,6 +391,7 @@ namespace Aaris.MapReview
             // 5 ms even after a large stall. Never stretch the budget to match
             // the hitch itself. A started simulation step runs to completion.
             catchupMs = Mathf.Clamp(frameSeconds * 150f, 1f, 5f);
+            bool checkedCatchup = false;
 #endif
             long start = budgeted ? AarisMobileStreamingFrameGate.Timestamp() : 0;
             while (dormantRivalHeapCount != 0 && processed < RivalCount)
@@ -410,8 +411,22 @@ namespace Aaris.MapReview
                     if (processed >= 32) break;
                     if (processed >= 8 || (turns != 0 && wakeAt != float.NegativeInfinity))
                     {
-                        float allowance = processed < 8 && now - wakeAt >= .12f ? catchupMs : 1f;
-                        if (AarisMobileStreamingFrameGate.ElapsedMs(start) >= allowance) break;
+                        bool canCatchUp = processed < 8 && now - wakeAt >= .12f;
+                        float spent = AarisMobileStreamingFrameGate.ElapsedMs(start);
+#if UNITY_ANDROID && !UNITY_EDITOR
+                        // Streamers run first. Check contention only when an
+                        // overdue turn would actually spend extra time. Use
+                        // one third of the extra allowance on each busy frame
+                        // so a long input or loading burst still makes steady
+                        // progress without a periodic full catch-up spike.
+                        if (canCatchUp && !checkedCatchup && spent >= 1f && spent < catchupMs)
+                        {
+                            checkedCatchup = true;
+                            if (AarisMobileStreamingFrameGate.LateFrameBusy)
+                                catchupMs = 1f + (catchupMs - 1f) / 3f;
+                        }
+#endif
+                        if (spent >= (canCatchUp ? catchupMs : 1f)) break;
                     }
                 }
                 RemoveDormantHeapAt(0);
