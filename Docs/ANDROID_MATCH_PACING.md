@@ -2,6 +2,14 @@
 
 ## What changed
 
+### Sudden camera movement beside a tree
+
+At about (−514, 15.3, −137) on the saved island, one 7 cm walking step made the shoulder camera jump forward 3.35 m. The Editor interval was 16.8 ms. A tree clipped the camera path near the player while most of the arm was still clear. This can feel like a hitch even with regular frame intervals.
+
+During normal movement, a sideways terrain hit that would shorten the arm by over a metre can trigger one more sphere sweep towards the centreline. Only a fully clear second path with the same 18 cm radius and 8 cm padding can keep the longer view. The spring holds a more central view briefly before returning to the shoulder. A blocked second path keeps the first safe stop. Ordinary clear views, instant handoffs, aiming and firing do not request that second sweep.
+
+In two fixed-step Unity Play Mode runs with 100 spawned rivals, all 4,800 sampled player positions matched. On frame 2,963 the camera travelled 0.21 m after the change, down from 3.35 m. Both runs ended against the same terrain obstacle. The native `AarisCoreGameplayVerification.Run` fixture checks this location, a blocked alternate and the existing wall clearance during sharp turns. These are spatial measurements, independent of handset presentation time.
+
 ### Walking on high-refresh displays
 
 The Android scheduler now uses the cached panel period when a single missed refresh is shorter than its old delay threshold. At a 30 FPS cap the normal interval is 33.3 ms. Losing one refresh yields about 50 ms at 60 Hz, 44.4 ms at 90 Hz or 41.7 ms at 120 Hz. The last two can be invisible to the old 1.42× test. At 120 Hz even the strict greater-than-1.25× check can miss a whole refresh.
