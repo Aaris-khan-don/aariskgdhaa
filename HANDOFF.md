@@ -1,3 +1,7 @@
+## 17 December 2026 | Crossed touch gestures and fresh sound trails in PR #302
+
+Saved [PR #302](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/302) head `1bac0d954a1b93f069b0ad4e8926f6df9e5e66db` on `fix/steady-turns-and-rival-sound-trails` from main `a0a9e00`. The fetched tree matches the source. Controlled C# replays reproduced the lost camera swipe and the stale doorway clue before the changes. The updated Android fixture passes 28,791 checks, plus the rival replay and two other configurations. Android compiler checks passed. Two known standalone warnings remain. Pending work includes a stationary yaw and resumed walk replay, native gameplay checks, final validation and merge. The first disposable copy with a transplanted Unity cache had missing script references. A fresh import is underway. The selected real checkout is unchanged.
+
 ## 17 December 2026 | Camera stop recovery and rival search merged to main
 
 [PR #301](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/301) merged on top of #298 at `a0a9e00e5f652d0ddbb8a62cee52a32003710fe9` from `ccf3ac18e3400e8138d6d78172d8d12cc5b8b8a6`. Seven PR workflows and all eleven push workflows passed. The selected checkout fast-forwarded cleanly, its tree and all seven changed files matched, and all 2,020 LFS payloads (4,503,726,352 bytes) passed SHA-256 verification. The two follow-up disposable projects were released.
