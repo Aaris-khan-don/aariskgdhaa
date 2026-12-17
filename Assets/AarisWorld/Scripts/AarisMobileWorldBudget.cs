@@ -93,10 +93,10 @@ namespace Aaris.MapReview
 
         internal struct Pressure
         {
-            private float elapsed, cappedElapsed, burstElapsed, pacedBudget;
+            private float elapsed, cappedElapsed, burstElapsed, pacedBudget, stallRemainder;
             private const float LongHitchSeconds = .250f;
             private float presentElapsed, lastExcess, secondExcess, thirdExcess;
-            private int longFrames, clusteredWindows;
+            private int longFrames, clusteredWindows, consecutiveStalls;
             private int frames, onTime, longPresents, misses, slowFrames, severeMisses;
             private int recurringWindows, slowWindows, healthyWindows, severeHistory, severeSamples;
             private int hotMissWindows, slowGroundWindows;
@@ -138,7 +138,8 @@ namespace Aaris.MapReview
             {
                 elapsed = cappedElapsed = burstElapsed = 0f;
                 presentElapsed = lastExcess = secondExcess = thirdExcess = 0f;
-                longFrames = clusteredWindows = 0;
+                longFrames = clusteredWindows = consecutiveStalls = 0;
+                stallRemainder = 0f;
                 frames = onTime = longPresents = misses = slowFrames = severeMisses = 0;
                 recurringWindows = slowWindows = healthyWindows = hotMissWindows = slowGroundWindows = 0;
                 severeHistory = severeSamples = windowsAfterResize = 0;
@@ -176,7 +177,9 @@ namespace Aaris.MapReview
             // hitch must not select a lower tier. Ignore pause/resume gaps.
             internal void Observe(float dt, float pacedSeconds = 1f / 30f, bool hot = false)
             {
-                if (!(dt > 0f && dt < 1f)) { ResetWindow(); return; }
+                // Pause, focus and time-scale changes explicitly reset this history.
+                // A live one-second present must not erase every previous sample.
+                if (!(dt > 0f && dt < 2f)) { ResetWindow(); return; }
                 // The world should still sustain 30 FPS when 60 is requested.
                 // Respect slower display divisors (e.g. 50 Hz paced at 25).
                 float target = pacedSeconds >= .001f && pacedSeconds < 1f ? pacedSeconds : 1f / 30f;
@@ -216,7 +219,18 @@ namespace Aaris.MapReview
                     severeMisses++;
                     if (!hitch) longFrames++;
                 }
-                if (elapsed < 1f || frames < 6) return;
+                // At 1-2 FPS a six-frame minimum turns four seconds of evidence
+                // into 12-24 seconds. Allow a smaller window only during a run
+                // of consecutive stalls. Keep the full dwell time and all
+                // existing recovery thresholds. No single stall can qualify.
+                consecutiveStalls = hitch ? System.Math.Min(2, consecutiveStalls + 1) : 0;
+                // Two 750 ms presents leave half a second toward the next
+                // window. Keep only that fractional time, never extra votes
+                // or credit toward a healthy window after the run ends.
+                if (consecutiveStalls < 2) stallRemainder = 0f;
+                float observed = elapsed + stallRemainder;
+                if (observed < 1f || (frames < 6 && consecutiveStalls < 2)) return;
+                stallRemainder = consecutiveStalls >= 2 && observed < 2f ? observed - 1f : 0f;
                 // A 60 Hz frame alternating between 16 and 33 ms can stutter
                 // even above 30 FPS. Ignore a steady 30 on a faster display.
                 if (onTime * 2 >= frames) misses = System.Math.Max(misses, longPresents);

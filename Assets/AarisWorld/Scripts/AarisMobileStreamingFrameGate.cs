@@ -209,7 +209,7 @@ namespace Aaris.MapReview
 #if UNITY_ANDROID && !UNITY_EDITOR
             missedFrameDebt = 0;
             recentMisses = 0;
-            periodicStallsThroughFrame = -1;
+            periodicStallsThroughFrame = districtHoldThroughFrame = -1;
             severeNextFrame = false;
             observedBudget = 0f;
 #endif
@@ -550,6 +550,12 @@ namespace Aaris.MapReview
         // apart than our 24-frame history. Carry that signal through early
         // work on the next frame only, so a disabled monitor cannot latch it.
         private static int periodicStallsThroughFrame = -1;
+        private static int districtHoldThroughFrame = -1;
+
+        // Renew for the rest of this frame and early callbacks next frame.
+        // Never latch on a disabled monitor or suppress an actual arrival.
+        internal static void HoldDistrictPrefetch() => districtHoldThroughFrame = Time.frameCount + 1;
+        internal static bool DistrictPrefetchHeld => Time.frameCount <= districtHoldThroughFrame;
 
         // RAM and GPU names only predict startup capacity. During sustained
         // misses larger phones share the same slot for optional native work.
@@ -1377,6 +1383,22 @@ namespace Aaris.MapReview
             return TryClaimOptionalModelBuild(true, Work.SceneUnload);
         }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        // At three or more fixed steps per render, two physics deferrals
+        // can stack on each pressure deferral. Count the same rendered frame
+        // once toward both waits. A reserved frame can never spend a release.
+        private static void ObserveRequiredSceneWait(int frame)
+        {
+            if (lastPhysicsCatchupFrame != frame || consecutivePhysicsCatchupDeferrals == 0 ||
+                pressureDecisionFrame == frame) return;
+            bool hitch = Time.unscaledDeltaTime >= LongHitchThresholdSeconds ||
+                frame <= longHitchRecoveryThroughFrame;
+            if (hitch ? consecutiveLongHitchDeferrals < MaximumLongHitchConsecutiveDeferrals :
+                consecutivePressureDeferrals < MaximumPressureDeferralFrames)
+                ShouldDeferForFramePressure(frame);
+        }
+#endif
+
         private static bool TryClaimOptionalModelBuild(bool urgentScene, Work work = Work.General,
             bool due = false, bool probeOnly = false)
         {
@@ -1417,6 +1439,8 @@ namespace Aaris.MapReview
                 // main thread. Hierarchy builds share its import fence too.
                 if (IsOptionalImportBusy()) return false;
                 int frame = Time.frameCount;
+                if (urgentScene && claimedFrame == frame && DistrictPrefetchHeld)
+                    ObserveRequiredSceneWait(frame);
                 if (claimedFrame == frame)
                 {
                     SameFrameDeferredAttempts++;

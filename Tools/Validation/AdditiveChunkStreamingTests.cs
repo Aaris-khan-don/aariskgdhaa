@@ -130,7 +130,7 @@ namespace Aaris.MapReview
     {
         internal static int physicsClaims, teardownClaims, trackedSceneLoads;
         internal static int retiredSceneNotifications;
-        internal static bool LimitViewPrefetch;
+        internal static bool LimitViewPrefetch, DistrictPrefetchHeld;
         internal static bool allowOptionalBuild = true;
         internal static bool allowRequiredLoad = true, allowRetirement = true;
         internal static void TrackAdditiveSceneOperation(AsyncOperation operation)
@@ -204,6 +204,7 @@ internal static class AdditiveChunkStreamingTests
         AarisMobileStreamingFrameGate.trackedSceneLoads = 0;
         AarisMobileStreamingFrameGate.retiredSceneNotifications = 0;
         AarisMobileStreamingFrameGate.LimitViewPrefetch = false;
+        AarisMobileStreamingFrameGate.DistrictPrefetchHeld = false;
         AarisMobileStreamingFrameGate.allowOptionalBuild = true;
         AarisMobileStreamingFrameGate.allowRequiredLoad = true;
         AarisMobileStreamingFrameGate.allowRetirement = true;
@@ -358,6 +359,28 @@ internal static class AdditiveChunkStreamingTests
         Frame(manager, target, 1f, 279f);
         Frame(manager, target, 1.3f, 269f);
         Check(SceneManager.loadCount == 1, "the camera buffer must never delay a driving prefetch");
+    }
+
+    private static void CheckOverloadedDistrict()
+    {
+        foreach (bool recover in new[] { true, false })
+        {
+            ResetScene();
+            var target = new Transform();
+            var manager = Make(target);
+            Set(manager, "lookaheadSeconds", 3f);
+            AarisMobileStreamingFrameGate.DistrictPrefetchHeld = true;
+            Frame(manager, target, 1f, 279f);
+            Frame(manager, target, 1.3f, 269f);
+            Check(SceneManager.loadCount == 0, "Driving prediction loaded during severe pressure");
+            AarisMobileStreamingFrameGate.DistrictPrefetchHeld = !recover;
+            Frame(manager, target, 1.6f, recover ? 259f : 180f);
+            Check(SceneManager.loadCount == 1, "Missed actual entry or recovered prediction");
+            SceneManager.Finish();
+            Frame(manager, target, 1.7f, 180f);
+            Frame(manager, target, 2.5f, 500f);
+            Check(SceneManager.unloadCount == 1, "Overload prevented distant retirement");
+        }
     }
 
     private static void CheckRequiredTransitionRetries()
@@ -554,6 +577,7 @@ internal static class AdditiveChunkStreamingTests
         CheckCameraPrefetch();
         CheckDrivingPrefetch();
 #if UNITY_ANDROID && !UNITY_EDITOR
+        CheckOverloadedDistrict();
         CheckRequiredTransitionRetries();
         CheckViewBoundaryChurn();
         CheckCameraWarmYield(false);

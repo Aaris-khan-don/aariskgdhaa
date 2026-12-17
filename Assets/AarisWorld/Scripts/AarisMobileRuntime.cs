@@ -438,6 +438,7 @@ namespace Aaris.MapReview
         private void OnDisable()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
+            AarisChunkHlodGroup.LimitDistantProxies(false, default);
             DisposeCpuOnlyFrameRecorder(ref cpuOnlyFrameRecorder);
             latestCpuOnlyFrameMs = -1f;
 #endif
@@ -489,8 +490,8 @@ namespace Aaris.MapReview
                 gameObject.AddComponent<AarisAndroidThermalGovernor>();
             if (startupDrop == null) startupDrop = FindFirstObjectByType<AarisOfflineDrop>();
             AarisMobileShaderResidency.StartForMatch();
-            if (scopedVegetationRangeAvailable)
-                scopedViewPlayer = FindFirstObjectByType<AarisThirdPersonPlayer>();
+            scopedViewPlayer = startupDrop != null ? startupDrop.GetComponent<AarisThirdPersonPlayer>() : null;
+            if (scopedViewPlayer == null) scopedViewPlayer = FindFirstObjectByType<AarisThirdPersonPlayer>();
 #endif
             if (releaseTerrainPaintCpuCopies)
                 Debug.LogWarning("AARIS_TERRAIN_PAINT_RELEASE_DISABLED: preserve original alphamap GPU uploads.");
@@ -801,6 +802,7 @@ namespace Aaris.MapReview
                 AarisAndroidThermalGovernor.ModerateThermalPressure ||
                 AarisAndroidThermalGovernor.SuspendSpeculativePrefetch);
             if (worldPressure.PaceRecovery) AarisMobileStreamingFrameGate.MarkSeverePressure();
+            if (worldPressure.Severe) AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
             if (worldPressure.PeriodicStalls) AarisMobileStreamingFrameGate.MarkPeriodicStalls();
             else if (worldPressure.SpaceBackgroundWork && monitorFromFlight)
                 AarisMobileStreamingFrameGate.MarkPeriodicStalls();
@@ -1179,8 +1181,19 @@ namespace Aaris.MapReview
                       " cascades=" + androidPipeline.shadowCascadeCount);
         }
 
+        private void UpdateDistantProxies()
+        {
+            bool ground = worldPressure.Critical && Time.timeScale > 0f &&
+                startupDrop != null && startupDrop.HasLanded && scopedViewPlayer != null;
+            Camera camera = ground ? scopedViewPlayer.AimCamera : null;
+            bool wide = camera != null && camera.isActiveAndEnabled && !camera.orthographic &&
+                camera.fieldOfView >= 50f && scopedViewPlayer.AimLookScale >= .95f;
+            AarisChunkHlodGroup.LimitDistantProxies(wide, wide ? camera.transform.position : default);
+        }
+
         private void LateUpdate()
         {
+            UpdateDistantProxies();
             if (worldBudget == null || Time.timeScale <= 0f) return;
             bool busy = worldPressure.Heavy;
             bool critical = worldPressure.Critical;

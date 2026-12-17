@@ -18,7 +18,7 @@ namespace Aaris.MapReview
         private HashSet<string> readyVisuals;
         private string[] visualNames;
         private Vector3 focus;
-        private bool hasFocus, retiring;
+        private bool hasFocus, retiring, insideLoadMargin;
         private float dueAt;
         private int activeRoots, sceneHandle, retireIndex;
 
@@ -66,6 +66,7 @@ namespace Aaris.MapReview
         {
             focus = position;
             hasFocus = true;
+            insideLoadMargin = required;
             retiring = false;
             if (required) dueAt = Mathf.Min(dueAt, Time.unscaledTime + 0.12f);
         }
@@ -74,6 +75,13 @@ namespace Aaris.MapReview
         {
             if (retiring || activeRoots >= visualRoots.Length) return;
 
+            // A prefetch may have started before the slowdown. Its 650 ms
+            // deadline must not promote distant cosmetic roots to urgent work.
+            // Keep active visuals and the matching proxies until entry or recovery.
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (hasFocus && !insideLoadMargin && AarisMobileStreamingFrameGate.DistrictPrefetchHeld)
+                return;
+#endif
             var work = AarisMobileStreamingFrameGate.Work.VisualIn;
             if (!AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work, Time.unscaledTime >= dueAt))
                 return;

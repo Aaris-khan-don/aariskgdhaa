@@ -1102,6 +1102,32 @@ internal static class StreamingAdmissionTests
             "Backends without timestamps still supply useful timing data");
     }
 
+    private static void RequiredDistrictProgress()
+    {
+        foreach (float delta in new[] { .100f, .500f, 1f })
+        foreach (bool retire in new[] { false, true })
+        foreach (bool overloaded in new[] { false, true })
+        {
+            Configure();
+            int first = 0;
+            for (int frame = 1; frame <= 24; ++frame)
+            {
+                Frame(frame, delta);
+                AarisMobileStreamingFrameGate.BeginOptionalFrame();
+                AarisMobileStreamingFrameGate.ReservePhysicsCatchupFrame(5);
+                if (overloaded) AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
+                bool granted = retire ? AarisMobileStreamingFrameGate.TryClaimSceneRetirement() :
+                    AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad();
+                Check(!granted || frame % 3 == 0, "Required district escaped the physics fence");
+                Check(!AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad(), "Double decision inside a frame");
+                if (granted) { first = frame; break; }
+            }
+            int expected = delta >= .25f ? (overloaded ? 9 : 21) : (overloaded ? 3 : 9);
+            Check(first == expected, "Required district first eligible frame " + first +
+                " expected " + expected + " at dt=" + delta + " overload=" + overloaded);
+        }
+    }
+
     private static void PhysicsCatchupAdmission()
     {
         Configure(4096, "Adreno (TM) 610");
@@ -2253,9 +2279,20 @@ internal static class StreamingAdmissionTests
         SparseHitchPacing();
         AlternatingOverloadPacing();
         OverloadPacing();
+        Configure();
+        Frame(40);
+        AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
+        Check(AarisMobileStreamingFrameGate.DistrictPrefetchHeld, "Missing hold on detection frame");
+        Frame(41);
+        Check(AarisMobileStreamingFrameGate.DistrictPrefetchHeld, "Hold expired before early callbacks");
+        Frame(42);
+        Check(!AarisMobileStreamingFrameGate.DistrictPrefetchHeld, "Disabled monitor blocked prefetch");
+        AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
+        AarisMobileStreamingFrameGate.ResetObservedFrameTiming();
+        Check(!AarisMobileStreamingFrameGate.DistrictPrefetchHeld, "Pause retained district hold");
         ReceiverRetirementAdmission();
         VehicleRetirementFence();
-        PlacementAndPolling(); Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();
+        PlacementAndPolling(); Hardware(); ImportFence(); EssentialAudioFence(); AdditiveSceneFence(); DiagnosticImportFence(); EssentialWeaponFence(); EssentialLootAndJsonParseFence(); Pressure(); RefreshAwarePressure(); PhysicsCatchupAdmission(); RequiredDistrictProgress(); InteractionBudget(); CleanupRigAndReset(); LootTeardownFence(); ThermalAdmissionSpacing(); QualityContinuation();
         Console.WriteLine("STREAMING_ADMISSION_ANDROID_PASS checks=" + checks);
 #else
         for (int f = 1; f <= 100; f++)
