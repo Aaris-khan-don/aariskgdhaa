@@ -26,6 +26,7 @@ public static class AarisIslandRenderProbe
     private static string output;
     private static string[] cases = { "critical", "limited" };
     private static bool forest;
+    private static int warmedPose = -1;
 
 #if UNITY_EDITOR_LINUX
     // The isolated Linux Editor can return empty UnityStats even when the
@@ -86,7 +87,7 @@ public static class AarisIslandRenderProbe
             SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
             throw new InvalidOperationException("Use an isolated graphical batch and a fresh output directory");
         forest = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_FOREST") == "1";
-        if (forest) cases = new[] { "temporary", "wide", "critical", "lod", "grass" };
+        if (forest) cases = new[] { "temporary", "wide", "critical", "lod", "grass", "terrain", "repeat" };
         Directory.CreateDirectory(output);
         EditorSceneManager.OpenScene(Scene);
         var main = Camera.main;
@@ -143,18 +144,27 @@ public static class AarisIslandRenderProbe
                 view.transform.SetPositionAndRotation(point, Quaternion.Euler(pose == 1 ? 3 : 8, pose == 1 ? 265 : 220, 0));
             }
             view.farClipPlane = 3500f;
+            bool original = mode == "temporary" || mode == "repeat";
             foreach (var tile in tiles)
             {
                 tile.drawTreesAndFoliage = true;
                 tile.treeLODBiasMultiplier = mode == "lod" ? .50f : .75f;
-                tile.treeDistance = mode == "temporary" ? 510 : 240;
-                tile.treeBillboardDistance = mode == "temporary" ? 85 : 40;
-                tile.treeMaximumFullLODCount = mode == "temporary" || mode == "wide" ? 150 : 50;
-                tile.detailObjectDistance = mode == "temporary" ? 68 : mode == "grass" ? 12 : 20;
-                tile.heightmapPixelError = 16f;
+                tile.treeDistance = original ? 510 : 240;
+                tile.treeBillboardDistance = original ? 85 : 40;
+                tile.treeMaximumFullLODCount = original || mode == "wide" ? 150 : 50;
+                tile.detailObjectDistance = original ? 68 : mode == "grass" ? 12 : 20;
+                tile.heightmapPixelError = mode == "terrain" ? 32f : 16f;
                 tile.basemapDistance = 48f;
             }
             limit(forest || mode == "limited", view.transform.position);
+            // Exclude one-time shader and basemap work, then return to
+            // the original range at the end to check that the view is stable.
+            if (forest && warmedPose != pose)
+            {
+                view.Render();
+                warmedPose = pose;
+                return;
+            }
             if (!forest) view.Render();
 #if UNITY_EDITOR_LINUX
             else RenderForest(pose, mode);
