@@ -1,3 +1,13 @@
+## 17 December 2026 | Hero stance and ground contact
+
+[PR #296](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/296) merged into main at dd9b5d0a8ef7db32e732620b4f8ecc1a6aca74d3. The reviewed head was e228d4e27ee4e7c1d1e067d845d021bd82f4960b on 993fb73a446d7b81e79a96f3736ec837a9acd84b. The merged Git tree matches the tested tree b6740b8da8e141eefd07751cd32c611c82fffbfb. Verified the selected Codespace fast-forwarded to main with a clean detached checkout. The canonical SSH alias was unavailable, so the fetch and verification used the public canonical HTTPS URL without changing the configured remote or any credentials. Its five changed files are byte-identical to the Editor test copy.
+
+The tactical hero follows the evaluated animation when kneeling, lying down and pushing up. The leg solver accounts for the boot shape, support plane and the direction of each knee. Hand supports, coat seams, upright boot contacts and rifle posture follow the motion. Physical speed limits, collision dimensions, inventory authority, scenes and assets are unchanged.
+
+Unity 6000.3.26f1 passed the new opt-in AarisPoseFrames.CaptureGroundContacts review with isolated player rendering at Southern Airfield. Across 504 frames at 30 Hz and 180 images, the lowest outfit sample was 2 mm above the runway plane. The old prone-to-crouch minimum was 195 mm below it. Peak lateral crouch knee offset dropped from 440 to 166 mm. The armed matrix had 30 images, complete telemetry and no knee flags. The native stance suite passed 3,749 assertions across four frame rates. The separate seven-case full scene slope review passed with 14 images and zero runtime errors. A startup indexing exception and an interrupted software capture were followed by clean reruns. All 40 targeted source and simulation checks passed.
+
+No outstanding merge or sync action. Future coverage includes fast sprint foot sliding on uneven terrain, longer sessions and physical Android performance. No APK was requested or built. Keep the existing no-build rule.
+
 ## 17 December 2026 | Android match pacing, bot decisions and forest light
 
 [PR #289](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/289) merged at `e6f5da6f2352856010bc5b23f4773b7c11d6358f`. [PR #291](https://github.com/sundamunda299-rok/Unity-Game-Aris/pull/291) merged at `993fb73a446d7b81e79a96f3736ec837a9acd84b`. Both changes are on main. All 16 main workflows for #289 and all four for #291 succeeded. The selected Codespace and local validation checkout were clean at the final main tree `40d144a033e15186d17c590f12c16c944f6bcb5c`. The tested tree shader matched the final checkout byte for byte.
