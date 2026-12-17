@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Pool;
@@ -17,6 +18,7 @@ namespace Aaris.MapReview
     public sealed class AarisWeaponInventory : MonoBehaviour
     {
         private AarisEquippedGun equipped, stowed;
+        private AarisEquippedGun preparedEffects;
         private Transform weaponRoot, stowedRoot;
         private AarisBattleActions combat;
         private AarisThirdPersonPlayer motor;
@@ -166,13 +168,10 @@ namespace Aaris.MapReview
                 cached != null)
                 return cached;
 
-            string colorStem = marksmanFinish ? "DMR_Finish" : stem;
-            Texture2D baseColor = Resources.Load<Texture2D>(
-                resourceFolder + "/" + colorStem + "_Base_Color");
-            Texture2D normal = Resources.Load<Texture2D>(
-                resourceFolder + "/" + stem + "_Normal");
-            Texture2D metallicSmoothness = Resources.Load<Texture2D>(
-                resourceFolder + "/" + stem + "_MetallicSmoothness");
+            var paths = PbrTexturePaths(resourceFolder, stem, marksmanFinish);
+            Texture2D baseColor = Resources.Load<Texture2D>(paths.color);
+            Texture2D normal = Resources.Load<Texture2D>(paths.normal);
+            Texture2D metallicSmoothness = Resources.Load<Texture2D>(paths.packed);
             if (baseColor == null || normal == null || metallicSmoothness == null)
                 return null;
 
@@ -219,29 +218,43 @@ namespace Aaris.MapReview
             return material;
         }
 
-        private static Material AuthoredPbrFinish(AarisWeaponSpec spec,
-            Material source)
+        private static (string color, string normal, string packed) PbrTexturePaths(
+            string resourceFolder, string stem, bool marksmanFinish)
         {
-            if (spec == null || string.IsNullOrEmpty(spec.modelResource))
-                return null;
+            string colorStem = marksmanFinish ? "DMR_Finish" : stem;
+            return (resourceFolder + "/" + colorStem + "_Base_Color",
+                resourceFolder + "/" + stem + "_Normal",
+                resourceFolder + "/" + stem + "_MetallicSmoothness");
+        }
+
+        private static Material AuthoredPbrFinish(AarisWeaponSpec spec, Material source)
+        {
+            var part = PbrPart(spec, source);
+            return part.stem == null ? null :
+                CreatePbrFinish(part.label, part.folder, part.stem, part.marksman);
+        }
+
+        // The flight loader and the actual renderer must agree on all material
+        // variants, including the DMR's shared normal and packed texture.
+        private static (string label, string folder, string stem, bool marksman) PbrPart(
+            AarisWeaponSpec spec, Material source, bool secondary = false)
+        {
+            if (spec == null || string.IsNullOrEmpty(spec.modelResource)) return default;
             switch (spec.modelResource)
             {
-                case "AarisWeapons/PBR/M4A1/M4A1":
-                    return CreatePbrFinish("M4A1",
-                        "AarisWeapons/PBR/M4A1", "M4A1");
-                case "AarisWeapons/PBR/GreaseGun/Grease_Gun":
-                    return CreatePbrFinish("GreaseGun",
-                        "AarisWeapons/PBR/GreaseGun", "Grease_Gun");
-                case "AarisWeapons/PBR/Shotgun/Shotgun":
-                    return CreatePbrFinish("Shotgun",
-                        "AarisWeapons/PBR/Shotgun", "Shotgun");
+                case "AarisWeapons/PBR/M4A1/M4A1" when !secondary:
+                    return ("M4A1", "AarisWeapons/PBR/M4A1", "M4A1", false);
+                case "AarisWeapons/PBR/GreaseGun/Grease_Gun" when !secondary:
+                    return ("GreaseGun", "AarisWeapons/PBR/GreaseGun", "Grease_Gun", false);
+                case "AarisWeapons/PBR/Shotgun/Shotgun" when !secondary:
+                    return ("Shotgun", "AarisWeapons/PBR/Shotgun", "Shotgun", false);
                 case "AarisWeapons/PBR/BattleRifle/BattleRifle":
                 {
                     string sourceName = source != null ? source.name : string.Empty;
-                    bool drum = sourceName.IndexOf("Drum",
+                    bool drum = secondary || sourceName.IndexOf("Drum",
                         System.StringComparison.OrdinalIgnoreCase) >= 0;
                     bool marksman = !drum && spec.id == "DMR";
-                    return CreatePbrFinish(drum ? "BattleRifle Drum" :
+                    return (drum ? "BattleRifle Drum" :
                             marksman ? "DMR Cold Gunmetal" : "BattleRifle Finish",
                         "AarisWeapons/PBR/BattleRifle",
                         drum ? "BattleRifle_Drum" : "BattleRifle_Finish", marksman);
@@ -249,16 +262,35 @@ namespace Aaris.MapReview
                 case "AarisWeapons/PBR/Sniper/Sniper":
                 {
                     string sourceName = source != null ? source.name : string.Empty;
-                    bool optic = sourceName.IndexOf("Optic",
+                    bool optic = secondary || sourceName.IndexOf("Optic",
                         System.StringComparison.OrdinalIgnoreCase) >= 0;
-                    return CreatePbrFinish(optic ? "Sniper Optic" :
-                            "Sniper Finish",
+                    return (optic ? "Sniper Optic" : "Sniper Finish",
                         "AarisWeapons/PBR/Sniper",
-                        optic ? "Sniper_Optic" : "Sniper_Finish");
+                        optic ? "Sniper_Optic" : "Sniper_Finish", false);
                 }
                 default:
-                    return null;
+                    return default;
             }
+        }
+
+        private static HashSet<string> PendingWeaponTextures()
+        {
+            var paths = new HashSet<string>();
+            foreach (var spec in AarisWeaponCatalog.LoadedSpecs)
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    var part = PbrPart(spec, null, secondary: i == 1);
+                    if (part.stem == null ||
+                        (pbrFinishCache.TryGetValue((part.folder, part.stem, part.marksman),
+                            out var finish) && finish != null)) continue;
+                    var maps = PbrTexturePaths(part.folder, part.stem, part.marksman);
+                    paths.Add(maps.color);
+                    paths.Add(maps.normal);
+                    paths.Add(maps.packed);
+                }
+            }
+            return paths;
         }
 
         private static Material WeaponFinish(AarisWeaponSpec spec)
@@ -480,6 +512,141 @@ namespace Aaris.MapReview
         }
 
         public void BindLootWorld(AarisWeaponLootWorld world) => lootWorld = world;
+
+        private bool FlightEnded(AarisOfflineDrop drop) =>
+            !isActiveAndEnabled || HasAnyGun || lootWorld == null || !lootWorld.isActiveAndEnabled || drop == null ||
+            !drop.isActiveAndEnabled || drop.HasLanded || (drop.RouteReady && !drop.ShouldDeferGroundLoot);
+
+        private static bool QuietFlightFrame(AarisOfflineDrop drop)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (AarisMobileStreamingFrameGate.LimitViewPrefetch || AarisMobileStreamingFrameGate.LateFrameBusy)
+                return false;
+#endif
+            return drop.RouteReady && AarisWeaponCatalog.Ready && Time.timeScale > 0f &&
+                drop.Phase != AarisOfflineDrop.DropPhase.Opening &&
+                !AarisMobileStreamingFrameGate.CameraTurning && !AarisMobileStreamingFrameGate.WorldWorkReserved;
+        }
+
+        // No extra weapon mesh or third inventory slot. The loot world owns the
+        // inactive effects until pickup, outside the player's flight visibility
+        // snapshot. All steps are optional and stop before near-ground streaming.
+        private IEnumerator Start()
+        {
+            var drop = GetComponent<AarisOfflineDrop>();
+            if (drop == null || lootWorld == null) yield break;
+            const AarisMobileStreamingFrameGate.Work work = AarisMobileStreamingFrameGate.Work.GroundLoot;
+            for (int step = 0; step <= AarisEquippedGun.PreparationSteps; step++)
+            {
+                do
+                {
+                    yield return null;
+                    if (FlightEnded(drop)) yield break;
+                }
+                while (!QuietFlightFrame(drop) || !AarisMobileStreamingFrameGate.TryClaimMeasuredWork(work));
+                using (new AarisMobileStreamingFrameGate.WorkTimer(work))
+                {
+                    if (step == AarisEquippedGun.PreparationSteps)
+                    {
+                        var visual = GetComponent<AarisCharacterVisual>();
+                        if (visual != null && visual.HasWorkingHumanoid) ResolveHumanoidBones();
+                        break;
+                    }
+                    if (step == 0)
+                    {
+                        var root = new GameObject("Aaris pending shot effects");
+                        root.SetActive(false);
+                        root.transform.SetParent(lootWorld.transform, false);
+                        root.layer = gameObject.layer;
+                        preparedEffects = root.AddComponent<AarisEquippedGun>();
+                    }
+                    if (preparedEffects == null) yield break;
+                    preparedEffects.PrepareEffects(step);
+                }
+            }
+
+#if UNITY_EDITOR && ENABLE_MONO
+            yield return PrepareEditorGroundCode(drop);
+#endif
+            // Avoid the first synchronous disk read on descent or pickup. The
+            // rival, floor and held models use the same authored maps. Request
+            // only one at a time, respecting the shared native loader budget.
+            do
+            {
+                yield return null;
+                if (FlightEnded(drop)) yield break;
+            }
+            while (!QuietFlightFrame(drop));
+            foreach (string path in PendingWeaponTextures())
+            {
+                ResourceRequest request;
+                do
+                {
+                    yield return null;
+                    if (FlightEnded(drop)) yield break;
+                    request = QuietFlightFrame(drop)
+                        ? AarisMobileStreamingFrameGate.TryStartOptionalLoadAsync<Texture2D>(path, work)
+                        : null;
+                }
+                while (request == null);
+                yield return request;
+            }
+        }
+
+#if UNITY_EDITOR && ENABLE_MONO
+        // Mono's first call can compile several large IK solvers in a single
+        // frame. Compile one per quiet frame without invoking gameplay, moving
+        // the skeleton or advancing random state. IL2CPP is already AOT.
+        private IEnumerator PrepareEditorGroundCode(AarisOfflineDrop drop)
+        {
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.DeclaredOnly |
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static;
+            var groups = new (System.Type type, string[] names)[]
+            {
+                (typeof(AarisCharacterVisual), AarisCharacterVisual.GroundEntryMethods),
+                (typeof(AarisThirdPersonPlayer), AarisThirdPersonPlayer.GroundEntryMethods),
+                (typeof(AarisWeaponLootWorld), AarisWeaponLootWorld.GroundEntryMethods),
+                (typeof(AarisWeaponPickup), new[] { nameof(AarisWeaponPickup.Initialize) }),
+                (typeof(AarisWeaponMeshBounds), new[] { nameof(AarisWeaponMeshBounds.TryMeasure) }),
+                (typeof(AarisEquippedGun), new[] { nameof(AarisEquippedGun.Configure) }),
+                (typeof(AarisWeaponInventory), new[]
+                {
+                    nameof(TryInstallPickup), nameof(AttachModelsToSockets), nameof(AlignSupportHand),
+                    nameof(ReachArm), nameof(ApplyProceduralWeaponMotion), nameof(ApplyFingerGrip),
+                    nameof(AlignSupportWristRotation), nameof(BendDigitTowardGrip), nameof(BendGripJoint),
+                    nameof(ReachableSupportGripZ), nameof(FitTriggerGripToArmReach), nameof(CacheBackWeaponFit),
+                    nameof(RotatedBackBounds), nameof(SetHierarchyLayer), nameof(ApplyTextureAwareWeaponFinish),
+                    nameof(CreatePbrFinish)
+                })
+            };
+            foreach (var group in groups)
+            {
+                foreach (var method in group.type.GetMethods(flags))
+                {
+                    if (System.Array.IndexOf(group.names, method.Name) < 0) continue;
+                    do
+                    {
+                        yield return null;
+                        if (FlightEnded(drop)) yield break;
+                    }
+                    while (!QuietFlightFrame(drop) || AarisMobileStreamingFrameGate.IsInteractionFrame);
+                    try
+                    {
+                        // Request JIT compilation only. Never retain or call the address.
+                        _ = method.MethodHandle.GetFunctionPointer();
+                    }
+                    catch (System.NotSupportedException) { yield break; }
+                }
+            }
+        }
+#endif
+
+        private void OnDestroy()
+        {
+            if (preparedEffects != null) Destroy(preparedEffects.gameObject);
+        }
+
         internal void BindTacticalHud(AarisOfflineTacticalHUD hud) => tacticalHud = hud;
 
         // Both touchscreen and keyboard actions share the same on-foot authority.
@@ -631,9 +798,17 @@ namespace Aaris.MapReview
             GameObject prefab = AarisWeaponCatalog.ModelFor(incoming.Spec);
             if (prefab == null) return false;
 
-            var root = new GameObject("Aaris Equipped " + incoming.Spec.id);
+            // A flight may end before any or all preparation steps run.
+            // Configure completes missing effects synchronously. Never make a
+            // pickup wait for a speculative job or commit ahead of validation.
+            var prepared = preparedEffects;
+            preparedEffects = null;
+            var root = prepared != null ? prepared.gameObject : new GameObject();
+            root.name = "Aaris Equipped " + incoming.Spec.id;
             root.transform.SetParent(transform, false);
+            if (prepared != null) root.SetActive(true);
             var visible = Instantiate(prefab, root.transform);
+            if (prepared != null) visible.transform.SetAsFirstSibling();
             // Held/back-stowed weapons are visual children of this player.
             // Keep their render layer with the owner so player-only cameras
             // (portrait QA, scoped player passes) cannot silently cull the gun.
@@ -680,7 +855,7 @@ namespace Aaris.MapReview
                 incoming.Spec.presentationLengthMetres * 0.22f);
             mesh.localPosition = bodyCenter - combinedBounds.center * scale;
 
-            var next = root.AddComponent<AarisEquippedGun>();
+            var next = prepared != null ? prepared : root.AddComponent<AarisEquippedGun>();
             next.Configure(incoming);
             if (!next.Configured)
             {
@@ -897,6 +1072,19 @@ namespace Aaris.MapReview
 
         private void FindHumanoidSockets()
         {
+            ResolveHumanoidBones();
+            // Cache transforms in flight, but calibrate in the actual first
+            // equipped pose. The parachute rotates the torso independently.
+            if (chest != null && chest != calibratedChest)
+            {
+                calibratedChest = chest;
+                chestToRootRestRotation = Quaternion.Inverse(chest.rotation) *
+                    transform.rotation;
+            }
+        }
+
+        private void ResolveHumanoidBones()
+        {
             if (hand != null && chest != null && leftUpperArm != null &&
                 leftForearm != null && leftHand != null &&
                 rightUpperArm != null && rightForearm != null &&
@@ -911,12 +1099,6 @@ namespace Aaris.MapReview
                 chest = animator.GetBoneTransform(HumanBodyBones.UpperChest);
                 if (chest == null) chest = animator.GetBoneTransform(HumanBodyBones.Chest);
                 if (chest == null) chest = animator.GetBoneTransform(HumanBodyBones.Spine);
-                if (chest != null && chest != calibratedChest)
-                {
-                    calibratedChest = chest;
-                    chestToRootRestRotation = Quaternion.Inverse(chest.rotation) *
-                        transform.rotation;
-                }
                 holsterHips = animator.GetBoneTransform(HumanBodyBones.Hips);
                 holsterNeck = animator.GetBoneTransform(HumanBodyBones.Neck);
                 leftUpperArm = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);

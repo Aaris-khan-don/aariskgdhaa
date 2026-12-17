@@ -7,6 +7,7 @@ actual game-time physics/animation require separate Unity import/playmode QA.
 from __future__ import annotations
 import json
 import math
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -839,7 +840,28 @@ def run():
     assert "combinedBounds = renderers[0].bounds;" not in grip
     assert grip.index("TryMeasure(root.transform,") < grip.index(
         "mesh.localScale *= scale;") < grip.index(
-        "var next = root.AddComponent<AarisEquippedGun>();")
+        "var next = prepared != null ? prepared : root.AddComponent<AarisEquippedGun>();") < grip.index(
+        "next.Configure(incoming);")
+    assert "if (prepared != null) visible.transform.SetAsFirstSibling();" in grip
+    assert "preparedEffects = null;" in grip
+    assert "if (Configured || gameObject.activeSelf) return;" in gun_cs
+    # Optional preparation may lose every flight frame to essential work.
+    # Neither the async loader nor the effects root may grant a weapon.
+    preparation = inventory[inventory.index("private bool FlightEnded("):
+                            inventory.index("private void OnDestroy()")]
+    for gate in ("!drop.ShouldDeferGroundLoot", "DropPhase.Opening", "LimitViewPrefetch",
+                 "LateFrameBusy", "CameraTurning", "WorldWorkReserved", "TryClaimMeasuredWork(work)",
+                 "TryStartOptionalLoadAsync<Texture2D>(path, work)", "yield return request;"):
+        assert gate in preparation, gate
+    assert preparation.index("root.SetActive(false);") < preparation.index(
+        "preparedEffects = root.AddComponent<AarisEquippedGun>();")
+    for forbidden in ("Resources.Load<", "Resources.LoadAsync", "TryPickup(", "Instantiate(",
+                      "new AarisWeaponState(", "Random.", "chestToRootRestRotation ="):
+        assert forbidden not in preparation, forbidden
+    assert "GetFunctionPointer()" not in re.sub(
+        r"#if UNITY_EDITOR && ENABLE_MONO.*?#endif", "", preparation, flags=re.S)
+    assert "var paths = PbrTexturePaths(resourceFolder, stem, marksmanFinish);" in inventory
+    assert "var maps = PbrTexturePaths(part.folder, part.stem, part.marksman);" in inventory
     attach = inventory[inventory.index("private void AttachModelsToSockets("):
                        inventory.index("private void AlignSupportHand()")]
     late = inventory[inventory.index("private void LateUpdate()"):]

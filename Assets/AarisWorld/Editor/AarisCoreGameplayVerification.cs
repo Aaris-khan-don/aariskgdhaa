@@ -323,6 +323,63 @@ namespace Aaris.MapReview.Editor
             }
         }
 
+        static void VerifyPreparedEffects()
+        {
+            var inventory = player.GetComponent<AarisWeaponInventory>();
+            var pending = typeof(AarisWeaponInventory).GetField("preparedEffects", Private);
+            Check(!inventory.HasAnyGun && pending.GetValue(inventory) == null,
+                "First floor pickup leaves no pending weapon effects");
+            foreach (int count in new[] { 1, 2, 3 })
+            {
+                var root = new GameObject("Temporary flight effects");
+                root.SetActive(false);
+                var gun = root.AddComponent<AarisEquippedGun>();
+                try
+                {
+                    for (int i = 0; i < count; i++) CallPrivate(gun, "PrepareEffects", i);
+                    var effects = root.GetComponentsInChildren<Renderer>(true);
+                    Check(!gun.Configured && !gun.isActiveAndEnabled &&
+                        effects.Length == (count == 1 ? 1 : count == 2 ? 11 : 14) &&
+                        effects.All(r => !r.enabled), $"Flight step {count} is inert");
+                    pending.SetValue(inventory, gun);
+                    Check(!inventory.TryPickup(null, out _) && ReferenceEquals(pending.GetValue(inventory), gun),
+                        $"Invalid pickup preserves flight step {count}");
+                    bool shotgun = count != 1;
+                    var spec = AarisWeaponCatalog.Get(shotgun ? "Shotgun" : "SMG");
+                    var state = new AarisWeaponState(spec, 321u);
+                    Check(inventory.TryPickup(state, out var old) && old == null &&
+                        inventory.Current == gun && gun.isActiveAndEnabled &&
+                        !inventory.HasStowedGun && pending.GetValue(inventory) == null &&
+                        SameWeaponState(state, gun.CaptureState()),
+                        $"Flight step {count} binds exactly one complete weapon");
+                    var muzzle = (Transform)ReadPrivate(gun, "muzzleFlashTransform");
+                    var casing = (Renderer)ReadPrivate(gun, "casingRenderer");
+                    var shells = (Array)ReadPrivate(gun, "shellTrail");
+                    var model = root.transform.GetChild(0).GetComponentInChildren<Renderer>(true);
+                    Check(model != null && !effects.Contains(model) &&
+                        effects.All(r => r != null && r.transform.IsChildOf(root.transform)) &&
+                        Mathf.Abs(muzzle.localPosition.z - spec.presentationLengthMetres * .62f) < .00001f &&
+                        root.GetComponentsInChildren<LineRenderer>(true).Length == 3 &&
+                        Mathf.Abs(casing.transform.localScale.y - (shotgun ? .024f : .015f)) < .00001f &&
+                        casing.sharedMaterial.name == (shotgun ? "Aaris Shared Shotgun Shell" : "Aaris Shared Brass Casing") &&
+                        shells.Length == 9 && shells.Cast<object>().All(s =>
+                        {
+                            var r = (Renderer)ReadPrivate(s, "renderer");
+                            return r.sharedMaterial == casing.sharedMaterial &&
+                                r.transform.localScale == casing.transform.localScale;
+                        }), $"Flight step {count} keeps the model, muzzle, tracers and all ten casings aligned");
+                    Check(inventory.TryRemove(out var removed) && SameWeaponState(state, removed),
+                        $"Flight step {count} round-trips ammunition and shot state");
+                }
+                finally
+                {
+                    if (ReferenceEquals(pending.GetValue(inventory), gun)) pending.SetValue(inventory, null);
+                    if (inventory.Current == gun) inventory.TryRemove(out _);
+                    if (root != null) Object.Destroy(root);
+                }
+            }
+        }
+
         static object ReadPrivate(object target, string field) =>
             target.GetType().GetField(field, Private).GetValue(target);
 
@@ -706,6 +763,7 @@ namespace Aaris.MapReview.Editor
                 Check(capsule != null && capsule.enabled && capsule.isGrounded,
                     "Player is physically grounded before stance pose checks");
                 VerifyStarterLootSelection();
+                VerifyPreparedEffects();
                 // Stance geometry is a settled-pose assertion, not a landing
                 // transition assertion. Expire the one-shot motor edges so the
                 // 280 ms touchdown playable cannot mask crouch/prone weights.

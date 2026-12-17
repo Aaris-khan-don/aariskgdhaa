@@ -17,6 +17,19 @@ namespace Aaris.MapReview
     [DefaultExecutionOrder(200)]
     public sealed class AarisCharacterVisual : MonoBehaviour
     {
+#if UNITY_EDITOR && ENABLE_MONO
+        // First ground frame after a drop. Keep private member names compiler checked.
+        internal static readonly string[] GroundEntryMethods =
+        {
+            nameof(PlantUprightContact), nameof(PlantLegToTarget), nameof(SupportedAnkleY),
+            nameof(SupportedFootRotation), nameof(HeroSoleSupportY), nameof(PrepareHeroSoleSupport),
+            nameof(CorrectReversedSwingKnee), nameof(MatchSupportTravel), nameof(SupportHeroStance),
+            nameof(PolishUnarmedPosture), nameof(ExtendRelaxedIdleLegs), nameof(RelaxedLegPelvisRise),
+            nameof(RelaxFreeGaitFingers), nameof(SampleFreeGaitFingerIdle), nameof(PlantHeroLeg),
+            nameof(SupportFreeArm), nameof(SwingFreeArm), nameof(EaseBoneDirection)
+        };
+#endif
+
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private static readonly ProfilerMarker k_CharacterRig =
             new ProfilerMarker("Aaris.Startup.CharacterRigInstantiate");
