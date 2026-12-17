@@ -638,7 +638,9 @@ namespace Aaris.MapReview
 
         internal static void MarkPeriodicStalls()
         {
-            if (PaceOptionalWork) periodicStallsThroughFrame = Time.frameCount + 1;
+            // Keep the first EarlyUpdate covered when a previously unpaced
+            // phone has just requested the shared slot for the next frame.
+            if (severeNextFrame || PaceOptionalWork) periodicStallsThroughFrame = Time.frameCount + 1;
         }
 
         // Accumulates three units per missed present. A single hitch cannot

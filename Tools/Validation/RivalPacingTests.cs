@@ -12,6 +12,7 @@ internal sealed class RivalPacingTests
     {
         internal static bool constrained, temporary;
         internal static bool SeverePhysicsCatchup;
+        internal static bool LateFrameBusy;
         internal static bool PaceOptionalWork => constrained || temporary;
         internal static long Timestamp() => 0;
         internal static float ElapsedMs(long start) => turns * turnMs;
@@ -378,6 +379,35 @@ internal sealed class RivalPacingTests
         Console.WriteLine("DORMANT_COST_PASS actors=100 single=1 late60=2 late30=4 outlier=1");
     }
 
+    private static void TestContendedDormantTurns()
+    {
+        AarisMobileStreamingFrameGate.constrained = true;
+        AarisMobileStreamingFrameGate.LateFrameBusy = true;
+        turnMs = .6f;
+        var wave = new RivalPacingTests(true);
+        int served = 0;
+        for (int frame = 0; frame < 27; frame++)
+        {
+            wave.Step(.17f + frame / 30f, 30);
+            Check(turns == 4, "Contended AI catch-up spiked or lost steady progress");
+            served += turns;
+        }
+        foreach (var actor in wave.rivals) Check(actor.count > 0, "Continuous contention stranded a sleeper");
+        wave.Step(1.1f, 60);
+        Check(turns == 3, "Contention ignored the faster frame target");
+        AarisMobileStreamingFrameGate.LateFrameBusy = false;
+        wave.Step(1.14f, 30);
+        Check(turns == 8, "A quiet frame did not immediately restore the full allowance");
+        AarisMobileStreamingFrameGate.LateFrameBusy = true;
+        wave.rivalSpatialPositions[99] = Vector3.zero;
+        wave.WakeDormantRivalsNearPlayer(Vector3.zero, 1.18f);
+        wave.Step(1.18f, 30);
+        Check(firstSlot == 99, "Busy frame delayed a new close contact");
+        AarisMobileStreamingFrameGate.LateFrameBusy = false;
+        turnMs = 0f;
+        Console.WriteLine("RIVAL_BUSY_FRAME_PASS turns=" + served + " actors=100 frames=27 peak30=4 peak60=3");
+    }
+
     void TestThreatSelection()
     {
         var random = new System.Random(68410);
@@ -535,6 +565,7 @@ internal sealed class RivalPacingTests
         TestContactDecisions();
         TestMidMatchPressure();
         TestExpensiveDormantTurns();
+        TestContendedDormantTurns();
         TestPatrolProgress();
         TestPatrolGuidance();
         foreach (bool constrained in new[] { false, true })

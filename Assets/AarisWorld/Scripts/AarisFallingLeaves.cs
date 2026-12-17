@@ -83,6 +83,7 @@ namespace Aaris.MapReview
         private Vector3 rivalStart, rivalDirection;
         private float rivalSpan;
         private int groundCount, admissionFrame = -1, queryCount, blastCount, physicsQueriesThisFrame;
+        private int landingPlansThisFrame;
         private uint sequence = 1, naturalScan;
         private double lastStepAt, cameraSearchAt, naturalCheckAt, calmAt, bulletAfter, bulletScanAfter;
         private bool ready, unavailable, suspended, exhaustedPhysicsBudget;
@@ -289,7 +290,7 @@ namespace Aaris.MapReview
         {
             if (admissionFrame == Time.frameCount) return;
             admissionFrame = Time.frameCount;
-            queryCount = blastCount = physicsQueriesThisFrame = 0;
+            queryCount = blastCount = physicsQueriesThisFrame = landingPlansThisFrame = 0;
         }
 
         private bool CameraReady(double now)
@@ -979,6 +980,17 @@ namespace Aaris.MapReview
             float settleDrop = 0f;
             if (landing)
             {
+                // Converging airborne paths bypass the release limit. The
+                // nine bisections, final contact and eight footprint samples
+                // are native terrain work, invisible to the physics counter.
+                // Match release throughput and reuse the existing fair retry
+                // at the last certified point, including on a rejected patch.
+                if (landingPlansThisFrame >= MaximumPlansPerFrame)
+                {
+                    exhaustedPhysicsBudget = true;
+                    return false;
+                }
+                landingPlansThisFrame++;
                 float low = 0f, high = step;
                 for (int n = 0; n < 9; n++)
                 {
@@ -1062,12 +1074,14 @@ namespace Aaris.MapReview
             if (!AarisLeafMotion.Finite(point)) return false;
             for (int i = 0; i < groundCount; i++)
             {
-                GroundTile tile = groundTiles[i];
-                if (tile.terrain == null || !tile.terrain.isActiveAndEnabled || tile.data == null ||
-                    tile.collider == null || !tile.collider.enabled) continue;
+                ref readonly GroundTile tile = ref groundTiles[i];
                 float u = (point.x - tile.origin.x) / tile.size.x;
                 float v = (point.z - tile.origin.z) / tile.size.z;
                 if (u < 0f || u > 1f || v < 0f || v > 1f) continue;
+                // Reject other tiles before crossing into Unity for component
+                // state. Keep the original order and inclusive tile seams.
+                if (tile.terrain == null || !tile.terrain.isActiveAndEnabled || tile.data == null ||
+                    tile.collider == null || !tile.collider.enabled) continue;
                 // The height field still has samples where a native terrain
                 // hole removes its surface. Check the real holes cell without
                 // allocating a GetHoles array; this also guards the footprint.
@@ -1094,7 +1108,7 @@ namespace Aaris.MapReview
             int peak = 0;
             while (slot.age + FlightLookahead <= AarisLeafMotion.MaximumFlightTime)
             {
-                physicsQueriesThisFrame = 0;
+                physicsQueriesThisFrame = landingPlansThisFrame = 0;
                 bool clear = PlanLiveSegment(0, ref slot, Vector3.zero);
                 peak = Mathf.Max(peak, physicsQueriesThisFrame);
                 if (!clear) break;

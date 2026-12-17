@@ -25,8 +25,8 @@ public static class AarisIslandRenderProbe
     private static Action<bool, Vector3> limit;
     private static string output;
     private static string[] cases = { "critical", "limited" };
-    private static bool forest;
-    private static int warmedPose = -1;
+    private static bool forest, severe;
+    private static int warmedView = -1;
 
 #if UNITY_EDITOR_LINUX
     // The isolated Linux Editor can return empty UnityStats even when the
@@ -86,8 +86,10 @@ public static class AarisIslandRenderProbe
         if (!Application.isBatchMode || string.IsNullOrEmpty(output) || Directory.Exists(output) ||
             SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
             throw new InvalidOperationException("Use an isolated graphical batch and a fresh output directory");
-        forest = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_FOREST") == "1";
-        if (forest) cases = new[] { "temporary", "wide", "critical", "lod", "grass", "terrain", "repeat" };
+        severe = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_SEVERE") == "1";
+        forest = severe || Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_FOREST") == "1";
+        if (severe) cases = new[] { "severe", "limited", "reference", "limitedAgain" };
+        else if (forest) cases = new[] { "temporary", "wide", "critical", "lod", "grass", "terrain", "repeat" };
         Directory.CreateDirectory(output);
         EditorSceneManager.OpenScene(Scene);
         var main = Camera.main;
@@ -148,6 +150,19 @@ public static class AarisIslandRenderProbe
             foreach (var tile in tiles)
             {
                 tile.drawTreesAndFoliage = true;
+                if (severe)
+                {
+                    // Hold the first overload tier constant. Only the group
+                    // visibility changes between members of each pair.
+                    tile.treeLODBiasMultiplier = 1f;
+                    tile.treeDistance = 240f;
+                    tile.treeBillboardDistance = 55f;
+                    tile.treeMaximumFullLODCount = 150;
+                    tile.detailObjectDistance = 28f;
+                    tile.heightmapPixelError = 12f;
+                    tile.basemapDistance = 72f;
+                    continue;
+                }
                 tile.treeLODBiasMultiplier = mode == "lod" ? .50f : .75f;
                 tile.treeDistance = original ? 510 : 240;
                 tile.treeBillboardDistance = original ? 85 : 40;
@@ -156,13 +171,15 @@ public static class AarisIslandRenderProbe
                 tile.heightmapPixelError = mode == "terrain" ? 32f : 16f;
                 tile.basemapDistance = 48f;
             }
-            limit(forest || mode == "limited", view.transform.position);
-            // Exclude one-time shader and basemap work, then return to
-            // the original range at the end to check that the view is stable.
-            if (forest && warmedPose != pose)
+            bool limited = severe ? mode == "limited" || mode == "limitedAgain" : forest || mode == "limited";
+            limit(limited, view.transform.position);
+            // Warm every visibility transition before comparing submissions.
+            // The original forest sweep still warms once per camera pose.
+            int viewKey = severe ? sample : pose;
+            if (forest && warmedView != viewKey)
             {
                 view.Render();
-                warmedPose = pose;
+                warmedView = viewKey;
                 return;
             }
             if (!forest) view.Render();

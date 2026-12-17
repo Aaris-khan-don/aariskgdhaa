@@ -898,6 +898,30 @@ internal static class StreamingAdmissionTests
         Configure(8192, "Adreno 740");
         AarisMobileStreamingFrameGate.MarkPeriodicStalls();
         Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch, "Fast device gained a prefetch limit");
+
+        // The ground monitor requests pacing during Update. A streamer can
+        // already run next frame before the monitor observes another delta.
+        Frame(1);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        int builds = 0;
+        for (int frame = 2; frame <= 13; frame++)
+        {
+            AarisMobileStreamingFrameGate.MarkSeverePressure();
+            AarisMobileStreamingFrameGate.MarkPeriodicStalls();
+            Frame(frame);
+            AarisMobileStreamingFrameGate.BeginOptionalFrame();
+            Check(AarisMobileStreamingFrameGate.LimitViewPrefetch,
+                "First paced frame missed the pending prefetch limit");
+            if (AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild()) builds++;
+            Check(!AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
+                "Speculative work stacked in the paced slot");
+        }
+        Check(builds == 6, "Sparse pacing must space builds without starvation");
+        Frame(14);
+        AarisMobileStreamingFrameGate.BeginOptionalFrame();
+        Check(!AarisMobileStreamingFrameGate.LimitViewPrefetch &&
+            AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild() &&
+            AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(), "Stale ground prefetch limit");
     }
 
     private static void IntermittentPacing()

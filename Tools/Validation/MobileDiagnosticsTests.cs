@@ -210,6 +210,39 @@ static class MobileDiagnosticsTests
             terrains[0].detailObjectDistance = appliedDetailDistances[0] = AarisMobileWorldBudget.BusyDetails;
             terrains[0].treeBillboardDistance = appliedBillboardDistances[0] = 55f;
         }
+        private static void TestGroundProxyRecovery()
+        {
+            foreach (bool temporary in new[] { false, true })
+            {
+                var f = new WorldFrameFixture(temporary);
+                f.startupDrop = new AarisOfflineDrop { HasLanded = true };
+                var lens = new Camera();
+                f.scopedViewPlayer = new AarisThirdPersonPlayer { AimCamera = lens };
+                int frame = 0;
+                for (; frame < 75;)
+                {
+                    f.Tick(++frame, true, 1f / 15f);
+                    Require(AarisChunkHlodGroup.Limited == f.worldPressure.Severe,
+                        "Distant meshes changed outside sustained ground pressure");
+                }
+                Require(f.worldPressure.Severe && !f.worldPressure.Critical && AarisChunkHlodGroup.Limited,
+                    "First sustained resize left all distant meshes active");
+                lens.fieldOfView = 40f;
+                f.Tick(++frame, false);
+                Require(!AarisChunkHlodGroup.Limited, "Blocked frame delayed lens visibility");
+                lens.fieldOfView = 60f;
+                f.Tick(++frame, false);
+                Require(AarisChunkHlodGroup.Limited, "Wide lens did not restore ground limit");
+                for (int i = 0; i < 270; i++) f.Tick(++frame, false);
+                Require(!f.worldPressure.Severe && AarisChunkHlodGroup.Limited,
+                    "Distant meshes returned on an occupied frame");
+                f.Tick(++frame);
+                Require(AarisChunkHlodGroup.Limited, "Distant meshes returned with resolution recovery");
+                for (int i = 0; i < 120; i++) f.Tick(++frame);
+                Require(!AarisChunkHlodGroup.Limited, "Distant meshes stayed hidden after recovery");
+            }
+        }
+
         private static void TestPersistentOverload()
         {
             foreach (int height in new[] { 720, 900, 1080 })
@@ -592,6 +625,44 @@ static class MobileDiagnosticsTests
             }
         }
 
+        private static void TestSparseGroundAdmission()
+        {
+            // A ground-only profile has no hardware streaming cap. The
+            // detector must actually reach the gate even without a resize.
+            foreach (int hz in new[] { 30, 45, 60 })
+            {
+                var f = new WorldFrameFixture();
+                f.worldBudget.Restore();
+                f.worldBudget = null;
+                AarisMobileStreamingFrameGate.PacedSeconds = 1f / hz;
+                AarisMobileStreamingFrameGate.SevereSignals = 0;
+                AarisMobileStreamingFrameGate.PeriodicSignals = 0;
+                float lost = hz == 30 ? .05f : 2f / hz;
+                int frame = 0;
+                for (int i = 0; i < 12 * hz; i++)
+                    f.Tick(++frame, true, i == hz || i == hz + 1 ? lost : 1f / hz);
+                Require(AarisMobileStreamingFrameGate.SevereSignals == 0 &&
+                    AarisMobileStreamingFrameGate.PeriodicSignals == 0,
+                    "An isolated burst started temporary pacing");
+                for (int i = 0; i < 18 * hz; i++)
+                    f.Tick(++frame, true, i % hz == 0 ? lost : 1f / hz);
+                Require(f.worldPressure.SpaceBackgroundWork && !f.worldPressure.Heavy &&
+                    f.worldBudget == null && f.temporaryWorldBudget == null &&
+                    f.androidPipeline.renderScale == 1f, "Sparse stalls changed quality");
+                int signals = AarisMobileStreamingFrameGate.SevereSignals;
+                Require(signals > 9 * hz && AarisMobileStreamingFrameGate.PeriodicSignals == signals,
+                    "Sparse ground misses never activated the shared slot and prefetch spacing");
+                for (int i = 0; i < 10 * hz; i++) f.Tick(++frame, true, 1f / hz);
+                signals = AarisMobileStreamingFrameGate.SevereSignals;
+                for (int i = 0; i < hz; i++) f.Tick(++frame, true, 1f / hz);
+                Require(!f.worldPressure.SpaceBackgroundWork &&
+                    AarisMobileStreamingFrameGate.SevereSignals == signals &&
+                    AarisMobileStreamingFrameGate.PeriodicSignals == signals,
+                    "Smooth play continued renewing temporary pacing");
+            }
+            AarisMobileStreamingFrameGate.PacedSeconds = 1f / 30f;
+        }
+
         private static void TestTemporaryGroundBudget()
         {
             // An unlisted GPU above the flight-monitor RAM threshold starts
@@ -674,9 +745,11 @@ static class MobileDiagnosticsTests
             TestTerrainProfile();
             TestTreeDetail();
             TestDeferredTiers();
+            TestSparseGroundAdmission();
             TestTemporaryGroundBudget();
             TestTemporaryGroundCamera();
             TestPersistentOverload();
+            TestGroundProxyRecovery();
             var f = new WorldFrameFixture(temporary: true);
             f.temporaryWorldBudget.SetPressure(true);
             f.temporaryWorldBudget.SetResolutionPressure(false, true);
