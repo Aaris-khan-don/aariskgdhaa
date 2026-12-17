@@ -28,6 +28,26 @@ In a disposable copy of the four-tile scene, start at (−513.9305, 15.49, −14
 
 The two Editor runs had matching reported stop positions and 2,196 stationary samples each. With the previous camera, the maximum stationary step was 3.1622 m. After the change it was 0.0001 m at the recorded precision. The largest step anywhere in the measured approach and stop was 0.4238 m at 30 simulation steps per second. These are spatial distances. The native gameplay fixture also checks that the camera retries a blocked shoulder and releases a clear one.
 
+### Turning with the stick released
+
+With the player already stationary a swipe could still swing the camera into a trunk. Allow the same clearance test while the camera spring moves along the shoulder axis, including the end of a turn. Idle or vertical spring motion alone cannot trigger a step. The existing limits on the step, the second sweep and the aim and fire exclusions still apply.
+
+To replay in the four-tile scene after 100 rivals spawn, start at (−513.9745, 15.49, −136.88), yaw 12° and pitch 12°. Leave the stick released. From 1.0 to 1.5 seconds turn to yaw −0.5° at 25°/s, hold until 3.8 seconds, then reverse the turn over half a second. Walk forward from 5 to 7 seconds. Measure the largest camera displacement per step from 0.8 through 3.8 seconds.
+
+| Simulation steps/s | Before | With turn clearance |
+| ---: | ---: | ---: |
+| 30 | 3.191 m | 0.355 m |
+| 45 | 3.178 m | 0.237 m |
+| 60 | 3.172 m | 0.178 m |
+| 90 | 3.190 m | 0.121 m |
+| 120 | 3.183 m | 0.090 m |
+
+The player stayed stationary during the measured turn. The final walking positions matched to the recorded millimetre for each pair. These fixed-step Editor runs measure camera motion. They cannot establish phone FPS.
+
+### Swiping across the joystick
+
+Early Android streaming decisions use the finger IDs already captured by the walking motor. A fast camera swipe that crosses onto the left still protects its frame from optional model work. A joystick dragged to the right leaves nearby preparation eligible. Unclaimed touches and disabled controls keep the screen-position rule.
+
 ### Walking on high-refresh displays
 
 The Android scheduler now uses the cached panel period when a single missed refresh is shorter than its old delay threshold. At a 30 FPS cap the normal interval is 33.3 ms. Losing one refresh yields about 50 ms at 60 Hz, 44.4 ms at 90 Hz or 41.7 ms at 120 Hz. The last two can be invisible to the old 1.42× test. At 120 Hz even the strict greater-than-1.25× check can miss a whole refresh.
@@ -43,6 +63,8 @@ The opt-in capture retains the original 1.42× count. Each minute now also repor
 A rival near the last confirmed location listens briefly and looks across the likely exit. Two fresh, plausible footstep positions can suggest which side to check. A quiet step cannot shorten an ongoing gunshot investigation. Repeated clues at the same spot keep the original heading and permit another look without repeating the sidestep. The new step uses the normal grounded motor. A patient rival holds position, a cautious rival takes a shorter step, and contact with a wall cancels the step. Firing still requires current sight and an attacker slot.
 
 An upstairs sound at the same horizontal position preserves a blocked step. For a new horizontal clue the full three-dimensional distance must be plausible before it can suggest a direction. A first clue at match time zero is valid.
+
+The search stays anchored to the original position within 1.5 m. Direction uses the latest pair of sounds within 0.7 seconds, so a fresh sprint after a pause can reveal an exit. Repeated sounds in place cannot extend the earlier direction's 1.4 second lifetime or restart a blocked step.
 
 ### Scheduling during combat
 

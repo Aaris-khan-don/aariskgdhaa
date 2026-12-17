@@ -143,8 +143,8 @@ namespace Aaris.MapReview
         // as the next bearing would make a stationary bot spin.
         private struct ContactSearch
         {
-            private Vector3 bearing, origin, soundTravel;
-            private float side, startedAt, heardAt;
+            private Vector3 bearing, origin, lastSound, soundTravel;
+            private float side, startedAt, heardAt, travelAt;
             private bool blocked, heard;
 
             internal void Observe(Vector3 feet, Vector3 current, Vector3 previous, float seconds)
@@ -171,27 +171,40 @@ namespace Aaris.MapReview
                     side = lateral > 0f ? 1f : -1f;
             }
 
-            internal void Hear(Vector3 sound, bool continuing, float now)
+            private void RememberSound(Vector3 sound, float now)
             {
-                // Compare with the start of this search, not the previous
-                // footstep. Repeated sounds in a doorway must not rewind
-                // the scan, but a trail moving out of it should redirect us.
-                Vector3 trail = sound - origin;
-                float travelSquared = trail.sqrMagnitude;
-                // Search footwork is planar. A jump or a sound upstairs
-                // cannot reopen a blocked sidestep at the same doorway.
-                trail.y = 0f;
-                if (continuing && trail.sqrMagnitude <= 1.5f * 1.5f) return;
-                float elapsed = now - heardAt;
-                bool recent = continuing && heard && elapsed > 0f && elapsed <= .7f;
-                this = default;
-                origin = sound;
+                lastSound = sound;
                 heardAt = now;
                 heard = true;
-                // Two nearby cues can suggest a crossing. Reject abrupt
-                // jumps in any axis, even though only XZ guides the step.
+            }
+
+            internal void Hear(Vector3 sound, bool continuing, float now)
+            {
+                // Keep the scan anchored to the doorway, but measure travel
+                // between consecutive sounds. A pause followed by two fresh
+                // footsteps can still give away which exit the player took.
+                Vector3 offset = sound - origin;
+                offset.y = 0f;
+                if (continuing && offset.sqrMagnitude <= 1.5f * 1.5f)
+                {
+                    RememberSound(sound, now);
+                    return;
+                }
+                float elapsed = now - heardAt;
+                bool recent = continuing && heard && elapsed > 0f && elapsed <= .7f;
+                Vector3 trail = sound - lastSound;
+                this = default;
+                origin = sound;
+                RememberSound(sound, now);
+                // Test speed in 3D. A stationary follow-up must not extend
+                // the lifetime of an earlier directional hint.
                 float reach = .25f + 7f * elapsed;
-                if (recent && travelSquared <= reach * reach) soundTravel = trail;
+                if (recent && trail.sqrMagnitude <= reach * reach)
+                {
+                    trail.y = 0f;
+                    soundTravel = trail;
+                    travelAt = now;
+                }
             }
 
             internal bool AtContact(float distance) =>
@@ -219,7 +232,7 @@ namespace Aaris.MapReview
                     if (side == 0f)
                     {
                         float cross = Vector3.Dot(Vector3.Cross(Vector3.up, bearing), soundTravel);
-                        side = now - heardAt <= 1.4f && cross * cross > .25f
+                        side = now - travelAt <= 1.4f && cross * cross > .25f
                             ? (cross > 0f ? 1f : -1f) : preferredSide;
                     }
                 }

@@ -507,6 +507,37 @@ internal sealed class RivalPacingTests
             early.Look(.5f, forward, -hand);
             Check(early.CheckSide(.9f, 0, false).x * hand > 0, "Lost first sound at match time zero");
 
+            // The first sound can be old even though the last two footsteps
+            // form a fresh trail. Preserve the scan until the player leaves.
+            var resume = new ContactSearch();
+            Vector3 door = forward * 3f;
+            Vector3 across = new Vector3(hand, 0f, 0f);
+            resume.Hear(door, false, 16f);
+            resume.Look(16f, forward, -hand);
+            resume.BlockStep();
+            resume.Hear(door + across * .15f, true, 17f);
+            Check(resume.Look(17f, forward, -hand).x * hand > 0, "Nearby sound rewound the scan");
+            resume.Hear(door + across * 2.25f, true, 17.34f);
+            resume.Look(17.5f, forward, -hand);
+            Check(resume.CheckSide(17.9f, 0, false).x * hand > 0,
+                "Lost the fresh sprint after pausing at a doorway");
+
+            var reversal = new ContactSearch();
+            reversal.Hear(door, false, 18f);
+            reversal.Hear(door - across * 1.4f, true, 18.35f);
+            reversal.Hear(door + across * 1.6f, true, 18.5f);
+            reversal.Look(18.6f, forward, -hand);
+            Check(reversal.CheckSide(19f, 0, false).x * hand < 0,
+                "An implausible reversal passed by measuring from the first sound");
+
+            var linger = new ContactSearch();
+            linger.Hear(door, false, 20f);
+            linger.Hear(door + across * 2f, true, 20.35f);
+            linger.Hear(door + across * 2.1f, true, 21.7f);
+            linger.Look(22f, forward, -hand);
+            Check(linger.CheckSide(22.4f, 0, false).x * hand < 0,
+                "A new sound at rest prolonged an old crossing");
+
             foreach (string cue in new[] { "crossing", "teleport", "expired", "late", "vertical", "floorJump" })
             {
                 var audio = new ContactSearch();

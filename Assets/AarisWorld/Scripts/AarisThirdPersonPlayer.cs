@@ -55,6 +55,8 @@ namespace Aaris.MapReview
         private float uiScale = 1f, travelSpeed;
         private bool running, previousSimulateMouse, inputConfigured;
         private int moveFinger = -1, lookFinger = -1;
+        internal int MoveFingerId => moveFinger;
+        internal int LookFingerId => lookFinger;
         private Vector2 moveInput, lastLookPosition;
 #if UNITY_EDITOR
         // An Editor-only override drives the REAL CharacterController for
@@ -1139,6 +1141,19 @@ namespace Aaris.MapReview
             return support.point.y >= seaLevel + 0.35f
                 && support.normal.y >= Mathf.Cos(controller.slopeLimit * Mathf.Deg2Rad);
         }
+        private Vector3 CameraClearanceStep(Vector3 travel, Vector3 arm, Vector3 shoulderAxis, float dt)
+        {
+            // A free-look turn can sweep the shoulder into a trunk even with
+            // the stick released. Include the spring settling after a swipe,
+            // while leaving a stationary view and vertical bob alone.
+            if (travel.sqrMagnitude <= .000001f &&
+                Mathf.Abs(Vector3.Dot(cameraVelocity, shoulderAxis)) <= .01f)
+                return Vector3.zero;
+            float offset = Vector3.Dot(arm, shoulderAxis);
+            if (offset <= .05f || offset > HipShoulderOffset + .1f) return Vector3.zero;
+            return -shoulderAxis * Mathf.Min(offset, 12f * dt);
+        }
+
         private Vector3 ObstructionSafe(Vector3 pivot, Vector3 target)
         {
             Vector3 delta = target - pivot;
@@ -1148,7 +1163,7 @@ namespace Aaris.MapReview
             float allowed = Mathf.Clamp(hit.distance - wallGap, 0f, length);
             // A trunk grazing the shoulder can pull the view forward by
             // several metres in one frame. Only on a large, sideways terrain
-            // hit while walking, try one short move towards the centreline.
+            // hit while walking or turning, try one step towards the centre.
             // The alternate arm must clear the same full sweep and padding.
             // A second graze on the way back to the shoulder can cost only
             // 86 cm, still a visible snap even after avoiding the first hit.
@@ -1385,13 +1400,9 @@ namespace Aaris.MapReview
             // orbit target can still leave the smoothed camera behind a wall
             // during a turn. A collision also stops the spring pushing into it.
             Vector3 preCollision = next;
-            inwardCameraStep = Vector3.zero;
-            if (walkingView && travel.sqrMagnitude > .000001f)
-            {
-                float offset = Vector3.Dot(next - pivot, shoulderAxis);
-                if (offset > .05f && offset <= HipShoulderOffset + .1f)
-                    inwardCameraStep = -shoulderAxis * Mathf.Min(offset, 12f * recoilDt);
-            }
+            inwardCameraStep = walkingView
+                ? CameraClearanceStep(travel, next - pivot, shoulderAxis, recoilDt)
+                : Vector3.zero;
             next = ObstructionSafe(pivot, next);
             if ((next - preCollision).sqrMagnitude > 0.00000001f)
                 cameraVelocity = Vector3.zero;

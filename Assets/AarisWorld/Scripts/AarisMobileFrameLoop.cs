@@ -55,18 +55,25 @@ namespace Aaris.MapReview
             float minimum = Mathf.Max(20f, Screen.height * 0.032f);
             float threshold = minimum * minimum;
             float lookSide = Screen.width * 0.40f;
+            // The motor owns each gesture until release, even after a thumb
+            // crosses the screen. Unclaimed drags (HUD, flight or vehicles)
+            // still use the screen split. Read the existing owner once.
+            var player = AarisBattleHUD.InputPlayer;
+            bool onFoot = player != null && player.isActiveAndEnabled;
+            int move = onFoot ? player.MoveFingerId : -1;
+            int look = onFoot ? player.LookFingerId : -1;
             for (int i = 0; i < count; i++)
             {
                 Touch touch = Input.GetTouch(i);
                 // Reserve the input frame before optional scene/model work
                 // on both thumbs. Holding or dragging the stick must leave
                 // subsequent frames available for nearby tile preparation.
-                bool left = touch.position.x < lookSide;
                 if (touch.phase == TouchPhase.Began || touch.phase == TouchPhase.Ended ||
                     touch.phase == TouchPhase.Canceled)
                     AarisMobileStreamingFrameGate.ProtectInteraction(
                         AarisMobileStreamingFrameGate.FrameActivity.Input, 0);
-                if (!left && touch.phase == TouchPhase.Moved)
+                if (touch.phase == TouchPhase.Moved && touch.fingerId != move &&
+                    (touch.fingerId == look || touch.position.x >= lookSide))
                 {
                     float motion = touch.deltaPosition.sqrMagnitude;
                     if (motion >= threshold)
