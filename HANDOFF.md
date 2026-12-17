@@ -1,3 +1,13 @@
+## 18 December 2026 | PR #305 merged and synchronized
+
+Main c9c752dc26cf98423e3d91afd2f95fbcb0dc8a72 contains reviewed head 2ca64cddb01190b5f27029e31110f5d8c9cdafdd from base ab8da76aaecf59edbf7b8473e85aae7727ebbdd4. The existing checkout was fast-forwarded and checked against the published revision. The working tree is clean. All 18 source and test files matched the reviewed tree. All 2,020 LFS payloads matched both size and SHA-256. Thirteen PR checks succeeded and two were skipped.
+
+Terrain and tree detail recover one tile per eligible frame. The camera yields to swipes at touchdown. The final glide admits one ground weapon construction per frame. The starter pickup omits its never-rendered floor FBX. Nearby room pickups have priority within the existing cap. The first three rooms draw different primaries. Gun and Gloo positions vary by home and match within the tested clear space.
+
+Unity 6000.3.26f1 headless checks passed 133 gameplay checks and 393 tactical cases over three matches. All 5,800 placements passed for 175 original and 36 expansion rooms. The live plan registered 211 gun and Gloo pairs. The upstairs route collected both items at both fixed step rates. Maximum camera motion after touchdown changed from 1.180 to 0.700 metres per 30 Hz step and 0.577 to 0.350 metres per 60 Hz step. Compact HUD combat passed 180 seconds with a starting roster of 100 rivals, 180 accepted shots and 10,800 intervals. P99 was 16.732 ms and the maximum was 23.677 ms in the headless Editor.
+
+Some cold pickup and touchdown frames in the isolated route still took around 25 to 29 ms. No Android device timing, thermal or graphics claim. No APK build. On a future device run use the three-finger overlay and 60s now to record location, heading, flight phase and terrain-side contact. A terrain-side contact alone does not identify a particular tree.
+
 ## 18 December 2026 | PR #305 in validation
 
 Base ab8da76aaecf59edbf7b8473e85aae7727ebbdd4. Ready branch perf/aris-room-streaming at 2ca64cddb01190b5f27029e31110f5d8c9cdafdd. All 18 files match the reviewed tree. This change paces forest and landing work, gives nearby room pickups priority, varies layouts by home and adds location and camera details to opt-in traces.
