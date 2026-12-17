@@ -2390,19 +2390,38 @@ namespace Aaris.MapReview
         internal float SampledCrouch { get; private set; }
 
         // A low reaching hand should not jack up the entire pelvis. Keep
-        // the original elbow pole and wrist rotation. Armed hands belong
-        // to the weapon pass and are never driven here.
+        // the authored stroke except during transfer of body weight.
+        // Armed hands belong to the weapon pass and are never driven here.
         private static void SupportFreeArm(Transform arm, Transform elbow, Transform hand,
-            Vector3 point, Vector3 normal, float weight)
+            Transform middle, Vector3 point, Vector3 normal, float flat, float brace)
         {
             if (arm == null || elbow == null || hand == null) return;
             float wrist = Vector3.Dot(hand.position - point, normal);
             float forearm = Vector3.Dot(elbow.position - point, normal);
-            if (wrist >= .058f && forearm >= .068f) return;
-            Vector3 target = hand.position + normal * Mathf.Max(0f, .058f - wrist);
+            if (wrist >= .058f && forearm >= .068f && brace <= .001f) return;
+            Vector3 target = hand.position + normal * (Mathf.Max(0f, .058f - wrist) * flat);
+            if (brace > .001f)
+            {
+                // Catch the descent and push up just below the shoulder.
+                // The two-bone reach naturally releases the palm when the
+                // shoulder is too high for a straight arm to touch.
+                Vector3 reach = Vector3.ProjectOnPlane(hand.position - arm.position, normal);
+                float height = Vector3.Dot(arm.position - point, normal);
+                Vector3 palm = arm.position + Vector3.ClampMagnitude(reach, .115f) +
+                    normal * (.066f - height);
+                target = Vector3.Lerp(target, palm, brace);
+            }
             float minimum = elbow.position.y + (.068f - forearm) / normal.y;
-            PlantLegToTarget(arm, elbow, hand, target, elbow.position - arm.position,
-                weight, minimum, 0f);
+            Vector3 pole = Vector3.ProjectOnPlane(elbow.position - arm.position, normal);
+            PlantLegToTarget(arm, elbow, hand, target, pole, 1f, minimum, .65f * brace);
+            if (middle != null && brace > .001f)
+            {
+                Vector3 fingers = middle.position - hand.position;
+                Vector3 level = Vector3.ProjectOnPlane(fingers, normal);
+                if (level.sqrMagnitude > .0001f)
+                    hand.rotation = Quaternion.Slerp(Quaternion.identity,
+                        Quaternion.FromToRotation(fingers, level), brace) * hand.rotation;
+            }
         }
 
         private void SupportHeroStance(Vector3 surface, Vector3 normal, float crouch, float prone)
@@ -2421,10 +2440,14 @@ namespace Aaris.MapReview
                 Mathf.Max(0f, .615f - hip) * transfer));
             raise = Mathf.Max(raise, Mathf.Clamp(.165f - hip, 0f, .135f) * flat);
             if (raise > .0001f) visual.transform.position += normal * raise;
-            if (flat > 0f && !actions.IsArmed)
+            if (!actions.IsArmed && prone > .26f)
             {
-                SupportFreeArm(leftUpperArmBone, leftForearmBone, proneLeftHandBone, surface, normal, flat);
-                SupportFreeArm(rightUpperArmBone, rightForearmBone, proneRightHandBone, surface, normal, flat);
+                float brace = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.26f, .57f, prone)) *
+                    (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.88f, .99f, prone)));
+                SupportFreeArm(leftUpperArmBone, leftForearmBone, proneLeftHandBone,
+                    leftMiddleBone, surface, normal, flat, brace);
+                SupportFreeArm(rightUpperArmBone, rightForearmBone, proneRightHandBone,
+                    rightMiddleBone, surface, normal, flat, brace);
             }
         }
 
@@ -3546,6 +3569,21 @@ namespace Aaris.MapReview
                     bodyPitch += Mathf.Sin(Time.time * 1.85f) * .34f * standingShare * stillness;
                 }
                 balanceSpineBone.localRotation *= Quaternion.Euler(bodyPitch, 0f, bodyRoll);
+                if (tacticalSoldierLoaded && actions != null && actions.IsArmed &&
+                    actions.Stance == AarisBattleActions.PlayerStance.Standing &&
+                    stanceNeckBone != null && locomotionHipsBone != null)
+                {
+                    // The retargeted rifle carry leans back at speed. Bring
+                    // the shoulders over the supporting leg while keeping
+                    // the view level. Inventory solves both grips afterwards.
+                    Vector3 trunk = stanceNeckBone.position - locomotionHipsBone.position;
+                    float ready = Mathf.Lerp(3f, 12f, Mathf.InverseLerp(.3f, 5.7f, planar));
+                    float pitch = Mathf.Clamp((ready - ForwardPitch(trunk)) * 1.25f, 0f, 24f) *
+                        Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.6f, .99f, standingShare));
+                    Quaternion correction = Quaternion.AngleAxis(pitch, transform.right);
+                    balanceSpineBone.rotation = correction * balanceSpineBone.rotation;
+                    stanceNeckBone.rotation = Quaternion.Inverse(correction) * stanceNeckBone.rotation;
+                }
             }
 
             if (tacticalSoldierLoaded && !visuallyAirborne && graphReady &&
