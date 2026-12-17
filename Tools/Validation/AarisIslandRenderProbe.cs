@@ -48,9 +48,6 @@ public static class AarisIslandRenderProbe
         if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.OpenGLCore ||
             glGetString(0x1F02) == IntPtr.Zero)
             throw new InvalidOperationException("Use Linux GLCore with -force-gfx-direct");
-        // Warm static batches and shaders for this pose before measurement.
-        view.Render();
-        GL.Flush();
         int started = 0;
         try
         {
@@ -65,7 +62,6 @@ public static class AarisIslandRenderProbe
                 ++started;
             }
             view.Render();
-            GL.Flush();
         }
         finally
         {
@@ -90,7 +86,7 @@ public static class AarisIslandRenderProbe
             SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
             throw new InvalidOperationException("Use an isolated graphical batch and a fresh output directory");
         forest = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_FOREST") == "1";
-        if (forest) cases = new[] { "temporary", "critical", "lod", "grass" };
+        if (forest) cases = new[] { "temporary", "wide", "critical", "lod", "grass" };
         Directory.CreateDirectory(output);
         EditorSceneManager.OpenScene(Scene);
         var main = Camera.main;
@@ -98,13 +94,6 @@ public static class AarisIslandRenderProbe
         rotation = main.transform.rotation;
         view = new GameObject("Island comparison camera").AddComponent<Camera>();
         view.enabled = false;
-        if (forest)
-        {
-            // Match the saved player's URP overrides.
-            var data = view.GetUniversalAdditionalCameraData();
-            data.requiresColorOption = CameraOverrideOption.Off;
-            data.requiresDepthOption = CameraOverrideOption.Off;
-        }
         view.fieldOfView = 60f;
         view.clearFlags = CameraClearFlags.Skybox;
         view.aspect = 640f / 360f;
@@ -160,7 +149,7 @@ public static class AarisIslandRenderProbe
                 tile.treeLODBiasMultiplier = mode == "lod" ? .50f : .75f;
                 tile.treeDistance = mode == "temporary" ? 510 : 240;
                 tile.treeBillboardDistance = mode == "temporary" ? 85 : 40;
-                tile.treeMaximumFullLODCount = mode == "temporary" ? 150 : 50;
+                tile.treeMaximumFullLODCount = mode == "temporary" || mode == "wide" ? 150 : 50;
                 tile.detailObjectDistance = mode == "temporary" ? 68 : mode == "grass" ? 12 : 20;
                 tile.heightmapPixelError = 16f;
                 tile.basemapDistance = 48f;
@@ -185,7 +174,7 @@ public static class AarisIslandRenderProbe
                 foreach (var pixel in pixels)
                     if (Math.Abs(pixel.g - pixels[0].g) > 8) different++;
                 if (different < pixels.Length / 100)
-                    throw new InvalidOperationException("Empty render " + pose + "/" + mode);
+                    throw new InvalidOperationException("Empty render " + pose + "/" + mode + " " + pixels[0]);
                 File.WriteAllBytes(Path.Combine(output, pose + "-" + mode + ".png"), image.EncodeToPNG());
             }
             finally
