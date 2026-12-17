@@ -11,6 +11,7 @@ internal sealed class RivalPacingTests
     static class AarisMobileStreamingFrameGate
     {
         internal static bool constrained, temporary;
+        internal static bool SeverePhysicsCatchup;
         internal static bool PaceOptionalWork => constrained || temporary;
         internal static long Timestamp() => 0;
         internal static float ElapsedMs(long start) => turns * turnMs;
@@ -315,6 +316,9 @@ internal sealed class RivalPacingTests
         turnMs = 0;
         crowd.TestSightTurns(10, 8);
         crowd.TestBlockedSearches(10, 3);
+        AarisMobileStreamingFrameGate.SeverePhysicsCatchup = true;
+        crowd.TestBlockedSearches(10, 2);
+        AarisMobileStreamingFrameGate.SeverePhysicsCatchup = false;
         crowd.ResetSightTurns();
         Time.frameCount++;
         for (int i = 0; i < 24; i++)
@@ -354,6 +358,13 @@ internal sealed class RivalPacingTests
         r.TestSightTurns(10, 8);
         r.TestBlockedSearches(60, 1);
         r.TestBlockedSearches(30, 2);
+        AarisMobileStreamingFrameGate.SeverePhysicsCatchup = true;
+        r.TestSightTurns(10, 8);
+        r.TestBlockedSearches(60, 1);
+        r.TestBlockedSearches(15, 2);
+        r.TestBlockedSearches(12, 2);
+        r.TestBlockedSearches(10, 2);
+        AarisMobileStreamingFrameGate.SeverePhysicsCatchup = false;
         r.TestBlockedSearches(10, 3);
         turnMs = .6f;
         r.Step(.01f, 30);

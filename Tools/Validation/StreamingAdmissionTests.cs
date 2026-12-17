@@ -1116,6 +1116,8 @@ internal static class StreamingAdmissionTests
                 AarisMobileStreamingFrameGate.BeginOptionalFrame();
                 AarisMobileStreamingFrameGate.ReservePhysicsCatchupFrame(5);
                 if (overloaded) AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
+                Check(AarisMobileStreamingFrameGate.SeverePhysicsCatchup == overloaded,
+                    "Rival budget ignored sustained pressure or the third physics burst");
                 bool granted = retire ? AarisMobileStreamingFrameGate.TryClaimSceneRetirement() :
                     AarisMobileStreamingFrameGate.TryClaimUrgentSceneLoad();
                 Check(!granted || frame % 3 == 0, "Required district escaped the physics fence");
@@ -1156,8 +1158,12 @@ internal static class StreamingAdmissionTests
         Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
             "Sustained catchup starved streaming on its third frame");
 
+        AarisMobileStreamingFrameGate.HoldDistrictPrefetch();
+        Check(AarisMobileStreamingFrameGate.SeverePhysicsCatchup, "No limit on the third physics burst");
         Frame(24);
+        Check(!AarisMobileStreamingFrameGate.SeverePhysicsCatchup, "Stale physics burst before Update");
         AarisMobileStreamingFrameGate.ReservePhysicsCatchupFrame(1);
+        Check(!AarisMobileStreamingFrameGate.SeverePhysicsCatchup, "Ordinary physics reduced rival work");
         Check(AarisMobileStreamingFrameGate.TryClaimOptionalModelBuild(),
             "Normal physics failed to recover streaming");
 

@@ -96,6 +96,11 @@ namespace Aaris.MapReview
                 float dt = Time.smoothDeltaTime;
                 seats = alternative ? (dt < .025f ? 1 : dt < .05f ? 2 : 3) :
                     (dt < .025f ? 4 : dt < .05f ? 6 : 8);
+                // A blocked rival can test up to six more sight lines.
+                // During sustained physics catch-up keep two such turns,
+                // leaving the primary decision and attack clocks alone.
+                if (alternative && seats > 2 && AarisMobileStreamingFrameGate.SeverePhysicsCatchup)
+                    seats = 2;
                 while (seats > 0 && waiters.Count > 0)
                 {
                     int next = waiters.Dequeue();
