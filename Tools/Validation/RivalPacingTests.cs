@@ -10,8 +10,9 @@ internal sealed class RivalPacingTests
     static class Time { internal static int frameCount; internal static float smoothDeltaTime; }
     static class AarisMobileStreamingFrameGate
     {
-        internal static bool constrained;
-        internal static bool IsConstrainedDevice() => constrained;
+        internal static bool constrained, temporary;
+        internal static bool SeverePhysicsCatchup;
+        internal static bool PaceOptionalWork => constrained || temporary;
         internal static long Timestamp() => 0;
         internal static float ElapsedMs(long start) => turns * turnMs;
     }
@@ -297,8 +298,53 @@ internal sealed class RivalPacingTests
         Check(!patrol.PreferExit, "An interrupted patrol counted time in combat");
     }
 
+    static void TestMidMatchPressure()
+    {
+        AarisMobileStreamingFrameGate.constrained = false;
+        AarisMobileStreamingFrameGate.temporary = false;
+        Time.smoothDeltaTime = .1f;
+        var crowd = new RivalPacingTests(true);
+        for (int i = 0; i < RivalCount; i++)
+            Check(crowd.TryBeginSightSearch(i) && crowd.TryBeginAlternativeSearch(i),
+                "Healthy device lost its normal decision policy");
+        AarisMobileStreamingFrameGate.temporary = true;
+        turnMs = .6f;
+        crowd.Step(.01f, 10);
+        Check(turns == 2, "Unlisted device ignored expensive dormant work");
+        crowd.Step(.17f, 10);
+        Check(turns == 8, "Overdue actors lost their service floor on a warm phone");
+        turnMs = 0;
+        crowd.TestSightTurns(10, 8);
+        crowd.TestBlockedSearches(10, 3);
+        AarisMobileStreamingFrameGate.SeverePhysicsCatchup = true;
+        crowd.TestBlockedSearches(10, 2);
+        AarisMobileStreamingFrameGate.SeverePhysicsCatchup = false;
+        crowd.ResetSightTurns();
+        Time.frameCount++;
+        for (int i = 0; i < 24; i++)
+        {
+            Check(crowd.TryBeginSightSearch(i) == (i < 8), "Primary wave escaped the limit");
+            Check(crowd.TryBeginAlternativeSearch(i) == (i < 3), "Fallback wave escaped the limit");
+        }
+        AarisMobileStreamingFrameGate.temporary = false;
+        for (int frame = 1; frame < 8; ++frame)
+        {
+            Time.frameCount++;
+            for (int i = frame * 8; i < 24; i++)
+                Check(crowd.TryBeginSightSearch(i) == (i < (frame + 1) * 8), "Primary release burst");
+            for (int i = frame * 3; i < 24; i++)
+                Check(crowd.TryBeginAlternativeSearch(i) == (i < (frame + 1) * 3), "Fallback release burst");
+        }
+        Time.frameCount++;
+        for (int i = 0; i < RivalCount; i++)
+            Check(crowd.TryBeginSightSearch(i) && crowd.TryBeginAlternativeSearch(i),
+                "Recovered device retained a drained queue");
+        Console.WriteLine("RIVAL_PRESSURE_PASS actors=24 primary=8 secondary=3 drain=7");
+    }
+
     internal static void Run()
     {
+        TestMidMatchPressure();
         TestPatrolProgress();
         TestPatrolGuidance();
         foreach (bool constrained in new[] { false, true })
@@ -312,6 +358,13 @@ internal sealed class RivalPacingTests
         r.TestSightTurns(10, 8);
         r.TestBlockedSearches(60, 1);
         r.TestBlockedSearches(30, 2);
+        AarisMobileStreamingFrameGate.SeverePhysicsCatchup = true;
+        r.TestSightTurns(10, 8);
+        r.TestBlockedSearches(60, 1);
+        r.TestBlockedSearches(15, 2);
+        r.TestBlockedSearches(12, 2);
+        r.TestBlockedSearches(10, 2);
+        AarisMobileStreamingFrameGate.SeverePhysicsCatchup = false;
         r.TestBlockedSearches(10, 3);
         turnMs = .6f;
         r.Step(.01f, 30);

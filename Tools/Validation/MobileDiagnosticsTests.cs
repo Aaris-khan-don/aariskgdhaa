@@ -258,17 +258,17 @@ static class MobileDiagnosticsTests
                 AarisMobileStreamingFrameGate.DistrictHolds > 0, "Lost district hold at 1 FPS");
             stalled.startupDrop = new AarisOfflineDrop();
             stalled.scopedViewPlayer = new AarisThirdPersonPlayer { AimCamera = new Camera() };
-            stalled.UpdateDistantProxies();
+            stalled.UpdateGroundView();
             Require(!AarisChunkHlodGroup.Limited, "Flight must keep the complete island");
             stalled.startupDrop.HasLanded = true;
-            stalled.UpdateDistantProxies();
+            stalled.UpdateGroundView();
             Require(AarisChunkHlodGroup.Limited, "Grounded wide view missed critical relief");
             stalled.scopedViewPlayer.AimLookScale = .5f;
-            stalled.UpdateDistantProxies();
+            stalled.UpdateGroundView();
             Require(!AarisChunkHlodGroup.Limited, "Scoped view lost distant cover");
             stalled.scopedViewPlayer.AimLookScale = 1f;
             stalled.scopedViewPlayer.AimCamera.fieldOfView = 40f;
-            stalled.UpdateDistantProxies();
+            stalled.UpdateGroundView();
             Require(!AarisChunkHlodGroup.Limited, "Narrow lens lost distant cover");
             stalled.scopedViewPlayer.AimCamera.fieldOfView = 60f;
             for (int i = 11; i <= 420; i++) stalled.Tick(i);
@@ -523,6 +523,75 @@ static class MobileDiagnosticsTests
             }
         }
 
+        private static void TestTemporaryGroundCamera()
+        {
+            foreach (int fps in new[] { 10, 12, 15 })
+            {
+                var f = new WorldFrameFixture(samples: 4);
+                f.worldBudget.Restore();
+                f.worldBudget = null;
+                var tile = f.terrains[0];
+                var camera = new Camera();
+                f.scopedViewPlayer = new AarisThirdPersonPlayer { AimCamera = camera };
+                f.startupDrop = new AarisOfflineDrop { HasLanded = true };
+                tile.treeDistance = 850f;
+                tile.detailObjectDistance = 145f;
+                tile.treeBillboardDistance = 175f;
+                int frame = 0;
+                while (frame < fps * 3) f.Tick(++frame, true, 1f / fps);
+                Require(tile.treeDistance == 850f, "Brief misses affected the larger phone");
+                while (frame < fps * 6) f.Tick(++frame, true, 1f / fps);
+                Require(tile.treeDistance == 360f && tile.detailObjectDistance == 28f &&
+                    tile.treeBillboardDistance == 55f, "Severe wide camera retained scope distances");
+                while (frame < fps * 10) f.Tick(++frame, false, 1f / fps);
+                Require(f.worldPressure.Critical && tile.treeDistance == 240f &&
+                    tile.detailObjectDistance == 20f && tile.treeBillboardDistance == 40f,
+                    "Critical wide camera left the full forest active");
+                camera.fieldOfView = 35f;
+                f.Tick(++frame, false, 1f / fps);
+                Require(tile.treeDistance == 510f && tile.detailObjectDistance == 68f &&
+                    tile.treeBillboardDistance == 85f, "Narrow camera lost its range");
+                camera.fieldOfView = 60f;
+                f.scopedViewPlayer.AimLookScale = .45f;
+                f.Tick(++frame, false, 1f / fps);
+                Require(tile.treeDistance == 510f, "Aiming cannot depend on an optional native slot");
+                f.scopedViewPlayer.AimLookScale = 1f;
+                f.Tick(++frame, false, 1f / fps);
+                Require(tile.treeDistance == 240f, "Wide view retained zoom distances");
+                camera.isActiveAndEnabled = false;
+                f.Tick(++frame, false, 1f / fps);
+                Require(tile.treeDistance == 510f, "Lost camera left a narrow range");
+                camera.isActiveAndEnabled = true;
+                f.Tick(++frame, false, 1f / fps);
+                tile.treeBillboardDistance = 33f;
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 300; i++) f.Tick(++frame, false, 1f / fps);
+                Require(GC.GetAllocatedBytesForCurrentThread() == before && tile.treeDistance == 240f,
+                    "Steady overload allocated or changed the range");
+                for (int i = 0; i < 150; i++) f.Tick(++frame, false);
+                Require(tile.treeDistance == 240f, "Denied recovery grew the range");
+                f.Tick(++frame);
+                Require(tile.treeDistance == 240f && tile.basemapDistance == 72f,
+                    "Tree range expanded with terrain recovery");
+                f.Tick(++frame);
+                Require(tile.treeDistance == 360f, "First independent range recovery missed");
+                bool intermediate = false;
+                for (int i = 0; i < 480; i++)
+                {
+                    float oldScale = f.androidPipeline.renderScale, oldTrees = tile.treeDistance;
+                    int oldSamples = f.androidPipeline.msaaSampleCount;
+                    f.Tick(++frame);
+                    if (tile.treeDistance == 510f) intermediate = true;
+                    if (tile.treeDistance > oldTrees)
+                        Require(f.androidPipeline.msaaSampleCount == oldSamples &&
+                            f.androidPipeline.renderScale == oldScale, "Range and target grew together");
+                }
+                Require(intermediate && tile.treeDistance == 850f && tile.detailObjectDistance == 145f &&
+                    tile.treeBillboardDistance == 33f && f.temporaryWorldBudget == null,
+                    "Range recovery skipped a stage or clobbered another owner");
+            }
+        }
+
         private static void TestTemporaryGroundBudget()
         {
             // An unlisted GPU above the flight-monitor RAM threshold starts
@@ -582,6 +651,8 @@ static class MobileDiagnosticsTests
                 detailObjectDistance = 17f, basemapDistance = 32f, heightmapPixelError = 20f };
             var limited = new AarisMobileWorldBudget(f.androidPipeline, new[] { null, small });
             limited.LimitGroundVegetation();
+            limited.SetGroundRangeTier(2);
+            limited.SetGroundRangeTier(0);
             limited.SetPressureWithRecovery(true, false, true);
             Require(small.treeDistance == 125f && small.treeBillboardDistance == 42f &&
                 small.detailObjectDistance == 17f && small.basemapDistance == 32f &&
@@ -590,6 +661,7 @@ static class MobileDiagnosticsTests
 
             var flight = new WorldFrameFixture(temporary: true);
             flight.temporaryWorldBudget.LimitGroundVegetation();
+            flight.temporaryWorldBudget.SetGroundRangeTier(2);
             Require(flight.terrains[0].treeDistance == 280f &&
                 flight.terrains[0].detailObjectDistance == 12f, "Preview expanded under pressure");
             flight.temporaryWorldBudget.Restore();
@@ -603,6 +675,7 @@ static class MobileDiagnosticsTests
             TestTreeDetail();
             TestDeferredTiers();
             TestTemporaryGroundBudget();
+            TestTemporaryGroundCamera();
             TestPersistentOverload();
             var f = new WorldFrameFixture(temporary: true);
             f.temporaryWorldBudget.SetPressure(true);

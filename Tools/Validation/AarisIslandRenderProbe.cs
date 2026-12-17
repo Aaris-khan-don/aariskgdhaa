@@ -24,7 +24,61 @@ public static class AarisIslandRenderProbe
     private static Renderer[] proxies;
     private static Action<bool, Vector3> limit;
     private static string output;
-    private static readonly string[] Cases = { "critical", "limited" };
+    private static string[] cases = { "critical", "limited" };
+    private static bool forest;
+    private static int warmedPose = -1;
+
+#if UNITY_EDITOR_LINUX
+    // The isolated Linux Editor can return empty UnityStats even when the
+    // camera rendered. GL_ARB_pipeline_statistics_query counts actual work
+    // between the two markers on a direct (single graphics thread) context.
+    private const string Lib = "libGL.so.1";
+    [System.Runtime.InteropServices.DllImport(Lib)] private static extern IntPtr glGetString(uint name);
+    [System.Runtime.InteropServices.DllImport(Lib)] private static extern void glGetQueryiv(uint target, uint name, out int value);
+    [System.Runtime.InteropServices.DllImport(Lib)] private static extern void glGenQueries(int count, out uint id);
+    [System.Runtime.InteropServices.DllImport(Lib)] private static extern void glBeginQuery(uint target, uint id);
+    [System.Runtime.InteropServices.DllImport(Lib)] private static extern void glEndQuery(uint target);
+    [System.Runtime.InteropServices.DllImport(Lib)] private static extern void glGetQueryObjectui64v(uint id, uint name, out ulong result);
+    [System.Runtime.InteropServices.DllImport(Lib)] private static extern void glDeleteQueries(int count, ref uint id);
+    private static readonly uint[] targets = { 0x82EF, 0x82F0, 0x82F4 };
+    private static readonly uint[] ids = new uint[3];
+    private static readonly ulong[] values = new ulong[3];
+
+    private static void RenderForest(int pose, string mode)
+    {
+        if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.OpenGLCore ||
+            glGetString(0x1F02) == IntPtr.Zero)
+            throw new InvalidOperationException("Use Linux GLCore with -force-gfx-direct");
+        int started = 0;
+        try
+        {
+            foreach (uint target in targets)
+            {
+                glGetQueryiv(target, 0x8864, out int bits);
+                glGetQueryiv(target, 0x8865, out int active);
+                if (bits <= 0 || active != 0)
+                    throw new InvalidOperationException("Pipeline query unavailable or already active");
+                glGenQueries(1, out ids[started]);
+                glBeginQuery(target, ids[started]);
+                ++started;
+            }
+            view.Render();
+        }
+        finally
+        {
+            while (started > 0)
+            {
+                --started;
+                glEndQuery(targets[started]);
+                glGetQueryObjectui64v(ids[started], 0x8866, out values[started]);
+                glDeleteQueries(1, ref ids[started]);
+            }
+        }
+        if (values[0] == 0 || values[1] == 0 || values[2] == 0)
+            throw new InvalidOperationException("Empty OpenGL counters");
+        Debug.Log($"ISLAND_FOREST pose={pose} mode={mode} primitives={values[0]} vertex={values[1]} fragment={values[2]}");
+    }
+#endif
 
     public static void Run()
     {
@@ -32,6 +86,8 @@ public static class AarisIslandRenderProbe
         if (!Application.isBatchMode || string.IsNullOrEmpty(output) || Directory.Exists(output) ||
             SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
             throw new InvalidOperationException("Use an isolated graphical batch and a fresh output directory");
+        forest = Environment.GetEnvironmentVariable("AARIS_RENDER_PROBE_FOREST") == "1";
+        if (forest) cases = new[] { "temporary", "wide", "critical", "lod", "grass", "terrain", "repeat" };
         Directory.CreateDirectory(output);
         EditorSceneManager.OpenScene(Scene);
         var main = Camera.main;
@@ -74,9 +130,9 @@ public static class AarisIslandRenderProbe
     {
         try
         {
-            int pose = sample / Cases.Length;
+            int pose = sample / cases.Length;
             if (pose == 3) { Finish(0); return; }
-            string mode = Cases[sample % Cases.Length];
+            string mode = cases[sample % cases.Length];
             if (pose == 0) view.transform.SetPositionAndRotation(start, rotation);
             else
             {
@@ -88,19 +144,33 @@ public static class AarisIslandRenderProbe
                 view.transform.SetPositionAndRotation(point, Quaternion.Euler(pose == 1 ? 3 : 8, pose == 1 ? 265 : 220, 0));
             }
             view.farClipPlane = 3500f;
+            bool original = mode == "temporary" || mode == "repeat";
             foreach (var tile in tiles)
             {
                 tile.drawTreesAndFoliage = true;
-                tile.treeLODBiasMultiplier = .75f;
-                tile.treeDistance = 240;
-                tile.treeBillboardDistance = 40;
-                tile.treeMaximumFullLODCount = 50;
-                tile.detailObjectDistance = 20;
-                tile.heightmapPixelError = 16f;
+                tile.treeLODBiasMultiplier = mode == "lod" ? .50f : .75f;
+                tile.treeDistance = original ? 510 : 240;
+                tile.treeBillboardDistance = original ? 85 : 40;
+                tile.treeMaximumFullLODCount = original || mode == "wide" ? 150 : 50;
+                tile.detailObjectDistance = original ? 68 : mode == "grass" ? 12 : 20;
+                tile.heightmapPixelError = mode == "terrain" ? 32f : 16f;
                 tile.basemapDistance = 48f;
             }
-            limit(mode == "limited", view.transform.position);
-            view.Render();
+            limit(forest || mode == "limited", view.transform.position);
+            // Exclude one-time shader and basemap work, then return to
+            // the original range at the end to check that the view is stable.
+            if (forest && warmedPose != pose)
+            {
+                view.Render();
+                warmedPose = pose;
+                return;
+            }
+            if (!forest) view.Render();
+#if UNITY_EDITOR_LINUX
+            else RenderForest(pose, mode);
+#else
+            else throw new PlatformNotSupportedException("Forest counters require Linux GLCore");
+#endif
             sample++;
             var previous = RenderTexture.active;
             var image = new Texture2D(640, 360, TextureFormat.RGB24, false);
@@ -114,7 +184,7 @@ public static class AarisIslandRenderProbe
                 foreach (var pixel in pixels)
                     if (Math.Abs(pixel.g - pixels[0].g) > 8) different++;
                 if (different < pixels.Length / 100)
-                    throw new InvalidOperationException("Empty render " + pose + "/" + mode);
+                    throw new InvalidOperationException("Empty render " + pose + "/" + mode + " " + pixels[0]);
                 File.WriteAllBytes(Path.Combine(output, pose + "-" + mode + ".png"), image.EncodeToPNG());
             }
             finally

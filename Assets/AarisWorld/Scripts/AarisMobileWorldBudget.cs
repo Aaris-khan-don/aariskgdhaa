@@ -362,6 +362,9 @@ namespace Aaris.MapReview
         private float msaaSettleRemaining;
         private float appliedLod, appliedShadows, appliedScale, baseScale;
         private bool heavy, criticalTerrain, vegetationLimited;
+        private bool ownsTemporaryGround;
+        internal bool TargetSettling => msaaSettleRemaining > 0f;
+        internal int GroundRangeTier { get; private set; }
 
         internal AarisMobileWorldBudget(UniversalRenderPipelineAsset asset, Terrain[] terrain,
             bool preview = false, bool adreno610 = false)
@@ -404,13 +407,42 @@ namespace Aaris.MapReview
             if (preview) LimitVegetation(HighTrees, HighDetails, float.PositiveInfinity);
         }
 
-        // Ground-only phones normally keep the authored forest. After severe
-        // misses, bound it to the widest scoped range of the mobile profile,
-        // even in the wide view. This needs no per-frame zoom polling. Keep
-        // the cap until the temporary budget retires, after scale recovery.
-        internal void LimitGroundVegetation()
+        // An unknown or narrow lens always gets the largest mobile range.
+        internal void LimitGroundVegetation() => SetGroundRangeTier(0);
+
+        // Ground-only phones start at authored distances. A flight preview
+        // and the permanent profile must keep their own vegetation settings.
+        internal void SetGroundRangeTier(int tier)
         {
-            LimitVegetation(WideTrees * MaxScopeMultiplier, WideDetails * MaxScopeMultiplier, 85f);
+            if (vegetationLimited && (!ownsTemporaryGround || tier == GroundRangeTier)) return;
+            GroundRangeTier = tier;
+            float trees = tier == 2 ? BusyTrees : tier == 1 ? WideTrees : WideTrees * MaxScopeMultiplier;
+            float details = tier == 2 ? 20f : tier == 1 ? BusyDetails : WideDetails * MaxScopeMultiplier;
+            float billboards = tier == 2 ? 40f : tier == 1 ? 55f : 85f;
+            if (!vegetationLimited)
+            {
+                // Write each property at most once even on first admission.
+                LimitVegetation(trees, details, billboards);
+                ownsTemporaryGround = true;
+                return;
+            }
+            for (int i = 0; i < tiles.Length; ++i)
+            {
+                ref Tile tile = ref tiles[i];
+                Terrain t = tile.terrain;
+                if (t == null) continue;
+                // A different system can take ownership of one property
+                // without preventing the others from following the camera.
+                float range = Mathf.Min(tile.trees, trees);
+                if (range != tile.appliedTrees && Mathf.Approximately(t.treeDistance, tile.appliedTrees))
+                    t.treeDistance = tile.appliedTrees = range;
+                range = Mathf.Min(tile.details, details);
+                if (range != tile.appliedDetails && Mathf.Approximately(t.detailObjectDistance, tile.appliedDetails))
+                    t.detailObjectDistance = tile.appliedDetails = range;
+                range = Mathf.Min(tile.billboards, billboards);
+                if (range != tile.appliedBillboards && Mathf.Approximately(t.treeBillboardDistance, tile.appliedBillboards))
+                    t.treeBillboardDistance = tile.appliedBillboards = range;
+            }
         }
 
         private void LimitVegetation(float trees, float details, float billboards)

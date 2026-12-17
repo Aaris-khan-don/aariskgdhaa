@@ -867,10 +867,6 @@ namespace Aaris.MapReview
             if (budget == null) return;
             bool pressure = highView || worldPressure.Heavy;
             float severeScale = worldPressure.Critical ? criticalScale : .65f;
-            // The temporary profile has no LateUpdate vegetation owner.
-            // Keep the normal profile's scoped ranges independent.
-            if (worldBudget == null && worldPressure.Severe && !flightResolution)
-                budget.LimitGroundVegetation();
             // Don't resize a CPU-limited ground view. When the driver has
             // no GPU timer, the CPU-only recorder can still veto a resize.
             bool limitedView = flightResolution;
@@ -1181,19 +1177,39 @@ namespace Aaris.MapReview
                       " cascades=" + androidPipeline.shadowCascadeCount);
         }
 
-        private void UpdateDistantProxies()
+        private void UpdateGroundView()
         {
-            bool ground = worldPressure.Critical && Time.timeScale > 0f &&
+            var temporary = temporaryWorldBudget;
+            bool manageRange = temporary != null && Time.unscaledTime >= flightResolutionUntil &&
+                (worldPressure.Severe || temporary.GroundRangeTier > 0);
+            bool ground = (worldPressure.Critical || manageRange) && Time.timeScale > 0f &&
                 startupDrop != null && startupDrop.HasLanded && scopedViewPlayer != null;
             Camera camera = ground ? scopedViewPlayer.AimCamera : null;
             bool wide = camera != null && camera.isActiveAndEnabled && !camera.orthographic &&
                 camera.fieldOfView >= 50f && scopedViewPlayer.AimLookScale >= .95f;
-            AarisChunkHlodGroup.LimitDistantProxies(wide, wide ? camera.transform.position : default);
+            bool hideDistant = worldPressure.Critical && wide;
+            AarisChunkHlodGroup.LimitDistantProxies(hideDistant, hideDistant ? camera.transform.position : default);
+            if (!manageRange || Time.timeScale <= 0f) return;
+            int tier = wide ? (worldPressure.Critical ? 2 : worldPressure.Severe ? 1 : 0) : 0;
+            // A lens change must preserve visibility immediately. Ordinary
+            // recovery waits for a separate frame from terrain or target growth.
+            if (wide && tier < temporary.GroundRangeTier)
+            {
+                if (worldPressure.RecoveryBlocked || temporary.TargetSettling ||
+                    worldBudgetWorkFrame == Time.frameCount ||
+                    !TryClaimWorldBudgetWork(true))
+                {
+                    worldPressure.DeferRecovery();
+                    return;
+                }
+                tier = temporary.GroundRangeTier - 1;
+            }
+            temporary.SetGroundRangeTier(tier);
         }
 
         private void LateUpdate()
         {
-            UpdateDistantProxies();
+            UpdateGroundView();
             if (worldBudget == null || Time.timeScale <= 0f) return;
             bool busy = worldPressure.Heavy;
             bool critical = worldPressure.Critical;

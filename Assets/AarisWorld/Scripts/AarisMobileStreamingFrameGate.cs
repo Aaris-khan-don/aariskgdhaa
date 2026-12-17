@@ -612,6 +612,11 @@ namespace Aaris.MapReview
         private const int MaximumPhysicsCatchupDeferrals = 2;
         private static int lastPhysicsCatchupFrame = -1;
         private static int consecutivePhysicsCatchupDeferrals;
+        // Even the third frame that admits a waiting district can have
+        // multiple physics steps. Keep the observation separate from admission.
+        private static int physicsBurstFrame = -1;
+        internal static bool SeverePhysicsCatchup =>
+            physicsBurstFrame == Time.frameCount && DistrictPrefetchHeld;
         internal static int PhysicsCatchupDeferredFrames { get; private set; }
         // Optional native imports also contend with 30 FPS frame pacing:
         // a 34-50 ms frame has already missed the 30 FPS budget, even before
@@ -1083,6 +1088,7 @@ namespace Aaris.MapReview
             consecutivePressureDeferrals = 0;
             pressureBlockedThisFrame = false;
             lastPhysicsCatchupFrame = -1;
+            physicsBurstFrame = -1;
             consecutivePhysicsCatchupDeferrals = 0;
             PhysicsCatchupDeferredFrames = 0;
             longHitchRecoveryThroughFrame = -1;
@@ -1116,6 +1122,9 @@ namespace Aaris.MapReview
             cleanupCompletionFrame = -1;
             CleanupDeferredAttempts = SameFrameDeferredAttempts = ImportDeferredAttempts = 0;
         }
+#else
+        internal static bool PaceOptionalWork => false;
+        internal static bool SeverePhysicsCatchup => false;
 #endif
 
         // Called when an authored additive scene starts loading or unloading.
@@ -1194,6 +1203,7 @@ namespace Aaris.MapReview
                 consecutivePhysicsCatchupDeferrals = 0;
                 return;
             }
+            physicsBurstFrame = frame;
             if (consecutivePhysicsCatchupDeferrals >= MaximumPhysicsCatchupDeferrals)
             {
                 consecutivePhysicsCatchupDeferrals = 0;
