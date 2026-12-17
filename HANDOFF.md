@@ -1,3 +1,9 @@
+## 17 December 2026 | PR #303 in validation
+
+Base 43f0cc11ed63f665d9c67e07359f1f200efbe348. Ready branch fix/room-loot-and-camera-pacing at 5c2da24947ca4059eabd514b7bf4155f6b27bb16. Changes cover the tree camera, aircraft exit, terrain recovery and per-room weapons and Gloo canisters. Eight seeds passed 5,800 placement checks in Unity 6000.3.26f1 across 83 island homes and 18 rotated expansion prefabs. Mobile diagnostics passed the interrupted recovery case.
+
+Pending final native Play Mode checks at the current revision, review, CI, merge and verification of the existing checkout against main. No handset measurement or Android package build.
+
 ## 17 December 2026 | PR #302 merged and synchronized on main
 
 Completed stationary turn clearance, Android gesture ownership during streaming and rival search direction from consecutive sounds. GitHub merged head 50e71c66f49617af8008624042d26f3f36a8683e as 43f0cc11ed63f665d9c67e07359f1f200efbe348 on main. The merged tree cf909e415bdf3c786e6bc0dc0377fd4e0050ec3a matches the tested branch. The selected checkout advanced by fast-forward and stayed clean, with all eight changed paths verified and all 2,020 LFS hashes matching. Five applicable pull request jobs and eleven applicable main jobs passed. All nine push workflows succeeded.
